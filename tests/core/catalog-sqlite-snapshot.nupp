@@ -4,8 +4,8 @@
 -- changed; and what a save would lose is refused. The provider's count of open
 -- handles shows that an abandoned restore closed what it opened. Each check is
 -- a bit of the score.
-const provider = require("nupp.runtime.provider.nativesqlite")
-const snapshot = require("nupp.snapshot")
+import nupp.snapshot
+import nupp.runtime.provider.nativesqlite
 
 local score = 0
 local bit = 1
@@ -40,7 +40,7 @@ do
     local restored = copy({db = db, find = find})
 
     -- The copy holds everything, and neither sees the other's writes.
-    check(restored.db ~= db and provider.openhandles() == 4)
+    check(restored.db ~= db and nativesqlite.openhandles() == 4)
     local first = restored.db:first("select title, art from shows where id = 1")
     check(first.title == "Severance" and first.art == "\0art\255")
     check(restored.db:lastrowid() == 2)
@@ -79,14 +79,14 @@ do
     )
     find:close()
     db:close()
-    check(provider.openhandles() == 0)
+    check(nativesqlite.openhandles() == 0)
 
     -- A closed connection stays closed, and an empty database is empty.
     local closed = copy(db)
     check(
         refusal(function(): nil
             closed:exec("select 1")
-        end) ~= "" and provider.openhandles() == 0
+        end) ~= "" and nativesqlite.openhandles() == 0
     )
     local empty: any = open(":memory:")
     local another = copy(empty)
@@ -114,7 +114,7 @@ do
             snapshot.load(bytes)
         end):find("changed since the capture", 1, true) ~= nil
     )
-    check(provider.openhandles() == 1)
+    check(nativesqlite.openhandles() == 1)
 
     -- Unless the program takes the file as it is.
     snapshot.fileStrategy(path, "reopen")
@@ -133,6 +133,6 @@ do
     os.remove(path)
 end
 
-check(provider.openhandles() == 0)
+check(nativesqlite.openhandles() == 0)
 
 export const result = score

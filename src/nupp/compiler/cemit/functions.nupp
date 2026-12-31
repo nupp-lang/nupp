@@ -3,11 +3,11 @@
 -- dispatch convention and reads the scope from its context), its owners
 -- declared first, its body, and the `failed:` label that closes the owners
 -- open when a call fails.
-local names = require("nupp.compiler.cemit.names")
-local types = require("nupp.compiler.cemit.types")
-local closure = require("nupp.compiler.cemit.closure")
-local writer = require("nupp.compiler.cemit.writer")
-local statements = require("nupp.compiler.cemit.statements")
+import nupp.compiler.cemit.names
+import nupp.compiler.cemit.types
+import nupp.compiler.cemit.closure
+import nupp.compiler.cemit.writer
+import nupp.compiler.cemit.statements
 
 -- The C signature of `fn`, `static` when its module does not export it.
 export function signature(state: any, fn: any): string

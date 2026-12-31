@@ -17,9 +17,8 @@ gives leaves nil where its checked type says a number -- so a value given a
 class from its kind is unboxed by a checked `UNBOX`, which raises rather than
 misreads, and never assumed.
 ]]
-
-local metatable = require("nupp.internal.metatable")
-const {type Records} = require("nupp.compiler.vm.checkednames")
+import nupp.internal.metatable
+import nupp.compiler.vm.checkednames.{Records}
 
 -- By graph, the function that answers its values' kinds, given the kind of each
 -- type parameter by name when a generic's are known. Weak in the graph, so a kind

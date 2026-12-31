@@ -3,17 +3,18 @@
 -- writes, a task sleeping past the read wakes after it, and a task reading
 -- with no timer left waits in the reactor alone. Each check is a bit of the
 -- score.
-const reactor = require("nupp.runtime.reactor")
-const files = require("nupp.runtime.files")
+import nupp.runtime.reactor
+import nupp.runtime.files
+
 const tasks = require("coroutine")
 const race: function(takes bodies: {function(): any}): (any, integer?) = tasks.race
 
 local record RaceCapture is own.Closeable
     cleaned: {boolean}
+end
 
-    function close(takes self): nil
-        self.cleaned[1] = true
-    end
+function RaceCapture.close(takes self): nil
+    self.cleaned[1] = true
 end
 
 local function checkRace(): nil

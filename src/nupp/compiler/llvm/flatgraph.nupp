@@ -11,11 +11,10 @@ its amount, a float that no integer holds converts to the nearest one, arithmeti
 and none of LLVM's flags that say otherwise is written. A division that has no answer is
 the graph's to keep from running, as for every backend.
 ]]
-
-const flat = require("nupp.compiler.vm.graphflat")
-const modules = require("nupp.compiler.llvm.module")
-const {type Graph} = require("nupp.compiler.vm.graphflat")
-const {type Module} = require("nupp.compiler.llvm.module")
+import nupp.compiler.vm.graphflat
+import nupp.compiler.llvm.module
+import nupp.compiler.vm.graphflat.{Graph}
+import nupp.compiler.llvm.module.{Module}
 
 const WORD = 8
 const WORD_BITS = 64
@@ -142,17 +141,17 @@ end
 
 -- Operand `index` of instruction `id` as LLVM's `wanted`.
 local function operand(w: Writing, id: integer, index: integer, wanted: string): string
-    return read(w, flat.argument(w.g, id, index) as integer, wanted)
+    return read(w, graphflat.argument(w.g, id, index) as integer, wanted)
 end
 
 -- The exact kind of operand `index` of instruction `id`.
 local function kindOf(w: Writing, id: integer, index: integer): string
-    return w.g.kinds[flat.argument(w.g, id, index) as integer]
+    return w.g.kinds[graphflat.argument(w.g, id, index) as integer]
 end
 
 -- Calls LLVM's own function `name`, which gives `result` from one `taken`.
 local function intrinsic(w: Writing, name: string, result: string, taken: string, given: string): string
-    modules.declare(w.options.module, name, ("%s @%s(%s)"):format(result, name, taken))
+    module.declare(w.options.module, name, ("%s @%s(%s)"):format(result, name, taken))
 
     return ("call %s @%s(%s %s)"):format(result, name, taken, given)
 end
@@ -199,11 +198,7 @@ local function vector(w: Writing, id: integer, name: string, result: integer): s
 
         return nil
     elseif name == "NativeVReduceI" then
-        modules.declare(
-            w.options.module,
-            "llvm.vector.reduce.add.v2i64",
-            "i64 @llvm.vector.reduce.add.v2i64(<2 x i64>)"
-        )
+        module.declare(w.options.module, "llvm.vector.reduce.add.v2i64", "i64 @llvm.vector.reduce.add.v2i64(<2 x i64>)")
 
         return "call i64 @llvm.vector.reduce.add.v2i64(<2 x i64> " .. operand(w, id, 1, "<2 x i64>") .. ")"
     end
@@ -212,7 +207,7 @@ local function vector(w: Writing, id: integer, name: string, result: integer): s
     if name == "NativeVLoad" then
         return ("load %s, ptr %s, align %d"):format(made, addressOf(w, id), WORD)
     elseif name == "NativeVSplat" then
-        local word = flat.argument(g, id, 1) as integer
+        local word = graphflat.argument(g, id, 1) as integer
 
         return ("bitcast <2 x i64> <i64 %d, i64 %d> to %s"):format(word, word, made)
     elseif name == "NativeVPair" then
@@ -224,7 +219,7 @@ local function vector(w: Writing, id: integer, name: string, result: integer): s
     elseif name ~= "NativeVBinary" then
         unsupported(name)
     end
-    local operator = (LANES[kind] as {[string]: string})[flat.argument(g, id, 3) as string]
+    local operator = (LANES[kind] as {[string]: string})[graphflat.argument(g, id, 3) as string]
 
     return ("%s %s %s, %s"):format(operator as string, made, operand(w, id, 1, made), operand(w, id, 2, made))
 end
@@ -241,7 +236,7 @@ end
 
 -- The call of the runtime function instruction `id` declares.
 local function call(w: Writing, id: integer): string
-    local declaration = flat.argument(w.g, id, 1)
+    local declaration = graphflat.argument(w.g, id, 1)
     local result = declaration.result == "nil" and "void" or passed(declaration.result as string, true)
     local kinds: {string} = {}
     local given: {string} = {}
@@ -250,8 +245,8 @@ local function call(w: Writing, id: integer): string
         given[index] = kinds[index] .. " " .. operand(w, id, index + 1, typeOf(kind))
     end
     local symbol = w.options.symbolOf(declaration)
-    local name = modules.nameOf(symbol)
-    modules.declare(w.options.module, symbol, ("%s %s(%s)"):format(result, name, table.concat(kinds, ", ")))
+    local name = module.nameOf(symbol)
+    module.declare(w.options.module, symbol, ("%s %s(%s)"):format(result, name, table.concat(kinds, ", ")))
 
     return ("call %s %s(%s)"):format(result, name, table.concat(given, ", "))
 end
@@ -260,7 +255,7 @@ local function comparison(w: Writing, id: integer): string
     local kind = kindOf(w, id, 1)
     local held = typeOf(kind)
     local left, right = operand(w, id, 1, held), operand(w, id, 2, held)
-    local sign = flat.argument(w.g, id, 3) as string
+    local sign = graphflat.argument(w.g, id, 3) as string
     if held == "double" then
         return ("fcmp %s double %s, %s"):format(FLOATS[sign] as string, left, right)
     end
@@ -304,21 +299,27 @@ local function instruction(w: Writing, id: integer, name: string, result: intege
         case "PointerOffset" -> (
             "getelementptr i8, ptr %s, i64 %s"
         ):format(operand(w, id, 1, "ptr"), operand(w, id, 2, "i64"))
-        case "NativeLoad" -> load(w, kind, addressOf(w, id), flat.argument(g, id, 3) as integer)
+        case "NativeLoad" -> load(w, kind, addressOf(w, id), graphflat.argument(g, id, 3) as integer)
         case "NativeStore" -> do
             local address = addressOf(w, id)
-            store(w, kindOf(w, id, 3), flat.argument(g, id, 3) as integer, address, flat.argument(g, id, 4) as integer)
+            store(
+                w,
+                kindOf(w, id, 3),
+                graphflat.argument(g, id, 3) as integer,
+                address,
+                graphflat.argument(g, id, 4) as integer
+            )
             yield nil
         end
         case "SlotLoad" -> load(
             w,
             kind,
-            past(w, operand(w, id, 1, "ptr"), tostring((flat.argument(g, id, 2) as integer) * WORD)),
+            past(w, operand(w, id, 1, "ptr"), tostring((graphflat.argument(g, id, 2) as integer) * WORD)),
             WORD
         )
         case "SlotStore" -> do
-            local at = tostring((flat.argument(g, id, 3) as integer) * WORD)
-            local stored = flat.argument(g, id, 2) as integer
+            local at = tostring((graphflat.argument(g, id, 3) as integer) * WORD)
+            local stored = graphflat.argument(g, id, 2) as integer
             store(w, g.kinds[stored], stored, past(w, operand(w, id, 1, "ptr"), at), WORD)
             yield nil
         end
@@ -339,9 +340,9 @@ end
 -- to, or nil when it takes an instruction.
 local function alias(w: Writing, id: integer, name: string, result: integer): string?
     if name == "NativeConstant" and w.g.kinds[result] ~= "voidptr" then
-        return ("%d"):format(flat.argument(w.g, id, 1) as integer)
+        return ("%d"):format(graphflat.argument(w.g, id, 1) as integer)
     elseif name == "NativeBoolean" then
-        return tostring(flat.argument(w.g, id, 1) == true)
+        return tostring(graphflat.argument(w.g, id, 1) == true)
     elseif name == "NativeWordCast"
         or name == "NativePointer"
         or name == "NativeAddress"
@@ -370,7 +371,7 @@ local function write(w: Writing, id: integer): nil
         local amount = give(w, ("and i64 %s, %d"):format(operand(w, id, 2, "i64"), WORD_BITS - 1))
         made = ("%s i64 %s, %s"):format(shift as string, operand(w, id, 1, "i64"), amount)
     elseif name == "NativeConstant" then
-        made = ("inttoptr i64 %d to ptr"):format(flat.argument(w.g, id, 1) as integer)
+        made = ("inttoptr i64 %d to ptr"):format(graphflat.argument(w.g, id, 1) as integer)
     else
         made = instruction(w, id, name, result)
     end
@@ -417,12 +418,12 @@ local function leave(w: Writing, at: integer, arrivals: Arrivals): nil
     local labels: {string} = {}
     local split: string? = nil
     for index = 1, g.edgeCounts[at] do
-        local edge = flat.edgeOf(g, at, index)
+        local edge = graphflat.edgeOf(g, at, index)
         local target = g.targets[edge]
         local values: {string} = {}
         for place = 1, g.carriedCounts[edge] do
-            local wanted = typeOf(g.kinds[flat.parameterOf(g, target, place)])
-            values[place] = read(w, flat.carriedOf(g, edge, place), wanted)
+            local wanted = typeOf(g.kinds[graphflat.parameterOf(g, target, place)])
+            values[place] = read(w, graphflat.carriedOf(g, edge, place), wanted)
         end
         local from = "%b" .. at
         labels[index] = "%b" .. target
@@ -463,7 +464,7 @@ local function reachable(g: Graph): ({integer}, {[integer]: integer})
             way[depth], nexts[depth] = nil, nil
         else
             nexts[depth] = index + 1
-            local target = g.targets[flat.edgeOf(g, at, index)]
+            local target = g.targets[graphflat.edgeOf(g, at, index)]
             local seen = arriving[target]
             arriving[target] = (seen or 0) + 1
             if seen == nil then
@@ -503,7 +504,7 @@ export function add(options: Options, g: Graph, symbol: string): nil
             -- What the one edge passes is what the parameters are.
             local only = (arrivals[at] as {any})[1]
             for place = 1, g.parameterCounts[at] do
-                w.named[flat.parameterOf(g, at, place)] = only.passed[place] as string
+                w.named[graphflat.parameterOf(g, at, place)] = only.passed[place] as string
             end
         end
         local id = g.heads[at]
@@ -523,14 +524,14 @@ export function add(options: Options, g: Graph, symbol: string): nil
         ):format(
             options.linkage ~= nil and options.linkage .. " " or "",
             result,
-            modules.nameOf(symbol),
+            module.nameOf(symbol),
             table.concat(parameters, ", ")
         )
     }
     for index, at in ipairs(blocks) do
         text[#text + 1] = "b" .. at .. ":"
         for place = 1, arriving[at] == 1 and 0 or g.parameterCounts[at] do
-            local id = flat.parameterOf(g, at, place)
+            local id = graphflat.parameterOf(g, at, place)
             local from: {string} = {}
             for way, arrival in ipairs(arrivals[at] or {}) do
                 from[way] = ("[ %s, %s ]"):format(arrival.passed[place], arrival.from)
@@ -542,5 +543,5 @@ export function add(options: Options, g: Graph, symbol: string): nil
         end
     end
     text[#text + 1] = "}\n"
-    modules.define(options.module, symbol, table.concat(text, "\n"))
+    module.define(options.module, symbol, table.concat(text, "\n"))
 end

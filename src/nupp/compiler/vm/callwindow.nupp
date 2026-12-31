@@ -1,8 +1,7 @@
 -- What a graph's calls stage in its frame's call window, and which of its operations
 -- call something (nupp.compiler.vm.coregraphexecutable).
-
-local bytecode = require("nupp.compiler.vm.corebytecode")
-local corelibrary = require("nupp.compiler.vm.corelibrary")
+import nupp.compiler.vm.corelibrary
+import nupp.compiler.vm.corebytecode
 
 local function need(ok: any, message: string): any
     -- The message is built only for a failure: checks run millions of times.
@@ -64,7 +63,7 @@ export function read(g: any, catalog: any): Window
         for at, op in ipairs(block.op) do
             if op == "Closure" then
                 need(
-                    #block.args[at] - 1 <= bytecode.CLOSURE_CAPTURES,
+                    #block.args[at] - 1 <= corebytecode.CLOSURE_CAPTURES,
                     "closure capture capacity: " .. tostring(
                         #block.args[at] - 1
                     ) .. " captures in " .. tostring(g.name) .. " at " .. tostring(g.path)

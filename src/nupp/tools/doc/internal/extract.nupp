@@ -5,23 +5,20 @@ Every question this asks is answered by the parse alone: what a declaration is
 called, what it is spelled like, which `---` run belongs to it. That is why
 documentation never invokes the checker.
 ]]
+import nupp.tools.doc.exports
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.lexer
+import nupp.compiler.syntax.parser
+import nupp.compiler.syntax.docblock
+import nupp.tools.doc.internal.outside
+import nupp.compiler.check.surfaces
+import nupp.compiler.preludecontracts
+import nupp.tools.doc.strings
+import nupp.tools.doc.files
+import nupp.compiler.syntax.lexer.{LexError}
 
-local preludeContracts = require("nupp.compiler.preludecontracts")
-
-const {type LexError} = require("nupp.compiler.syntax.lexer")
-
-local exports = require("nupp.tools.doc.exports")
-local cst = require("nupp.compiler.syntax.cst")
-local lexer = require("nupp.compiler.syntax.lexer")
-local parser = require("nupp.compiler.syntax.parser")
-local docblock = require("nupp.compiler.syntax.docblock")
-local outside = require("nupp.tools.doc.internal.outside")
-local stringsMod = require("nupp.tools.doc.strings")
-local filesMod = require("nupp.tools.doc.files")
-local surfaces = require("nupp.compiler.check.surfaces")
-
-local trim = stringsMod.trim
-local normalize, join = filesMod.normalize, filesMod.join
+local trim = strings.trim
+local normalize, join = files.normalize, files.join
 
 ----------------------------------------------------------------------------
 -- What extraction produces
@@ -114,6 +111,9 @@ export type Item = {
     kind: string,
     signature: string,
     aliasSource: string?,
+
+    --- The module `export a.b.{name}` publishes this name from.
+    publishedFrom: string?,
     doc: docblock.Doc,
     path: string,
     module: string?,
@@ -190,6 +190,10 @@ export type Module = {
     --- `SharedBuffer`, so an alias to it expands rather than rendering the private
     --- name the file happened to choose.
     importedMembers: {[string]: string}?,
+
+    --- The names of the declarations marked `@internal`, which a module that
+    --- publishes them keeps off its page.
+    internalNames: {[string]: boolean}?,
 
     --- Set on a name that only holds other modules. There is no file behind one and
     --- nothing to require by that name, so it has no source and no declarations.
@@ -2278,6 +2282,7 @@ local function publishedItems(stat: any, publisher: string, items: {any}): nil
             kind = "variable",
             signature = "const " .. name.text .. " = " .. value,
             aliasSource = value,
+            publishedFrom = source,
             doc = parseDoc({}),
             path = publisher .. "." .. name.text,
             line = name.line,
@@ -2296,7 +2301,7 @@ end
 local function preludeContract(path: string?): string?
     local file = "/" .. normalize(path or "")
 
-    return preludeContracts.modules[file] or preludeContracts.modules[file:match("/vm(/prelude/[^/]+)$") or ""]
+    return preludecontracts.modules[file] or preludecontracts.modules[file:match("/vm(/prelude/[^/]+)$") or ""]
 end
 
 export function extract(source: string, path: string?, name: string, opts: Options?): Module?, {LexError}, {Module}?
@@ -2315,6 +2320,7 @@ export function extract(source: string, path: string?, name: string, opts: Optio
         imports = {},
         moduleLocal = cst.exportedLocal(parsed.root) or cst.returnedLocal(parsed.root),
         importedMembers = {},
+        internalNames = {},
     }
     for _, block in ipairs(parsed.root.blocks or {}) do
         for _, stat in ipairs(block.stats or {}) do
@@ -2369,7 +2375,7 @@ export function extract(source: string, path: string?, name: string, opts: Optio
     local contractModule = preludeContract(path) or cst.declaredModule(parsed.root, name)
     local namespaceContract = contractModule ~= nil
         and result.moduleLocal ~= nil
-        and preludeContracts.records[contractModule] == result.moduleLocal
+        and preludecontracts.records[contractModule] == result.moduleLocal
     local extraModules = {}
     local declaredTypes: {[string]: boolean} = {}
     local hiddenMembers: {[string]: boolean} = {}
@@ -2395,6 +2401,16 @@ export function extract(source: string, path: string?, name: string, opts: Optio
                 publishedItems(stat, name, result.items)
             end
             local info = parseDoc(docLines(stat))
+            if info.tags.internal then
+                local declaration: any = stat
+                while declaration.kind == "pragmaStmt" or declaration.kind == "exportStmt" do
+                    declaration = declaration.stat
+                end
+                local declared = declaration and (declaration.name or declaration.names and declaration.names[1])
+                if declared and declared.text then
+                    result.internalNames[declared.text] = true
+                end
+            end
             if info.tags.module then
                 result.text = type(info.tags.module) == "string" and info.tags.module or info.text
             end

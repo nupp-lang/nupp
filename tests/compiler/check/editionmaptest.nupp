@@ -3,8 +3,9 @@ Edition 2's `Map<K, V>` and `HashMap<K, V>` as a program uses them: named with n
 imported, built from a keyed literal, nil for a missing key, in the order keys were
 added, and hashed by a key's own `__hash`.
 ]]
+import assert
+
 local loader: any = require
-local test = require("assert")
 
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
@@ -40,13 +41,13 @@ local function run(source: string, typed: boolean): any
 end
 
 local function answers(source: string, expected: any): nil
-    test.eq(run(source, false), expected)
-    test.eq(run(source, true), expected, "typed")
+    assert.eq(run(source, false), expected)
+    assert.eq(run(source, true), expected, "typed")
 end
 
 local function raises(source: string, needle: string): nil
     for _, typed in ipairs({false, true}) do
-        test.raises(
+        assert.raises(
             function(): any
                 return run(source, typed)
             end,
@@ -219,22 +220,22 @@ function M.keysThatAreEqualAreOneKeyWhateverTheirKind(): nil
         put(true, "yes")
         put(-0.0, "zero")
         put("1", "text")
-        test.eq(get(1.0), "one")
-        test.eq(get(math.maxinteger), "most")
-        test.eq(get(0.5), "half")
-        test.eq(get(true), "yes")
-        test.eq(get(0), "zero")
-        test.eq(get("1"), "text")
+        assert.eq(get(1.0), "one")
+        assert.eq(get(math.maxinteger), "most")
+        assert.eq(get(0.5), "half")
+        assert.eq(get(true), "yes")
+        assert.eq(get(0), "zero")
+        assert.eq(get("1"), "text")
         for _, key in ipairs({2, math.mininteger, 0.25, false, 1 / 0, -1, "0"} as {any}) do
-            test.eq(get(key), nil)
+            assert.eq(get(key), nil)
         end
         put(1.0, "uno")
         put(1 / 0, "huge")
-        test.eq(entries.take(slots, math.maxinteger), "most")
-        test.eq(get(1), "uno")
-        test.eq(get(1 / 0), "huge")
-        test.eq(get(math.maxinteger), nil)
-        test.eq(slots.count, more + 6)
+        assert.eq(entries.take(slots, math.maxinteger), "most")
+        assert.eq(get(1), "uno")
+        assert.eq(get(1 / 0), "huge")
+        assert.eq(get(math.maxinteger), nil)
+        assert.eq(slots.count, more + 6)
     end
 end
 
@@ -270,7 +271,7 @@ function M.aMapAgreesWithAPlainTable(): nil
             for step = 1, 1000 do
                 local one = key(math.random(range))
                 if math.random(5) <= 2 then
-                    test.eq(entries.take(slots, one), held[one])
+                    assert.eq(entries.take(slots, one), held[one])
                     for at, other in ipairs(order) do
                         if other == one then
                             table.remove(order, at)
@@ -287,16 +288,16 @@ function M.aMapAgreesWithAPlainTable(): nil
                 end
                 local probe = key(math.random(range))
                 local at = entries.place(slots, probe)
-                test.eq(at and slots.values[at], held[probe])
+                assert.eq(at and slots.values[at], held[probe])
             end
             local at: any = entries.following(slots, 0, slots.used)
             local count: integer = 0
             while at ~= nil do
                 count = count + 1
-                test.eq(slots.keys[at], order[count])
+                assert.eq(slots.keys[at], order[count])
                 at = entries.following(slots, at, slots.used)
             end
-            test.eq(count, #order)
+            assert.eq(count, #order)
         end
     end
 end

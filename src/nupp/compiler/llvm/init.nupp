@@ -14,15 +14,14 @@ and clang's functions take C's. So each instruction a function can be entered at
 piece that loads which one it is, and goes on where the function's pieces share the
 rest.
 ]]
-
-const flatgraph = require("nupp.compiler.llvm.flatgraph")
-const modules = require("nupp.compiler.llvm.module")
-const encoding = require("nupp.core.optimize.encoding")
-const phases = require("nupp.core.optimize.phases")
-const section = require("nupp.core.native.section")
-const {type Function, type Image, type Lowering, type Output, type Windows} = require("nupp.core.lowering")
-const {type Module} = require("nupp.compiler.llvm.module")
-const {type Target} = require("nupp.core.native.section")
+import nupp.compiler.llvm.flatgraph
+import nupp.core.optimize.encoding
+import nupp.core.optimize.phases
+import nupp.core.native.section
+import nupp.compiler.llvm.module
+import nupp.core.lowering.{Function, Image, Lowering, Output, Windows}
+import nupp.compiler.llvm.module.{Module}
+import nupp.core.native.section.{Target}
 
 --- A function written for clang. It is plain data, so it can be kept from one build to
 --- the next.
@@ -92,7 +91,7 @@ end
 
 local function lower(fn: Function): Written
     local started = phases.now()
-    local file = modules.new()
+    local file = module.new()
     flatgraph.add(
         {module = file, symbolOf = symbolOf, linkage = fn.machine == ARM64 and "hidden" or X64_LINKAGE},
         fn.graph,
@@ -111,18 +110,18 @@ end
 
 -- The functions `ids`, in order, as one file for clang.
 local function fileOf(functions: {[integer]: Written}, ids: {integer}): string
-    local file: Module = modules.new()
+    local file: Module = module.new()
     for _, id in ipairs(ids) do
         local written = functions[id] as Written
         for _, symbol in ipairs(written.called) do
-            modules.declare(file, symbol, written.declared[symbol] as string)
+            module.declare(file, symbol, written.declared[symbol] as string)
         end
         local name = UNNAMED .. id
         local text = written.text:gsub("@" .. UNNAMED .. "%(", "@" .. name .. "(", 1)
-        modules.define(file, name, text)
+        module.define(file, name, text)
     end
 
-    return modules.text(file)
+    return module.text(file)
 end
 
 -- The pieces that enter function `id`.

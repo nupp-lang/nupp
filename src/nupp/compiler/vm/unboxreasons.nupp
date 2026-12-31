@@ -6,9 +6,8 @@ instruction raises the error of the operation that reads it first: a comparison 
 nil, say, rather than arithmetic on one. `nupp.runtime.core.guestops.refuseNumber`
 reads the reason and words the error.
 ]]
-
-local coretyping = require("nupp.compiler.vm.coretyping")
-local corelibrary = require("nupp.compiler.vm.corelibrary")
+import nupp.compiler.vm.coretyping
+import nupp.compiler.vm.corelibrary
 
 --- Arithmetic on the value.
 export const ARITHMETIC = 0

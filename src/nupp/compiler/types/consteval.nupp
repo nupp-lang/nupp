@@ -1,13 +1,12 @@
 --[[Closed compile-time value domains used by generic binders and type terms.]]
-
-local T = require("nupp.compiler.types")
-local cst = require("nupp.compiler.syntax.cst")
-local lexer = require("nupp.compiler.syntax.lexer")
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.lexer
+import nupp.compiler.types
 
 local MAX_EXACT = 9007199254740991
 
-export type Bindings = {[T.ConstVar]: T.ConstTerm}
-export type Lookup = function(name: string): T.ConstTerm?
+export type Bindings = {[types.ConstVar]: types.ConstTerm}
+export type Lookup = function(name: string): types.ConstTerm?
 
 local function integer(text: string): integer?
     -- Separators are source syntax. Lua's numeric parser does not admit them, so
@@ -20,14 +19,14 @@ local function integer(text: string): integer?
     return value as integer
 end
 
-export function fromType(t: T.Type): T.ConstTerm?
+export function fromType(t: types.Type): types.ConstTerm?
     if t.tag == "literal" then
-        if t.base == T.string then
-            return T.constLiteral("string", t.constant as string)
-        elseif t.base == T.boolean then
-            return T.constLiteral("boolean", t.constant as boolean)
-        elseif t.base == T.integer then
-            return T.constLiteral("integer", t.constant as integer)
+        if t.base == types.string then
+            return types.constLiteral("string", t.constant as string)
+        elseif t.base == types.boolean then
+            return types.constLiteral("boolean", t.constant as boolean)
+        elseif t.base == types.integer then
+            return types.constLiteral("integer", t.constant as integer)
         end
     elseif t.tag == "neutral" and t.op == "singleton" then
         return t.constTerm
@@ -36,19 +35,21 @@ export function fromType(t: T.Type): T.ConstTerm?
     return nil
 end
 
-export function singleton(term: T.ConstTerm): T.Type
+export function singleton(term: types.ConstTerm): types.Type
     -- A function term has no literal type to stand for it. Its value is the key of a
     -- declaration rather than a string anyone wrote, and giving it a string literal
     -- type would let it be compared against one. It stays a neutral singleton.
     if term.tag == "constLiteral" and term.domain ~= "function" then
-        local base = term.domain == "string" and T.string or term.domain == "boolean" and T.boolean or T.integer
-        return T.literal(term.value, base)
+        local base = term.domain == "string" and types.string
+            or term.domain == "boolean" and types.boolean
+            or types.integer
+        return types.literal(term.value, base)
     end
 
-    return T.neutral("singleton", nil, nil, nil, nil, nil, nil, nil, term)
+    return types.neutral("singleton", nil, nil, nil, nil, nil, nil, nil, term)
 end
 
-export function parse(node: cst.Node?, lookup: Lookup): T.ConstTerm?, string?
+export function parse(node: cst.Node?, lookup: Lookup): types.ConstTerm?, string?
     if not node then
         return nil, "const expression expected"
     end
@@ -57,12 +58,12 @@ export function parse(node: cst.Node?, lookup: Lookup): T.ConstTerm?, string?
         if not value then
             return nil, "const integer must be exactly representable"
         end
-        return T.constLiteral("integer", value), nil
+        return types.constLiteral("integer", value), nil
     elseif node.kind == "string" then
         local text = node.token and node.token.text or "''"
-        return T.constLiteral("string", lexer.stringValue(text) or text:sub(2, -2))
+        return types.constLiteral("string", lexer.stringValue(text) or text:sub(2, -2))
     elseif node.kind == "trueExpr" or node.kind == "falseExpr" then
-        return T.constLiteral("boolean", node.kind == "trueExpr")
+        return types.constLiteral("boolean", node.kind == "trueExpr")
     elseif node.kind == "name" and node.token then
         local found = lookup(node.token.text)
         return found, found and nil or ("%q is not a compile-time-known value"):format(node.token.text)
@@ -73,7 +74,7 @@ export function parse(node: cst.Node?, lookup: Lookup): T.ConstTerm?, string?
         if not operand then
             return nil, err
         end
-        return T.constOp(node.op.kind, {operand})
+        return types.constOp(node.op.kind, {operand})
     elseif node.kind == "binop" and node.op then
         local allowed = {
             ["+"] = true,
@@ -99,7 +100,7 @@ export function parse(node: cst.Node?, lookup: Lookup): T.ConstTerm?, string?
         if not right then
             return nil, rightErr
         end
-        return T.constOp(node.op.kind, {left, right})
+        return types.constOp(node.op.kind, {left, right})
     end
 
     return nil, "expression is not admitted in a const generic argument"
@@ -112,7 +113,7 @@ local function checkedInteger(value: number): integer?, string?
     return value as integer
 end
 
-export function reduce(term: T.ConstTerm, bindings: Bindings?): T.ConstTerm, string?
+export function reduce(term: types.ConstTerm, bindings: Bindings?): types.ConstTerm, string?
     if term.tag == "constLiteral" then
         return term
     end
@@ -135,21 +136,21 @@ export function reduce(term: T.ConstTerm, bindings: Bindings?): T.ConstTerm, str
         end
     end
     if not closed then
-        return T.constOp(term.operation, operands), nil
+        return types.constOp(term.operation, operands), nil
     end
-    local left = operands[1] as T.ConstLiteral
-    local right = operands[2] as T.ConstLiteral
+    local left = operands[1] as types.ConstLiteral
+    local right = operands[2] as types.ConstLiteral
     local op = term.operation
     if #operands == 1 then
         if left.domain ~= "integer" then
             return term, "unary const arithmetic requires integer"
         end
         local value, err = checkedInteger(op == "-" and -(left.value as integer) or left.value as integer)
-        return value and T.constLiteral("integer", value) or term, err
+        return value and types.constLiteral("integer", value) or term, err
     end
     if op == "==" or op == "~=" then
         local equal = left.domain == right.domain and left.value == right.value
-        return T.constLiteral("boolean", op == "==" and equal or not equal)
+        return types.constLiteral("boolean", op == "==" and equal or not equal)
     end
     if op == "<" or op == "<=" or op == ">" or op == ">=" then
         if left.domain ~= right.domain then
@@ -166,7 +167,7 @@ export function reduce(term: T.ConstTerm, bindings: Bindings?): T.ConstTerm, str
             local a, b = left.value as string, right.value as string
             value = op == "<" and a < b or op == "<=" and a <= b or op == ">" and a > b or a >= b
         end
-        return T.constLiteral("boolean", value)
+        return types.constLiteral("boolean", value)
     end
     if left.domain ~= "integer" or right.domain ~= "integer" then
         return term, "const arithmetic requires integer operands"
@@ -182,5 +183,5 @@ export function reduce(term: T.ConstTerm, bindings: Bindings?): T.ConstTerm, str
         or a % b
     local value, err = checkedInteger(raw)
 
-    return value and T.constLiteral("integer", value) or term, err
+    return value and types.constLiteral("integer", value) or term, err
 end

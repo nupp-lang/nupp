@@ -31,13 +31,13 @@
 --   makes no call, require or closure.
 --
 -- `check` answers nil, or why the piece is refused.
-local corepiece = require("nupp.compiler.vm.corepiece")
-local bytecode = require("nupp.compiler.vm.corebytecode")
-local schema = require("nupp.compiler.vm.coregraphschema")
-const extents = require("nupp.compiler.vm.coregraphextent")
-const typedentries = require("nupp.compiler.vm.typedentries")
+import nupp.compiler.vm.corepiece
+import nupp.compiler.vm.typedentries
+import nupp.compiler.vm.corebytecode
+import nupp.compiler.vm.coregraphschema
+import nupp.compiler.vm.coregraphextent
 
-local absent = schema.describe(corepiece.VERSION).absent as integer
+local absent = coregraphschema.describe(corepiece.VERSION).absent as integer
 -- An encoded instruction's bytes.
 const INSTRUCTION_BYTES = 16
 -- The most parameters a signature takes (guestcatalog).
@@ -46,11 +46,11 @@ const PARAMETERS = 63
 const KINDS: {[string]: boolean} = {boolean = true, ["nil"] = true, number = true, value = true}
 
 local function opcode(name: string): integer
-    return bytecode.describe(name).id as integer
+    return corebytecode.describe(name).id as integer
 end
 
 local NEW_CLOSURE, GET_UPVAL, REQUIRE = opcode("NewClosure"), opcode("GetUpval"), opcode("Require")
-local relocated = bytecode.functionOperands()
+local relocated = corebytecode.functionOperands()
 -- The instructions a call record names.
 const CALLS: {[integer]: boolean} = {}
 for _, name in ipairs({"CallK", "CallV", "PCall", "CALLT", "CALL", "CALLIMPORT", "CALLF", "CALLI"}) do
@@ -130,7 +130,7 @@ local function owners(piece: any): nil
             need(index(owner.parent, at - 1), "a function is not nested in an owner before it")
             need(signature.kind == "callable", "a function is an initializer")
             need(entered(owner.entry), "an owner's typed entry is malformed")
-            need(owner.captures >= 0 and owner.captures <= bytecode.CLOSURE_CAPTURES, "too many captures")
+            need(owner.captures >= 0 and owner.captures <= corebytecode.CLOSURE_CAPTURES, "too many captures")
         end
     end
 end
@@ -252,10 +252,10 @@ local function resumptions(fn: any, size: integer): nil
             index(call.argumentBase, frame)
             and index(call.argumentBase + call.argumentCount, frame)
             and index(call.argumentBase + call.wanted, frame)
-            and call.argumentCount <= bytecode.CALL_ARGUMENTS
+            and call.argumentCount <= corebytecode.CALL_ARGUMENTS
             and call.wanted >= 1
-            and call.wanted <= bytecode.CALL_RESULTS
-            and (not call.spread or call.argumentBase + bytecode.CALL_WINDOW <= frame)
+            and call.wanted <= corebytecode.CALL_RESULTS
+            and (not call.spread or call.argumentBase + corebytecode.CALL_WINDOW <= frame)
             and call.resultSlot == call.argumentBase + 1,
             "a call's window is past its frame"
         )
@@ -284,7 +284,7 @@ local function code(piece: any, position: integer, at: integer, calls: integer):
     local named: integer, replaced: integer = 0, 0
     for _, call in ipairs(fn.calls) do
         need(math.type(call.contract) == "integer", "a call names no contract")
-        if call.contract == extents.RELEASE then
+        if call.contract == coregraphextent.RELEASE then
             need(
                 fn.typed ~= nil
                 and index(call.target, #piece.owners)
@@ -294,7 +294,7 @@ local function code(piece: any, position: integer, at: integer, calls: integer):
             )
             continue
         end
-        if call.contract == extents.REPLACED then
+        if call.contract == coregraphextent.REPLACED then
             need(
                 position > #piece.owners and call.target == absent and call.signature == owner.signature,
                 "only a version calls what replaced its generic"
@@ -364,7 +364,7 @@ local function code(piece: any, position: integer, at: integer, calls: integer):
         elseif op == GET_UPVAL then
             local capture = word(fn.code, base + 4, 4)
             need(
-                capture < owner.captures or capture == bytecode.OWN_CLOSURE and owner.captures > 0,
+                capture < owner.captures or capture == corebytecode.OWN_CLOSURE and owner.captures > 0,
                 "an upvalue read is past its owner's captures"
             )
         end

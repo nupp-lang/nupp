@@ -1,7 +1,6 @@
 -- The owned backend's textual IR reader (nupp.compiler.backend.reader).
-
-local reader = require("nupp.compiler.backend.reader")
-local ir = require("nupp.compiler.backend.ir")
+import nupp.compiler.backend.reader
+import nupp.compiler.backend.ir
 
 local function constant(kind: string, text: string): integer
     local functions = reader.read(

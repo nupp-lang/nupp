@@ -106,7 +106,7 @@ async function main() {
         NUPP_WGPU_ABI: abi,
     };
     start = performance.now();
-    const result = run('sh', ['bin/nupp', 'run', '.github/scripts/wgpu-conformance.lua'], { env: environment });
+    const result = run('sh', ['bin/nupp', 'run', '.github/scripts/wgpu-conformance.nupp'], { env: environment });
     times.conformanceMs = performance.now() - start;
     const summary = {
         schemaVersion: 1,

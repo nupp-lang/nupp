@@ -17,23 +17,23 @@
 -- module names are unique and the entry initializes last; that what a piece read of
 -- another module's initializer result holds; and the program's resource bounds,
 -- instance budget and frame depth (`coregraphextent.bound`).
-local metatable = require("nupp.internal.metatable")
-local executable = require("nupp.compiler.vm.coregraphexecutable")
-local bytecode = require("nupp.compiler.vm.corebytecode")
-local schema = require("nupp.compiler.vm.coregraphschema")
-local contracts = require("nupp.compiler.vm.coregraphcontracts")
-local corepiece = require("nupp.compiler.vm.corepiece")
-const genericversions = require("nupp.compiler.vm.genericversions")
-local budget = require("nupp.compiler.vm.coregraphbudget")
-local imagebytes = require("nupp.compiler.vm.imagebytes")
-const extents = require("nupp.compiler.vm.coregraphextent")
-const sections = require("nupp.compiler.vm.typedsections")
-local bounds = schema.limits()
+import nupp.compiler.vm.corepiece
+import nupp.compiler.vm.genericversions
+import nupp.compiler.vm.imagebytes
+import nupp.compiler.vm.coregraphexecutable
+import nupp.compiler.vm.corebytecode
+import nupp.compiler.vm.coregraphschema
+import nupp.compiler.vm.coregraphcontracts
+import nupp.compiler.vm.coregraphbudget
+import nupp.compiler.vm.coregraphextent
+import nupp.compiler.vm.typedsections
+
+local bounds = coregraphschema.limits()
 -- An encoded instruction's bytes.
 const INSTRUCTION_BYTES = 16
 -- The semantic items a whole program's contract has that a piece's lacks.
 const CONTRACT_CALLSITE_ITEMS = 2
-local relocationOperands = bytecode.functionOperands()
+local relocationOperands = corebytecode.functionOperands()
 
 local function need(ok: any, message: string): any
     if not ok then
@@ -95,7 +95,7 @@ local function resolve(pieces: {any}, byName: {[string]: integer}, places: {{int
         for _, symbol in ipairs(piece.symbols) do
             if symbol.kind == "version" then
                 -- `keepVersions` gives it one, when the program keeps it.
-                ids[#ids + 1] = schema.describe(corepiece.VERSION).absent as integer
+                ids[#ids + 1] = coregraphschema.describe(corepiece.VERSION).absent as integer
                 continue
             end
             local target = need(
@@ -110,8 +110,8 @@ local function resolve(pieces: {any}, byName: {[string]: integer}, places: {{int
                     ) .. " of " .. symbol.module .. " named by " .. piece.module.name .. " is missing"
                 ) as integer
                 local other = pieces[target]
-                local expected = contracts.signatureKey(piece.signatures[symbol.signature + 1])
-                local actual = contracts.signatureKey(other.signatures[other.owners[found + 1].signature + 1])
+                local expected = coregraphcontracts.signatureKey(piece.signatures[symbol.signature + 1])
+                local actual = coregraphcontracts.signatureKey(other.signatures[other.owners[found + 1].signature + 1])
                 need(
                     expected == actual,
                     "function "
@@ -304,7 +304,7 @@ local function interner(): (any, function(any): integer)
     local ids: {[string]: integer} = {}
 
     local function intern(signature: any): integer
-        local key = contracts.signatureKey(signature)
+        local key = coregraphcontracts.signatureKey(signature)
         local id = ids[key]
         if id == nil then
             id = #records
@@ -360,7 +360,7 @@ local function identified(held: any, digests: {[string]: string}): any
     end
     local placed = shallow(held)
     placed.pool = pool
-    sections.identify(placed as sections.Sections, digests)
+    typedsections.identify(placed as typedsections.Sections, digests)
 
     return placed
 end
@@ -435,7 +435,7 @@ end
 export function link(pieces: {any}, entry: string, pathBudget: function(integer)?): any
     local count = #pieces
     need(count > 0 and count <= bounds.modules, "program module budget exceeded")
-    local definition = schema.describe(corepiece.VERSION)
+    local definition = coregraphschema.describe(corepiece.VERSION)
     local absent = definition.absent as integer
     local byName: {[string]: integer} = {}
     local items, bytes = 0, 0
@@ -593,7 +593,7 @@ export function link(pieces: {any}, entry: string, pathBudget: function(integer)
     -- The semantic tree budget holds the whole program's tables to it: the
     -- pieces', and what only the program has, its schema and module table and
     -- the callsite each contract carries (a key and its value).
-    local shared = budget.measure({schema = definition, entry = count - 1, modules = modules})
+    local shared = coregraphbudget.measure({schema = definition, entry = count - 1, modules = modules})
     items += shared.items + CONTRACT_CALLSITE_ITEMS * first
     bytes += shared.bytes
     need(items <= bounds.treeitems, "semantic expansion limit exceeded")
@@ -612,10 +612,10 @@ export function link(pieces: {any}, entry: string, pathBudget: function(integer)
     }
 
     local callOrigins = moved and origins or nil
-    local linked = executable.fromLinked(
+    local linked = coregraphexecutable.fromLinked(
         tables,
         functions,
-        diagnosed and extents.renumbered(diagnostics, callOrigins) or nil,
+        diagnosed and coregraphextent.renumbered(diagnostics, callOrigins) or nil,
         callOrigins
     )
 

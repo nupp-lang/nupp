@@ -7,28 +7,28 @@ fills in as it starts (nupp.runtime.core.nativeprogram), and what nothing writes
 of its strings, the layouts of its objects, a table for each method that is called through
 an interface, and the code that goes on from each function's points.
 ]]
+import nupp.core.programparts
+import nupp.core.programtext
+import nupp.compiler.backend.reader
+import nupp.core.lowering.own.typed.shapes
+import nupp.core.ownershipgroups
+import nupp.core.nativemembers
+import nupp.runtime.core.nativestate
+import nupp.core.ir.errors
+import nupp.runtime.core.failure
+import nupp.runtime.core.context
+import nupp.runtime.vm.values
+import nupp.core.lowering.own.typed.unit
+import nupp.compiler.backend.ir
+import nupp.runtime.core.programdata
+import nupp.core.ir.module
+import nupp.core.ir.layout
+import nupp.core.programparts.{Found}
+import nupp.core.lowering.own.typed.unit.{Constant, Lowered}
+import nupp.core.lowering.own.typed.shapes.{Table}
+import nupp.core.ir.module.{Module}
 
-const lowering = require("nupp.core.lowering.own.typed.unit")
-const machine = require("nupp.compiler.backend.ir")
-const programparts = require("nupp.core.programparts")
-const programtext = require("nupp.core.programtext")
-const reader = require("nupp.compiler.backend.reader")
-const shapes = require("nupp.core.lowering.own.typed.shapes")
-const start = require("nupp.runtime.core.programdata")
-const ownershipgroups = require("nupp.core.ownershipgroups")
-const nativemembers = require("nupp.core.nativemembers")
-const nativestate = require("nupp.runtime.core.nativestate")
-const modules = require("nupp.core.ir.module")
-const layouts = require("nupp.core.ir.layout")
-const errors = require("nupp.core.ir.errors")
-const failure = require("nupp.runtime.core.failure")
-const context = require("nupp.runtime.core.context")
 const units = require("nupp.core.ir.unit")
-const values = require("nupp.runtime.vm.values")
-const {type Found} = require("nupp.core.programparts")
-const {type Constant, type Lowered} = require("nupp.core.lowering.own.typed.unit")
-const {type Table} = require("nupp.core.lowering.own.typed.shapes")
-const {type Module} = require("nupp.core.ir.module")
 
 const WORD_BYTES = 8
 
@@ -142,7 +142,7 @@ end
 -- The function that goes on with a frame: into the frame's function, which the table at
 -- place `at` of the constants has, and which looks for what it goes on with where this
 -- leaves that. Its own parameters mean nothing then.
-local function entering(at: integer): machine.Function
+local function entering(at: integer): ir.Function
     return reader.read(
         (
             [[
@@ -180,7 +180,7 @@ end
 -- The function that calls the object it is given with a pack: through the adapter that
 -- the table at place `at` of the constants has for the object's layout, whose number is
 -- in the upper half of the header's second word.
-local function calling(at: integer): machine.Function
+local function calling(at: integer): ir.Function
     return reader.read(
         (
             [[
@@ -207,16 +207,16 @@ end
 
 -- Has the calls in `f` as Nupp's own code makes them. The reader takes a function
 -- outside the text for one of C's.
-local function internal(f: machine.Function): machine.Function
+local function internal(f: ir.Function): ir.Function
     for _, signature in ipairs(f.signatures) do
-        signature.convention = machine.INTERNAL
+        signature.convention = ir.INTERNAL
     end
 
     return f
 end
 
 -- The function that calls `RESUME` for it.
-local function again(): machine.Function
+local function again(): ir.Function
     return internal(
         reader.read(
             (
@@ -236,7 +236,7 @@ end
 
 -- The function that starts the program: it calls `name`, which has no parameters and no
 -- results, and leaves its status in the context.
-local function starting(name: string): machine.Function
+local function starting(name: string): ir.Function
     return internal(
         reader.read(
             (
@@ -337,8 +337,8 @@ end
 -- The table of the types that have method `member`, in their order.
 local function methodsOf(d: Data, member: string, at: integer): string
     local found: {units.Method} = {}
-    for id = 0, modules.count(d.m, layouts.METHODS) - 1 do
-        local method = modules.method(d.m, id)
+    for id = 0, module.count(d.m, layout.METHODS) - 1 do
+        local method = module.method(d.m, id)
         if method.member == member then
             found[#found + 1] = method
         end
@@ -366,18 +366,18 @@ local function constantOf(d: Data, constant: Constant, at: integer): integer | s
         case "string" -> do
             local label = d.symbol("text") .. "_" .. at
             addText(d, label, bytes(key .. "\0"))
-            addEntry(d, start.STRING, at, label, #key)
+            addEntry(d, programdata.STRING, at, label, #key)
             yield 0
         end
         case "function" -> do
-            addEntry(d, start.FUNCTION, at, closureOf(d, key, at), 0)
+            addEntry(d, programdata.FUNCTION, at, closureOf(d, key, at), 0)
             yield 0
         end
         case "module" -> do
             d.layouts[#d.layouts + 1] = d.whole.storage
-            addEntry(d, start.OBJECT, at, #d.layouts, 0)
+            addEntry(d, programdata.OBJECT, at, #d.layouts, 0)
             for _, offset in ipairs(d.whole.storage.dynamic) do
-                addEntry(d, start.WORD, at, offset, values.NIL as integer)
+                addEntry(d, programdata.WORD, at, offset, values.NIL as integer)
             end
             yield 0
         end
@@ -392,9 +392,9 @@ end
 -- The lines of the source by number, as `nativestate.locate` takes them.
 local function linesOf(d: Data): string
     local files: {[string]: string}, count = {}, 0
-    local words: {integer | string} = {modules.count(d.m, layouts.SOURCES)}
+    local words: {integer | string} = {module.count(d.m, layout.SOURCES)}
     for place = 1, words[1] as integer do
-        local source = modules.source(d.m, place) as units.Source
+        local source = module.source(d.m, place) as units.Source
         local file = units.shown(source.file)
         local label = files[file]
         if label == nil then
@@ -438,7 +438,7 @@ local function dataText(d: Data, target: string): string
     for place, name in pairs(described.names) do
         local label = d.symbol("name") .. "_" .. place
         addText(d, label, bytes(name .. "\0"))
-        addEntry(d, start.NAME, #d.run + place - 1, label, #name)
+        addEntry(d, programdata.NAME, #d.run + place - 1, label, #name)
     end
     local description: {
         integer | string
@@ -482,7 +482,7 @@ export type Source = {
     --- nupp.core.programtext has them.
     modules: {any},
     roots: {{string}},
-    code: {machine.Function},
+    code: {ir.Function},
     entries: {string},
 
     --- Whether a store fails that may close a cycle of owners. Such stores are only
@@ -531,8 +531,8 @@ local function none(_: integer): boolean
 end
 
 -- The module of `source` to be lowered, all of it or the functions that are `mine`.
-local function begun(source: Source, mine: (function(id: integer): boolean)?, first: integer): lowering.Begun
-    return lowering.begin(
+local function begun(source: Source, mine: (function(id: integer): boolean)?, first: integer): unit.Begun
+    return unit.begin(
         source.module,
         nativestate.RESULTS as integer,
         context.SERVICE_SCOPE as integer,
@@ -545,17 +545,17 @@ local function begun(source: Source, mine: (function(id: integer): boolean)?, fi
 end
 
 -- Writes the functions of `b` that are `mine`, and answers what they ask of the rest.
-local function functions(b: lowering.Begun, text: programtext.Writer, mine: (function(id: integer): boolean)?): Found
+local function functions(b: unit.Begun, text: programtext.Writer, mine: (function(id: integer): boolean)?): Found
     local whole = b.lowered
     local found: Found = {constants = whole.constants, called = {}, goesOn = {}}
     local called: {[string]: boolean} = {}
     for id in ipairs(b.views) do
         if mine == nil or mine(id) then
-            local fine, problem = pcall(lowering.add, b, id)
+            local fine, problem = pcall(unit.add, b, id)
             if not fine then
                 error(b.views[id].name .. ": " .. tostring(problem), 0)
             end
-            local f = whole.functions[id] as machine.Function
+            local f = whole.functions[id] as ir.Function
             whole.functions[id] = nil
             for _, name in ipairs(f.importNames) do
                 if not called[name] then
@@ -609,7 +609,7 @@ local function constantsOf(d: Data, found: {Found}): nil
             local place, name = first + offset - 1, constant.kind .. " " .. constant.key
             local before = known[name]
             if before ~= nil and MADE[constant.kind] then
-                addEntry(d, start.SAME, place, before, 0)
+                addEntry(d, programdata.SAME, place, before, 0)
                 d.run[place + 1] = 0
             else
                 known[name] = place
@@ -632,7 +632,7 @@ export function emit(
     write: function(text: string): nil
 ): integer
     local m = source.module
-    local errors_, packs = modules.typeNamed(m, "error"), modules.typeNamed(m, "pack")
+    local errors_, packs = module.typeNamed(m, "error"), module.typeNamed(m, "pack")
     local text = programtext.open(target, mode, cacheDirectory, write)
     local found = source.found
     local b = begun(source, found ~= nil and none or nil, 0)
@@ -656,7 +656,7 @@ export function emit(
         end
     end
 
-    local function add(f: machine.Function): nil
+    local function add(f: ir.Function): nil
         own[f.name] = true
         for _, name in ipairs(f.importNames) do
             called[name] = true
@@ -678,7 +678,7 @@ export function emit(
         symbol = function(name: string): string
             return programtext.symbolOf(name, target)
         end,
-        cycles = source.refuses and 0 or start.COUNTING as integer
+        cycles = source.refuses and 0 or programdata.COUNTING as integer
     )
     constantsOf(d, found as {Found})
     local entered: {integer | string} = {}

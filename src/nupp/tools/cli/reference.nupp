@@ -10,10 +10,13 @@ Three renderings of one document. `markdown` is the document; `skill` wraps it i
 the frontmatter an agent harness loads it by; `json` hands over the chapters and
 sections themselves, for a consumer that would rather render its own.
 ]]
+import nupp.tools.cli.report
+import nupp.tools.reference
+import io.cli
+import nupp.tools.cli.error
+import nupp.compiler.fs
 
-local usageError = require("nupp.tools.cli.error").forCommand("reference")
-local cliModule = require("io.cli")
-local report = require("nupp.tools.cli.report")
+local usageError = error.forCommand("reference")
 
 local REPORT_SCHEMA = {
     type = "object",
@@ -57,7 +60,7 @@ local REPORT_SCHEMA = {
 --- command rather than a truncated file reported as success. A `--json` run that
 --- could not write its document says so in the one document stdout still gets.
 local function writeOutput(path: string, content: string, asJson: boolean?): integer
-    local wrote, err = require("nupp.compiler.fs").writeFile(path, content .. "\n")
+    local wrote, err = fs.writeFile(path, content .. "\n")
     if not wrote then
         if asJson then
             return report.failure(REPORT_SCHEMA, {
@@ -76,7 +79,6 @@ local function run(options: any): integer
     if options.chapter ~= nil then
         positional[1] = options.chapter
     end
-    local reference = require("nupp.tools.reference")
     if (options.skill and options.json) or (options.skill or options.json) and options.format ~= nil then
         return usageError("output format was specified more than once")
     end
@@ -255,7 +257,7 @@ end
 ---     nupp reference performance --format skill -o .agents/skills/nupp-performance/SKILL.md
 ---     nupp reference --format skill -o .agents/skills/nupp/SKILL.md
 @cli("reference")
-@derive(cliModule.command)
+@derive(cli.command)
 local record Reference
     --- Output format.
     @cli(value = "FORMAT", choices = {"markdown", "skill", "json"})
@@ -285,10 +287,10 @@ local record Reference
     --- Reference chapter to print.
     @cli(positional = "CHAPTER", choices = {"language", "cli", "performance", "all"})
     chapter: string?
+end
 
-    function run(self): integer
-        return run(self)
-    end
+function Reference.run(self): integer
+    return run(self)
 end
 
 function Reference.reportSchema(): any

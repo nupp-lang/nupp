@@ -1,16 +1,16 @@
-const native = require("nupp.runtime.vm.intrinsics")
-const arena = require("nupp.runtime.vm.arena")
-const heap = require("nupp.runtime.vm.heap")
-const collector = require("nupp.runtime.vm.collector")
-const values = require("nupp.runtime.vm.values")
-const strings = require("nupp.runtime.core.corestrings")
-const arithmetic = require("nupp.runtime.core.guestarith")
-const tables = require("nupp.runtime.core.coretables")
-const shared = require("nupp.runtime.core.sharedbacking")
-const pages = require("nupp.runtime.core.pagemappings")
-const storage = require("nupp.runtime.core.storage")
-const guestscope = require("nupp.runtime.core.guestscope")
-const scope = require("nupp.core.guestscopeunits")
+import nupp.runtime.vm.arena
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.collector
+import nupp.runtime.vm.values
+import nupp.runtime.core.storage
+import nupp.runtime.core.guestscope
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.corestrings
+import nupp.runtime.core.guestarith
+import nupp.runtime.core.coretables
+import nupp.runtime.core.sharedbacking
+import nupp.runtime.core.pagemappings
+import nupp.core.guestscopeunits
 
 const ARENA_BYTES: uint64 = 67108864ULL
 const MAXIMUM: uint64 = 0xffffffffffffffffULL
@@ -30,11 +30,11 @@ local function data(borrows a: arena.Arena*, count: uint64): uint64
         if raw == nil then
             error("long string units: no source")
         end
-        local base = native.address(raw)
+        local base = intrinsics.address(raw)
         local i: uint64 = 0ULL
         while i < count + 8ULL do
             -- Includes NUL bytes without depending on a terminator.
-            native.store8(native.pointer(base), native.index(i), i % 251ULL)
+            intrinsics.store8(intrinsics.pointer(base), intrinsics.index(i), i % 251ULL)
             i = i + 1ULL
         end
 
@@ -44,7 +44,7 @@ end
 
 local function finish(h: heap.Heap*): nil
     collector.fullCycle(h)
-    tables.drain(h)
+    coretables.drain(h)
     heap.destroy(h)
 end
 
@@ -58,61 +58,63 @@ export function representation(count: uint64): uint64
             h.automatic = false
             local input = data(a, count)
             local stats = measured as storage.CopyStats*
-            local first = strings.makecounted(h, input, count, stats)
-            local second = strings.makecounted(h, input, count, stats)
-            local o = native.pointer(first) as heap.Header*
-            wrong = wrong + miss(strings.length(first) == count and strings.equal(first, second))
-            wrong = wrong + miss(arithmetic.equal(values.TAG_OBJ | first, values.TAG_OBJ | second) == 1ULL)
-            wrong = wrong + miss(not strings.less(first, second, false) and strings.less(first, second, true))
+            local first = corestrings.makecounted(h, input, count, stats)
+            local second = corestrings.makecounted(h, input, count, stats)
+            local o = intrinsics.pointer(first) as heap.Header*
+            wrong = wrong + miss(corestrings.length(first) == count and corestrings.equal(first, second))
+            wrong = wrong + miss(guestarith.equal(values.TAG_OBJ | first, values.TAG_OBJ | second) == 1ULL)
+            wrong = wrong + miss(not corestrings.less(first, second, false) and corestrings.less(first, second, true))
             wrong = wrong + miss(
-                native.word(native.load8(native.pointer(strings.bytes(first)), native.index(count))) == 0ULL
+                intrinsics.word(
+                    intrinsics.load8(intrinsics.pointer(corestrings.bytes(first)), intrinsics.index(count))
+                ) == 0ULL
             )
             if count <= values.INTERN_LIMIT then
                 wrong = wrong + miss(first == second and stats.bytes == count)
                 wrong = wrong + miss(not heap.corestringexternal(o) and (o.flags as uint64) & heap.F_INTERNED ~= 0ULL)
-            elseif count <= strings.INLINE_LIMIT then
+            elseif count <= corestrings.INLINE_LIMIT then
                 -- Inline and uninterned, its hash prepared as it was made.
                 wrong = wrong + miss(first ~= second and stats.bytes == count * 2ULL)
                 wrong = wrong + miss(not heap.corestringexternal(o) and (o.flags as uint64) & heap.F_INTERNED == 0ULL)
                 wrong = wrong + miss(
-                    strings.bytes(first) == first + heap.HEADER_BYTES + native.sizeOf<heap.StringBody>()
+                    corestrings.bytes(first) == first + heap.HEADER_BYTES + intrinsics.sizeOf<heap.StringBody>()
                 )
-                local hash = native.load64(native.pointer(first + heap.HEADER_BYTES), 0)
-                wrong = wrong + miss(hash == native.load64(native.pointer(second + heap.HEADER_BYTES), 0))
-                strings.prepare(values.TAG_OBJ | first)
-                wrong = wrong + miss(hash == native.load64(native.pointer(first + heap.HEADER_BYTES), 0))
-                local shorter = strings.make(h, input, count - 1ULL)
-                wrong = wrong + miss(not strings.equal(first, shorter))
-                local changed = strings.make(h, input + 1ULL, count)
-                wrong = wrong + miss(not strings.equal(first, changed))
-                wrong = wrong + miss(arithmetic.equal(values.TAG_OBJ | first, values.TAG_OBJ | changed) == 0ULL)
+                local hash = intrinsics.load64(intrinsics.pointer(first + heap.HEADER_BYTES), 0)
+                wrong = wrong + miss(hash == intrinsics.load64(intrinsics.pointer(second + heap.HEADER_BYTES), 0))
+                corestrings.prepare(values.TAG_OBJ | first)
+                wrong = wrong + miss(hash == intrinsics.load64(intrinsics.pointer(first + heap.HEADER_BYTES), 0))
+                local shorter = corestrings.make(h, input, count - 1ULL)
+                wrong = wrong + miss(not corestrings.equal(first, shorter))
+                local changed = corestrings.make(h, input + 1ULL, count)
+                wrong = wrong + miss(not corestrings.equal(first, changed))
+                wrong = wrong + miss(guestarith.equal(values.TAG_OBJ | first, values.TAG_OBJ | changed) == 0ULL)
             else
                 wrong = wrong + miss(first ~= second and stats.bytes == count * 2ULL)
                 wrong = wrong + miss(heap.corestringexternal(o) and o.size as uint64 == heap.corestringextent())
                 local tail = heap.corestringtail(o)
                 wrong = wrong + miss(tail.hashReady == 0ULL and tail.offset == 0ULL and tail.ticket == 0ULL)
-                wrong = wrong + miss(tail.charge == pages.sharedextent(count + 1ULL))
-                local shorter = strings.make(h, input, count - 1ULL)
-                wrong = wrong + miss(not strings.equal(first, shorter) and tail.hashReady == 0ULL)
-                strings.prepare(values.TAG_OBJ | first)
-                local hash = native.load64(native.pointer(first + heap.HEADER_BYTES), 0)
+                wrong = wrong + miss(tail.charge == pagemappings.sharedextent(count + 1ULL))
+                local shorter = corestrings.make(h, input, count - 1ULL)
+                wrong = wrong + miss(not corestrings.equal(first, shorter) and tail.hashReady == 0ULL)
+                corestrings.prepare(values.TAG_OBJ | first)
+                local hash = intrinsics.load64(intrinsics.pointer(first + heap.HEADER_BYTES), 0)
                 wrong = wrong + miss(tail.hashReady == 1ULL)
-                strings.prepare(values.TAG_OBJ | first)
-                wrong = wrong + miss(hash == native.load64(native.pointer(first + heap.HEADER_BYTES), 0))
+                corestrings.prepare(values.TAG_OBJ | first)
+                wrong = wrong + miss(hash == intrinsics.load64(intrinsics.pointer(first + heap.HEADER_BYTES), 0))
                 -- A ready hash of zero is distinct from an unprepared hash.
-                native.store64(native.pointer(first + heap.HEADER_BYTES), 0, 0ULL)
-                strings.prepare(values.TAG_OBJ | first)
-                wrong = wrong + miss(native.load64(native.pointer(first + heap.HEADER_BYTES), 0) == 0ULL)
-                native.store64(native.pointer(first + heap.HEADER_BYTES), 0, hash)
-                strings.prepare(values.TAG_OBJ | second)
-                wrong = wrong + miss(strings.equal(first, second))
+                intrinsics.store64(intrinsics.pointer(first + heap.HEADER_BYTES), 0, 0ULL)
+                corestrings.prepare(values.TAG_OBJ | first)
+                wrong = wrong + miss(intrinsics.load64(intrinsics.pointer(first + heap.HEADER_BYTES), 0) == 0ULL)
+                intrinsics.store64(intrinsics.pointer(first + heap.HEADER_BYTES), 0, hash)
+                corestrings.prepare(values.TAG_OBJ | second)
+                wrong = wrong + miss(corestrings.equal(first, second))
                 -- Equal hashes do not establish equality for different bytes.
-                local changed = strings.make(h, input + 1ULL, count)
-                local different = native.pointer(changed) as heap.Header*
-                native.store64(native.pointer(changed + heap.HEADER_BYTES), 0, hash)
+                local changed = corestrings.make(h, input + 1ULL, count)
+                local different = intrinsics.pointer(changed) as heap.Header*
+                intrinsics.store64(intrinsics.pointer(changed + heap.HEADER_BYTES), 0, hash)
                 heap.corestringtail(different).hashReady = 1ULL
-                wrong = wrong + miss(not strings.equal(first, changed))
-                wrong = wrong + miss(arithmetic.equal(values.TAG_OBJ | first, values.TAG_OBJ | changed) == 0ULL)
+                wrong = wrong + miss(not corestrings.equal(first, changed))
+                wrong = wrong + miss(guestarith.equal(values.TAG_OBJ | first, values.TAG_OBJ | changed) == 0ULL)
             end
             finish(h)
         end
@@ -122,52 +124,54 @@ export function representation(count: uint64): uint64
 end
 
 export function sharing(count: uint64): uint64
-    local state = pages.Scope(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
+    local state = pagemappings.Scope(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
     local wrong: uint64 = 0ULL
     do
         local a = arena.open(ARENA_BYTES)
         @unsafe do
             local h = heap.create(a)
             h.automatic = false
-            local block = shared.create(count + 80ULL)
+            local block = sharedbacking.create(count + 80ULL)
             if block == nil then
                 error("long string units: no shared block")
             end
             local input = data(a, count + 80ULL)
             storage.copy(
-                native.address(shared.bytes(block)),
+                intrinsics.address(sharedbacking.bytes(block)),
                 input,
                 count + 80ULL,
-                native.pointer(0ULL) as storage.CopyStats*
+                intrinsics.pointer(0ULL) as storage.CopyStats*
             )
-            local mapped = shared.mapped(block)
-            local charge = mapped + pages.sharedextent(native.sizeOf<pages.RangeTicket>())
-            local first = strings.fromshared(h, block, 7ULL, count)
-            local second = strings.fromshared(h, block, 7ULL, count)
+            local mapped = sharedbacking.mapped(block)
+            local charge = mapped + pagemappings.sharedextent(intrinsics.sizeOf<pagemappings.RangeTicket>())
+            local first = corestrings.fromshared(h, block, 7ULL, count)
+            local second = corestrings.fromshared(h, block, 7ULL, count)
             wrong = wrong + miss(first ~= 0ULL and second ~= 0ULL and first ~= second)
-            wrong = wrong + miss(strings.equal(first, second) and pages.sharedreferences(block) == 3ULL)
-            wrong = wrong + miss(strings.bytes(first) == native.address(shared.bytes(block)) + 7ULL)
-            local firstHeader = native.pointer(first) as heap.Header*
+            wrong = wrong + miss(corestrings.equal(first, second) and pagemappings.sharedreferences(block) == 3ULL)
+            wrong = wrong + miss(corestrings.bytes(first) == intrinsics.address(sharedbacking.bytes(block)) + 7ULL)
+            local firstHeader = intrinsics.pointer(first) as heap.Header*
             wrong = wrong + miss(
                 heap.corestringtail(firstHeader).charge == charge and heap.corestringtail(firstHeader).ticket ~= 0ULL
             )
             wrong = wrong + miss(h.liveBytes == 2ULL * (heap.corestringextent() + charge))
-            wrong = wrong + miss(strings.fromshared(h, block, MAXIMUM, count) == 0ULL)
+            wrong = wrong + miss(corestrings.fromshared(h, block, MAXIMUM, count) == 0ULL)
             wrong = wrong + miss(
-                strings.fromshared(h, block, 1ULL, MAXIMUM) == 0ULL and pages.sharedreferences(block) == 3ULL
+                corestrings.fromshared(h, block, 1ULL, MAXIMUM) == 0ULL and pagemappings.sharedreferences(block) == 3ULL
             )
             -- Retain refusal leaves the caller's reference and an empty header.
-            wrong = wrong + miss(pages.sharedcompare(block, 3ULL, MAXIMUM) == 3ULL)
-            wrong = wrong + miss(strings.fromshared(h, block, 7ULL, count) == 0ULL)
-            wrong = wrong + miss(pages.sharedcompare(block, MAXIMUM, 3ULL) == MAXIMUM)
+            wrong = wrong + miss(pagemappings.sharedcompare(block, 3ULL, MAXIMUM) == 3ULL)
+            wrong = wrong + miss(corestrings.fromshared(h, block, 7ULL, count) == 0ULL)
+            wrong = wrong + miss(pagemappings.sharedcompare(block, MAXIMUM, 3ULL) == MAXIMUM)
             collector.fullCycle(h)
             wrong = wrong + miss(h.liveBytes == 0ULL and h.released.count == 2ULL)
-            wrong = wrong + miss(heap.corestringexternal(native.pointer(first) as heap.Header*))
-            tables.drain(h)
-            wrong = wrong + miss(pages.sharedreferences(block) == 1ULL and h.released.count == 0ULL)
-            tables.drain(h)
-            wrong = wrong + miss(pages.sharedreferences(block) == 1ULL)
-            wrong = wrong + miss(shared.releaselocal(state as pages.Scope*, block) == shared.RELEASED)
+            wrong = wrong + miss(heap.corestringexternal(intrinsics.pointer(first) as heap.Header*))
+            coretables.drain(h)
+            wrong = wrong + miss(pagemappings.sharedreferences(block) == 1ULL and h.released.count == 0ULL)
+            coretables.drain(h)
+            wrong = wrong + miss(pagemappings.sharedreferences(block) == 1ULL)
+            wrong = wrong + miss(
+                sharedbacking.releaselocal(state as pagemappings.Scope*, block) == sharedbacking.RELEASED
+            )
             heap.destroy(h)
         end
     end
@@ -176,8 +180,8 @@ export function sharing(count: uint64): uint64
 end
 
 export function lifetime(minor: uint64): uint64
-    local state = pages.Scope(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
-    local builder = strings.Builder(0ULL, 0ULL)
+    local state = pagemappings.Scope(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
+    local builder = corestrings.Builder(0ULL, 0ULL)
     local wrong: uint64 = 0ULL
     do
         local a = arena.open(ARENA_BYTES)
@@ -186,34 +190,38 @@ export function lifetime(minor: uint64): uint64
             h.generational = collector.GENERATIONAL
             h.automatic = false
             local input = data(a, EXTERNAL)
-            local first = strings.make(h, input, EXTERNAL)
-            local firstHeader = native.pointer(first) as heap.Header*
-            local block = native.pointer(heap.corestringtail(firstHeader).block)
-            wrong = wrong + miss(shared.retain(block))
+            local first = corestrings.make(h, input, EXTERNAL)
+            local firstHeader = intrinsics.pointer(first) as heap.Header*
+            local block = intrinsics.pointer(heap.corestringtail(firstHeader).block)
+            wrong = wrong + miss(sharedbacking.retain(block))
             local root = collector.handleRegister(h, values.TAG_OBJ | first)
             if minor ~= 0ULL then
                 collector.minorcycle(h)
             else
                 collector.fullCycle(h)
             end
-            tables.drain(h)
-            wrong = wrong + miss(heap.isLiveSlot(h, first) and pages.sharedreferences(block) == 2ULL)
+            coretables.drain(h)
+            wrong = wrong + miss(heap.isLiveSlot(h, first) and pagemappings.sharedreferences(block) == 2ULL)
             -- The builder's source string is independently rooted while open
             -- allocates its managed owner, and its handle protects finish.
             do
-                local guard = strings.open(h, builder as strings.Builder*)
-                local b = builder as strings.Builder*
-                wrong = wrong + strings.append(h, b, strings.bytes(first), strings.length(first))
+                local guard = corestrings.open(h, builder as corestrings.Builder*)
+                local b = builder as corestrings.Builder*
+                wrong = wrong + corestrings.append(h, b, corestrings.bytes(first), corestrings.length(first))
                 h.stress = true
-                local result = strings.finish(h, b)
+                local result = corestrings.finish(h, b)
                 h.stress = false
-                wrong = wrong + miss(strings.equal(first, result) and result ~= first and b.handle == 0ULL)
+                wrong = wrong + miss(corestrings.equal(first, result) and result ~= first and b.handle == 0ULL)
             end
             collector.handleRelease(h, root)
             collector.fullCycle(h)
-            tables.drain(h)
-            wrong = wrong + miss(h.liveCount == 0ULL and h.liveBytes == 0ULL and pages.sharedreferences(block) == 1ULL)
-            wrong = wrong + miss(shared.releaselocal(state as pages.Scope*, block) == shared.RELEASED)
+            coretables.drain(h)
+            wrong = wrong + miss(
+                h.liveCount == 0ULL and h.liveBytes == 0ULL and pagemappings.sharedreferences(block) == 1ULL
+            )
+            wrong = wrong + miss(
+                sharedbacking.releaselocal(state as pagemappings.Scope*, block) == sharedbacking.RELEASED
+            )
             heap.destroy(h)
         end
     end
@@ -230,32 +238,34 @@ export function keys(minor: uint64, count: uint64): uint64
             h.generational = collector.GENERATIONAL
             h.automatic = false
             local input = data(a, count)
-            local table = tables.create(h)
-            local key = strings.make(h, input, count)
-            local query = strings.make(h, input, count)
+            local table = coretables.create(h)
+            local key = corestrings.make(h, input, count)
+            local query = corestrings.make(h, input, count)
             local rootTable = collector.handleRegister(h, values.TAG_OBJ | table)
             local rootQuery = collector.handleRegister(h, values.TAG_OBJ | query)
             local tagged = values.TAG_OBJ | key
             local equal = values.TAG_OBJ | query
-            wrong = wrong + tables.set(h, table, tagged, values.FALSE)
-            wrong = wrong + tables.set(h, table, equal, values.TRUE)
+            wrong = wrong + coretables.set(h, table, tagged, values.FALSE)
+            wrong = wrong + coretables.set(h, table, equal, values.TRUE)
             wrong = wrong + miss(
-                tables.get(table, equal) == values.TRUE and tables.nextKey(table, values.NIL) == tagged
+                coretables.get(table, equal) == values.TRUE and coretables.nextKey(table, values.NIL) == tagged
             )
-            wrong = wrong + tables.set(h, table, equal, values.NIL)
-            wrong = wrong + miss(tables.nextKey(table, equal) == values.NIL)
+            wrong = wrong + coretables.set(h, table, equal, values.NIL)
+            wrong = wrong + miss(coretables.nextKey(table, equal) == values.NIL)
             if minor ~= 0ULL then
                 collector.minorcycle(h)
             else
                 collector.fullCycle(h)
             end
-            tables.drain(h)
+            coretables.drain(h)
             wrong = wrong + miss(not heap.isLiveSlot(h, key) and heap.isLiveSlot(h, query))
             wrong = wrong + miss(
-                tables.get(table, equal) == values.NIL and tables.nextKey(table, equal) == tables.ABSENT
+                coretables.get(table, equal) == values.NIL and coretables.nextKey(table, equal) == coretables.ABSENT
             )
-            wrong = wrong + tables.set(h, table, equal, values.TRUE)
-            wrong = wrong + miss(tables.get(table, equal) == values.TRUE and tables.nextKey(table, values.NIL) == equal)
+            wrong = wrong + coretables.set(h, table, equal, values.TRUE)
+            wrong = wrong + miss(
+                coretables.get(table, equal) == values.TRUE and coretables.nextKey(table, values.NIL) == equal
+            )
             collector.handleRelease(h, rootTable)
             collector.handleRelease(h, rootQuery)
             finish(h)
@@ -276,29 +286,29 @@ export function minorkeys(count: uint64): uint64
             local h = heap.create(a)
             h.generational = collector.GENERATIONAL
             h.automatic = false
-            local table = tables.create(h)
+            local table = coretables.create(h)
             local rootTable = collector.handleRegister(h, values.TAG_OBJ | table)
             collector.minorcycle(h)
             collector.minorcycle(h)
             local input = data(a, count)
-            local key = strings.make(h, input, count)
-            local query = strings.make(h, input, count)
+            local key = corestrings.make(h, input, count)
+            local query = corestrings.make(h, input, count)
             local rootQuery = collector.handleRegister(h, values.TAG_OBJ | query)
-            wrong = wrong + tables.set(h, table, values.TAG_OBJ | key, values.FALSE)
-            wrong = wrong + tables.set(h, table, values.TAG_OBJ | query, values.TRUE)
+            wrong = wrong + coretables.set(h, table, values.TAG_OBJ | key, values.FALSE)
+            wrong = wrong + coretables.set(h, table, values.TAG_OBJ | query, values.TRUE)
             collector.minorcycle(h)
-            tables.drain(h)
+            coretables.drain(h)
             wrong = wrong + miss(heap.isLiveSlot(h, key) and heap.isLiveSlot(h, query))
-            wrong = wrong + miss(tables.nextKey(table, values.NIL) == values.TAG_OBJ | key)
+            wrong = wrong + miss(coretables.nextKey(table, values.NIL) == values.TAG_OBJ | key)
             collector.handleRelease(h, rootQuery)
             collector.minorcycle(h)
-            tables.drain(h)
+            coretables.drain(h)
             wrong = wrong + miss(heap.isLiveSlot(h, key) and not heap.isLiveSlot(h, query))
-            local equal = values.TAG_OBJ | strings.make(h, input, count)
-            wrong = wrong + miss(tables.get(table, equal) == values.TRUE)
-            wrong = wrong + tables.set(h, table, equal, values.NIL)
+            local equal = values.TAG_OBJ | corestrings.make(h, input, count)
+            wrong = wrong + miss(coretables.get(table, equal) == values.TRUE)
+            wrong = wrong + coretables.set(h, table, equal, values.NIL)
             collector.fullCycle(h)
-            tables.drain(h)
+            coretables.drain(h)
             wrong = wrong + miss(not heap.isLiveSlot(h, key))
             collector.handleRelease(h, rootTable)
             finish(h)
@@ -312,25 +322,27 @@ end
 -- run actual guestscope.close. No handles/ranges are cleared by the fixture.
 export function scopeclose(stress: uint64): uint64
     @unsafe do
-        local state = pages.Scope(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
+        local state = pagemappings.Scope(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
         local wrong: uint64 = 0ULL
         do
             local a = arena.open(ARENA_BYTES)
-            local services = native.pointer(scope.open(a, stress))
+            local services = intrinsics.pointer(guestscopeunits.open(a, stress))
             @unsafe do
-                local h = native.pointer(
-                    native.load64(services, native.fieldOffset<guestscope.Services>("heap"))
+                local h = intrinsics.pointer(
+                    intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("heap"))
                 ) as heap.Heap*
                 local input = data(a, EXTERNAL)
-                local text = strings.make(h, input, EXTERNAL)
-                local textHeader = native.pointer(text) as heap.Header*
-                local block = native.pointer(heap.corestringtail(textHeader).block)
-                wrong = wrong + miss(shared.retain(block) and pages.sharedreferences(block) == 2ULL)
+                local text = corestrings.make(h, input, EXTERNAL)
+                local textHeader = intrinsics.pointer(text) as heap.Header*
+                local block = intrinsics.pointer(heap.corestringtail(textHeader).block)
+                wrong = wrong + miss(sharedbacking.retain(block) and pagemappings.sharedreferences(block) == 2ULL)
                 guestscope.close(services)
-                wrong = wrong + miss(pages.sharedreferences(block) == 1ULL)
-                wrong = wrong + miss(native.word(native.load8(shared.bytes(block), 17)) == 17ULL)
+                wrong = wrong + miss(pagemappings.sharedreferences(block) == 1ULL)
+                wrong = wrong + miss(intrinsics.word(intrinsics.load8(sharedbacking.bytes(block), 17)) == 17ULL)
                 wrong = wrong + miss(guestscope.finish(services) == 0ULL)
-                wrong = wrong + miss(shared.releaselocal(state as pages.Scope*, block) == shared.RELEASED)
+                wrong = wrong + miss(
+                    sharedbacking.releaselocal(state as pagemappings.Scope*, block) == sharedbacking.RELEASED
+                )
             end
         end
 
@@ -349,26 +361,26 @@ export function weakstrings(minor: uint64, mode: uint64): uint64
             h.generational = collector.GENERATIONAL
             h.automatic = false
             local input = data(a, EXTERNAL + 1ULL)
-            local table = tables.create(h)
-            local key = strings.make(h, input, EXTERNAL)
-            local value = strings.make(h, input, EXTERNAL + 1ULL)
+            local table = coretables.create(h)
+            local key = corestrings.make(h, input, EXTERNAL)
+            local value = corestrings.make(h, input, EXTERNAL + 1ULL)
             local root = collector.handleRegister(h, values.TAG_OBJ | table)
-            collector.weakmode(h, native.pointer(table) as heap.Header*, mode)
-            wrong = wrong + tables.set(h, table, values.TAG_OBJ | key, values.TAG_OBJ | value)
+            collector.weakmode(h, intrinsics.pointer(table) as heap.Header*, mode)
+            wrong = wrong + coretables.set(h, table, values.TAG_OBJ | key, values.TAG_OBJ | value)
             if minor ~= 0ULL then
                 collector.minorcycle(h)
             else
                 collector.fullCycle(h)
             end
-            tables.drain(h)
+            coretables.drain(h)
             wrong = wrong + miss(heap.isLiveSlot(h, key) and heap.isLiveSlot(h, value))
-            local query = strings.make(h, input, EXTERNAL)
-            wrong = wrong + miss(tables.get(table, values.TAG_OBJ | query) == values.TAG_OBJ | value)
-            local o = native.pointer(value) as heap.Header*
+            local query = corestrings.make(h, input, EXTERNAL)
+            wrong = wrong + miss(coretables.get(table, values.TAG_OBJ | query) == values.TAG_OBJ | value)
+            local o = intrinsics.pointer(value) as heap.Header*
             wrong = wrong + miss(heap.corestringtail(o).hashReady == 0ULL)
             collector.handleRelease(h, root)
             collector.fullCycle(h)
-            tables.drain(h)
+            coretables.drain(h)
             wrong = wrong + miss(h.liveCount == 0ULL and h.liveBytes == 0ULL)
             heap.destroy(h)
         end

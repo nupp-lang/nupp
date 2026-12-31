@@ -1,4 +1,5 @@
-const log = require("debug.log")
+import debug.log
+
 const imported = require("warn")
 
 local calls: any = {}

@@ -1,9 +1,9 @@
 -- The other side of the cycle.
-const ping = require("nupp.core.catalogmodulesping")
+import nupp.core.catalogmodulesping
 
 export function pong(n: integer): integer
     if n <= 0 then
         return 0
     end
-    return 10 + ping.ping(n - 1)
+    return 10 + catalogmodulesping.ping(n - 1)
 end

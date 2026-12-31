@@ -1,5 +1,7 @@
+import assert
+
 local loader: any = require
-export const testAssert: any = require("assert")
+export const testAssert: any = assert
 -- Compiler-owned declaration derives: semantic members, factory projection, and
 -- closed runtime recipes independently of serialization bindings.
 export const parser: any = loader("nupp.compiler.syntax.parser")

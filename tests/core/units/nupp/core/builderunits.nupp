@@ -1,15 +1,15 @@
-const native = require("nupp.runtime.vm.intrinsics")
-const arena = require("nupp.runtime.vm.arena")
-const heap = require("nupp.runtime.vm.heap")
-const collector = require("nupp.runtime.vm.collector")
-const values = require("nupp.runtime.vm.values")
-const os = require("nupp.runtime.vm.os")
-const servicescope = require("nupp.runtime.core.servicescope")
-const strings = require("nupp.runtime.core.corestrings")
-const storage = require("nupp.runtime.core.storage")
-const corestorage = require("nupp.runtime.core.corestorage")
-const tables = require("nupp.runtime.core.coretables")
-const backing = require("nupp.runtime.vm.backing")
+import nupp.runtime.vm.arena
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.collector
+import nupp.runtime.vm.values
+import nupp.runtime.vm.os
+import nupp.runtime.core.servicescope
+import nupp.runtime.core.storage
+import nupp.runtime.core.corestorage
+import nupp.runtime.vm.backing
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.corestrings
+import nupp.runtime.core.coretables
 
 const WORD: uint64 = 0x3837363534333231ULL
 const POISON: uint64 = 0xaaaaaaaaaaaaaaaaULL
@@ -37,13 +37,13 @@ local function reclaimed(h: heap.Heap*, words: uint64, base: uint64): boolean
             found = found + bit(slot == base, 1ULL)
             if found < 2ULL then
                 -- Each slot holds the one taken before it.
-                native.store64(native.pointer(slot), 0, held)
+                intrinsics.store64(intrinsics.pointer(slot), 0, held)
                 held = slot
                 taken = taken + 1ULL
             end
         end
         while held ~= 0ULL do
-            local before = native.load64(native.pointer(held), 0)
+            local before = intrinsics.load64(intrinsics.pointer(held), 0)
             backing.wordBackingRelease(held)
             held = before
         end
@@ -53,8 +53,8 @@ local function reclaimed(h: heap.Heap*, words: uint64, base: uint64): boolean
 end
 
 export function lifetime(minorFirst: uint64): uint64
-    local state = strings.Builder(0ULL, 0ULL)
-    local nested = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
+    local nested = corestrings.Builder(0ULL, 0ULL)
     local finalBase, finalCap, finalDescriptor = 0ULL, 0ULL, 0ULL
     local heldData, heldOther = 0ULL, 0ULL
     local answer: uint64 = 0ULL
@@ -66,9 +66,9 @@ export function lifetime(minorFirst: uint64): uint64
             h.automatic = false
             local initial = h.handles.count - h.handleFree.count
             do
-                local guard = strings.open(h, state as strings.Builder*)
-                local b = state as strings.Builder*
-                local d = strings.descriptor(guard)
+                local guard = corestrings.open(h, state as corestrings.Builder*)
+                local b = state as corestrings.Builder*
+                local d = corestrings.descriptor(guard)
                 local owner = collector.handleValue(h, b.handle) & values.PAYLOAD
                 local opened = b.handle ~= 0ULL
                     and d.kind == corestorage.UINT8
@@ -80,70 +80,70 @@ export function lifetime(minorFirst: uint64): uint64
                 local refused: uint64 = 0ULL
                 local i: uint64 = 0ULL
                 while i < 8ULL do
-                    refused = refused | strings.appendWord(h, b, WORD, 8ULL)
+                    refused = refused | corestrings.appendWord(h, b, WORD, 8ULL)
                     i = i + 1ULL
                 end
                 local oldBase, oldCap, oldLen = d.base, d.cap, d.len
-                local refusedGrowth = strings.reserve(h, b, storage.maximum()) ~= 0ULL
+                local refusedGrowth = corestrings.reserve(h, b, storage.maximum()) ~= 0ULL
                     and d.base == oldBase
                     and d.cap == oldCap
                     and d.len == oldLen
                     and collector.handleValue(h, b.handle) & values.PAYLOAD == owner
-                refused = refused | strings.append(h, b, oldBase, oldLen)
+                refused = refused | corestrings.append(h, b, oldBase, oldLen)
                 local relocated = d.base ~= oldBase
                     and d.len == 128ULL
                     and d.cap >= d.len
-                    and native.load64(native.pointer(d.base), 0) == WORD
-                    and native.load64(native.pointer(d.base + 120ULL), 0) == WORD
+                    and intrinsics.load64(intrinsics.pointer(d.base), 0) == WORD
+                    and intrinsics.load64(intrinsics.pointer(d.base + 120ULL), 0) == WORD
                 if minorFirst ~= 0ULL then
                     collector.minorcycle(h)
                 else
                     collector.fullCycle(h)
                 end
-                tables.drain(h)
+                coretables.drain(h)
                 local kept = heap.isLiveSlot(h, owner)
-                    and strings.descriptor(guard) == d
-                    and native.load64(native.pointer(d.base), 0) == WORD
+                    and corestrings.descriptor(guard) == d
+                    and intrinsics.load64(intrinsics.pointer(d.base), 0) == WORD
                 do
-                    local nestedGuard = strings.open(h, nested as strings.Builder*)
-                    local piece = nested as strings.Builder*
-                    refused = refused | strings.appendWord(h, piece, WORD, 8ULL)
+                    local nestedGuard = corestrings.open(h, nested as corestrings.Builder*)
+                    local piece = nested as corestrings.Builder*
+                    refused = refused | corestrings.appendWord(h, piece, WORD, 8ULL)
                     collector.fullCycle(h)
-                    tables.drain(h)
-                    local nestedText = strings.finish(h, piece)
+                    coretables.drain(h)
+                    local nestedText = corestrings.finish(h, piece)
                     local nestedClosed = piece.handle == 0ULL
                         and piece.heap == 0ULL
-                        and strings.length(nestedText) == 8ULL
+                        and corestrings.length(nestedText) == 8ULL
                         and b.handle ~= 0ULL
                     answer = answer | bit(nestedClosed, 16ULL)
                 end
                 -- Finish allocates while the byte owner is reachable only by
                 -- its handle. The returned string needs no collecting cleanup.
-                finalDescriptor = native.address(d as voidptr)
+                finalDescriptor = intrinsics.address(d as voidptr)
                 finalBase = d.base
                 finalCap = d.cap
                 h.stress = true
-                local result = strings.finish(h, b)
+                local result = corestrings.finish(h, b)
                 h.stress = false
                 heldData = backing.wordBackingTake(h, (finalCap + 7ULL) // 8ULL)
                 local immediate = heldData == finalBase and d.base == 0ULL and d.cap == 0ULL and d.len == 0ULL
                 if heldData ~= 0ULL then
-                    native.store64(native.pointer(heldData), 0, POISON)
+                    intrinsics.store64(intrinsics.pointer(heldData), 0, POISON)
                 end
                 local finished = immediate
-                    and strings.length(result) == 128ULL
-                    and native.load64(native.pointer(strings.bytes(result)), 0) == WORD
-                    and native.load64(native.pointer(strings.bytes(result) + 120ULL), 0) == WORD
+                    and corestrings.length(result) == 128ULL
+                    and intrinsics.load64(intrinsics.pointer(corestrings.bytes(result)), 0) == WORD
+                    and intrinsics.load64(intrinsics.pointer(corestrings.bytes(result) + 120ULL), 0) == WORD
                     and b.heap == 0ULL
                     and b.handle == 0ULL
-                strings.release(b)
-                strings.release(b)
+                corestrings.release(b)
+                corestrings.release(b)
                 heldOther = backing.wordBackingTake(h, (finalCap + 7ULL) // 8ULL)
                 finished = finished
                     and heldOther ~= 0ULL
                     and heldOther ~= heldData
                     and heldData ~= 0ULL
-                    and native.load64(native.pointer(heldData), 0) == POISON
+                    and intrinsics.load64(intrinsics.pointer(heldData), 0) == POISON
                 answer = answer
                     | bit(opened, 1ULL)
                     | bit(refusedGrowth, 2ULL)
@@ -154,14 +154,14 @@ export function lifetime(minorFirst: uint64): uint64
             local closed = h.handles.count - h.handleFree.count == initial
             collector.fullCycle(h)
             local oracle = collector.checkOracle(h, true) == 0ULL
-            tables.drain(h)
+            coretables.drain(h)
             answer = answer
                 | bit(closed, 64ULL)
                 | bit(h.liveCount == 0ULL and h.released.count == 0ULL, 128ULL)
                 | bit(oracle, 256ULL)
             backing.wordBackingRelease(heldData)
             backing.wordBackingRelease(heldOther)
-            local words = (native.sizeOf<storage.Storage>() + 7ULL) // 8ULL
+            local words = (intrinsics.sizeOf<storage.Storage>() + 7ULL) // 8ULL
             answer = answer
                 | bit(
                     reclaimed(h, (finalCap + 7ULL) // 8ULL, finalBase) and reclaimed(h, words, finalDescriptor),
@@ -177,50 +177,50 @@ end
 -- No explicit close: nested native frames must release independent handles
 -- through the real sticky-error cleanup path before the entry observer runs.
 local function failLeaf(h: heap.Heap*): nil
-    local state = strings.Builder(0ULL, 0ULL)
-    local guard = strings.open(h, state as strings.Builder*)
-    local b = state as strings.Builder*
-    if strings.appendWord(h, b, WORD, 8ULL) ~= 0ULL then
+    local state = corestrings.Builder(0ULL, 0ULL)
+    local guard = corestrings.open(h, state as corestrings.Builder*)
+    local b = state as corestrings.Builder*
+    if corestrings.appendWord(h, b, WORD, 8ULL) ~= 0ULL then
         error("not enough memory")
     end
     error("builder landing probe")
 end
 
 local function failOne(h: heap.Heap*): nil
-    local state = strings.Builder(0ULL, 0ULL)
-    local guard = strings.open(h, state as strings.Builder*)
-    local b = state as strings.Builder*
-    if strings.appendWord(h, b, WORD, 8ULL) ~= 0ULL then
+    local state = corestrings.Builder(0ULL, 0ULL)
+    local guard = corestrings.open(h, state as corestrings.Builder*)
+    local b = state as corestrings.Builder*
+    if corestrings.appendWord(h, b, WORD, 8ULL) ~= 0ULL then
         error("not enough memory")
     end
     failLeaf(h)
 end
 
 local function failTwo(h: heap.Heap*): nil
-    local state = strings.Builder(0ULL, 0ULL)
-    local guard = strings.open(h, state as strings.Builder*)
-    local b = state as strings.Builder*
-    if strings.appendWord(h, b, WORD, 8ULL) ~= 0ULL then
+    local state = corestrings.Builder(0ULL, 0ULL)
+    local guard = corestrings.open(h, state as corestrings.Builder*)
+    local b = state as corestrings.Builder*
+    if corestrings.appendWord(h, b, WORD, 8ULL) ~= 0ULL then
         error("not enough memory")
     end
     failOne(h)
 end
 
 local function failThree(h: heap.Heap*): nil
-    local state = strings.Builder(0ULL, 0ULL)
-    local guard = strings.open(h, state as strings.Builder*)
-    local b = state as strings.Builder*
-    if strings.appendWord(h, b, WORD, 8ULL) ~= 0ULL then
+    local state = corestrings.Builder(0ULL, 0ULL)
+    local guard = corestrings.open(h, state as corestrings.Builder*)
+    local b = state as corestrings.Builder*
+    if corestrings.appendWord(h, b, WORD, 8ULL) ~= 0ULL then
         error("not enough memory")
     end
     failTwo(h)
 end
 
 local function failFour(h: heap.Heap*): nil
-    local state = strings.Builder(0ULL, 0ULL)
-    local guard = strings.open(h, state as strings.Builder*)
-    local b = state as strings.Builder*
-    if strings.appendWord(h, b, WORD, 8ULL) ~= 0ULL then
+    local state = corestrings.Builder(0ULL, 0ULL)
+    local guard = corestrings.open(h, state as corestrings.Builder*)
+    local b = state as corestrings.Builder*
+    if corestrings.appendWord(h, b, WORD, 8ULL) ~= 0ULL then
         error("not enough memory")
     end
     failThree(h)
@@ -234,33 +234,33 @@ local function prepareLanding(scopeAddress: uint64, count: uint64): uint64
         error("builder units: mapping refused")
     end
     @unsafe do
-        local scope = native.pointer(scopeAddress)
-        local extra = native.sizeOf<servicescope.ServiceScope>()
-        native.store64(scope, native.index(extra + 8ULL), native.address(raw))
-        native.store64(scope, native.index(extra + 16ULL), MAPPED)
-        native.store64(scope, native.index(extra + 24ULL), count)
-        local metadata = (native.sizeOf<arena.Chunk>() + native.alignmentOf<arena.Arena>() - 1ULL)
-            & ~(native.alignmentOf<arena.Arena>() - 1ULL)
-        local header = (metadata + native.sizeOf<arena.Arena>() + 15ULL) & ~15ULL
+        local scope = intrinsics.pointer(scopeAddress)
+        local extra = intrinsics.sizeOf<servicescope.ServiceScope>()
+        intrinsics.store64(scope, intrinsics.index(extra + 8ULL), intrinsics.address(raw))
+        intrinsics.store64(scope, intrinsics.index(extra + 16ULL), MAPPED)
+        intrinsics.store64(scope, intrinsics.index(extra + 24ULL), count)
+        local metadata = (intrinsics.sizeOf<arena.Chunk>() + intrinsics.alignmentOf<arena.Arena>() - 1ULL)
+            & ~(intrinsics.alignmentOf<arena.Arena>() - 1ULL)
+        local header = (metadata + intrinsics.sizeOf<arena.Arena>() + 15ULL) & ~15ULL
         local chunk = raw as arena.Chunk*
-        local a = native.offset(raw, native.index(metadata)) as arena.Arena*
+        local a = intrinsics.offset(raw, intrinsics.index(metadata)) as arena.Arena*
         chunk.previous = nil
         chunk.bytes = MAPPED
         a.chunk = chunk
-        a.cursor = native.address(raw) + header
-        a.limit = native.address(raw) + MAPPED
+        a.cursor = intrinsics.address(raw) + header
+        a.limit = intrinsics.address(raw) + MAPPED
         a.chunkBytes = MAPPED
         a.growable = false
         local h = heap.create(a)
         h.automatic = false
-        native.store64(scope, native.index(extra), native.address(h as voidptr))
-        return native.address(h as voidptr)
+        intrinsics.store64(scope, intrinsics.index(extra), intrinsics.address(h as voidptr))
+        return intrinsics.address(h as voidptr)
     end
 end
 
 export function landing(scopeAddress: uint64, depth: uint64): uint64
     @unsafe do
-        local h = native.pointer(prepareLanding(scopeAddress, depth + 1ULL)) as heap.Heap*
+        local h = intrinsics.pointer(prepareLanding(scopeAddress, depth + 1ULL)) as heap.Heap*
         if depth == 0ULL then
             failLeaf(h)
         elseif depth == 1ULL then
@@ -276,11 +276,11 @@ end
 -- The observer verifies both vectors and the managed heap stayed empty, then
 -- restores this deliberately invalid fixture count before normal teardown.
 export function refusal(scopeAddress: uint64): uint64
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
-        local h = native.pointer(prepareLanding(scopeAddress, 0ULL)) as heap.Heap*
+        local h = intrinsics.pointer(prepareLanding(scopeAddress, 0ULL)) as heap.Heap*
         h.handles.count = 0x1fffffffffffffffULL
-        local guard = strings.open(h, state as strings.Builder*)
+        local guard = corestrings.open(h, state as corestrings.Builder*)
         return 0ULL
     end
 end

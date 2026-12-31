@@ -8,6 +8,8 @@
 --
 -- Each build is a core binary, minutes apiece. Set NUPP_BUILTIN_CLOSURE_RECORD
 -- to a path prefix to keep each run's package sizes.
+import testjson
+
 local loader: any = require
 local closure: any = loader("tests.tools.packaging.builtinclosure")
 
@@ -75,7 +77,7 @@ function M.aBrowserHostCannotProvideIt(): nil
             named = true
         end
     end
-    assert(named, require("testjson").encode(report.diagnostics or {}))
+    assert(named, testjson.encode(report.diagnostics or {}))
     scratchdir.remove(directory)
 end
 

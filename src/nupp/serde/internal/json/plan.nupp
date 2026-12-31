@@ -1,6 +1,6 @@
-local core = require("nupp.serde.internal.value")
-local json = require("nupp.serde.internal.json.values")
-local errors = require("nupp.serde.internal.errors")
+import nupp.serde.internal.errors
+import nupp.serde.internal.value
+import nupp.serde.internal.json.values
 
 --- Whether a JSON policy writes a member, leaves it out, or writes it
 --- redacted.
@@ -11,7 +11,12 @@ local errors = require("nupp.serde.internal.errors")
 --- report it as unknown.
 export type Selection = "traverse" | "omit" | "redact"
 
-export interface Policy<M is core.Member>
+--- Chooses each member's JSON name, whether it is written, and how its
+--- timestamps are represented.
+---
+--- A model library implements one to interpret the traits on its own members,
+--- such as a Smithy `jsonName` or `timestampFormat`.
+export interface Policy<M is value.Member>
     --- Returns the JSON member name of a structure or union member.
     ---
     --- The codec asks while planning a binding, and as it writes each member
@@ -31,7 +36,7 @@ export interface Policy<M is core.Member>
     --- @param member the member to select
     --- @param direction whether the plan is for writing or reading
     --- @return the selection
-    select: function(self, member: M, direction: core.Direction): Selection
+    select: function(self, member: M, direction: value.Direction): Selection
 
     --- Encodes a timestamp member's value as JSON.
     ---
@@ -39,7 +44,7 @@ export interface Policy<M is core.Member>
     --- @param value the timestamp
     --- @return the encoded JSON value, such as an RFC 3339 string or a number
     ---     of epoch seconds
-    timestamp: function(self, member: M, borrows value: core.Timestamp): json.EncodedValue
+    timestamp: function(self, member: M, borrows value: value.Timestamp): values.EncodedValue
 
     --- Decodes a timestamp member's JSON value.
     ---
@@ -50,9 +55,10 @@ export interface Policy<M is core.Member>
     --- @param text the string's contents, or the number's lexeme
     --- @param kind which of the two the input held
     --- @return the timestamp
-    parsetimestamp: function(self, member: M, text: string, kind: "string" | "number"): core.Timestamp
+    parsetimestamp: function(self, member: M, text: string, kind: "string" | "number"): value.Timestamp
 end
 
+--- Returns the [](Policy) for a binding's member type.
 export interface PolicyFactory
     --- Returns the policy for a binding whose value sits at a member.
     ---
@@ -62,60 +68,61 @@ export interface PolicyFactory
     ---
     --- @param member the member the binding's root value sits at
     --- @return the policy
-    policy: function<M is core.Member>(self, member: M): Policy<M>
+    policy: function<M is value.Member>(self, member: M): Policy<M>
 end
 
-export record Plan<M is core.Member>
-    @readonly description: core.Description<M>
+export record Plan<M is value.Member>
+    @readonly description: value.Description<M>
     @private @readonly names: {[string]: M}
-    @private @readonly keys: {[M]: json.EncodedString}
+    @private @readonly keys: {[M]: values.EncodedString}
     @private @readonly wireNames: {[M]: string}
     @private @readonly omittedNames: {[string]: boolean}
     @private @readonly actions: {[M]: Selection}
     @private @readonly children: {[M]: Plan<M>}
-    function member(self, name: string): M?
-        return self.names[name]
-    end
+end
 
-    function key(self, member: M): json.EncodedString?
-        return self.keys[member]
-    end
+function Plan.member(self, name: string): M?
+    return self.names[name]
+end
 
-    function wireName(self, member: M): string?
-        return self.wireNames[member]
-    end
+function Plan.key(self, member: M): values.EncodedString?
+    return self.keys[member]
+end
 
-    function omitsName(self, name: string): boolean
-        return self.omittedNames[name] == true
-    end
+function Plan.wireName(self, member: M): string?
+    return self.wireNames[member]
+end
 
-    function action(self, member: M): Selection?
-        return self.actions[member]
-    end
+function Plan.omitsName(self, name: string): boolean
+    return self.omittedNames[name] == true
+end
 
-    function child(self, member: M): Plan<M>?
-        return self.children[member]
-    end
+function Plan.action(self, member: M): Selection?
+    return self.actions[member]
+end
 
-    function slot(self, index: integer): Plan<M>?
-        local child = self.description.children[index]
-        local plan = child ~= nil and self.children[child.member] or nil
-        if plan ~= nil then
-            return plan
-        end
-        if self.description.kind == "dynamic" then
-            return nil
-        else
-            error("missing container slot " .. tostring(index), 2)
-        end
+function Plan.child(self, member: M): Plan<M>?
+    return self.children[member]
+end
+
+function Plan.slot(self, index: integer): Plan<M>?
+    local child = self.description.children[index]
+    local plan = child ~= nil and self.children[child.member] or nil
+    if plan ~= nil then
+        return plan
+    end
+    if self.description.kind == "dynamic" then
+        return nil
+    else
+        error("missing container slot " .. tostring(index), 2)
     end
 end
 
-local function build<M is core.Member>(
-    description: core.Description<M>,
+local function build<M is value.Member>(
+    description: value.Description<M>,
     policy: Policy<M>,
-    direction: core.Direction,
-    seen: {[core.Description<M>]: Plan<M>},
+    direction: value.Direction,
+    seen: {[value.Description<M>]: Plan<M>},
     path: string
 ): Plan<M>
     local prior = seen[description]
@@ -156,7 +163,7 @@ local function build<M is core.Member>(
     seen[description] = result
     for _, child in ipairs(description.children) do
         local member = child.member
-        local childPath = path .. "[" .. json.encode(member.name) .. "]"
+        local childPath = path .. "[" .. values.encodevalue(member.name) .. "]"
         local action = policy:select(member, direction)
         result.actions[member] = action
         if action ~= "traverse" and direction == "read" and child.required and not child.hasdefault then
@@ -187,26 +194,26 @@ local function build<M is core.Member>(
                     )
                 end
                 result.names[name] = member
-                result.keys[member] = json.encodedString(name)
+                result.keys[member] = values.encodedstring(name)
                 result.wireNames[member] = name
             end
         end
         if action == "traverse" then
             local ok, described = pcall(child.describe, child, direction)
             if not ok then
-                error(errors.wrap(described, childPath, nil), 0)
+                error(errors.wraperror(described, childPath, nil), 0)
             end
-            result.children[member] = build(described as core.Description<M>, policy, direction, seen, childPath)
+            result.children[member] = build(described as value.Description<M>, policy, direction, seen, childPath)
         end
     end
 
     return result
 end
 
-export function resolve<M is core.Member>(
-    description: core.Description<M>,
+export function resolve<M is value.Member>(
+    description: value.Description<M>,
     policy: Policy<M>,
-    direction: core.Direction
+    direction: value.Direction
 ): Plan<M>
     return build(description, policy, direction, {}, "$")
 end

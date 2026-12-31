@@ -11,16 +11,15 @@ A reference is narrowable when it has a key: a plain name, or a chain of field
 accesses rooted at one. Anything computed has no key, since the checker cannot
 tell two evaluations of it apart.
 ]]
-
-local T = require("nupp.compiler.types")
-local relations = require("nupp.compiler.types.relations")
-local narrowing = require("nupp.compiler.types.narrowing")
-local mutation = require("nupp.compiler.check.mutation")
-local cst = require("nupp.compiler.syntax.cst")
-local lexer = require("nupp.compiler.syntax.lexer")
-local state = require("nupp.compiler.check.state")
-local S = require("nupp.compiler.check.syntaxreads")
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
+import nupp.compiler.types.relations
+import nupp.compiler.types.narrowing
+import nupp.compiler.check.mutation
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.lexer
+import nupp.compiler.check.state
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.types
+import nupp.compiler.check.syntaxreads
 
 local type View = syntaxview.View
 
@@ -37,18 +36,18 @@ local withoutMember = narrowing.withoutMember
 local LUA_TYPE_NAMES: {
     [string]: Type
 } = {
-    ["nil"] = T.nil_,
-    boolean = T.boolean,
-    number = T.number,
-    string = T.string,
-    table = T.table_,
-    thread = T.thread,
-    userdata = T.userdata,
-    cdata = T.cdata,
+    ["nil"] = types.nil_,
+    boolean = types.boolean,
+    number = types.number,
+    string = types.string,
+    table = types.table_,
+    thread = types.thread,
+    userdata = types.userdata,
+    cdata = types.cdata,
 }
 
 --- A type, as nupp.compiler.types builds them.
-local type Type = T.Type
+local type Type = types.Type
 
 --- A node of the tree being checked.
 local type Node = cst.Node
@@ -179,23 +178,23 @@ export type Ops = {
 
 --- Narrows every name bound from one correlated pack to what the surviving
 --- `arms` hold at its slot: the names the group binds, and the copies made of them.
-local function correlateGroup(view: View, into: {[string]: Type}, arms: {T.Pack}, group: any): nil
-    for index, sibling in pairs(S.field(view, group, "names")) do
+local function correlateGroup(view: View, into: {[string]: Type}, arms: {types.Pack}, group: any): nil
+    for index, sibling in pairs(syntaxreads.field(view, group, "names")) do
         local members = {}
-        for _, arm in ipairs(S.items(view, arms)) do
-            members[#members + 1] = T.packAt(arm, index) or T.nil_
+        for _, arm in ipairs(syntaxreads.items(view, arms)) do
+            members[#members + 1] = types.packAt(arm, index) or types.nil_
         end
         if #members > 0 then
-            into[sibling] = T.union(members)
+            into[sibling] = types.union(members)
         end
     end
     for _, copy in ipairs(group.extraNames or {}) do
         local members = {}
-        for _, arm in ipairs(S.items(view, arms)) do
-            members[#members + 1] = T.packAt(arm, copy.index) or T.nil_
+        for _, arm in ipairs(syntaxreads.items(view, arms)) do
+            members[#members + 1] = types.packAt(arm, copy.index) or types.nil_
         end
         if #members > 0 then
-            into[S.field(view, copy, "name")] = T.union(members)
+            into[syntaxreads.field(view, copy, "name")] = types.union(members)
         end
     end
 end
@@ -227,15 +226,15 @@ export function install(c: state.Checker): Ops
     --- The key narrowing tracks a reference under: a name, or a chain of field accesses
     --- rooted at one. Anything computed has no key.
     function facts.pathKey(node: Node): string?
-        if S.kind(view, node) == "name" then
-            return S.field(view, node, "token") and S.field(view, node, "token").text or nil
+        if syntaxreads.kind(view, node) == "name" then
+            return syntaxreads.field(view, node, "token") and syntaxreads.field(view, node, "token").text or nil
         end
-        if S.kind(view, node) == "dotIndex" or S.kind(view, node) == "safeIndex" then
+        if syntaxreads.kind(view, node) == "dotIndex" or syntaxreads.kind(view, node) == "safeIndex" then
             -- `a?.b` reads the field `a.b` names when there is one, so what a test
             -- of it proves lands on that path.
-            local base = facts.pathKey(S.field(view, node, "obj"))
-            if base and S.field(view, node, "name") then
-                return base .. "." .. S.field(view, node, "name").text
+            local base = facts.pathKey(syntaxreads.field(view, node, "obj"))
+            if base and syntaxreads.field(view, node, "name") then
+                return base .. "." .. syntaxreads.field(view, node, "name").text
             end
         end
 
@@ -249,29 +248,29 @@ export function install(c: state.Checker): Ops
     --- `record types.Prim`.
     c.funcOwner = function(fname: cst.Funcname): string?, lexer.Token?
         local names: {lexer.Token} = {}
-        for _, child in ipairs(S.items(view, fname)) do
-            if cst.isToken(child) and S.kind(view, child) == "name" then
+        for _, child in ipairs(syntaxreads.items(view, fname)) do
+            if cst.isToken(child) and syntaxreads.kind(view, child) == "name" then
                 names[#names + 1] = child
             end
         end
-        if S.field(view, fname, "method") then
+        if syntaxreads.field(view, fname, "method") then
             -- the method token is in the array part too, and is not the owner
             table.remove(names)
             if #names == 0 then
                 return nil, nil
             end
             local parts = {}
-            for j, tok in ipairs(S.items(view, names)) do
+            for j, tok in ipairs(syntaxreads.items(view, names)) do
                 parts[j] = tok.text
             end
-            return table.concat(parts, "."), S.field(view, fname, "method")
+            return table.concat(parts, "."), syntaxreads.field(view, fname, "method")
         end
         if #names < 2 then
             return nil, nil
         end
         local member = table.remove(names)
         local parts = {}
-        for j, tok in ipairs(S.items(view, names)) do
+        for j, tok in ipairs(syntaxreads.items(view, names)) do
             parts[j] = tok.text
         end
 
@@ -351,20 +350,21 @@ export function install(c: state.Checker): Ops
                 return narrowed
             end
         end
-        if S.kind(view, node) == "name" then
-            return c.lookupVar(S.field(view, node, "token").text)
+        if syntaxreads.kind(view, node) == "name" then
+            return c.lookupVar(syntaxreads.field(view, node, "token").text)
         end
-        if S.kind(view, node) == "dotIndex" then
-            local baseT = c.refType(S.field(view, node, "obj"))
+        if syntaxreads.kind(view, node) == "dotIndex" then
+            local baseT = c.refType(syntaxreads.field(view, node, "obj"))
             if baseT then
-                return c.fieldType(baseT, S.field(view, node, "name").text)
+                return c.fieldType(baseT, syntaxreads.field(view, node, "name").text)
             end
         end
-        if S.kind(view, node) == "safeIndex" and S.field(view, node, "name") then
-            local baseT = c.refType(S.field(view, node, "obj"))
-            local ft = baseT and c.fieldType(subtract(baseT, T.nil_), S.field(view, node, "name").text) or nil
+        if syntaxreads.kind(view, node) == "safeIndex" and syntaxreads.field(view, node, "name") then
+            local baseT = c.refType(syntaxreads.field(view, node, "obj"))
+            local ft = baseT and c.fieldType(subtract(baseT, types.nil_), syntaxreads.field(view, node, "name").text)
+                or nil
             if ft then
-                return T.optional(ft)
+                return types.optional(ft)
             end
         end
 
@@ -543,7 +543,7 @@ export function install(c: state.Checker): Ops
         for _, copy in ipairs(copiesOf(key)) do
             targets[#targets + 1] = copy.path
         end
-        for _, target in ipairs(S.items(view, targets)) do
+        for _, target in ipairs(syntaxreads.items(view, targets)) do
             if belowOnly then
                 facts.clearNarrowedBelow(target)
             else
@@ -570,7 +570,7 @@ export function install(c: state.Checker): Ops
     --- about to run again forgets only what a visible binding roots.
     local function planSets(sets: {mutation.WriteSet}, forCall: boolean): {Plan}
         local plans: {Plan} = {}
-        for _, set in ipairs(S.items(view, sets)) do
+        for _, set in ipairs(syntaxreads.items(view, sets)) do
             local root, index = set.root, set.index
             local hasWhole, hasBelow = next(index.whole) ~= nil, next(index.below) ~= nil
             local visible = (hasWhole or hasBelow and not forCall) and rooted(root)
@@ -676,7 +676,7 @@ export function install(c: state.Checker): Ops
 
         -- Whether some copy was made from beneath `key`.
         local function copiedBelow(key: string): boolean
-            for _, copy in ipairs(S.items(view, copies)) do
+            for _, copy in ipairs(syntaxreads.items(view, copies)) do
                 if beneath(copy.from, key) then
                     return true
                 end
@@ -687,8 +687,8 @@ export function install(c: state.Checker): Ops
 
         for key in pairs(whole) do
             if rooted(key) then
-                for _, copy in ipairs(S.items(view, copies)) do
-                    if S.field(view, copy, "name") == key or copy.from == key or beneath(copy.from, key) then
+                for _, copy in ipairs(syntaxreads.items(view, copies)) do
+                    if syntaxreads.field(view, copy, "name") == key or copy.from == key or beneath(copy.from, key) then
                         return false
                     end
                 end
@@ -700,7 +700,7 @@ export function install(c: state.Checker): Ops
                     return false
                 end
                 for _, copy in ipairs(copiesOf(key)) do
-                    if copiedBelow(S.field(view, copy, "name")) then
+                    if copiedBelow(syntaxreads.field(view, copy, "name")) then
                         return false
                     end
                 end
@@ -708,9 +708,9 @@ export function install(c: state.Checker): Ops
                 return false
             end
         end
-        for _, plan in ipairs(S.items(view, plans)) do
+        for _, plan in ipairs(syntaxreads.items(view, plans)) do
             local root, index = plan.set.root, plan.set.index
-            for _, copy in ipairs(S.items(view, copies)) do
+            for _, copy in ipairs(syntaxreads.items(view, copies)) do
                 if beneath(copy.from, root)
                     and mutation.touches(index, "", copy.from:sub(#root + 1), plan.whole, plan.below)
                 then
@@ -718,7 +718,7 @@ export function install(c: state.Checker): Ops
                 end
             end
             if forCall then
-                for _, spelling in ipairs(S.items(view, plan.spellings)) do
+                for _, spelling in ipairs(syntaxreads.items(view, plan.spellings)) do
                     if spelling.belowCopy and copiedBelow(spelling.belowCopy as string) then
                         return false
                     end
@@ -737,10 +737,10 @@ export function install(c: state.Checker): Ops
             if narrowed then
                 for key in pairs(narrowed) do
                     local reached = false
-                    for _, plan in ipairs(S.items(view, plans)) do
+                    for _, plan in ipairs(syntaxreads.items(view, plans)) do
                         local index = plan.set.index
-                        for _, spelling in ipairs(S.items(view, plan.spellings)) do
-                            local base = S.field(view, spelling, "base")
+                        for _, spelling in ipairs(syntaxreads.items(view, plan.spellings)) do
+                            local base = syntaxreads.field(view, spelling, "base")
                             if beneath(key, base)
                                 and mutation.touches(
                                     index,
@@ -788,7 +788,7 @@ export function install(c: state.Checker): Ops
             plans = planSets(sets, false)
             if not copiesStand(whole, below, plans as {Plan}, false) then
                 plans = nil
-                for _, set in ipairs(S.items(view, sets)) do
+                for _, set in ipairs(syntaxreads.items(view, sets)) do
                     mutation.spell(set.root, set.index, function(key: string, under: boolean): nil
                         if under then
                             below[key] = true
@@ -857,8 +857,8 @@ export function install(c: state.Checker): Ops
         end
 
         return function()
-            for _, item in ipairs(S.items(view, restore)) do
-                local entry, map, key = item.entry, item.map, S.field(view, item, "key")
+            for _, item in ipairs(syntaxreads.items(view, restore)) do
+                local entry, map, key = item.entry, item.map, syntaxreads.field(view, item, "key")
                 if entry then
                     entry.t = item.t
                 elseif map and key then
@@ -910,7 +910,7 @@ export function install(c: state.Checker): Ops
             -- copy of anything beneath one of its own copies.
             facts.clearAliasesBelow(key)
             for _, copy in ipairs(copiesOf(key)) do
-                facts.clearAliasesBelow(S.field(view, copy, "name"))
+                facts.clearAliasesBelow(syntaxreads.field(view, copy, "name"))
             end
         end
         c.callMutationRoots = nil
@@ -954,7 +954,7 @@ export function install(c: state.Checker): Ops
         if not cleared
             or not next(cleared.whole)
             and not next(cleared.below)
-            and not next(S.field(view, cleared, "entries"))
+            and not next(syntaxreads.field(view, cleared, "entries"))
             and not (cleared.sets and cleared.sets[1])
         then
             return map
@@ -984,8 +984,8 @@ export function install(c: state.Checker): Ops
             local entry = c.lookupEntry(plain:match("^[^.]+") or plain)
             if entry
                 and (
-                    S.field(view, cleared, "entries")[entry]
-                    or entry.definition and S.field(view, cleared, "entries")[entry.definition]
+                    syntaxreads.field(view, cleared, "entries")[entry]
+                    or entry.definition and syntaxreads.field(view, cleared, "entries")[entry.definition]
                 )
             then
                 keep = false
@@ -1008,42 +1008,42 @@ export function install(c: state.Checker): Ops
     --- @return the key of the base, what it holds where the test passed, and where it
     ---     failed
     function facts.discriminantBase(refNode: Node, literals: {Type}): string?, Type?, Type?
-        local discNode: any = S.kind(view, refNode) == "dotIndex" and refNode or nil
-        if S.kind(view, refNode) == "name" and S.field(view, refNode, "token") then
-            local entry = c.lookupEntry(S.field(view, refNode, "token").text)
+        local discNode: any = syntaxreads.kind(view, refNode) == "dotIndex" and refNode or nil
+        if syntaxreads.kind(view, refNode) == "name" and syntaxreads.field(view, refNode, "token") then
+            local entry = c.lookupEntry(syntaxreads.field(view, refNode, "token").text)
             discNode = entry and entry.aliasNode or nil
         end
         if not discNode
-            or S.kind(view, discNode) ~= "dotIndex"
-            or not S.field(view, discNode, "obj")
-            or not S.field(view, discNode, "name")
+            or syntaxreads.kind(view, discNode) ~= "dotIndex"
+            or not syntaxreads.field(view, discNode, "obj")
+            or not syntaxreads.field(view, discNode, "name")
         then
             return nil, nil, nil
         end
-        local baseKey = facts.pathKey(S.field(view, discNode, "obj"))
-        local heldT = c.refType(S.field(view, discNode, "obj"))
+        local baseKey = facts.pathKey(syntaxreads.field(view, discNode, "obj"))
+        local heldT = c.refType(syntaxreads.field(view, discNode, "obj"))
         -- A borrowed union of struct pointers is still the union it narrows
         -- as; the qualifier is kept on what the test leaves.
-        local baseT = heldT and T.unwrapOwnership(heldT) or nil
+        local baseT = heldT and types.unwrapOwnership(heldT) or nil
         if not baseKey or not baseT or baseT.tag ~= "union" then
             return nil, nil, nil
         end
 
         local function requalify(narrowed: Type): Type
             if heldT.tag == "borrowed" then
-                return T.borrowed(narrowed)
+                return types.borrowed(narrowed)
             elseif heldT.tag == "pinned" then
-                return T.pinned(narrowed)
+                return types.pinned(narrowed)
             end
 
             return narrowed
         end
 
         local kept, dropped = {}, {}
-        for _, m in ipairs(S.items(view, baseT.members)) do
-            local ft = c.fieldType(m, S.field(view, discNode, "name").text)
+        for _, m in ipairs(syntaxreads.items(view, baseT.members)) do
+            local ft = c.fieldType(m, syntaxreads.field(view, discNode, "name").text)
             local admits = false
-            for _, litT in ipairs(S.items(view, literals)) do
+            for _, litT in ipairs(syntaxreads.items(view, literals)) do
                 if ft and isA(litT, ft) then
                     admits = true
                     break
@@ -1059,7 +1059,7 @@ export function install(c: state.Checker): Ops
             return nil, nil, nil
         end
 
-        return baseKey, requalify(T.union(kept)), requalify(T.union(dropped))
+        return baseKey, requalify(types.union(kept)), requalify(types.union(dropped))
     end
 
     --- Whether an expression is one no run can find falsy, which is what lets the
@@ -1073,12 +1073,12 @@ export function install(c: state.Checker): Ops
         if not node then
             return false
         end
-        if S.kind(view, node) == "paren" then
-            return alwaysTruthy(S.field(view, node, "expr"))
+        if syntaxreads.kind(view, node) == "paren" then
+            return alwaysTruthy(syntaxreads.field(view, node, "expr"))
         end
         -- A written value answers for itself. Every Lua value but `nil` and `false` is
         -- truthy, so a number, a string, or a table written in place is one.
-        local kind = S.kind(view, node)
+        local kind = syntaxreads.kind(view, node)
         if kind == "number"
             or kind == "string"
             or kind == "dedentString"
@@ -1091,7 +1091,7 @@ export function install(c: state.Checker): Ops
             return true
         end
         local vt = c.refType(node)
-        if not vt or vt == T.any or vt == T.unknown or vt == T.never or vt.tag == "typevar" then
+        if not vt or vt == types.any or vt == types.unknown or vt == types.never or vt.tag == "typevar" then
             return false
         end
         local _, falsy = truthiness(vt)
@@ -1102,11 +1102,11 @@ export function install(c: state.Checker): Ops
     --- What testing `cond` proves, on each side of the test.
     function facts.analyzeCond(cond: Node): Facts
         local none = {t = {}, f = {}}
-        local kind = S.kind(view, cond)
+        local kind = syntaxreads.kind(view, cond)
         if kind == "paren" then
-            return facts.analyzeCond(S.field(view, cond, "expr"))
+            return facts.analyzeCond(syntaxreads.field(view, cond, "expr"))
         elseif kind == "name" then
-            local name = S.field(view, cond, "token") and S.field(view, cond, "token").text or ""
+            local name = syntaxreads.field(view, cond, "token") and syntaxreads.field(view, cond, "token").text or ""
             local vt = c.lookupVar(name)
             if vt then
                 local out = {t = {}, f = {}}
@@ -1123,7 +1123,7 @@ export function install(c: state.Checker): Ops
                 if group and at then
                     local trueArms, falseArms = {}, {}
                     for _, arm in ipairs(group.pack.alternatives or {}) do
-                        local value = T.packAt(arm, at) or T.nil_
+                        local value = types.packAt(arm, at) or types.nil_
                         local armTrue, armFalse = truthiness(value)
                         if armTrue then
                             trueArms[#trueArms + 1] = arm
@@ -1156,13 +1156,16 @@ export function install(c: state.Checker): Ops
             end
             return none
         elseif kind == "call" then
-            local argsNode = S.field(view, cond, "args")
-            local args = argsNode and S.kind(view, argsNode) == "args" and S.field(view, argsNode, "exprs") or {}
+            local argsNode = syntaxreads.field(view, cond, "args")
+            local args = argsNode
+                and syntaxreads.kind(view, argsNode) == "args"
+                and syntaxreads.field(view, argsNode, "exprs")
+                or {}
             -- `ffi.istype<T>(v)` is a type test spelled as a call
-            local callee = S.field(view, cond, "obj")
-            if callee and S.kind(view, callee) == "dotIndex" then
-                local typeArg = S.field(view, callee, "ffiTypeArg")
-                local member = S.field(view, callee, "name")
+            local callee = syntaxreads.field(view, cond, "obj")
+            if callee and syntaxreads.kind(view, callee) == "dotIndex" then
+                local typeArg = syntaxreads.field(view, callee, "ffiTypeArg")
+                local member = syntaxreads.field(view, callee, "name")
                 if typeArg and member and member.text == "istype" then
                     local first = args[1]
                     local key = first and facts.pathKey(first)
@@ -1185,25 +1188,25 @@ export function install(c: state.Checker): Ops
             local ft = cond.calleeType as Type?
             local predicate = ft and ft.tag == "func" and ft.predicate or nil
             if predicate then
-                local arg = args[S.field(view, predicate, "param")]
+                local arg = args[syntaxreads.field(view, predicate, "param")]
                 local key = arg and facts.pathKey(arg)
                 if key and arg then
                     local vt = c.refType(arg)
                     local out = {t = {}, f = {}}
-                    out.t[key] = S.field(view, predicate, "type")
+                    out.t[key] = syntaxreads.field(view, predicate, "type")
                     if vt then
-                        out.f[key] = subtract(vt, S.field(view, predicate, "type"))
+                        out.f[key] = subtract(vt, syntaxreads.field(view, predicate, "type"))
                     end
                     return out
                 end
             end
             return none
         elseif kind == "isExpr" then
-            local key = S.field(view, cond, "expr") and facts.pathKey(S.field(view, cond, "expr"))
+            local key = syntaxreads.field(view, cond, "expr") and facts.pathKey(syntaxreads.field(view, cond, "expr"))
             -- resolved once by the `is` handler, which ran before this did
             local target = cond.typeTestTarget as Type?
             if key and target then
-                local vt = c.refType(S.field(view, cond, "expr"))
+                local vt = c.refType(syntaxreads.field(view, cond, "expr"))
                 local out = {t = {}, f = {}}
                 out.t[key] = target
                 if vt then
@@ -1213,14 +1216,18 @@ export function install(c: state.Checker): Ops
             end
             return none
         elseif kind == "unop"
-            and S.field(view, cond, "op")
-            and S.kind(view, S.field(view, cond, "op")) == "not"
-            and S.field(view, cond, "operand")
+            and syntaxreads.field(view, cond, "op")
+            and syntaxreads.kind(view, syntaxreads.field(view, cond, "op")) == "not"
+            and syntaxreads.field(view, cond, "operand")
         then
-            local inner = facts.analyzeCond(S.field(view, cond, "operand"))
+            local inner = facts.analyzeCond(syntaxreads.field(view, cond, "operand"))
             return {t = inner.f, f = inner.t}
         elseif kind == "binop" then
-            local opTok, lhs, rhs = S.field(view, cond, "op"), S.field(view, cond, "lhs"), S.field(view, cond, "rhs")
+            local opTok, lhs, rhs = syntaxreads.field(
+                view,
+                cond,
+                "op"
+            ), syntaxreads.field(view, cond, "lhs"), syntaxreads.field(view, cond, "rhs")
             if not opTok or not lhs or not rhs then
                 return none
             end
@@ -1228,31 +1235,35 @@ export function install(c: state.Checker): Ops
             if op == "==" or op == "~=" then
                 -- x == nil / x ~= nil (either operand order)
                 local nameNode, nilNode
-                if S.kind(view, rhs) == "nilExpr" then
+                if syntaxreads.kind(view, rhs) == "nilExpr" then
                     nameNode, nilNode = lhs, rhs
-                elseif S.kind(view, lhs) == "nilExpr" then
+                elseif syntaxreads.kind(view, lhs) == "nilExpr" then
                     nameNode, nilNode = rhs, lhs
                 end
                 if nilNode then
                     local key = facts.pathKey(nameNode)
                     local vt = key and c.refType(nameNode)
                     if key and vt then
-                        local eqNil = {[key] = T.nil_}
-                        local neNil = {[key] = subtract(vt, T.nil_)}
+                        local eqNil = {[key] = types.nil_}
+                        local neNil = {[key] = subtract(vt, types.nil_)}
                         -- `a?.b ~= nil` walked through `a`, so `a` held a value; a
                         -- nil result says nothing about which step was nil.
                         local step: any = nameNode
                         local safe = false
-                        while step and (S.kind(view, step) == "dotIndex" or S.kind(view, step) == "safeIndex") do
-                            if S.kind(view, step) == "safeIndex" and S.field(view, step, "obj") then
-                                local baseKey = facts.pathKey(S.field(view, step, "obj"))
-                                local baseT = c.refType(S.field(view, step, "obj"))
+                        while step
+                            and (
+                                syntaxreads.kind(view, step) == "dotIndex"
+                                or syntaxreads.kind(view, step) == "safeIndex"
+                            ) do
+                            if syntaxreads.kind(view, step) == "safeIndex" and syntaxreads.field(view, step, "obj") then
+                                local baseKey = facts.pathKey(syntaxreads.field(view, step, "obj"))
+                                local baseT = c.refType(syntaxreads.field(view, step, "obj"))
                                 if baseKey and baseT then
-                                    neNil[baseKey] = subtract(baseT, T.nil_)
+                                    neNil[baseKey] = subtract(baseT, types.nil_)
                                 end
                                 safe = true
                             end
-                            step = S.field(view, step, "obj")
+                            step = syntaxreads.field(view, step, "obj")
                         end
                         if safe then
                             eqNil = {}
@@ -1271,18 +1282,22 @@ export function install(c: state.Checker): Ops
                 -- nothing, so the one fact is the one the test adds and the other
                 -- branch goes on claiming nothing. Only `unknown`: `any` is gradual
                 -- and a declared type is what `is` narrows.
-                local typeCall = S.kind(view, lhs) == "call" and lhs or S.kind(view, rhs) == "call" and rhs or nil
+                local typeCall = syntaxreads.kind(view, lhs) == "call" and lhs
+                    or syntaxreads.kind(view, rhs) == "call" and rhs
+                    or nil
                 local typeName = typeCall == lhs and rhs or lhs
-                if typeCall and typeName and S.kind(view, typeName) == "string" then
-                    local typeCallee = S.field(view, typeCall, "obj")
+                if typeCall and typeName and syntaxreads.kind(view, typeName) == "string" then
+                    local typeCallee = syntaxreads.field(view, typeCall, "obj")
                     local typeTok = typeCallee
-                        and S.kind(view, typeCallee) == "name"
-                        and S.field(view, typeCallee, "token")
+                        and syntaxreads.kind(view, typeCallee) == "name"
+                        and syntaxreads.field(view, typeCallee, "token")
                         or nil
                     local typeGlobal = c.env and c.env.globals and c.env.globals.type or nil
                     local typeEntry = typeTok and typeTok.text == "type" and c.lookupEntry("type") or nil
-                    local typeArgs = S.field(view, typeCall, "args")
-                    local subjects = typeArgs and S.kind(view, typeArgs) == "args" and S.field(view, typeArgs, "exprs")
+                    local typeArgs = syntaxreads.field(view, typeCall, "args")
+                    local subjects = typeArgs
+                        and syntaxreads.kind(view, typeArgs) == "args"
+                        and syntaxreads.field(view, typeArgs, "exprs")
                         or {}
                     local subject = #subjects == 1 and subjects[1] or nil
                     local subjectKey = subject and facts.pathKey(subject) or nil
@@ -1294,7 +1309,7 @@ export function install(c: state.Checker): Ops
                     then
                         local named = c.infer(typeName)
                         local proves = named.tag == "literal" and LUA_TYPE_NAMES[tostring(named.constant)] or nil
-                        if proves and c.refType(subject) == T.unknown then
+                        if proves and c.refType(subject) == types.unknown then
                             local proven = {[subjectKey] = proves}
                             if op == "==" then
                                 return {t = proven, f = {}}
@@ -1307,24 +1322,24 @@ export function install(c: state.Checker): Ops
                 -- and, when the base is a union, keeps only the members whose field
                 -- could hold it.
                 local refNode, litNode
-                if S.kind(view, rhs) == "string"
-                    or S.kind(view, rhs) == "number"
-                    or S.kind(view, rhs) == "trueExpr"
-                    or S.kind(view, rhs) == "falseExpr"
+                if syntaxreads.kind(view, rhs) == "string"
+                    or syntaxreads.kind(view, rhs) == "number"
+                    or syntaxreads.kind(view, rhs) == "trueExpr"
+                    or syntaxreads.kind(view, rhs) == "falseExpr"
                 then
                     refNode, litNode = lhs, rhs
-                elseif S.kind(view, lhs) == "string"
-                    or S.kind(view, lhs) == "number"
-                    or S.kind(view, lhs) == "trueExpr"
-                    or S.kind(view, lhs) == "falseExpr"
+                elseif syntaxreads.kind(view, lhs) == "string"
+                    or syntaxreads.kind(view, lhs) == "number"
+                    or syntaxreads.kind(view, lhs) == "trueExpr"
+                    or syntaxreads.kind(view, lhs) == "falseExpr"
                 then
                     refNode, litNode = rhs, lhs
                 end
                 -- a test on a copied discriminant is a test on the field it was copied
                 -- from, so narrow through to the original
                 local aliasNode
-                if refNode and S.kind(view, refNode) == "name" then
-                    local refTok = S.field(view, refNode, "token")
+                if refNode and syntaxreads.kind(view, refNode) == "name" then
+                    local refTok = syntaxreads.field(view, refNode, "token")
                     local e = refTok and c.lookupEntry(refTok.text)
                     aliasNode = e and e.aliasNode or nil
                 end
@@ -1336,19 +1351,19 @@ export function install(c: state.Checker): Ops
                     -- Numeric equality does not change an operand's numeric
                     -- subtype or give an erased operand an unsigned reading.
                     local function equalityFact(original)
-                        if S.kind(view, litNode) ~= "number" or not original then
+                        if syntaxreads.kind(view, litNode) ~= "number" or not original then
                             return litT
                         end
-                        local raw = T.unwrapOwnership(original)
-                        if litT.tag == "literal" and S.field(view, litT, "base") == raw then
+                        local raw = types.unwrapOwnership(original)
+                        if litT.tag == "literal" and syntaxreads.field(view, litT, "base") == raw then
                             return litT
                         end
                         if raw.tag == "union" then
                             local members = {}
-                            for _, member in ipairs(S.items(view, raw.members)) do
-                                local base = T.unwrapOwnership(member)
+                            for _, member in ipairs(syntaxreads.items(view, raw.members)) do
+                                local base = types.unwrapOwnership(member)
                                 while base.tag == "literal" do
-                                    base = S.field(view, base, "base")
+                                    base = syntaxreads.field(view, base, "base")
                                 end
                                 if base.tag == "nil" then
                                     -- Equality with a numeric literal excludes nil.
@@ -1360,7 +1375,7 @@ export function install(c: state.Checker): Ops
                                     or base.tag == "int32"
                                     or base.tag == "uint32"
                                 then
-                                    local literal = T.unwrapOwnership(member)
+                                    local literal = types.unwrapOwnership(member)
                                     if not (
                                         literal.tag == "literal"
                                         and litT.tag == "literal"
@@ -1374,7 +1389,7 @@ export function install(c: state.Checker): Ops
                                     return original
                                 end
                             end
-                            return T.union(members)
+                            return types.union(members)
                         end
 
                         return original
@@ -1393,8 +1408,8 @@ export function install(c: state.Checker): Ops
                         end
                     end
                     out.t[key] = equalityFact(refT)
-                    if S.kind(view, refNode) == "name" and S.field(view, refNode, "token") then
-                        local entry = c.lookupEntry(S.field(view, refNode, "token").text)
+                    if syntaxreads.kind(view, refNode) == "name" and syntaxreads.field(view, refNode, "token") then
+                        local entry = c.lookupEntry(syntaxreads.field(view, refNode, "token").text)
                         if entry
                             and entry.coroutineStatusName
                             and litT.tag == "literal"
@@ -1407,7 +1422,7 @@ export function install(c: state.Checker): Ops
                         if group and slot then
                             local selected, rejected = {}, {}
                             for _, arm in ipairs(group.pack.alternatives or {}) do
-                                local armType = T.packAt(arm, slot) or T.nil_
+                                local armType = types.packAt(arm, slot) or types.nil_
                                 if isA(litT, armType) then
                                     selected[#selected + 1] = arm
                                 else
@@ -1469,7 +1484,7 @@ export function install(c: state.Checker): Ops
                 for key, lt in pairs(l.t) do
                     local rt = r.t[key]
                     if rt then
-                        t[key] = T.union({lt, rt})
+                        t[key] = types.union({lt, rt})
                     end
                 end
                 -- Both are falsy in the else-branch, so what is left there is what both
@@ -1488,7 +1503,7 @@ export function install(c: state.Checker): Ops
                             end
                         end
                         if #keep > 0 then
-                            fal[key] = T.union(keep)
+                            fal[key] = types.union(keep)
                         end
                     end
                 end

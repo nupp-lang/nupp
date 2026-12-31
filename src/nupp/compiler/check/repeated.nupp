@@ -7,10 +7,9 @@ is checked, and some check a container again after a key or a value that may
 have consumed it. These undo what the earlier check of the same expression
 moved, and nothing that ran in between.
 ]]
-
-local T = require("nupp.compiler.types")
-local cst = require("nupp.compiler.syntax.cst")
-local state = require("nupp.compiler.check.state")
+import nupp.compiler.syntax.cst
+import nupp.compiler.check.state
+import nupp.compiler.types
 
 local type Node = cst.Node
 
@@ -85,7 +84,7 @@ end
 ---
 --- @param c the run's state
 --- @param node the expression
-export function first(c: state.Checker, node: Node): (T.Type, Moves)
+export function first(c: state.Checker, node: Node): (types.Type, Moves)
     if still(node) then
         return c.infer(node), {}
     end
@@ -101,7 +100,7 @@ end
 --- @param c the run's state
 --- @param node the expression
 --- @param moves what its earlier check moved
-export function again(c: state.Checker, node: Node, moves: Moves): (T.Type, Moves)
+export function again(c: state.Checker, node: Node, moves: Moves): (types.Type, Moves)
     local count = #c.diags
     undo(c, moves)
     local found, made = first(c, node)
@@ -134,7 +133,7 @@ end
 ---
 --- @param c the run's state
 --- @param node the expression
-export function peek(c: state.Checker, node: Node): T.Type
+export function peek(c: state.Checker, node: Node): types.Type
     return c.unreported(function(): any
         local found, moves = first(c, node)
         undo(c, moves)
@@ -149,7 +148,7 @@ end
 --- @param c the run's state
 --- @param nodes expressions already checked
 --- @param body what checks the expression they now stand in
-export function keeping(c: state.Checker, nodes: {any}, body: function(): T.Type): T.Type
+export function keeping(c: state.Checker, nodes: {any}, body: function(): types.Type): types.Type
     local kept: {any} = {}
     for _, node in ipairs(nodes) do
         if node.inferredType ~= nil and c.settledTypes[node] == nil then

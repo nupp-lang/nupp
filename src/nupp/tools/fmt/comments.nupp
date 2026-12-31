@@ -6,9 +6,8 @@ paragraph is refilled to the doc width, and fenced or indented code, tags and
 markdown structure are kept as written. Plain `--` comment blocks are written the
 same way under their own marker.
 ]]
-
-local displayWidth = require("nupp.tools.fmt.displaywidth").displayWidth
-local docSyntax = require("nupp.compiler.syntax.docsyntax")
+import nupp.tools.fmt.displaywidth
+import nupp.compiler.syntax.docsyntax
 
 -- The width a comment block's prose is filled to, marker and indent included.
 local DOC_WIDTH = 88
@@ -34,7 +33,7 @@ local function isSafeProse(text)
 end
 
 local function breakWordsToFit(text, firstWidth, restWidth)
-    if displayWidth(text) <= firstWidth or not isSafeProse(text) then
+    if displaywidth.displayWidth(text) <= firstWidth or not isSafeProse(text) then
         return {text}
     end
 
@@ -43,7 +42,7 @@ local function breakWordsToFit(text, firstWidth, restWidth)
     for word in text:gmatch("%S+") do
         if line == "" then
             line = word
-        elseif displayWidth(line) + 1 + displayWidth(word) <= width then
+        elseif displaywidth.displayWidth(line) + 1 + displaywidth.displayWidth(word) <= width then
             line = line .. " " .. word
         else
             lines[#lines + 1] = line
@@ -86,7 +85,7 @@ end
 local function refillParagraph(texts, width)
     local fits = true
     for _, text in ipairs(texts) do
-        if displayWidth(text) > width then
+        if displaywidth.displayWidth(text) > width then
             fits = false
         end
         if text:sub(1, 1) == " " or text:sub(-1) == " " or text:find("  ") then
@@ -109,14 +108,14 @@ local function parseDoc(rawLines)
     local blocks = {}
     local fenced: string? = nil
     for _, raw in ipairs(rawLines) do
-        local body = docSyntax.comment:match(raw) or raw
+        local body = docsyntax.comment:match(raw) or raw
         local wasFenced = fenced ~= nil
         local marker
-        fenced, marker = docSyntax.fenceState(body, fenced)
-        local annotation = not wasFenced and not marker and docSyntax.tag:match(body) ~= nil
-        if wasFenced or marker or (not fenced and docSyntax.codeIndented:match(body)) then
+        fenced, marker = docsyntax.fenceState(body, fenced)
+        local annotation = not wasFenced and not marker and docsyntax.tag:match(body) ~= nil
+        if wasFenced or marker or (not fenced and docsyntax.codeIndented:match(body)) then
             blocks[#blocks + 1] = {kind = "verbatim", text = body}
-        elseif docSyntax.blank:match(body) then
+        elseif docsyntax.blank:match(body) then
             blocks[#blocks + 1] = {kind = "blank"}
         elseif annotation then
             blocks[#blocks + 1] = {kind = "annot", text = body}
@@ -139,7 +138,7 @@ end
 --- refilled to the doc width and its verbatim lines kept as written.
 export function renderComment(rawLines: {string}, indentStr: string, marker: string): {string}
     local prefix = indentStr .. marker
-    local width = DOC_WIDTH - displayWidth(prefix) - 1
+    local width = DOC_WIDTH - displaywidth.displayWidth(prefix) - 1
     if width < 24 then
         width = 24
     end

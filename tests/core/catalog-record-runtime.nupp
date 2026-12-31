@@ -1,4 +1,5 @@
-const luaload = require("nupp.runtime.luaload")
+import nupp.runtime.luaload
+
 local score: integer = 0
 
 local function invoke(make: any, ...: any): any
@@ -26,17 +27,19 @@ end
 local record Single
     count: integer
     first: any
-    constructor(self, first: integer, ...: any)
-        self.first = first
-        self.count = select("#", ...)
-    end
+end
+
+function Single.constructor(self, first: integer, ...: any)
+    self.first = first
+    self.count = select("#", ...)
 end
 local single: any = invoke(Single, false, nil, "extra")
 local record Numeric
     answer: integer
-    constructor(self, value: integer)
-        self.answer = value + 1
-    end
+end
+
+function Numeric.constructor(self, value: integer)
+    self.answer = value + 1
 end
 if single.first == false
     and single.count == 2
@@ -49,12 +52,14 @@ end
 
 local record Forward
     answer: integer
-    constructor(self, value: Later)
-        self.answer = 3
-    end
-    constructor(self, value: string)
-        self.answer = 4
-    end
+end
+
+function Forward.constructor(self, value: Later)
+    self.answer = 3
+end
+
+function Forward.constructor(self, value: string)
+    self.answer = 4
 end
 local missing = pcall(invoke, Forward, setmetatable({}, {}))
 local record Later
@@ -72,12 +77,14 @@ local function activation(): any
     end
     local record Pick
         answer: integer
-        constructor(self, value: A)
-            self.answer = 1
-        end
-        constructor(self, value: string)
-            self.answer = 2
-        end
+    end
+
+    function Pick.constructor(self, value: A)
+        self.answer = 1
+    end
+
+    function Pick.constructor(self, value: string)
+        self.answer = 2
     end
 
     return {A = A, Pick = Pick}
@@ -98,12 +105,14 @@ for index = 1, 2 do
     end
     local record LoopPick
         iteration: integer
-        constructor(self, value: Iteration)
-            self.iteration = 1
-        end
-        constructor(self, value: string)
-            self.iteration = 2
-        end
+    end
+
+    function LoopPick.constructor(self, value: Iteration)
+        self.iteration = 1
+    end
+
+    function LoopPick.constructor(self, value: string)
+        self.iteration = 2
     end
     loops[index] = {A = Iteration, Pick = LoopPick}
 end

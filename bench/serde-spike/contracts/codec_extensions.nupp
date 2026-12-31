@@ -1,10 +1,7 @@
-const assert2 = require("assert")
-
-local __serdeCodec = require("serde.codec")
-local core = require("serde")
-local json = require("serde.json")
-local model = require("example.richmodel")
-local errors = require("serde")
+import serde.json
+import assert
+import serde
+import example.richmodel
 
 local record Counts
     writes: integer = 0
@@ -12,98 +9,100 @@ local record Counts
     failure: table?
 end
 
-local record Counted<T, M is core.Member> is core.Adapter<T, M>
-    @readonly adapter: core.Adapter<T, M>
+local record Counted<T, M is serde.Member> is serde.Adapter<T, M>
+    @readonly adapter: serde.Adapter<T, M>
     @readonly counts: Counts
-    function describe(self, direction: core.Direction): core.Description<M>
-        if direction == "write" then
-            self.counts.writes += 1
-        else
-            self.counts.reads += 1
-        end
-        if self.counts.failure ~= nil then
-            error(self.counts.failure, 0)
-        end
-
-        return self.adapter:describe(direction)
-    end
-
-    function write(self, borrows value: T, exclusive writer: core.Writer<M>): nil
-        self.adapter:write(value, writer)
-    end
-
-    function read(self, exclusive reader: core.Reader<M>): T
-        return self.adapter:read(reader)
-    end
 end
 
-local record Wrap<T is own.Copyable> is core.Consumer<T, nil, nil>
-    @readonly counts: Counts
-    result: core.Binding<T>?
-    function apply<M is core.Member>(self, adapter: core.Adapter<T, M>, borrows state: nil): nil
-        self.result = core.Bound<T, M>(adapter = Counted<T, M>(adapter = adapter, counts = self.counts))
+function Counted.describe(self, direction: serde.Direction): serde.Description<M>
+    if direction == "write" then
+        self.counts.writes += 1
+    else
+        self.counts.reads += 1
     end
+    if self.counts.failure ~= nil then
+        error(self.counts.failure, 0)
+    end
+
+    return self.adapter:describe(direction)
 end
 
-local function counted<T is own.Copyable>(binding: core.Binding<T>, counts: Counts): core.Binding<T>
+function Counted.write(self, borrows value: T, exclusive writer: serde.Writer<M>): nil
+    self.adapter:write(value, writer)
+end
+
+function Counted.read(self, exclusive reader: serde.Reader<M>): T
+    return self.adapter:read(reader)
+end
+
+local record Wrap<T is own.Copyable> is serde.Consumer<T, nil, nil>
+    @readonly counts: Counts
+    result: serde.Binding<T>?
+end
+
+function Wrap.apply<M is serde.Member>(self, adapter: serde.Adapter<T, M>, borrows state: nil): nil
+    self.result = serde.Bound<T, M>(adapter = Counted<T, M>(adapter = adapter, counts = self.counts))
+end
+
+local function counted<T is own.Copyable>(binding: serde.Binding<T>, counts: Counts): serde.Binding<T>
     local wrapper = Wrap<T>(counts = counts)
     binding:accept(wrapper, nil)
-    return assert2(wrapper.result)
+    return assert(wrapper.result)
 end
 
-local schema = model.newModel()
+local schema = richmodel.newModel()
 local counts = Counts()
-local binding = counted(model.binding(schema), counts)
-local profile = model.policy(true)
+local binding = counted(richmodel.binding(schema), counts)
+local profile = richmodel.policy(true)
 local codec = json.codec(profile, 2)
-assert2(codec:cachedbindings() == 0 and counts.reads == 0 and counts.writes == 0)
+assert(codec:cachedbindings() == 0 and counts.reads == 0 and counts.writes == 0)
 local bytes = "{\"identifier\":\"cached\",\"created\":0}"
 local value = codec:decode(binding, bytes)
-assert2(counts.reads == 1 and counts.writes == 0)
-assert2(codec:encode(binding, value) == bytes)
-assert2(counts.writes == 1)
+assert(counts.reads == 1 and counts.writes == 0)
+assert(codec:encode(binding, value) == bytes)
+assert(counts.writes == 1)
 for _ = 1, 20 do
-    assert2(codec:encode(binding, value) == bytes)
-    assert2(codec:decode(binding, bytes).id == "cached")
+    assert(codec:encode(binding, value) == bytes)
+    assert(codec:decode(binding, bytes).id == "cached")
 end
-assert2(counts.writes == 1 and counts.reads == 1 and codec:cachedbindings() == 1)
+assert(counts.writes == 1 and counts.reads == 1 and codec:cachedbindings() == 1)
 
-local alternate = json.codec(model.policy(false))
-assert2(alternate:encode(binding, value):find("\"id\":\"cached\"", 1, true))
-assert2(counts.writes == 2)
+local alternate = json.codec(richmodel.policy(false))
+assert(alternate:encode(binding, value):find("\"id\":\"cached\"", 1, true))
+assert(counts.writes == 2)
 
 local second, third = Counts(), Counts()
-local secondBinding = counted(model.binding(schema), second)
-local thirdBinding = counted(model.binding(schema), third)
+local secondBinding = counted(richmodel.binding(schema), second)
+local thirdBinding = counted(richmodel.binding(schema), third)
 codec:encode(secondBinding, value)
 codec:encode(binding, value)
 codec:encode(thirdBinding, value)
-assert2(codec:cachedbindings() == 2)
+assert(codec:cachedbindings() == 2)
 codec:encode(binding, value)
-assert2(counts.writes == 2, "the recently used adapter was evicted")
+assert(counts.writes == 2, "the recently used adapter was evicted")
 codec:encode(secondBinding, value)
-assert2(second.writes == 2, "the least recently used adapter was retained")
+assert(second.writes == 2, "the least recently used adapter was retained")
 
 local failure: table = {}
 local bad = Counts(failure = failure)
-local invalid = counted(model.binding(schema), bad)
+local invalid = counted(richmodel.binding(schema), bad)
 for _ = 1, 2 do
     local ok, problem = pcall(codec.encode, codec, invalid, value)
-    assert2(not ok and problem is errors.Error and (problem as errors.Error).cause == failure)
+    assert(not ok and problem is serde.Error and (problem as serde.Error).cause == failure)
 end
-assert2(bad.writes == 1)
+assert(bad.writes == 1)
 codec:clear()
-assert2(codec:cachedbindings() == 0)
-assert2(not pcall(codec.encode, codec, invalid, value))
-assert2(bad.writes == 2)
+assert(codec:cachedbindings() == 0)
+assert(not pcall(codec.encode, codec, invalid, value))
+assert(bad.writes == 2)
 print("codec extensions initialize lazily by adapter, profile, and direction with bounded retention")
 
 local directCounts = Counts()
-local directBinding = counted(model.binding(schema), directCounts)
-local directProfile = model.policy(true)
+local directBinding = counted(richmodel.binding(schema), directCounts)
+local directProfile = richmodel.policy(true)
 local directJson = json.codec(directProfile)
 for _ = 1, 3 do
     local restored = directJson:decode(directBinding, bytes)
-    assert2(directJson:encode(directBinding, restored) == bytes)
+    assert(directJson:encode(directBinding, restored) == bytes)
 end
-assert2(directCounts.reads == 1 and directCounts.writes == 1, "convenience calls rebuilt protocol schema extensions")
+assert(directCounts.reads == 1 and directCounts.writes == 1, "convenience calls rebuilt protocol schema extensions")

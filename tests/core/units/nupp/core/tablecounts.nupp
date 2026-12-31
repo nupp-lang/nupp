@@ -4,26 +4,26 @@
 -- and the first without an object once its tables go. Sorting, weak tables, sets,
 -- iterators of strings and calls inside calls have checks of their own. Each answers
 -- how many failed.
-const native = require("nupp.runtime.vm.intrinsics")
-const arena = require("nupp.runtime.vm.arena")
-const heap = require("nupp.runtime.vm.heap")
-const values = require("nupp.runtime.vm.values")
-const claims = require("nupp.runtime.vm.claims")
-const context = require("nupp.runtime.core.context")
-const guestscope = require("nupp.runtime.core.guestscope")
-const nativeclaims = require("nupp.runtime.core.claims")
-const claimtables = require("nupp.runtime.core.claimtables")
-const objects = require("nupp.runtime.core.objects")
-const corestorage = require("nupp.runtime.core.corestorage")
-const strings = require("nupp.runtime.core.corestrings")
-const tables = require("nupp.runtime.core.coretables")
-const ints = require("nupp.runtime.core.coreintegers")
-const basics = require("nupp.runtime.core.guestbasics")
-const guestmeta = require("nupp.runtime.core.guestmeta")
-const guesttables = require("nupp.runtime.core.guesttables")
-const gueststrings = require("nupp.runtime.core.gueststrings")
-const guestvalues = require("nupp.runtime.core.guestvalues")
-const librarylayouts = require("nupp.runtime.core.librarylayouts")
+import nupp.runtime.vm.arena
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.values
+import nupp.runtime.vm.claims
+import nupp.runtime.core.context
+import nupp.runtime.core.guestscope
+import nupp.runtime.core.claimtables
+import nupp.runtime.core.objects
+import nupp.runtime.core.corestorage
+import nupp.runtime.core.guestmeta
+import nupp.runtime.core.guesttables
+import nupp.runtime.core.gueststrings
+import nupp.runtime.core.guestvalues
+import nupp.runtime.core.librarylayouts
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core
+import nupp.runtime.core.corestrings
+import nupp.runtime.core.coretables
+import nupp.runtime.core.coreintegers
+import nupp.runtime.core.guestbasics
 
 const WRONG: uint64 = 1000000ULL
 const TABLES: uint64 = 4ULL
@@ -46,10 +46,10 @@ local function room(borrows a: arena.Arena*, bytes: uint64): uint64
         if raw == nil then
             error("table counts: no room")
         end
-        local base = native.address(raw)
+        local base = intrinsics.address(raw)
         local i: uint64 = 0ULL
         while i < bytes do
-            native.store64(native.pointer(base + i), 0, 0ULL)
+            intrinsics.store64(intrinsics.pointer(base + i), 0, 0ULL)
             i = i + 8ULL
         end
 
@@ -59,49 +59,49 @@ end
 
 -- The address of a context over heap `h`, which counts for a `counting` of 1.
 local function contextOf(borrows a: arena.Arena*, borrows h: heap.Heap*, counting: uint64): uint64
-    local services = room(a, native.sizeOf<guestscope.Services>())
+    local services = room(a, intrinsics.sizeOf<guestscope.Services>())
     @unsafe do
-        native.store64(
-            native.pointer(services),
-            native.fieldOffset<guestscope.Services>("heap"),
-            native.address(h as voidptr)
+        intrinsics.store64(
+            intrinsics.pointer(services),
+            intrinsics.fieldOffset<guestscope.Services>("heap"),
+            intrinsics.address(h as voidptr)
         )
-        native.store64(
-            native.pointer(services),
-            native.fieldOffset<guestscope.Services>("arena"),
-            native.address(a as voidptr)
+        intrinsics.store64(
+            intrinsics.pointer(services),
+            intrinsics.fieldOffset<guestscope.Services>("arena"),
+            intrinsics.address(a as voidptr)
         )
         h.automatic = false
     end
     local at = room(a, 1024ULL)
-    native.store64(native.pointer(at), context.SERVICE_SCOPE, services)
+    intrinsics.store64(intrinsics.pointer(at), context.SERVICE_SCOPE, services)
     if counting ~= 0ULL then
-        objects.start(native.pointer(at), room(a, 8ULL))
+        objects.start(intrinsics.pointer(at), room(a, 8ULL))
     end
 
     return at
 end
 
 local function counts(ctx: voidptr): boolean
-    return nativeclaims.queueOf(ctx) ~= 0ULL
+    return core.claims.queueOf(ctx) ~= 0ULL
 end
 
 local function enter(ctx: voidptr): nil
     if counts(ctx) then
-        nativeclaims.startCall(ctx)
+        core.claims.startCall(ctx)
     end
 end
 
 local function leave(ctx: voidptr): nil
     if counts(ctx) then
-        nativeclaims.endCall(ctx)
+        core.claims.endCall(ctx)
     end
 end
 
 -- Claims what a call answered, as native code does before the call ends.
 local function take(ctx: voidptr, value: uint64): uint64
     if counts(ctx) then
-        nativeclaims.claimAny(ctx, value)
+        core.claims.claimAny(ctx, value)
     end
 
     return value
@@ -109,15 +109,15 @@ end
 
 local function drop(ctx: voidptr, value: uint64): nil
     if counts(ctx) then
-        nativeclaims.releaseAny(ctx, value)
+        core.claims.releaseAny(ctx, value)
     end
 end
 
 local function finish(ctx: voidptr): nil
     @unsafe do
-        nativeclaims.settle(
-            native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*,
-            native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*,
+        core.claims.settle(
+            intrinsics.pointer(core.claims.heapOf(ctx)) as heap.Heap*,
+            intrinsics.pointer(core.claims.queueOf(ctx)) as claims.Queue*,
             0xffffffffULL
         )
     end
@@ -127,18 +127,18 @@ end
 local function text(ctx: voidptr, at: uint64, byte: uint64, count: uint64): uint64
     local i: uint64 = 0ULL
     while i < count do
-        native.store8(native.pointer(at), native.index(i), byte)
+        intrinsics.store8(intrinsics.pointer(at), intrinsics.index(i), byte)
         i = i + 1ULL
     end
     @unsafe do
-        return values.TAG_OBJ | strings.make(guestvalues.guestheap(ctx), at, count)
+        return values.TAG_OBJ | corestrings.make(guestvalues.guestheap(ctx), at, count)
     end
 end
 
 -- A table that is told from others by `id`.
 local function node(ctx: voidptr, id: uint64): uint64
     local made = guestscope.newTable(ctx)
-    @unsafe tables.set(guestvalues.guestheap(ctx), made, INTEGER | 1ULL, INTEGER | id)
+    @unsafe coretables.set(guestvalues.guestheap(ctx), made, INTEGER | 1ULL, INTEGER | id)
 
     return values.TAG_OBJ | made
 end
@@ -151,7 +151,7 @@ local function some(ctx: voidptr, at: uint64, x: uint64): uint64
         return INTEGER | pick
     elseif kind == 2ULL then
         @unsafe do
-            return ints.make(guestvalues.guestheap(ctx), 0x0004000000000000ULL + pick)
+            return coreintegers.make(guestvalues.guestheap(ctx), 0x0004000000000000ULL + pick)
         end
     elseif kind == 3ULL then
         return text(ctx, at, 97ULL + pick, 3ULL)
@@ -168,19 +168,21 @@ end
 
 -- What `value` is, whatever its address.
 local function mark(value: uint64): uint64
-    local s = strings.header(value)
+    local s = corestrings.header(value)
     if s ~= 0ULL then
-        local sum = strings.length(s)
+        local sum = corestrings.length(s)
         local i: uint64 = 0ULL
-        while i < strings.length(s) do
-            sum = sum * 31ULL + native.word(native.load8(native.pointer(strings.bytes(s)), native.index(i)))
+        while i < corestrings.length(s) do
+            sum = sum * 31ULL + intrinsics.word(
+                intrinsics.load8(intrinsics.pointer(corestrings.bytes(s)), intrinsics.index(i))
+            )
             i = i + 1ULL
         end
         return sum
     elseif guestmeta.tableof(value) ~= 0ULL then
-        return tables.get(value & values.PAYLOAD, INTEGER | 1ULL) * 7ULL
-    elseif ints.isInteger(value) then
-        return ints.bitsOf(value) * 5ULL
+        return coretables.get(value & values.PAYLOAD, INTEGER | 1ULL) * 7ULL
+    elseif coreintegers.isInteger(value) then
+        return coreintegers.bitsOf(value) * 5ULL
     end
 
     return value
@@ -188,25 +190,25 @@ end
 
 -- What `table` holds, in whatever order.
 local function contents(table: uint64): uint64
-    local sum = tables.length(table)
-    local key = tables.nextKey(table, values.NIL)
+    local sum = coretables.length(table)
+    local key = coretables.nextKey(table, values.NIL)
     while key ~= values.NIL do
-        local entry = mark(key) * 1000003ULL + mark(tables.get(table, key))
+        local entry = mark(key) * 1000003ULL + mark(coretables.get(table, key))
         sum = sum + (entry ~ (entry >> 29ULL)) * 0x9e3779b97f4a7c15ULL
-        key = tables.nextKey(table, key)
+        key = coretables.nextKey(table, key)
     end
 
     return sum
 end
 
 local function rootAt(roots: uint64, index: uint64): uint64
-    return native.load64(native.pointer(roots + (index & (TABLES - 1ULL)) * 8ULL), 0)
+    return intrinsics.load64(intrinsics.pointer(roots + (index & (TABLES - 1ULL)) * 8ULL), 0)
 end
 
 local function setRoot(ctx: voidptr, roots: uint64, index: uint64, value: uint64): nil
-    local at = native.pointer(roots + (index & (TABLES - 1ULL)) * 8ULL)
-    local before = native.load64(at, 0)
-    native.store64(at, 0, value)
+    local at = intrinsics.pointer(roots + (index & (TABLES - 1ULL)) * 8ULL)
+    local before = intrinsics.load64(at, 0)
+    intrinsics.store64(at, 0, value)
     drop(ctx, before)
 end
 
@@ -217,7 +219,7 @@ local function call(ctx: voidptr, at: uint64, roots: uint64, x: uint64): uint64
     local list = rootAt(roots, which)
     local other = rootAt(roots, which >> 2ULL)
     local t = list & values.PAYLOAD
-    local size = tables.length(t)
+    local size = coretables.length(t)
     local place = ((x >> 24ULL) & 0xffULL) % (size + 1ULL) + 1ULL
     local value = some(ctx, at, x >> 32ULL)
     if size > 64ULL then
@@ -246,11 +248,11 @@ local function call(ctx: voidptr, at: uint64, roots: uint64, x: uint64): uint64
     elseif op == 19ULL and size > 1ULL then
         guesttables.tableMove(ctx, list, INTEGER | 2ULL, INTEGER | size, INTEGER | place, other)
         return values.NIL
-    elseif op == 20ULL and tables.packedkind(t) == 0ULL and not tables.isSet(t) then
+    elseif op == 20ULL and coretables.packedkind(t) == 0ULL and not coretables.isSet(t) then
         return guesttables.tableFill(ctx, list, value, INTEGER | place, INTEGER | (place + 3ULL))
     elseif op == 21ULL and (x >> 40ULL) & 3ULL == 0ULL then
         return guesttables.tableClear(ctx, list, false)
-    elseif op == 22ULL and not tables.isSet(t) then
+    elseif op == 22ULL and not coretables.isSet(t) then
         return guesttables.tableReserve(ctx, list, INTEGER | (size + 9ULL), INTEGER | 20ULL)
     elseif op == 23ULL then
         setRoot(ctx, roots, which >> 2ULL, take(ctx, guesttables.tableClone(ctx, list)))
@@ -264,7 +266,7 @@ local function call(ctx: voidptr, at: uint64, roots: uint64, x: uint64): uint64
     elseif op == 26ULL then
         return guesttables.tableUnpack(ctx, list, values.NIL, values.NIL, true)
     elseif op == 27ULL then
-        return basics.rawnext(ctx, list, values.NIL, true)
+        return guestbasics.rawnext(ctx, list, values.NIL, true)
     end
 
     return guestmeta.rawGet(ctx, list, INTEGER | place)
@@ -319,11 +321,11 @@ local function run(steps: uint64, counting: uint64): uint64
         local a = arena.open(16777216ULL)
         @unsafe do
             local h = heap.create(a)
-            local ctx = native.pointer(contextOf(a, h, counting))
+            local ctx = intrinsics.pointer(contextOf(a, h, counting))
             answer = program(ctx, room(a, 64ULL), room(a, TABLES * 8ULL), steps)
             if counting ~= 0ULL then
                 finish(ctx)
-                local q = @unsafe native.pointer(h.claims) as claims.Queue*
+                local q = @unsafe intrinsics.pointer(h.claims) as claims.Queue*
                 -- The builder that is kept for the next string.
                 local kept = miss(h.builderSpare == 0ULL)
                 answer = answer + (
@@ -353,7 +355,7 @@ local function sorted(ctx: voidptr, at: uint64, count: uint64, compared: boolean
         local i: uint64 = 0ULL
         while i < count do
             local letter = 97ULL + (i * 7ULL) % 26ULL
-            tables.set(h, list & values.PAYLOAD, INTEGER | (i + 1ULL), text(ctx, at, letter, LONG_TEXT))
+            coretables.set(h, list & values.PAYLOAD, INTEGER | (i + 1ULL), text(ctx, at, letter, LONG_TEXT))
             i = i + 1ULL
         end
         leave(ctx)
@@ -367,13 +369,13 @@ local function sorted(ctx: voidptr, at: uint64, count: uint64, compared: boolean
         enter(ctx)
         while guesttables.sortStep(ctx, state) == values.TRUE do
             local s = state & values.PAYLOAD
-            local one = strings.header(tables.get(s, INTEGER | native.word(librarylayouts.SORT_A)))
-            local two = strings.header(tables.get(s, INTEGER | native.word(librarylayouts.SORT_B)))
+            local one = corestrings.header(coretables.get(s, INTEGER | intrinsics.word(librarylayouts.SORT_A)))
+            local two = corestrings.header(coretables.get(s, INTEGER | intrinsics.word(librarylayouts.SORT_B)))
             local answer = values.FALSE
-            if strings.less(two, one, false) then
+            if corestrings.less(two, one, false) then
                 answer = values.TRUE
             end
-            tables.set(h, s, INTEGER | native.word(librarylayouts.SORT_ANSWER), answer)
+            coretables.set(h, s, INTEGER | intrinsics.word(librarylayouts.SORT_ANSWER), answer)
             leave(ctx)
             enter(ctx)
         end
@@ -391,7 +393,7 @@ export function sorting(count: uint64): uint64
         local a = arena.open(16777216ULL)
         @unsafe do
             local h = heap.create(a)
-            local ctx = native.pointer(contextOf(a, h, 1ULL))
+            local ctx = intrinsics.pointer(contextOf(a, h, 1ULL))
             local at = room(a, 64ULL)
             local up = sorted(ctx, at, count, false)
             local down = sorted(ctx, at, count, true)
@@ -399,12 +401,12 @@ export function sorting(count: uint64): uint64
             bad = miss(h.liveCount == 2ULL * count + 2ULL)
             local i: uint64 = 1ULL
             while i <= count do
-                local one = strings.header(tables.get(up & values.PAYLOAD, INTEGER | i))
-                local two = strings.header(tables.get(down & values.PAYLOAD, INTEGER | (count + 1ULL - i)))
-                bad = bad + miss(strings.equal(one, two))
+                local one = corestrings.header(coretables.get(up & values.PAYLOAD, INTEGER | i))
+                local two = corestrings.header(coretables.get(down & values.PAYLOAD, INTEGER | (count + 1ULL - i)))
+                bad = bad + miss(corestrings.equal(one, two))
                 if i > 1ULL then
-                    local before = strings.header(tables.get(up & values.PAYLOAD, INTEGER | (i - 1ULL)))
-                    bad = bad + miss(not strings.less(one, before, false))
+                    local before = corestrings.header(coretables.get(up & values.PAYLOAD, INTEGER | (i - 1ULL)))
+                    bad = bad + miss(not corestrings.less(one, before, false))
                 end
                 i = i + 1ULL
             end
@@ -431,11 +433,11 @@ local function modeTable(ctx: voidptr, at: uint64, mode: uint64): uint64
     if mode & 2ULL ~= 0ULL then
         letters = letters << 8ULL | 0x76ULL
     end
-    native.store64(native.pointer(at), 0, letters)
+    intrinsics.store64(intrinsics.pointer(at), 0, letters)
     @unsafe do
         local h = guestvalues.guestheap(ctx)
-        local name = values.TAG_OBJ | strings.make(h, at, 1ULL + mode // 3ULL)
-        tables.set(h, meta & values.PAYLOAD, guestmeta.metaKey(ctx, guestmeta.META_MODE), name)
+        local name = values.TAG_OBJ | corestrings.make(h, at, 1ULL + mode // 3ULL)
+        coretables.set(h, meta & values.PAYLOAD, guestmeta.metaKey(ctx, guestmeta.META_MODE), name)
     end
     -- The names this looks for stay.
     local first = node(ctx, 1ULL)
@@ -455,13 +457,13 @@ export function weakly(count: uint64, mode: uint64, early: uint64): uint64
         local a = arena.open(16777216ULL)
         @unsafe do
             local h = heap.create(a)
-            local ctx = native.pointer(contextOf(a, h, 1ULL))
+            local ctx = intrinsics.pointer(contextOf(a, h, 1ULL))
             local at = room(a, 64ULL)
             local kept = room(a, count * 16ULL)
             local meta = modeTable(ctx, at, mode)
             finish(ctx)
             local least = h.liveCount
-            local links = claims.linksOf(native.pointer(h.claims) as claims.Queue*)
+            local links = claims.linksOf(intrinsics.pointer(h.claims) as claims.Queue*)
             enter(ctx)
             local list = take(ctx, values.TAG_OBJ | guestscope.newTable(ctx))
             if early ~= 0ULL then
@@ -470,8 +472,8 @@ export function weakly(count: uint64, mode: uint64, early: uint64): uint64
             local i = count
             while i > 0ULL do
                 local key, value = node(ctx, i), node(ctx, i)
-                native.store64(native.pointer(kept + (i - 1ULL) * 16ULL), 0, take(ctx, key))
-                native.store64(native.pointer(kept + (i - 1ULL) * 16ULL), 8, take(ctx, value))
+                intrinsics.store64(intrinsics.pointer(kept + (i - 1ULL) * 16ULL), 0, take(ctx, key))
+                intrinsics.store64(intrinsics.pointer(kept + (i - 1ULL) * 16ULL), 8, take(ctx, value))
                 guestmeta.rawSet(ctx, list, key, value)
                 guestmeta.rawSet(ctx, list, INTEGER | i, value)
                 i = i - 1ULL
@@ -487,25 +489,27 @@ export function weakly(count: uint64, mode: uint64, early: uint64): uint64
             -- The first of every two loses its key, the second its value.
             i = 0ULL
             while i < count do
-                drop(ctx, native.load64(native.pointer(kept + i * 16ULL), native.index((i & 1ULL) * 8ULL)))
+                drop(ctx, intrinsics.load64(intrinsics.pointer(kept + i * 16ULL), intrinsics.index((i & 1ULL) * 8ULL)))
                 i = i + 1ULL
             end
             finish(ctx)
             local t = list & values.PAYLOAD
             i = 0ULL
             while i < count do
-                local key = native.load64(native.pointer(kept + i * 16ULL), 0)
-                local value = native.load64(native.pointer(kept + i * 16ULL), 8)
+                local key = intrinsics.load64(intrinsics.pointer(kept + i * 16ULL), 0)
+                local value = intrinsics.load64(intrinsics.pointer(kept + i * 16ULL), 8)
                 if i & 1ULL ~= 0ULL then
                     local wanted = value
                     -- Under the number, or under the key in a table that keeps values.
                     if mode & 2ULL ~= 0ULL then
                         wanted = values.NIL
                     end
-                    bad = bad + miss(tables.get(t, INTEGER | (i + 1ULL)) == wanted) + miss(tables.get(t, key) == wanted)
+                    bad = bad + miss(
+                        coretables.get(t, INTEGER | (i + 1ULL)) == wanted
+                    ) + miss(coretables.get(t, key) == wanted)
                     drop(ctx, key)
                 else
-                    bad = bad + miss(tables.get(t, INTEGER | (i + 1ULL)) == value)
+                    bad = bad + miss(coretables.get(t, INTEGER | (i + 1ULL)) == value)
                     drop(ctx, value)
                 end
                 i = i + 1ULL
@@ -514,7 +518,7 @@ export function weakly(count: uint64, mode: uint64, early: uint64): uint64
                 enter(ctx)
                 guesttables.tableClear(ctx, list, false)
                 leave(ctx)
-                bad = bad + miss(tables.nextKey(t, values.NIL) == values.NIL)
+                bad = bad + miss(coretables.nextKey(t, values.NIL) == values.NIL)
             end
             drop(ctx, list)
             finish(ctx)
@@ -537,11 +541,11 @@ export function widened(mode: uint64, at: uint64): uint64
         local a = arena.open(16777216ULL)
         @unsafe do
             local h = heap.create(a)
-            local ctx = native.pointer(contextOf(a, h, 1ULL))
+            local ctx = intrinsics.pointer(contextOf(a, h, 1ULL))
             local meta = modeTable(ctx, room(a, 64ULL), mode)
             finish(ctx)
             local least = h.liveCount
-            local links = claims.linksOf(native.pointer(h.claims) as claims.Queue*)
+            local links = claims.linksOf(intrinsics.pointer(h.claims) as claims.Queue*)
             enter(ctx)
             local set = take(ctx, guesttables.newSet(ctx, INTEGER | 4ULL))
             guestmeta.setMetatable(ctx, set, meta)
@@ -559,8 +563,8 @@ export function widened(mode: uint64, at: uint64): uint64
             leave(ctx)
             local t = set & values.PAYLOAD
             bad = miss(
-                links.count == (mode & 1ULL) + (mode >> 1ULL) and not tables.isSet(t)
-            ) + miss(tables.get(t, member) == values.TRUE and tables.length(t) == 5ULL)
+                links.count == (mode & 1ULL) + (mode >> 1ULL) and not coretables.isSet(t)
+            ) + miss(coretables.get(t, member) == values.TRUE and coretables.length(t) == 5ULL)
             -- Stored over, it leaves no link to the old one.
             enter(ctx)
             guestmeta.rawSet(ctx, set, INTEGER | at, values.TRUE)
@@ -570,7 +574,7 @@ export function widened(mode: uint64, at: uint64): uint64
             drop(ctx, member)
             finish(ctx)
             bad = bad + miss(
-                tables.get(t, INTEGER | at) == values.TRUE
+                coretables.get(t, INTEGER | at) == values.TRUE
             ) + miss(h.liveCount == least + 2ULL - (mode & 1ULL))
             drop(ctx, set)
             drop(ctx, meta)
@@ -586,15 +590,15 @@ end
 
 -- Two builders at once, of which the heap keeps one.
 local function building(h: heap.Heap*, s: uint64): nil
-    local first = strings.Builder(0ULL, 0ULL)
-    local second = strings.Builder(0ULL, 0ULL)
+    local first = corestrings.Builder(0ULL, 0ULL)
+    local second = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
-        local outer = strings.open(h, first as strings.Builder*)
-        local inner = strings.open(h, second as strings.Builder*)
-        strings.appendString(h, second as strings.Builder*, s)
-        strings.appendString(h, first as strings.Builder*, s)
-        strings.release(second as strings.Builder*)
-        strings.release(first as strings.Builder*)
+        local outer = corestrings.open(h, first as corestrings.Builder*)
+        local inner = corestrings.open(h, second as corestrings.Builder*)
+        corestrings.appendString(h, second as corestrings.Builder*, s)
+        corestrings.appendString(h, first as corestrings.Builder*, s)
+        corestrings.release(second as corestrings.Builder*)
+        corestrings.release(first as corestrings.Builder*)
     end
 end
 
@@ -606,13 +610,13 @@ export function nested(): uint64
         local a = arena.open(16777216ULL)
         @unsafe do
             local h = heap.create(a)
-            local ctx = native.pointer(contextOf(a, h, 1ULL))
+            local ctx = intrinsics.pointer(contextOf(a, h, 1ULL))
             local at = room(a, 64ULL)
             enter(ctx)
-            native.store64(native.pointer(at), 0, 0x202c622c61ULL)
-            local subject = take(ctx, values.TAG_OBJ | strings.make(h, at, 3ULL))
-            native.store64(native.pointer(at), 0, 0x292e28ULL)
-            local pattern = take(ctx, values.TAG_OBJ | strings.make(h, at, 3ULL))
+            intrinsics.store64(intrinsics.pointer(at), 0, 0x202c622c61ULL)
+            local subject = take(ctx, values.TAG_OBJ | corestrings.make(h, at, 3ULL))
+            intrinsics.store64(intrinsics.pointer(at), 0, 0x292e28ULL)
+            local pattern = take(ctx, values.TAG_OBJ | corestrings.make(h, at, 3ULL))
             local state = take(ctx, gueststrings.gmatchstate(ctx, subject, pattern))
             leave(ctx)
             local found: uint64 = 0ULL
@@ -620,7 +624,7 @@ export function nested(): uint64
             while going do
                 enter(ctx)
                 local pack = gueststrings.gmatchvalues(ctx, state) & values.PAYLOAD
-                going = tables.get(pack, INTEGER | 1ULL) ~= values.NIL
+                going = coretables.get(pack, INTEGER | 1ULL) ~= values.NIL
                 if going then
                     found = found + 1ULL
                 end
@@ -629,14 +633,14 @@ export function nested(): uint64
             bad = miss(found == 3ULL)
             enter(ctx)
             local all = gueststrings.gsub(ctx, subject, pattern, pattern, values.NIL, true) & values.PAYLOAD
-            local replaced = take(ctx, tables.get(all, INTEGER | 1ULL))
+            local replaced = take(ctx, coretables.get(all, INTEGER | 1ULL))
             leave(ctx)
-            bad = bad + miss(strings.length(strings.header(replaced)) == 9ULL)
+            bad = bad + miss(corestrings.length(corestrings.header(replaced)) == 9ULL)
             drop(ctx, replaced)
             drop(ctx, state)
             drop(ctx, pattern)
 
-            building(h, strings.header(subject))
+            building(h, corestrings.header(subject))
             finish(ctx)
             bad = bad + miss(h.liveCount == 2ULL)
 
@@ -644,17 +648,17 @@ export function nested(): uint64
             local list = guestscope.newTable(ctx)
             enter(ctx)
             local value = text(ctx, at, 97ULL, LONG_TEXT)
-            tables.set(h, list, INTEGER | 1ULL, value)
-            tables.set(h, list, INTEGER | 1ULL, values.NIL)
+            coretables.set(h, list, INTEGER | 1ULL, value)
+            coretables.set(h, list, INTEGER | 1ULL, values.NIL)
             leave(ctx)
             finish(ctx)
-            bad = bad + miss(h.liveCount == 4ULL and strings.length(strings.header(value)) == LONG_TEXT)
+            bad = bad + miss(h.liveCount == 4ULL and corestrings.length(corestrings.header(value)) == LONG_TEXT)
             leave(ctx)
             finish(ctx)
             bad = bad + miss(h.liveCount == 2ULL)
             drop(ctx, subject)
             finish(ctx)
-            bad = bad + miss(h.liveCount == 1ULL and (native.pointer(h.claims) as claims.Queue*).waiting == 0ULL)
+            bad = bad + miss(h.liveCount == 1ULL and (intrinsics.pointer(h.claims) as claims.Queue*).waiting == 0ULL)
             objects.stop(ctx)
             heap.destroy(h)
         end
@@ -671,8 +675,8 @@ export function boxes(): uint64
         local a = arena.open(16777216ULL)
         @unsafe do
             local h = heap.create(a)
-            local ctx = native.pointer(contextOf(a, h, 1ULL))
-            local q = native.pointer(h.claims) as claims.Queue*
+            local ctx = intrinsics.pointer(contextOf(a, h, 1ULL))
+            local q = intrinsics.pointer(h.claims) as claims.Queue*
             local meta = modeTable(ctx, room(a, 64ULL), 1ULL)
             finish(ctx)
             local least = h.liveCount
@@ -681,14 +685,14 @@ export function boxes(): uint64
             local t = list & values.PAYLOAD
             local i: uint64 = 1ULL
             while i <= 3ULL do
-                guestmeta.rawSet(ctx, list, INTEGER | i, ints.make(h, i << 50ULL))
+                guestmeta.rawSet(ctx, list, INTEGER | i, coreintegers.make(h, i << 50ULL))
                 i = i + 1ULL
             end
             leave(ctx)
             finish(ctx)
-            bad = miss(tables.packedkind(t) == corestorage.INT64 and h.liveCount == least + 1ULL)
+            bad = miss(coretables.packedkind(t) == corestorage.INT64 and h.liveCount == least + 1ULL)
             local value = claimtables.read(h, q, t, INTEGER | 2ULL)
-            bad = bad + miss(ints.bitsOf(value) == 2ULL << 50ULL and claimtables.has(h, q, t, INTEGER | 3ULL))
+            bad = bad + miss(coreintegers.bitsOf(value) == 2ULL << 50ULL and claimtables.has(h, q, t, INTEGER | 3ULL))
             bad = bad + miss(not claimtables.has(h, q, t, INTEGER | 4ULL))
             finish(ctx)
             bad = bad + miss(h.liveCount == least + 2ULL)
@@ -697,7 +701,7 @@ export function boxes(): uint64
             value = values.TAG_OBJ | claimtables.make(h, q, 0ULL, 0ULL)
             bad = bad + miss(claimtables.store(h, q, t, INTEGER | 2ULL, value) == claimtables.STORED)
             finish(ctx)
-            bad = bad + miss(tables.packedkind(t) == 0ULL and h.liveCount == least + 4ULL)
+            bad = bad + miss(coretables.packedkind(t) == 0ULL and h.liveCount == least + 4ULL)
             enter(ctx)
             guestmeta.setMetatable(ctx, list, meta)
             local copy = take(ctx, guesttables.tableClone(ctx, list))
@@ -706,8 +710,8 @@ export function boxes(): uint64
             drop(ctx, list)
             drop(ctx, meta)
             finish(ctx)
-            bad = bad + miss(h.liveCount == least + 4ULL and tables.meta(copy & values.PAYLOAD) == meta)
-            bad = bad + miss(tables.get(copy & values.PAYLOAD, INTEGER | 2ULL) == value)
+            bad = bad + miss(h.liveCount == least + 4ULL and coretables.meta(copy & values.PAYLOAD) == meta)
+            bad = bad + miss(coretables.get(copy & values.PAYLOAD, INTEGER | 2ULL) == value)
             drop(ctx, copy)
             finish(ctx)
             bad = bad + miss(h.liveCount == least - 2ULL and claims.linksOf(q).count == 0ULL)

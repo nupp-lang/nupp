@@ -1,6 +1,7 @@
-local library = require("nupp.compiler.vm.corelibrary")
-local metatable = require("nupp.internal.metatable")
-const YIELD = library.id("COROUTINE_YIELD")
+import nupp.internal.metatable
+import nupp.compiler.vm.corelibrary
+
+const YIELD = corelibrary.id("COROUTINE_YIELD")
 
 export type Suspensions = {[integer]: integer}
 
@@ -65,7 +66,7 @@ export function isSuspension(block: any, sites: Suspensions, first: integer): bo
         and at > first
         and block.op[first] == "NewTable"
         and block.op[at] == "LibCall"
-        and library.split(block.args[at][1]) == YIELD
+        and corelibrary.split(block.args[at][1]) == YIELD
         and block.args[at][2] == block.dst[first]
 end
 

@@ -191,6 +191,6 @@ local primary = setmetatable({}, {
         error(secondary, 0)
     end
 })
-local wrapped = diagnostics.wrap(primary, '$["field"]', 9)
+local wrapped = diagnostics.wraperror(primary, '$["field"]', 9)
 assert(wrapped.cause == primary and wrapped.suppressed[1] == secondary)
 assert(wrapped.message == "model operation failed" and wrapped.byte == 9)

@@ -3,6 +3,7 @@
 -- (nupp.compiler.vm.nativeservice), so the two agree on which functions take
 -- the service scope, where each raise is numbered and what every call
 -- reaches. On top of it, the C names and conventions the emitter uses.
+const namedmodules = require("nupp.compiler.syntax.namedmodules")
 local service = require("nupp.compiler.vm.nativeservice")
 local guestbuild = require("nupp.core.guestbuild")
 local guestlayout = require("nupp.core.guestlayout")
@@ -47,8 +48,8 @@ local function requiredModules(state: any, start: {string}): {string}
             text = file:read("*a") or ""
             file:close()
         end
-        for name in text:gmatch("require%(\"(nupp%.runtime%.[%w%.]+)\"%)") do
-            if not seen[name] then
+        for _, name in ipairs(namedmodules.inText(text)) do
+            if name:sub(1, 13) == "nupp.runtime." and not seen[name] then
                 seen[name] = true
                 if pcall(state.session.module, name) then
                     order[#order + 1] = name

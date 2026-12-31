@@ -11,13 +11,12 @@ binds to an address. A block nothing reaches has none.
 What makes no code here is given no instruction: a cast between words is the word
 itself, and a block makes a constant once.
 ]]
-
-const ir = require("nupp.compiler.backend.ir")
-const division = require("nupp.compiler.backend.division")
-const nativevectors = require("nupp.compiler.backend.nativevectors")
-const flat = require("nupp.compiler.vm.graphflat")
-const recipes = require("nupp.compiler.vm.machinerecipes")
-const {type Graph} = require("nupp.compiler.vm.graphflat")
+import nupp.compiler.backend.ir
+import nupp.compiler.backend.division
+import nupp.compiler.backend.nativevectors
+import nupp.compiler.vm.graphflat
+import nupp.compiler.vm.machinerecipes
+import nupp.compiler.vm.graphflat.{Graph}
 
 const WORD_BITS = 64
 
@@ -30,7 +29,7 @@ const STEPS = 1 << 12
 -- The machine kind of each exact kind.
 const KINDS: {[string]: integer} = {}
 
-for name, kind in pairs(recipes.machineKinds) do
+for name, kind in pairs(machinerecipes.machineKinds) do
     KINDS[name] = ir.kind(kind)
 end
 
@@ -44,11 +43,11 @@ const SAME: {
     PointerOffset = ir.OP_IADD
 }
 
-for name, op in pairs(recipes.integerOps) do
+for name, op in pairs(machinerecipes.integerOps) do
     SAME[name] = ir.opcode(op)
 end
 
-for name, op in pairs(recipes.floatOps) do
+for name, op in pairs(machinerecipes.floatOps) do
     SAME[name] = ir.opcode(op)
 end
 
@@ -58,7 +57,7 @@ const SIGNED: {[string]: integer} = {}
 const UNSIGNED: {[string]: integer} = {}
 const FLOATS: {[string]: integer} = {}
 
-for sign, name in pairs(recipes.comparisons) do
+for sign, name in pairs(machinerecipes.comparisons) do
     local equality = name == "eq" or name == "ne"
     SIGNED[sign] = ir.condition(equality and name or "s" .. name)
     UNSIGNED[sign] = ir.condition(equality and name or "u" .. name)
@@ -108,7 +107,7 @@ end
 
 -- The exact kind of operand `index` of instruction `id`.
 local function kindOf(g: Graph, id: integer, index: integer): string
-    return g.kinds[flat.argument(g, id, index) as integer]
+    return g.kinds[graphflat.argument(g, id, index) as integer]
 end
 
 -- The machine value of the word `value`.
@@ -130,7 +129,7 @@ local function constantOf(g: Graph, id: any): integer?
         return nil
     end
 
-    return flat.argument(g, made, 1) as integer
+    return graphflat.argument(g, made, 1) as integer
 end
 
 -- The machine value of value `id`. A constant is made where it is read, if it is not
@@ -143,7 +142,7 @@ end
 
 -- Operand `index` of instruction `id` as a machine value.
 local function operand(l: Lowering, id: integer, index: integer): integer
-    return valueOf(l, flat.argument(l.g, id, index) as integer)
+    return valueOf(l, graphflat.argument(l.g, id, index) as integer)
 end
 
 local function sum(l: Lowering, first: integer, second: integer): integer
@@ -156,7 +155,7 @@ end
 -- Where the access `id` of `width` bytes is: a machine value, and how far past it.
 local function addressOf(l: Lowering, id: integer, width: integer): (integer, integer)
     local base = operand(l, id, 1)
-    local offset = constantOf(l.g, flat.argument(l.g, id, 2))
+    local offset = constantOf(l.g, graphflat.argument(l.g, id, 2))
     if offset ~= nil and offset >= 0 and offset % width == 0 and offset // width < STEPS then
         return base, offset as integer
     end
@@ -178,23 +177,23 @@ end
 -- (nupp.compiler.backend.nativegraph's `signExtension`), the word and how many bits it
 -- keeps.
 local function signExtension(g: Graph, id: integer): (integer?, integer)
-    local kept = flat.argument(g, id, 3)
-    local test = madeBy(g, flat.argument(g, id, 1), "NativeICmp")
-    local chosen = madeBy(g, flat.argument(g, id, 2), "IOr")
+    local kept = graphflat.argument(g, id, 3)
+    local test = madeBy(g, graphflat.argument(g, id, 1), "NativeICmp")
+    local chosen = madeBy(g, graphflat.argument(g, id, 2), "IOr")
     if test == nil or chosen == nil then
         return nil, 0
     end
-    local masked = madeBy(g, flat.argument(g, test as integer, 1), "IAnd")
+    local masked = madeBy(g, graphflat.argument(g, test as integer, 1), "IAnd")
     if masked == nil
-        or flat.argument(g, test as integer, 3) ~= "~="
-        or constantOf(g, flat.argument(g, test as integer, 2)) ~= 0
-        or flat.argument(g, masked as integer, 1) ~= kept
-        or flat.argument(g, chosen as integer, 1) ~= kept
+        or graphflat.argument(g, test as integer, 3) ~= "~="
+        or constantOf(g, graphflat.argument(g, test as integer, 2)) ~= 0
+        or graphflat.argument(g, masked as integer, 1) ~= kept
+        or graphflat.argument(g, chosen as integer, 1) ~= kept
     then
         return nil, 0
     end
-    local sign = constantOf(g, flat.argument(g, masked as integer, 2))
-    local high = constantOf(g, flat.argument(g, chosen as integer, 2))
+    local sign = constantOf(g, graphflat.argument(g, masked as integer, 2))
+    local high = constantOf(g, graphflat.argument(g, chosen as integer, 2))
     if sign == nil or high == nil or sign <= 0 or sign & sign - 1 ~= 0 or high ~= ~(sign | sign - 1) then
         return nil, 0
     end
@@ -203,8 +202,8 @@ local function signExtension(g: Graph, id: integer): (integer?, integer)
         width += 1
     end
     local low = madeBy(g, kept, "IAnd")
-    if low ~= nil and constantOf(g, flat.argument(g, low as integer, 2)) == sign | sign - 1 then
-        return flat.argument(g, low as integer, 1) as integer, width
+    if low ~= nil and constantOf(g, graphflat.argument(g, low as integer, 2)) == sign | sign - 1 then
+        return graphflat.argument(g, low as integer, 1) as integer, width
     end
 
     return nil, 0
@@ -231,7 +230,7 @@ local function requireScalar(kind: string, width: integer): nil
 end
 
 local function load(l: Lowering, id: integer, result: integer, kind: string): nil
-    local width = flat.argument(l.g, id, 3) as integer
+    local width = graphflat.argument(l.g, id, 3) as integer
     requireScalar(kind, width)
     local address, offset = addressOf(l, id, width)
     local signed = kind == "int64" and width == 4
@@ -239,7 +238,7 @@ local function load(l: Lowering, id: integer, result: integer, kind: string): ni
 end
 
 local function store(l: Lowering, id: integer): nil
-    local width = flat.argument(l.g, id, 4) as integer
+    local width = graphflat.argument(l.g, id, 4) as integer
     requireScalar(kindOf(l.g, id, 3), width)
     local value = operand(l, id, 3)
     local address, offset = addressOf(l, id, width)
@@ -252,18 +251,18 @@ local function vector(l: Lowering, id: integer, name: string, result: integer): 
     local of = writes and kindOf(g, id, 3) or name == "NativeVReduceI" and kindOf(g, id, 1) or g.kinds[g.results[id]]
     local values: {integer} = {}
     local immediate: any = nil
-    local operation = flat.operationNamed(name)
+    local operation = graphflat.operationNamed(name)
     for index = 1, g.argumentCounts[id] do
-        if flat.isValueClass(flat.operandClass(operation, index)) then
+        if graphflat.isValueClass(graphflat.operandClass(operation, index)) then
             values[#values + 1] = operand(l, id, index)
         else
-            immediate = flat.argument(g, id, index)
+            immediate = graphflat.argument(g, id, index)
         end
     end
     local offset: integer? = nil
     if writes or name == "NativeVLoad" then
         -- An access takes a constant offset it reaches as its displacement.
-        offset = constantOf(g, flat.argument(g, id, 2))
+        offset = constantOf(g, graphflat.argument(g, id, 2))
         if offset ~= nil and (offset < -REACH or offset >= REACH) then
             offset = nil
         end
@@ -277,7 +276,7 @@ end
 -- Calls the runtime function instruction `id` declares.
 -- Answers whether the call is seldom made.
 local function call(l: Lowering, id: integer, result: integer): boolean
-    local declaration = flat.argument(l.g, id, 1)
+    local declaration = graphflat.argument(l.g, id, 1)
     local symbol = declaration.module .. "." .. declaration.name
     local returned = declaration.result == "nil" and 0 or machineKind(declaration.result)
     local import = l.imports[symbol]
@@ -313,7 +312,7 @@ local function divided(l: Lowering, id: integer, op: integer): boolean
     if op < ir.OP_UDIV or op > ir.OP_SREM then
         return false
     end
-    local divisor = constantOf(l.g, flat.argument(l.g, id, 2))
+    local divisor = constantOf(l.g, graphflat.argument(l.g, id, 2))
     if divisor == nil then
         return false
     end
@@ -350,8 +349,8 @@ local function instruction(l: Lowering, id: integer): nil
     elseif name == "NativeWordCast" or name == "NativePointer" or name == "NativeAddress" then
         l.named[value] = operand(l, id, 1)
         return
-    elseif name == "NativeBoolean" and l.booleans[flat.argument(g, id, 1) == true] ~= nil then
-        l.named[value] = l.booleans[flat.argument(g, id, 1) == true] as integer
+    elseif name == "NativeBoolean" and l.booleans[graphflat.argument(g, id, 1) == true] ~= nil then
+        l.named[value] = l.booleans[graphflat.argument(g, id, 1) == true] as integer
         return
     end
     local same = SAME[name]
@@ -383,10 +382,10 @@ local function instruction(l: Lowering, id: integer): nil
     local _ = switch name do
         case "NativeLoad" -> load(l, id, result, g.kinds[value])
         case "NativeStore" -> store(l, id)
-        case "NativeBoolean" -> boolean_(l, result, flat.argument(g, id, 1) == true)
+        case "NativeBoolean" -> boolean_(l, result, graphflat.argument(g, id, 1) == true)
         case "NativeICmp", "NativeFCmp" -> do
             local kinds = name == "NativeFCmp" and FLOATS or kindOf(g, id, 1) == "int64" and SIGNED or UNSIGNED
-            local condition = kinds[flat.argument(g, id, 3) as string]
+            local condition = kinds[graphflat.argument(g, id, 3) as string]
             local op = name == "NativeICmp" and ir.OP_ICMP or ir.OP_FCMP
             ir.append(l.f, op, result, kind, 2, operand(l, id, 1), operand(l, id, 2), 0, 0, condition as integer)
             yield nil
@@ -426,15 +425,15 @@ local function terminator(l: Lowering, at: integer, numbers: {[integer]: integer
         -- What the edges pass is made ahead of the branch.
         local passing: {{integer}} = {}
         for index = 1, g.edgeCounts[at] do
-            local edge = flat.edgeOf(g, at, index)
+            local edge = graphflat.edgeOf(g, at, index)
             passing[index] = {}
             for place = 1, g.carriedCounts[edge] do
-                passing[index][place] = valueOf(l, flat.carriedOf(g, edge, place))
+                passing[index][place] = valueOf(l, graphflat.carriedOf(g, edge, place))
             end
         end
         local last = ir.append(f, branches and ir.OP_BRIF or ir.OP_JUMP, 0, 0, branches and 1 or 0, first, 0, 0, 0, 0)
         for index = 1, g.edgeCounts[at] do
-            local edge = flat.edgeOf(g, at, index)
+            local edge = graphflat.edgeOf(g, at, index)
             local passed = passing[index] or {}
             ir.edge(f, last, numbers[g.targets[edge]] as integer, passed)
         end
@@ -505,7 +504,7 @@ local function reachable(g: Graph): {integer}
         local at = work[#work]
         work[#work] = nil
         for index = 1, g.edgeCounts[at] do
-            local target = g.targets[flat.edgeOf(g, at, index)]
+            local target = g.targets[graphflat.edgeOf(g, at, index)]
             if not seen[target] then
                 seen[target] = true
                 work[#work + 1] = target
@@ -569,7 +568,7 @@ export function lower(g: Graph, name: string, chained: boolean): ir.Function
         else
             f.nparams[number] = g.parameterCounts[at]
             for index = 1, g.parameterCounts[at] do
-                parameter(flat.parameterOf(g, at, index), -number)
+                parameter(graphflat.parameterOf(g, at, index), -number)
             end
         end
     end

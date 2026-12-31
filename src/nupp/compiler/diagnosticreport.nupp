@@ -6,10 +6,9 @@ that a diagnostic can print itself: it names no compiler module that names the
 record. Every checker module reaches it that way, so it takes the colors it uses
 rather than naming `io.cli`, whose changes would otherwise recheck them all.
 ]]
-
-const {type Source, placeIn, sourceReader} = require("nupp.compiler.diagnosticsource")
-
-local policy = require("nupp.compiler.diagnosticpolicy")
+import nupp.compiler.diagnosticsource
+import nupp.compiler.diagnosticpolicy
+import nupp.compiler.diagnosticsource.{Source}
 
 --- The colors a report uses, which an `io.cli` style has.
 export type Style = {
@@ -75,13 +74,13 @@ end
 export function render(values: {any}, style: Style, read: (function(string?): Source?)?): string, boolean
     local failed = false
     local out: {string} = {}
-    local sourceFor = read or sourceReader()
+    local sourceFor = read or diagnosticsource.sourceReader()
 
     for _, diagnostic in ipairs(values) do
         local file = diagnostic.span.file
         local source = sourceFor(file ~= "" and file or nil)
-        local at = placeIn(source, file, diagnostic.span.offset)
-        local severity = policy.severityOf(diagnostic)
+        local at = diagnosticsource.placeIn(source, file, diagnostic.span.offset)
+        local severity = diagnosticpolicy.severityOf(diagnostic)
         if severity == "error" then
             failed = true
         end
@@ -105,7 +104,7 @@ export function render(values: {any}, style: Style, read: (function(string?): So
         for _, related in ipairs(diagnostic.related or {}) do
             local path = related.span.file
             local other = sourceFor(path)
-            local place = placeIn(other, path, related.span.offset)
+            local place = diagnosticsource.placeIn(other, path, related.span.offset)
             out[
                 #out + 1
             ] = style.path(

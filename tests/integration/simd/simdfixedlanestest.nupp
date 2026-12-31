@@ -3,7 +3,8 @@
 -- mask, every operator and method works lane by lane, and reducers, horizontals
 -- and `simd.transpose` fold the lanes. The kernels here are compiled and run,
 -- and their answers are held to what the same source means in lanes.
-local testAssert = require("assert")
+import assert
+
 local loader: any = require
 local parser: any = loader("nupp.compiler.syntax.parser")
 local program: any = loader("tests.program")
@@ -22,9 +23,9 @@ local simd = require("simd")
 
 local function compile(src: any)
     local result = parser.parse(src, "fixed.nupp")
-    testAssert.eq(#result.errors, 0, result.errors[1] and result.errors[1].message or "syntax errors")
+    assert.eq(#result.errors, 0, result.errors[1] and result.errors[1].message or "syntax errors")
     local diagnostics = check.check(result, "fixed.nupp", env)
-    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message or "diagnostics")
+    assert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message or "diagnostics")
 
     return program.run(result, "fixed", "fixed.nupp")
 end
@@ -66,17 +67,17 @@ end
 ]]
     )
     local lanes, chunks, lastActive, total, last = run(10)
-    testAssert.eq(lanes, 4, "a fixed species is its lanes as Lua")
-    testAssert.eq(chunks, 3, "ten elements are three chunks of four")
-    testAssert.eq(lastActive, 2, "the last chunk's mask is the tail")
-    testAssert.eq(total, 27.5, "every element is scaled once")
-    testAssert.eq(last, 5, "the last element is scaled under the tail mask")
+    assert.eq(lanes, 4, "a fixed species is its lanes as Lua")
+    assert.eq(chunks, 3, "ten elements are three chunks of four")
+    assert.eq(lastActive, 2, "the last chunk's mask is the tail")
+    assert.eq(total, 27.5, "every element is scaled once")
+    assert.eq(last, 5, "the last element is scaled under the tail mask")
     lanes, chunks, lastActive, total, last = run(8)
-    testAssert.eq(chunks, 2, "a span of whole chunks has no partial tail")
-    testAssert.eq(lastActive, 4)
-    testAssert.eq(total, 18)
+    assert.eq(chunks, 2, "a span of whole chunks has no partial tail")
+    assert.eq(lastActive, 4)
+    assert.eq(total, 18)
     lanes, chunks = run(0)
-    testAssert.eq(chunks, 0, "an empty span is visited by no chunk")
+    assert.eq(chunks, 0, "an empty span is visited by no chunk")
 end
 
 function M.laneOperatorsRunLaneByLaneAndScalarsStandForEveryLane(): nil
@@ -119,7 +120,7 @@ return function(): {number}
 end
 ]]
     )
-    testAssert.deepeq(run(), {
+    assert.deepeq(run(), {
         244, -- 250 + 250 wraps in a byte lane
         2, -- lanes one and two hit
         1,
@@ -191,7 +192,7 @@ end
 return probe
 ]]
     )
-    testAssert.deepeq(run(), {
+    assert.deepeq(run(), {
         4, -- reverse
         9,
         1, -- insert leaves the other lanes
@@ -288,7 +289,7 @@ end
 ]]
     )
     local squares = 25 + 9 + 81 + 1 + 49 + 4 + 64 + 36 + 16 + 100
-    testAssert.deepeq(run(), {
+    assert.deepeq(run(), {
         55,
         55,
         5, -- 9, 7, 8, 6 and 10 exceed five; the inactive tail lanes do not count
@@ -333,7 +334,7 @@ end
 return fold
 ]]
     )
-    testAssert.deepeq(run(), {
+    assert.deepeq(run(), {
         12,
         12,
         12,
@@ -378,7 +379,7 @@ end
 return tile
 ]]
     )
-    testAssert.deepeq(run(), {11, 41, 32, 14, 44, 13 + 23 + 33 + 43})
+    assert.deepeq(run(), {11, 41, 32, 14, 44, 13 + 23 + 33 + 43})
 end
 
 -- A typed row pack expands once, whether it is every row or trails a first row
@@ -422,12 +423,12 @@ end
 ]]
     )
     local pairColumns, pairCalls, columns, events, firstCalls, restCalls = run()
-    testAssert.eq(pairCalls, 1, "the helper producing both rows runs once")
-    testAssert.deepeq(pairColumns, {11, 21, 12, 22})
-    testAssert.deepeq(events, {1, 2})
-    testAssert.eq(firstCalls, 1)
-    testAssert.eq(restCalls, 1)
-    testAssert.deepeq(columns, {11, 21, 31, 12, 22, 32, 13, 23, 33})
+    assert.eq(pairCalls, 1, "the helper producing both rows runs once")
+    assert.deepeq(pairColumns, {11, 21, 12, 22})
+    assert.deepeq(events, {1, 2})
+    assert.eq(firstCalls, 1)
+    assert.eq(restCalls, 1)
+    assert.deepeq(columns, {11, 21, 31, 12, 22, 32, 13, 23, 33})
 end
 
 function M.memoryMethodsMoveWholeChunks(): nil
@@ -499,7 +500,7 @@ end
 ]]
     )
     local answers, written = run()
-    testAssert.deepeq(answers, {
+    assert.deepeq(answers, {
         7, -- loadPairs deals 1 3 5 7 | 2 4 6 8
         2,
         12, -- loadTriples deals 1 4 7 10 | 2 5 8 11 | 3 6 9 12
@@ -518,7 +519,7 @@ end
         4, -- load under tail(2) from offset three reads 3 4 and zeroes
         0,
     })
-    testAssert.deepeq(written, {
+    assert.deepeq(written, {
         2,
         1,
         4,
@@ -573,7 +574,7 @@ end
 ]]
     )
     local answers, measured = run()
-    testAssert.deepeq(answers, {
+    assert.deepeq(answers, {
         2, -- a field built from a splat
         9, -- 7 8 9 in the three-lane field
         40, -- written twice: an iota, then that field times ten
@@ -581,7 +582,7 @@ end
         100,
         12, -- two stored fields read into vectors and added
     })
-    testAssert.deepeq(measured, {
+    assert.deepeq(measured, {
         48,
         16, -- the struct
         0,

@@ -5,14 +5,12 @@ Pages are written as `route/index.html`, so every link out of one is relative to
 its own depth. The symbol index resolves Markdown references to declarations.
 A name that two modules both export is dropped rather than guessed at.
 ]]
+import nupp.internal.metatable
+import nupp.tools.doc.files
+import nupp.compiler.syntax.docsyntax
+import nupp.tools.doc.internal.extract.{Module}
 
-const {type Module} = require("nupp.tools.doc.internal.extract")
-
-local filesMod = require("nupp.tools.doc.files")
-local syntax = require("nupp.compiler.syntax.docsyntax")
-local metatable = require("nupp.internal.metatable")
-
-local normalize, join, dirname = filesMod.normalize, filesMod.join, filesMod.dirname
+local normalize, join, dirname = files.normalize, files.join, files.dirname
 
 --- Maps a documented name to the page that declares it.
 ---
@@ -106,7 +104,7 @@ local function rewriteOutsideBackticks(markdown: string, rewrite: function(strin
         local line = markdown:sub(position, newline and newline - 1 or last)
         local previous = fenced
         local marker
-        fenced, marker = syntax.fenceState(line, fenced, true)
+        fenced, marker = docsyntax.fenceState(line, fenced, true)
         if marker and not previous then
             out[#out + 1] = rewriteOutsideInlineCode(markdown:sub(start, position - 1), rewrite)
             protected = position

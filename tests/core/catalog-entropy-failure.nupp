@@ -1,4 +1,5 @@
-local entropy = require("nupp.runtime.entropy")
+import nupp.runtime.entropy
+
 local score = 0
 local expected = "secure random source failed: -13"
 local ok, why = pcall(entropy.randombytes, 64)

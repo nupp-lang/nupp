@@ -1,39 +1,46 @@
 -- The pages of the regions a program holds (nupp.runtime.vm.regionpages) and the
 -- objects typed storage places in them (nupp.runtime.core.typedstorage), on the owned
 -- backend. Each answers 0, or the bits of the checks that failed.
-const native = require("nupp.runtime.vm.intrinsics")
-const arena = require("nupp.runtime.vm.arena")
-const heap = require("nupp.runtime.vm.heap")
-const values = require("nupp.runtime.vm.values")
-const os = require("nupp.runtime.vm.os")
-const collector = require("nupp.runtime.vm.collector")
-const regionpages = require("nupp.runtime.vm.regionpages")
-const typedstorage = require("nupp.runtime.core.typedstorage")
+import nupp.runtime.vm.arena
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.values
+import nupp.runtime.vm.os
+import nupp.runtime.vm.collector
+import nupp.runtime.vm.regionpages
+import nupp.runtime.core.typedstorage
+import nupp.runtime.vm.intrinsics
 
 local function bit(failed: boolean, value: uint64): uint64
-    return native.chooseWord(failed, value, 0ULL)
+    return intrinsics.chooseWord(failed, value, 0ULL)
 end
 
 -- The pool at `address`, that of a heap which has made a region (`programRegions`).
 local function poolAt(address: uint64): regionpages.Pool*
     @unsafe do
-        return native.pointer(address) as regionpages.Pool*
+        return intrinsics.pointer(address) as regionpages.Pool*
     end
 end
 
 local function regionOf(handle: uint64): regionpages.Region*
     @unsafe do
-        return native.pointer(handle & values.PAYLOAD) as regionpages.Region*
+        return intrinsics.pointer(handle & values.PAYLOAD) as regionpages.Region*
     end
 end
 
 -- Word `word` of the object `object` past its header.
 local function fieldAt(object: uint64, word: uint64): uint64
-    return native.load64(native.pointer(object & values.PAYLOAD), native.index(heap.HEADER_BYTES + word * 8ULL))
+    return intrinsics.load64(
+        intrinsics.pointer(object & values.PAYLOAD),
+        intrinsics.index(heap.HEADER_BYTES + word * 8ULL)
+    )
 end
 
 local function setField(object: uint64, word: uint64, value: uint64): nil
-    native.store64(native.pointer(object & values.PAYLOAD), native.index(heap.HEADER_BYTES + word * 8ULL), value)
+    intrinsics.store64(
+        intrinsics.pointer(object & values.PAYLOAD),
+        intrinsics.index(heap.HEADER_BYTES + word * 8ULL),
+        value
+    )
 end
 
 -- A chain of `count` objects in one region, each naming the one before it and holding
@@ -46,12 +53,12 @@ export function chain(count: uint64, raws: uint64): uint64
         local a = arena.open(1048576ULL)
         @unsafe do
             local h = heap.create(a)
-            local region = typedstorage.regionIn(native.address(h as voidptr), 0ULL)
+            local region = typedstorage.regionIn(intrinsics.address(h as voidptr), 0ULL)
             answer = answer | bit(region == 0ULL, 1ULL)
             local last = values.NIL
             local index: uint64 = 0ULL
             while index < count do
-                local named = native.chooseWord(index & 1ULL == 0ULL or last == values.NIL, region, last)
+                local named = intrinsics.chooseWord(index & 1ULL == 0ULL or last == values.NIL, region, last)
                 local made = typedstorage.heldObject(named, 1ULL, raws)
                 answer = answer | bit(made == 0ULL, 2ULL)
                 answer = answer | bit(fieldAt(made, 0ULL) ~= values.NIL or fieldAt(made, raws) ~= 0ULL, 4ULL)
@@ -68,7 +75,7 @@ export function chain(count: uint64, raws: uint64): uint64
             end
             answer = answer | bit(last ~= values.NIL, 32ULL)
             answer = answer | bit(regionOf(region).held < count * (raws + 5ULL) * 8ULL, 64ULL)
-            typedstorage.releaseOwned(native.pointer(0ULL), region)
+            typedstorage.releaseOwned(intrinsics.pointer(0ULL), region)
             answer = answer
                 | bit(typedstorage.namedRegion(region) ~= 0ULL or poolAt(h.programRegions).live ~= 0ULL, 128ULL)
             heap.destroy(h)
@@ -96,8 +103,8 @@ export function aligned(bytes: uint64, traced: uint64): uint64
             answer = answer | bit(first == 0ULL or at == 0ULL or at & (alignment - 1ULL) ~= 0ULL, 2ULL)
             answer = answer | bit(at < first + 32ULL and first < at + bytes, 4ULL)
             answer = answer | bit(regionpages.owner(at) ~= region or regionpages.owner(first) ~= region, 8ULL)
-            native.store64(native.pointer(at), 0, values.NIL)
-            native.store64(native.pointer(at), native.index(bytes - 8ULL), values.NIL)
+            intrinsics.store64(intrinsics.pointer(at), 0, values.NIL)
+            intrinsics.store64(intrinsics.pointer(at), intrinsics.index(bytes - 8ULL), values.NIL)
             answer = answer | bit(not regionpages.holds(pool, at, bytes), 256ULL)
             answer = answer | bit(regionpages.holds(pool, at, bytes + 16ULL), 512ULL)
             last = at
@@ -122,7 +129,7 @@ export function reused(count: uint64, objects: uint64): uint64
     local answer: uint64 = 0ULL
     do
         local pool = regionpages.open()
-        local p = @unsafe native.pointer(pool) as regionpages.Pool*
+        local p = @unsafe intrinsics.pointer(pool) as regionpages.Pool*
         local mapped: uint64 = 0ULL
         local index: uint64 = 0ULL
         while index < count do
@@ -132,12 +139,12 @@ export function reused(count: uint64, objects: uint64): uint64
             while made < objects do
                 local at = regionpages.allocate(region, 64ULL, 16ULL, made & 1ULL == 0ULL)
                 answer = answer | bit(at == 0ULL, 2ULL)
-                native.store64(native.pointer(at), 0, values.NIL)
+                intrinsics.store64(intrinsics.pointer(at), 0, values.NIL)
                 made = made + 1ULL
             end
             answer = answer | bit(regionpages.allocate(region, 200000ULL, 16ULL, false) == 0ULL, 4ULL)
             @unsafe do
-                answer = answer | bit((native.pointer(region) as regionpages.Region*).serial ~= index + 1ULL, 8ULL)
+                answer = answer | bit((intrinsics.pointer(region) as regionpages.Region*).serial ~= index + 1ULL, 8ULL)
                 if index == 0ULL then
                     mapped = p.mapped
                 end
@@ -163,7 +170,7 @@ export function returned(size: uint64): uint64
         answer = answer | bit(regionpages.allocate(region, size, 16ULL, false) == 0ULL, 1ULL)
         regionpages.drop(region)
         @unsafe do
-            local p = native.pointer(pool) as regionpages.Pool*
+            local p = intrinsics.pointer(pool) as regionpages.Pool*
             answer = answer | bit(p.free > regionpages.KEPT_BYTES or p.mapped ~= p.free, 2ULL)
         end
         regionpages.close(pool)
@@ -181,8 +188,8 @@ export function nested(first: uint64): uint64
         local a = arena.open(1048576ULL)
         @unsafe do
             local h = heap.create(a)
-            local address = native.address(h as voidptr)
-            local none = native.pointer(0ULL)
+            local address = intrinsics.address(h as voidptr)
+            local none = intrinsics.pointer(0ULL)
             local outer = typedstorage.regionIn(address, 0ULL)
             local one = typedstorage.regionIn(address, 0ULL)
             local two = typedstorage.regionIn(address, 0ULL)
@@ -234,12 +241,12 @@ export function limited(blocks: uint64): uint64
         local index: uint64 = 2ULL
         while index < blocks do
             -- More than a region's first block has left.
-            local into = native.chooseWord(index & 1ULL == 0ULL, region, child)
+            local into = intrinsics.chooseWord(index & 1ULL == 0ULL, region, child)
             answer = answer | bit(regionpages.allocate(into, 65440ULL, 16ULL, false) == 0ULL, 4ULL)
             index = index + 1ULL
         end
         @unsafe do
-            local r = native.pointer(region) as regionpages.Region*
+            local r = intrinsics.pointer(region) as regionpages.Region*
             answer = answer | bit(r.held ~= blocks * block, 8ULL)
             answer = answer | bit(regionpages.allocate(region, block, 16ULL, false) ~= 0ULL, 16ULL)
             answer = answer | bit(regionpages.allocate(child, block, 16ULL, true) ~= 0ULL, 32ULL)
@@ -257,7 +264,7 @@ local function node(h: heap.Heap*): uint64
     @unsafe do
         local o = collector.allocate(h, heap.KIND_CLOSURE, 8ULL)
         o.auxLen = 1ULL
-        native.store64(native.pointer(o.auxPtr), 0, values.NIL)
+        intrinsics.store64(intrinsics.pointer(o.auxPtr), 0, values.NIL)
         collector.initialized(h, o)
 
         return heap.objectValue(o)
@@ -275,8 +282,8 @@ export function traced(count: uint64, stress: uint64): uint64
         local a = arena.open(16777216ULL)
         @unsafe do
             local h = heap.create(a)
-            local address = native.address(h as voidptr)
-            local none = native.pointer(0ULL)
+            local address = intrinsics.address(h as voidptr)
+            local none = intrinsics.pointer(0ULL)
             local outer = typedstorage.regionIn(address, 0ULL)
             local inner = typedstorage.regionIn(address, 0ULL)
             answer = answer | bit(typedstorage.adoptRegion(outer, inner) ~= 1ULL, 1ULL)
@@ -284,7 +291,7 @@ export function traced(count: uint64, stress: uint64): uint64
             local index: uint64 = 0ULL
             local last = values.NIL
             while index < count do
-                local named = native.chooseWord(index & 1ULL == 0ULL, outer, inner)
+                local named = intrinsics.chooseWord(index & 1ULL == 0ULL, outer, inner)
                 local made = typedstorage.heldObject(named, 2ULL, 1ULL)
                 setField(made, 0ULL, node(h))
                 setField(made, 2ULL, index)
@@ -326,22 +333,22 @@ export function marking(steps: uint64): uint64
         @unsafe do
             local h = heap.create(a)
             h.automatic = false
-            local region = typedstorage.regionIn(native.address(h as voidptr), 0ULL)
+            local region = typedstorage.regionIn(intrinsics.address(h as voidptr), 0ULL)
             local held = typedstorage.heldObject(region, 1ULL, 0ULL)
             local holder = node(h)
             local white = node(h)
-            native.store64(native.pointer(heap.objectHeader(holder).auxPtr), 0, white)
+            intrinsics.store64(intrinsics.pointer(heap.objectHeader(holder).auxPtr), 0, white)
             local root = collector.scopeOpen(h)
             collector.scopePush(h, holder)
             collector.startCycle(h)
             setField(held, 0ULL, white)
-            native.store64(native.pointer(heap.objectHeader(holder).auxPtr), 0, values.NIL)
+            intrinsics.store64(intrinsics.pointer(heap.objectHeader(holder).auxPtr), 0, values.NIL)
             while h.phase ~= heap.PHASE_IDLE do
                 collector.step(h, steps)
             end
             answer = answer | bit(not heap.isLiveSlot(h, white & values.PAYLOAD), 1ULL)
             answer = answer | bit(collector.checkOracle(h, false) ~= 0ULL, 2ULL)
-            typedstorage.releaseOwned(native.pointer(0ULL), region)
+            typedstorage.releaseOwned(intrinsics.pointer(0ULL), region)
             collector.fullCycle(h)
             answer = answer | bit(heap.isLiveSlot(h, white & values.PAYLOAD), 4ULL)
             collector.scopeClose(h, root)

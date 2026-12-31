@@ -313,9 +313,9 @@ function M.hostAndVmBindingsSelectTheTargetImplementationOnce(): nil
                 assert(call() == selectedName and call() == selectedName, label)
                 if case.module == "nupp.suspension" then
                     local host = load("nupp.suspension.host")
-                    local turnAvailable = host.turnAvailable
-                    local consumeTurn = host.consumeTurn
-                    local deferTurn = host.deferTurn
+                    local turnAvailable = host.turnavailable
+                    local consumeTurn = host.consumeturn
+                    local deferTurn = host.deferturn
                     assert(type(turnAvailable) == "function", label .. ": missing turn availability")
                     assert(type(consumeTurn) == "function", label .. ": missing turn consumption")
                     assert(type(deferTurn) == "function", label .. ": missing turn deferral")
@@ -323,21 +323,10 @@ function M.hostAndVmBindingsSelectTheTargetImplementationOnce(): nil
                     consumeTurn()
                     assert(turnAvailable(), label .. ": an unbounded turn must stay available")
                     for _, member in ipairs(
-                        {"install", "installDriver", "delegatedCanPark", "delegatedPark", "derive"} as any
+                        {"install", "installdriver", "delegatedcanpark", "delegatedpark", "derive"} as any
                     ) do
                         assert(
-                            host[
-                                member
-                            ] == expected[
-                                (
-                                    {
-                                        installDriver = "installdriver",
-                                        delegatedCanPark = "delegatedcanpark",
-                                        delegatedPark = "delegatedpark"
-                                    } as any
-                                )[member]
-                                or member
-                            ],
+                            host[member] == expected[member],
                             label .. ": " .. member .. " came from another provider"
                         )
                     end

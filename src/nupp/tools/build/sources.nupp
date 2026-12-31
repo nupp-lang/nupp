@@ -1,8 +1,8 @@
 -- Resolve a build target's explicit source selection before checking modules.
+import nupp.compiler.fs
+import nupp.tools.build.deps
+import nupp.tools.build.manifest.{Target}
 
-const {type Target} = require("nupp.tools.build.manifest")
-local fs = require("nupp.compiler.fs")
-local deps = require("nupp.tools.build.deps")
 local normalize = fs.normalize
 local expandGlob = deps.expandGlob
 

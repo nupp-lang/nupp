@@ -2,11 +2,10 @@
 The idiomatic fixtures' programs as functions a profile can run: each does its
 setup first and returns the work to measure, so setup takes no samples.
 ]]
-
-local awfy = require("awfy.suite")
-local programs = require("bgame.programs")
-local world = require("frame.world")
-local requests = require("serverrequests")
+import bgame.programs
+import frame.world
+import awfy.suite
+import serverrequests
 
 const FRAME_ENTITIES: integer = 1000
 const FRAME_SCRIPTS: integer = 10
@@ -15,7 +14,7 @@ const FRAME_SCRIPTS: integer = 10
 export type Work = function(): nil
 
 local function benchmark(name: string, size: integer): Work?
-    local found = awfy.find(name)
+    local found = suite.find(name)
     if found == nil then
         return nil
     end
@@ -67,7 +66,7 @@ local function server(size: integer): Work
     end
 
     return function(): nil
-        local connection = requests.Connection()
+        local connection = serverrequests.Connection()
         for _, bytes in ipairs(sent) do
             connection:receive(bytes)
             assert(connection:reply(), "a request got no reply")

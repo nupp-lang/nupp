@@ -8,9 +8,8 @@ multiplication that keeps the high half of the product, and a shift (Granlund an
 Montgomery, "Division by Invariant Integers using Multiplication", 1994). The multipliers
 are found as Warren's Hacker's Delight finds them.
 ]]
-
-const ir = require("nupp.compiler.backend.ir")
-const literal = require("nupp.compiler.backend.literal")
+import nupp.compiler.backend.ir
+import nupp.compiler.backend.literal
 
 const WORD_BITS = 64
 const HALF: uint64 = 0x8000000000000000ULL

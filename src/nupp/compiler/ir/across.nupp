@@ -4,12 +4,11 @@ lowering passes a block all it reads. Here a parameter that every edge gives the
 goes, and what read it reads that value. The ones that are left merge something. A claim
 that went that way isn't passed either: the block starts with it, whichever edge is taken.
 ]]
+import nupp.core.ir.operations
+import nupp.core.ir.graph
+import nupp.core.ir.graph.{Defined, Edge, Graph, Label}
 
-const {type Defined, type Edge, type Graph, type Label} = require("nupp.core.ir.graph")
-const graphs = require("nupp.core.ir.graph")
-const operations = require("nupp.core.ir.operations")
-
-const REF = graphs.REF
+const REF = graph.REF
 
 -- Whether blocks read across.
 local across: boolean = os.getenv("NUPP_IR_ACROSS") ~= "0"
@@ -44,7 +43,7 @@ local function passesOf(g: Graph, stays: {[integer]: boolean}): {Pass}
     end
     local out: {Pass} = {}
     for edge, target in ipairs(g.targets) do
-        if target ~= graphs.UNWIND then
+        if target ~= graph.UNWIND then
             local first, count = g.parameterStarts[target], g.passedCounts[edge]
             local ahead = g.parameterCounts[target] - count
             for place = first, first + ahead - 1 do
@@ -178,7 +177,7 @@ export function of(g: Graph): Graph
         return g
     end
     local stand = standsFor(g)
-    local out = graphs.new(g.name, g.signature)
+    local out = graph.new(g.name, g.signature)
     local numbers: {integer} = {}
 
     local function defines(value: integer): Defined
@@ -213,7 +212,7 @@ export function of(g: Graph): Graph
                 numbers[parameter] = numbers[stand[parameter] as integer]
             end
         end
-        local _, ids = graphs.block(out, parameters)
+        local _, ids = graph.block(out, parameters)
         for index, parameter in ipairs(kept) do
             numbers[parameter], made[ids[index]] = ids[index], parameter
         end
@@ -221,7 +220,7 @@ export function of(g: Graph): Graph
             local edges: {Edge} = {}
             for edge = g.edgeStarts[at], g.edgeStarts[at] + g.edgeCounts[at] - 1 do
                 local target, passed = g.targets[edge], {} as {integer}
-                if target ~= graphs.UNWIND then
+                if target ~= graph.UNWIND then
                     local count = g.passedCounts[edge]
                     local ahead = g.parameterStarts[target] + g.parameterCounts[target] - count
                     for index = 0, count - 1 do
@@ -237,7 +236,7 @@ export function of(g: Graph): Graph
             for index = 1, g.resultCounts[at] do
                 results[index] = defines(g.defined[g.resultStarts[at] + index - 1])
             end
-            local number, given = graphs.emit(
+            local number, given = graph.emit(
                 out,
                 operations.OPERATIONS[g.kinds[at]].name,
                 g.arguments[at],

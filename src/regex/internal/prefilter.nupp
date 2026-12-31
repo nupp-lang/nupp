@@ -25,9 +25,8 @@ A prefilter is a plan a compiled pattern keeps; what searches of one subject
 learn, such as where each string occurs next, lives in a cursor that one
 pass over the subject carries from search to search.
 ]]
-
-const literals = require("regex.internal.literals")
-const {type Program} = require("regex.internal.program")
+import regex.internal.literals
+import regex.internal.program.{Program}
 
 export const NEVER = 1
 export const ONE = 2

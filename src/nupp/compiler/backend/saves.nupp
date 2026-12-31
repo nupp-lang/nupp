@@ -7,10 +7,9 @@ A value is stored where it is defined, or, in a function that dispatches (one
 with a tail call), before the first call it is live across: its paths that
 call nothing then touch no slot.
 ]]
-
-const ir = require("nupp.compiler.backend.ir")
-const allocate = require("nupp.compiler.backend.allocate")
-const flow = require("nupp.compiler.backend.flow")
+import nupp.compiler.backend.ir
+import nupp.compiler.backend.allocate
+import nupp.compiler.backend.flow
 
 const RETURN_CALL: 49 = ir.OP_RETURN_CALL as 49
 const RETURN_CALL_INDIRECT: 50 = ir.OP_RETURN_CALL_INDIRECT as 50

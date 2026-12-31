@@ -7,8 +7,7 @@ Every later step walks a function's columns, so what is left in them is allocate
 checked like the rest. The checks the release backend writes leave about as much behind as they
 keep: one failing path each, which merging then makes one of.
 ]]
-
-const ir = require("nupp.compiler.backend.ir")
+import nupp.compiler.backend.ir
 
 -- By block, whether a branch reaches it from the entry.
 local function reachedBlocks(f: ir.Function): {boolean}

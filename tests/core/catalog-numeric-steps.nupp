@@ -1,10 +1,11 @@
 local own = require("own")
 local closed = 0
 local record Owner is own.Closeable
-    function close(takes self): nil
-        @unsafe own.release(self)
-        closed += 1
-    end
+end
+
+function Owner.close(takes self): nil
+    @unsafe own.release(self)
+    closed += 1
 end
 
 local function total(first: integer, last: integer, step: integer): integer

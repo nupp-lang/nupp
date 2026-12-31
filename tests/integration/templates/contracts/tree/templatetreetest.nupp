@@ -10,7 +10,7 @@ local M = {}
 -- base-passes: moved from `templatetreetest.lua`, with this suite's helpers.
 function M.gitDirectoriesArePrunedAtEveryDepth(): nil
     local dir: string = fixture.templateDirectory({
-        ["template.lua"] = "return {}",
+        ["template.nupp"] = "return {}",
         ["keep.txt"] = "kept",
         [".git/config"] = "[core]",
         ["vendor/.git/config"] = "[core]",
@@ -41,7 +41,7 @@ end
 
 -- base-passes: moved from `templatetreetest.lua`, with this suite's helpers.
 function M.aSymlinkIsReportedRatherThanFollowed(): nil
-    local dir: string = fixture.templateDirectory({["template.lua"] = "return {}", ["real.txt"] = "x"})
+    local dir: string = fixture.templateDirectory({["template.nupp"] = "return {}", ["real.txt"] = "x"})
     os.execute("ln -s /etc/passwd '" .. dir .. "/link.txt'")
 
     -- Windows has no unprivileged symbolic link, and `ln -s` there copies the
@@ -66,7 +66,7 @@ function M.aDirectoryWithoutATemplateManifestIsNotATemplate(): nil
     local dir: string = fixture.templateDirectory({["some.txt"] = "x"})
     local plan, err = template.plan({kind = "directory", path = dir}, fixture.tempDirectory())
     test.eq(plan, nil, "no manifest, no plan")
-    test.contains(err, "template.lua")
+    test.contains(err, "template.nupp")
     fixture.remove(dir)
 end
 
@@ -75,7 +75,7 @@ function M.aPathLeavingTheDestinationIsRefused(): nil
     -- caught by the path check. Both refusals are wanted; this is the one that
     -- only the assembled path can see.
     fixture.planRefuses(
-        {["template.lua"] = [[return {variables = {up = {default = ".."}}}]], ["${up}/escaped.txt"] = "x"},
+        {["template.nupp"] = [[return {variables = {up = {default = ".."}}}]], ["${up}/escaped.txt"] = "x"},
         "an escaping path produces no plan",
         "leaves the destination"
     )

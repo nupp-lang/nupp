@@ -9,16 +9,15 @@ checked by the statement it is written in, where it sees the locals above it.
 An interface lists the signature of a default and the body stands outside, marked
 `@default`. The two are matched here, and a pair that disagrees is refused.
 ]]
+import nupp.compiler.types.generics
+import nupp.compiler.types.relations
+import nupp.compiler.check.methodslots
+import nupp.compiler.check.state
+import nupp.compiler.syntax.outsidemembers
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.types
 
-local T = require("nupp.compiler.types")
-local generics = require("nupp.compiler.types.generics")
-local relations = require("nupp.compiler.types.relations")
-local methodslots = require("nupp.compiler.check.methodslots")
-local state = require("nupp.compiler.check.state")
-local outsidemembers = require("nupp.compiler.syntax.outsidemembers")
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
-
-local type Type = T.Type
+local type Type = types.Type
 
 --- Whether the entry `e` of a declaration is written outside its block.
 export function isOutside(e: any): boolean
@@ -150,7 +149,7 @@ local function markPath(c: state.Checker, method: any): nil
     local entry = base and c.lookupEntry(base.text)
     if base then
         local definition = entry and entry.definition
-        c.markToken(base, definition, entry and entry.t or T.any, definition and definition.kind or "variable")
+        c.markToken(base, definition, entry and entry.t or types.any, definition and definition.kind or "variable")
     end
 end
 
@@ -234,7 +233,7 @@ export record Listed
     --- The field that lists it.
     entry: any
 
-    signature: T.Func
+    signature: types.Func
 
     --- The entry of an overload set it is, by its parameters.
     parameterKey: string
@@ -303,7 +302,7 @@ export function listing(c: state.Checker, declaration: any): Listing
 end
 
 --- Whether the field `entry` lists a method's signature this settles.
-function Listing:lists(entry: any): boolean
+function Listing.lists(self, entry: any): boolean
     local name = entry.name and entry.name.text
     if name == nil or entry.type == nil or entry.type.kind ~= "tfunc" then
         return false
@@ -313,11 +312,11 @@ function Listing:lists(entry: any): boolean
 end
 
 --- Reads the signature the field `entry` lists.
-function Listing:add(entry: any): nil
+function Listing.add(self, entry: any): nil
     local c = self.checker
     local name = entry.name.text
     c.raises.checkParams(entry, entry.type.params or {})
-    local resolved = T.unwrapOwnership(c.resolveType(entry.type))
+    local resolved = types.unwrapOwnership(c.resolveType(entry.type))
     local definition = c.definition(entry.name, "method") as state.Definition
     definition.type = resolved
     definition.annotations = entry.semanticAnnotations or {}
@@ -326,7 +325,7 @@ function Listing:add(entry: any): nil
         return
     end
     local receiver = relations.isMethod(resolved, self.declaration.resolvedType)
-    local callable = (receiver and generics.dropSelf(resolved) or resolved) as T.Func
+    local callable = (receiver and generics.dropSelf(resolved) or resolved) as types.Func
     local group = self.listed[name]
     if group == nil then
         group = {}
@@ -337,7 +336,7 @@ function Listing:add(entry: any): nil
         #group + 1
     ] = Listed(
         entry = entry,
-        signature = resolved as T.Func,
+        signature = resolved as types.Func,
         parameterKey = methodslots.parameters(callable),
         member = methodslots.member(name, callable),
         receiver = receiver,
@@ -359,7 +358,7 @@ local function sameType(view: any, left: any, right: any, leftType: Type?, right
         return false
     end
 
-    return T.unwrapOwnership(leftType).id == T.unwrapOwnership(rightType).id
+    return types.unwrapOwnership(leftType).id == types.unwrapOwnership(rightType).id
 end
 
 local function parameterName(parameter: any): string
@@ -408,9 +407,9 @@ local function mismatch(view: any, listed: Listed, method: any): string?
     local wantResults, gotResults = written.returnPack, body.returnPack
     if (wantResults == nil) ~= (gotResults == nil)
         or compact(view, wantResults) ~= compact(view, gotResults)
-        and T.tostringPack(
+        and types.tostringPack(
             listed.signature.retPack
-        ) ~= (supplied and supplied.tag == "func" and T.tostringPack(supplied.retPack) or nil)
+        ) ~= (supplied and supplied.tag == "func" and types.tostringPack(supplied.retPack) or nil)
     then
         return "it returns something else"
     elseif compact(view, written.generics) ~= compact(view, body.generics) then
@@ -434,7 +433,7 @@ end
 
 --- Matches each default with the signature that lists it, and publishes the names the
 --- block lists more than once as overloads of `owner`.
-function Listing:publish(owner: any, overloaded: {[string]: boolean}, dispatch: {[string]: {any}}): nil
+function Listing.publish(self, owner: any, overloaded: {[string]: boolean}, dispatch: {[string]: {any}}): nil
     local view = self.checker.view
     for _, name in ipairs(self.order) do
         local methods: {Listed} = {}
@@ -479,7 +478,7 @@ function Listing:publish(owner: any, overloaded: {[string]: boolean}, dispatch: 
                 end
             end
             overloaded[name], dispatch[name] = true, entries
-            owner.byname[name] = T.intersection(signatures)
+            owner.byname[name] = types.intersection(signatures)
             owner.writeByname[name] = owner.byname[name]
         end
     end
@@ -487,7 +486,7 @@ end
 
 --- Holds the function `method`, whose signature is `supplied`, to where its
 --- annotations say it belongs, and answers the listed signature it is the default of.
-function Listing:supply(method: any, supplied: T.Func, receiver: boolean): Listed?
+function Listing.supply(self, method: any, supplied: types.Func, receiver: boolean): Listed?
     local c = self.checker
     local token = method.name
     local name, owner = token.text, self.declaration.name.text
@@ -529,10 +528,10 @@ function Listing:supply(method: any, supplied: T.Func, receiver: boolean): Liste
         or "no signature listed under that name has its parameters"
     local lists: {string} = {}
     for index, listed in ipairs(group) do
-        lists[index] = T.tostring(listed.signature)
+        lists[index] = types.tostring(listed.signature)
     end
     c.diag("NUPP2118", token, ("%s does not match what the block of %s lists: %s"):format(name, owner, why), nil, {
-        help = ("the block lists %s, and this is %s"):format(table.concat(lists, " and "), T.tostring(supplied))
+        help = ("the block lists %s, and this is %s"):format(table.concat(lists, " and "), types.tostring(supplied))
     })
 
     return nil

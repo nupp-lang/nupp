@@ -429,7 +429,11 @@ local function namesCompiler(root: string, modules: {[string]: any}?): boolean
     for _, record in pairs(modules or {}) do
         local text = record.sourcePath and readFile(join(root, record.sourcePath)) or nil
         if text ~= nil
-            and (text:find("require%(?%s*[\"']compiler[\"']") ~= nil or text:find("%f[%w_]compiler%.[cil]") ~= nil)
+            and (
+                text:find("require%(?%s*[\"']compiler[\"']") ~= nil
+                or ("\n" .. text):find("\nimport%s+compiler%f[^%w_]") ~= nil
+                or text:find("%f[%w_]compiler%.[cil]") ~= nil
+            )
         then
             return true
         end
@@ -551,11 +555,6 @@ export function coreBinary(root: string, config: Config, target: Target, outDir:
     -- library is then staged from the bindings below, and the package names
     -- no path of the machine that built it.
     require("nupp.core.guestbuild").packageLibraries()
-    -- The rock modules the target names ride along, as a bundle's do.
-    local rocks: {[string]: string} = {}
-    for _, rock in ipairs(deps.rockModules(root, config, target)) do
-        rocks[rock.name] = fs.canonical(rock.path)
-    end
     -- The program's modules are checked for the core in an environment of
     -- their own. The build's has staged the compiler's carried sources it
     -- links, which joins those its index knows nothing of to the project,
@@ -574,7 +573,6 @@ export function coreBinary(root: string, config: Config, target: Target, outDir:
         config = inc.env.config,
         nativeCompilerServices = true,
         typeRoots = inc.env.typeRoots,
-        ambientTypeRoots = inc.env.ambientTypeRoots,
     })
     local workspace = options and options.workspace
     if workspace ~= nil then
@@ -634,7 +632,7 @@ export function coreBinary(root: string, config: Config, target: Target, outDir:
             guestInc,
             embedded,
             inspect,
-            rocks,
+            nil,
             workspace and workspace.producers
         )
     end

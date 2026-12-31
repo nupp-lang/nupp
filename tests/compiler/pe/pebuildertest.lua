@@ -6,7 +6,6 @@
 local test = require("assert")
 local builder = require("nupp.compiler.pe.builder")
 local graph = require("nupp.compiler.vm.graph")
-local graphimage = require("nupp.compiler.vm.graphimage")
 local regions = require("nupp.compiler.vm.regions")
 local M = {}
 
@@ -499,7 +498,7 @@ local function enclosingLoop(r, i)
     return at ~= 0 and at or nil
 end
 
--- The graph image's region tree and the GPU walk over the same graph: both
+-- The region tree and the GPU walk over the same graph: both
 -- take it and name the same loops, arms, joins and exits. Returns the tree,
 -- the events and a count of each kind of arm and event.
 local function consumers(g)
@@ -751,8 +750,6 @@ function M.guestGraphsEncodeThroughTheGraphImage()
     graph.verify(g)
     local tree = graph.regions(g)
     test.eq(tree.count, 4)
-    local encoder = graphimage.encoder()
-    encoder.add(g)
     -- The loop's limit, defined before it, is carried through the header and
     -- the continue path rather than recomputed.
     test(paramCount(g) >= 3, "the header carries i, s and the limit")
@@ -895,14 +892,10 @@ function M.generatedProgramsAgreeWithInterpretation()
     end
 end
 
--- Encodes the guest graph of `program` through the graph image, whose region
--- tree is the one `consumers` checks, and returns what `consumers` found.
+-- What `consumers` found in the guest graph of `program`.
 local function encodes(program, nparams)
     local g = compile(program, nparams, {guest = true})
     local _, _, seen = consumers(g)
-    local encoder = graphimage.encoder()
-    encoder.add(g)
-    test(#encoder.finish({}) > 0)
 
     return seen
 end

@@ -7,7 +7,7 @@ Reads INPUT once, before the first iteration, writes the first iteration's
 output to OUTPUT, and prints each iteration's wall time in seconds, one line
 each. An iteration whose output differs in length from the first stops the run.
 ]]
-local programs = require("bgame.programs")
+import bgame.programs
 
 const args = io.cli.args
 

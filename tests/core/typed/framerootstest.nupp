@@ -2,7 +2,7 @@
 -- (nupp.core.bytecode.roots): a collection during a frame holding a slot of
 -- every reference kind keeps exactly what the live ones reach, by the walk
 -- each kind's storage class gives it.
-local test = require("assert")
+import assert
 
 -- The format is internal to the `nupp` namespace, so the suite reaches it by
 -- name when it runs.
@@ -38,7 +38,7 @@ local function frameTable(): any
         words
     )
     local table, after = layout.decode(words, 1)
-    test.eq(after, #words + 1)
+    assert.eq(after, #words + 1)
 
     return table
 end
@@ -76,7 +76,7 @@ local function collect(heap: any, frame: any, slots: any, position: integer): {s
             return nil
         end
         local object = heap[name as string]
-        test(object.class == "gc", ("%s is reached as a collected object"):format(name as string))
+        assert(object.class == "gc", ("%s is reached as a collected object"):format(name as string))
         marked[name as string] = true
         for _, child in ipairs(object.refs) do
             mark(child)
@@ -88,12 +88,12 @@ local function collect(heap: any, frame: any, slots: any, position: integer): {s
         if root.walk == roots.TRACE then
             mark(held)
         elseif root.walk == roots.SCAN then
-            test(heap[held].class ~= "gc", ("slot %d holds an object of its own class"):format(root.slot))
+            assert(heap[held].class ~= "gc", ("slot %d holds an object of its own class"):format(root.slot))
             for _, child in ipairs(heap[held].refs) do
                 mark(child)
             end
         else
-            test.eq(root.walk, roots.SKIP)
+            assert.eq(root.walk, roots.SKIP)
         end
     end
     local freed: {string} = {}
@@ -115,7 +115,7 @@ function M.eachKindIsWalkedByItsStorageClass(): nil
     for _, root in ipairs(roots.at(frameTable(), 4)) do
         walks[#walks + 1] = ("%d %s %s"):format(root.slot, root.kind, root.walk)
     end
-    test.eq(
+    assert.eq(
         table.concat(walks, ", "),
         "0 ref.gc trace, 1 ref.frame scan, 2 ref.region scan, 3 ref.owned skip, 4 box trace"
     )
@@ -126,28 +126,28 @@ function M.aCollectionKeepsWhatTheLiveSlotsReach(): nil
     local freed = collect(heap, frameTable(), SLOTS, 4)
     -- The owned object is untraced, the slot holding `dead` is not read
     -- again, and a raw word is no reference.
-    test.eq(table.concat(freed, " "), "dead fromOwned garbage underRaw")
+    assert.eq(table.concat(freed, " "), "dead fromOwned garbage underRaw")
     for _, name in ipairs({"kept", "reached", "fromFrame", "fromRegion", "boxed", "local_", "scope", "handle"}) do
-        test(heap[name] ~= nil, name .. " survives the collection")
+        assert(heap[name] ~= nil, name .. " survives the collection")
     end
 end
 
 function M.aSlotLiveAtTheSafepointKeepsItsObject(): nil
     local heap = objects()
     local freed = collect(heap, frameTable(), SLOTS, 9)
-    test.eq(table.concat(freed, " "), "fromOwned garbage underRaw")
-    test(heap.dead ~= nil, "the slot live at the second safepoint keeps its object")
+    assert.eq(table.concat(freed, " "), "fromOwned garbage underRaw")
+    assert(heap.dead ~= nil, "the slot live at the second safepoint keeps its object")
 end
 
 function M.nothingCollectsAwayFromASafepoint(): nil
     local problem = refusal(function(): any
         return roots.at(frameTable(), 5)
     end)
-    test(problem:find("no safepoint at 5", 1, true) ~= nil, problem)
+    assert(problem:find("no safepoint at 5", 1, true) ~= nil, problem)
     problem = refusal(function(): any
         return roots.walk("raw")
     end)
-    test(problem:find("a raw slot is not a reference", 1, true) ~= nil, problem)
+    assert(problem:find("a raw slot is not a reference", 1, true) ~= nil, problem)
 end
 
 return M

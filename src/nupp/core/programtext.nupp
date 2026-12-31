@@ -3,10 +3,9 @@ Machine code made from the typed IR, as assembler text beside the runtime's func
 calls. The platform's assembler and linker bind the calls, so a program calls the runtime
 as the runtime calls itself.
 ]]
-
-const {type RuntimeCode} = require("nupp.compiler.backend.backend")
-const runner = require("nupp.core.unitrunner")
-const service = require("nupp.compiler.vm.nativeservice")
+import nupp.core.unitrunner
+import nupp.compiler.vm.nativeservice
+import nupp.compiler.backend.backend.{RuntimeCode}
 
 const SYMBOL_PREFIX = "nupp_program_"
 
@@ -80,7 +79,7 @@ end
 --- Writes a program's own functions, each as it is given, so none has to be kept.
 export type Writer = {
     --- Writes the function `given`.
-    add: function(given: runner.Given): nil,
+    add: function(given: unitrunner.Given): nil,
 
     --- Writes what they call of the runtime, and the rest. Answers how many bytes of
     --- the arena the runtime's longest chain of calls takes, but for one that comes
@@ -94,16 +93,16 @@ export type Writer = {
 --- Starts the text of a program for the platform `target`. `mode` is "normal", or
 --- "spill" to keep no value in a register.
 export function open(target: string, mode: string, cacheDirectory: string?, write: function(text: string): nil): Writer
-    local place = runner.placeOf(target)
+    local place = unitrunner.placeOf(target)
     local symbol = symbols(target)
     local own: {[string]: boolean}, exported: {[string]: boolean} = {}, {}
     local section: integer, room: integer = 0, 0
 
-    local function add(given: runner.Given): nil
+    local function add(given: unitrunner.Given): nil
         local name = given.machine.name
         assert(own[name] == nil, "two functions are called " .. name)
         own[name] = true
-        local text = place.backend.runtime.text(symbol(name), runner.selectCode(given, mode, place), true, symbol)
+        local text = place.backend.runtime.text(symbol(name), unitrunner.selectCode(given, mode, place), true, symbol)
         if #text > room then
             section += 1
             room = SECTION_CHARACTERS
@@ -127,8 +126,8 @@ export function open(target: string, mode: string, cacheDirectory: string?, writ
             replaced[name] = true
         end
         place.inlines, place.replaced = true, replaced
-        local built = service.buildUnits(source.modules, source.roots, nil, place.checked)
-        local codes: {[string]: any} = runner.select(
+        local built = nativeservice.buildUnits(source.modules, source.roots, nil, place.checked)
+        local codes: {[string]: any} = unitrunner.select(
             built,
             mode,
             cacheDirectory,

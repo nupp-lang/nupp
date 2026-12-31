@@ -1,10 +1,11 @@
-const fs = require("nupp.compiler.fs")
-const environment = require("nupp.compiler.project.env")
-const hotSession = require("nupp.tools.hotsession")
-const watch = require("nupp.tools.cli.watch")
-const bytes = require("nupp.compiler.vm.imagebytes")
-const hostcalls = require("nupp.runtime.hostcalls")
-const loader = require("nupp.runtime.luaload")
+import nupp.compiler.fs
+import nupp.tools.cli.watch
+import nupp.runtime.hostcalls
+import nupp.compiler.project.env
+import nupp.tools.hotsession
+import nupp.compiler.vm.imagebytes
+import nupp.runtime.luaload
+import nupp.compiler.diagnostics
 
 local type Publish = function(): (boolean, string?)
 
@@ -30,9 +31,9 @@ local function stage(session: any, result: any): (Publish?, string?)
             if prior ~= nil then
                 changes[
                     #changes + 1
-                ] = bytes.wordbytes(
+                ] = imagebytes.wordbytes(
                     previous.base + prior.index
-                ) .. bytes.wordbytes(base + fn.index) .. bytes.wordbytes(#fn.captures)
+                ) .. imagebytes.wordbytes(base + fn.index) .. imagebytes.wordbytes(#fn.captures)
             end
         end
     end
@@ -66,7 +67,7 @@ export function open(path: string, compiler: any): (any, {any}?)
         return compiler.compileWatched(text, source, "@" .. source, entry and "main" or module, entry, pin)
     end
 
-    local session: any = hotSession.new(fs.absolute("."), {}, lowerChunk)
+    local session: any = hotsession.new(fs.absolute("."), {}, lowerChunk)
     local previousEnv = compiler.environmentInUse()
     compiler.useEnvironment(session.inc.env)
     local initial = session:initial({entryPath})
@@ -91,17 +92,17 @@ export function open(path: string, compiler: any): (any, {any}?)
 
     local function loadModule(name: string, source: string): (boolean, any)
         local location = fs.absolute(source)
-        local module = environment.moduleNameForPath(session.inc.env, location)
+        local module = env.moduleNameForPath(session.inc.env, location)
         if module == nil then
             return false, nil
         end
         local built, refusal = session:compile(location, module)
         if built == nil then
-            require("nupp.compiler.diagnostics").report(refusal.diagnostics or {})
+            diagnostics.report(refusal.diagnostics or {})
             error("cannot load watched module " .. name, 0)
         end
         local entry = assert(hostcalls.install(built.code), "the core refused watched module " .. name)
-        local value = loader.startSourceModule(name, location, entry, true)
+        local value = luaload.startSourceModule(name, location, entry, true)
         recordModule(built.manifest, entry)
 
         return true, value
@@ -110,7 +111,7 @@ export function open(path: string, compiler: any): (any, {any}?)
     local function run(): any
         local entry = assert(hostcalls.install(initial.entryCode), "the core refused the watched entry")
         previousReload = ambient.reload
-        previousWatch = loader.watchSources(loadModule)
+        previousWatch = luaload.watchSources(loadModule)
         active = true
         ambient.reload = {
             generation = function(): integer
@@ -120,12 +121,12 @@ export function open(path: string, compiler: any): (any, {any}?)
         }
         recordModule(initial.entryManifest, entry)
 
-        return loader.startInstalled(entry, _G)
+        return luaload.startInstalled(entry, _G)
     end
 
     local function finish(): nil
         if active then
-            loader.watchSources(previousWatch)
+            luaload.watchSources(previousWatch)
             ambient.reload = previousReload
         end
         compiler.useEnvironment(previousEnv)

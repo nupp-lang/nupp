@@ -27,20 +27,17 @@ the source. A heading a generated page ends with the kind of what it names --
 renders it as the badge the module pages carry, so the outline beside the page
 lists the declaration rather than the declaration and its kind.
 ]]
+import nupp.tools.doc.markdownhost
+import nupp.tools.doc.strings
+import nupp.tools.doc.internal.highlight
+import nupp.tools.doc.urls
+import nupp.compiler.syntax.docsyntax
+import nupp.tools.doc.urls.{Links}
 
-const {type Links} = require("nupp.tools.doc.urls")
-
-local stringsMod = require("nupp.tools.doc.strings")
-local highlightMod = require("nupp.tools.doc.internal.highlight")
-local urlsMod = require("nupp.tools.doc.urls")
-local syntax = require("nupp.compiler.syntax.docsyntax")
-local markdownhost = require("nupp.tools.doc.markdownhost")
-local utf8 = require("utf8")
-
-local trim, htmlEscape = stringsMod.trim, stringsMod.htmlEscape
-local headingId = stringsMod.headingId
-local rewriteSymbolLinks = urlsMod.rewriteSymbolLinks
-local codeHtml = highlightMod.codeHtml
+local trim, htmlEscape = strings.trim, strings.htmlEscape
+local headingId = strings.headingId
+local rewriteSymbolLinks = urls.rewriteSymbolLinks
+local codeHtml = highlight.codeHtml
 
 --- A heading of a rendered document: the slug it is reachable at, the text as it
 --- reads once its markup is stripped, and how deep it sits.
@@ -116,11 +113,11 @@ export function markdownOutline(text: string?): {Heading}
     local out, fenced = {}, nil
     local namedAnchor: string? = nil
     local used: {[string]: boolean} = {}
-    for _, line in ipairs(syntax.lines:match(tostring(text or "")) or {}) do
+    for _, line in ipairs(docsyntax.lines:match(tostring(text or "")) or {}) do
         local marker
-        fenced, marker = syntax.fenceState(line, fenced, true)
+        fenced, marker = docsyntax.fenceState(line, fenced, true)
         if not marker and not fenced then
-            local hashes, heading = syntax.heading:match(line)
+            local hashes, heading = docsyntax.heading:match(line)
             if hashes and heading then
                 local id = uniqueHeading(namedAnchor or headingId(heading), used)
                 namedAnchor = nil
@@ -165,7 +162,7 @@ local COLLAPSED = {deepdive = true}
 -- `:line-numbers` on the fence, optionally `:line-numbers=12` when the excerpt starts
 -- somewhere other than the top of a file.
 local function lineNumberStart(options)
-    local start = options and syntax.lineNumber:match(options)
+    local start = options and docsyntax.lineNumber:match(options)
     return start and (tonumber(start) as integer?) or nil
 end
 
@@ -272,16 +269,16 @@ end
 -- the outer block at the inner one's first line and leaves its closer opening a block
 -- that swallows the rest of the page.
 local function readFence(lines: {string}, index: integer): (any?, integer)
-    local _, fence, rest = syntax.markdownFence:match(lines[index])
+    local _, fence, rest = docsyntax.markdownFence:match(lines[index])
     if not fence then
         return nil, index
     end
-    local language, options = syntax.fenceInfo:match(rest or "")
+    local language, options = docsyntax.fenceInfo:match(rest or "")
     options = trim(options or "")
 
     local function closes(line)
-        local _, closer, closerRest = syntax.markdownFence:match(line)
-        return syntax.closes(fence, closer, closerRest)
+        local _, closer, closerRest = docsyntax.markdownFence:match(line)
+        return docsyntax.closes(fence, closer, closerRest)
     end
 
     local code = {}
@@ -293,7 +290,7 @@ local function readFence(lines: {string}, index: integer): (any?, integer)
 
     return {
         language = language ~= "" and language or "text",
-        caption = syntax.caption:match(options),
+        caption = docsyntax.caption:match(options),
         firstLine = lineNumberStart(options),
         source = table.concat(code, "\n"),
     }, index + 1
@@ -308,7 +305,7 @@ local function readContainer(lines: {string}, index: integer): (string?, integer
     while index <= #lines do
         local line = lines[index]
         local marker
-        fenced, marker = syntax.fenceState(line, fenced, true)
+        fenced, marker = docsyntax.fenceState(line, fenced, true)
         if not marker and not fenced then
             local marker = trim(line)
             if marker == ":::" then
@@ -331,7 +328,7 @@ end
 -- in its place. Markdown has nothing to say about a comment, so it arrives in the
 -- output untouched and is swapped back for the block.
 local function extractBlocks(text, links, rendered)
-    local lines, out = syntax.lines:match(text) or {}, {}
+    local lines, out = docsyntax.lines:match(text) or {}, {}
     local index: integer = 1
 
     local function placeholder(markup)
@@ -344,7 +341,7 @@ local function extractBlocks(text, links, rendered)
     while index <= #lines do
         local line = lines[index]
         local marker = trim(line)
-        local directive, title = syntax.directive:match(line)
+        local directive, title = docsyntax.directive:match(line)
         title = trim(title or "")
         if marker == "::: code-group" then
             local blocks = {}
@@ -415,7 +412,7 @@ local function extractBlocks(text, links, rendered)
             if body then
                 index = after - 1
                 local count = 0
-                for _, bodyLine in ipairs(syntax.lines:match(body) or {}) do
+                for _, bodyLine in ipairs(docsyntax.lines:match(body) or {}) do
                     if bodyLine:match("^%- ") then
                         count = count + 1
                     end
@@ -440,7 +437,7 @@ local function extractBlocks(text, links, rendered)
                 index = after - 1
 
                 local groups: {{string}} = {}
-                for _, bodyLine in ipairs(syntax.lines:match(body) or {}) do
+                for _, bodyLine in ipairs(docsyntax.lines:match(body) or {}) do
                     if bodyLine:match("^##%s") then
                         groups[#groups + 1] = {}
                     end
@@ -473,7 +470,7 @@ local function extractBlocks(text, links, rendered)
             else
                 out[#out + 1] = line
             end
-        elseif syntax.markdownFence:match(lines[index]) then
+        elseif docsyntax.markdownFence:match(lines[index]) then
             local block, after = readFence(lines, index)
             index = after - 1
             local markup = codeBlockHtml(block.source, block.language, block.firstLine)

@@ -1,0 +1,52 @@
+-- The modules a source names, read from its text (nupp.compiler.syntax.namedmodules).
+local test = require("assert")
+
+local loader: any = require
+local namedmodules: any = loader("nupp.compiler.syntax.namedmodules")
+
+local M = {}
+
+local SOURCE = [[
+import app.heap
+import app.frames.{Frame, State}
+import app.shapes.{
+    Point,
+    Line
+}
+const older = require("app.older")
+export app.internal.parts.{Part, build}
+
+export function late(): any
+    return require("app.late")
+end
+]]
+
+function M.everyFormNamesItsModuleOnce(): nil
+    local names: {string} = namedmodules.inText(SOURCE .. "local again = require(\"app.older\")\n")
+    table.sort(names)
+    test.eq(table.concat(names, " "), "app.frames app.heap app.internal.parts app.late app.older app.shapes")
+end
+
+function M.aNameAnswersTheModuleItHolds(): nil
+    test.eq(namedmodules.boundTo(SOURCE, "heap"), "app.heap")
+    test.eq(namedmodules.boundTo(SOURCE, "older"), "app.older")
+    -- Braces take types and leave the module unnamed.
+    test.eq(namedmodules.boundTo(SOURCE, "frames"), nil)
+end
+
+function M.aTypeInBracesAnswersItsModule(): nil
+    test.eq(namedmodules.declaring(SOURCE, "State"), "app.frames")
+    test.eq(namedmodules.declaring(SOURCE, "Line"), "app.shapes")
+    test.eq(namedmodules.declaring(SOURCE, "Part"), nil)
+end
+
+function M.aModuleReachedThroughWhatHoldsItIsNamed(): nil
+    local named: {[string]: boolean} = {}
+    for _, name in ipairs(namedmodules.inText("import app.internal\nlocal type R = internal.bytes.Reader\n")) do
+        named[name] = true
+    end
+    test.eq(named["app.internal"], true)
+    test.eq(named["app.internal.bytes"], true)
+end
+
+return M

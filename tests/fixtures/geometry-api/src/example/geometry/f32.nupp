@@ -4,8 +4,7 @@
 -- field read widens, and the plain operators compute in binary64. The family
 -- follows the f64 family's names, alias rules and conventions; this example
 -- shows the vector row and the conversions between families.
-
-const f64 = require("example.geometry.f64")
+import example.geometry.f64
 
 export struct Vec2
     x: float32

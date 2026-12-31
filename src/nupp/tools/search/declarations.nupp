@@ -11,10 +11,9 @@ What a declaration refers to is kept as the dotted name it was written with, rea
 through the file's own imports and `require` locals. Whether that name is another module's
 declaration takes the project to answer, so the search answers it.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local lexer = require("nupp.compiler.syntax.lexer")
-local outsidemembers = require("nupp.compiler.syntax.outsidemembers")
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.lexer
+import nupp.compiler.syntax.outsidemembers
 
 --- What a declaration declares.
 export type Kind = "constant"

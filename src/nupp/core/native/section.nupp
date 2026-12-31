@@ -34,9 +34,8 @@ Its code is after that.
 The digest of the runtime stands for what is built into code and says nothing of
 the backend: the layouts of its structs, and what each handler does.
 ]]
-
-local fingerprint = require("nupp.compiler.project.fingerprint")
-const encoding = require("nupp.core.optimize.encoding")
+import nupp.compiler.project.fingerprint
+import nupp.core.optimize.encoding
 
 --- The section's first word, "nuppcode", and the version of this layout.
 export const MAGIC: integer = 0x65646f637070756e

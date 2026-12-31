@@ -6,7 +6,7 @@ Prints Nupp-to-smithy-java ratios per case.
 NUPP.json is what `bench/xml/codec.nupp` wrote. The baseline defaults to
 `bench/xml/baseline/smithy-java.json`, and the bar is its codec-only score.
 ]]
-local json = require("serde.json")
+import serde.json
 
 local function load(path: string): any
     local file = assert(io.open(path, "rb"))

@@ -16,13 +16,12 @@ call. A version is named by its generic and the kind of each type parameter, nev
 the types themselves, so every call with the same kinds runs one version, whichever
 module it is in. A program keeps only the ones its functions call.
 ]]
-
-const types = require("nupp.compiler.types")
-const instantiations = require("nupp.compiler.instantiations")
-const {type Selected} = require("nupp.compiler.instantiations")
-const checkedkinds = require("nupp.compiler.vm.checkedkinds")
-const coretyping = require("nupp.compiler.vm.coretyping")
-const programgraph = require("nupp.compiler.vm.programgraph")
+import nupp.compiler.types
+import nupp.compiler.instantiations
+import nupp.compiler.vm.checkedkinds
+import nupp.compiler.vm.coretyping
+import nupp.compiler.vm.programgraph
+import nupp.compiler.instantiations.{Selected}
 
 --- How many versions one generic may have. Past it, calls run the ordinary body.
 export const PER_GENERIC: integer = 8

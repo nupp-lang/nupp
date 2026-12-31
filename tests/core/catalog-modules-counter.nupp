@@ -1,6 +1,6 @@
 -- A module requiring another as it loads, and keeping state its functions
 -- share across calls.
-const shapes = require("nupp.core.catalogmodulesshapes")
+import nupp.core.catalogmodulesshapes
 
 print("counter loading")
 local count: integer = 0
@@ -10,4 +10,4 @@ export function next(): integer
     return count
 end
 
-export const shape = shapes.name
+export const shape = catalogmodulesshapes.name

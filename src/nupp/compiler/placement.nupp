@@ -43,12 +43,11 @@ A record whose type has a restore policy is always collected, wherever it goes. 
 save finds a policy by walking objects, and a frame's own words name no type
 (nupp.runtime.core.datasnapshot), so one kept there would come back without it.
 ]]
-
-const allocationsites = require("nupp.compiler.allocationsites")
-const cst = require("nupp.compiler.syntax.cst")
-const preludecontracts = require("nupp.compiler.preludecontracts")
-const storeeffects = require("nupp.compiler.storeeffects")
-const types = require("nupp.compiler.types")
+import nupp.compiler.allocationsites
+import nupp.compiler.syntax.cst
+import nupp.compiler.preludecontracts
+import nupp.compiler.storeeffects
+import nupp.compiler.types
 
 --- The storage classes, in the order a site tries them.
 export const CLASSES: {string} = {"unboxed", "frame", "region", "owned", "shared", "gc"}

@@ -1,10 +1,10 @@
 -- Annotation declarations use the compiler registry and the ordinary API item model.
-local registryMod = require("nupp.compiler.annotations")
-local fileDirectives = require("nupp.compiler.syntax.filedirectives")
-local docblock = require("nupp.compiler.syntax.docblock")
-local prose = require("nupp.tools.doc.annotationprose")
-local extractMod = require("nupp.tools.doc.internal.extract")
-const {type Item} = require("nupp.tools.doc.internal.extract")
+import nupp.compiler.syntax.docblock
+import nupp.compiler.annotations
+import nupp.compiler.syntax.filedirectives
+import nupp.tools.doc.annotationprose
+import nupp.tools.doc.internal.extract
+import nupp.tools.doc.internal.extract.{Item}
 
 -- Hydration only needs type constructors. These describe the same schemas without
 -- loading a checker or allocating semantic types for a parse-only documentation run.
@@ -12,7 +12,7 @@ local function textType(text: string): table
     return {text = text}
 end
 
-local TYPE_TEXT: registryMod.TypeAPI = {
+local TYPE_TEXT: annotations.TypeAPI = {
     any = textType("any"),
     nil_ = textType("nil"),
     string = textType("string"),
@@ -41,10 +41,10 @@ local function item(name: string, definition: any, directive: boolean?): Item
     local path = "annotation-" .. name:gsub("^!", "file-")
     local targets = directive and {"file"} or definition.targets
     local policy = directive and "none" or definition.arguments
-    local description = prose[name]
+    local description = annotationprose[name]
     local details = description and not description:match("^See ") and {description}
         or {definition.doc or "", "", description or ""}
-    if not prose[name] and definition.guidePath then
+    if not annotationprose[name] and definition.guidePath then
         details[#details + 1] = "See the [language contract](" .. definition.guidePath .. ")."
     end
     details[#details + 1] = ""
@@ -76,7 +76,7 @@ local function item(name: string, definition: any, directive: boolean?): Item
         local member = definition.members[memberName]
         value.members[
             #value.members + 1
-        ] = extractMod.Member(
+        ] = extract.Member(
             name = memberName,
             type = member.reference and (member.optional and "type?" or "type") or member.type.text,
             text = member.doc or "",
@@ -93,13 +93,13 @@ end
 
 --- Projects registered annotations and file directives as API declarations.
 export function items(): {Item}
-    local registry = registryMod.new()
-    registryMod.hydrateBuiltins(registry, TYPE_TEXT)
+    local registry = annotations.new()
+    annotations.hydrateBuiltins(registry, TYPE_TEXT)
     local declarations: {Item} = {}
     for name, definition in pairs(registry.byname) do
         declarations[#declarations + 1] = item(name, definition)
     end
-    for name, definition in pairs(fileDirectives) do
+    for name, definition in pairs(filedirectives) do
         declarations[#declarations + 1] = item("!" .. name, definition, true)
     end
     table.sort(declarations, function(left: Item, right: Item): boolean

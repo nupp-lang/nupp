@@ -1,8 +1,7 @@
 -- Canonical identities for the released fixed-width scalar surface. Recognition is
 -- definition-guided by the checker; this module owns names and exact integer folding
 -- so later native and vector backends consume the same vocabulary.
-
-local bit = require("nupp.compiler.bitops")
+import nupp.compiler.bitops
 
 export type Folded = number | boolean
 
@@ -78,7 +77,7 @@ export function forPath(path: string): string?
 end
 
 local function u32(value)
-    value = bit.tobit(value)
+    value = bitops.tobit(value)
     return value < 0 and value + 4294967296 or value
 end
 
@@ -86,7 +85,7 @@ local function mul32(a, b)
     a, b = u32(a), u32(b)
     local al, bl = a % 65536, b % 65536
     local ah, bh = math.floor(a / 65536), math.floor(b / 65536)
-    return bit.tobit(al * bl + ((ah * bl + al * bh) % 65536) * 65536)
+    return bitops.tobit(al * bl + ((ah * bl + al * bh) % 65536) * 65536)
 end
 
 --- Exact constant result for an integer intrinsic, or nil when this consumer does not
@@ -102,13 +101,13 @@ export function fold(identity: string, args: {number}): Folded?
     end
     local a, b = args[1], args[2]
     if operation == "wrap" then
-        local out = bit.tobit(a)
+        local out = bitops.tobit(a)
         return family == "u32" and u32(out) or out
     elseif operation == "add" then
-        local out = bit.tobit(a + b)
+        local out = bitops.tobit(a + b)
         return family == "u32" and u32(out) or out
     elseif operation == "sub" then
-        local out = bit.tobit(a - b)
+        local out = bitops.tobit(a - b)
         return family == "u32" and u32(out) or out
     elseif operation == "mul" then
         local out = mul32(a, b)
@@ -118,48 +117,48 @@ export function fold(identity: string, args: {number}): Folded?
     elseif operation == "mod" and family == "u32" then
         return b == 0 and 0 or u32(a) % u32(b)
     elseif operation == "andBits" then
-        local out = bit.band(a, b)
+        local out = bitops.band(a, b)
         return family == "u32" and u32(out) or out
     elseif operation == "orBits" then
-        local out = bit.bor(a, b)
+        local out = bitops.bor(a, b)
         return family == "u32" and u32(out) or out
     elseif operation == "xorBits" then
-        local out = bit.bxor(a, b)
+        local out = bitops.bxor(a, b)
         return family == "u32" and u32(out) or out
     elseif operation == "notBits" then
-        local out = bit.bnot(a)
+        local out = bitops.bnot(a)
         return family == "u32" and u32(out) or out
     elseif operation == "shiftLeft" then
-        local out = bit.lshift(a, bit.band(b, 31))
+        local out = bitops.lshift(a, bitops.band(b, 31))
         return family == "u32" and u32(out) or out
     elseif operation == "shiftRightArithmetic" then
-        return bit.arshift(a, bit.band(b, 31))
+        return bitops.arshift(a, bitops.band(b, 31))
     elseif operation == "shiftRightLogical" then
-        return u32(bit.rshift(a, bit.band(b, 31)))
+        return u32(bitops.rshift(a, bitops.band(b, 31)))
     elseif operation == "rotateLeft" then
-        local out = bit.rol(a, bit.band(b, 31))
+        local out = bitops.rol(a, bitops.band(b, 31))
         return family == "u32" and u32(out) or out
     elseif operation == "rotateRight" then
-        local out = bit.ror(a, bit.band(b, 31))
+        local out = bitops.ror(a, bitops.band(b, 31))
         return family == "u32" and u32(out) or out
     elseif operation == "lessThan" then
         if family == "u32" then
             return u32(a) < u32(b)
         end
-        return bit.tobit(a) < bit.tobit(b)
+        return bitops.tobit(a) < bitops.tobit(b)
     elseif operation == "lessOrEqual" then
         if family == "u32" then
             return u32(a) <= u32(b)
         end
-        return bit.tobit(a) <= bit.tobit(b)
+        return bitops.tobit(a) <= bitops.tobit(b)
     elseif operation == "fromU32" or operation == "toI32" then
-        return bit.tobit(a)
+        return bitops.tobit(a)
     elseif operation == "toU32" or operation == "fromI32" then
         return u32(a)
     elseif operation == "popcount" then
         local value, count = u32(a), 0
         while value ~= 0 do
-            value = u32(bit.band(value, value - 1))
+            value = u32(bitops.band(value, value - 1))
             count = count + 1
         end
         return count
@@ -168,8 +167,8 @@ export function fold(identity: string, args: {number}): Folded?
         if value == 0 then
             return 32
         end
-        while bit.band(value, 1) == 0 do
-            value = bit.rshift(value, 1)
+        while bitops.band(value, 1) == 0 do
+            value = bitops.rshift(value, 1)
             count = count + 1
         end
         return count
@@ -178,8 +177,8 @@ export function fold(identity: string, args: {number}): Folded?
         if value == 0 then
             return 32
         end
-        while bit.band(value, mask) == 0 do
-            mask = bit.rshift(mask, 1)
+        while bitops.band(value, mask) == 0 do
+            mask = bitops.rshift(mask, 1)
             count = count + 1
         end
         return count

@@ -3,6 +3,7 @@
 -- backend, behind a small entry that dispatches on input word 0. The core's
 -- own code is tested, not proven (runtime plan, "Direction"), so nothing here
 -- authenticates graphs, code or links.
+const namedmodules = require("nupp.compiler.syntax.namedmodules")
 local inline = require("nupp.compiler.backend.inline")
 local ir = require("nupp.compiler.backend.ir")
 local records = require("nupp.compiler.backend.backend")
@@ -37,7 +38,7 @@ local function moduleDigests(sources: {[string]: string}): {[string]: string}
     local requires = {}
     for name, source in pairs(sources) do
         local list = {}
-        for required in source:gmatch("require%(\"([%w%.]+)\"%)") do
+        for _, required in ipairs(namedmodules.inText(source)) do
             if sources[required] then
                 list[#list + 1] = required
             end

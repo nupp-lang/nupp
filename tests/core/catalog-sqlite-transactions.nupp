@@ -3,7 +3,7 @@
 -- savepoints, a second coroutine refused while a transaction is open, and
 -- readonly, create, WAL with a reader beside a writer, a busy timeout and
 -- foreign keys. Each check is a bit of the score.
-const provider = require("nupp.runtime.provider.nativesqlite")
+import nupp.runtime.provider.nativesqlite
 
 local score = 0
 local bit = 1
@@ -157,7 +157,7 @@ local unknown = raised(function(): nil
 end)
 check(tostring(unknown):find("no option", 1, true) ~= nil)
 
-check(provider.openhandles() == 0)
+check(nativesqlite.openhandles() == 0)
 os.remove(path)
 os.remove(path .. "-wal")
 os.remove(path .. "-shm")

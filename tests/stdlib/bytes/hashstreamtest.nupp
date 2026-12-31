@@ -1,10 +1,11 @@
+import io
+import bytes.span
+
 local byteapi = require("bytes")
 local digest = byteapi.digest
 local mac = byteapi.mac
 local checksum = byteapi.checksum
-local io = require("io")
 local array = table.Array
-local span = require("bytes.span")
 local test = require("assert")
 local M = {}
 

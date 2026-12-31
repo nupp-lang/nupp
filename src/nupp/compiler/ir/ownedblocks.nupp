@@ -8,13 +8,12 @@ with when it fails, or when the task is dropped while it waits, is all the block
 that place. The blocks that end those claims depend only on their types, so the
 operations of a function share them.
 ]]
+import nupp.core.ir.graph
+import nupp.core.ir.graph.{Defined, Edge, Graph, Immediates, Signature, Types}
 
-const {type Defined, type Edge, type Graph, type Immediates, type Signature, type Types} = require("nupp.core.ir.graph")
-const graphs = require("nupp.core.ir.graph")
-
-const PLAIN = graphs.PLAIN
-const REF = graphs.REF
-const OWN = graphs.OWN
+const PLAIN = graph.PLAIN
+const REF = graph.REF
+const OWN = graph.OWN
 
 --- The block being written: the claims it has, in the order it got them, and the error
 --- that is on its way, or 0.
@@ -68,13 +67,13 @@ export function writer(g: Graph, types: Types): Writer
         bodies = {},
         cleanups = {},
         points = 0,
-        errorType = graphs.typeOf(types, "error")
+        errorType = graph.typeOf(types, "error")
     )
 end
 
 --- What a value to define is. One of a plain type has no owner, whatever `mode` says.
 export function defined(w: Writer, number: integer, mode: integer, origin: integer?): Defined
-    if graphs.plain(w.types, number) then
+    if graph.plain(w.types, number) then
         return {type = number, mode = PLAIN, origin = 0, loaned = false}
     end
 
@@ -102,7 +101,7 @@ end
 
 --- Starts the next block with `parameters`.
 export function open(w: Writer, parameters: {Defined}): (Open, {integer})
-    local _, values = graphs.block(w.g, parameters)
+    local _, values = graph.block(w.g, parameters)
     local owed: {integer} = {}
     for _, value in ipairs(values) do
         if w.g.modes[value] == OWN then
@@ -165,7 +164,7 @@ export function operate(
             edges[#edges + 1] = ((ways as Ways).drops as function(Open): Edge)(s)
         end
     end
-    local at, results = graphs.emit(w.g, name, argument, operands, gives, immediates, edges, position)
+    local at, results = graph.emit(w.g, name, argument, operands, gives, immediates, edges, position)
     for _, value in ipairs(results) do
         if w.g.modes[value] == OWN then
             s.owed[#s.owed + 1] = value
@@ -249,7 +248,7 @@ end
 -- the error is noted, since the task is being dropped.
 local function cleanup(w: Writer, s: Open, failed: boolean, lost: boolean): Edge
     if unwinds and not lost and (not failed or raisesOwn(w, s)) then
-        return {to = graphs.UNWIND, passes = {}}
+        return {to = graph.UNWIND, passes = {}}
     end
     local types: {integer} = {}
     local pending: integer = 0

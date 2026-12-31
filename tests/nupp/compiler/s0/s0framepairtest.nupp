@@ -1,11 +1,10 @@
 -- The owned backend's sequencing of independent frame copies on block edges.
-
-local reader = require("nupp.compiler.backend.reader")
-local allocate = require("nupp.compiler.backend.allocate")
-local selector = require("nupp.compiler.backend.arm64.select")
+import nupp.compiler.backend.reader
+import nupp.compiler.backend.allocate
+import nupp.compiler.backend.ir
+import nupp.compiler.backend.arm64.select
 
 export function cases(): string
-    local ir = require("nupp.compiler.backend.ir")
     local text = [[function %copies(i64) -> i64 tail {
 block0(v0: i64):
     jump block1(v0)
@@ -17,7 +16,7 @@ block1(v1: i64):
 
     local function prove(sources: {integer}, destinations: {integer}, kind: integer, expectedPairs: integer): nil
         local f = reader.read(text)[1]
-        local a = allocate.run(f, selector.target())
+        local a = allocate.run(f, select.target())
         a.spillSlots, a.firstMove[1], a.nmoves[1] = 128, 1, #sources
         a.moveSource, a.moveTarget, a.moveKind = sources, destinations, {}
         for p = 1, #sources do
@@ -42,7 +41,7 @@ block1(v1: i64):
                 expectedRegs[destination - 1] = value
             end
         end
-        local code = selector.run(f, a)
+        local code = select.run(f, a)
         local pairs = 0
         for p = code.blockWord[1], code.blockWord[2] - 1 do
             local word = code.words[p]

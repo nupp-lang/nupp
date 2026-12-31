@@ -1,5 +1,5 @@
-local cst = require("nupp.compiler.syntax.cst")
-local types = require("nupp.compiler.types")
+import nupp.compiler.syntax.cst
+import nupp.compiler.types
 
 -- Only semantic types and declaration nodes determine a witness. In particular,
 -- a source name is never used to recover a child declaration's runtime identity.

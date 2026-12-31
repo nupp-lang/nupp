@@ -11,16 +11,15 @@ time refuse the same owner for the same reason. An owner the evaluator does not
 build is a compile error that names the owner and says why, and where in the
 source (`failure`).
 ]]
-
-local coreform = require("nupp.compiler.pe.coreform")
-local coverage = require("nupp.compiler.coverage")
-local cst = require("nupp.compiler.syntax.cst")
-local evaluate = require("nupp.compiler.pe.evaluate")
-local coregraphschema = require("nupp.compiler.vm.coregraphschema")
-local contracts = require("nupp.compiler.vm.coregraphcontracts")
-local guest = require("nupp.compiler.pe.guest")
-local programgraph = require("nupp.compiler.vm.programgraph")
-local metatable = require("nupp.internal.metatable")
+import nupp.compiler.pe.coreform
+import nupp.compiler.coverage
+import nupp.compiler.syntax.cst
+import nupp.compiler.pe.evaluate
+import nupp.compiler.vm.coregraphschema
+import nupp.compiler.pe.guest
+import nupp.compiler.vm.programgraph
+import nupp.internal.metatable
+import nupp.compiler.vm.coregraphcontracts
 
 -- Why module initializer graph `g` does not load each of its checked require
 -- `sites` where the site stands, or nil. An initializer also loads what the
@@ -176,7 +175,7 @@ export function profile(options: {
 
     local function sitesOf(p: any, owner: any): {any}?
         if admitted.catalog ~= p then
-            local ok, admission = pcall(contracts.admit, p, guest.VERSION, #p.modules)
+            local ok, admission = pcall(coregraphcontracts.admit, p, guest.VERSION, #p.modules)
             admitted.catalog, admitted.sites = p, ok and admission.sitesByOwner or nil
         end
         local sites = admitted.sites

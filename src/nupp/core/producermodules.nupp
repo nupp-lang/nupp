@@ -1,4 +1,4 @@
-local fs = require("nupp.compiler.fs")
+import nupp.compiler.fs
 
 -- compilerPrivate and the incremental host-service resolver use this computed
 -- prefix. Any working compiler module not carried by the image can answer it.

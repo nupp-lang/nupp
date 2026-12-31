@@ -1,29 +1,29 @@
 -- Detect report-schema requests using the command's derived grammar.
-local cliModule = require("io.cli")
+import io.cli
 
 export function requests(subject: any, argv: {string}): boolean
     if subject == nil then
         return false
     end
-    local grammar = cliModule.schema(subject)
+    local grammar = cli.schema(subject)
     if grammar == nil then
         return false
     end
-    local arity: {[string]: cliModule.ValueArity} = {}
+    local arity: {[string]: cli.ValueArity} = {}
     local fields: {[string]: any} = {}
-    local patterns: {cliModule.Pattern} = {}
+    local patterns: {cli.Pattern} = {}
     for _, field in ipairs(grammar.fields) do
         if field.role == "option" then
             for _, name in ipairs(field.names) do
                 fields[name] = field
-                arity[name] = field.constants[name] ~= nil and cliModule.none or field.arity
+                arity[name] = field.constants[name] ~= nil and cli.none or field.arity
             end
             if field.pattern ~= nil then
                 patterns[#patterns + 1] = {pattern = field.pattern, key = field.matchKey}
             end
         end
     end
-    local stream = cliModule.optparser(argv, {
+    local stream = cli.optparser(argv, {
         arity = arity,
         patterns = patterns,
         stopatfirstargument = grammar.stopatfirstargument,
@@ -33,7 +33,7 @@ export function requests(subject: any, argv: {string}): boolean
         if kind == nil then
             return false
         end
-        local option = kind == cliModule.shortoption or kind == cliModule.longoption
+        local option = kind == cli.shortoption or kind == cli.longoption
         local field = option and not stream:pattern() and fields[stream:key()] or nil
         if field ~= nil and field.field == "schema" and stream:value() == nil then
             return true

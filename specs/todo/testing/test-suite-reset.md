@@ -191,7 +191,7 @@ checker, project model and tooling move as they are. Checks of the core
 being replaced are rewritten by the member specs that build the new
 core, which list them.
 
-`.github/scripts/run-compiler-check.lua` starts a check's command, kills
+`.github/scripts/run-compiler-check.nupp` starts a check's command, kills
 it at 60 s and fails it when it was killed, exited non-zero, overran or
 completed fewer cases than its floor, listing the cases it did not
 reach. `tests/compiler/checks/budget.nupp` is the side inside the
@@ -226,7 +226,7 @@ The runner moves to Nupp under `src/nupp/tools/test/`, keeping every
 scope selection, passing-result reuse and the timing record. Its
 scheduler keeps balancing shards from recorded times. `scripts/worktree`
 seeds the new timing record path, and `scripts/test-changed` and
-`.github/scripts/classify-changes.lua` select suites from the same
+`.github/scripts/classify-changes.nupp` select suites from the same
 configuration the runner reads. `cichangeclassifiertest` and
 `testcachetest` hold the classifier, the cache and
 `.github/ci-coverage.json` to one account.

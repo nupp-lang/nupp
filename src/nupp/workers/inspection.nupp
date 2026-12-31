@@ -1,7 +1,6 @@
 @!internal
-
-local clock = require("nupp.runtime.timeprovider").provider
-local {type Report} = require("nupp.workers.progress")
+import nupp.runtime.timeprovider
+import nupp.workers.progress.{Report}
 
 export type Status = "queued" | "running" | "done" | "failed" | "cancelled"
 
@@ -70,12 +69,12 @@ export function identify(object: any): integer
 end
 
 export function now(): number?
-    return clock and clock.now() or nil
+    return timeprovider.provider and timeprovider.provider.now() or nil
 end
 
 export function begin(enabled: boolean): Times?
-    if enabled and clock ~= nil then
-        const time = clock.now()
+    if enabled and timeprovider.provider ~= nil then
+        const time = timeprovider.provider.now()
         return {enqueued = time, observed = time}
     end
 

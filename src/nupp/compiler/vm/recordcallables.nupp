@@ -1,16 +1,16 @@
-local cst = require("nupp.compiler.syntax.cst")
-local outsidemembers = require("nupp.compiler.syntax.outsidemembers")
-local T = require("nupp.compiler.types")
-local constructors = require("nupp.compiler.constructors")
-local ownedcallables = require("nupp.compiler.vm.ownedcallables")
-local values = require("nupp.compiler.vm.taggedvalues")
-local data = require("nupp.compiler.vm.derivedmembers")
-local calls = require("nupp.compiler.vm.graphcalls")
-local protocolmethods = require("nupp.compiler.check.protocolmethods")
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.outsidemembers
+import nupp.compiler.constructors
+import nupp.compiler.vm.ownedcallables
+import nupp.compiler.check.protocolmethods
+import nupp.compiler.types
+import nupp.compiler.vm.taggedvalues
+import nupp.compiler.vm.derivedmembers
+import nupp.compiler.vm.graphcalls
 
 export const MODULE = "nupp.runtime.provider.corerecord"
-local need = values.need
-local refuseUnless = values.refuseUnless
+local need = taggedvalues.need
+local refuseUnless = taggedvalues.refuseUnless
 
 local function sourceOf(p: any, owner: any): any
     for _, module in ipairs(p.modules) do
@@ -82,7 +82,7 @@ export function markworkeraddresses(moduleName: string, root: any): nil
 
     for _, block in ipairs(root.blocks or {}) do
         for _, stat in ipairs(block.stats or {}) do
-            local exported = calls.exportedStatement(stat)
+            local exported = graphcalls.exportedStatement(stat)
             local declared = exported ~= nil and exported.stat or stat
             while declared and declared.kind == "pragmaStmt" do
                 declared = declared.stat
@@ -143,14 +143,14 @@ local function boundPath(p: any, owner: any, syntax: any, nominal: any): any
                     names[#names + 1] = item
                 end
             end
-            local checked = values.recordOrigin(node.resolvedType) == nominal
+            local checked = taggedvalues.recordOrigin(node.resolvedType) == nominal
             if alias then
                 local terminal = names[#names]
                 local declaration = nominal.deriveDeclaration
                 checked = alias.value == node
-                    and values.recordOrigin(alias.resolvedType) == nominal
+                    and taggedvalues.recordOrigin(alias.resolvedType) == nominal
                     and terminal ~= nil
-                    and values.recordOrigin(terminal.inferredType) == nominal
+                    and taggedvalues.recordOrigin(terminal.inferredType) == nominal
                     and terminal.definition ~= nil
                     and (
                         #names == 1
@@ -514,7 +514,7 @@ local function snapshotSlots(node: any): {any}
         local key: string? = nil
         if declared ~= nil and declared.tag == "nominal" and declared.declKind == "record" then
             tag = "rec:" .. (declared.name:match("([%w_]+)$") or declared.name)
-            key = T.snapshotKey(declared)
+            key = types.snapshotKey(declared)
         end
         slots[#slots + 1] = {name = name, tag = tag, key = key}
     end
@@ -597,18 +597,18 @@ local function spec(plan: any): any
         made.workerModule, made.workerPath = node.workerModule, node.workerPath
     end
     if plan.reflected then
-        data.appendReflection(made, nominal)
+        derivedmembers.appendReflection(made, nominal)
     end
     if plan.snapshot then
         made.snapshotName = node.name.text
         made.snapshotSlots = snapshotSlots(node)
-        made.snapshotKey = T.snapshotKey(nominal)
+        made.snapshotKey = types.snapshotKey(nominal)
     end
     for position, field in ipairs(nominal.fieldOrder or {}) do
         local declared = nominal.byname and nominal.byname[field]
         if not (declared and (declared.tag == "func" or declared.tag == "typeobject")) then
             local default = nominal.fieldDefaults and nominal.fieldDefaults[field]
-            data.appendField(made, field, position, default)
+            derivedmembers.appendField(made, field, position, default)
             local kind = fieldKind(declared)
             if kind ~= nil then
                 made.kinds = made.kinds or {}
@@ -658,54 +658,54 @@ local function spec(plan: any): any
 end
 
 export function emit(ctx: any, node: any, owner: any): boolean
-    local p = values.catalog(ctx)
+    local p = taggedvalues.catalog(ctx)
     if not record(node) then
         return true
     end
     local plan = need(p.recordFactories[node], "record emission requires its checked callable factory")
     verify(p, plan)
-    local held = ctx.hold(data.plainData(ctx, node, spec(plan)))
+    local held = ctx.hold(derivedmembers.plainData(ctx, node, spec(plan)))
     local cells = ctx.hold(ctx.emit(node, "NewTable", {}, "tagged"))
     local imports = ctx.hold(ctx.emit(node, "NewTable", {}, "tagged"))
     for index, witness in ipairs(plan.witnesses) do
         if witness.bound then
-            local key = ctx.emit(node, "K", {values.pool(ctx, "int64", tostring(index))}, "tagged")
+            local key = ctx.emit(node, "K", {taggedvalues.pool(ctx, "int64", tostring(index))}, "tagged")
             local imported = need(ctx.readname(node, witness.token.definition), "record import is not initialized")
             ctx.emit(node, "SetIdx", {ctx.readHeld(imports), key, imported}, nil)
         elseif witness.token then
-            local key = ctx.emit(node, "K", {values.pool(ctx, "int64", tostring(index))}, "tagged")
+            local key = ctx.emit(node, "K", {taggedvalues.pool(ctx, "int64", tostring(index))}, "tagged")
             ctx.emit(node, "SetIdx", {ctx.readHeld(cells), key, ctx.storage(witness.token.definition)}, nil)
         end
     end
-    local key = ctx.emit(node, "K", {values.pool(ctx, "str", "cells")}, "tagged")
+    local key = ctx.emit(node, "K", {taggedvalues.pool(ctx, "str", "cells")}, "tagged")
     ctx.emit(node, "SetIdx", {ctx.readHeld(held), key, ctx.readHeld(cells)}, nil)
     ctx.release(cells)
-    key = ctx.emit(node, "K", {values.pool(ctx, "str", "imports")}, "tagged")
+    key = ctx.emit(node, "K", {taggedvalues.pool(ctx, "str", "imports")}, "tagged")
     ctx.emit(node, "SetIdx", {ctx.readHeld(held), key, ctx.readHeld(imports)}, nil)
     ctx.release(imports)
     if plan.environmentToken then
         local env = ctx.readname(node, plan.environmentToken.definition)
-        key = ctx.emit(node, "K", {values.pool(ctx, "str", "require")}, "tagged")
+        key = ctx.emit(node, "K", {taggedvalues.pool(ctx, "str", "require")}, "tagged")
         local loader = ctx.emit(node, "GetIdx", {env, key}, "tagged")
-        key = ctx.emit(node, "K", {values.pool(ctx, "str", "loader")}, "tagged")
+        key = ctx.emit(node, "K", {taggedvalues.pool(ctx, "str", "loader")}, "tagged")
         ctx.emit(node, "SetIdx", {ctx.readHeld(held), key, loader}, nil)
-        key = ctx.emit(node, "K", {values.pool(ctx, "str", "environment")}, "tagged")
-        local yes = ctx.emit(node, "K", {values.pool(ctx, "true", "")}, "tagged")
+        key = ctx.emit(node, "K", {taggedvalues.pool(ctx, "str", "environment")}, "tagged")
+        local yes = ctx.emit(node, "K", {taggedvalues.pool(ctx, "true", "")}, "tagged")
         ctx.emit(node, "SetIdx", {ctx.readHeld(held), key, yes}, nil)
     end
     local callee: integer
     if plan.factoryToken then
         callee = need(ctx.readname(node, plan.factoryToken.definition), "private record factory is not initialized")
     else
-        local module = ctx.emit(node, "Require", {values.pool(ctx, "str", MODULE)}, "tagged")
-        key = ctx.emit(node, "K", {values.pool(ctx, "str", "create")}, "tagged")
+        local module = ctx.emit(node, "Require", {taggedvalues.pool(ctx, "str", MODULE)}, "tagged")
+        key = ctx.emit(node, "K", {taggedvalues.pool(ctx, "str", "create")}, "tagged")
         callee = ctx.emit(node, "GetIdx", {module, key}, "tagged")
     end
     local answer = ctx.invoke(
         node,
         callee,
         {ctx.readHeld(owner), ctx.readHeld(held)},
-        calls.invokeContract(plan.target, plan.call),
+        graphcalls.invokeContract(plan.target, plan.call),
         true
     )
     ctx.release(held)

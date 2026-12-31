@@ -1,6 +1,6 @@
-const core = require("contract.dispatch")
+import contract.dispatch
 
-local function wrong(binding: core.Binding<string | integer>): core.Binding<string>
+local function wrong(binding: dispatch.Binding<string | integer>): dispatch.Binding<string>
     return binding
 end
 

@@ -7,9 +7,9 @@ end
 export record Box
     width: integer
     height: integer = 1
+end
 
-    constructor(self, width: integer, height: integer)
-        self.width = width
-        self.height = height
-    end
+function Box.constructor(self, width: integer, height: integer)
+    self.width = width
+    self.height = height
 end

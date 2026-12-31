@@ -1,7 +1,7 @@
-local arm = require("nupp.compiler.backend.arm64.encode")
-local linker = require("nupp.compiler.backend.arm64.runtimelink")
-local literal = require("nupp.compiler.backend.literal")
-local context = require("nupp.runtime.core.context")
+import nupp.compiler.backend.literal
+import nupp.runtime.core.context
+import nupp.compiler.backend.arm64.encode
+import nupp.compiler.backend.arm64.runtimelink
 
 local function align(value: integer): integer
     return (value + 15) & -16
@@ -68,7 +68,7 @@ export function build(source: any, selected: {[string]: any}, primary: any, scen
             functions[name] = code
         end
     end
-    local linked = linker.assembleTrusted(prefix, roots, functions, 4194304)
+    local linked = runtimelink.assembleTrusted(prefix, roots, functions, 4194304)
     local snapshotOffset = align(primary.scratchBytes)
     local workspaceOffset = align((snapshotOffset + primary.spillOffset) as integer)
     local workspaceBytes = align(primary.layouts.Binding.size) + align(context.SIZE) + align(primary.storageBytes) + 16
@@ -88,11 +88,11 @@ export function build(source: any, selected: {[string]: any}, primary: any, scen
     end
 
     local function immediate(reg: integer, number: integer): nil
-        emit(arm.movz(64, reg, number & 65535, 0))
+        emit(encode.movz(64, reg, number & 65535, 0))
         for shift = 1, 3 do
             local part = (number >> (shift * 16)) & 65535
             if part ~= 0 then
-                emit(arm.movk(64, reg, part, shift))
+                emit(encode.movk(64, reg, part, shift))
             end
         end
     end
@@ -100,110 +100,110 @@ export function build(source: any, selected: {[string]: any}, primary: any, scen
     local function offset(reg: integer, bytes: integer): nil
         local high, low = bytes >> 12, bytes & 4095
         if high ~= 0 then
-            emit(arm.add_imm(64, reg, 19, high, 1));
-            emit(arm.add_imm(64, reg, reg, low, 0))
+            emit(encode.add_imm(64, reg, 19, high, 1));
+            emit(encode.add_imm(64, reg, reg, low, 0))
         else
-            emit(arm.add_imm(64, reg, 19, low, 0))
+            emit(encode.add_imm(64, reg, 19, low, 0))
         end
     end
 
     local function refuse(condition: integer): nil
         refusals[#refusals + 1] = {at = #words + 1, condition = condition}
-        emit(arm.b_cond(condition, 0))
+        emit(encode.b_cond(condition, 0))
     end
 
     local function call(target: integer): nil
-        emit(arm.bl(target - #words * 4))
+        emit(encode.bl(target - #words * 4))
     end
 
-    emit(arm.sub_imm(64, 31, 31, 192, 0))
+    emit(encode.sub_imm(64, 31, 31, 192, 0))
     for reg = 19, 29, 2 do
-        emit(arm.stp(64, reg, reg + 1, 31, (reg - 19) * 8, 0))
+        emit(encode.stp(64, reg, reg + 1, 31, (reg - 19) * 8, 0))
     end
     for reg = 8, 14, 2 do
-        emit(arm.stp_fp(64, reg, reg + 1, 31, 96 + (reg - 8) * 8, 0))
+        emit(encode.stp_fp(64, reg, reg + 1, 31, 96 + (reg - 8) * 8, 0))
     end
-    emit(arm.str(8, 0, 31, 160));
-    emit(arm.str(8, 1, 31, 168))
-    emit(arm.ldr(8, 16, 0, 48));
+    emit(encode.str(8, 0, 31, 160));
+    emit(encode.str(8, 1, 31, 168))
+    emit(encode.ldr(8, 16, 0, 48));
     immediate(17, scratchBytes);
-    emit(arm.cmp_reg(64, 16, 17));
+    emit(encode.cmp_reg(64, 16, 17));
     refuse(3)
     call(primary.entry)
-    emit(arm.str(8, 0, 31, 176));
+    emit(encode.str(8, 0, 31, 176));
     immediate(17, status);
-    emit(arm.cmp_reg(64, 0, 17));
+    emit(encode.cmp_reg(64, 0, 17));
     refuse(1)
-    emit(arm.ldr(8, 20, 31, 160));
-    emit(arm.ldr(8, 19, 20, 40));
+    emit(encode.ldr(8, 20, 31, 160));
+    emit(encode.ldr(8, 19, 20, 40));
     -- The primary entry restored the C caller's registers. Audit leaves
     -- use the bridge import table through the same register as guests.
-    emit(arm.ldr(8, 22, 20, 56));
+    emit(encode.ldr(8, 22, 20, 56));
     offset(23, helperOffset)
     if prefixFailure then
-        emit(arm.mov_reg(64, 0, 19));
+        emit(encode.mov_reg(64, 0, 19));
         offset(1, primary.contextStride)
         immediate(2, owner)
         immediate(3, expectedPC)
         call(linked.offsets[4]);
-        emit(arm.cmp_imm(64, 0, 0, 0));
+        emit(encode.cmp_imm(64, 0, 0, 0));
         refuse(1)
-        emit(arm.mov_reg(64, 0, 19));
+        emit(encode.mov_reg(64, 0, 19));
         immediate(1, 1)
         immediate(2, 2)
         immediate(3, literal.integer(assert(values.exportedConstants.NIL)))
         immediate(4, owner)
         immediate(5, expectedPC)
         call(linked.offsets[1]);
-        emit(arm.cmp_imm(64, 0, 0, 0));
+        emit(encode.cmp_imm(64, 0, 0, 0));
         refuse(1)
     else
-        emit(arm.mov_reg(64, 0, 19));
+        emit(encode.mov_reg(64, 0, 19));
         immediate(1, used);
         immediate(2, status);
         immediate(3, value)
         immediate(4, owner);
         immediate(5, expectedPC)
         call(linked.offsets[1]);
-        emit(arm.cmp_imm(64, 0, 0, 0));
+        emit(encode.cmp_imm(64, 0, 0, 0));
         refuse(1)
-        emit(arm.mov_reg(64, 0, 19));
+        emit(encode.mov_reg(64, 0, 19));
         offset(1, snapshotOffset);
         immediate(2, primary.spillOffset)
-        emit(arm.mov_reg(64, 3, 23));
+        emit(encode.mov_reg(64, 3, 23));
         immediate(4, linked.callBytes)
         call(linked.offsets[2]);
-        emit(arm.cmp_imm(64, 0, 0, 0));
+        emit(encode.cmp_imm(64, 0, 0, 0));
         refuse(1)
         offset(0, primary.bindingOffset);
         offset(1, workspaceOffset);
         immediate(2, workspaceBytes)
-        emit(arm.mov_reg(64, 3, 23));
+        emit(encode.mov_reg(64, 3, 23));
         immediate(4, linked.callBytes)
         call(linked.offsets[3]);
-        emit(arm.cmp_imm(64, 0, 0, 0));
+        emit(encode.cmp_imm(64, 0, 0, 0));
         refuse(1)
     end
-    emit(arm.ldr(8, 0, 31, 176));
+    emit(encode.ldr(8, 0, 31, 176));
     local done = #words + 1;
-    emit(arm.b(0))
+    emit(encode.b(0))
     local failed = #words + 1
     -- Distinct from every production refusal, so an audit failure cannot pass
     -- the expected-status test for budget/cancel or expose a successful output.
-    emit(arm.movz(64, 0, 99, 0))
+    emit(encode.movz(64, 0, 99, 0))
     local restore = #words + 1
-    words[done] = arm.b((restore - done) * 4)
+    words[done] = encode.b((restore - done) * 4)
     for _, fixup in ipairs(refusals) do
-        words[fixup.at] = arm.b_cond(fixup.condition, (failed - fixup.at) * 4)
+        words[fixup.at] = encode.b_cond(fixup.condition, (failed - fixup.at) * 4)
     end
     for reg = 8, 14, 2 do
-        emit(arm.ldp_fp(64, reg, reg + 1, 31, 96 + (reg - 8) * 8, 0))
+        emit(encode.ldp_fp(64, reg, reg + 1, 31, 96 + (reg - 8) * 8, 0))
     end
     for reg = 19, 29, 2 do
-        emit(arm.ldp(64, reg, reg + 1, 31, (reg - 19) * 8, 0))
+        emit(encode.ldp(64, reg, reg + 1, 31, (reg - 19) * 8, 0))
     end
-    emit(arm.add_imm(64, 31, 31, 192, 0));
-    emit(arm.ret(30))
+    emit(encode.add_imm(64, 31, 31, 192, 0));
+    emit(encode.ret(30))
 
     return {
         words = words,

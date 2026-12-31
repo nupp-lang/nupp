@@ -5,12 +5,11 @@ A kind's code is its position across the families in this order, so adding a
 production moves the codes after it. Nothing written to a cache or an image
 holds a code, so a code is good for one build.
 ]]
-
-local declare = require("nupp.compiler.syntax.productions.declare")
-local statements = require("nupp.compiler.syntax.productions.statements")
-local declarations = require("nupp.compiler.syntax.productions.declarations")
-local expressions = require("nupp.compiler.syntax.productions.expressions")
-local types = require("nupp.compiler.syntax.productions.types")
+import nupp.compiler.syntax.productions.declare
+import nupp.compiler.syntax.productions.statements
+import nupp.compiler.syntax.productions.declarations
+import nupp.compiler.syntax.productions.expressions
+import nupp.compiler.syntax.productions.types
 
 --- The families, in kind code order.
 const FAMILIES: {

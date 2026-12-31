@@ -41,6 +41,5 @@ GPU kernels and SIMD programming.
 
 [Tooling](tooling/index.md) introduces the checker, formatter, language server,
 documentation generator, and inspection commands. The project pages cover
-[portable libraries](projects/portability/libraries.md),
-[native modules](projects/native-modules.md), and
-[integrations](projects/integrations/index.md).
+[portable libraries](projects/portability/libraries.md) and
+[native modules](projects/native-modules.md).

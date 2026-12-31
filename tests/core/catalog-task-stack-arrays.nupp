@@ -4,8 +4,8 @@
 -- their last read. Each check adds a bit, and the result is the same
 -- with the setting on and off. The checkpoint shows where the parked array
 -- lives: on the data stack unless the setting is 0, its default on.
-const hostcalls = require("nupp.runtime.hostcalls")
-const coresnapshot = require("nupp.runtime.provider.coresnapshot")
+import nupp.runtime.hostcalls
+import nupp.runtime.provider.coresnapshot
 
 const setting = os.getenv("NUPP_TASK_STACKS")
 local score = 0

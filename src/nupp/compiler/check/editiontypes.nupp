@@ -8,8 +8,7 @@ names edition 1 writes, `integer` and `float` among them, report a fix that
 writes the short one. Edition 1 keeps
 every name it had, and the short names mean nothing in it.
 ]]
-
-local T = require("nupp.compiler.types")
+import nupp.compiler.types
 
 --- The edition the short names belong to.
 local SHORT_EDITION: integer = 2
@@ -46,19 +45,19 @@ export function shortName(name: string): string?
 end
 
 --- The sized type a short name stands for, or nil.
-export function sized(name: string): T.Type?
+export function sized(name: string): types.Type?
     local long = LONG[name]
 
-    return long ~= nil and T.builtins[long] or nil
+    return long ~= nil and types.builtins[long] or nil
 end
 
 --- The builtin a name means in `edition`, before any declared type is looked up:
 --- the sized type a short name stands for in edition 2, or the ordinary builtin.
-export function builtin(edition: integer, name: string): T.Type?
+export function builtin(edition: integer, name: string): types.Type?
     local long = edition == SHORT_EDITION and LONG[name] or nil
     if long then
-        return T.builtins[long]
+        return types.builtins[long]
     end
 
-    return T.builtins[name]
+    return types.builtins[name]
 end

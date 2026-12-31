@@ -6,16 +6,12 @@ The build's module records, the hot session's snapshots and the incremental
 query graph an editor session keeps all ask this, so they agree about what an
 interface change is.
 ]]
-
-const {type ConstTerm} = require("nupp.compiler.types")
-const {type Type} = require("nupp.compiler.types")
-const {type Pack} = require("nupp.compiler.types")
-
-local T = require("nupp.compiler.types")
-local predicates = require("nupp.compiler.types.predicate")
-local hash = require("nupp.compiler.hash")
-local stable = require("nupp.compiler.stable")
-local carried = require("nupp.compiler.project.carried")
+import nupp.compiler.hash
+import nupp.compiler.stable
+import nupp.compiler.project.carried
+import nupp.compiler.types
+import nupp.compiler.types.predicate
+import nupp.compiler.types.{ConstTerm, Pack, Type}
 
 -- The types that are only their tag: `T.PrimTag`. Any other needs a case in
 -- `typeFingerprint`.
@@ -710,7 +706,7 @@ local function nominalParts(
         fact("cleanup=" .. tostring(nominal.inherentCleanup.id))
     end
     if nominal.predicate then
-        fact("where=" .. predicates.key(nominal.predicate))
+        fact("where=" .. predicate.key(nominal.predicate))
     end
 end
 
@@ -909,7 +905,7 @@ local function withoutFacts(t: any): (any, string)
         for at, member in ipairs(t.members) do
             members[at], facts[at] = withoutFacts(member)
         end
-        return T.intersection(members), table.concat(facts, "|")
+        return types.intersection(members), table.concat(facts, "|")
     end
     if t.tag ~= "func" then
         return t, ""
@@ -919,7 +915,7 @@ local function withoutFacts(t: any): (any, string)
         written = written or {}
         written[result] = t.preservesResults and t.preservesResults[result] or nil
     end
-    local signature = T.funcWith(t, {
+    local signature = types.funcWith(t, {
         noYield = false,
         noreturn = false,
         partitionResults = false,

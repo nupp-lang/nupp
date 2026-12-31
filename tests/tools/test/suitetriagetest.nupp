@@ -2,8 +2,9 @@
 -- suite reset's Triage record says: every suite is listed once, with one
 -- disposition and a reason; a merge folds into a suite that stays; and a
 -- retire-with names the member spec of the core rewrite that deletes its code.
+import tests.triage
+
 local test = require("assert")
-local triage = require("tests.triage")
 local loader: any = require
 local suite = {}
 

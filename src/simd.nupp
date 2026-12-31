@@ -37,13 +37,11 @@ See
 [simd-programming.md](docs/learn/performance/ahead-of-time/simd-programming.md)
 for the complete SIMD contract.
 ]]
-
-const {type Span, type WriteSpan} = require("nupp.mem.span")
-
-const storageWitnesses = require("nupp.array")
-const {type Scalar as StorageWitness} = require("nupp.array")
-local scalarCapabilities = require("nupp.runtime.provider.scalarvectors")
-local metatable = require("nupp.internal.metatable")
+import nupp.internal.metatable
+import nupp.array
+import nupp.runtime.provider.scalarvectors
+import nupp.mem.span.{Span, WriteSpan}
+import nupp.array.{Scalar}
 
 ----------------------------------------------------------------------------
 -- Vectors as ordinary Lua
@@ -173,65 +171,56 @@ end
 --- @export
 local reducers: {
     orderedsum: function(initial: number): OrderedSum<float64>
-    & function<T is float32 | float64>(element: StorageWitness<T>, initial: number): OrderedSum<T>,
+    & function<T is float32 | float64>(element: Scalar<T>, initial: number): OrderedSum<T>,
     pairwisesum: function(initial: number): PairwiseSum<float64>
-    & function<T is float32 | float64>(element: StorageWitness<T>, initial: number): PairwiseSum<T>,
+    & function<T is float32 | float64>(element: Scalar<T>, initial: number): PairwiseSum<T>,
     compensatedsum: function(initial: number): CompensatedSum<float64>
-    & function<T is float32 | float64>(element: StorageWitness<T>, initial: number): CompensatedSum<T>,
+    & function<T is float32 | float64>(element: Scalar<T>, initial: number): CompensatedSum<T>,
     algebraicsum: function(initial: number): AlgebraicSum<float64>
-    & function<T is float32 | float64>(element: StorageWitness<T>, initial: number): AlgebraicSum<T>,
+    & function<T is float32 | float64>(element: Scalar<T>, initial: number): AlgebraicSum<T>,
     orderedproduct: function(initial: number): OrderedProduct<float64>
-    & function<T is float32 | float64>(element: StorageWitness<T>, initial: number): OrderedProduct<T>,
+    & function<T is float32 | float64>(element: Scalar<T>, initial: number): OrderedProduct<T>,
     pairwiseproduct: function(initial: number): PairwiseProduct<float64>
-    & function<T is float32 | float64>(element: StorageWitness<T>, initial: number): PairwiseProduct<T>,
+    & function<T is float32 | float64>(element: Scalar<T>, initial: number): PairwiseProduct<T>,
     algebraicproduct: function(initial: number): AlgebraicProduct<float64>
-    & function<T is float32 | float64>(element: StorageWitness<T>, initial: number): AlgebraicProduct<T>,
+    & function<T is float32 | float64>(element: Scalar<T>, initial: number): AlgebraicProduct<T>,
     ordereddot: function(initial: number): OrderedDot<float64>
-    & function<T is float32 | float64>(element: StorageWitness<T>, initial: number): OrderedDot<T>,
+    & function<T is float32 | float64>(element: Scalar<T>, initial: number): OrderedDot<T>,
     pairwisedot: function(initial: number): PairwiseDot<float64>
-    & function<T is float32 | float64>(element: StorageWitness<T>, initial: number): PairwiseDot<T>,
+    & function<T is float32 | float64>(element: Scalar<T>, initial: number): PairwiseDot<T>,
     algebraicdot: function(initial: number): AlgebraicDot<float64>
-    & function<T is float32 | float64>(element: StorageWitness<T>, initial: number): AlgebraicDot<T>,
-    wrappingsum: function<T is int32 | uint32 | int64 | uint64>(
-        element: StorageWitness<T>,
-        initial: Given(T)
-    ): WrappingSum<T>,
+    & function<T is float32 | float64>(element: Scalar<T>, initial: number): AlgebraicDot<T>,
+    wrappingsum: function<T is int32 | uint32 | int64 | uint64>(element: Scalar<T>, initial: Given(T)): WrappingSum<T>,
     wrappingproduct: function<T is int32 | uint32 | int64 | uint64>(
-        element: StorageWitness<T>,
+        element: Scalar<T>,
         initial: Given(T)
     ): WrappingProduct<T>,
-    andbits: function<T is int32 | uint32 | int64 | uint64>(element: StorageWitness<T>, initial: Given(T)): AndBits<T>,
-    orbits: function<T is int32 | uint32 | int64 | uint64>(element: StorageWitness<T>, initial: Given(T)): OrBits<T>,
-    xorbits: function<T is int32 | uint32 | int64 | uint64>(element: StorageWitness<T>, initial: Given(T)): XorBits<T>,
+    andbits: function<T is int32 | uint32 | int64 | uint64>(element: Scalar<T>, initial: Given(T)): AndBits<T>,
+    orbits: function<T is int32 | uint32 | int64 | uint64>(element: Scalar<T>, initial: Given(T)): OrBits<T>,
+    xorbits: function<T is int32 | uint32 | int64 | uint64>(element: Scalar<T>, initial: Given(T)): XorBits<T>,
     any: function(): Any,
     all: function(): All,
     count: function(): Count,
-    integermin: function<T is int32 | uint32 | int64 | uint64>(
-        element: StorageWitness<T>,
-        initial: Given(T)
-    ): IntegerMin<T>,
-    integermax: function<T is int32 | uint32 | int64 | uint64>(
-        element: StorageWitness<T>,
-        initial: Given(T)
-    ): IntegerMax<T>,
-    integerargmin: function<T is int32 | uint32 | int64 | uint64>(element: StorageWitness<T>): IntegerArgMin<T>,
-    integerargmax: function<T is int32 | uint32 | int64 | uint64>(element: StorageWitness<T>): IntegerArgMax<T>,
+    integermin: function<T is int32 | uint32 | int64 | uint64>(element: Scalar<T>, initial: Given(T)): IntegerMin<T>,
+    integermax: function<T is int32 | uint32 | int64 | uint64>(element: Scalar<T>, initial: Given(T)): IntegerMax<T>,
+    integerargmin: function<T is int32 | uint32 | int64 | uint64>(element: Scalar<T>): IntegerArgMin<T>,
+    integerargmax: function<T is int32 | uint32 | int64 | uint64>(element: Scalar<T>): IntegerArgMax<T>,
     propagatingmin: function(initial: number): PropagatingMin<float64>
-    & function<T is float32 | float64>(element: StorageWitness<T>, initial: number): PropagatingMin<T>,
+    & function<T is float32 | float64>(element: Scalar<T>, initial: number): PropagatingMin<T>,
     propagatingmax: function(initial: number): PropagatingMax<float64>
-    & function<T is float32 | float64>(element: StorageWitness<T>, initial: number): PropagatingMax<T>,
+    & function<T is float32 | float64>(element: Scalar<T>, initial: number): PropagatingMax<T>,
     propagatingargmin: function(): PropagatingArgMin<float64>
-    & function<T is float32 | float64>(element: StorageWitness<T>): PropagatingArgMin<T>,
+    & function<T is float32 | float64>(element: Scalar<T>): PropagatingArgMin<T>,
     propagatingargmax: function(): PropagatingArgMax<float64>
-    & function<T is float32 | float64>(element: StorageWitness<T>): PropagatingArgMax<T>,
+    & function<T is float32 | float64>(element: Scalar<T>): PropagatingArgMax<T>,
     numbermin: function(initial: number): NumberMin<float64>
-    & function<T is float32 | float64>(element: StorageWitness<T>, initial: number): NumberMin<T>,
+    & function<T is float32 | float64>(element: Scalar<T>, initial: number): NumberMin<T>,
     numbermax: function(initial: number): NumberMax<float64>
-    & function<T is float32 | float64>(element: StorageWitness<T>, initial: number): NumberMax<T>,
+    & function<T is float32 | float64>(element: Scalar<T>, initial: number): NumberMax<T>,
     numberargmin: function(): NumberArgMin<float64>
-    & function<T is float32 | float64>(element: StorageWitness<T>): NumberArgMin<T>,
+    & function<T is float32 | float64>(element: Scalar<T>): NumberArgMin<T>,
     numberargmax: function(): NumberArgMax<float64>
-    & function<T is float32 | float64>(element: StorageWitness<T>): NumberArgMax<T>
+    & function<T is float32 | float64>(element: Scalar<T>): NumberArgMax<T>
 } = {} as any
 
 --- Converts a numeric value to binary64, preserving signed zero.
@@ -241,9 +230,7 @@ end
 
 --- The rounding each floating-point element applies after every operation,
 --- keyed by its storage witness: binary64 for `float64`, binary32 for `float32`.
-const ROUNDING: {
-    [any]: function(number): number
-} = {[storageWitnesses.number] = keep, [storageWitnesses.float] = math.f32.narrow,}
+const ROUNDING: {[any]: function(number): number} = {[array.number] = keep, [array.float] = math.f32.narrow,}
 
 --- The rounding and the rounded seed a floating-point reducer was constructed
 --- with: `(initial)` accumulates in `float64`, and `(element, initial)` in the
@@ -285,30 +272,30 @@ end
 export record OrderedSum<T is float32 | float64> is Reducer<T>
     @private total: number
     @private round: function(number): number
+end
 
-    --- `active` selects the lanes of a vector that contribute, in lane order, as one
-    --- masked contribution per iteration of the `do` block around it. In the scalar
-    --- implementation, a preferred species is one lane wide, so the vector is that
-    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
-    --- order, each under its own lane of the mask.
-    function add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
-        local n = lanesOf(value)
-        if n ~= nil then
-            for i = 1, n as integer do
-                self:add(laneAt(value, i) as any, activeAt(active, i) as any)
-            end
-            return
+--- `active` selects the lanes of a vector that contribute, in lane order, as one
+--- masked contribution per iteration of the `do` block around it. In the scalar
+--- implementation, a preferred species is one lane wide, so the vector is that
+--- lane's value and the mask a boolean; a fixed species contributes its lanes in
+--- order, each under its own lane of the mask.
+function OrderedSum.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
+    local n = lanesOf(value)
+    if n ~= nil then
+        for i = 1, n as integer do
+            self:add(laneAt(value, i) as any, activeAt(active, i) as any)
         end
-        if (active as any) == false then
-            return
-        end
-        local scalar = self.round(value as number)
-        self.total = self.round(self.total + scalar)
+        return
     end
+    if (active as any) == false then
+        return
+    end
+    local scalar = self.round(value as number)
+    self.total = self.round(self.total + scalar)
+end
 
-    function value(self): T
-        return self.total as T
-    end
+function OrderedSum.value(self): T
+    return self.total as T
 end
 
 --- A floating-point sum using the width-independent adjacent-pair tree.
@@ -321,59 +308,59 @@ export record PairwiseSum<T is float32 | float64> is Reducer<T>
     @private partials: {number?}
     @private count: integer
     @private round: function(number): number
+end
 
-    --- `active` selects the lanes of a vector that contribute, in lane order, as one
-    --- masked contribution per iteration of the `do` block around it. In the scalar
-    --- implementation, a preferred species is one lane wide, so the vector is that
-    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
-    --- order, each under its own lane of the mask.
-    function add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
-        local n = lanesOf(value)
-        if n ~= nil then
-            for i = 1, n as integer do
-                self:add(laneAt(value, i) as any, activeAt(active, i) as any)
+--- `active` selects the lanes of a vector that contribute, in lane order, as one
+--- masked contribution per iteration of the `do` block around it. In the scalar
+--- implementation, a preferred species is one lane wide, so the vector is that
+--- lane's value and the mask a boolean; a fixed species contributes its lanes in
+--- order, each under its own lane of the mask.
+function PairwiseSum.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
+    local n = lanesOf(value)
+    if n ~= nil then
+        for i = 1, n as integer do
+            self:add(laneAt(value, i) as any, activeAt(active, i) as any)
+        end
+        return
+    end
+    if (active as any) == false then
+        return
+    end
+    local scalar = self.round(value as number)
+    local carry = scalar
+    local occupied = self.count
+    local level: integer = 1
+    while occupied % 2 == 1 do
+        carry = self.round((self.partials[level] as number) + carry)
+        self.partials[level] = nil
+        occupied = (occupied // 2) as integer
+        level = level + 1
+    end
+    self.partials[level] = carry
+    self.count = self.count + 1
+end
+
+function PairwiseSum.value(self): T
+    local result: number? = nil
+    -- The trailing partial is carried into the next larger left subtree.
+    -- Folding largest-first would change the adjacent-pair tree whenever
+    -- three or more partial levels remain occupied.
+    local level: integer = 1
+    local remaining = self.count
+    while remaining > 0 do
+        local partial = self.partials[level]
+        if partial ~= nil then
+            if result == nil then
+                result = partial
+            else
+                result = self.round(partial + (result as number))
             end
-            return
         end
-        if (active as any) == false then
-            return
-        end
-        local scalar = self.round(value as number)
-        local carry = scalar
-        local occupied = self.count
-        local level: integer = 1
-        while occupied % 2 == 1 do
-            carry = self.round((self.partials[level] as number) + carry)
-            self.partials[level] = nil
-            occupied = (occupied // 2) as integer
-            level = level + 1
-        end
-        self.partials[level] = carry
-        self.count = self.count + 1
+        level = level + 1
+        remaining = (remaining // 2) as integer
     end
 
-    function value(self): T
-        local result: number? = nil
-        -- The trailing partial is carried into the next larger left subtree.
-        -- Folding largest-first would change the adjacent-pair tree whenever
-        -- three or more partial levels remain occupied.
-        local level: integer = 1
-        local remaining = self.count
-        while remaining > 0 do
-            local partial = self.partials[level]
-            if partial ~= nil then
-                if result == nil then
-                    result = partial
-                else
-                    result = self.round(partial + (result as number))
-                end
-            end
-            level = level + 1
-            remaining = (remaining // 2) as integer
-        end
-
-        return result as T
-    end
+    return result as T
 end
 
 --- A floating-point sum whose named contract permits reassociation.
@@ -388,30 +375,30 @@ end
 export record AlgebraicSum<T is float32 | float64> is Reducer<T>
     @private total: number
     @private round: function(number): number
+end
 
-    --- `active` selects the lanes of a vector that contribute, in lane order, as one
-    --- masked contribution per iteration of the `do` block around it. In the scalar
-    --- implementation, a preferred species is one lane wide, so the vector is that
-    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
-    --- order, each under its own lane of the mask.
-    function add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
-        local n = lanesOf(value)
-        if n ~= nil then
-            for i = 1, n as integer do
-                self:add(laneAt(value, i) as any, activeAt(active, i) as any)
-            end
-            return
+--- `active` selects the lanes of a vector that contribute, in lane order, as one
+--- masked contribution per iteration of the `do` block around it. In the scalar
+--- implementation, a preferred species is one lane wide, so the vector is that
+--- lane's value and the mask a boolean; a fixed species contributes its lanes in
+--- order, each under its own lane of the mask.
+function AlgebraicSum.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
+    local n = lanesOf(value)
+    if n ~= nil then
+        for i = 1, n as integer do
+            self:add(laneAt(value, i) as any, activeAt(active, i) as any)
         end
-        if (active as any) == false then
-            return
-        end
-        local scalar = self.round(value as number)
-        self.total = self.round(self.total + scalar)
+        return
     end
+    if (active as any) == false then
+        return
+    end
+    local scalar = self.round(value as number)
+    self.total = self.round(self.total + scalar)
+end
 
-    function value(self): T
-        return self.total as T
-    end
+function AlgebraicSum.value(self): T
+    return self.total as T
 end
 
 --- A floating-point sum carrying the rounding error each addition discards.
@@ -440,37 +427,37 @@ export record CompensatedSum<T is float32 | float64> is Reducer<T>
     @private total: number
     @private compensation: number
     @private round: function(number): number
+end
 
-    --- `active` selects the lanes of a vector that contribute, in lane order, as one
-    --- masked contribution per iteration of the `do` block around it. In the scalar
-    --- implementation, a preferred species is one lane wide, so the vector is that
-    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
-    --- order, each under its own lane of the mask.
-    function add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
-        local n = lanesOf(value)
-        if n ~= nil then
-            for i = 1, n as integer do
-                self:add(laneAt(value, i) as any, activeAt(active, i) as any)
-            end
-            return
+--- `active` selects the lanes of a vector that contribute, in lane order, as one
+--- masked contribution per iteration of the `do` block around it. In the scalar
+--- implementation, a preferred species is one lane wide, so the vector is that
+--- lane's value and the mask a boolean; a fixed species contributes its lanes in
+--- order, each under its own lane of the mask.
+function CompensatedSum.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
+    local n = lanesOf(value)
+    if n ~= nil then
+        for i = 1, n as integer do
+            self:add(laneAt(value, i) as any, activeAt(active, i) as any)
         end
-        if (active as any) == false then
-            return
-        end
-        local scalar = self.round(value as number)
-        local round = self.round
-        local sum = round(self.total + scalar)
-        if math.abs(self.total) >= math.abs(scalar) then
-            self.compensation = round(self.compensation + round(round(self.total - sum) + scalar))
-        else
-            self.compensation = round(self.compensation + round(round(scalar - sum) + self.total))
-        end
-        self.total = sum
+        return
     end
+    if (active as any) == false then
+        return
+    end
+    local scalar = self.round(value as number)
+    local round = self.round
+    local sum = round(self.total + scalar)
+    if math.abs(self.total) >= math.abs(scalar) then
+        self.compensation = round(self.compensation + round(round(self.total - sum) + scalar))
+    else
+        self.compensation = round(self.compensation + round(round(scalar - sum) + self.total))
+    end
+    self.total = sum
+end
 
-    function value(self): T
-        return self.round(self.total + self.compensation) as T
-    end
+function CompensatedSum.value(self): T
+    return self.round(self.total + self.compensation) as T
 end
 
 --- A floating-point product committed in logical iteration order.
@@ -482,30 +469,30 @@ end
 export record OrderedProduct<T is float32 | float64> is Reducer<T>
     @private total: number
     @private round: function(number): number
+end
 
-    --- `active` selects the lanes of a vector that contribute, in lane order, as one
-    --- masked contribution per iteration of the `do` block around it. In the scalar
-    --- implementation, a preferred species is one lane wide, so the vector is that
-    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
-    --- order, each under its own lane of the mask.
-    function add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
-        local n = lanesOf(value)
-        if n ~= nil then
-            for i = 1, n as integer do
-                self:add(laneAt(value, i) as any, activeAt(active, i) as any)
-            end
-            return
+--- `active` selects the lanes of a vector that contribute, in lane order, as one
+--- masked contribution per iteration of the `do` block around it. In the scalar
+--- implementation, a preferred species is one lane wide, so the vector is that
+--- lane's value and the mask a boolean; a fixed species contributes its lanes in
+--- order, each under its own lane of the mask.
+function OrderedProduct.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
+    local n = lanesOf(value)
+    if n ~= nil then
+        for i = 1, n as integer do
+            self:add(laneAt(value, i) as any, activeAt(active, i) as any)
         end
-        if (active as any) == false then
-            return
-        end
-        local scalar = self.round(value as number)
-        self.total = self.round(self.total * scalar)
+        return
     end
+    if (active as any) == false then
+        return
+    end
+    local scalar = self.round(value as number)
+    self.total = self.round(self.total * scalar)
+end
 
-    function value(self): T
-        return self.total as T
-    end
+function OrderedProduct.value(self): T
+    return self.total as T
 end
 
 --- A floating-point product using the width-independent adjacent-pair tree.
@@ -518,59 +505,59 @@ export record PairwiseProduct<T is float32 | float64> is Reducer<T>
     @private partials: {number?}
     @private count: integer
     @private round: function(number): number
+end
 
-    --- `active` selects the lanes of a vector that contribute, in lane order, as one
-    --- masked contribution per iteration of the `do` block around it. In the scalar
-    --- implementation, a preferred species is one lane wide, so the vector is that
-    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
-    --- order, each under its own lane of the mask.
-    function add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
-        local n = lanesOf(value)
-        if n ~= nil then
-            for i = 1, n as integer do
-                self:add(laneAt(value, i) as any, activeAt(active, i) as any)
+--- `active` selects the lanes of a vector that contribute, in lane order, as one
+--- masked contribution per iteration of the `do` block around it. In the scalar
+--- implementation, a preferred species is one lane wide, so the vector is that
+--- lane's value and the mask a boolean; a fixed species contributes its lanes in
+--- order, each under its own lane of the mask.
+function PairwiseProduct.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
+    local n = lanesOf(value)
+    if n ~= nil then
+        for i = 1, n as integer do
+            self:add(laneAt(value, i) as any, activeAt(active, i) as any)
+        end
+        return
+    end
+    if (active as any) == false then
+        return
+    end
+    local scalar = self.round(value as number)
+    local carry = scalar
+    local occupied = self.count
+    local level: integer = 1
+    while occupied % 2 == 1 do
+        carry = self.round((self.partials[level] as number) * carry)
+        self.partials[level] = nil
+        occupied = (occupied // 2) as integer
+        level = level + 1
+    end
+    self.partials[level] = carry
+    self.count = self.count + 1
+end
+
+function PairwiseProduct.value(self): T
+    local result: number? = nil
+    -- The trailing partial is carried into the next larger left subtree.
+    -- Folding largest-first would change the adjacent-pair tree whenever
+    -- three or more partial levels remain occupied.
+    local level: integer = 1
+    local remaining = self.count
+    while remaining > 0 do
+        local partial = self.partials[level]
+        if partial ~= nil then
+            if result == nil then
+                result = partial
+            else
+                result = self.round(partial * (result as number))
             end
-            return
         end
-        if (active as any) == false then
-            return
-        end
-        local scalar = self.round(value as number)
-        local carry = scalar
-        local occupied = self.count
-        local level: integer = 1
-        while occupied % 2 == 1 do
-            carry = self.round((self.partials[level] as number) * carry)
-            self.partials[level] = nil
-            occupied = (occupied // 2) as integer
-            level = level + 1
-        end
-        self.partials[level] = carry
-        self.count = self.count + 1
+        level = level + 1
+        remaining = (remaining // 2) as integer
     end
 
-    function value(self): T
-        local result: number? = nil
-        -- The trailing partial is carried into the next larger left subtree.
-        -- Folding largest-first would change the adjacent-pair tree whenever
-        -- three or more partial levels remain occupied.
-        local level: integer = 1
-        local remaining = self.count
-        while remaining > 0 do
-            local partial = self.partials[level]
-            if partial ~= nil then
-                if result == nil then
-                    result = partial
-                else
-                    result = self.round(partial * (result as number))
-                end
-            end
-            level = level + 1
-            remaining = (remaining // 2) as integer
-        end
-
-        return result as T
-    end
+    return result as T
 end
 
 --- A floating-point product whose named contract permits reassociation.
@@ -582,30 +569,30 @@ end
 export record AlgebraicProduct<T is float32 | float64> is Reducer<T>
     @private total: number
     @private round: function(number): number
+end
 
-    --- `active` selects the lanes of a vector that contribute, in lane order, as one
-    --- masked contribution per iteration of the `do` block around it. In the scalar
-    --- implementation, a preferred species is one lane wide, so the vector is that
-    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
-    --- order, each under its own lane of the mask.
-    function add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
-        local n = lanesOf(value)
-        if n ~= nil then
-            for i = 1, n as integer do
-                self:add(laneAt(value, i) as any, activeAt(active, i) as any)
-            end
-            return
+--- `active` selects the lanes of a vector that contribute, in lane order, as one
+--- masked contribution per iteration of the `do` block around it. In the scalar
+--- implementation, a preferred species is one lane wide, so the vector is that
+--- lane's value and the mask a boolean; a fixed species contributes its lanes in
+--- order, each under its own lane of the mask.
+function AlgebraicProduct.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
+    local n = lanesOf(value)
+    if n ~= nil then
+        for i = 1, n as integer do
+            self:add(laneAt(value, i) as any, activeAt(active, i) as any)
         end
-        if (active as any) == false then
-            return
-        end
-        local scalar = self.round(value as number)
-        self.total = self.round(self.total * scalar)
+        return
     end
+    if (active as any) == false then
+        return
+    end
+    local scalar = self.round(value as number)
+    self.total = self.round(self.total * scalar)
+end
 
-    function value(self): T
-        return self.total as T
-    end
+function AlgebraicProduct.value(self): T
+    return self.total as T
 end
 
 --- A dot product committed in logical iteration order without contraction.
@@ -618,30 +605,30 @@ end
 export record OrderedDot<T is float32 | float64> is Reducer<T>
     @private total: number
     @private round: function(number): number
+end
 
-    --- `active` selects the lanes of a vector that contribute, in lane order, as one
-    --- masked contribution per iteration of the `do` block around it. In the scalar
-    --- implementation, a preferred species is one lane wide, so the vector is that
-    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
-    --- order, each under its own lane of the mask.
-    function add<S>(self, left: T | Vector<T, S>, right: T | Vector<T, S>, active: Mask<T, S>?): nil
-        local n = lanesOf(left) or lanesOf(right)
-        if n ~= nil then
-            for i = 1, n as integer do
-                self:add(laneAt(left, i) as any, laneAt(right, i) as any, activeAt(active, i) as any)
-            end
-            return
+--- `active` selects the lanes of a vector that contribute, in lane order, as one
+--- masked contribution per iteration of the `do` block around it. In the scalar
+--- implementation, a preferred species is one lane wide, so the vector is that
+--- lane's value and the mask a boolean; a fixed species contributes its lanes in
+--- order, each under its own lane of the mask.
+function OrderedDot.add<S>(self, left: T | Vector<T, S>, right: T | Vector<T, S>, active: Mask<T, S>?): nil
+    local n = lanesOf(left) or lanesOf(right)
+    if n ~= nil then
+        for i = 1, n as integer do
+            self:add(laneAt(left, i) as any, laneAt(right, i) as any, activeAt(active, i) as any)
         end
-        if (active as any) == false then
-            return
-        end
-        local leftValue, rightValue = self.round(left as number), self.round(right as number)
-        self.total = self.round(self.total + self.round(leftValue * rightValue))
+        return
     end
+    if (active as any) == false then
+        return
+    end
+    local leftValue, rightValue = self.round(left as number), self.round(right as number)
+    self.total = self.round(self.total + self.round(leftValue * rightValue))
+end
 
-    function value(self): T
-        return self.total as T
-    end
+function OrderedDot.value(self): T
+    return self.total as T
 end
 
 --- A non-contracting dot product using the adjacent-pair sum tree.
@@ -654,30 +641,30 @@ end
 export record PairwiseDot<T is float32 | float64> is Reducer<T>
     @private sum: PairwiseSum<T>
     @private round: function(number): number
+end
 
-    --- `active` selects the lanes of a vector that contribute, in lane order, as one
-    --- masked contribution per iteration of the `do` block around it. In the scalar
-    --- implementation, a preferred species is one lane wide, so the vector is that
-    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
-    --- order, each under its own lane of the mask.
-    function add<S>(self, left: T | Vector<T, S>, right: T | Vector<T, S>, active: Mask<T, S>?): nil
-        local n = lanesOf(left) or lanesOf(right)
-        if n ~= nil then
-            for i = 1, n as integer do
-                self:add(laneAt(left, i) as any, laneAt(right, i) as any, activeAt(active, i) as any)
-            end
-            return
+--- `active` selects the lanes of a vector that contribute, in lane order, as one
+--- masked contribution per iteration of the `do` block around it. In the scalar
+--- implementation, a preferred species is one lane wide, so the vector is that
+--- lane's value and the mask a boolean; a fixed species contributes its lanes in
+--- order, each under its own lane of the mask.
+function PairwiseDot.add<S>(self, left: T | Vector<T, S>, right: T | Vector<T, S>, active: Mask<T, S>?): nil
+    local n = lanesOf(left) or lanesOf(right)
+    if n ~= nil then
+        for i = 1, n as integer do
+            self:add(laneAt(left, i) as any, laneAt(right, i) as any, activeAt(active, i) as any)
         end
-        if (active as any) == false then
-            return
-        end
-        local leftValue, rightValue = self.round(left as number), self.round(right as number)
-        self.sum:add(self.round(leftValue * rightValue) as T)
+        return
     end
+    if (active as any) == false then
+        return
+    end
+    local leftValue, rightValue = self.round(left as number), self.round(right as number)
+    self.sum:add(self.round(leftValue * rightValue) as T)
+end
 
-    function value(self): T
-        return self.sum:value()
-    end
+function PairwiseDot.value(self): T
+    return self.sum:value()
 end
 
 --- A dot product permitting reassociation and multiply-add contraction.
@@ -691,30 +678,30 @@ end
 export record AlgebraicDot<T is float32 | float64> is Reducer<T>
     @private total: number
     @private round: function(number): number
+end
 
-    --- `active` selects the lanes of a vector that contribute, in lane order, as one
-    --- masked contribution per iteration of the `do` block around it. In the scalar
-    --- implementation, a preferred species is one lane wide, so the vector is that
-    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
-    --- order, each under its own lane of the mask.
-    function add<S>(self, left: T | Vector<T, S>, right: T | Vector<T, S>, active: Mask<T, S>?): nil
-        local n = lanesOf(left) or lanesOf(right)
-        if n ~= nil then
-            for i = 1, n as integer do
-                self:add(laneAt(left, i) as any, laneAt(right, i) as any, activeAt(active, i) as any)
-            end
-            return
+--- `active` selects the lanes of a vector that contribute, in lane order, as one
+--- masked contribution per iteration of the `do` block around it. In the scalar
+--- implementation, a preferred species is one lane wide, so the vector is that
+--- lane's value and the mask a boolean; a fixed species contributes its lanes in
+--- order, each under its own lane of the mask.
+function AlgebraicDot.add<S>(self, left: T | Vector<T, S>, right: T | Vector<T, S>, active: Mask<T, S>?): nil
+    local n = lanesOf(left) or lanesOf(right)
+    if n ~= nil then
+        for i = 1, n as integer do
+            self:add(laneAt(left, i) as any, laneAt(right, i) as any, activeAt(active, i) as any)
         end
-        if (active as any) == false then
-            return
-        end
-        local leftValue, rightValue = self.round(left as number), self.round(right as number)
-        self.total = self.round(self.total + self.round(leftValue * rightValue))
+        return
     end
+    if (active as any) == false then
+        return
+    end
+    local leftValue, rightValue = self.round(left as number), self.round(right as number)
+    self.total = self.round(self.total + self.round(leftValue * rightValue))
+end
 
-    function value(self): T
-        return self.total as T
-    end
+function AlgebraicDot.value(self): T
+    return self.total as T
 end
 
 --- Constructs an ordered floating-point sum.
@@ -845,150 +832,150 @@ end) as any
 export record WrappingSum<T is int32 | uint32 | int64 | uint64> is Reducer<T>
     @private total: T
     @private operation: function(T, T): T
+end
 
-    --- `active` selects the lanes of a vector that contribute, in lane order, as one
-    --- masked contribution per iteration of the `do` block around it. In the scalar
-    --- implementation, a preferred species is one lane wide, so the vector is that
-    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
-    --- order, each under its own lane of the mask.
-    function add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
-        local n = lanesOf(value)
-        if n ~= nil then
-            for i = 1, n as integer do
-                self:add(laneAt(value, i) as any, activeAt(active, i) as any)
-            end
-            return
+--- `active` selects the lanes of a vector that contribute, in lane order, as one
+--- masked contribution per iteration of the `do` block around it. In the scalar
+--- implementation, a preferred species is one lane wide, so the vector is that
+--- lane's value and the mask a boolean; a fixed species contributes its lanes in
+--- order, each under its own lane of the mask.
+function WrappingSum.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
+    local n = lanesOf(value)
+    if n ~= nil then
+        for i = 1, n as integer do
+            self:add(laneAt(value, i) as any, activeAt(active, i) as any)
         end
-        if (active as any) == false then
-            return
-        end
-        local scalar = value as T
-        self.total = self.operation(self.total, scalar)
+        return
     end
+    if (active as any) == false then
+        return
+    end
+    local scalar = value as T
+    self.total = self.operation(self.total, scalar)
+end
 
-    function value(self): T
-        return self.total
-    end
+function WrappingSum.value(self): T
+    return self.total
 end
 
 --- @export
 export record WrappingProduct<T is int32 | uint32 | int64 | uint64> is Reducer<T>
     @private total: T
     @private operation: function(T, T): T
+end
 
-    --- `active` selects the lanes of a vector that contribute, in lane order, as one
-    --- masked contribution per iteration of the `do` block around it. In the scalar
-    --- implementation, a preferred species is one lane wide, so the vector is that
-    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
-    --- order, each under its own lane of the mask.
-    function add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
-        local n = lanesOf(value)
-        if n ~= nil then
-            for i = 1, n as integer do
-                self:add(laneAt(value, i) as any, activeAt(active, i) as any)
-            end
-            return
+--- `active` selects the lanes of a vector that contribute, in lane order, as one
+--- masked contribution per iteration of the `do` block around it. In the scalar
+--- implementation, a preferred species is one lane wide, so the vector is that
+--- lane's value and the mask a boolean; a fixed species contributes its lanes in
+--- order, each under its own lane of the mask.
+function WrappingProduct.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
+    local n = lanesOf(value)
+    if n ~= nil then
+        for i = 1, n as integer do
+            self:add(laneAt(value, i) as any, activeAt(active, i) as any)
         end
-        if (active as any) == false then
-            return
-        end
-        local scalar = value as T
-        self.total = self.operation(self.total, scalar)
+        return
     end
+    if (active as any) == false then
+        return
+    end
+    local scalar = value as T
+    self.total = self.operation(self.total, scalar)
+end
 
-    function value(self): T
-        return self.total
-    end
+function WrappingProduct.value(self): T
+    return self.total
 end
 
 --- @export
 export record AndBits<T is int32 | uint32 | int64 | uint64> is Reducer<T>
     @private total: T
     @private operation: function(T, T): T
+end
 
-    --- `active` selects the lanes of a vector that contribute, in lane order, as one
-    --- masked contribution per iteration of the `do` block around it. In the scalar
-    --- implementation, a preferred species is one lane wide, so the vector is that
-    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
-    --- order, each under its own lane of the mask.
-    function add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
-        local n = lanesOf(value)
-        if n ~= nil then
-            for i = 1, n as integer do
-                self:add(laneAt(value, i) as any, activeAt(active, i) as any)
-            end
-            return
+--- `active` selects the lanes of a vector that contribute, in lane order, as one
+--- masked contribution per iteration of the `do` block around it. In the scalar
+--- implementation, a preferred species is one lane wide, so the vector is that
+--- lane's value and the mask a boolean; a fixed species contributes its lanes in
+--- order, each under its own lane of the mask.
+function AndBits.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
+    local n = lanesOf(value)
+    if n ~= nil then
+        for i = 1, n as integer do
+            self:add(laneAt(value, i) as any, activeAt(active, i) as any)
         end
-        if (active as any) == false then
-            return
-        end
-        local scalar = value as T
-        self.total = self.operation(self.total, scalar)
+        return
     end
+    if (active as any) == false then
+        return
+    end
+    local scalar = value as T
+    self.total = self.operation(self.total, scalar)
+end
 
-    function value(self): T
-        return self.total
-    end
+function AndBits.value(self): T
+    return self.total
 end
 
 --- @export
 export record OrBits<T is int32 | uint32 | int64 | uint64> is Reducer<T>
     @private total: T
     @private operation: function(T, T): T
+end
 
-    --- `active` selects the lanes of a vector that contribute, in lane order, as one
-    --- masked contribution per iteration of the `do` block around it. In the scalar
-    --- implementation, a preferred species is one lane wide, so the vector is that
-    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
-    --- order, each under its own lane of the mask.
-    function add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
-        local n = lanesOf(value)
-        if n ~= nil then
-            for i = 1, n as integer do
-                self:add(laneAt(value, i) as any, activeAt(active, i) as any)
-            end
-            return
+--- `active` selects the lanes of a vector that contribute, in lane order, as one
+--- masked contribution per iteration of the `do` block around it. In the scalar
+--- implementation, a preferred species is one lane wide, so the vector is that
+--- lane's value and the mask a boolean; a fixed species contributes its lanes in
+--- order, each under its own lane of the mask.
+function OrBits.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
+    local n = lanesOf(value)
+    if n ~= nil then
+        for i = 1, n as integer do
+            self:add(laneAt(value, i) as any, activeAt(active, i) as any)
         end
-        if (active as any) == false then
-            return
-        end
-        local scalar = value as T
-        self.total = self.operation(self.total, scalar)
+        return
     end
+    if (active as any) == false then
+        return
+    end
+    local scalar = value as T
+    self.total = self.operation(self.total, scalar)
+end
 
-    function value(self): T
-        return self.total
-    end
+function OrBits.value(self): T
+    return self.total
 end
 
 --- @export
 export record XorBits<T is int32 | uint32 | int64 | uint64> is Reducer<T>
     @private total: T
     @private operation: function(T, T): T
+end
 
-    --- `active` selects the lanes of a vector that contribute, in lane order, as one
-    --- masked contribution per iteration of the `do` block around it. In the scalar
-    --- implementation, a preferred species is one lane wide, so the vector is that
-    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
-    --- order, each under its own lane of the mask.
-    function add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
-        local n = lanesOf(value)
-        if n ~= nil then
-            for i = 1, n as integer do
-                self:add(laneAt(value, i) as any, activeAt(active, i) as any)
-            end
-            return
+--- `active` selects the lanes of a vector that contribute, in lane order, as one
+--- masked contribution per iteration of the `do` block around it. In the scalar
+--- implementation, a preferred species is one lane wide, so the vector is that
+--- lane's value and the mask a boolean; a fixed species contributes its lanes in
+--- order, each under its own lane of the mask.
+function XorBits.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
+    local n = lanesOf(value)
+    if n ~= nil then
+        for i = 1, n as integer do
+            self:add(laneAt(value, i) as any, activeAt(active, i) as any)
         end
-        if (active as any) == false then
-            return
-        end
-        local scalar = value as T
-        self.total = self.operation(self.total, scalar)
+        return
     end
+    if (active as any) == false then
+        return
+    end
+    local scalar = value as T
+    self.total = self.operation(self.total, scalar)
+end
 
-    function value(self): T
-        return self.total
-    end
+function XorBits.value(self): T
+    return self.total
 end
 
 local function i32WrappingSum(a: int32, b: int32): int32
@@ -1079,7 +1066,7 @@ const EXACT: {
     [any]: {[string]: any}
 } = {
     [
-        storageWitnesses.int32
+        array.int32
     ] = {
         sum = i32WrappingSum,
         product = i32WrappingProduct,
@@ -1088,7 +1075,7 @@ const EXACT: {
         xorBits = i32XorBits,
     },
     [
-        storageWitnesses.uint32
+        array.uint32
     ] = {
         sum = u32WrappingSum,
         product = u32WrappingProduct,
@@ -1097,7 +1084,7 @@ const EXACT: {
         xorBits = u32XorBits,
     },
     [
-        storageWitnesses.int64
+        array.int64
     ] = {
         sum = i64WrappingSum,
         product = i64WrappingProduct,
@@ -1106,7 +1093,7 @@ const EXACT: {
         xorBits = i64XorBits,
     },
     [
-        storageWitnesses.uint64
+        array.uint64
     ] = {
         sum = u64WrappingSum,
         product = u64WrappingProduct,
@@ -1118,7 +1105,7 @@ const EXACT: {
 
 --- The operation an exact reducer over `element` folds with.
 --- @raises string when the witness names no integer element
-local function exact<T>(element: StorageWitness<T>, operation: string): function(T, T): T
+local function exact<T>(element: Scalar<T>, operation: string): function(T, T): T
     local operations = EXACT[element]
     if operations == nil then
         error("nupp: an integer reducer takes the int32, uint32, int64 or uint64 array witness", 3)
@@ -1130,7 +1117,7 @@ end
 --- Constructs a wrapping sum over `element`, including the supplied initial value.
 --- @export
 function reducers.wrappingsum<T is int32 | uint32 | int64 | uint64>(
-    element: StorageWitness<T>,
+    element: Scalar<T>,
     initial: Given(T)
 ): WrappingSum<T>
     return WrappingSum(total = initial as T, operation = exact(element, "sum")) as WrappingSum<T>
@@ -1139,7 +1126,7 @@ end
 --- Constructs a wrapping product over `element`, including the supplied initial value.
 --- @export
 function reducers.wrappingproduct<T is int32 | uint32 | int64 | uint64>(
-    element: StorageWitness<T>,
+    element: Scalar<T>,
     initial: Given(T)
 ): WrappingProduct<T>
     return WrappingProduct(total = initial as T, operation = exact(element, "product")) as WrappingProduct<T>
@@ -1147,26 +1134,20 @@ end
 
 --- Constructs a bitwise and over `element`, including the supplied initial value.
 --- @export
-function reducers.andbits<T is int32 | uint32 | int64 | uint64>(
-    element: StorageWitness<T>,
-    initial: Given(T)
-): AndBits<T>
+function reducers.andbits<T is int32 | uint32 | int64 | uint64>(element: Scalar<T>, initial: Given(T)): AndBits<T>
     return AndBits(total = initial as T, operation = exact(element, "andBits")) as AndBits<T>
 end
 
 --- Constructs a bitwise or over `element`, including the supplied initial value.
 --- @export
-function reducers.orbits<T is int32 | uint32 | int64 | uint64>(element: StorageWitness<T>, initial: Given(T)): OrBits<T>
+function reducers.orbits<T is int32 | uint32 | int64 | uint64>(element: Scalar<T>, initial: Given(T)): OrBits<T>
     return OrBits(total = initial as T, operation = exact(element, "orBits")) as OrBits<T>
 end
 
 --- Constructs a bitwise exclusive or over `element`, including the supplied initial
 --- value.
 --- @export
-function reducers.xorbits<T is int32 | uint32 | int64 | uint64>(
-    element: StorageWitness<T>,
-    initial: Given(T)
-): XorBits<T>
+function reducers.xorbits<T is int32 | uint32 | int64 | uint64>(element: Scalar<T>, initial: Given(T)): XorBits<T>
     return XorBits(total = initial as T, operation = exact(element, "xorBits")) as XorBits<T>
 end
 
@@ -1174,29 +1155,29 @@ end
 --- @export
 export record Any is Reducer<boolean>
     @private total: boolean
+end
 
-    --- `active` selects the lanes of a mask that contribute, each lane's truth in lane
-    --- order, as one masked contribution per iteration of the `do` block around it. In
-    --- the scalar implementation, a preferred species is one lane wide, so both masks
-    --- are booleans; a fixed species contributes its lanes in order, each under its own
-    --- lane of `active`.
-    function add<T, S>(self, value: boolean | Mask<T, S>, active: Mask<T, S>?): nil
-        local n = lanesOf(value)
-        if n ~= nil then
-            for i = 1, n as integer do
-                self:add(laneAt(value, i) as any, activeAt(active, i) as any)
-            end
-            return
+--- `active` selects the lanes of a mask that contribute, each lane's truth in lane
+--- order, as one masked contribution per iteration of the `do` block around it. In
+--- the scalar implementation, a preferred species is one lane wide, so both masks
+--- are booleans; a fixed species contributes its lanes in order, each under its own
+--- lane of `active`.
+function Any.add<T, S>(self, value: boolean | Mask<T, S>, active: Mask<T, S>?): nil
+    local n = lanesOf(value)
+    if n ~= nil then
+        for i = 1, n as integer do
+            self:add(laneAt(value, i) as any, activeAt(active, i) as any)
         end
-        if (active as any) == false then
-            return
-        end
-        self.total = self.total or (value as boolean)
+        return
     end
+    if (active as any) == false then
+        return
+    end
+    self.total = self.total or (value as boolean)
+end
 
-    function value(self): boolean
-        return self.total
-    end
+function Any.value(self): boolean
+    return self.total
 end
 
 --- Constructs an `any` reducer.
@@ -1209,29 +1190,29 @@ end
 --- @export
 export record All is Reducer<boolean>
     @private total: boolean
+end
 
-    --- `active` selects the lanes of a mask that contribute, each lane's truth in lane
-    --- order, as one masked contribution per iteration of the `do` block around it. In
-    --- the scalar implementation, a preferred species is one lane wide, so both masks
-    --- are booleans; a fixed species contributes its lanes in order, each under its own
-    --- lane of `active`.
-    function add<T, S>(self, value: boolean | Mask<T, S>, active: Mask<T, S>?): nil
-        local n = lanesOf(value)
-        if n ~= nil then
-            for i = 1, n as integer do
-                self:add(laneAt(value, i) as any, activeAt(active, i) as any)
-            end
-            return
+--- `active` selects the lanes of a mask that contribute, each lane's truth in lane
+--- order, as one masked contribution per iteration of the `do` block around it. In
+--- the scalar implementation, a preferred species is one lane wide, so both masks
+--- are booleans; a fixed species contributes its lanes in order, each under its own
+--- lane of `active`.
+function All.add<T, S>(self, value: boolean | Mask<T, S>, active: Mask<T, S>?): nil
+    local n = lanesOf(value)
+    if n ~= nil then
+        for i = 1, n as integer do
+            self:add(laneAt(value, i) as any, activeAt(active, i) as any)
         end
-        if (active as any) == false then
-            return
-        end
-        self.total = self.total and (value as boolean)
+        return
     end
+    if (active as any) == false then
+        return
+    end
+    self.total = self.total and (value as boolean)
+end
 
-    function value(self): boolean
-        return self.total
-    end
+function All.value(self): boolean
+    return self.total
 end
 
 --- Constructs an `all` reducer.
@@ -1244,29 +1225,29 @@ end
 --- @export
 export record Count is Reducer<uint64>
     @private total: uint64
+end
 
-    --- `active` selects the lanes of a mask that contribute, each lane's truth in lane
-    --- order, as one masked contribution per iteration of the `do` block around it. In
-    --- the scalar implementation, a preferred species is one lane wide, so both masks
-    --- are booleans; a fixed species contributes its lanes in order, each under its own
-    --- lane of `active`.
-    function add<T, S>(self, value: boolean | Mask<T, S>, active: Mask<T, S>?): nil
-        local n = lanesOf(value)
-        if n ~= nil then
-            for i = 1, n as integer do
-                self:add(laneAt(value, i) as any, activeAt(active, i) as any)
-            end
-            return
+--- `active` selects the lanes of a mask that contribute, each lane's truth in lane
+--- order, as one masked contribution per iteration of the `do` block around it. In
+--- the scalar implementation, a preferred species is one lane wide, so both masks
+--- are booleans; a fixed species contributes its lanes in order, each under its own
+--- lane of `active`.
+function Count.add<T, S>(self, value: boolean | Mask<T, S>, active: Mask<T, S>?): nil
+    local n = lanesOf(value)
+    if n ~= nil then
+        for i = 1, n as integer do
+            self:add(laneAt(value, i) as any, activeAt(active, i) as any)
         end
-        if (active as any) == false then
-            return
-        end
-        self.total = self.total + ((value as boolean) and 1ULL or 0ULL)
+        return
     end
+    if (active as any) == false then
+        return
+    end
+    self.total = self.total + ((value as boolean) and 1ULL or 0ULL)
+end
 
-    function value(self): uint64
-        return self.total
-    end
+function Count.value(self): uint64
+    return self.total
 end
 
 --- Constructs a count reducer.
@@ -1283,40 +1264,37 @@ end
 --- @export
 export record IntegerMin<T is int32 | uint32 | int64 | uint64> is Reducer<T>
     @private best: T
+end
 
-    --- `active` selects the lanes of a vector that contribute, in lane order, as one
-    --- masked contribution per iteration of the `do` block around it. In the scalar
-    --- implementation, a preferred species is one lane wide, so the vector is that
-    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
-    --- order, each under its own lane of the mask.
-    function add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
-        local n = lanesOf(value)
-        if n ~= nil then
-            for i = 1, n as integer do
-                self:add(laneAt(value, i) as any, activeAt(active, i) as any)
-            end
-            return
+--- `active` selects the lanes of a vector that contribute, in lane order, as one
+--- masked contribution per iteration of the `do` block around it. In the scalar
+--- implementation, a preferred species is one lane wide, so the vector is that
+--- lane's value and the mask a boolean; a fixed species contributes its lanes in
+--- order, each under its own lane of the mask.
+function IntegerMin.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
+    local n = lanesOf(value)
+    if n ~= nil then
+        for i = 1, n as integer do
+            self:add(laneAt(value, i) as any, activeAt(active, i) as any)
         end
-        if (active as any) == false then
-            return
-        end
-        local scalar = value as T
-        if integerLess(scalar, self.best) then
-            self.best = scalar
-        end
+        return
     end
+    if (active as any) == false then
+        return
+    end
+    local scalar = value as T
+    if integerLess(scalar, self.best) then
+        self.best = scalar
+    end
+end
 
-    function value(self): T
-        return self.best
-    end
+function IntegerMin.value(self): T
+    return self.best
 end
 
 --- Constructs an integer min reducer.
 --- @export
-function reducers.integermin<T is int32 | uint32 | int64 | uint64>(
-    element: StorageWitness<T>,
-    initial: Given(T)
-): IntegerMin<T>
+function reducers.integermin<T is int32 | uint32 | int64 | uint64>(element: Scalar<T>, initial: Given(T)): IntegerMin<T>
     exact(element, "sum")
     return IntegerMin(best = initial as T) as IntegerMin<T>
 end
@@ -1327,41 +1305,41 @@ export record IntegerArgMin<T is int32 | uint32 | int64 | uint64> is Reducer<int
     @private best: T?
     @private position: integer
     @private count: integer
+end
 
-    --- `active` selects the lanes of a vector that are candidates, in lane order, as
-    --- one masked contribution per iteration of the `do` block around it. Lane `i` of
-    --- the vector has logical position `base + i`, where `base` advances by the
-    --- species' lane count for every vector contribution and by one for every scalar
-    --- one, whether or not a lane was active. In the scalar implementation, a preferred
-    --- species is one lane wide, so the vector is that lane's value and the mask a
-    --- boolean; a fixed species contributes its lanes in order, each taking a position.
-    function add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
-        local n = lanesOf(value)
-        if n ~= nil then
-            for i = 1, n as integer do
-                self:add(laneAt(value, i) as any, activeAt(active, i) as any)
-            end
-            return
+--- `active` selects the lanes of a vector that are candidates, in lane order, as
+--- one masked contribution per iteration of the `do` block around it. Lane `i` of
+--- the vector has logical position `base + i`, where `base` advances by the
+--- species' lane count for every vector contribution and by one for every scalar
+--- one, whether or not a lane was active. In the scalar implementation, a preferred
+--- species is one lane wide, so the vector is that lane's value and the mask a
+--- boolean; a fixed species contributes its lanes in order, each taking a position.
+function IntegerArgMin.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
+    local n = lanesOf(value)
+    if n ~= nil then
+        for i = 1, n as integer do
+            self:add(laneAt(value, i) as any, activeAt(active, i) as any)
         end
-        self.count = self.count + 1
-        if (active as any) == false then
-            return
-        end
-        local scalar = value as T
-        if self.position == 0 or integerLess(scalar, self.best) then
-            self.best = scalar
-            self.position = self.count
-        end
+        return
     end
+    self.count = self.count + 1
+    if (active as any) == false then
+        return
+    end
+    local scalar = value as T
+    if self.position == 0 or integerLess(scalar, self.best) then
+        self.best = scalar
+        self.position = self.count
+    end
+end
 
-    function value(self): integer
-        return self.position
-    end
+function IntegerArgMin.value(self): integer
+    return self.position
 end
 
 --- Constructs an integer argmin reducer.
 --- @export
-function reducers.integerargmin<T is int32 | uint32 | int64 | uint64>(element: StorageWitness<T>): IntegerArgMin<T>
+function reducers.integerargmin<T is int32 | uint32 | int64 | uint64>(element: Scalar<T>): IntegerArgMin<T>
     exact(element, "sum")
     return IntegerArgMin(best = nil as any, position = 0, count = 0) as IntegerArgMin<T>
 end
@@ -1370,40 +1348,37 @@ end
 --- @export
 export record IntegerMax<T is int32 | uint32 | int64 | uint64> is Reducer<T>
     @private best: T
+end
 
-    --- `active` selects the lanes of a vector that contribute, in lane order, as one
-    --- masked contribution per iteration of the `do` block around it. In the scalar
-    --- implementation, a preferred species is one lane wide, so the vector is that
-    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
-    --- order, each under its own lane of the mask.
-    function add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
-        local n = lanesOf(value)
-        if n ~= nil then
-            for i = 1, n as integer do
-                self:add(laneAt(value, i) as any, activeAt(active, i) as any)
-            end
-            return
+--- `active` selects the lanes of a vector that contribute, in lane order, as one
+--- masked contribution per iteration of the `do` block around it. In the scalar
+--- implementation, a preferred species is one lane wide, so the vector is that
+--- lane's value and the mask a boolean; a fixed species contributes its lanes in
+--- order, each under its own lane of the mask.
+function IntegerMax.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
+    local n = lanesOf(value)
+    if n ~= nil then
+        for i = 1, n as integer do
+            self:add(laneAt(value, i) as any, activeAt(active, i) as any)
         end
-        if (active as any) == false then
-            return
-        end
-        local scalar = value as T
-        if integerLess(self.best, scalar) then
-            self.best = scalar
-        end
+        return
     end
+    if (active as any) == false then
+        return
+    end
+    local scalar = value as T
+    if integerLess(self.best, scalar) then
+        self.best = scalar
+    end
+end
 
-    function value(self): T
-        return self.best
-    end
+function IntegerMax.value(self): T
+    return self.best
 end
 
 --- Constructs an integer max reducer.
 --- @export
-function reducers.integermax<T is int32 | uint32 | int64 | uint64>(
-    element: StorageWitness<T>,
-    initial: Given(T)
-): IntegerMax<T>
+function reducers.integermax<T is int32 | uint32 | int64 | uint64>(element: Scalar<T>, initial: Given(T)): IntegerMax<T>
     exact(element, "sum")
     return IntegerMax(best = initial as T) as IntegerMax<T>
 end
@@ -1414,41 +1389,41 @@ export record IntegerArgMax<T is int32 | uint32 | int64 | uint64> is Reducer<int
     @private best: T?
     @private position: integer
     @private count: integer
+end
 
-    --- `active` selects the lanes of a vector that are candidates, in lane order, as
-    --- one masked contribution per iteration of the `do` block around it. Lane `i` of
-    --- the vector has logical position `base + i`, where `base` advances by the
-    --- species' lane count for every vector contribution and by one for every scalar
-    --- one, whether or not a lane was active. In the scalar implementation, a preferred
-    --- species is one lane wide, so the vector is that lane's value and the mask a
-    --- boolean; a fixed species contributes its lanes in order, each taking a position.
-    function add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
-        local n = lanesOf(value)
-        if n ~= nil then
-            for i = 1, n as integer do
-                self:add(laneAt(value, i) as any, activeAt(active, i) as any)
-            end
-            return
+--- `active` selects the lanes of a vector that are candidates, in lane order, as
+--- one masked contribution per iteration of the `do` block around it. Lane `i` of
+--- the vector has logical position `base + i`, where `base` advances by the
+--- species' lane count for every vector contribution and by one for every scalar
+--- one, whether or not a lane was active. In the scalar implementation, a preferred
+--- species is one lane wide, so the vector is that lane's value and the mask a
+--- boolean; a fixed species contributes its lanes in order, each taking a position.
+function IntegerArgMax.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
+    local n = lanesOf(value)
+    if n ~= nil then
+        for i = 1, n as integer do
+            self:add(laneAt(value, i) as any, activeAt(active, i) as any)
         end
-        self.count = self.count + 1
-        if (active as any) == false then
-            return
-        end
-        local scalar = value as T
-        if self.position == 0 or integerLess(self.best, scalar) then
-            self.best = scalar
-            self.position = self.count
-        end
+        return
     end
+    self.count = self.count + 1
+    if (active as any) == false then
+        return
+    end
+    local scalar = value as T
+    if self.position == 0 or integerLess(self.best, scalar) then
+        self.best = scalar
+        self.position = self.count
+    end
+end
 
-    function value(self): integer
-        return self.position
-    end
+function IntegerArgMax.value(self): integer
+    return self.position
 end
 
 --- Constructs an integer argmax reducer.
 --- @export
-function reducers.integerargmax<T is int32 | uint32 | int64 | uint64>(element: StorageWitness<T>): IntegerArgMax<T>
+function reducers.integerargmax<T is int32 | uint32 | int64 | uint64>(element: Scalar<T>): IntegerArgMax<T>
     exact(element, "sum")
     return IntegerArgMax(best = nil as any, position = 0, count = 0) as IntegerArgMax<T>
 end
@@ -1477,32 +1452,32 @@ end
 --- @export
 export record PropagatingMin<T is float32 | float64> is Reducer<T>
     @private best: number
+end
 
-    --- `active` selects the lanes of a vector that contribute, in lane order, as one
-    --- masked contribution per iteration of the `do` block around it. In the scalar
-    --- implementation, a preferred species is one lane wide, so the vector is that
-    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
-    --- order, each under its own lane of the mask.
-    function add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
-        local n = lanesOf(value)
-        if n ~= nil then
-            for i = 1, n as integer do
-                self:add(laneAt(value, i) as any, activeAt(active, i) as any)
-            end
-            return
+--- `active` selects the lanes of a vector that contribute, in lane order, as one
+--- masked contribution per iteration of the `do` block around it. In the scalar
+--- implementation, a preferred species is one lane wide, so the vector is that
+--- lane's value and the mask a boolean; a fixed species contributes its lanes in
+--- order, each under its own lane of the mask.
+function PropagatingMin.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
+    local n = lanesOf(value)
+    if n ~= nil then
+        for i = 1, n as integer do
+            self:add(laneAt(value, i) as any, activeAt(active, i) as any)
         end
-        if (active as any) == false then
-            return
-        end
-        local scalar = value as number
-        if extremumWins(scalar, self.best, false, true) then
-            self.best = scalar
-        end
+        return
     end
+    if (active as any) == false then
+        return
+    end
+    local scalar = value as number
+    if extremumWins(scalar, self.best, false, true) then
+        self.best = scalar
+    end
+end
 
-    function value(self): T
-        return (self.best ~= self.best and math.abs(0 / 0) or self.best) as T
-    end
+function PropagatingMin.value(self): T
+    return (self.best ~= self.best and math.abs(0 / 0) or self.best) as T
 end
 
 --- Constructs a propagatingmin reducer.
@@ -1526,36 +1501,36 @@ export record PropagatingArgMin<T is float32 | float64> is Reducer<integer>
     @private best: number
     @private position: integer
     @private count: integer
+end
 
-    --- `active` selects the lanes of a vector that are candidates, in lane order, as
-    --- one masked contribution per iteration of the `do` block around it. Lane `i` of
-    --- the vector has logical position `base + i`, where `base` advances by the
-    --- species' lane count for every vector contribution and by one for every scalar
-    --- one, whether or not a lane was active. In the scalar implementation, a preferred
-    --- species is one lane wide, so the vector is that lane's value and the mask a
-    --- boolean; a fixed species contributes its lanes in order, each taking a position.
-    function add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
-        local n = lanesOf(value)
-        if n ~= nil then
-            for i = 1, n as integer do
-                self:add(laneAt(value, i) as any, activeAt(active, i) as any)
-            end
-            return
+--- `active` selects the lanes of a vector that are candidates, in lane order, as
+--- one masked contribution per iteration of the `do` block around it. Lane `i` of
+--- the vector has logical position `base + i`, where `base` advances by the
+--- species' lane count for every vector contribution and by one for every scalar
+--- one, whether or not a lane was active. In the scalar implementation, a preferred
+--- species is one lane wide, so the vector is that lane's value and the mask a
+--- boolean; a fixed species contributes its lanes in order, each taking a position.
+function PropagatingArgMin.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
+    local n = lanesOf(value)
+    if n ~= nil then
+        for i = 1, n as integer do
+            self:add(laneAt(value, i) as any, activeAt(active, i) as any)
         end
-        self.count = self.count + 1
-        if (active as any) == false then
-            return
-        end
-        local scalar = value as number
-        if self.position == 0 or extremumWins(scalar, self.best, false, true) then
-            self.best = scalar
-            self.position = self.count
-        end
+        return
     end
+    self.count = self.count + 1
+    if (active as any) == false then
+        return
+    end
+    local scalar = value as number
+    if self.position == 0 or extremumWins(scalar, self.best, false, true) then
+        self.best = scalar
+        self.position = self.count
+    end
+end
 
-    function value(self): integer
-        return self.position
-    end
+function PropagatingArgMin.value(self): integer
+    return self.position
 end
 
 --- Constructs a propagatingArgMin reducer.
@@ -1576,32 +1551,32 @@ end) as any
 --- @export
 export record PropagatingMax<T is float32 | float64> is Reducer<T>
     @private best: number
+end
 
-    --- `active` selects the lanes of a vector that contribute, in lane order, as one
-    --- masked contribution per iteration of the `do` block around it. In the scalar
-    --- implementation, a preferred species is one lane wide, so the vector is that
-    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
-    --- order, each under its own lane of the mask.
-    function add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
-        local n = lanesOf(value)
-        if n ~= nil then
-            for i = 1, n as integer do
-                self:add(laneAt(value, i) as any, activeAt(active, i) as any)
-            end
-            return
+--- `active` selects the lanes of a vector that contribute, in lane order, as one
+--- masked contribution per iteration of the `do` block around it. In the scalar
+--- implementation, a preferred species is one lane wide, so the vector is that
+--- lane's value and the mask a boolean; a fixed species contributes its lanes in
+--- order, each under its own lane of the mask.
+function PropagatingMax.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
+    local n = lanesOf(value)
+    if n ~= nil then
+        for i = 1, n as integer do
+            self:add(laneAt(value, i) as any, activeAt(active, i) as any)
         end
-        if (active as any) == false then
-            return
-        end
-        local scalar = value as number
-        if extremumWins(scalar, self.best, true, true) then
-            self.best = scalar
-        end
+        return
     end
+    if (active as any) == false then
+        return
+    end
+    local scalar = value as number
+    if extremumWins(scalar, self.best, true, true) then
+        self.best = scalar
+    end
+end
 
-    function value(self): T
-        return (self.best ~= self.best and math.abs(0 / 0) or self.best) as T
-    end
+function PropagatingMax.value(self): T
+    return (self.best ~= self.best and math.abs(0 / 0) or self.best) as T
 end
 
 --- Constructs a propagatingmax reducer.
@@ -1625,36 +1600,36 @@ export record PropagatingArgMax<T is float32 | float64> is Reducer<integer>
     @private best: number
     @private position: integer
     @private count: integer
+end
 
-    --- `active` selects the lanes of a vector that are candidates, in lane order, as
-    --- one masked contribution per iteration of the `do` block around it. Lane `i` of
-    --- the vector has logical position `base + i`, where `base` advances by the
-    --- species' lane count for every vector contribution and by one for every scalar
-    --- one, whether or not a lane was active. In the scalar implementation, a preferred
-    --- species is one lane wide, so the vector is that lane's value and the mask a
-    --- boolean; a fixed species contributes its lanes in order, each taking a position.
-    function add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
-        local n = lanesOf(value)
-        if n ~= nil then
-            for i = 1, n as integer do
-                self:add(laneAt(value, i) as any, activeAt(active, i) as any)
-            end
-            return
+--- `active` selects the lanes of a vector that are candidates, in lane order, as
+--- one masked contribution per iteration of the `do` block around it. Lane `i` of
+--- the vector has logical position `base + i`, where `base` advances by the
+--- species' lane count for every vector contribution and by one for every scalar
+--- one, whether or not a lane was active. In the scalar implementation, a preferred
+--- species is one lane wide, so the vector is that lane's value and the mask a
+--- boolean; a fixed species contributes its lanes in order, each taking a position.
+function PropagatingArgMax.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
+    local n = lanesOf(value)
+    if n ~= nil then
+        for i = 1, n as integer do
+            self:add(laneAt(value, i) as any, activeAt(active, i) as any)
         end
-        self.count = self.count + 1
-        if (active as any) == false then
-            return
-        end
-        local scalar = value as number
-        if self.position == 0 or extremumWins(scalar, self.best, true, true) then
-            self.best = scalar
-            self.position = self.count
-        end
+        return
     end
+    self.count = self.count + 1
+    if (active as any) == false then
+        return
+    end
+    local scalar = value as number
+    if self.position == 0 or extremumWins(scalar, self.best, true, true) then
+        self.best = scalar
+        self.position = self.count
+    end
+end
 
-    function value(self): integer
-        return self.position
-    end
+function PropagatingArgMax.value(self): integer
+    return self.position
 end
 
 --- Constructs a propagatingArgMax reducer.
@@ -1675,32 +1650,32 @@ end) as any
 --- @export
 export record NumberMin<T is float32 | float64> is Reducer<T>
     @private best: number
+end
 
-    --- `active` selects the lanes of a vector that contribute, in lane order, as one
-    --- masked contribution per iteration of the `do` block around it. In the scalar
-    --- implementation, a preferred species is one lane wide, so the vector is that
-    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
-    --- order, each under its own lane of the mask.
-    function add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
-        local n = lanesOf(value)
-        if n ~= nil then
-            for i = 1, n as integer do
-                self:add(laneAt(value, i) as any, activeAt(active, i) as any)
-            end
-            return
+--- `active` selects the lanes of a vector that contribute, in lane order, as one
+--- masked contribution per iteration of the `do` block around it. In the scalar
+--- implementation, a preferred species is one lane wide, so the vector is that
+--- lane's value and the mask a boolean; a fixed species contributes its lanes in
+--- order, each under its own lane of the mask.
+function NumberMin.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
+    local n = lanesOf(value)
+    if n ~= nil then
+        for i = 1, n as integer do
+            self:add(laneAt(value, i) as any, activeAt(active, i) as any)
         end
-        if (active as any) == false then
-            return
-        end
-        local scalar = value as number
-        if extremumWins(scalar, self.best, false, false) then
-            self.best = scalar
-        end
+        return
     end
+    if (active as any) == false then
+        return
+    end
+    local scalar = value as number
+    if extremumWins(scalar, self.best, false, false) then
+        self.best = scalar
+    end
+end
 
-    function value(self): T
-        return (self.best ~= self.best and math.abs(0 / 0) or self.best) as T
-    end
+function NumberMin.value(self): T
+    return (self.best ~= self.best and math.abs(0 / 0) or self.best) as T
 end
 
 --- Constructs a numbermin reducer.
@@ -1724,36 +1699,36 @@ export record NumberArgMin<T is float32 | float64> is Reducer<integer>
     @private best: number
     @private position: integer
     @private count: integer
+end
 
-    --- `active` selects the lanes of a vector that are candidates, in lane order, as
-    --- one masked contribution per iteration of the `do` block around it. Lane `i` of
-    --- the vector has logical position `base + i`, where `base` advances by the
-    --- species' lane count for every vector contribution and by one for every scalar
-    --- one, whether or not a lane was active. In the scalar implementation, a preferred
-    --- species is one lane wide, so the vector is that lane's value and the mask a
-    --- boolean; a fixed species contributes its lanes in order, each taking a position.
-    function add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
-        local n = lanesOf(value)
-        if n ~= nil then
-            for i = 1, n as integer do
-                self:add(laneAt(value, i) as any, activeAt(active, i) as any)
-            end
-            return
+--- `active` selects the lanes of a vector that are candidates, in lane order, as
+--- one masked contribution per iteration of the `do` block around it. Lane `i` of
+--- the vector has logical position `base + i`, where `base` advances by the
+--- species' lane count for every vector contribution and by one for every scalar
+--- one, whether or not a lane was active. In the scalar implementation, a preferred
+--- species is one lane wide, so the vector is that lane's value and the mask a
+--- boolean; a fixed species contributes its lanes in order, each taking a position.
+function NumberArgMin.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
+    local n = lanesOf(value)
+    if n ~= nil then
+        for i = 1, n as integer do
+            self:add(laneAt(value, i) as any, activeAt(active, i) as any)
         end
-        self.count = self.count + 1
-        if (active as any) == false then
-            return
-        end
-        local scalar = value as number
-        if self.position == 0 or extremumWins(scalar, self.best, false, false) then
-            self.best = scalar
-            self.position = self.count
-        end
+        return
     end
+    self.count = self.count + 1
+    if (active as any) == false then
+        return
+    end
+    local scalar = value as number
+    if self.position == 0 or extremumWins(scalar, self.best, false, false) then
+        self.best = scalar
+        self.position = self.count
+    end
+end
 
-    function value(self): integer
-        return self.position
-    end
+function NumberArgMin.value(self): integer
+    return self.position
 end
 
 --- Constructs a numberArgMin reducer.
@@ -1774,32 +1749,32 @@ end) as any
 --- @export
 export record NumberMax<T is float32 | float64> is Reducer<T>
     @private best: number
+end
 
-    --- `active` selects the lanes of a vector that contribute, in lane order, as one
-    --- masked contribution per iteration of the `do` block around it. In the scalar
-    --- implementation, a preferred species is one lane wide, so the vector is that
-    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
-    --- order, each under its own lane of the mask.
-    function add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
-        local n = lanesOf(value)
-        if n ~= nil then
-            for i = 1, n as integer do
-                self:add(laneAt(value, i) as any, activeAt(active, i) as any)
-            end
-            return
+--- `active` selects the lanes of a vector that contribute, in lane order, as one
+--- masked contribution per iteration of the `do` block around it. In the scalar
+--- implementation, a preferred species is one lane wide, so the vector is that
+--- lane's value and the mask a boolean; a fixed species contributes its lanes in
+--- order, each under its own lane of the mask.
+function NumberMax.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
+    local n = lanesOf(value)
+    if n ~= nil then
+        for i = 1, n as integer do
+            self:add(laneAt(value, i) as any, activeAt(active, i) as any)
         end
-        if (active as any) == false then
-            return
-        end
-        local scalar = value as number
-        if extremumWins(scalar, self.best, true, false) then
-            self.best = scalar
-        end
+        return
     end
+    if (active as any) == false then
+        return
+    end
+    local scalar = value as number
+    if extremumWins(scalar, self.best, true, false) then
+        self.best = scalar
+    end
+end
 
-    function value(self): T
-        return (self.best ~= self.best and math.abs(0 / 0) or self.best) as T
-    end
+function NumberMax.value(self): T
+    return (self.best ~= self.best and math.abs(0 / 0) or self.best) as T
 end
 
 --- Constructs a numbermax reducer.
@@ -1823,36 +1798,36 @@ export record NumberArgMax<T is float32 | float64> is Reducer<integer>
     @private best: number
     @private position: integer
     @private count: integer
+end
 
-    --- `active` selects the lanes of a vector that are candidates, in lane order, as
-    --- one masked contribution per iteration of the `do` block around it. Lane `i` of
-    --- the vector has logical position `base + i`, where `base` advances by the
-    --- species' lane count for every vector contribution and by one for every scalar
-    --- one, whether or not a lane was active. In the scalar implementation, a preferred
-    --- species is one lane wide, so the vector is that lane's value and the mask a
-    --- boolean; a fixed species contributes its lanes in order, each taking a position.
-    function add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
-        local n = lanesOf(value)
-        if n ~= nil then
-            for i = 1, n as integer do
-                self:add(laneAt(value, i) as any, activeAt(active, i) as any)
-            end
-            return
+--- `active` selects the lanes of a vector that are candidates, in lane order, as
+--- one masked contribution per iteration of the `do` block around it. Lane `i` of
+--- the vector has logical position `base + i`, where `base` advances by the
+--- species' lane count for every vector contribution and by one for every scalar
+--- one, whether or not a lane was active. In the scalar implementation, a preferred
+--- species is one lane wide, so the vector is that lane's value and the mask a
+--- boolean; a fixed species contributes its lanes in order, each taking a position.
+function NumberArgMax.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
+    local n = lanesOf(value)
+    if n ~= nil then
+        for i = 1, n as integer do
+            self:add(laneAt(value, i) as any, activeAt(active, i) as any)
         end
-        self.count = self.count + 1
-        if (active as any) == false then
-            return
-        end
-        local scalar = value as number
-        if self.position == 0 or extremumWins(scalar, self.best, true, false) then
-            self.best = scalar
-            self.position = self.count
-        end
+        return
     end
+    self.count = self.count + 1
+    if (active as any) == false then
+        return
+    end
+    local scalar = value as number
+    if self.position == 0 or extremumWins(scalar, self.best, true, false) then
+        self.best = scalar
+        self.position = self.count
+    end
+end
 
-    function value(self): integer
-        return self.position
-    end
+function NumberArgMax.value(self): integer
+    return self.position
 end
 
 --- Constructs a numberArgMax reducer.
@@ -2091,14 +2066,14 @@ export sealed interface Species<T, S>
     --- differ. Nothing is wider than 64 bits: widening a 64-bit species is
     --- refused where the function is lowered, as is a witness that is not the
     --- next wider element.
-    widen: function<W>(borrows self: Species<T, S>, wider: StorageWitness<W>): Species<W, S>
+    widen: function<W>(borrows self: Species<T, S>, wider: Scalar<W>): Species<W, S>
 
     --- The species of the next narrower element with this species' lane
     --- count, the inverse of `widen`: a widened species narrows back to the
     --- species it came from, and a `Preferred` species narrows to one holding
     --- half the lanes the narrower element's own register does. Nothing is
     --- narrower than 8 bits.
-    narrow: function<W>(borrows self: Species<T, S>, narrower: StorageWitness<W>): Species<W, S>
+    narrow: function<W>(borrows self: Species<T, S>, narrower: Scalar<W>): Species<W, S>
 
     splat: function(borrows self: Species<T, S>, value: T): Vector<T, S>
     iota: function(borrows self: Species<T, S>, first: T, step: T): Vector<T, S>
@@ -2341,16 +2316,16 @@ too.
 local ELEMENT_OF: {
     [any]: string
 } = {
-    [storageWitnesses.uint8] = "uint8",
-    [storageWitnesses.int8] = "int8",
-    [storageWitnesses.uint16] = "uint16",
-    [storageWitnesses.int16] = "int16",
-    [storageWitnesses.uint32] = "uint32",
-    [storageWitnesses.int32] = "int32",
-    [storageWitnesses.uint64] = "uint64",
-    [storageWitnesses.int64] = "int64",
-    [storageWitnesses.float] = "float",
-    [storageWitnesses.number] = "number",
+    [array.uint8] = "uint8",
+    [array.int8] = "int8",
+    [array.uint16] = "uint16",
+    [array.int16] = "int16",
+    [array.uint32] = "uint32",
+    [array.int32] = "int32",
+    [array.uint64] = "uint64",
+    [array.int64] = "int64",
+    [array.float] = "float",
+    [array.number] = "number",
 }
 
 const BITS: {
@@ -3184,266 +3159,274 @@ end
 local record LuaSpecies
     @readonly lanes: integer
     @readonly element: string
+end
 
-    --- A vector of this species from its lanes: the one lane itself for a
-    --- preferred species, the N-lane form for a fixed one.
-    function make(self, lanes: {[integer]: any}): any
-        if self.lanes == 1 then
-            return lanes[1]
-        end
-
-        return vectorOf(self.element, self.lanes, lanes)
+--- A vector of this species from its lanes: the one lane itself for a
+--- preferred species, the N-lane form for a fixed one.
+function LuaSpecies.make(self, lanes: {[integer]: any}): any
+    if self.lanes == 1 then
+        return lanes[1]
     end
 
-    function makeMask(self, lanes: {[integer]: any}): any
-        if self.lanes == 1 then
-            return lanes[1]
-        end
+    return vectorOf(self.element, self.lanes, lanes)
+end
 
-        return maskOf(self.element, self.lanes, lanes)
+function LuaSpecies.makeMask(self, lanes: {[integer]: any}): any
+    if self.lanes == 1 then
+        return lanes[1]
     end
 
-    --- Element `index` of a span, or zero outside it.
-    function readOrZero(self, source: any, index: number): any
-        if index < 1 or index > spanCount(source) then
-            return wrap(self.element, 0)
-        end
+    return maskOf(self.element, self.lanes, lanes)
+end
 
-        return wrap(self.element, (source as any):get(index))
+--- Element `index` of a span, or zero outside it.
+function LuaSpecies.readOrZero(self, source: any, index: number): any
+    if index < 1 or index > spanCount(source) then
+        return wrap(self.element, 0)
     end
 
-    function load(self, source: any, offset: any, third: any, fourth: any): any
-        local field: string? = nil
-        local active = third
-        if type(third) == "string" then
-            field = third as string
-            active = fourth
+    return wrap(self.element, (source as any):get(index))
+end
+
+function LuaSpecies.load(self, source: any, offset: any, third: any, fourth: any): any
+    local field: string? = nil
+    local active = third
+    if type(third) == "string" then
+        field = third as string
+        active = fourth
+    end
+    local lanes: {[integer]: any} = {}
+    for i = 1, self.lanes do
+        if activeAt(active, i) then
+            lanes[i] = wrap(self.element, readAt(source, (offset as number) + i - 1, field))
+        else
+            lanes[i] = wrap(self.element, 0)
         end
-        local lanes: {[integer]: any} = {}
+    end
+
+    return self:make(lanes)
+end
+
+function LuaSpecies.store(self, destination: any, offset: any, third: any, fourth: any, fifth: any): nil
+    local target = destination as any
+    if type(third) == "string" then
+        local field = third as string
         for i = 1, self.lanes do
-            if activeAt(active, i) then
-                lanes[i] = wrap(self.element, readAt(source, (offset as number) + i - 1, field))
-            else
-                lanes[i] = wrap(self.element, 0)
-            end
-        end
-
-        return self:make(lanes)
-    end
-
-    function store(self, destination: any, offset: any, third: any, fourth: any, fifth: any): nil
-        local target = destination as any
-        if type(third) == "string" then
-            local field = third as string
-            for i = 1, self.lanes do
-                if activeAt(fifth, i) then
-                    local at = (offset as number) + i - 1
-                    local row = target:get(at) as {[string]: any}
-                    local write = rowAccessor(target, "writefield")
-                    if write ~= nil then
-                        (write as any)(target.element, row, field, laneAt(fourth, i))
-                    else
-                        row[field] = laneAt(fourth, i)
-                    end
-                    target:set(at, row)
+            if activeAt(fifth, i) then
+                local at = (offset as number) + i - 1
+                local row = target:get(at) as {[string]: any}
+                local write = rowAccessor(target, "writefield")
+                if write ~= nil then
+                    (write as any)(target.element, row, field, laneAt(fourth, i))
+                else
+                    row[field] = laneAt(fourth, i)
                 end
+                target:set(at, row)
             end
-            return
         end
-        for i = 1, self.lanes do
-            if activeAt(fourth, i) then
-                target:set((offset as number) + i - 1, laneAt(third, i))
-            end
+        return
+    end
+    for i = 1, self.lanes do
+        if activeAt(fourth, i) then
+            target:set((offset as number) + i - 1, laneAt(third, i))
+        end
+    end
+end
+
+function LuaSpecies.gather(self, source: any, index: any, active: any): any
+    local lanes: {[integer]: any} = {}
+    for i = 1, self.lanes do
+        if activeAt(active, i) then
+            lanes[i] = self:readOrZero(source, tonumber(laneAt(index, i)) as number)
+        else
+            lanes[i] = wrap(self.element, 0)
         end
     end
 
-    function gather(self, source: any, index: any, active: any): any
+    return self:make(lanes)
+end
+
+function LuaSpecies.scatter(self, destination: any, index: any, value: any, active: any): nil
+    local target = destination as any
+    local limit = spanCount(destination)
+    for i = 1, self.lanes do
+        local at = tonumber(laneAt(index, i)) as number
+        if activeAt(active, i) and at >= 1 and at <= limit then
+            target:set(at, laneAt(value, i))
+        end
+    end
+end
+
+function LuaSpecies.scatterunchecked(self, destination: any, index: any, value: any, active: any): nil
+    self:scatter(destination, index, value, active)
+end
+
+function LuaSpecies.convert(self, value: any): any
+    local lanes: {[integer]: any} = {}
+    for i = 1, self.lanes do
+        lanes[i] = convertLane(self.element, laneAt(value, i))
+    end
+
+    return self:make(lanes)
+end
+
+function LuaSpecies.reinterpret(self, value: any): any
+    local lanes: {[integer]: any} = {}
+    for i = 1, self.lanes do
+        lanes[i] = reinterpretLane(self.element, laneAt(value, i))
+    end
+
+    return self:make(lanes)
+end
+
+--- Another element's species with this one's lane count.
+function LuaSpecies.widen(self, witness: any): any
+    return scalarSpecies(witness, self.lanes > 1 and self.lanes or nil)
+end
+
+function LuaSpecies.narrow(self, witness: any): any
+    return scalarSpecies(witness, self.lanes > 1 and self.lanes or nil)
+end
+
+function LuaSpecies.splat(self, value: any): any
+    local lanes: {[integer]: any} = {}
+    for i = 1, self.lanes do
+        lanes[i] = wrap(self.element, value)
+    end
+
+    return self:make(lanes)
+end
+
+function LuaSpecies.iota(self, first: any, step: any): any
+    local lanes: {[integer]: any} = {}
+    for i = 1, self.lanes do
+        lanes[i] = wrap(self.element, (first as any) + (i - 1) * (step as any))
+    end
+
+    return self:make(lanes)
+end
+
+function LuaSpecies.tail(self, active: any): any
+    local lanes: {[integer]: any} = {}
+    for i = 1, self.lanes do
+        lanes[i] = i <= (active as number)
+    end
+
+    return self:makeMask(lanes)
+end
+
+function LuaSpecies.mask(self, value: any): any
+    local lanes: {[integer]: any} = {}
+    for i = 1, self.lanes do
+        lanes[i] = laneAt(value, i) == true
+    end
+
+    return self:makeMask(lanes)
+end
+
+function LuaSpecies.map(self, operation: any, ...: any): any
+    local count = select("#", ...)
+    local arguments = {...}
+    local apply = operation as function(...: any): any
+    local lanes: {[integer]: any} = {}
+    for i = 1, self.lanes do
+        local own: {any} = {}
+        for k = 1, count do
+            own[k] = laneAt(arguments[k], i)
+        end
+        lanes[i] = wrap(self.element, apply(table.unpack<any>(own, 1, count)))
+    end
+
+    return self:make(lanes)
+end
+
+function LuaSpecies.over(self, count: any): function(): (any, any)
+    local n = self.lanes
+    local limit = count as number
+    local at = 1 - n
+    local full = self:tail(n)
+
+    return function(): (any, any)
+        at = at + n
+        if at > limit then
+            return nil, nil
+        end
+        local room = limit - at + 1
+        if room >= n then
+            return at, full
+        end
+
+        return at, self:tail(room)
+    end
+end
+
+--- `k` vectors dealt from the `k * lanes` elements at `offset`, lane `i`
+--- of the `j`th reading element `k * (i - 1) + j` of the run, and zero
+--- past the span.
+function LuaSpecies.loadRun(self, source: any, offset: any, k: integer): {[integer]: any}
+    local vectors: {[integer]: any} = {}
+    for j = 1, k do
         local lanes: {[integer]: any} = {}
         for i = 1, self.lanes do
-            if activeAt(active, i) then
-                lanes[i] = self:readOrZero(source, tonumber(laneAt(index, i)) as number)
-            else
-                lanes[i] = wrap(self.element, 0)
-            end
+            lanes[i] = self:readOrZero(source, (offset as number) + k * (i - 1) + (j - 1))
         end
-
-        return self:make(lanes)
+        vectors[j] = self:make(lanes)
     end
 
-    function scatter(self, destination: any, index: any, value: any, active: any): nil
-        local target = destination as any
-        local limit = spanCount(destination)
+    return vectors
+end
+
+--- The inverse of `loadRun`; elements past the span are not written.
+function LuaSpecies.storeRun(self, destination: any, offset: any, vectors: {[integer]: any}): nil
+    local target = destination as any
+    local limit = spanCount(destination)
+    local k = #vectors
+    for j = 1, k do
         for i = 1, self.lanes do
-            local at = tonumber(laneAt(index, i)) as number
-            if activeAt(active, i) and at >= 1 and at <= limit then
-                target:set(at, laneAt(value, i))
-            end
-        end
-    end
-
-    function scatterunchecked(self, destination: any, index: any, value: any, active: any): nil
-        self:scatter(destination, index, value, active)
-    end
-
-    function convert(self, value: any): any
-        local lanes: {[integer]: any} = {}
-        for i = 1, self.lanes do
-            lanes[i] = convertLane(self.element, laneAt(value, i))
-        end
-
-        return self:make(lanes)
-    end
-
-    function reinterpret(self, value: any): any
-        local lanes: {[integer]: any} = {}
-        for i = 1, self.lanes do
-            lanes[i] = reinterpretLane(self.element, laneAt(value, i))
-        end
-
-        return self:make(lanes)
-    end
-
-    --- Another element's species with this one's lane count.
-    function widen(self, witness: any): any
-        return scalarSpecies(witness, self.lanes > 1 and self.lanes or nil)
-    end
-
-    function narrow(self, witness: any): any
-        return scalarSpecies(witness, self.lanes > 1 and self.lanes or nil)
-    end
-
-    function splat(self, value: any): any
-        local lanes: {[integer]: any} = {}
-        for i = 1, self.lanes do
-            lanes[i] = wrap(self.element, value)
-        end
-
-        return self:make(lanes)
-    end
-
-    function iota(self, first: any, step: any): any
-        local lanes: {[integer]: any} = {}
-        for i = 1, self.lanes do
-            lanes[i] = wrap(self.element, (first as any) + (i - 1) * (step as any))
-        end
-
-        return self:make(lanes)
-    end
-
-    function tail(self, active: any): any
-        local lanes: {[integer]: any} = {}
-        for i = 1, self.lanes do
-            lanes[i] = i <= (active as number)
-        end
-
-        return self:makeMask(lanes)
-    end
-
-    function mask(self, value: any): any
-        local lanes: {[integer]: any} = {}
-        for i = 1, self.lanes do
-            lanes[i] = laneAt(value, i) == true
-        end
-
-        return self:makeMask(lanes)
-    end
-
-    function map(self, operation: any, ...: any): any
-        local count = select("#", ...)
-        local arguments = {...}
-        local apply = operation as function(...: any): any
-        local lanes: {[integer]: any} = {}
-        for i = 1, self.lanes do
-            local own: {any} = {}
-            for k = 1, count do
-                own[k] = laneAt(arguments[k], i)
-            end
-            lanes[i] = wrap(self.element, apply(table.unpack<any>(own, 1, count)))
-        end
-
-        return self:make(lanes)
-    end
-
-    function over(self, count: any): function(): (any, any)
-        local n = self.lanes
-        local limit = count as number
-        local at = 1 - n
-        local full = self:tail(n)
-
-        return function(): (any, any)
-            at = at + n
-            if at > limit then
-                return nil, nil
-            end
-            local room = limit - at + 1
-            if room >= n then
-                return at, full
-            end
-
-            return at, self:tail(room)
-        end
-    end
-
-    --- `k` vectors dealt from the `k * lanes` elements at `offset`, lane `i`
-    --- of the `j`th reading element `k * (i - 1) + j` of the run, and zero
-    --- past the span.
-    function loadRun(self, source: any, offset: any, k: integer): {[integer]: any}
-        local vectors: {[integer]: any} = {}
-        for j = 1, k do
-            local lanes: {[integer]: any} = {}
-            for i = 1, self.lanes do
-                lanes[i] = self:readOrZero(source, (offset as number) + k * (i - 1) + (j - 1))
-            end
-            vectors[j] = self:make(lanes)
-        end
-
-        return vectors
-    end
-
-    --- The inverse of `loadRun`; elements past the span are not written.
-    function storeRun(self, destination: any, offset: any, vectors: {[integer]: any}): nil
-        local target = destination as any
-        local limit = spanCount(destination)
-        local k = #vectors
-        for j = 1, k do
-            for i = 1, self.lanes do
-                local at = (offset as number) + k * (i - 1) + (j - 1)
-                if at >= 1 and at <= limit then
-                    target:set(at, laneAt(vectors[j], i))
-                end
+            local at = (offset as number) + k * (i - 1) + (j - 1)
+            if at >= 1 and at <= limit then
+                target:set(at, laneAt(vectors[j], i))
             end
         end
     end
+end
 
-    function loadpairs(self, source: any, offset: any): (any, any)
-        local run = self:loadRun(source, offset, 2)
+function LuaSpecies.loadpairs(self, source: any, offset: any): (any, any)
+    local run = self:loadRun(source, offset, 2)
 
-        return run[1], run[2]
-    end
+    return run[1], run[2]
+end
 
-    function loadtriples(self, source: any, offset: any): (any, any, any)
-        local run = self:loadRun(source, offset, 3)
+function LuaSpecies.loadtriples(self, source: any, offset: any): (any, any, any)
+    local run = self:loadRun(source, offset, 3)
 
-        return run[1], run[2], run[3]
-    end
+    return run[1], run[2], run[3]
+end
 
-    function loadquads(self, source: any, offset: any): (any, any, any, any)
-        local run = self:loadRun(source, offset, 4)
+function LuaSpecies.loadquads(self, source: any, offset: any): (any, any, any, any)
+    local run = self:loadRun(source, offset, 4)
 
-        return run[1], run[2], run[3], run[4]
-    end
+    return run[1], run[2], run[3], run[4]
+end
 
-    function storepairs(self, destination: any, offset: any, first: any, second: any): nil
-        self:storeRun(destination, offset, {first, second})
-    end
+function LuaSpecies.storepairs(self, destination: any, offset: any, first: any, second: any): nil
+    self:storeRun(destination, offset, {first, second})
+end
 
-    function storetriples(self, destination: any, offset: any, first: any, second: any, third: any): nil
-        self:storeRun(destination, offset, {first, second, third})
-    end
+function LuaSpecies.storetriples(self, destination: any, offset: any, first: any, second: any, third: any): nil
+    self:storeRun(destination, offset, {first, second, third})
+end
 
-    function storequads(self, destination: any, offset: any, first: any, second: any, third: any, fourth: any): nil
-        self:storeRun(destination, offset, {first, second, third, fourth})
-    end
+function LuaSpecies.storequads(
+    self,
+    destination: any,
+    offset: any,
+    first: any,
+    second: any,
+    third: any,
+    fourth: any
+): nil
+    self:storeRun(destination, offset, {first, second, third, fourth})
 end
 
 local speciesCache: {[string]: LuaSpecies} = {}
@@ -3500,8 +3483,8 @@ end
 export const species = (function(element: any, lanes: any): any
     return scalarSpecies(element, lanes)
 end) as(
-    function<T>(element: StorageWitness<T>): Species<T, Preferred>
-    & function<T, const N: integer>(element: StorageWitness<T>, lanes: N): Species<T, Fixed<N>>
+    function<T>(element: Scalar<T>): Species<T, Preferred>
+    & function<T, const N: integer>(element: Scalar<T>, lanes: N): Species<T, Fixed<N>>
 )
 
 --- Returns a vector species when available, or nil on the scalar path.
@@ -3522,9 +3505,9 @@ end) as(
 --- that assert is refused at compile time rather than left to fail at run
 --- time; `simd.species` is the form that needs no assert.
 --- @export
-export const vectors = scalarCapabilities.vectors as(
-    function<T>(element: StorageWitness<T>): Species<T, Preferred>?
-    & function<T, const N: integer>(element: StorageWitness<T>, lanes: N): Species<T, Fixed<N>>?
+export const vectors = scalarvectors.vectors as(
+    function<T>(element: Scalar<T>): Species<T, Preferred>?
+    & function<T, const N: integer>(element: Scalar<T>, lanes: N): Species<T, Fixed<N>>?
 )
 
 @comptime

@@ -1,9 +1,9 @@
-local store = require("nupp.util.internal.store")
+import nupp.util.internal.store
 
 --- Whether a member was absent, explicitly null, or present with a value.
 export type Presence = "absent" | "null" | "value"
 
---- The scalar kinds a `Writer` and `Reader` carry.
+--- The scalar kinds a [](Writer) and [](Reader) carry.
 export type ScalarKind = "null"
     | "bool"
     | "integer"
@@ -26,8 +26,9 @@ export type Direction = "write" | "read"
 
 --- A field, list element, or other position in a model's schema.
 ---
---- A model library implements this with whatever its schema needs, and its
---- codec policy interprets it. Codecs see only `name` and `index`.
+--- A model library implements this with whatever its schema needs, such as a
+--- shape identifier or numbered binary field, and its codec policy interprets
+--- it. Codecs see only `name` and, for positional formats, `index`.
 export interface Member
     --- The member's logical name, which a codec's policy maps to a wire name.
     @readonly name: string
@@ -96,10 +97,8 @@ export interface Atom
 end
 
 --- Typed values a codec attaches to what it reads, such as the schema a
---- document came from.
----
---- Keys are `types.Key`s; a context returns its own value for a key, then
---- its parent's.
+--- document came from. Keys are [](types.Key)s; a context returns its own
+--- value for a key, then its parent's.
 export interface Context
     --- The identity of the codec that read the value.
     @readonly codec: table
@@ -122,7 +121,8 @@ export interface Discard<T>
     discard: function(self, takes value: T): nil
 end
 
---- Reads and writes a document type as its logical contents.
+--- Reads and writes a document type as its logical contents. See
+--- [](serde.document).
 export interface DocumentAdapter<D> is Discard<D>
     --- Returns the context a document carries, or nil when it has none.
     context: function(self, borrows document: D): Context?
@@ -135,10 +135,7 @@ export interface DocumentAdapter<D> is Discard<D>
     readcontents: function(self, exclusive reader: DocumentReader): D
 end
 
---- Reads one document value without a schema.
----
---- Each `read` method consumes the value and raises when the value is not of
---- the kind the method reads; `kind` says which to call.
+--- Reads one document value without a schema. See [](serde.document).
 export interface DocumentReader
     --- Returns the context the value came with, or nil.
     context: function(self): Context?
@@ -522,6 +519,10 @@ export interface Child<M is Member>
 end
 
 --- Reads and writes one type of value against a model's members.
+---
+--- `describe` returns the shape a codec plans against, `write` emits a value
+--- through a [](Writer), and `read` constructs one from a [](Reader). The
+--- builders in [](serde.adapters) cover scalars, structures, and lists.
 export interface Adapter<T, M is Member>
     --- Describes the value's shape for a direction.
     describe: function(self, direction: Direction): Description<M>
@@ -533,14 +534,14 @@ export interface Adapter<T, M is Member>
     read: function(self, exclusive reader: Reader<M>): T
 end
 
---- Applies an adapter to state, recovering the member type a `Binding`
+--- Applies an adapter to state, recovering the member type a [](Binding)
 --- erased. A codec passes one to `Binding:accept`.
 export interface Consumer<T, S, R>
     --- Applies the adapter a binding erased to borrowed `state`.
     apply: function<M is Member>(self, adapter: Adapter<T, M>, borrows state: S): R
 end
 
---- A `Consumer` that also writes into an exclusive output.
+--- A [](Consumer) that also writes into an exclusive output.
 export interface IntoConsumer<T, S, O, R>
     --- Applies the adapter a binding erased to borrowed `state`, writing
     --- into `output`.
@@ -549,9 +550,10 @@ end
 
 --- Selects how a value of type `T` is written and constructed.
 ---
---- A binding is opaque: it hides the model's `Member` type and is invariant in
---- `T`, so a binding for one record cannot be passed where another is
---- expected.
+--- A binding is opaque: it hides the model's [](Member) type and is invariant in
+--- `T`, so a binding for one record cannot be passed where another is expected.
+--- Make one with [](binding), or with [](Bound) or [](OwnedBound) over an
+--- [](Adapter).
 export interface Binding<T> is Discard<T>
     --- A phantom invariance witness, never present at runtime. It mentions `T`
     --- in both positions so that a binding is invariant in `T`.
@@ -566,7 +568,23 @@ export interface Binding<T> is Discard<T>
     acceptinto: function<S, O, R>(self, consumer: IntoConsumer<T, S, O, R>, borrows state: S, exclusive output: O): R
 end
 
---- Erases an `Adapter`'s member type into a `Binding` for a Copyable value.
+--- Erases an [](Adapter)'s member type into a [](Binding) for a Copyable value.
+---
+--- A codec still has to be told how the model's members are named: see
+--- [](serde.json.membernamepolicy).
+---
+--- ```nupp
+--- local adapters = serde.adapters
+--- local json = serde.json
+--- local record Member is serde.Member
+---     @readonly name: string
+---     @readonly index: integer?
+--- end
+--- local title: serde.Binding<string> = serde.Bound<string, Member>(
+---     adapter = adapters.text(Member(name = "title"))
+--- )
+--- assert(json.codec(json.membernamepolicy):encode(title, "Dune") == [["Dune"]])
+--- ```
 export record Bound<T is own.Copyable, M is Member> is Binding<T>
     --- A phantom invariance witness, never present at runtime.
     @readonly _valueType: (function(value: T?): T?)?
@@ -574,28 +592,29 @@ export record Bound<T is own.Copyable, M is Member> is Binding<T>
     --- The adapter the binding erases.
     @readonly adapter: Adapter<T, M>
 
-    --- Discards a value. A Copyable value carries no cleanup obligation, so
-    --- only its transfer ends here.
-    function discard(self, takes value: T): nil
-        -- Copyable excludes a cleanup obligation; discharge only the transfer.
-        local _copy = @unsafe own.release(value)
-    end
-
-    --- Passes `adapter` and `state` to `consumer`.
-    function accept<S, R>(self, consumer: Consumer<T, S, R>, borrows state: S): R
-        return consumer:apply<M>(self.adapter, state)
-    end
-
-    --- Passes `adapter`, `state`, and `output` to `consumer`.
-    function acceptinto<S, O, R>(self, consumer: IntoConsumer<T, S, O, R>, borrows state: S, exclusive output: O): R
-        return consumer:apply<M>(self.adapter, state, output)
-    end
-
 end
 
---- Erases an `Adapter` for a value that owns resources.
+--- Discards a value. A Copyable value carries no cleanup obligation, so
+--- only its transfer ends here.
+function Bound.discard(self, takes value: T): nil
+    -- Copyable excludes a cleanup obligation; discharge only the transfer.
+    local _copy = @unsafe own.release(value)
+end
+
+--- Passes `adapter` and `state` to `consumer`.
+function Bound.accept<S, R>(self, consumer: Consumer<T, S, R>, borrows state: S): R
+    return consumer:apply<M>(self.adapter, state)
+end
+
+--- Passes `adapter`, `state`, and `output` to `consumer`.
+function Bound.acceptinto<S, O, R>(self, consumer: IntoConsumer<T, S, O, R>, borrows state: S, exclusive output: O): R
+    return consumer:apply<M>(self.adapter, state, output)
+end
+
+--- Erases an [](Adapter) for a value that owns resources.
 ---
---- `drop` disposes a decoded value the codec has to discard, so a failed
+--- `drop` takes a decoded value the codec has to discard, such as one whose
+--- adapter returned without consuming its input, and drops it, so a failed
 --- decode does not leak what it built.
 export record OwnedBound<T, M is Member> is Binding<T>
     --- A phantom invariance witness, never present at runtime.
@@ -606,19 +625,24 @@ export record OwnedBound<T, M is Member> is Binding<T>
 
     --- Drops a value the codec has to discard.
     @readonly drop: function(takes value: T): nil
+end
 
-    --- Discards a value by passing it to `drop`.
-    function discard(self, takes value: T): nil
-        self.drop(value)
-    end
+--- Discards a value by passing it to `drop`.
+function OwnedBound.discard(self, takes value: T): nil
+    self.drop(value)
+end
 
-    --- Passes `adapter` and `state` to `consumer`.
-    function accept<S, R>(self, consumer: Consumer<T, S, R>, borrows state: S): R
-        return consumer:apply<M>(self.adapter, state)
-    end
+--- Passes `adapter` and `state` to `consumer`.
+function OwnedBound.accept<S, R>(self, consumer: Consumer<T, S, R>, borrows state: S): R
+    return consumer:apply<M>(self.adapter, state)
+end
 
-    --- Passes `adapter`, `state`, and `output` to `consumer`.
-    function acceptinto<S, O, R>(self, consumer: IntoConsumer<T, S, O, R>, borrows state: S, exclusive output: O): R
-        return consumer:apply<M>(self.adapter, state, output)
-    end
+--- Passes `adapter`, `state`, and `output` to `consumer`.
+function OwnedBound.acceptinto<S, O, R>(
+    self,
+    consumer: IntoConsumer<T, S, O, R>,
+    borrows state: S,
+    exclusive output: O
+): R
+    return consumer:apply<M>(self.adapter, state, output)
 end

@@ -1,7 +1,6 @@
 -- The app's screens. Each follows which document is open, and one that shows a
 -- document closes when another opens.
-
-const signals = require("signal")
+import signal
 
 export record Screen
     name: string
@@ -9,55 +8,55 @@ export record Screen
 end
 
 export record App
-    opened: signals.Signal
+    opened: signal.Signal
     screens: {Screen}
+end
 
-    --- Adds a screen that always shows the document that is open.
-    function follow(self, name: string, document: string): Screen
-        local screen = Screen(name = name, document = document)
-        self.screens[#self.screens + 1] = screen
-        self.opened:connect(function(now: string): nil
-            screen.document = now
-        end)
+--- Adds a screen that always shows the document that is open.
+function App.follow(self, name: string, document: string): Screen
+    local screen = Screen(name = name, document = document)
+    self.screens[#self.screens + 1] = screen
+    self.opened:connect(function(now: string): nil
+        screen.document = now
+    end)
 
-        return screen
-    end
+    return screen
+end
 
-    --- Adds a screen that shows `document` until another is opened.
-    function preview(self, document: string): Screen
-        local screen = Screen(name = "preview of " .. document, document = document)
-        self.screens[#self.screens + 1] = screen
-        local listener: signals.Listener? = nil
-        listener = function(now: string): nil
-            if now ~= document then
-                self:close(screen)
-                self.opened:disconnect(listener as signals.Listener)
-            end
-        end
-        self.opened:connect(listener as signals.Listener)
-
-        return screen
-    end
-
-    function close(self, screen: Screen): nil
-        for index, known in ipairs(self.screens) do
-            if known == screen then
-                table.remove(self.screens, index)
-
-                return
-            end
+--- Adds a screen that shows `document` until another is opened.
+function App.preview(self, document: string): Screen
+    local screen = Screen(name = "preview of " .. document, document = document)
+    self.screens[#self.screens + 1] = screen
+    local listener: signal.Listener? = nil
+    listener = function(now: string): nil
+        if now ~= document then
+            self:close(screen)
+            self.opened:disconnect(listener as signal.Listener)
         end
     end
+    self.opened:connect(listener as signal.Listener)
 
-    function save(self, document: string): integer
-        for _, screen in ipairs(self.screens) do
-            assert(screen.document == document, "the " .. screen.name .. " would save over " .. screen.document)
+    return screen
+end
+
+function App.close(self, screen: Screen): nil
+    for index, known in ipairs(self.screens) do
+        if known == screen then
+            table.remove(self.screens, index)
+
+            return
         end
-
-        return #self.screens
     end
 end
 
+function App.save(self, document: string): integer
+    for _, screen in ipairs(self.screens) do
+        assert(screen.document == document, "the " .. screen.name .. " would save over " .. screen.document)
+    end
+
+    return #self.screens
+end
+
 export function start(): App
-    return App(opened = signals.create(), screens = {})
+    return App(opened = signal.create(), screens = {})
 end

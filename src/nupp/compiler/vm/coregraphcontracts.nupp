@@ -1,18 +1,19 @@
-local checkedkinds = require("nupp.compiler.vm.checkedkinds")
-local constructionsites = require("nupp.compiler.vm.constructionsites")
-local variablerows = require("nupp.compiler.vm.variablerows")
-local interfacecalls = require("nupp.compiler.vm.interfacecalls")
-local program = require("nupp.compiler.vm.programgraph")
-local functioncleanup = require("nupp.compiler.vm.functioncleanup")
-local graph = require("nupp.compiler.vm.graph")
-local schema = require("nupp.compiler.vm.coregraphschema")
-local semantic = require("nupp.compiler.vm.coregraphverify")
-local cst = require("nupp.compiler.syntax.cst")
-local outsidemembers = require("nupp.compiler.syntax.outsidemembers")
-local graphcalls = require("nupp.compiler.vm.graphcalls")
-local lexer = require("nupp.compiler.syntax.lexer")
-local metatable = require("nupp.internal.metatable")
-local bounds = schema.limits()
+import nupp.compiler.vm.checkedkinds
+import nupp.compiler.vm.constructionsites
+import nupp.compiler.vm.variablerows
+import nupp.compiler.vm.interfacecalls
+import nupp.compiler.vm.functioncleanup
+import nupp.compiler.vm.graph
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.outsidemembers
+import nupp.compiler.vm.graphcalls
+import nupp.compiler.syntax.lexer
+import nupp.internal.metatable
+import nupp.compiler.vm.programgraph
+import nupp.compiler.vm.coregraphschema
+import nupp.compiler.vm.coregraphverify
+
+local bounds = coregraphschema.limits()
 
 local function need(ok: any, message: string): any
     -- The message is built only for a failure: checks run millions of times.
@@ -659,7 +660,7 @@ export function admit(p: any, v: integer, moduleCount: integer): any
     need(type(p.intrinsics) == "table", "checked intrinsics required")
     for _, intrinsic in ipairs(p.intrinsics) do
         need(
-            program.executableIntrinsic(intrinsic.node),
+            programgraph.executableIntrinsic(intrinsic.node),
             "unsupported catalog intrinsic " .. tostring(intrinsic.operation)
         )
     end
@@ -726,7 +727,7 @@ export function admit(p: any, v: integer, moduleCount: integer): any
                 and type(binding.definition) == "table"
                 and target ~= nil
                 and imported.projection == binding.builtinImport
-                and program.importmodule(p, binding) == target.name,
+                and programgraph.importmodule(p, binding) == target.name,
                 "checked import target or source identity differs"
             )
         end
@@ -758,7 +759,7 @@ export function admit(p: any, v: integer, moduleCount: integer): any
         )
         requiresites = {requireSite}
     end
-    local definition = schema.describe(v)
+    local definition = coregraphschema.describe(v)
     local admitted = {}
     for _, item in ipairs(definition.operations) do
         admitted[item.name] = item
@@ -857,7 +858,7 @@ export function enter(unit: any, owner: any, g: any): nil
         )
     end
     output.catalog[index], unit.callEdges[index] = record, {}
-    local copied = semantic.copyGraph(g, v, true)
+    local copied = coregraphverify.copyGraph(g, v, true)
     checkedkinds.carry(g, copied)
     constructionsites.carry(g, copied)
     variablerows.carry(g, copied)
@@ -1025,7 +1026,7 @@ export function settle(unit: any, index: integer, view: any?): string
     local g, owner = output.graphs[index], output.catalog[index]
     local signature = owner.kind == "module" and {kind = "initializer", params = {}}
         or output.signatures[owner.signature + 1]
-    local kind = semantic.resultKind(g, signature, view or output)
+    local kind = coregraphverify.resultKind(g, signature, view or output)
     if owner.kind == "module" then
         need(g.nparams == 0, "initializer has parameters")
         owner.signature = intern(output.signatures, unit.signatureIndex, {
@@ -1089,14 +1090,14 @@ export function normalize(compiled: any, version: integer?): (any, any)
     end
     -- This is the authoritative source-side gate. Decoders must never call it
     -- with fabricated checker objects. Call-front adds callsite membership.
-    program.verifyGraphs(p, graphs)
+    programgraph.verifyGraphs(p, graphs)
     for index, g in ipairs(graphs) do
         contract(unit, index, p.owners[index], g)
     end
     need(unit.foundRequires == #unit.admission.requiresites, "checked require graph is incomplete")
     -- v7 admits recursion; its depth is bounded by the entry's frame pool.
     if v < 7 then
-        semantic.topological(output.catalog, unit.callEdges, nil)
+        coregraphverify.topological(output.catalog, unit.callEdges, nil)
     end
     for index in ipairs(output.graphs) do
         settle(unit, index, nil)

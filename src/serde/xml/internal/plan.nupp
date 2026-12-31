@@ -10,15 +10,14 @@ its start tag past the whitespace before it. A member found out of order, or
 written with attributes, comments or references, takes the general path
 through the cursor, which gives the same result.
 ]]
+import serde.xml.internal.text
+import serde.xml.internal.scalars
+import types.reflect
+import nupp.internal.metatable
+import serde.xml.internal.cursor
+import bytes
 
-local cursors = require("serde.xml.internal.cursor")
-local text = require("serde.xml.internal.text")
-local scalars = require("serde.xml.internal.scalars")
-local reflect = require("types.reflect")
-local byteapi = require("bytes")
-local metatable = require("nupp.internal.metatable")
-
-local type Cursor = cursors.Cursor
+local type Cursor = cursor.Cursor
 
 local find = string.find
 local concat = table.concat
@@ -26,11 +25,26 @@ local literal = text.literal
 local escapetext = text.escapetext
 local escapeattribute = text.escapeattribute
 
-const START = cursors.START
-const END = cursors.END
-const TEXT = cursors.TEXT
+const START = cursor.START
+const END = cursor.END
+const TEXT = cursor.TEXT
 
---- XML mapping for one field, beside serde's renames and representations.
+--- XML mapping for one field: attributes, flattened lists, list member and
+--- map entry names, the namespace to write, and timestamp and base64
+--- representations.
+---
+--- ```nupp
+--- local xml = serde.xml
+--- local record Item
+---     id: string
+---     tags: {string} = {}
+--- end
+--- local items = xml.codec(Item, {fields = {
+---     id = xml.FieldOptions(attribute = true),
+---     tags = xml.FieldOptions(flattened = true, name = "tag"),
+--- }})
+--- assert(items:encode(Item(id = "7", tags = {"a", "b"})) == [[<Item id="7"><tag>a</tag><tag>b</tag></Item>]])
+--- ```
 export record FieldOptions
     --- The element or attribute name, overriding the naming policy.
     @readonly name: string?
@@ -815,7 +829,7 @@ local function scalarValue(kind: string, options: FieldOptions?, label: string, 
                 scalar = kind,
                 lexical = "([%w+/=]*)",
                 convert = function(raw: string): (any, string?)
-                    local ok, decoded = pcall(byteapi.base64decode, raw)
+                    local ok, decoded = pcall(bytes.base64decode, raw)
                     if not ok then
                         return nil, "expected base64 text"
                     end
@@ -823,7 +837,7 @@ local function scalarValue(kind: string, options: FieldOptions?, label: string, 
                     return decoded, nil
                 end,
                 format = function(value: any): string
-                    return byteapi.base64encode(value as string)
+                    return bytes.base64encode(value as string)
                 end
             )
         end
@@ -1137,13 +1151,13 @@ export function decode(
     plan: Plan,
     source: string | function(): string?,
     anyroot: boolean,
-    settings: cursors.Options
+    settings: cursor.Options
 ): any
     local c: Cursor
     if type(source) == "string" then
-        c = cursors.open(source as string, settings)
+        c = cursor.open(source as string, settings)
     else
-        c = cursors.openstream(source as function(): string?, settings)
+        c = cursor.openstream(source as function(): string?, settings)
     end
     while c:next() do
         if c.kind == START then

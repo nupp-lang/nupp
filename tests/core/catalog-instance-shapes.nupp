@@ -4,7 +4,10 @@
 export interface Shape
     area: function(self: Shape): integer
 
-    function describe(self): string
-        return "area " .. tostring(self:area())
-    end
+    describe: function(self): string
+end
+
+@default
+function Shape.describe(self): string
+    return "area " .. tostring(self:area())
 end

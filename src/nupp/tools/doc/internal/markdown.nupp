@@ -4,28 +4,25 @@ The markdown rendering of a module.
 This is the format the site also writes beside every page as `llms.txt`, so it
 has to read as prose on its own rather than as a degraded version of the HTML.
 ]]
+import nupp.tools.doc.constructors
+import nupp.compiler.syntax.parser
+import nupp.compiler.syntax.cst
+import nupp.tools.doc.strings
+import nupp.tools.doc.internal.extract
+import nupp.tools.doc.urls
+import nupp.tools.doc.api
+import nupp.tools.doc.urls.{Links}
+import nupp.tools.doc.internal.extract.{Item, Module}
 
-const {type Links} = require("nupp.tools.doc.urls")
-const {type Item} = require("nupp.tools.doc.internal.extract")
-const {type Module} = require("nupp.tools.doc.internal.extract")
-
-local stringsMod = require("nupp.tools.doc.strings")
-local extractMod = require("nupp.tools.doc.internal.extract")
-local urlsMod = require("nupp.tools.doc.urls")
-local apiMod = require("nupp.tools.doc.api")
-local constructors = require("nupp.tools.doc.constructors")
-local parser = require("nupp.compiler.syntax.parser")
-local cst = require("nupp.compiler.syntax.cst")
-
-local markdownEscape, markdownCell = stringsMod.markdownEscape, stringsMod.markdownCell
-local childModules = extractMod.children
-local symbolLinkIndex = urlsMod.symbolLinkIndex
-local rewriteSymbolLinks = urlsMod.rewriteSymbolLinks
-local itemGroups = apiMod.itemGroups
-local displayKind = apiMod.displayKind
-local displaySignature = apiMod.displaySignature
-local memberKind = apiMod.memberKind
-local memberSpelling = apiMod.memberSpelling
+local markdownEscape, markdownCell = strings.markdownEscape, strings.markdownCell
+local childModules = extract.children
+local symbolLinkIndex = urls.symbolLinkIndex
+local rewriteSymbolLinks = urls.rewriteSymbolLinks
+local itemGroups = api.itemGroups
+local displayKind = api.displayKind
+local displaySignature = api.displaySignature
+local memberKind = api.memberKind
+local memberSpelling = api.memberSpelling
 
 -- Where a name reaches what documents it, for the length of one render. `anchors` holds
 -- what this document renders, which is what a fragment can reach; `known` holds
@@ -250,7 +247,7 @@ local function markdownArguments(out, params, heading)
 end
 
 local function markdownReturns(out, returns, heading)
-    if not apiMod.hasReturns(returns) then
+    if not api.hasReturns(returns) then
         return
     end
     out[#out + 1] = heading .. " Returns"
@@ -308,7 +305,7 @@ local function markdownForms(out, forms, name, path, level, lua)
         out[#out + 1] = heading(level) .. " " .. title .. ((form.lua or lua and not explicitLua) and " _Lua_" or "")
         out[#out + 1] = ""
         out[#out + 1] = "```nupp"
-        out[#out + 1] = apiMod.formSignature(form)
+        out[#out + 1] = api.formSignature(form)
         out[#out + 1] = "```"
         out[#out + 1] = ""
         if form.text ~= "" then
@@ -426,7 +423,7 @@ local function markdownMemberSummary(out, members, heading, title, path, superty
         elseif member.name == "constructor" then
             group = groups[1]
         elseif member.isFunction then
-            group = groups[apiMod.isInstanceMethod(member) and 3 or 2]
+            group = groups[api.isInstanceMethod(member) and 3 or 2]
         end
         group.entries[
             #group.entries + 1
@@ -612,7 +609,7 @@ export function items(
     for _, item in ipairs(items) do
         if legacy then
             local heading = "`" .. item.name .. "` _" .. displayKind(item) .. "_" .. (item.lua and " _Lua_" or "")
-            local old = stringsMod.headingId(heading)
+            local old = strings.headingId(heading)
             if old ~= item.path then
                 out[#out + 1] = "<span id=\"" .. old .. "\"></span>"
             end
@@ -647,7 +644,7 @@ export function moduleOverview(module: Module, all: {Module}, prefix: string?): 
         for _, child in ipairs(children) do
             local name = child.name:sub(#module.name + 2)
             local label = codeSpan(name)
-            local target = prefix and prefix .. urlsMod.moduleFile(child.name) or anchors and anchors[child.name]
+            local target = prefix and prefix .. urls.moduleFile(child.name) or anchors and anchors[child.name]
             entries[#entries + 1] = target and "[" .. label .. "](" .. target .. ")" or label
         end
         groups[#groups + 1] = {title = "Submodules", entries = entries}
@@ -698,13 +695,13 @@ export function render(
     constructionIndex = constructors.index(listed)
     anchors = symbolLinkIndex(modules, function(module: string, path: string?): string
         if prefix then
-            return prefix .. urlsMod.moduleFile(module) .. (path and "#" .. path or "")
+            return prefix .. urls.moduleFile(module) .. (path and "#" .. path or "")
         end
         return "#" .. (path or module)
     end)
     known = siteLinks or symbolLinkIndex(listed, function(module: string, path: string?): string
         if prefix then
-            return prefix .. urlsMod.moduleFile(module) .. (path and "#" .. path or "")
+            return prefix .. urls.moduleFile(module) .. (path and "#" .. path or "")
         end
         return ""
     end)

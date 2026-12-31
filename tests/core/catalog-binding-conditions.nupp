@@ -49,12 +49,14 @@ assert(outer == 42 and evaluations == 9)
 local closed = 0
 local record Guard
     id: integer
-    constructor(self): affine(Guard, Guard.destroy)
-        self.id = 1
-    end
-    function destroy(takes self): nil
-        closed = closed + self.id
-    end
+end
+
+function Guard.constructor(self): affine(Guard, Guard.destroy)
+    self.id = 1
+end
+
+function Guard.destroy(takes self): nil
+    closed = closed + self.id
 end
 
 local function guarded(value: any, fail: boolean): nil

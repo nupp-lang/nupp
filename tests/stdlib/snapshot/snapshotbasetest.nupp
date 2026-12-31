@@ -1,5 +1,6 @@
 -- Saves that hold what changed since a start-up base (`nupp.snapshot.base`).
-local snapshot = require("nupp.snapshot")
+import nupp.snapshot
+
 local test = require("assert")
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")

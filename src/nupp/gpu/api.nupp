@@ -20,10 +20,9 @@ Providers must honor the supplied layout, buffer-slot counts, uniform byte size,
 and workgroup requirements before dispatch. The service facade retains open at
 module initialization; resource methods operate on the resulting context.
 ]]
-
-local {type Span, type WriteSpan} = require("bytes.span")
-local {type Layout as TensorLayout} = require("nupp.gpu.layout")
-local {type Scalar} = require("nupp.array")
+import bytes.span.{Span, WriteSpan}
+import nupp.gpu.layout.{Layout}
+import nupp.array.{Scalar}
 
 --- Typed resident device storage or a view borrowing its owning context.
 export interface Buffer<T> is own.Closeable
@@ -53,7 +52,7 @@ export interface Buffer<T> is own.Closeable
     ): affine(Buffer<T>) borrows (self)
 
     --- Returns the canonical tensor layout for this view.
-    @readonly layout: function(borrows self: Buffer<T>): TensorLayout
+    @readonly layout: function(borrows self: Buffer<T>): Layout
 
     --- Reports whether this buffer or view occupies a dense element range.
     @readonly isdense: function(borrows self: Buffer<T>): boolean
@@ -64,7 +63,7 @@ export interface Buffer<T> is own.Closeable
 
     --- Creates a view using the supplied checked layout without copying storage.
     --- The layout must fit within the root allocation.
-    @readonly view: function(borrows self: Buffer<T>, layout: TensorLayout): affine(Buffer<T>) borrows (self)
+    @readonly view: function(borrows self: Buffer<T>, layout: Layout): affine(Buffer<T>) borrows (self)
 end
 
 --- Compiled kernel borrowing the context that created it. The generated

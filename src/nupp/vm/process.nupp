@@ -1,3 +1,4 @@
 @!internal
+import nupp.runtime.provider.coreprocesshost
 
-return require("nupp.runtime.provider.coreprocesshost")
+return coreprocesshost

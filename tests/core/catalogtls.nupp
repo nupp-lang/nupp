@@ -1,4 +1,4 @@
-const net = require("nupp.vm.net")
+import nupp.vm.net
 
 local function fixture(name: string): string
     const input = assert(io.open("tests/stdlib/io/net/fixtures/" .. name, "rb"))

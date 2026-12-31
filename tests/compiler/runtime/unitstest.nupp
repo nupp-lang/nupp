@@ -1,7 +1,7 @@
 -- Source compiled while the program runs: what a unit gives, what refuses to become
 -- one, and what running one can reach.
-const compiler = require("compiler")
-const snapshot = require("nupp.snapshot")
+import compiler
+import nupp.snapshot
 
 local loader: any = require
 local testAssert: any = loader("assert")

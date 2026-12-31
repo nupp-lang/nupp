@@ -5,9 +5,8 @@ A build carries Lua runtime modules beside the Nupp it checks, and what one of
 them needs is whatever it names in `require`, `_G.require` or `pcall(require, ...)`
 with a literal string.
 ]]
-
-local lexer = require("nupp.compiler.syntax.lexer")
-local parser = require("nupp.compiler.syntax.parser")
+import nupp.compiler.syntax.lexer
+import nupp.compiler.syntax.parser
 
 --- Every module `code` requires by a literal name, sorted.
 export function modules(code: string): {string}

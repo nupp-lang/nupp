@@ -1,7 +1,7 @@
 -- Where a collection finds what compiled code holds (nupp.core.optimize.safepoints),
 -- on graphs small enough to read: the slot of each reference live across a call that
 -- may collect, and a graph refused where one is in none.
-local test = require("assert")
+import assert
 
 -- The compiler's own modules are internal to the `nupp` namespace, so the
 -- suite reaches them by name when it runs.
@@ -60,8 +60,8 @@ end
 local function requireRefused(g: any): nil
     flatverify.verify(g)
     local ok, why = pcall(safepoints.find, g)
-    test(not ok, "a reference no slot holds is refused")
-    test(
+    assert(not ok, "a reference no slot holds is refused")
+    assert(
         tostring(why):find("instruction 7 keeps a reference across its call of collects", 1, true) ~= nil,
         tostring(why)
     )
@@ -75,7 +75,7 @@ function M.aCallListsTheSlotsOfWhatIsReadAfterIt(): nil
     store(g, at, 6, first)
     store(g, at, 7, second)
     stop(g, at)
-    test.eq(slotsAt(g, id), "1 3", "what is read only before the call is left out")
+    assert.eq(slotsAt(g, id), "1 3", "what is read only before the call is left out")
 end
 
 function M.aReferenceFollowsItsSlot(): nil
@@ -86,7 +86,7 @@ function M.aReferenceFollowsItsSlot(): nil
     local id = call(g, at, COLLECTS)
     store(g, at, 4, held)
     stop(g, at)
-    test.eq(slotsAt(g, id), "2", "the slot it was copied to holds it")
+    assert.eq(slotsAt(g, id), "2", "the slot it was copied to holds it")
 end
 
 function M.aReferenceItsSlotLostIsRefused(): nil
@@ -116,7 +116,7 @@ function M.aNumberNeedsNoSlot(): nil
     local id = call(g, at, COLLECTS)
     store(g, at, 4, boxed)
     stop(g, at)
-    test.eq(slotsAt(g, id), "")
+    assert.eq(slotsAt(g, id), "")
 end
 
 function M.aCallThatOnlyWritesElsewhereNeedsNoSlot(): nil
@@ -127,7 +127,7 @@ function M.aCallThatOnlyWritesElsewhereNeedsNoSlot(): nil
     store(g, at, 4, held)
     stop(g, at)
     flatverify.verify(g)
-    test.eq(next(safepoints.find(g)), nil, "it is no safepoint")
+    assert.eq(next(safepoints.find(g)), nil, "it is no safepoint")
 end
 
 function M.aCallThatMayWriteTheFrameEmptiesIt(): nil
@@ -165,7 +165,7 @@ end
 
 function M.aLoopHoldsWhatItCarries(): nil
     local g, id = loop(true)
-    test.eq(slotsAt(g, id), "1")
+    assert.eq(slotsAt(g, id), "1")
 end
 
 function M.aLoopWhoseSlotIsAnEarlierTurnsIsRefused(): nil

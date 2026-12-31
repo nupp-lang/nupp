@@ -2,9 +2,8 @@
 The suites under a project's test directory, the groups and scopes its
 configuration gives them, and the ones a command line selects.
 ]]
-
-const fs = require("nupp.compiler.fs")
-const options = require("nupp.tools.test.options")
+import nupp.compiler.fs
+import nupp.tools.test.options
 
 --- One suite file.
 export type Suite = {

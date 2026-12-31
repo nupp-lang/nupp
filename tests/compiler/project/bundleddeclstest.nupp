@@ -414,7 +414,6 @@ function M.vmSourcesAndPackagedProvidersUseTheSameModule(): nil
         "nupp.digest.internal.sha256",
         "nupp.compiler.nativecdecl",
         "nupp.workers.native",
-        "nupp.generator",
         "nupp.vm",
         "nupp.vm.snapshot",
         "nupp.vm.uri",

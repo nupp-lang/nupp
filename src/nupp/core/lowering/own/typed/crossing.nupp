@@ -12,8 +12,7 @@ A name is told by where it was given: `FIRST` in the block that defines the valu
 operation of the last point before it, or a block that takes it, as a number below 0.
 In a function that never waits a value has one name, and none of this is needed.
 ]]
-
-const reading = require("nupp.core.lowering.own.typed.reading")
+import nupp.core.lowering.own.typed.reading
 
 local type Graph = reading.Graph
 

@@ -12,24 +12,23 @@ Every consumer asks this module the same structural question.  In particular,
 intersections compose readable types covariantly and writable types
 contravariantly here rather than independently in relations and the checker.
 ]]
-
-local T = require("nupp.compiler.types")
+import nupp.compiler.types
 
 --- What a read through a const view yields. A table-shaped member is itself a
 --- const view, which is what carries the promise to the whole value: `o.inner.n
 --- = 5` through a `const Outer` is a write through `const Inner`. A scalar, a
 --- callable, or an owner is what it was.
-export function constRead(t: T.Type): T.Type
+export function constRead(t: types.Type): types.Type
     local tag = t.tag
     if tag == "union" then
-        local wrapped: {T.Type} = {}
-        for j, member in ipairs((t as T.Union).members) do
+        local wrapped: {types.Type} = {}
+        for j, member in ipairs((t as types.Union).members) do
             wrapped[j] = constRead(member)
         end
-        return T.union(wrapped)
+        return types.union(wrapped)
     end
     if tag == "shape" or tag == "nominal" or tag == "array" or tag == "map" or tag == "tuple" then
-        return T.constOf(t)
+        return types.constOf(t)
     end
 
     return t
@@ -37,8 +36,8 @@ end
 
 export type Entry = {
     name: string,
-    readType: T.Type?,
-    writeType: T.Type?,
+    readType: types.Type?,
+    writeType: types.Type?,
     declarationKind: string,
     definition: any,
     definitions: {any}?,
@@ -46,8 +45,8 @@ export type Entry = {
 }
 
 export type Indexer = {
-    keyType: T.Type,
-    valueType: T.Type
+    keyType: types.Type,
+    valueType: types.Type
 }
 
 export type View = {
@@ -73,7 +72,11 @@ local function definitions(entry: Entry): {any}
     return entry.definition and {entry.definition} or {}
 end
 
-local function orderedNames(byname: {[string]: T.Type}, writeByname: {[string]: T.Type}, preferred: {string}?): {string}
+local function orderedNames(
+    byname: {[string]: types.Type},
+    writeByname: {[string]: types.Type},
+    preferred: {string}?
+): {string}
     local seen, names = {}, {}
     for _, name in ipairs(preferred or {}) do
         if (byname[name] or writeByname[name]) and not seen[name] then
@@ -102,7 +105,7 @@ local function orderedNames(byname: {[string]: T.Type}, writeByname: {[string]: 
     return names
 end
 
-local type ViewMemo = {[T.Type]: View}
+local type ViewMemo = {[types.Type]: View}
 
 local build
 
@@ -121,11 +124,11 @@ local build
 ---
 --- Nothing is cached. A nominal's members are filled in while its declaration is
 --- checked, and this reads the live tables, which is exactly what `direct` does.
-local lookupEntry: function(t: T.Type, name: string): Entry?
+local lookupEntry: function(t: types.Type, name: string): Entry?
 
 --- The entry a shape or nominal has under `name`, or nil when it has none. The name
 --- test matches `orderedNames`: present in either table is present.
-local function directEntry(t: T.Shape | T.Nominal, name: string): Entry?
+local function directEntry(t: types.Shape | types.Nominal, name: string): Entry?
     local readType = t.byname and t.byname[name] or nil
     local writeType = t.writeByname and t.writeByname[name] or nil
     if not readType and not writeType then
@@ -159,7 +162,7 @@ end
 
 --- Readable types compose covariantly and writable types contravariantly, the same way
 --- `mergeIntersection` composes them for every name at once.
-local function intersectionEntry(t: T.Intersection, name: string): Entry?
+local function intersectionEntry(t: types.Intersection, name: string): Entry?
     local reads, writes, defs = {}, {}, {}
     local present = false
     for _, part in ipairs(t.members) do
@@ -183,8 +186,8 @@ local function intersectionEntry(t: T.Intersection, name: string): Entry?
 
     return {
         name = name,
-        readType = #reads > 0 and T.intersection(reads) or nil,
-        writeType = #writes > 0 and T.union(writes) or nil,
+        readType = #reads > 0 and types.intersection(reads) or nil,
+        writeType = #writes > 0 and types.union(writes) or nil,
         declarationKind = "intersection",
         definition = defs[1],
         definitions = #defs > 1 and defs or nil,
@@ -209,8 +212,8 @@ end
 --- @param owner the union the method was read from
 --- @param signatures one alternative's method per alternative
 --- @return the single method, or nil when they do not join
-local function joinedMethod(owner: T.Type, signatures: {T.Type}): T.Type?
-    local first = signatures[1] as T.Func?
+local function joinedMethod(owner: types.Type, signatures: {types.Type}): types.Type?
+    local first = signatures[1] as types.Func?
     if not first
         or first.tag ~= "func"
         or first.vararg
@@ -241,7 +244,7 @@ local function joinedMethod(owner: T.Type, signatures: {T.Type}): T.Type?
     end
     local noYield, noGc, sendable, noreturn = true, true, true, true
     for _, signature in ipairs(signatures) do
-        local one = signature as T.Func
+        local one = signature as types.Func
         if one.tag ~= "func"
             or one.vararg
             or one.typeParams
@@ -281,28 +284,28 @@ local function joinedMethod(owner: T.Type, signatures: {T.Type}): T.Type?
         sendable = sendable and one.sendable == true
         noreturn = noreturn and one.noreturn == true
     end
-    local params: {T.Type} = {owner}
-    local rets: {T.Type} = {}
+    local params: {types.Type} = {owner}
+    local rets: {types.Type} = {}
     for j = 2, #first.params do
-        local alternatives: {T.Type} = {}
+        local alternatives: {types.Type} = {}
         for _, signature in ipairs(signatures) do
-            alternatives[#alternatives + 1] = (signature as T.Func).params[j]
+            alternatives[#alternatives + 1] = (signature as types.Func).params[j]
         end
-        params[j] = T.intersection(alternatives)
+        params[j] = types.intersection(alternatives)
     end
     for j = 1, #first.rets do
-        local alternatives: {T.Type} = {}
+        local alternatives: {types.Type} = {}
         for _, signature in ipairs(signatures) do
-            alternatives[#alternatives + 1] = (signature as T.Func).rets[j]
+            alternatives[#alternatives + 1] = (signature as types.Func).rets[j]
         end
-        rets[j] = T.union(alternatives)
+        rets[j] = types.union(alternatives)
     end
 
-    return T.funcWith(first, {
+    return types.funcWith(first, {
         params = params,
         rets = rets,
-        paramPack = T.pack(params, nil, first.paramModes),
-        retPack = T.pack(rets),
+        paramPack = types.pack(params, nil, first.paramModes),
+        retPack = types.pack(rets),
         noYield = noYield or false,
         noGc = noGc or false,
         sendable = sendable or false,
@@ -314,7 +317,7 @@ end
 --- reading it safe. `mergeUnion` takes its candidates from the first alternative, so a
 --- name the first one lacks is not a member however the rest are spelled; that is
 --- preserved here.
-local function unionEntry(t: T.Union, name: string): Entry?
+local function unionEntry(t: types.Union, name: string): Entry?
     if not t.members[1] or not lookupEntry(t.members[1], name) then
         return nil
     end
@@ -346,8 +349,8 @@ local function unionEntry(t: T.Union, name: string): Entry?
 
     return {
         name = name,
-        readType = joined or (allRead and T.union(reads) or nil),
-        writeType = allWrite and T.intersection(writes) or nil,
+        readType = joined or (allRead and types.union(reads) or nil),
+        writeType = allWrite and types.intersection(writes) or nil,
         declarationKind = "union",
         definition = defs[1],
         definitions = #defs > 1 and defs or nil,
@@ -355,7 +358,7 @@ local function unionEntry(t: T.Union, name: string): Entry?
     }
 end
 
-local function direct(t: T.Shape | T.Nominal): View
+local function direct(t: types.Shape | types.Nominal): View
     local out = empty()
     local preferred = {}
     if t.tag == "nominal" then
@@ -382,7 +385,7 @@ local function direct(t: T.Shape | T.Nominal): View
     return out
 end
 
-local function mergeIntersection(t: T.Intersection, memo: ViewMemo): View
+local function mergeIntersection(t: types.Intersection, memo: ViewMemo): View
     local out = empty()
     local present: {[string]: boolean} = {}
     local readKeys, readValues, writeKeys, writeValues = {}, {}, {}, {}
@@ -413,16 +416,16 @@ local function mergeIntersection(t: T.Intersection, memo: ViewMemo): View
         end
     end
     if #readKeys > 0 then
-        out.readIndexer = {keyType = T.union(readKeys), valueType = T.intersection(readValues)}
+        out.readIndexer = {keyType = types.union(readKeys), valueType = types.intersection(readValues)}
     end
     if #writeKeys > 0 then
-        out.writeIndexer = {keyType = T.union(writeKeys), valueType = T.union(writeValues)}
+        out.writeIndexer = {keyType = types.union(writeKeys), valueType = types.union(writeValues)}
     end
 
     return out
 end
 
-local function mergeUnion(t: T.Union, memo: ViewMemo): View
+local function mergeUnion(t: types.Union, memo: ViewMemo): View
     local out = empty()
     local first = t.members[1] and build(t.members[1], memo) or empty()
     for _, candidate in ipairs(first.ordered) do
@@ -450,21 +453,21 @@ local function mergeUnion(t: T.Union, memo: ViewMemo): View
         end
     end
     if allReadIndexer then
-        out.readIndexer = {keyType = T.intersection(readKeys), valueType = T.union(readValues)}
+        out.readIndexer = {keyType = types.intersection(readKeys), valueType = types.union(readValues)}
     end
     if allWriteIndexer then
-        out.writeIndexer = {keyType = T.intersection(writeKeys), valueType = T.intersection(writeValues)}
+        out.writeIndexer = {keyType = types.intersection(writeKeys), valueType = types.intersection(writeValues)}
     end
 
     return out
 end
 
-build = function(t: T.Type, memo: ViewMemo): View
+build = function(t: types.Type, memo: ViewMemo): View
     local cached = memo[t]
     if cached then
         return cached
     end
-    t = T.unwrapOwnership(t)
+    t = types.unwrapOwnership(t)
     cached = memo[t]
     if cached then
         return cached
@@ -518,30 +521,30 @@ build = function(t: T.Type, memo: ViewMemo): View
     return out
 end
 
-export function view(t: T.Type): View
+export function view(t: types.Type): View
     return build(t, {})
 end
 
-lookupEntry = function(t: T.Type, name: string): Entry?
-    t = T.unwrapOwnership(t)
+lookupEntry = function(t: types.Type, name: string): Entry?
+    t = types.unwrapOwnership(t)
     local tag = t.tag
     if tag == "ptr" then
-        return lookupEntry((t as T.Ptr).elem, name)
+        return lookupEntry((t as types.Ptr).elem, name)
     elseif tag == "literal" then
-        return lookupEntry((t as T.Literal).base, name)
-    elseif tag == "typevar" and (t as T.TypeVar).bound then
-        return lookupEntry((t as T.TypeVar).bound as T.Type, name)
-    elseif tag == "neutral" and (t as T.Neutral).op == "comptimeCall" and (t as T.Neutral).comptimeBound then
-        return lookupEntry((t as T.Neutral).comptimeBound as T.Type, name)
+        return lookupEntry((t as types.Literal).base, name)
+    elseif tag == "typevar" and (t as types.TypeVar).bound then
+        return lookupEntry((t as types.TypeVar).bound as types.Type, name)
+    elseif tag == "neutral" and (t as types.Neutral).op == "comptimeCall" and (t as types.Neutral).comptimeBound then
+        return lookupEntry((t as types.Neutral).comptimeBound as types.Type, name)
     elseif tag == "shape" or tag == "nominal" then
-        return directEntry(t as T.Shape | T.Nominal, name)
+        return directEntry(t as types.Shape | types.Nominal, name)
     elseif tag == "intersection" then
-        return intersectionEntry(t as T.Intersection, name)
+        return intersectionEntry(t as types.Intersection, name)
     elseif tag == "union" then
-        return unionEntry(t as T.Union, name)
+        return unionEntry(t as types.Union, name)
     elseif tag == "const" then
         -- `const` publishes what its inner type reads and nothing it writes.
-        local inner = lookupEntry((t as T.Const).inner, name)
+        local inner = lookupEntry((t as types.Const).inner, name)
         if not inner then
             return nil
         end
@@ -566,7 +569,7 @@ export const lookup = lookupEntry
 --- A stable description of a member view.  The caller supplies the canonical type
 --- fingerprint it already uses, keeping this vocabulary independent of build-cache
 --- serialization and of the future public reflection schema.
-export function fingerprint(t: T.Type, typeFingerprint: function(T.Type): string): string
+export function fingerprint(t: types.Type, typeFingerprint: function(types.Type): string): string
     local one = view(t)
     local parts = {}
     for _, entry in ipairs(one.ordered) do

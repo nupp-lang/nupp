@@ -344,10 +344,10 @@ local record Bytecode
     --- Source file to inspect.
     @cli(positional = "FILE")
     file: string
+end
 
-    function run(self): integer
-        return run(self)
-    end
+function Bytecode.run(self): integer
+    return run(self)
 end
 
 function Bytecode.reportSchema(): any

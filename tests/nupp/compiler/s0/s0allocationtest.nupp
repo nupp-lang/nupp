@@ -1,11 +1,10 @@
 -- The owned backend's register allocator and the checker that proves its
 -- allocations (nupp.compiler.backend.allocate, allocationcheck).
-
-local ir = require("nupp.compiler.backend.ir")
-local reader = require("nupp.compiler.backend.reader")
-local allocate = require("nupp.compiler.backend.allocate")
-local check = require("nupp.compiler.backend.allocationcheck")
-local oracle = require("nupp.compiler.backend.oracle")
+import nupp.compiler.backend.ir
+import nupp.compiler.backend.reader
+import nupp.compiler.backend.allocate
+import nupp.compiler.backend.oracle
+import nupp.compiler.backend.allocationcheck
 
 local function target(tiny: boolean): allocate.Target
     local preserved: {boolean} = {}
@@ -34,7 +33,7 @@ end
 local function verify(text: string): allocate.Allocation
     local f, t = parse(text), target(true)
     local a = allocate.run(f, t)
-    assert(check.run(f, t, a))
+    assert(allocationcheck.run(f, t, a))
     return a
 end
 
@@ -56,11 +55,11 @@ block2(v7: i64):
     )
     local t = target(true)
     local a = allocate.run(f, t)
-    assert(check.run(f, t, a))
+    assert(allocationcheck.run(f, t, a))
     assert(a.spillSlots > 0)
     local before = a.location[1]
     a.location[1] = a.location[2]
-    assert(not pcall(check.run, f, t, a))
+    assert(not pcall(allocationcheck.run, f, t, a))
     a.location[1] = before
     local first = #a.moveSource + 1
     allocate.parallel({1, 25, -1}, {25, -1, 1}, {ir.I64, ir.I64, ir.I64}, t, a)
@@ -89,7 +88,7 @@ block0(v0: i64):
 ]]
     local c = parse(calls:format("system_v"))
     local ca = allocate.run(c, t)
-    assert(check.run(c, t, ca) and ca.acrossC[1] and ca.location[1] == 25)
+    assert(allocationcheck.run(c, t, ca) and ca.acrossC[1] and ca.location[1] == 25)
     local internal = parse(
         calls:format("tail") .. [[
 function %callee(i64) -> i64 tail {
@@ -99,9 +98,9 @@ block0(v0: i64):
 ]]
     )
     local ia = allocate.run(internal, t)
-    assert(check.run(internal, t, ia) and ia.acrossInternal[1] and ia.location[1] > 0 and ia.saveSlot[1] > 0)
+    assert(allocationcheck.run(internal, t, ia) and ia.acrossInternal[1] and ia.location[1] > 0 and ia.saveSlot[1] > 0)
     ia.saveSlot[1] = 0
-    assert(not pcall(check.run, internal, t, ia))
+    assert(not pcall(allocationcheck.run, internal, t, ia))
     verify(
         [[
 function %diamond(i64) -> i64 tail {
@@ -147,7 +146,7 @@ block0(v0: i64):
 }
 ]])
     local ua = allocate.run(unary, t)
-    assert(check.run(unary, t, ua) and ua.location[1] == ua.location[2])
+    assert(allocationcheck.run(unary, t, ua) and ua.location[1] == ua.location[2])
     assert(ua.finish[1] < ua.start[2] and not ca.acrossC[2] and not ia.acrossInternal[2])
     local badMoves = allocate.run(f, t)
     local edge: integer = 1
@@ -155,7 +154,7 @@ block0(v0: i64):
         edge = edge + 1
     end
     badMoves.nmoves[edge] = badMoves.nmoves[edge] - 1
-    assert(not pcall(check.run, f, t, badMoves))
+    assert(not pcall(allocationcheck.run, f, t, badMoves))
     local seed: integer = 1729
     local workspace = allocate.workspace()
     local reuse = allocate.run(f, t)
@@ -213,7 +212,7 @@ block3:
 }
 ]]
     )
-    assert(check.run(irreducible, t, allocate.run(irreducible, t)))
+    assert(allocationcheck.run(irreducible, t, allocate.run(irreducible, t)))
 
     local pair = parse(
         [[
@@ -228,7 +227,7 @@ block0(v0: i64, v1: i64, v2: i64):
 ]]
     )
     local pairAllocation = allocate.run(pair, t)
-    assert(check.run(pair, t, pairAllocation))
+    assert(allocationcheck.run(pair, t, pairAllocation))
     assert(pairAllocation.location[4] ~= pairAllocation.location[5])
     assert(
         pairAllocation.acrossInternal[2]
@@ -236,7 +235,7 @@ block0(v0: i64, v1: i64, v2: i64):
         and not pairAllocation.acrossInternal[5]
     )
     pairAllocation.location[5] = pairAllocation.location[4]
-    assert(not pcall(check.run, pair, t, pairAllocation))
+    assert(not pcall(allocationcheck.run, pair, t, pairAllocation))
 
     -- The registers calls preserve are integer registers, so the floats a
     -- loop carries round a call take none of them: what the loop only
@@ -270,7 +269,7 @@ block2(v25: f64):
 ]]
     )
     local kept = allocate.run(carried, saving)
-    assert(check.run(carried, saving, kept))
+    assert(allocationcheck.run(carried, saving, kept))
     for v = 1, 2 do
         assert(
             kept.acrossLoopCall[v] and saving.preservedInternal[kept.location[v]] == true and kept.saveSlot[v] == 0,
@@ -303,7 +302,7 @@ block2(v11: v128):
     local wide = target(false)
     local vectors = parse(vectorText)
     local va = allocate.run(vectors, wide)
-    assert(check.run(vectors, wide, va))
+    assert(allocationcheck.run(vectors, wide, va))
     for v, kind in ipairs(vectors.valueKinds) do
         assert(kind ~= ir.V128 or va.location[v] >= 65 and va.saveSlot[v] == 0)
     end
@@ -313,11 +312,11 @@ block2(v11: v128):
     local original = va.location[6]
     va.location[6] = -1
     va.spillSlots = math.max(va.spillSlots, 1)
-    assert(not pcall(check.run, vectors, wide, va))
+    assert(not pcall(allocationcheck.run, vectors, wide, va))
     va.location[6] = 1
-    assert(not pcall(check.run, vectors, wide, va))
+    assert(not pcall(allocationcheck.run, vectors, wide, va))
     va.location[6] = original
-    assert(check.run(vectors, wide, va))
+    assert(allocationcheck.run(vectors, wide, va))
     -- A swap of two vectors goes through the float scratch.
     first = #a.moveSource + 1
     allocate.parallel({65, 73}, {73, 65}, {ir.V128, ir.V128}, t, a)
@@ -349,7 +348,7 @@ block0(v0: i64):
         local scalar = parse(twin)
         local sa = allocate.run(scalar, wide)
         local crossing = parse(across)
-        ok, problem = pcall(check.run, crossing, wide, sa)
+        ok, problem = pcall(allocationcheck.run, crossing, wide, sa)
         assert(not ok and tostring(problem):find("live across a call", 1, true), tostring(problem))
     end
     -- A vector dead before the call is fine.
@@ -366,7 +365,7 @@ block0(v0: i64):
 }
 ]]
     )
-    assert(check.run(early, wide, allocate.run(early, wide)))
+    assert(allocationcheck.run(early, wide, allocate.run(early, wide)))
 
     -- A loop entered at both its blocks keeps the literals of each: one made on
     -- the way into the first is not made on the way into the second.
@@ -391,7 +390,7 @@ block4:
 ]]
     )
     local bothWays = allocate.run(twoWays, saving)
-    assert(check.run(twoWays, saving, bothWays))
+    assert(allocationcheck.run(twoWays, saving, bothWays))
 
     return "S0 allocation cases passed"
 end
@@ -476,7 +475,7 @@ export function large(): string
         end
         local f = parse(text)
         local a = allocate.run(f, t)
-        assert(check.run(f, t, a))
+        assert(allocationcheck.run(f, t, a))
         assert(not tiny or a.spillSlots > 0, "S0 allocation: two registers hold every value")
         local again = allocate.run(parse(text), t)
         for v, location in ipairs(a.location) do
@@ -519,7 +518,7 @@ block3(v9: i64):
         f.renumbers = renumbers
         local before = #f.op
         local a = allocate.run(f, t)
-        assert(check.run(f, t, a))
+        assert(allocationcheck.run(f, t, a))
         assert(renumbers == (#f.op < before), "S0 allocation: what nothing reads stays")
         for v, kind in ipairs(f.valueKinds) do
             assert(not renumbers or kind ~= 0 and f.definitions[v] ~= 0, "S0 allocation: a value with no maker")
@@ -537,14 +536,14 @@ export function altered(): string
     -- A call keeps no register, so what is live across one is saved.
     t.preservedC = {}
     local a = allocate.run(f, t)
-    assert(check.run(f, t, a))
+    assert(allocationcheck.run(f, t, a))
     local altered_: {[string]: integer} = {}
 
     -- Holds the checker to refusing `list` with `with` at `at`.
     local function refuse(name: string, list: {integer}, at: integer, with: integer): nil
         local was = list[at]
         list[at] = with
-        assert(not pcall(check.run, f, t, a), ("S0 allocation: altered %s %d is accepted"):format(name, at))
+        assert(not pcall(allocationcheck.run, f, t, a), ("S0 allocation: altered %s %d is accepted"):format(name, at))
         list[at] = was
         altered_[name] = (altered_[name] or 0) + 1
     end
@@ -595,7 +594,7 @@ block3(v3: v128, v4: v128):
 ]]
     )
     local a = allocate.run(f, t)
-    assert(check.run(f, t, a))
+    assert(allocationcheck.run(f, t, a))
     assert(a.location[1] ~= a.location[2], "S0 allocation: two live vectors share a register")
 
     return "S0 allocation of parameters nothing reads passed"
@@ -751,7 +750,7 @@ export function branchesOnLiteralsKeepTheirMeaning(): string
         local text = branching(seed)
         local before, after = parse(text), parse(text)
         local ok, problem = pcall(function(): nil
-            assert(check.run(after, t, allocate.run(after, t)))
+            assert(allocationcheck.run(after, t, allocate.run(after, t)))
         end)
         assert(ok, ("function %d: %s\n%s"):format(seed, tostring(problem), text))
         for x = 0, 2 do
@@ -799,7 +798,7 @@ block4:
 }
 ]]
     local f = parse(text)
-    assert(check.run(f, t, allocate.run(f, t)))
+    assert(allocationcheck.run(f, t, allocate.run(f, t)))
     for x = 0, 2 do
         local got = oracle.run(f, {x, 5}, memory, hooks, FUEL)
         assert(got.status == oracle.OK and got.word == (x == 0 and 14 or 5))

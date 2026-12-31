@@ -1,7 +1,8 @@
 -- The Rust regex crate's own cases, run through the public API: every match
 -- of every case with its groups, or the refusal of a pattern that must not
 -- compile. The corpus is converted by scripts/convert-regex-corpus.py.
-local check = require("assert")
+import assert
+
 local loader: any = require
 local regex: any = loader("regex")
 
@@ -67,7 +68,7 @@ end
 
 function M.everyCaseMatchesAsTheCrateDoes(): nil
     local failures: any = {}
-    check(#corpus == 563, "expected all 563 cases from regex 1.12.4")
+    assert(#corpus == 563, "expected all 563 cases from regex 1.12.4")
     for _, case in ipairs(corpus) do
         local ok, passed, why = pcall(run, case)
         if not ok then
@@ -76,7 +77,7 @@ function M.everyCaseMatchesAsTheCrateDoes(): nil
             failures[#failures + 1] = case.name .. " /" .. case.regex .. "/: " .. why
         end
     end
-    check(#failures == 0, #failures .. " cases failed:\n" .. table.concat(failures, "\n"))
+    assert(#failures == 0, #failures .. " cases failed:\n" .. table.concat(failures, "\n"))
 end
 
 return M

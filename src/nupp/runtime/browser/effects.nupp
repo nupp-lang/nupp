@@ -10,7 +10,7 @@
 -- bridge records the root on `__nuppBrowser.root`; where it has, only the root and
 -- the coroutines relaying to it may park.
 
-local json = require("nupp.runtime.provider.lunajson")
+local json = require("nupp.runtime.provider.portablejson")
 local metatable = require("nupp.internal.metatable")
 local nextId: integer = 1
 local queued: {any} = {}

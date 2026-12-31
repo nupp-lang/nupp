@@ -13,17 +13,16 @@ cheaper storage than the bytecode gives it.
 
 `nupp.compiler.vm.fallbackreport` lists the part of this that uses the collected heap.
 ]]
-
-const allocationsites = require("nupp.compiler.allocationsites")
-const analysis = require("nupp.compiler.analysis")
-const corelibrary = require("nupp.compiler.vm.corelibrary")
-const cst = require("nupp.compiler.syntax.cst")
-const fallbackreport = require("nupp.compiler.vm.fallbackreport")
-const framestrings = require("nupp.compiler.vm.framestrings")
-const ownershipeffects = require("nupp.compiler.ownershipeffects")
-const placement = require("nupp.compiler.placement")
-const storeeffects = require("nupp.compiler.storeeffects")
-const types = require("nupp.compiler.types")
+import nupp.compiler.allocationsites
+import nupp.compiler.analysis
+import nupp.compiler.vm.corelibrary
+import nupp.compiler.syntax.cst
+import nupp.compiler.vm.fallbackreport
+import nupp.compiler.vm.framestrings
+import nupp.compiler.ownershipeffects
+import nupp.compiler.placement
+import nupp.compiler.storeeffects
+import nupp.compiler.types
 
 --- Where a value is: in the function's own frame, in a region, where its caller said,
 --- by itself, wherever its owner is, or unknown.

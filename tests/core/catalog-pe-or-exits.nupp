@@ -4,7 +4,7 @@
 -- a loop, each in a function that holds no owner and in one whose owners
 -- the exit releases. The initializer, lowered as any other, checks each
 -- answer and the order the files closed in.
-const files = require("nupp.core.catalogpecleanupsfiles")
+import nupp.core.catalogpecleanupsfiles
 
 -- A value of `t`, or nil and why not.
 local function lookup(t: {[string]: integer}, key: string): (integer?, string?)
@@ -60,7 +60,7 @@ end
 -- An owner held before an or-return is released as it leaves, and as the
 -- function returns otherwise.
 local function released(id: integer, text: string): integer?
-    local f = files.open(id)
+    local f = catalogpecleanupsfiles.open(id)
     local n = math.tointeger(tonumber(text)) or return
 
     return f.id * 100 + n
@@ -69,7 +69,7 @@ end
 -- An owner the operand gives is the local's where the first result is a
 -- value; where it is not, the or-return gives nil and why.
 local function opened(id: integer): (integer?, string?)
-    local f = files.found(id) or return
+    local f = catalogpecleanupsfiles.found(id) or return
 
     return f.id * 2, nil
 end
@@ -78,7 +78,7 @@ end
 local function scanned(values: {integer?}, count: integer): integer
     local total: integer = 0
     for i = 1, count do
-        local f = files.open(i)
+        local f = catalogpecleanupsfiles.open(i)
         local value = values[i] or continue
         local wanted = value > 0 and value or break
         total = total * 10 + f.id + wanted
@@ -92,7 +92,7 @@ end
 local function skipped(id: integer): integer
     local n: integer = 0
     repeat
-        local f = files.open(id)
+        local f = catalogpecleanupsfiles.open(id)
         n = n + 1
         if n == 1 then
             continue
@@ -104,15 +104,15 @@ end
 
 -- A protected call's or-return releases the owner held before it.
 local function protectedRelease(id: integer, x: integer): (integer?, any)
-    local f = files.open(id)
+    local f = catalogpecleanupsfiles.open(id)
     local value = pcall(risky, x) or return
 
     return f.id + value, nil
 end
 
-files.reset()
+catalogpecleanupsfiles.reset()
 assert(skipped(3) == 3)
-assert(files.closed() == 333)
+assert(catalogpecleanupsfiles.closed() == 333)
 
 assert(doubled("21") == 42 and doubled("x") == nil)
 local good, none = scaled({a = 4}, "a")
@@ -124,29 +124,29 @@ assert(fine == 7 and clean == nil and failed == nil and problem == "negative")
 assert(summed({1, nil, 3, 4, 5}, 5, 4) == 4)
 assert(summed({1, 2}, 2, 9) == 3)
 
-files.reset()
+catalogpecleanupsfiles.reset()
 assert(released(3, "7") == 307)
 assert(released(4, "x") == nil)
-assert(files.closed() == 34)
+assert(catalogpecleanupsfiles.closed() == 34)
 
-files.reset()
+catalogpecleanupsfiles.reset()
 local id, missing = opened(5)
 local gone, reason = opened(9)
 assert(id == 10 and missing == nil and gone == nil and reason == "missing")
-assert(files.closed() == 5)
+assert(catalogpecleanupsfiles.closed() == 5)
 
-files.reset()
+catalogpecleanupsfiles.reset()
 assert(scanned({5, nil, -1, 7}, 4) == 6)
-assert(files.closed() == 123)
+assert(catalogpecleanupsfiles.closed() == 123)
 
-files.reset()
+catalogpecleanupsfiles.reset()
 local sum, ok = protectedRelease(2, 3)
 local lost, err = protectedRelease(6, -1)
 assert(sum == 11 and ok == nil and lost == nil and err == "negative")
-assert(files.closed() == 26)
+assert(catalogpecleanupsfiles.closed() == 26)
 
 export const result = (
     doubled("5") as integer
 ) + (
     scaled({k = 3}, "k") as integer
-) * 100 + summed({2, 3}, 2, 0) * 10000 + (guarded(1) as integer) * 1000000 + files.closed() * 100000000
+) * 100 + summed({2, 3}, 2, 0) * 10000 + (guarded(1) as integer) * 1000000 + catalogpecleanupsfiles.closed() * 100000000

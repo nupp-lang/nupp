@@ -1,6 +1,6 @@
-local fs = require("nupp.compiler.fs")
-local hash = require("nupp.compiler.hash")
-local process = require("nupp.compiler.process")
+import nupp.compiler.fs
+import nupp.compiler.hash
+import nupp.compiler.process
 
 --- The seed formats, by the runtime each executes on.
 const SEED_FORMATS: {[string]: string} = {["nupp-core-seed-1"] = "core"}

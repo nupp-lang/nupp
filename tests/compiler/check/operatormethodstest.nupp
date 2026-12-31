@@ -1,101 +1,101 @@
 -- Operator methods: a record method named for an operator defines it for every
 -- value of the record, whether the value is typed or reached through `any`.
-local test = require("assert")
-local protocol = require("nupp.protocol")
+import nupp.protocol
+import assert
 
 local M = {}
 
 local record Bits
     v: integer
+end
 
-    function __add(self, other: Bits): Bits
-        return Bits(v = self.v + other.v)
+function Bits.__add(self, other: Bits): Bits
+    return Bits(v = self.v + other.v)
+end
+
+function Bits.__sub(self, other: Bits): Bits
+    return Bits(v = self.v - other.v)
+end
+
+function Bits.__mul(self, other: Bits): Bits
+    return Bits(v = self.v * other.v)
+end
+
+function Bits.__div(self, other: Bits): Bits
+    return Bits(v = self.v // other.v + 1000)
+end
+
+function Bits.__mod(self, other: Bits): Bits
+    return Bits(v = self.v % other.v)
+end
+
+function Bits.__idiv(self, other: Bits): Bits
+    return Bits(v = self.v // other.v)
+end
+
+function Bits.__pow(self, other: Bits): Bits
+    local result: integer = 1
+    for _ = 1, other.v do
+        result = result * self.v
     end
 
-    function __sub(self, other: Bits): Bits
-        return Bits(v = self.v - other.v)
-    end
+    return Bits(v = result)
+end
 
-    function __mul(self, other: Bits): Bits
-        return Bits(v = self.v * other.v)
-    end
+function Bits.__unm(self): Bits
+    return Bits(v = -self.v)
+end
 
-    function __div(self, other: Bits): Bits
-        return Bits(v = self.v // other.v + 1000)
-    end
+function Bits.__band(self, other: Bits): Bits
+    return Bits(v = self.v & other.v)
+end
 
-    function __mod(self, other: Bits): Bits
-        return Bits(v = self.v % other.v)
-    end
+function Bits.__bor(self, other: Bits): Bits
+    return Bits(v = self.v | other.v)
+end
 
-    function __idiv(self, other: Bits): Bits
-        return Bits(v = self.v // other.v)
-    end
+function Bits.__bxor(self, other: Bits): Bits
+    return Bits(v = self.v ~ other.v)
+end
 
-    function __pow(self, other: Bits): Bits
-        local result: integer = 1
-        for _ = 1, other.v do
-            result = result * self.v
-        end
+function Bits.__shl(self, other: Bits): Bits
+    return Bits(v = self.v << other.v)
+end
 
-        return Bits(v = result)
-    end
+function Bits.__shr(self, other: Bits): Bits
+    return Bits(v = self.v >> other.v)
+end
 
-    function __unm(self): Bits
-        return Bits(v = -self.v)
-    end
+function Bits.__bnot(self): Bits
+    return Bits(v = ~self.v)
+end
 
-    function __band(self, other: Bits): Bits
-        return Bits(v = self.v & other.v)
-    end
+function Bits.__concat(self, other: string): string
+    return tostring(self.v) .. other
+end
 
-    function __bor(self, other: Bits): Bits
-        return Bits(v = self.v | other.v)
-    end
+function Bits.__len(self): integer
+    return self.v * 10
+end
 
-    function __bxor(self, other: Bits): Bits
-        return Bits(v = self.v ~ other.v)
-    end
+function Bits.__eq(self, other: Bits): boolean
+    return self.v == other.v
+end
 
-    function __shl(self, other: Bits): Bits
-        return Bits(v = self.v << other.v)
-    end
+function Bits.__hash(self): uint64
+    return protocol.hash(self.v)
+end
 
-    function __shr(self, other: Bits): Bits
-        return Bits(v = self.v >> other.v)
-    end
+function Bits.__cmp(self, other: Bits): int32
+    return self.v < other.v and -1 or self.v > other.v and 1 or 0
+end
 
-    function __bnot(self): Bits
-        return Bits(v = ~self.v)
-    end
+function Bits.__call(self, scale: integer): integer
+    return self.v * scale
+end
 
-    function __concat(self, other: string): string
-        return tostring(self.v) .. other
-    end
-
-    function __len(self): integer
-        return self.v * 10
-    end
-
-    function __eq(self, other: Bits): boolean
-        return self.v == other.v
-    end
-
-    function __hash(self): uint64
-        return protocol.hash(self.v)
-    end
-
-    function __cmp(self, other: Bits): int32
-        return self.v < other.v and -1 or self.v > other.v and 1 or 0
-    end
-
-    function __call(self, scale: integer): integer
-        return self.v * scale
-    end
-
-    function __tostring(self): string
-        return "Bits(" .. tostring(self.v) .. ")"
-    end
+function Bits.__tostring(self): string
+    return "Bits(" .. tostring(self.v) .. ")"
 end
 
 local function bits(v: integer): Bits
@@ -109,8 +109,8 @@ function M.eachArithmeticOperatorCallsItsMethod(): nil
     local dynamic: {any} = {da + db, da - db, da * db, da / db, da % db, da // db, da ^ bits(2), -da}
     local expected = {17, 7, 60, 1002, 2, 2, 144, -12}
     for index, want in ipairs(expected) do
-        test.eq(typed[index].v, want)
-        test.eq((dynamic[index] as Bits).v, want)
+        assert.eq(typed[index].v, want)
+        assert.eq((dynamic[index] as Bits).v, want)
     end
 end
 
@@ -121,8 +121,8 @@ function M.eachBitwiseOperatorCallsItsMethod(): nil
     local dynamic: {any} = {da & db, da | db, da ~ db, da << db, da >> db, ~da}
     local expected = {0, 14, 14, 48, 3, -13}
     for index, want in ipairs(expected) do
-        test.eq(typed[index].v, want)
-        test.eq((dynamic[index] as Bits).v, want)
+        assert.eq(typed[index].v, want)
+        assert.eq((dynamic[index] as Bits).v, want)
     end
 end
 
@@ -130,38 +130,38 @@ function M.concatenationLengthAndTextCallTheirMethods(): nil
     local a = bits(3)
     local da: any = a
     local typed: string = a .. "!"
-    test.eq(typed, "3!")
-    test.eq(da .. "?", "3?")
+    assert.eq(typed, "3!")
+    assert.eq(da .. "?", "3?")
     local length: integer = #a
-    test.eq(length, 30)
-    test.eq(#da, 30)
-    test.eq(tostring(a), "Bits(3)")
-    test.eq(tostring(da), "Bits(3)")
+    assert.eq(length, 30)
+    assert.eq(#da, 30)
+    assert.eq(tostring(a), "Bits(3)")
+    assert.eq(tostring(da), "Bits(3)")
 end
 
 function M.comparisonsCallTheirMethods(): nil
     local a, b, c = bits(1), bits(2), bits(1)
     local da: any, db: any, dc: any = a, b, c
-    test.truthy(a == c)
-    test.truthy(da == dc)
-    test.falsy(a == b)
-    test.falsy(da == db)
-    test.truthy(a < b)
-    test.truthy(da < db)
-    test.truthy(b > a)
-    test.truthy(db > da)
-    test.truthy(a <= c)
-    test.truthy(da <= dc)
-    test.truthy(b >= a)
-    test.truthy(db >= da)
+    assert.truthy(a == c)
+    assert.truthy(da == dc)
+    assert.falsy(a == b)
+    assert.falsy(da == db)
+    assert.truthy(a < b)
+    assert.truthy(da < db)
+    assert.truthy(b > a)
+    assert.truthy(db > da)
+    assert.truthy(a <= c)
+    assert.truthy(da <= dc)
+    assert.truthy(b >= a)
+    assert.truthy(db >= da)
 end
 
 function M.aCallCallsItsMethod(): nil
     local a = bits(4)
     local da: any = a
     local typed: integer = a(3)
-    test.eq(typed, 12)
-    test.eq(da(5), 20)
+    assert.eq(typed, 12)
+    assert.eq(da(5), 20)
 end
 
 function M.theRecordTableCannotChangeOnceItHasAValue(): nil
@@ -171,9 +171,9 @@ function M.theRecordTableCannotChangeOnceItHasAValue(): nil
         declaration.__add = function(): nil
         end
     end)
-    test.falsy(ok)
-    test.matches(tostring(problem), "attempt to modify a readonly table")
-    test.eq((bits(1) + bits(1)).v, 2)
+    assert.falsy(ok)
+    assert.matches(tostring(problem), "attempt to modify a readonly table")
+    assert.eq((bits(1) + bits(1)).v, 2)
 end
 
 return M

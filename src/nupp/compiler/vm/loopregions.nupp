@@ -19,10 +19,9 @@ loop's header holds it: a graph's values are used only where their definition
 dominates, and no way back to the header passes the object's definition again
 before the header does.
 ]]
-
-local {flow} = require("nupp.compiler.pe.graphcommon")
-const corelibrary = require("nupp.compiler.vm.corelibrary")
-const frametables = require("nupp.compiler.vm.frametables")
+import nupp.compiler.vm.corelibrary
+import nupp.compiler.vm.frametables
+import nupp.compiler.pe.graphcommon
 
 const LANDED: integer = corelibrary.id("LANDED")
 
@@ -124,7 +123,7 @@ end
 --- Whether a pass of a loop of graph `g` can see `object` from the one before, so
 --- that no region holds it.
 export function isKept(g: any, object: Built): boolean
-    local loops = loopsOf(flow(g))
+    local loops = loopsOf(graphcommon.flow(g))
 
     return loops == nil or placeOf(g, loops, object) == "kept"
 end
@@ -255,7 +254,7 @@ export function plan(g: any, built: {Built}, immediates: {[string]: integer}): (
     if #built == 0 then
         return placed, regions
     end
-    local cfg = flow(g)
+    local cfg = graphcommon.flow(g)
     local loops = loopsOf(cfg)
     for index, object in ipairs(built) do
         placed[index] = loops == nil and "kept" or placeOf(g, loops as {Loop}, object)

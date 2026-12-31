@@ -1,6 +1,7 @@
 -- Programs that lower from what the checker resolved rather than from what
 -- they wrote.
-local test = require("assert")
+import assert
+
 local loader: any = require
 local parser: any = loader("nupp.compiler.syntax.parser")
 local fragment: any = loader("tests.helpers.fragment")
@@ -10,9 +11,9 @@ local M = {}
 
 local function checked(source: string): any
     local result = parser.parse(source, "load-test.nupp")
-    test.eq(#result.errors, 0, "syntax errors")
+    assert.eq(#result.errors, 0, "syntax errors")
     local diagnostics = fragment.check(result, "load-test.nupp", env)
-    test.eq(#diagnostics, 0, "check: " .. tostring(diagnostics[1] and diagnostics[1].message))
+    assert.eq(#diagnostics, 0, "check: " .. tostring(diagnostics[1] and diagnostics[1].message))
 
     return result
 end
@@ -42,7 +43,7 @@ return m
     )
     -- The second entry is an instance rather than whatever calling the
     -- record's own table would have produced.
-    test.eq(program.run(result, "computed-key").second(), 2, "the entry after the computed key")
+    assert.eq(program.run(result, "computed-key").second(), 2, "the entry after the computed key")
 end
 
 return M

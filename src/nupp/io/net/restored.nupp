@@ -8,9 +8,8 @@ socket keeps its place in the program and fails when it is first used, with an
 error that says why, and never reconnects. Only the program knows whether it is
 safe to connect again and repeat what it was doing.
 ]]
-
-local contract = require("nupp.io.net.contracts")
-local {type Address} = require("nupp.io.net.types")
+import nupp.io.net.contracts
+import nupp.io.net.types.{Address}
 
 const LOST = "the socket did not survive a snapshot restore"
 
@@ -26,7 +25,7 @@ local function ignore(): nil
 end
 
 --- Answers every operation on a restored socket.
-export const provider: contract.Provider = {
+export const provider: contracts.Provider = {
     listen = refuse,
     listenpath = refuse,
     listenerport = function(): integer

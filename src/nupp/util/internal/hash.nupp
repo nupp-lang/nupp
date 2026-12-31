@@ -1,9 +1,9 @@
 --[[General-purpose noncryptographic hashing. For message digests use
 bytes.Digest; for error-detection checksums use bytes.Checksum.]]
+import bytes.span.{Span}
 
 local valueType: function(borrows value: any): string = type as any
 
-const {type Span} = require("bytes.span")
 const WORD_MASK = 0xffffffff
 
 local function hashString(borrows bytes: string | Span<uint8>): string
@@ -30,7 +30,7 @@ local function hashString(borrows bytes: string | Span<uint8>): string
     return string.format("%08x%08x", hi, lo)
 end
 
---- Hashes bytes with FNV-1a over 64 bits.
+--- Hashes bytes with FNV-1a over 64 bits, as sixteen lowercase hexadecimal digits.
 ---
 --- @param value the bytes to hash
 --- @return the hash, as sixteen lowercase hexadecimal digits

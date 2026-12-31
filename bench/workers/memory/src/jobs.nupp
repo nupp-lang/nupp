@@ -1,4 +1,5 @@
-local ffi = require("ffi")
+import ffi
+
 ffi.declare([[int usleep(unsigned int usec);]])
 
 export function identity(value: integer): integer

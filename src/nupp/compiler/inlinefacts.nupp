@@ -1,7 +1,7 @@
 -- Private, closed expression artifacts. They contain no captured bindings or type
 -- identities, and are reconstructed only for an optimizer which asks for the body.
-local cst = require("nupp.compiler.syntax.cst")
-local T = require("nupp.compiler.types")
+import nupp.compiler.syntax.cst
+import nupp.compiler.types
 
 local SCALARS = {number = true, int64 = true, float32 = true, float64 = true, boolean = true, string = true}
 local OPERATORS = {
@@ -117,7 +117,7 @@ export function instantiate(artifact: any, at: any): any
             return nil
         end
         params[index] = param.name
-        definitions[param.name] = {name = param.name, type = (T as any)[param.type]}
+        definitions[param.name] = {name = param.name, type = (types as any)[param.type]}
     end
     local size = 0
 
@@ -137,7 +137,7 @@ export function instantiate(artifact: any, at: any): any
             end
             local name = token("name", param.name)
             name.definition = definitions[param.name]
-            return {name, kind = "name", token = name, resolvedType = (T as any)[param.type]}
+            return {name, kind = "name", token = name, resolvedType = (types as any)[param.type]}
         elseif kind == "number"
             or kind == "string"
             or kind == "nilExpr"
@@ -167,7 +167,7 @@ export function instantiate(artifact: any, at: any): any
                 return nil
             end
             local op = token(node.op, node.op)
-            local t = node.type and (T as any)[node.type]
+            local t = node.type and (types as any)[node.type]
             if kind == "binop" then
                 return {left, op, right, kind = kind, lhs = left, op = op, rhs = right, resolvedType = t}
             end

@@ -1,8 +1,7 @@
 --[[
 What a run's cases came to: the rows of its report and their counts.
 ]]
-
-const {type Mark} = require("nupp.tools.test.console")
+import nupp.tools.test.console.{Mark}
 
 --- The rows gathered so far. A row of `tests`, `suites` or `shards` is what the
 --- JSON report holds for one.

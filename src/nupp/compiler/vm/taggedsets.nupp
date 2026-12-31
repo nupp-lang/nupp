@@ -1,7 +1,8 @@
-local graphcalls = require("nupp.compiler.vm.graphcalls")
-local corelibrary = require("nupp.compiler.vm.corelibrary")
-local taggedvalues = require("nupp.compiler.vm.taggedvalues")
-local taggedcalls = require("nupp.compiler.vm.taggedcalls")
+import nupp.compiler.vm.graphcalls
+import nupp.compiler.vm.corelibrary
+import nupp.compiler.vm.taggedvalues
+import nupp.compiler.vm.taggedcalls
+
 local pool = taggedvalues.pool
 
 local function constantMembers(ctx: any, arguments: {any}): {any}?

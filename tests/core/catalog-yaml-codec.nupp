@@ -2,18 +2,18 @@
 -- (nupp.runtime.core.yamlcodec): each event's kind, marks, anchor, tag, value
 -- and style read through the overlays, a syntax error's problem, context and
 -- mark, and a stream emitted through the C bridge's byte sink.
-const codec = require("nupp.runtime.core.yamlcodec")
+import nupp.runtime.core.yamlcodec
 
-local function events(text: string): ({codec.Item}, codec.Problem?)
-    local found: {codec.Item} = {}
-    local problem = codec.parse(text, function(event: codec.Item): nil
+local function events(text: string): ({yamlcodec.Item}, yamlcodec.Problem?)
+    local found: {yamlcodec.Item} = {}
+    local problem = yamlcodec.parse(text, function(event: yamlcodec.Item): nil
         found[#found + 1] = event
     end)
 
     return found, problem
 end
 
-local function kinds(found: {codec.Item}): string
+local function kinds(found: {yamlcodec.Item}): string
     local parts: {string} = {}
     for index, event in ipairs(found) do
         parts[index] = tostring(event.kind)
@@ -38,7 +38,7 @@ if second ~= nil
     and second.index == 11
     and second.line == 2
     and second.column == 1
-    and flow.kind == codec.SEQUENCE_START
+    and flow.kind == yamlcodec.SEQUENCE_START
     and flow.index == 19
     and flow.column == 9
     and three.value == "three"
@@ -51,19 +51,19 @@ end
 -- Anchors, aliases, tags, styles, and a scalar holding a NUL byte.
 local detailed = events("seq: &list [1, 2]\nref: *list\nn: !!int 7\nq: \"a\\0b\"\nb: |\n  text\n")
 local anchored, alias, tagged, quoted, literal = detailed[5], detailed[10], detailed[12], detailed[14], detailed[16]
-if anchored.kind == codec.SEQUENCE_START
+if anchored.kind == yamlcodec.SEQUENCE_START
     and anchored.anchor == "list"
-    and anchored.style == codec.FLOW
+    and anchored.style == yamlcodec.FLOW
     and anchored.implicit
-    and alias.kind == codec.ALIAS
+    and alias.kind == yamlcodec.ALIAS
     and alias.anchor == "list"
     and tagged.tag == "tag:yaml.org,2002:int"
     and tagged.value == "7"
     and not tagged.implicit
-    and quoted.style == codec.DOUBLE_QUOTED
+    and quoted.style == yamlcodec.DOUBLE_QUOTED
     and quoted.value == "a\0b"
     and quoted.quoted
-    and literal.style == codec.LITERAL
+    and literal.style == yamlcodec.LITERAL
     and literal.value == "text\n"
 then
     score = score + 4
@@ -82,15 +82,15 @@ then
 end
 
 -- A stream emitted through the bridge's byte sink.
-local emitted = codec.emit(80, function(emitter: codec.Emitter): nil
+local emitted = yamlcodec.emit(80, function(emitter: yamlcodec.Emitter): nil
     emitter:documentstart(true)
-    emitter:mappingstart(codec.BLOCK)
-    emitter:scalar("key", true, true, codec.PLAIN)
-    emitter:scalar("va\0lue", false, true, codec.DOUBLE_QUOTED)
-    emitter:scalar("list", true, true, codec.PLAIN)
-    emitter:sequencestart(codec.BLOCK)
-    emitter:scalar("1", true, false, codec.PLAIN)
-    emitter:scalar("yes", false, true, codec.DOUBLE_QUOTED)
+    emitter:mappingstart(yamlcodec.BLOCK)
+    emitter:scalar("key", true, true, yamlcodec.PLAIN)
+    emitter:scalar("va\0lue", false, true, yamlcodec.DOUBLE_QUOTED)
+    emitter:scalar("list", true, true, yamlcodec.PLAIN)
+    emitter:sequencestart(yamlcodec.BLOCK)
+    emitter:scalar("1", true, false, yamlcodec.PLAIN)
+    emitter:scalar("yes", false, true, yamlcodec.DOUBLE_QUOTED)
     emitter:sequenceend()
     emitter:mappingend()
     emitter:documentend(true)
@@ -101,15 +101,15 @@ end
 
 -- A failure inside the build is raised after the emitter is freed, and a
 -- long stream grows the sink across many writes.
-local ok, why = pcall(codec.emit, 80, function(emitter: codec.Emitter): nil
+local ok, why = pcall(yamlcodec.emit, 80, function(emitter: yamlcodec.Emitter): nil
     emitter:documentstart(true)
     error("stopped", 0)
 end)
-local long = codec.emit(80, function(emitter: codec.Emitter): nil
+local long = yamlcodec.emit(80, function(emitter: yamlcodec.Emitter): nil
     emitter:documentstart(true)
-    emitter:sequencestart(codec.BLOCK)
+    emitter:sequencestart(yamlcodec.BLOCK)
     for index = 1, 5000 do
-        emitter:scalar("item" .. tostring(index), true, true, codec.PLAIN)
+        emitter:scalar("item" .. tostring(index), true, true, yamlcodec.PLAIN)
     end
     emitter:sequenceend()
     emitter:documentend(true)

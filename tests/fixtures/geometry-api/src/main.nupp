@@ -1,5 +1,5 @@
-local conventions = require("conventions")
-local layouts = require("layouts")
+import conventions
+import layouts
 
 layouts.check()
 assert(conventions.run() == 16, "every worked example ran")

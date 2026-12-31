@@ -2,9 +2,9 @@
 -- neither the VM's key nor LuaJIT's `jit`: it comes from the runtime's own
 -- description of the machine, so a build there stamps and signs a binary
 -- for the system it is on. Each check is a bit of the score.
-const targetlayout = require("nupp.compiler.targetlayout")
-const platform = require("nupp.tools.build.platform")
-const system = require("nupp.runtime.system")
+import nupp.compiler.targetlayout
+import nupp.tools.build.platform
+import nupp.runtime.system
 
 local score = 0
 local bit = 1

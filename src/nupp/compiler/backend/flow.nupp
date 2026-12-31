@@ -1,8 +1,7 @@
 -- The blocks selection emits and how they enter one another: which a branch
 -- reaches, the loops that call nothing and what each block is entered with.
-
-const ir = require("nupp.compiler.backend.ir")
-const allocate = require("nupp.compiler.backend.allocate")
+import nupp.compiler.backend.ir
+import nupp.compiler.backend.allocate
 
 const CALL: 47 = ir.OP_CALL as 47
 const CALL_INDIRECT: 48 = ir.OP_CALL_INDIRECT as 48

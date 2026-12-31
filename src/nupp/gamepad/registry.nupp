@@ -6,9 +6,8 @@ The gamepad provider `io.gamepad.open` uses.
 A test installs the deterministic provider for the rest of the process, which
 takes the place of the native provider.
 ]]
-
-local contracts = require("nupp.gamepad.contracts")
-local bindings = require("nupp.runtime.bindings.gamepad")
+import nupp.gamepad.contracts
+import nupp.runtime.bindings.gamepad
 
 local installed: contracts.Provider? = nil
 
@@ -19,5 +18,5 @@ end
 
 --- The provider `open` uses: the installed one, else the native one, else nil.
 export function select(): contracts.Provider?
-    return installed ?? bindings.provider
+    return installed ?? gamepad.provider
 end

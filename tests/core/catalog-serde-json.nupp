@@ -1,4 +1,4 @@
-local json = require("serde.json")
+import serde.json
 
 local score = 0
 local text = json.encodevalue({1, 2, 3})

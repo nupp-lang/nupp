@@ -1,14 +1,13 @@
 -- Calls and tail calls: the arguments moved to where the callee takes them and
 -- the results to where the caller wants them.
-
-const ir = require("nupp.compiler.backend.ir")
-const abi = require("nupp.compiler.backend.x64.abi")
-const encoding = require("nupp.compiler.backend.x64.encode")
-const saves = require("nupp.compiler.backend.saves")
-const code = require("nupp.compiler.backend.x64.code")
-const scalar = require("nupp.compiler.backend.x64.scalar")
-const target = require("nupp.compiler.backend.x64.target")
-const state = require("nupp.compiler.backend.x64.state")
+import nupp.compiler.backend.ir
+import nupp.compiler.backend.x64.abi
+import nupp.compiler.backend.saves
+import nupp.compiler.backend.x64.code
+import nupp.compiler.backend.x64.scalar
+import nupp.compiler.backend.x64.target
+import nupp.compiler.backend.x64.state
+import nupp.compiler.backend.x64.encode
 
 const RETURN_ADDRESS = 0
 const FIRST_ARGUMENT = 16
@@ -56,7 +55,7 @@ export function call(s: state.State, i: state.Instruction): nil
         scalar.moveInteger(b, RAX, state.read(s, f.args[first], TMP, FPTMP), 64)
     end
     if stack > 0 then
-        state.emit(s, encoding.memory(64, "\x8d", RSP, RSP, -stack))
+        state.emit(s, encode.memory(64, "\x8d", RSP, RSP, -stack))
     end
     local base = internal and ARENA or RSP
     local baseOffset: integer = internal and (tail and s.tailStage or s.frame + FIRST_ARGUMENT) or home
@@ -103,7 +102,7 @@ export function call(s: state.State, i: state.Instruction): nil
             after = state.label(s)
             code.branch(b, "\x4c\x8d\x1d", after) -- LEA R11, [RIP+after]
             scalar.store(b, TMP2, ARENA, s.frame + RETURN_ADDRESS, ir.I64, 0)
-            state.emit(s, encoding.memory(64, "\x8d", ARENA, ARENA, s.frame))
+            state.emit(s, encode.memory(64, "\x8d", ARENA, ARENA, s.frame))
         end
     elseif signature.fixed ~= nil then
         if s.systemV then
@@ -119,7 +118,7 @@ export function call(s: state.State, i: state.Instruction): nil
         end
     end
     if indirect then
-        state.emit(s, encoding.registers(32, "\xff", internal and 4 or 2, callee))
+        state.emit(s, encode.registers(32, "\xff", internal and 4 or 2, callee))
     elseif name == ATOMIC_LOAD or name == ATOMIC_CAS then
         assert(not internal and not tail, "x64: invalid atomic call convention")
         local base = target.register(assert(layout.registers[1]))
@@ -127,22 +126,22 @@ export function call(s: state.State, i: state.Instruction): nil
         if name == ATOMIC_LOAD then
             -- A naturally aligned x86-64 load is atomic. The memory
             -- model orders it with the locked compare-and-swap below.
-            state.emit(s, encoding.indexed(64, "\x8b", RAX, base, offset, 0, 0))
+            state.emit(s, encode.indexed(64, "\x8b", RAX, base, offset, 0, 0))
         else
             local expected = target.register(assert(layout.registers[3]))
             local replacement = target.register(assert(layout.registers[4]))
             scalar.moveInteger(b, RAX, expected, 64)
-            state.emit(s, encoding.indexed(64, "\x0f\xb1", replacement, base, offset, 0, 0, "\xf0"))
+            state.emit(s, encode.indexed(64, "\x0f\xb1", replacement, base, offset, 0, 0, "\xf0"))
         end
     else
         code.link(b, internal and JUMP or "\xe8", name, internal and not tail)
     end
     if after ~= nil then
         code.label(b, after)
-        state.emit(s, encoding.memory(64, "\x8d", ARENA, ARENA, -s.frame))
+        state.emit(s, encode.memory(64, "\x8d", ARENA, ARENA, -s.frame))
     end
     if stack > 0 then
-        state.emit(s, encoding.memory(64, "\x8d", RSP, RSP, stack))
+        state.emit(s, encode.memory(64, "\x8d", RSP, RSP, stack))
     end
     if tail then
         if not internal then

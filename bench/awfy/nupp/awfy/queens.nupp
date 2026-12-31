@@ -2,8 +2,7 @@
 Eight queens on a chess board. Ported from Are We Fast Yet's Queens (MIT, see
 bench/awfy/notices/).
 ]]
-
-local benchmark = require("awfy.benchmark")
+import awfy.benchmark
 
 local function filled<T>(size: integer, value: T): {T}
     local array: {T} = table.new(size, 0)
@@ -26,60 +25,60 @@ export record Queens is benchmark.Benchmark<boolean>
     count: integer = 0
 
     checksum: integer = 0
+end
 
-    function benchmark(self): boolean
-        self.count = 0
-        self.checksum = 0
-        local result = true
-        for _ = 1, 10 do
-            result = result and self:queens()
-        end
-
-        return result
+function Queens.benchmark(self): boolean
+    self.count = 0
+    self.checksum = 0
+    local result = true
+    for _ = 1, 10 do
+        result = result and self:queens()
     end
 
-    function queens(self): boolean
-        self.freeRows = filled(8, true)
-        self.freeMaxs = filled(16, true)
-        self.freeMins = filled(16, true)
-        self.queenRows = filled(8, -1)
-        local result = self:placeQueen(0)
-        local rows = self.queenRows
-        self.checksum = ((((self.checksum * 31) + rows[1]) * 31) + rows[8]) & 65535
+    return result
+end
 
-        return result
-    end
+function Queens.queens(self): boolean
+    self.freeRows = filled(8, true)
+    self.freeMaxs = filled(16, true)
+    self.freeMins = filled(16, true)
+    self.queenRows = filled(8, -1)
+    local result = self:placeQueen(0)
+    local rows = self.queenRows
+    self.checksum = ((((self.checksum * 31) + rows[1]) * 31) + rows[8]) & 65535
 
-    function placeQueen(self, c: integer): boolean
-        self.count += 1
-        for r = 0, 7 do
-            if self:getRowColumn(r, c) then
-                self.queenRows[r + 1] = c
-                self:setRowColumn(r, c, false)
-                if c == 7 then
-                    return true
-                end
-                if self:placeQueen(c + 1) then
-                    return true
-                end
-                self:setRowColumn(r, c, true)
+    return result
+end
+
+function Queens.placeQueen(self, c: integer): boolean
+    self.count += 1
+    for r = 0, 7 do
+        if self:getRowColumn(r, c) then
+            self.queenRows[r + 1] = c
+            self:setRowColumn(r, c, false)
+            if c == 7 then
+                return true
             end
+            if self:placeQueen(c + 1) then
+                return true
+            end
+            self:setRowColumn(r, c, true)
         end
-
-        return false
     end
 
-    function getRowColumn(self, r: integer, c: integer): boolean
-        return self.freeRows[r + 1] and self.freeMaxs[c + r + 1] and self.freeMins[c - r + 8]
-    end
+    return false
+end
 
-    function setRowColumn(self, r: integer, c: integer, v: boolean): nil
-        self.freeRows[r + 1] = v
-        self.freeMaxs[c + r + 1] = v
-        self.freeMins[c - r + 8] = v
-    end
+function Queens.getRowColumn(self, r: integer, c: integer): boolean
+    return self.freeRows[r + 1] and self.freeMaxs[c + r + 1] and self.freeMins[c - r + 8]
+end
 
-    function verifyResult(self, result: boolean): boolean
-        return result and self.count == 1130 and self.checksum == 20884
-    end
+function Queens.setRowColumn(self, r: integer, c: integer, v: boolean): nil
+    self.freeRows[r + 1] = v
+    self.freeMaxs[c + r + 1] = v
+    self.freeMins[c - r + 8] = v
+end
+
+function Queens.verifyResult(self, result: boolean): boolean
+    return result and self.count == 1130 and self.checksum == 20884
 end

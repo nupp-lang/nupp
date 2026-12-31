@@ -108,7 +108,7 @@ local function location(event: codec.Item): Location
     return Location(byte = event.index, line = event.line, column = event.column)
 end
 
-local function fail(reader: Reader, code: errors.Code, message: string, at: Location?): never
+local function fail(reader: Reader, code: errors.ErrorCode, message: string, at: Location?): never
     error(
         errors.Error(
             code = code,
@@ -379,40 +379,41 @@ end
 -- Builds plain values; `null` is what a null decodes to, and nil drops it.
 local record ValueBuilder is Builder
     null: any
-    function scalar(self, kind: resolve.Kind, value: any): any
-        if kind == "null" then
-            return self.null
-        else
-            return value
+end
+
+function ValueBuilder.scalar(self, kind: resolve.Kind, value: any): any
+    if kind == "null" then
+        return self.null
+    else
+        return value
+    end
+end
+
+function ValueBuilder.sequence(self, elements: {any}, count: integer): any
+    local result: {any} = {}
+    for index = 1, count do
+        local element = elements[index]
+        if element ~= nil then
+            result[#result + 1] = element
         end
     end
 
-    function sequence(self, elements: {any}, count: integer): any
-        local result: {any} = {}
-        for index = 1, count do
-            local element = elements[index]
-            if element ~= nil then
-                result[#result + 1] = element
-            end
+    return marks.asarray(result)
+end
+
+function ValueBuilder.mapping(self, keys: {any}, values: {any}, count: integer): any
+    local result: {[any]: any} = {}
+    for index = 1, count do
+        local value = values[index]
+        if value ~= nil then
+            result[keys[index]] = value
         end
-
-        return marks.asArray(result)
     end
 
-    function mapping(self, keys: {any}, values: {any}, count: integer): any
-        local result: {[any]: any} = {}
-        for index = 1, count do
-            local value = values[index]
-            if value ~= nil then
-                result[keys[index]] = value
-            end
-        end
+    return marks.asobject(result)
+end
 
-        return marks.asObject(result)
-    end
-
-    function locate(self, value: any, at: Location): nil
-    end
+function ValueBuilder.locate(self, value: any, at: Location): nil
 end
 
 --- Builds plain Lua values: tables marked as sequences and mappings, nil or
@@ -424,67 +425,66 @@ end
 -- Builds documents, and remembers where each collection's started.
 local record DocumentBuilder is Builder
     locations: {[any]: Location}
-    function scalar(self, kind: resolve.Kind, value: any): any
-        if kind == "null" then
-            return documents.null()
-        elseif kind == "boolean" then
-            return documents.boolean(value as boolean)
-        elseif kind == "integer" then
-            return documents.integer(core.Integer(decimal = tostring(value), width = 64, signed = true))
-        elseif kind == "float" then
-            return documents.float(core.Float(value = value as number, width = 64))
-        else
-            return documents.string(value as string)
-        end
+end
+
+function DocumentBuilder.scalar(self, kind: resolve.Kind, value: any): any
+    if kind == "null" then
+        return documents.null()
+    elseif kind == "boolean" then
+        return documents.bool(value as boolean)
+    elseif kind == "integer" then
+        return documents.integer(core.Integer(decimal = tostring(value), width = 64, signed = true))
+    elseif kind == "float" then
+        return documents.float(core.Float(value = value as number, width = 64))
+    else
+        return documents.string(value as string)
+    end
+end
+
+function DocumentBuilder.sequence(self, elements: {any}, count: integer): any
+    local list: {documents.Document} = {}
+    for index = 1, count do
+        list[index] = elements[index] as documents.Document
     end
 
-    function sequence(self, elements: {any}, count: integer): any
-        local list: {documents.Document} = {}
-        for index = 1, count do
-            list[index] = elements[index] as documents.Document
-        end
+    return documents.list(list)
+end
 
-        return documents.list(list)
+function DocumentBuilder.mapping(self, keys: {any}, values: {any}, count: integer): any
+    local named = true
+    for index = 1, count do
+        if type(keys[index]) ~= "string" then
+            named = false
+            break
+        end
+    end
+    if named then
+        local entries: {documents.Entry} = {}
+        for index = 1, count do
+            entries[index] = documents.Entry(name = keys[index] as string, value = values[index] as documents.Document)
+        end
+        return documents.object(entries)
+    end
+    local entries: {documents.MapEntry} = {}
+    for index = 1, count do
+        local name = keys[index]
+        local kind: resolve.Kind = math.type(name) == "integer" and "integer"
+            or type(name) == "boolean" and "boolean"
+            or "string"
+        entries[
+            index
+        ] = documents.MapEntry(
+            key = self:scalar(kind, name) as documents.Document,
+            value = values[index] as documents.Document
+        )
     end
 
-    function mapping(self, keys: {any}, values: {any}, count: integer): any
-        local named = true
-        for index = 1, count do
-            if type(keys[index]) ~= "string" then
-                named = false
-                break
-            end
-        end
-        if named then
-            local entries: {documents.Entry} = {}
-            for index = 1, count do
-                entries[
-                    index
-                ] = documents.Entry(name = keys[index] as string, value = values[index] as documents.Document)
-            end
-            return documents.object(entries)
-        end
-        local entries: {documents.MapEntry} = {}
-        for index = 1, count do
-            local name = keys[index]
-            local kind: resolve.Kind = math.type(name) == "integer" and "integer"
-                or type(name) == "boolean" and "boolean"
-                or "string"
-            entries[
-                index
-            ] = documents.MapEntry(
-                key = self:scalar(kind, name) as documents.Document,
-                value = values[index] as documents.Document
-            )
-        end
+    return documents.map(entries)
+end
 
-        return documents.map(entries)
-    end
-
-    function locate(self, value: any, at: Location): nil
-        if self.locations[value] == nil then
-            self.locations[value] = at
-        end
+function DocumentBuilder.locate(self, value: any, at: Location): nil
+    if self.locations[value] == nil then
+        self.locations[value] = at
     end
 end
 

@@ -15,12 +15,10 @@ resolved: `rows[i]` is `rows:get(i)` and `rows[i] = row` `rows:set(i, row)`,
 `rows:fieldBySlot(ordinal)` (`methods`). The row a field access names is
 never made.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local types = require("nupp.compiler.types")
-local metatable = require("nupp.internal.metatable")
-local need = require("nupp.compiler.vm.taggedvalues").need
-local refuseUnless = require("nupp.compiler.vm.taggedvalues").refuseUnless
+import nupp.compiler.syntax.cst
+import nupp.compiler.types
+import nupp.internal.metatable
+import nupp.compiler.vm.taggedvalues
 
 export const MODULE = "nupp.runtime.provider.corestructs"
 
@@ -106,7 +104,7 @@ export function call(node: any, described: any?): any
         local exprs: {any}
         local operation: any
         if node.soaOperation == "allocate" then
-            refuseUnless(#arguments >= 2, "a columnar allocation names its element and count")
+            taggedvalues.refuseUnless(#arguments >= 2, "a columnar allocation names its element and count")
             exprs = {arguments[1], arguments[2], spec}
             local operands = {arguments[1], arguments[2]}
             if arguments[4] ~= nil then
@@ -114,7 +112,7 @@ export function call(node: any, described: any?): any
             end
             operation = {member = "allocate", operands = operands, layout = node.soaLayout, specAt = 3}
         else
-            refuseUnless(#arguments >= 1, "a columnar layout names its element")
+            taggedvalues.refuseUnless(#arguments >= 1, "a columnar layout names its element")
             exprs = {spec, arguments[1]}
             operation = {member = "layout", operands = {arguments[1]}, layout = node.soaLayout, specAt = 1}
         end
@@ -131,7 +129,7 @@ end
 -- answering `result`: a checked method call the lowering issues, not part of
 -- the source tree.
 local function method(node: any, view: any, name: string, exprs: {any}, result: any): any
-    local token = need(cst.firstToken(node), "a columnar access lacks a source position")
+    local token = taggedvalues.need(cst.firstToken(node), "a columnar access lacks a source position")
     local member: any = {
         kind = "name",
         text = name,

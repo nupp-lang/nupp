@@ -1,3 +1,4 @@
+const namedmodules = require("nupp.compiler.syntax.namedmodules")
 local unit = require("nupp.compiler.vm.nativeunit")
 local nativebindings = require("nupp.compiler.vm.nativebindings")
 local targetlayout = require("nupp.compiler.targetlayout")
@@ -3891,8 +3892,8 @@ local function requireClosure(root: string, requested: any, seen: any, found: an
             text = file:read("*a") or ""
             file:close()
         end
-        for name in text:gmatch("require%(\"(nupp%.runtime%.[%w%.]+)\"%)") do
-            if not seen[name] and not nativebindings.MODULES[name] then
+        for _, name in ipairs(namedmodules.inText(text)) do
+            if name:sub(1, 13) == "nupp.runtime." and not seen[name] and not nativebindings.MODULES[name] then
                 local base = root .. "/src/" .. name:gsub("%.", "/")
                 local candidate = base .. ".nupp"
                 if not sourceExists(candidate) then
@@ -3946,7 +3947,7 @@ export function build(): any
     local root = need(os.getenv("NUPP_COMPILER_ROOT"), "build source root required")
     local path = root .. "/build/core-heap-services/snapshot.json"
     local text = read(path)
-    local snapshot = require("nupp.serde.internal.json.values").decode(text)
+    local snapshot = require("nupp.serde.internal.json.values").decodevalue(text)
     need(snapshot.version == 1 and snapshot.target == "aarch64-apple-darwin", "service snapshot version/target")
     local requested, listed = {}, {}
     for index, source in ipairs(paths) do
@@ -3983,7 +3984,7 @@ local function buildX64Startup(systemV: boolean): any
     local name = systemV and "linux-x64" or "win64"
     local path = root .. "/build/core-" .. name .. "-startup/snapshot.json"
     local text = read(path)
-    local snapshot = require("nupp.serde.internal.json.values").decode(text)
+    local snapshot = require("nupp.serde.internal.json.values").decodevalue(text)
     local targetTriple = systemV and "x86_64-unknown-linux-gnu" or "x86_64-pc-windows-msvc"
     need(snapshot.version == 1 and snapshot.target == targetTriple, "x64 startup snapshot version/target")
     local requested, permitted = {}, {}

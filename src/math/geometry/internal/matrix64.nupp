@@ -1,6 +1,5 @@
 @!internal
-
-const vectors = require("math.geometry.internal.vector64")
+import math.geometry.internal.vector64
 
 --- A 3 by 3 binary64 matrix, in column-major order.
 export struct Mat3
@@ -106,9 +105,9 @@ end
 --- Uses the three vectors as columns of the linear basis.
 function Mat3.basisInto(
     exclusive out: Mat3,
-    borrows x: vectors.Vec3,
-    borrows y: vectors.Vec3,
-    borrows z: vectors.Vec3
+    borrows x: vector64.Vec3,
+    borrows y: vector64.Vec3,
+    borrows z: vector64.Vec3
 ): nil
     const m = out.m
     m[0], m[1], m[2] = x.x, x.y, x.z
@@ -116,7 +115,7 @@ function Mat3.basisInto(
     m[6], m[7], m[8] = z.x, z.y, z.z
 end
 
-function Mat3.basis(borrows x: vectors.Vec3, borrows y: vectors.Vec3, borrows z: vectors.Vec3): Mat3
+function Mat3.basis(borrows x: vector64.Vec3, borrows y: vector64.Vec3, borrows z: vector64.Vec3): Mat3
     local out = Mat3()
     Mat3.basisInto(out, x, y, z)
     return out
@@ -254,9 +253,9 @@ end
 --- Uses the three vectors as columns of the linear basis.
 function Mat4.basisInto(
     exclusive out: Mat4,
-    borrows x: vectors.Vec3,
-    borrows y: vectors.Vec3,
-    borrows z: vectors.Vec3
+    borrows x: vector64.Vec3,
+    borrows y: vector64.Vec3,
+    borrows z: vector64.Vec3
 ): nil
     const m = out.m
     m[0], m[1], m[2] = x.x, x.y, x.z
@@ -265,7 +264,7 @@ function Mat4.basisInto(
     m[3], m[7], m[11], m[12], m[13], m[14], m[15] = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0
 end
 
-function Mat4.basis(borrows x: vectors.Vec3, borrows y: vectors.Vec3, borrows z: vectors.Vec3): Mat4
+function Mat4.basis(borrows x: vector64.Vec3, borrows y: vector64.Vec3, borrows z: vector64.Vec3): Mat4
     local out = Mat4()
     Mat4.basisInto(out, x, y, z)
     return out
@@ -384,7 +383,7 @@ function Mat4.tryInverse(borrows a: Mat4, tolerance: number): Mat4?
 end
 
 --- Transforms a position by an affine matrix without a perspective divide.
-function Mat4.transformPointInto(exclusive out: vectors.Vec3, borrows a: Mat4, borrows p: vectors.Vec3): nil
+function Mat4.transformPointInto(exclusive out: vector64.Vec3, borrows a: Mat4, borrows p: vector64.Vec3): nil
     const m = a.m
     out.x, out.y, out.z = m[
         0
@@ -395,29 +394,29 @@ function Mat4.transformPointInto(exclusive out: vectors.Vec3, borrows a: Mat4, b
     ] * p.z + m[12], m[1] * p.x + m[5] * p.y + m[9] * p.z + m[13], m[2] * p.x + m[6] * p.y + m[10] * p.z + m[14]
 end
 
-function Mat4.transformPoint(borrows a: Mat4, borrows p: vectors.Vec3): vectors.Vec3
-    local out = vectors.Vec3()
+function Mat4.transformPoint(borrows a: Mat4, borrows p: vector64.Vec3): vector64.Vec3
+    local out = vector64.Vec3()
     Mat4.transformPointInto(out, a, p)
     return out
 end
 
 --- Transforms a direction by the linear part of the matrix.
-function Mat4.transformDirectionInto(exclusive out: vectors.Vec3, borrows a: Mat4, borrows d: vectors.Vec3): nil
+function Mat4.transformDirectionInto(exclusive out: vector64.Vec3, borrows a: Mat4, borrows d: vector64.Vec3): nil
     const m = a.m
     out.x, out.y, out.z = m[
         0
     ] * d.x + m[4] * d.y + m[8] * d.z, m[1] * d.x + m[5] * d.y + m[9] * d.z, m[2] * d.x + m[6] * d.y + m[10] * d.z
 end
 
-function Mat4.transformDirection(borrows a: Mat4, borrows d: vectors.Vec3): vectors.Vec3
-    local out = vectors.Vec3()
+function Mat4.transformDirection(borrows a: Mat4, borrows d: vector64.Vec3): vector64.Vec3
+    local out = vector64.Vec3()
     Mat4.transformDirectionInto(out, a, d)
     return out
 end
 
 --- Applies the perspective divide explicitly. A zero or non-finite divisor,
 --- or a non-finite result, leaves the destination unchanged.
-function Mat4.tryProjectInto(exclusive out: vectors.Vec3, borrows a: Mat4, borrows p: vectors.Vec3): boolean
+function Mat4.tryProjectInto(exclusive out: vector64.Vec3, borrows a: Mat4, borrows p: vector64.Vec3): boolean
     const m = a.m
     const w = m[3] * p.x + m[7] * p.y + m[11] * p.z + m[15]
     if w == 0.0 or not finite(w) then
@@ -434,8 +433,8 @@ function Mat4.tryProjectInto(exclusive out: vectors.Vec3, borrows a: Mat4, borro
     return true
 end
 
-function Mat4.tryProject(borrows a: Mat4, borrows p: vectors.Vec3): vectors.Vec3?
-    local out = vectors.Vec3()
+function Mat4.tryProject(borrows a: Mat4, borrows p: vector64.Vec3): vector64.Vec3?
+    local out = vector64.Vec3()
     if not Mat4.tryProjectInto(out, a, p) then
         return nil
     end

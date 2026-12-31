@@ -18,36 +18,11 @@ assert(unit:run({i = 32}) == 42)
 ```
 ]]
 
-const diagnosticMod = require("nupp.compiler.diagnostic")
-const diagnosticsMod = require("nupp.compiler.diagnostics")
-const units = require("compiler.internal.units")
+import compiler.internal.units.{CompileError, Interfaces, Unit}
 
---- Bytes of a source.
-export type Span = diagnosticMod.Span
-
---- Another place that explains a diagnostic.
-export type Related = diagnosticMod.Related
-
---- One replacement a fix makes.
-export type Edit = diagnosticMod.Edit
-
---- A repair for a diagnostic.
-export type Fix = diagnosticMod.Fix
-
---- One error, warning or note.
-export type Diagnostic = diagnosticMod.Diagnostic
-
---- What a compile said, which prints as the text report.
-export type Diagnostics = diagnosticsMod.Diagnostics
-
---- The checked type of the imports a unit takes. Made by `compiler.imports`.
-export type Interfaces<I> = units.Interfaces<I>
-
---- Why no unit was made.
-export type CompileError = units.CompileError
-
---- Source that compiled: something to run, any number of times.
-export type Unit<T, I> = units.Unit<T, I>
+export compiler.internal.units.{CompileError, Interfaces, Unit}
+export nupp.compiler.diagnostic.{Diagnostic, Edit, Fix, Related, Span}
+export nupp.compiler.diagnostics.{Diagnostics}
 
 -- The checker sends each call written as one to `compiler.internal.units`. Only a
 -- call through a value gets here, and it has lost the types it was written with.

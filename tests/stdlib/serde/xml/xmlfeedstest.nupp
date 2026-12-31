@@ -1,8 +1,8 @@
 -- Feeds with namespaces on: Torznab caps and search results, RSS 2.0 with
 -- content:encoded, Atom, Media RSS and Dublin Core, as trees and as typed
 -- records. The same documents under other prefixes give the same results.
+import serde.xml
 
-local xml = require("serde.xml")
 local test = require("assert")
 local M = {}
 

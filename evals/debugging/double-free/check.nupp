@@ -1,4 +1,5 @@
-local game = require("game")
+import game
+
 local pools = require("pool")
 
 -- Two rocks a shot reaches in the same frame.

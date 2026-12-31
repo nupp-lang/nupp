@@ -1,12 +1,12 @@
-const bytecode = require("nupp.compiler.vm.corebytecode")
-const contracts = require("nupp.compiler.vm.coregraphcontracts")
-const piece = require("nupp.compiler.vm.corepiece")
-const codec = require("nupp.compiler.project.plaincodec")
-const cst = require("nupp.compiler.syntax.cst")
-const hash = require("nupp.compiler.hash")
-const escapeeffects = require("nupp.compiler.escapeeffects")
-const storeeffects = require("nupp.compiler.storeeffects")
-const types = require("nupp.compiler.types")
+import nupp.compiler.syntax.cst
+import nupp.compiler.hash
+import nupp.compiler.escapeeffects
+import nupp.compiler.storeeffects
+import nupp.compiler.types
+import nupp.compiler.vm.corebytecode
+import nupp.compiler.vm.coregraphcontracts
+import nupp.compiler.vm.corepiece
+import nupp.compiler.project.plaincodec
 
 -- Function operands name definitions before hashing. Locations and numeric
 -- ids can move when a different body gains another nested definition.
@@ -16,7 +16,7 @@ local function implementation(fn: any, keys: {string}, operands: any, recipes: {
         local name = instruction[1] as string
         local recipe = recipes[name]
         if recipe == nil then
-            recipe = bytecode.describe(name)
+            recipe = corebytecode.describe(name)
             recipes[name] = recipe
         end
         local relocation = operands[recipe.id]
@@ -35,7 +35,7 @@ local function implementation(fn: any, keys: {string}, operands: any, recipes: {
         end
     end
 
-    return hash.digest(codec.encode({instructions, fn.constants}, true))
+    return hash.digest(plaincodec.encode({instructions, fn.constants}, true))
 end
 
 -- A binding key distinguishes shadowed declarations even when they share a
@@ -96,7 +96,7 @@ local function escapeProof(summary: any): any
         }
     end
 
-    return {identity = hash.digest(codec.encode(snapshot, true)), summary = snapshot}
+    return {identity = hash.digest(plaincodec.encode(snapshot, true)), summary = snapshot}
 end
 
 -- One stored field as a layout spells it: the type it reads as, the type it
@@ -214,7 +214,7 @@ local function declarations(catalog: any, root: any, entry: integer, bindings: {
             out[#out + 1] = ","
             spell(expr, out)
         end
-        local made = hash.digest(codec.encode(out, true))
+        local made = hash.digest(plaincodec.encode(out, true))
         described[definition] = made
 
         return made
@@ -228,7 +228,7 @@ local function declarations(catalog: any, root: any, entry: integer, bindings: {
     for _, node in ipairs(writes) do
         local out: {string} = {}
         spell(node, out)
-        result[#result + 1] = hash.digest(codec.encode(out, true))
+        result[#result + 1] = hash.digest(plaincodec.encode(out, true))
     end
     table.sort(result)
 
@@ -241,12 +241,12 @@ export function describe(catalog: any, code: any, graphs: {any}): any
     local module = assert(catalog.modules[1])
     assert(#catalog.modules == 1, "a watched chunk carries one module")
     local keys: {string} = {}
-    local definitions = piece.definitionKeys(catalog)
+    local definitions = corepiece.definitionKeys(catalog)
     for index, owner in ipairs(catalog.owners) do
         keys[index] = assert(definitions[owner])
     end
     local bindings = bindingKeys(catalog, keys)
-    local operands = bytecode.functionOperands()
+    local operands = corebytecode.functionOperands()
     local recipes: {[string]: any} = {}
     local functions: {any} = {}
     -- What the chunk's top level declares is part of what it is: a lowering
@@ -261,7 +261,7 @@ export function describe(catalog: any, code: any, graphs: {any}): any
         for slot, capture in ipairs(owner.captures) do
             captures[
                 slot
-            ] = codec.encode(
+            ] = plaincodec.encode(
                 {
                     bindings[(capture.binding + 1) as integer],
                     capture.mode,
@@ -274,7 +274,7 @@ export function describe(catalog: any, code: any, graphs: {any}): any
         end
         local body = implementation(code.functions[index], keys, operands, recipes)
         if owner.id == code.entry then
-            body = hash.digest(codec.encode({body, declared}, true))
+            body = hash.digest(plaincodec.encode({body, declared}, true))
         end
         functions[index] = {
             index = owner.id,
@@ -284,7 +284,7 @@ export function describe(catalog: any, code: any, graphs: {any}): any
             declaration = owner.parent == code.entry,
             -- A body's effect is its own: a call never relies on its callee's,
             -- so a replacement may allocate or call where the old body did not.
-            signature = contracts.signatureKey(signature),
+            signature = coregraphcontracts.signatureKey(signature),
             captures = captures,
             implementation = body,
             escapeProof = owner.kind == "function" and escapeProof(owner.body.effectSummary) or nil,

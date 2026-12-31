@@ -1,5 +1,6 @@
 -- `nupp snapshot inspect`, which prints where a save's bytes go.
-local snapshot = require("nupp.snapshot")
+import nupp.snapshot
+
 local test = require("assert")
 local loader: any = require
 local json: any = loader("testjson")

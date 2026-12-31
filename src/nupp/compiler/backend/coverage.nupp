@@ -4,10 +4,9 @@ which it leaves to handler calls: an instruction whose operations it can't
 select runs its handler, written in portable code, and compiled code goes on
 after it. A new processor needs only what a handler call itself is made of.
 ]]
-
-const {type Backend} = require("nupp.compiler.backend.backend")
-const family = require("nupp.compiler.backend.family")
-const ir = require("nupp.compiler.backend.ir")
+import nupp.compiler.backend.family
+import nupp.compiler.backend.ir
+import nupp.compiler.backend.backend.{Backend}
 
 --- What a record's `select` holds for a family it leaves to handler calls.
 export function handlerCall(_: any, _: any): nil

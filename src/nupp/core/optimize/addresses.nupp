@@ -6,11 +6,10 @@ next to each other or not to meet. Any other two may meet.
 
 Distances are taken as addresses are added, wrapping at 64 bits.
 ]]
-
-const flat = require("nupp.compiler.vm.graphflat")
-const literal = require("nupp.compiler.backend.literal")
-const words = require("nupp.core.optimize.words")
-const {type Graph} = require("nupp.compiler.vm.graphflat")
+import nupp.compiler.backend.literal
+import nupp.core.optimize.words
+import nupp.compiler.vm.graphflat
+import nupp.compiler.vm.graphflat.{Graph}
 
 const WORD = 8
 
@@ -41,14 +40,14 @@ local add: function(Graph, Terms, integer, integer, integer): nil
 -- Adds the operands of instruction `sum` to `terms`, `times` each, the second
 -- times `sign` too.
 local function addBoth(g: Graph, terms: Terms, sum: integer, times: integer, sign: integer, depth: integer): nil
-    add(g, terms, flat.argument(g, sum, 1) as integer, times, depth - 1)
-    add(g, terms, flat.argument(g, sum, 2) as integer, literal.multiply(times, sign), depth - 1)
+    add(g, terms, graphflat.argument(g, sum, 1) as integer, times, depth - 1)
+    add(g, terms, graphflat.argument(g, sum, 2) as integer, literal.multiply(times, sign), depth - 1)
 end
 
 -- Adds the product instruction `product` gives to `terms`, where one of its
 -- operands is a constant. Answers whether it is.
 local function addProduct(g: Graph, terms: Terms, product: integer, times: integer, depth: integer): boolean
-    local left, right = flat.argument(g, product, 1) as integer, flat.argument(g, product, 2) as integer
+    local left, right = graphflat.argument(g, product, 1) as integer, graphflat.argument(g, product, 2) as integer
     local by = words.known(g, right)
     if by == nil then
         left, by = right, words.known(g, left)
@@ -78,10 +77,16 @@ add = function(g: Graph, terms: Terms, id: integer, times: integer, depth: integ
             yield nil
         end
         case "IShl" -> do
-            local by = words.known(g, flat.argument(g, definition, 2) as integer)
+            local by = words.known(g, graphflat.argument(g, definition, 2) as integer)
             whole = by ~= nil
             if by ~= nil then
-                add(g, terms, flat.argument(g, definition, 1) as integer, times << ((by as integer) & 63), depth - 1)
+                add(
+                    g,
+                    terms,
+                    graphflat.argument(g, definition, 1) as integer,
+                    times << ((by as integer) & 63),
+                    depth - 1
+                )
             end
             yield nil
         end
@@ -123,7 +128,7 @@ end
 --- place in memory.
 export function of(g: Graph, id: integer): Access?
     local function operand(index: integer): integer
-        return flat.argument(g, id, index) as integer
+        return graphflat.argument(g, id, index) as integer
     end
 
     return switch g.operations[id] do

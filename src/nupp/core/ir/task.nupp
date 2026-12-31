@@ -6,12 +6,12 @@ operation it is at. A call leaves the frame at the call's operation, which says 
 results go and which edge an error takes, so nothing of a call is on the host's own stack
 and a task can be kept, looked at or dropped between any two operations.
 ]]
-local admit = require("nupp.core.ir.admit")
-local graphs = require("nupp.core.ir.graph")
-local modules = require("nupp.core.ir.module")
-local objects = require("nupp.core.ir.objects")
-local units = require("nupp.core.ir.unit")
-local view = require("nupp.core.ir.view")
+import nupp.core.ir.admit
+import nupp.core.ir.objects
+import nupp.core.ir.view
+import nupp.core.ir.graph
+import nupp.core.ir.module
+import nupp.core.ir.unit
 
 --- A function of the host: it is given what the call passes and gives what the call
 --- takes. It raises what the call raises, as a value of the interpreter or the text of
@@ -20,8 +20,8 @@ export type HostFunction = function(task: any, arguments: {any}): {any}
 
 --- A module that runs.
 export record Program
-    module: modules.Module
-    types: modules.Types
+    module: module.Module
+    types: module.Types
 
     --- The functions that are ready to run, and those by name that were asked for.
     admitted: admit.Admitted
@@ -163,7 +163,7 @@ export function shapeOf(program: Program, number: integer): objects.Shape
             owned[#owned + 1] = field.id
         end
     end
-    local elements: graphs.Holding = row.holds
+    local elements: graph.Holding = row.holds
     if row.kind == "pack" or row.kind == "function" then
         elements = "own"
     elseif row.kind ~= "list" and row.kind ~= "cell" then
@@ -175,7 +175,7 @@ export function shapeOf(program: Program, number: integer): objects.Shape
         ids = ids,
         owned = owned,
         elements = elements,
-        drop = (program.methods[number] or {})[units.DROP]
+        drop = (program.methods[number] or {})[unit.DROP]
     )
     program.shapes[number] = shape
 
@@ -186,7 +186,7 @@ end
 export function typeNamed(program: Program, kind: string): integer
     local known = program.named[kind]
     if known == nil then
-        known = modules.typeNamed(program.module, kind)
+        known = module.typeNamed(program.module, kind)
         program.named[kind] = known
     end
 

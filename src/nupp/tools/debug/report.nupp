@@ -138,71 +138,71 @@ local record Cursor
     bytes: string
     at: integer
     last: integer
+end
 
-    function word(self): integer
-        if self.at + WORD - 1 > self.last then
-            error("it ends inside a record", 0)
-        end
-        local value: integer = 0
-        for index = WORD - 1, 0, -1 do
-            value = value << 8 | self.bytes:byte(self.at + index)
-        end
-        self.at = (self.at + WORD) as integer
+function Cursor.word(self): integer
+    if self.at + WORD - 1 > self.last then
+        error("it ends inside a record", 0)
+    end
+    local value: integer = 0
+    for index = WORD - 1, 0, -1 do
+        value = value << 8 | self.bytes:byte(self.at + index)
+    end
+    self.at = (self.at + WORD) as integer
 
-        return value
+    return value
+end
+
+-- A count of things of at least `bytes` each.
+function Cursor.count(self, bytes: integer): integer
+    local value = self:word()
+    if value < 0 or value > (self.last - self.at + 1) // bytes then
+        error("it names more than it holds", 0)
     end
 
-    -- A count of things of at least `bytes` each.
-    function count(self, bytes: integer): integer
-        local value = self:word()
-        if value < 0 or value > (self.last - self.at + 1) // bytes then
-            error("it names more than it holds", 0)
-        end
+    return value
+end
 
-        return value
+function Cursor.text(self): string
+    local size = self:count(1)
+    local text = self.bytes:sub(self.at, self.at + size - 1)
+    local padded = (size + WORD - 1) // WORD * WORD
+    if self.at + padded - 1 > self.last then
+        error("a string runs past its record", 0)
+    end
+    self.at = (self.at + padded) as integer
+
+    return text
+end
+
+function Cursor.value(self): Value
+    local state = self:word()
+    if state == STATE_TEXT then
+        return {kind = "text", value = self:text()}
+    end
+    local word = self:word()
+    if state == STATE_WITHHELD then
+        return {kind = "withheld"}
+    elseif state == STATE_UNAVAILABLE then
+        return {kind = "unavailable"}
+    elseif state == STATE_INTEGER then
+        return {kind = "integer", value = word}
+    elseif state == STATE_FLOAT then
+        return {kind = "number", value = floatOf(word)}
+    elseif state ~= STATE_VALUE then
+        error("a value has no kind this reader knows", 0)
+    end
+    local answer: Value = switch word >> TAG_SHIFT & TAG_MASK do
+        case NIL -> {kind = "nil"}
+        case FALSE -> {kind = "boolean", value = false}
+        case TRUE -> {kind = "boolean", value = true}
+        case FUNCTION, REFERENCE -> {kind = "object", object = word}
+        -- Its payload is signed.
+        case IMMEDIATE -> {kind = "integer", value = ((word & PAYLOAD) ~ PAYLOAD_SIGN) - PAYLOAD_SIGN}
+        else -> {kind = "number", value = floatOf(word)}
     end
 
-    function text(self): string
-        local size = self:count(1)
-        local text = self.bytes:sub(self.at, self.at + size - 1)
-        local padded = (size + WORD - 1) // WORD * WORD
-        if self.at + padded - 1 > self.last then
-            error("a string runs past its record", 0)
-        end
-        self.at = (self.at + padded) as integer
-
-        return text
-    end
-
-    function value(self): Value
-        local state = self:word()
-        if state == STATE_TEXT then
-            return {kind = "text", value = self:text()}
-        end
-        local word = self:word()
-        if state == STATE_WITHHELD then
-            return {kind = "withheld"}
-        elseif state == STATE_UNAVAILABLE then
-            return {kind = "unavailable"}
-        elseif state == STATE_INTEGER then
-            return {kind = "integer", value = word}
-        elseif state == STATE_FLOAT then
-            return {kind = "number", value = floatOf(word)}
-        elseif state ~= STATE_VALUE then
-            error("a value has no kind this reader knows", 0)
-        end
-        local answer: Value = switch word >> TAG_SHIFT & TAG_MASK do
-            case NIL -> {kind = "nil"}
-            case FALSE -> {kind = "boolean", value = false}
-            case TRUE -> {kind = "boolean", value = true}
-            case FUNCTION, REFERENCE -> {kind = "object", object = word}
-            -- Its payload is signed.
-            case IMMEDIATE -> {kind = "integer", value = ((word & PAYLOAD) ~ PAYLOAD_SIGN) - PAYLOAD_SIGN}
-            else -> {kind = "number", value = floatOf(word)}
-        end
-
-        return answer
-    end
+    return answer
 end
 
 local function frame(c: Cursor): Frame

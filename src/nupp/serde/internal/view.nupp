@@ -6,90 +6,128 @@ local bridge = require("nupp.serde.internal.documentcodec")
 
 -- Views retain a copyable owner. Reads observe its current state; snapshots
 -- reconstruct an independent value through the same explicit binding.
+
+--- A bound value presented as a document, without building the tree.
+---
+--- A codec reads the current value through the binding each time, so a view
+--- follows changes to its owner. `snapshot()` reconstructs a detached copy,
+--- and `document()` materializes the tree when one is wanted.
+---
+--- ```nupp
+--- local document = serde.document
+--- local json = serde.json
+--- local record Counter
+---     count: integer
+--- end
+--- local counters = serde.binding(Counter)
+--- local owner = Counter(count = 1)
+--- local live = document.view(counters, owner)
+--- local frozen = live:snapshot()
+--- owner.count = 2
+--- local views = document.viewadapter(counters)
+--- assert(json.encodedocument(views, live) == [[{"count":2}]])
+--- assert(json.encodedocument(views, frozen) == [[{"count":1}]])
+--- ```
 export record View<T is own.Copyable>
     --- The binding the view reads its value through.
     @readonly binding: core.Binding<T>
 
     @private @readonly value: T
     @private @readonly source: core.Context?
+end
 
-    --- Returns the context the view carries.
-    ---
-    --- A view made by [](serde.document.view) carries the context it was
-    --- given, and a decoded view the context it was read under.
-    --- @return the context, or nil when the view has none
-    function context(self): core.Context?
-        return self.source
-    end
+--- Returns the context the view carries.
+---
+--- A view made by [](serde.document.view) carries the context it was
+--- given, and a decoded view the context it was read under.
+--- @return the context, or nil when the view has none
+function View.context(self): core.Context?
+    return self.source
+end
 
-    --- Builds the document tree of the value's current state.
-    --- @return the document, carrying the view's context
-    function document(self): documents.Document
-        return bridge.fromBinding(self.binding, self.value, self.source)
-    end
+--- Builds the document tree of the value's current state.
+--- @return the document, carrying the view's context
+function View.document(self): documents.Document
+    return bridge.fromBinding(self.binding, self.value, self.source)
+end
 
-    --- Returns a view of an independent copy of the value.
-    ---
-    --- The copy is reconstructed from the value's document through the
-    --- binding, so later changes to the original do not reach it.
-    --- @return the detached view, with the same binding and context
-    --- @raises serde.Error when the binding cannot construct a value from
-    ---     the document it wrote
-    function snapshot(self): View<T>
-        return View<T>(binding = self.binding, value = bridge.into(self.binding, self:document()), source = self.source)
-    end
+--- Returns a view of an independent copy of the value.
+---
+--- The copy is reconstructed from the value's document through the
+--- binding, so later changes to the original do not reach it.
+--- @return the detached view, with the same binding and context
+--- @raises serde.Error when the binding cannot construct a value from
+---     the document it wrote
+function View.snapshot(self): View<T>
+    return View<T>(binding = self.binding, value = bridge.into(self.binding, self:document()), source = self.source)
 end
 
 local record Contents<T is own.Copyable, M is core.Member> is core.Adapter<View<T>, M>
     @readonly binding: core.Binding<T>
     @readonly original: core.Adapter<T, M>
-    function describe(self, direction: core.Direction): core.Description<M>
-        return self.original:describe(direction)
-    end
-
-    function write(self, borrows value: View<T>, exclusive writer: core.Writer<M>): nil
-        assert2(value.binding == self.binding, "typed document belongs to another binding")
-        self.original:write(value.value, writer)
-    end
-
-    function read(self, exclusive reader: core.Reader<M>): View<T>
-        return View<T>(binding = self.binding, value = self.original:read(reader), source = reader:context())
-    end
 end
+
+function Contents.describe(self, direction: core.Direction): core.Description<M>
+    return self.original:describe(direction)
+end
+
+function Contents.write(self, borrows value: View<T>, exclusive writer: core.Writer<M>): nil
+    assert2(value.binding == self.binding, "typed document belongs to another binding")
+    self.original:write(value.value, writer)
+end
+
+function Contents.read(self, exclusive reader: core.Reader<M>): View<T>
+    return View<T>(binding = self.binding, value = self.original:read(reader), source = reader:context())
+end
+
 local record Select<T is own.Copyable> is core.Consumer<T, nil, nil>
     @readonly binding: core.Binding<T>
     result: core.Binding<View<T>>?
-    function apply<M is core.Member>(self, adapter: core.Adapter<T, M>, borrows state: nil): nil
-        self.result = core.Bound<View<T>, M>(adapter = Contents<T, M>(binding = self.binding, original = adapter))
-    end
 end
+
+function Select.apply<M is core.Member>(self, adapter: core.Adapter<T, M>, borrows state: nil): nil
+    self.result = core.Bound<View<T>, M>(adapter = Contents<T, M>(binding = self.binding, original = adapter))
+end
+
 local record Adapter<T is own.Copyable> is core.DocumentAdapter<View<T>>
     @readonly binding: core.Binding<T>
     @readonly selected: core.Binding<View<T>>
-    function context(self, borrows document: View<T>): core.Context?
-        assert2(document.binding == self.binding, "typed document belongs to another binding")
-        return document:context()
-    end
-
-    function contents(self): core.Binding<View<T>>
-        return self.selected
-    end
-
-    function readcontents(self, exclusive reader: core.DocumentReader): View<T>
-        local source = reader:context()
-        local logical = documents.documentAdapter():readcontents(reader)
-        return View<T>(binding = self.binding, value = bridge.into(self.binding, logical), source = source)
-    end
-
-    function discard(self, takes value: View<T>): nil
-        local _copy = @unsafe own.release(value)
-    end
 end
-export function of<T is own.Copyable>(binding: core.Binding<T>, value: T, context: core.Context?): View<T>
+
+function Adapter.context(self, borrows document: View<T>): core.Context?
+    assert2(document.binding == self.binding, "typed document belongs to another binding")
+    return document:context()
+end
+
+function Adapter.contents(self): core.Binding<View<T>>
+    return self.selected
+end
+
+function Adapter.readcontents(self, exclusive reader: core.DocumentReader): View<T>
+    local source = reader:context()
+    local logical = documents.adapter():readcontents(reader)
+    return View<T>(binding = self.binding, value = bridge.into(self.binding, logical), source = source)
+end
+
+function Adapter.discard(self, takes value: View<T>): nil
+    local _copy = @unsafe own.release(value)
+end
+
+--- Presents a Copyable value as a [](View).
+---
+--- @param binding the value's binding
+--- @param value the value, which the view keeps
+--- @param context the context to attach, or nil
+--- @return the view
+export function view<T is own.Copyable>(binding: core.Binding<T>, value: T, context: core.Context?): View<T>
     return View<T>(binding = binding, value = value, source = context)
 end
 
-export function adapter<T is own.Copyable>(binding: core.Binding<T>): core.DocumentAdapter<View<T>>
+--- Returns the document adapter for views of one binding.
+---
+--- @param binding the binding the views were made with
+--- @return the adapter
+export function viewadapter<T is own.Copyable>(binding: core.Binding<T>): core.DocumentAdapter<View<T>>
     local select = Select<T>(binding = binding)
     binding:accept(select, nil)
     return Adapter<T>(binding = binding, selected = assert2(select.result))

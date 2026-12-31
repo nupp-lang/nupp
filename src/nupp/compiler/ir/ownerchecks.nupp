@@ -3,8 +3,7 @@ Whether a store that keeps what it stores first asks if the two objects would th
 each other, which nothing would free (`owner.check`). The types answer most of it: a
 value of a type that nothing leads back from needs no question.
 ]]
-
-const {type Types} = require("nupp.core.ir.graph")
+import nupp.core.ir.graph.{Types}
 
 -- Whether stores ask.
 local asks: boolean = os.getenv("NUPP_IR_OWNER_CHECKS") == "1"

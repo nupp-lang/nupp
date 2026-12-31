@@ -1,2 +1,3 @@
-local exported = require("tests.fixtures.deriveexported")
-print(exported.show())
+import tests.fixtures.deriveexported
+
+print(deriveexported.show())

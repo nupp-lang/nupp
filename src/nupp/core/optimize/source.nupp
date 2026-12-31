@@ -2,10 +2,9 @@
 A function's bytecode as nupp.core.optimize.construct takes it, from the 16-byte
 instructions the runtime has: what each instruction is and its operands.
 ]]
-
-const encoding = require("nupp.core.optimize.encoding")
-local bytecode = require("nupp.compiler.vm.corebytecode")
-const {type Flow, type Instruction} = require("nupp.core.optimize.construct")
+import nupp.core.optimize.encoding
+import nupp.compiler.vm.corebytecode
+import nupp.core.optimize.construct.{Flow, Instruction}
 
 const WORD = 8
 const BYTE_BITS = 8
@@ -24,7 +23,7 @@ local type Described = {
 }
 
 local function described(name: string): Described
-    local known = bytecode.describe(name)
+    local known = corebytecode.describe(name)
     local jump: integer? = nil
     for index, field in ipairs(known.fields as {any}) do
         if field.class == "j" and jump == nil then
@@ -37,7 +36,7 @@ end
 
 local byId: {[integer]: Described} = {}
 local byName: {[string]: Described} = {}
-for _, ids in ipairs({bytecode.opcodeIds(), bytecode.coreOnly(), bytecode.typedIds()}) do
+for _, ids in ipairs({corebytecode.opcodeIds(), corebytecode.coreOnly(), corebytecode.typedIds()}) do
     for name, id in pairs(ids) do
         local found = described(name)
         byId[id], byName[name] = found, found

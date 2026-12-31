@@ -1,7 +1,6 @@
 -- Selects the manifest root while leaving file arguments relative to the caller.
-
-const fs = require("nupp.compiler.fs")
-const packagemanifest = require("nupp.compiler.packagemanifest")
+import nupp.compiler.fs
+import nupp.compiler.packagemanifest
 
 --- Selects the nearest manifest above the working directory. An explicit root
 --- uses exactly the named directory, including one without a manifest.

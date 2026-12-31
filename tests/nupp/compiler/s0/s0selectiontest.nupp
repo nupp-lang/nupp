@@ -1,23 +1,22 @@
 -- The owned backend's instruction selection, and the forms it refuses
 -- (nupp.compiler.backend.arm64.select).
+import nupp.compiler.backend.reader
+import nupp.compiler.backend.ir
+import nupp.compiler.backend.allocate
+import nupp.compiler.backend.arm64.link
+import nupp.compiler.backend.arm64.select
+import nupp.compiler.backend.arm64
 
-local reader = require("nupp.compiler.backend.reader")
-local ir = require("nupp.compiler.backend.ir")
-local allocate = require("nupp.compiler.backend.allocate")
-local selector = require("nupp.compiler.backend.arm64.select")
-local arm = require("nupp.compiler.backend.arm64.encode")
-local link = require("nupp.compiler.backend.arm64.link")
-
-local function compile(text: string, spill: boolean): selector.Code
+local function compile(text: string, spill: boolean): select.Code
     local f = reader.read(text)[1]
-    local target = selector.target()
+    local target = select.target()
     if spill then
         target.integerRegisters, target.floatRegisters = {}, {}
     end
 
     local ok, result = xpcall(
         function(): any
-            return selector.run(f, allocate.run(f, target))
+            return select.run(f, allocate.run(f, target))
         end,
         debug.traceback
     )
@@ -26,7 +25,7 @@ local function compile(text: string, spill: boolean): selector.Code
         error(result)
     end
 
-    return result as selector.Code
+    return result as select.Code
 end
 
 export function cases(): string
@@ -40,8 +39,8 @@ block0(v0: i64, v1: i64):
     for _, spill in ipairs({false, true}) do
         local code = compile(leaf, spill)
         -- A leaf keeps LR in place: nothing saves it.
-        assert(code.frameBytes % 16 == 0 and code.words[1] ~= arm.str(8, 30, 23, 0))
-        assert(code.words[#code.words] == arm.ret(30))
+        assert(code.frameBytes % 16 == 0 and code.words[1] ~= arm64.encode.str(8, 30, 23, 0))
+        assert(code.words[#code.words] == arm64.encode.ret(30))
         assert(code.opCounts[ir.opcode("iadd")] == 1 and code.opCounts[ir.opcode("return")] == 1)
         assert(#code.fixupWord == 0)
     end
@@ -148,10 +147,12 @@ block0(v0: i64, v1: i64, v2: i64, v3: i64):
     local chosen: integer = 0
     for _, word in ipairs(both.words) do
         -- cmp xn, xm or cmp wn, #0; csel xd, xn, xm, lo; cset.
-        if word & 0xffe0fc1f == arm.cmp_reg(64, 0, 0) or word & 0xfffffc1f == arm.cmp_imm(32, 0, 0, 0) then
+        if word & 0xffe0fc1f == arm64.encode.cmp_reg(64, 0, 0)
+            or word & 0xfffffc1f == arm64.encode.cmp_imm(32, 0, 0, 0)
+        then
             compares = compares + 1
         end
-        if word & 0xffe0fc00 == arm.csel(64, 0, 0, 0, 3) then
+        if word & 0xffe0fc00 == arm64.encode.csel(64, 0, 0, 0, 3) then
             chosen = chosen + 1
         end
         assert(word & 0x7fff0fe0 ~= 0x1a9f07e0, "S0 select: a comparison only selects read is made a value")
@@ -190,8 +191,8 @@ block0(v0: i64, v1: i64, v2: i64):
     local offsets: {integer} = {}
     for _, word in ipairs(indexed.words) do
         local form = word & ~((0xfff << 10) | 0x3ff)
-        if form == arm.str(8, 0, 0, 0) or form == arm.ldr(8, 0, 0, 0) then
-            offsets[#offsets + 1] = ((word >> 10) & 0xfff) * 8 * (form == arm.str(8, 0, 0, 0) and -1 or 1)
+        if form == arm64.encode.str(8, 0, 0, 0) or form == arm64.encode.ldr(8, 0, 0, 0) then
+            offsets[#offsets + 1] = ((word >> 10) & 0xfff) * 8 * (form == arm64.encode.str(8, 0, 0, 0) and -1 or 1)
         end
     end
     assert(
@@ -260,7 +261,7 @@ block0(v0: i64):
         ):format(mask)
         local selected = compile(text, false)
         local found = false
-        local expected = arm.and_imm(64, 0, 0, n[p], r[p], imms[p]) & 0xfffffc00
+        local expected = arm64.encode.and_imm(64, 0, 0, n[p], r[p], imms[p]) & 0xfffffc00
         for _, word in ipairs(selected.words) do
             if (word & 0xfffffc00) == expected then
                 found = true
@@ -307,14 +308,15 @@ block3():
         local loaded: integer = 0
         for at, word in ipairs(framed.words) do
             local form = word & ~(0xfff << 10)
-            local store = form == arm.str(8, reg, 16, 0)
-            if store or form == arm.ldr(8, reg, 16, 0) then
-                local expected = store and arm.str(8, reg, 16, offset & 4095) or arm.ldr(8, reg, 16, offset & 4095)
+            local store = form == arm64.encode.str(8, reg, 16, 0)
+            if store or form == arm64.encode.ldr(8, reg, 16, 0) then
+                local expected = store and arm64.encode.str(8, reg, 16, offset & 4095)
+                    or arm64.encode.ldr(8, reg, 16, offset & 4095)
                 assert(word == expected, "S0 select: a preserved register's word in a large frame")
                 assert(
-                    framed.words[at - 2] == arm.str(8, 16, 23, 8)
-                    and framed.words[at - 1] == arm.add_imm(64, 16, 23, offset >> 12, 1)
-                    and framed.words[at + 1] == arm.ldr(8, 16, 23, 8),
+                    framed.words[at - 2] == arm64.encode.str(8, 16, 23, 8)
+                    and framed.words[at - 1] == arm64.encode.add_imm(64, 16, 23, offset >> 12, 1)
+                    and framed.words[at + 1] == arm64.encode.ldr(8, 16, 23, 8),
                     "S0 select: the address of a preserved register's word"
                 )
                 stored = stored + (store and 1 or 0)
@@ -360,13 +362,16 @@ block2(v11: v128):
         return found
     end
 
-    assert(count(0xffe0fc00, arm.add_2d(0, 0, 0)) == 2, "S0 select: add.2d for each vbin")
-    assert(count(0xffe0fc00, arm.ldr_q_reg(0, 0, 0)) == 1, "S0 select: a vector load at a register offset")
-    assert(count(0xffc00000, arm.ldr_q(0, 0, 0)) == 1, "S0 select: a vector load at an immediate offset")
-    assert(count(0xffffffe0, arm.movi_zero(0)) == 1, "S0 select: a zero vector")
-    assert(count(0xfffffc1f, arm.addp_d(31, 0)) == 1, "S0 select: the lanes summed in the float scratch")
-    assert(count(0xffffffe0, arm.fmov_to_int(64, 0, 31)) == 1, "S0 select: the sum moved to its integer register")
-    assert(count(0xfffffc00, arm.fmov(64, 0, 0)) == 0, "S0 select: a scalar move of a vector")
+    assert(count(0xffe0fc00, arm64.encode.add_2d(0, 0, 0)) == 2, "S0 select: add.2d for each vbin")
+    assert(count(0xffe0fc00, arm64.encode.ldr_q_reg(0, 0, 0)) == 1, "S0 select: a vector load at a register offset")
+    assert(count(0xffc00000, arm64.encode.ldr_q(0, 0, 0)) == 1, "S0 select: a vector load at an immediate offset")
+    assert(count(0xffffffe0, arm64.encode.movi_zero(0)) == 1, "S0 select: a zero vector")
+    assert(count(0xfffffc1f, arm64.encode.addp_d(31, 0)) == 1, "S0 select: the lanes summed in the float scratch")
+    assert(
+        count(0xffffffe0, arm64.encode.fmov_to_int(64, 0, 31)) == 1,
+        "S0 select: the sum moved to its integer register"
+    )
+    assert(count(0xfffffc00, arm64.encode.fmov(64, 0, 0)) == 0, "S0 select: a scalar move of a vector")
     for op = ir.OP_VLOAD, ir.OP_VREDUCE do
         assert(wide.opCounts[op] > 0 and wide.opWords[op] > 0)
     end
@@ -390,12 +395,23 @@ block2(v9: v128):
 ]],
         false
     )
-    assert(count(0xffe0fc00, arm.mov_16b(0, 0)) == 3, "S0 select: a vector swap")
-    assert(count(0xfffffc00, arm.fmov(64, 0, 0)) == 0, "S0 select: a scalar move of a vector")
+    assert(count(0xffe0fc00, arm64.encode.mov_16b(0, 0)) == 3, "S0 select: a vector swap")
+    assert(count(0xfffffc00, arm64.encode.fmov(64, 0, 0)) == 0, "S0 select: a scalar move of a vector")
     -- Every operator of both shapes, made of loads and of scalars, and stored.
     for shape, forms in pairs({
-        i64x2 = {add = arm.add_2d, sub = arm.sub_2d, ["and"] = arm.and_16b, ["or"] = arm.orr_16b, xor = arm.eor_16b},
-        f64x2 = {add = arm.fadd_2d, sub = arm.fsub_2d, mul = arm.fmul_2d, div = arm.fdiv_2d}
+        i64x2 = {
+            add = arm64.encode.add_2d,
+            sub = arm64.encode.sub_2d,
+            ["and"] = arm64.encode.and_16b,
+            ["or"] = arm64.encode.orr_16b,
+            xor = arm64.encode.eor_16b
+        },
+        f64x2 = {
+            add = arm64.encode.fadd_2d,
+            sub = arm64.encode.fsub_2d,
+            mul = arm64.encode.fmul_2d,
+            div = arm64.encode.fdiv_2d
+        }
     }) do
         local lane = shape:sub(1, 3)
         for operator, encode in pairs(forms) do
@@ -415,9 +431,9 @@ block0(v0: i64, v1: %s, v2: %s):
                 false
             )
             assert(count(0xffe0fc00, encode(0, 0, 0)) == 1, "S0 select: " .. shape .. " " .. operator)
-            assert(count(0xffc00000, arm.str_q(0, 0, 0)) == 1, "S0 select: a vector store")
-            local joins = lane == "f64" and count(0xffe0fc00, arm.zip1_2d(0, 0, 0))
-                or count(0xfffffc00, arm.ins_high(0, 0))
+            assert(count(0xffc00000, arm64.encode.str_q(0, 0, 0)) == 1, "S0 select: a vector store")
+            local joins = lane == "f64" and count(0xffe0fc00, arm64.encode.zip1_2d(0, 0, 0))
+                or count(0xfffffc00, arm64.encode.ins_high(0, 0))
             assert(joins == 1, "S0 select: a vector of two scalars")
         end
     end
@@ -426,10 +442,10 @@ block0(v0: i64, v1: %s, v2: %s):
     assert(not pcall(compile, vectors, true))
     assert(not pcall(compile, (vectors:gsub("vsplat.i64x2 0", "vsplat.i64x2 1")), false))
     local smuggled = reader.read(vectors)[1]
-    local target = selector.target()
+    local target = select.target()
     local allocation = allocate.run(smuggled, target)
     smuggled.op[5] = ir.opcode("fadd")
-    assert(not pcall(selector.run, smuggled, allocation))
+    assert(not pcall(select.run, smuggled, allocation))
 
     return "selector entry, spill, cycle, indirect-call, derived-stack refusal, large-frame and vector cases passed"
 end
@@ -475,7 +491,7 @@ export function branchesAcrossALargeFunction(): string
         ):rep(40) .. "    jump block2(v1)\nblock2(v3: i64):\n    return v3\n}\n"
     for _, reach in ipairs({1000, 100}) do
         local f = reader.read(text)[1]
-        local words = selector.run(f, allocate.run(f, selector.target()), false, nil, reach).words
+        local words = select.run(f, allocate.run(f, select.target()), false, nil, reach).words
         assert(#words > 100 and #words < 1000, "S0 select: a function between the two")
         local found = 0
         for at, word in ipairs(words) do

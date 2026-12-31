@@ -1,6 +1,5 @@
 -- Scalar register and stack locations shared by the x64 emitters.
-
-local ir = require("nupp.compiler.backend.ir")
+import nupp.compiler.backend.ir
 
 const WORD_BYTES = 8
 const FLOAT_FIRST = 65

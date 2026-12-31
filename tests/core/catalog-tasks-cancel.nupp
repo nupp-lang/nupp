@@ -8,14 +8,14 @@ local cleaned: {string} = {}
 
 local record Guard
     name: string
+end
 
-    constructor(self, name: string): affine(Guard, Guard.destroy)
-        self.name = name
-    end
+function Guard.constructor(self, name: string): affine(Guard, Guard.destroy)
+    self.name = name
+end
 
-    function destroy(takes self): nil
-        cleaned[#cleaned + 1] = self.name
-    end
+function Guard.destroy(takes self): nil
+    cleaned[#cleaned + 1] = self.name
 end
 
 -- A generator in a scheduled task: its sleeps park the task, and its

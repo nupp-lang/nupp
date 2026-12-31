@@ -8,14 +8,13 @@ names them and kept for the life of the process, so a property costs its
 decoding once. Names match loosely, as UAX #44 asks: case, spaces,
 underscores and hyphens are ignored, and a leading `is` may be dropped.
 ]]
-
-const data = require("regex.internal.unicodedata")
-const sets = require("regex.internal.sets")
-const {type Ranges} = require("regex.internal.sets")
+import regex.internal.sets
+import regex.internal.unicodedata
+import regex.internal.sets.{Ranges}
 
 const digits: {[integer]: integer} = {}
-for index = 1, #data.ALPHABET do
-    digits[string.byte(data.ALPHABET, index)] = index - 1
+for index = 1, #unicodedata.ALPHABET do
+    digits[string.byte(unicodedata.ALPHABET, index)] = index - 1
 end
 
 const decoded: {[string]: Ranges} = {}
@@ -88,7 +87,7 @@ const GROUPS: {
 const groups: {[string]: Ranges} = {}
 
 local function categoryset(short: string): Ranges
-    if leaf = data.CATEGORIES[short] then
+    if leaf = unicodedata.CATEGORIES[short] then
         return decode(leaf)
     end
     if cached = groups[short] then
@@ -96,7 +95,7 @@ local function categoryset(short: string): Ranges
     end
     local out: Ranges = {}
     for _, member in ipairs(GROUPS[short] ?? {}) do
-        out = sets.union(out, decode(data.CATEGORIES[member] ?? ""))
+        out = sets.union(out, decode(unicodedata.CATEGORIES[member] ?? ""))
     end
     groups[short] = out
 
@@ -121,7 +120,7 @@ export function category(name: string): Ranges?
     if found = special(value) then
         return found
     end
-    if short = data.CATEGORYALIASES[value] then
+    if short = unicodedata.CATEGORYALIASES[value] then
         return categoryset(short)
     end
     if #value > 2 and string.sub(value, 1, 2) == "is" then
@@ -134,8 +133,8 @@ end
 --- The scalars whose Script is the one a loose name spells, or nil.
 export function script(name: string): Ranges?
     local value = loose(name)
-    if long = data.SCRIPTALIASES[value] then
-        return decode(data.SCRIPTS[long] ?? "")
+    if long = unicodedata.SCRIPTALIASES[value] then
+        return decode(unicodedata.SCRIPTS[long] ?? "")
     end
     if #value > 2 and string.sub(value, 1, 2) == "is" then
         return script(string.sub(value, 3))
@@ -149,7 +148,7 @@ const extensions: {[string]: Ranges} = {}
 --- The scalars whose Script_Extensions include the named script, or nil.
 export function scriptextension(name: string): Ranges?
     local value = loose(name)
-    local long = data.SCRIPTALIASES[value]
+    local long = unicodedata.SCRIPTALIASES[value]
     if long == nil then
         if #value > 2 and string.sub(value, 1, 2) == "is" then
             return scriptextension(string.sub(value, 3))
@@ -159,8 +158,8 @@ export function scriptextension(name: string): Ranges?
     if cached = extensions[long] then
         return cached
     end
-    local base = sets.subtract(decode(data.SCRIPTS[long] ?? ""), decode(data.SCRIPTLISTED))
-    local extra = data.SCRIPTEXTRAS[long]
+    local base = sets.subtract(decode(unicodedata.SCRIPTS[long] ?? ""), decode(unicodedata.SCRIPTLISTED))
+    local extra = unicodedata.SCRIPTEXTRAS[long]
     local out = extra and sets.union(base, decode(extra)) or base
     extensions[long] = out
 
@@ -170,8 +169,8 @@ end
 --- The binary property a loose name spells, or nil.
 export function property(name: string): Ranges?
     local value = loose(name)
-    if long = data.PROPERTYALIASES[value] then
-        return decode(data.PROPERTIES[long] ?? "")
+    if long = unicodedata.PROPERTYALIASES[value] then
+        return decode(unicodedata.PROPERTIES[long] ?? "")
     end
     if #value > 2 and string.sub(value, 1, 2) == "is" then
         return property(string.sub(value, 3))
@@ -199,11 +198,11 @@ local function breakvalue(long: string, value: string): Ranges?
     local values: {[string]: string}
     local aliases: {[string]: string}
     if long == "Grapheme_Cluster_Break" then
-        values, aliases = data.GRAPHEMECLUSTERBREAK, data.GRAPHEMECLUSTERBREAKALIASES
+        values, aliases = unicodedata.GRAPHEMECLUSTERBREAK, unicodedata.GRAPHEMECLUSTERBREAKALIASES
     elseif long == "Word_Break" then
-        values, aliases = data.WORDBREAK, data.WORDBREAKALIASES
+        values, aliases = unicodedata.WORDBREAK, unicodedata.WORDBREAKALIASES
     else
-        values, aliases = data.SENTENCEBREAK, data.SENTENCEBREAKALIASES
+        values, aliases = unicodedata.SENTENCEBREAK, unicodedata.SENTENCEBREAKALIASES
     end
     local canonical = aliases[loose(value)]
     if canonical == nil then
@@ -224,7 +223,7 @@ export function valued(key: string, value: string): Ranges?
     elseif name == "scx" or name == "scriptextensions" then
         return scriptextension(value)
     end
-    if long = data.BREAKNAMES[name] then
+    if long = unicodedata.BREAKNAMES[name] then
         return breakvalue(long, value)
     end
 
@@ -239,11 +238,11 @@ export function word(): Ranges
     if cached = wordset then
         return cached
     end
-    local out = decode(data.PROPERTIES.Alphabetic ?? "")
+    local out = decode(unicodedata.PROPERTIES.Alphabetic ?? "")
     out = sets.union(out, categoryset("M"))
     out = sets.union(out, categoryset("Nd"))
     out = sets.union(out, categoryset("Pc"))
-    out = sets.union(out, decode(data.PROPERTIES.Join_Control ?? ""))
+    out = sets.union(out, decode(unicodedata.PROPERTIES.Join_Control ?? ""))
     wordset = out
 
     return out
@@ -254,7 +253,7 @@ export function digit(): Ranges
 end
 
 export function space(): Ranges
-    return decode(data.PROPERTIES.White_Space ?? "")
+    return decode(unicodedata.PROPERTIES.White_Space ?? "")
 end
 
 -- Every scalar with a case-fold partner, sorted, and beside each the next
@@ -266,7 +265,7 @@ local function loadfolds(): nil
     if #foldmembers > 0 then
         return
     end
-    local encoded = data.FOLDS
+    local encoded = unicodedata.FOLDS
     local at: integer = 1
     local count = #encoded
     local previous: integer = -1

@@ -1,5 +1,7 @@
 -- The io surface's types: URIs, paths, native features, process views and
 -- popen, and the public resources that hide their machinery.
+import tests.helpers.stdlibcheck
+
 local loader: any = require
 local byteapi: any = loader("bytes")
 local testAssert = require("assert")
@@ -8,7 +10,6 @@ local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 local native: any = loader("nupp.compiler.native")
 local HERE: any = loader("tests.helpers.paths").tests
-local stdlibcheck = require("tests.helpers.stdlibcheck")
 local sharedEnv = stdlibcheck.env
 local diagsOf = stdlibcheck.diagsOf
 local assertClean = stdlibcheck.assertClean

@@ -1,6 +1,6 @@
-local inspect = require("tests.fixtures.deriveinspect")
+import tests.fixtures.deriveinspect
 
-@derive(inspect.derive)
+@derive(deriveinspect.derive)
 local record InvalidInspect
     supported: string
     unsupported: {string}

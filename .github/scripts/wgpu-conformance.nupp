@@ -1,0 +1,86 @@
+-- Run the GPU provider cases directly on the verified compiler seed. Avoid
+-- rebuilding the compiler project merely to run an isolated provider suite.
+
+-- The compiler's own modules, which only its sources may import by name.
+local loader: any = require
+local memory: any = loader("nupp.runtime.provider.wgpumemory")
+local json: any = loader("nupp.codec.json.provider")
+
+--- A layout as the pinned headers and the Nupp declarations both give it.
+local type Layout = {
+    size: integer,
+    alignment: integer,
+    fields: {[string]: integer}
+}
+
+--- One case of the test runner's JSON report.
+local type Case = {
+    suite: string,
+    name: string,
+    status: string,
+    failure: {message: string?}?
+}
+
+local abiPath = assert(os.getenv("NUPP_WGPU_ABI"), "NUPP_WGPU_ABI is required")
+local abiFile = assert(io.open(abiPath, "rb"))
+local expected: {[string]: Layout} = assert(json.decode(abiFile:read("*a")))
+abiFile:close()
+local declared: {[string]: Layout} = memory.layoutinfo()
+local layoutCount = 0
+for name, wanted in pairs(expected) do
+    local actual = assert(declared[name], "missing Nupp layout " .. name)
+    assert(actual.size == wanted.size and actual.alignment == wanted.alignment, "GPU ABI size mismatch: " .. name)
+    for field, offset in pairs(actual.fields) do
+        assert(wanted.fields[field] == offset, "GPU ABI field mismatch: " .. name .. "." .. field)
+    end
+    for field in pairs(wanted.fields) do
+        assert(actual.fields[field] ~= nil, "missing Nupp field " .. name .. "." .. field)
+    end
+    layoutCount = layoutCount + 1
+end
+for name in pairs(declared) do
+    assert(expected[name] ~= nil, "missing header layout " .. name)
+end
+print("GPU ABI: all " .. layoutCount .. " layouts match pinned headers")
+
+-- The cases are the GPU device suites, run by the test runner as any suite is:
+-- fresh, so no passing result from an earlier run answers for this adapter,
+-- with NUPP_REQUIRE_GPU making a missing adapter a failure rather than a skip.
+-- Each suite's afterAll fails when a compute-only run loaded the render
+-- bindings.
+local SUITES: {string} = {"gpudevicetest", "gpusnapshottest", "gpuspirvtest"}
+local command = "sh bin/nupp test --fresh --json --no-color --jobs=1 " .. table.concat(SUITES, " ")
+local pipe = assert(io.popen(command, "r"))
+local output = pipe:read("*a") or ""
+local exited, _, status = pipe:close()
+local decoded, report: any = pcall(json.decode, output)
+assert(decoded and type(report) == "table" and type(report.tests) == "table", "the GPU suites wrote no report")
+local cases: {Case} = report.tests
+local ran: {[string]: boolean} = {}
+local failures = 0
+for _, case in ipairs(cases) do
+    local passed = case.status == "passed"
+    ran[case.suite .. "/" .. case.name] = passed
+    if passed then
+        print("PASS " .. case.suite .. "." .. case.name)
+    else
+        local failure = case.failure
+        local message = failure ~= nil and failure.message or case.status
+        print("FAIL " .. case.suite .. "." .. case.name .. ": " .. tostring(message))
+        failures = failures + 1
+    end
+end
+assert(
+    #cases > 0 and ran["gpudevicetest/adapterComputeRoundTripWhenAvailable"] ~= nil,
+    "GPU conformance cases are missing"
+)
+for _, suite in ipairs(SUITES) do
+    local found = false
+    for name in pairs(ran) do
+        found = found or name:sub(1, #suite + 1) == suite .. "/"
+    end
+    assert(found, "GPU conformance suite " .. suite .. " ran no case")
+end
+assert(failures == 0, tostring(failures) .. " GPU conformance failures")
+assert(exited and status == 0, "the GPU suites exited with status " .. tostring(status))
+print("GPU conformance: " .. #cases .. " passed")

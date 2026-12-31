@@ -1,4 +1,5 @@
-const derive = require("types.derive")
+import types.derive
+
 const types2 = require("types")
 
 local M = {}
@@ -10,9 +11,12 @@ interface M.Inspect
     firstField: function(self): string
     documentation: function(self): string
 
-    function inspectKind(self): string
-        return "record"
-    end
+    inspectKind: function(self): string
+end
+
+@default
+function M.Inspect.inspectKind(self): string
+    return "record"
 end
 
 function M.prefixRecord(prefix: string, names: {string}, values: {string}): string

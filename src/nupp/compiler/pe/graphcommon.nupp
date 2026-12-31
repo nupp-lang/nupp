@@ -4,9 +4,8 @@ handler ABI's parameters, which operations are pure, how an instruction is
 appended and its operands renamed, and the analyses of a closed-block graph
 a pass may ask for.
 ]]
-
-local graph = require("nupp.compiler.vm.graph")
-local graphsignatures = require("nupp.compiler.vm.graphsignatures")
+import nupp.compiler.vm.graph
+import nupp.compiler.vm.graphsignatures
 
 --- How many parameters the handler ABI has.
 export const PARAMS = 6

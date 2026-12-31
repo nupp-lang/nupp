@@ -1,6 +1,6 @@
-local harness = require("harness")
-local tier1 = require("tier1eval")
-local json = require("serde.json")
+import harness
+import serde.json
+import tier1eval
 
 local arguments = {...} as {string}
 
@@ -80,7 +80,7 @@ local function main(): integer
         error("the `claude` CLI is not on PATH", 0)
     end
 
-    local record = tier1.evaluate(nupp, code, out, model, keep, lean, timeout)
+    local record = tier1eval.evaluate(nupp, code, out, model, keep, lean, timeout)
     local verdict = record.grade.passed and "PASS" or "FAIL"
     print(verdict .. "  " .. tostring(record.task.code) .. "  " .. tostring(record.task.summary))
     print(

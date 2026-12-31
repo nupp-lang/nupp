@@ -22,8 +22,8 @@ end
 export record Bound<T, M is Member> is Binding<T>
     @readonly _valueType: (function(value: T?): T?)?
     @readonly adapter: Adapter<T, M>
+end
 
-    function accept<S, R>(self, consumer: Consumer<T, S, R>, borrows state: S): R
-        return consumer:apply<M>(self.adapter, state)
-    end
+function Bound.accept<S, R>(self, consumer: Consumer<T, S, R>, borrows state: S): R
+    return consumer:apply<M>(self.adapter, state)
 end

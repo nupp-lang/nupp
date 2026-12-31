@@ -1,5 +1,7 @@
-local clock = assert(require("nupp.runtime.timeprovider").provider)
-local suspension = require("nupp.suspension")
+import nupp.suspension
+import nupp.runtime.timeprovider
+
+local clock = assert(timeprovider.provider)
 local primitives: any = coroutine
 assert(primitives == _G.coroutine)
 local running = primitives.running

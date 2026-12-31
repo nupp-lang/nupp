@@ -6,10 +6,11 @@
 -- the table check first unless the predicate decides the subject's type
 -- itself, each step past a field's first nil-guarded as `?.` is, and `and`
 -- and `or` short-circuiting with Lua's values.
-const predicate = require("nupp.compiler.types.predicate")
-const corelibrary = require("nupp.compiler.vm.corelibrary")
-const taggedvalues = require("nupp.compiler.vm.taggedvalues")
-const taggedcalls = require("nupp.compiler.vm.taggedcalls")
+import nupp.compiler.types.predicate
+import nupp.compiler.vm.corelibrary
+import nupp.compiler.vm.taggedvalues
+import nupp.compiler.vm.taggedcalls
+
 const need = taggedvalues.need
 const pool = taggedvalues.pool
 

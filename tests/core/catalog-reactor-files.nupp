@@ -4,9 +4,9 @@
 -- pool jobs cancelled before or after a worker takes them leave nothing
 -- open; and many jobs wait at once, with a collection while they do. Each
 -- check is a bit of the score. Files go under NUPP_GUEST_TEMP.
-const reactor = require("nupp.runtime.reactor")
-const files = require("nupp.runtime.files")
-const driver = require("nupp.core.catalogreactordriver")
+import nupp.runtime.reactor
+import nupp.runtime.files
+import nupp.core.catalogreactordriver
 
 local base = (os.getenv("NUPP_GUEST_TEMP") or "/tmp") .. "/reactor-" .. tostring(math.random(1, 1 << 40))
 local score = 0
@@ -26,7 +26,7 @@ local CREATE = files.WRITING | files.CREATING | files.TRUNCATING
 do
     local log: {string} = {}
     local path = base .. "-park"
-    driver.spawn(function(): nil
+    catalogreactordriver.spawn(function(): nil
         log[#log + 1] = "open"
         local opened = files.open(path, CREATE)
         log[#log + 1] = "opened"
@@ -34,10 +34,10 @@ do
         check(files.write(opened.value, "pooled bytes", 1).value == 12)
         check(files.close(opened.value).value == 0)
     end)
-    driver.spawn(function(): nil
+    catalogreactordriver.spawn(function(): nil
         log[#log + 1] = "other"
     end)
-    driver.run()
+    catalogreactordriver.run()
     check(table.concat(log, ",") == "open,other,opened" and reactor.pending() == 0)
     check(not reactor.parks())
     local again = files.open(path, files.READING)
@@ -52,7 +52,7 @@ end
 do
     local expected: {string} = {"", ""}
     for which = 1, 2 do
-        driver.spawn(function(): nil
+        catalogreactordriver.spawn(function(): nil
             local path = base .. "-order" .. tostring(which)
             local f = assert(io.open(path, "w"))
             for line = 1, 50 do
@@ -64,27 +64,27 @@ do
         end)
     end
     local back: {string} = {"", ""}
-    driver.run()
+    catalogreactordriver.run()
     for which = 1, 2 do
-        driver.spawn(function(): nil
+        catalogreactordriver.spawn(function(): nil
             local f = assert(io.open(base .. "-order" .. tostring(which), "r"))
             back[which] = f:read("a") as string
             f:close()
         end)
     end
-    driver.run()
+    catalogreactordriver.run()
     check(#expected[1] > 0 and back[1] == expected[1] and back[2] == expected[2])
 
     -- Reads in one task keep their order across the pool.
     local pieces: {string} = {}
-    driver.spawn(function(): nil
+    catalogreactordriver.spawn(function(): nil
         local opened = files.open(base .. "-order1", files.READING)
         for index = 1, 4 do
             pieces[index] = files.read(opened.value, 3).text
         end
         files.close(opened.value)
     end)
-    driver.run()
+    catalogreactordriver.run()
     check(table.concat(pieces) == string.sub(expected[1], 1, 12))
 end
 
@@ -120,12 +120,12 @@ do
     end
     files.close(opened.value)
     local held: {integer} = {}
-    driver.spawn(function(): nil
+    catalogreactordriver.spawn(function(): nil
         for index = 1, 50 do
             held[index] = files.open(base .. "-order2", files.READING).value
         end
     end)
-    driver.run()
+    catalogreactordriver.run()
     local fine = true
     for index = 1, 50 do
         fine = fine and held[index] >= 0
@@ -140,7 +140,7 @@ do
     local count: integer = 30
     local matched = 0
     for index = 1, count do
-        driver.spawn(function(): nil
+        catalogreactordriver.spawn(function(): nil
             local path = base .. "-many" .. tostring(index)
             local text = string.rep(tostring(index) .. ",", index * 10)
             local out = files.open(path, CREATE)
@@ -165,12 +165,12 @@ do
         end)
     end
     local waiting = 0
-    driver.spawn(function(): nil
+    catalogreactordriver.spawn(function(): nil
         waiting = reactor.pending()
         collectgarbage()
         collectgarbage()
     end)
-    driver.run()
+    catalogreactordriver.run()
     check(matched == count and waiting > 0 and reactor.pending() == 0)
 end
 

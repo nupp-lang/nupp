@@ -1,6 +1,5 @@
 @!internal
-
-local {type Projection, type Type, type TypeEquality} = require("nupp.compiler.types")
+import nupp.compiler.types.{Projection, Type, TypeEquality}
 
 export record Group
     parent: Group?

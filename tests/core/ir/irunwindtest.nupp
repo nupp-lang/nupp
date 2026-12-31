@@ -3,9 +3,10 @@ The standard unwind of the typed IR as the interpreter does it (nupp.core.ir.owe
 function that leaves by it ends the same objects, in the same order and with the same error,
 as one that says so in blocks of its own.
 ]]
+import tests.helpers.typedir
+import assert
+
 local loader: any = require
-local test = require("assert")
-local typedir = require("tests.helpers.typedir")
 local checker: any = loader("nupp.core.ir.verify")
 local interpret: any = loader("nupp.core.ir.interpret")
 local ir: any = loader("nupp.core.ir.graph")
@@ -48,11 +49,11 @@ local function start(w: any, name: string, arguments: {any}): any
 end
 
 local function failsWith(task: any, says: string): nil
-    test.eq(interpret.run(task), "failed")
-    test.eq(tasks.describe(task.program, task.gives[1]), says)
+    assert.eq(interpret.run(task), "failed")
+    assert.eq(tasks.describe(task.program, task.gives[1]), says)
     objects.release(task.program.heap, task.gives[1])
     interpret.finishEnds(task.program)
-    test.eq(task.program.heap.live, 0)
+    assert.eq(task.program.heap.live, 0)
 end
 
 function M.theLastObjectMadeEndsFirst(): nil
@@ -67,12 +68,12 @@ function M.theLastObjectMadeEndsFirst(): nil
     effect(g, "release.all", 0, {first, second, third})
     effect(g, "return", 0, {answer})
     local task = start(w, "three", {7})
-    test.eq(interpret.run(task), "done")
-    test.eq(task.gives[1], 14)
-    test.eq(table.concat(names, " "), "early third second first")
-    test.eq(task.program.heap.live, 0)
+    assert.eq(interpret.run(task), "done")
+    assert.eq(task.gives[1], 14)
+    assert.eq(table.concat(names, " "), "early third second first")
+    assert.eq(task.program.heap.live, 0)
     failsWith(start(w, "three", {0}), "tests.unit:0: attempt to divide by zero")
-    test.eq(table.concat(names, " "), "early third second first early third second first")
+    assert.eq(table.concat(names, " "), "early third second first early third second first")
 end
 
 -- An error of a drop is added to the one on its way, and the rest still ends.
@@ -85,11 +86,11 @@ function M.aDropsErrorJoinsIt(): nil
     effect(g, "release.all", 0, {first, second})
     effect(g, "return", 0, {answer})
     local task = start(w, "two", {0})
-    test.eq(interpret.run(task), "failed")
+    assert.eq(interpret.run(task), "failed")
     local says = tasks.describe(task.program, task.gives[1])
-    test(says:find("^tests.unit:0: attempt to divide by zero") ~= nil, says)
-    test(says:find("no end for bad", 1, true) ~= nil, says)
-    test.eq(table.concat(names, " "), "bad first")
+    assert(says:find("^tests.unit:0: attempt to divide by zero") ~= nil, says)
+    assert(says:find("no end for bad", 1, true) ~= nil, says)
+    assert.eq(table.concat(names, " "), "bad first")
 end
 
 -- A second failure joins the error that the block already had, which stays the first.
@@ -108,11 +109,11 @@ function M.aSecondErrorJoinsTheFirst(): nil
     effect(g, "release", w.node, {q[2]})
     effect(g, "raise", 0, {q[1]})
     local task = start(w, "again", {1})
-    test.eq(interpret.run(task), "failed")
+    assert.eq(interpret.run(task), "failed")
     local says = tasks.describe(task.program, task.gives[1])
     local first, second = says:find("integer overflow", 1, true), says:find("divide by zero", 1, true)
-    test(first ~= nil and second ~= nil and (first as integer) < (second as integer), says)
-    test.eq(table.concat(names, " "), "kept")
+    assert(first ~= nil and second ~= nil and (first as integer) < (second as integer), says)
+    assert.eq(table.concat(names, " "), "kept")
 end
 
 -- An object that isn't finished ends without its drop, and what it has goes.
@@ -128,7 +129,7 @@ function M.anUnfinishedObjectIsDiscarded(): nil
     effect(g, "seal", w.node, {made})
     effect(g, "return", 0, {made})
     failsWith(start(w, "half", {0}), "tests.unit:0: attempt to divide by zero")
-    test.eq(table.concat(names, " "), "inner")
+    assert.eq(table.concat(names, " "), "inner")
 end
 
 -- A function that waits with both of its ways out the standard ones. What it fails with
@@ -155,7 +156,7 @@ function M.aTaskThatWaitsIsDroppedOrSaved(): nil
     local function begun(): (any, any)
         local p = typedir.program(w.unit, w.host)
         local task = interpret.start(p, "waits", {tasks.packOf(p, {})})
-        test.eq(interpret.run(task), "yielded")
+        assert.eq(interpret.run(task), "yielded")
         objects.release(p.heap, task.gives[1])
         interpret.finishEnds(p)
 
@@ -164,13 +165,13 @@ function M.aTaskThatWaitsIsDroppedOrSaved(): nil
 
     local p, task = begun()
     local saved = save.save(p, {task}, {})
-    test.eq(interpret.drop(task), "dropped")
-    test.eq(p.heap.live, 0)
-    test.eq(table.concat(names, " "), "second first")
+    assert.eq(interpret.drop(task), "dropped")
+    assert.eq(p.heap.live, 0)
+    assert.eq(table.concat(names, " "), "second first")
     local other = typedir.program(w.unit, w.host)
-    test.eq(interpret.drop(restore.restore(other, saved).waiting[1]), "dropped")
-    test.eq(other.heap.live, 0)
-    test.eq(table.concat(names, " "), "second first second first")
+    assert.eq(interpret.drop(restore.restore(other, saved).waiting[1]), "dropped")
+    assert.eq(other.heap.live, 0)
+    assert.eq(table.concat(names, " "), "second first second first")
 end
 
 function M.whatFailsAfterADropIsNoted(): nil
@@ -191,18 +192,18 @@ function M.whatFailsAfterADropIsNoted(): nil
     effect(g, "dropped", 0, {})
     local program = typedir.program(w.unit, w.host)
     local task = interpret.start(program, "waits", {tasks.packOf(program, {})})
-    test.eq(interpret.run(task), "yielded")
+    assert.eq(interpret.run(task), "yielded")
     objects.release(program.heap, task.gives[1])
-    test.eq(interpret.drop(task), "dropped")
-    test.eq(task.lost[1], "tests.unit:0: attempt to divide by zero")
-    test.eq(table.concat(names, " "), "kept")
-    test.eq(program.heap.live, 0)
+    assert.eq(interpret.drop(task), "dropped")
+    assert.eq(task.lost[1], "tests.unit:0: attempt to divide by zero")
+    assert.eq(table.concat(names, " "), "kept")
+    assert.eq(program.heap.live, 0)
 end
 
 local function refused(w: any, g: any, says: string): nil
     local ok, why = pcall(checker.graph, g, w.all)
-    test.eq(ok, false, says)
-    test(tostring(why):find(says, 1, true) ~= nil, tostring(why))
+    assert.eq(ok, false, says)
+    assert(tostring(why):find(says, 1, true) ~= nil, tostring(why))
 end
 
 function M.onlyAFailureOrADropUnwinds(): nil

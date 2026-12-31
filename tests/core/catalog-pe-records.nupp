@@ -6,16 +6,16 @@
 local record Pair
     left: integer
     right: integer
+end
 
-    function sum(self): integer
-        return self.left + self.right
-    end
+function Pair.sum(self): integer
+    return self.left + self.right
+end
 
-    function scale(self, by: integer): integer
-        self.left = self.left * by
-        self.right = self.right * by
-        return self:sum()
-    end
+function Pair.scale(self, by: integer): integer
+    self.left = self.left * by
+    self.right = self.right * by
+    return self:sum()
 end
 
 -- Made only by localSum, so no other instance can expose its class.

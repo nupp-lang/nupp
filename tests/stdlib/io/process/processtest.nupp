@@ -1,17 +1,18 @@
 -- The process surfaces: readers and writers apart, shared views, validated
 -- inputs, and popen's one implementation, its close status and its exit values.
+import tests.helpers.fakeprocess
+
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 loader("nupp.runtime.standardcoroutine")
 local testAssert = require("assert")
 local suspensionHost: any = loader("coroutine.host")
-local {spawnOn, packed, fakeBackend} = require("tests.helpers.fakeprocess")
 
 local M = {}
 
 function M.readersAndWritersAreSeparateSurfaces(): nil
-    local backend = fakeBackend({out = {"x"}, exitAfter = 1})
-    local child = spawnOn(backend, {args = {"echo"}})
+    local backend = fakeprocess.fakeBackend({out = {"x"}, exitAfter = 1})
+    local child = fakeprocess.spawnOn(backend, {args = {"echo"}})
     testAssert.eq(child.stdout.write, nil, "stdout cannot be written")
     testAssert.eq(child.stdin.read, nil, "stdin cannot be read")
     assert(child.stdout.read ~= nil, "stdout reads")
@@ -20,8 +21,8 @@ function M.readersAndWritersAreSeparateSurfaces(): nil
 end
 
 function M.sharedViewsCompleteAndCloseTheBorrowedStreams(): nil
-    local backend = fakeBackend({out = {"abc"}, err = {}, exitAfter = 1})
-    local child = spawnOn(backend, {args = {"filter"}})
+    local backend = fakeprocess.fakeBackend({out = {"abc"}, err = {}, exitAfter = 1})
+    local child = fakeprocess.spawnOn(backend, {args = {"filter"}})
     local reader = child.stdout:asreader()
     local writer = child.stdin:aswriter()
 
@@ -36,7 +37,7 @@ function M.sharedViewsCompleteAndCloseTheBorrowedStreams(): nil
 end
 
 function M.plainLuaInputsAreValidatedBeforeTheyReachTheProvider(): nil
-    local backend = fakeBackend({out = {}, exitAfter = 1})
+    local backend = fakeprocess.fakeBackend({out = {}, exitAfter = 1})
     local invalidOptions: any = {
         {{args = {[1] = "echo", [3] = "gap"}}, "dense list"},
         {{args = {"echo"}, cwd = false}, "cwd must be a string or path"},
@@ -46,11 +47,11 @@ function M.plainLuaInputsAreValidatedBeforeTheyReachTheProvider(): nil
         {{args = {"echo"}, clearenv = "yes"}, "clearenv must be a boolean"},
     }
     for _, case in ipairs(invalidOptions) do
-        local ok, problem = pcall(spawnOn, backend, case[1])
+        local ok, problem = pcall(fakeprocess.spawnOn, backend, case[1])
         assert(not ok and tostring(problem):find(case[2], 1, true), tostring(problem))
     end
 
-    local child = spawnOn(backend, {args = {"echo"}})
+    local child = fakeprocess.spawnOn(backend, {args = {"echo"}})
     local result, reason = child:communicate({maxoutputbytes = 1.5})
     testAssert.eq(result, nil, "a fractional byte limit is rejected")
     assert(tostring(reason):find("no integer representation", 1, true) ~= nil, tostring(reason))
@@ -66,14 +67,14 @@ function M.popenUsesOneImplementationForLuaAndArgumentVectorCalls(): nil
         loads += 1
         return {
             spawn = function(...)
-                received = packed(...)
+                received = fakeprocess.packed(...)
                 return child
             end
         }
     end)
     testAssert.eq(loads, 0)
     testAssert.eq(facade.value, host)
-    testAssert.eq(packed(host.popen("printf fixture", "r")).n, 1)
+    testAssert.eq(fakeprocess.packed(host.popen("printf fixture", "r")).n, 1)
     testAssert.eq(received[1], "printf fixture")
     testAssert.eq(received[2], "r")
     local args, options = {"fixture"}, {stderr = "pipe"}
@@ -92,7 +93,7 @@ function M.popenReturnsTheSameFailurePackForBothCommandForms(): nil
         }
     end)
     for _, command in ipairs({"fixture", {"fixture"}} as any) do
-        local result = packed(facade.popen(command))
+        local result = fakeprocess.packed(facade.popen(command))
         testAssert.eq(result.n, 3)
         testAssert.eq(result[1], nil)
         testAssert.eq(result[2], "cannot start")
@@ -101,8 +102,8 @@ function M.popenReturnsTheSameFailurePackForBothCommandForms(): nil
 end
 
 function M.explicitFileCloseWaitsWithoutKillingAndReturnsExitStatus(): nil
-    local backend = fakeBackend({out = {}, err = {}, exitAfter = 4, code = 7})
-    local child = spawnOn(backend, {args = {"fixture"}})
+    local backend = fakeprocess.fakeBackend({out = {}, err = {}, exitAfter = 4, code = 7})
+    local child = fakeprocess.spawnOn(backend, {args = {"fixture"}})
     local ok, why, code = child:close()
     testAssert.eq(ok, nil)
     testAssert.eq(why, "exit")
@@ -117,12 +118,12 @@ end
 
 function M.explicitFileClosePreservesSignalsAndOrdinaryHighExitCodes(): nil
     for _, signal in ipairs({0, 15}) do
-        local backend = fakeBackend({out = {}, err = {}, exitAfter = 1, code = 143})
+        local backend = fakeprocess.fakeBackend({out = {}, err = {}, exitAfter = 1, code = 143})
         function backend:poll()
             return {exitcode = 143, signal = signal > 0 and signal or nil, killed = signal > 0, timedout = false}
         end
 
-        local child = spawnOn(backend, {args = {"fixture"}})
+        local child = fakeprocess.spawnOn(backend, {args = {"fixture"}})
         local ok, why, code = child:close()
         testAssert.eq(ok, nil)
         testAssert.eq(why, signal > 0 and "signal" or "exit")
@@ -141,12 +142,12 @@ function M.exitValuesArePlainDataAndSuccessIncludesTerminationFlags(): nil
         } as any
     ) do
         local exit: any = {exitcode = fields[1], killed = fields[2], timedout = fields[3]}
-        local backend = fakeBackend({out = {}, err = {}, exitAfter = 1})
+        local backend = fakeprocess.fakeBackend({out = {}, err = {}, exitAfter = 1})
         function backend:poll(_handle: any)
             return exit
         end
 
-        local child = spawnOn(backend, {args = {"fixture"}})
+        local child = fakeprocess.spawnOn(backend, {args = {"fixture"}})
         local result = assert(child:communicate())
         assert(legacy.rawequal(result.exit, exit), "the provider returns plain exit data")
         testAssert.eq(legacy.get(result.exit), nil)
@@ -170,13 +171,13 @@ function M.luaGcRetainsTheChildWhileAStreamIsReachable(): nil
             end
         end,
     })
-    local backend = fakeBackend({out = {"retained"}, err = {}, outDelay = 4})
+    local backend = fakeprocess.fakeBackend({out = {"retained"}, err = {}, outDelay = 4})
     local weak
 
     -- Finish the frame that held the stream before checking unreachability;
     -- a JIT trace may retain a register after its source local is set to nil.
     local function readWhileReachable()
-        local child = spawnOn(backend, {args = {"fixture"}})
+        local child = fakeprocess.spawnOn(backend, {args = {"fixture"}})
         local stream = child.stdout
         weak = legacy.set({child}, {__mode = "v"})
         child = nil

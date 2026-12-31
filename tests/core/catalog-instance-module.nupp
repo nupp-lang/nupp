@@ -2,8 +2,9 @@
 -- own, compiled as a chunk (corechunk.compileModule): each instance holds
 -- its own state, and its requires, a core call module's included, answer
 -- what the instance's environment gives.
-const floatparts = require("nupp.compiler.floatparts")
-const clock = require("nupp.runtime.clockcalls")
+import nupp.compiler.floatparts
+import nupp.runtime.clockcalls
+import nupp.runtime.temporaryhooks.{Hooks}
 
 local record Pair
     left: integer
@@ -23,7 +24,7 @@ export function exponent(x: number): integer
 end
 
 export function now(): number
-    return clock.walltime()
+    return clockcalls.walltime()
 end
 
 export function pair(a: integer, b: integer): integer
@@ -37,7 +38,6 @@ end
 
 -- A type from a checkout module outside the staged fixture roots. The
 -- checker must read that module, while the instance must never require it.
-local {type Hooks} = require("nupp.runtime.temporaryhooks")
 
 export function configured(hooks: Hooks?): boolean
     return hooks ~= nil

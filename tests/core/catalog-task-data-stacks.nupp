@@ -7,10 +7,11 @@
 -- the snapshot bytes (coresnapshot.saveThread, loadThread), each copy
 -- resuming to the uninterrupted result. A coroutine restored with a finished
 -- function of coroutine.wrap in a local gives it owners, which each close.
-const hostcalls = require("nupp.runtime.hostcalls")
-const coresnapshot = require("nupp.runtime.provider.coresnapshot")
+import nupp.runtime.hostcalls
+import nupp.runtime.provider.coresnapshot
+import nupp.runtime.coroutineconstructors
+
 -- The `coroutine.wrap` programs call, which a fixture does not.
-const constructors = require("nupp.runtime.coroutineconstructors")
 
 const PUSH = 0
 const VALUE = 1
@@ -100,7 +101,7 @@ end
 
 local function wrapping(): integer
     local closed: {integer} = {}
-    local wrapped = constructors.wrap(eat)
+    local wrapped = coroutineconstructors.wrap(eat)
     assert(wrapped(open(closed, 1)) == 1)
     coroutine.yield(1)
     for id = 2, 3 do

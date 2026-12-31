@@ -6,9 +6,8 @@ What each variable holds is noted as the evaluator builds the graph
 (nupp.compiler.vm.variablerows). A graph built without those notes has no names, and a
 snapshot of it goes on only in the same program.
 ]]
-
-const {type Label} = require("nupp.core.ir.graph")
-const {type Holding, type Rows} = require("nupp.compiler.vm.variablerows")
+import nupp.core.ir.graph.{Label}
+import nupp.compiler.vm.variablerows.{Holding, Rows}
 
 --- What a function's variables are called, in the order `Rows.variables` has them.
 export type Names = {

@@ -1,6 +1,5 @@
 @!internal
-
-const {type Arena} = require("nupp.compiler.syntax.triviaarena")
+import nupp.compiler.syntax.triviaarena.{Arena}
 
 const STRIDE = 5
 
@@ -10,7 +9,7 @@ local record TableArena
     @private words: {integer}
 end
 
-function TableArena:append(kind: integer, offset: integer, length: integer, line: integer, col: integer): integer
+function TableArena.append(self, kind: integer, offset: integer, length: integer, line: integer, col: integer): integer
     local at = self.count * STRIDE
     self.words[at + 1] = kind
     self.words[at + 2] = offset
@@ -22,7 +21,7 @@ function TableArena:append(kind: integer, offset: integer, length: integer, line
     return self.count
 end
 
-function TableArena:record(index: integer): (integer, integer, integer, integer, integer)
+function TableArena.record(self, index: integer): (integer, integer, integer, integer, integer)
     if index < 1 or index > self.count then
         error("nupp: trivia record " .. index .. " is outside 1.." .. self.count, 2)
     end

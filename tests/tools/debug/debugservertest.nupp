@@ -1,7 +1,8 @@
 -- The debugger's answers and the MCP server that gives them, in this process: a saved
 -- run is written by hand, and messages go in and out as text.
+import tests.helpers.failurereports
+
 local test = require("assert")
-local written = require("tests.helpers.failurereports")
 
 local loader: any = require
 local fs: any = loader("nupp.compiler.fs")
@@ -100,7 +101,7 @@ local function fits(schema: any, reply: any): string
 end
 
 function M.answersMatchTheirSchemas(): nil
-    within(written.sample(), function(host: any, name: string): nil
+    within(failurereports.sample(), function(host: any, name: string): nil
         local overview = operations.overview(host, name)
         fits(schemas.RUN, overview)
         test.eq(overview.failures[1].at, name .. "@1")
@@ -118,7 +119,7 @@ end
 
 -- Without a frame, a path starts in the innermost one that has its variable.
 function M.aPathFindsItsFrame(): nil
-    within(written.sample(), function(host: any, name: string): nil
+    within(failurereports.sample(), function(host: any, name: string): nil
         test.eq(operations.state(host, {at = name, path = "total"}).frame, 1)
         test.eq(operations.state(host, {at = name, path = "total", frame = 0}).error.code, "no-variable")
         test.eq(operations.state(host, {at = name, frame = 2}).error.code, "no-frame")
@@ -129,7 +130,7 @@ function M.aPathFindsItsFrame(): nil
 end
 
 function M.structureHoldsNothingOfTheProgram(): nil
-    within(written.sample(), function(host: any, name: string): nil
+    within(failurereports.sample(), function(host: any, name: string): nil
         host.policy = {asked = "structure"}
         for _, reply in ipairs({
             fits(schemas.RUN, operations.overview(host, name)),
@@ -153,15 +154,17 @@ function M.noAnswerIsTooLarge(): nil
         for number = 1, 30 do
             variables[
                 number
-            ] = {name = "variable" .. tostring(number), type = ("T"):rep(300), value = written.object(1)}
+            ] = {name = "variable" .. tostring(number), type = ("T"):rep(300), value = failurereports.object(1)}
         end
-        records[index] = written.frame(("f"):rep(400), ("p"):rep(400), index, variables)
+        records[index] = failurereports.frame(("f"):rep(400), ("p"):rep(400), index, variables)
     end
-    records[#records + 1] = written.string_(1, long, 100000)
+    records[#records + 1] = failurereports.string_(1, long, 100000)
     for id = 2, 1000 do
-        records[#records + 1] = written.table_(id, "", {written.object(id + 1), written.object(1)}, {})
+        records[
+            #records + 1
+        ] = failurereports.table_(id, "", {failurereports.object(id + 1), failurereports.object(1)}, {})
     end
-    within(written.report(written.object(1), 200, records), function(host: any, name: string): nil
+    within(failurereports.report(failurereports.object(1), 200, records), function(host: any, name: string): nil
         fits(schemas.RUN, operations.overview(host, name))
         local state = operations.state(host, {at = name})
         fits(schemas.STATE, state)
@@ -171,7 +174,7 @@ function M.noAnswerIsTooLarge(): nil
 end
 
 function M.everyReplyIsKept(): nil
-    within(written.sample(), function(host: any, name: string): nil
+    within(failurereports.sample(), function(host: any, name: string): nil
         local reply = operations.state(host, {at = name, path = "total"})
         operations.log(host, reply)
         operations.log(host, operations.overview(host, "zzzz"))
@@ -197,7 +200,7 @@ local function ask(server: any, id: any, method: string, params: any): nil
 end
 
 function M.aClientOfTodaysProtocolIsServed(): nil
-    within(written.sample(), function(host: any, name: string): nil
+    within(failurereports.sample(), function(host: any, name: string): nil
         local server, sent = serving(host)
         ask(server, 1, "server/discover", {_meta = MODERN})
         test.eq(sent[1].result.supportedVersions[1], "2026-07-28")
@@ -229,7 +232,7 @@ function M.aClientOfTodaysProtocolIsServed(): nil
 end
 
 function M.aClientThatShakesHandsIsServed(): nil
-    within(written.sample(), function(host: any, name: string): nil
+    within(failurereports.sample(), function(host: any, name: string): nil
         local server, sent = serving(host)
         ask(server, 1, "initialize", {protocolVersion = "2025-11-25", clientInfo = {name = "test", version = "1"}})
         test.eq(sent[1].result.protocolVersion, "2025-11-25")
@@ -245,7 +248,7 @@ function M.aClientThatShakesHandsIsServed(): nil
 end
 
 function M.whatIsNotARequestIsAnsweredAsTheProtocolSays(): nil
-    within(written.sample(), function(host: any, _: string): nil
+    within(failurereports.sample(), function(host: any, _: string): nil
         local server, sent = serving(host)
         server:receive("{")
         server:receive("[]")
@@ -304,7 +307,7 @@ local function pretend(host: any, name: string): (any, any)
 end
 
 function M.oneCallHoldsUpNoOther(): nil
-    within(written.sample(), function(host: any, name: string): nil
+    within(failurereports.sample(), function(host: any, name: string): nil
         local server, sent = serving(host)
         local first, program = pretend(host, name)
         local second = pretend(host, name)
@@ -325,7 +328,7 @@ function M.oneCallHoldsUpNoOther(): nil
 end
 
 function M.closingStopsWhatItStarted(): nil
-    within(written.sample(), function(host: any, name: string): nil
+    within(failurereports.sample(), function(host: any, name: string): nil
         local server, sent = serving(host)
         local job = pretend(host, name)
         server.calls = {{id = 1, modern = true, job = job}}

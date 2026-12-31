@@ -16,11 +16,10 @@ One made in a loop goes in a region the loop closes each pass
 (nupp.compiler.vm.loopregions). A closure that captures nothing is made once, so it has
 nothing to gain here.
 ]]
-
-const bytecode = require("nupp.compiler.vm.corebytecode")
-const corelibrary = require("nupp.compiler.vm.corelibrary")
-const frametables = require("nupp.compiler.vm.frametables")
-const loopregions = require("nupp.compiler.vm.loopregions")
+import nupp.compiler.vm.corelibrary
+import nupp.compiler.vm.frametables
+import nupp.compiler.vm.loopregions
+import nupp.compiler.vm.corebytecode
 
 -- The first captures the runtime can say are cells in frame storage.
 const CELLS: integer = 46
@@ -119,7 +118,7 @@ export function captures(
         for at, op in ipairs(block.op) do
             if op == "GetUpval" then
                 local held = aliases(g, block.dst[at])
-                local own = block.args[at][1] == bytecode.OWN_CLOSURE
+                local own = block.args[at][1] == corebytecode.OWN_CLOSURE
                 if held == nil
                     or own and not called(g, immediates, held)
                     or not own and not shared(g, immediates, held, |_, _, _| -> false)
@@ -256,7 +255,7 @@ local function candidates(
             local site = Site(block = block.id, at = at, held = held, cells = {})
             if op == "NewCell" then
                 add(search.cells, site)
-            elseif called(g, immediates, held) and not (uses[target] as Captures).kept[bytecode.OWN_CLOSURE] then
+            elseif called(g, immediates, held) and not (uses[target] as Captures).kept[corebytecode.OWN_CLOSURE] then
                 add(search.closures, site)
             end
         end

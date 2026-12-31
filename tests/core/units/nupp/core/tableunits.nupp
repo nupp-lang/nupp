@@ -1,12 +1,15 @@
 -- Core tables (nupp.runtime.core.coretables) on the owned backend: the array
 -- part, the hash part and the migration between them, borders after removal,
 -- object keys, and survival and release across collections.
-const native = require("nupp.runtime.vm.intrinsics")
-const arena = require("nupp.runtime.vm.arena")
-const heap = require("nupp.runtime.vm.heap")
-const collector = require("nupp.runtime.vm.collector")
-const values = require("nupp.runtime.vm.values")
-const tables = require("nupp.runtime.core.coretables")
+import nupp.runtime.vm.arena
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.collector
+import nupp.runtime.vm.values
+import nupp.runtime.vm.childwalk
+import nupp.runtime.core.corestorage
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.coretables
+import nupp.runtime.core.coreintegers
 
 const BILLION: uint64 = 1000000000ULL
 
@@ -25,8 +28,8 @@ local function root(borrows a: arena.Arena*, h: heap.Heap*): uint64
         if raw == nil then
             error("table units: no room for the root")
         end
-        local base = native.address(raw)
-        native.store64(native.pointer(base), 0, values.NIL)
+        local base = intrinsics.address(raw)
+        intrinsics.store64(intrinsics.pointer(base), 0, values.NIL)
         collector.register(h, base, 1ULL)
 
         return base
@@ -35,15 +38,15 @@ end
 
 local function fresh(borrows a: arena.Arena*, h: heap.Heap*): uint64
     @unsafe do
-        local t = tables.create(h)
-        native.store64(native.pointer(root(a, h)), 0, values.TAG_OBJ | t)
+        local t = coretables.create(h)
+        intrinsics.store64(intrinsics.pointer(root(a, h)), 0, values.TAG_OBJ | t)
 
         return t
     end
 end
 
 local function put(h: heap.Heap*, t: uint64, key: uint64, value: uint64): uint64
-    if tables.set(h, t, key, value) ~= tables.OK then
+    if coretables.set(h, t, key, value) ~= coretables.OK then
         return 1ULL
     end
 
@@ -64,33 +67,33 @@ export function reserveKeepsEntries(): uint64
     @unsafe do
         local h = heap.create(a)
         local t = fresh(a, h)
-        local seq, entries = tables.capacityOf(t, false), tables.capacityOf(t, true)
+        local seq, entries = coretables.capacityOf(t, false), coretables.capacityOf(t, true)
         failures = failures + failure(seq == 0ULL and entries == 0ULL)
-        failures = failures + failure(tables.reserve(h, t, 16ULL, 0ULL) == tables.OK)
-        seq, entries = tables.capacityOf(t, false), tables.capacityOf(t, true)
+        failures = failures + failure(coretables.reserve(h, t, 16ULL, 0ULL) == coretables.OK)
+        seq, entries = coretables.capacityOf(t, false), coretables.capacityOf(t, true)
         failures = failures + failure(seq == 16ULL and entries == 0ULL)
-        failures = failures + failure(tables.reserve(h, t, 0ULL, 4ULL) == tables.OK)
-        seq, entries = tables.capacityOf(t, false), tables.capacityOf(t, true)
+        failures = failures + failure(coretables.reserve(h, t, 0ULL, 4ULL) == coretables.OK)
+        seq, entries = coretables.capacityOf(t, false), coretables.capacityOf(t, true)
         failures = failures + failure(seq == 16ULL and entries == 4ULL)
         failures = failures + failure(put(h, t, int(1ULL), int(31ULL)) == 0ULL)
         failures = failures + failure(put(h, t, int(0ULL), int(40ULL)) == 0ULL)
         failures = failures + failure(put(h, t, int(20000ULL), int(19ULL)) == 0ULL)
         failures = failures + failure(put(h, t, int(0ULL), values.NIL) == 0ULL)
         failures = failures + failure(put(h, t, int(22222ULL), int(55ULL)) == 0ULL)
-        failures = failures + failure(tables.reserve(h, t, 32ULL, 15ULL) == tables.OK)
-        seq, entries = tables.capacityOf(t, false), tables.capacityOf(t, true)
+        failures = failures + failure(coretables.reserve(h, t, 32ULL, 15ULL) == coretables.OK)
+        seq, entries = coretables.capacityOf(t, false), coretables.capacityOf(t, true)
         failures = failures + failure(seq == 32ULL and entries == 24ULL)
-        failures = failures + failure(tables.length(t) == 1ULL)
-        failures = failures + failure(tables.get(t, int(1ULL)) == int(31ULL))
-        failures = failures + failure(tables.get(t, int(0ULL)) == values.NIL)
-        failures = failures + failure(tables.get(t, int(20000ULL)) == int(19ULL))
-        failures = failures + failure(tables.get(t, int(22222ULL)) == int(55ULL))
-        failures = failures + failure(tables.nextKey(t, int(1ULL)) == int(20000ULL))
-        failures = failures + failure(tables.nextKey(t, int(20000ULL)) == int(22222ULL))
-        local body = native.pointer(t + heap.HEADER_BYTES) as heap.TableBody*
+        failures = failures + failure(coretables.length(t) == 1ULL)
+        failures = failures + failure(coretables.get(t, int(1ULL)) == int(31ULL))
+        failures = failures + failure(coretables.get(t, int(0ULL)) == values.NIL)
+        failures = failures + failure(coretables.get(t, int(20000ULL)) == int(19ULL))
+        failures = failures + failure(coretables.get(t, int(22222ULL)) == int(55ULL))
+        failures = failures + failure(coretables.nextKey(t, int(1ULL)) == int(20000ULL))
+        failures = failures + failure(coretables.nextKey(t, int(20000ULL)) == int(22222ULL))
+        local body = intrinsics.pointer(t + heap.HEADER_BYTES) as heap.TableBody*
         local priorArray, priorHash = body.arrayPtr, body.hashPtr
         local priorDebt = h.debt
-        failures = failures + failure(tables.reserve(h, t, 8ULL, 12ULL) == tables.OK)
+        failures = failures + failure(coretables.reserve(h, t, 8ULL, 12ULL) == coretables.OK)
         failures = failures + failure(body.arrayPtr == priorArray and body.hashPtr == priorHash)
         failures = failures + failure(h.debt == priorDebt)
         heap.destroy(h)
@@ -105,26 +108,26 @@ export function reserveRollsBack(): uint64
     @unsafe do
         local h = heap.create(a)
         local t = fresh(a, h)
-        failures = failures + failure(tables.reserve(h, t, 8ULL, 2ULL) == tables.OK)
+        failures = failures + failure(coretables.reserve(h, t, 8ULL, 2ULL) == coretables.OK)
         failures = failures + failure(put(h, t, int(1ULL), int(31ULL)) == 0ULL)
         failures = failures + failure(put(h, t, int(0ULL), int(40ULL)) == 0ULL)
-        local body = native.pointer(t + heap.HEADER_BYTES) as heap.TableBody*
+        local body = intrinsics.pointer(t + heap.HEADER_BYTES) as heap.TableBody*
         local priorArray, priorHash = body.arrayPtr, body.hashPtr
         local oversized: uint64 = 0xffffffffffffffffULL
-        failures = failures + failure(tables.reserve(h, t, 32ULL, oversized) == tables.INVALID_CAPACITY)
+        failures = failures + failure(coretables.reserve(h, t, 32ULL, oversized) == coretables.INVALID_CAPACITY)
         failures = failures + failure(body.arrayPtr == priorArray and body.hashPtr == priorHash)
 
         -- The new array gets a separate mapping. The listed hash needs a
         -- fresh pool in the fixed arena, where no bytes remain.
         failures = failures + failure(arena.alloc(a, a.limit - a.cursor, 1ULL) ~= nil)
         local priorBytes, priorDebt = h.liveBytes, h.debt
-        failures = failures + failure(tables.reserve(h, t, heap.POOLED_WORDS + 1ULL, 6ULL) == tables.NO_MEMORY)
+        failures = failures + failure(coretables.reserve(h, t, heap.POOLED_WORDS + 1ULL, 6ULL) == coretables.NO_MEMORY)
         failures = failures + failure(body.arrayPtr == priorArray and body.hashPtr == priorHash)
         failures = failures + failure(h.liveBytes == priorBytes and h.debt > priorDebt)
-        local seq, entries = tables.capacityOf(t, false), tables.capacityOf(t, true)
+        local seq, entries = coretables.capacityOf(t, false), coretables.capacityOf(t, true)
         failures = failures + failure(seq == 8ULL and entries == 2ULL)
-        failures = failures + failure(tables.get(t, int(1ULL)) == int(31ULL))
-        failures = failures + failure(tables.get(t, int(0ULL)) == int(40ULL))
+        failures = failures + failure(coretables.get(t, int(1ULL)) == int(31ULL))
+        failures = failures + failure(coretables.get(t, int(0ULL)) == int(40ULL))
         heap.destroy(h)
     end
 
@@ -149,10 +152,10 @@ export function sequence(count: uint64): uint64
             local sum: uint64 = 0ULL
             i = 1ULL
             while i <= count do
-                sum = sum + payload(tables.get(t, int(i)))
+                sum = sum + payload(coretables.get(t, int(i)))
                 i = i + 1ULL
             end
-            answer = sum + tables.length(t) * BILLION + wrong
+            answer = sum + coretables.length(t) * BILLION + wrong
             heap.destroy(h)
         end
     end
@@ -176,7 +179,7 @@ export function migrate(count: uint64): uint64
                 wrong = wrong + put(h, t, int(2ULL * i), int(2ULL * i))
                 i = i + 1ULL
             end
-            if tables.length(t) ~= 0ULL then
+            if coretables.length(t) ~= 0ULL then
                 wrong = wrong + 1ULL
             end
             i = 1ULL
@@ -187,10 +190,10 @@ export function migrate(count: uint64): uint64
             local sum: uint64 = 0ULL
             i = 1ULL
             while i <= 2ULL * count do
-                sum = sum + payload(tables.get(t, int(i)))
+                sum = sum + payload(coretables.get(t, int(i)))
                 i = i + 1ULL
             end
-            answer = tables.length(t) * BILLION + sum + wrong * 7ULL
+            answer = coretables.length(t) * BILLION + sum + wrong * 7ULL
             heap.destroy(h)
         end
     end
@@ -218,19 +221,19 @@ export function removal(count: uint64): uint64
             put(h, t, int(3ULL), values.NIL)
             put(h, t, int(count + 50ULL), values.NIL)
             local nils: uint64 = 0ULL
-            if tables.get(t, int(3ULL)) == values.NIL then
+            if coretables.get(t, int(3ULL)) == values.NIL then
                 nils = nils + 1ULL
             end
-            if tables.get(t, int(count)) == values.NIL then
+            if coretables.get(t, int(count)) == values.NIL then
                 nils = nils + 1ULL
             end
-            if tables.get(t, int(count - 1ULL)) == values.NIL then
+            if coretables.get(t, int(count - 1ULL)) == values.NIL then
                 nils = nils + 1ULL
             end
-            if tables.get(t, int(count + 50ULL)) == values.NIL then
+            if coretables.get(t, int(count + 50ULL)) == values.NIL then
                 nils = nils + 1ULL
             end
-            answer = tables.length(t) * 1000ULL + nils
+            answer = coretables.length(t) * 1000ULL + nils
             heap.destroy(h)
         end
     end
@@ -253,26 +256,26 @@ export function objectKeys(count: uint64): uint64
             if raw == nil then
                 error("table units: no room for the keys")
             end
-            local keys = native.pointer(native.address(raw))
-            collector.register(h, native.address(keys), count)
+            local keys = intrinsics.pointer(intrinsics.address(raw))
+            collector.register(h, intrinsics.address(keys), count)
             local i: uint64 = 0ULL
             while i < count do
-                local k = tables.create(h)
-                native.store64(keys, native.index(i * 8ULL), values.TAG_OBJ | k)
+                local k = coretables.create(h)
+                intrinsics.store64(keys, intrinsics.index(i * 8ULL), values.TAG_OBJ | k)
                 put(h, t, values.TAG_OBJ | k, int(i + 1ULL))
                 i = i + 1ULL
             end
             local sum: uint64 = 0ULL
             i = 0ULL
             while i < count do
-                sum = sum + payload(tables.get(t, native.load64(keys, native.index(i * 8ULL))))
+                sum = sum + payload(coretables.get(t, intrinsics.load64(keys, intrinsics.index(i * 8ULL))))
                 i = i + 1ULL
             end
             local refused: uint64 = 0ULL
-            if tables.set(h, t, values.NIL, int(1ULL)) == tables.BAD_KEY then
+            if coretables.set(h, t, values.NIL, int(1ULL)) == coretables.BAD_KEY then
                 refused = refused + 1ULL
             end
-            if tables.set(h, t, values.QNAN, int(1ULL)) == tables.BAD_KEY then
+            if coretables.set(h, t, values.QNAN, int(1ULL)) == coretables.BAD_KEY then
                 refused = refused + 1ULL
             end
             answer = sum + refused * BILLION
@@ -296,22 +299,22 @@ export function survives(count: uint64): uint64
             local h = heap.create(a)
             h.automatic = false
             local rootWord = root(a, h)
-            local t = tables.create(h)
-            native.store64(native.pointer(rootWord), 0, values.TAG_OBJ | t)
+            local t = coretables.create(h)
+            intrinsics.store64(intrinsics.pointer(rootWord), 0, values.TAG_OBJ | t)
             local i: uint64 = 1ULL
             while i <= count do
-                local child = tables.create(h)
+                local child = coretables.create(h)
                 put(h, t, int(i), values.TAG_OBJ | child)
                 put(h, child, int(1ULL), int(i))
                 i = i + 1ULL
             end
             collector.fullCycle(h)
-            tables.drain(h)
+            coretables.drain(h)
             local first = h.liveCount
             local failures = h.oracleFailures + collector.checkOracle(h, true)
-            native.store64(native.pointer(rootWord), 0, values.NIL)
+            intrinsics.store64(intrinsics.pointer(rootWord), 0, values.NIL)
             collector.fullCycle(h)
-            tables.drain(h)
+            coretables.drain(h)
             local after = h.liveCount
             failures = failures + collector.checkOracle(h, true)
             answer = first + after * 1000ULL + failures * BILLION
@@ -343,17 +346,17 @@ export function traversal(count: uint64): uint64
             put(h, t, int(1002ULL), values.NIL)
             local visits: uint64 = 0ULL
             local sum: uint64 = 0ULL
-            local key = tables.nextKey(t, values.NIL)
-            while key ~= values.NIL and key ~= tables.ABSENT do
+            local key = coretables.nextKey(t, values.NIL)
+            while key ~= values.NIL and key ~= coretables.ABSENT do
                 visits = visits + 1ULL
-                sum = sum + payload(key) + payload(tables.get(t, key))
-                key = tables.nextKey(t, key)
+                sum = sum + payload(key) + payload(coretables.get(t, key))
+                key = coretables.nextKey(t, key)
             end
-            if key == tables.ABSENT then
+            if key == coretables.ABSENT then
                 visits = visits + 1000ULL
             end
             local refused: uint64 = 0ULL
-            if tables.nextKey(t, int(999999ULL)) == tables.ABSENT then
+            if coretables.nextKey(t, int(999999ULL)) == coretables.ABSENT then
                 refused = 1ULL
             end
             answer = visits * BILLION + sum * 10ULL + refused
@@ -365,10 +368,6 @@ export function traversal(count: uint64): uint64
 end
 
 -- ---- packed array parts (runtime Decision 15) -------------------------------
-
-const childwalk = require("nupp.runtime.vm.childwalk")
-const corestorage = require("nupp.runtime.core.corestorage")
-const ints = require("nupp.runtime.core.coreintegers")
 
 -- One when a check fails.
 local function miss(ok: boolean): uint64
@@ -386,7 +385,7 @@ local function children(t: uint64): uint64
         local state = childwalk.Cursor(0ULL, 0ULL, values.NIL)
         local cursor = state as childwalk.Cursor*
         local count: uint64 = 0ULL
-        while childwalk.childNext(native.pointer(t) as heap.Header*, cursor) ~= 0ULL do
+        while childwalk.childNext(intrinsics.pointer(t) as heap.Header*, cursor) ~= 0ULL do
             count = count + 1ULL
         end
         return count
@@ -396,8 +395,8 @@ end
 -- A packed table of `kind`, rooted.
 local function packed(borrows a: arena.Arena*, h: heap.Heap*, kind: uint64, capacity: uint64): uint64
     @unsafe do
-        local t = tables.createpacked(h, kind, capacity)
-        native.store64(native.pointer(root(a, h)), 0, values.TAG_OBJ | t)
+        local t = coretables.createpacked(h, kind, capacity)
+        intrinsics.store64(intrinsics.pointer(root(a, h)), 0, values.TAG_OBJ | t)
 
         return t
     end
@@ -406,19 +405,19 @@ end
 -- The value element i (from 1) of a `kind` table holds in `packedround`:
 -- each kind's range crossed both ways, wide integers for the 64-bit kinds.
 local function sample(h: heap.Heap*, kind: uint64, i: uint64): uint64
-    if kind == tables.PACKED_BOOLEAN then
+    if kind == coretables.PACKED_BOOLEAN then
         if i % 3ULL == 0ULL then
             return values.TRUE
         end
         return values.FALSE
     elseif kind == corestorage.FLOAT64 then
-        return native.bits(
-            native.toFloat(
-                native.index(i)
-            ) * native.fromBits(0x3fd0000000000000ULL) - native.fromBits(0x4059000000000000ULL)
+        return intrinsics.bits(
+            intrinsics.toFloat(
+                intrinsics.index(i)
+            ) * intrinsics.fromBits(0x3fd0000000000000ULL) - intrinsics.fromBits(0x4059000000000000ULL)
         )
     elseif kind == corestorage.FLOAT32 then
-        return native.bits(native.toFloat(native.index(i)) * native.fromBits(0x3fe0000000000000ULL))
+        return intrinsics.bits(intrinsics.toFloat(intrinsics.index(i)) * intrinsics.fromBits(0x3fe0000000000000ULL))
     end
     local width = corestorage.elementwidth(kind) * 8ULL
     -- Signed kinds are the even ones below UINT64, and INT64.
@@ -431,7 +430,7 @@ local function sample(h: heap.Heap*, kind: uint64, i: uint64): uint64
         end
     end
 
-    return ints.make(h, bits)
+    return coreintegers.make(h, bits)
 end
 
 -- Every packed kind: `count` elements appended through `set`, replaced
@@ -448,7 +447,7 @@ export function packedround(count: uint64): uint64
             local kept: uint64 = 0ULL
             local wrong: uint64 = 0ULL
             local kind: uint64 = 1ULL
-            while kind <= tables.PACKED_BOOLEAN do
+            while kind <= coretables.PACKED_BOOLEAN do
                 local t = packed(a, h, kind, 0ULL)
                 local i: uint64 = 1ULL
                 while i <= count do
@@ -460,17 +459,17 @@ export function packedround(count: uint64): uint64
                     wrong = wrong + put(h, t, int(i), sample(h, kind, i))
                     i = i + 1ULL
                 end
-                local key = tables.nextKey(t, values.NIL)
+                local key = coretables.nextKey(t, values.NIL)
                 i = 1ULL
                 while i <= count do
-                    wrong = wrong + miss(tables.get(t, int(i)) == sample(h, kind, i) and key == int(i))
-                    key = tables.nextKey(t, key)
+                    wrong = wrong + miss(coretables.get(t, int(i)) == sample(h, kind, i) and key == int(i))
+                    key = coretables.nextKey(t, key)
                     i = i + 1ULL
                 end
                 wrong = wrong + miss(key == values.NIL)
                 put(h, t, int(count), values.NIL)
                 put(h, t, int(count - 1ULL), values.NIL)
-                if tables.packedkind(t) == kind and tables.length(t) == count - 2ULL then
+                if coretables.packedkind(t) == kind and coretables.length(t) == count - 2ULL then
                     kept = kept + 1ULL
                 end
                 kind = kind + 1ULL
@@ -504,38 +503,38 @@ export function packedswitch(trigger: uint64, count: uint64): uint64
             end
             local wrong: uint64 = 0ULL
             if trigger == 0ULL then
-                local other = tables.create(h)
+                local other = coretables.create(h)
                 wrong = wrong + put(h, t, int(count + 1ULL), values.TAG_OBJ | other)
-                wrong = wrong + miss(tables.get(t, int(count + 1ULL)) == values.TAG_OBJ | other)
-                wrong = wrong + miss(tables.length(t) == count + 1ULL)
+                wrong = wrong + miss(coretables.get(t, int(count + 1ULL)) == values.TAG_OBJ | other)
+                wrong = wrong + miss(coretables.length(t) == count + 1ULL)
             elseif trigger == 1ULL then
                 wrong = wrong + put(h, t, int(2ULL), values.NIL)
-                wrong = wrong + miss(tables.get(t, int(2ULL)) == values.NIL)
-                wrong = wrong + miss(tables.nextKey(t, int(1ULL)) == int(3ULL))
+                wrong = wrong + miss(coretables.get(t, int(2ULL)) == values.NIL)
+                wrong = wrong + miss(coretables.nextKey(t, int(1ULL)) == int(3ULL))
             elseif trigger == 2ULL then
                 wrong = wrong + put(h, t, int(count + 2ULL), int(7ULL))
-                wrong = wrong + miss(tables.get(t, int(count + 2ULL)) == int(7ULL))
-                wrong = wrong + miss(tables.length(t) == count)
+                wrong = wrong + miss(coretables.get(t, int(count + 2ULL)) == int(7ULL))
+                wrong = wrong + miss(coretables.length(t) == count)
             elseif trigger == 3ULL then
                 wrong = wrong + put(h, t, int(1ULL), 0x4024000000000000ULL)
-                wrong = wrong + miss(tables.get(t, int(1ULL)) == 0x4024000000000000ULL)
+                wrong = wrong + miss(coretables.get(t, int(1ULL)) == 0x4024000000000000ULL)
             elseif trigger == 4ULL then
                 wrong = wrong + put(h, t, int(0ULL), int(5ULL))
-                wrong = wrong + miss(tables.get(t, int(0ULL)) == int(5ULL))
+                wrong = wrong + miss(coretables.get(t, int(0ULL)) == int(5ULL))
                 wrong = wrong + miss(children(t) == 2ULL)
             else
                 wrong = wrong + put(h, t, int(count), values.NIL)
-                wrong = wrong + miss(tables.length(t) == count - 1ULL)
+                wrong = wrong + miss(coretables.length(t) == count - 1ULL)
             end
             local same: uint64 = 0ULL
             i = 2ULL
             while i < count do
-                if tables.get(t, int(i)) == int(i * 10ULL) then
+                if coretables.get(t, int(i)) == int(i * 10ULL) then
                     same = same + 1ULL
                 end
                 i = i + 1ULL
             end
-            if tables.packedkind(t) == 0ULL then
+            if coretables.packedkind(t) == 0ULL then
                 answer = 1000ULL
             end
             answer = answer + same + wrong * 1000000ULL
@@ -561,16 +560,16 @@ export function packedskip(count: uint64): uint64
             local t = packed(a, h, corestorage.FLOAT64, 0ULL)
             local i: uint64 = 1ULL
             while i <= count do
-                put(h, t, int(i), native.bits(native.toFloat(native.index(i))))
+                put(h, t, int(i), intrinsics.bits(intrinsics.toFloat(intrinsics.index(i))))
                 i = i + 1ULL
             end
             collector.fullCycle(h)
-            tables.drain(h)
+            coretables.drain(h)
             local failures = collector.checkOracle(h, true)
             local before = children(t)
             put(h, t, int(count + 1ULL), values.TRUE)
             collector.fullCycle(h)
-            tables.drain(h)
+            coretables.drain(h)
             failures = failures + collector.checkOracle(h, true)
             answer = before * 1000000ULL + children(t) + failures * BILLION
             heap.destroy(h)
@@ -596,30 +595,30 @@ export function packedboxes(count: uint64, stress: uint64): uint64
             local t = packed(a, h, corestorage.INT64, 0ULL)
             local i: uint64 = 1ULL
             while i <= count do
-                put(h, t, int(i), ints.make(h, 0x7fffffffffffffffULL - i))
+                put(h, t, int(i), coreintegers.make(h, 0x7fffffffffffffffULL - i))
                 i = i + 1ULL
             end
             -- Old before it switches, so the boxes are young in an old table.
             collector.minorcycle(h)
             collector.minorcycle(h)
-            tables.drain(h)
+            coretables.drain(h)
             h.stress = stress == 1ULL
-            local wrong = put(h, t, int(count + 1ULL), values.TAG_OBJ | tables.create(h))
+            local wrong = put(h, t, int(count + 1ULL), values.TAG_OBJ | coretables.create(h))
             h.stress = false
             collector.minorcycle(h)
             local failures = collector.checkOracle(h, false)
             collector.minorcycle(h)
             collector.fullCycle(h)
-            tables.drain(h)
+            coretables.drain(h)
             failures = failures + collector.checkOracle(h, true)
             i = 1ULL
             while i <= count do
-                if ints.bitsOf(tables.get(t, int(i))) ~= 0x7fffffffffffffffULL - i then
+                if coreintegers.bitsOf(coretables.get(t, int(i))) ~= 0x7fffffffffffffffULL - i then
                     wrong = wrong + 1ULL
                 end
                 i = i + 1ULL
             end
-            if tables.packedkind(t) == 0ULL then
+            if coretables.packedkind(t) == 0ULL then
                 answer = 1ULL
             end
             answer = answer + wrong * 1000ULL + failures * BILLION

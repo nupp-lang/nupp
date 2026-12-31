@@ -1,4 +1,4 @@
-local span = require("bytes.span")
+import bytes.span
 
 export function scale(value: number): number
     return value * 2

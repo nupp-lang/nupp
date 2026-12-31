@@ -1,6 +1,6 @@
-local T = require("nupp.compiler.types")
+import nupp.compiler.types
 
-export function expanded(t: T.Type?): string?
+export function expanded(t: types.Type?): string?
     if not t then
         return nil
     end
@@ -16,5 +16,5 @@ export function expanded(t: T.Type?): string?
         return "{" .. table.concat(fields, ",") .. "}"
     end
 
-    return T.cName(t)
+    return types.cName(t)
 end

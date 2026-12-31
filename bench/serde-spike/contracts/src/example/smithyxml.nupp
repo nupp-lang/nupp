@@ -1,27 +1,30 @@
-local core = require("serde")
-local smithy = require("example.smithy")
-local xml = require("example.xmlcodec")
-local syntax = require("example.xmlsyntax")
-local record Policy is xml.Policy
-    function field<M is core.Member>(self, member: M): syntax.Field
-        assert(member is smithy.Member, "expected Smithy member")
-        local selected = member as smithy.Member
-        local name = selected:trait("smithy.api#xmlName")
-        local namespace = selected:trait("smithy.api#xmlNamespace")
-        local attribute = selected:trait("smithy.api#xmlAttribute")
+import example.smithy
+import serde
+import example.xmlcodec
+import example.xmlsyntax
 
-        return syntax.Field(
-            namespaceUri = namespace ~= nil and assert(namespace:get("uri")):string() or "",
-            localName = name ~= nil and name:string() or selected.name,
-            role = attribute ~= nil and "attribute" or "element"
-        )
-    end
-
-    function flattened<M is core.Member>(self, member: M): boolean
-        assert(member is smithy.Member, "expected Smithy member")
-        return (member as smithy.Member):trait("smithy.api#xmlFlattened") ~= nil
-    end
+local record Policy is xmlcodec.Policy
 end
-export function policy(): xml.Policy
+
+function Policy.field<M is serde.Member>(self, member: M): xmlsyntax.Field
+    assert(member is smithy.Member, "expected Smithy member")
+    local selected = member as smithy.Member
+    local name = selected:trait("smithy.api#xmlName")
+    local namespace = selected:trait("smithy.api#xmlNamespace")
+    local attribute = selected:trait("smithy.api#xmlAttribute")
+
+    return xmlsyntax.Field(
+        namespaceUri = namespace ~= nil and assert(namespace:get("uri")):string() or "",
+        localName = name ~= nil and name:string() or selected.name,
+        role = attribute ~= nil and "attribute" or "element"
+    )
+end
+
+function Policy.flattened<M is serde.Member>(self, member: M): boolean
+    assert(member is smithy.Member, "expected Smithy member")
+    return (member as smithy.Member):trait("smithy.api#xmlFlattened") ~= nil
+end
+
+export function policy(): xmlcodec.Policy
     return Policy()
 end

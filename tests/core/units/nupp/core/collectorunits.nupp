@@ -5,14 +5,14 @@
 -- sets that stay what they are, and weak entries stored and dropped while
 -- marking. Each check is one bit of the answer,
 -- plus a billion for every disagreement the reachability oracle reports.
-const native = require("nupp.runtime.vm.intrinsics")
-const arena = require("nupp.runtime.vm.arena")
-const heap = require("nupp.runtime.vm.heap")
-const collector = require("nupp.runtime.vm.collector")
-const values = require("nupp.runtime.vm.values")
-const weak = require("nupp.runtime.vm.gcweak")
-const final = require("nupp.runtime.vm.gcfinal")
-const tables = require("nupp.runtime.core.coretables")
+import nupp.runtime.vm.arena
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.collector
+import nupp.runtime.vm.values
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.vm.gcweak
+import nupp.runtime.vm.gcfinal
+import nupp.runtime.core.coretables
 
 const WRONG: uint64 = 1000000000ULL
 const ARENA_BYTES: uint64 = 67108864ULL
@@ -25,7 +25,7 @@ local function node(h: heap.Heap*, slots: uint64): uint64
         o.auxLen = slots
         local i: uint64 = 0ULL
         while i < slots do
-            native.store64(native.pointer(o.auxPtr), native.index(i * 8ULL), values.NIL)
+            intrinsics.store64(intrinsics.pointer(o.auxPtr), intrinsics.index(i * 8ULL), values.NIL)
             i = i + 1ULL
         end
         collector.initialized(h, o)
@@ -39,7 +39,7 @@ local function link(h: heap.Heap*, parent: uint64, slot: uint64, child: uint64):
     @unsafe do
         local o = heap.objectHeader(parent)
         collector.barrier(h, o, child)
-        native.store64(native.pointer(o.auxPtr), native.index(slot * 8ULL), child)
+        intrinsics.store64(intrinsics.pointer(o.auxPtr), intrinsics.index(slot * 8ULL), child)
     end
 end
 
@@ -50,10 +50,10 @@ local function rootsIn(borrows a: arena.Arena*, h: heap.Heap*, words: uint64): u
         if raw == nil then
             error("collector units: no room for the roots")
         end
-        local base = native.address(raw)
+        local base = intrinsics.address(raw)
         local i: uint64 = 0ULL
         while i < words do
-            native.store64(native.pointer(base + i * 8ULL), 0, values.NIL)
+            intrinsics.store64(intrinsics.pointer(base + i * 8ULL), 0, values.NIL)
             i = i + 1ULL
         end
         collector.register(h, base, words)
@@ -73,11 +73,11 @@ local function retire(h: heap.Heap*): nil
 end
 
 local function setRoot(base: uint64, i: uint64, value: uint64): nil
-    native.store64(native.pointer(base + i * 8ULL), 0, value)
+    intrinsics.store64(intrinsics.pointer(base + i * 8ULL), 0, value)
 end
 
 local function getRoot(base: uint64, i: uint64): uint64
-    return native.load64(native.pointer(base + i * 8ULL), 0)
+    return intrinsics.load64(intrinsics.pointer(base + i * 8ULL), 0)
 end
 
 local function alive(h: heap.Heap*, value: uint64): boolean
@@ -101,15 +101,15 @@ end
 
 -- A weak table of `mode`, as setmetatable leaves one.
 local function weaktable(h: heap.Heap*, mode: uint64): uint64
-    local t = tables.create(h)
-    @unsafe collector.weakmode(h, native.pointer(t) as heap.Header*, mode)
+    local t = coretables.create(h)
+    @unsafe collector.weakmode(h, intrinsics.pointer(t) as heap.Header*, mode)
 
     return values.TAG_OBJ | t
 end
 
 local function full(h: heap.Heap*): uint64
     collector.fullCycle(h)
-    tables.drain(h)
+    coretables.drain(h)
     return collector.checkOracle(h, true)
 end
 
@@ -119,7 +119,7 @@ local function finish(h: heap.Heap*): nil
         while h.phase ~= heap.PHASE_IDLE do
             collector.step(h, UNBOUNDED)
         end
-        tables.drain(h)
+        coretables.drain(h)
     end
 end
 
@@ -201,7 +201,7 @@ export function sweepAllocation(count: uint64): uint64
             if raw == nil then
                 error("collector units: no room for the nodes")
             end
-            local made = native.address(raw)
+            local made = intrinsics.address(raw)
             local i: uint64 = 0ULL
             while i < count do
                 node(h, 1ULL)
@@ -279,27 +279,27 @@ export function finalizerCycles(): uint64
                 i = i + 1ULL
             end
             setRoot(roots, 0ULL, head)
-            local held = values.TAG_OBJ | tables.create(h)
+            local held = values.TAG_OBJ | coretables.create(h)
             setRoot(roots, 1ULL, held)
-            final.mark(h, heap.objectHeader(held))
+            gcfinal.mark(h, heap.objectHeader(held))
             collector.startCycle(h)
             collector.step(h, 10ULL)
-            local young = values.TAG_OBJ | tables.create(h)
-            final.mark(h, heap.objectHeader(young))
+            local young = values.TAG_OBJ | coretables.create(h)
+            gcfinal.mark(h, heap.objectHeader(young))
             finish(h)
-            local first = final.count(h) == 0ULL and alive(h, young)
+            local first = gcfinal.count(h) == 0ULL and alive(h, young)
             local wrong = full(h)
-            local second = final.count(h) == 1ULL and alive(h, young)
-            local taken = final.take(h)
+            local second = gcfinal.count(h) == 1ULL and alive(h, young)
+            local taken = gcfinal.take(h)
             setRoot(roots, 2ULL, taken)
-            final.mark(h, heap.objectHeader(taken))
+            gcfinal.mark(h, heap.objectHeader(taken))
             setRoot(roots, 2ULL, values.NIL)
             wrong = wrong + full(h)
-            local again = taken == young and final.count(h) == 1ULL and final.markedcount(h) == 1ULL
-            final.separateall(h)
-            local exit = final.count(h) == 2ULL
-            local ordered = final.take(h) == young and final.take(h) == held and final.take(h) == values.NIL
-            local none = final.markedcount(h) == 0ULL and not final.marked(heap.objectHeader(held))
+            local again = taken == young and gcfinal.count(h) == 1ULL and gcfinal.markedcount(h) == 1ULL
+            gcfinal.separateall(h)
+            local exit = gcfinal.count(h) == 2ULL
+            local ordered = gcfinal.take(h) == young and gcfinal.take(h) == held and gcfinal.take(h) == values.NIL
+            local none = gcfinal.markedcount(h) == 0ULL and not gcfinal.marked(heap.objectHeader(held))
             wrong = wrong + full(h)
             answer = bit(
                 first,
@@ -322,8 +322,8 @@ end
 -- Bits: 1 the flags, the weak modes and the packed kind are apart, 2 all of
 -- them leave the card record's index alone.
 export function tableBits(): uint64
-    local parts = weak.WEAK_MODES + tables.KIND_BITS + heap.TABLE_SET + heap.TABLE_FINALIZE
-    local joined = weak.WEAK_MODES | tables.KIND_BITS | heap.TABLE_SET | heap.TABLE_FINALIZE
+    local parts = gcweak.WEAK_MODES + coretables.KIND_BITS + heap.TABLE_SET + heap.TABLE_FINALIZE
+    local joined = gcweak.WEAK_MODES | coretables.KIND_BITS | heap.TABLE_SET | heap.TABLE_FINALIZE
 
     return bit(parts == joined, 1ULL) + bit(joined >> 8ULL == 0ULL, 2ULL)
 end
@@ -342,43 +342,43 @@ export function markedTables(): uint64
             local h = heap.create(a)
             h.automatic = false
             local roots = rootsIn(a, h, 5ULL)
-            local before = values.TAG_OBJ | tables.create(h)
+            local before = values.TAG_OBJ | coretables.create(h)
             setRoot(roots, 0ULL, before)
-            local table = values.TAG_OBJ | tables.create(h)
+            local table = values.TAG_OBJ | coretables.create(h)
             setRoot(roots, 1ULL, table)
-            local after = values.TAG_OBJ | tables.create(h)
+            local after = values.TAG_OBJ | coretables.create(h)
             setRoot(roots, 2ULL, after)
-            final.mark(h, heap.objectHeader(table))
-            local plain = not tables.isSet(table & values.PAYLOAD)
-            tables.set(h, table & values.PAYLOAD, int(5ULL), values.TRUE)
+            gcfinal.mark(h, heap.objectHeader(table))
+            local plain = not coretables.isSet(table & values.PAYLOAD)
+            coretables.set(h, table & values.PAYLOAD, int(5ULL), values.TRUE)
             local apart = heap.objectHeader(before).kind as uint64 == heap.KIND_TABLE
                 and heap.objectHeader(after).kind as uint64 == heap.KIND_TABLE
-            tables.set(h, table & values.PAYLOAD, int(5ULL), values.NIL)
-            tables.set(h, table & values.PAYLOAD, int(6ULL), int(1ULL))
-            tables.set(h, table & values.PAYLOAD, int(6ULL), values.NIL)
+            coretables.set(h, table & values.PAYLOAD, int(5ULL), values.NIL)
+            coretables.set(h, table & values.PAYLOAD, int(6ULL), int(1ULL))
+            coretables.set(h, table & values.PAYLOAD, int(6ULL), values.NIL)
             apart = apart
                 and heap.objectHeader(before).kind as uint64 == heap.KIND_TABLE
                 and heap.objectHeader(after).kind as uint64 == heap.KIND_TABLE
-            local empty = tables.length(table & values.PAYLOAD) == 0ULL
-            local set = values.TAG_OBJ | tables.createSet(h, 0ULL)
+            local empty = coretables.length(table & values.PAYLOAD) == 0ULL
+            local set = values.TAG_OBJ | coretables.createSet(h, 0ULL)
             setRoot(roots, 3ULL, set)
-            local wide = values.TAG_OBJ | tables.createSet(h, 0ULL)
+            local wide = values.TAG_OBJ | coretables.createSet(h, 0ULL)
             setRoot(roots, 4ULL, wide)
-            final.mark(h, heap.objectHeader(set))
-            final.mark(h, heap.objectHeader(wide))
-            tables.set(h, set & values.PAYLOAD, int(7ULL), values.TRUE)
-            tables.set(h, set & values.PAYLOAD, int(9ULL), values.TRUE)
-            tables.set(h, set & values.PAYLOAD, int(7ULL), values.NIL)
-            local counts = tables.isSet(set & values.PAYLOAD) and tables.length(set & values.PAYLOAD) == 1ULL
-            tables.set(h, wide & values.PAYLOAD, int(7ULL), int(1ULL))
-            local widened = not tables.isSet(wide & values.PAYLOAD) and final.marked(heap.objectHeader(wide))
+            gcfinal.mark(h, heap.objectHeader(set))
+            gcfinal.mark(h, heap.objectHeader(wide))
+            coretables.set(h, set & values.PAYLOAD, int(7ULL), values.TRUE)
+            coretables.set(h, set & values.PAYLOAD, int(9ULL), values.TRUE)
+            coretables.set(h, set & values.PAYLOAD, int(7ULL), values.NIL)
+            local counts = coretables.isSet(set & values.PAYLOAD) and coretables.length(set & values.PAYLOAD) == 1ULL
+            coretables.set(h, wide & values.PAYLOAD, int(7ULL), int(1ULL))
+            local widened = not coretables.isSet(wide & values.PAYLOAD) and gcfinal.marked(heap.objectHeader(wide))
             -- The newest mark comes first.
-            final.separateall(h)
-            local ordered = final.take(h) == wide and final.take(h) == set and final.take(h) == table
+            gcfinal.separateall(h)
+            local ordered = gcfinal.take(h) == wide and gcfinal.take(h) == set and gcfinal.take(h) == table
             local stays = ordered
-                and tables.isSet(set & values.PAYLOAD)
-                and not final.marked(heap.objectHeader(set))
-                and tables.length(set & values.PAYLOAD) == 1ULL
+                and coretables.isSet(set & values.PAYLOAD)
+                and not gcfinal.marked(heap.objectHeader(set))
+                and coretables.length(set & values.PAYLOAD) == 1ULL
             local wrong = full(h)
             answer = bit(
                 plain,
@@ -409,29 +409,29 @@ export function weakMarking(): uint64
             local h = heap.create(a)
             h.automatic = false
             local roots = rootsIn(a, h, 4ULL)
-            local wv = weaktable(h, weak.WEAK_VALUES)
-            local wk = weaktable(h, weak.WEAK_KEYS)
+            local wv = weaktable(h, gcweak.WEAK_VALUES)
+            local wk = weaktable(h, gcweak.WEAK_KEYS)
             setRoot(roots, 0ULL, wv)
             setRoot(roots, 1ULL, wk)
             local key = node(h, 1ULL)
             setRoot(roots, 2ULL, key)
-            tables.set(h, wk & values.PAYLOAD, key, int(1ULL))
+            coretables.set(h, wk & values.PAYLOAD, key, int(1ULL))
             local loose = node(h, 1ULL)
-            tables.set(h, wv & values.PAYLOAD, int(2ULL), loose)
+            coretables.set(h, wv & values.PAYLOAD, int(2ULL), loose)
             collector.startCycle(h)
             collector.step(h, 1ULL)
             local made = node(h, 1ULL)
-            tables.set(h, wv & values.PAYLOAD, int(1ULL), made)
+            coretables.set(h, wv & values.PAYLOAD, int(1ULL), made)
             -- Every root was walked at the start, so the key is gray or
             -- black already.
             setRoot(roots, 2ULL, values.NIL)
             finish(h)
-            local kept = tables.get(wv & values.PAYLOAD, int(1ULL)) == made and alive(h, made)
-            local floating = tables.get(wk & values.PAYLOAD, key) == int(1ULL) and alive(h, key)
-            local cleared = tables.get(wv & values.PAYLOAD, int(2ULL)) == values.NIL and not alive(h, loose)
+            local kept = coretables.get(wv & values.PAYLOAD, int(1ULL)) == made and alive(h, made)
+            local floating = coretables.get(wk & values.PAYLOAD, key) == int(1ULL) and alive(h, key)
+            local cleared = coretables.get(wv & values.PAYLOAD, int(2ULL)) == values.NIL and not alive(h, loose)
             local wrong = full(h)
-            local gone = tables.get(wv & values.PAYLOAD, int(1ULL)) == values.NIL
-                and tables.nextKey(wk & values.PAYLOAD, values.NIL) == values.NIL
+            local gone = coretables.get(wv & values.PAYLOAD, int(1ULL)) == values.NIL
+                and coretables.nextKey(wk & values.PAYLOAD, values.NIL) == values.NIL
                 and not alive(h, made)
                 and not alive(h, key)
             answer = bit(kept, 1ULL) + bit(floating, 2ULL) + bit(cleared, 4ULL) + bit(gone, 8ULL) + wrong * WRONG

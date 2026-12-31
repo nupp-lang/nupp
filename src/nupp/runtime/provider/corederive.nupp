@@ -185,8 +185,10 @@ export function initializer(owner: any, spec: any): any
         return structInitializer(layout, spec)
     end
     if spec.constructor ~= nil then
-        local constructor = assert(owner[spec.constructor], "derived constructor is missing")
         return function(self: any, ...: any): any
+            -- Read here, since one written after its type is not there yet when this is
+            -- made.
+            local constructor = assert(owner[spec.constructor], "derived constructor is missing")
             for index, field in ipairs(spec.fields) do
                 self[field] = copy(spec.defaults[index])
             end

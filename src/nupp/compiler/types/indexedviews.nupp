@@ -3,11 +3,10 @@ The sealed standard indexed-view families, described once for checking, proofs a
 generation. Source metamethod names type the operators; this descriptor is the
 stronger compiler-owned fact connecting length, indexing and physical storage.
 ]]
+import nupp.compiler.apiidentity
+import nupp.compiler.types
 
-local apiidentity = require("nupp.compiler.apiidentity")
-local T = require("nupp.compiler.types")
-
-local type Type = T.Type
+local type Type = types.Type
 
 export record Descriptor
     adapter: "span" | "soa"
@@ -23,10 +22,10 @@ export record Producer
 end
 
 local function payload(t: Type): Type
-    local raw = T.unwrapOwnership(t)
+    local raw = types.unwrapOwnership(t)
     while raw ~= t do
         t = raw
-        raw = T.unwrapOwnership(t)
+        raw = types.unwrapOwnership(t)
     end
 
     return raw
@@ -47,8 +46,8 @@ export function describe(t: Type): Descriptor?
         return nil
     end
 
-    local nominal = raw as T.Nominal
-    local origin = (nominal.origin or nominal) as T.Nominal
+    local nominal = raw as types.Nominal
+    local origin = (nominal.origin or nominal) as types.Nominal
     local moduleName = apiidentity.declaring(origin)
     local name = origin.name
     local args = nominal.typeArgs or {}
@@ -92,8 +91,8 @@ export function spanElement(t: Type): Type?
     if t.tag ~= "nominal" then
         return nil
     end
-    local nominal = t as T.Nominal
-    local origin = (nominal.origin or nominal) as T.Nominal
+    local nominal = t as types.Nominal
+    local origin = (nominal.origin or nominal) as types.Nominal
     if apiidentity.declaring(origin) ~= "nupp.mem.span" then
         return nil
     end
@@ -113,15 +112,10 @@ end
 local SPAN_PRODUCERS: {
     [string]: "carray" | "fixed-carray" | "string"
 } = {
-    fromCarray = "carray",
-    writeCarray = "carray",
     fromcarray = "carray",
     writecarray = "carray",
-    fromFixedCarray = "fixed-carray",
-    writeFixedCarray = "fixed-carray",
     fromfixedcarray = "fixed-carray",
     writefixedcarray = "fixed-carray",
-    fromString = "string",
     fromstring = "string",
 }
 
@@ -148,12 +142,12 @@ end
 --- standard view is not enough: both the owner module and member identity are
 --- required before generation may reach the private physical representation.
 export function methodProducer(receiver: Type, member: string, result: Type): Producer?
-    local raw = T.unwrapOwnership(receiver)
+    local raw = types.unwrapOwnership(receiver)
     if raw.tag ~= "nominal" then
         return nil
     end
-    local nominal = raw as T.Nominal
-    local origin = (nominal.origin or nominal) as T.Nominal
+    local nominal = raw as types.Nominal
+    local origin = (nominal.origin or nominal) as types.Nominal
     local moduleName = apiidentity.declaring(origin)
     local kind: "carray" | "fixed-carray" | "string" | "heap" | "soa" | "buffer"
     if moduleName == "nupp.io.internal.bytes" and origin.name == "Buffer" and member == "span" then
@@ -185,8 +179,8 @@ export function unknownLayout(t: Type): boolean
     if raw.tag ~= "nominal" then
         return false
     end
-    local nominal = raw as T.Nominal
-    local origin = (nominal.origin or nominal) as T.Nominal
+    local nominal = raw as types.Nominal
+    local origin = (nominal.origin or nominal) as types.Nominal
     if apiidentity.declaring(origin) ~= "nupp.mem.span" or (origin.name ~= "Span" and origin.name ~= "WriteSpan") then
         return false
     end

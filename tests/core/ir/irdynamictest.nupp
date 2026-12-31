@@ -2,9 +2,10 @@
 Lua's tables and operators in the typed IR (nupp.core.ir.dynamic), each run as the one
 operation of a function, and the metamethods they call.
 ]]
+import tests.helpers.typedir
+import assert
+
 local loader: any = require
-local test = require("assert")
-local typedir = require("tests.helpers.typedir")
 local dynamic: any = loader("nupp.core.ir.dynamic")
 local interpret: any = loader("nupp.core.ir.interpret")
 local modules: any = loader("nupp.core.ir.module")
@@ -125,8 +126,8 @@ function M.aWholeFloatIsAnIntegerKey(): nil
     for _, key in ipairs({-3.0, 2.5, 9007199254740992.0, 1e300}) do
         run("set", table_, key, "at")
     end
-    test.eq(run("get", table_, -3), "at")
-    test.eq(run("get", table_, 9007199254740992), "at")
+    assert.eq(run("get", table_, -3), "at")
+    assert.eq(run("get", table_, 9007199254740992), "at")
     local found: {string}, key: any = {}, objects.NIL
     repeat
         key = dynamic.following(dynamic.entriesOf(table_), key)
@@ -134,15 +135,15 @@ function M.aWholeFloatIsAnIntegerKey(): nil
             found[#found + 1] = tostring(dynamic.bare(key))
         end
     until key == objects.NIL
-    test.eq(table.concat(found, " "), "-3 2.5 9007199254740992 1e300")
+    assert.eq(table.concat(found, " "), "-3 2.5 9007199254740992 1e300")
 end
 
 function M.numbersKeepTheirKind(): nil
     local _, run = program()
 
     local function is(came: any, expected: any): nil
-        test.eq(came, expected)
-        test.eq(math.type(came), math.type(expected))
+        assert.eq(came, expected)
+        assert.eq(math.type(came), math.type(expected))
     end
 
     is(run("add", 1, 2), 3)
@@ -161,40 +162,40 @@ function M.numbersKeepTheirKind(): nil
     is(run("bnot", 0), -1)
     is(run("unm", -0.5), 0.5)
     is(run("add.wrapping", math.maxinteger, 1), math.mininteger)
-    test.eq(run("add", math.maxinteger, 1), "integer overflow")
-    test.eq(run("unm", math.mininteger), "integer overflow")
-    test.eq(run("idiv", 1, 0), "attempt to perform 'n//0'")
-    test.eq(run("mod", 1, 0), "attempt to perform 'n%0'")
-    test.eq(run("band", 0.5, 1), "number has no integer representation")
-    test.eq(run("concat", 1, "x"), "1x")
-    test.eq(run("concat", 2.0, 3), "2.03")
+    assert.eq(run("add", math.maxinteger, 1), "integer overflow")
+    assert.eq(run("unm", math.mininteger), "integer overflow")
+    assert.eq(run("idiv", 1, 0), "attempt to perform 'n//0'")
+    assert.eq(run("mod", 1, 0), "attempt to perform 'n%0'")
+    assert.eq(run("band", 0.5, 1), "number has no integer representation")
+    assert.eq(run("concat", 1, "x"), "1x")
+    assert.eq(run("concat", 2.0, 3), "2.03")
 end
 
 function M.comparisonsAreExact(): nil
     local _, run = program()
-    test.eq(run("lt", 9007199254740992.0, 9007199254740993), true)
-    test.eq(run("le", 9007199254740993, 9007199254740992.0), false)
-    test.eq(run("lt", math.maxinteger, 9223372036854775808.0), true)
-    test.eq(run("eq", 1, 1.0), true)
-    test.eq(run("eq", math.maxinteger, 9223372036854775808.0), false)
-    test.eq(run("eq", 0.0 / 0.0, 0.0 / 0.0), false)
-    test.eq(run("eq", "1", 1), false)
-    test.eq(run("lt", "a", "b"), true)
-    test.eq(run("not", nil), true)
-    test.eq(run("not", 0), false)
+    assert.eq(run("lt", 9007199254740992.0, 9007199254740993), true)
+    assert.eq(run("le", 9007199254740993, 9007199254740992.0), false)
+    assert.eq(run("lt", math.maxinteger, 9223372036854775808.0), true)
+    assert.eq(run("eq", 1, 1.0), true)
+    assert.eq(run("eq", math.maxinteger, 9223372036854775808.0), false)
+    assert.eq(run("eq", 0.0 / 0.0, 0.0 / 0.0), false)
+    assert.eq(run("eq", "1", 1), false)
+    assert.eq(run("lt", "a", "b"), true)
+    assert.eq(run("not", nil), true)
+    assert.eq(run("not", 0), false)
 end
 
 function M.wrongOperandsAreNamed(): nil
     local running, run = program()
-    test.eq(run("add", 1, nil), "attempt to perform arithmetic on a nil value")
-    test.eq(run("add", "10", 1), "attempt to perform arithmetic on a string value")
-    test.eq(run("band", 1, "x"), "attempt to perform bitwise operation on a string value")
-    test.eq(run("concat", "a", true), "attempt to concatenate a boolean value")
-    test.eq(run("lt", 1, "x"), "attempt to compare number with string")
-    test.eq(run("lt", tableOf(running), tableOf(running)), "attempt to compare two table values")
-    test.eq(run("len", 5), "attempt to get length of a number value")
-    test.eq(run("get", nil, "x"), "attempt to index a nil value")
-    test.eq(run("set", 1, "x", 2), "attempt to index a number value")
+    assert.eq(run("add", 1, nil), "attempt to perform arithmetic on a nil value")
+    assert.eq(run("add", "10", 1), "attempt to perform arithmetic on a string value")
+    assert.eq(run("band", 1, "x"), "attempt to perform bitwise operation on a string value")
+    assert.eq(run("concat", "a", true), "attempt to concatenate a boolean value")
+    assert.eq(run("lt", 1, "x"), "attempt to compare number with string")
+    assert.eq(run("lt", tableOf(running), tableOf(running)), "attempt to compare two table values")
+    assert.eq(run("len", 5), "attempt to get length of a number value")
+    assert.eq(run("get", nil, "x"), "attempt to index a nil value")
+    assert.eq(run("set", 1, "x", 2), "attempt to index a number value")
 end
 
 function M.aTableKeepsItsKeys(): nil
@@ -203,17 +204,17 @@ function M.aTableKeepsItsKeys(): nil
     for index = 1, 40 do
         run("set", t, index, index * 10)
     end
-    test.eq(run("len", t), 40)
-    test.eq(run("get", t, 2.0), 20)
-    test.eq(run("get", t, 0.5), nil)
+    assert.eq(run("len", t), 40)
+    assert.eq(run("get", t, 2.0), 20)
+    assert.eq(run("get", t, 0.5), nil)
     run("set", t, 2.0, "two")
-    test.eq(run("get", t, 2), "two")
-    test.eq(run("set", t, nil, 1), "table index is nil")
-    test.eq(run("set", t, 0.0 / 0.0, 1), "table index is NaN")
+    assert.eq(run("get", t, 2), "two")
+    assert.eq(run("set", t, nil, 1), "table index is nil")
+    assert.eq(run("set", t, 0.0 / 0.0, 1), "table index is NaN")
     for index = 40, 11, -1 do
         run("set", t, index, nil)
     end
-    test.eq(run("len", t), 10)
+    assert.eq(run("len", t), 10)
     -- What is left is walked in the order it came, also after the table is compacted.
     run("set", t, "name", "last")
     run("set", t, 1, nil)
@@ -227,7 +228,7 @@ function M.aTableKeepsItsKeys(): nil
         key = next
         seen[#seen + 1] = tostring(next.value) .. "=" .. tostring(held.value)
     end
-    test.eq(table.concat(seen, " "), "2=two 3=30 4=40 5=50 6=60 7=70 8=80 9=90 10=100 name=last")
+    assert.eq(table.concat(seen, " "), "2=two 3=30 4=40 5=50 6=60 7=70 8=80 9=90 10=100 name=last")
     objects.release(running.heap, t)
 end
 
@@ -238,16 +239,16 @@ function M.metamethodsAreCalledWithTheirOperands(): nil
         run("set", metatable, event, tasks.functionOf(running, "second"))
     end
     running.heap.metatables[t.value] = metatable.value
-    test.eq(run("add", t, 5), 5)
-    test.eq(run("get", t, "missing"), "missing")
-    test.eq(run("concat", "left", t) == t.value, true)
+    assert.eq(run("add", t, 5), 5)
+    assert.eq(run("get", t, "missing"), "missing")
+    assert.eq(run("concat", "left", t) == t.value, true)
     -- A comparison is only whether the answer is true.
-    test.eq(run("lt", t, 7), true)
-    test.eq(run("lt", t, nil), false)
-    test.eq(run("eq", t, tableOf(running)), true)
+    assert.eq(run("lt", t, 7), true)
+    assert.eq(run("lt", t, nil), false)
+    assert.eq(run("eq", t, tableOf(running)), true)
     run("set", metatable, "__index", metatable)
-    test.eq(run("get", t, "__add") ~= nil, true)
-    test.eq(run("get", t, "other"), nil)
+    assert.eq(run("get", t, "__add") ~= nil, true)
+    assert.eq(run("get", t, "other"), nil)
 end
 
 -- Dynamic code reads and writes the fields of an object by name, and finds the rest in
@@ -286,26 +287,26 @@ function M.anObjectHasItsFieldsByName(): nil
 
     local class = tableOf(running)
     local object = make(class)
-    test.eq(run("get", object, "left"), 3)
-    test.eq(run("get", object, "name"), nil)
-    test.eq(run("get", object, ""), nil)
+    assert.eq(run("get", object, "left"), 3)
+    assert.eq(run("get", object, "name"), nil)
+    assert.eq(run("get", object, ""), nil)
     run("set", object, "left", 4)
     run("set", object, "name", "four")
-    test.eq(run("get", object, "left"), 4)
-    test.eq(run("get", object, "name"), "four")
+    assert.eq(run("get", object, "left"), 4)
+    assert.eq(run("get", object, "name"), "four")
     -- What the class has comes after the fields.
     run("set", class, "__index", class)
     run("set", class, "left", 9)
     run("set", class, "other", 7)
-    test.eq(run("get", object, "left"), 4)
-    test.eq(run("get", object, "other"), 7)
+    assert.eq(run("get", object, "left"), 4)
+    assert.eq(run("get", object, "other"), 7)
     -- A field takes its own type, and there are no others.
-    test.eq(run("set", object, "left", "four"), "a tests.Count has no field left for a string")
-    test.eq(run("set", object, "more", 1), "a tests.Count has no field more for a number")
-    test.eq(run("get", object, "left"), 4)
-    test.eq(run("eq", object, make(class)), false)
+    assert.eq(run("set", object, "left", "four"), "a tests.Count has no field left for a string")
+    assert.eq(run("set", object, "more", 1), "a tests.Count has no field more for a number")
+    assert.eq(run("get", object, "left"), 4)
+    assert.eq(run("eq", object, make(class)), false)
     run("set", class, "__eq", tasks.functionOf(running, "second"))
-    test.eq(run("eq", object, make(class)), true)
+    assert.eq(run("eq", object, make(class)), true)
     objects.release(running.heap, object)
 end
 
@@ -320,11 +321,11 @@ function M.aTableEndsWhatItHolds(): nil
     objects.claim(inner)
     run("set", t, "again", inner)
     objects.release(running.heap, inner)
-    test.eq(running.heap.live, 2)
-    test.eq(inner.value.claims, 2)
+    assert.eq(running.heap.live, 2)
+    assert.eq(inner.value.claims, 2)
     objects.release(running.heap, t)
     run("add", 1, 1)
-    test.eq(running.heap.live, 0)
+    assert.eq(running.heap.live, 0)
 end
 
 return M

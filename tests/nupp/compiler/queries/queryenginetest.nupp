@@ -2,11 +2,10 @@
 -- that do not depend on how requests were shared among workers
 -- (nupp.compiler.queries.engine, nupp.compiler.queries.session), and the
 -- coarse module kinds a check's counts come from (nupp.compiler.queries.modules).
-
-const engine = require("nupp.compiler.queries.engine")
-const session = require("nupp.compiler.queries.session")
-const modulequeries = require("nupp.compiler.queries.modules")
-const {type Dispatch, type Engine, type Request} = require("nupp.compiler.queries.engine")
+import nupp.compiler.queries.engine
+import nupp.compiler.queries.session
+import nupp.compiler.queries.modules
+import nupp.compiler.queries.engine.{Dispatch, Engine, Request}
 
 local function text(value: any): string
     return value as string
@@ -284,7 +283,7 @@ local function modulesRun(previous: {[string]: any}, current: {[string]: any}, r
     for _, name in ipairs(rechecked) do
         again[name] = true
     end
-    const account = modulequeries.account(previous, current, order, again)
+    const account = modules.account(previous, current, order, again)
     assert(account.compiled + account.reused == #order)
     assert(#account.queries == 1 and account.queries[1].kind == "module")
     assert(account.queries[1].reran == account.compiled and account.queries[1].reused == account.reused)

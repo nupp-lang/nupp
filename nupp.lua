@@ -1,4 +1,4 @@
--- Generated from package.nupp by scripts/manifests.lua. Edit that file instead.
+-- Generated from package.nupp by scripts/manifests.nupp. Edit that file instead.
 -- What the compiler carries, which both the module build and the stamped binary
 -- want in full. One list because they have never differed and a second copy is
 -- how they would start to.
@@ -17,6 +17,7 @@ local RESOURCES = {
         output = "nupp/compiler/nupp/codec/json/internal/writerprotocol.nupp"
     },
     {source = "src/nupp/codec/json/number.nupp", output = "nupp/compiler/nupp/codec/json/number.nupp"},
+    {source = "src/nupp/codec/json/internal/text.nupp", output = "nupp/compiler/nupp/codec/json/internal/text.nupp"},
     {
         source = "src/nupp/codec/json/internal/recipe.nupp",
         output = "nupp/compiler/nupp/codec/json/internal/recipe.nupp"
@@ -123,10 +124,6 @@ local RESOURCES = {
         output = "nupp/compiler/nupp/runtime/provider/nativefiles.nupp"
     },
     {
-        source = "src/nupp/runtime/provider/nativegpurelease.nupp",
-        output = "nupp/compiler/nupp/runtime/provider/nativegpurelease.nupp"
-    },
-    {
         source = "src/nupp/runtime/provider/nativegpu.nupp",
         output = "nupp/compiler/nupp/runtime/provider/nativegpu.nupp"
     },
@@ -220,28 +217,7 @@ local RESOURCES = {
         source = "src/nupp/serde/internal/json/values.nupp",
         output = "nupp/compiler/nupp/serde/internal/json/values.nupp"
     },
-    {
-        source = "src/nupp/codec/json/internal/decode.nupp",
-        output = "nupp/compiler/nupp/codec/json/internal/decode.nupp",
-    },
-    {
-        source = "src/nupp/codec/json/internal/decoder/fused.nupp",
-        output = "nupp/compiler/nupp/codec/json/internal/decoder/fused.nupp",
-    },
-    {
-        source = "src/nupp/codec/json/internal/builder.nupp",
-        output = "nupp/compiler/nupp/codec/json/internal/builder.nupp",
-    },
-    {
-        source = "src/nupp/codec/json/internal/decoder/eager.nupp",
-        output = "nupp/compiler/nupp/codec/json/internal/decoder/eager.nupp",
-    },
-    {
-        source = "src/nupp/codec/json/internal/decoder/serde.nupp",
-        output = "nupp/compiler/nupp/codec/json/internal/decoder/serde.nupp",
-    },
     {source = "src/nupp/codec/json/provider.nupp", output = "nupp/compiler/nupp/codec/json/provider.nupp",},
-    {source = "src/nupp/codec/json/aot.nupp", output = "nupp/compiler/nupp/codec/json/aot.nupp",},
     {source = "src/serde/init.nupp", output = "nupp/compiler/serde/init.nupp"},
     {source = "src/nupp/serde/internal/accessors.nupp", output = "nupp/compiler/nupp/serde/internal/accessors.nupp"},
     {source = "src/nupp/serde/internal/carrier.nupp", output = "nupp/compiler/nupp/serde/internal/carrier.nupp"},
@@ -464,7 +440,6 @@ local RESOURCES = {
         source = "src/nupp/runtime/provider/nativecrc.nupp",
         output = "nupp/compiler/nupp/runtime/provider/nativecrc.nupp"
     },
-    {source = "src/nupp/runtime/browser/crc.nupp", output = "nupp/compiler/nupp/runtime/browser/crc.nupp"},
     {source = "src/nupp/compression.nupp", output = "nupp/compiler/nupp/compression.nupp"},
     {source = "src/nupp/snapshot.nupp", output = "nupp/compiler/nupp/snapshot.nupp"},
     {source = "src/nupp/compression/contracts.nupp", output = "nupp/compiler/nupp/compression/contracts.nupp"},
@@ -586,7 +561,6 @@ local RESOURCES = {
     {source = "src/nupp/runtime/browser/uri.nupp", output = "nupp/compiler/nupp/runtime/browser/uri.nupp"},
     {source = "src/nupp/io/uri/whatwg.nupp", output = "nupp/compiler/nupp/io/uri/whatwg.nupp"},
     {source = "src/nupp/io/uri/provider.nupp", output = "nupp/compiler/nupp/io/uri/provider.nupp"},
-    {source = "src/nupp/runtime/browser/init.nupp", output = "nupp/compiler/nupp/runtime/browser/init.nupp"},
     {source = "src/nupp/compiler/init.nupp", output = "nupp/compiler/nupp/compiler/init.nupp"},
     {source = "src/nupp/compiler/hostpid.nupp", output = "nupp/compiler/nupp/compiler/hostpid.nupp"},
     {source = "src/nupp/compiler/nativehash.nupp", output = "nupp/compiler/nupp/compiler/nativehash.nupp"},
@@ -620,7 +594,10 @@ local RESOURCES = {
     },
     {source = "src/nupp/runtime/browser/time.nupp", output = "nupp/compiler/nupp/runtime/browser/time.nupp"},
     {source = "src/nupp/runtime/browser/workers.nupp", output = "nupp/compiler/nupp/runtime/browser/workers.nupp"},
-    {source = "src/nupp/runtime/provider/lunajson.nupp", output = "nupp/compiler/nupp/runtime/provider/lunajson.nupp"},
+    {
+        source = "src/nupp/runtime/provider/portablejson.nupp",
+        output = "nupp/compiler/nupp/runtime/provider/portablejson.nupp"
+    },
     {source = "src/nupp/runtime/filesystemerror.nupp", output = "nupp/compiler/nupp/runtime/filesystemerror.nupp"},
     {source = "src/nupp/runtime/filesystemfd.nupp", output = "nupp/compiler/nupp/runtime/filesystemfd.nupp"},
     {source = "src/nupp/runtime/filesystem.nupp", output = "nupp/compiler/nupp/runtime/filesystem.nupp"},
@@ -630,7 +607,6 @@ local RESOURCES = {
     {source = "src/nupp/runtime/temporaryhooks.nupp", output = "nupp/compiler/nupp/runtime/temporaryhooks.nupp"},
     {source = "src/nupp/compiler/corecdecl.nupp", output = "nupp/compiler/nupp/compiler/corecdecl.nupp"},
     {source = "src/nupp/compiler/nativecdecl.nupp", output = "nupp/compiler/nupp/compiler/nativecdecl.nupp"},
-    {source = "src/nupp/generator.nupp", output = "nupp/compiler/nupp/generator.nupp"},
     {source = "src/nupp/runtime/files.nupp", output = "nupp/compiler/nupp/runtime/files.nupp"},
     {source = "src/nupp/runtime/processes.nupp", output = "nupp/compiler/nupp/runtime/processes.nupp"},
     {
@@ -802,14 +778,6 @@ local RESOURCES = {
     {source = "src/nupp/runtime/stringhelpers.nupp", output = "nupp/compiler/nupp/runtime/stringhelpers.nupp"},
     {source = "src/nupp/workers/inspection.nupp", output = "nupp/compiler/nupp/workers/inspection.nupp"},
     {source = "src/nupp/workers/progress.nupp", output = "nupp/compiler/nupp/workers/progress.nupp"},
-    {
-        source = "src/nupp/runtime/vendor/lunajson/decoder.lua",
-        output = "nupp/compiler/nupp/runtime/vendor/lunajson/decoder.lua"
-    },
-    {
-        source = "src/nupp/runtime/vendor/lunajson/encoder.lua",
-        output = "nupp/compiler/nupp/runtime/vendor/lunajson/encoder.lua"
-    },
     -- The built-in project templates `nupp init` scaffolds from.
     --
     -- They live outside `src` on purpose. A template's filenames carry the
@@ -824,19 +792,19 @@ local RESOURCES = {
     -- them means staging beside the build rather than under the modules, and a
     -- resource landing there is dropped from a bundle as unreachable.
     --
-    -- `tests/integration/templates/templatetest.lua` holds this list to the directory,
-    -- so a template file added without a line here fails the suite rather than going
-    -- quietly missing from every released binary.
+    -- `tests/integration/templates/contracts/resources/templateresourcetest.nupp` holds
+    -- this list to the directory, so a template file added without a line here fails
+    -- the suite rather than going quietly missing from every released binary.
     {source = "templates/app/.gitignore", output = "nupp/compiler/templates/app/.gitignore"},
     {source = "templates/app/README.md", output = "nupp/compiler/templates/app/README.md"},
     {source = "templates/app/package.nupp", output = "nupp/compiler/templates/app/package.nupp"},
     {source = "templates/app/src/greeting.nupp", output = "nupp/compiler/templates/app/src/greeting.nupp"},
     {source = "templates/app/src/main.nupp", output = "nupp/compiler/templates/app/src/main.nupp"},
-    {source = "templates/app/template.lua", output = "nupp/compiler/templates/app/template.lua"},
+    {source = "templates/app/template.nupp", output = "nupp/compiler/templates/app/template.nupp"},
     {source = "templates/app/tests/greetingtest.nupp", output = "nupp/compiler/templates/app/tests/greetingtest.nupp"},
     {source = "templates/lib/package.nupp", output = "nupp/compiler/templates/lib/package.nupp"},
     {source = "templates/lib/src/${moduleName}.nupp", output = "nupp/compiler/templates/lib/src/${moduleName}.nupp"},
-    {source = "templates/lib/template.lua", output = "nupp/compiler/templates/lib/template.lua"},
+    {source = "templates/lib/template.nupp", output = "nupp/compiler/templates/lib/template.nupp"},
     {source = "templates/lib/tests/greettest.nupp", output = "nupp/compiler/templates/lib/tests/greettest.nupp"},
 }
 
@@ -1016,19 +984,13 @@ return {
             "syntax-tree"
         ] = {
             description = "Write the syntax tree accessors from the production files",
-            argv = {"sh", "bin/nupp", "run", "scripts/syntax-tree.lua"},
+            argv = {"sh", "bin/nupp", "run", "scripts/syntax-tree.nupp"},
         },
         [
             "docs-serve"
         ] = {
             description = "Build the docs site and serve it until stopped",
             argv = {"node", "scripts/docs-serve.mjs"},
-        },
-        [
-            "annotated-lua-corpus"
-        ] = {
-            description = "Fetch the pinned LuaLS corpus and exercise annotation ingestion",
-            argv = {"sh", "scripts/annotated-lua-corpus.sh"},
         },
     },
 

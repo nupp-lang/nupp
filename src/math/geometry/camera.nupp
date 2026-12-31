@@ -3,8 +3,7 @@ Perspective camera matrices for the right-handed, negative-Z convention.
 The camera orientation maps local axes to world axes, and projected depth
 ranges from zero at the near plane to one at the far plane.
 ]]
-
-const f64 = require("math.geometry.f64")
+import math.geometry.f64
 
 --- Write the world-to-clip matrix and the matching clip-to-world inverse.
 --- `fovY` is the vertical angle in radians, `aspect` is width divided by

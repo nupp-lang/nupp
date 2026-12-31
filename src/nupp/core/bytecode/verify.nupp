@@ -97,12 +97,11 @@ them by class and order:
 - a store's first value operand is the object it stores into, and the last
   register operand it reads after that is the value it stores.
 ]]
-
-const opcodes = require("nupp.core.bytecode.opcodes")
-const words = require("nupp.core.bytecode.words")
-const pool = require("nupp.core.bytecode.pool")
-const layout = require("nupp.core.bytecode.layout")
-const heldregions = require("nupp.core.bytecode.heldregions")
+import nupp.core.bytecode.opcodes
+import nupp.core.bytecode.words
+import nupp.core.bytecode.pool
+import nupp.core.bytecode.layout
+import nupp.core.bytecode.heldregions
 
 --- What a function takes and gives, by register class (`i`, `f` or `v`), and
 --- whether it may suspend.

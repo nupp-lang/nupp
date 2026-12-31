@@ -247,7 +247,7 @@ end
 ---
 --- @param writable the write range, spent by this call
 --- @export
-function span.destroyWriteSpan<T is span.WriteToken>(takes writable: T): nil
+function span.destroywritespan<T is span.WriteToken>(takes writable: T): nil
     @nosuspend do
         local _raw = @unsafe own.release(writable)
     end
@@ -290,43 +290,43 @@ local record SpanImpl<T> is span.Span<T>
     @private @readonly offset: integer
     @readonly count: integer
     @private @readonly elementBytes: integer?
+end
 
-    --- Returns an element after checking the one-based index.
-    --- @raises string when index is not an integer from 1 through count
-    function get(self: SpanImpl<T>, index: integer): T
-        if index % 1 ~= 0 or index < 1 or index > self.count then
-            error("nupp: span index out of bounds", 2)
-        end
-        @unsafe do
-            return self.pointer[self.offset + index - 1]
-        end
+--- Returns an element after checking the one-based index.
+--- @raises string when index is not an integer from 1 through count
+function SpanImpl.get(self, index: integer): T
+    if index % 1 ~= 0 or index < 1 or index > self.count then
+        error("nupp: span index out of bounds", 2)
+    end
+    @unsafe do
+        return self.pointer[self.offset + index - 1]
+    end
+end
+
+--- Returns a checked subspan, inclusive at both ends.
+--- @raises string when the requested range is outside this span
+function SpanImpl.slice(self, first: integer, last: integer?): span.Span<T> borrows (self)
+    local finish = last or self.count
+    if first % 1 ~= 0 or finish % 1 ~= 0 or first < 1 or finish < first - 1 or finish > self.count then
+        error("nupp: span slice out of bounds", 2)
     end
 
-    --- Returns a checked subspan, inclusive at both ends.
-    --- @raises string when the requested range is outside this span
-    function slice(self: SpanImpl<T>, first: integer, last: integer?): span.Span<T> borrows (self)
-        local finish = last or self.count
-        if first % 1 ~= 0 or finish % 1 ~= 0 or first < 1 or finish < first - 1 or finish > self.count then
-            error("nupp: span slice out of bounds", 2)
-        end
+    return SpanImpl(
+        anchor = self,
+        pointer = self.pointer as any,
+        elementBytes = self.elementBytes,
+        offset = self.offset + first - 1,
+        count = finish - first + 1
+    ) as span.Span<T>
+end
 
-        return SpanImpl(
-            anchor = self,
-            pointer = self.pointer as any,
-            elementBytes = self.elementBytes,
-            offset = self.offset + first - 1,
-            count = finish - first + 1
-        ) as span.Span<T>
-    end
-
-    --- Exposes the checked range as a const pointer/count pair for a native call.
-    function ref(self: SpanImpl<T>): (const T[?] borrows (self), integer)
-        @unsafe do
-            if self.offset == 0 then
-                return self.pointer as const T[?], self.count as integer
-            end
-            return stepped(self.pointer, self.offset, self.elementBytes) as const T[?], self.count
+--- Exposes the checked range as a const pointer/count pair for a native call.
+function SpanImpl.ref(self): (const T[?] borrows (self), integer)
+    @unsafe do
+        if self.offset == 0 then
+            return self.pointer as const T[?], self.count as integer
         end
+        return stepped(self.pointer, self.offset, self.elementBytes) as const T[?], self.count
     end
 end
 
@@ -345,38 +345,38 @@ local record FixedSpanImpl<T, const N: integer> is span.FixedSpan<T, N>
     @private @readonly offset: integer
     @readonly count: N
     @private @readonly elementBytes: integer?
+end
 
-    function get(self: FixedSpanImpl<T, N>, index: integer): T
-        if index % 1 ~= 0 or index < 1 or index > (self.count as integer) then
-            error("nupp: span index out of bounds", 2)
-        end
-        @unsafe do
-            return self.pointer[self.offset + index - 1]
-        end
+function FixedSpanImpl.get(self, index: integer): T
+    if index % 1 ~= 0 or index < 1 or index > (self.count as integer) then
+        error("nupp: span index out of bounds", 2)
+    end
+    @unsafe do
+        return self.pointer[self.offset + index - 1]
+    end
+end
+
+function FixedSpanImpl.slice(self, first: integer, last: integer?): span.Span<T> borrows (self)
+    local finish = last or (self.count as integer)
+    if first % 1 ~= 0 or finish % 1 ~= 0 or first < 1 or finish < first - 1 or finish > (self.count as integer) then
+        error("nupp: span slice out of bounds", 2)
     end
 
-    function slice(self: FixedSpanImpl<T, N>, first: integer, last: integer?): span.Span<T> borrows (self)
-        local finish = last or (self.count as integer)
-        if first % 1 ~= 0 or finish % 1 ~= 0 or first < 1 or finish < first - 1 or finish > (self.count as integer) then
-            error("nupp: span slice out of bounds", 2)
-        end
+    return SpanImpl(
+        anchor = self,
+        pointer = self.pointer as any,
+        elementBytes = self.elementBytes,
+        offset = self.offset + first - 1,
+        count = finish - first + 1
+    ) as span.Span<T>
+end
 
-        return SpanImpl(
-            anchor = self,
-            pointer = self.pointer as any,
-            elementBytes = self.elementBytes,
-            offset = self.offset + first - 1,
-            count = finish - first + 1
-        ) as span.Span<T>
-    end
-
-    function ref(self: FixedSpanImpl<T, N>): (const T[?] borrows (self), integer)
-        @unsafe do
-            if self.offset == 0 then
-                return self.pointer as const T[?], self.count as integer
-            end
-            return stepped(self.pointer, self.offset, self.elementBytes) as const T[?], self.count as integer
+function FixedSpanImpl.ref(self): (const T[?] borrows (self), integer)
+    @unsafe do
+        if self.offset == 0 then
+            return self.pointer as const T[?], self.count as integer
         end
+        return stepped(self.pointer, self.offset, self.elementBytes) as const T[?], self.count as integer
     end
 end
 
@@ -453,7 +453,7 @@ sealed interface span.WriteSpan<T, const Layout: string = "packed"> is span.Writ
         exclusive self: WriteSpan<T, Layout>,
         first: integer,
         last: integer?
-    ): affine(span.WriteSpan<T, Layout>, span.destroyWriteSpan) borrows (self)
+    ): affine(span.WriteSpan<T, Layout>, span.destroywritespan) borrows (self)
 
     --- Partitions this range at a zero-based boundary count.
     ---
@@ -504,11 +504,11 @@ end
 
 --- An affine dynamic writable span.
 --- @export
-type span.Writable<T, const Layout: string = "packed"> = affine(span.WriteSpan<T, Layout>, span.destroyWriteSpan)
+type span.Writable<T, const Layout: string = "packed"> = affine(span.WriteSpan<T, Layout>, span.destroywritespan)
 
 --- An affine fixed-width writable span.
 --- @export
-type span.FixedWritable<T, const N: integer> = affine(span.FixedWriteSpan<T, N>, span.destroyWriteSpan)
+type span.FixedWritable<T, const N: integer> = affine(span.FixedWriteSpan<T, N>, span.destroywritespan)
 
 -- How many chunks of `size` cover `total` elements, without adding past either.
 local function chunkCount(total: integer, size: integer): integer
@@ -527,10 +527,6 @@ local record WriteChunksImpl<T, const Layout: string = "packed"> is span.WriteCh
     @private @readonly total: integer
     @readonly count: integer
 
-    function __len(borrows self: WriteChunksImpl<T, Layout>): integer
-        return self.count
-    end
-
     function __index(borrows self: WriteChunksImpl<T, Layout>, index: integer): span.WriteSpan<T, Layout> borrows (self)
         if index % 1 ~= 0 or index < 1 or index > self.count then
             error("nupp: write chunk index out of bounds", 2)
@@ -546,6 +542,10 @@ local record WriteChunksImpl<T, const Layout: string = "packed"> is span.WriteCh
     end
 end
 
+function WriteChunksImpl.__len(borrows self): integer
+    return self.count
+end
+
 --- The sole runtime representation of a dynamic writable span.
 local record WriteSpanImpl<T> is span.WriteSpan<T>
     @readonly storagekind: "packed" = "packed"
@@ -555,148 +555,145 @@ local record WriteSpanImpl<T> is span.WriteSpan<T>
     @readonly count: integer
     @private @readonly elementBytes: integer?
 
-    --- Ends this affine write range. It is also the automatic scope-exit drop.
-    drop: @nosuspend function(takes self: WriteSpanImpl<T>): nil
+end
 
-    --- Returns a checked mutable element reference tied to this write borrow.
-    --- @raises string when index is not an integer from 1 through count
-    function getMut(exclusive self: WriteSpanImpl<T>, index: integer): T* borrows (self)
-        if index % 1 ~= 0 or index < 1 or index > self.count then
-            error("nupp: write span index out of bounds", 2)
+--- Returns a checked mutable element reference tied to this write borrow.
+--- @raises string when index is not an integer from 1 through count
+function WriteSpanImpl.getMut(exclusive self, index: integer): T* borrows (self)
+    if index % 1 ~= 0 or index < 1 or index > self.count then
+        error("nupp: write span index out of bounds", 2)
+    end
+    @unsafe do
+        local elementOffset = self.offset + index - 1
+        return stepped(self.pointer, elementOffset, self.elementBytes) as T*
+    end
+end
+
+--- Private checked read used by generated operator fallback code.
+--- @raises string when index is not an integer from 1 through count
+function WriteSpanImpl.get(self, index: integer): T
+    if index % 1 ~= 0 or index < 1 or index > self.count then
+        error("nupp: write span index out of bounds", 2)
+    end
+    @unsafe do
+        return self.pointer[self.offset + index - 1]
+    end
+end
+
+function WriteSpanImpl.set(exclusive self, index: integer, value: T): nil
+    if index % 1 ~= 0 or index < 1 or index > self.count then
+        error("nupp: write span index out of bounds", 2)
+    end
+    @unsafe do
+        self.pointer[self.offset + index - 1] = value
+    end
+end
+
+--- Exposes the checked range as a mutable pointer/count pair for a native call.
+function WriteSpanImpl.ref(exclusive self): (T[?] borrows (self), integer)
+    @unsafe do
+        if self.offset == 0 then
+            return self.pointer as T[?], self.count as integer
         end
-        @unsafe do
-            local elementOffset = self.offset + index - 1
-            return stepped(self.pointer, elementOffset, self.elementBytes) as T*
-        end
+        return stepped(self.pointer, self.offset, self.elementBytes) as T[?], self.count
+    end
+end
+
+--- Copies a bounded element range.
+--- @raises string when either range lies outside its view
+function WriteSpanImpl.copyfrom(
+    exclusive self,
+    targetfirst: integer,
+    borrows source: span.Span<T>,
+    sourcefirst: integer,
+    count: integer
+): nil
+    if count % 1 ~= 0
+        or targetfirst % 1 ~= 0
+        or sourcefirst % 1 ~= 0
+        or count < 0
+        or targetfirst < 1
+        or sourcefirst < 1
+        or targetfirst - 1 > (self.count as integer) - count
+        or sourcefirst - 1 > #source - count
+    then
+        error("nupp: span copy range is out of bounds", 2)
+    end
+    if count == 0 then
+        return
+    end
+    do
+        local input = source:slice(sourcefirst, sourcefirst + count - 1)
+        local output = self:slice(targetfirst, targetfirst + count - 1)
+        copyElements(output:ref(), input:ref(), count)
+        own.drop(output)
+    end
+end
+
+--- Divides this range into consecutive non-overlapping regions.
+function WriteSpanImpl.chunks(exclusive self, size: span.ChunkSize): span.WriteChunks<T> borrows (self)
+    return WriteChunksImpl(
+        anchor = self,
+        rows = self,
+        size = size,
+        total = self.count,
+        count = chunkCount(self.count, size)
+    ) as span.WriteChunks<T>
+end
+
+function WriteSpanImpl.shared(borrows self): span.Span<T> borrows (self)
+    return SpanImpl(
+        anchor = self,
+        pointer = self.pointer as any,
+        elementBytes = self.elementBytes,
+        offset = self.offset,
+        count = self.count
+    ) as span.Span<T>
+end
+
+--- Returns an affine writable subspan, inclusive at both ends.
+--- @raises string when the requested range is outside this span
+function WriteSpanImpl.slice(exclusive self, first: integer, last: integer?): span.Writable<T> borrows (self)
+    local finish = last or self.count
+    if first % 1 ~= 0 or finish % 1 ~= 0 or first < 1 or finish < first - 1 or finish > self.count then
+        error("nupp: write span slice out of bounds", 2)
     end
 
-    --- Private checked read used by generated operator fallback code.
-    --- @raises string when index is not an integer from 1 through count
-    function get(self: WriteSpanImpl<T>, index: integer): T
-        if index % 1 ~= 0 or index < 1 or index > self.count then
-            error("nupp: write span index out of bounds", 2)
-        end
-        @unsafe do
-            return self.pointer[self.offset + index - 1]
-        end
+    return WriteSpanImpl(
+        anchor = self,
+        pointer = self.pointer as any,
+        elementBytes = self.elementBytes,
+        offset = self.offset + first - 1,
+        count = finish - first + 1
+    ) as span.WriteSpan<T>
+end
+
+--- Partitions this range at a zero-based boundary count.
+--- @raises string when mid is negative or greater than count
+function WriteSpanImpl.splitat(exclusive self, mid: integer): span.WriteSplit<T> borrows (self)
+    if mid % 1 ~= 0 or mid < 0 or mid > self.count then
+        error("nupp: write span split point out of bounds", 2)
     end
-
-    function set(exclusive self: WriteSpanImpl<T>, index: integer, value: T): nil
-        if index % 1 ~= 0 or index < 1 or index > self.count then
-            error("nupp: write span index out of bounds", 2)
-        end
-        @unsafe do
-            self.pointer[self.offset + index - 1] = value
-        end
+    @unsafe do
+        local left, right = own.partition(
+            self,
+            WriteSpanImpl(
+                anchor = self,
+                pointer = self.pointer as any,
+                elementBytes = self.elementBytes,
+                offset = self.offset,
+                count = mid
+            ) as span.WriteSpan<T>,
+            WriteSpanImpl(
+                anchor = self,
+                pointer = self.pointer as any,
+                elementBytes = self.elementBytes,
+                offset = self.offset + mid,
+                count = self.count - mid
+            ) as span.WriteSpan<T>
+        )
+        return span.WriteSplit(anchor = self, left = left, right = right) as span.WriteSplit<T>
     end
-
-    --- Exposes the checked range as a mutable pointer/count pair for a native call.
-    function ref(exclusive self: WriteSpanImpl<T>): (T[?] borrows (self), integer)
-        @unsafe do
-            if self.offset == 0 then
-                return self.pointer as T[?], self.count as integer
-            end
-            return stepped(self.pointer, self.offset, self.elementBytes) as T[?], self.count
-        end
-    end
-
-    --- Copies a bounded element range.
-    --- @raises string when either range lies outside its view
-    function copyfrom(
-        exclusive self,
-        targetfirst: integer,
-        borrows source: span.Span<T>,
-        sourcefirst: integer,
-        count: integer
-    ): nil
-        if count % 1 ~= 0
-            or targetfirst % 1 ~= 0
-            or sourcefirst % 1 ~= 0
-            or count < 0
-            or targetfirst < 1
-            or sourcefirst < 1
-            or targetfirst - 1 > (self.count as integer) - count
-            or sourcefirst - 1 > #source - count
-        then
-            error("nupp: span copy range is out of bounds", 2)
-        end
-        if count == 0 then
-            return
-        end
-        do
-            local input = source:slice(sourcefirst, sourcefirst + count - 1)
-            local output = self:slice(targetfirst, targetfirst + count - 1)
-            copyElements(output:ref(), input:ref(), count)
-            own.drop(output)
-        end
-    end
-
-    --- Divides this range into consecutive non-overlapping regions.
-    function chunks(exclusive self: WriteSpanImpl<T>, size: span.ChunkSize): span.WriteChunks<T> borrows (self)
-        return WriteChunksImpl(
-            anchor = self,
-            rows = self,
-            size = size,
-            total = self.count,
-            count = chunkCount(self.count, size)
-        ) as span.WriteChunks<T>
-    end
-
-    function shared(borrows self: WriteSpanImpl<T>): span.Span<T> borrows (self)
-        return SpanImpl(
-            anchor = self,
-            pointer = self.pointer as any,
-            elementBytes = self.elementBytes,
-            offset = self.offset,
-            count = self.count
-        ) as span.Span<T>
-    end
-
-    --- Returns an affine writable subspan, inclusive at both ends.
-    --- @raises string when the requested range is outside this span
-    function slice(exclusive self: WriteSpanImpl<T>, first: integer, last: integer?): span.Writable<T> borrows (self)
-        local finish = last or self.count
-        if first % 1 ~= 0 or finish % 1 ~= 0 or first < 1 or finish < first - 1 or finish > self.count then
-            error("nupp: write span slice out of bounds", 2)
-        end
-
-        return WriteSpanImpl(
-            anchor = self,
-            pointer = self.pointer as any,
-            elementBytes = self.elementBytes,
-            offset = self.offset + first - 1,
-            count = finish - first + 1
-        ) as span.WriteSpan<T>
-    end
-
-    --- Partitions this range at a zero-based boundary count.
-    --- @raises string when mid is negative or greater than count
-    function splitat(exclusive self: WriteSpanImpl<T>, mid: integer): span.WriteSplit<T> borrows (self)
-        if mid % 1 ~= 0 or mid < 0 or mid > self.count then
-            error("nupp: write span split point out of bounds", 2)
-        end
-        @unsafe do
-            local left, right = own.partition(
-                self,
-                WriteSpanImpl(
-                    anchor = self,
-                    pointer = self.pointer as any,
-                    elementBytes = self.elementBytes,
-                    offset = self.offset,
-                    count = mid
-                ) as span.WriteSpan<T>,
-                WriteSpanImpl(
-                    anchor = self,
-                    pointer = self.pointer as any,
-                    elementBytes = self.elementBytes,
-                    offset = self.offset + mid,
-                    count = self.count - mid
-                ) as span.WriteSpan<T>
-            )
-            return span.WriteSplit(anchor = self, left = left, right = right) as span.WriteSplit<T>
-        end
-    end
-
 end
 
 --- The sole runtime representation of a fixed writable span.
@@ -707,151 +704,145 @@ local record FixedWriteSpanImpl<T, const N: integer> is span.FixedWriteSpan<T, N
     @private @readonly offset: integer
     @readonly count: N
     @private @readonly elementBytes: integer?
+end
 
-    drop: @nosuspend function(takes self: FixedWriteSpanImpl<T, N>): nil
-
-    function getMut(exclusive self: FixedWriteSpanImpl<T, N>, index: integer): T* borrows (self)
-        if index % 1 ~= 0 or index < 1 or index > (self.count as integer) then
-            error("nupp: write span index out of bounds", 2)
-        end
-        @unsafe do
-            local elementOffset = self.offset + index - 1
-            return stepped(self.pointer, elementOffset, self.elementBytes) as T*
-        end
+function FixedWriteSpanImpl.getMut(exclusive self, index: integer): T* borrows (self)
+    if index % 1 ~= 0 or index < 1 or index > (self.count as integer) then
+        error("nupp: write span index out of bounds", 2)
     end
-
-    --- Private checked read used by generated operator fallback code.
-    --- @raises string when index is not an integer from 1 through count
-    function get(self: FixedWriteSpanImpl<T, N>, index: integer): T
-        if index % 1 ~= 0 or index < 1 or index > (self.count as integer) then
-            error("nupp: write span index out of bounds", 2)
-        end
-        @unsafe do
-            return self.pointer[self.offset + index - 1]
-        end
-    end
-
-    function set(exclusive self: FixedWriteSpanImpl<T, N>, index: integer, value: T): nil
-        if index % 1 ~= 0 or index < 1 or index > (self.count as integer) then
-            error("nupp: write span index out of bounds", 2)
-        end
-        @unsafe do
-            self.pointer[self.offset + index - 1] = value
-        end
-    end
-
-    function ref(exclusive self: FixedWriteSpanImpl<T, N>): (T[?] borrows (self), integer)
-        @unsafe do
-            if self.offset == 0 then
-                return self.pointer as T[?], self.count as integer
-            end
-            return stepped(self.pointer, self.offset, self.elementBytes) as T[?], self.count as integer
-        end
-    end
-
-    function copyfrom(
-        exclusive self,
-        targetfirst: integer,
-        borrows source: span.Span<T>,
-        sourcefirst: integer,
-        count: integer
-    ): nil
-        if count % 1 ~= 0
-            or targetfirst % 1 ~= 0
-            or sourcefirst % 1 ~= 0
-            or count < 0
-            or targetfirst < 1
-            or sourcefirst < 1
-            or targetfirst - 1 > (self.count as integer) - count
-            or sourcefirst - 1 > #source - count
-        then
-            error("nupp: span copy range is out of bounds", 2)
-        end
-        if count == 0 then
-            return
-        end
-        do
-            local input = source:slice(sourcefirst, sourcefirst + count - 1)
-            local output = self:slice(targetfirst, targetfirst + count - 1)
-            copyElements(output:ref(), input:ref(), count)
-            own.drop(output)
-        end
-    end
-
-    --- Divides this range into consecutive non-overlapping regions.
-    function chunks(exclusive self: FixedWriteSpanImpl<T, N>, size: span.ChunkSize): span.WriteChunks<T> borrows (self)
-        return WriteChunksImpl(
-            anchor = self,
-            rows = self,
-            size = size,
-            total = self.count as integer,
-            count = chunkCount(self.count as integer, size)
-        ) as span.WriteChunks<T>
-    end
-
-    function shared(borrows self: FixedWriteSpanImpl<T, N>): span.FixedSpan<T, N> borrows (self)
-        return FixedSpanImpl(
-            anchor = self,
-            pointer = self.pointer as any,
-            elementBytes = self.elementBytes,
-            offset = self.offset,
-            count = self.count
-        ) as span.FixedSpan<T, N>
-    end
-
-    function slice(
-        exclusive self: FixedWriteSpanImpl<T, N>,
-        first: integer,
-        last: integer?
-    ): span.Writable<T> borrows (self)
-        local finish = last or (self.count as integer)
-        if first % 1 ~= 0 or finish % 1 ~= 0 or first < 1 or finish < first - 1 or finish > (self.count as integer) then
-            error("nupp: write span slice out of bounds", 2)
-        end
-
-        return WriteSpanImpl(
-            anchor = self,
-            pointer = self.pointer as any,
-            elementBytes = self.elementBytes,
-            offset = self.offset + first - 1,
-            count = finish - first + 1
-        ) as span.WriteSpan<T>
-    end
-
-    function splitat(exclusive self: FixedWriteSpanImpl<T, N>, mid: integer): span.WriteSplit<T> borrows (self)
-        if mid % 1 ~= 0 or mid < 0 or mid > (self.count as integer) then
-            error("nupp: write span split point out of bounds", 2)
-        end
-        @unsafe do
-            local left, right = own.partition(
-                self,
-                WriteSpanImpl(
-                    anchor = self,
-                    pointer = self.pointer as any,
-                    elementBytes = self.elementBytes,
-                    offset = self.offset,
-                    count = mid
-                ) as span.WriteSpan<T>,
-                WriteSpanImpl(
-                    anchor = self,
-                    pointer = self.pointer as any,
-                    elementBytes = self.elementBytes,
-                    offset = self.offset + mid,
-                    count = (self.count as integer) - mid
-                ) as span.WriteSpan<T>
-            )
-            return span.WriteSplit(anchor = self, left = left, right = right) as span.WriteSplit<T>
-        end
+    @unsafe do
+        local elementOffset = self.offset + index - 1
+        return stepped(self.pointer, elementOffset, self.elementBytes) as T*
     end
 end
 
-function WriteSpanImpl.drop<T>(takes self: WriteSpanImpl<T>): nil
+--- Private checked read used by generated operator fallback code.
+--- @raises string when index is not an integer from 1 through count
+function FixedWriteSpanImpl.get(self, index: integer): T
+    if index % 1 ~= 0 or index < 1 or index > (self.count as integer) then
+        error("nupp: write span index out of bounds", 2)
+    end
+    @unsafe do
+        return self.pointer[self.offset + index - 1]
+    end
+end
+
+function FixedWriteSpanImpl.set(exclusive self, index: integer, value: T): nil
+    if index % 1 ~= 0 or index < 1 or index > (self.count as integer) then
+        error("nupp: write span index out of bounds", 2)
+    end
+    @unsafe do
+        self.pointer[self.offset + index - 1] = value
+    end
+end
+
+function FixedWriteSpanImpl.ref(exclusive self): (T[?] borrows (self), integer)
+    @unsafe do
+        if self.offset == 0 then
+            return self.pointer as T[?], self.count as integer
+        end
+        return stepped(self.pointer, self.offset, self.elementBytes) as T[?], self.count as integer
+    end
+end
+
+function FixedWriteSpanImpl.copyfrom(
+    exclusive self,
+    targetfirst: integer,
+    borrows source: span.Span<T>,
+    sourcefirst: integer,
+    count: integer
+): nil
+    if count % 1 ~= 0
+        or targetfirst % 1 ~= 0
+        or sourcefirst % 1 ~= 0
+        or count < 0
+        or targetfirst < 1
+        or sourcefirst < 1
+        or targetfirst - 1 > (self.count as integer) - count
+        or sourcefirst - 1 > #source - count
+    then
+        error("nupp: span copy range is out of bounds", 2)
+    end
+    if count == 0 then
+        return
+    end
+    do
+        local input = source:slice(sourcefirst, sourcefirst + count - 1)
+        local output = self:slice(targetfirst, targetfirst + count - 1)
+        copyElements(output:ref(), input:ref(), count)
+        own.drop(output)
+    end
+end
+
+--- Divides this range into consecutive non-overlapping regions.
+function FixedWriteSpanImpl.chunks(exclusive self, size: span.ChunkSize): span.WriteChunks<T> borrows (self)
+    return WriteChunksImpl(
+        anchor = self,
+        rows = self,
+        size = size,
+        total = self.count as integer,
+        count = chunkCount(self.count as integer, size)
+    ) as span.WriteChunks<T>
+end
+
+function FixedWriteSpanImpl.shared(borrows self): span.FixedSpan<T, N> borrows (self)
+    return FixedSpanImpl(
+        anchor = self,
+        pointer = self.pointer as any,
+        elementBytes = self.elementBytes,
+        offset = self.offset,
+        count = self.count
+    ) as span.FixedSpan<T, N>
+end
+
+function FixedWriteSpanImpl.slice(exclusive self, first: integer, last: integer?): span.Writable<T> borrows (self)
+    local finish = last or (self.count as integer)
+    if first % 1 ~= 0 or finish % 1 ~= 0 or first < 1 or finish < first - 1 or finish > (self.count as integer) then
+        error("nupp: write span slice out of bounds", 2)
+    end
+
+    return WriteSpanImpl(
+        anchor = self,
+        pointer = self.pointer as any,
+        elementBytes = self.elementBytes,
+        offset = self.offset + first - 1,
+        count = finish - first + 1
+    ) as span.WriteSpan<T>
+end
+
+function FixedWriteSpanImpl.splitat(exclusive self, mid: integer): span.WriteSplit<T> borrows (self)
+    if mid % 1 ~= 0 or mid < 0 or mid > (self.count as integer) then
+        error("nupp: write span split point out of bounds", 2)
+    end
+    @unsafe do
+        local left, right = own.partition(
+            self,
+            WriteSpanImpl(
+                anchor = self,
+                pointer = self.pointer as any,
+                elementBytes = self.elementBytes,
+                offset = self.offset,
+                count = mid
+            ) as span.WriteSpan<T>,
+            WriteSpanImpl(
+                anchor = self,
+                pointer = self.pointer as any,
+                elementBytes = self.elementBytes,
+                offset = self.offset + mid,
+                count = (self.count as integer) - mid
+            ) as span.WriteSpan<T>
+        )
+        return span.WriteSplit(anchor = self, left = left, right = right) as span.WriteSplit<T>
+    end
+end
+
+function WriteSpanImpl.drop(takes self): nil
     @nosuspend do
         local _raw = @unsafe own.release(self)
     end
 end
 
-function FixedWriteSpanImpl.drop<T, const N: integer>(takes self: FixedWriteSpanImpl<T, N>): nil
+function FixedWriteSpanImpl.drop(takes self): nil
     @nosuspend do
         local _raw = @unsafe own.release(self)
     end
@@ -872,7 +863,7 @@ type span.ByteWriteSpan = span.WriteSpan<uint8>
 --- @param source the string the view reads, rooted for the view's lifetime
 --- @return the byte view, borrowed from the string
 --- @export
-function span.fromString(borrows source: string): span.Span<uint8> borrows (source)
+function span.fromstring(borrows source: string): span.Span<uint8> borrows (source)
     local pointer = physical.borrowString(source)
     return (SpanImpl(anchor = source, pointer = pointer as any, offset = 0, count = #source)) as span.Span<uint8>
 end
@@ -951,7 +942,7 @@ rawset(span as table, "__foreignSpan", foreignSpan)
 --- @return the view, borrowed from the array
 --- @export
 --- @raises string when count is negative
-function span.fromCarray<T>(borrows source: T[?], count: integer, elementBytes: integer?): span.Span<T> borrows (source)
+function span.fromcarray<T>(borrows source: T[?], count: integer, elementBytes: integer?): span.Span<T> borrows (source)
     if count % 1 ~= 0 or count < 0 then
         error("nupp: span count cannot be negative", 2)
     end
@@ -977,7 +968,7 @@ end
 ---   it knows the source's element type; a slice of memory C gave needs it
 --- @return the view, borrowed from the array
 --- @export
-function span.fromFixedCarray<T, const N: integer>(
+function span.fromfixedcarray<T, const N: integer>(
     borrows source: T[N],
     count: N,
     elementBytes: integer?
@@ -1014,7 +1005,7 @@ end
 --- @return the affine writer, borrowed from the array
 --- @export
 --- @raises string when count is negative
-function span.writeCarray<T>(
+function span.writecarray<T>(
     exclusive source: T[?],
     count: integer,
     elementBytes: integer?
@@ -1044,7 +1035,7 @@ end
 ---   it knows the source's element type; a slice of memory C gave needs it
 --- @return the affine writer, borrowed from the array
 --- @export
-function span.writeFixedCarray<T, const N: integer>(
+function span.writefixedcarray<T, const N: integer>(
     exclusive source: T[N],
     count: N,
     elementBytes: integer?
@@ -1075,50 +1066,50 @@ local record ColumnSpanImpl<T> is span.Span<T, "columnar">
     @private @readonly columns: {any}
     @private @readonly offset: integer
     @readonly count: integer
+end
 
-    function ref(borrows self): (const T[?] borrows (self), integer)
-        error("nupp: a columnar span has no contiguous pointer", 2)
+function ColumnSpanImpl.ref(borrows self): (const T[?] borrows (self), integer)
+    error("nupp: a columnar span has no contiguous pointer", 2)
+end
+
+function ColumnSpanImpl.checkedIndex(self, index: integer): integer
+    return rowIndex(self.offset, self.count, index)
+end
+
+function ColumnSpanImpl.get(self, index: integer): T
+    return rowValue(self.element, self.layout, self.columns, self:checkedIndex(index))
+end
+
+function ColumnSpanImpl.getField(self, index: integer, ordinal: integer): any
+    local physical = self:checkedIndex(index)
+    if ordinal % 1 ~= 0 or ordinal < 1 or ordinal > #self.columns then
+        error("nupp: SoA field index out of bounds", 2)
     end
 
-    function checkedIndex(self, index: integer): integer
-        return rowIndex(self.offset, self.count, index)
+    return (self.columns[ordinal] as {[integer]: any})[physical]
+end
+
+function ColumnSpanImpl.slice(self, first: integer, last: integer?): span.Span<T, "columnar"> borrows (self)
+    local finish = last or self.count
+    if first % 1 ~= 0 or finish % 1 ~= 0 or first < 1 or finish < first - 1 or finish > self.count then
+        error("nupp: SoA slice out of bounds", 2)
     end
 
-    function get(self, index: integer): T
-        return rowValue(self.element, self.layout, self.columns, self:checkedIndex(index))
-    end
+    return ColumnSpanImpl(
+        anchor = self,
+        element = self.element,
+        layout = self.layout,
+        columns = self.columns,
+        offset = self.offset + first - 1,
+        count = finish - first + 1
+    ) as span.Span<T, "columnar">
+end
 
-    function getField(self, index: integer, ordinal: integer): any
-        local physical = self:checkedIndex(index)
-        if ordinal % 1 ~= 0 or ordinal < 1 or ordinal > #self.columns then
-            error("nupp: SoA field index out of bounds", 2)
-        end
-
-        return (self.columns[ordinal] as {[integer]: any})[physical]
-    end
-
-    function slice(self, first: integer, last: integer?): span.Span<T, "columnar"> borrows (self)
-        local finish = last or self.count
-        if first % 1 ~= 0 or finish % 1 ~= 0 or first < 1 or finish < first - 1 or finish > self.count then
-            error("nupp: SoA slice out of bounds", 2)
-        end
-
-        return ColumnSpanImpl(
-            anchor = self,
-            element = self.element,
-            layout = self.layout,
-            columns = self.columns,
-            offset = self.offset + first - 1,
-            count = finish - first + 1
-        ) as span.Span<T, "columnar">
-    end
-
-    function fieldBySlot(borrows self, ordinal: integer): span.Span<any> borrows (self)
-        local pointer = (self.columns[ordinal] as any) + self.offset
-        @unsafe do
-            local rooted = borrowFrom(pointer as voidptr, self)
-            return span.fromCarray(rooted as any, self.count)
-        end
+function ColumnSpanImpl.fieldBySlot(borrows self, ordinal: integer): span.Span<any> borrows (self)
+    local pointer = (self.columns[ordinal] as any) + self.offset
+    @unsafe do
+        local rooted = borrowFrom(pointer as voidptr, self)
+        return span.fromcarray(rooted as any, self.count)
     end
 end
 
@@ -1130,155 +1121,157 @@ local record ColumnWriteSpanImpl<T> is span.WriteSpan<T, "columnar">
     @private @readonly columns: {any}
     @private @readonly offset: integer
     @readonly count: integer
+end
 
-    function ref(exclusive self): (T[?] borrows (self), integer)
-        error("nupp: a columnar span has no contiguous pointer", 2)
+function ColumnWriteSpanImpl.ref(exclusive self): (T[?] borrows (self), integer)
+    error("nupp: a columnar span has no contiguous pointer", 2)
+end
+
+function ColumnWriteSpanImpl.checkedIndex(self, index: integer): integer
+    return rowIndex(self.offset, self.count, index)
+end
+
+function ColumnWriteSpanImpl.get(self, index: integer): T
+    return rowValue(self.element, self.layout, self.columns, self:checkedIndex(index))
+end
+
+function ColumnWriteSpanImpl.getField(self, index: integer, ordinal: integer): any
+    local physical = self:checkedIndex(index)
+    if ordinal % 1 ~= 0 or ordinal < 1 or ordinal > #self.columns then
+        error("nupp: SoA field index out of bounds", 2)
     end
 
-    function checkedIndex(self, index: integer): integer
-        return rowIndex(self.offset, self.count, index)
+    return (self.columns[ordinal] as {[integer]: any})[physical]
+end
+
+function ColumnWriteSpanImpl.set(exclusive self, index: integer, value: T): nil
+    local physical = self:checkedIndex(index)
+    for ordinal, field in ipairs(self.layout.fields) do
+        (self.columns[ordinal] as {[integer]: any})[physical] = rowField(self.element, value, field.name)
+    end
+end
+
+function ColumnWriteSpanImpl.setField(exclusive self, index: integer, ordinal: integer, value: any): nil
+    local physical = self:checkedIndex(index)
+    if ordinal % 1 ~= 0 or ordinal < 1 or ordinal > #self.columns then
+        error("nupp: SoA field index out of bounds", 2)
+    end
+    (self.columns[ordinal] as {[integer]: any})[physical] = value
+end
+
+function ColumnWriteSpanImpl.fieldBySlot(exclusive self, ordinal: integer): span.Writable<any> borrows (self)
+    local pointer = (self.columns[ordinal] as any) + self.offset
+    @unsafe do
+        local rooted = borrowFrom(pointer as voidptr, self)
+        return span.writecarray(rooted as any, self.count)
+    end
+end
+
+function ColumnWriteSpanImpl.shared(self): span.Span<T, "columnar"> borrows (self)
+    return ColumnSpanImpl(
+        anchor = self,
+        element = self.element,
+        layout = self.layout,
+        columns = self.columns,
+        offset = self.offset,
+        count = self.count
+    ) as span.Span<T, "columnar">
+end
+
+--- Copies complete rows field-by-field. Every range is checked before the first
+--- byte moves, and the implementation performs one contiguous copy per column.
+--- @raises string when either requested row range is outside its view
+function ColumnWriteSpanImpl.copyfrom(
+    exclusive self,
+    targetfirst: integer,
+    borrows source: span.Span<T, "columnar">,
+    sourcefirst: integer,
+    count: integer
+): nil
+    if count % 1 ~= 0
+        or targetfirst % 1 ~= 0
+        or sourcefirst % 1 ~= 0
+        or count < 0
+        or targetfirst < 1
+        or sourcefirst < 1
+        or targetfirst - 1 > (self.count as integer) - count
+        or sourcefirst - 1 > #source - count
+    then
+        error("nupp: SoA copy range is out of bounds", 2)
+    end
+    if count == 0 then
+        return
+    end
+    local other = source as any
+    for ordinal, field in ipairs(self.layout.fields) do
+        -- One element offset each: a column is storage, which only adds
+        -- an offset to make a view of it.
+        local destination = (self.columns[ordinal] as any) + (self.offset + targetfirst - 1)
+        local input = (other.columns[ordinal] as any) + (other.offset + sourcefirst - 1)
+        copyElements(destination, input, count)
+    end
+end
+
+function ColumnWriteSpanImpl.slice(
+    exclusive self,
+    first: integer,
+    last: integer?
+): span.Writable<T, "columnar"> borrows (self)
+    local finish = last or self.count
+    if first % 1 ~= 0 or finish % 1 ~= 0 or first < 1 or finish < first - 1 or finish > self.count then
+        error("nupp: SoA slice out of bounds", 2)
     end
 
-    function get(self, index: integer): T
-        return rowValue(self.element, self.layout, self.columns, self:checkedIndex(index))
+    return ColumnWriteSpanImpl(
+        anchor = self,
+        element = self.element,
+        layout = self.layout,
+        columns = self.columns,
+        offset = self.offset + first - 1,
+        count = finish - first + 1
+    ) as span.WriteSpan<T, "columnar">
+end
+
+function ColumnWriteSpanImpl.splitat(exclusive self, mid: integer): span.WriteSplit<T, "columnar"> borrows (self)
+    if mid % 1 ~= 0 or mid < 0 or mid > self.count then
+        error("nupp: columnar split out of bounds", 2)
     end
-
-    function getField(self, index: integer, ordinal: integer): any
-        local physical = self:checkedIndex(index)
-        if ordinal % 1 ~= 0 or ordinal < 1 or ordinal > #self.columns then
-            error("nupp: SoA field index out of bounds", 2)
-        end
-
-        return (self.columns[ordinal] as {[integer]: any})[physical]
-    end
-
-    function set(exclusive self, index: integer, value: T): nil
-        local physical = self:checkedIndex(index)
-        for ordinal, field in ipairs(self.layout.fields) do
-            (self.columns[ordinal] as {[integer]: any})[physical] = rowField(self.element, value, field.name)
-        end
-    end
-
-    function setField(exclusive self, index: integer, ordinal: integer, value: any): nil
-        local physical = self:checkedIndex(index)
-        if ordinal % 1 ~= 0 or ordinal < 1 or ordinal > #self.columns then
-            error("nupp: SoA field index out of bounds", 2)
-        end
-        (self.columns[ordinal] as {[integer]: any})[physical] = value
-    end
-
-    function fieldBySlot(exclusive self, ordinal: integer): span.Writable<any> borrows (self)
-        local pointer = (self.columns[ordinal] as any) + self.offset
-        @unsafe do
-            local rooted = borrowFrom(pointer as voidptr, self)
-            return span.writeCarray(rooted as any, self.count)
-        end
-    end
-
-    function shared(self): span.Span<T, "columnar"> borrows (self)
-        return ColumnSpanImpl(
+    return span.WriteSplit(
+        anchor = self,
+        left = ColumnWriteSpanImpl(
             anchor = self,
             element = self.element,
             layout = self.layout,
             columns = self.columns,
             offset = self.offset,
-            count = self.count
-        ) as span.Span<T, "columnar">
-    end
-
-    --- Copies complete rows field-by-field. Every range is checked before the first
-    --- byte moves, and the implementation performs one contiguous copy per column.
-    --- @raises string when either requested row range is outside its view
-    function copyfrom(
-        exclusive self,
-        targetfirst: integer,
-        borrows source: span.Span<T, "columnar">,
-        sourcefirst: integer,
-        count: integer
-    ): nil
-        if count % 1 ~= 0
-            or targetfirst % 1 ~= 0
-            or sourcefirst % 1 ~= 0
-            or count < 0
-            or targetfirst < 1
-            or sourcefirst < 1
-            or targetfirst - 1 > (self.count as integer) - count
-            or sourcefirst - 1 > #source - count
-        then
-            error("nupp: SoA copy range is out of bounds", 2)
-        end
-        if count == 0 then
-            return
-        end
-        local other = source as any
-        for ordinal, field in ipairs(self.layout.fields) do
-            -- One element offset each: a column is storage, which only adds
-            -- an offset to make a view of it.
-            local destination = (self.columns[ordinal] as any) + (self.offset + targetfirst - 1)
-            local input = (other.columns[ordinal] as any) + (other.offset + sourcefirst - 1)
-            copyElements(destination, input, count)
-        end
-    end
-
-    function slice(exclusive self, first: integer, last: integer?): span.Writable<T, "columnar"> borrows (self)
-        local finish = last or self.count
-        if first % 1 ~= 0 or finish % 1 ~= 0 or first < 1 or finish < first - 1 or finish > self.count then
-            error("nupp: SoA slice out of bounds", 2)
-        end
-
-        return ColumnWriteSpanImpl(
+            count = mid
+        ) as span.WriteSpan<T, "columnar">,
+        right = ColumnWriteSpanImpl(
             anchor = self,
             element = self.element,
             layout = self.layout,
             columns = self.columns,
-            offset = self.offset + first - 1,
-            count = finish - first + 1
+            offset = self.offset + mid,
+            count = self.count - mid
         ) as span.WriteSpan<T, "columnar">
-    end
-
-    function splitat(exclusive self, mid: integer): span.WriteSplit<T, "columnar"> borrows (self)
-        if mid % 1 ~= 0 or mid < 0 or mid > self.count then
-            error("nupp: columnar split out of bounds", 2)
-        end
-        return span.WriteSplit(
-            anchor = self,
-            left = ColumnWriteSpanImpl(
-                anchor = self,
-                element = self.element,
-                layout = self.layout,
-                columns = self.columns,
-                offset = self.offset,
-                count = mid
-            ) as span.WriteSpan<T, "columnar">,
-            right = ColumnWriteSpanImpl(
-                anchor = self,
-                element = self.element,
-                layout = self.layout,
-                columns = self.columns,
-                offset = self.offset + mid,
-                count = self.count - mid
-            ) as span.WriteSpan<T, "columnar">
-        )
-    end
-
-    --- Divides this range into consecutive non-overlapping regions.
-    function chunks(
-        exclusive self: ColumnWriteSpanImpl<T>,
-        size: span.ChunkSize
-    ): span.WriteChunks<T, "columnar"> borrows (self)
-        return WriteChunksImpl(
-            anchor = self,
-            rows = self,
-            size = size,
-            total = self.count,
-            count = chunkCount(self.count, size)
-        ) as span.WriteChunks<T, "columnar">
-    end
-
-    drop: @nosuspend function(takes self: ColumnWriteSpanImpl<T>): nil
+    )
 end
 
-function ColumnWriteSpanImpl.drop<T>(takes self: ColumnWriteSpanImpl<T>): nil
+--- Divides this range into consecutive non-overlapping regions.
+function ColumnWriteSpanImpl.chunks(
+    exclusive self,
+    size: span.ChunkSize
+): span.WriteChunks<T, "columnar"> borrows (self)
+    return WriteChunksImpl(
+        anchor = self,
+        rows = self,
+        size = size,
+        total = self.count,
+        count = chunkCount(self.count, size)
+    ) as span.WriteChunks<T, "columnar">
+end
+
+function ColumnWriteSpanImpl.drop(takes self): nil
     @nosuspend do
         local _raw = @unsafe own.release(self)
     end

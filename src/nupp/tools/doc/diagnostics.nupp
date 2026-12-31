@@ -20,9 +20,8 @@ Codes that resolve only through their family are left out. The family answers
 for all of them at once, and a section under a number that adds nothing to it
 would be padding.
 ]]
-
-local explainMod = require("nupp.tools.explain")
-local lintsMod = require("nupp.compiler.lints")
+import nupp.tools.explain
+import nupp.compiler.lints
 
 --- The generated page: the route it is written to, its title, its markdown, and the
 --- handwritten file whose prose opens it.
@@ -61,12 +60,7 @@ local function fence(caption: string, source: string): string
     return "```nupp [" .. caption .. "]\n" .. source:gsub("%s+$", "") .. "\n```"
 end
 
-local function section(
-    code: string,
-    entry: explainMod.Entry,
-    listed: {[string]: boolean},
-    published: Published
-): {string}
+local function section(code: string, entry: explain.Entry, listed: {[string]: boolean}, published: Published): {string}
     local out = {"#### " .. code, "", entry.summary .. ".", ""}
     if entry.wrong then
         out[#out + 1] = fence("Reported", entry.wrong)
@@ -95,7 +89,7 @@ local function section(
             .. "its family's, which is what the compiler knows about it."
         out[#out + 1] = ""
     end
-    local lint = lintsMod.get(code)
+    local lint = lints.get(code)
     if lint then
         out[
             #out + 1
@@ -139,7 +133,7 @@ export function page(settings: Settings?, published: Published?): Page?
     end
     local known = published or {}
     local title = settings.title or "Diagnostic index"
-    local codes = explainMod.documented()
+    local codes = explain.documented()
     local listed: {[string]: boolean} = {}
     for _, code in ipairs(codes) do
         listed[code] = true
@@ -170,7 +164,7 @@ export function page(settings: Settings?, published: Published?): Page?
     local byFamily: {[string]: {string}} = {}
     local order: {string} = {}
     for _, code in ipairs(codes) do
-        local family = explainMod.familyTitle(code) or "Other"
+        local family = explain.familyTitle(code) or "Other"
         local bucket = byFamily[family]
         if not bucket then
             bucket = {}
@@ -182,7 +176,7 @@ export function page(settings: Settings?, published: Published?): Page?
         out[#out + 1] = "### " .. family
         out[#out + 1] = ""
         for _, code in ipairs(byFamily[family] or {}) do
-            local entry = explainMod.lookup(code)
+            local entry = explain.lookup(code)
             if entry then
                 for _, line in ipairs(section(code, entry, listed, known)) do
                     out[#out + 1] = line

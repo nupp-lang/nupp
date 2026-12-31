@@ -8,23 +8,22 @@ can present, and then the native provider the build binds. Registering is how
 a test makes a window with no display: it installs the deterministic provider
 for the extent of one scope.
 ]]
-
-local contracts = require("nupp.window.contracts")
-local bindings = require("nupp.runtime.bindings.window")
+import nupp.window.contracts
+import nupp.runtime.bindings.window
 
 local registered: {contracts.Provider} = {}
 
 --- A registered provider, until it is closed.
 export record Installation is own.Closeable
     provider: contracts.Provider
+end
 
-    function close(takes self): nil
-        for index, held in ipairs(registered) do
-            if held == self.provider then
-                table.remove(registered, index)
+function Installation.close(takes self): nil
+    for index, held in ipairs(registered) do
+        if held == self.provider then
+            table.remove(registered, index)
 
-                return
-            end
+            return
         end
     end
 end
@@ -48,7 +47,7 @@ export function select(): contracts.Provider?
     if best ~= nil then
         return best
     end
-    local native = bindings.provider
+    local native = window.provider
     if native ~= nil and native.presents() then
         return native
     end

@@ -14,13 +14,12 @@ saves, a `transient` list in a per-shape save policy, is an exception the
 `snapshot-field-override` lint reports.
 See [snapshot policies](docs/learn/runtime/data/snapshot-policies.md#capturability).
 ]]
-
-local T = require("nupp.compiler.types")
-local cst = require("nupp.compiler.syntax.cst")
-local members = require("nupp.compiler.types.members")
-local state = require("nupp.compiler.check.state")
-local snapshotpolicy = require("nupp.compiler.check.snapshotpolicy")
-local repeated = require("nupp.compiler.check.repeated")
+import nupp.compiler.syntax.cst
+import nupp.compiler.types.members
+import nupp.compiler.check.state
+import nupp.compiler.check.snapshotpolicy
+import nupp.compiler.check.repeated
+import nupp.compiler.types
 
 --- The calls whose first argument is a capture's root.
 export const CAPTURES: {
@@ -60,12 +59,12 @@ export type Ops = {
 --- @field leaf what reaches outside the heap
 local type Refusal = {
     path: string,
-    blamed: T.Type,
-    leaf: T.Type
+    blamed: types.Type,
+    leaf: types.Type
 }
 
 --- Whether a leaf type is a handle on something outside the heap.
-local function outsideHeap(t: T.Type): boolean
+local function outsideHeap(t: types.Type): boolean
     local tag = t.tag
 
     return tag == "userdata" or tag == "voidptr" or tag == "ptr" or tag == "cstring"
@@ -93,18 +92,18 @@ const STORED: {
 --- a capture copies: a number or a struct with fields. A save remaps the pointer,
 --- so only one with nothing to follow reaches outside the heap: `voidptr`, a C
 --- string, a function, or a struct whose fields are not known.
-local function pointee(t: T.Type, owner: T.Type?): T.Type?
-    if t.tag ~= "ptr" or owner == nil or owner.tag ~= "nominal" or (owner as T.Nominal).declKind ~= "struct" then
+local function pointee(t: types.Type, owner: types.Type?): types.Type?
+    if t.tag ~= "ptr" or owner == nil or owner.tag ~= "nominal" or (owner as types.Nominal).declKind ~= "struct" then
         return nil
     end
-    local elem: T.Type? = (t as T.Ptr).elem
+    local elem: types.Type? = (t as types.Ptr).elem
     while elem ~= nil and elem.tag == "const" do
         elem = (elem as any).inner
     end
     if elem == nil or STORED[elem.tag] then
         return elem
     end
-    if elem.tag == "nominal" and (elem as T.Nominal).declKind == "struct" and #members.view(elem).ordered > 0 then
+    if elem.tag == "nominal" and (elem as types.Nominal).declKind == "struct" and #members.view(elem).ordered > 0 then
         return elem
     end
 
@@ -145,16 +144,16 @@ export function install(c: state.Checker, policies: snapshotpolicy.Ops): Ops
     --- order. A covered type, `any`, an interface and a function end the walk: the
     --- first is its policy's business, the others are checked when saved. With
     --- `covers`, it is told each policy met, and descriptors are walked too.
-    local function refusals(rootType: T.Type, covers: (function(snapshotpolicy.Policy): nil)?): {Refusal}
+    local function refusals(rootType: types.Type, covers: (function(snapshotpolicy.Policy): nil)?): {Refusal}
         local found: {Refusal} = {}
-        local reported: {[T.Type]: boolean} = {}
-        local seen: {[T.Type]: boolean} = {}
+        local reported: {[types.Type]: boolean} = {}
+        local seen: {[types.Type]: boolean} = {}
 
-        local function visit(t: T.Type?, path: string, owner: T.Type?, ownerPath: string)
+        local function visit(t: types.Type?, path: string, owner: types.Type?, ownerPath: string)
             if not t then
                 return
             end
-            t = T.unwrapOwnership(t)
+            t = types.unwrapOwnership(t)
             local followed = pointee(t, owner)
             if followed then
                 visit(followed, path .. "[*]", owner, ownerPath)
@@ -174,7 +173,7 @@ export function install(c: state.Checker, policies: snapshotpolicy.Ops): Ops
             seen[t] = true
             local tag = t.tag
             if tag == "nominal" then
-                local nominal = t as T.Nominal
+                local nominal = t as types.Nominal
                 if nominal.declKind == "interface" then
                     return
                 end
@@ -196,14 +195,14 @@ export function install(c: state.Checker, policies: snapshotpolicy.Ops): Ops
                     visit(entry.readType, path .. "." .. entry.name, owner, ownerPath)
                 end
             elseif tag == "array" then
-                visit((t as T.Array).elem, path .. "[*]", owner, ownerPath)
+                visit((t as types.Array).elem, path .. "[*]", owner, ownerPath)
             elseif tag == "carray" then
-                visit((t as T.CArray).elem, path .. "[*]", owner, ownerPath)
+                visit((t as types.CArray).elem, path .. "[*]", owner, ownerPath)
             elseif tag == "map" then
-                visit((t as T.Map).key, path .. "[key]", owner, ownerPath)
-                visit((t as T.Map).value, path .. "[*]", owner, ownerPath)
+                visit((t as types.Map).key, path .. "[key]", owner, ownerPath)
+                visit((t as types.Map).value, path .. "[*]", owner, ownerPath)
             elseif tag == "tuple" then
-                for index, element in ipairs((t as T.Tuple).elems) do
+                for index, element in ipairs((t as types.Tuple).elems) do
                     visit(element, path .. "[" .. tostring(index) .. "]", owner, ownerPath)
                 end
             elseif tag == "union" or tag == "intersection" then
@@ -256,9 +255,9 @@ export function install(c: state.Checker, policies: snapshotpolicy.Ops): Ops
             local help = owner
                 and (
                     "declare `snapshot.policy<%s, D>` in package %q, or keep the value out of the capture"
-                ):format(T.tostring(blamed), policies.packageOf(owner))
+                ):format(types.tostring(blamed), policies.packageOf(owner))
                 or "keep the value out of the capture, or hold it in a declared type its package gives a restore policy"
-            c.diag("NUPP2835", root, ("%s: %s has no restore policy"):format(path, T.tostring(blamed)), nil, {
+            c.diag("NUPP2835", root, ("%s: %s has no restore policy"):format(path, types.tostring(blamed)), nil, {
                 help = help
             })
         end

@@ -1,9 +1,8 @@
 -- Scalar instruction forms used by the x86-64 selector.
-
-local ir = require("nupp.compiler.backend.ir")
-local x64 = require("nupp.compiler.backend.x64.encode")
-local code = require("nupp.compiler.backend.x64.code")
-local target = require("nupp.compiler.backend.x64.target")
+import nupp.compiler.backend.ir
+import nupp.compiler.backend.x64.code
+import nupp.compiler.backend.x64.target
+import nupp.compiler.backend.x64.encode
 
 const WORD_BYTES = 8
 const DISPLACEMENT_LIMIT = 1 << 31
@@ -24,7 +23,7 @@ end
 
 export function moveInteger(b: code.Buffer, dst: integer, src: integer, bits: integer): nil
     if src ~= dst or bits == 32 then
-        code.write(b, x64.registers(bits, bits == 8 and "\x8a" or "\x8b", dst, src))
+        code.write(b, encode.registers(bits, bits == 8 and "\x8a" or "\x8b", dst, src))
     end
 end
 
@@ -32,7 +31,7 @@ end
 export function zeroExtend(b: code.Buffer, dst: integer, src: integer, bits: integer): nil
     if bits < 32 then
         -- The width here selects the encoding of the byte register operand.
-        code.write(b, x64.registers(bits == 8 and 8 or 32, (assert(loadOpcodes[bits])), dst, src))
+        code.write(b, encode.registers(bits == 8 and 8 or 32, (assert(loadOpcodes[bits])), dst, src))
     else
         moveInteger(b, dst, src, bits)
     end
@@ -47,20 +46,20 @@ end
 export function extendSigned(b: code.Buffer, dst: integer, src: integer, bits: integer): nil
     if bits == 8 then
         -- MOVSX to r64 always has REX.W, which also selects SIL, DIL, etc.
-        code.write(b, x64.registers(64, "\x0f\xbe", dst, src))
+        code.write(b, encode.registers(64, "\x0f\xbe", dst, src))
     elseif bits < 64 then
-        code.write(b, x64.registers(64, (assert(signedOpcodes[bits])), dst, src))
+        code.write(b, encode.registers(64, (assert(signedOpcodes[bits])), dst, src))
     else
         moveInteger(b, dst, src, 64)
     end
 end
 
 export function fromBits(b: code.Buffer, float: integer, integerReg: integer, bits: integer): nil
-    code.write(b, x64.registers(bits, "\x0f\x6e", float, integerReg, "\x66"))
+    code.write(b, encode.registers(bits, "\x0f\x6e", float, integerReg, "\x66"))
 end
 
 export function toBits(b: code.Buffer, integerReg: integer, float: integer, bits: integer): nil
-    code.write(b, x64.registers(bits, "\x0f\x7e", float, integerReg, "\x66"))
+    code.write(b, encode.registers(bits, "\x0f\x7e", float, integerReg, "\x66"))
 end
 
 -- Large fixed offsets go through RAX, which holds no operand, rather than being
@@ -77,13 +76,13 @@ local function access(
     legacy: string?
 ): nil
     if index ~= nil then
-        code.write(b, x64.indexed(bits, opcode, reg, base, index, shift, offset, legacy))
+        code.write(b, encode.indexed(bits, opcode, reg, base, index, shift, offset, legacy))
     elseif offset < -DISPLACEMENT_LIMIT or offset >= DISPLACEMENT_LIMIT then
         assert(base ~= RAX, "x64: large address uses its displacement register")
-        code.write(b, x64.moveImmediate(RAX, offset))
-        code.write(b, x64.indexed(bits, opcode, reg, base, RAX, 0, 0, legacy))
+        code.write(b, encode.moveImmediate(RAX, offset))
+        code.write(b, encode.indexed(bits, opcode, reg, base, RAX, 0, 0, legacy))
     else
-        code.write(b, x64.memory(bits, opcode, reg, base, offset, legacy))
+        code.write(b, encode.memory(bits, opcode, reg, base, offset, legacy))
     end
 end
 
@@ -144,7 +143,7 @@ export function storeLiteral(
 ): nil
     local bits = accessBits == 0 and width(kind) or accessBits
     access(b, bits, bits == 8 and "\xc6" or "\xc7", 0, base, offset, index, shift or 0)
-    code.write(b, x64.storedImmediate(value, bits))
+    code.write(b, encode.storedImmediate(value, bits))
 end
 
 local function offsetOf(location: integer, baseOffset: integer): integer
@@ -168,7 +167,7 @@ export function write(b: code.Buffer, src: integer, location: integer, kind: int
         local dst = target.register(location)
         if src ~= dst then
             if ir.floatBank(kind) then
-                code.write(b, x64.registers(32, "\x0f\x28", dst, src))
+                code.write(b, encode.registers(32, "\x0f\x28", dst, src))
             else
                 moveInteger(b, dst, src, 64)
             end
@@ -193,11 +192,11 @@ export function constant(b: code.Buffer, dst: integer, kind: integer, value: int
         value = value & ((1 << bits) - 1)
     end
     if float and value == 0 then
-        code.write(b, x64.registers(32, "\x0f\x57", dst, dst))
+        code.write(b, encode.registers(32, "\x0f\x57", dst, dst))
 
         return
     end
-    code.write(b, x64.loadImmediate(reg, value))
+    code.write(b, encode.loadImmediate(reg, value))
     if float then
         fromBits(b, dst, reg, bits)
     end

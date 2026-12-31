@@ -13,14 +13,13 @@ Each document opens with a frontmatter block of `key: value` lines. `title` and
 is generated from those fields, so a status changed in the document it describes is
 changed everywhere it is shown.
 ]]
+import nupp.tools.doc.files
+import nupp.tools.doc.frontmatter
+import nupp.tools.doc.urls
 
-local filesMod = require("nupp.tools.doc.files")
-local frontmatterMod = require("nupp.tools.doc.frontmatter")
-local urlsMod = require("nupp.tools.doc.urls")
-
-local join, readFile, listMarkdown = filesMod.join, filesMod.readFile, filesMod.listMarkdown
-local normalize = filesMod.normalize
-local cleanRoute = urlsMod.cleanRoute
+local join, readFile, listMarkdown = files.join, files.readFile, files.listMarkdown
+local normalize = files.normalize
+local cleanRoute = urls.cleanRoute
 
 --- A page a collection produced.
 ---
@@ -121,7 +120,7 @@ local function expandOne(base: string, settings: Settings, file: string): Page?,
     if not route then
         return nil, "a document does not name a route: " .. relative
     end
-    local fields, body = frontmatterMod.parse(source)
+    local fields, body = frontmatter.parse(source)
     local name = titleOf(fields, body, stem)
     local number = numberOf(stem)
     local prefix = settings.title and (settings.title:gsub("s$", "")) or nil
@@ -182,7 +181,7 @@ export function index(base: string, settings: Settings, route: string, pages: {P
     local indexFile = join(base, INDEX)
     local source = readFile(indexFile)
     if source then
-        local fields, body = frontmatterMod.parse(source)
+        local fields, body = frontmatter.parse(source)
         preamble, title = body, titleOf(fields, body, title)
     end
     local numbered = false

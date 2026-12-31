@@ -1,13 +1,12 @@
+import nupp.core.ir.wire
+import nupp.core.ir.graph
+
 --- Puts together a save's sections (nupp.core.ir.wire), with the strings and types they
 --- name.
 
-local graphs = require("nupp.core.ir.graph")
-
-local wire = require("nupp.core.ir.wire")
-
 --- What the bytes name, numbered as it first names it.
 export record Writer
-    all: graphs.Types
+    all: graph.Types
     strings: {string}
     stringNumbers: {[string]: integer}
 
@@ -110,7 +109,7 @@ export function stringBytes(w: Writer): string
 end
 
 --- A writer that has named nothing, of the types `all`.
-export function new(all: graphs.Types): Writer
+export function new(all: graph.Types): Writer
     return Writer(all = all, strings = {}, stringNumbers = {}, typeNumbers = {}, types = {})
 end
 

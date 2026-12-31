@@ -15,9 +15,8 @@ are followed without reading, and a `TRANS` state reads one byte.
 `prefixes` and `firstbytes` follow a `LOOK` as though it held, which can
 only add candidates the program then refuses.
 ]]
-
-const {type Program} = require("regex.internal.program")
-const {MATCH, TRANS, SPLIT, SAVE, LOOK, EMPTY} = require("regex.internal.program")
+import regex.internal.program
+import regex.internal.program.{Program}
 
 --- The most prefixes `prefixes` answers.
 export const MAXPREFIXES = 64
@@ -47,16 +46,16 @@ local function close(prog: Program, entry: integer, into: {integer}, seen: {[int
         end
         seen[pc] = true
         local kind = op[pc]
-        if kind == SPLIT then
+        if kind == program.SPLIT then
             stack[depth + 1] = prog.b[pc]
             stack[depth + 2] = prog.a[pc]
             depth += 2
-        elseif kind == SAVE or kind == EMPTY or kind == LOOK then
+        elseif kind == program.SAVE or kind == program.EMPTY or kind == program.LOOK then
             depth += 1
             stack[depth] = prog.a[pc]
-        elseif kind == TRANS then
+        elseif kind == program.TRANS then
             into[#into + 1] = pc
-        elseif kind == MATCH then
+        elseif kind == program.MATCH then
             matches = true
         end
     end
@@ -214,7 +213,7 @@ local function walk(w: Walk, pc: integer): nil
     local prog = w.prog
     local kind = prog.op[pc]
     w.path[pc] = w.length
-    if kind == MATCH then
+    if kind == program.MATCH then
         local found = string.char(table.unpack(w.bytes, 1, w.length))
         if w.seen[found] ~= true then
             w.seen[found] = true
@@ -223,7 +222,7 @@ local function walk(w: Walk, pc: integer): nil
                 w.failed = true
             end
         end
-    elseif kind == TRANS then
+    elseif kind == program.TRANS then
         if w.length >= MAXEXACT then
             w.failed = true
         else
@@ -240,12 +239,12 @@ local function walk(w: Walk, pc: integer): nil
             end
             w.length -= 1
         end
-    elseif kind == SPLIT then
+    elseif kind == program.SPLIT then
         walk(w, prog.a[pc])
         walk(w, prog.b[pc])
-    elseif kind == EMPTY then
+    elseif kind == program.EMPTY then
         walk(w, prog.a[pc])
-    elseif kind == SAVE or kind == LOOK then
+    elseif kind == program.SAVE or kind == program.LOOK then
         w.failed = true
     end
     w.path[pc] = previous

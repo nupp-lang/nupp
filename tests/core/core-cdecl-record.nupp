@@ -15,7 +15,7 @@ do
     local json: any = loader("nupp.serde.internal.json.values")
 
     local function inspect(text: any, prelude: any): ...any
-        return {"inspect", json.encode({text = text, prelude = prelude})}
+        return {"inspect", json.encodevalue({text = text, prelude = prelude})}
     end
 
     CASES = {
@@ -341,7 +341,7 @@ if os.execute("cc --version >/dev/null 2>&1") then
         local text: any = pipe:read("a")
         pipe:close()
         if text ~= "" then
-            add("inspect", json.encode({text = text}))
+            add("inspect", json.encodevalue({text = text}))
         end
     end
 end
@@ -352,7 +352,7 @@ end
 
 local out: any = assert(io.open(assert(arg[1], "usage: core-cdecl-record.nupp OUT"), "wb"))
 for _, r in ipairs(requests) do
-    local text: any = json.encode(r)
+    local text: any = json.encodevalue(r)
     out:write(text, "\t", native.request(text), "\n")
 end
 out:close()

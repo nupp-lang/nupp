@@ -90,12 +90,12 @@ owners, so each closes at its lexical boundary unless it is transferred. A file
 body is an immutable path value with no cleanup obligation. Closing a request
 also closes a reader body transferred into it.
 ]]
+import nupp.io.http.contracts
+import nupp.io.http.messages
+import io.internal.pathtypes
+import nupp.io.{Reader}
+import io.internal.files.path.{Path}
 
-local contracts = require("nupp.io.http.contracts")
-local messages = require("nupp.io.http.messages")
-const {type Reader} = require("nupp.io")
-const {type Path} = require("io.internal.files.path")
-const paths = require("io.internal.pathtypes")
 local provider: contracts.Provider = require("nupp.runtime.bindings.http")
 
 export type Client = contracts.Client
@@ -120,7 +120,7 @@ export const newClient = provider.newclient
 
 --- Reports the selected provider's observable HTTP guarantees.
 --- @return the provider capabilities
-export const capabilities = provider.capabilities
+export const capabilities: function(): Capabilities = provider.capabilities
 
 --- Builds a request body that streams from a reader.
 ---
@@ -180,7 +180,7 @@ end
 --- @raises string when path is neither a string nor a path, or contenttype is not a
 ---     string
 export function file(path: Path, contenttype: string?): FileBody
-    if type(path) ~= "string" and not paths.ispath(path) then
+    if type(path) ~= "string" and not pathtypes.ispath(path) then
         error("nupp: HTTP file body needs a path", 2)
     end
     if contenttype ~= nil and type(contenttype) ~= "string" then

@@ -1,10 +1,9 @@
-const assert2 = require("assert")
-
-local harness = require("harness")
-local tier1 = require("tier1eval")
-local batch = require("batcheval")
-local tier2 = require("tier2eval")
-local json = require("serde.json")
+import harness
+import serde.json
+import assert
+import tier1eval
+import batcheval
+import tier2eval
 
 local function equal(got: any, expected: any, label: string): nil
     if got ~= expected then
@@ -13,7 +12,7 @@ local function equal(got: any, expected: any, label: string): nil
 end
 
 local compiler = harness.absolute("bin/nupp")
-local runnable = batch.runnable(compiler, 4)
+local runnable = batcheval.runnable(compiler, 4)
 local hasBindingTask = false
 for _, code in ipairs(runnable) do
     if code == "NUPP2001" then
@@ -21,6 +20,6 @@ for _, code in ipairs(runnable) do
         break
     end
 end
-assert2(hasBindingTask, "the concurrent corpus scan keeps runnable diagnostics")
+assert(hasBindingTask, "the concurrent corpus scan keeps runnable diagnostics")
 
 print("evaluation harness self-test passed")

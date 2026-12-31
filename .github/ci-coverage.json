@@ -5,7 +5,7 @@
     "This exists because the answer used to be spread across a thousand lines of",
     "YAML, and nothing compared two steps that named overlapping suites. A suite",
     "listed twice for one platform is duplicate execution; a guarantee listed",
-    "nowhere is a guarantee no job is holding. `validate-ci-coverage.lua` checks",
+    "nowhere is a guarantee no job is holding. `validate-ci-coverage.nupp` checks",
     "this file against the workflow and against tests/groups.nupp on every run,",
     "before anything expensive is provisioned, so it cannot go quietly stale.",
     "",

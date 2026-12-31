@@ -3,7 +3,7 @@ Words of 32 bits that are written at their end, for what emits a module of the t
 (nupp.core.ir.emit). They lie in memory as they will in the file, so nothing converts them:
 `text` copies them out whole.
 ]]
-local storage = require("nupp.runtime.storage")
+import nupp.runtime.storage
 
 export record Words
     --- The words, by place from 0. Those from `count` on mean nothing.

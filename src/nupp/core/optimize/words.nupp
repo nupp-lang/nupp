@@ -1,9 +1,9 @@
+import nupp.compiler.backend.literal
+import nupp.compiler.vm.graphflat
+import nupp.compiler.vm.graphflat.{Graph}
+
 --- What a graph's word operations make of a value: the constants, casts and
 --- sums the passes that reason about indexes and addresses look through.
-const flat = require("nupp.compiler.vm.graphflat")
-
-const literal = require("nupp.compiler.backend.literal")
-const {type Graph} = require("nupp.compiler.vm.graphflat")
 
 --- The instruction that gives value `id`, where it is operation `name`, or 0.
 export function made(g: Graph, id: integer, name: string): integer
@@ -16,7 +16,7 @@ end
 export function bare(g: Graph, id: integer): integer
     local cast = made(g, id, "NativeWordCast")
     while cast ~= 0 do
-        id = flat.argument(g, cast, 1) as integer
+        id = graphflat.argument(g, cast, 1) as integer
         cast = made(g, id, "NativeWordCast")
     end
 
@@ -26,7 +26,7 @@ end
 --- The integer `id` always is, or nil.
 export function known(g: Graph, id: integer): integer?
     local definition = made(g, bare(g, id), "NativeConstant")
-    local value = definition ~= 0 and flat.argument(g, definition, 1) or nil
+    local value = definition ~= 0 and graphflat.argument(g, definition, 1) or nil
 
     return math.type(value) == "integer" and value as integer or nil
 end
@@ -37,7 +37,7 @@ export function apart(g: Graph, id: integer, name: string, amount: integer): int
     if definition == 0 then
         return 0
     end
-    local left, right = flat.argument(g, definition, 1) as integer, flat.argument(g, definition, 2) as integer
+    local left, right = graphflat.argument(g, definition, 1) as integer, graphflat.argument(g, definition, 2) as integer
     if known(g, right) == amount then
         return bare(g, left)
     elseif known(g, left) == amount then
@@ -61,7 +61,7 @@ end
 export function bitsOf(g: Graph, id: integer): integer
     local cast = recast(g, id)
     while cast ~= 0 do
-        id = flat.argument(g, cast, 1) as integer
+        id = graphflat.argument(g, cast, 1) as integer
         cast = recast(g, id)
     end
 
@@ -75,7 +75,7 @@ export function shifted(g: Graph, id: integer): (integer, integer)
     id = bare(g, id)
     local sum = made(g, id, "IAdd")
     while sum ~= 0 do
-        local left, right = flat.argument(g, sum, 1) as integer, flat.argument(g, sum, 2) as integer
+        local left, right = graphflat.argument(g, sum, 1) as integer, graphflat.argument(g, sum, 2) as integer
         local constant = known(g, right)
         if constant == nil then
             left, constant = right, known(g, left)

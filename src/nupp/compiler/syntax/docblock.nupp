@@ -11,10 +11,9 @@ its tags are, is answered by the parse alone: a `@raises` type is recorded as th
 word it was spelled with, and whether that word names anything is the checker's
 question, asked once the file's declarations are all in.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local lexer = require("nupp.compiler.syntax.lexer")
-local syntax = require("nupp.compiler.syntax.docsyntax")
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.lexer
+import nupp.compiler.syntax.docsyntax
 
 --- An `@raises` entry: what a function raises, and when.
 ---
@@ -102,7 +101,7 @@ export function linesOf(node: cst.Child?): {string}
     for index = 1, token and token.triviaCount or 0 do
         local kind = lexer.triviaKind(token, index)
         local text = lexer.triviaText(token, index)
-        local body = kind == "comment" and syntax.docComment:match(text) or nil
+        local body = kind == "comment" and docsyntax.docComment:match(text) or nil
         if body ~= nil then
             pending[#pending + 1] = body:byte(-1) == 13 and body:sub(1, -2) or body
         elseif kind == "comment" then
@@ -152,10 +151,10 @@ export function parse(lines: {string}): Doc
     local fence: string? = nil
     for _, line in ipairs(lines) do
         local marker, rest
-        fence, marker, rest = syntax.fenceState(line, fence)
+        fence, marker, rest = docsyntax.fenceState(line, fence)
         local tag, value = nil, nil
         if not marker and not fence then
-            tag, value = syntax.tag:match(line)
+            tag, value = docsyntax.tag:match(line)
         end
         if marker then
             active, activeName = nil, nil
@@ -170,7 +169,7 @@ export function parse(lines: {string}): Doc
             if tag == "raises" then
                 raises[#raises + 1] = splitRaise(text)
             elseif into then
-                local name, description = syntax.nameValue:match(text)
+                local name, description = docsyntax.nameValue:match(text)
                 -- `name?` is how LuaCATS, EmmyLua and typed LuaDoc spell an optional
                 -- parameter or field. The marker belongs to the type, which the
                 -- annotation importer reads separately; what a docblock records is
@@ -188,7 +187,7 @@ export function parse(lines: {string}): Doc
             else
                 tags[tag] = text ~= "" and text or true
             end
-        elseif active and syntax.indented:match(line) then
+        elseif active and docsyntax.indented:match(line) then
             local continuation = trim(line)
             local into, list = named[active], listed[active]
             if active == "raises" then
@@ -218,10 +217,10 @@ export function parse(lines: {string}): Doc
     end
     local first: integer = 1
     local last = #body
-    while first <= last and syntax.blank:match(body[first]) do
+    while first <= last and docsyntax.blank:match(body[first]) do
         first += 1
     end
-    while last >= first and syntax.blank:match(body[last]) do
+    while last >= first and docsyntax.blank:match(body[last]) do
         last -= 1
     end
 

@@ -1,6 +1,6 @@
-local bytes = require("bytes")
-local contract = require("bytes.allocator")
-local span = require("bytes.span")
+import bytes
+import bytes.span
+
 local allocateBytes = table.Array.bytes as @nosuspend function(count: integer): table.Array<uint8>
 
 local record Requests
@@ -11,32 +11,36 @@ local record Requests
     short: boolean
 end
 
-local record Block is contract.Block
+local record Block is bytes.allocator.Block
     @readonly size: integer
     @readonly alignment: integer
     @private data: table.Array<uint8>
     @private requests: Requests
-
-    function read(borrows self): span.Span<uint8> borrows (self)
-        return self.data:read()
-    end
-
-    function write(exclusive self): span.Writable<uint8> borrows (self)
-        return self.data:write()
-    end
-
-    function close(takes self): nil
-        self.requests.closed = self.requests.closed + 1
-        table.Array.destroy(self.data)
-    end
 end
 
-local function recording(requests: Requests): contract.Allocator
+function Block.read(borrows self): span.Span<uint8> borrows (self)
+    return self.data:read()
+end
+
+function Block.write(exclusive self): span.Writable<uint8> borrows (self)
+    return self.data:write()
+end
+
+function Block.close(takes self): nil
+    self.requests.closed = self.requests.closed + 1
+    table.Array.destroy(self.data)
+end
+
+local function recording(requests: Requests): bytes.allocator.Allocator
     local allocate: @nosuspend function(
-        self: contract.Allocator,
+        self: bytes.allocator.Allocator,
         extent: integer,
         alignment: integer
-    ): contract.Block = function(_: contract.Allocator, extent: integer, alignment: integer): contract.Block
+    ): bytes.allocator.Block = function(
+        _: bytes.allocator.Allocator,
+        extent: integer,
+        alignment: integer
+    ): bytes.allocator.Block
         local data = allocateBytes(requests.short and 0 or extent)
         requests.allocated = requests.allocated + 1
         requests.extent = extent

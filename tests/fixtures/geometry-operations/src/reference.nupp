@@ -1,5 +1,5 @@
-const f32 = require("math.geometry.f32")
-const f64 = require("math.geometry.f64")
+import math.geometry.f32
+import math.geometry.f64
 
 const F32_ERROR = 0.000002
 const F64_ERROR = 0.0000000000001

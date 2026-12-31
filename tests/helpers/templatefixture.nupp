@@ -1,6 +1,6 @@
 --[[
 The scaffolder: what a TEMPLATE argument means, what substitution does, what
-the sandbox refuses, and what never reaches the disk.
+a manifest may not say, and what never reaches the disk.
 
 The acceptance tests at the bottom are the ones that keep a built-in template
 from rotting: they scaffold it and then hold the result to `check`, `build`,
@@ -49,7 +49,7 @@ export const SCAFFOLD_STORE: any = (os.getenv("NUPP_CACHE_DIR") or tempDirectory
 
 -- Substitution --------------------------------------------------------------
 
--- The template manifest and its sandbox -------------------------------------
+-- The template manifest ---------------------------------------------------
 
 -- Variable values -----------------------------------------------------------
 

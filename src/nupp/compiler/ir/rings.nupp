@@ -3,9 +3,8 @@ The closures and cells of a function that hold each other, as local functions th
 one another do. Each such ring is made in a region of its own, which goes once nothing
 outside holds any of it. A claim one member had on another would keep them all for good.
 ]]
-
-const {type Source} = require("nupp.compiler.ir.facts")
-const {type Stores} = require("nupp.compiler.ir.unseen")
+import nupp.compiler.ir.facts.{Source}
+import nupp.compiler.ir.unseen.{Stores}
 
 --- The rings of a block, by number: the operations that make their members, and the
 --- first and the last of those.

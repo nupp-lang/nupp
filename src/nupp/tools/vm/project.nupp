@@ -1,5 +1,5 @@
-local triviaarena = require("nupp.compiler.syntax.triviaarena")
-local tableProvider = require("nupp.compiler.syntax.triviaarena.table")
+import nupp.compiler.syntax.triviaarena
+import nupp.compiler.syntax.triviaarena.table
 
 -- The pinned seed scans this assignment through the following blank
 -- line to discover extra roots before it can build the compiler.
@@ -33,7 +33,7 @@ export const ROOT_EXTRAS = project.ROOT_EXTRAS
 --- Evaluate a manifest through the installed source loader.
 --- @raises string when a manifest cannot be loaded or does not return a table.
 export function manifest(path: string): table
-    triviaarena.install(tableProvider)
+    triviaarena.install(table)
     local chunk, problem = assert(rawget(_G, "loadfile"))(path)
     assert(chunk, problem)
     local config = chunk()

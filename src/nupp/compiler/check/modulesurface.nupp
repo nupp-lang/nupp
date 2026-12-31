@@ -1,5 +1,5 @@
-local T = require("nupp.compiler.types")
-local state = require("nupp.compiler.check.state")
+import nupp.compiler.check.state
+import nupp.compiler.types
 
 export function update(c: state.Checker): nil
     local fields = {}
@@ -11,7 +11,7 @@ export function update(c: state.Checker): nil
         end
     end
     if #fields > 0 then
-        c.moduleType = T.shape(fields, nil, nil, true)
+        c.moduleType = types.shape(fields, nil, nil, true)
         c.moduleTypeFromFields = true
     end
 end

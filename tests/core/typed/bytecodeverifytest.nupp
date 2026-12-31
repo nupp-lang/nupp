@@ -1,7 +1,7 @@
 -- The typed image verifier (nupp.core.bytecode.verify): one valid function,
 -- and one that breaks each rule it checks; and the loader that runs it on
 -- every code section it admits (nupp.core.bytecode.loader).
-local test = require("assert")
+import assert
 
 -- The format is internal to the `nupp` namespace, so the suite reaches it by
 -- name when it runs.
@@ -133,8 +133,8 @@ end
 -- Checks that `made` is refused with `why` at word `word`.
 local function refused(made: any, word: integer, why: string, codes: any?): nil
     local problem = refusal(made, codes)
-    test(problem:find(("verify: sample@%d: "):format(word), 1, true) ~= nil, problem)
-    test(problem:find(why, 1, true) ~= nil, ("%q is not %q"):format(problem, why))
+    assert(problem:find(("verify: sample@%d: "):format(word), 1, true) ~= nil, problem)
+    assert(problem:find(why, 1, true) ~= nil, ("%q is not %q"):format(problem, why))
 end
 
 -- `VALID` with instruction `index` replaced by `instruction`.
@@ -148,7 +148,7 @@ local function replaced(index: integer, instruction: {any}): {any}
 end
 
 function M.aWellFormedFunctionVerifies(): nil
-    test.eq(refusal(fn(VALID)), "")
+    assert.eq(refusal(fn(VALID)), "")
     -- A whole image, and a widened operand in a larger frame.
     local wide = fn(
         {
@@ -167,7 +167,7 @@ function M.aWellFormedFunctionVerifies(): nil
             made.layout.safepoints = {{position = 7, live = {}}}
         end
     )
-    test.eq(refusal(wide), "")
+    assert.eq(refusal(wide), "")
     verify.verifyAll(CODES, {fn(VALID), wide})
 end
 
@@ -238,7 +238,7 @@ function M.vectorOperandsNameTheVectorWindow(): nil
         )
     end
 
-    test.eq(refusal(vectors({"XADD", 1, 0, 1}), FIXTURES), "")
+    assert.eq(refusal(vectors({"XADD", 1, 0, 1}), FIXTURES), "")
     refused(vectors({"XADD", 2, 0, 1}), 7, "operand 1 names vector slot 2 of 2", FIXTURES)
     refused(vectors({"XADD", 0, 0, 2}), 7, "operand 3 names vector slot 2 of 2", FIXTURES)
 end
@@ -251,7 +251,7 @@ function M.jumpsLandOnInstructionsOfTheFunction(): nil
         made.layout.safepoints = {{position = 6, live = {}}}
     end
 
-    test.eq(refusal(fn(branching, nil, safe)), "")
+    assert.eq(refusal(fn(branching, nil, safe)), "")
     refused(
         fn({{"ENTER", 1, 1, 0, 0, 0}, {"JLT.I64", 0, 0, 0}, {"BOX.I", 0, 0}, {"JMP", -3}}, nil, safe),
         7,
@@ -268,7 +268,7 @@ function M.aTestOfAValueJumpsForward(): nil
     end
 
     for _, name in ipairs({"JT.V", "JF.V"}) do
-        test.eq(refusal(fn({{"ENTER", 1, 1, 0, 0, 0}, {name, 0, 0}, {"JMP", -1}}, nil, bare)), "", name)
+        assert.eq(refusal(fn({{"ENTER", 1, 1, 0, 0, 0}, {name, 0, 0}, {"JMP", -1}}, nil, bare)), "", name)
         refused(fn({{"ENTER", 1, 1, 0, 0, 0}, {name, 0, -1}, {"JMP", -1}}, nil, bare), 4, name .. " jumps back")
     end
     for name, slots in pairs({
@@ -289,14 +289,14 @@ function M.aTestOfAValueJumpsForward(): nil
         if indexes then
             ahead[#ahead + 1], back[#back + 1] = 0, 0
         end
-        test.eq(refusal(fn({{"ENTER", 1, 1, 0, 0, 0}, ahead, {"JMP", -1}}, nil, bare)), "", name)
+        assert.eq(refusal(fn({{"ENTER", 1, 1, 0, 0, 0}, ahead, {"JMP", -1}}, nil, bare)), "", name)
         refused(fn({{"ENTER", 1, 1, 0, 0, 0}, back, {"JMP", -1}}, nil, bare), 4, name .. " jumps back")
     end
 end
 
 function M.aBoxedConstantNeedsNoSafepoint(): nil
     for _, value in ipairs({-2147483648, -1, 0, 2147483647}) do
-        test.eq(
+        assert.eq(
             refusal(
                 fn({{"ENTER", 1, 1, 0, 0, 0}, {"KBOX", 0, value}, {"JMP", -1}}, nil, function(made: any): nil
                     made.layout.safepoints = {}
@@ -313,7 +313,7 @@ function M.aPlainValueIsNilFalseOrTrue(): nil
     end
 
     for choice = 0, 2 do
-        test.eq(refusal(fn({{"ENTER", 1, 1, 0, 0, 0}, {"KV", 0, choice}, {"JMP", -1}}, nil, bare)), "")
+        assert.eq(refusal(fn({{"ENTER", 1, 1, 0, 0, 0}, {"KV", 0, choice}, {"JMP", -1}}, nil, bare)), "")
     end
     for _, choice in ipairs({-1, 3}) do
         refused(fn({{"ENTER", 1, 1, 0, 0, 0}, {"KV", 0, choice}, {"JMP", -1}}, nil, bare), 4, "KV names plain value")
@@ -327,7 +327,7 @@ end
 
 function M.constantsNameEntriesOfThePool(): nil
     local reading = {{"ENTER", 1, 1, 0, 0, 0}, {"K.POOL", 0, 0}, {"JMP", -2}}
-    test.eq(
+    assert.eq(
         refusal(
             fn(reading, FIXTURES, function(made: any): nil
                 made.layout.safepoints = {}
@@ -403,7 +403,7 @@ function M.allocationsAndSuspensionsHaveSafepoints(): nil
         )
     end
 
-    test.eq(refusal(boxing({0})), "")
+    assert.eq(refusal(boxing({0})), "")
     refused(boxing({}), 6, "the safepoint leaves out live value slot 0")
 end
 
@@ -417,7 +417,7 @@ function M.onlyASuspendingFunctionSuspends(): nil
         end
     end
 
-    test.eq(refusal(fn(yielding, FIXTURES, points(true)), FIXTURES), "")
+    assert.eq(refusal(fn(yielding, FIXTURES, points(true)), FIXTURES), "")
     refused(fn(yielding, FIXTURES, points(false)), 4, "YIELD suspends in a function that may not", FIXTURES)
     refused(
         fn(yielding, FIXTURES, function(made: any): nil
@@ -466,7 +466,7 @@ function M.structsAndCleanupsNameSlotsTheyMayHold(): nil
         0,
         "cleanup 1 names slot 9 of a frame of 3"
     )
-    test.eq(
+    assert.eq(
         refusal(
             fn(VALID, nil, function(made: any): nil
                 made.layout.cleanups = {{slot = 0, kind = "defer"}}
@@ -505,8 +505,8 @@ end
 
 local function refusedIn(image: any, word: integer, why: string): nil
     local problem = refusalIn(image)
-    test(problem:find(("verify: sample@%d: "):format(word), 1, true) ~= nil, problem)
-    test(problem:find(why, 1, true) ~= nil, ("%q is not %q"):format(problem, why))
+    assert(problem:find(("verify: sample@%d: "):format(word), 1, true) ~= nil, problem)
+    assert(problem:find(why, 1, true) ~= nil, ("%q is not %q"):format(problem, why))
 end
 
 -- An image whose first function calls with `instruction`, and whose second takes a
@@ -541,11 +541,11 @@ local function calling(instruction: {any}, edit: (function(any): nil)?): any
 end
 
 function M.callsNameWhatTheyCall(): nil
-    test.eq(refusalIn(calling({"CALL", 0, 1, 1, 1})), "")
+    assert.eq(refusalIn(calling({"CALL", 0, 1, 1, 1})), "")
     verify.verifyImage(FIXTURES, calling({"CALL", 0, 1, 1, 1}))
     -- The callee checks its arguments as it starts, so its signature says nothing of
     -- the window, and one with none is called too.
-    test.eq(
+    assert.eq(
         refusalIn(
             calling({"CALL", 0, 1, 1, 1}, function(image: any): nil
                 image.functions[2].signature = nil
@@ -562,8 +562,8 @@ function M.callsNameWhatTheyCall(): nil
         image.imports = {{params = {"v"}, results = {"v"}, suspends = false}}
     end
 
-    test.eq(refusalIn(calling({"CALLIMPORT", 0, 1, 1, 2}, imported)), "")
-    test.eq(refusalIn(calling({"CALLIMPORT", 0, 1, 1, 1}, imported)), "")
+    assert.eq(refusalIn(calling({"CALLIMPORT", 0, 1, 1, 2}, imported)), "")
+    assert.eq(refusalIn(calling({"CALLIMPORT", 0, 1, 1, 1}, imported)), "")
     refusedIn(calling({"CALLIMPORT", 0, 1, 1, 3}, imported), 4, "calls function 3 of 2 and 1 imports")
     refusedIn(calling({"CALL", 0, 1, 1, 2}, imported), 4, "calls function 2 of 2")
     -- A call is a safepoint.
@@ -576,11 +576,11 @@ function M.callsNameWhatTheyCall(): nil
     )
     local alone = calling({"CALL", 0, 1, 1, 1})
     local ok, problem = pcall(verify.verify, FIXTURES, alone.functions[1])
-    test(not ok and tostring(problem):find("CALL calls outside an image", 1, true) ~= nil, tostring(problem))
+    assert(not ok and tostring(problem):find("CALL calls outside an image", 1, true) ~= nil, tostring(problem))
 end
 
 function M.cCallsMatchTheirCSignature(): nil
-    test.eq(refusalIn(calling({"CALLC", 0, 1, 1, 0})), "")
+    assert.eq(refusalIn(calling({"CALLC", 0, 1, 1, 0})), "")
     refusedIn(
         calling({"CALLC", 0, 1, 1, 0}, function(image: any): nil
             image.csigs[1].params = {"f"}
@@ -627,8 +627,8 @@ function M.callsKeepTheirArgumentsAndResultsInTheValueWindow(): nil
     local kinds = {"box", "box", "box"}
     -- A function value takes its arguments after it, and its results land
     -- there: CALLF and CALLI name no constant.
-    test.eq(refusalIn(callingThrough({"CALLF", 0, 2, 1}, kinds, {})), "")
-    test.eq(refusalIn(callingThrough({"CALLI", 0, 1, 2, 4}, kinds, {})), "")
+    assert.eq(refusalIn(callingThrough({"CALLF", 0, 2, 1}, kinds, {})), "")
+    assert.eq(refusalIn(callingThrough({"CALLI", 0, 1, 2, 4}, kinds, {})), "")
     refusedIn(
         callingThrough({"CALLF", 0, 3, 1}, kinds, {}),
         4,
@@ -642,8 +642,8 @@ function M.callsKeepTheirArgumentsAndResultsInTheValueWindow(): nil
     refusedIn(unmarked, 4, "CALLF has no safepoint record")
     -- The call defines the slots its results land in, so a read of one after
     -- it needs no record; a read of the callee does.
-    test.eq(refusalIn(callingThrough({"CALLF", 0, 2, 2}, kinds, {}, 2)), "")
-    test.eq(refusalIn(callingThrough({"CALLF", 0, 1, 1}, kinds, {0}, 0)), "")
+    assert.eq(refusalIn(callingThrough({"CALLF", 0, 2, 2}, kinds, {}, 2)), "")
+    assert.eq(refusalIn(callingThrough({"CALLF", 0, 1, 1}, kinds, {0}, 0)), "")
     refusedIn(callingThrough({"CALLF", 0, 1, 1}, kinds, {}, 0), 4, "the safepoint leaves out live value slot 0")
     refusedIn(callingThrough({"CALLF", 0, 1, 1}, kinds, {}, 2), 4, "the safepoint leaves out live value slot 2")
 end
@@ -655,7 +655,7 @@ function M.onlyASuspendingFunctionCallsOneThatMaySuspend(): nil
 
     local call = {"CALLIMPORT", 0, 1, 1, 2}
     refusedIn(calling(call, suspending), 4, "CALLIMPORT calls a function that may suspend in a function that may not")
-    test.eq(
+    assert.eq(
         refusalIn(
             calling(call, function(image: any): nil
                 suspending(image)
@@ -669,7 +669,7 @@ function M.onlyASuspendingFunctionCallsOneThatMaySuspend(): nil
         image.functions[2].signature.suspends = true
     end)
     local problem = refusalIn(image, 2)
-    test(problem:find("verify: callee@0: the signature and the frame layout disagree", 1, true) ~= nil, problem)
+    assert(problem:find("verify: callee@0: the signature and the frame layout disagree", 1, true) ~= nil, problem)
 end
 
 function M.storesKeepThePointerDirection(): nil
@@ -679,9 +679,9 @@ function M.storesKeepThePointerDirection(): nil
         return {functions = {framed({{"ENTER", 0, 0, 0, 0, 0}, instruction, {"JMP", "@3"}}, kinds)}}
     end
 
-    test.eq(refusalIn(storing({"STOREF.V.GC", 0, 2, 0})), "")
-    test.eq(refusalIn(storing({"STOREF.V.GC", 0, 0, 1})), "")
-    test.eq(refusalIn(storing({"STOREF.V.FRAME", 1, 3, 0})), "")
+    assert.eq(refusalIn(storing({"STOREF.V.GC", 0, 2, 0})), "")
+    assert.eq(refusalIn(storing({"STOREF.V.GC", 0, 0, 1})), "")
+    assert.eq(refusalIn(storing({"STOREF.V.FRAME", 1, 3, 0})), "")
     refusedIn(storing({"STOREF.V.GC", 0, 1, 0}), 4, "stores value slot 1, a ref.frame slot, into a collected object")
     refusedIn(storing({"STOREF.V.GC", 0, 3, 0}), 4, "stores value slot 3, a ref.region slot, into a collected object")
     refusedIn(storing({"STOREF.V.GC", 1, 2, 0}), 4, "stores into value slot 1, a ref.frame slot, as a gc object")
@@ -709,7 +709,7 @@ function M.aResultLeavesOnlyByBeingReturned(): nil
         {"STOREF.V.GC", 0, 0, 0},
         {"MOV.V", 0, 0}
     } as {any}) do
-        test.eq(refusalIn(doing(fine)), "", fine[1])
+        assert.eq(refusalIn(doing(fine)), "", fine[1])
     end
     refusedIn(doing({"STOREF.V.GC", 1, 0, 0}), 4, "stores value slot 0, a ref.result slot, into a collected object")
     refusedIn(doing({"STOREF.V.FRAME", 2, 0, 0}), 4, "stores value slot 0, a ref.result slot, into a frame object")
@@ -729,7 +729,7 @@ function M.aLentObjectIsKeptNowhere(): nil
     end
 
     for _, fine in ipairs({{"STOREF.V.GC", 0, 1, 0}, {"STOREF.V.GC", 0, 4, 0}, {"MOV.V", 0, 0}} as {any}) do
-        test.eq(refusalIn(doing(fine)), "", fine[1])
+        assert.eq(refusalIn(doing(fine)), "", fine[1])
     end
     refusedIn(doing({"STOREF.V.GC", 1, 0, 0}), 4, "stores value slot 0, a ref.param slot, into a collected object")
     refusedIn(doing({"STOREF.V.FRAME", 2, 0, 0}), 4, "stores value slot 0, a ref.param slot, into a frame object")
@@ -747,8 +747,8 @@ function M.copiesKeepAReferenceInItsClass(): nil
         return {functions = {framed({{"ENTER", 0, 0, 0, 0, 0}, instruction, {"JMP", "@3"}}, kinds)}}
     end
 
-    test.eq(refusalIn(copying({"MOV.V", 2, 1})), "")
-    test.eq(refusalIn(copying({"MOV.V", 3, 0})), "")
+    assert.eq(refusalIn(copying({"MOV.V", 2, 1})), "")
+    assert.eq(refusalIn(copying({"MOV.V", 3, 0})), "")
     refusedIn(copying({"MOV.V", 0, 1}), 4, "copies value slot 1, a ref.frame slot, into value slot 0, a ref.gc slot")
     refusedIn(copying({"MOV.V", 3, 4}), 4, "copies value slot 4, a ref.owned slot, into value slot 3, a box slot")
 end
@@ -767,16 +767,16 @@ function M.allocationsDefineASlotOfTheirClass(): nil
         }
     end
 
-    test.eq(refusalIn(allocating({"NEW.FRAME", 0, 0, 1, 0})), "")
-    test.eq(refusalIn(allocating({"NEW.REGION", 1, 0, 1, 0})), "")
-    test.eq(refusalIn(allocating({"NEW.OWNED", 2, 1, 0})), "")
-    test.eq(refusalIn(allocating({"NEW.GC", 3, 0, 1, 0})), "")
-    test.eq(refusalIn(allocating({"NEW.RESULT", 4, 0, 1, 0})), "")
-    test.eq(refusalIn(allocating({"NEWTABLE.FRAME", 0, 0, 4, 0})), "")
-    test.eq(refusalIn(allocating({"NEWTABLE.REGION", 1, 0, 0, 4})), "")
+    assert.eq(refusalIn(allocating({"NEW.FRAME", 0, 0, 1, 0})), "")
+    assert.eq(refusalIn(allocating({"NEW.REGION", 1, 0, 1, 0})), "")
+    assert.eq(refusalIn(allocating({"NEW.OWNED", 2, 1, 0})), "")
+    assert.eq(refusalIn(allocating({"NEW.GC", 3, 0, 1, 0})), "")
+    assert.eq(refusalIn(allocating({"NEW.RESULT", 4, 0, 1, 0})), "")
+    assert.eq(refusalIn(allocating({"NEWTABLE.FRAME", 0, 0, 4, 0})), "")
+    assert.eq(refusalIn(allocating({"NEWTABLE.REGION", 1, 0, 0, 4})), "")
     -- A cell says by its last operand which storage it is in.
-    test.eq(refusalIn(allocating({"NEWCELL.FRAME", 0, 3, 0})), "")
-    test.eq(refusalIn(allocating({"NEWCELL.FRAME", 1, 3, 1})), "")
+    assert.eq(refusalIn(allocating({"NEWCELL.FRAME", 0, 3, 0})), "")
+    assert.eq(refusalIn(allocating({"NEWCELL.FRAME", 1, 3, 1})), "")
     refusedIn(allocating({"NEWCELL.FRAME", 0, 3, 1}), 4, "places a region object in value slot 0, a ref.frame slot")
     refusedIn(allocating({"NEWCELL.FRAME", 3, 3, 0}), 4, "places a frame object in value slot 3, a ref.gc slot")
     refusedIn(allocating({"NEWTABLE.FRAME", 3, 0, 4, 0}), 4, "places a frame object in value slot 3, a ref.gc slot")
@@ -810,7 +810,7 @@ end
 -- An object goes in the region a slot names, by its handle or by an object in it.
 function M.anAllocationNamesTheRegionItGoesIn(): nil
     local kinds = {"ref.owned", "ref.held", "ref.held", "ref.gc", "ref.region", "box"}
-    test.eq(refusalIn(holding({{"NEW.HELD", 1, 0, 1, 0, 2}, {"NEW.HELD", 2, 1, 1, 0, 0}}, kinds)), "")
+    assert.eq(refusalIn(holding({{"NEW.HELD", 1, 0, 1, 0, 2}, {"NEW.HELD", 2, 1, 1, 0, 0}}, kinds)), "")
     refusedIn(holding({{"NEW.HELD", 3, 0, 1, 0, 0}}, kinds), 4, "places a held object in value slot 3, a ref.gc slot")
     refusedIn(holding({{"NEW.HELD", 1, 3, 1, 0, 0}}, kinds), 4, "names a region by value slot 3, a ref.gc slot")
     refusedIn(holding({{"NEW.HELD", 1, 4, 1, 0, 0}}, kinds), 4, "names a region by value slot 4, a ref.region slot")
@@ -825,7 +825,7 @@ end
 function M.aHeldObjectKeepsThePointerDirection(): nil
     local kinds = {"ref.held", "ref.gc", "ref.frame", "ref.region", "ref.owned", "ref.result", "ref.param", "box"}
     for _, value in ipairs({0, 1, 4, 7} as {integer}) do
-        test.eq(refusalIn(holding({{"STOREF.V.REGION", 0, value, 0}}, kinds)), "", kinds[value + 1])
+        assert.eq(refusalIn(holding({{"STOREF.V.REGION", 0, value, 0}}, kinds)), "", kinds[value + 1])
     end
     for _, value in ipairs({2, 3, 5, 6} as {integer}) do
         refusedIn(
@@ -854,13 +854,13 @@ function M.aStoreStaysInOneRegion(): nil
     local kinds = {"ref.owned", "ref.owned", "ref.held", "ref.held", "ref.held", "box"}
     const APART = "which may be in another region"
     local first = {"NEW.HELD", 2, 0, 1, 0, 0}
-    test.eq(refusalIn(holding({first, {"NEW.HELD", 3, 0, 1, 0, 0}, {"STOREF.V.REGION", 2, 3, 0}}, kinds)), "")
-    test.eq(refusalIn(holding({first, {"NEW.HELD", 3, 2, 1, 0, 0}, {"STOREF.V.REGION", 3, 2, 0}}, kinds)), "")
-    test.eq(refusalIn(holding({first, {"STOREF.V.REGION", 2, 1, 0}}, kinds)), "")
+    assert.eq(refusalIn(holding({first, {"NEW.HELD", 3, 0, 1, 0, 0}, {"STOREF.V.REGION", 2, 3, 0}}, kinds)), "")
+    assert.eq(refusalIn(holding({first, {"NEW.HELD", 3, 2, 1, 0, 0}, {"STOREF.V.REGION", 3, 2, 0}}, kinds)), "")
+    assert.eq(refusalIn(holding({first, {"STOREF.V.REGION", 2, 1, 0}}, kinds)), "")
     refusedIn(holding({first, {"NEW.HELD", 3, 1, 1, 0, 0}, {"STOREF.V.REGION", 2, 3, 0}}, kinds), 12, APART)
     -- What was read from an object is in its region, and what a caller passed is in
     -- none known.
-    test.eq(refusalIn(holding({{"LOADF.V", 3, 2, 0}, {"MOV.V", 4, 3}, {"STOREF.V.REGION", 2, 4, 0}}, kinds)), "")
+    assert.eq(refusalIn(holding({{"LOADF.V", 3, 2, 0}, {"MOV.V", 4, 3}, {"STOREF.V.REGION", 2, 4, 0}}, kinds)), "")
     refusedIn(holding({{"STOREF.V.REGION", 2, 3, 0}}, kinds), 4, APART)
     -- A handle read from an object names a region of its own.
     refusedIn(
@@ -883,9 +883,9 @@ function M.aStoreStaysInOneRegion(): nil
         )
     end
 
-    test.eq(refusalIn(joining(0)), "")
+    assert.eq(refusalIn(joining(0)), "")
     local problem = refusalIn(joining(1))
-    test(problem:find(APART, 1, true) ~= nil, problem)
+    assert(problem:find(APART, 1, true) ~= nil, problem)
     -- A loop that gets hold of a region each time round keeps an object of the last.
     local looping = holding(
         {
@@ -899,7 +899,7 @@ function M.aStoreStaysInOneRegion(): nil
         kinds
     )
     problem = refusalIn(looping)
-    test(problem:find(APART, 1, true) ~= nil, problem)
+    assert(problem:find(APART, 1, true) ~= nil, problem)
 end
 
 function M.rawStoresNameTheirClassToo(): nil
@@ -909,9 +909,9 @@ function M.rawStoresNameTheirClassToo(): nil
         return {functions = {framed({{"ENTER", 1, 0, 0, 0, 0}, {"KINT", 0, 7}, instruction, {"JMP", "@4"}}, kinds)}}
     end
 
-    test.eq(refusalIn(storing({"STOREF.I64.GC", 0, 0, 1})), "")
-    test.eq(refusalIn(storing({"STOREF.I64.OWNED", 1, 0, 0})), "")
-    test.eq(refusalIn(storing({"STOREF.I64.REGION", 2, 0, 0})), "")
+    assert.eq(refusalIn(storing({"STOREF.I64.GC", 0, 0, 1})), "")
+    assert.eq(refusalIn(storing({"STOREF.I64.OWNED", 1, 0, 0})), "")
+    assert.eq(refusalIn(storing({"STOREF.I64.REGION", 2, 0, 0})), "")
     refusedIn(storing({"STOREF.I64.OWNED", 0, 0, 0}), 5, "stores into value slot 0, a ref.gc slot, as an owned object")
     refusedIn(storing({"STOREF.I64.GC", 2, 0, 0}), 5, "stores into value slot 2, a ref.region slot, as a gc object")
 end
@@ -928,9 +928,9 @@ end
 function M.noInstructionCitesABoundsFact(): nil
     local made = citing()
     local problem = refusalIn({functions = {made}})
-    test(problem:find("a bounds fact is cited where no cited access starts", 1, true) ~= nil, problem)
+    assert(problem:find("a bounds fact is cited where no cited access starts", 1, true) ~= nil, problem)
     made.citations = {}
-    test.eq(refusalIn({functions = {made}}), "")
+    assert.eq(refusalIn({functions = {made}}), "")
 end
 
 -- The words of `image`'s code section.
@@ -954,26 +954,29 @@ end
 function M.theLoaderAdmitsOnlyCodeThatVerifies(): nil
     local made = citing()
     local problem = loadRefusal(section({functions = {made}}))
-    test(problem:find("verify: 0@", 1, true) ~= nil and problem:find("a bounds fact is cited", 1, true) ~= nil, problem)
+    assert(
+        problem:find("verify: 0@", 1, true) ~= nil and problem:find("a bounds fact is cited", 1, true) ~= nil,
+        problem
+    )
     made.citations = {}
     local words = section({functions = {made}})
     local admitted = codesection.load(FIXTURES, words)
-    test.eq(#admitted.functions, 1)
-    test.eq(admitted.functions[1].name, "0")
+    assert.eq(#admitted.functions, 1)
+    assert.eq(admitted.functions[1].name, "0")
     -- The last word is the number of citations.
     words[#words] = 1
-    test(loadRefusal(words):find("code section: a citation is cut short", 1, true) ~= nil)
+    assert(loadRefusal(words):find("code section: a citation is cut short", 1, true) ~= nil)
     words[#words] = 0
     words[#words + 1] = 1
-    test(loadRefusal(words):find("code section: 1 words follow the last function", 1, true) ~= nil)
+    assert(loadRefusal(words):find("code section: 1 words follow the last function", 1, true) ~= nil)
 end
 
 function M.theLoaderChecksCallsAgainstTheInterface(): nil
     local signature = {params = {"v"}, results = {"v"}, suspends = false}
-    test.eq(loadRefusal(section(calling({"CALL", 0, 1, 1, 1})), {signatures = {[2] = signature}}), "")
+    assert.eq(loadRefusal(section(calling({"CALL", 0, 1, 1, 1})), {signatures = {[2] = signature}}), "")
     local imported = section(calling({"CALLIMPORT", 0, 1, 1, 2}))
-    test.eq(loadRefusal(imported, {signatures = {[2] = signature}, imports = {signature}}), "")
-    test(loadRefusal(imported):find("verify: 0@4: calls function 2 of 2 and 0 imports", 1, true) ~= nil)
+    assert.eq(loadRefusal(imported, {signatures = {[2] = signature}, imports = {signature}}), "")
+    assert(loadRefusal(imported):find("verify: 0@4: calls function 2 of 2 and 0 imports", 1, true) ~= nil)
 end
 
 return M

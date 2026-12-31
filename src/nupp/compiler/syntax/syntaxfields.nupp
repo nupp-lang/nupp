@@ -13,7 +13,7 @@ unset. Every accessor refuses a node of another kind, and `is` says whether a
 record is of the table's kind.
 ]]
 
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
+import nupp.compiler.syntax.syntaxview
 
 local type View = syntaxview.View
 

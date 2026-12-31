@@ -1,4 +1,5 @@
-local host = require("coroutine.host")
+import coroutine.host
+
 local score = 0
 local pending: any = nil
 

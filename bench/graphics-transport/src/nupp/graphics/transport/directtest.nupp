@@ -1,6 +1,6 @@
-local fixture = require("nupp.graphics.transport.fixture")
-local packet = require("nupp.graphics.transport.packet")
-local replay = require("nupp.graphics.transport.replay")
+import nupp.graphics.transport.fixture
+import nupp.graphics.transport.packet
+import nupp.graphics.transport.replay
 
 for _, name in ipairs({"tecs-shapes", "vertex-triangle"}) do
     local root = "fixtures/" .. name

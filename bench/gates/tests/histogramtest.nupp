@@ -1,7 +1,8 @@
 -- Histogram buckets, merging and the coordinated-omission correction on a
 -- recorded series whose percentiles are worked out by hand.
-local test = require("assert")
-local histogram = require("gates.histogram")
+import gates.histogram
+import assert
+
 local suite = {}
 
 function suite.smallValuesAreExact(): nil
@@ -9,17 +10,17 @@ function suite.smallValuesAreExact(): nil
     for value = 1, 100 do
         h:record(value)
     end
-    test.eq(h.total, 100)
-    test.eq(h:percentile(0.5), 50)
-    test.eq(h:percentile(0.99), 99)
-    test.eq(h:percentile(1.0), 100)
+    assert.eq(h.total, 100)
+    assert.eq(h:percentile(0.5), 50)
+    assert.eq(h:percentile(0.99), 99)
+    assert.eq(h:percentile(1.0), 100)
 end
 
 function suite.largeValuesKeepThreeDigits(): nil
     local h = histogram.Histogram()
     h:record(123456789)
     local reported = h:percentile(0.5)
-    test(reported >= 123456789 and reported - 123456789 <= 123456789 // 1000)
+    assert(reported >= 123456789 and reported - 123456789 <= 123456789 // 1000)
 end
 
 function suite.mergingAddsTheCounts(): nil
@@ -30,9 +31,9 @@ function suite.mergingAddsTheCounts(): nil
         high:record(value + 1000)
     end
     low:merge(high)
-    test.eq(low.total, 2000)
-    test.eq(low.largest, 2000)
-    test.eq(low:percentile(0.5), 1000)
+    assert.eq(low.total, 2000)
+    assert.eq(low.largest, 2000)
+    assert.eq(low:percentile(0.5), 1000)
 end
 
 -- 99 operations of 1,000 ns and one stall of 100,000 ns at a 1,000 ns
@@ -49,12 +50,12 @@ function suite.aStallCountsTheOperationsItHid(): nil
     corrected:recordCorrected(100000, 1000)
     raw:record(100000)
 
-    test.eq(raw.total, 100)
-    test.eq(raw:percentile(0.99), 1000)
-    test.eq(corrected.total, 199)
-    test.eq(corrected:percentile(0.5), 1000)
-    test.eq(corrected:percentile(0.99), 99007)
-    test.eq(corrected:percentile(1.0), 100000)
+    assert.eq(raw.total, 100)
+    assert.eq(raw:percentile(0.99), 1000)
+    assert.eq(corrected.total, 199)
+    assert.eq(corrected:percentile(0.5), 1000)
+    assert.eq(corrected:percentile(0.99), 99007)
+    assert.eq(corrected:percentile(1.0), 100000)
 end
 
 return suite

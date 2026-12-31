@@ -2,7 +2,7 @@
 -- the names its locals and temporaries take, and the blocks and loops it is
 -- inside. Statements append lines; an expression that needs statements of
 -- its own (a call that may fail) appends them before the line it is in.
-local names = require("nupp.compiler.cemit.names")
+import nupp.compiler.cemit.names
 
 const INDENT = "    "
 

@@ -1,7 +1,8 @@
 -- Tracked resources in a snapshot: captured once however often they are
 -- reached, restored in order, and discarded in reverse when a restore or the
 -- candidate fails.
-local test = require("assert")
+import assert
+
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 local snapshot: any = loader("nupp.snapshot")
@@ -32,15 +33,15 @@ function M.resourcesRestoreOnceWithAliasesAndCycles(): nil
     local root: any = {value, value}
     legacy.rawset(root, "self", root)
     local bytes = snapshot.save(root, options)
-    test.eq(calls, 1)
+    assert.eq(calls, 1)
     local copy: any = snapshot.load(bytes, options)
-    test.truthy(legacy.rawequal(copy.self, copy) and legacy.rawequal(copy[1], copy[2]))
-    test.truthy(not legacy.rawequal(copy[1], value))
-    test.eq(copy[1].count, 42)
-    test.falsy(pcall(snapshot.loadData, bytes))
-    test.falsy(pcall(snapshot.saveData, value))
+    assert.truthy(legacy.rawequal(copy.self, copy) and legacy.rawequal(copy[1], copy[2]))
+    assert.truthy(not legacy.rawequal(copy[1], value))
+    assert.eq(copy[1].count, 42)
+    assert.falsy(pcall(snapshot.loadData, bytes))
+    assert.falsy(pcall(snapshot.saveData, value))
     snapshot.untrack(value)
-    test.eq(snapshot.loadData(snapshot.saveData(value)).count, 42)
+    assert.eq(snapshot.loadData(snapshot.saveData(value)).count, 42)
 end
 
 -- base-passes: moved from `snapshotresourcetest.lua`, with this suite's helpers.
@@ -65,9 +66,9 @@ function M.restoreFailureDiscardsStagedResourcesInReverse(): nil
     snapshot.track(second, "game.counter")
     local encoded = snapshot.save({first, second}, options)
     local success, problem = pcall(snapshot.load, encoded, options)
-    test.falsy(success)
-    test.contains(tostring(problem), "restore failed")
-    test.eq(table.concat(discarded, ","), "second,first")
+    assert.falsy(success)
+    assert.contains(tostring(problem), "restore failed")
+    assert.eq(table.concat(discarded, ","), "second,first")
 end
 
 -- base-passes: moved from `snapshotresourcetest.lua`, with this suite's helpers.
@@ -87,14 +88,14 @@ function M.rejectedCandidateDiscardsItsResource(): nil
     local value: any = {}
     snapshot.track(value, "game.counter")
     local bytes = snapshot.save(value, options)
-    test.falsy(pcall(snapshot.load, bytes))
+    assert.falsy(pcall(snapshot.load, bytes))
     options.validate = function(): nil
         error("candidate rejected")
     end
     local success, problem = pcall(snapshot.load, bytes, options)
-    test.falsy(success)
-    test.contains(tostring(problem), "candidate rejected")
-    test.truthy(released)
+    assert.falsy(success)
+    assert.contains(tostring(problem), "candidate rejected")
+    assert.truthy(released)
 end
 
 return M

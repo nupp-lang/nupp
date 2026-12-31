@@ -1,16 +1,13 @@
 @!internal
-
-local {type Span} = require("bytes.span")
-
-local catalog = require("nupp.digest.internal.catalog")
+import nupp.digest.internal.catalog
+import nupp.digest.internal.macprovider
+import bytes.span.{Span}
+import nupp.digest.internal.contracts.{Digest}
 
 const _PROVIDER_REQUIRES = "@requires-dynamically nupp.runtime.provider.mac"
 
-local {type Digest as ContextDigest} = require("nupp.digest.internal.contracts")
-const provider = require("nupp.digest.internal.macprovider")
-
 --- An owned incremental MAC context.
-export interface Mac is ContextDigest
+export interface Mac is Digest
 end
 
 --- A reusable MAC algorithm descriptor.
@@ -21,51 +18,50 @@ export record MacFormat
     --- Fixed output size in bytes.
     @readonly digestsize: integer
 
-    @private implementation: provider.Algorithm
+    @private implementation: macprovider.Algorithm
+end
 
-    --- Creates independent owned state for this algorithm.
-    --- @param key raw authentication key bytes
-    --- @return the unfinished incremental context
-    function create(self, key: string): Mac
-        local state = self.implementation:create(key)
-        local contexts = require("nupp.digest.internal.context")
-        return contexts.wrap(state, self.name, self.digestsize)
+--- Creates independent owned state for this algorithm.
+--- @param key raw authentication key bytes
+--- @return the unfinished incremental context
+function MacFormat.create(self, key: string): Mac
+    local state = self.implementation:create(key)
+    return require("nupp.digest.internal.context").wrap(state, self.name, self.digestsize)
+end
+
+--- Computes a complete value and closes its context.
+--- @param key raw authentication key bytes
+--- @param bytes raw message bytes
+--- @return raw authentication tag bytes
+function MacFormat.compute(self, key: string, borrows bytes: string | Span<uint8>): string
+    local value: Mac = self:create(key)
+    if type(bytes) == "string" then
+        value:write(tostring(bytes))
+    else
+        value:writespan(bytes as Span<uint8>)
     end
 
-    --- Computes a complete value and closes its context.
-    --- @param key raw authentication key bytes
-    --- @param bytes raw message bytes
-    --- @return raw authentication tag bytes
-    function compute(self, key: string, borrows bytes: string | Span<uint8>): string
-        local value: Mac = self:create(key)
-        if type(bytes) == "string" then
-            value:write(tostring(bytes))
-        else
-            value:writespan(bytes as Span<uint8>)
-        end
+    return value:digest()
+end
 
-        return value:digest()
+--- Computes lowercase hexadecimal and closes its context.
+--- @param key raw authentication key bytes
+--- @param bytes raw message bytes
+--- @return lowercase hexadecimal authentication tag text
+function MacFormat.computehex(self, key: string, borrows bytes: string | Span<uint8>): string
+    local value: Mac = self:create(key)
+    if type(bytes) == "string" then
+        value:write(tostring(bytes))
+    else
+        value:writespan(bytes as Span<uint8>)
     end
 
-    --- Computes lowercase hexadecimal and closes its context.
-    --- @param key raw authentication key bytes
-    --- @param bytes raw message bytes
-    --- @return lowercase hexadecimal authentication tag text
-    function computehex(self, key: string, borrows bytes: string | Span<uint8>): string
-        local value: Mac = self:create(key)
-        if type(bytes) == "string" then
-            value:write(tostring(bytes))
-        else
-            value:writespan(bytes as Span<uint8>)
-        end
-
-        return value:hexdigest()
-    end
+    return value:hexdigest()
 end
 
 local EXPECTED: {[string]: integer} = {["hmac-sha256"] = 32}
 
-local function validate(selected: provider.Provider): nil
+local function validate(selected: macprovider.Provider): nil
     for name, implementation in pairs(selected.algorithms) do
         if type(name) ~= "string"
             or name == ""
@@ -89,7 +85,7 @@ local available: {[string]: MacFormat} = {}
 local names: {string} = {}
 local initialized = false
 
-local function descriptor(name: string, implementation: provider.Algorithm): MacFormat
+local function descriptor(name: string, implementation: macprovider.Algorithm): MacFormat
     return MacFormat(name = name, digestsize = implementation.digestsize, implementation = implementation)
 end
 
@@ -97,7 +93,7 @@ local function initialize(providerName: string): nil
     if initialized then
         return
     end
-    local selected = require(providerName) as provider.Provider
+    local selected = require(providerName) as macprovider.Provider
     validate(selected)
     catalog.populate(selected.algorithms, available, names, descriptor)
     initialized = true

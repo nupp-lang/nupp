@@ -3,12 +3,11 @@ The functions Nupp's own backend compiled as one piece of code that holds no add
 an image's section carries (nupp.core.native.section) or a program links
 (nupp.core.lowering.own.assembly).
 ]]
-
-const graphstage = require("nupp.compiler.pe.graphstage")
-const encoding = require("nupp.core.optimize.encoding")
-const section = require("nupp.core.native.section")
-const stubs = require("nupp.core.lowering.own.stubs")
-const {type Target} = require("nupp.core.native.section")
+import nupp.compiler.pe.graphstage
+import nupp.core.optimize.encoding
+import nupp.core.native.section
+import nupp.core.lowering.own.stubs
+import nupp.core.native.section.{Target}
 
 const WORD: integer = 8
 const HALF: integer = 4

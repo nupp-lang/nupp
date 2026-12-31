@@ -1,4 +1,4 @@
-local allocate = require("nupp.compiler.backend.allocate")
+import nupp.compiler.backend.allocate
 
 --- How many allocator IDs there are.
 export const PHYSICAL_REGISTERS = 96

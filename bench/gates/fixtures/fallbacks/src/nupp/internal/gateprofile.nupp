@@ -13,10 +13,9 @@ It counts instructions rather than time, so every machine takes the same
 samples of a program that does the same work. The time a library call takes
 counts for nothing.
 ]]
-
-local hostcalls = require("nupp.runtime.hostcalls")
-local json = require("serde.json")
-local workloads = require("fallbacks.workloads")
+import nupp.runtime.hostcalls
+import serde.json
+import fallbacks.workloads
 
 --- Instructions between samples. A prime, so that a loop does not keep step
 --- with it.

@@ -5,12 +5,11 @@ A contract is an interface image of one type, as bytes. `attach` puts one on eac
 call the checker noted (nupp.compiler.check.compilercalls), and `read` turns one
 back into a type of the environment a unit is checked in.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local frozen = require("nupp.core.bytecode.frozen")
-local interfaceimage = require("nupp.compiler.project.interfaceimage")
-local plaincodec = require("nupp.compiler.project.plaincodec")
-local types = require("nupp.compiler.types")
+import nupp.compiler.syntax.cst
+import nupp.core.bytecode.frozen
+import nupp.compiler.project.interfaceimage
+import nupp.compiler.project.plaincodec
+import nupp.compiler.types
 
 --- The bytes that name `t` to another process.
 ---

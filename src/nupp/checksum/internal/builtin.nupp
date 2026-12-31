@@ -5,66 +5,65 @@ Each descriptor creates independent state. CRC updates borrow byte spans through
 the pinned ISA-L bundle (`nupp.runtime.core.crccodec`) without retaining them;
 value reads a non-consuming snapshot.
 ]]
+import nupp.mem.span
+import nupp.digest.internal.checksumprovider
+import nupp.runtime.core.crccodec
 
-const provider = require("nupp.digest.internal.checksumprovider")
-local span = require("nupp.mem.span")
-local crc = require("nupp.runtime.core.crccodec")
-
-local record AdlerState is provider.State
+local record AdlerState is checksumprovider.State
     @private high: integer
     @private low: integer
+end
 
-    function update(exclusive self, borrows bytes: span.Span<uint8>): nil
-        for index = 1, #bytes do
-            self.low = (self.low + bytes[index]) % 65521
-            self.high = (self.high + self.low) % 65521
-        end
-    end
-
-    function value(self): uint64
-        return 0ULL + self.high * 65536 + self.low
-    end
-
-    function close(takes self): nil
+function AdlerState.update(exclusive self, borrows bytes: span.Span<uint8>): nil
+    for index = 1, #bytes do
+        self.low = (self.low + bytes[index]) % 65521
+        self.high = (self.high + self.low) % 65521
     end
 end
 
-local record CrcState is provider.State
+function AdlerState.value(self): uint64
+    return 0ULL + self.high * 65536 + self.low
+end
+
+function AdlerState.close(takes self): nil
+end
+
+local record CrcState is checksumprovider.State
     @private id: integer
     @private state: uint64
     @private snapshot: uint64
-
-    function update(exclusive self, borrows bytes: span.Span<uint8>): nil
-        self.state, self.snapshot = crc.update(self.id, self.state, bytes)
-    end
-
-    function value(self): uint64
-        return self.snapshot
-    end
-
-    function close(takes self): nil
-    end
 end
 
-local record Algorithm is provider.Algorithm
+function CrcState.update(exclusive self, borrows bytes: span.Span<uint8>): nil
+    self.state, self.snapshot = crccodec.update(self.id, self.state, bytes)
+end
+
+function CrcState.value(self): uint64
+    return self.snapshot
+end
+
+function CrcState.close(takes self): nil
+end
+
+local record Algorithm is checksumprovider.Algorithm
     @readonly name: string
     @readonly width: integer
     @private id: integer
+end
 
-    function create(self): provider.State
-        if self.id == 0 then
-            return AdlerState(high = 0, low = 1)
-        end
-        const empty = ""
-        local bytes = span.fromString(empty)
-        local state, snapshot = crc.update(self.id, nil, bytes)
-
-        return CrcState(id = self.id, state = state, snapshot = snapshot)
+function Algorithm.create(self): checksumprovider.State
+    if self.id == 0 then
+        return AdlerState(high = 0, low = 1)
     end
+    const empty = ""
+    local bytes = span.fromstring(empty)
+    local state, snapshot = crccodec.update(self.id, nil, bytes)
+
+    return CrcState(id = self.id, state = state, snapshot = snapshot)
 end
 
 const ALGORITHMS: {
-    [string]: provider.Algorithm
+    [string]: checksumprovider.Algorithm
 } = {
     adler32 = Algorithm(name = "adler32", width = 32, id = 0),
     crc32 = Algorithm(name = "crc32", width = 32, id = 1),
@@ -73,7 +72,7 @@ const ALGORITHMS: {
     crc64nvme = Algorithm(name = "crc64nvme", width = 64, id = 4),
 }
 
-export function lookup(name: string): provider.Algorithm?
+export function lookup(name: string): checksumprovider.Algorithm?
     return ALGORITHMS[name]
 end
 

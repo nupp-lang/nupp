@@ -1,13 +1,12 @@
 -- Comparisons, selects, and the ends of blocks with the comparisons their
 -- branches fuse with.
-
-const ir = require("nupp.compiler.backend.ir")
-const encoding = require("nupp.compiler.backend.x64.encode")
-const saves = require("nupp.compiler.backend.saves")
-const code = require("nupp.compiler.backend.x64.code")
-const scalar = require("nupp.compiler.backend.x64.scalar")
-const target = require("nupp.compiler.backend.x64.target")
-const state = require("nupp.compiler.backend.x64.state")
+import nupp.compiler.backend.ir
+import nupp.compiler.backend.saves
+import nupp.compiler.backend.x64.code
+import nupp.compiler.backend.x64.scalar
+import nupp.compiler.backend.x64.target
+import nupp.compiler.backend.x64.state
+import nupp.compiler.backend.x64.encode
 
 const RAX = target.RAX
 const TMP = target.COPY
@@ -52,7 +51,7 @@ local floatCondition: {
 }
 
 local function set(s: state.State, condition: integer, result: integer): nil
-    state.emit(s, encoding.registers(8, string.char(0x0f, 0x90 + condition), 0, result))
+    state.emit(s, encode.registers(8, string.char(0x0f, 0x90 + condition), 0, result))
 end
 
 -- Sets the flags the comparison `i` reads: of a mask, of a register against
@@ -66,11 +65,11 @@ local function setFlags(s: state.State, i: state.Instruction): nil
         -- Narrow values are held zero-extended.
         local width = i.srcBits < 32 and 32 or i.srcBits
         if literal == nil then
-            state.emit(s, encoding.registers(width, "\x85", state.read(s, f.args[first + 1], TMP2, FPTMP2), x))
+            state.emit(s, encode.registers(width, "\x85", state.read(s, f.args[first + 1], TMP2, FPTMP2), x))
         elseif literal == 0xffffffff then
-            state.emit(s, encoding.registers(32, "\x85", x, x))
+            state.emit(s, encode.registers(32, "\x85", x, x))
         else
-            state.emit(s, encoding.testImmediate(x, literal, literal >= 0 and 32 or width))
+            state.emit(s, encode.testImmediate(x, literal, literal >= 0 and 32 or width))
         end
 
         return
@@ -80,24 +79,24 @@ local function setFlags(s: state.State, i: state.Instruction): nil
         local x = state.read(s, assert(s.plan.operands[i.at]), TMP, FPTMP)
         width = width < 32 and 32 or width
         if i.immediate == 0 then
-            state.emit(s, encoding.registers(width, "\x85", x, x))
+            state.emit(s, encode.registers(width, "\x85", x, x))
         else
-            state.emit(s, encoding.integerImmediate(x, 7, i.immediate as integer, width))
+            state.emit(s, encode.integerImmediate(x, 7, i.immediate as integer, width))
         end
     else
         local x = state.read(s, f.args[i.first], TMP, FPTMP)
         local y = state.read(s, f.args[i.first + 1], TMP2, FPTMP2)
-        state.emit(s, encoding.registers(width, width == 8 and "\x3a" or "\x3b", x, y))
+        state.emit(s, encode.registers(width, width == 8 and "\x3a" or "\x3b", x, y))
     end
 end
 
 -- Leaves `y` in `dst` where `condition` holds, and `z` where it does not.
 local function chooseWord(s: state.State, condition: integer, dst: integer, y: integer, z: integer): nil
     if dst == z then
-        state.emit(s, encoding.registers(64, string.char(0x0f, CMOV + condition), dst, y))
+        state.emit(s, encode.registers(64, string.char(0x0f, CMOV + condition), dst, y))
     else
         scalar.moveInteger(s.b, dst, y, 64)
-        state.emit(s, encoding.registers(64, string.char(0x0f, CMOV + (condition ~ 1)), dst, z))
+        state.emit(s, encode.registers(64, string.char(0x0f, CMOV + (condition ~ 1)), dst, z))
     end
 end
 
@@ -133,12 +132,12 @@ export function compare(s: state.State, i: state.Instruction): nil
         case OP_FCMP -> do
             local x = state.read(s, f.args[first], TMP, FPTMP)
             local y = state.read(s, f.args[first + 1], TMP2, FPTMP2)
-            state.emit(s, encoding.registers(32, "\x0f\x2e", x, y, srcBits == 64 and "\x66" or nil))
+            state.emit(s, encode.registers(32, "\x0f\x2e", x, y, srcBits == 64 and "\x66" or nil))
             local flags = assert(floatCondition[aux], "x64: invalid floating condition")
             set(s, flags[1], dst)
             if flags[2] ~= nil then
                 set(s, flags[2], TMP2)
-                state.emit(s, encoding.registers(8, string.char(flags[3]), dst, TMP2))
+                state.emit(s, encode.registers(8, string.char(flags[3]), dst, TMP2))
             end
             scalar.narrow(b, dst, 8)
             yield true

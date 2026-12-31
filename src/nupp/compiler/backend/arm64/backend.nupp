@@ -1,22 +1,14 @@
 -- The arm64 backend's record.
-
-const {
-    type Backend,
-    type Call,
-    type Code,
-    type Convention,
-    type Options,
-    type RuntimeCode
-} = require("nupp.compiler.backend.backend")
-const allocate = require("nupp.compiler.backend.allocate")
-const auditentry = require("nupp.compiler.backend.arm64.auditentry")
-const guestentry = require("nupp.compiler.backend.arm64.guestentry")
-const ir = require("nupp.compiler.backend.ir")
-const placing = require("nupp.compiler.backend.arm64.place")
-const runtimelink = require("nupp.compiler.backend.arm64.runtimelink")
-const select = require("nupp.compiler.backend.arm64.select")
-const target = require("nupp.compiler.backend.arm64.target")
-const unitentry = require("nupp.compiler.backend.arm64.unitentry")
+import nupp.compiler.backend.allocate
+import nupp.compiler.backend.arm64.auditentry
+import nupp.compiler.backend.arm64.guestentry
+import nupp.compiler.backend.ir
+import nupp.compiler.backend.arm64.runtimelink
+import nupp.compiler.backend.arm64.select
+import nupp.compiler.backend.arm64.target
+import nupp.compiler.backend.arm64.unitentry
+import nupp.compiler.backend.arm64.place
+import nupp.compiler.backend.backend.{Backend, Call, Code, Convention, Options, RuntimeCode}
 
 const NAME = "aarch64"
 const WORD_BYTES = 4
@@ -176,7 +168,7 @@ export const backend: Backend = {
     select = select.families,
     allocate = {target = allocatorTarget, run = allocateRegisters},
     encode = {run = encode},
-    write = {place = placing.place, join = placing.join, extent = placing.extent},
+    write = {place = place.place, join = place.join, extent = place.extent},
     runtime = {select = selectRuntime, assembly = assembly, text = text},
     guest = {
         select = selectGuest,

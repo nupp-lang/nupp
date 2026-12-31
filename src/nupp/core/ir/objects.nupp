@@ -13,8 +13,8 @@ An object counts its claims. When the last one ends it waits in `Heap.ending`, a
 interpreter ends what waits there before its next operation, since an end can run a function
 of the program.
 ]]
-local graphs = require("nupp.core.ir.graph")
-local errors = require("nupp.core.ir.errors")
+import nupp.core.ir.errors
+import nupp.core.ir.graph
 
 --- How values of a type are laid out.
 export record Shape
@@ -29,7 +29,7 @@ export record Shape
     owned: {integer}
 
     --- How the elements of a list, or the one place of a cell, hold their values.
-    elements: graphs.Holding
+    elements: graph.Holding
 
     --- The function that runs before one is freed, or nil.
     drop: string?
@@ -464,7 +464,7 @@ export function locate(base: any, path: {integer}, indexes: {integer}): (Place?,
         end
         fields, placed = inside(held), true
         key = step
-        if step == graphs.AT then
+        if step == graph.AT then
             taken += 1
             key = indexes[taken]
             if not (held is Object) or key < 0 or key >= (held as Object).count then

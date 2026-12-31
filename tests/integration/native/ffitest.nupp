@@ -1,4 +1,5 @@
-local testAssert = require("assert")
+import assert
+
 local loader: any = require
 -- FFI operations the checker knows about: their return type follows the
 -- type they are given, rather than collapsing to any.
@@ -13,7 +14,7 @@ local P = "local struct P\n    x: float\n    y: float\nend"
 
 local function diagsOf(src: any)
     local result = parser.parse(src, "test.nupp")
-    testAssert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].message or ""))
+    assert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].message or ""))
     local out = {}
     for j, d in ipairs(check.check(result, "test.nupp", env)) do
         out[j] = d.code
@@ -25,22 +26,22 @@ end
 local M = {}
 
 function M.newReturnsTheTypeItWasGiven(): nil
-    testAssert.eq(diagsOf(P .. "\nlocal p = ffi.new<P>()\nlocal v: number = p.x"), "")
-    testAssert.eq(diagsOf(P .. "\nlocal p = ffi.new<P>()\nlocal s: string = p.x"), "NUPP2001")
-    testAssert.eq(diagsOf(P .. "\nlocal p = ffi.new<P>()\nlocal v = p.nope"), "NUPP2004")
+    assert.eq(diagsOf(P .. "\nlocal p = ffi.new<P>()\nlocal v: number = p.x"), "")
+    assert.eq(diagsOf(P .. "\nlocal p = ffi.new<P>()\nlocal s: string = p.x"), "NUPP2001")
+    assert.eq(diagsOf(P .. "\nlocal p = ffi.new<P>()\nlocal v = p.nope"), "NUPP2004")
 end
 
 function M.aFieldlessCdefStructIsNeverAllocated(): nil
     -- import-c renders an incomplete C struct this way. C gives it no size, so the
     -- storage behind a value of it would be whatever C writes past.
     local opaque = "cdef struct Opaque\nend"
-    testAssert.eq(diagsOf(opaque .. "\nlocal p: Opaque*? = nil\nreturn p"), "")
-    testAssert.eq(diagsOf(opaque .. "\nlocal o = ffi.new<Opaque>()"), "NUPP2203")
-    testAssert.eq(diagsOf(opaque .. "\nlocal o = carray(Opaque, 4)"), "NUPP2401")
+    assert.eq(diagsOf(opaque .. "\nlocal p: Opaque*? = nil\nreturn p"), "")
+    assert.eq(diagsOf(opaque .. "\nlocal o = ffi.new<Opaque>()"), "NUPP2203")
+    assert.eq(diagsOf(opaque .. "\nlocal o = carray(Opaque, 4)"), "NUPP2401")
 end
 
 function M.castReturnsTheTargetType(): nil
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             P .. table.concat(
                 {"", "local p = ffi.new<P>()", "local raw = ffi.cast<voidptr>(p)", "local back: voidptr = raw",},
@@ -49,7 +50,7 @@ function M.castReturnsTheTargetType(): nil
         ),
         ""
     )
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             P .. table.concat(
                 {"", "local p = ffi.new<P>()", "local raw = ffi.cast<voidptr>(p)", "local wrong: string = raw",},
@@ -61,26 +62,26 @@ function M.castReturnsTheTargetType(): nil
 end
 
 function M.sizeofAndTypeofAreTyped(): nil
-    testAssert.eq(diagsOf(P .. "\nlocal n: number = ffi.sizeof<P>()"), "")
-    testAssert.eq(diagsOf(P .. "\nlocal s: string = ffi.sizeof<P>()"), "NUPP2001")
+    assert.eq(diagsOf(P .. "\nlocal n: number = ffi.sizeof<P>()"), "")
+    assert.eq(diagsOf(P .. "\nlocal s: string = ffi.sizeof<P>()"), "NUPP2001")
     -- typeof yields the runtime ctype standing for the type
-    testAssert.eq(diagsOf(P .. "\nlocal c: ctype<P> = ffi.typeof<P>()"), "")
-    testAssert.eq(diagsOf(P .. "\nlocal c: ctype<voidptr> = ffi.typeof<P>()"), "NUPP2001")
+    assert.eq(diagsOf(P .. "\nlocal c: ctype<P> = ffi.typeof<P>()"), "")
+    assert.eq(diagsOf(P .. "\nlocal c: ctype<voidptr> = ffi.typeof<P>()"), "NUPP2001")
 end
 
 function M.gcKeepsTheTypeOfItsValue(): nil
-    testAssert.eq(
+    assert.eq(
         diagsOf(P .. table.concat({"", "local p = ffi.gc(ffi.new<P>(), nil)", "local v: number = p.x",}, "\n")),
         ""
     )
-    testAssert.eq(
+    assert.eq(
         diagsOf(P .. table.concat({"", "local p = ffi.gc(ffi.new<P>(), nil)", "local s: string = p.x",}, "\n")),
         "NUPP2001"
     )
 end
 
 function M.istypeNarrows(): nil
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             P .. table.concat(
                 {"", "local v: any", "if ffi.istype<P>(v) then", "    local n: number = v.x", "end",},
@@ -89,7 +90,7 @@ function M.istypeNarrows(): nil
         ),
         ""
     )
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             P .. table.concat(
                 {"", "local v: any", "if ffi.istype<P>(v) then", "    local s: string = v.x", "end",},
@@ -103,8 +104,8 @@ end
 function M.comparisonChainsStillParse(): nil
     -- only ffi.<intrinsic> takes a type argument, so `a < b > c` is
     -- ordinary Lua everywhere else
-    testAssert.eq(diagsOf("local a, b, c = 1, 2, 3\nprint(a < b > c)"), "NUPP2003")
-    testAssert.eq(diagsOf("local t = {new = 1}\nlocal a, b = 1, 2\nprint(t.new < a > b)"), "NUPP2003")
+    assert.eq(diagsOf("local a, b, c = 1, 2, 3\nprint(a < b > c)"), "NUPP2003")
+    assert.eq(diagsOf("local t = {new = 1}\nlocal a, b = 1, 2\nprint(t.new < a > b)"), "NUPP2003")
 end
 
 -- `ffi.C` is typed from what the checked file declared, not from what the
@@ -114,7 +115,7 @@ end
 -- file's.
 
 function M.theCNamespaceHoldsWhatThisFileDeclared(): nil
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat(
                 {
@@ -129,7 +130,7 @@ function M.theCNamespaceHoldsWhatThisFileDeclared(): nil
         "a declared symbol is a member"
     )
 
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat({"local ffi = require(\"ffi\")", "local n: integer = ffi.C.nuppProbeNeverDeclared(1)",}, "\n")
         ),
@@ -141,7 +142,7 @@ end
 function M.anotherProgramsDeclarationsAreNotVisible(): nil
     -- The first check declares it to the process for good; the second must still
     -- refuse it, because the second program did not.
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat(
                 {
@@ -156,7 +157,7 @@ function M.anotherProgramsDeclarationsAreNotVisible(): nil
         "the declaring program sees it"
     )
 
-    testAssert.eq(
+    assert.eq(
         diagsOf(table.concat({"local ffi = require(\"ffi\")", "local n: integer = ffi.C.nuppLeakProbe(1)",}, "\n")),
         "NUPP2004",
         "a program that declared nothing does not"
@@ -174,14 +175,14 @@ function M.checkingTheSameSourceTwiceKeepsItsDeclarations(): nil
         },
         "\n"
     )
-    testAssert.eq(diagsOf(source), "", "first check")
-    testAssert.eq(diagsOf(source), "", "second check over the same source")
+    assert.eq(diagsOf(source), "", "first check")
+    assert.eq(diagsOf(source), "", "second check over the same source")
 end
 
 function M.aGuardedCdefStillDeclares(): nil
     -- `pcall(ffi.declare, ...)` is how a program tolerates redeclaring a name the
     -- process already holds, and it is what the compiler's own ansi module does.
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat(
                 {
@@ -200,17 +201,17 @@ end
 -- `ffi.declare` declares C, since `cdef` is a keyword.
 function M.declareReadsABlockAsCdefDoes(): nil
     const use = "local ffi = require(\"ffi\")\n%s\nlocal n: integer = ffi.C.%s(1)"
-    testAssert.eq(
+    assert.eq(
         diagsOf(use:format("ffi.declare([[int nuppDeclareProbe(int);]])", "nuppDeclareProbe")),
         "",
         "a literal block declares"
     )
-    testAssert.eq(
+    assert.eq(
         diagsOf(use:format("pcall(ffi.declare, \"int nuppDeclareGuarded(int);\")", "nuppDeclareGuarded")),
         "",
         "a guarded block declares"
     )
-    testAssert.eq(
+    assert.eq(
         diagsOf("local ffi = require(\"ffi\")\nffi.declare([[ this is not C ]])"),
         "NUPP2303",
         "a block that is not C is refused"
@@ -218,7 +219,7 @@ function M.declareReadsABlockAsCdefDoes(): nil
 end
 
 function M.ffiLoadCarriesTheSameNamespace(): nil
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat(
                 {
@@ -234,7 +235,7 @@ function M.ffiLoadCarriesTheSameNamespace(): nil
         "a declared symbol is reachable through ffi.load"
     )
 
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat(
                 {
@@ -253,7 +254,7 @@ end
 function M.unsignedBytePointerCastsAreIndexableUnderUnsafe(): nil
     -- "unsigned char *" and "uint8_t *" name the bytes of a value, not text
     local V = P .. "\nlocal ffi = require(\"ffi\")\nlocal v = P(1.0, 2.0)\n"
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             V .. table.concat(
                 {
@@ -270,13 +271,10 @@ function M.unsignedBytePointerCastsAreIndexableUnderUnsafe(): nil
         ),
         ""
     )
-    testAssert.eq(diagsOf(V .. "local raw = ffi.cast(\"unsigned char*\", v)\nlocal a = raw[0]"), "NUPP2604")
-    testAssert.eq(
-        diagsOf(V .. "local raw = ffi.cast(\"unsigned char*\", v)\n@unsafe do\n   raw[0] = 300\nend"),
-        "NUPP2001"
-    )
+    assert.eq(diagsOf(V .. "local raw = ffi.cast(\"unsigned char*\", v)\nlocal a = raw[0]"), "NUPP2604")
+    assert.eq(diagsOf(V .. "local raw = ffi.cast(\"unsigned char*\", v)\n@unsafe do\n   raw[0] = 300\nend"), "NUPP2001")
     -- a plain char pointer is still text
-    testAssert.eq(diagsOf(V .. "local text = ffi.cast(\"const char*\", v)\nlocal s: cstring = text"), "")
+    assert.eq(diagsOf(V .. "local text = ffi.cast(\"const char*\", v)\nlocal s: cstring = text"), "")
 end
 
 return M

@@ -5,6 +5,7 @@ A C layout model is necessary but not sufficient: this list means a native
 runner publishes a host for the triple and the compiler knows its executable
 and archive rules. Keep it smaller than targetLayout.keys().
 ]]
+import nupp.compiler.targetlayout
 
 --- The host interface version stored in stub catalogs.
 export const hostAbiVersion = 1
@@ -40,14 +41,14 @@ export function isPosix(key: string): boolean
 end
 
 export function hostKey(): string?
-    local key = require("nupp.compiler.targetlayout").hostKey()
+    local key = targetlayout.hostKey()
     return has(key) and key or nil
 end
 
 --- The operating system the compiler runs on: "darwin", "windows" or "linux".
 --- Read from the host target key, which the VM and LuaJIT both answer.
 export function hostSystem(): string
-    local key = require("nupp.compiler.targetlayout").hostKey()
+    local key = targetlayout.hostKey()
     if key == nil then
         return package.config:sub(1, 1) == "\\" and "windows" or "linux"
     end

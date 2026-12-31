@@ -19,10 +19,9 @@ protocol observability. Unsupported options must follow the public HTTP API's
 error behavior. The facade retains the target-bound implementation; clients
 and resource methods retain direct provider operations.
 ]]
-
-local {type Version, type Request, type Options, type Capabilities} = require("nupp.io.http.messages")
-local {type URI} = require("io.internal.uri")
-local {type Reader, type Error} = require("nupp.io")
+import nupp.io.http.messages.{Capabilities, Options, Request, Version}
+import io.internal.uri.{URI}
+import nupp.io.{Error, Reader}
 
 export interface Response is own.Closeable
     --- HTTP response status code.

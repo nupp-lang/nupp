@@ -1,53 +1,49 @@
-const assert2 = require("assert")
+import serde.json
+import example.maps
+import assert
+import types
+import serde
+import serde.codec
 
-local __serdeJson = require("serde.json")
-
-const util = require("types")
-
-local core = require("serde")
-local plans = require("serde.json")
-local json = require("serde.json")
-local timestamps = require("serde.codec")
-local documents = require("serde.document")
-local maps = require("example.maps")
-local contexts = require("serde.codec")
-
-local record Member is core.Member
+local record Member is serde.Member
     @readonly name: string
     @readonly index: integer?
     @readonly renamed: string?
 end
-local record Description is core.Description<Member>
-    @readonly kind: core.Kind
+local record Description is serde.Description<Member>
+    @readonly kind: serde.Kind
     @readonly member: Member
     @readonly nullable: boolean
     @readonly width: integer?
     @readonly signed: boolean?
     @readonly canread: boolean
-    @readonly children: {core.Child<Member>}
+    @readonly children: {serde.Child<Member>}
 end
-local record Child is core.Child<Member>
+local record Child is serde.Child<Member>
     @readonly member: Member
     @readonly required: boolean
     @readonly hasdefault: boolean
-    @readonly target: core.Description<Member>
-    function describe(self, direction: core.Direction): core.Description<Member>
-        return self.target
-    end
+    @readonly target: serde.Description<Member>
+end
+
+function Child.describe(self, direction: serde.Direction): serde.Description<Member>
+    return self.target
 end
 
 export record Choice
     @private @readonly text: string?
-    @private @readonly field: core.WireField?
-    @private @readonly payload: documents.Document?
-    function unknownField(self): core.WireField?
-        return self.field
-    end
-
-    function unknownValue(self): documents.Document?
-        return self.payload
-    end
+    @private @readonly field: serde.WireField?
+    @private @readonly payload: serde.document.Document?
 end
+
+function Choice.unknownField(self): serde.WireField?
+    return self.field
+end
+
+function Choice.unknownValue(self): serde.document.Document?
+    return self.payload
+end
+
 export function knownChoice(text: string): Choice
     return Choice(text = text)
 end
@@ -55,187 +51,193 @@ end
 export type Labels = {[integer]: string}
 export record Packet
     id: string
-    created: core.Timestamp
+    created: serde.Timestamp
     note: string?
-    document: documents.Document?
+    document: serde.document.Document?
     labels: Labels?
     next: Packet?
     choice: Choice?
 end
 local record State<T>
-    notePresence: core.Presence = "absent"
-    sourceContext: core.Context?
+    notePresence: serde.Presence = "absent"
+    sourceContext: serde.Context?
     id: string?
-    created: core.Timestamp?
+    created: serde.Timestamp?
     note: string?
-    document: documents.Document?
+    document: serde.document.Document?
     labels: Labels?
     next: T?
     choice: Choice?
 end
 local interface Storage<T>
     id: function(self, borrows value: T): string
-    created: function(self, borrows value: T): core.Timestamp
+    created: function(self, borrows value: T): serde.Timestamp
     note: function(self, borrows value: T): string?
-    noteState: function(self, borrows value: T): core.Presence
-    document: function(self, borrows value: T): documents.Document?
+    noteState: function(self, borrows value: T): serde.Presence
+    document: function(self, borrows value: T): serde.document.Document?
     labels: function(self, borrows value: T): Labels?
     next: function(self, borrows value: T): T?
     choice: function(self, borrows value: T): Choice?
     finish: function(self, state: State<T>): T
 end
 local record PacketStorage is Storage<Packet>
-    function id(self, borrows value: Packet): string
-        return value.id
-    end
-
-    function created(self, borrows value: Packet): core.Timestamp
-        return value.created
-    end
-
-    function note(self, borrows value: Packet): string?
-        return value.note
-    end
-
-    function noteState(self, borrows value: Packet): core.Presence
-        return value.note == nil and "absent" or "value"
-    end
-
-    function document(self, borrows value: Packet): documents.Document?
-        return value.document
-    end
-
-    function labels(self, borrows value: Packet): Labels?
-        return value.labels
-    end
-
-    function next(self, borrows value: Packet): Packet?
-        return value.next
-    end
-
-    function choice(self, borrows value: Packet): Choice?
-        return value.choice
-    end
-
-    function finish(self, state: State<Packet>): Packet
-        assert2(state.notePresence ~= "null", "Packet cannot retain explicit null separately from absence")
-        return Packet(
-            id = assert2(state.id),
-            created = assert2(state.created),
-            note = state.note,
-            document = state.document,
-            labels = state.labels,
-            next = state.next,
-            choice = state.choice
-        )
-    end
 end
+
+function PacketStorage.id(self, borrows value: Packet): string
+    return value.id
+end
+
+function PacketStorage.created(self, borrows value: Packet): serde.Timestamp
+    return value.created
+end
+
+function PacketStorage.note(self, borrows value: Packet): string?
+    return value.note
+end
+
+function PacketStorage.noteState(self, borrows value: Packet): serde.Presence
+    return value.note == nil and "absent" or "value"
+end
+
+function PacketStorage.document(self, borrows value: Packet): serde.document.Document?
+    return value.document
+end
+
+function PacketStorage.labels(self, borrows value: Packet): Labels?
+    return value.labels
+end
+
+function PacketStorage.next(self, borrows value: Packet): Packet?
+    return value.next
+end
+
+function PacketStorage.choice(self, borrows value: Packet): Choice?
+    return value.choice
+end
+
+function PacketStorage.finish(self, state: State<Packet>): Packet
+    assert(state.notePresence ~= "null", "Packet cannot retain explicit null separately from absence")
+    return Packet(
+        id = assert(state.id),
+        created = assert(state.created),
+        note = state.note,
+        document = state.document,
+        labels = state.labels,
+        next = state.next,
+        choice = state.choice
+    )
+end
+
 export record Indexed
-    @private @readonly notePresence: core.Presence = "absent"
+    @private @readonly notePresence: serde.Presence = "absent"
     @private @readonly owner: table
-    @private @readonly slots: {[integer]: string | core.Timestamp | documents.Document | Labels | Indexed | Choice}
+    @private @readonly slots: {
+        [integer]: string | serde.Timestamp | serde.document.Document | Labels | Indexed | Choice
+    }
 end
 local record IndexedStorage is Storage<Indexed>
     @readonly owner: table
-    function validate(self, borrows value: Indexed): nil
-        if value.owner ~= self.owner then
-            error("indexed value belongs to another schema", 2)
-        end
-    end
+end
 
-    function id(self, borrows value: Indexed): string
-        self:validate(value)
-        local item = value.slots[1]
-        if type(item) ~= "string" then
-            error("invalid indexed id", 2)
-        end
-
-        return item as string
-    end
-
-    function created(self, borrows value: Indexed): core.Timestamp
-        self:validate(value)
-        local item = value.slots[2]
-        if not (item is core.Timestamp) then
-            error("invalid indexed timestamp", 2)
-        end
-
-        return item as core.Timestamp
-    end
-
-    function note(self, borrows value: Indexed): string?
-        self:validate(value)
-        local item = value.slots[3]
-        if item ~= nil and type(item) ~= "string" then
-            error("invalid indexed note", 2)
-        end
-
-        return item as string?
-    end
-
-    function noteState(self, borrows value: Indexed): core.Presence
-        self:validate(value)
-        return value.notePresence
-    end
-
-    function document(self, borrows value: Indexed): documents.Document?
-        self:validate(value)
-        local item = value.slots[4]
-        if item ~= nil and not (item is documents.Document) then
-            error("invalid indexed document", 2)
-        end
-
-        return item as documents.Document?
-    end
-
-    function labels(self, borrows value: Indexed): Labels?
-        self:validate(value)
-        local item = value.slots[5]
-        if item ~= nil and type(item) ~= "table" then
-            error("invalid indexed map", 2)
-        end
-
-        return item as Labels?
-    end
-
-    function next(self, borrows value: Indexed): Indexed?
-        self:validate(value)
-        local item = value.slots[6]
-        if item ~= nil and not (item is Indexed) then
-            error("invalid indexed child", 2)
-        end
-
-        return item as Indexed?
-    end
-
-    function choice(self, borrows value: Indexed): Choice?
-        self:validate(value)
-        local item = value.slots[7]
-        if item ~= nil and not (item is Choice) then
-            error("invalid indexed union", 2)
-        end
-
-        return item as Choice?
-    end
-
-    function finish(self, state: State<Indexed>): Indexed
-        return Indexed(
-            owner = self.owner,
-            notePresence = state.notePresence,
-            slots = {
-                [1] = assert2(state.id),
-                [2] = assert2(state.created),
-                [3] = state.note,
-                [4] = state.document,
-                [5] = state.labels,
-                [6] = state.next,
-                [7] = state.choice
-            }
-        )
+function IndexedStorage.validate(self, borrows value: Indexed): nil
+    if value.owner ~= self.owner then
+        error("indexed value belongs to another schema", 2)
     end
 end
+
+function IndexedStorage.id(self, borrows value: Indexed): string
+    self:validate(value)
+    local item = value.slots[1]
+    if type(item) ~= "string" then
+        error("invalid indexed id", 2)
+    end
+
+    return item as string
+end
+
+function IndexedStorage.created(self, borrows value: Indexed): serde.Timestamp
+    self:validate(value)
+    local item = value.slots[2]
+    if not (item is serde.Timestamp) then
+        error("invalid indexed timestamp", 2)
+    end
+
+    return item as serde.Timestamp
+end
+
+function IndexedStorage.note(self, borrows value: Indexed): string?
+    self:validate(value)
+    local item = value.slots[3]
+    if item ~= nil and type(item) ~= "string" then
+        error("invalid indexed note", 2)
+    end
+
+    return item as string?
+end
+
+function IndexedStorage.noteState(self, borrows value: Indexed): serde.Presence
+    self:validate(value)
+    return value.notePresence
+end
+
+function IndexedStorage.document(self, borrows value: Indexed): serde.document.Document?
+    self:validate(value)
+    local item = value.slots[4]
+    if item ~= nil and not (item is serde.document.Document) then
+        error("invalid indexed document", 2)
+    end
+
+    return item as serde.document.Document?
+end
+
+function IndexedStorage.labels(self, borrows value: Indexed): Labels?
+    self:validate(value)
+    local item = value.slots[5]
+    if item ~= nil and type(item) ~= "table" then
+        error("invalid indexed map", 2)
+    end
+
+    return item as Labels?
+end
+
+function IndexedStorage.next(self, borrows value: Indexed): Indexed?
+    self:validate(value)
+    local item = value.slots[6]
+    if item ~= nil and not (item is Indexed) then
+        error("invalid indexed child", 2)
+    end
+
+    return item as Indexed?
+end
+
+function IndexedStorage.choice(self, borrows value: Indexed): Choice?
+    self:validate(value)
+    local item = value.slots[7]
+    if item ~= nil and not (item is Choice) then
+        error("invalid indexed union", 2)
+    end
+
+    return item as Choice?
+end
+
+function IndexedStorage.finish(self, state: State<Indexed>): Indexed
+    return Indexed(
+        owner = self.owner,
+        notePresence = state.notePresence,
+        slots = {
+            [1] = assert(state.id),
+            [2] = assert(state.created),
+            [3] = state.note,
+            [4] = state.document,
+            [5] = state.labels,
+            [6] = state.next,
+            [7] = state.choice
+        }
+    )
+end
+
 export record Model
-    @private @readonly root: core.Description<Member>
+    @private @readonly root: serde.Description<Member>
     @private @readonly id: Member
     @private @readonly created: Member
     @private @readonly note: Member
@@ -248,268 +250,287 @@ export record Model
     @private @readonly owner: table
 end
 
-export const schemaContext = util.Key<Model>()
-export const memberContext = util.Key<string>()
+export const schemaContext = types.Key<Model>()
+export const memberContext = types.Key<string>()
 
 export record ModelDocument
     @private @readonly model: Model
     @private @readonly state: State<ModelDocument>
+end
 
-    function schema(self): Model
-        return self.model
-    end
+function ModelDocument.schema(self): Model
+    return self.model
+end
 
-    function context(self): core.Context?
-        return self.state.sourceContext
-    end
+function ModelDocument.context(self): serde.Context?
+    return self.state.sourceContext
+end
 
-    function next(self): ModelDocument?
-        return self.state.next
-    end
+function ModelDocument.next(self): ModelDocument?
+    return self.state.next
+end
 
-    function get(self, name: string): documents.Document?
-        local state = self.state
-        local value: documents.Document? = nil
-        if name == "id" then
-            value = documents.string(assert2(state.id))
-        elseif name == "created" then
-            value = documents.timestamp(assert2(state.created))
-        elseif name == "note" and state.notePresence == "null" then
-            value = documents.null()
-        elseif name == "note" and state.note ~= nil then
-            value = documents.string(state.note)
-        elseif name == "document" then
-            value = state.document
-        elseif name == "labels" and state.labels ~= nil then
-            local entries: {documents.MapEntry} = {}
-            for key, item in pairs(state.labels) do
-                entries[
-                    #entries + 1
-                ] = documents.MapEntry(
-                    key = documents.integer(core.Integer(decimal = tostring(key), width = 32, signed = true)),
-                    value = documents.string(item)
-                )
-            end
-            value = documents.map(entries)
+function ModelDocument.get(self, name: string): serde.document.Document?
+    local state = self.state
+    local value: serde.document.Document? = nil
+    if name == "id" then
+        value = serde.document.string(assert(state.id))
+    elseif name == "created" then
+        value = serde.document.timestamp(assert(state.created))
+    elseif name == "note" and state.notePresence == "null" then
+        value = serde.document.null()
+    elseif name == "note" and state.note ~= nil then
+        value = serde.document.string(state.note)
+    elseif name == "document" then
+        value = state.document
+    elseif name == "labels" and state.labels ~= nil then
+        local entries: {serde.document.MapEntry} = {}
+        for key, item in pairs(state.labels) do
+            entries[
+                #entries + 1
+            ] = serde.document.MapEntry(
+                key = serde.document.integer(serde.Integer(decimal = tostring(key), width = 32, signed = true)),
+                value = serde.document.string(item)
+            )
         end
-        if value == nil then
-            return nil
-        end
-        if state.sourceContext == nil then
-            return value
-        end
-        local source = state.sourceContext as core.Context
-        local context = contexts.contextbuilder(source.codec, source.profile, source)
-        context:set(schemaContext, self.model)
-        context:set(memberContext, name)
-
-        return documents.withcontext(value, context:freeze())
+        value = serde.document.map(entries)
     end
+    if value == nil then
+        return nil
+    end
+    if state.sourceContext == nil then
+        return value
+    end
+    local source = state.sourceContext as serde.Context
+    local context = codec.contextbuilder(source.codec, source.profile, source)
+    context:set(schemaContext, self.model)
+    context:set(memberContext, name)
+
+    return serde.document.withcontext(value, context:freeze())
 end
 
 local record DocumentStorage is Storage<ModelDocument>
     @readonly model: Model
-    function validate(self, borrows value: ModelDocument): nil
-        assert2(value.model == self.model, "document belongs to another schema")
-    end
-
-    function id(self, borrows value: ModelDocument): string
-        self:validate(value)
-        return assert2(value.state.id)
-    end
-
-    function created(self, borrows value: ModelDocument): core.Timestamp
-        self:validate(value)
-        return assert2(value.state.created)
-    end
-
-    function note(self, borrows value: ModelDocument): string?
-        self:validate(value)
-        return value.state.note
-    end
-
-    function noteState(self, borrows value: ModelDocument): core.Presence
-        self:validate(value)
-        return value.state.notePresence
-    end
-
-    function document(self, borrows value: ModelDocument): documents.Document?
-        self:validate(value)
-        return value.state.document
-    end
-
-    function labels(self, borrows value: ModelDocument): Labels?
-        self:validate(value)
-        return value.state.labels
-    end
-
-    function next(self, borrows value: ModelDocument): ModelDocument?
-        self:validate(value)
-        return value.state.next
-    end
-
-    function choice(self, borrows value: ModelDocument): Choice?
-        self:validate(value)
-        return value.state.choice
-    end
-
-    function finish(self, state: State<ModelDocument>): ModelDocument
-        return ModelDocument(model = self.model, state = state)
-    end
 end
 
-local record EmitChoice is core.Members<Member, Choice>
+function DocumentStorage.validate(self, borrows value: ModelDocument): nil
+    assert(value.model == self.model, "document belongs to another schema")
+end
+
+function DocumentStorage.id(self, borrows value: ModelDocument): string
+    self:validate(value)
+    return assert(value.state.id)
+end
+
+function DocumentStorage.created(self, borrows value: ModelDocument): serde.Timestamp
+    self:validate(value)
+    return assert(value.state.created)
+end
+
+function DocumentStorage.note(self, borrows value: ModelDocument): string?
+    self:validate(value)
+    return value.state.note
+end
+
+function DocumentStorage.noteState(self, borrows value: ModelDocument): serde.Presence
+    self:validate(value)
+    return value.state.notePresence
+end
+
+function DocumentStorage.document(self, borrows value: ModelDocument): serde.document.Document?
+    self:validate(value)
+    return value.state.document
+end
+
+function DocumentStorage.labels(self, borrows value: ModelDocument): Labels?
+    self:validate(value)
+    return value.state.labels
+end
+
+function DocumentStorage.next(self, borrows value: ModelDocument): ModelDocument?
+    self:validate(value)
+    return value.state.next
+end
+
+function DocumentStorage.choice(self, borrows value: ModelDocument): Choice?
+    self:validate(value)
+    return value.state.choice
+end
+
+function DocumentStorage.finish(self, state: State<ModelDocument>): ModelDocument
+    return ModelDocument(model = self.model, state = state)
+end
+
+local record EmitChoice is serde.Members<Member, Choice>
     @readonly member: Member
-    function apply(self, borrows value: Choice, exclusive writer: core.Writer<Member>): nil
-        if value.text ~= nil then
-            writer:writestring(self.member, value.text)
-        elseif value.field ~= nil and value.payload ~= nil then
-            writer:writeunknown(value.field, value.payload, documents.adapter())
-        else
-            error("empty union carrier", 2)
-        end
+end
+
+function EmitChoice.apply(self, borrows value: Choice, exclusive writer: serde.Writer<Member>): nil
+    if value.text ~= nil then
+        writer:writestring(self.member, value.text)
+    elseif value.field ~= nil and value.payload ~= nil then
+        writer:writeunknown(value.field, value.payload, serde.document.adapter())
+    else
+        error("empty union carrier", 2)
     end
 end
+
 local record ChoiceState
     value: Choice?
 end
-local record ReadChoice is core.MemberConsumer<Member, ChoiceState>
-    function apply(self, exclusive state: ChoiceState, member: Member, exclusive reader: core.Reader<Member>): nil
-        state.value = Choice(text = reader:readstring(member))
-    end
+local record ReadChoice is serde.MemberConsumer<Member, ChoiceState>
 end
-local record UnknownChoice is core.UnknownConsumer<ChoiceState>
-    function apply<F is core.WireField>(
-        self,
-        exclusive state: ChoiceState,
-        field: F,
-        exclusive reader: core.UnknownReader
-    ): nil
-        state.value = Choice(field = field, payload = reader:capturevalue(documents.adapter()))
-    end
+
+function ReadChoice.apply(
+    self,
+    exclusive state: ChoiceState,
+    member: Member,
+    exclusive reader: serde.Reader<Member>
+): nil
+    state.value = Choice(text = reader:readstring(member))
 end
+
+local record UnknownChoice is serde.UnknownConsumer<ChoiceState>
+end
+
+function UnknownChoice.apply<F is serde.WireField>(
+    self,
+    exclusive state: ChoiceState,
+    field: F,
+    exclusive reader: serde.UnknownReader
+): nil
+    state.value = Choice(field = field, payload = reader:capturevalue(serde.document.adapter()))
+end
+
 local readChoice, unknownChoice = ReadChoice(), UnknownChoice()
-local record Fields<T> is core.Members<Member, T>
+local record Fields<T> is serde.Members<Member, T>
     @readonly model: Model
     @readonly storage: Storage<T>
     @readonly emitChoice: EmitChoice
-    function apply(self, borrows source: T, exclusive writer: core.Writer<Member>): nil
-        local model = self.model
-        if writer:include(model.id) then
-            writer:writestring(model.id, self.storage:id(source))
+end
+
+function Fields.apply(self, borrows source: T, exclusive writer: serde.Writer<Member>): nil
+    local model = self.model
+    if writer:include(model.id) then
+        writer:writestring(model.id, self.storage:id(source))
+    end
+    if writer:include(model.created) then
+        writer:writetimestamp(model.created, self.storage:created(source))
+    end
+    if writer:include(model.note) then
+        local presence = self.storage:noteState(source)
+        if presence == "null" then
+            writer:writenull(model.note)
+        elseif presence == "value" then
+            writer:writestring(model.note, assert(self.storage:note(source)))
         end
-        if writer:include(model.created) then
-            writer:writetimestamp(model.created, self.storage:created(source))
+    end
+    if writer:include(model.document) then
+        local document = self.storage:document(source)
+        if document ~= nil then
+            writer:writedocument(model.document, document, serde.document.adapter())
         end
-        if writer:include(model.note) then
-            local presence = self.storage:noteState(source)
-            if presence == "null" then
-                writer:writenull(model.note)
-            elseif presence == "value" then
-                writer:writestring(model.note, assert2(self.storage:note(source)))
-            end
+    end
+    if writer:include(model.labels) then
+        local labels = self.storage:labels(source)
+        if labels ~= nil then
+            model.mapping:write(labels, writer)
         end
-        if writer:include(model.document) then
-            local document = self.storage:document(source)
-            if document ~= nil then
-                writer:writedocument(model.document, document, documents.adapter())
-            end
+    end
+    if writer:include(model.next) then
+        local next = self.storage:next(source)
+        if next ~= nil then
+            writer:writestruct(model.next, next, self)
         end
-        if writer:include(model.labels) then
-            local labels = self.storage:labels(source)
-            if labels ~= nil then
-                model.mapping:write(labels, writer)
-            end
-        end
-        if writer:include(model.next) then
-            local next = self.storage:next(source)
-            if next ~= nil then
-                writer:writestruct(model.next, next, self)
-            end
-        end
-        if writer:include(model.choice) then
-            local choice = self.storage:choice(source)
-            if choice ~= nil then
-                writer:writeunion(model.choice, choice, self.emitChoice)
-            end
+    end
+    if writer:include(model.choice) then
+        local choice = self.storage:choice(source)
+        if choice ~= nil then
+            writer:writeunion(model.choice, choice, self.emitChoice)
         end
     end
 end
-local record Unknown<T> is core.UnknownConsumer<State<T>>
-    function apply<F is core.WireField>(
-        self,
-        exclusive state: State<T>,
-        field: F,
-        exclusive reader: core.UnknownReader
-    ): nil
-        reader:skipvalue()
-    end
+
+local record Unknown<T> is serde.UnknownConsumer<State<T>>
 end
-local record ReadFields<T> is core.MemberConsumer<Member, State<T>>
+
+function Unknown.apply<F is serde.WireField>(
+    self,
+    exclusive state: State<T>,
+    field: F,
+    exclusive reader: serde.UnknownReader
+): nil
+    reader:skipvalue()
+end
+
+local record ReadFields<T> is serde.MemberConsumer<Member, State<T>>
     @readonly model: Model
     @readonly storage: Storage<T>
     @readonly unknown: Unknown<T>
-    function read(self, member: Member, exclusive reader: core.Reader<Member>): T
-        local state = State<T>(sourceContext = reader:context())
-        reader:readstruct(member, state, self, self.unknown)
-        if state.id == nil or state.created == nil then
-            error("missing required member", 2)
-        end
+end
 
-        return self.storage:finish(state)
+function ReadFields.read(self, member: Member, exclusive reader: serde.Reader<Member>): T
+    local state = State<T>(sourceContext = reader:context())
+    reader:readstruct(member, state, self, self.unknown)
+    if state.id == nil or state.created == nil then
+        error("missing required member", 2)
     end
 
-    function apply(self, exclusive state: State<T>, member: Member, exclusive reader: core.Reader<Member>): nil
-        local model = self.model
-        if member == model.id then
-            state.id = reader:readstring(member)
-        elseif member == model.created then
-            state.created = reader:readtimestamp(member)
-        elseif member == model.document then
-            state.document = reader:readdocument(member, documents.adapter())
-        elseif member == model.note then
-            if reader:isnull() then
-                reader:readnull(member)
-                state.notePresence = "null"
-            else
-                state.note = reader:readstring(member)
-                state.notePresence = "value"
-            end
-        elseif member == model.labels then
-            state.labels = model.mapping:read(reader)
-        elseif member == model.next then
-            state.next = self:read(member, reader)
-        elseif member == model.choice then
-            local choice = ChoiceState()
-            reader:readunion(member, choice, readChoice, unknownChoice)
-            state.choice = assert2(choice.value)
+    return self.storage:finish(state)
+end
+
+function ReadFields.apply(self, exclusive state: State<T>, member: Member, exclusive reader: serde.Reader<Member>): nil
+    local model = self.model
+    if member == model.id then
+        state.id = reader:readstring(member)
+    elseif member == model.created then
+        state.created = reader:readtimestamp(member)
+    elseif member == model.document then
+        state.document = reader:readdocument(member, serde.document.adapter())
+    elseif member == model.note then
+        if reader:isnull() then
+            reader:readnull(member)
+            state.notePresence = "null"
         else
-            error("foreign member", 2)
+            state.note = reader:readstring(member)
+            state.notePresence = "value"
         end
+    elseif member == model.labels then
+        state.labels = model.mapping:read(reader)
+    elseif member == model.next then
+        state.next = self:read(member, reader)
+    elseif member == model.choice then
+        local choice = ChoiceState()
+        reader:readunion(member, choice, readChoice, unknownChoice)
+        state.choice = assert(choice.value)
+    else
+        error("foreign member", 2)
     end
 end
-local record Adapter<T> is core.Adapter<T, Member>
+
+local record Adapter<T> is serde.Adapter<T, Member>
     @readonly model: Model
     @readonly fields: Fields<T>
     @readonly consume: ReadFields<T>
-    function describe(self, direction: core.Direction): core.Description<Member>
-        return self.model.root
-    end
-
-    function write(self, borrows value: T, exclusive writer: core.Writer<Member>): nil
-        writer:writestruct(self.model.root.member, value, self.fields)
-    end
-
-    function read(self, exclusive reader: core.Reader<Member>): T
-        return self.consume:read(self.model.root.member, reader)
-    end
 end
 
-local function scalar(member: Member, kind: core.Kind): Description
+function Adapter.describe(self, direction: serde.Direction): serde.Description<Member>
+    return self.model.root
+end
+
+function Adapter.write(self, borrows value: T, exclusive writer: serde.Writer<Member>): nil
+    writer:writestruct(self.model.root.member, value, self.fields)
+end
+
+function Adapter.read(self, exclusive reader: serde.Reader<Member>): T
+    return self.consume:read(self.model.root.member, reader)
+end
+
+local function scalar(member: Member, kind: serde.Kind): Description
     return Description(kind = kind, member = member, nullable = false, canread = true, children = {})
 end
 
-local function child(member: Member, target: core.Description<Member>, required: boolean?): Child
+local function child(member: Member, target: serde.Description<Member>, required: boolean?): Child
     return Child(member = member, required = required == true, hasdefault = false, target = target)
 end
 
@@ -525,7 +546,7 @@ export function newModel(collision: boolean?): Model
     local choiceValue = Member(name = "text", index = 1)
     local key, value = Member(name = "key", index = 1), Member(name = "value", index = 2)
     local children: {
-        core.Child<Member>
+        serde.Child<Member>
     } = {
         child(id, scalar(id, "string"), true),
         child(created, scalar(created, "timestamp"), true),
@@ -591,8 +612,8 @@ export function newModel(collision: boolean?): Model
     )
 end
 
-local function bind<T is own.Copyable>(model: Model, storage: Storage<T>): core.Binding<T>
-    return core.Bound<T, Member>(
+local function bind<T is own.Copyable>(model: Model, storage: Storage<T>): serde.Binding<T>
+    return serde.Bound<T, Member>(
         adapter = Adapter<T>(
             model = model,
             fields = Fields<T>(model = model, storage = storage, emitChoice = EmitChoice(member = model.choiceValue)),
@@ -601,24 +622,24 @@ local function bind<T is own.Copyable>(model: Model, storage: Storage<T>): core.
     )
 end
 
-export function binding(model: Model): core.Binding<Packet>
+export function binding(model: Model): serde.Binding<Packet>
     return bind(model, PacketStorage())
 end
 
-export function indexed(model: Model): core.Binding<Indexed>
+export function indexed(model: Model): serde.Binding<Indexed>
     return bind(model, IndexedStorage(owner = model.owner))
 end
 
-export function documentBinding(model: Model): core.Binding<ModelDocument>
+export function documentBinding(model: Model): serde.Binding<ModelDocument>
     return bind(model, DocumentStorage(model = model))
 end
 
 export function indexedValue(
     model: Model,
     id: string,
-    created: core.Timestamp,
+    created: serde.Timestamp,
     note: string?,
-    document: documents.Document?,
+    document: serde.document.Document?,
     labels: Labels?,
     next: Indexed?,
     choice: Choice?
@@ -630,52 +651,56 @@ export function indexedValue(
     )
 end
 
-local record Policy<M is core.Member> is plans.Policy<M>
+local record Policy<M is serde.Member> is json.Policy<M>
     @readonly rename: boolean
-    function name(self, member: M): string
-        if not (member is Member) then
-            error("policy requires this model's member handles", 2)
-        end
-        local selected = member as Member
-
-        return self.rename and (selected.renamed or selected.name) or selected.name
-    end
-
-    function select(self, member: M, direction: core.Direction): plans.Selection
-        return "traverse"
-    end
-
-    function timestamp(self, member: M, borrows value: core.Timestamp): json.EncodedValue
-        if self.rename then
-            return json.numbertoken(timestamps.formatepoch(value))
-        end
-        return json.encoded(timestamps.formatdatetime(value))
-    end
-
-    function parsetimestamp(self, member: M, value: string, kind: "string" | "number"): core.Timestamp
-        if self.rename then
-            assert2(kind == "number", "expected epoch seconds");
-            return timestamps.parseepoch(value)
-        end
-        assert2(kind == "string", "expected date-time string")
-
-        return timestamps.parsedatetime(value)
-    end
 end
-local record Factory is plans.PolicyFactory
+
+function Policy.name(self, member: M): string
+    if not (member is Member) then
+        error("policy requires this model's member handles", 2)
+    end
+    local selected = member as Member
+
+    return self.rename and (selected.renamed or selected.name) or selected.name
+end
+
+function Policy.select(self, member: M, direction: serde.Direction): json.Selection
+    return "traverse"
+end
+
+function Policy.timestamp(self, member: M, borrows value: serde.Timestamp): json.EncodedValue
+    if self.rename then
+        return json.numbertoken(codec.formatepoch(value))
+    end
+    return json.encoded(codec.formatdatetime(value))
+end
+
+function Policy.parsetimestamp(self, member: M, value: string, kind: "string" | "number"): serde.Timestamp
+    if self.rename then
+        assert(kind == "number", "expected epoch seconds");
+        return codec.parseepoch(value)
+    end
+    assert(kind == "string", "expected date-time string")
+
+    return codec.parsedatetime(value)
+end
+
+local record Factory is json.PolicyFactory
     @readonly rename: boolean
-    function policy<M is core.Member>(self, member: M): plans.Policy<M>
-        local documentPolicy = __serdeJson.documentpolicy(member, self.rename)
-        if documentPolicy ~= nil then
-            return documentPolicy
-        end
-        if not (member is Member) then
-            error("policy requires this model's member handles", 2)
-        end
-
-        return Policy<M>(rename = self.rename)
-    end
 end
-export function policy(rename: boolean): plans.PolicyFactory
+
+function Factory.policy<M is serde.Member>(self, member: M): json.Policy<M>
+    local documentPolicy = json.documentpolicy(member, self.rename)
+    if documentPolicy ~= nil then
+        return documentPolicy
+    end
+    if not (member is Member) then
+        error("policy requires this model's member handles", 2)
+    end
+
+    return Policy<M>(rename = self.rename)
+end
+
+export function policy(rename: boolean): json.PolicyFactory
     return Factory(rename = rename)
 end

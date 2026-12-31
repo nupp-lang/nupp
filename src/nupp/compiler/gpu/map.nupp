@@ -1,7 +1,6 @@
 -- A compute invocation executes the element body of a checked map loop.
-
-local cst = require("nupp.compiler.syntax.cst")
-local profile = require("nupp.compiler.gpu.profile")
+import nupp.compiler.syntax.cst
+import nupp.compiler.gpu.profile
 
 --- The maximum nesting of loops within one compute invocation.
 export const MAX_LOOP_DEPTH = 4

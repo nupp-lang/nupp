@@ -1,7 +1,6 @@
 -- A resource type and its restore policy, for snapshotrecordtest: the policy is
 -- declared apart from the type, and its descriptor is ordinary data.
-
-local snapshot = require("nupp.snapshot")
+import nupp.snapshot
 
 --- Stands in for a handle on something outside the heap.
 export record Channel

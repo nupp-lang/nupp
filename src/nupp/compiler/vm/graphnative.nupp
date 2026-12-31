@@ -1,11 +1,13 @@
+import nupp.compiler.vm.nativeos
+import nupp.compiler.vm.graphsignatures
+import nupp.compiler.vm.nativephysical
+import nupp.compiler.vm.nativeservice
+
 --- Native operations in the graph: the contracts a native leaf's
 --- declaration and its operations must keep, which the verifier checks.
-local physical = require("nupp.compiler.vm.nativephysical")
 
-local nativeos = require("nupp.compiler.vm.nativeos")
-local service = require("nupp.compiler.vm.nativeservice")
-local graphsignatures = require("nupp.compiler.vm.graphsignatures")
 local classes = graphsignatures.classes
+
 local nativeArithmetic = graphsignatures.nativeArithmetic
 local nativeScalar = graphsignatures.nativeScalar
 local nativeFloatKinds = graphsignatures.nativeFloatKinds
@@ -81,7 +83,7 @@ export function nativeLeafDeclaration(fn: any, context: any?, call: any?, caller
     assert(fn.node.body == fn.body and fn.nativeABI ~= "handler", "native leaf checked body identity")
     assert(fn.scope.functions and fn.scope.functions[fn.name] == fn, "native leaf checked declaration identity")
     local params, body = {}, fn.body
-    local pointer = physical.signature(fn, context, call, caller, serviceSignature)
+    local pointer = nativephysical.signature(fn, context, call, caller, serviceSignature)
     assert(
         #body.params == #fn.paramKinds and (#body.params >= 1 or serviceSignature ~= nil) and #body.params <= 8,
         "native leaf checked parameter count"
@@ -132,7 +134,7 @@ export function nativeLeafDeclaration(fn: any, context: any?, call: any?, caller
         source = {path = fn.scope.path, module = fn.scope.name, name = fn.name}
     }
 
-    return serviceSignature and service.checked(serviceSignature, fn, declaration) or declaration
+    return serviceSignature and nativeservice.checked(serviceSignature, fn, declaration) or declaration
 end
 
 local function declarationSource(declaration: any): nil
@@ -168,7 +170,7 @@ export function verifyNativeOperation(g: any, op: string, args: any, dst: intege
                         descriptor.pointee ~= nil
                         or descriptor.nullable
                         or #descriptor.ownership ~= 0
-                        or physical.localOrigin(descriptor) ~= nil
+                        or nativephysical.localOrigin(descriptor) ~= nil
                     )
                 then
                     assert(
@@ -186,9 +188,9 @@ export function verifyNativeOperation(g: any, op: string, args: any, dst: intege
                         and index > 1
                         and (
                             args[1].physical ~= nil
-                            or args[1].service and service.publicationArgument(g, args[1], index - 1, value)
+                            or args[1].service and nativeservice.publicationArgument(g, args[1], index - 1, value)
                         )
-                        or service.isTestGraph(g),
+                        or nativeservice.isTestGraph(g),
                         "typed pointer operation boundary is unsupported"
                     )
                 end
@@ -228,7 +230,7 @@ export function verifyNativeOperation(g: any, op: string, args: any, dst: intege
 
     if op == "NativeLocal" then
         local contract = args[1]
-        physical.validateLocal(contract)
+        nativephysical.validateLocal(contract)
         assert(
             g.source
             and g.source.path == contract.owner.scope.path
@@ -263,7 +265,7 @@ export function verifyNativeOperation(g: any, op: string, args: any, dst: intege
         })
         declarationSource(declaration)
         if declaration.service then
-            service.callGraph(g, declaration, args)
+            nativeservice.callGraph(g, declaration, args)
         end
         assert(declaration.abi == "leaf", "native leaf declaration ABI")
         assert(
@@ -299,31 +301,31 @@ export function verifyNativeOperation(g: any, op: string, args: any, dst: intege
         )
         local pointer = declaration.physical
         if pointer then
-            physical.validateSignature(pointer)
+            nativephysical.validateSignature(pointer)
             assert(
                 g.nativePhysical and pointer.context == g.nativePhysical.context,
                 "pointer call target context differs"
             )
             assert(
                 #pointer.params == (
-                    declaration.service and service.sourceCount(declaration.service) or #declaration.params
+                    declaration.service and nativeservice.sourceCount(declaration.service) or #declaration.params
                 )
                 and pointer.owner.scope.name == declaration.moduleName
                 and pointer.owner.name == declaration.name
                 and pointer.owner.scope.path == declaration.source.path,
                 "pointer call source differs"
             )
-            local arenaCleanup = declaration.service and service.arenaCleanup(g, declaration)
-            local buildercleanup = declaration.service and service.buildercleanup(g, declaration)
-            local redirected = declaration.service and service.redirectedCall(g, declaration)
+            local arenaCleanup = declaration.service and nativeservice.arenaCleanup(g, declaration)
+            local buildercleanup = declaration.service and nativeservice.buildercleanup(g, declaration)
+            local redirected = declaration.service and nativeservice.redirectedCall(g, declaration)
             if not arenaCleanup and not buildercleanup and not redirected then
-                physical.validateCall(pointer, g.source)
+                nativephysical.validateCall(pointer, g.source)
             end
             for index, parameter in ipairs(pointer.params) do
                 local actual = physicalValues[args[index + 1]]
-                if actual and physical.localOrigin(actual) and not buildercleanup then
+                if actual and nativephysical.localOrigin(actual) and not buildercleanup then
                     assert(
-                        physical.validateLocalCall(pointer, index, actual),
+                        nativephysical.validateLocalCall(pointer, index, actual),
                         "local pointer call lacks lifetime proof"
                     )
                 end
@@ -336,19 +338,19 @@ export function verifyNativeOperation(g: any, op: string, args: any, dst: intege
                     or parameter
                     and actual
                     and (
-                        arenaCleanup and index == 1 and service.arenaCleanup(g, declaration, actual)
-                        or buildercleanup and index == 1 and service.buildercleanup(g, declaration, actual)
+                        arenaCleanup and index == 1 and nativeservice.arenaCleanup(g, declaration, actual)
+                        or buildercleanup and index == 1 and nativeservice.buildercleanup(g, declaration, actual)
                         or not arenaCleanup
                         and not buildercleanup
-                        and physical.callArgumentPermission(pointer, index, actual)
+                        and nativephysical.callArgumentPermission(pointer, index, actual)
                     )
-                    or service.isTestGraph(g),
+                    or nativeservice.isTestGraph(g),
                     "pointer call argument descriptor differs"
                 )
                 if pointer.dependent == index then
                     assert(
-                        actual and physical.callInput(pointer, index, actual, physical.fieldOrigin(actual))
-                        or service.isTestGraph(g),
+                        actual and nativephysical.callInput(pointer, index, actual, nativephysical.fieldOrigin(actual))
+                        or nativeservice.isTestGraph(g),
                         "dependent call argument root differs"
                     )
                 end
@@ -360,7 +362,7 @@ export function verifyNativeOperation(g: any, op: string, args: any, dst: intege
             )
             assert(
                 pointer.result == nil and actual == nil
-                or pointer.result and actual and physical.callResult(pointer, actual),
+                or pointer.result and actual and nativephysical.callResult(pointer, actual),
                 "pointer call result descriptor differs"
             )
         end
@@ -431,12 +433,12 @@ export function verifyNativeOperation(g: any, op: string, args: any, dst: intege
     elseif op == "NativeBorrowAddress" then
         hasKind(args[1], "voidptr")
         local contract = args[2]
-        physical.validateCast(contract)
-        physical.validateViewOwner(contract, g.source)
+        nativephysical.validateCast(contract)
+        nativephysical.validateViewOwner(contract, g.source)
         assert(
             kind == "uint64"
             and physicalValues
-            and physical.viewKind(contract) == "address"
+            and nativephysical.viewKind(contract) == "address"
             and physicalValues[args[1]] == contract.source
             and physicalValues[dst] == nil,
             "borrowed address source/result differs"
@@ -445,26 +447,26 @@ export function verifyNativeOperation(g: any, op: string, args: any, dst: intege
         hasKind(args[1], "voidptr");
         hasKind(args[2], "voidptr")
         local contract = args[3]
-        physical.validateCast(contract)
-        physical.validateViewOwner(contract, g.source)
+        nativephysical.validateCast(contract)
+        nativephysical.validateViewOwner(contract, g.source)
         assert(
             kind == "voidptr"
             and physicalValues
-            and physical.viewKind(contract) == "borrow"
+            and nativephysical.viewKind(contract) == "borrow"
             and physicalValues[args[1]] == contract.source
             and physicalValues[dst] == contract.target
             and physicalValues[args[2]]
-            and physical.borrowArgument(contract, physicalValues[args[2]]),
+            and nativephysical.borrowArgument(contract, physicalValues[args[2]]),
             "borrow pointer operands differ"
         )
     elseif op == "NativePointerView" then
         hasKind(args[1], "voidptr")
         assert(kind == "voidptr" and physicalValues, "physical pointer view requires sidecars")
         local contract = args[2]
-        physical.validateCast(contract)
-        physical.validateViewOwner(contract, g.source)
+        nativephysical.validateCast(contract)
+        nativephysical.validateViewOwner(contract, g.source)
         assert(
-            physical.viewKind(contract) ~= "borrow" and physical.viewKind(contract) ~= "address",
+            nativephysical.viewKind(contract) ~= "borrow" and nativephysical.viewKind(contract) ~= "address",
             "borrow/address view requires dedicated operation"
         )
         assert(
@@ -475,7 +477,7 @@ export function verifyNativeOperation(g: any, op: string, args: any, dst: intege
         hasKind(args[1], "voidptr")
         assert(physicalValues, "physical field load requires sidecars")
         local access = args[2]
-        physical.validateField(access)
+        nativephysical.validateField(access)
         assert(physicalValues[args[1]] == access.receiver, "physical field receiver identity differs")
         assert(
             not access.borrowSignature or access.borrowSignature == g.nativePhysical.signature,
@@ -483,21 +485,21 @@ export function verifyNativeOperation(g: any, op: string, args: any, dst: intege
         )
         assert(not access.write, "physical field load cannot write")
         if access.storage.machineKind == "voidptr" then
-            physical.validateFieldOwner(access, g.source)
+            nativephysical.validateFieldOwner(access, g.source)
             assert(
                 kind == "voidptr"
                 and physicalValues[dst] == access.storage
                 and access.width == 8
                 and not access.signed
                 and #access.storage.ownership == 0
-                and physical.fieldOrigin(physicalValues[dst]) == access,
+                and nativephysical.fieldOrigin(physicalValues[dst]) == access,
                 "pointer field must retain its actual checked result type"
             )
         elseif access.valueType.tag == "boolean" then
-            assert(kind == "boolean" and physical.booleanField(access), "physical Boolean field differs")
+            assert(kind == "boolean" and nativephysical.booleanField(access), "physical Boolean field differs")
         else
             assert(
-                kind == physical.integerField(access) and access.valueType.tag == kind,
+                kind == nativephysical.integerField(access) and access.valueType.tag == kind,
                 "physical field load changes projected result type"
             )
         end
@@ -524,7 +526,7 @@ export function verifyNativeOperation(g: any, op: string, args: any, dst: intege
         assert(width == 1 or width == 2 or width == 4 or width == 8, "native memory width")
         if contract.field then
             local access = contract.field
-            physical.validateFieldOwner(access, g.source)
+            nativephysical.validateFieldOwner(access, g.source)
             assert(
                 not access.borrowSignature or access.borrowSignature == g.nativePhysical.signature,
                 "borrowed store signature owner differs"
@@ -542,16 +544,16 @@ export function verifyNativeOperation(g: any, op: string, args: any, dst: intege
                 assert(
                     memoryKind == "voidptr"
                     and contract.retention
-                    and physical.storeValue(contract.retention, access, physicalValues[args[3]], g.source),
+                    and nativephysical.storeValue(contract.retention, access, physicalValues[args[3]], g.source),
                     "pointer field store lacks exact checked retention"
                 )
             elseif access.storage.machineKind == "boolean" then
                 assert(
-                    memoryKind == "boolean" and physical.booleanField(access) and not contract.retention,
+                    memoryKind == "boolean" and nativephysical.booleanField(access) and not contract.retention,
                     "Boolean field store differs"
                 )
             else
-                physical.integerField(access)
+                nativephysical.integerField(access)
                 assert(
                     not contract.retention
                     and (
@@ -594,7 +596,7 @@ export function verifyNativeOperation(g: any, op: string, args: any, dst: intege
                 and descriptor.storageType.tag == "voidptr"
                 and #descriptor.ownership == 0
                 and not descriptor.nullable
-                and not physical.dependent(descriptor),
+                and not nativephysical.dependent(descriptor),
                 "generic pointer origin cannot establish a pointee"
             )
         end
@@ -763,7 +765,7 @@ export function verifyNativeOperation(g: any, op: string, args: any, dst: intege
             assert(kind == contract.kind, "native slot result kind mismatch")
         end
     elseif op == "PointerOffset" then
-        if physicalValues and physicalValues[dst] and not service.arenaOffsetOrigin(g, args, dst) then
+        if physicalValues and physicalValues[dst] and not nativeservice.arenaOffsetOrigin(g, args, dst) then
             -- Raw offset preserves only the unchecked machine pointer. It
             -- cannot establish a pointee, dependency or local-storage origin.
             for _, value in ipairs({args[1], dst}) do
@@ -773,8 +775,8 @@ export function verifyNativeOperation(g: any, op: string, args: any, dst: intege
                     or descriptor.storageType.tag == "voidptr"
                     and #descriptor.ownership == 0
                     and not descriptor.nullable
-                    and not physical.dependent(descriptor)
-                    and not physical.localOrigin(descriptor),
+                    and not nativephysical.dependent(descriptor)
+                    and not nativephysical.localOrigin(descriptor),
                     "raw pointer offset cannot establish a typed or owned origin"
                 )
             end

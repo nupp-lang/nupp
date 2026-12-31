@@ -1,20 +1,12 @@
 -- The compiler matches a changed module's functions to their running
 -- definitions. These are the native inputs a session tracks: raw FFI
 -- declarations, derive provider files, C headers and pinned libraries.
+import tests.helpers.hotreload
+
 local loader: any = require
 
 local testAssert = require("assert")
 local compiler: any = loader("nupp.compiler.vm.corechunk")
-local {
-    temporaryProject,
-    write,
-    newSession,
-    loadedCompilerSession,
-    enter,
-    running,
-    track,
-    guard
-} = require("tests.helpers.hotreload")
 
 local M = {}
 
@@ -40,7 +32,7 @@ function M.aRawFfiDeclarationPassesItsTextToTheCall(): nil
         end
     }
     local ok, problem = pcall(function()
-        local declare = running(source)
+        local declare = hotreload.running(source)
         testAssert.eq(#calls, 0, "the declaration waits for its call")
         declare()
     end)
@@ -73,10 +65,10 @@ function M.sessionTracksDeriveProviderFilesystemInputs(): nil
         },
         "\n"
     )
-    local dir = temporaryProject({["schema.txt"] = "version one", ["main.nupp"] = source})
+    local dir = hotreload.temporaryProject({["schema.txt"] = "version one", ["main.nupp"] = source})
     local path = dir .. "/main.nupp"
     local inputPath = loader("nupp.compiler.fs").canonical(dir .. "/schema.txt")
-    local session = loadedCompilerSession(dir, path)
+    local session = hotreload.loadedCompilerSession(dir, path)
     local observed = false
     for _, input in ipairs(session:watchedInputs()) do
         if input.path == inputPath and input.kind == "provider-file" then
@@ -85,7 +77,7 @@ function M.sessionTracksDeriveProviderFilesystemInputs(): nil
     end
     assert(observed, "provider filesystem input joins the dynamic watch set")
 
-    write(inputPath, "version two")
+    hotreload.write(inputPath, "version two")
     session:diskChanged(inputPath, 2)
     local result = session:prepare({inputPath})
     testAssert.eq(result.kind, "restart-required")
@@ -120,18 +112,18 @@ function M.aDerivedMethodAnswersItsProviderFile(): nil
         },
         "\n"
     )
-    local dir = temporaryProject({["schema.txt"] = "version one\0\255 and more", ["main.nupp"] = source})
+    local dir = hotreload.temporaryProject({["schema.txt"] = "version one\0\255 and more", ["main.nupp"] = source})
     local path = dir .. "/main.nupp"
     -- The provider's file is named from the project root, which a watching
     -- run takes from the working directory.
-    if not enter(dir) then
+    if not hotreload.enter(dir) then
         return loader("assert").suite.skip("this run cannot change its working directory")
     end
     local watched, diagnostics = loader("nupp.tools.cli.watchcore").open(path, compiler)
     if not watched then
         error("initial hot build failed: " .. tostring(diagnostics[1] and diagnostics[1].message))
     end
-    track(watched)
+    hotreload.track(watched)
     testAssert.eq(watched.run().label(), "version one\0\255 and more")
 end
 
@@ -154,8 +146,8 @@ function M.deriveProviderFilesystemInputsRequireLiteralPaths(): nil
         },
         "\n"
     )
-    local dir = temporaryProject({["schema.txt"] = "value", ["main.nupp"] = source})
-    local session = newSession(dir)
+    local dir = hotreload.temporaryProject({["schema.txt"] = "value", ["main.nupp"] = source})
+    local session = hotreload.newSession(dir)
     local result = session:initial({dir .. "/main.nupp"})
     testAssert.eq(result.kind, "diagnostics")
     testAssert.eq(result.diagnostics[1].code, "NUPP2810")
@@ -180,8 +172,8 @@ function M.deriveProviderFilesystemInputsStayInsideTheProject(): nil
         },
         "\n"
     )
-    local dir = temporaryProject({["main.nupp"] = source})
-    local session = newSession(dir)
+    local dir = hotreload.temporaryProject({["main.nupp"] = source})
+    local session = hotreload.newSession(dir)
     local result = session:initial({dir .. "/main.nupp"})
     testAssert.eq(result.kind, "diagnostics")
     local escaped
@@ -194,23 +186,23 @@ function M.deriveProviderFilesystemInputsStayInsideTheProject(): nil
 end
 
 function M.sessionIgnoresUnrelatedDeclarationChanges(): nil
-    local dir = temporaryProject({
+    local dir = hotreload.temporaryProject({
         ["model.nupp"] = "local model = {}\ntype model.Watched = number\nreturn model\n",
         ["other.nupp"] = "local other = {}\ntype other.Unused = number\nreturn other\n",
         ["main.nupp"] = "local model = require(\"model\")\nlocal value: model.Watched = 1\nreturn value\n",
     })
     local mainPath = dir .. "/main.nupp"
     local otherPath = dir .. "/other.nupp"
-    local session = loadedCompilerSession(dir, mainPath)
+    local session = hotreload.loadedCompilerSession(dir, mainPath)
 
-    write(otherPath, "local other = {}\ntype other.Unused = string\nreturn other\n")
+    hotreload.write(otherPath, "local other = {}\ntype other.Unused = string\nreturn other\n")
     session:diskChanged(otherPath, 2)
     local result = session:prepare({otherPath})
     testAssert.eq(result.kind, "no-change", "a module nothing loaded requires stops at the query boundary")
 end
 
 function M.sessionObservesHeaderSemanticsAndIgnoresComments(): nil
-    local dir = temporaryProject({
+    local dir = hotreload.temporaryProject({
         ["api.h"] = "int hot_header_value(void);\n",
         [
             "main.nupp"
@@ -225,7 +217,7 @@ function M.sessionObservesHeaderSemanticsAndIgnoresComments(): nil
     })
     local sourcePath = dir .. "/main.nupp"
     local headerPath = dir .. "/api.h"
-    local session = loadedCompilerSession(dir, sourcePath)
+    local session = hotreload.loadedCompilerSession(dir, sourcePath)
     local watched: any = {}
     for _, input in ipairs(session:watchedInputs()) do
         watched[input.path] = input.kind
@@ -233,7 +225,7 @@ function M.sessionObservesHeaderSemanticsAndIgnoresComments(): nil
     local absoluteHeader = loader("nupp.compiler.fs").canonical(headerPath)
     testAssert.eq(watched[absoluteHeader], "header", "direct header joins the watch set")
 
-    write(headerPath, "/* spelling only */\nint hot_header_value(void);\n")
+    hotreload.write(headerPath, "/* spelling only */\nint hot_header_value(void);\n")
     session:diskChanged(absoluteHeader, 2)
     testAssert.eq(
         session:prepare({
@@ -243,7 +235,7 @@ function M.sessionObservesHeaderSemanticsAndIgnoresComments(): nil
         "comment-only header edit has the same declarations"
     )
 
-    write(headerPath, "long hot_header_value(void);\n")
+    hotreload.write(headerPath, "long hot_header_value(void);\n")
     session:diskChanged(absoluteHeader, 2)
     local changed = session:prepare({absoluteHeader})
     testAssert.eq(changed.kind, "restart-required")
@@ -253,7 +245,7 @@ function M.sessionObservesHeaderSemanticsAndIgnoresComments(): nil
 end
 
 function M.sessionPinsAndObservesMappedNativeArtifacts(): nil
-    local dir = temporaryProject({
+    local dir = hotreload.temporaryProject({
         ["libmini.bin"] = "generation one",
         ["nupp.lua"] = "return { hotreload = { libraries = { mini = \"libmini.bin\" } } }\n",
         [
@@ -269,7 +261,7 @@ function M.sessionPinsAndObservesMappedNativeArtifacts(): nil
     })
     local sourcePath = dir .. "/main.nupp"
     local artifactPath = loader("nupp.compiler.fs").absolute(dir .. "/libmini.bin")
-    local session = newSession(dir)
+    local session = hotreload.newSession(dir)
     local built = session:initial({sourcePath})
     testAssert.eq(built.kind, "initial")
     session:loaded(built.entryManifest.module, 1, built.entryManifest)
@@ -286,7 +278,7 @@ function M.sessionPinsAndObservesMappedNativeArtifacts(): nil
     end
     assert(pinnedPath, "mapped artifact joins the watch set")
     assert(built.entryCode:find(pinnedPath, 1, true), "watch generation loads the artifact it pins")
-    write(artifactPath, "generation two")
+    hotreload.write(artifactPath, "generation two")
     session:diskChanged(artifactPath, 2)
     local result = session:prepare({artifactPath})
     testAssert.eq(result.kind, "restart-required")
@@ -300,11 +292,11 @@ function M.sessionPinsAndObservesMappedNativeArtifacts(): nil
 end
 
 function M.sessionReportsUnmappedNativeIdentityOnce(): nil
-    local dir = temporaryProject({
+    local dir = hotreload.temporaryProject({
         ["main.nupp"] = "cdef function hot_unverified(): int32 from \"bare\"\nreturn hot_unverified\n",
     })
     local path = dir .. "/main.nupp"
-    local session = newSession(dir)
+    local session = hotreload.newSession(dir)
     local built = session:initial({path})
     local first = session:loaded(built.entryManifest.module, 1, built.entryManifest)
     testAssert.eq(first.unverifiedLibraries[1], "bare")
@@ -312,7 +304,7 @@ end
 
 function M.sessionPinsLogicalLibrariesWithoutASeparateReloadMapping(): nil
     local library = loader("nupp.compiler.project.libraries").filename("mini")
-    local dir = temporaryProject({
+    local dir = hotreload.temporaryProject({
         ["native/" .. library] = "generation one",
         ["nupp.lua"] = "return {libraries = {mini = {search = {\"native\"}}}}\n",
         [
@@ -322,7 +314,7 @@ function M.sessionPinsLogicalLibrariesWithoutASeparateReloadMapping(): nil
     })
     local sourcePath = dir .. "/main.nupp"
     local artifactPath = loader("nupp.compiler.fs").absolute(dir .. "/native/" .. library)
-    local session = newSession(dir)
+    local session = hotreload.newSession(dir)
     local built = session:initial({sourcePath})
     testAssert.eq(built.kind, "initial")
     session:loaded(built.entryManifest.module, 1, built.entryManifest)
@@ -333,7 +325,7 @@ function M.sessionPinsLogicalLibrariesWithoutASeparateReloadMapping(): nil
         end
     end
     assert(pinned and built.entryCode:find(pinned, 1, true), "the logical binding loads the observed artifact")
-    write(artifactPath, "generation two")
+    hotreload.write(artifactPath, "generation two")
     session:diskChanged(artifactPath, 2)
     local result = session:prepare({artifactPath})
     testAssert.eq(result.kind, "restart-required")
@@ -345,7 +337,7 @@ function M.projectLogicalLibrariesPinAndObserveTheirCompanions(): nil
     local fs = loader("nupp.compiler.fs")
     local physics, companion = libraries.filename("physics"), libraries.filename("companion")
     for _, edited in ipairs({physics, companion}) do
-        local dir = temporaryProject({
+        local dir = hotreload.temporaryProject({
             [
                 "nupp.lua"
             ] = "return { libraries = { physics = { search = {\".\"}, dependencies = {\"companion\"} }, companion = { search = {\".\"} } } }",
@@ -358,7 +350,7 @@ function M.projectLogicalLibrariesPinAndObserveTheirCompanions(): nil
             ] = "cdef function hot_logical_value(): int32 from \"\\112hysics\"\n"
             .. "local function value(): number return hot_logical_value() end\nreturn value\n",
         })
-        local session = newSession(dir)
+        local session = hotreload.newSession(dir)
         local built = session:initial({dir .. "/main.nupp"})
         testAssert.eq(built.kind, "initial")
         local notices = session:loaded(built.entryManifest.module, 1, built.entryManifest)
@@ -372,7 +364,7 @@ function M.projectLogicalLibrariesPinAndObserveTheirCompanions(): nil
         assert(watched[fs.absolute(dir .. "/" .. physics)], "the selected library is watched")
         assert(watched[fs.absolute(dir .. "/" .. companion)], "its declared companion is watched")
         local path = fs.absolute(dir .. "/" .. edited)
-        write(path, "native generation two")
+        hotreload.write(path, "native generation two")
         session:diskChanged(path, 2)
         local prepared = session:prepare({path})
         testAssert.eq(prepared.kind, "restart-required")
@@ -382,7 +374,7 @@ function M.projectLogicalLibrariesPinAndObserveTheirCompanions(): nil
 end
 
 function M.rawDefaultLibraryNameCanBePinned(): nil
-    local dir = temporaryProject({
+    local dir = hotreload.temporaryProject({
         ["nupp.lua"] = "return { hotreload = { libraries = { [\"<default>\"] = \"pinned.bin\" } } }",
         ["pinned.bin"] = "native bytes",
         [
@@ -390,7 +382,7 @@ function M.rawDefaultLibraryNameCanBePinned(): nil
         ] = "cdef function hot_raw_default(): int32 from \"<default>\"\n"
         .. "local function value(): number return hot_raw_default() end\nreturn value\n",
     })
-    local session = newSession(dir)
+    local session = hotreload.newSession(dir)
     local built = session:initial({dir .. "/main.nupp"})
     testAssert.eq(built.kind, "initial")
     local notices = session:loaded(built.entryManifest.module, 1, built.entryManifest)
@@ -401,7 +393,7 @@ end
 function M.aDefaultPinFollowsTheDeclarationACallResolvesTo(): nil
     -- A direct call names its library and symbol in one constant.
     for _, second in ipairs({"from \"<default>\"", ""}) do
-        local dir = temporaryProject({
+        local dir = hotreload.temporaryProject({
             ["nupp.lua"] = "return { hotreload = { libraries = { [\"<default>\"] = \"pinned.bin\" } } }",
             ["pinned.bin"] = "native bytes",
             [
@@ -412,7 +404,7 @@ function M.aDefaultPinFollowsTheDeclarationACallResolvesTo(): nil
             .. second
             .. "\nlocal function value(): number return hot_twice() + first() end\nreturn value\n",
         })
-        local session = newSession(dir)
+        local session = hotreload.newSession(dir)
         local built = session:initial({dir .. "/main.nupp"})
         testAssert.eq(built.kind, "initial")
         local pinned = "\0" .. session.libraryPaths["<default>"] .. "\0hot_twice"
@@ -441,8 +433,8 @@ function M.explicitHotLibraryPinsOverrideLogicalResolutionIncludingMissingFiles(
         if not missing then
             files[name] = "ordinary selected artifact"
         end
-        local dir = temporaryProject(files)
-        local session = newSession(dir)
+        local dir = hotreload.temporaryProject(files)
+        local session = hotreload.newSession(dir)
         local built = session:initial({dir .. "/main.nupp"})
         testAssert.eq(built.kind, "initial", "an explicit pin supplies the watch-mode resolution")
         assert(built.entryCode:find(session.libraryPaths.physics, 1, true), "the module loads the pinned artifact")
@@ -452,7 +444,7 @@ function M.explicitHotLibraryPinsOverrideLogicalResolutionIncludingMissingFiles(
 end
 
 function M.headerWatchPathsCollapseDuplicateSpellingsButKeepConsumers(): nil
-    local dir = temporaryProject({
+    local dir = hotreload.temporaryProject({
         ["api.h"] = "int hot_duplicate(void);\n",
         [
             "main.nupp"
@@ -466,7 +458,7 @@ function M.headerWatchPathsCollapseDuplicateSpellingsButKeepConsumers(): nil
             "\n"
         ),
     })
-    local session = loadedCompilerSession(dir, dir .. "/main.nupp")
+    local session = hotreload.loadedCompilerSession(dir, dir .. "/main.nupp")
     local headerPath = loader("nupp.compiler.fs").canonical(dir .. "/api.h")
     local watchedCount = 0
     for _, input in ipairs(session:watchedInputs()) do
@@ -486,13 +478,13 @@ function M.headerWatchPathsCollapseDuplicateSpellingsButKeepConsumers(): nil
 end
 
 function M.deletedHeaderRejectsWithoutLosingTheRunningManifest(): nil
-    local dir = temporaryProject({
+    local dir = hotreload.temporaryProject({
         ["api.h"] = "int hot_deleted(void);\n",
         ["main.nupp"] = "local api = cheader(\"api.h\")\nreturn api.hot_deleted\n",
     })
     local path = dir .. "/main.nupp"
     local headerPath = loader("nupp.compiler.fs").canonical(dir .. "/api.h")
-    local session = loadedCompilerSession(dir, path)
+    local session = hotreload.loadedCompilerSession(dir, path)
     assert(os.remove(headerPath))
     session:diskChanged(headerPath, 3)
     local result = session:prepare({headerPath})
@@ -508,12 +500,12 @@ function M.deletedHeaderRejectsWithoutLosingTheRunningManifest(): nil
 end
 
 function M.unloadedModuleDoesNotObserveItsHeader(): nil
-    local dir = temporaryProject({
+    local dir = hotreload.temporaryProject({
         ["later.h"] = "int hot_later(void);\n",
         ["later.nupp"] = "local api = cheader(\"later.h\")\nreturn api.hot_later\n",
         ["main.nupp"] = "local function main(): integer return 1 end\nreturn main\n",
     })
-    local session = loadedCompilerSession(dir, dir .. "/main.nupp")
+    local session = hotreload.loadedCompilerSession(dir, dir .. "/main.nupp")
     local headerPath = loader("nupp.compiler.fs").canonical(dir .. "/later.h")
     for _, input in ipairs(session:watchedInputs()) do
         assert(input.path ~= headerPath, "an unloaded module must not contribute external inputs")
@@ -525,14 +517,14 @@ function M.mappedNativeSymlinkRetargetRequiresRestart(): nil
     if package.config:sub(1, 1) == "\\" then
         return loader("assert").suite.skip("symbolic-link fixture is POSIX-only")
     end
-    local dir = temporaryProject({
+    local dir = hotreload.temporaryProject({
         ["one.bin"] = "identical bytes",
         ["two.bin"] = "identical bytes",
         ["nupp.lua"] = "return { hotreload = { libraries = { mini = \"current.bin\" } } }\n",
         ["main.nupp"] = "cdef function hot_symlink(): int32 from \"mini\"\nreturn hot_symlink\n",
     })
     testAssert.eq(os.symlink(dir .. "/one.bin", dir .. "/current.bin"), true)
-    local session = newSession(dir)
+    local session = hotreload.newSession(dir)
     local built = session:initial({dir .. "/main.nupp"})
     local firstTarget = loader("nupp.compiler.fs").absolute(dir .. "/one.bin")
     assert(built.entryCode:find(firstTarget, 1, true), "watch generation pins the resolved target")
@@ -546,6 +538,6 @@ function M.mappedNativeSymlinkRetargetRequiresRestart(): nil
     testAssert.eq(result.reason.kind, "native-artifact")
 end
 
-guard(M)
+hotreload.guard(M)
 
 return M

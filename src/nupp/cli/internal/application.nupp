@@ -1,11 +1,9 @@
 @!internal
-
-const {type Entry} = require("nupp.derive")
-
-local decoder = require("nupp.cli.internal.decode")
-local derive = require("nupp.derive")
-local terminal = require("nupp.cli.internal.terminal")
-local metatable = require("nupp.internal.metatable")
+import nupp.derive
+import nupp.cli.internal.terminal
+import nupp.internal.metatable
+import nupp.cli.internal.decode
+import nupp.derive.{Entry}
 
 --- Runtime-only settings for a CLI application.
 export type ApplicationOptions = {
@@ -63,341 +61,131 @@ export record Application
     @private commands: {Descriptor}
     @private byParent: {[any]: {[string]: Descriptor}}
     @private options: ApplicationOptions
+end
 
-    --- Resolves and decodes argv, without writing output or invoking `run`.
-    function resolve(self, argv: {string}): Invocation?, any?
-        local command, rest, path, problem = self:resolvepath(argv)
-        if problem ~= nil then
-            return nil, problem
-        end
-        local value, decoded = decoder.fromCLI(rest, command.entry)
-        if decoded ~= nil then
-            return nil, decoded
-        end
-
-        return Invocation(commandtype = command.subject, options = value, argv = argv, commandpath = path), nil
+--- Resolves and decodes argv, without writing output or invoking `run`.
+function Application.resolve(self, argv: {string}): Invocation?, any?
+    local command, rest, path, problem = self:resolvepath(argv)
+    if problem ~= nil then
+        return nil, problem
+    end
+    local value, decoded = decode.fromCLI(rest, command.entry)
+    if decoded ~= nil then
+        return nil, decoded
     end
 
-    --- Renders the application's top-level help.
-    function help(self): string
-        local children = self:children(self.root.subject)
-        if not self.root.group then
-            return self:rendercommandhelp(self.root, {})
+    return Invocation(commandtype = command.subject, options = value, argv = argv, commandpath = path), nil
+end
+
+--- Renders the application's top-level help.
+function Application.help(self): string
+    local children = self:children(self.root.subject)
+    if not self.root.group then
+        return self:rendercommandhelp(self.root, {})
+    end
+    local out = {self.root.documentation ~= "" and self.root.documentation or self.options.name or self.root.name, ""}
+    out[#out + 1] = "Usage:"
+    out[#out + 1] = self:indent() .. self:programname() .. " <command> [options]"
+    out[#out + 1] = self:indent() .. self:programname() .. " help [command ...]"
+    if self.options.version ~= nil then
+        out[#out + 1] = self:indent() .. self:programname() .. " --version"
+    end
+    out[#out + 1] = ""
+    out[#out + 1] = "Commands:"
+    self:addcommandrows(out, children)
+    out[#out + 1] = ""
+    out[#out + 1] = "Run '" .. self:programname() .. " help <command>' for command-specific help."
+
+    return table.concat(out, "\n") .. "\n"
+end
+
+--- Renders help for a command path, or returns nil when it is unknown.
+function Application.commandhelp(self, path: {string}): string?
+    local command = self.root
+    local resolved: {string} = {}
+    for _, word in ipairs(path) do
+        local child = self:child(command.subject, word)
+        if child == nil then
+            return nil
         end
-        local out = {
-            self.root.documentation ~= "" and self.root.documentation or self.options.name or self.root.name,
-            ""
-        }
-        out[#out + 1] = "Usage:"
-        out[#out + 1] = self:indent() .. self:programname() .. " <command> [options]"
-        out[#out + 1] = self:indent() .. self:programname() .. " help [command ...]"
-        if self.options.version ~= nil then
-            out[#out + 1] = self:indent() .. self:programname() .. " --version"
-        end
+        command = child
+        resolved[#resolved + 1] = command.name
+    end
+    if #resolved == 0 then
+        return self:help()
+    end
+
+    return self:rendercommandhelp(command, resolved)
+end
+
+--- @internal
+function Application.rendercommandhelp(self, command: Descriptor, resolved: {string}): string
+    local schema = command.schema
+    local out = {command.documentation ~= "" and command.documentation or command.summary, "", "Usage:"}
+    local path = #resolved > 0 and " " .. table.concat(resolved, " ") or ""
+    out[#out + 1] = self:indent() .. self:programname() .. path .. self:usagesuffix(schema)
+    local children = self:children(command.subject)
+    if #children > 0 then
         out[#out + 1] = ""
         out[#out + 1] = "Commands:"
         self:addcommandrows(out, children)
+    end
+    local positionals: {any} = {}
+    for _, field in ipairs(schema.positionals) do
+        if not field.hidden then
+            positionals[#positionals + 1] = field
+        end
+    end
+    if #positionals > 0 then
         out[#out + 1] = ""
-        out[#out + 1] = "Run '" .. self:programname() .. " help <command>' for command-specific help."
-
-        return table.concat(out, "\n") .. "\n"
+        out[#out + 1] = "Arguments:"
+        local width = 0
+        for _, field in ipairs(positionals) do
+            if #field.value > width then
+                width = #field.value
+            end
+        end
+        for _, field in ipairs(positionals) do
+            out[#out + 1] = self:indent() .. field.value .. (" "):rep(width - #field.value + 2) .. field.documentation
+        end
+    end
+    local visible: {any} = {}
+    for _, field in ipairs(schema.fields) do
+        if field.role == "option" and not field.hidden then
+            visible[#visible + 1] = field
+        end
+    end
+    if #visible > 0 or true then
+        out[#out + 1] = ""
+        out[#out + 1] = "Options:"
+        self:addoptionrows(out, visible)
     end
 
-    --- Renders help for a command path, or returns nil when it is unknown.
-    function commandhelp(self, path: {string}): string?
-        local command = self.root
-        local resolved: {string} = {}
-        for _, word in ipairs(path) do
+    return table.concat(out, "\n") .. "\n"
+end
+
+--- Produces shell-neutral candidates for a cursor position.
+---
+--- The second result is `"files"` or `"dirs"` when the slot is a path the shell
+--- should complete itself.
+function Application.complete(self, request: any): ({any}, string?)
+    local argv = request.argv
+    local command = self.root
+    local path: {string} = {}
+    local index: integer = 1
+    while index < request.wordindex do
+        local word = argv[index]
+        local framework = word == "-h"
+            or word == "--help"
+            or word == "--color"
+            or word == "--no-color"
+            or word == "--color=always"
+            or word == "--color=never"
+            or word == "--color=auto"
+        if framework then
+            index = index + 1
+        else
             local child = self:child(command.subject, word)
-            if child == nil then
-                return nil
-            end
-            command = child
-            resolved[#resolved + 1] = command.name
-        end
-        if #resolved == 0 then
-            return self:help()
-        end
-
-        return self:rendercommandhelp(command, resolved)
-    end
-
-    --- @internal
-    function rendercommandhelp(self, command: Descriptor, resolved: {string}): string
-        local schema = command.schema
-        local out = {command.documentation ~= "" and command.documentation or command.summary, "", "Usage:"}
-        local path = #resolved > 0 and " " .. table.concat(resolved, " ") or ""
-        out[#out + 1] = self:indent() .. self:programname() .. path .. self:usagesuffix(schema)
-        local children = self:children(command.subject)
-        if #children > 0 then
-            out[#out + 1] = ""
-            out[#out + 1] = "Commands:"
-            self:addcommandrows(out, children)
-        end
-        local positionals: {any} = {}
-        for _, field in ipairs(schema.positionals) do
-            if not field.hidden then
-                positionals[#positionals + 1] = field
-            end
-        end
-        if #positionals > 0 then
-            out[#out + 1] = ""
-            out[#out + 1] = "Arguments:"
-            local width = 0
-            for _, field in ipairs(positionals) do
-                if #field.value > width then
-                    width = #field.value
-                end
-            end
-            for _, field in ipairs(positionals) do
-                out[
-                    #out + 1
-                ] = self:indent() .. field.value .. (" "):rep(width - #field.value + 2) .. field.documentation
-            end
-        end
-        local visible: {any} = {}
-        for _, field in ipairs(schema.fields) do
-            if field.role == "option" and not field.hidden then
-                visible[#visible + 1] = field
-            end
-        end
-        if #visible > 0 or true then
-            out[#out + 1] = ""
-            out[#out + 1] = "Options:"
-            self:addoptionrows(out, visible)
-        end
-
-        return table.concat(out, "\n") .. "\n"
-    end
-
-    --- Produces shell-neutral candidates for a cursor position.
-    ---
-    --- The second result is `"files"` or `"dirs"` when the slot is a path the shell
-    --- should complete itself.
-    function complete(self, request: any): ({any}, string?)
-        local argv = request.argv
-        local command = self.root
-        local path: {string} = {}
-        local index: integer = 1
-        while index < request.wordindex do
-            local word = argv[index]
-            local framework = word == "-h"
-                or word == "--help"
-                or word == "--color"
-                or word == "--no-color"
-                or word == "--color=always"
-                or word == "--color=never"
-                or word == "--color=auto"
-            if framework then
-                index = index + 1
-            else
-                local child = self:child(command.subject, word)
-                if child == nil then
-                    break
-                end
-                command = child
-                path[#path + 1] = child.name
-                index = index + 1
-            end
-        end
-        local prefix = request.prefix or argv[request.wordindex] or ""
-        local children = self:children(command.subject)
-        if index == request.wordindex and #children > 0 and prefix:sub(1, 1) ~= "-" then
-            local candidates: {any} = {}
-            for _, child in ipairs(children) do
-                if not child.hidden then
-                    self:addcandidate(candidates, child.name, child.summary, "value", prefix)
-                    for _, alias in ipairs(child.aliases) do
-                        self:addcandidate(candidates, alias, child.summary, "value", prefix)
-                    end
-                end
-            end
-            return candidates
-        end
-
-        return self:completefield(command, argv, index, request.wordindex as integer, prefix, path, request)
-    end
-
-    --- Renders a Bash, Zsh, or Fish completion script from this schema.
-    ---
-    --- The script asks the program itself, through the hidden `__complete` command,
-    --- so what it offers depends on where the cursor is: one command's options rather
-    --- than every command's, and a value's choices rather than every word the grammar
-    --- knows. A reply whose first line is `:files` or `:dirs` hands the word to the
-    --- shell's own path completion.
-    function completion(self, shell: "bash" | "zsh" | "fish"): string
-        local program = self:programname()
-        local generated = "# Completion for " .. program .. "; generated from io.cli.\n"
-        if shell == "bash" then
-            return generated .. "_" .. program .. "() {\n" .. "  local cur=\"${COMP_WORDS[COMP_CWORD]}\"\n"
-                -- Sliced before IFS changes: Bash 3.2 joins a quoted slice on IFS.
-                .. "  local words=( \"${COMP_WORDS[@]:1}\" )\n"
-                .. "  local IFS=$'\\n'\n"
-                .. "  local reply=( $("
-                .. program
-                .. " __complete bash \"$COMP_CWORD\" \"${words[@]}\") )\n"
-                .. "  case \"${reply[0]}\" in\n"
-                .. "    :files) compopt -o filenames 2>/dev/null; COMPREPLY=( $(compgen -f -- \"$cur\") ) ;;\n"
-                .. "    :dirs) compopt -o filenames 2>/dev/null; COMPREPLY=( $(compgen -d -- \"$cur\") ) ;;\n"
-                .. "    *) COMPREPLY=( \"${reply[@]}\" ) ;;\n"
-                .. "  esac\n"
-                .. "}\ncomplete -F _"
-                .. program
-                .. " "
-                .. program
-                .. "\n"
-        elseif shell == "zsh" then
-            return "#compdef "
-                .. program
-                .. "\n"
-                .. generated
-                .. "local -a reply\nreply=(\"${(@f)$("
-                .. program
-                .. " __complete zsh $((CURRENT - 1)) \"${words[@]:1}\")}\")\n"
-                .. "case \"${reply[1]}\" in\n"
-                .. "  :files) _files ;;\n"
-                .. "  :dirs) _files -/ ;;\n"
-                .. "  *) _describe '"
-                .. program
-                .. " value' reply ;;\n"
-                .. "esac\n"
-        elseif shell == "fish" then
-            return generated
-                .. "function __fish_"
-                .. program
-                .. "\n"
-                .. "    set -l words (commandline -opc)\n"
-                .. "    set -e words[1]\n"
-                .. "    set -l cursor (math (count $words) + 1)\n"
-                .. "    set -l reply ("
-                .. program
-                .. " __complete fish $cursor $words (commandline -ct))\n"
-                .. "    switch \"$reply[1]\"\n"
-                .. "        case :files\n"
-                .. "            __fish_complete_path (commandline -ct)\n"
-                .. "        case :dirs\n"
-                .. "            __fish_complete_directories (commandline -ct)\n"
-                .. "        case '*'\n"
-                .. "            printf '%s\\n' $reply\n"
-                .. "    end\n"
-                .. "end\ncomplete -c "
-                .. program
-                .. " -f -a '(__fish_"
-                .. program
-                .. ")'\n"
-        end
-    end
-
-    --- Handles framework options, renders failures, and invokes a typed command.
-    function main(self, argv: {string}): integer
-        if argv[1] == "-h" or argv[1] == "--help" or (#argv == 0 and self.root.group) then
-            local output = self:stdout()
-            output:write(self:styled(self:help(), output))
-            return 0
-        elseif argv[1] == "--version" and self.options.version ~= nil then
-            local output = self:stdout()
-            output:write(self.options.version .. "\n")
-            return 0
-        elseif argv[1] == "help" then
-            local path: {string} = {}
-            if argv[2] == "-h" or argv[2] == "--help" then
-                path[1] = "help"
-            else
-                for index = 2, #argv do
-                    path[#path + 1] = argv[index]
-                end
-            end
-            local rendered = self:commandhelp(path)
-            if rendered == nil then
-                return self:usageerror("unknown command " .. table.concat(path, " "))
-            end
-            local output = self:stdout()
-            output:write(self:styled(rendered, output))
-            return 0
-        elseif argv[1] == "__complete" then
-            return self:completionquery(argv)
-        end
-
-        local preliminary, _, preliminaryPath = self:resolvepath(argv)
-        local preserveFramework = preliminary ~= nil and preliminary.schema.preserveUnknown == true
-        local filtered, wantsHelp, color, frameworkProblem = self:frameworkoptions(
-            argv,
-            preserveFramework,
-            #preliminaryPath,
-            preliminary ~= nil and preliminary.schema.stopatfirstargument == true,
-            preliminary
-        )
-        if frameworkProblem ~= nil then
-            return self:usageerror(frameworkProblem, preliminaryPath)
-        end
-        if color ~= nil then
-            terminal.setColorMode(color)
-        end
-        local command, _, path, pathProblem = self:resolvepath(filtered)
-        if pathProblem ~= nil then
-            return self:usageerror(pathProblem.message)
-        elseif wantsHelp then
-            local output = self:stdout()
-            output:write(self:styled(assert(self:commandhelp(path)), output))
-            return 0
-        elseif command.group and #self:children(command.subject) > 0 and #filtered == #path then
-            local output = self:stdout()
-            output:write(self:styled(assert(self:commandhelp(path)), output))
-            return 0
-        end
-        local invocation, problem = self:resolve(filtered)
-        if invocation == nil then
-            return self:usageerror(problem.message, path)
-        end
-
-        return invocation.options:run()
-    end
-
-    --- @internal
-    function programname(self): string
-        return self.options.name or self.root.name
-    end
-
-    --- @internal
-    function stdout(self): io.File
-        return self.options.stdout or io.stdout
-    end
-
-    --- @internal
-    function stderr(self): io.File
-        return self.options.stderr or io.stderr
-    end
-
-    --- @internal
-    function indent(self): string
-        return self.options.indent or "  "
-    end
-
-    --- @internal
-    function children(self, subject: any): {Descriptor}
-        local out: {Descriptor} = {}
-        for _, command in ipairs(self.commands) do
-            if command.parent == subject and not command.hidden then
-                out[#out + 1] = command
-            end
-        end
-
-        return out
-    end
-
-    --- @internal
-    function child(self, parent: any, name: string?): Descriptor?
-        local children = self.byParent[parent]
-        return name and children and children[name] or nil
-    end
-
-    --- @internal
-    function resolvepath(self, argv: {string}): Descriptor, {string}, {string}, any?
-        local command = self.root
-        local path: {string} = {}
-        local index: integer = 1
-        while index <= #argv do
-            local child = self:child(command.subject, argv[index])
             if child == nil then
                 break
             end
@@ -405,450 +193,662 @@ export record Application
             path[#path + 1] = child.name
             index = index + 1
         end
-        if index <= #argv and command.group and #self:children(command.subject) > 0 then
-            return command, {}, path, {
-                kind = "unknownCommand",
-                message = "unknown command " .. (argv[index] or ""),
-                index = index,
-                raw = argv[index],
-            }
+    end
+    local prefix = request.prefix or argv[request.wordindex] or ""
+    local children = self:children(command.subject)
+    if index == request.wordindex and #children > 0 and prefix:sub(1, 1) ~= "-" then
+        local candidates: {any} = {}
+        for _, child in ipairs(children) do
+            if not child.hidden then
+                self:addcandidate(candidates, child.name, child.summary, "value", prefix)
+                for _, alias in ipairs(child.aliases) do
+                    self:addcandidate(candidates, alias, child.summary, "value", prefix)
+                end
+            end
         end
-        local rest: {string} = {}
-        for position = index, #argv do
-            rest[#rest + 1] = argv[position]
-        end
-
-        return command, rest, path, nil
+        return candidates
     end
 
-    --- @internal
-    function frameworkoptions(
-        self,
-        argv: {string},
-        preserve: boolean,
-        commandWords: integer,
-        stopAtFirstArgument: boolean,
-        command: Descriptor?
-    ): {string}, boolean, terminal.ColorMode?, string?
-        local out: {string} = {}
-        local help = false
-        local color: terminal.ColorMode? = nil
-        local colorSeen = false
-        local colorProblem: string? = nil
-        local literal = false
-        local takesNext: {[string]: boolean} = {}
-        for _, field in ipairs(command and command.schema.fields or {}) do
-            if field.role == "option" and field.pattern == nil and field.arity == "required" then
-                for _, name in ipairs(field.names) do
-                    takesNext[name] = true
-                end
-            end
-        end
-        local expectingValue = false
-        for index, word in ipairs(argv) do
-            local inCommandPath = index <= commandWords
-            if inCommandPath or literal or expectingValue then
-                out[#out + 1] = word
-                expectingValue = false
-            elseif word == "--" then
-                literal = true
-                out[#out + 1] = word
-            elseif (word == "-h" or word == "--help") and (not preserve or index == commandWords + 1) then
-                help = true
-            elseif word == "--no-color" then
-                if colorSeen then
-                    colorProblem = "color was both asked for and refused"
-                end
-                colorSeen = true
-                color = "never"
-                if preserve then
-                    out[#out + 1] = word
-                end
-            elseif word == "--color" then
-                if colorSeen then
-                    colorProblem = "color was both asked for and refused"
-                end
-                colorSeen = true
-                color = "always"
-                if preserve then
-                    out[#out + 1] = word
-                end
-            else
-                local wanted = word:match("^%-%-color=(.*)$")
-                if wanted == "always" or wanted == "never" or wanted == "auto" then
-                    if colorSeen then
-                        colorProblem = "color was both asked for and refused"
-                    end
-                    colorSeen = true
-                    color = wanted
-                    if preserve then
-                        out[#out + 1] = word
-                    end
-                else
-                    out[#out + 1] = word
-                    local bare = word:match("^%-%-?([^=]+)$")
-                    expectingValue = bare ~= nil and takesNext[bare] == true
-                    if stopAtFirstArgument and word:sub(1, 1) ~= "-" then
-                        literal = true
-                    end
-                end
-            end
-        end
+    return self:completefield(command, argv, index, request.wordindex as integer, prefix, path, request)
+end
 
-        return out, help, color, colorProblem
+--- Renders a Bash, Zsh, or Fish completion script from this schema.
+---
+--- The script asks the program itself, through the hidden `__complete` command,
+--- so what it offers depends on where the cursor is: one command's options rather
+--- than every command's, and a value's choices rather than every word the grammar
+--- knows. A reply whose first line is `:files` or `:dirs` hands the word to the
+--- shell's own path completion.
+function Application.completion(self, shell: "bash" | "zsh" | "fish"): string
+    local program = self:programname()
+    local generated = "# Completion for " .. program .. "; generated from io.cli.\n"
+    if shell == "bash" then
+        return generated .. "_" .. program .. "() {\n" .. "  local cur=\"${COMP_WORDS[COMP_CWORD]}\"\n"
+            -- Sliced before IFS changes: Bash 3.2 joins a quoted slice on IFS.
+            .. "  local words=( \"${COMP_WORDS[@]:1}\" )\n"
+            .. "  local IFS=$'\\n'\n"
+            .. "  local reply=( $("
+            .. program
+            .. " __complete bash \"$COMP_CWORD\" \"${words[@]}\") )\n"
+            .. "  case \"${reply[0]}\" in\n"
+            .. "    :files) compopt -o filenames 2>/dev/null; COMPREPLY=( $(compgen -f -- \"$cur\") ) ;;\n"
+            .. "    :dirs) compopt -o filenames 2>/dev/null; COMPREPLY=( $(compgen -d -- \"$cur\") ) ;;\n"
+            .. "    *) COMPREPLY=( \"${reply[@]}\" ) ;;\n"
+            .. "  esac\n"
+            .. "}\ncomplete -F _"
+            .. program
+            .. " "
+            .. program
+            .. "\n"
+    elseif shell == "zsh" then
+        return "#compdef "
+            .. program
+            .. "\n"
+            .. generated
+            .. "local -a reply\nreply=(\"${(@f)$("
+            .. program
+            .. " __complete zsh $((CURRENT - 1)) \"${words[@]:1}\")}\")\n"
+            .. "case \"${reply[1]}\" in\n"
+            .. "  :files) _files ;;\n"
+            .. "  :dirs) _files -/ ;;\n"
+            .. "  *) _describe '"
+            .. program
+            .. " value' reply ;;\n"
+            .. "esac\n"
+    elseif shell == "fish" then
+        return generated
+            .. "function __fish_"
+            .. program
+            .. "\n"
+            .. "    set -l words (commandline -opc)\n"
+            .. "    set -e words[1]\n"
+            .. "    set -l cursor (math (count $words) + 1)\n"
+            .. "    set -l reply ("
+            .. program
+            .. " __complete fish $cursor $words (commandline -ct))\n"
+            .. "    switch \"$reply[1]\"\n"
+            .. "        case :files\n"
+            .. "            __fish_complete_path (commandline -ct)\n"
+            .. "        case :dirs\n"
+            .. "            __fish_complete_directories (commandline -ct)\n"
+            .. "        case '*'\n"
+            .. "            printf '%s\\n' $reply\n"
+            .. "    end\n"
+            .. "end\ncomplete -c "
+            .. program
+            .. " -f -a '(__fish_"
+            .. program
+            .. ")'\n"
     end
+end
 
-    --- @internal
-    function usageerror(self, message: string, path: {string}?): integer
-        local output = self:stderr()
-        local style = terminal.style(output)
-        output:write(style.red(self:programname() .. ":") .. " " .. message .. "\n")
-        local suffix = path ~= nil and #path > 0 and " " .. table.concat(path, " ") or ""
-        output:write("Try '" .. self:programname() .. " help" .. suffix .. "' for usage.\n")
-
-        return 2
-    end
-
-    --- @internal
-    function usagesuffix(self, schema: any): string
-        local out = ""
-        local hasOptions = false
-        for _, field in ipairs(schema.fields) do
-            if field.role == "option" and not field.hidden then
-                hasOptions = true
-            elseif field.role == "positional" or field.role == "remainder" then
-                local value = field.value
-                if field.repeated then
-                    value = value .. "..."
-                end
-                out = out .. (field.required and " " .. value or " [" .. value .. "]")
-            end
-        end
-        if hasOptions then
-            out = " [options]" .. out
-        end
-
-        return out
-    end
-
-    --- @internal
-    function optionlabel(self, field: any): string
-        if field.displayOverride ~= nil then
-            return field.displayOverride
-        end
-        local names = self:optionspellings(field)
-        for index, rendered in ipairs(names) do
-            local name = field.names[index]
-            if field.constants[name] == nil and field.conversion ~= "boolean" then
-                rendered = rendered .. (
-                    field.arity == "attachedonly" and "=" .. field.value
-                    or field.arity == "optionalattached" and "[=" .. field.value .. "]"
-                    or " " .. field.value
-                )
-            end
-            names[index] = rendered
-        end
-
-        return table.concat(names, ", ")
-    end
-
-    --- @internal
-    function optionspellings(self, field: any): {string}
-        local names: {string} = {}
-        if field.pattern ~= nil then
-            for spelling in tostring(field.displayOverride):gmatch("[^,]+") do
-                names[#names + 1] = spelling:match("^%s*(.-)%s*$") as string
-            end
-            return names
-        end
-        for index, name in ipairs(field.names) do
-            names[#names + 1] = index == 1 and field.long == false and "-" .. name
-                or #name == 1 and "-" .. name
-                or "--" .. name
-        end
-
-        return names
-    end
-
-    --- @internal
-    function addcommandrows(self, out: {string}, commands: {Descriptor}): nil
-        local width = 0
-        for _, command in ipairs(commands) do
-            if #command.name > width then
-                width = #command.name
-            end
-        end
-        for _, command in ipairs(commands) do
-            local prefix = self:indent() .. command.name .. (" "):rep(width - #command.name + 2)
-            local continuation = (" "):rep(#self:indent() + width + 2)
-            local lines = self:wrap(command.summary, (self:width() - #continuation) as integer)
-            out[#out + 1] = prefix .. (lines[1] or "")
-            for index = 2, #lines do
-                out[#out + 1] = continuation .. lines[index]
-            end
-        end
-    end
-
-    --- @internal
-    function addoptionrows(self, out: {string}, fields: {any}): nil
-        local rows: {any} = {}
-        for _, field in ipairs(fields) do
-            rows[#rows + 1] = field
-        end
-        rows[#rows + 1] = {documentation = "Show this help", universalLabel = "-h, --help"}
-        rows[
-            #rows + 1
-        ] = {documentation = "When to color output: always, never, or auto", universalLabel = "--color[=WHEN]",}
-        rows[#rows + 1] = {documentation = "Never color output", universalLabel = "--no-color"}
-        local labels: {string} = {}
-        local width = 0
-        local limit = self.options.labellimit or 20
-        for index, field in ipairs(rows) do
-            local label = field.universalLabel or self:optionlabel(field)
-            labels[index] = label
-            if #label <= limit and #label > width then
-                width = #label
-            end
-        end
-        for index, field in ipairs(rows) do
-            local label = labels[index]
-            local gap = #self:indent() + width + 2
-            local lines = self:wrap(field.documentation, (self:width() - gap) as integer)
-            if #label > limit then
-                out[#out + 1] = self:indent() .. label
-                local padding = (" "):rep(gap)
-                for _, line in ipairs(lines) do
-                    out[#out + 1] = padding .. line
-                end
-            else
-                local padding = (" "):rep(gap)
-                out[#out + 1] = self:indent() .. label .. (" "):rep(width - #label + 2) .. (lines[1] or "")
-                for line = 2, #lines do
-                    out[#out + 1] = padding .. lines[line]
-                end
-            end
-        end
-    end
-
-    --- @internal
-    function width(self): integer
-        return self.options.width or 79
-    end
-
-    --- @internal
-    function wrap(self, text: string, width: integer): {string}
-        local lines: {string} = {}
-        local line = ""
-        for word in text:gmatch("%S+") do
-            if line == "" then
-                line = word
-            elseif #line + 1 + #word <= width then
-                line = line .. " " .. word
-            else
-                lines[#lines + 1] = line
-                line = word
-            end
-        end
-        if line ~= "" then
-            lines[#lines + 1] = line
-        end
-
-        return lines
-    end
-
-    --- @internal
-    function styled(self, text: string, stream: io.File): string
-        local style = terminal.style(stream)
-        local inExamples = false
-        local lines: {string} = {}
-        for raw in (text .. "\n"):gmatch("(.-)\n") do
-            -- Lua 5.5 holds a loop variable constant, so the coloured line is
-            -- its own name.
-            local line = raw
-            if line == "Examples:" then
-                inExamples = true
-            elseif inExamples and line:match("^    %S") then
-                local position = 0
-                local command: Descriptor? = self.root
-                line = line:gsub("%S+", function(token: string): string
-                    position = position + 1
-                    if token == self:programname() then
-                        return style.cyan(token)
-                    elseif token:sub(1, 1) == "-" then
-                        return style.green(token)
-                    end
-                    if position > 1 and command ~= nil then
-                        local child = self:child((command as Descriptor).subject, token)
-                        if child ~= nil then
-                            command = child
-                            return style.strong(token)
-                        end
-                        command = nil
-                    end
-                    if token:find("/", 1, true) or token:find(".", 1, true) then
-                        return style.blue(token)
-                    end
-
-                    return style.yellow(token)
-                end)
-            elseif inExamples and line ~= "" then
-                inExamples = false
-            end
-            lines[#lines + 1] = line
-        end
-        local rendered = table.concat(lines, "\n")
-        rendered = rendered:gsub("\n(Usage:)", "\n" .. style.strong("%1"))
-        rendered = rendered:gsub("\n(Commands:)", "\n" .. style.strong("%1"))
-        rendered = rendered:gsub("\n(Options:)", "\n" .. style.strong("%1"))
-        rendered = rendered:gsub("\n(Arguments:)", "\n" .. style.strong("%1"))
-        rendered = rendered:gsub("\n(Examples:)", "\n" .. style.strong("%1"))
-
-        return rendered
-    end
-
-    --- @internal
-    function addcandidate(self, out: {any}, value: string, description: string?, kind: string?, prefix: string): nil
-        if value:sub(1, #prefix) ~= prefix then
-            return
-        end
-        for _, candidate in ipairs(out) do
-            if candidate.value == value then
-                return
-            end
-        end
-        out[#out + 1] = {value = value, description = description, kind = kind}
-    end
-
-    --- @internal
-    function completefield(
-        self,
-        command: Descriptor,
-        argv: {string},
-        start: integer,
-        cursor: integer,
-        prefix: string,
-        path: {string},
-        request: any
-    ): ({any}, string?)
-        local schema, expecting, positional = command.schema, nil, 1
-        local byName: {[string]: any} = {}
-        for _, field in ipairs(schema.fields) do
-            if field.role == "option" then
-                for _, name in ipairs(field.names) do
-                    byName[name] = field
-                end
-            end
-        end
-        local index = start
-        local literal = false
-        while index < cursor do
-            local word = argv[index]
-            if expecting ~= nil then
-                expecting = nil
-            elseif not literal and word == "--" then
-                literal = true
-            elseif not literal and word:sub(1, 1) == "-" then
-                local bare = word:gsub("^%-%-?", "")
-                local equals = bare:find("=", 1, true)
-                local field = byName[equals and bare:sub(1, equals - 1) or bare]
-                if field ~= nil and field.arity == "required" and equals == nil then
-                    expecting = field
-                end
-            else
-                local field = schema.positionals[positional]
-                if field ~= nil and not field.repeated then
-                    positional = positional + 1
-                end
-            end
-            index = index + 1
-        end
-        local field = expecting
-        local attachedName = prefix:match("^%-%-?([^=]+)=")
-        local attachedStem = attachedName and prefix:match("^(.-=)") or nil
-        local valuePrefix = attachedStem and prefix:sub(#attachedStem + 1) or prefix
-        if attachedName ~= nil then
-            field = byName[attachedName]
-        end
-        local out: {any} = {}
-        if field == nil and not literal and prefix:sub(1, 1) == "-" then
-            for _, candidate in ipairs(schema.fields) do
-                if candidate.role == "option" and not candidate.hidden then
-                    for _, shown in ipairs(self:optionspellings(candidate)) do
-                        if candidate.arity == "attachedonly" then
-                            shown = shown .. "="
-                        end
-                        self:addcandidate(out, shown, candidate.documentation, "value", prefix)
-                    end
-                end
-            end
-            self:addcandidate(out, "--help", "Show this help", "value", prefix)
-            self:addcandidate(out, "--color", "Set color policy", "value", prefix)
-            self:addcandidate(out, "--color=always", "Always color output", "value", prefix)
-            self:addcandidate(out, "--color=never", "Never color output", "value", prefix)
-            self:addcandidate(out, "--color=auto", "Color terminal output", "value", prefix)
-            self:addcandidate(out, "--no-color", "Never color output", "value", prefix)
-            return out
-        elseif field == nil then
-            field = schema.positionals[positional]
-        end
-        if field == nil then
-            return out
-        end
-        for _, choice in ipairs(field.choices or {}) do
-            local shown = attachedStem and attachedStem .. choice or choice
-            self:addcandidate(out, shown, nil, "value", prefix)
-        end
-        local providerType = command.completers[field.index]
-        if providerType then
-            local provider = metatable.set({}, providerType)
-            local dynamicRequest = {
-                prefix = valuePrefix,
-                argv = argv,
-                wordindex = cursor,
-                commandpath = path,
-                field = field.field,
-                cwd = request.cwd or self.options.cwd or ".",
-                environment = request.environment or self.options.environment or {},
-            }
-            local ok, dynamic = pcall(function()
-                return provider:complete(dynamicRequest)
-            end)
-            if ok and type(dynamic) == "table" then
-                for _, candidate in ipairs(dynamic) do
-                    local shown = attachedStem and attachedStem .. candidate.value or candidate.value
-                    self:addcandidate(out, shown, candidate.description, candidate.kind, prefix)
-                end
-            end
-        end
-        table.sort(out, function(left: any, right: any): boolean
-            return left.value < right.value
-        end)
-        if #out == 0 and #(field.choices or {}) == 0 and providerType == nil then
-            return out, PATH_VALUES[field.value]
-        end
-
-        return out
-    end
-
-    --- @internal
-    function completionquery(self, argv: {string}): integer
-        local cursor: integer = (tonumber(argv[3]) or 1) as integer
-        local words: {string} = {}
-        for index = 4, #argv do
-            words[#words + 1] = argv[index]
-        end
-        local prefix = words[cursor] or ""
-        local candidates, directive = self:complete({argv = words, wordindex = cursor, prefix = prefix})
+--- Handles framework options, renders failures, and invokes a typed command.
+function Application.main(self, argv: {string}): integer
+    if argv[1] == "-h" or argv[1] == "--help" or (#argv == 0 and self.root.group) then
         local output = self:stdout()
-        if directive ~= nil then
-            output:write(":" .. directive .. "\n")
+        output:write(self:styled(self:help(), output))
+        return 0
+    elseif argv[1] == "--version" and self.options.version ~= nil then
+        local output = self:stdout()
+        output:write(self.options.version .. "\n")
+        return 0
+    elseif argv[1] == "help" then
+        local path: {string} = {}
+        if argv[2] == "-h" or argv[2] == "--help" then
+            path[1] = "help"
+        else
+            for index = 2, #argv do
+                path[#path + 1] = argv[index]
+            end
         end
-        for _, candidate in ipairs(candidates) do
-            output:write(candidate.value .. "\n")
+        local rendered = self:commandhelp(path)
+        if rendered == nil then
+            return self:usageerror("unknown command " .. table.concat(path, " "))
         end
+        local output = self:stdout()
+        output:write(self:styled(rendered, output))
+        return 0
+    elseif argv[1] == "__complete" then
+        return self:completionquery(argv)
+    end
 
+    local preliminary, _, preliminaryPath = self:resolvepath(argv)
+    local preserveFramework = preliminary ~= nil and preliminary.schema.preserveUnknown == true
+    local filtered, wantsHelp, color, frameworkProblem = self:frameworkoptions(
+        argv,
+        preserveFramework,
+        #preliminaryPath,
+        preliminary ~= nil and preliminary.schema.stopatfirstargument == true,
+        preliminary
+    )
+    if frameworkProblem ~= nil then
+        return self:usageerror(frameworkProblem, preliminaryPath)
+    end
+    if color ~= nil then
+        terminal.setColorMode(color)
+    end
+    local command, _, path, pathProblem = self:resolvepath(filtered)
+    if pathProblem ~= nil then
+        return self:usageerror(pathProblem.message)
+    elseif wantsHelp then
+        local output = self:stdout()
+        output:write(self:styled(assert(self:commandhelp(path)), output))
+        return 0
+    elseif command.group and #self:children(command.subject) > 0 and #filtered == #path then
+        local output = self:stdout()
+        output:write(self:styled(assert(self:commandhelp(path)), output))
         return 0
     end
+    local invocation, problem = self:resolve(filtered)
+    if invocation == nil then
+        return self:usageerror(problem.message, path)
+    end
+
+    return invocation.options:run()
+end
+
+--- @internal
+function Application.programname(self): string
+    return self.options.name or self.root.name
+end
+
+--- @internal
+function Application.stdout(self): io.File
+    return self.options.stdout or io.stdout
+end
+
+--- @internal
+function Application.stderr(self): io.File
+    return self.options.stderr or io.stderr
+end
+
+--- @internal
+function Application.indent(self): string
+    return self.options.indent or "  "
+end
+
+--- @internal
+function Application.children(self, subject: any): {Descriptor}
+    local out: {Descriptor} = {}
+    for _, command in ipairs(self.commands) do
+        if command.parent == subject and not command.hidden then
+            out[#out + 1] = command
+        end
+    end
+
+    return out
+end
+
+--- @internal
+function Application.child(self, parent: any, name: string?): Descriptor?
+    local children = self.byParent[parent]
+    return name and children and children[name] or nil
+end
+
+--- @internal
+function Application.resolvepath(self, argv: {string}): Descriptor, {string}, {string}, any?
+    local command = self.root
+    local path: {string} = {}
+    local index: integer = 1
+    while index <= #argv do
+        local child = self:child(command.subject, argv[index])
+        if child == nil then
+            break
+        end
+        command = child
+        path[#path + 1] = child.name
+        index = index + 1
+    end
+    if index <= #argv and command.group and #self:children(command.subject) > 0 then
+        return command, {}, path, {
+            kind = "unknownCommand",
+            message = "unknown command " .. (argv[index] or ""),
+            index = index,
+            raw = argv[index],
+        }
+    end
+    local rest: {string} = {}
+    for position = index, #argv do
+        rest[#rest + 1] = argv[position]
+    end
+
+    return command, rest, path, nil
+end
+
+--- @internal
+function Application.frameworkoptions(
+    self,
+    argv: {string},
+    preserve: boolean,
+    commandWords: integer,
+    stopAtFirstArgument: boolean,
+    command: Descriptor?
+): {string}, boolean, terminal.ColorMode?, string?
+    local out: {string} = {}
+    local help = false
+    local color: terminal.ColorMode? = nil
+    local colorSeen = false
+    local colorProblem: string? = nil
+    local literal = false
+    local takesNext: {[string]: boolean} = {}
+    for _, field in ipairs(command and command.schema.fields or {}) do
+        if field.role == "option" and field.pattern == nil and field.arity == "required" then
+            for _, name in ipairs(field.names) do
+                takesNext[name] = true
+            end
+        end
+    end
+    local expectingValue = false
+    for index, word in ipairs(argv) do
+        local inCommandPath = index <= commandWords
+        if inCommandPath or literal or expectingValue then
+            out[#out + 1] = word
+            expectingValue = false
+        elseif word == "--" then
+            literal = true
+            out[#out + 1] = word
+        elseif (word == "-h" or word == "--help") and (not preserve or index == commandWords + 1) then
+            help = true
+        elseif word == "--no-color" then
+            if colorSeen then
+                colorProblem = "color was both asked for and refused"
+            end
+            colorSeen = true
+            color = "never"
+            if preserve then
+                out[#out + 1] = word
+            end
+        elseif word == "--color" then
+            if colorSeen then
+                colorProblem = "color was both asked for and refused"
+            end
+            colorSeen = true
+            color = "always"
+            if preserve then
+                out[#out + 1] = word
+            end
+        else
+            local wanted = word:match("^%-%-color=(.*)$")
+            if wanted == "always" or wanted == "never" or wanted == "auto" then
+                if colorSeen then
+                    colorProblem = "color was both asked for and refused"
+                end
+                colorSeen = true
+                color = wanted
+                if preserve then
+                    out[#out + 1] = word
+                end
+            else
+                out[#out + 1] = word
+                local bare = word:match("^%-%-?([^=]+)$")
+                expectingValue = bare ~= nil and takesNext[bare] == true
+                if stopAtFirstArgument and word:sub(1, 1) ~= "-" then
+                    literal = true
+                end
+            end
+        end
+    end
+
+    return out, help, color, colorProblem
+end
+
+--- @internal
+function Application.usageerror(self, message: string, path: {string}?): integer
+    local output = self:stderr()
+    local style = terminal.style(output)
+    output:write(style.red(self:programname() .. ":") .. " " .. message .. "\n")
+    local suffix = path ~= nil and #path > 0 and " " .. table.concat(path, " ") or ""
+    output:write("Try '" .. self:programname() .. " help" .. suffix .. "' for usage.\n")
+
+    return 2
+end
+
+--- @internal
+function Application.usagesuffix(self, schema: any): string
+    local out = ""
+    local hasOptions = false
+    for _, field in ipairs(schema.fields) do
+        if field.role == "option" and not field.hidden then
+            hasOptions = true
+        elseif field.role == "positional" or field.role == "remainder" then
+            local value = field.value
+            if field.repeated then
+                value = value .. "..."
+            end
+            out = out .. (field.required and " " .. value or " [" .. value .. "]")
+        end
+    end
+    if hasOptions then
+        out = " [options]" .. out
+    end
+
+    return out
+end
+
+--- @internal
+function Application.optionlabel(self, field: any): string
+    if field.displayOverride ~= nil then
+        return field.displayOverride
+    end
+    local names = self:optionspellings(field)
+    for index, rendered in ipairs(names) do
+        local name = field.names[index]
+        if field.constants[name] == nil and field.conversion ~= "boolean" then
+            rendered = rendered .. (
+                field.arity == "attachedonly" and "=" .. field.value
+                or field.arity == "optionalattached" and "[=" .. field.value .. "]"
+                or " " .. field.value
+            )
+        end
+        names[index] = rendered
+    end
+
+    return table.concat(names, ", ")
+end
+
+--- @internal
+function Application.optionspellings(self, field: any): {string}
+    local names: {string} = {}
+    if field.pattern ~= nil then
+        for spelling in tostring(field.displayOverride):gmatch("[^,]+") do
+            names[#names + 1] = spelling:match("^%s*(.-)%s*$") as string
+        end
+        return names
+    end
+    for index, name in ipairs(field.names) do
+        names[#names + 1] = index == 1 and field.long == false and "-" .. name
+            or #name == 1 and "-" .. name
+            or "--" .. name
+    end
+
+    return names
+end
+
+--- @internal
+function Application.addcommandrows(self, out: {string}, commands: {Descriptor}): nil
+    local width = 0
+    for _, command in ipairs(commands) do
+        if #command.name > width then
+            width = #command.name
+        end
+    end
+    for _, command in ipairs(commands) do
+        local prefix = self:indent() .. command.name .. (" "):rep(width - #command.name + 2)
+        local continuation = (" "):rep(#self:indent() + width + 2)
+        local lines = self:wrap(command.summary, (self:width() - #continuation) as integer)
+        out[#out + 1] = prefix .. (lines[1] or "")
+        for index = 2, #lines do
+            out[#out + 1] = continuation .. lines[index]
+        end
+    end
+end
+
+--- @internal
+function Application.addoptionrows(self, out: {string}, fields: {any}): nil
+    local rows: {any} = {}
+    for _, field in ipairs(fields) do
+        rows[#rows + 1] = field
+    end
+    rows[#rows + 1] = {documentation = "Show this help", universalLabel = "-h, --help"}
+    rows[
+        #rows + 1
+    ] = {documentation = "When to color output: always, never, or auto", universalLabel = "--color[=WHEN]",}
+    rows[#rows + 1] = {documentation = "Never color output", universalLabel = "--no-color"}
+    local labels: {string} = {}
+    local width = 0
+    local limit = self.options.labellimit or 20
+    for index, field in ipairs(rows) do
+        local label = field.universalLabel or self:optionlabel(field)
+        labels[index] = label
+        if #label <= limit and #label > width then
+            width = #label
+        end
+    end
+    for index, field in ipairs(rows) do
+        local label = labels[index]
+        local gap = #self:indent() + width + 2
+        local lines = self:wrap(field.documentation, (self:width() - gap) as integer)
+        if #label > limit then
+            out[#out + 1] = self:indent() .. label
+            local padding = (" "):rep(gap)
+            for _, line in ipairs(lines) do
+                out[#out + 1] = padding .. line
+            end
+        else
+            local padding = (" "):rep(gap)
+            out[#out + 1] = self:indent() .. label .. (" "):rep(width - #label + 2) .. (lines[1] or "")
+            for line = 2, #lines do
+                out[#out + 1] = padding .. lines[line]
+            end
+        end
+    end
+end
+
+--- @internal
+function Application.width(self): integer
+    return self.options.width or 79
+end
+
+--- @internal
+function Application.wrap(self, text: string, width: integer): {string}
+    local lines: {string} = {}
+    local line = ""
+    for word in text:gmatch("%S+") do
+        if line == "" then
+            line = word
+        elseif #line + 1 + #word <= width then
+            line = line .. " " .. word
+        else
+            lines[#lines + 1] = line
+            line = word
+        end
+    end
+    if line ~= "" then
+        lines[#lines + 1] = line
+    end
+
+    return lines
+end
+
+--- @internal
+function Application.styled(self, text: string, stream: io.File): string
+    local style = terminal.style(stream)
+    local inExamples = false
+    local lines: {string} = {}
+    for raw in (text .. "\n"):gmatch("(.-)\n") do
+        -- Lua 5.5 holds a loop variable constant, so the coloured line is
+        -- its own name.
+        local line = raw
+        if line == "Examples:" then
+            inExamples = true
+        elseif inExamples and line:match("^    %S") then
+            local position = 0
+            local command: Descriptor? = self.root
+            line = line:gsub("%S+", function(token: string): string
+                position = position + 1
+                if token == self:programname() then
+                    return style.cyan(token)
+                elseif token:sub(1, 1) == "-" then
+                    return style.green(token)
+                end
+                if position > 1 and command ~= nil then
+                    local child = self:child((command as Descriptor).subject, token)
+                    if child ~= nil then
+                        command = child
+                        return style.strong(token)
+                    end
+                    command = nil
+                end
+                if token:find("/", 1, true) or token:find(".", 1, true) then
+                    return style.blue(token)
+                end
+
+                return style.yellow(token)
+            end)
+        elseif inExamples and line ~= "" then
+            inExamples = false
+        end
+        lines[#lines + 1] = line
+    end
+    local rendered = table.concat(lines, "\n")
+    rendered = rendered:gsub("\n(Usage:)", "\n" .. style.strong("%1"))
+    rendered = rendered:gsub("\n(Commands:)", "\n" .. style.strong("%1"))
+    rendered = rendered:gsub("\n(Options:)", "\n" .. style.strong("%1"))
+    rendered = rendered:gsub("\n(Arguments:)", "\n" .. style.strong("%1"))
+    rendered = rendered:gsub("\n(Examples:)", "\n" .. style.strong("%1"))
+
+    return rendered
+end
+
+--- @internal
+function Application.addcandidate(
+    self,
+    out: {any},
+    value: string,
+    description: string?,
+    kind: string?,
+    prefix: string
+): nil
+    if value:sub(1, #prefix) ~= prefix then
+        return
+    end
+    for _, candidate in ipairs(out) do
+        if candidate.value == value then
+            return
+        end
+    end
+    out[#out + 1] = {value = value, description = description, kind = kind}
+end
+
+--- @internal
+function Application.completefield(
+    self,
+    command: Descriptor,
+    argv: {string},
+    start: integer,
+    cursor: integer,
+    prefix: string,
+    path: {string},
+    request: any
+): ({any}, string?)
+    local schema, expecting, positional = command.schema, nil, 1
+    local byName: {[string]: any} = {}
+    for _, field in ipairs(schema.fields) do
+        if field.role == "option" then
+            for _, name in ipairs(field.names) do
+                byName[name] = field
+            end
+        end
+    end
+    local index = start
+    local literal = false
+    while index < cursor do
+        local word = argv[index]
+        if expecting ~= nil then
+            expecting = nil
+        elseif not literal and word == "--" then
+            literal = true
+        elseif not literal and word:sub(1, 1) == "-" then
+            local bare = word:gsub("^%-%-?", "")
+            local equals = bare:find("=", 1, true)
+            local field = byName[equals and bare:sub(1, equals - 1) or bare]
+            if field ~= nil and field.arity == "required" and equals == nil then
+                expecting = field
+            end
+        else
+            local field = schema.positionals[positional]
+            if field ~= nil and not field.repeated then
+                positional = positional + 1
+            end
+        end
+        index = index + 1
+    end
+    local field = expecting
+    local attachedName = prefix:match("^%-%-?([^=]+)=")
+    local attachedStem = attachedName and prefix:match("^(.-=)") or nil
+    local valuePrefix = attachedStem and prefix:sub(#attachedStem + 1) or prefix
+    if attachedName ~= nil then
+        field = byName[attachedName]
+    end
+    local out: {any} = {}
+    if field == nil and not literal and prefix:sub(1, 1) == "-" then
+        for _, candidate in ipairs(schema.fields) do
+            if candidate.role == "option" and not candidate.hidden then
+                for _, shown in ipairs(self:optionspellings(candidate)) do
+                    if candidate.arity == "attachedonly" then
+                        shown = shown .. "="
+                    end
+                    self:addcandidate(out, shown, candidate.documentation, "value", prefix)
+                end
+            end
+        end
+        self:addcandidate(out, "--help", "Show this help", "value", prefix)
+        self:addcandidate(out, "--color", "Set color policy", "value", prefix)
+        self:addcandidate(out, "--color=always", "Always color output", "value", prefix)
+        self:addcandidate(out, "--color=never", "Never color output", "value", prefix)
+        self:addcandidate(out, "--color=auto", "Color terminal output", "value", prefix)
+        self:addcandidate(out, "--no-color", "Never color output", "value", prefix)
+        return out
+    elseif field == nil then
+        field = schema.positionals[positional]
+    end
+    if field == nil then
+        return out
+    end
+    for _, choice in ipairs(field.choices or {}) do
+        local shown = attachedStem and attachedStem .. choice or choice
+        self:addcandidate(out, shown, nil, "value", prefix)
+    end
+    local providerType = command.completers[field.index]
+    if providerType then
+        local provider = metatable.set({}, providerType)
+        local dynamicRequest = {
+            prefix = valuePrefix,
+            argv = argv,
+            wordindex = cursor,
+            commandpath = path,
+            field = field.field,
+            cwd = request.cwd or self.options.cwd or ".",
+            environment = request.environment or self.options.environment or {},
+        }
+        local ok, dynamic = pcall(function()
+            return provider:complete(dynamicRequest)
+        end)
+        if ok and type(dynamic) == "table" then
+            for _, candidate in ipairs(dynamic) do
+                local shown = attachedStem and attachedStem .. candidate.value or candidate.value
+                self:addcandidate(out, shown, candidate.description, candidate.kind, prefix)
+            end
+        end
+    end
+    table.sort(out, function(left: any, right: any): boolean
+        return left.value < right.value
+    end)
+    if #out == 0 and #(field.choices or {}) == 0 and providerType == nil then
+        return out, PATH_VALUES[field.value]
+    end
+
+    return out
+end
+
+--- @internal
+function Application.completionquery(self, argv: {string}): integer
+    local cursor: integer = (tonumber(argv[3]) or 1) as integer
+    local words: {string} = {}
+    for index = 4, #argv do
+        words[#words + 1] = argv[index]
+    end
+    local prefix = words[cursor] or ""
+    local candidates, directive = self:complete({argv = words, wordindex = cursor, prefix = prefix})
+    local output = self:stdout()
+    if directive ~= nil then
+        output:write(":" .. directive .. "\n")
+    end
+    for _, candidate in ipairs(candidates) do
+        output:write(candidate.value .. "\n")
+    end
+
+    return 0
 end
 
 local function descriptor(subject: any): Descriptor?, string?

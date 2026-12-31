@@ -1,4 +1,5 @@
-local entropy = require("nupp.runtime.entropy")
+import nupp.runtime.entropy
+
 local score = 0
 local random: any = entropy.randombytes
 if entropy.randombytes(0) == "" then

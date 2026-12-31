@@ -6,22 +6,22 @@
 -- is in progress, and a parked thread's stacks captured into a checkpoint
 -- image and rebuilt elsewhere (datasnapshot). Each answers 0, or the bits
 -- of the checks that failed; `refusals` answers a reason.
-const native = require("nupp.runtime.vm.intrinsics")
-const arena = require("nupp.runtime.vm.arena")
-const heap = require("nupp.runtime.vm.heap")
-const collector = require("nupp.runtime.vm.collector")
-const values = require("nupp.runtime.vm.values")
-const segments = require("nupp.runtime.core.arena")
-const frames = require("nupp.runtime.core.frames")
-const datamarks = require("nupp.runtime.core.datamarks")
-const datastacks = require("nupp.runtime.core.datastacks")
-const stacks = require("nupp.runtime.core.stacks")
-const tables = require("nupp.runtime.core.coretables")
-const context = require("nupp.runtime.core.context")
-const integers = require("nupp.runtime.core.coreintegers")
-const typedstorage = require("nupp.runtime.core.typedstorage")
-const datasnapshot = require("nupp.runtime.core.datasnapshot")
-const dataarrays = require("nupp.runtime.core.dataarrayaccess")
+import nupp.runtime.vm.arena
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.collector
+import nupp.runtime.vm.values
+import nupp.runtime.core.frames
+import nupp.runtime.core.datamarks
+import nupp.runtime.core.datastacks
+import nupp.runtime.core.stacks
+import nupp.runtime.core.context
+import nupp.runtime.core.typedstorage
+import nupp.runtime.core.datasnapshot
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core
+import nupp.runtime.core.coretables
+import nupp.runtime.core.coreintegers
+import nupp.runtime.core.dataarrayaccess
 
 -- `bytes` of zeroed scratch in the arena, 64-byte aligned.
 local function scratch(borrows a: arena.Arena*, bytes: uint64): uint64
@@ -30,10 +30,10 @@ local function scratch(borrows a: arena.Arena*, bytes: uint64): uint64
         if raw == nil then
             error("data stack units: no scratch")
         end
-        local base = native.address(raw)
+        local base = intrinsics.address(raw)
         local at: uint64 = 0ULL
         while at < bytes do
-            native.store64(native.pointer(base + at), 0, 0ULL)
+            intrinsics.store64(intrinsics.pointer(base + at), 0, 0ULL)
             at = at + 8ULL
         end
 
@@ -43,30 +43,42 @@ end
 
 -- A state whose data stacks are zeroed descriptors in the arena.
 local function stateWithStacks(borrows a: arena.Arena*): uint64
-    local state = scratch(a, native.sizeOf<frames.State>())
-    native.store64(
-        native.pointer(state),
-        native.fieldOffset<frames.State>("data"),
-        scratch(a, native.sizeOf<frames.DataStacks>())
+    local state = scratch(a, intrinsics.sizeOf<frames.State>())
+    intrinsics.store64(
+        intrinsics.pointer(state),
+        intrinsics.fieldOffset<frames.State>("data"),
+        scratch(a, intrinsics.sizeOf<frames.DataStacks>())
     )
 
     return state
 end
 
 local function stackOf(state: voidptr, which: uint64): uint64
-    return native.load64(state, native.fieldOffset<frames.State>("data")) + which * native.sizeOf<frames.DataStack>()
+    return intrinsics.load64(
+        state,
+        intrinsics.fieldOffset<frames.State>("data")
+    ) + which * intrinsics.sizeOf<frames.DataStack>()
 end
 
 local function base(state: voidptr, which: uint64): uint64
-    return native.load64(native.pointer(stackOf(state, which)), native.fieldOffset<frames.DataStack>("base"))
+    return intrinsics.load64(
+        intrinsics.pointer(stackOf(state, which)),
+        intrinsics.fieldOffset<frames.DataStack>("base")
+    )
 end
 
 local function limit(state: voidptr, which: uint64): uint64
-    return native.load64(native.pointer(stackOf(state, which)), native.fieldOffset<frames.DataStack>("limit"))
+    return intrinsics.load64(
+        intrinsics.pointer(stackOf(state, which)),
+        intrinsics.fieldOffset<frames.DataStack>("limit")
+    )
 end
 
 local function cursor(state: voidptr, which: uint64): uint64
-    return native.load64(native.pointer(stackOf(state, which)), native.fieldOffset<frames.DataStack>("cursor"))
+    return intrinsics.load64(
+        intrinsics.pointer(stackOf(state, which)),
+        intrinsics.fieldOffset<frames.DataStack>("cursor")
+    )
 end
 
 local function used(state: voidptr, which: uint64): uint64
@@ -74,30 +86,36 @@ local function used(state: voidptr, which: uint64): uint64
 end
 
 local function mapped(state: voidptr, which: uint64): uint64
-    return native.load64(native.pointer(stackOf(state, which)), native.fieldOffset<frames.DataStack>("mapped"))
+    return intrinsics.load64(
+        intrinsics.pointer(stackOf(state, which)),
+        intrinsics.fieldOffset<frames.DataStack>("mapped")
+    )
 end
 
 local function committed(state: voidptr, which: uint64): uint64
-    return native.load64(native.pointer(stackOf(state, which)), native.fieldOffset<frames.DataStack>("committed"))
+    return intrinsics.load64(
+        intrinsics.pointer(stackOf(state, which)),
+        intrinsics.fieldOffset<frames.DataStack>("committed")
+    )
 end
 
 local function bit(failed: boolean, value: uint64): uint64
-    return native.chooseWord(failed, value, 0ULL)
+    return intrinsics.chooseWord(failed, value, 0ULL)
 end
 
 -- 0 when the core's data stacks and the collector's reading of them agree.
 export function layout(): uint64
     local answer: uint64 = 0ULL
-    answer = answer | bit(native.sizeOf<frames.DataStack>() ~= datastacks.DATA_STACK_BYTES, 1ULL)
+    answer = answer | bit(intrinsics.sizeOf<frames.DataStack>() ~= datastacks.DATA_STACK_BYTES, 1ULL)
     answer = answer
-        | bit(native.sizeOf<frames.DataStacks>() ~= datastacks.DATA_STACKS * datastacks.DATA_STACK_BYTES, 2ULL)
-    answer = answer | bit(native.fieldOffset<frames.DataStack>("base") ~= datastacks.DATA_BASE, 4ULL)
-    answer = answer | bit(native.fieldOffset<frames.DataStack>("limit") ~= datastacks.DATA_LIMIT, 8ULL)
-    answer = answer | bit(native.fieldOffset<frames.DataStack>("cursor") ~= datastacks.DATA_CURSOR, 16ULL)
-    answer = answer | bit(native.fieldOffset<frames.DataStack>("mapped") ~= datastacks.DATA_MAPPED, 32ULL)
-    answer = answer | bit(native.fieldOffset<frames.DataStacks>("values") ~= 0, 64ULL)
-    answer = answer | bit(native.sizeOf<frames.State>() > 64ULL, 128ULL)
-    answer = answer | bit(native.fieldOffset<frames.DataStack>("committed") ~= datastacks.DATA_COMMITTED, 256ULL)
+        | bit(intrinsics.sizeOf<frames.DataStacks>() ~= datastacks.DATA_STACKS * datastacks.DATA_STACK_BYTES, 2ULL)
+    answer = answer | bit(intrinsics.fieldOffset<frames.DataStack>("base") ~= datastacks.DATA_BASE, 4ULL)
+    answer = answer | bit(intrinsics.fieldOffset<frames.DataStack>("limit") ~= datastacks.DATA_LIMIT, 8ULL)
+    answer = answer | bit(intrinsics.fieldOffset<frames.DataStack>("cursor") ~= datastacks.DATA_CURSOR, 16ULL)
+    answer = answer | bit(intrinsics.fieldOffset<frames.DataStack>("mapped") ~= datastacks.DATA_MAPPED, 32ULL)
+    answer = answer | bit(intrinsics.fieldOffset<frames.DataStacks>("values") ~= 0, 64ULL)
+    answer = answer | bit(intrinsics.sizeOf<frames.State>() > 64ULL, 128ULL)
+    answer = answer | bit(intrinsics.fieldOffset<frames.DataStack>("committed") ~= datastacks.DATA_COMMITTED, 256ULL)
 
     return answer
 end
@@ -110,22 +128,22 @@ export function commits(which: uint64): uint64
     local answer: uint64 = 0ULL
     do
         local a = arena.open(1048576ULL)
-        local state = native.pointer(stateWithStacks(a))
+        local state = intrinsics.pointer(stateWithStacks(a))
         local first = datastacks.reserveData(state, which, 16ULL)
         answer = answer | bit(first == 0ULL, 1ULL)
         local start = base(state, which)
         local top = committed(state, which)
         answer = answer | bit(top <= start or top >= limit(state, which), 2ULL)
         -- The last committed byte is writable.
-        native.store8(native.pointer(top - 1ULL), 0, 1ULL)
+        intrinsics.store8(intrinsics.pointer(top - 1ULL), 0, 1ULL)
         answer = answer | bit(datastacks.reserveData(state, which, top - start) == 0ULL, 4ULL)
         answer = answer | bit(committed(state, which) <= top, 8ULL)
-        native.store8(native.pointer(committed(state, which) - 1ULL), 0, 1ULL)
+        intrinsics.store8(intrinsics.pointer(committed(state, which) - 1ULL), 0, 1ULL)
         answer = answer | bit(committed(state, which) < cursor(state, which), 16ULL)
         local rest = limit(state, which) - cursor(state, which)
         answer = answer | bit(datastacks.reserveData(state, which, rest) == 0ULL, 32ULL)
         answer = answer | bit(committed(state, which) ~= limit(state, which), 64ULL)
-        datastacks.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+        datastacks.releaseDataStacks(intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("data")))
         answer = answer | bit(committed(state, which) ~= 0ULL, 128ULL)
     end
 
@@ -140,13 +158,14 @@ export function pushPop(words: uint64, bytes: uint64): uint64
     local answer: uint64 = 0ULL
     do
         local a = arena.open(1048576ULL)
-        local state = native.pointer(stateWithStacks(a))
+        local state = intrinsics.pointer(stateWithStacks(a))
         local empty = frames.dataMark(state)
         local tagged = datastacks.reserveData(state, datastacks.VALUES, words * 8ULL)
         answer = answer | bit(empty ~= 0ULL or tagged == 0ULL or tagged & 15ULL ~= 0ULL, 1ULL)
         local i: uint64 = 0ULL
         while tagged ~= 0ULL and i < words do
-            answer = answer | bit(native.load64(native.pointer(tagged), native.index(i * 8ULL)) ~= values.NIL, 2ULL)
+            answer = answer
+                | bit(intrinsics.load64(intrinsics.pointer(tagged), intrinsics.index(i * 8ULL)) ~= values.NIL, 2ULL)
             i = i + 1ULL
         end
         local middle = frames.dataMark(state)
@@ -159,9 +178,9 @@ export function pushPop(words: uint64, bytes: uint64): uint64
         answer = answer | bit(frames.restoreData(state, empty) ~= 1ULL or frames.dataMark(state) ~= 0ULL, 64ULL)
         -- Space popped is reserved again at the same address.
         answer = answer | bit(datastacks.reserveData(state, datastacks.VALUES, words * 8ULL) ~= tagged, 128ULL)
-        datastacks.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+        datastacks.releaseDataStacks(intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("data")))
         answer = answer | bit(base(state, datastacks.VALUES) ~= 0ULL or base(state, datastacks.RAW) ~= 0ULL, 256ULL)
-        local bare = native.pointer(scratch(a, native.sizeOf<frames.State>()))
+        local bare = intrinsics.pointer(scratch(a, intrinsics.sizeOf<frames.State>()))
         answer = answer | bit(datastacks.reserveData(bare, datastacks.RAW, 16ULL) ~= 0ULL, 512ULL)
     end
 
@@ -178,33 +197,36 @@ export function arrays(length: uint64): uint64
     local answer: uint64 = 0ULL
     do
         local a = arena.open(1048576ULL)
-        local state = native.pointer(stateWithStacks(a))
-        local first = dataarrays.reserve(state, length)
-        local second = dataarrays.reserve(state, length)
+        local state = intrinsics.pointer(stateWithStacks(a))
+        local first = dataarrayaccess.reserve(state, length)
+        local second = dataarrayaccess.reserve(state, length)
         answer = answer | bit(first == 0ULL or second <= first, 1ULL)
         local position: uint64 = 1ULL
         while position <= length do
-            local at = dataarrays.element(state, first, position)
+            local at = dataarrayaccess.element(state, first, position)
             answer = answer | bit(at <= (first & values.PAYLOAD) or at >= (second & values.PAYLOAD), 2ULL)
             position = position + 1ULL
         end
         position = length + 1ULL
         while position <= 255ULL do
-            answer = answer | bit(dataarrays.element(state, first, position) ~= 0ULL, 4ULL)
+            answer = answer | bit(dataarrayaccess.element(state, first, position) ~= 0ULL, 4ULL)
             position = position + 1ULL
         end
-        answer = answer | bit(dataarrays.element(state, first, 0ULL) ~= 0ULL, 8ULL)
-        answer = answer | bit(dataarrays.element(state, first + 8ULL, 1ULL) ~= 0ULL, 16ULL)
-        answer = answer | bit(dataarrays.element(state, values.NIL, 1ULL) ~= 0ULL, 32ULL)
+        answer = answer | bit(dataarrayaccess.element(state, first, 0ULL) ~= 0ULL, 8ULL)
+        answer = answer | bit(dataarrayaccess.element(state, first + 8ULL, 1ULL) ~= 0ULL, 16ULL)
+        answer = answer | bit(dataarrayaccess.element(state, values.NIL, 1ULL) ~= 0ULL, 32ULL)
         answer = answer
-            | bit(native.word(native.load8(native.pointer(second & values.PAYLOAD), 0)) ~= heap.KIND_FREED, 64ULL)
+            | bit(
+                intrinsics.word(intrinsics.load8(intrinsics.pointer(second & values.PAYLOAD), 0)) ~= heap.KIND_FREED,
+                64ULL
+            )
         local top = cursor(state, datastacks.VALUES)
-        dataarrays.pop(state, first)
+        dataarrayaccess.pop(state, first)
         answer = answer | bit(cursor(state, datastacks.VALUES) ~= top, 128ULL)
-        dataarrays.pop(state, second)
+        dataarrayaccess.pop(state, second)
         answer = answer | bit(cursor(state, datastacks.VALUES) ~= (second & values.PAYLOAD), 256ULL)
-        answer = answer | bit(dataarrays.element(state, second, 1ULL) ~= 0ULL, 512ULL)
-        datastacks.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+        answer = answer | bit(dataarrayaccess.element(state, second, 1ULL) ~= 0ULL, 512ULL)
+        datastacks.releaseDataStacks(intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("data")))
     end
 
     return answer
@@ -217,7 +239,7 @@ export function guard(which: uint64): uint64
     local answer: uint64 = 0ULL
     do
         local a = arena.open(1048576ULL)
-        local state = native.pointer(stateWithStacks(a))
+        local state = intrinsics.pointer(stateWithStacks(a))
         answer = answer | bit(datastacks.reserveData(state, which, frames.DATA_BYTES + 1ULL) ~= 0ULL, 1ULL)
         answer = answer | bit(base(state, which) ~= 0ULL, 2ULL)
         answer = answer | bit(datastacks.reserveData(state, which, frames.DATA_BYTES - 16ULL) == 0ULL, 4ULL)
@@ -228,33 +250,33 @@ export function guard(which: uint64): uint64
         answer = answer | bit(cursor(state, which) ~= last, 32ULL)
         answer = answer | bit(datastacks.reserveData(state, which, 1ULL) ~= 0ULL, 64ULL)
         answer = answer | bit(cursor(state, which) ~= last, 128ULL)
-        datastacks.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+        datastacks.releaseDataStacks(intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("data")))
     end
 
     return answer
 end
 
 local function info(target: voidptr, code: uint64, identity: uint64): nil
-    native.store64(target, native.fieldOffset<frames.FunctionInfo>("version"), 1ULL)
-    native.store64(target, native.fieldOffset<frames.FunctionInfo>("id"), identity)
-    native.store64(target, native.fieldOffset<frames.FunctionInfo>("bodyOwner"), code)
-    native.store64(target, native.fieldOffset<frames.FunctionInfo>("code"), code)
-    native.store64(target, native.fieldOffset<frames.FunctionInfo>("instructionCount"), 1ULL)
-    native.store64(target, native.fieldOffset<frames.FunctionInfo>("valueCount"), 8ULL)
+    intrinsics.store64(target, intrinsics.fieldOffset<frames.FunctionInfo>("version"), 1ULL)
+    intrinsics.store64(target, intrinsics.fieldOffset<frames.FunctionInfo>("id"), identity)
+    intrinsics.store64(target, intrinsics.fieldOffset<frames.FunctionInfo>("bodyOwner"), code)
+    intrinsics.store64(target, intrinsics.fieldOffset<frames.FunctionInfo>("code"), code)
+    intrinsics.store64(target, intrinsics.fieldOffset<frames.FunctionInfo>("instructionCount"), 1ULL)
+    intrinsics.store64(target, intrinsics.fieldOffset<frames.FunctionInfo>("valueCount"), 8ULL)
 end
 
 -- A call into a frame that reserves on both stacks, as the frame above it
 -- is published: answers the child, or 0.
 local function call(state: voidptr, metadata: voidptr, plan: voidptr, protected: boolean): uint64
-    local caller = native.pointer(native.load64(state, native.fieldOffset<frames.State>("active")))
+    local caller = intrinsics.pointer(intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("active")))
     local child = frames.prepareFixed(state, caller, metadata, values.NIL, 0ULL, 0ULL, 0ULL, plan)
     if child == 0ULL then
         return 0ULL
     end
-    if protected and frames.protect(state, native.pointer(child)) ~= 1ULL then
+    if protected and frames.protect(state, intrinsics.pointer(child)) ~= 1ULL then
         return 0ULL
     end
-    if frames.publish(state, caller, native.pointer(child), 0ULL) ~= 1ULL
+    if frames.publish(state, caller, intrinsics.pointer(child), 0ULL) ~= 1ULL
         or datastacks.reserveData(state, datastacks.VALUES, 48ULL) == 0ULL
         or datastacks.reserveData(state, datastacks.RAW, 64ULL) == 0ULL
     then
@@ -273,21 +295,21 @@ export function unwind(how: uint64): uint64
     local answer: uint64 = 0ULL
     do
         local a = arena.open(1048576ULL)
-        local state = native.pointer(stateWithStacks(a))
-        local segment = native.pointer(scratch(a, 64ULL))
+        local state = intrinsics.pointer(stateWithStacks(a))
+        local segment = intrinsics.pointer(scratch(a, 64ULL))
         local pool = scratch(a, 65536ULL)
-        local metadata = native.pointer(scratch(a, 128ULL))
-        local plan = native.pointer(scratch(a, 128ULL))
+        local metadata = intrinsics.pointer(scratch(a, 128ULL))
+        local plan = intrinsics.pointer(scratch(a, 128ULL))
         local code = scratch(a, 64ULL)
         local helper = scratch(a, 256ULL)
-        local bottomMark = native.pointer(scratch(a, 64ULL))
-        if segments.initialize(segment, pool, 65536ULL) ~= 1ULL then
+        local bottomMark = intrinsics.pointer(scratch(a, 64ULL))
+        if core.arena.initialize(segment, pool, 65536ULL) ~= 1ULL then
             error("data stack units: no frame segment")
         end
-        native.store64(state, native.fieldOffset<frames.State>("segment"), native.address(segment))
-        native.store64(state, native.fieldOffset<frames.State>("limit"), 8ULL)
-        native.store64(state, native.fieldOffset<frames.State>("helperBase"), helper)
-        native.store64(state, native.fieldOffset<frames.State>("helperBytes"), 256ULL)
+        intrinsics.store64(state, intrinsics.fieldOffset<frames.State>("segment"), intrinsics.address(segment))
+        intrinsics.store64(state, intrinsics.fieldOffset<frames.State>("limit"), 8ULL)
+        intrinsics.store64(state, intrinsics.fieldOffset<frames.State>("helperBase"), helper)
+        intrinsics.store64(state, intrinsics.fieldOffset<frames.State>("helperBytes"), 256ULL)
         info(metadata, code, 1ULL)
         if frames.planFixed(metadata, plan) ~= 1ULL then
             error("data stack units: no plan")
@@ -300,11 +322,14 @@ export function unwind(how: uint64): uint64
         local top = call(state, metadata, plan, false)
         answer = answer | bit(protected == 0ULL or top == 0ULL or inner == outer, 2ULL)
         answer = answer
-            | bit(native.load64(native.pointer(top), native.fieldOffset<frames.Frame>("dataMark")) ~= inner, 4ULL)
+            | bit(
+                intrinsics.load64(intrinsics.pointer(top), intrinsics.fieldOffset<frames.Frame>("dataMark")) ~= inner,
+                4ULL
+            )
         if how == 0ULL then
-            answer = answer | bit(frames.returnScalar(state, native.pointer(top), values.NIL) ~= 1ULL, 8ULL)
+            answer = answer | bit(frames.returnScalar(state, intrinsics.pointer(top), values.NIL) ~= 1ULL, 8ULL)
             answer = answer | bit(frames.dataMark(state) ~= inner, 16ULL)
-            answer = answer | bit(frames.returnScalar(state, native.pointer(protected), values.NIL) ~= 1ULL, 32ULL)
+            answer = answer | bit(frames.returnScalar(state, intrinsics.pointer(protected), values.NIL) ~= 1ULL, 32ULL)
             answer = answer | bit(frames.dataMark(state) ~= outer, 64ULL)
         elseif how == 1ULL then
             answer = answer | bit(frames.recover(state, values.NIL) ~= bottom, 8ULL)
@@ -316,7 +341,7 @@ export function unwind(how: uint64): uint64
             answer = answer | bit(frames.endthread(state, bottomMark) ~= 1ULL, 8ULL)
             answer = answer | bit(frames.dataMark(state) ~= 0ULL, 64ULL)
         end
-        datastacks.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+        datastacks.releaseDataStacks(intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("data")))
     end
 
     return answer
@@ -327,7 +352,7 @@ local function node(h: heap.Heap*): uint64
     @unsafe do
         local o = collector.allocate(h, heap.KIND_CLOSURE, 8ULL)
         o.auxLen = 1ULL
-        native.store64(native.pointer(o.auxPtr), 0, values.NIL)
+        intrinsics.store64(intrinsics.pointer(o.auxPtr), 0, values.NIL)
         collector.initialized(h, o)
 
         return heap.objectValue(o)
@@ -337,17 +362,17 @@ end
 -- A thread object over the data stacks `data`, nothing else in it.
 local function threadOver(h: heap.Heap*, data: uint64): uint64
     @unsafe do
-        local thread = collector.allocate(h, heap.KIND_THREAD, native.sizeOf<heap.ThreadBody>())
-        local body = native.pointer(native.address(thread as voidptr) + heap.HEADER_BYTES)
-        native.store64(body, native.fieldOffset<heap.ThreadBody>("body"), values.NIL)
-        native.store64(body, native.fieldOffset<heap.ThreadBody>("resumer"), values.NIL)
-        native.store64(body, native.fieldOffset<heap.ThreadBody>("transfer"), values.NIL)
-        native.store64(body, native.fieldOffset<heap.ThreadBody>("data"), values.NIL)
-        native.store64(body, native.fieldOffset<heap.ThreadBody>("inner"), values.NIL)
-        native.store64(body, native.fieldOffset<heap.ThreadBody>("segment"), 0ULL)
-        native.store64(body, native.fieldOffset<heap.ThreadBody>("pages"), 0ULL)
-        native.store64(body, native.fieldOffset<heap.ThreadBody>("pagebytes"), 0ULL)
-        native.store64(body, native.fieldOffset<heap.ThreadBody>("datastacks"), data)
+        local thread = collector.allocate(h, heap.KIND_THREAD, intrinsics.sizeOf<heap.ThreadBody>())
+        local body = intrinsics.pointer(intrinsics.address(thread as voidptr) + heap.HEADER_BYTES)
+        intrinsics.store64(body, intrinsics.fieldOffset<heap.ThreadBody>("body"), values.NIL)
+        intrinsics.store64(body, intrinsics.fieldOffset<heap.ThreadBody>("resumer"), values.NIL)
+        intrinsics.store64(body, intrinsics.fieldOffset<heap.ThreadBody>("transfer"), values.NIL)
+        intrinsics.store64(body, intrinsics.fieldOffset<heap.ThreadBody>("data"), values.NIL)
+        intrinsics.store64(body, intrinsics.fieldOffset<heap.ThreadBody>("inner"), values.NIL)
+        intrinsics.store64(body, intrinsics.fieldOffset<heap.ThreadBody>("segment"), 0ULL)
+        intrinsics.store64(body, intrinsics.fieldOffset<heap.ThreadBody>("pages"), 0ULL)
+        intrinsics.store64(body, intrinsics.fieldOffset<heap.ThreadBody>("pagebytes"), 0ULL)
+        intrinsics.store64(body, intrinsics.fieldOffset<heap.ThreadBody>("datastacks"), data)
         collector.initialized(h, thread)
 
         return heap.objectValue(thread)
@@ -368,32 +393,32 @@ export function running(steps: uint64): uint64
         @unsafe do
             local h = heap.create(a)
             h.automatic = false
-            local state = native.pointer(stateWithStacks(a))
-            local data = native.load64(state, native.fieldOffset<frames.State>("data"))
+            local state = intrinsics.pointer(stateWithStacks(a))
+            local data = intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("data"))
             local roots = scratch(a, 16ULL)
             collector.register(h, roots, 2ULL)
             -- An empty frame stack, which a running thread always has.
             local cache = scratch(a, 24ULL)
-            local chain = stacks.first(native.pointer(cache), 512ULL, native.address(h as voidptr))
+            local chain = stacks.first(intrinsics.pointer(cache), 512ULL, intrinsics.address(h as voidptr))
             if chain == 0ULL then
                 error("data stack units: no frame stack")
             end
             local holder = node(h)
             local white = node(h)
-            native.store64(native.pointer(heap.objectHeader(holder).auxPtr), 0, white)
+            intrinsics.store64(intrinsics.pointer(heap.objectHeader(holder).auxPtr), 0, white)
             local thread = threadOver(h, data)
             -- The thread is grayed last, so it is the first scanned.
-            native.store64(native.pointer(roots), 0, holder)
-            native.store64(native.pointer(roots), 8, thread)
+            intrinsics.store64(intrinsics.pointer(roots), 0, holder)
+            intrinsics.store64(intrinsics.pointer(roots), 8, thread)
             collector.startCycle(h)
             collector.step(h, 1ULL)
             answer = answer | bit(heap.objectHeader(thread).color as uint64 ~= heap.COLOR_BLACK, 1ULL)
             stacks.root(h, chain, data)
             local slot = datastacks.reserveData(state, datastacks.VALUES, 8ULL)
-            native.store64(native.pointer(slot), 0, white)
+            intrinsics.store64(intrinsics.pointer(slot), 0, white)
             collector.barrier(h, heap.objectHeader(holder), values.NIL)
-            native.store64(native.pointer(heap.objectHeader(holder).auxPtr), 0, values.NIL)
-            native.store64(native.pointer(roots), 0, values.NIL)
+            intrinsics.store64(intrinsics.pointer(heap.objectHeader(holder).auxPtr), 0, values.NIL)
+            intrinsics.store64(intrinsics.pointer(roots), 0, values.NIL)
             while h.phase ~= heap.PHASE_IDLE do
                 collector.step(h, steps)
             end
@@ -410,8 +435,8 @@ export function running(steps: uint64): uint64
             answer = answer | bit(heap.isLiveSlot(h, white & values.PAYLOAD), 32ULL)
             answer = answer | bit(collector.checkOracle(h, true) ~= 0ULL, 64ULL)
             datastacks.releaseDataStacks(data)
-            stacks.release(native.pointer(cache), chain)
-            stacks.drain(native.pointer(cache))
+            stacks.release(intrinsics.pointer(cache), chain)
+            stacks.drain(intrinsics.pointer(cache))
             heap.destroy(h)
         end
     end
@@ -432,10 +457,10 @@ export function traced(count: uint64, stress: uint64): uint64
         @unsafe do
             local h = heap.create(a)
             h.stress = stress == 1ULL
-            local state = native.pointer(stateWithStacks(a))
+            local state = intrinsics.pointer(stateWithStacks(a))
             local roots = scratch(a, 8ULL)
-            local thread = threadOver(h, native.load64(state, native.fieldOffset<frames.State>("data")))
-            native.store64(native.pointer(roots), 0, thread)
+            local thread = threadOver(h, intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("data")))
+            intrinsics.store64(intrinsics.pointer(roots), 0, thread)
             collector.register(h, roots, 1ULL)
             local empty = frames.dataMark(state)
             local half = empty
@@ -448,7 +473,7 @@ export function traced(count: uint64, stress: uint64): uint64
                 if slot == 0ULL then
                     error("data stack units: no room for a node")
                 end
-                native.store64(native.pointer(slot), 0, node(h))
+                intrinsics.store64(intrinsics.pointer(slot), 0, node(h))
                 node(h)
                 i = i + 1ULL
             end
@@ -461,7 +486,7 @@ export function traced(count: uint64, stress: uint64): uint64
             collector.fullCycle(h)
             answer = answer | bit(h.liveCount ~= 1ULL, 16ULL)
             answer = answer | bit(h.oracleFailures + collector.checkOracle(h, true) ~= 0ULL, 32ULL)
-            datastacks.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+            datastacks.releaseDataStacks(intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("data")))
             heap.destroy(h)
         end
     end
@@ -489,9 +514,9 @@ const RAW_PATTERN: uint64 = 0x00005a5a00000000ULL
 
 -- A published call into a frame that reserves nothing: the child, or 0.
 local function enter(state: voidptr, metadata: voidptr, plan: voidptr): uint64
-    local caller = native.pointer(native.load64(state, native.fieldOffset<frames.State>("active")))
+    local caller = intrinsics.pointer(intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("active")))
     local child = frames.prepareFixed(state, caller, metadata, values.NIL, 0ULL, 0ULL, 0ULL, plan)
-    if child == 0ULL or frames.publish(state, caller, native.pointer(child), 0ULL) ~= 1ULL then
+    if child == 0ULL or frames.publish(state, caller, intrinsics.pointer(child), 0ULL) ~= 1ULL then
         return 0ULL
     end
 
@@ -506,21 +531,21 @@ const CALL_MARK: int64 = 16
 
 -- Starts a thread on `state`: its bottom frame, active.
 local function began(borrows a: arena.Arena*, state: voidptr): uint64
-    local thread = native.pointer(scratch(a, 24ULL))
-    local segment = native.pointer(scratch(a, 64ULL))
+    local thread = intrinsics.pointer(scratch(a, 24ULL))
+    local segment = intrinsics.pointer(scratch(a, 64ULL))
     local pool = scratch(a, 65536ULL)
-    local metadata = native.pointer(scratch(a, 128ULL))
-    local plan = native.pointer(scratch(a, 128ULL))
+    local metadata = intrinsics.pointer(scratch(a, 128ULL))
+    local plan = intrinsics.pointer(scratch(a, 128ULL))
     local code = scratch(a, 64ULL)
     local helper = scratch(a, 256ULL)
-    local bottomMark = native.pointer(scratch(a, 64ULL))
-    if segments.initialize(segment, pool, 65536ULL) ~= 1ULL then
+    local bottomMark = intrinsics.pointer(scratch(a, 64ULL))
+    if core.arena.initialize(segment, pool, 65536ULL) ~= 1ULL then
         error("data stack units: no frame segment")
     end
-    native.store64(state, native.fieldOffset<frames.State>("segment"), native.address(segment))
-    native.store64(state, native.fieldOffset<frames.State>("limit"), 8ULL)
-    native.store64(state, native.fieldOffset<frames.State>("helperBase"), helper)
-    native.store64(state, native.fieldOffset<frames.State>("helperBytes"), 256ULL)
+    intrinsics.store64(state, intrinsics.fieldOffset<frames.State>("segment"), intrinsics.address(segment))
+    intrinsics.store64(state, intrinsics.fieldOffset<frames.State>("limit"), 8ULL)
+    intrinsics.store64(state, intrinsics.fieldOffset<frames.State>("helperBase"), helper)
+    intrinsics.store64(state, intrinsics.fieldOffset<frames.State>("helperBytes"), 256ULL)
     info(metadata, code, 1ULL)
     if frames.planFixed(metadata, plan) ~= 1ULL then
         error("data stack units: no plan")
@@ -528,21 +553,21 @@ local function began(borrows a: arena.Arena*, state: voidptr): uint64
     if frames.beginthread(state, bottomMark, metadata, plan, values.NIL, 0ULL) == 0ULL then
         error("data stack units: no bottom frame")
     end
-    native.store64(thread, CALL_FUNCTION, native.address(metadata))
-    native.store64(thread, CALL_PLAN, native.address(plan))
-    native.store64(thread, CALL_MARK, native.address(bottomMark))
+    intrinsics.store64(thread, CALL_FUNCTION, intrinsics.address(metadata))
+    intrinsics.store64(thread, CALL_PLAN, intrinsics.address(plan))
+    intrinsics.store64(thread, CALL_MARK, intrinsics.address(bottomMark))
 
-    return native.address(thread)
+    return intrinsics.address(thread)
 end
 
 -- Three frames of a thread on `state`: the bottom, and two calls above
 -- it. Reserving, as a parked task's frames had: 32 bytes of values in the
 -- bottom frame, and 48 of values and 64 raw in each call. Answers the top.
 local function framed(borrows a: arena.Arena*, state: voidptr, reserving: boolean): uint64
-    local thread = native.pointer(began(a, state))
-    local metadata = native.loadPointer(thread, CALL_FUNCTION)
-    local plan = native.loadPointer(thread, CALL_PLAN)
-    local top = native.load64(state, native.fieldOffset<frames.State>("active"))
+    local thread = intrinsics.pointer(began(a, state))
+    local metadata = intrinsics.loadPointer(thread, CALL_FUNCTION)
+    local plan = intrinsics.loadPointer(thread, CALL_PLAN)
+    local top = intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("active"))
     if reserving and datastacks.reserveData(state, datastacks.VALUES, 32ULL) == 0ULL then
         error("data stack units: no room")
     end
@@ -563,15 +588,15 @@ local function framed(borrows a: arena.Arena*, state: voidptr, reserving: boolea
 end
 
 local function window(frame: uint64): voidptr
-    return native.loadPointer(native.pointer(frame), native.fieldOffset<frames.Frame>("values"))
+    return intrinsics.loadPointer(intrinsics.pointer(frame), intrinsics.fieldOffset<frames.Frame>("values"))
 end
 
 local function previous(frame: uint64): uint64
-    return native.load64(native.pointer(frame), native.fieldOffset<frames.Frame>("previous"))
+    return intrinsics.load64(intrinsics.pointer(frame), intrinsics.fieldOffset<frames.Frame>("previous"))
 end
 
 local function markOf(frame: uint64): uint64
-    return native.load64(native.pointer(frame), native.fieldOffset<frames.Frame>("dataMark"))
+    return intrinsics.load64(intrinsics.pointer(frame), intrinsics.fieldOffset<frames.Frame>("dataMark"))
 end
 
 -- What a parked task keeps on its stacks: a heap node, a reference into
@@ -579,39 +604,39 @@ end
 -- bytes, and a reference into the values stack in the top frame's window.
 -- Answers the node.
 local function fill(h: heap.Heap*, state: voidptr, top: uint64): uint64
-    local tagged = native.pointer(base(state, datastacks.VALUES))
-    local raw = native.pointer(base(state, datastacks.RAW))
+    local tagged = intrinsics.pointer(base(state, datastacks.VALUES))
+    local raw = intrinsics.pointer(base(state, datastacks.RAW))
     local held = node(h)
-    native.store64(tagged, 0, held)
-    native.store64(tagged, 8, values.TAG_OBJ | (base(state, datastacks.RAW) + 16ULL))
-    native.store64(tagged, 16, values.TAG_INTEGER | 5ULL)
-    native.store64(tagged, 24, values.TAG_OBJ | (base(state, datastacks.VALUES) + 8ULL))
+    intrinsics.store64(tagged, 0, held)
+    intrinsics.store64(tagged, 8, values.TAG_OBJ | (base(state, datastacks.RAW) + 16ULL))
+    intrinsics.store64(tagged, 16, values.TAG_INTEGER | 5ULL)
+    intrinsics.store64(tagged, 24, values.TAG_OBJ | (base(state, datastacks.VALUES) + 8ULL))
     local word: uint64 = 0ULL
     while word < FILLED // 8ULL do
-        native.store64(raw, native.index(word * 8ULL), RAW_PATTERN | word)
+        intrinsics.store64(raw, intrinsics.index(word * 8ULL), RAW_PATTERN | word)
         word = word + 1ULL
     end
-    native.store64(window(top), 24, values.TAG_OBJ | (base(state, datastacks.VALUES) + 32ULL))
+    intrinsics.store64(window(top), 24, values.TAG_OBJ | (base(state, datastacks.VALUES) + 32ULL))
 
     return held
 end
 
 local function entry(image: uint64, key: uint64): uint64
-    return tables.get(image & values.PAYLOAD, values.TAG_INTEGER | key)
+    return coretables.get(image & values.PAYLOAD, values.TAG_INTEGER | key)
 end
 
 -- Captures `state`'s stacks, whose three frames run below `top`, into a
 -- fresh pack in `roots`' first word: answers the image.
 local function capture(h: heap.Heap*, roots: uint64, state: voidptr, top: uint64): uint64
-    local pack = tables.create(h)
-    tables.drain(h)
-    native.store64(native.pointer(roots), 0, values.TAG_OBJ | pack)
+    local pack = coretables.create(h)
+    coretables.drain(h)
+    intrinsics.store64(intrinsics.pointer(roots), 0, values.TAG_OBJ | pack)
     if datasnapshot.capturable(h, state, top, 3ULL) ~= 0ULL then
         return values.NIL
     end
-    datasnapshot.describe(h, state, top, 3ULL, pack, IMAGE, native.pointer(0ULL))
+    datasnapshot.describe(h, state, top, 3ULL, pack, IMAGE, intrinsics.pointer(0ULL))
 
-    return tables.get(pack, values.TAG_INTEGER | IMAGE)
+    return coretables.get(pack, values.TAG_INTEGER | IMAGE)
 end
 
 local function finish(h: heap.Heap*, incremental: boolean): nil
@@ -647,10 +672,10 @@ export function snapshot(how: uint64, mode: uint64): uint64
             end
             local roots = scratch(a, 24ULL)
             collector.register(h, roots, 3ULL)
-            local first = native.pointer(stateWithStacks(a))
-            local firstData = native.load64(first, native.fieldOffset<frames.State>("data"))
+            local first = intrinsics.pointer(stateWithStacks(a))
+            local firstData = intrinsics.load64(first, intrinsics.fieldOffset<frames.State>("data"))
             local top = framed(a, first, true)
-            native.store64(native.pointer(roots), 8, threadOver(h, firstData))
+            intrinsics.store64(intrinsics.pointer(roots), 8, threadOver(h, firstData))
             local held = fill(h, first, top)
             local topMark = markOf(top)
             local middleMark = markOf(previous(top))
@@ -678,31 +703,31 @@ export function snapshot(how: uint64, mode: uint64): uint64
                 )
             if how == 1ULL then
                 datastacks.releaseDataStacks(firstData)
-                native.store64(native.pointer(roots), 8, values.NIL)
+                intrinsics.store64(intrinsics.pointer(roots), 8, values.NIL)
                 if incremental then
                     collector.step(h, 3ULL)
                 else
                     collector.fullCycle(h)
                 end
             end
-            local second = native.pointer(stateWithStacks(a))
-            local secondData = native.load64(second, native.fieldOffset<frames.State>("data"))
+            local second = intrinsics.pointer(stateWithStacks(a))
+            local secondData = intrinsics.load64(second, intrinsics.fieldOffset<frames.State>("data"))
             local rebuilt = framed(a, second, false)
             local thread = threadOver(h, secondData)
-            native.store64(native.pointer(roots), 16, thread)
+            intrinsics.store64(intrinsics.pointer(roots), 16, thread)
             if incremental then
                 collector.step(h, 1ULL)
             end
             answer = answer
-                | bit(datasnapshot.restore(h, second, rebuilt, 3ULL, image, native.pointer(0ULL)) ~= 0ULL, 4ULL)
+                | bit(datasnapshot.restore(h, second, rebuilt, 3ULL, image, intrinsics.pointer(0ULL)) ~= 0ULL, 4ULL)
             collector.rescan(h, heap.objectHeader(thread))
             -- Only the rebuilt stack holds the node now.
-            native.store64(native.pointer(roots), 0, values.NIL)
+            intrinsics.store64(intrinsics.pointer(roots), 0, values.NIL)
             if how == 0ULL then
-                native.store64(native.pointer(firstValues), 0, values.NIL)
+                intrinsics.store64(intrinsics.pointer(firstValues), 0, values.NIL)
             end
             finish(h, incremental)
-            local tagged = native.pointer(base(second, datastacks.VALUES))
+            local tagged = intrinsics.pointer(base(second, datastacks.VALUES))
             local raw = base(second, datastacks.RAW)
             answer = answer | bit(how == 0ULL and base(second, datastacks.VALUES) == firstValues, 8ULL)
             answer = answer
@@ -712,19 +737,23 @@ export function snapshot(how: uint64, mode: uint64): uint64
                     16ULL
                 )
             answer = answer
-                | bit(native.load64(tagged, 0) ~= held or not heap.isLiveSlot(h, held & values.PAYLOAD), 32ULL)
+                | bit(intrinsics.load64(tagged, 0) ~= held or not heap.isLiveSlot(h, held & values.PAYLOAD), 32ULL)
             answer = answer
                 | bit(
-                    native.load64(tagged, 8) ~= values.TAG_OBJ | (raw + 16ULL)
-                    or native.load64(tagged, 16) ~= values.TAG_INTEGER | 5ULL
-                    or native.load64(tagged, 24) ~= values.TAG_OBJ | (base(second, datastacks.VALUES) + 8ULL)
-                    or native.load64(window(rebuilt), 24) ~= values.TAG_OBJ | (base(second, datastacks.VALUES) + 32ULL),
+                    intrinsics.load64(tagged, 8) ~= values.TAG_OBJ | (raw + 16ULL)
+                    or intrinsics.load64(tagged, 16) ~= values.TAG_INTEGER | 5ULL
+                    or intrinsics.load64(tagged, 24) ~= values.TAG_OBJ | (base(second, datastacks.VALUES) + 8ULL)
+                    or intrinsics.load64(window(rebuilt), 24) ~= values.TAG_OBJ
+                    | (base(second, datastacks.VALUES) + 32ULL),
                     64ULL
                 )
             local word: uint64 = 0ULL
             while word < FILLED // 8ULL do
                 answer = answer
-                    | bit(native.load64(native.pointer(raw), native.index(word * 8ULL)) ~= RAW_PATTERN | word, 128ULL)
+                    | bit(
+                        intrinsics.load64(intrinsics.pointer(raw), intrinsics.index(word * 8ULL)) ~= RAW_PATTERN | word,
+                        128ULL
+                    )
                 word = word + 1ULL
             end
             local middle = previous(rebuilt)
@@ -738,9 +767,9 @@ export function snapshot(how: uint64, mode: uint64): uint64
                 )
             answer = answer
                 | bit(
-                    frames.returnScalar(second, native.pointer(rebuilt), values.NIL) ~= 1ULL
+                    frames.returnScalar(second, intrinsics.pointer(rebuilt), values.NIL) ~= 1ULL
                     or frames.dataMark(second) ~= topMark
-                    or frames.returnScalar(second, native.pointer(middle), values.NIL) ~= 1ULL
+                    or frames.returnScalar(second, intrinsics.pointer(middle), values.NIL) ~= 1ULL
                     or frames.dataMark(second) ~= middleMark,
                     512ULL
                 )
@@ -783,20 +812,20 @@ export function refusals(which: uint64): uint64
             local h = heap.create(a)
             local roots = scratch(a, 16ULL)
             collector.register(h, roots, 2ULL)
-            local state = native.pointer(stateWithStacks(a))
-            local data = native.load64(state, native.fieldOffset<frames.State>("data"))
+            local state = intrinsics.pointer(stateWithStacks(a))
+            local data = intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("data"))
             local top = framed(a, state, true)
-            native.store64(native.pointer(roots), 8, threadOver(h, data))
+            intrinsics.store64(intrinsics.pointer(roots), 8, threadOver(h, data))
             fill(h, state, top)
-            local tagged = native.pointer(base(state, datastacks.VALUES))
+            local tagged = intrinsics.pointer(base(state, datastacks.VALUES))
             if which == 0ULL then
-                native.store64(tagged, 32, values.TAG_OBJ | scratch(a, 64ULL))
+                intrinsics.store64(tagged, 32, values.TAG_OBJ | scratch(a, 64ULL))
                 answer = datasnapshot.capturable(h, state, top, 3ULL)
             elseif which == 1ULL then
                 local middle = previous(top)
-                native.store64(
-                    native.pointer(middle),
-                    native.fieldOffset<frames.Frame>("dataMark"),
+                intrinsics.store64(
+                    intrinsics.pointer(middle),
+                    intrinsics.fieldOffset<frames.Frame>("dataMark"),
                     markOf(top) + MARK_UNIT
                 )
                 answer = datasnapshot.capturable(h, state, top, 3ULL)
@@ -805,39 +834,41 @@ export function refusals(which: uint64): uint64
                 local pack = image & values.PAYLOAD
                 local depth: uint64 = 3ULL
                 if which == 2ULL then
-                    tables.set(h, pack, values.TAG_INTEGER | IMAGE_VALUE_BYTES, values.TAG_INTEGER | 120ULL)
+                    coretables.set(h, pack, values.TAG_INTEGER | IMAGE_VALUE_BYTES, values.TAG_INTEGER | 120ULL)
                 elseif which == 3ULL then
                     depth = 2ULL
                 elseif which == 4ULL then
-                    tables.set(
+                    coretables.set(
                         h,
                         pack,
                         values.TAG_INTEGER | (IMAGE_MARKS + 1ULL),
                         values.TAG_INTEGER | (markOf(top) + MARK_UNIT)
                     )
                 elseif which == 5ULL then
-                    tables.set(
+                    coretables.set(
                         h,
                         pack,
                         values.TAG_INTEGER | (IMAGE_MARKS + 2ULL),
                         values.TAG_INTEGER | (markOf(top) + FILLED // 16ULL)
                     )
                 elseif which == 6ULL then
-                    tables.set(h, pack, values.TAG_INTEGER | (IMAGE_REFERENCE + 3ULL), values.TAG_INTEGER | FILLED)
+                    coretables.set(h, pack, values.TAG_INTEGER | (IMAGE_REFERENCE + 3ULL), values.TAG_INTEGER | FILLED)
                 elseif which == 7ULL then
-                    tables.set(h, pack, values.TAG_INTEGER | (IMAGE_VALUES + 1ULL), values.TAG_INTEGER | 7ULL)
+                    coretables.set(h, pack, values.TAG_INTEGER | (IMAGE_VALUES + 1ULL), values.TAG_INTEGER | 7ULL)
                 end
                 answer = datasnapshot.check(image, depth)
                 if which == 8ULL then
-                    local second = native.pointer(stateWithStacks(a))
+                    local second = intrinsics.pointer(stateWithStacks(a))
                     local rebuilt = framed(a, second, false)
-                    native.store64(window(rebuilt), 24, values.TAG_INTEGER | 1ULL)
-                    answer = answer + datasnapshot.restore(h, second, rebuilt, 3ULL, image, native.pointer(0ULL))
+                    intrinsics.store64(window(rebuilt), 24, values.TAG_INTEGER | 1ULL)
+                    answer = answer + datasnapshot.restore(h, second, rebuilt, 3ULL, image, intrinsics.pointer(0ULL))
                     answer = answer + bit(
                         frames.dataMark(second) ~= 0ULL or base(second, datastacks.VALUES) ~= 0ULL,
                         100ULL
                     )
-                    datastacks.releaseDataStacks(native.load64(second, native.fieldOffset<frames.State>("data")))
+                    datastacks.releaseDataStacks(
+                        intrinsics.load64(second, intrinsics.fieldOffset<frames.State>("data"))
+                    )
                 end
             end
             datastacks.releaseDataStacks(data)
@@ -845,29 +876,29 @@ export function refusals(which: uint64): uint64
         end
     end
 
-    return native.chooseWord(answer == expected(which), 0ULL, answer)
+    return intrinsics.chooseWord(answer == expected(which), 0ULL, answer)
 end
 
 -- A published call by the running frame of `thread` (`began`), its result going
 -- where `destination` says (frames.callMark): the child.
 local function callFor(state: voidptr, thread: voidptr, destination: uint64): uint64
-    local caller = native.pointer(native.load64(state, native.fieldOffset<frames.State>("active")))
+    local caller = intrinsics.pointer(intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("active")))
     local mark = frames.callMark(state, destination)
     local child = frames.prepareFixed(
         state,
         caller,
-        native.loadPointer(thread, CALL_FUNCTION),
+        intrinsics.loadPointer(thread, CALL_FUNCTION),
         values.NIL,
         0ULL,
         0ULL,
         0ULL,
-        native.loadPointer(thread, CALL_PLAN)
+        intrinsics.loadPointer(thread, CALL_PLAN)
     )
     if child == 0ULL then
         error("data stack units: no call")
     end
-    native.store64(native.pointer(child), native.fieldOffset<frames.Frame>("dataMark"), mark)
-    if frames.publish(state, caller, native.pointer(child), 0ULL) ~= 1ULL then
+    intrinsics.store64(intrinsics.pointer(child), intrinsics.fieldOffset<frames.Frame>("dataMark"), mark)
+    if frames.publish(state, caller, intrinsics.pointer(child), 0ULL) ~= 1ULL then
         error("data stack units: no call")
     end
 
@@ -876,21 +907,21 @@ end
 
 -- A context whose running thread is `state`, for what the handlers call.
 local function contextOver(borrows a: arena.Arena*, state: voidptr): uint64
-    local ctx = native.pointer(scratch(a, native.word(context.SIZE)))
-    native.store64(ctx, context.STATE, native.address(state))
+    local ctx = intrinsics.pointer(scratch(a, intrinsics.word(context.SIZE)))
+    intrinsics.store64(ctx, context.STATE, intrinsics.address(state))
 
-    return native.address(ctx)
+    return intrinsics.address(ctx)
 end
 
 const FIELD: uint64 = 32ULL
 const NUMBER: uint64 = 0xffffffffffffffffULL
 
 local function field(object: uint64, word: uint64): uint64
-    return native.load64(native.pointer(object & values.PAYLOAD), native.index(FIELD + word * 8ULL))
+    return intrinsics.load64(intrinsics.pointer(object & values.PAYLOAD), intrinsics.index(FIELD + word * 8ULL))
 end
 
 local function setField(object: uint64, word: uint64, value: uint64): nil
-    native.store64(native.pointer(object & values.PAYLOAD), native.index(FIELD + word * 8ULL), value)
+    intrinsics.store64(intrinsics.pointer(object & values.PAYLOAD), intrinsics.index(FIELD + word * 8ULL), value)
 end
 
 -- Whether `object` is on `state`'s data stack `which`, below its cursor.
@@ -909,9 +940,9 @@ export function destinations(how: uint64): uint64
     local answer: uint64 = 0ULL
     do
         local a = arena.open(1048576ULL)
-        local state = native.pointer(stateWithStacks(a))
-        local thread = native.pointer(began(a, state))
-        local ctx = native.pointer(contextOver(a, state))
+        local state = intrinsics.pointer(stateWithStacks(a))
+        local thread = intrinsics.pointer(began(a, state))
+        local ctx = intrinsics.pointer(contextOver(a, state))
         local mine = typedstorage.frameObjectIn(state, 0ULL, 1ULL)
         setField(mine, 0ULL, NUMBER)
         local middle = callFor(state, thread, datamarks.RESULT_FRAME)
@@ -928,25 +959,26 @@ export function destinations(how: uint64): uint64
         setField(first, 1ULL, 7ULL)
         answer = answer | bit(not on(state, datastacks.OTHER, deeper) or not on(state, datastacks.VALUES, second), 4ULL)
         if how == 0ULL then
-            answer = answer | bit(frames.returnScalar(state, native.pointer(top), values.NIL) ~= 1ULL, 8ULL)
+            answer = answer | bit(frames.returnScalar(state, intrinsics.pointer(top), values.NIL) ~= 1ULL, 8ULL)
         else
-            answer = answer | bit(frames.abortActive(state, native.pointer(top)) ~= 1ULL, 8ULL)
+            answer = answer | bit(frames.abortActive(state, intrinsics.pointer(top)) ~= 1ULL, 8ULL)
         end
         answer = answer | bit(cursor(state, datastacks.OTHER) ~= kept, 16ULL)
         if how == 0ULL then
-            answer = answer | bit(frames.returnScalar(state, native.pointer(middle), values.NIL) ~= 1ULL, 32ULL)
+            answer = answer | bit(frames.returnScalar(state, intrinsics.pointer(middle), values.NIL) ~= 1ULL, 32ULL)
         else
-            answer = answer | bit(frames.abortActive(state, native.pointer(middle)) ~= 1ULL, 32ULL)
+            answer = answer | bit(frames.abortActive(state, intrinsics.pointer(middle)) ~= 1ULL, 32ULL)
         end
         answer = answer | bit(cursor(state, datastacks.OTHER) ~= base(state, datastacks.OTHER), 64ULL)
         answer = answer | bit(field(mine, 0ULL) ~= NUMBER or field(field(first, 0ULL), 0ULL) ~= NUMBER, 128ULL)
         answer = answer | bit(field(first, 1ULL) ~= 7ULL or not on(state, datastacks.VALUES, second), 256ULL)
         answer = answer
             | bit(
-                frames.endthread(state, native.loadPointer(thread, CALL_MARK)) ~= 1ULL or not frames.dataEmpty(state),
+                frames.endthread(state, intrinsics.loadPointer(thread, CALL_MARK)) ~= 1ULL
+                or not frames.dataEmpty(state),
                 512ULL
             )
-        datastacks.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+        datastacks.releaseDataStacks(intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("data")))
     end
 
     return answer
@@ -962,10 +994,10 @@ export function heldResults(beside: uint64): uint64
         local a = arena.open(1048576ULL)
         @unsafe do
             local h = heap.create(a)
-            local state = native.pointer(stateWithStacks(a))
-            local thread = native.pointer(began(a, state))
-            local ctx = native.pointer(contextOver(a, state))
-            local region = typedstorage.regionIn(native.address(h as voidptr), 0ULL)
+            local state = intrinsics.pointer(stateWithStacks(a))
+            local thread = intrinsics.pointer(began(a, state))
+            local ctx = intrinsics.pointer(contextOver(a, state))
+            local region = typedstorage.regionIn(intrinsics.address(h as voidptr), 0ULL)
             local owner = typedstorage.namedRegion(region)
             local named = region
             if beside == 1ULL then
@@ -974,44 +1006,48 @@ export function heldResults(beside: uint64): uint64
             local mine = typedstorage.frameObjectIn(state, 0ULL, 1ULL)
             local kept = cursor(state, datastacks.VALUES)
             local middle = callFor(state, thread, datamarks.RESULT_HELD)
-            local bottom = native.pointer(
-                native.load64(native.pointer(middle), native.fieldOffset<frames.Frame>("previous"))
+            local bottom = intrinsics.pointer(
+                intrinsics.load64(intrinsics.pointer(middle), intrinsics.fieldOffset<frames.Frame>("previous"))
             )
-            native.store64(native.pointer(native.load64(bottom, native.fieldOffset<frames.Frame>("values"))), 24, named)
-            local code = native.load64(bottom, native.fieldOffset<frames.Frame>("code"))
-            native.store64(native.pointer(code), 0, datamarks.RESULT_HELD << 40ULL | 3ULL << 48ULL)
-            native.store64(bottom, native.fieldOffset<frames.Frame>("resumePC"), 1ULL)
+            intrinsics.store64(
+                intrinsics.pointer(intrinsics.load64(bottom, intrinsics.fieldOffset<frames.Frame>("values"))),
+                24,
+                named
+            )
+            local code = intrinsics.load64(bottom, intrinsics.fieldOffset<frames.Frame>("code"))
+            intrinsics.store64(intrinsics.pointer(code), 0, datamarks.RESULT_HELD << 40ULL | 3ULL << 48ULL)
+            intrinsics.store64(bottom, intrinsics.fieldOffset<frames.Frame>("resumePC"), 1ULL)
             local temporary = typedstorage.frameObjectIn(state, 0ULL, 1ULL)
             answer = answer | bit(not on(state, datastacks.VALUES, temporary), 1ULL)
             local first = typedstorage.resultObject(ctx, 1ULL, 1ULL)
             answer = answer | bit(first == 0ULL or typedstorage.namedRegion(first) ~= owner, 2ULL)
             local deeper = callFor(state, thread, datamarks.RESULT_FORWARD)
-            local waiting = native.pointer(middle)
-            native.store64(native.pointer(code), 16, datamarks.RESULT_FORWARD << 40ULL)
-            native.store64(waiting, native.fieldOffset<frames.Frame>("resumePC"), 2ULL)
+            local waiting = intrinsics.pointer(middle)
+            intrinsics.store64(intrinsics.pointer(code), 16, datamarks.RESULT_FORWARD << 40ULL)
+            intrinsics.store64(waiting, intrinsics.fieldOffset<frames.Frame>("resumePC"), 2ULL)
             local second = typedstorage.resultObject(ctx, 0ULL, 1ULL)
             answer = answer | bit(second == 0ULL or typedstorage.namedRegion(second) ~= owner, 4ULL)
             answer = answer | bit(datamarks.follows(0ULL, frames.activeMark(state)), 8ULL)
             setField(second, 0ULL, NUMBER)
             setField(first, 0ULL, second)
             -- Where the calls were made, inside a function of one instruction.
-            native.store64(waiting, native.fieldOffset<frames.Frame>("resumePC"), 0ULL)
-            native.store64(bottom, native.fieldOffset<frames.Frame>("resumePC"), 0ULL)
-            answer = answer | bit(frames.returnScalar(state, native.pointer(deeper), values.NIL) ~= 1ULL, 16ULL)
-            answer = answer | bit(frames.returnScalar(state, native.pointer(middle), values.NIL) ~= 1ULL, 16ULL)
+            intrinsics.store64(waiting, intrinsics.fieldOffset<frames.Frame>("resumePC"), 0ULL)
+            intrinsics.store64(bottom, intrinsics.fieldOffset<frames.Frame>("resumePC"), 0ULL)
+            answer = answer | bit(frames.returnScalar(state, intrinsics.pointer(deeper), values.NIL) ~= 1ULL, 16ULL)
+            answer = answer | bit(frames.returnScalar(state, intrinsics.pointer(middle), values.NIL) ~= 1ULL, 16ULL)
             answer = answer | bit(cursor(state, datastacks.VALUES) ~= kept, 32ULL)
             answer = answer | bit(field(field(first, 0ULL), 0ULL) ~= NUMBER or mine == 0ULL, 64ULL)
             -- A call that names no region leaves its callee nowhere to put the object.
             local lost = callFor(state, thread, datamarks.RESULT_HELD)
-            native.store64(
-                native.pointer(native.load64(bottom, native.fieldOffset<frames.Frame>("values"))),
+            intrinsics.store64(
+                intrinsics.pointer(intrinsics.load64(bottom, intrinsics.fieldOffset<frames.Frame>("values"))),
                 24,
                 values.NIL
             )
-            native.store64(bottom, native.fieldOffset<frames.Frame>("resumePC"), 1ULL)
+            intrinsics.store64(bottom, intrinsics.fieldOffset<frames.Frame>("resumePC"), 1ULL)
             answer = answer | bit(lost == 0ULL or typedstorage.resultObject(ctx, 0ULL, 1ULL) ~= 0ULL, 128ULL)
             typedstorage.releaseOwned(ctx, region)
-            datastacks.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+            datastacks.releaseDataStacks(intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("data")))
             heap.destroy(h)
         end
     end
@@ -1028,9 +1064,9 @@ export function regionResults(calls: uint64): uint64
     local answer: uint64 = 0ULL
     do
         local a = arena.open(1048576ULL)
-        local state = native.pointer(stateWithStacks(a))
-        local thread = native.pointer(began(a, state))
-        local ctx = native.pointer(contextOver(a, state))
+        local state = intrinsics.pointer(stateWithStacks(a))
+        local thread = intrinsics.pointer(began(a, state))
+        local ctx = intrinsics.pointer(contextOver(a, state))
         local start = typedstorage.openRegionIn(state)
         local kept = typedstorage.frameObjectIn(state, 0ULL, 1ULL)
         setField(kept, 0ULL, NUMBER)
@@ -1041,7 +1077,7 @@ export function regionResults(calls: uint64): uint64
             typedstorage.frameObjectIn(state, 0ULL, 2ULL)
             local result = typedstorage.resultObject(ctx, 0ULL, 1ULL)
             setField(result, 0ULL, index)
-            answer = answer | bit(frames.returnScalar(state, native.pointer(child), values.NIL) ~= 1ULL, 1ULL)
+            answer = answer | bit(frames.returnScalar(state, intrinsics.pointer(child), values.NIL) ~= 1ULL, 1ULL)
             answer = answer | bit(field(result, 0ULL) ~= index, 2ULL)
             answer = answer | bit(typedstorage.closeRegionIn(state, start) ~= 1ULL, 4ULL)
             index = index + 1ULL
@@ -1055,13 +1091,13 @@ export function regionResults(calls: uint64): uint64
         local child = callFor(state, thread, datamarks.RESULT_FRAME)
         local result = typedstorage.resultObject(ctx, 0ULL, 1ULL)
         setField(result, 0ULL, NUMBER)
-        answer = answer | bit(frames.returnScalar(state, native.pointer(child), values.NIL) ~= 1ULL, 64ULL)
+        answer = answer | bit(frames.returnScalar(state, intrinsics.pointer(child), values.NIL) ~= 1ULL, 64ULL)
         local past = cursor(state, datastacks.VALUES)
         typedstorage.regionObjectIn(state, 0ULL, 4ULL)
         answer = answer | bit(typedstorage.closeRegionIn(state, inner) ~= 1ULL, 128ULL)
         answer = answer | bit(cursor(state, datastacks.VALUES) ~= past or field(result, 0ULL) ~= NUMBER, 256ULL)
         answer = answer | bit(field(below, 0ULL) ~= values.NIL, 512ULL)
-        datastacks.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+        datastacks.releaseDataStacks(intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("data")))
     end
 
     return answer
@@ -1081,51 +1117,52 @@ export function twoStacks(how: uint64): uint64
             local h = heap.create(a)
             local roots = scratch(a, 24ULL)
             collector.register(h, roots, 3ULL)
-            local state = native.pointer(stateWithStacks(a))
-            local data = native.load64(state, native.fieldOffset<frames.State>("data"))
-            local thread = native.pointer(began(a, state))
-            local ctx = native.pointer(contextOver(a, state))
-            native.store64(native.pointer(roots), 8, threadOver(h, data))
-            local outerArray = dataarrays.reserve(state, 3ULL)
+            local state = intrinsics.pointer(stateWithStacks(a))
+            local data = intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("data"))
+            local thread = intrinsics.pointer(began(a, state))
+            local ctx = intrinsics.pointer(contextOver(a, state))
+            intrinsics.store64(intrinsics.pointer(roots), 8, threadOver(h, data))
+            local outerArray = dataarrayaccess.reserve(state, 3ULL)
             local top = callFor(state, thread, datamarks.RESULT_FRAME)
-            local innerArray = dataarrays.reserve(state, 2ULL)
-            native.store64(native.pointer(dataarrays.element(state, outerArray, 2ULL)), 0, values.TRUE)
-            native.store64(native.pointer(dataarrays.element(state, innerArray, 2ULL)), 0, values.FALSE)
+            local innerArray = dataarrayaccess.reserve(state, 2ULL)
+            intrinsics.store64(intrinsics.pointer(dataarrayaccess.element(state, outerArray, 2ULL)), 0, values.TRUE)
+            intrinsics.store64(intrinsics.pointer(dataarrayaccess.element(state, innerArray, 2ULL)), 0, values.FALSE)
             local result = typedstorage.resultObject(ctx, 2ULL, 2ULL)
             local held = node(h)
             setField(result, 0ULL, held)
             setField(result, 1ULL, innerArray)
             setField(result, 2ULL, NUMBER)
             setField(result, 3ULL, values.TAG_OBJ | 48ULL)
-            native.store64(window(top), 24, result)
+            intrinsics.store64(window(top), 24, result)
             collector.fullCycle(h)
             answer = answer | bit(not heap.isLiveSlot(h, held & values.PAYLOAD), 1ULL)
             answer = answer | bit(datasnapshot.capturable(h, state, top, 2ULL) ~= 0ULL, 2ULL)
-            local pack = tables.create(h)
-            native.store64(native.pointer(roots), 0, values.TAG_OBJ | pack)
-            datasnapshot.describe(h, state, top, 2ULL, pack, IMAGE, native.pointer(0ULL))
-            local image = tables.get(pack, values.TAG_INTEGER | IMAGE)
+            local pack = coretables.create(h)
+            intrinsics.store64(intrinsics.pointer(roots), 0, values.TAG_OBJ | pack)
+            datasnapshot.describe(h, state, top, 2ULL, pack, IMAGE, intrinsics.pointer(0ULL))
+            local image = coretables.get(pack, values.TAG_INTEGER | IMAGE)
             local mark = markOf(top)
             if how == 0ULL then
                 answer = answer | bit(datasnapshot.check(image, 2ULL) ~= 0ULL, 4ULL)
-                local second = native.pointer(stateWithStacks(a))
-                local secondData = native.load64(second, native.fieldOffset<frames.State>("data"))
-                local again = native.pointer(began(a, second))
+                local second = intrinsics.pointer(stateWithStacks(a))
+                local secondData = intrinsics.load64(second, intrinsics.fieldOffset<frames.State>("data"))
+                local again = intrinsics.pointer(began(a, second))
                 local rebuilt = callFor(second, again, datamarks.RESULT_HEAP)
-                native.store64(native.pointer(roots), 16, threadOver(h, secondData))
+                intrinsics.store64(intrinsics.pointer(roots), 16, threadOver(h, secondData))
                 answer = answer
-                    | bit(datasnapshot.restore(h, second, rebuilt, 2ULL, image, native.pointer(0ULL)) ~= 0ULL, 8ULL)
-                local copy = native.load64(window(rebuilt), 24)
+                    | bit(datasnapshot.restore(h, second, rebuilt, 2ULL, image, intrinsics.pointer(0ULL)) ~= 0ULL, 8ULL)
+                local copy = intrinsics.load64(window(rebuilt), 24)
                 answer = answer | bit(not on(second, datastacks.VALUES, copy) or field(copy, 0ULL) ~= held, 16ULL)
                 answer = answer | bit(field(copy, 2ULL) ~= NUMBER or field(copy, 3ULL) ~= values.TAG_OBJ | 48ULL, 32ULL)
                 local array = field(copy, 1ULL)
-                local element = dataarrays.element(second, array, 2ULL)
+                local element = dataarrayaccess.element(second, array, 2ULL)
                 answer = answer | bit(not on(second, datastacks.OTHER, array) or element == 0ULL, 64ULL)
                 if element ~= 0ULL then
-                    answer = answer | bit(native.load64(native.pointer(element), 0) ~= values.FALSE, 128ULL)
+                    answer = answer | bit(intrinsics.load64(intrinsics.pointer(element), 0) ~= values.FALSE, 128ULL)
                 end
                 answer = answer | bit(markOf(rebuilt) ~= mark, 256ULL)
-                answer = answer | bit(frames.returnScalar(second, native.pointer(rebuilt), values.NIL) ~= 1ULL, 512ULL)
+                answer = answer
+                    | bit(frames.returnScalar(second, intrinsics.pointer(rebuilt), values.NIL) ~= 1ULL, 512ULL)
                 answer = answer | bit(cursor(second, datastacks.OTHER) ~= base(second, datastacks.OTHER), 1024ULL)
                 datastacks.releaseDataStacks(secondData)
             else
@@ -1137,7 +1174,7 @@ export function twoStacks(how: uint64): uint64
                     wrong = mark ~ (MARK_OWN << 3ULL)
                 end
                 local word = values.TAG_INTEGER | (IMAGE_MARKS + 1ULL)
-                tables.set(h, image & values.PAYLOAD, word, integers.make(h, wrong))
+                coretables.set(h, image & values.PAYLOAD, word, coreintegers.make(h, wrong))
                 answer = answer | bit(datasnapshot.check(image, 2ULL) ~= datasnapshot.BAD_MARK, 2048ULL)
             end
             datastacks.releaseDataStacks(data)

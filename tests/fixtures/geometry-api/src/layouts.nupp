@@ -1,9 +1,8 @@
 -- The layouts the Design proposes, read back with `types.layoutof`: fields in
 -- declaration order, no padding, no hidden fourth component on a three-float
 -- vector, and quaternion components in (x, y, z, w) order.
-
-const f32 = require("example.geometry.f32")
-const f64 = require("example.geometry.f64")
+import example.geometry.f32
+import example.geometry.f64
 
 local function expect(layout: any, size: integer, names: {string}, ctype: string, label: string)
     assert(layout.size == size, ("%s: want %d bytes, got %d"):format(label, size, layout.size))

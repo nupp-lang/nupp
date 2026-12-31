@@ -2,10 +2,10 @@
 -- callees' annotations removed and with their own and their callee's checked
 -- facts changed. They are in the interpreter's handler shape, and `later` is a
 -- leaf function of their module.
-const native = require("nupp.runtime.vm.intrinsics")
-const program = require("nupp.runtime.vm.program")
-const slots = require("nupp.runtime.vm.slots")
-const helpers = require("nupp.runtime.vm.refusalhelpers")
+import nupp.runtime.vm.program
+import nupp.runtime.vm.slots
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.vm.refusalhelpers
 
 local function later(pc: voidptr, context: voidptr, slot: uint64): uint64
     return slot
@@ -21,7 +21,7 @@ export function Load(
 ): uint64
     local a = program.readByte(pc, 1)
     slots.writeIntegerBits(frame, ints, a, program.readWord(pc, 8))
-    return native.dispatch(native.offset(pc, 16), regs, ints, floats, context, frame)
+    return intrinsics.dispatch(intrinsics.offset(pc, 16), regs, ints, floats, context, frame)
 end
 
 export function Note(
@@ -33,8 +33,8 @@ export function Note(
     frame: voidptr
 ): uint64
     local a = program.readByte(pc, 1)
-    helpers.note(context, a)
-    return native.dispatch(native.offset(pc, 16), regs, ints, floats, context, frame)
+    refusalhelpers.note(context, a)
+    return intrinsics.dispatch(intrinsics.offset(pc, 16), regs, ints, floats, context, frame)
 end
 
 export function Transfer(
@@ -47,5 +47,5 @@ export function Transfer(
 ): uint64
     local a = program.readByte(pc, 1)
     slots.writeIntegerBits(frame, ints, a, later(pc, context, program.readWord(pc, 8)))
-    return native.dispatch(native.offset(pc, 16), regs, ints, floats, context, frame)
+    return intrinsics.dispatch(intrinsics.offset(pc, 16), regs, ints, floats, context, frame)
 end

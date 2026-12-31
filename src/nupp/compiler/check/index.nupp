@@ -9,38 +9,36 @@ contract that says indexing means something else entirely.
 The safe forms `a?.b` and `a?.[k]` differ only in what a nil receiver means -- an
 answer of nil rather than a diagnostic -- so they are the same handler.
 ]]
-
-const moduleaccess = require("nupp.compiler.check.moduleaccess")
-
-local apiidentity = require("nupp.compiler.apiidentity")
-local T = require("nupp.compiler.types")
-local relations = require("nupp.compiler.types.relations")
-local generics = require("nupp.compiler.types.generics")
-local cst = require("nupp.compiler.syntax.cst")
-local state = require("nupp.compiler.check.state")
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
-local F = require("nupp.compiler.syntax.syntaxfields")
-local scalarIntrinsics = require("nupp.compiler.scalarintrinsics")
-local fixedWidth = require("nupp.compiler.types.fixedwidth")
-local native = require("nupp.compiler.native")
-local indexedViews = require("nupp.compiler.types.indexedviews")
-local members = require("nupp.compiler.types.members")
-local builtinExtensions = require("nupp.compiler.builtinextensions")
-local standardSurface = require("nupp.compiler.standardsurface")
-local narrowing = require("nupp.compiler.types.narrowing")
-local editioncolumns = require("nupp.compiler.check.editioncolumns")
-local editionindex = require("nupp.compiler.check.editionindex")
-local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
-local repeated = require("nupp.compiler.check.repeated")
-local structvalues = require("nupp.compiler.check.structvalues")
-local imports = require("nupp.compiler.check.imports")
+import nupp.compiler.check.moduleaccess
+import nupp.compiler.apiidentity
+import nupp.compiler.types.relations
+import nupp.compiler.types.generics
+import nupp.compiler.syntax.cst
+import nupp.compiler.check.state
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.native
+import nupp.compiler.types.members
+import nupp.compiler.types.narrowing
+import nupp.compiler.check.editioncolumns
+import nupp.compiler.check.editionindex
+import nupp.compiler.check.protocolrewrite
+import nupp.compiler.check.repeated
+import nupp.compiler.check.structvalues
+import nupp.compiler.check.imports
+import nupp.compiler.types
+import nupp.compiler.syntax.syntaxfields
+import nupp.compiler.scalarintrinsics
+import nupp.compiler.types.fixedwidth
+import nupp.compiler.types.indexedviews
+import nupp.compiler.builtinextensions
+import nupp.compiler.standardsurface
 
 local isA = relations.isA
-local rawType = T.unwrapOwnership
+local rawType = types.unwrapOwnership
 local subtract = narrowing.subtract
 
 --- A type, as nupp.compiler.types builds them.
-local type Type = T.Type
+local type Type = types.Type
 
 ----------------------------------------------------------------------------
 -- Compiler-only namespaces
@@ -59,7 +57,7 @@ local type Node = cst.Node
 
 --- Whether a projected value belongs exclusively to the compile-time evaluator.
 local function compilerOnlyValue(t: Type): boolean
-    if t == T.type_ or t == T.typepack or t == T.functionConst or t.tag == "typeHandle" then
+    if t == types.type_ or t == types.typepack or t == types.functionConst or t.tag == "typeHandle" then
         return true
     end
     if t.tag == "func" then
@@ -102,7 +100,7 @@ export function install(c: state.Checker): state.ExprHandlers
         local parts = {}
         local names = {}
         local current = node
-        while current and F.DotIndex.is(c.view, current) do
+        while current and syntaxfields.DotIndex.is(c.view, current) do
             if not current.name then
                 return nil, nil
             end
@@ -110,7 +108,7 @@ export function install(c: state.Checker): state.ExprHandlers
             table.insert(names, 1, current.name)
             current = current.obj
         end
-        if not current or not F.NameExpr.is(c.view, current) or not current.token then
+        if not current or not syntaxfields.NameExpr.is(c.view, current) or not current.token then
             return nil, nil
         end
         table.insert(parts, 1, current.token.text)
@@ -145,7 +143,11 @@ export function install(c: state.Checker): state.ExprHandlers
     end
 
     local function qualifiedModule(node): Type?
-        if not F.DotIndex.is(c.view, node) or node.writeContext or not c.env or not c.env.ensureProjectIndex then
+        if not syntaxfields.DotIndex.is(c.view, node)
+            or node.writeContext
+            or not c.env
+            or not c.env.ensureProjectIndex
+        then
             return nil
         end
         local written, root, nameTokens = dottedPath(node)
@@ -199,10 +201,10 @@ export function install(c: state.Checker): state.ExprHandlers
                         syntaxview.read(c.view, node, "name") or node,
                         ("module %q has no exported member %q"):format(candidate, suffix[1])
                     )
-                    return T.any
+                    return types.any
                 end
                 if moduleaccess.refuse(c, candidate, syntaxview.read(c.view, node, "name") or node) then
-                    return T.any
+                    return types.any
                 end
                 local moduleType = c.env.resolveModule and c.env.resolveModule(c.env, candidate) or nil
                 if not moduleType then
@@ -215,7 +217,7 @@ export function install(c: state.Checker): state.ExprHandlers
                     if not resolved and memberIndex == 1 and c.env.exportedNominal then
                         local nominal, declared = c.env.exportedNominal(c.env, candidate, memberName)
                         if nominal and nominal.tag == "nominal" then
-                            resolved = T.typeObject(nominal)
+                            resolved = types.typeObject(nominal)
                             definition = declared
                         end
                     end
@@ -225,7 +227,7 @@ export function install(c: state.Checker): state.ExprHandlers
                             syntaxview.read(c.view, node, "name") or node,
                             ("module %q has no exported member %q"):format(candidate, memberName)
                         )
-                        return T.any
+                        return types.any
                     end
                 end
                 -- Selecting a module through a qualified path is how a program reaches
@@ -236,7 +238,7 @@ export function install(c: state.Checker): state.ExprHandlers
                     and (
                         suffix[1]
                         and (
-                            standardSurface.requireMember(
+                            standardsurface.requireMember(
                                 c,
                                 candidate,
                                 suffix[1],
@@ -244,7 +246,7 @@ export function install(c: state.Checker): state.ExprHandlers
                             )
                             or native.forModuleMember(candidate, suffix[1])
                         )
-                        or standardSurface.requireModule(c, candidate, syntaxview.read(c.view, node, "name") or node)
+                        or standardsurface.requireModule(c, candidate, syntaxview.read(c.view, node, "name") or node)
                         or native.forModule(candidate)
                     )
                     or nil
@@ -351,13 +353,13 @@ export function install(c: state.Checker): state.ExprHandlers
             c.own.capabilityFacts(node).roots = roots
         end
 
-        return T.borrowed(t)
+        return types.borrowed(t)
     end
 
     --- Resolves a SoA column to its typed span and records the borrow from the row
     --- view. Dot access reaches this only after real view members have failed;
     --- bracket access calls it first for a literal string.
-    local function soaColumn(node: any, target: any, descriptor: indexedViews.Descriptor, name: string, at: any): Type
+    local function soaColumn(node: any, target: any, descriptor: indexedviews.Descriptor, name: string, at: any): Type
         local element = rawType(descriptor.element)
         local ordinal = nil
         if element.tag == "nominal" then
@@ -369,10 +371,10 @@ export function install(c: state.Checker): state.ExprHandlers
             end
         end
         if not ordinal then
-            c.diag("NUPP2403", at or node, ("%s has no stored SoA field %q"):format(T.tostring(element), name))
-            return T.any
+            c.diag("NUPP2403", at or node, ("%s has no stored SoA field %q"):format(types.tostring(element), name))
+            return types.any
         end
-        local nominalElement = element as T.Nominal
+        local nominalElement = element as types.Nominal
 
         local fieldType = c.fieldType(element, name)
         local exports = c.env and c.env.resolveModuleExports and c.env.resolveModuleExports(c.env, "nupp.mem.span")
@@ -385,7 +387,7 @@ export function install(c: state.Checker): state.ExprHandlers
             map[exported.typeParams[1]] = fieldType
         end
         if exported and exported.constParams and exported.constParams[1] then
-            map[exported.constParams[1]] = T.constLiteral("string", "packed")
+            map[exported.constParams[1]] = types.constLiteral("string", "packed")
         end
         if exported and exported.tag == "genericAlias" and exported.typeParams[1] then
             projected = generics.materialize(exported.body, map)
@@ -393,7 +395,7 @@ export function install(c: state.Checker): state.ExprHandlers
             projected = generics.instantiate(exported, map)
         end
         if not projected then
-            return T.any
+            return types.any
         end
 
         node.soaFieldProjection = {name = name, ordinal = ordinal, writable = descriptor.writable,}
@@ -415,7 +417,7 @@ export function install(c: state.Checker): state.ExprHandlers
         entry = c.ownershipState(entry)
         local entryFacts = entry and c.own.capabilityFacts(entry, nil, false) or nil
         local regionRoot, regionPath = c.regionOf(target)
-        regionPath = T.regionField(regionPath, name)
+        regionPath = types.regionField(regionPath, name)
         local roots = entry and {entry} or c.own.provenanceOwners(target)
         local base = entry or c.own.pathBase(target)
         if descriptor.writable and #roots == 0 then
@@ -453,7 +455,7 @@ export function install(c: state.Checker): state.ExprHandlers
     --- The type of a field. A call it is read from is checked once.
     local function fieldOf(node: cst.DotIndex | cst.SafeIndex): Type
         local target = syntaxview.field(c.view, node, "obj")
-        if not target or not syntaxview.field(c.view, node, "name") or not F.Call.is(c.view, target) then
+        if not target or not syntaxview.field(c.view, node, "name") or not syntaxfields.Call.is(c.view, target) then
             return fieldValue(node)
         end
         c.infer(target)
@@ -468,7 +470,7 @@ export function install(c: state.Checker): state.ExprHandlers
         local member = syntaxview.field(c.view, node, "name")
         local target = syntaxview.field(c.view, node, "obj")
         if not member or not target then
-            return T.any
+            return types.any
         end
         local memberName = member.text
         node.fixedWidthUntrusted = nil
@@ -480,7 +482,7 @@ export function install(c: state.Checker): state.ExprHandlers
             )
         then
             c.diag("NUPP2402", node, "types.layoutof must be called directly with a struct type")
-            return T.any
+            return types.any
         end
         local namespace, intrinsicMember = nil, nil
         if identity then
@@ -496,10 +498,10 @@ export function install(c: state.Checker): state.ExprHandlers
             namespace, intrinsicMember = "own", "manage"
         end
         local runtimeModule = (target as any).requiredModule
-        if F.NameExpr.is(c.view, target) and F.NameExpr.token(c.view, target) then
-            local holder = c.lookupEntry(F.NameExpr.token(c.view, target).text)
+        if syntaxfields.NameExpr.is(c.view, target) and syntaxfields.NameExpr.token(c.view, target) then
+            local holder = c.lookupEntry(syntaxfields.NameExpr.token(c.view, target).text)
             runtimeModule = holder and holder.requiredModule or runtimeModule
-        elseif F.Call.is(c.view, target) then
+        elseif syntaxfields.Call.is(c.view, target) then
             c.infer(target)
             runtimeModule = (target as any).requiredModule
         end
@@ -535,7 +537,7 @@ export function install(c: state.Checker): state.ExprHandlers
                         member,
                         ("compiler-only member %q is available only inside comptime"):format(memberName)
                     )
-                    return T.any
+                    return types.any
                 end
                 local dynamicNode: any = node
                 dynamicNode.namespacePath = apiidentity.sourceExpression(c, node)
@@ -550,16 +552,16 @@ export function install(c: state.Checker): state.ExprHandlers
         if kind == "dotIndex"
             and not node.writeContext
             and memberName == "Pool"
-            and F.NameExpr.is(c.view, target)
-            and F.NameExpr.token(c.view, target)
-            and F.NameExpr.token(c.view, target).text == "table"
+            and syntaxfields.NameExpr.is(c.view, target)
+            and syntaxfields.NameExpr.token(c.view, target)
+            and syntaxfields.NameExpr.token(c.view, target).text == "table"
         then
             local entry = c.lookupEntry("table")
             local builtin = c.env and c.env.globals and c.env.globals.table
             if entry
                 and builtin
                 and entry.definition == builtin.definition
-                and builtinExtensions.implementation(c.env, "table") == "nupp.runtime.standardtable"
+                and builtinextensions.implementation(c.env, "table") == "nupp.runtime.standardtable"
             then
                 target.skipBuiltinExtension = true
                 c.infer(target)
@@ -577,7 +579,7 @@ export function install(c: state.Checker): state.ExprHandlers
                             c.recordEffect("runtime.structpool")
                         end
                     end
-                    local value = T.typeObject(declared)
+                    local value = types.typeObject(declared)
                     node.resolvedType = value
                     c.markToken(member, exports.typeDefs and exports.typeDefs.Pool, value, "record")
                     return value
@@ -590,8 +592,8 @@ export function install(c: state.Checker): state.ExprHandlers
         end
         -- the name it is dotted off, when the object is a plain name
         local holderName = ""
-        if F.NameExpr.is(c.view, target) then
-            local holderTok = F.NameExpr.token(c.view, target)
+        if syntaxfields.NameExpr.is(c.view, target) then
+            local holderTok = syntaxfields.NameExpr.token(c.view, target)
             holderName = holderTok and holderTok.text or ""
         end
         if kind == "dotIndex" and not node.writeContext then
@@ -684,14 +686,14 @@ export function install(c: state.Checker): state.ExprHandlers
         end
         -- Ordinary builtin members need no extension module. Taking the whole
         -- table, or selecting a new member, initializes the shared table once.
-        if F.NameExpr.is(c.view, target)
-            and F.NameExpr.token(c.view, target)
-            and builtinExtensions.has(F.NameExpr.token(c.view, target).text)
+        if syntaxfields.NameExpr.is(c.view, target)
+            and syntaxfields.NameExpr.token(c.view, target)
+            and builtinextensions.has(syntaxfields.NameExpr.token(c.view, target).text)
         then
-            local root = F.NameExpr.token(c.view, target).text
-            if not builtinExtensions.member(root, memberName) then
+            local root = syntaxfields.NameExpr.token(c.view, target).text
+            if not builtinextensions.member(root, memberName) then
                 (target as any).skipBuiltinExtension = true
-            elseif builtinExtensions.ambient(root, memberName) then
+            elseif builtinextensions.ambient(root, memberName) then
                 (target as any).ambientBuiltinMember = true
             end
         end
@@ -699,10 +701,11 @@ export function install(c: state.Checker): state.ExprHandlers
         local intrinsicPath = c.pathKey(node)
         if intrinsicPath then
             local root = target
-            while root and (F.DotIndex.is(c.view, root) or F.SafeIndex.is(c.view, root)) do
+            while root and (syntaxfields.DotIndex.is(c.view, root) or syntaxfields.SafeIndex.is(c.view, root)) do
                 root = syntaxview.read(c.view, root, "obj")
             end
-            local token = root and F.NameExpr.is(c.view, root) and F.NameExpr.token(c.view, root) or nil
+            local token = root and syntaxfields.NameExpr.is(c.view, root) and syntaxfields.NameExpr.token(c.view, root)
+                or nil
             local builtin = token and c.env and c.env.globals and c.env.globals[token.text] or nil
             -- A local bound to a namespace path stands for that path, so
             -- `local i32 = math.i32` leaves `i32.andBits` the intrinsic it names.
@@ -724,15 +727,15 @@ export function install(c: state.Checker): state.ExprHandlers
                     node.qualifiedModule = "nupp.util.internal.pool"
                     node.qualifiedMembers = {"Pool"}
                 end
-                node.scalarIntrinsic = scalarIntrinsics.forPath(canonical)
+                node.scalarIntrinsic = scalarintrinsics.forPath(canonical)
             end
         end
         -- Keep the exact value identity beside the projection. Function types are
         -- intentionally not qualified with allocation/raising facts; a checked region
         -- can nevertheless ask for this one exported definition's sidecar entry.
-        local targetDefinition = F.NameExpr.is(c.view, target)
-            and F.NameExpr.token(c.view, target)
-            and F.NameExpr.token(c.view, target).definition
+        local targetDefinition = syntaxfields.NameExpr.is(c.view, target)
+            and syntaxfields.NameExpr.token(c.view, target)
+            and syntaxfields.NameExpr.token(c.view, target).definition
             or nil
         local parentExport = not node.writeContext
             and ((target as any).exactCallExport or targetDefinition and targetDefinition.exactCallExport)
@@ -751,9 +754,9 @@ export function install(c: state.Checker): state.ExprHandlers
             end
         end
         local ot = trackedObject
-        local base = kind == "safeIndex" and ot.tag == "union" and T.union(ot.members) or ot
+        local base = kind == "safeIndex" and ot.tag == "union" and types.union(ot.members) or ot
         base = rawType(base)
-        local indexedView = indexedViews.describe(base)
+        local indexedView = indexedviews.describe(base)
         if base.tag == "ptr" and not c.ownershipKind(trackedObject) then
             if c.unsafeDepth == 0 then
                 c.diag(
@@ -784,7 +787,7 @@ export function install(c: state.Checker): state.ExprHandlers
             then
                 -- The same value the declaring module bound, so a record arrives as the
                 -- metatable its table is rather than as an instance of it.
-                local held = t.declKind == "interface" and T.metatable(t) or T.typeObject(t)
+                local held = t.declKind == "interface" and types.metatable(t) or types.typeObject(t)
                 c.markToken(member, def, held, def and def.kind or "variable")
                 return held
             end
@@ -792,7 +795,7 @@ export function install(c: state.Checker): state.ExprHandlers
             return nil
         end
 
-        if base == T.any or base == T.table_ then
+        if base == types.any or base == types.table_ then
             local exported = exportedValue()
             if exported then
                 return exported
@@ -802,17 +805,17 @@ export function install(c: state.Checker): state.ExprHandlers
             -- about its metatable than `any` does. Either way the access may raise,
             -- which is what a `@noraise` region asks about.
             node.gradualIndex = true
-            return T.any
+            return types.any
         end
         -- safe navigation tolerates nil in the object
         if kind == "safeIndex" and base.tag == "union" then
             local nonnil = {}
             for _, m in ipairs(base.members) do
-                if m ~= T.nil_ then
+                if m ~= types.nil_ then
                     nonnil[#nonnil + 1] = m
                 end
             end
-            base = T.union(nonnil)
+            base = types.union(nonnil)
         end
         local writing = node.writeContext == true
         local ft, fieldDef, fieldDefs, instanceModule
@@ -826,9 +829,9 @@ export function install(c: state.Checker): state.ExprHandlers
                 and syntaxview.read(c.view, syntaxview.read(c.view, body, "params")[1], "name")
             if not ft
                 and receiver
-                and F.NameExpr.is(c.view, target)
-                and F.NameExpr.token(c.view, target)
-                and F.NameExpr.token(c.view, target).definition == receiver.definition
+                and syntaxfields.NameExpr.is(c.view, target)
+                and syntaxfields.NameExpr.token(c.view, target)
+                and syntaxfields.NameExpr.token(c.view, target).definition == receiver.definition
             then
                 -- Readonly describes the initialized instance. Only the actual
                 -- constructor receiver may initialize it; aliases, other objects,
@@ -868,7 +871,7 @@ export function install(c: state.Checker): state.ExprHandlers
                 -- The store copied the bytes in; the next read is a fresh reference
                 -- into this struct, not the value that was written.
                 node.postWriteType = false
-            elseif node.fixedWidthPhysicalStore and after and fixedWidth.isPhysical(after) then
+            elseif node.fixedWidthPhysicalStore and after and fixedwidth.isPhysical(after) then
                 -- The store converted the value to the slot's width, so what reads
                 -- back is the slot's loaded type: an int64 box, a wrapped byte.
                 node.postWriteType = c.fixedWidth.loaded(after)
@@ -878,7 +881,7 @@ export function install(c: state.Checker): state.ExprHandlers
             if after and physicalOwner.tag == "nominal" and physicalOwner.declKind == "struct" then
                 -- A struct written to a pointer field is stored as its address, so
                 -- the field holds a pointer afterwards whatever the value's type was.
-                local pointer = subtract(rawType(after), T.nil_)
+                local pointer = subtract(rawType(after), types.nil_)
                 if pointer.tag == "ptr" then
                     node.pointerStoreType = pointer
                 end
@@ -887,7 +890,7 @@ export function install(c: state.Checker): state.ExprHandlers
             ft, fieldDef, fieldDefs, instanceModule = c.fieldType(base, memberName)
         end
         local nominal = base.tag == "nominal" and base or nil
-        local declaration = nominal and (((nominal as T.Nominal).origin or nominal) as T.Nominal) or nil
+        local declaration = nominal and (((nominal as types.Nominal).origin or nominal) as types.Nominal) or nil
         if declaration
             and declaration.privateFields
             and declaration.privateFields[memberName]
@@ -899,7 +902,7 @@ export function install(c: state.Checker): state.ExprHandlers
                 member,
                 ("field %q is private to module %q"):format(memberName, declaration.moduleName or "?")
             )
-            return T.any
+            return types.any
         end
         if not fieldDef and not writing then
             if holderName == c.moduleLocal then
@@ -917,7 +920,7 @@ export function install(c: state.Checker): state.ExprHandlers
             end
         end
         if not fieldDef and not writing then
-            fieldDef = builtinExtensions.definition(c, target, memberName)
+            fieldDef = builtinextensions.definition(c, target, memberName)
         end
         if not ft then
             local opposite = writing and c.fieldType(base, memberName) or c.fieldWriteType(base, memberName)
@@ -932,7 +935,7 @@ export function install(c: state.Checker): state.ExprHandlers
                         or "read through a view that grants read access"
                     }
                 )
-                return T.any
+                return types.any
             end
             if indexedView and indexedView.adapter == "soa" and not writing then
                 return soaColumn(node, target, indexedView, memberName, member)
@@ -946,7 +949,7 @@ export function install(c: state.Checker): state.ExprHandlers
                 node.metamethodName = memberName
                 node.metamethodReceiver = base
                 c.markToken(member, nil, contract, "property")
-                local installed = kind == "safeIndex" and T.optional(contract) or contract
+                local installed = kind == "safeIndex" and types.optional(contract) or contract
                 node.resolvedType = installed
                 return installed
             elseif contract then
@@ -955,7 +958,7 @@ export function install(c: state.Checker): state.ExprHandlers
                 c.diag(
                     "NUPP2004",
                     member,
-                    ("%s is a metamethod of %s, not a field of one"):format(memberName, T.tostring(base)),
+                    ("%s is a metamethod of %s, not a field of one"):format(memberName, types.tostring(base)),
                     nil,
                     {
                         help = (
@@ -963,37 +966,37 @@ export function install(c: state.Checker): state.ExprHandlers
                         )
                     }
                 )
-                return T.any
+                return types.any
             end
             -- A metatable the receiver declared nothing for still has the two
             -- fields Lua itself reads: `__index` is a table to defer to or a function
             -- to run, `__newindex` the same for writes, and either may be absent.
             if base.tag == "metatable" and (memberName == "__index" or memberName == "__newindex") then
-                local handler = memberName == "__index" and T.func({T.any, T.any}, {T.any}, false)
-                    or T.func({T.any, T.any, T.any}, {}, false)
-                local installed = T.optional(T.union({T.table_, handler}))
+                local handler = memberName == "__index" and types.func({types.any, types.any}, {types.any}, false)
+                    or types.func({types.any, types.any, types.any}, {}, false)
+                local installed = types.optional(types.union({types.table_, handler}))
                 c.markToken(member, nil, installed, "property")
                 node.resolvedType = installed
                 return installed
             end
             if indexedView then
-                c.diag("NUPP2004", member, ("no field %q in %s"):format(memberName, T.tostring(base)), nil, {
+                c.diag("NUPP2004", member, ("no field %q in %s"):format(memberName, types.tostring(base)), nil, {
                     help = "use #view for length and view[index] for element access"
                 })
-                return T.any
+                return types.any
             end
             local contractName = writing and "__newindex" or "__index"
             local mm = c.metamethodOf(base, contractName)
             if mm then
-                local keyType = T.literal(memberName, T.string)
+                local keyType = types.literal(memberName, types.string)
                 node.indexObjectType = base
                 node.indexKeyType = keyType
                 node.usesIndexContract = true
                 if writing then
-                    return T.any
+                    return types.any
                 end
                 local out = c.applyContract(mm, {base, keyType}, {target, node}, node, contractName)
-                return kind == "safeIndex" and T.optional(out) or out
+                return kind == "safeIndex" and types.optional(out) or out
             end
             local exported = exportedValue()
             if exported then
@@ -1007,12 +1010,12 @@ export function install(c: state.Checker): state.ExprHandlers
             if not fixes and contracted then
                 fixes = c.edits.spellingFix(member, c.metamethodNames(base))
             end
-            c.diag("NUPP2004", member, ("no field %q in %s"):format(memberName, T.tostring(base)), fixes, {
+            c.diag("NUPP2004", member, ("no field %q in %s"):format(memberName, types.tostring(base)), fixes, {
                 help = fixes
                 and (contracted and "use the suggested contract spelling" or "use the suggested field spelling")
                 or "check the receiver type and available fields"
             })
-            return T.any
+            return types.any
         end
         -- An interface's logical field may be supplied by its __index handler.
         -- Stored record fields need no fallback. A handler for another key type
@@ -1023,7 +1026,7 @@ export function install(c: state.Checker): state.ExprHandlers
             and c.metamethodOf(base, "__index")
             or nil
         if readContract and readContract.tag == "func" and readContract.params[2] then
-            local fieldKey = T.literal(memberName, T.string)
+            local fieldKey = types.literal(memberName, types.string)
             if isA(fieldKey, readContract.params[2]) then
                 c.applyContract(readContract, {base, fieldKey}, {target, node}, node, "__index")
             end
@@ -1061,10 +1064,10 @@ export function install(c: state.Checker): state.ExprHandlers
         local featureFields = effects and (effects[base] or staticOwner and effects[staticOwner]) or nil
         local effect = featureFields and featureFields[memberName]
             or native.forNominalMember(staticOwner or base, memberName)
-        if not effect and F.NameExpr.is(c.view, target) and F.NameExpr.token(c.view, target) then
-            local holder = c.lookupEntry(F.NameExpr.token(c.view, target).text)
+        if not effect and syntaxfields.NameExpr.is(c.view, target) and syntaxfields.NameExpr.token(c.view, target) then
+            local holder = c.lookupEntry(syntaxfields.NameExpr.token(c.view, target).text)
             if holder and holder.requiredModule and not apiidentity.isOwn(c, holder.requiredModule, memberName) then
-                effect = standardSurface.requireMember(c, holder.requiredModule, memberName, member)
+                effect = standardsurface.requireMember(c, holder.requiredModule, memberName, member)
                     or native.forModuleMember(holder.requiredModule, memberName)
             end
         end
@@ -1072,7 +1075,8 @@ export function install(c: state.Checker): state.ExprHandlers
             (node as any).compilerFeatureEffect = effect
             c.recordEffect(effect)
         end
-        local ownerState = F.NameExpr.is(c.view, target) and c.ownershipState((c.ownershipEntry(target))) or nil
+        local ownerState = syntaxfields.NameExpr.is(c.view, target) and c.ownershipState((c.ownershipEntry(target)))
+            or nil
         if ownerState and ownerState.movedFields and ownerState.movedFields[memberName] and not node.writeContext then
             c.diag("NUPP2601", node, ("owned field %q was moved and has not been reinitialized"):format(memberName))
             node.ownershipUseReported = true
@@ -1084,7 +1088,7 @@ export function install(c: state.Checker): state.ExprHandlers
                     exact[#exact + 1] = cleanup.cleanup
                 end
             end
-            ft = T.affine(rawType(ft), exact)
+            ft = types.affine(rawType(ft), exact)
         end
         if not writing
             and (compilerOnlyValue(ft) or fieldDef and fieldDef.comptimeOnly)
@@ -1092,11 +1096,11 @@ export function install(c: state.Checker): state.ExprHandlers
             and (c.comptimeFunctionDepth or 0) == 0
         then
             c.diag("NUPP2421", member, ("compiler-only member %q is available only inside comptime"):format(memberName))
-            return T.any
+            return types.any
         end
         c.markToken(member, fieldDef, ft, "property")
         member.additionalDefinitions = fieldDefs
-        local out = kind == "safeIndex" and T.optional(ft) or ft
+        local out = kind == "safeIndex" and types.optional(ft) or ft
         if not writing and aggregateValue(base) then
             out = referenceRead(node, target, out)
         end
@@ -1132,7 +1136,7 @@ export function install(c: state.Checker): state.ExprHandlers
             if access.adapter == "soa" and ordinal then
                 node.soaField = {name = memberName, ordinal = ordinal, writable = access.writable, element = element,}
                 member.soaColumn = {
-                    identity = (element as T.Nominal).name .. "." .. memberName,
+                    identity = (element as types.Nominal).name .. "." .. memberName,
                     ordinal = ordinal,
                     access = access.writable and "read-write" or "read-only",
                 }
@@ -1146,14 +1150,14 @@ export function install(c: state.Checker): state.ExprHandlers
         elseif base.tag == "ptr" or aggregateValue(base) then
             c.own.checkSourceLoanAccess(target, node, writing)
         end
-        if not writing and fixedWidth.isTracked(out) then
+        if not writing and fixedwidth.isTracked(out) then
             if not (base.tag == "nominal" and base.declKind == "record") or target.fixedWidthTrusted == true then
                 c.fixedWidth.mark(node, out)
             else
                 node.fixedWidthUntrusted = true
             end
         end
-        if not writing and fixedWidth.requiresTrust(out) and target.fixedWidthTrusted == true then
+        if not writing and fixedwidth.requiresTrust(out) and target.fixedWidthTrusted == true then
             c.fixedWidth.trust(node, out)
         end
         node.immutablePath = kind == "dotIndex"
@@ -1178,16 +1182,19 @@ export function install(c: state.Checker): state.ExprHandlers
 
     handlers.dotIndex = function(node: cst.DotIndex | cst.SafeIndex): Type
         local out = resolvedField(node)
-        if not F.DotIndex.is(c.view, node) or node.writeContext or out.tag ~= "func" then
+        if not syntaxfields.DotIndex.is(c.view, node) or node.writeContext or out.tag ~= "func" then
             return out
         end
         local target = syntaxview.field(c.view, node, "obj")
-        local holderTok = target and F.NameExpr.is(c.view, target) and F.NameExpr.token(c.view, target) or nil
+        local holderTok = target
+            and syntaxfields.NameExpr.is(c.view, target)
+            and syntaxfields.NameExpr.token(c.view, target)
+            or nil
         if not moduleHolder(holderTok and holderTok.text or "") then
             return out
         end
 
-        return T.withSendable(out)
+        return types.withSendable(out)
     end
 
     handlers.safeIndex = resolvedField
@@ -1203,11 +1210,11 @@ export function install(c: state.Checker): state.ExprHandlers
     handlers.bracketIndex = function(node: cst.BracketIndex | cst.SafeBracket): Type
         local target, key = syntaxview.field(c.view, node, "obj"), syntaxview.field(c.view, node, "expr")
         if not target then
-            return T.any
+            return types.any
         end
         local held, moves = repeated.first(c, target)
         if not key then
-            return T.any
+            return types.any
         end
         local rewritten = protocolrewrite.read(c, node, held)
         local out = repeated.keeping(c, {target}, function(): Type
@@ -1231,7 +1238,7 @@ export function install(c: state.Checker): state.ExprHandlers
         local kind = syntaxview.kind(c.view, node)
         local target, key = syntaxview.field(c.view, node, "obj"), syntaxview.field(c.view, node, "expr")
         if not target or not key then
-            return T.any
+            return types.any
         end
         local trackedObject = c.infer(target)
 
@@ -1240,11 +1247,11 @@ export function install(c: state.Checker): state.ExprHandlers
         if kind == "safeBracket" and ot.tag == "union" then
             local nonnil = {}
             for _, m in ipairs(ot.members) do
-                if m ~= T.nil_ then
+                if m ~= types.nil_ then
                     nonnil[#nonnil + 1] = m
                 end
             end
-            ot = rawType(T.union(nonnil))
+            ot = rawType(types.union(nonnil))
         end
         local writing = node.writeContext == true
         if ot.tag == "const" then
@@ -1259,13 +1266,13 @@ export function install(c: state.Checker): state.ExprHandlers
             key = syntaxview.field(c.view, node, "expr") as cst.Node
         end
         local it = c.infer(key)
-        local view = indexedViews.describe(ot)
-        if indexedViews.unknownLayout(ot) then
+        local view = indexedviews.describe(ot)
+        if indexedviews.unknownLayout(ot) then
             c.diag("NUPP2403", node, "indexed spans require a concrete packed or columnar layout")
-            return T.any
+            return types.any
         end
         if view then
-            local literalName = F.StringLit.is(c.view, key)
+            local literalName = syntaxfields.StringLit.is(c.view, key)
                 and it.tag == "literal"
                 and type(it.constant) == "string"
                 and it.constant
@@ -1275,17 +1282,17 @@ export function install(c: state.Checker): state.ExprHandlers
                     c.diag("NUPP2009", node, "an SoA column projection is not assignable", nil, {
                         help = "index the projected column to read or write one element"
                     })
-                    return T.any
+                    return types.any
                 end
                 return soaColumn(node, target, view, literalName as string, key)
-            elseif view.adapter == "soa" and isA(it, T.string) then
+            elseif view.adapter == "soa" and isA(it, types.string) then
                 c.diag("NUPP2403", key, "SoA field projection requires a string literal", nil, {
                     help = "name one stored struct field so the compiler can select its typed column"
                 })
-                return T.any
+                return types.any
             end
-            if not (it == T.any or isA(it, T.integer)) then
-                c.diag("NUPP2004", key, ("indexed view index must be integer, got %s"):format(T.tostring(it)))
+            if not (it == types.any or isA(it, types.integer)) then
+                c.diag("NUPP2004", key, ("indexed view index must be integer, got %s"):format(types.tostring(it)))
             end
             if writing and not view.writable then
                 c.diag("NUPP2009", node, "shared indexed views are read-only", nil, {
@@ -1296,13 +1303,13 @@ export function install(c: state.Checker): state.ExprHandlers
             elseif view.adapter == "span" then
                 c.own.checkSourceLoanAccess(target, node, false)
             end
-            local receiverDefinition = F.NameExpr.is(c.view, target)
-                and F.NameExpr.token(c.view, target)
-                and F.NameExpr.token(c.view, target).definition
+            local receiverDefinition = syntaxfields.NameExpr.is(c.view, target)
+                and syntaxfields.NameExpr.token(c.view, target)
+                and syntaxfields.NameExpr.token(c.view, target).definition
                 or nil
-            local indexDefinition = F.NameExpr.is(c.view, key)
-                and F.NameExpr.token(c.view, key)
-                and F.NameExpr.token(c.view, key).definition
+            local indexDefinition = syntaxfields.NameExpr.is(c.view, key)
+                and syntaxfields.NameExpr.token(c.view, key)
+                and syntaxfields.NameExpr.token(c.view, key).definition
                 or nil
             node.indexedAccess = {
                 adapter = view.adapter,
@@ -1322,7 +1329,7 @@ export function install(c: state.Checker): state.ExprHandlers
             node.containerTag = view.adapter
             node.fixedWidthPhysicalStore = writing
             local result = not writing and c.fixedWidth.loaded(view.element) or view.element
-            if not writing and fixedWidth.isTracked(result) then
+            if not writing and fixedwidth.isTracked(result) then
                 c.fixedWidth.markLoaded(node, view.element)
                 c.fixedWidth.trust(node, result)
             end
@@ -1366,11 +1373,11 @@ export function install(c: state.Checker): state.ExprHandlers
                 node.unsafeOwnershipOperation = "unchecked C memory indexing"
             end
         end
-        if ot == T.any or ot == T.table_ then
+        if ot == types.any or ot == types.table_ then
             -- The same as a dotted read or write of a gradual value: an `__index` or
             -- `__newindex` may run, or the value may not be indexable at all.
             (node as any).gradualIndex = true
-            return T.any
+            return types.any
         end
         -- remembered for the assignment rule: only a real container may have an entry
         -- removed by writing nil
@@ -1384,27 +1391,27 @@ export function install(c: state.Checker): state.ExprHandlers
             local validOuts = true
             for _, m in ipairs(ot.members) do
                 local mt = rawType(m)
-                if mt == T.any or mt == T.table_ then
-                    outs[#outs + 1] = T.any
+                if mt == types.any or mt == types.table_ then
+                    outs[#outs + 1] = types.any
                 elseif mt.tag == "array" or mt.tag == "carray" then
                     outs[#outs + 1] = mt.tag == "carray" and not writing and c.fixedWidth.loaded(mt.elem) or mt.elem
                 elseif mt.tag == "map" then
                     if writing and mt.writeValue then
                         outs[#outs + 1] = mt.writeValue
                     elseif not writing and mt.readable then
-                        outs[#outs + 1] = T.optional(mt.value)
+                        outs[#outs + 1] = types.optional(mt.value)
                     else
                         validOuts = false
                         break
                     end
                 elseif mt.tag == "tuple" then
-                    outs[#outs + 1] = T.union(mt.elems)
+                    outs[#outs + 1] = types.union(mt.elems)
                 elseif mt.tag == "nominal" and mt.arrayOf then
                     outs[#outs + 1] = mt.arrayOf
                 elseif (mt.tag == "shape" or mt.tag == "nominal") and writing and mt.indexWriteValue then
                     outs[#outs + 1] = mt.indexWriteValue
                 elseif (mt.tag == "shape" or mt.tag == "nominal") and not writing and mt.indexReadValue then
-                    outs[#outs + 1] = T.optional(mt.indexReadValue)
+                    outs[#outs + 1] = types.optional(mt.indexReadValue)
                 else
                     validOuts = false
                     break
@@ -1417,12 +1424,12 @@ export function install(c: state.Checker): state.ExprHandlers
                     if not accepted or isA(candidate, accepted) then
                         accepted = candidate
                     elseif not isA(accepted, candidate) then
-                        accepted = T.never
+                        accepted = types.never
                     end
                 end
-                return accepted or T.never
+                return accepted or types.never
             elseif validOuts then
-                return T.union(outs)
+                return types.union(outs)
             end
         end
         if ot.tag == "intersection" then
@@ -1431,16 +1438,16 @@ export function install(c: state.Checker): state.ExprHandlers
                 local mt = rawType(member)
                 local keyType, valueType, optional = nil, nil, false
                 if mt.tag == "array" or mt.tag == "carray" then
-                    keyType = T.integer
+                    keyType = types.integer
                     valueType = mt.tag == "carray" and not writing and c.fixedWidth.loaded(mt.elem) or mt.elem
                 elseif mt.tag == "tuple" then
-                    keyType, valueType = T.integer, T.union(mt.elems)
+                    keyType, valueType = types.integer, types.union(mt.elems)
                 elseif mt.tag == "map" then
                     keyType = writing and mt.writeKey or (mt.readable and mt.key or nil)
                     valueType = writing and mt.writeValue or (mt.readable and mt.value or nil)
                     optional = not writing
                 elseif mt.tag == "nominal" and mt.arrayOf then
-                    keyType, valueType = T.integer, mt.arrayOf
+                    keyType, valueType = types.integer, mt.arrayOf
                 elseif mt.tag == "shape" or mt.tag == "nominal" then
                     keyType = writing and mt.indexWriteKey or mt.indexReadKey
                     valueType = writing and mt.indexWriteValue or mt.indexReadValue
@@ -1449,27 +1456,27 @@ export function install(c: state.Checker): state.ExprHandlers
                 if keyType and valueType then
                     sawCapability = true
                     if isA(it, keyType) then
-                        outs[#outs + 1] = optional and T.optional(valueType) or valueType
+                        outs[#outs + 1] = optional and types.optional(valueType) or valueType
                     end
                 end
             end
             if #outs > 0 then
                 if writing then
                     node.postWriteType = false
-                    return T.union(outs)
+                    return types.union(outs)
                 end
-                return T.intersection(outs)
+                return types.intersection(outs)
             elseif sawCapability then
-                c.diag("NUPP2004", key, ("no intersection indexer accepts %s"):format(T.tostring(it)))
-                return T.any
+                c.diag("NUPP2004", key, ("no intersection indexer accepts %s"):format(types.tostring(it)))
+                return types.any
             end
         end
         if ot.tag == "ptr" then
             -- The unsafe gate above is what admits this; what is left is the element
             -- the pointer names, loaded or stored the way a C array slot is.
             c.own.checkSourceLoanAccess(target, node, writing)
-            if not (it == T.any or isA(it, T.number) or isA(it, T.int64) or isA(it, T.uint64)) then
-                c.diag("NUPP2004", key, ("pointer index must be numeric, got %s"):format(T.tostring(it)))
+            if not (it == types.any or isA(it, types.number) or isA(it, types.int64) or isA(it, types.uint64)) then
+                c.diag("NUPP2004", key, ("pointer index must be numeric, got %s"):format(types.tostring(it)))
             end
             local elem = ot.elem
             local readOnly = false
@@ -1479,12 +1486,12 @@ export function install(c: state.Checker): state.ExprHandlers
             if writing then
                 if readOnly then
                     c.diag("NUPP2009", node, "cannot write through a const pointer")
-                    return T.any
+                    return types.any
                 end
                 node.fixedWidthPhysicalStore = true
                 if aggregateValue(elem) then
                     node.postWriteType = false
-                elseif fixedWidth.isPhysical(elem) then
+                elseif fixedwidth.isPhysical(elem) then
                     node.postWriteType = c.fixedWidth.loaded(elem)
                 end
                 return elem
@@ -1499,19 +1506,19 @@ export function install(c: state.Checker): state.ExprHandlers
             -- numeric, not strictly integer: `integer` here is advisory, and ordinary
             -- arithmetic on an index yields `number`; a 64-bit box indexes as well,
             -- since native code counts in them
-            if not (it == T.any or isA(it, T.number) or isA(it, T.int64) or isA(it, T.uint64)) then
-                c.diag("NUPP2004", key, ("carray index must be numeric, got %s"):format(T.tostring(it)))
+            if not (it == types.any or isA(it, types.number) or isA(it, types.int64) or isA(it, types.uint64)) then
+                c.diag("NUPP2004", key, ("carray index must be numeric, got %s"):format(types.tostring(it)))
             end
             -- zero-based, and always present: no optional here
             if writing then
                 if ot.elem.tag == "const" then
                     c.diag("NUPP2009", node, "cannot write through a const C array")
-                    return T.any
+                    return types.any
                 end
                 node.fixedWidthPhysicalStore = true
                 if aggregateValue(ot.elem) then
                     node.postWriteType = false
-                elseif fixedWidth.isPhysical(ot.elem) then
+                elseif fixedwidth.isPhysical(ot.elem) then
                     node.postWriteType = c.fixedWidth.loaded(ot.elem)
                 end
                 return ot.elem
@@ -1521,13 +1528,13 @@ export function install(c: state.Checker): state.ExprHandlers
             return referenceRead(node, target, loaded)
         end
         if ot.tag == "nominal" and ot.arrayOf then
-            if not (it == T.any or isA(it, T.integer)) then
-                c.diag("NUPP2004", key, ("array index must be integer, got %s"):format(T.tostring(it)))
+            if not (it == types.any or isA(it, types.integer)) then
+                c.diag("NUPP2004", key, ("array index must be integer, got %s"):format(types.tostring(it)))
             end
-            return ot.arrayOf or T.any
+            return ot.arrayOf or types.any
         elseif ot.tag == "array" then
-            if not (it == T.any or isA(it, T.integer)) then
-                c.diag("NUPP2004", key, ("array index must be integer, got %s"):format(T.tostring(it)))
+            if not (it == types.any or isA(it, types.integer)) then
+                c.diag("NUPP2004", key, ("array index must be integer, got %s"):format(types.tostring(it)))
             end
             -- pragmatic: dense-array reads yield T rather than T?, while maps keep the
             -- optional, where absent keys are expected
@@ -1537,12 +1544,12 @@ export function install(c: state.Checker): state.ExprHandlers
                 c.diag("NUPP2009", node, "indexer is read-only", nil, {
                     help = "assign through a view that grants write access"
                 })
-                return T.any
+                return types.any
             elseif not writing and not ot.readable then
                 c.diag("NUPP2009", node, "indexer is write-only", nil, {
                     help = "read through a view that grants read access"
                 })
-                return T.any
+                return types.any
             end
             local keyType = writing and ot.writeKey or ot.key
             local valueType = writing and ot.writeValue or ot.value
@@ -1554,16 +1561,16 @@ export function install(c: state.Checker): state.ExprHandlers
                 if not ot.readable then
                     node.postWriteType = false
                 elseif ot.value ~= valueType then
-                    node.postWriteType = T.optional(ot.value)
+                    node.postWriteType = types.optional(ot.value)
                 end
                 return valueType
             end
-            return T.optional(valueType)
+            return types.optional(valueType)
         elseif ot.tag == "tuple" then
-            if it.tag == "literal" and it.base == T.integer then
-                return ot.elems[it.constant as integer] or T.nil_
+            if it.tag == "literal" and it.base == types.integer then
+                return ot.elems[it.constant as integer] or types.nil_
             end
-            return T.union(ot.elems)
+            return types.union(ot.elems)
         end
         if ot.tag == "shape" or ot.tag == "nominal" then
             local keyType = writing and ot.indexWriteKey or ot.indexReadKey
@@ -1577,16 +1584,16 @@ export function install(c: state.Checker): state.ExprHandlers
                     if not ot.indexReadValue then
                         node.postWriteType = false
                     elseif ot.indexReadValue ~= valueType then
-                        node.postWriteType = T.optional(ot.indexReadValue)
+                        node.postWriteType = types.optional(ot.indexReadValue)
                     end
                     return valueType
                 end
-                return T.optional(valueType)
+                return types.optional(valueType)
             end
             local opposite = writing and ot.indexReadValue or ot.indexWriteValue
             if opposite then
                 c.diag("NUPP2009", node, writing and "indexer is read-only" or "indexer is write-only")
-                return T.any
+                return types.any
             end
         end
         local contractName = writing and "__newindex" or "__index"
@@ -1596,14 +1603,14 @@ export function install(c: state.Checker): state.ExprHandlers
             node.indexKeyType = it
             node.usesIndexContract = true
             if writing then
-                return T.any
+                return types.any
             end
             local out = c.applyContract(mm, {ot, it}, {target, key}, node, contractName)
-            return kind == "safeBracket" and T.optional(out) or out
+            return kind == "safeBracket" and types.optional(out) or out
         end
-        c.diag("NUPP2004", node, ("cannot index %s"):format(T.tostring(ot)))
+        c.diag("NUPP2004", node, ("cannot index %s"):format(types.tostring(ot)))
 
-        return T.any
+        return types.any
     end
     handlers.safeBracket = handlers.bracketIndex
 

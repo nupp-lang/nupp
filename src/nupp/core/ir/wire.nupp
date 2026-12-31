@@ -21,8 +21,7 @@ A text is its number among the strings, from 1, and a list its count and then it
 Types and strings are numbered in the order they are first named, so the bytes depend only
 on what they say.
 ]]
-
-local hash = require("nupp.compiler.hash")
+import nupp.compiler.hash
 
 --- A section's flag.
 export const REQUIRED = 1

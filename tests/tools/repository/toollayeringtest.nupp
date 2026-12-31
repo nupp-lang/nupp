@@ -12,6 +12,7 @@
 -- taken branch reaches is a dependency all the same, and a run would not find it.
 local loader: any = require
 local lexer: any = loader("nupp.compiler.syntax.lexer")
+local namedmodules: any = loader("nupp.compiler.syntax.namedmodules")
 local fs: any = loader("nupp.compiler.fs")
 
 local HERE: any = loader("tests.helpers.paths").tests
@@ -51,6 +52,14 @@ end
 local function reaches(text: any, path: any, forbidden: any, computedName: any): any
     forbidden, computedName = forbidden or names, computedName or couldName
     local found = {}
+    local line = 0
+    for written in (text .. "\n"):gmatch("([^\n]*)\n") do
+        line += 1
+        local imported = written:match("^%s*import%s+([%w_%.]*[%w_])") or written:match("^%s*export%s+([%w_%.]+)%.{")
+        if imported and forbidden(imported) then
+            found[#found + 1] = ("%s:%d names %s"):format(path, line, imported)
+        end
+    end
     local tokens = lexer.lex(text, path)
     for index, token in ipairs(tokens) do
         local value = literal(token)
@@ -62,8 +71,9 @@ local function reaches(text: any, path: any, forbidden: any, computedName: any):
             and token.text == "require"
             and not (previous and (previous.text == "." or previous.text == ":" or previous.text == "function"))
             and following
-            and (following.text == "(" or following.text == ",")
-        then
+            -- `pcall(require, name)` loads what it names. `field = require,` only holds
+            -- it.
+            and (following.text == "(" or following.text == "," and not (previous and previous.text == "=")) then
             local argument = tokens[index + 2]
             local closing = tokens[index + 3]
             local direct = literal(argument)
@@ -202,27 +212,12 @@ function M.theCoreBoundaryReadingRejectsFrozenImports(): nil
     assert(count("return pcall(require, \"nupp.compiler.vm.legacylower\")") > 0, "protected import")
     assert(count("return require(\"nupp.compiler.vm.\" .. name)") > 0, "computed compiler module")
     assert(count("return require(name)") > 0, "unproven dynamic import")
-    assert(count("const {type Tool} = require(\"nupp.compiler.vm.legacylower\")") > 0, "type-only import")
+    assert(count("const {type Tool} = require(\"nupp.compiler.vm.legacylower\")") > 0, "type-only require")
+    assert(count("import nupp.compiler.vm.legacylower") == 1, "import")
+    assert(count("export nupp.compiler.vm.legacylower.{Tool}") == 1, "published names")
     assert(count("const graph = require(\"nupp.compiler.vm.graph\")") == 0, "shared graph")
     assert(count("local arm = require(\"nupp.compiler.backend.arm64.encode\")") == 0, "owned backend")
     assert(count("-- require(\"nupp.compiler.vm.legacylower\")") == 0, "comments are not imports")
-end
-
--- The modules `text` names in a literal require.
-local function required(text: any, path: any): {string}
-    local found: {string} = {}
-    local tokens = lexer.lex(text, path)
-    for index, token in ipairs(tokens) do
-        local following = tokens[index + 1]
-        if token.kind == "name" and token.text == "require" and following and following.text == "(" then
-            local value = literal(tokens[index + 2])
-            if value then
-                found[#found + 1] = value
-            end
-        end
-    end
-
-    return found
 end
 
 -- Every checker module reaches `nupp.compiler.diagnostic`. If that reaches the
@@ -238,7 +233,7 @@ function M.aDiagnosticDoesNotReachTheTerminal(): nil
         local text = fs.readFile(base .. ".nupp") or fs.readFile(base .. "/init.nupp")
         if text ~= nil then
             read = read + 1
-            for _, value in ipairs(required(text, name)) do
+            for _, value in ipairs(namedmodules.inText(text)) do
                 if from[value] == nil then
                     from[value] = (from[name] or "") .. name .. " > "
                     pending[#pending + 1] = value

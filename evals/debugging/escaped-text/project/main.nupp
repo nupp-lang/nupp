@@ -1,4 +1,4 @@
-local settings = require("settings")
+import settings
 
 const FILE = [==[
 title = "Field notes"

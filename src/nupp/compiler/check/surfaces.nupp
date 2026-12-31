@@ -54,7 +54,7 @@ local workerSurface: CompilerSurface = {
 export const COMPILER_SURFACES: {
     [string]: {[string]: {[string]: CompilerSurface}}
 } = {
-    ["nupp.serde.internal.persistence"] = {Registry = {register = {registersDurable = true}}},
+    ["nupp.serde.internal.persistence"] = {StoreRegistry = {register = {registersDurable = true}}},
     ["nupp.workers.contracts"] = {Scope = {spawn = {rotate = true, sendableLast = true,},},},
     [
         "nupp.tasks"

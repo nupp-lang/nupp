@@ -1,7 +1,8 @@
 -- `@inline` as the program graph sees it: no call of an inlined function is left,
 -- in its own file or in one that imports it, and an importer is compiled from the
 -- body its module's interface names.
-local places = require("tests.helpers.places")
+import tests.helpers.places
+
 local test = require("assert")
 local loader: any = require
 local parser: any = loader("nupp.compiler.syntax.parser")
@@ -52,7 +53,8 @@ end
 -- of the last one's errors, and the interface digest of the first.
 local function checked(sources: any): ...any
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
-    local declared = env.ensureProjectIndex(env).declaredModules
+    local registry = env.ensureProjectIndex(env)
+    local declared = registry.declaredModules
     local modules: any, messages: any, digest: any = {}, {}, nil
     for index, source in ipairs(sources) do
         local path = "=" .. source[1] .. ".nupp"
@@ -72,6 +74,7 @@ local function checked(sources: any): ...any
             end
         end
         declared[source[1]] = true
+        registry.modules[source[1]] = path
         env.loaded[source[1]] = {type = moduleType, exports = parsed.moduleExports}
         digest = digest or interfacehash.interfaceHash(moduleType, parsed.moduleExports, nil, nil, source[1])
         modules[index] = {name = source[1], path = path, parsed = parsed, diagnostics = diagnostics}
@@ -91,12 +94,13 @@ local function matches(text: any, pattern: any): nil
     assert(text:find(pattern), ("%q does not match %q"):format(text, pattern))
 end
 
--- The names of the functions module `name` of `catalog` calls.
+-- What module `name` of `catalog` calls: the name of a function of its own, or
+-- "field" for one it reads from another module.
 local function called(catalog: any, name: any): ...any
     local names: any = {}
     for _, call in ipairs(catalog.calls) do
-        if call.owner.scope.name == name and call.target ~= nil then
-            names[#names + 1] = call.target.name
+        if catalog.owners[call.owner + 1].scope.name == name then
+            names[#names + 1] = call.definition and call.definition.name or call.field and "field" or "other"
         end
     end
 
@@ -123,6 +127,27 @@ function M.noCallIsLeftInAnyFile(): nil
         end
     end
     test.eq(seen, 5)
+end
+
+function M.anImportOfWhatOnlyHoldsModulesLoadsNothing(): nil
+    local modules, messages = checked({
+        {"holding.shapes", (SHAPES:gsub("@inline\n", ""))},
+        {
+            "holding.main",
+            "import holding\nexport function through(value: integer): integer\n    return holding.shapes.scaled(value)\nend\n"
+        }
+    })
+    test.eq(messages, "")
+    local catalog = program.describe(recordfactory.inputs(modules, "holding.main"), "holding.main")
+    test.eq(called(catalog, "holding.main"), "field")
+    local loaded: any = {}
+    for _, required in ipairs(catalog.requires) do
+        if catalog.owners[required.owner + 1].scope.name == "holding.main" and not loaded[required.module] then
+            loaded[required.module], loaded[#loaded + 1] = true, required.module
+        end
+    end
+    test.eq(table.concat(loaded, " "), "holding.shapes")
+    assert(program.compile(catalog, route.profile()) ~= nil)
 end
 
 function M.anImporterNeedsTheTreeOfTheModule(): nil

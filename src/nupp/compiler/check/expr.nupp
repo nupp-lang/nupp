@@ -523,6 +523,9 @@ export function install(c: state.Checker): nil
             return true
         elseif kind == "paren" then
             return staticCaseShape(syntaxview.read(c.view, node, "expr"))
+        elseif kind == "dotIndex" then
+            -- A constant an imported module exports: `case syntax.SET`.
+            return F.NameExpr.is(c.view, syntaxview.read(c.view, node, "obj"))
         elseif kind == "unop" then
             return syntaxview.read(c.view, node, "op") ~= nil
                 and syntaxview.read(c.view, node, "op").kind == "-"

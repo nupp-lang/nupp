@@ -220,16 +220,6 @@ runs:
           ${{ steps.keys.outputs.mode == 'full' && format('pieces-v2-{0}', steps.keys.outputs.core-prefix) || '' }}
           ${{ steps.keys.outputs.mode == 'full' && format('pieces-v2-{0}', steps.keys.outputs.core-family) || '' }}
 
-    # The LuaRocks pin also provisions its Lua interpreter. The native
-    # launcher fetches its own compiler seed only when it needs to build.
-    - if: steps.keys.outputs.runtime == 'core'
-      shell: bash
-      run: |
-        if [ "$RUNNER_OS" = Windows ] && [ -n "${NUPP_TOOLCHAIN_DIR:-}" ]; then
-          export NUPP_TOOLCHAIN_DIR="$(cygpath -u "$NUPP_TOOLCHAIN_DIR")"
-        fi
-        ./scripts/toolchain luarocks
-
     - name: Download the Windows ARM64 seed job result
       if: inputs.windows-arm64-bootstrap == 'true' && steps.corecli.outputs.cache-hit != 'true'
       uses: actions/download-artifact@v4

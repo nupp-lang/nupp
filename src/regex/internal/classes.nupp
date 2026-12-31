@@ -5,59 +5,58 @@ The regex parser's atoms that name sets: escapes, Unicode properties, the
 Perl and POSIX classes, `.` and bracket classes with their nesting and set
 operators.
 ]]
-
-const sets = require("regex.internal.sets")
-const unicode = require("regex.internal.unicode")
-const text = require("regex.internal.text")
-const syntax = require("regex.internal.syntax")
-const {type Ranges} = require("regex.internal.sets")
-const {type Parser} = require("regex.internal.scanner")
-const {fail, peek, peekat, folded, skipspace, hexvalue, isdigit, isalnum} = require("regex.internal.scanner")
+import regex.internal.sets
+import regex.internal.unicode
+import regex.internal.text
+import regex.internal.syntax
+import regex.internal.scanner
+import regex.internal.sets.{Ranges}
+import regex.internal.scanner.{Parser}
 
 -- `\x`, `\u` or `\U` with the marker already consumed. `digits` is how many
 -- hex digits the braceless form takes.
 local function hexescape(p: Parser, start: integer, digits: integer): integer
     local value: integer = 0
-    if peek(p) == 123 then
+    if scanner.peek(p) == 123 then
         p.at += 1
         local count = 0
-        while peek(p) ~= 125 do
-            local digit = hexvalue(peek(p))
+        while scanner.peek(p) ~= 125 do
+            local digit = scanner.hexvalue(scanner.peek(p))
             if digit < 0 then
-                if peek(p) == nil then
-                    fail(p, "unclosed hexadecimal escape", start, p.at - 1)
+                if scanner.peek(p) == nil then
+                    scanner.fail(p, "unclosed hexadecimal escape", start, p.at - 1)
                 end
-                fail(p, "invalid hexadecimal digit", p.at, p.at)
+                scanner.fail(p, "invalid hexadecimal digit", p.at, p.at)
             end
             value = value * 16 + digit
             count += 1
             if count > 8 then
-                fail(p, "hexadecimal escape has too many digits", start, p.at)
+                scanner.fail(p, "hexadecimal escape has too many digits", start, p.at)
             end
             p.at += 1
         end
         p.at += 1
         if count == 0 then
-            fail(p, "empty hexadecimal escape", start, p.at - 1)
+            scanner.fail(p, "empty hexadecimal escape", start, p.at - 1)
         end
     else
         for _ = 1, digits do
-            local digit = hexvalue(peek(p))
+            local digit = scanner.hexvalue(scanner.peek(p))
             if digit < 0 then
-                if peek(p) == nil then
-                    fail(p, "incomplete hexadecimal escape", start, p.at - 1)
+                if scanner.peek(p) == nil then
+                    scanner.fail(p, "incomplete hexadecimal escape", start, p.at - 1)
                 end
-                fail(p, "invalid hexadecimal digit", p.at, p.at)
+                scanner.fail(p, "invalid hexadecimal digit", p.at, p.at)
             end
             value = value * 16 + digit
             p.at += 1
         end
     end
     if value > sets.MAXSCALAR or (value >= sets.SURROGATEFIRST and value <= sets.SURROGATELAST) then
-        fail(p, "escape is not a Unicode scalar value", start, p.at - 1)
+        scanner.fail(p, "escape is not a Unicode scalar value", start, p.at - 1)
     end
     if not p.flags.unicode and value > 0x7f then
-        fail(p, "pattern can match invalid UTF-8 with Unicode turned off", start, p.at - 1)
+        scanner.fail(p, "pattern can match invalid UTF-8 with Unicode turned off", start, p.at - 1)
     end
 
     return value
@@ -91,24 +90,24 @@ end
 -- `\p` or `\P` with the letter already consumed.
 local function propertyset(p: Parser, start: integer, negated: boolean): Ranges
     if not p.flags.unicode then
-        fail(p, "Unicode properties need Unicode turned on", start, p.at - 1)
+        scanner.fail(p, "Unicode properties need Unicode turned on", start, p.at - 1)
     end
     local name: string
-    local byte = peek(p)
+    local byte = scanner.peek(p)
     if byte == nil then
-        fail(p, "incomplete property escape", start, p.at - 1)
+        scanner.fail(p, "incomplete property escape", start, p.at - 1)
     end
     if byte == 123 then
         local close = string.find(p.source, "}", p.at, true)
         if close == nil then
-            fail(p, "unclosed property escape", start, #p.source)
+            scanner.fail(p, "unclosed property escape", start, #p.source)
         end
         name = string.sub(p.source, p.at + 1, close - 1)
         p.at = close + 1
     else
         local scalar, length = text.decode(p.source, p.at)
         if scalar < 0 then
-            fail(p, "pattern is not valid UTF-8", p.at, p.at)
+            scanner.fail(p, "pattern is not valid UTF-8", p.at, p.at)
         end
         name = string.sub(p.source, p.at, p.at + length - 1)
         p.at += length
@@ -132,7 +131,7 @@ local function propertyset(p: Parser, start: integer, negated: boolean): Ranges
         found = unicode.named(name)
     end
     if found == nil then
-        fail(p, "unknown Unicode property " .. string.format("%q", name), start, p.at - 1)
+        scanner.fail(p, "unknown Unicode property " .. string.format("%q", name), start, p.at - 1)
     end
     if negated then
         return sets.complement(found)
@@ -151,9 +150,9 @@ export const ESCAPELOOK = 3
 export function escape(p: Parser, inclass: boolean): (integer, integer, Ranges?)
     local start = p.at
     p.at += 1
-    local byte = peek(p)
+    local byte = scanner.peek(p)
     if byte == nil then
-        fail(p, "incomplete escape at the end of the pattern", start, start)
+        scanner.fail(p, "incomplete escape at the end of the pattern", start, start)
     end
     p.at += 1
     if byte == 110 then
@@ -168,7 +167,7 @@ export function escape(p: Parser, inclass: boolean): (integer, integer, Ranges?)
         return ESCAPESCALAR, 11, nil
     elseif byte == 97 then
         return ESCAPESCALAR, 7, nil
-    elseif byte == 48 and not isdigit(peek(p)) then
+    elseif byte == 48 and not scanner.isdigit(scanner.peek(p)) then
         return ESCAPESCALAR, 0, nil
     elseif byte == 120 then
         return ESCAPESCALAR, hexescape(p, start, 2), nil
@@ -181,21 +180,21 @@ export function escape(p: Parser, inclass: boolean): (integer, integer, Ranges?)
     elseif byte == 112 or byte == 80 then
         return ESCAPESET, 0, propertyset(p, start, byte == 80)
     elseif byte >= 49 and byte <= 57 or byte == 48 then
-        fail(p, "backreferences are not supported", start, p.at - 1)
+        scanner.fail(p, "backreferences are not supported", start, p.at - 1)
     elseif byte == 107 then
-        fail(p, "backreferences are not supported", start, p.at - 1)
+        scanner.fail(p, "backreferences are not supported", start, p.at - 1)
     end
     if inclass then
-        if byte < 0x80 and not isalnum(byte) then
+        if byte < 0x80 and not scanner.isalnum(byte) then
             return ESCAPESCALAR, byte, nil
         end
-        fail(p, "escape is not valid in a class", start, p.at - 1)
+        scanner.fail(p, "escape is not valid in a class", start, p.at - 1)
     end
     if byte == 98 then
-        if peek(p) == 123 then
+        if scanner.peek(p) == 123 then
             local close = string.find(p.source, "}", p.at, true)
             if close == nil then
-                fail(p, "unclosed word boundary", start, #p.source)
+                scanner.fail(p, "unclosed word boundary", start, #p.source)
             end
             local name = string.sub(p.source, p.at + 1, close - 1)
             p.at = close + 1
@@ -209,7 +208,7 @@ export function escape(p: Parser, inclass: boolean): (integer, integer, Ranges?)
             elseif name == "end-half" then
                 return ESCAPELOOK, ascii and syntax.LOOKWORDENDHALFASCII or syntax.LOOKWORDENDHALF, nil
             end
-            fail(p, "unknown word boundary " .. string.format("%q", name), start, p.at - 1)
+            scanner.fail(p, "unknown word boundary " .. string.format("%q", name), start, p.at - 1)
         end
         return ESCAPELOOK, p.flags.unicode and syntax.LOOKWORD or syntax.LOOKWORDASCII, nil
     elseif byte == 66 then
@@ -222,21 +221,21 @@ export function escape(p: Parser, inclass: boolean): (integer, integer, Ranges?)
         return ESCAPELOOK, p.flags.unicode and syntax.LOOKWORDSTART or syntax.LOOKWORDSTARTASCII, nil
     elseif byte == 62 then
         return ESCAPELOOK, p.flags.unicode and syntax.LOOKWORDEND or syntax.LOOKWORDENDASCII, nil
-    elseif byte < 0x80 and not isalnum(byte) then
+    elseif byte < 0x80 and not scanner.isalnum(byte) then
         return ESCAPESCALAR, byte, nil
     end
     if byte >= 0x80 then
         local _, length = text.decode(p.source, p.at - 1)
         p.at = p.at - 1 + math.max(length, 1)
     end
-    fail(p, "unrecognized escape", start, p.at - 1)
+    scanner.fail(p, "unrecognized escape", start, p.at - 1)
 end
 
 -- The literal scalar at `p.at`.
 export function literal(p: Parser): integer
     local scalar, length = text.decode(p.source, p.at)
     if scalar < 0 then
-        fail(p, "pattern is not valid UTF-8", p.at, p.at)
+        scanner.fail(p, "pattern is not valid UTF-8", p.at, p.at)
     end
     p.at += length
 
@@ -265,7 +264,7 @@ const POSIX: {
 -- A POSIX class `[:name:]` at `p.at`, or nil, leaving `p.at` alone, when
 -- the bracket does not open one.
 local function posix(p: Parser): Ranges?
-    if peekat(p, 1) ~= 58 then
+    if scanner.peekat(p, 1) ~= 58 then
         return nil
     end
     local close = string.find(p.source, ":]", p.at + 2, true)
@@ -294,7 +293,7 @@ local parseclass: function(p: Parser, depth: integer): Ranges
 
 -- One class item: a scalar, or a set when the item is a class of its own.
 local function classitem(p: Parser, depth: integer): (integer, Ranges?)
-    local byte = peek(p) as integer
+    local byte = scanner.peek(p) as integer
     if byte == 91 then
         if found = posix(p) then
             return -1, found
@@ -313,8 +312,8 @@ end
 
 -- Whether the class operator `&&`, `--` or `~~` starts at `p.at`.
 local function classoperator(p: Parser): integer
-    local byte = peek(p)
-    if (byte == 38 or byte == 45 or byte == 126) and peekat(p, 1) == byte then
+    local byte = scanner.peek(p)
+    if (byte == 38 or byte == 45 or byte == 126) and scanner.peekat(p, 1) == byte then
         return byte as integer
     end
 
@@ -326,10 +325,10 @@ local function classunion(p: Parser, depth: integer, classstart: integer, leadin
     local pieces: Ranges = {}
     local first = leading
     while true do
-        skipspace(p)
-        local byte = peek(p)
+        scanner.skipspace(p)
+        local byte = scanner.peek(p)
         if byte == nil then
-            fail(p, "unclosed class", classstart, #p.source)
+            scanner.fail(p, "unclosed class", classstart, #p.source)
         end
         if byte == 93 and not first then
             break
@@ -349,29 +348,33 @@ local function classunion(p: Parser, depth: integer, classstart: integer, leadin
         first = false
         if ranges ~= nil then
             if p.flags.ignorecase then
-                ranges = folded(p, ranges)
+                ranges = scanner.folded(p, ranges)
             end
             pieces = sets.union(pieces, ranges)
         else
             local last = scalar
-            skipspace(p)
-            if peek(p) == 45 and peekat(p, 1) ~= 93 and peekat(p, 1) ~= nil and peekat(p, 1) ~= 45 then
+            scanner.skipspace(p)
+            if scanner.peek(p) == 45
+                and scanner.peekat(p, 1) ~= 93
+                and scanner.peekat(p, 1) ~= nil
+                and scanner.peekat(p, 1) ~= 45
+            then
                 p.at += 1
-                skipspace(p)
-                local endbyte = peek(p)
+                scanner.skipspace(p)
+                local endbyte = scanner.peek(p)
                 if endbyte == 91 then
-                    fail(p, "a class range cannot end in a class", itemstart, p.at)
+                    scanner.fail(p, "a class range cannot end in a class", itemstart, p.at)
                 end
                 local endscalar, endranges = classitem(p, depth)
                 if endranges ~= nil then
-                    fail(p, "a class range must end in a single scalar", itemstart, p.at - 1)
+                    scanner.fail(p, "a class range must end in a single scalar", itemstart, p.at - 1)
                 end
                 if endscalar < scalar then
-                    fail(p, "class range is out of order", itemstart, p.at - 1)
+                    scanner.fail(p, "class range is out of order", itemstart, p.at - 1)
                 end
                 last = endscalar
             end
-            pieces = sets.union(pieces, folded(p, sets.range(scalar, last)))
+            pieces = sets.union(pieces, scanner.folded(p, sets.range(scalar, last)))
         end
     end
 
@@ -381,11 +384,11 @@ end
 parseclass = function(p: Parser, depth: integer): Ranges
     local start = p.at
     if depth > p.limits.nesting then
-        fail(p, "pattern nests deeper than its limit", start, start)
+        scanner.fail(p, "pattern nests deeper than its limit", start, start)
     end
     p.at += 1
     local negated = false
-    if peek(p) == 94 then
+    if scanner.peek(p) == 94 then
         negated = true
         p.at += 1
     end

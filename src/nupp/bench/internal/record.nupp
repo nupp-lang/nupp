@@ -8,8 +8,7 @@ read consumes a wire document; write consumes a public document. Neither operati
 an idempotent normalizer. The runner retains wire records and crosses this boundary
 once at each public library call. User payloads are never recursively traversed.
 ]]
-
-local metatable = require("nupp.internal.metatable")
+import nupp.internal.metatable
 
 local names: {
     {string}

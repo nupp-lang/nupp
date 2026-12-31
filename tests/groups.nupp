@@ -1,7 +1,6 @@
--- This file is read as Nupp by the checker and formatter, and as plain Lua by
--- the CI classifier under LuaJIT, so it keeps to the syntax the two languages
--- share: no annotations, no `module` line, nothing only Nupp has. The CI gate
--- that loads it with LuaJIT (validate-ci-coverage.lua) fails on anything else.
+-- The test runner and the CI gate (`.github/scripts/validate-ci-coverage.nupp`)
+-- both load this file as it stands, with `loadfile` and `dofile`, so it
+-- returns its tables and exports nothing.
 --
 -- Named sets of suites, so a workflow can say what coverage it wants rather
 -- than repeating a list of suite names on a command line. Two steps that name
@@ -140,7 +139,6 @@ local groups = {
         "nativeobjecthashtest",
         "nativetablestest",
         "nativerecordstest",
-        "specializationcontracttest"
     },
 
     -- The partial evaluator under `src/nupp/compiler/pe/`. Nothing the compiler
@@ -159,7 +157,7 @@ asserttest base64test bitsettest bufferapitest compressiondifferentialtest compr
 digestprovidertest digesttest sustest taskfailuretest taskstest
 tasksfamilytest taskslifecycletest
 workerstartuptest workersupporttest boundedcachetest portablefiletest
-processfiletest processprovidertest processtest scalaradapterstest jsonfuseddifferentialtest
+processfiletest processprovidertest processtest scalaradapterstest
 processlifecycletest processdrivingtest processteardowntest
 jsonpolicytest valuebuildertest standardtabletest typefactoriestest interntest flattypestest typerevisionstest weakmetatabletest
 ]]
@@ -182,10 +180,10 @@ packtest privateexporttest reifiablerecordtest snapshotpolicytest structtest edi
 conststrtest deriveacceptancetest derivematerializetest derivetest fieldcodecmaterializetest
 materializeobservetest prefercomptimetest typeprovidertest cabitest carraytest
 cdecltest layouttest targetvectorlayouttest bulkcolumntest concatbuffertest
-gentest loopclosuretest loweringinvarianttest neutralpolicytest optimizetest
+gentest loopclosuretest loweringinvarianttest optimizetest
 passpermutationtest runtimereflectiontest spanloweringtest switchplantest tableintrinsictest
 tier2test zoneintrinsictest analysisquerytest bundleddeclstest unitstest unitsbarenametest interfacehashtest interfaceimagetest libraryimagestest plaincodectest
-parallelcheckprotocoltest annotationtest elseiftest lexertest
+parallelcheckprotocoltest annotationtest elseiftest lexertest namedmodulestest
 parsertest switchtest typedtest binderidentitytest intersectiontest
 narrowingtest narrowtest normalizetest operatortest reflectiontest
 substitutiontest typeleveltest susinstallationtest benchtest
@@ -237,7 +235,7 @@ end
 for name in (
     [[
 hostbinarytest hostembeddingtest spitest bootstraptest bundletest
-releasetest rocktest spipackagetest worktreetest coreruntimestoretest
+releasetest spipackagetest worktreetest coreruntimestoretest
 rusttoolchaintest toolchaintest
 ]]
 ):gmatch("%S+") do
@@ -298,7 +296,7 @@ scopes.sharedcachetest = "integration"
 for name in (
     [[
 callargumenttest compilerbackendtest coregraphbudgettest
-corebuildoutputtest coregraphcatalogtest coregraphcodectest coregraphcontractstest coregraphexecutabletest coreopcodeidstest corepiecetest coreinspecttest
+corebuildoutputtest coregraphcontractstest coregraphexecutabletest coreopcodeidstest corepiecetest coreinspecttest
 coretaskownershiptest ownedcallablestest corewarnlogtest declaredborrowtest densecstwalktest corelibrarycallstest
 functioncleanuptest graphcallfronttest graphclosuretest graphguestbranchtest graphinvoketest
 guestartifactcallstest guestshardtest imagebytestest iofilepositionstest
@@ -310,7 +308,7 @@ nativephysicalgraphtest nativephysicaltest nativepointercalltest nativepointertr
 nativerecordstest nativerefusaltest nativetablestest nativeunittest
 nativevoidleaftest nominaleffectpublicationtest processargumenttest
 programgraphtest recordcallabletest scalaraliastest scalartypeoftest
-shellsyntaxtest specializationcontracttest taggedtransporttest targetmanifesttest vmalternativeresulttest
+shellsyntaxtest taggedtransporttest targetmanifesttest vmalternativeresulttest
 vmasserttest vmcolumnarsimdtest vmdefaultmethodtest
 vmfornumtest vmindexkeytest vmopcodetabletest
 vmqualifiedcleanuptest vmspanaccesstest
@@ -391,7 +389,6 @@ scopes.projectaottest = "integration"
 scopes.projectclinktest = "integration"
 scopes.projectgeneratortest = "integration"
 scopes.projectfilesystemtest = "integration"
-scopes.projectrocktest = "integration"
 scopes.projecttestcommandtest = "integration"
 scopes.projecttasktest = "integration"
 scopes.projectsyntaxtest = "component"
@@ -512,7 +509,6 @@ local repositoryInputs = {
     "scripts",
     "templates",
     "native",
-    "runtime",
     "bench/serde-spike/contracts",
 }
 local commands = {
@@ -837,7 +833,7 @@ packages["tools/cli"] = {cache = false, reason = "CLI integration includes exter
 
 packages[
     "tools/packaging/bundle/delivery"
-] = {cache = false, reason = "Builds a rock through the external LuaRocks installation."}
+] = {cache = false, reason = "Builds binaries through the external native toolchain."}
 
 packages[
     "compiler/types/oracle"
@@ -853,7 +849,7 @@ packages[
 
 packages[
     "compiler/project/contracts/generators"
-] = {cache = false, reason = "Local generator rocks also read external LuaRocks configuration."}
+] = {cache = false, reason = "Starts shell processes the cache does not record."}
 
 enable("everysource", [[
 nupp/compiler/syntax
@@ -1033,10 +1029,11 @@ local processes = {
         libcurlpintest = "stdout and stderr",
         pedifferentialtest = "stdout and stderr",
         pehandlertest = "stdout and stderr",
+        -- Its calls are only checked, never run.
+        processcompat_test = "stdout and stderr",
         sqliteclosuretest = "stdout and stderr",
         testcachetest = "stdout and stderr",
         uritest = "stdout and stderr",
-        windowtest = "stdout and stderr",
         -- A child is killed or times out.
         parallelchecktest = "signals",
         projectprocesstest = "signals",

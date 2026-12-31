@@ -1,10 +1,10 @@
-local workloads = require("contract.partitionworkloads")
-local test = require("assert")
-local tasks = require("coroutine")
+import contract.partitionworkloads
+import assert
 
-const bounds: workloads.Bounds = {left = -2, right = 2, bottom = -2, top = 2}
+const coroutine = require("coroutine")
+const bounds: partitionworkloads.Bounds = {left = -2, right = 2, bottom = -2, top = 2}
 const inputs: {
-    workloads.Input
+    partitionworkloads.Input
 } = {
     {x = -3, y = 1, dx = 1, dy = 0.5, energy = 15, gain = -3},
     {x = 3, y = -3, dx = -1, dy = 1, energy = 7, gain = 2},
@@ -14,7 +14,7 @@ const inputs: {
     {x = 0, y = -2, dx = 0, dy = -0.25, energy = 99, gain = -1}
 }
 const expected: {
-    workloads.Output
+    partitionworkloads.Output
 } = {
     {x = -1, y = 2, visible = 1, energy = 12},
     {x = 1, y = -1, visible = 1, energy = 9},
@@ -24,30 +24,30 @@ const expected: {
     {x = 0, y = -2.5, visible = 0, energy = 98}
 }
 
-local function verify(actual: {workloads.Output}, count: integer): nil
-    test.eq(count, 2, "visible rows")
-    test.eq(#actual, #expected, "row count")
+local function verify(actual: {partitionworkloads.Output}, count: integer): nil
+    assert.eq(count, 2, "visible rows")
+    assert.eq(#actual, #expected, "row count")
     for index, want in ipairs(expected) do
-        test.eq(actual[index].x, want.x, "transformed x")
-        test.eq(actual[index].y, want.y, "transformed y")
-        test.eq(actual[index].visible, want.visible, "per-row visibility")
-        test.eq(actual[index].energy, want.energy, "component energy")
+        assert.eq(actual[index].x, want.x, "transformed x")
+        assert.eq(actual[index].y, want.y, "transformed y")
+        assert.eq(actual[index].visible, want.visible, "per-row visibility")
+        assert.eq(actual[index].energy, want.energy, "component energy")
     end
 end
 
-verify(workloads.run(inputs, 2, bounds))
-const empty, emptyCount = workloads.run({}, 2, bounds)
-test.eq(#empty, 0, "empty workload")
-test.eq(emptyCount, 0, "empty workload visible count")
+verify(partitionworkloads.run(inputs, 2, bounds))
+const empty, emptyCount = partitionworkloads.run({}, 2, bounds)
+assert.eq(#empty, 0, "empty workload")
+assert.eq(emptyCount, 0, "empty workload visible count")
 
 do
-    local scope = tasks.scope()
-    const job = scope:work(inputs, 2, bounds, workloads.run)
+    local scope = coroutine.scope()
+    const job = scope:work(inputs, 2, bounds, partitionworkloads.run)
     -- A worker receives the values submitted, even when the original table
     -- is changed before the caller awaits the result.
     inputs[1].x = 100
     inputs[1].energy = 200
     verify(job:await())
-    test.eq(inputs[1].x, 100, "worker preserves caller's position")
-    test.eq(inputs[1].energy, 200, "worker preserves caller's component")
+    assert.eq(inputs[1].x, 100, "worker preserves caller's position")
+    assert.eq(inputs[1].energy, 200, "worker preserves caller's component")
 end

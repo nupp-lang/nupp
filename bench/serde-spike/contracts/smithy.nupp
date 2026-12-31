@@ -1,5 +1,5 @@
-local smithy = require("example.smithy")
-local json = require("serde.json")
+import example.smithy
+import serde.json
 
 local ast = [[{
   "smithy":"2.0",

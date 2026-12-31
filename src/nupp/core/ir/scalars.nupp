@@ -4,8 +4,8 @@ an integer of any width is its number, a `u64` the integer of the same 64 bits, 
 the nearest float that is one. An operation that can fail answers which error it raises
 (`nupp.core.ir.errors`) as its second result.
 ]]
-local floatparts = require("nupp.compiler.floatparts")
-local errors = require("nupp.core.ir.errors")
+import nupp.compiler.floatparts
+import nupp.core.ir.errors
 
 --- The bits and sign of an integer type.
 export type Width = {

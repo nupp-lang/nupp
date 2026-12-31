@@ -5,8 +5,7 @@ A resolved language construct records an effect. Targets consume the union of
 those effects, rather than asking authors to mirror native-library switches in
 their manifests.
 ]]
-
-local apiidentity = require("nupp.compiler.apiidentity")
+import nupp.compiler.apiidentity
 
 --- A compiler-recognized runtime feature: what it is called, where its implementation
 --- comes from, and how a build has to stage it.

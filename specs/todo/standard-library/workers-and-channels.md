@@ -41,8 +41,8 @@ task's final result. A pair of channels supplies two-way communication.
   private channels, value transfer and the task/reply protocol.
 - `native/corebridge/worker.c` connects isolated core instances to OS threads
   and the host waits they need.
-- `src/nupp/runtime/browser/workers.nupp` and
-  `runtime/wasm/worker-pool.mjs` implement the browser workers.
+- `src/nupp/runtime/browser/workers.nupp` implements the browser workers. Its
+  JavaScript host, the worker pool under `runtime/wasm`, is removed.
 
 ### Worker model
 

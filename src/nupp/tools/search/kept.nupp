@@ -11,17 +11,17 @@ that read it only when its interface came out different.
 Everything here is plain data in the project's cache directory. Losing it costs a
 check and changes no answer.
 ]]
+import nupp.compiler.diagnosticpolicy
+import nupp.compiler.project.edges
+import nupp.compiler.project.fingerprint
+import nupp.compiler.project.interfacehash
+import nupp.compiler.project.views
+import nupp.compiler.stable
+import nupp.tools.search.index
+import nupp.tools.search.uses
+import nupp.compiler.project.store
 
-local diagnosticpolicy = require("nupp.compiler.diagnosticpolicy")
-local edges = require("nupp.compiler.project.edges")
 local envMod = require("nupp.compiler.project.env")
-local fingerprint = require("nupp.compiler.project.fingerprint")
-local interfacehash = require("nupp.compiler.project.interfacehash")
-local storeMod = require("nupp.compiler.project.store")
-local views = require("nupp.compiler.project.views")
-local stable = require("nupp.compiler.stable")
-local index = require("nupp.tools.search.index")
-local uses = require("nupp.tools.search.uses")
 
 --- What one module uses.
 export type Entry = {
@@ -109,7 +109,7 @@ export function new(project: index.Index): Kept
         end
         local known = stored[path]
         if known == nil then
-            local value = storeMod.openValue(fileFor(path), stamp()).value
+            local value = store.openValue(fileFor(path), stamp()).value
             local usable = type(value) == "table" and value.format == FORMAT and value.path == path
             known = usable and value as Entry or false
             stored[path] = known
@@ -280,7 +280,7 @@ export function new(project: index.Index): Kept
             end
             for _, entry in ipairs(made) do
                 if entry.record then
-                    local value = storeMod.openValue(fileFor(entry.path), stamp())
+                    local value = store.openValue(fileFor(entry.path), stamp())
                     value.set(entry)
                     value.save()
                 end

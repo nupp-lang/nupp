@@ -5,11 +5,11 @@ This module trusts no worker field, fingerprint or edge. It constructs only stru
 types and packs through the ordinary interned constructors; there is deliberately no
 operation which allocates a nominal declaration.
 ]]
-
-local T = require("nupp.compiler.types")
-local constrain = require("nupp.compiler.types.constrain")
-local hash = require("nupp.compiler.hash")
-local stable = require("nupp.compiler.stable")
+import nupp.compiler.types.constrain
+import nupp.compiler.hash
+import nupp.compiler.stable
+import nupp.compiler.reflection
+import nupp.compiler.types
 
 export type Failure = {
     @readonly code: string,
@@ -21,31 +21,31 @@ export const MAX_NODES: integer = 10000
 export const MAX_MEMBERS: integer = 1000
 
 local PRIMITIVES = {
-    any = T.any,
-    unknown = T.unknown,
-    never = T.never,
-    open = T.open,
-    ["nil"] = T.nil_,
-    boolean = T.boolean,
-    string = T.string,
-    number = T.number,
-    integer = T.integer,
-    ["table"] = T.table_,
-    thread = T.thread,
-    userdata = T.userdata,
-    float32 = T.float32,
-    float64 = T.float,
-    cdata = T.cdata,
-    cstring = T.cstring,
-    voidptr = T.voidptr,
-    int8 = T.int8,
-    int16 = T.int16,
-    int32 = T.int32,
-    int64 = T.int64,
-    uint8 = T.uint8,
-    uint16 = T.uint16,
-    uint32 = T.uint32,
-    uint64 = T.uint64,
+    any = types.any,
+    unknown = types.unknown,
+    never = types.never,
+    open = types.open,
+    ["nil"] = types.nil_,
+    boolean = types.boolean,
+    string = types.string,
+    number = types.number,
+    integer = types.integer,
+    ["table"] = types.table_,
+    thread = types.thread,
+    userdata = types.userdata,
+    float32 = types.float32,
+    float64 = types.float,
+    cdata = types.cdata,
+    cstring = types.cstring,
+    voidptr = types.voidptr,
+    int8 = types.int8,
+    int16 = types.int16,
+    int32 = types.int32,
+    int64 = types.int64,
+    uint8 = types.uint8,
+    uint16 = types.uint16,
+    uint32 = types.uint32,
+    uint64 = types.uint64,
 }
 
 local function failure(message)
@@ -230,7 +230,6 @@ export function validate(envelope: any, permittedReferences: any?): any, Failure
                     node.referenceId or node.reference
                 )
             else
-                local reflection = require("nupp.compiler.reflection")
                 local described = reflection.describe(reference.source)
                 if not explicitlyPermitted and described.fingerprint ~= reference.fingerprint then
                     why = "type blueprint input reference fingerprint is stale " .. tostring(
@@ -250,13 +249,13 @@ export function validate(envelope: any, permittedReferences: any?): any, Failure
                 local kind = type(node.value)
                 if kind ~= "string" and kind ~= "boolean" and (kind ~= "number" or not exactInteger(node.value)) then
                     why = "type blueprint literal is not a string, boolean, or exact integer"
-                elseif kind == "string" and base ~= T.string
-                    or kind == "boolean" and base ~= T.boolean
-                    or kind == "number" and base ~= T.integer
+                elseif kind == "string" and base ~= types.string
+                    or kind == "boolean" and base ~= types.boolean
+                    or kind == "number" and base ~= types.integer
                 then
                     why = "type blueprint literal has the wrong primitive base"
                 else
-                    value = T.literal(node.value, base)
+                    value = types.literal(node.value, base)
                 end
             end
         elseif node.kind == "constrained" then
@@ -286,7 +285,7 @@ export function validate(envelope: any, permittedReferences: any?): any, Failure
             local element
             element, why = edge(node.element, "array element")
             if element and element.tag ~= "pack" then
-                value = T.array(element)
+                value = types.array(element)
             elseif element then
                 why = "array element is a type pack"
             end
@@ -300,7 +299,7 @@ export function validate(envelope: any, permittedReferences: any?): any, Failure
                 if node.count ~= nil and (not exactInteger(node.count) or node.count < 0) then
                     why = "C-array count is not a non-negative exact integer"
                 else
-                    value = T.carray(element, node.count)
+                    value = types.carray(element, node.count)
                 end
             end
         elseif node.kind == "ptr"
@@ -317,20 +316,20 @@ export function validate(envelope: any, permittedReferences: any?): any, Failure
             end
             if inner then
                 if node.kind == "ptr" then
-                    value = T.ptr(inner)
+                    value = types.ptr(inner)
                 elseif node.kind == "const" then
-                    value = T.constOf(inner)
+                    value = types.constOf(inner)
                 elseif node.kind == "selfcontained" then
-                    value = T.selfContained(inner)
+                    value = types.selfContained(inner)
                 elseif node.kind == "borrowed" then
-                    value = T.borrowed(inner)
+                    value = types.borrowed(inner)
                 elseif node.kind == "pinned" then
-                    value = T.pinned(inner)
+                    value = types.pinned(inner)
                 elseif node.transferOnly == true then
                     if node.terminal ~= nil then
                         why = "transfer-only affine blueprint also names a terminal"
                     else
-                        value = T.affine(inner, nil, true)
+                        value = types.affine(inner, nil, true)
                     end
                 elseif type(node.terminal) ~= "string" then
                     why = "affine blueprint has no permitted terminal identity"
@@ -342,7 +341,7 @@ export function validate(envelope: any, permittedReferences: any?): any, Failure
                     if not cleanup or cleanup.key ~= node.terminal then
                         why = "affine blueprint names an unpermitted const-function terminal"
                     else
-                        value = T.affine(inner, {cleanup})
+                        value = types.affine(inner, {cleanup})
                     end
                 end
             end
@@ -350,19 +349,19 @@ export function validate(envelope: any, permittedReferences: any?): any, Failure
             local members
             members, why = edgeArray(node.members, "tuple")
             if members then
-                value = T.tuple(members)
+                value = types.tuple(members)
             end
         elseif node.kind == "union" then
             local members
             members, why = edgeArray(node.members, "union")
             if members then
-                value = T.union(members)
+                value = types.union(members)
             end
         elseif node.kind == "intersection" then
             local members
             members, why = edgeArray(node.members, "intersection")
             if members then
-                value = T.intersection(members)
+                value = types.intersection(members)
             end
         elseif node.kind == "indexer" then
             local values, labels = {}, {"read key", "read value", "write key", "write value"}
@@ -384,7 +383,7 @@ export function validate(envelope: any, permittedReferences: any?): any, Failure
                 then
                     why = "indexer capabilities do not contain complete key/value pairs"
                 else
-                    value = T.indexer(values[1], values[2], values[3], values[4])
+                    value = types.indexer(values[1], values[2], values[3], values[4])
                 end
             end
         elseif node.kind == "shape" then
@@ -427,7 +426,7 @@ export function validate(envelope: any, permittedReferences: any?): any, Failure
                     end
                 end
                 if not why then
-                    value = T.shape(
+                    value = types.shape(
                         fields,
                         indexer
                         and {
@@ -450,7 +449,7 @@ export function validate(envelope: any, permittedReferences: any?): any, Failure
                 why = "function parameters and results must be type packs"
             elseif not why then
                 local tail = parameters.tail
-                value = T.func(
+                value = types.func(
                     parameters.head,
                     results.head,
                     tail ~= nil,
@@ -511,7 +510,7 @@ export function validate(envelope: any, permittedReferences: any?): any, Failure
                             end
                         end
                         if not why then
-                            value = T.pack(
+                            value = types.pack(
                                 head,
                                 tail and {kind = "homogeneous", type = tail} or nil,
                                 copiedModes,

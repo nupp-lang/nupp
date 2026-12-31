@@ -19,23 +19,22 @@ again after such a call.
 `emit` lowers a graph through the owned backend to machine code, and `place`
 binds that code's calls where it is put.
 ]]
-
-const {type Backend} = require("nupp.compiler.backend.backend")
-const {type Graph} = require("nupp.compiler.vm.graphflat")
-local allocationcheck = require("nupp.compiler.backend.allocationcheck")
-local backends = require("nupp.compiler.backend.list")
-local builder = require("nupp.compiler.pe.builder")
-local cache = require("nupp.compiler.pe.cache")
-local flatgraph = require("nupp.compiler.backend.flatgraph")
-local graph = require("nupp.compiler.vm.graph")
-local graphcommon = require("nupp.compiler.pe.graphcommon")
-local graphinline = require("nupp.compiler.pe.graphinline")
-local graphpasses = require("nupp.compiler.pe.graphpasses")
-local graphprune = require("nupp.compiler.vm.graphprune")
-local graphrules = require("nupp.compiler.pe.graphrules")
-local graphsimplify = require("nupp.compiler.pe.graphsimplify")
-local policy = require("nupp.compiler.pe.policy")
-local sink = require("nupp.compiler.backend.nativegraph")
+import nupp.compiler.backend.allocationcheck
+import nupp.compiler.pe.builder
+import nupp.compiler.pe.cache
+import nupp.compiler.backend.flatgraph
+import nupp.compiler.vm.graph
+import nupp.compiler.pe.graphcommon
+import nupp.compiler.pe.graphinline
+import nupp.compiler.pe.graphpasses
+import nupp.compiler.vm.graphprune
+import nupp.compiler.pe.graphrules
+import nupp.compiler.pe.graphsimplify
+import nupp.compiler.pe.policy
+import nupp.compiler.backend.list
+import nupp.compiler.backend.nativegraph
+import nupp.compiler.backend.backend.{Backend}
+import nupp.compiler.vm.graphflat.{Graph}
 
 local PARAMS: integer = graphcommon.PARAMS
 local shallow = graphcommon.shallow
@@ -415,7 +414,7 @@ export function machineOf(g: any, target: any): any
         physical = target.windows == true and "x86_64-pc-windows-msvc" or "x86_64-unknown-linux-gnu"
     end
 
-    return sink.derivedHandler(derived, target.name or "compiled", target.dispatch as integer, physical).machine
+    return nativegraph.derivedHandler(derived, target.name or "compiled", target.dispatch as integer, physical).machine
 end
 
 -- The time now in seconds. `os.clock` counts every thread of the process, and several
@@ -427,10 +426,7 @@ end
 -- The code of `lowered`, the machine IR of a graph whose lowering started at `began`,
 -- as `emit` answers it.
 local function generated(lowered: any, target: any, began: number, phases: {[string]: number}?): any
-    local backend = assert(
-        backends.find(target.machine),
-        "graphstage: no code for machine " .. tostring(target.machine)
-    )
+    local backend = assert(list.find(target.machine), "graphstage: no code for machine " .. tostring(target.machine))
     local recorded: {[string]: number} = phases or {}
     local started = began
 
@@ -497,7 +493,7 @@ export function emitFlat(g: Graph, target: any, phases: {[string]: number}?): an
 end
 
 local function backendOf(code: any): Backend
-    return (assert(backends.find(code.machine), "graphstage: no code for machine " .. tostring(code.machine)))
+    return (assert(list.find(code.machine), "graphstage: no code for machine " .. tostring(code.machine)))
 end
 
 --- The words of `code`, which `emit` answered, placed at byte `codeAt`, its

@@ -1,4 +1,6 @@
-const {type Options as ChildOptions} = require("io.internal.process.types")
+import io.internal.process.types
+import assert
+import io.internal.process.{Process}
 
 --[[
 Running a subprocess, given its argument vector.
@@ -8,11 +10,8 @@ to the system shell, which means every argument has to be quoted for the shell
 that will read it. Windows and POSIX disagree about how, so quoting is the whole
 of this module, and callers pass an argv and never build a command line.
 ]]
-const assert2 = require("assert")
 
-const {type Process as NativeProcess} = require("io.internal.process")
-
-local type ProcessHost = {spawn: function({string}, ChildOptions): (affine(NativeProcess)?, string?, integer?)}
+local type ProcessHost = {spawn: function({string}, types.Options): (affine(Process)?, string?, integer?)}
 
 -- Only isolated children need the native provider. Retain its fingerprint and
 -- its ownership contract when loading it on demand.
@@ -197,14 +196,14 @@ end
 -- The shell-string entry points can only say `cd` and assignments; a bound they
 -- cannot honor is a caller that wanted `captureIsolated`.
 local function assertUnbounded(opts: Options, entry: string): nil
-    assert2(
+    assert(
         opts.timeoutMs == nil and opts.memoryMb == nil and opts.pump == nil and opts.cancelled == nil,
         "process." .. entry .. " honors only cwd and env; use captureIsolated for a bounded child"
     )
 end
 
 export function command(argv: {string}, opts: Options?): string
-    assert2(type(argv) == "table" and #argv > 0, "argv must not be empty")
+    assert(type(argv) == "table" and #argv > 0, "argv must not be empty")
     opts = (opts or {}) as Options
     assertUnbounded(opts, "command")
     argv = launchArgs(argv)
@@ -216,7 +215,7 @@ export function command(argv: {string}, opts: Options?): string
         end
         table.sort(names)
         for _, name in ipairs(names) do
-            assert2(name:match("^[%a_][%w_]*$"), "invalid environment name")
+            assert(name:match("^[%a_][%w_]*$"), "invalid environment name")
             if windows then
                 -- The closing quote, rather than whitespace before `&&`, ends
                 -- the value. `set NAME=value &&` stores that space in NAME.
@@ -391,7 +390,7 @@ export function captureIsolated(argv: {string}, opts: Options?): integer, string
     opts = (opts or {}) as Options
     local args = boundedArgs(argv, opts)
     local native = loadProcess("io.internal.process")
-    local nativeOptions: ChildOptions = {
+    local nativeOptions: types.Options = {
         cwd = opts.cwd,
         env = opts.env,
         stdin = "null",
@@ -406,7 +405,7 @@ export function captureIsolated(argv: {string}, opts: Options?): integer, string
     -- Borrowed in place: taking the field out through `assert` would leave the
     -- reader with nothing to close it.
     local reader = own.borrow(child.stdout)
-    assert2(reader ~= nil)
+    assert(reader ~= nil)
     local chunks = {}
     local cancelled = false
     while true do
@@ -461,15 +460,15 @@ end
 --- read as one. Whether anything says such a thing depends on the machine, so
 --- merging them makes the protocol answer differently on different hosts. The
 --- caller must drain the second pipe; nothing else empties it.
-export function startIsolated(argv: {string}, opts: Options?): (affine(NativeProcess)?, string?, integer?)
+export function startIsolated(argv: {string}, opts: Options?): (affine(Process)?, string?, integer?)
     opts = (opts or {}) as Options
-    assert2(
+    assert(
         opts.timeoutMs == nil and opts.pump == nil and opts.cancelled == nil,
         "process.startIsolated leaves deadlines and cancellation to the session caller"
     )
     local args = boundedArgs(argv, opts)
     local native = loadProcess("io.internal.process")
-    local nativeOptions: ChildOptions = {
+    local nativeOptions: types.Options = {
         cwd = opts.cwd,
         env = opts.env,
         stdin = "pipe",

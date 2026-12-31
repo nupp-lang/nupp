@@ -203,13 +203,6 @@ export function nativeHttpProvider(transport: any): ...any
     return instance({[name] = true}, {["nupp.io.http.internal.transport"] = transport})(name)
 end
 
-export function nativeGpu(native: any): ...any
-    local name = "nupp.runtime.provider.nativegpu"
-    return instance({[name] = true, ["nupp.runtime.provider.nativegpurelease"] = true}, {
-        ["nupp.runtime.native"] = native,
-    })(name)
-end
-
 -- Each fixture owns the target implementation and a private module cache.
 export function family(kind: any, implementations: any): ...any
     local hash = kind == "checksum" or kind == "digest" or kind == "mac"

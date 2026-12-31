@@ -1,5 +1,5 @@
-const f32 = require("math.geometry.f32")
-const f64 = require("math.geometry.f64")
+import math.geometry.f32
+import math.geometry.f64
 
 local function binary32Quaternions(): nil
     const Q, Vec = f32.Quat, f32.Vec3

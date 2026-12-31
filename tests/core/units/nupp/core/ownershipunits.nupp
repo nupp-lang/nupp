@@ -4,22 +4,22 @@
 -- real heap, which only a test may do, says whether the store would close one. No
 -- accepted store may, and with every root gone nothing may be left. Common ways to
 -- build data have to be accepted, and rings refused.
-const native = require("nupp.runtime.vm.intrinsics")
-const arena = require("nupp.runtime.vm.arena")
-const heap = require("nupp.runtime.vm.heap")
-const values = require("nupp.runtime.vm.values")
-const claims = require("nupp.runtime.vm.claims")
-const weaklinks = require("nupp.runtime.vm.weaklinks")
-const nativeobjects = require("nupp.runtime.vm.nativeobjects")
-const ownerorder = require("nupp.runtime.vm.ownerorder")
-const context = require("nupp.runtime.core.context")
-const guestscope = require("nupp.runtime.core.guestscope")
-const nativeclaims = require("nupp.runtime.core.claims")
-const claimtables = require("nupp.runtime.core.claimtables")
-const coretables = require("nupp.runtime.core.coretables")
-const objects = require("nupp.runtime.core.objects")
-const ownershipcheck = require("nupp.runtime.core.ownershipcheck")
-const answers = require("nupp.runtime.vm.ownershipcheck")
+import nupp.runtime.vm.arena
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.values
+import nupp.runtime.vm.claims
+import nupp.runtime.vm.weaklinks
+import nupp.runtime.vm.nativeobjects
+import nupp.runtime.vm.ownerorder
+import nupp.runtime.core.context
+import nupp.runtime.core.guestscope
+import nupp.runtime.core.claimtables
+import nupp.runtime.core.coretables
+import nupp.runtime.core.objects
+import nupp.runtime.core.ownershipcheck
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core
+import nupp.runtime.vm
 
 -- The types: one with four `any`s, one that leads to itself alone, one that leads to
 -- that, one that holds nothing, and a list of `any`. The last two kinds aren't types.
@@ -73,10 +73,10 @@ local function room(borrows a: arena.Arena*, bytes: uint64): uint64
         if raw == nil then
             error("ownership units: no room")
         end
-        local base = native.address(raw)
+        local base = intrinsics.address(raw)
         local i: uint64 = 0ULL
         while i < bytes do
-            native.store64(native.pointer(base + i), 0, 0ULL)
+            intrinsics.store64(intrinsics.pointer(base + i), 0, 0ULL)
             i = i + 8ULL
         end
 
@@ -85,11 +85,11 @@ local function room(borrows a: arena.Arena*, bytes: uint64): uint64
 end
 
 local function wordAt(at: uint64, index: uint64): uint64
-    return native.load64(native.pointer(at + index * 8ULL), 0)
+    return intrinsics.load64(intrinsics.pointer(at + index * 8ULL), 0)
 end
 
 local function put(at: uint64, index: uint64, word: uint64): nil
-    native.store64(native.pointer(at + index * 8ULL), 0, word)
+    intrinsics.store64(intrinsics.pointer(at + index * 8ULL), 0, word)
 end
 
 -- A layout at word `at` with `places` places of `form`, a word apart.
@@ -121,29 +121,29 @@ local function open(borrows a: arena.Arena*, borrows h: heap.Heap*, p: Program*,
     put(layouts, 40ULL, nativeobjects.LIST_BYTES)
     local groups = room(a, 48ULL)
     put(groups, 0ULL, 5ULL)
-    put(groups, NODE, answers.DYNAMIC)
+    put(groups, NODE, vm.ownershipcheck.DYNAMIC)
     put(groups, RING, 2ULL)
     put(groups, LINK, 3ULL)
-    put(groups, LIST, answers.DYNAMIC)
-    local services = room(a, native.sizeOf<guestscope.Services>())
+    put(groups, LIST, vm.ownershipcheck.DYNAMIC)
+    local services = room(a, intrinsics.sizeOf<guestscope.Services>())
     @unsafe do
-        native.store64(
-            native.pointer(services),
-            native.fieldOffset<guestscope.Services>("heap"),
-            native.address(h as voidptr)
+        intrinsics.store64(
+            intrinsics.pointer(services),
+            intrinsics.fieldOffset<guestscope.Services>("heap"),
+            intrinsics.address(h as voidptr)
         )
-        native.store64(
-            native.pointer(services),
-            native.fieldOffset<guestscope.Services>("arena"),
-            native.address(a as voidptr)
+        intrinsics.store64(
+            intrinsics.pointer(services),
+            intrinsics.fieldOffset<guestscope.Services>("arena"),
+            intrinsics.address(a as voidptr)
         )
         local at = room(a, CONTEXT_ROOM)
-        native.store64(native.pointer(at), context.SERVICE_SCOPE, services)
-        objects.start(native.pointer(at), layouts)
-        ownershipcheck.start(native.pointer(at), groups, false)
+        intrinsics.store64(intrinsics.pointer(at), context.SERVICE_SCOPE, services)
+        objects.start(intrinsics.pointer(at), layouts)
+        ownershipcheck.start(intrinsics.pointer(at), groups, false)
         p.ctx = at
-        p.h = native.address(h as voidptr)
-        p.q = nativeclaims.queueOf(native.pointer(at))
+        p.h = intrinsics.address(h as voidptr)
+        p.q = core.claims.queueOf(intrinsics.pointer(at))
         p.roots = room(a, ROOTS * 8ULL)
         p.stamps = room(a, (limit + 2ULL) * 8ULL)
         p.pending = room(a, (limit + 2ULL) * 8ULL)
@@ -174,14 +174,14 @@ local function roll(p: Program*, below: uint64): uint64
 end
 
 local function ownerOf(object: uint64): uint64
-    return @unsafe native.address(nativeobjects.counted(native.pointer(object) as heap.Header*) as voidptr)
+    return @unsafe intrinsics.address(nativeobjects.counted(intrinsics.pointer(object) as heap.Header*) as voidptr)
 end
 
 -- The kind of the object at `object`, one of those above. A member of a region is a
 -- node.
 local function kindOf(object: uint64): uint64
     @unsafe do
-        local o = native.pointer(object) as heap.Header*
+        local o = intrinsics.pointer(object) as heap.Header*
         if o.kind as uint64 == heap.KIND_TABLE then
             return TABLE
         elseif o.aux as uint64 == nativeobjects.REGION then
@@ -195,7 +195,7 @@ end
 -- Where slot `slot` of a record or a list is.
 local function placeOf(object: uint64, slot: uint64): uint64
     if kindOf(object) == LIST then
-        return @unsafe(native.pointer(object) as heap.Header*).auxPtr + (slot + 1ULL) * 8ULL
+        return @unsafe(intrinsics.pointer(object) as heap.Header*).auxPtr + (slot + 1ULL) * 8ULL
     end
 
     return object + FIRST_SLOT + slot * 8ULL
@@ -210,15 +210,15 @@ local function childOf(p: Program*, object: uint64, slot: uint64): uint64
     local kind = kindOf(object)
     if kind == TABLE then
         return @unsafe claimtables.peek(
-            native.pointer(p.h) as heap.Heap*,
-            native.pointer(p.q) as claims.Queue*,
+            intrinsics.pointer(p.h) as heap.Heap*,
+            intrinsics.pointer(p.q) as claims.Queue*,
             object,
             keyOf(slot)
         )
     elseif kind == LEAF then
         return values.NIL
     end
-    local word = native.load64(native.pointer(placeOf(object, slot)), 0)
+    local word = intrinsics.load64(intrinsics.pointer(placeOf(object, slot)), 0)
     if kind == RING or kind == LINK then
         if word == 0ULL then
             return values.NIL
@@ -234,19 +234,19 @@ local function numberOf(p: Program*, object: uint64): uint64
     if kind == TABLE then
         @unsafe do
             local held = claimtables.peek(
-                native.pointer(p.h) as heap.Heap*,
-                native.pointer(p.q) as claims.Queue*,
+                intrinsics.pointer(p.h) as heap.Heap*,
+                intrinsics.pointer(p.q) as claims.Queue*,
                 object,
                 values.TAG_INTEGER | 1ULL
             )
             return held & values.PAYLOAD
         end
     elseif kind == LIST then
-        return @unsafe native.load64(native.pointer((native.pointer(object) as heap.Header*).auxPtr), 0)
+        return @unsafe intrinsics.load64(intrinsics.pointer((intrinsics.pointer(object) as heap.Header*).auxPtr), 0)
             & values.PAYLOAD
     end
 
-    return native.load64(native.pointer(object + ID), 0)
+    return intrinsics.load64(intrinsics.pointer(object + ID), 0)
 end
 
 -- Adds the owner of `value` to those the search has still to go through, by a member
@@ -297,7 +297,7 @@ local function leads(p: Program*, value: uint64, holder: uint64): boolean
                 local member = nativeobjects.memberOf(owner)
                 while member ~= 0ULL do
                     waiting = visitAll(p, member, waiting)
-                    member = native.load64(native.pointer(member - 16ULL), 0)
+                    member = intrinsics.load64(intrinsics.pointer(member - 16ULL), 0)
                 end
             end
         end
@@ -307,25 +307,25 @@ local function leads(p: Program*, value: uint64, holder: uint64): boolean
 end
 
 local function letGo(p: Program*, value: uint64): nil
-    @unsafe nativeclaims.releaseAny(native.pointer(p.ctx), value)
+    @unsafe core.claims.releaseAny(intrinsics.pointer(p.ctx), value)
 end
 
 local function retain(p: Program*, value: uint64): nil
-    @unsafe nativeclaims.claimAny(native.pointer(p.ctx), value)
+    @unsafe core.claims.claimAny(intrinsics.pointer(p.ctx), value)
 end
 
 -- A new object with one claim, as a dynamic value. Members of a region share a number,
 -- so that a search goes through each region once.
 local function make(p: Program*, kind: uint64): uint64
     @unsafe do
-        local ctx = native.pointer(p.ctx)
+        local ctx = intrinsics.pointer(p.ctx)
         local number = p.made + 1ULL
         p.made = number
         if kind == TABLE then
             local table = objects.makeTable(ctx, 0ULL, 0ULL)
             claimtables.store(
-                native.pointer(p.h) as heap.Heap*,
-                native.pointer(p.q) as claims.Queue*,
+                intrinsics.pointer(p.h) as heap.Heap*,
+                intrinsics.pointer(p.q) as claims.Queue*,
                 table,
                 values.TAG_INTEGER | 1ULL,
                 values.TAG_INTEGER | number
@@ -334,7 +334,7 @@ local function make(p: Program*, kind: uint64): uint64
             return values.TAG_OBJ | table
         elseif kind == LIST then
             local list = objects.makeList(ctx, LIST, SLOTS + 1ULL)
-            local o = native.pointer(list) as heap.Header*
+            local o = intrinsics.pointer(list) as heap.Header*
             put(o.auxPtr, 0ULL, values.TAG_INTEGER | number)
             o.auxLen = SLOTS + 1ULL
 
@@ -345,7 +345,7 @@ local function make(p: Program*, kind: uint64): uint64
             local i: uint64 = 0ULL
             while i < 3ULL do
                 last = objects.makeWithin(ctx, NODE, region)
-                native.store64(native.pointer(last + ID), 0, number)
+                intrinsics.store64(intrinsics.pointer(last + ID), 0, number)
                 i = i + 1ULL
             end
 
@@ -353,7 +353,7 @@ local function make(p: Program*, kind: uint64): uint64
             return values.TAG_OBJ | last
         end
         local made = objects.make(ctx, kind)
-        native.store64(native.pointer(made + ID), 0, number)
+        intrinsics.store64(intrinsics.pointer(made + ID), 0, number)
 
         return values.TAG_OBJ | made
     end
@@ -375,11 +375,11 @@ end
 -- have no claim on each other.
 local function fill(p: Program*, holder: uint64, slot: uint64, value: uint64): nil
     @unsafe do
-        local h = native.pointer(p.h) as heap.Heap*
-        local q = native.pointer(p.q) as claims.Queue*
+        local h = intrinsics.pointer(p.h) as heap.Heap*
+        local q = intrinsics.pointer(p.q) as claims.Queue*
         if kindOf(holder) == TABLE then
             claimtables.store(h, q, holder, keyOf(slot), value)
-            nativeclaims.settle(h, q, 4ULL)
+            core.claims.settle(h, q, 4ULL)
             return
         end
         local before = childOf(p, holder, slot)
@@ -390,7 +390,7 @@ local function fill(p: Program*, holder: uint64, slot: uint64, value: uint64): n
                 word = 0ULL
             end
         end
-        native.store64(native.pointer(placeOf(holder, slot)), 0, word)
+        intrinsics.store64(intrinsics.pointer(placeOf(holder, slot)), 0, word)
         if heap.isObject(before) and ownerOf(before & values.PAYLOAD) ~= ownerOf(holder) then
             letGo(p, before)
         end
@@ -403,7 +403,7 @@ end
 -- Whether the ranges of `holder` and `value` say that the value is below.
 local function apart(p: Program*, holder: uint64, value: uint64): boolean
     @unsafe do
-        local order = native.pointer((native.pointer(p.q) as claims.Queue*).order) as ownerorder.Order*
+        local order = intrinsics.pointer((intrinsics.pointer(p.q) as claims.Queue*).order) as ownerorder.Order*
         local top = ownerOf(holder)
         local below = ownerOf(value)
 
@@ -418,8 +418,8 @@ end
 local function store(p: Program*, holder: uint64, slot: uint64, value: uint64, searching: boolean): uint64
     @unsafe do
         local closes = searching and leads(p, value, holder)
-        local outcome = ownershipcheck.check(native.pointer(p.ctx), holder, value)
-        if outcome == answers.REFUSED then
+        local outcome = ownershipcheck.check(intrinsics.pointer(p.ctx), holder, value)
+        if outcome == vm.ownershipcheck.REFUSED then
             p.refused = p.refused + 1ULL
             if not closes then
                 p.needless = p.needless + 1ULL
@@ -429,7 +429,7 @@ local function store(p: Program*, holder: uint64, slot: uint64, value: uint64, s
             return outcome
         end
         local object = value & values.PAYLOAD
-        if outcome == answers.SAME_OWNER then
+        if outcome == vm.ownershipcheck.SAME_OWNER then
             p.bad = p.bad + miss(ownerOf(object) == ownerOf(holder))
             if ownerOf(holder) == holder then
                 -- No object here can hold itself without a claim.
@@ -442,7 +442,7 @@ local function store(p: Program*, holder: uint64, slot: uint64, value: uint64, s
                 letGo(p, value)
                 return outcome
             end
-            if outcome >= answers.NEW then
+            if outcome >= vm.ownershipcheck.NEW then
                 p.bad = p.bad + miss(apart(p, holder, object))
             end
         end
@@ -510,13 +510,13 @@ local function close(p: Program*): nil
         i = i + 1ULL
     end
     @unsafe do
-        local h = native.pointer(p.h) as heap.Heap*
-        local q = native.pointer(p.q) as claims.Queue*
-        nativeclaims.settle(h, q, ALL_STEPS)
+        local h = intrinsics.pointer(p.h) as heap.Heap*
+        local q = intrinsics.pointer(p.q) as claims.Queue*
+        core.claims.settle(h, q, ALL_STEPS)
         p.bad = p.bad + miss(h.liveCount == 0ULL)
-        p.bad = p.bad + miss((native.pointer(q.order) as ownerorder.Order*).count == 0ULL)
-        ownershipcheck.stop(native.pointer(p.ctx))
-        objects.stop(native.pointer(p.ctx))
+        p.bad = p.bad + miss((intrinsics.pointer(q.order) as ownerorder.Order*).count == 0ULL)
+        ownershipcheck.stop(intrinsics.pointer(p.ctx))
+        objects.stop(intrinsics.pointer(p.ctx))
     end
 end
 
@@ -529,18 +529,21 @@ export function random(seed: uint64, steps: uint64, counting: uint64): uint64
         local a = arena.open(67108864ULL)
         @unsafe do
             local h = heap.create(a)
-            local p = native.pointer(room(a, native.sizeOf<Program>())) as Program*
+            local p = intrinsics.pointer(room(a, intrinsics.sizeOf<Program>())) as Program*
             open(a, h, p, steps, seed)
             local i: uint64 = 0ULL
             while i < steps do
                 step(p)
                 i = i + 1ULL
             end
-            local ctx = native.pointer(p.ctx)
+            local ctx = intrinsics.pointer(p.ctx)
             local asked = ownershipcheck.count(
                 ctx,
-                answers.NEW
-            ) + ownershipcheck.count(ctx, answers.ORDERED) + ownershipcheck.count(ctx, answers.REFUSED)
+                vm.ownershipcheck.NEW
+            ) + ownershipcheck.count(
+                ctx,
+                vm.ownershipcheck.ORDERED
+            ) + ownershipcheck.count(ctx, vm.ownershipcheck.REFUSED)
             close(p)
             answer = p.bad
             if counting == 1ULL then
@@ -737,7 +740,7 @@ export function built(way: uint64, count: uint64): uint64
         local a = arena.open(67108864ULL)
         @unsafe do
             local h = heap.create(a)
-            local p = native.pointer(room(a, native.sizeOf<Program>())) as Program*
+            local p = intrinsics.pointer(room(a, intrinsics.sizeOf<Program>())) as Program*
             open(a, h, p, 1ULL, 88172645463325252ULL)
             local root = make(p, NODE)
             local shared = make(p, TABLE)
@@ -777,7 +780,7 @@ export function rings(length: uint64): uint64
         local a = arena.open(16777216ULL)
         @unsafe do
             local h = heap.create(a)
-            local p = native.pointer(room(a, native.sizeOf<Program>())) as Program*
+            local p = intrinsics.pointer(room(a, intrinsics.sizeOf<Program>())) as Program*
             open(a, h, p, 16384ULL, 88172645463325252ULL)
             local kind = NODE
             while kind <= REGION do
@@ -794,7 +797,7 @@ export function rings(length: uint64): uint64
                         local next = rootOf(p, (at + 1ULL) % length)
                         retain(p, next)
                         local outcome = store(p, rootOf(p, at) & values.PAYLOAD, 0ULL, next, true)
-                        p.bad = p.bad + miss((outcome == answers.REFUSED) == (i + 1ULL == length))
+                        p.bad = p.bad + miss((outcome == vm.ownershipcheck.REFUSED) == (i + 1ULL == length))
                         i = i + 1ULL
                     end
                     retain(p, rootOf(p, (start + length) % length))
@@ -805,7 +808,7 @@ export function rings(length: uint64): uint64
                             1ULL,
                             rootOf(p, start),
                             true
-                        ) == answers.REFUSED
+                        ) == vm.ownershipcheck.REFUSED
                     )
                     start = start + 1ULL
                 end
@@ -827,66 +830,66 @@ export function outcomes(): uint64
         local a = arena.open(16777216ULL)
         @unsafe do
             local h = heap.create(a)
-            local p = native.pointer(room(a, native.sizeOf<Program>())) as Program*
+            local p = intrinsics.pointer(room(a, intrinsics.sizeOf<Program>())) as Program*
             open(a, h, p, 64ULL, 1ULL)
-            local ctx = native.pointer(p.ctx)
+            local ctx = intrinsics.pointer(p.ctx)
             local node = make(p, NODE)
             local ring = make(p, RING)
             local link = make(p, LINK)
             local leaf = make(p, LEAF)
             local other = make(p, NODE)
             local at = node & values.PAYLOAD
-            local bad = miss(ownershipcheck.check(ctx, at, values.NIL) == answers.NOTHING)
-            bad = bad + miss(ownershipcheck.check(ctx, at, 0x3ff8000000000000ULL) == answers.NOTHING)
-            bad = bad + miss(ownershipcheck.checkAddress(ctx, at, 0ULL) == answers.NOTHING)
-            bad = bad + miss(ownershipcheck.check(ctx, at, leaf) == answers.NOTHING)
-            bad = bad + miss(ownershipcheck.check(ctx, at, node) == answers.SAME_OWNER)
-            bad = bad + miss(ownershipcheck.check(ctx, at, ring) == answers.OTHER_GROUP)
-            bad = bad + miss(ownershipcheck.check(ctx, link & values.PAYLOAD, ring) == answers.OTHER_GROUP)
-            bad = bad + miss(ownershipcheck.check(ctx, at, other) == answers.NEW)
-            bad = bad + miss(ownershipcheck.check(ctx, at, other) == answers.ORDERED)
+            local bad = miss(ownershipcheck.check(ctx, at, values.NIL) == vm.ownershipcheck.NOTHING)
+            bad = bad + miss(ownershipcheck.check(ctx, at, 0x3ff8000000000000ULL) == vm.ownershipcheck.NOTHING)
+            bad = bad + miss(ownershipcheck.checkAddress(ctx, at, 0ULL) == vm.ownershipcheck.NOTHING)
+            bad = bad + miss(ownershipcheck.check(ctx, at, leaf) == vm.ownershipcheck.NOTHING)
+            bad = bad + miss(ownershipcheck.check(ctx, at, node) == vm.ownershipcheck.SAME_OWNER)
+            bad = bad + miss(ownershipcheck.check(ctx, at, ring) == vm.ownershipcheck.OTHER_GROUP)
+            bad = bad + miss(ownershipcheck.check(ctx, link & values.PAYLOAD, ring) == vm.ownershipcheck.OTHER_GROUP)
+            bad = bad + miss(ownershipcheck.check(ctx, at, other) == vm.ownershipcheck.NEW)
+            bad = bad + miss(ownershipcheck.check(ctx, at, other) == vm.ownershipcheck.ORDERED)
             retain(p, other)
             fill(p, at, 0ULL, other)
-            bad = bad + miss(ownershipcheck.check(ctx, other & values.PAYLOAD, node) == answers.REFUSED)
-            bad = bad + miss(ownershipcheck.count(ctx, answers.NOTHING) == 4ULL)
-            bad = bad + miss(ownershipcheck.count(ctx, answers.OTHER_GROUP) == 2ULL)
-            bad = bad + miss(ownershipcheck.count(ctx, answers.ORDERED) == 1ULL)
-            bad = bad + miss(ownershipcheck.count(ctx, answers.REFUSED) == 1ULL)
+            bad = bad + miss(ownershipcheck.check(ctx, other & values.PAYLOAD, node) == vm.ownershipcheck.REFUSED)
+            bad = bad + miss(ownershipcheck.count(ctx, vm.ownershipcheck.NOTHING) == 4ULL)
+            bad = bad + miss(ownershipcheck.count(ctx, vm.ownershipcheck.OTHER_GROUP) == 2ULL)
+            bad = bad + miss(ownershipcheck.count(ctx, vm.ownershipcheck.ORDERED) == 1ULL)
+            bad = bad + miss(ownershipcheck.count(ctx, vm.ownershipcheck.REFUSED) == 1ULL)
             -- What lasts can be in a ring, as nothing would free it.
             local lasting = make(p, NODE)
             heap.objectHeader(lasting).epoch = nativeobjects.IMMORTAL
-            bad = bad + miss(ownershipcheck.check(ctx, at, lasting) == answers.NOTHING)
-            bad = bad + miss(ownershipcheck.check(ctx, lasting & values.PAYLOAD, node) == answers.NOTHING)
+            bad = bad + miss(ownershipcheck.check(ctx, at, lasting) == vm.ownershipcheck.NOTHING)
+            bad = bad + miss(ownershipcheck.check(ctx, lasting & values.PAYLOAD, node) == vm.ownershipcheck.NOTHING)
             -- From here on it only counts.
-            local q = native.pointer(p.q) as claims.Queue*
-            (native.pointer(q.order) as answers.Checks*).counting = 1ULL
-            bad = bad + miss(ownershipcheck.check(ctx, other & values.PAYLOAD, node) == answers.COUNTED)
-            bad = bad + miss(ownershipcheck.count(ctx, answers.REFUSED) == 2ULL)
+            local q = intrinsics.pointer(p.q) as claims.Queue*
+            (intrinsics.pointer(q.order) as vm.ownershipcheck.Checks*).counting = 1ULL
+            bad = bad + miss(ownershipcheck.check(ctx, other & values.PAYLOAD, node) == vm.ownershipcheck.COUNTED)
+            bad = bad + miss(ownershipcheck.count(ctx, vm.ownershipcheck.REFUSED) == 2ULL)
             -- So two that a module's constants hold can lead to each other.
             local first = make(p, NODE)
             local second = make(p, NODE)
             fill(p, first & values.PAYLOAD, 0ULL, second)
-            bad = bad + miss(ownershipcheck.check(ctx, second & values.PAYLOAD, first) == answers.NEW)
-            nativeclaims.lastAny(ctx, first)
-            nativeclaims.lastAny(ctx, values.NIL)
-            bad = bad + miss(ownershipcheck.check(ctx, second & values.PAYLOAD, first) == answers.NOTHING)
+            bad = bad + miss(ownershipcheck.check(ctx, second & values.PAYLOAD, first) == vm.ownershipcheck.NEW)
+            core.claims.lastAny(ctx, first)
+            core.claims.lastAny(ctx, values.NIL)
+            bad = bad + miss(ownershipcheck.check(ctx, second & values.PAYLOAD, first) == vm.ownershipcheck.NOTHING)
             letGo(p, first)
             letGo(p, first)
-            nativeclaims.settle(h, q, ALL_STEPS)
+            core.claims.settle(h, q, ALL_STEPS)
             bad = bad + miss(heap.objectHeader(first).epoch as uint64 == nativeobjects.IMMORTAL)
             -- An owner whose holder is gone takes nothing at the same address for it.
             local below = make(p, NODE)
             local holder = make(p, NODE)
             local where = holder & values.PAYLOAD
-            local order = native.pointer(q.order) as ownerorder.Order*
-            bad = bad + miss(ownershipcheck.check(ctx, where, below) == answers.NEW)
+            local order = intrinsics.pointer(q.order) as ownerorder.Order*
+            bad = bad + miss(ownershipcheck.check(ctx, where, below) == vm.ownershipcheck.NEW)
             bad = bad + miss(ownerorder.holderOf(order, below & values.PAYLOAD) == where)
             letGo(p, holder)
-            nativeclaims.settle(h, q, ALL_STEPS)
+            core.claims.settle(h, q, ALL_STEPS)
             holder = make(p, NODE)
             bad = bad + miss(holder & values.PAYLOAD == where)
             local another = make(p, NODE)
-            bad = bad + miss(ownershipcheck.check(ctx, where, another) == answers.NEW)
+            bad = bad + miss(ownershipcheck.check(ctx, where, another) == vm.ownershipcheck.NEW)
             bad = bad + miss(ownerorder.holderOf(order, below & values.PAYLOAD) == ownerorder.GONE)
             letGo(p, below)
             letGo(p, another)
@@ -896,10 +899,10 @@ export function outcomes(): uint64
             letGo(p, link)
             letGo(p, leaf)
             letGo(p, other)
-            nativeclaims.settle(h, q, ALL_STEPS)
+            core.claims.settle(h, q, ALL_STEPS)
             bad = bad + miss(h.liveCount == 3ULL)
             ownershipcheck.stop(ctx)
-            bad = bad + miss(ownershipcheck.check(ctx, at, node) == answers.NOTHING)
+            bad = bad + miss(ownershipcheck.check(ctx, at, node) == vm.ownershipcheck.NOTHING)
             objects.stop(ctx)
             answer = bad
             heap.destroy(h)
@@ -918,10 +921,10 @@ export function tables(mode: uint64): uint64
         local a = arena.open(16777216ULL)
         @unsafe do
             local h = heap.create(a)
-            local p = native.pointer(room(a, native.sizeOf<Program>())) as Program*
+            local p = intrinsics.pointer(room(a, intrinsics.sizeOf<Program>())) as Program*
             open(a, h, p, 64ULL, 1ULL)
-            local ctx = native.pointer(p.ctx)
-            local q = native.pointer(p.q) as claims.Queue*
+            local ctx = intrinsics.pointer(p.ctx)
+            local q = intrinsics.pointer(p.q) as claims.Queue*
             local bad: uint64 = 0ULL
             local one = make(p, TABLE)
             local own = one & values.PAYLOAD
@@ -937,7 +940,7 @@ export function tables(mode: uint64): uint64
             bad = bad + miss(coretables.set(h, own, values.TAG_INTEGER | 77ULL, values.NIL) == coretables.OK)
             bad = bad + miss(coretables.setMode(h, own, 3ULL - mode))
             bad = bad + miss(coretables.setMode(h, own, mode))
-            nativeclaims.settle(h, q, ALL_STEPS)
+            core.claims.settle(h, q, ALL_STEPS)
             bad = bad + miss(heap.objectHeader(one).epoch as uint64 == 1ULL)
 
             local upper = make(p, TABLE)
@@ -960,7 +963,7 @@ export function tables(mode: uint64): uint64
             letGo(p, one)
             letGo(p, upper)
             letGo(p, lower)
-            nativeclaims.settle(h, q, ALL_STEPS)
+            core.claims.settle(h, q, ALL_STEPS)
             bad = bad + miss(h.liveCount == 0ULL)
             ownershipcheck.stop(ctx)
             objects.stop(ctx)

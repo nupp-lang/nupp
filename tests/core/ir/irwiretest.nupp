@@ -3,11 +3,12 @@ The typed IR's modules (nupp.core.ir.layout): they are read where they are as th
 sealed, one unit always has the same bytes, and no bytes at all make a reader do more than
 refuse them.
 ]]
+import tests.helpers.scratchdir
+import tests.helpers.typedbytes
+import tests.helpers.typedir
+import assert
+
 local loader: any = require
-local test = require("assert")
-local scratchdir = require("tests.helpers.scratchdir")
-local typedbytes = require("tests.helpers.typedbytes")
-local typedir = require("tests.helpers.typedir")
 local admit: any = loader("nupp.core.ir.admit")
 local interpret: any = loader("nupp.core.ir.interpret")
 local ir: any = loader("nupp.core.ir.graph")
@@ -66,20 +67,20 @@ end
 
 local function run(program: any, name: string, argument: integer): any
     local task = interpret.start(program, name, {argument})
-    test.eq(interpret.run(task), "done")
+    assert.eq(interpret.run(task), "done")
 
     return task.gives[1]
 end
 
 local function runs(m: any): nil
-    test.eq(m.name, "tests.unit")
-    test.eq(modules.count(m, layout.FUNCTIONS), 3)
-    test.eq(modules.method(m, 0).calls, "tests.tell")
+    assert.eq(m.name, "tests.unit")
+    assert.eq(modules.count(m, layout.FUNCTIONS), 3)
+    assert.eq(modules.method(m, 0).calls, "tests.tell")
     local program = interpret.program(m, {})
-    test.eq(run(program, "fibonacci", 90), 2880067194370816120)
-    test.eq(run(program, "choose", -1).value, -0.375)
-    test.eq(run(program, "choose", math.mininteger).value, 1e300)
-    test.eq(run(program, "choose", 7).value, "é\0z")
+    assert.eq(run(program, "fibonacci", 90), 2880067194370816120)
+    assert.eq(run(program, "choose", -1).value, -0.375)
+    assert.eq(run(program, "choose", math.mininteger).value, 1e300)
+    assert.eq(run(program, "choose", 7).value, "é\0z")
 end
 
 -- Each layout says the same through the same accessors.
@@ -95,13 +96,13 @@ function M.aFileIsMappedOrReadWhole(): nil
     local path = scratchdir.holding({["module.nuppir"] = bytes}) .. "/module.nuppir"
     for _, small in ipairs({0, memory.SMALL}) do
         local whole = memory.ofFile(path, small)
-        test(whole ~= nil, "it opens")
-        test.eq(whole.bytes, #bytes)
-        test.eq(memory.mapped(whole), small == 0)
-        test.eq(whole.copied, small == 0 and 0 or #bytes)
+        assert(whole ~= nil, "it opens")
+        assert.eq(whole.bytes, #bytes)
+        assert.eq(memory.mapped(whole), small == 0)
+        assert.eq(whole.copied, small == 0 and 0 or #bytes)
         runs(modules.open(whole, {}))
     end
-    test.eq(memory.ofFile(path .. ".missing"), nil)
+    assert.eq(memory.ofFile(path .. ".missing"), nil)
 end
 
 -- Types that were made in another order, with ones nothing uses, are the same unit.
@@ -121,7 +122,7 @@ function M.theBytesDependOnlyOnWhatTheUnitSays(): nil
     w.unit.imports[1] = other.imports[1]
     w.unit.imports[1].signature = typedir.signature({passed(w.string, ir.REF)}, {}, {fails = true})
     w.unit.methods[1] = {type = w.node, member = "drop", calls = "tests.tell"}
-    test.eq(seal.seal(w.unit) == first, true)
+    assert.eq(seal.seal(w.unit) == first, true)
 end
 
 -- Opens `bytes` and verifies every function.
@@ -144,12 +145,12 @@ function M.aModuleThatIsCutShortIsRefused(): nil
     local bytes = seal.seal(sample().unit)
     for length = 0, #bytes - 1, 7 do
         local ok, problem = pcall(load, bytes:sub(1, length), {})
-        test.eq(ok, false, "of length " .. tostring(length))
-        test(ownError(problem), tostring(problem))
+        assert.eq(ok, false, "of length " .. tostring(length))
+        assert(ownError(problem), tostring(problem))
     end
     local ok, problem = pcall(load, bytes .. "\0", {})
-    test.eq(ok, false)
-    test(ownError(problem), tostring(problem))
+    assert.eq(ok, false)
+    assert(ownError(problem), tostring(problem))
 end
 
 -- Every byte is under a digest but the header's own, which are checked by what they
@@ -164,8 +165,8 @@ function M.aChangedByteDoesNotFitItsDigest(): nil
         local _, places, many = typedbytes.section(bytes, layout.PLACES)
         local skipped = at >= start and at < start + length or at >= places and at < places + many
         if not skipped and at // 4 ~= 3 then
-            test.eq(ok, false, ("byte %d of %d"):format(at, row))
-            test(ownError(problem), tostring(problem))
+            assert.eq(ok, false, ("byte %d of %d"):format(at, row))
+            assert(ownError(problem), tostring(problem))
         end
     end
 end
@@ -184,10 +185,10 @@ function M.anyByteCanBeWrong(): nil
         tried += 1
         if not ok then
             refused += 1
-            test(ownError(problem), ("byte %d as %d: %s"):format(at, byte, tostring(problem)))
+            assert(ownError(problem), ("byte %d as %d: %s"):format(at, byte, tostring(problem)))
         end
     end
-    test(tried > 200 and refused * 2 > tried, ("%d of %d refused"):format(refused, tried))
+    assert(tried > 200 and refused * 2 > tried, ("%d of %d refused"):format(refused, tried))
 end
 
 function M.whatAReaderDoesNotKnowIsRefusedUnlessItIsOptional(): nil
@@ -195,8 +196,8 @@ function M.whatAReaderDoesNotKnowIsRefusedUnlessItIsOptional(): nil
     w.unit.features[1] = "tests.feature"
     local bytes = seal.seal(w.unit)
     local ok, problem = pcall(load, bytes, {})
-    test.eq(ok, false)
-    test(tostring(problem):find("needs tests.feature", 1, true), tostring(problem))
+    assert.eq(ok, false)
+    assert(tostring(problem):find("needs tests.feature", 1, true), tostring(problem))
     load(bytes, {["tests.feature"] = true})
 
     -- One more section, empty and of a kind there isn't. Its row moves all sections on.
@@ -224,8 +225,8 @@ function M.whatAReaderDoesNotKnowIsRefusedUnlessItIsOptional(): nil
 
     load(extended(0), {["tests.feature"] = true})
     ok, problem = pcall(load, extended(layout.REQUIRED), {["tests.feature"] = true})
-    test.eq(ok, false)
-    test(tostring(problem):find("needs section 99", 1, true), tostring(problem))
+    assert.eq(ok, false)
+    assert(tostring(problem):find("needs section 99", 1, true), tostring(problem))
 end
 
 return M

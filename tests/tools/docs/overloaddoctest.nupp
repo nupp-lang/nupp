@@ -1,7 +1,8 @@
 -- Every Nupp fence in the overload guide is a complete checked program.
 -- Invalid examples name their intended diagnostic in a leading `-- reports:`
 -- comment.
-local test = require("assert")
+import assert
+
 local loader: any = require
 local parser: any = loader("nupp.compiler.syntax.parser")
 local fragment: any = loader("tests.helpers.fragment")
@@ -12,7 +13,7 @@ local M = {}
 -- The error codes checking `source` strictly reports, in order.
 local function reported(source: string, name: string): string
     local result = parser.parse(source, name)
-    test.eq(#result.errors, 0, "syntax errors in " .. name)
+    assert.eq(#result.errors, 0, "syntax errors in " .. name)
     local actual: {string} = {}
     for _, diagnostic in ipairs(fragment.check(result, name, env, {strict = true})) do
         if diagnostic.severity == "error" then
@@ -38,10 +39,10 @@ function M.everyOverloadGuideExampleChecksAsDocumented(): nil
         count = count + 1
         local expected = (source:match("^%-%- reports: ([A-Z0-9, ]+)") or ""):gsub(",", "")
         local name = "overloads-example-" .. count .. ".nupp"
-        test.eq(reported(source, name), expected, "diagnostics in overload guide example " .. count .. "\n" .. source)
+        assert.eq(reported(source, name), expected, "diagnostics in overload guide example " .. count .. "\n" .. source)
     end
 
-    test(count >= 15, "the overload guide should remain example-rich")
+    assert(count >= 15, "the overload guide should remain example-rich")
 end
 
 return M

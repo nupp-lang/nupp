@@ -1,5 +1,5 @@
-const f32 = require("math.geometry.f32")
-const f64 = require("math.geometry.f64")
+import math.geometry.f32
+import math.geometry.f64
 
 local function vectorNormalization(): nil
     const tiny32, tiny64 = 2.0 ^ -149, 2.0 ^ -1074

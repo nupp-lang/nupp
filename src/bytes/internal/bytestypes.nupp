@@ -4,6 +4,14 @@ Shared-byte regions retain immutable engine-owned storage.
 They require the Nupp engine host supplied by a stamped binary.
 
 ```nupp
+--- Immutable bytes shared across workers without copying.
+---
+--- Slices retain the same allocation. Positions are zero-based byte offsets; `view` and
+--- `viewas` borrow storage, while `tostring` copies it into a string. `copy`
+--- creates bytes from a string and `readfile` reads directly into storage.
+--- `Buffer:freeze()` consumes a buffer and copies its unread bytes into a region.
+--- These operations require the engine host supplied by a stamped binary.
+--- `SharedBytes` becomes `string` when workers can share long-string storage.
 const SharedBytes = bytes.SharedBytes
 
 const region = SharedBytes.copy("hello, region")
@@ -31,8 +39,7 @@ assert(buffer:freeze():tostring() == "ABCDE!")
 `bytes.SharedBytes` is transitional. Shared long strings replace it when workers can
 share string storage; use strings for immutable bytes that stay in one lane.
 ]]
-
-local span = require("bytes.span")
+import bytes.span
 
 const _FACTORY_REQUIRES = "@requires-dynamically bytes.internal.sharedbytes"
 local factory: any = nil
@@ -48,11 +55,6 @@ end
 --- moves a reference, never the bytes; reading happens in place through a
 --- borrowed byte view, and `tostring` is the one explicit copy into a Lua state.
 export record SharedBytes
-    --- Copies text into immutable engine-owned bytes.
-    copy: function(text: string): SharedBytes
-
-    --- Reads a whole file directly into immutable engine-owned bytes.
-    readfile: function(path: string): (SharedBytes?, string?)
 
     @private _handle: any
     @private _first: integer

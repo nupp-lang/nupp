@@ -1,3 +1,3 @@
-local config = require("app.config")
+import app.config
 
 print(config.port("name: watchashow\nport: 9000\n"))

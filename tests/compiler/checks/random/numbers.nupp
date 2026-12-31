@@ -21,8 +21,7 @@ arithmetic under test.
 The functions run as a Lua file too (`lua`), where a `uint64` is an integer and every
 integer wraps.
 ]]
-
-const words = require("tests.compiler.checks.random.words")
+import tests.compiler.checks.random.words
 
 export type Draw = function(integer): integer
 

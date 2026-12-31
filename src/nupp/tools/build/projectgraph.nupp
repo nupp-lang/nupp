@@ -1,12 +1,11 @@
 -- Resolves project dependencies without adding their files to the caller's
 -- source set. A manifest is read once for each canonical project directory.
+import nupp.compiler.fs
+import nupp.compiler.packagemanifest
+import nupp.compiler.diagnostic
+import io.internal.path
 
-local diagnosticMod = require("nupp.compiler.diagnostic")
-const fs = require("nupp.compiler.fs")
-const packagemanifest = require("nupp.compiler.packagemanifest")
-const paths = require("io.internal.path")
-
-export type Failure = diagnosticMod.Diagnostic
+export type Failure = diagnostic.Diagnostic
 export type Project<Config> = {
     root: string,
     label: string,
@@ -19,7 +18,7 @@ export type Graph<Config> = {
 }
 
 local function display(root: string, directory: string): string
-    local relative = paths.newpath(directory):relativeto(root)
+    local relative = path.newpath(directory):relativeto(root)
     return relative and relative:tostring() or directory
 end
 
@@ -41,7 +40,7 @@ local function missing<Config>(
         ) .. ": NUPP0002: " .. reason:gsub("^nupp: ", "")
     end
 
-    return diagnosticMod.about(
+    return diagnostic.about(
         fs.join(display(root, project.root), packagemanifest.named(project.root)),
         "NUPP0007",
         ("dependency %q names %s%s"):format(key, display(root, target), detail),
@@ -68,7 +67,7 @@ local function cycle<Config>(root: string, stack: {Project<Config>}, active: int
         help = "remove one of the dependencies in the cycle"
     end
 
-    return diagnosticMod.about(
+    return diagnostic.about(
         fs.join(display(root, owner.root), packagemanifest.named(owner.root)),
         "NUPP0008",
         message,

@@ -2,40 +2,20 @@
 -- (nupp.core.lowering.own.typed). Each function here is verified, lowered and run
 -- by the machine IR's interpreter, both as lowered and after registers were given out,
 -- and both backends encode it.
-const allocate = require("nupp.compiler.backend.allocate")
-const allocationcheck = require("nupp.compiler.backend.allocationcheck")
-const backends = require("nupp.compiler.backend.list")
-const graph = require("nupp.core.ir.graph")
-const continuations = require("nupp.core.lowering.own.typed.continuations")
-const lowering = require("nupp.core.lowering.own.typed")
-const points = require("nupp.core.ir.points")
-const state = require("nupp.core.lowering.own.typed.state")
-const machine = require("nupp.compiler.backend.ir")
-const oracle = require("nupp.compiler.backend.oracle")
-const {type Defined, type Edge, type Graph, type Immediates, type Signature} = require("nupp.core.ir.graph")
-const {
-    CONTEXT,
-    FUEL,
-    LAYOUT,
-    LEAST,
-    lowered,
-    MADE,
-    MOST,
-    number,
-    own,
-    plain,
-    read,
-    reason,
-    resuming,
-    unread,
-    run,
-    signature,
-    world,
-    type Kinds,
-    type Answer
-} = require("nupp.core.lowering.own.typed.trial")
-
-local test = require("assert")
+import nupp.compiler.backend.allocate
+import nupp.compiler.backend.allocationcheck
+import nupp.core.ir.graph
+import nupp.core.lowering.own.typed.continuations
+import nupp.core.ir.points
+import nupp.core.lowering.own.typed.state
+import nupp.compiler.backend.oracle
+import nupp.compiler.backend.list
+import nupp.core.lowering.own.typed
+import nupp.compiler.backend.ir
+import nupp.core.lowering.own.typed.trial
+import assert
+import nupp.core.ir.graph.{Defined, Edge, Graph, Immediates, Signature}
+import nupp.core.lowering.own.typed.trial.{Answer, Kinds}
 
 local M = {}
 
@@ -52,24 +32,24 @@ local function single(
     constants: {[integer]: integer}?
 ): Graph
     local held: {[integer]: integer} = constants or {}
-    local g = graph.new(name, signature(takes, {gives}, fails))
+    local g = graph.new(name, trial.signature(takes, {gives}, fails))
     local parameters: {Defined} = {}
     for index, type_ in ipairs(takes) do
-        parameters[index] = plain(type_)
+        parameters[index] = trial.plain(type_)
     end
     local _, operands = graph.block(g, parameters)
     for index, type_ in ipairs(takes) do
         local constant = held[index]
         if constant ~= nil then
-            local _, made = graph.emit(g, "const", type_, {}, {plain(type_)}, {constant = constant})
+            local _, made = graph.emit(g, "const", type_, {}, {trial.plain(type_)}, {constant = constant})
             operands[index] = made[1]
         end
     end
     local edges: {Edge} = fails and {{to = 2, passes = {}}} or {}
-    local _, made = graph.emit(g, name, argument, operands, {plain(gives)}, more, edges, 7)
+    local _, made = graph.emit(g, name, argument, operands, {trial.plain(gives)}, more, edges, 7)
     graph.emit(g, "return", 0, {made[1]}, {})
     if fails then
-        local _, given = graph.block(g, {own(number(k, "error"))})
+        local _, given = graph.block(g, {trial.own(trial.number(k, "error"))})
         graph.emit(g, "raise", 0, {given[1]}, {})
     end
 
@@ -111,7 +91,7 @@ local function samples(kind: string): {integer}
 end
 
 local function below(a: integer, b: integer): boolean
-    return (a ~ LEAST) < (b ~ LEAST)
+    return (a ~ trial.LEAST) < (b ~ trial.LEAST)
 end
 
 local function wrapped(name: string, a: integer, b: integer): integer
@@ -157,11 +137,11 @@ end
 -- Whether `made` is `expected`, or failed for `why` where that is nil.
 local function holds(made: Answer, expected: integer?, why: string, label: string): nil
     if expected == nil then
-        test.eq(reason(made), state.REASONS[why], label)
-        test.eq((made.failed as integer) - MADE >> 4, 7, label .. ": the place")
+        assert.eq(trial.reason(made), state.REASONS[why], label)
+        assert.eq((made.failed as integer) - trial.MADE >> 4, 7, label .. ": the place")
     else
-        test.eq(made.failed, nil, label)
-        test.eq(made.values[1], expected, label)
+        assert.eq(made.failed, nil, label)
+        assert.eq(made.values[1], expected, label)
     end
 end
 
@@ -175,22 +155,23 @@ local function pairs_(
     counts: boolean,
     expected: function(integer, integer, string): (integer?, string)
 ): nil
-    local k = world()
+    local k = trial.world()
     for _, kind in ipairs(kinds) do
-        local type_ = number(k, kind)
-        local second = counts and number(k, "i64") or type_
-        local seconds = counts and {0, 1, 5, 7, 8, 31, 32, 63, 64, 65, 1000, MOST, -1, -5, -63, -64, -65, LEAST}
+        local type_ = trial.number(k, kind)
+        local second = counts and trial.number(k, "i64") or type_
+        local seconds = counts
+            and {0, 1, 5, 7, 8, 31, 32, 63, 64, 65, 1000, trial.MOST, -1, -5, -63, -64, -65, trial.LEAST}
             or samples(kind)
         local g = single(k, name, type_, {type_, second}, type_, fails)
-        local forms = lowered(k, g)
+        local forms = trial.lowered(k, g)
         for _, b in ipairs(seconds) do
             local constant = single(k, name, type_, {type_, second}, type_, fails, nil, {[2] = b})
-            local fixed = lowered(k, constant)
+            local fixed = trial.lowered(k, constant)
             for _, a in ipairs(samples(kind)) do
                 local wanted, why = expected(a, b, kind)
                 local label = ("%s.%s %d %d"):format(name, kind, a, b)
-                holds(run(k, forms, g, {a, b}), wanted, why, label)
-                holds(run(k, fixed, constant, {a, b}), wanted, why, label .. ", a constant")
+                holds(trial.run(k, forms, g, {a, b}), wanted, why, label)
+                holds(trial.run(k, fixed, constant, {a, b}), wanted, why, label .. ", a constant")
             end
         end
     end
@@ -290,17 +271,24 @@ function M.shiftsFollowLua(): nil
 end
 
 function M.bitsAreCounted(): nil
-    local k = world()
+    local k = trial.world()
     for _, kind in ipairs(INTEGERS) do
         local width = widthOf(kind)
-        local type_ = number(k, kind)
-        local made: {[string]: {machine.Function}} = {}
+        local type_ = trial.number(k, kind)
+        local made: {[string]: {ir.Function}} = {}
         local graphs: {[string]: Graph} = {}
         for _, name in ipairs({"count.ones", "count.leading", "count.trailing", "not", "neg.checked"}) do
             local fails = name == "neg.checked"
-            local g = single(k, name, type_, {type_}, name:find("count", 1, true) and number(k, "i64") or type_, fails)
+            local g = single(
+                k,
+                name,
+                type_,
+                {type_},
+                name:find("count", 1, true) and trial.number(k, "i64") or type_,
+                fails
+            )
             if not fails or kind:sub(1, 1) == "i" then
-                graphs[name], made[name] = g, lowered(k, g)
+                graphs[name], made[name] = g, trial.lowered(k, g)
             end
         end
         for _, a in ipairs(samples(kind)) do
@@ -316,13 +304,13 @@ function M.bitsAreCounted(): nil
                 ["count.trailing"] = trailing,
                 ["not"] = low(~a, kind)
             }) do
-                local answered = run(k, made[name] as {machine.Function}, graphs[name] as Graph, {a})
-                test.eq(answered.values[1], wanted, ("%s.%s %d"):format(name, kind, a))
+                local answered = trial.run(k, made[name] as {ir.Function}, graphs[name] as Graph, {a})
+                assert.eq(answered.values[1], wanted, ("%s.%s %d"):format(name, kind, a))
             end
             local negated = graphs["neg.checked"]
             if negated ~= nil then
                 holds(
-                    run(k, made["neg.checked"] as {machine.Function}, negated as Graph, {
+                    trial.run(k, made["neg.checked"] as {ir.Function}, negated as Graph, {
                         a
                     }),
                     exact("sub", 0, a, kind),
@@ -335,12 +323,12 @@ function M.bitsAreCounted(): nil
 end
 
 function M.comparisonsKnowTheSign(): nil
-    local k = world()
+    local k = trial.world()
     for _, kind in ipairs(INTEGERS) do
         for _, order in ipairs({"eq", "ne", "lt", "le"}) do
-            local type_ = number(k, kind)
-            local g = single(k, "compare", type_, {type_, type_}, number(k, "bool"), false, {order = order})
-            local forms = lowered(k, g)
+            local type_ = trial.number(k, kind)
+            local g = single(k, "compare", type_, {type_, type_}, trial.number(k, "bool"), false, {order = order})
+            local forms = trial.lowered(k, g)
             for _, a in ipairs(samples(kind)) do
                 for _, b in ipairs(samples(kind)) do
                     local less = kind == "u64" and below(a, b) or kind ~= "u64" and a < b
@@ -349,7 +337,7 @@ function M.comparisonsKnowTheSign(): nil
                         or order == "lt" and less
                         or order == "le" and (less or a == b)
                     local label = ("%s.%s %d %d"):format(order, kind, a, b)
-                    test.eq(run(k, forms, g, {a, b}).values[1], wanted and 1 or 0, label)
+                    assert.eq(trial.run(k, forms, g, {a, b}).values[1], wanted and 1 or 0, label)
                 end
             end
         end
@@ -357,11 +345,11 @@ function M.comparisonsKnowTheSign(): nil
 end
 
 local function bits(value: float64): integer
-    return oracle.encode(value, machine.F64)
+    return oracle.encode(value, ir.F64)
 end
 
 function M.aFloatIsAnIntegerOrFails(): nil
-    local k = world()
+    local k = trial.world()
     local floats = {
         0.0,
         -0.0,
@@ -387,8 +375,15 @@ function M.aFloatIsAnIntegerOrFails(): nil
         0.0 / 0.0
     }
     for _, kind in ipairs(INTEGERS) do
-        local g = single(k, "to.int.checked", number(k, kind), {number(k, "f64")}, number(k, kind), true)
-        local forms = lowered(k, g)
+        local g = single(
+            k,
+            "to.int.checked",
+            trial.number(k, kind),
+            {trial.number(k, "f64")},
+            trial.number(k, kind),
+            true
+        )
+        local forms = trial.lowered(k, g)
         local width = widthOf(kind)
         local signed = kind:sub(1, 1) == "i"
         local beyond = 2.0 ^ (signed and width - 1 or width)
@@ -396,9 +391,9 @@ function M.aFloatIsAnIntegerOrFails(): nil
         for _, value in ipairs(floats) do
             local wanted: integer? = nil
             if value == value and value >= first and value < beyond and math.floor(value) == value then
-                wanted = value >= 2.0 ^ 63 and LEAST + ((value - 2.0 ^ 63) as integer) or value as integer
+                wanted = value >= 2.0 ^ 63 and trial.LEAST + ((value - 2.0 ^ 63) as integer) or value as integer
             end
-            holds(run(k, forms, g, {bits(value)}), wanted, "integer", ("to.int.%s %g"):format(kind, value))
+            holds(trial.run(k, forms, g, {bits(value)}), wanted, "integer", ("to.int.%s %g"):format(kind, value))
         end
     end
     for name, answers in pairs({
@@ -406,20 +401,34 @@ function M.aFloatIsAnIntegerOrFails(): nil
         floor = {[2.5] = 2.0, [-2.5] = -3.0},
         ceil = {[2.5] = 3.0, [-2.5] = -2.0}
     }) do
-        local g = single(k, name, number(k, "f64"), {number(k, "f64")}, number(k, "f64"), false)
-        local forms = lowered(k, g)
+        local g = single(k, name, trial.number(k, "f64"), {trial.number(k, "f64")}, trial.number(k, "f64"), false)
+        local forms = trial.lowered(k, g)
         for value, wanted in pairs(answers) do
-            test.eq(run(k, forms, g, {bits(value)}).values[1], bits(wanted), ("%s %g"):format(name, value))
+            assert.eq(trial.run(k, forms, g, {bits(value)}).values[1], bits(wanted), ("%s %g"):format(name, value))
         end
     end
 end
 
 function M.anIntegerIsNarrowedOrFails(): nil
-    local k = world()
+    local k = trial.world()
     for _, kind in ipairs(INTEGERS) do
-        local checked = single(k, "narrow.checked", number(k, kind), {number(k, "i64")}, number(k, kind), true)
-        local wrapping = single(k, "narrow.wrapping", number(k, kind), {number(k, "i64")}, number(k, kind), false)
-        local forms, others = lowered(k, checked), lowered(k, wrapping)
+        local checked = single(
+            k,
+            "narrow.checked",
+            trial.number(k, kind),
+            {trial.number(k, "i64")},
+            trial.number(k, kind),
+            true
+        )
+        local wrapping = single(
+            k,
+            "narrow.wrapping",
+            trial.number(k, kind),
+            {trial.number(k, "i64")},
+            trial.number(k, kind),
+            false
+        )
+        local forms, others = trial.lowered(k, checked), trial.lowered(k, wrapping)
         for _, value in ipairs({
             0,
             1,
@@ -433,136 +442,138 @@ function M.anIntegerIsNarrowedOrFails(): nil
             1 << 31,
             1 << 32,
             (1 << 32) - 1,
-            MOST,
-            LEAST
+            trial.MOST,
+            trial.LEAST
         }) do
             local label = ("narrow.%s %d"):format(kind, value)
             local fits = low(value, kind) == value and (kind ~= "u64" or value >= 0)
-            holds(run(k, forms, checked, {value}), fits and value or nil, "integer", label)
-            test.eq(run(k, others, wrapping, {value}).values[1], low(value, kind), label)
+            holds(trial.run(k, forms, checked, {value}), fits and value or nil, "integer", label)
+            assert.eq(trial.run(k, others, wrapping, {value}).values[1], low(value, kind), label)
         end
     end
 end
 
 function M.aWordBecomesSignedOrFails(): nil
-    local k = world()
-    local checked = single(k, "signed.checked", 0, {number(k, "u64")}, number(k, "i64"), true)
-    local wrapping = single(k, "signed.wrapping", 0, {number(k, "u64")}, number(k, "i64"), false)
-    local forms, others = lowered(k, checked), lowered(k, wrapping)
-    for _, value in ipairs({0, 1, MOST, LEAST, -1}) do
-        holds(run(k, forms, checked, {value}), value >= 0 and value or nil, "integer", "signed.checked")
-        test.eq(run(k, others, wrapping, {value}).values[1], value)
+    local k = trial.world()
+    local checked = single(k, "signed.checked", 0, {trial.number(k, "u64")}, trial.number(k, "i64"), true)
+    local wrapping = single(k, "signed.wrapping", 0, {trial.number(k, "u64")}, trial.number(k, "i64"), false)
+    local forms, others = trial.lowered(k, checked), trial.lowered(k, wrapping)
+    for _, value in ipairs({0, 1, trial.MOST, trial.LEAST, -1}) do
+        holds(trial.run(k, forms, checked, {value}), value >= 0 and value or nil, "integer", "signed.checked")
+        assert.eq(trial.run(k, others, wrapping, {value}).values[1], value)
     end
 end
 
 -- fibonacci: a loop whose back edge swaps two parameters, and a sum that can fail.
 local function fibonacci(k: Kinds): Graph
-    local i64, bool = number(k, "i64"), number(k, "bool")
-    local g = graph.new("fibonacci", signature({i64}, {i64}, true))
-    local _, n = graph.block(g, {plain(i64)})
-    local _, zero = graph.emit(g, "const", i64, {}, {plain(i64)}, {constant = 0})
-    local _, one = graph.emit(g, "const", i64, {}, {plain(i64)}, {constant = 1})
+    local i64, bool = trial.number(k, "i64"), trial.number(k, "bool")
+    local g = graph.new("fibonacci", trial.signature({i64}, {i64}, true))
+    local _, n = graph.block(g, {trial.plain(i64)})
+    local _, zero = graph.emit(g, "const", i64, {}, {trial.plain(i64)}, {constant = 0})
+    local _, one = graph.emit(g, "const", i64, {}, {trial.plain(i64)}, {constant = 1})
     graph.emit(g, "jump", 0, {}, {}, nil, {{to = 2, passes = {n[1], zero[1], one[1]}}})
-    local _, p = graph.block(g, {plain(i64), plain(i64), plain(i64)})
-    local _, none = graph.emit(g, "const", i64, {}, {plain(i64)}, {constant = 0})
-    local _, more = graph.emit(g, "compare", i64, {none[1], p[1]}, {plain(bool)}, {order = "lt"})
+    local _, p = graph.block(g, {trial.plain(i64), trial.plain(i64), trial.plain(i64)})
+    local _, none = graph.emit(g, "const", i64, {}, {trial.plain(i64)}, {constant = 0})
+    local _, more = graph.emit(g, "compare", i64, {none[1], p[1]}, {trial.plain(bool)}, {order = "lt"})
     graph.emit(g, "branch", 0, {more[1]}, {}, nil, {{to = 3, passes = {p[1], p[2], p[3]}}, {to = 4, passes = {p[2]}}})
-    local _, q = graph.block(g, {plain(i64), plain(i64), plain(i64)})
-    local _, single_ = graph.emit(g, "const", i64, {}, {plain(i64)}, {constant = 1})
-    local _, left = graph.emit(g, "sub.wrapping", i64, {q[1], single_[1]}, {plain(i64)})
-    local _, sum = graph.emit(g, "add.checked", i64, {q[2], q[3]}, {plain(i64)}, nil, {{to = 5, passes = {}}}, 3)
+    local _, q = graph.block(g, {trial.plain(i64), trial.plain(i64), trial.plain(i64)})
+    local _, single_ = graph.emit(g, "const", i64, {}, {trial.plain(i64)}, {constant = 1})
+    local _, left = graph.emit(g, "sub.wrapping", i64, {q[1], single_[1]}, {trial.plain(i64)})
+    local _, sum = graph.emit(g, "add.checked", i64, {q[2], q[3]}, {trial.plain(i64)}, nil, {{to = 5, passes = {}}}, 3)
     graph.emit(g, "jump", 0, {}, {}, nil, {{to = 2, passes = {left[1], q[3], sum[1]}}})
-    local _, r = graph.block(g, {plain(i64)})
+    local _, r = graph.block(g, {trial.plain(i64)})
     graph.emit(g, "return", 0, {r[1]}, {})
-    local _, given = graph.block(g, {own(number(k, "error"))})
+    local _, given = graph.block(g, {trial.own(trial.number(k, "error"))})
     graph.emit(g, "raise", 0, {given[1]}, {})
 
     return g
 end
 
 function M.aLoopKeepsItsValuesInRegisters(): nil
-    local k = world()
+    local k = trial.world()
     local g = fibonacci(k)
-    local forms = lowered(k, g)
-    test.eq(run(k, forms, g, {10}).values[1], 55)
-    test.eq(run(k, forms, g, {0}).values[1], 0)
-    test.eq(reason(run(k, forms, g, {200})), state.REASONS.overflow)
+    local forms = trial.lowered(k, g)
+    assert.eq(trial.run(k, forms, g, {10}).values[1], 55)
+    assert.eq(trial.run(k, forms, g, {0}).values[1], 0)
+    assert.eq(trial.reason(trial.run(k, forms, g, {200})), state.REASONS.overflow)
     -- Nothing but the call that makes the error touches memory, for the scope it takes.
     for _, f in ipairs(forms) do
         local calls: integer, loads: integer = 0, 0
         for _, op in ipairs(f.op) do
-            test.ne(op, machine.OP_STORE)
-            loads += op == machine.OP_LOAD and 1 or 0
-            calls += op == machine.OP_CALL and 1 or 0
+            assert.ne(op, ir.OP_STORE)
+            loads += op == ir.OP_LOAD and 1 or 0
+            calls += op == ir.OP_CALL and 1 or 0
         end
-        test.eq(calls, 1)
-        test.eq(loads, 1)
+        assert.eq(calls, 1)
+        assert.eq(loads, 1)
     end
 end
 
 -- A function that calls another for two values and, where that fails, gives the error a
 -- block that has the first argument as well.
 function M.aCallGivesItsResultsAndItsError(): nil
-    local k = world()
-    local i64 = number(k, "i64")
-    local callee = signature({i64, i64}, {i64, i64, i64}, true)
-    local g = graph.new("calls", signature({i64, i64}, {i64, i64}, true))
-    local _, p = graph.block(g, {plain(i64), plain(i64)})
+    local k = trial.world()
+    local i64 = trial.number(k, "i64")
+    local callee = trial.signature({i64, i64}, {i64, i64, i64}, true)
+    local g = graph.new("calls", trial.signature({i64, i64}, {i64, i64}, true))
+    local _, p = graph.block(g, {trial.plain(i64), trial.plain(i64)})
     local _, made = graph.emit(
         g,
         "call",
         0,
         {p[2], p[1]},
-        {plain(i64), plain(i64), plain(i64)},
+        {trial.plain(i64), trial.plain(i64), trial.plain(i64)},
         {name = "tests.three", signature = callee},
         {{to = 2, passes = {p[1]}}}
     )
-    local _, sum = graph.emit(g, "add.wrapping", i64, {made[1], made[2]}, {plain(i64)})
+    local _, sum = graph.emit(g, "add.wrapping", i64, {made[1], made[2]}, {trial.plain(i64)})
     graph.emit(g, "return", 0, {sum[1], made[3]}, {})
-    local _, lost = graph.block(g, {own(number(k, "error")), plain(i64)})
-    local _, three = graph.emit(g, "const", i64, {}, {plain(i64)}, {constant = 3})
-    local _, odd = graph.emit(g, "compare", i64, {lost[2], three[1]}, {plain(number(k, "bool"))}, {order = "eq"})
+    local _, lost = graph.block(g, {trial.own(trial.number(k, "error")), trial.plain(i64)})
+    local _, three = graph.emit(g, "const", i64, {}, {trial.plain(i64)}, {constant = 3})
+    local _, odd = graph.emit(g, "compare", i64, {lost[2], three[1]}, {trial.plain(trial.number(k, "bool"))}, {
+        order = "eq"
+    })
     graph.emit(g, "branch", 0, {odd[1]}, {}, nil, {{to = 3, passes = {lost[1]}}, {to = 3, passes = {lost[1]}}})
-    local _, given = graph.block(g, {own(number(k, "error"))})
+    local _, given = graph.block(g, {trial.own(trial.number(k, "error"))})
     graph.emit(g, "raise", 0, {given[1]}, {})
-    local forms = lowered(k, g)
+    local forms = trial.lowered(k, g)
 
     local function three_(arguments: {integer}, memory: oracle.Memory): (integer, integer)
         for index, value in ipairs({arguments[1] * 10, arguments[2] * 100}) do
             for at = 0, 7 do
-                memory.bytes[CONTEXT + LAYOUT.results + (index - 1) * 8 + at + 1] = value >> at * 8 & 255
+                memory.bytes[trial.CONTEXT + trial.LAYOUT.results + (index - 1) * 8 + at + 1] = value >> at * 8 & 255
             end
         end
 
         return arguments[1], arguments[2] == 3 and 99 or 0
     end
 
-    local answered = run(k, forms, g, {5, 7}, {["tests.three"] = three_})
-    test.eq(answered.values[1], 77)
-    test.eq(answered.values[2], 500)
-    test.eq(run(k, forms, g, {3, 7}, {["tests.three"] = three_}).failed, 99)
+    local answered = trial.run(k, forms, g, {5, 7}, {["tests.three"] = three_})
+    assert.eq(answered.values[1], 77)
+    assert.eq(answered.values[2], 500)
+    assert.eq(trial.run(k, forms, g, {3, 7}, {["tests.three"] = three_}).failed, 99)
 end
 
 function M.aSwitchTakesItsCase(): nil
-    local k = world()
-    local i64 = number(k, "i64")
-    local g = graph.new("cases", signature({i64}, {i64}, false))
-    local _, p = graph.block(g, {plain(i64)})
+    local k = trial.world()
+    local i64 = trial.number(k, "i64")
+    local g = graph.new("cases", trial.signature({i64}, {i64}, false))
+    local _, p = graph.block(g, {trial.plain(i64)})
     graph.emit(g, "switch", i64, {p[1]}, {}, {constant = {4, -2}}, {
         {to = 2, passes = {p[1]}},
         {to = 3, passes = {p[1]}},
         {to = 4, passes = {p[1]}}
     })
     for _, add in ipairs({100, 200, 300}) do
-        local _, q = graph.block(g, {plain(i64)})
-        local _, more = graph.emit(g, "const", i64, {}, {plain(i64)}, {constant = add})
-        local _, sum = graph.emit(g, "add.wrapping", i64, {q[1], more[1]}, {plain(i64)})
+        local _, q = graph.block(g, {trial.plain(i64)})
+        local _, more = graph.emit(g, "const", i64, {}, {trial.plain(i64)}, {constant = add})
+        local _, sum = graph.emit(g, "add.wrapping", i64, {q[1], more[1]}, {trial.plain(i64)})
         graph.emit(g, "return", 0, {sum[1]}, {})
     end
-    local forms = lowered(k, g)
-    test.eq(run(k, forms, g, {4}).values[1], 104)
-    test.eq(run(k, forms, g, {-2}).values[1], 198)
-    test.eq(run(k, forms, g, {5}).values[1], 305)
+    local forms = trial.lowered(k, g)
+    assert.eq(trial.run(k, forms, g, {4}).values[1], 104)
+    assert.eq(trial.run(k, forms, g, {-2}).values[1], 198)
+    assert.eq(trial.run(k, forms, g, {5}).values[1], 305)
 end
 
 -- What `read` does the next time it is called: gives a first part and a status, or
@@ -576,7 +587,7 @@ local type Reading = {
 -- innermost first, and what waits for an answer.
 local type Program = {
     graphs: {Graph},
-    normal: {machine.Function},
+    normal: {ir.Function},
     memory: oracle.Memory,
     free: integer,
     frames: {{integer}},
@@ -587,7 +598,7 @@ local type Program = {
 const FRAMES = 1024
 const PROGRAM_MEMORY = 8192
 
-local function enter(p: Program, f: machine.Function, arguments: {integer}): (integer, integer)
+local function enter(p: Program, f: ir.Function, arguments: {integer}): (integer, integer)
     local hooks = oracle.Hooks(call = function(
         import: integer,
         _: integer,
@@ -595,7 +606,7 @@ local function enter(p: Program, f: machine.Function, arguments: {integer}): (in
     ): (integer, integer, integer)
         local name = f.importNames[import]
         if name == state.FAILURE then
-            return oracle.OK, MADE + args[2], 0
+            return oracle.OK, trial.MADE + args[2], 0
         elseif name == continuations.SAVE then
             local words = p.free
             p.free += args[4] * 8
@@ -616,8 +627,8 @@ local function enter(p: Program, f: machine.Function, arguments: {integer}): (in
         end
         error("no function " .. name, 0)
     end)
-    local made = oracle.run(f, arguments, p.memory, hooks, FUEL)
-    test.eq(made.status, oracle.OK, f.name)
+    local made = oracle.run(f, arguments, p.memory, hooks, trial.FUEL)
+    assert.eq(made.status, oracle.OK, f.name)
 
     return made.word, made.word2
 end
@@ -629,8 +640,8 @@ local function continued(p: Program, first: integer, status: integer): (integer,
     p.frames = {}
     for index, frame in ipairs(frames) do
         local f = p.normal[frame[1]]
-        resuming(p.memory, {frame[3], frame[2], first, status})
-        first, status = enter(p, f, unread(f))
+        trial.resuming(p.memory, {frame[3], frame[2], first, status})
+        first, status = enter(p, f, trial.unread(f))
         if status == state.SUSPENDED then
             for rest = index + 1, #frames do
                 p.frames[#p.frames + 1] = frames[rest]
@@ -646,15 +657,15 @@ end
 -- The function that reads: it adds what `read` gives to its arguments, and has values
 -- of each kind and a constant to keep while it waits.
 local function reader(k: Kinds, suspends: boolean): Graph
-    local i64, f64, bool = number(k, "i64"), number(k, "f64"), number(k, "bool")
-    local does = signature({i64, f64}, {f64, i64}, true)
+    local i64, f64, bool = trial.number(k, "i64"), trial.number(k, "f64"), trial.number(k, "bool")
+    local does = trial.signature({i64, f64}, {f64, i64}, true)
     does.suspends, does.frees = suspends, suspends
-    local callee = signature({i64}, {i64, f64}, true)
+    local callee = trial.signature({i64}, {i64, f64}, true)
     callee.suspends, callee.frees = suspends, suspends
     local g = graph.new("tests.total", does)
-    local _, p = graph.block(g, {plain(i64), plain(f64)})
-    local _, held = graph.emit(g, "const", i64, {}, {plain(i64)}, {constant = 100})
-    local _, less = graph.emit(g, "compare", i64, {p[1], held[1]}, {plain(bool)}, {order = "lt"})
+    local _, p = graph.block(g, {trial.plain(i64), trial.plain(f64)})
+    local _, held = graph.emit(g, "const", i64, {}, {trial.plain(i64)}, {constant = 100})
+    local _, less = graph.emit(g, "compare", i64, {p[1], held[1]}, {trial.plain(bool)}, {order = "lt"})
     local edges: {Edge} = {{to = 2, passes = {p[1]}}}
     if suspends then
         edges[2] = {to = 3, passes = {p[1]}}
@@ -664,7 +675,7 @@ local function reader(k: Kinds, suspends: boolean): Graph
         "call",
         0,
         {p[1]},
-        {plain(i64), plain(f64)},
+        {trial.plain(i64), trial.plain(f64)},
         {name = "tests.read", signature = callee, point = suspends and 4 or nil},
         edges,
         5
@@ -674,20 +685,20 @@ local function reader(k: Kinds, suspends: boolean): Graph
         "add.checked",
         i64,
         {got[1], held[1]},
-        {plain(i64)},
+        {trial.plain(i64)},
         nil,
         {{to = 2, passes = {p[1]}}},
         6
     )
-    local _, both = graph.emit(g, "add.float", f64, {got[2], p[2]}, {plain(f64)})
-    local _, chosen = graph.emit(g, "select", i64, {less[1], sum[1], p[1]}, {plain(i64)})
+    local _, both = graph.emit(g, "add.float", f64, {got[2], p[2]}, {trial.plain(f64)})
+    local _, chosen = graph.emit(g, "select", i64, {less[1], sum[1], p[1]}, {trial.plain(i64)})
     graph.emit(g, "return", 0, {both[1], chosen[1]}, {})
-    local clean = signature({i64}, {}, false)
-    local _, lost = graph.block(g, {own(number(k, "error")), plain(i64)})
+    local clean = trial.signature({i64}, {}, false)
+    local _, lost = graph.block(g, {trial.own(trial.number(k, "error")), trial.plain(i64)})
     graph.emit(g, "call", 0, {lost[2]}, {}, {name = "tests.clean", signature = clean})
     graph.emit(g, "raise", 0, {lost[1]}, {})
     if suspends then
-        local _, gone = graph.block(g, {plain(i64)})
+        local _, gone = graph.block(g, {trial.plain(i64)})
         graph.emit(g, "call", 0, {gone[1]}, {}, {name = "tests.clean", signature = clean})
         graph.emit(g, "dropped", 0, {}, {})
     end
@@ -697,14 +708,14 @@ end
 
 -- The function that calls it twice and adds what it gives.
 local function twice(k: Kinds): Graph
-    local i64, f64 = number(k, "i64"), number(k, "f64")
-    local does = signature({i64}, {i64}, true)
+    local i64, f64 = trial.number(k, "i64"), trial.number(k, "f64")
+    local does = trial.signature({i64}, {i64}, true)
     does.suspends, does.frees = true, true
-    local callee = signature({i64, f64}, {f64, i64}, true)
+    local callee = trial.signature({i64, f64}, {f64, i64}, true)
     callee.suspends, callee.frees = true, true
     local g = graph.new("tests.twice", does)
-    local _, p = graph.block(g, {plain(i64)})
-    local _, half = graph.emit(g, "const", f64, {}, {plain(f64)}, {constant = 0.5})
+    local _, p = graph.block(g, {trial.plain(i64)})
+    local _, half = graph.emit(g, "const", f64, {}, {trial.plain(f64)}, {constant = 0.5})
     local sums: {integer} = {}
     for point = 1, 2 do
         local _, made = graph.emit(
@@ -712,15 +723,15 @@ local function twice(k: Kinds): Graph
             "call",
             0,
             {p[1], half[1]},
-            {plain(f64), plain(i64)},
+            {trial.plain(f64), trial.plain(i64)},
             {name = "tests.total", signature = callee, point = point},
             {{to = 2, passes = {}}, {to = 3, passes = {}}}
         )
         sums[point] = made[2]
     end
-    local _, sum = graph.emit(g, "add.wrapping", i64, sums, {plain(i64)})
+    local _, sum = graph.emit(g, "add.wrapping", i64, sums, {trial.plain(i64)})
     graph.emit(g, "return", 0, {sum[1]}, {})
-    local _, lost = graph.block(g, {own(number(k, "error"))})
+    local _, lost = graph.block(g, {trial.own(trial.number(k, "error"))})
     graph.emit(g, "raise", 0, {lost[1]}, {})
     graph.block(g, {})
     graph.emit(g, "dropped", 0, {}, {})
@@ -744,10 +755,10 @@ local function program(k: Kinds, graphs: {Graph}, form: integer): Program
         reading = {first = 0, status = 0}
     }
     for id, g in ipairs(graphs) do
-        local v = read(k, g)
-        p.normal[id] = lowering.lower(v, LAYOUT, id)
+        local v = trial.read(k, g)
+        p.normal[id] = typed.lower(v, trial.LAYOUT, id)
         if form > 0 then
-            local target = backends.backends[form].allocate.target({})
+            local target = list.backends[form].allocate.target({})
             local f = p.normal[id]
             allocationcheck.run(f, target, allocate.run(f, target))
         end
@@ -759,79 +770,79 @@ end
 -- Leaves `value` where a function gives its second part.
 local function leaveSecond(p: Program, value: integer): nil
     for at = 0, 7 do
-        p.memory.bytes[CONTEXT + LAYOUT.results + at + 1] = value >> at * 8 & 255
+        p.memory.bytes[trial.CONTEXT + trial.LAYOUT.results + at + 1] = value >> at * 8 & 255
     end
 end
 
 function M.aFunctionGoesOnWhereItStopped(): nil
-    local k = world()
+    local k = trial.world()
     local graphs = {reader(k, true), twice(k)}
-    for form = 0, #backends.backends do
+    for form = 0, #list.backends do
         local p = program(k, graphs, form)
         leaveSecond(p, bits(1.25))
         -- Without stopping.
         p.reading = {first = 7, status = 0}
-        local first, status = enter(p, p.normal[2], {CONTEXT, 3})
-        test.eq(status, 0)
-        test.eq(first, 214)
-        test.eq(#p.frames, 0)
+        local first, status = enter(p, p.normal[2], {trial.CONTEXT, 3})
+        assert.eq(status, 0)
+        assert.eq(first, 214)
+        assert.eq(#p.frames, 0)
         -- Stopping in both calls, and an answer for each.
         p.reading = {first = 0, status = state.SUSPENDED}
-        first, status = enter(p, p.normal[2], {CONTEXT, 3})
-        test.eq(status, state.SUSPENDED)
-        test.eq(#p.frames, 2)
-        test.eq(p.frames[1][1], 1)
-        test.eq(p.frames[1][2], 4)
-        test.eq(p.frames[2][1], 2)
-        test.eq(p.frames[2][2], 1)
+        first, status = enter(p, p.normal[2], {trial.CONTEXT, 3})
+        assert.eq(status, state.SUSPENDED)
+        assert.eq(#p.frames, 2)
+        assert.eq(p.frames[1][1], 1)
+        assert.eq(p.frames[1][2], 4)
+        assert.eq(p.frames[2][1], 2)
+        assert.eq(p.frames[2][2], 1)
         leaveSecond(p, bits(1.25))
         first, status = continued(p, 7, 0)
-        test.eq(status, state.SUSPENDED)
-        test.eq(#p.frames, 2)
-        test.eq(p.frames[2][2], 2)
+        assert.eq(status, state.SUSPENDED)
+        assert.eq(#p.frames, 2)
+        assert.eq(p.frames[2][2], 2)
         leaveSecond(p, bits(1.25))
         first, status = continued(p, 8, 0)
-        test.eq(status, 0)
-        test.eq(first, 215)
-        test.eq(#p.dropped, 0)
+        assert.eq(status, 0)
+        assert.eq(first, 215)
+        assert.eq(#p.dropped, 0)
         -- The answer is an error: the function's block for it runs, and its caller's.
-        enter(p, p.normal[2], {CONTEXT, 3})
+        enter(p, p.normal[2], {trial.CONTEXT, 3})
         first, status = continued(p, 0, 77)
-        test.eq(status, 77)
-        test.eq(p.dropped[1], 3)
+        assert.eq(status, 77)
+        assert.eq(p.dropped[1], 3)
         -- A check fails after it went on.
-        enter(p, p.normal[2], {CONTEXT, 9})
-        first, status = continued(p, MOST, 0)
-        test.eq(status - MADE & 15, state.REASONS.overflow)
-        test.eq(p.dropped[2], 9)
+        enter(p, p.normal[2], {trial.CONTEXT, 9})
+        first, status = continued(p, trial.MOST, 0)
+        assert.eq(status - trial.MADE & 15, state.REASONS.overflow)
+        assert.eq(p.dropped[2], 9)
         -- The task is dropped: what waits cleans up, and so do its callers.
-        enter(p, p.normal[2], {CONTEXT, 5})
+        enter(p, p.normal[2], {trial.CONTEXT, 5})
         first, status = continued(p, 0, state.DROPPED)
-        test.eq(status, state.DROPPED)
-        test.eq(p.dropped[3], 5)
-        test.eq(#p.dropped, 3)
+        assert.eq(status, state.DROPPED)
+        assert.eq(p.dropped[3], 5)
+        assert.eq(#p.dropped, 3)
     end
-    local found = points.of(read(k, graphs[1]))
-    test.eq(#found, 1)
-    test.eq(found[1].number, 4)
-    test.eq(#found[1].saved, 3)
+    local found = points.of(trial.read(k, graphs[1]))
+    assert.eq(#found, 1)
+    assert.eq(found[1].number, 4)
+    assert.eq(#found[1].saved, 3)
 end
 
 -- The code of a function that can suspend is that of one that can't, up to the blocks
 -- that seldom run.
 -- It looks once whether it goes on with a frame, and has no other operation for that.
 function M.aSuspensionPointCostsOneTest(): nil
-    local k = world()
+    local k = trial.world()
 
     local function often(suspends: boolean): integer
         local g = reader(k, suspends)
-        local v = read(k, g)
-        local f = lowering.lower(v, LAYOUT, 1)
+        local v = trial.read(k, g)
+        local f = typed.lower(v, trial.LAYOUT, 1)
         local count: integer = 0
         for block = 1, #f.blockStart do
             if not (f.cold as {[integer]: boolean})[block] then
                 for at = f.blockStart[block], f.blockEnd[block] do
-                    local moves = f.op[at] == machine.OP_JUMP or f.op[at] == machine.OP_ICONST
+                    local moves = f.op[at] == ir.OP_JUMP or f.op[at] == ir.OP_ICONST
                     count += moves and 0 or 1
                 end
             end
@@ -841,28 +852,28 @@ function M.aSuspensionPointCostsOneTest(): nil
     end
 
     -- A load and a branch.
-    test.eq(often(true), often(false) + 2)
+    assert.eq(often(true), often(false) + 2)
 end
 
 function M.whatHasNoFormIsNamed(): nil
-    local k = world()
+    local k = trial.world()
     local vector = graph.intern(k.all, {
         kind = "vector",
         name = "",
-        of = {number(k, "f64")},
+        of = {trial.number(k, "f64")},
         lanes = 2,
         holds = "plain",
         fields = {}
     })
-    local g = graph.new("lanes", signature({number(k, "f64")}, {number(k, "f64")}, false))
-    local _, p = graph.block(g, {plain(number(k, "f64"))})
-    local _, both = graph.emit(g, "vector.splat", vector, {p[1]}, {plain(vector)})
-    local _, sum = graph.emit(g, "vector.reduce.add", vector, {both[1]}, {plain(number(k, "f64"))})
+    local g = graph.new("lanes", trial.signature({trial.number(k, "f64")}, {trial.number(k, "f64")}, false))
+    local _, p = graph.block(g, {trial.plain(trial.number(k, "f64"))})
+    local _, both = graph.emit(g, "vector.splat", vector, {p[1]}, {trial.plain(vector)})
+    local _, sum = graph.emit(g, "vector.reduce.add", vector, {both[1]}, {trial.plain(trial.number(k, "f64"))})
     graph.emit(g, "return", 0, {sum[1]}, {})
-    local v = read(k, g)
-    local ok, problem = pcall(lowering.lower, v, LAYOUT, 1)
-    test.eq(ok, false)
-    test.eq(problem, "typed IR: no machine form of vector.splat yet")
+    local v = trial.read(k, g)
+    local ok, problem = pcall(typed.lower, v, trial.LAYOUT, 1)
+    assert.eq(ok, false)
+    assert.eq(problem, "typed IR: no machine form of vector.splat yet")
 end
 
 return M

@@ -1,8 +1,9 @@
 -- Link rewriting in generated documentation (nupp.tools.doc.urls) leaves
 -- code alone: fenced blocks until their real closer, and inline code of an
 -- exact backtick run.
-local test = require("assert")
-local urls = require("nupp.tools.doc.urls")
+import nupp.tools.doc.urls
+import assert
+
 local M = {}
 
 local function routed(markdown: string): string
@@ -20,10 +21,10 @@ function M.longerAndTildeFencesPreserveLinksUntilTheirRealCloser(): nil
         "```markdown\n[Guide](guide.md)\n````",
         "   ~~~markdown\r\n[Guide](guide.md)\r\n   ~~~~",
     }) do
-        test.eq(routed(code .. "\n[Guide](guide.md)\n"), code .. "\n[Guide](../guide/index.html)\n")
+        assert.eq(routed(code .. "\n[Guide](guide.md)\n"), code .. "\n[Guide](../guide/index.html)\n")
     end
     local unclosed = "~~~markdown\n[Guide](guide.md)\n"
-    test.eq(routed(unclosed), unclosed)
+    assert.eq(routed(unclosed), unclosed)
 end
 
 -- base-passes: moved from `doclinkstest.lua`, with this suite's helpers.
@@ -35,11 +36,11 @@ function M.inlineCodeRequiresAnExactRunAndLabelsRemainLinks(): nil
         "``a\n[Guide](guide.md)``",
         "\\``[Guide](guide.md)`",
     }) do
-        test.eq(routed(code .. " [Guide](guide.md)"), code .. " [Guide](../guide/index.html)")
+        assert.eq(routed(code .. " [Guide](guide.md)"), code .. " [Guide](../guide/index.html)")
     end
-    test.eq(routed("[`Guide`](guide.md)"), "[`Guide`](../guide/index.html)")
-    test.eq(routed("unmatched ` [Guide](guide.md)"), "unmatched ` [Guide](../guide/index.html)")
-    test.eq(routed("\\`[Guide](guide.md)\\`"), "\\`[Guide](../guide/index.html)\\`")
+    assert.eq(routed("[`Guide`](guide.md)"), "[`Guide`](../guide/index.html)")
+    assert.eq(routed("unmatched ` [Guide](guide.md)"), "unmatched ` [Guide](../guide/index.html)")
+    assert.eq(routed("\\`[Guide](guide.md)\\`"), "\\`[Guide](../guide/index.html)\\`")
 end
 
 -- base-passes: moved from `doclinkstest.lua`, with this suite's helpers.
@@ -54,7 +55,7 @@ function M.symbolLinksUseTheSameCodeBoundaries(): nil
         return nil
     end
 
-    test.eq(
+    assert.eq(
         urls.rewriteSymbolLinks(code .. "\n[](Thing) [`Thing`](Thing) `[](Thing)`", resolve),
         code .. "\n[`Thing`](api/thing/index.html) [`Thing`](api/thing/index.html) `[](Thing)`"
     )

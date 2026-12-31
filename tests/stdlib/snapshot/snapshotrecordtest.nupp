@@ -1,5 +1,6 @@
-local snapshot = require("nupp.snapshot")
-local channelpolicy = require("tests.stdlib.snapshot.channelpolicy")
+import nupp.snapshot
+import tests.stdlib.snapshot.channelpolicy
+
 -- Metatables exist only for `.lua` input, whose graphs the codec still saves.
 local legacy: any = require("tests.helpers.legacymetatables")
 local M = {}
@@ -8,10 +9,10 @@ cdef function crc32_z(seed: uint64, bytes: string, count: uint64): uint32 from"n
 
 local record Voice
     name: string
+end
 
-    function label(self): string
-        return "voice " .. self.name
-    end
+function Voice.label(self): string
+    return "voice " .. self.name
 end
 
 local record Track

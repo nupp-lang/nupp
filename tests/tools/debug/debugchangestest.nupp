@@ -1,6 +1,6 @@
 -- Finding what last changed a value (nupp.tools.debug.changes), over random programs
 -- whose value is also checked after every store.
-local test = require("assert")
+import assert
 
 local loader: any = require
 local changes: any = loader("nupp.tools.debug.changes")
@@ -255,14 +255,14 @@ function M.theAnswerIsTheLastStoreThatChangedTheValue(): nil
     for seed = 1, PROGRAMS do
         local made = program(seed)
         local found = searched(made)
-        test(agrees(made, found), "program " .. tostring(seed))
+        assert(agrees(made, found), "program " .. tostring(seed))
         if found.kind == "changed" then
             changed = changed + 1
             skipped = skipped + #made.intervals - found.interval + 1 - found.replayed
         end
     end
-    test(changed > PROGRAMS // 2, "too few programs change the value: " .. tostring(changed))
-    test(skipped > changed, "too few intervals are skipped: " .. tostring(skipped))
+    assert(changed > PROGRAMS // 2, "too few programs change the value: " .. tostring(changed))
+    assert(skipped > changed, "too few intervals are skipped: " .. tostring(skipped))
 end
 
 -- Drops each written object in turn, as a store that marks nothing would.
@@ -277,7 +277,7 @@ function M.aMissingMarkIsCaught(): nil
             end
         end
     end
-    test(caught > PROGRAMS // 2, "too few planted faults change an answer: " .. tostring(caught))
+    assert(caught > PROGRAMS // 2, "too few planted faults change an answer: " .. tostring(caught))
 end
 
 function M.aValueThatGoesAndComesBackChanged(): nil
@@ -293,32 +293,32 @@ function M.aValueThatGoesAndComesBackChanged(): nil
     made.writes[1] = {objects = ("\0"):rep(8) .. identity(2, 1), calls = {}}
     made.states[2] = state
     local found = searched(made)
-    test.eq(found.kind, "changed")
-    test.eq(found.change.instructions, 2)
-    test.eq(found.change.before, "1")
-    test.eq(found.change.after, "0")
+    assert.eq(found.kind, "changed")
+    assert.eq(found.change.instructions, 2)
+    assert.eq(found.change.before, "1")
+    assert.eq(found.change.after, "0")
 end
 
 function M.whatIsNotKnownIsReplayed(): nil
     local dependencies = {{name = "a", object = identity(1, 1)}}
     local quiet = {objects = ("\0"):rep(8) .. identity(2, 1), calls = {}}
-    test.eq(changes.touched(quiet, dependencies), false)
-    test.eq(changes.touched(nil, dependencies), true)
-    test.eq(changes.touched({objects = "\1" .. ("\0"):rep(7), calls = {}}, dependencies), true)
-    test.eq(changes.touched({objects = "", calls = {}}, dependencies), true)
-    test.eq(changes.touched(quiet, {{name = "a"}}), true)
-    test.eq(changes.touched(quiet, {{name = "a", object = "short"}}), true)
-    test.eq(changes.touched({objects = quiet.objects, calls = {[3] = true}}, {{name = "a", call = 3}}), true)
-    test.eq(changes.touched(quiet, {{name = "a", call = 3}}), false)
+    assert.eq(changes.touched(quiet, dependencies), false)
+    assert.eq(changes.touched(nil, dependencies), true)
+    assert.eq(changes.touched({objects = "\1" .. ("\0"):rep(7), calls = {}}, dependencies), true)
+    assert.eq(changes.touched({objects = "", calls = {}}, dependencies), true)
+    assert.eq(changes.touched(quiet, {{name = "a"}}), true)
+    assert.eq(changes.touched(quiet, {{name = "a", object = "short"}}), true)
+    assert.eq(changes.touched({objects = quiet.objects, calls = {[3] = true}}, {{name = "a", call = 3}}), true)
+    assert.eq(changes.touched(quiet, {{name = "a", call = 3}}), false)
 end
 
 function M.anIdentityIsFoundOnlyWhereOneStarts(): nil
     local head = ("\0"):rep(8)
     local across = words(7, 9)
     local split = head .. words(1, 7, 9, 2)
-    test.eq(changes.names(split, across), false)
-    test.eq(changes.names(split .. across, across), true)
-    test.eq(changes.names(split .. identity(1, 2), identity(1, 1)), false)
+    assert.eq(changes.names(split, across), false)
+    assert.eq(changes.names(split .. across, across), true)
+    assert.eq(changes.names(split .. identity(1, 2), identity(1, 1)), false)
 end
 
 function M.aSearchSaysWhereItStopped(): nil
@@ -340,15 +340,15 @@ function M.aSearchSaysWhereItStopped(): nil
         end
     }
     local found = changes.search(over, dependencies, never)
-    test.eq(found.kind, "start")
-    test.eq(found.interval, 4)
-    test.eq(table.concat(asked, " "), "8 7 6 5 4")
+    assert.eq(found.kind, "start")
+    assert.eq(found.interval, 4)
+    assert.eq(table.concat(asked, " "), "8 7 6 5 4")
 
     blocked = "libpng.read isn't recorded"
     found = changes.search(over, dependencies, never)
-    test.eq(found.kind, "blocked")
-    test.eq(found.interval, 6)
-    test.eq(found.blocked, blocked)
+    assert.eq(found.kind, "blocked")
+    assert.eq(found.interval, 6)
+    assert.eq(found.blocked, blocked)
 
     local left = 1
     found = changes.search(over, dependencies, function(): boolean
@@ -356,9 +356,9 @@ function M.aSearchSaysWhereItStopped(): nil
 
         return left < 0
     end)
-    test.eq(found.kind, "time")
-    test.eq(found.interval, 7)
-    test.eq(found.replayed, 1)
+    assert.eq(found.kind, "time")
+    assert.eq(found.interval, 7)
+    assert.eq(found.replayed, 1)
 end
 
 return M

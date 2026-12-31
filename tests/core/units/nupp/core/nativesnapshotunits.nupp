@@ -4,30 +4,30 @@
 -- second heap whose types, functions and constants have other numbers, and goes on in
 -- both. The heaps are compared object by object, by code that knows nothing of the
 -- format. Each answers how many checks failed.
-const native = require("nupp.runtime.vm.intrinsics")
-const os = require("nupp.runtime.vm.os")
-const arena = require("nupp.runtime.vm.arena")
-const heap = require("nupp.runtime.vm.heap")
-const values = require("nupp.runtime.vm.values")
-const childwalk = require("nupp.runtime.vm.childwalk")
-const claims = require("nupp.runtime.vm.claims")
-const nativeobjects = require("nupp.runtime.vm.nativeobjects")
-const ownerorder = require("nupp.runtime.vm.ownerorder")
-const answers = require("nupp.runtime.vm.ownershipcheck")
-const context = require("nupp.runtime.core.context")
-const guestscope = require("nupp.runtime.core.guestscope")
-const nativeclaims = require("nupp.runtime.core.claims")
-const claimtables = require("nupp.runtime.core.claimtables")
-const continuation = require("nupp.runtime.core.continuation")
-const strings = require("nupp.runtime.core.corestrings")
-const tables = require("nupp.runtime.core.coretables")
-const ints = require("nupp.runtime.core.coreintegers")
-const nativestate = require("nupp.runtime.core.nativestate")
-const objects = require("nupp.runtime.core.objects")
-const ownershipcheck = require("nupp.runtime.core.ownershipcheck")
-const scratch = require("nupp.runtime.core.snapshotscratch")
-const format = require("nupp.runtime.core.nativesnapshotformat")
-const snapshot = require("nupp.runtime.core.nativesnapshot")
+import nupp.runtime.vm.os
+import nupp.runtime.vm.arena
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.values
+import nupp.runtime.vm.childwalk
+import nupp.runtime.vm.claims
+import nupp.runtime.vm.nativeobjects
+import nupp.runtime.vm.ownerorder
+import nupp.runtime.core.context
+import nupp.runtime.core.guestscope
+import nupp.runtime.core.claimtables
+import nupp.runtime.core.continuation
+import nupp.runtime.core.nativestate
+import nupp.runtime.core.objects
+import nupp.runtime.core.ownershipcheck
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.vm
+import nupp.runtime.core
+import nupp.runtime.core.corestrings
+import nupp.runtime.core.coretables
+import nupp.runtime.core.coreintegers
+import nupp.runtime.core.snapshotscratch
+import nupp.runtime.core.nativesnapshotformat
+import nupp.runtime.core.nativesnapshot
 
 -- The types: a record, a list of the same fields, a function's object, a module's
 -- storage and a list of three bytes an element.
@@ -63,11 +63,11 @@ local function miss(ok: boolean): uint64
 end
 
 local function word(at: uint64): uint64
-    return native.load64(native.pointer(at), 0)
+    return intrinsics.load64(intrinsics.pointer(at), 0)
 end
 
 local function put(at: uint64, index: uint64, value: uint64): nil
-    native.store64(native.pointer(at + index * 8ULL), 0, value)
+    intrinsics.store64(intrinsics.pointer(at + index * 8ULL), 0, value)
 end
 
 local function room(borrows a: arena.Arena*, bytes: uint64): uint64
@@ -76,10 +76,10 @@ local function room(borrows a: arena.Arena*, bytes: uint64): uint64
         if raw == nil then
             error("snapshot units: no room")
         end
-        local base = native.address(raw)
+        local base = intrinsics.address(raw)
         local i: uint64 = 0ULL
         while i < bytes do
-            native.store64(native.pointer(base + i), 0, 0ULL)
+            intrinsics.store64(intrinsics.pointer(base + i), 0, 0ULL)
             i = i + 8ULL
         end
 
@@ -110,11 +110,11 @@ local function numberOf(world: World*, kind: uint64): uint64
 end
 
 local function heapOf(ctx: uint64): heap.Heap*
-    return @unsafe native.pointer(nativeclaims.heapOf(native.pointer(ctx))) as heap.Heap*
+    return @unsafe intrinsics.pointer(core.claims.heapOf(intrinsics.pointer(ctx))) as heap.Heap*
 end
 
 local function queueOf(ctx: uint64): claims.Queue*
-    return @unsafe native.pointer(nativeclaims.queueOf(native.pointer(ctx))) as claims.Queue*
+    return @unsafe intrinsics.pointer(core.claims.queueOf(intrinsics.pointer(ctx))) as claims.Queue*
 end
 
 local function place(offset: uint64, form: uint64): uint64
@@ -184,10 +184,10 @@ local function describe(borrows a: arena.Arena*, world: World*): uint64
     put(at, 37ULL, 7ULL - turned)
     put(at, 38ULL, 320ULL)
     put(at, 40ULL, 4ULL)
-    put(at, 41ULL, format.VALUE)
-    put(at, 42ULL, format.PLAIN)
-    put(at, 43ULL, format.REFERENCE)
-    put(at, 44ULL, format.LENT_VALUE)
+    put(at, 41ULL, nativesnapshotformat.VALUE)
+    put(at, 42ULL, nativesnapshotformat.PLAIN)
+    put(at, 43ULL, nativesnapshotformat.REFERENCE)
+    put(at, 44ULL, nativesnapshotformat.LENT_VALUE)
 
     return at
 end
@@ -197,10 +197,10 @@ local function textOf(world: World*, byte: uint64, count: uint64): uint64
     @unsafe do
         local i: uint64 = 0ULL
         while i < count do
-            native.store8(native.pointer(world.text), native.index(i), byte)
+            intrinsics.store8(intrinsics.pointer(world.text), intrinsics.index(i), byte)
             i = i + 1ULL
         end
-        local made = strings.make(heapOf(world.ctx), world.text, count)
+        local made = corestrings.make(heapOf(world.ctx), world.text, count)
         claimtables.adopt(queueOf(world.ctx), values.TAG_OBJ | made)
 
         return made
@@ -219,8 +219,8 @@ end
 
 local function worldIn(borrows a: arena.Arena*, borrows h: heap.Heap*, turned: uint64): uint64
     @unsafe do
-        local base = room(a, native.sizeOf<World>())
-        local world = native.pointer(base) as World*
+        local base = room(a, intrinsics.sizeOf<World>())
+        local world = intrinsics.pointer(base) as World*
         world.turned = turned
         local layouts = room(a, 512ULL)
         put(layouts, 0ULL, TYPES)
@@ -231,27 +231,27 @@ local function worldIn(borrows a: arena.Arena*, borrows h: heap.Heap*, turned: u
             layoutAt(layouts + 64ULL + (number - 1ULL) * 56ULL, kind)
             kind = kind + 1ULL
         end
-        local services = room(a, native.sizeOf<guestscope.Services>())
-        native.store64(
-            native.pointer(services),
-            native.fieldOffset<guestscope.Services>("heap"),
-            native.address(h as voidptr)
+        local services = room(a, intrinsics.sizeOf<guestscope.Services>())
+        intrinsics.store64(
+            intrinsics.pointer(services),
+            intrinsics.fieldOffset<guestscope.Services>("heap"),
+            intrinsics.address(h as voidptr)
         )
-        native.store64(
-            native.pointer(services),
-            native.fieldOffset<guestscope.Services>("arena"),
-            native.address(a as voidptr)
+        intrinsics.store64(
+            intrinsics.pointer(services),
+            intrinsics.fieldOffset<guestscope.Services>("arena"),
+            intrinsics.address(a as voidptr)
         )
         world.ctx = room(a, 1024ULL)
-        local ctx = native.pointer(world.ctx)
-        native.store64(ctx, context.SERVICE_SCOPE, services)
+        local ctx = intrinsics.pointer(world.ctx)
+        intrinsics.store64(ctx, context.SERVICE_SCOPE, services)
         objects.start(ctx, layouts)
         -- Every type can lead to every other.
         local groups = room(a, (TYPES + 1ULL) * 8ULL)
         put(groups, 0ULL, TYPES)
         kind = 1ULL
         while kind <= TYPES do
-            put(groups, kind, answers.DYNAMIC)
+            put(groups, kind, vm.ownershipcheck.DYNAMIC)
             kind = kind + 1ULL
         end
         ownershipcheck.start(ctx, groups, false)
@@ -261,16 +261,16 @@ local function worldIn(borrows a: arena.Arena*, borrows h: heap.Heap*, turned: u
         world.roots = room(a, ALL_ROOTS * ROOT_BYTES)
         local i: uint64 = 0ULL
         while i < ALL_ROOTS do
-            put(world.roots, i * 2ULL, format.VALUE)
+            put(world.roots, i * 2ULL, nativesnapshotformat.VALUE)
             put(world.roots, i * 2ULL + 1ULL, values.NIL)
             i = i + 1ULL
         end
-        put(world.roots, ROOTS * 2ULL, format.CHAIN)
+        put(world.roots, ROOTS * 2ULL, nativesnapshotformat.CHAIN)
         put(world.roots, ROOTS * 2ULL + 1ULL, 0ULL)
-        put(world.roots, ROOTS * 2ULL + 2ULL, format.PLAIN)
-        put(world.roots, ROOTS * 2ULL + 4ULL, format.LENT_VALUE)
+        put(world.roots, ROOTS * 2ULL + 2ULL, nativesnapshotformat.PLAIN)
+        put(world.roots, ROOTS * 2ULL + 4ULL, nativesnapshotformat.LENT_VALUE)
         local constants = room(a, 24ULL)
-        native.store64(ctx, nativestate.CONSTANTS, constants)
+        intrinsics.store64(ctx, nativestate.CONSTANTS, constants)
         world.module = objects.make(ctx, numberOf(world, STORAGE))
         put(world.module + heap.HEADER_BYTES, 3ULL, values.NIL)
         put(constants, 0ULL, world.module)
@@ -279,7 +279,7 @@ local function worldIn(borrows a: arena.Arena*, borrows h: heap.Heap*, turned: u
         put(word(constants + 16ULL) + heap.HEADER_BYTES, 3ULL, values.NIL)
         i = 0ULL
         while i < 3ULL do
-            (native.pointer(word(constants + i * 8ULL)) as heap.Header*).epoch = nativeobjects.IMMORTAL
+            (intrinsics.pointer(word(constants + i * 8ULL)) as heap.Header*).epoch = nativeobjects.IMMORTAL
             i = i + 1ULL
         end
         world.description = describe(a, world)
@@ -327,13 +327,13 @@ end
 local function fresh(world: World*, which: uint64, number: uint64): uint64
     @unsafe do
         local q = queueOf(world.ctx)
-        local ctx = native.pointer(world.ctx)
+        local ctx = intrinsics.pointer(world.ctx)
         if which == 0ULL then
             return 0x7ffe000500000000ULL | (number & 0xffffffffULL)
         elseif which == 1ULL then
             return values.TAG_INTEGER | (number & 0xffffULL)
         elseif which == 2ULL then
-            local made = ints.make(heapOf(world.ctx), 0x0101000000000000ULL + (number & 3ULL))
+            local made = coreintegers.make(heapOf(world.ctx), 0x0101000000000000ULL + (number & 3ULL))
             claimtables.adopt(q, made)
             return made
         elseif which == 3ULL then
@@ -341,17 +341,18 @@ local function fresh(world: World*, which: uint64, number: uint64): uint64
         elseif which == 4ULL then
             return values.TAG_OBJ | textOf(world, 97ULL + (number & 3ULL), 60ULL)
         elseif which == 5ULL then
-            return values.TAG_OBJ | word(word(world.ctx + native.word(nativestate.CONSTANTS)) + 8ULL + (number & 8ULL))
+            return values.TAG_OBJ
+                | word(word(world.ctx + intrinsics.word(nativestate.CONSTANTS)) + 8ULL + (number & 8ULL))
         elseif which == 6ULL then
             return 0x3fe0000000000000ULL + (number & 0xffULL)
         elseif which == 7ULL then
             -- Bytes, three an element.
             local list = objects.makeList(ctx, numberOf(world, BYTES), number & 15ULL)
-            local o = native.pointer(list) as heap.Header*
+            local o = intrinsics.pointer(list) as heap.Header*
             o.auxLen = number & 7ULL & (number & 15ULL)
             local i: uint64 = 0ULL
             while i < o.auxLen * 3ULL do
-                native.store8(native.pointer(o.auxPtr), native.index(i), number + i)
+                intrinsics.store8(intrinsics.pointer(o.auxPtr), intrinsics.index(i), number + i)
                 i = i + 1ULL
             end
             return values.TAG_OBJ | list
@@ -377,8 +378,8 @@ local function admitted(world: World*, holder: uint64, value: uint64): uint64
         local h = heapOf(world.ctx)
         local q = queueOf(world.ctx)
         claims.retain(q, value)
-        local outcome = ownershipcheck.check(native.pointer(world.ctx), holder, value)
-        if outcome == answers.REFUSED or outcome == answers.SAME_OWNER then
+        local outcome = ownershipcheck.check(intrinsics.pointer(world.ctx), holder, value)
+        if outcome == vm.ownershipcheck.REFUSED or outcome == vm.ownershipcheck.SAME_OWNER then
             claims.release(h, q, value)
             return values.NIL
         end
@@ -404,16 +405,16 @@ local function fill(
         put(at, 0ULL, number)
         put(at, 1ULL, addressOf(strong))
         put(at, 3ULL, value)
-        nativeclaims.weaken(native.pointer(world.ctx), at + WEAKLY, addressOf(weak))
+        core.claims.weaken(intrinsics.pointer(world.ctx), at + WEAKLY, addressOf(weak))
     end
 end
 
 -- Adds an element to a list, and answers where its fields are.
 local function push(world: World*, list: uint64): uint64
     @unsafe do
-        local o = native.pointer(list) as heap.Header*
+        local o = intrinsics.pointer(list) as heap.Header*
         if o.auxLen == word(list + nativeobjects.ROOM) then
-            objects.grow(native.pointer(world.ctx), list)
+            objects.grow(intrinsics.pointer(world.ctx), list)
         end
         o.auxLen = o.auxLen + 1ULL
 
@@ -425,7 +426,7 @@ end
 -- leads outside, and weak references both ways. Answers a member with a claim.
 local function ring(world: World*, count: uint64, outside: uint64): uint64
     @unsafe do
-        local ctx = native.pointer(world.ctx)
+        local ctx = intrinsics.pointer(world.ctx)
         local region = objects.openRegion(ctx)
         local list = objects.makeListWithin(ctx, numberOf(world, LIST), 1ULL, region)
         local first = objects.makeWithin(ctx, numberOf(world, NODE), region)
@@ -437,16 +438,16 @@ local function ring(world: World*, count: uint64, outside: uint64): uint64
             put(made + heap.HEADER_BYTES, 0ULL, i)
             put(made + heap.HEADER_BYTES, 1ULL, last)
             put(made + heap.HEADER_BYTES, 3ULL, values.NIL)
-            nativeclaims.weaken(ctx, made + heap.HEADER_BYTES + WEAKLY, first)
+            core.claims.weaken(ctx, made + heap.HEADER_BYTES + WEAKLY, first)
             local element = push(world, list)
             put(element, 1ULL, made)
             put(element, 3ULL, admitted(world, list, outside))
-            nativeclaims.weaken(ctx, element + WEAKLY, addressOf(outside))
+            core.claims.weaken(ctx, element + WEAKLY, addressOf(outside))
             last = made
             i = i + 1ULL
         end
         put(first + heap.HEADER_BYTES, 1ULL, last)
-        nativeclaims.claim(ctx, last)
+        core.claims.claim(ctx, last)
         objects.closeRegion(ctx, region)
 
         return values.TAG_OBJ | last
@@ -470,7 +471,7 @@ local function change(world: World*, table: uint64, x: uint64): nil
     @unsafe do
         local h = heapOf(world.ctx)
         local q = queueOf(world.ctx)
-        if tables.isSet(table) and value ~= values.NIL then
+        if coretables.isSet(table) and value ~= values.NIL then
             claims.release(h, q, value)
             value = values.TRUE
         end
@@ -482,11 +483,11 @@ local function newTable(world: World*, x: uint64, one: uint64, other: uint64): u
     @unsafe do
         local h = heapOf(world.ctx)
         local q = queueOf(world.ctx)
-        local made = objects.makeTable(native.pointer(world.ctx), x & 7ULL, (x >> 3ULL) & 31ULL)
+        local made = objects.makeTable(intrinsics.pointer(world.ctx), x & 7ULL, (x >> 3ULL) & 31ULL)
         if (x >> 8ULL) & 7ULL == 0ULL then
-            nativeclaims.release(native.pointer(world.ctx), made)
-            made = tables.createSet(h, x & 15ULL)
-            claims.begin(native.pointer(made) as heap.Header*)
+            core.claims.release(intrinsics.pointer(world.ctx), made)
+            made = coretables.createSet(h, x & 15ULL)
+            claims.begin(intrinsics.pointer(made) as heap.Header*)
             if one ~= values.NIL then
                 claims.retain(q, one)
                 claimtables.store(h, q, made, one, values.TRUE)
@@ -495,7 +496,7 @@ local function newTable(world: World*, x: uint64, one: uint64, other: uint64): u
         end
         local meta = values.NIL
         if x & 0x800ULL ~= 0ULL then
-            meta = values.TAG_OBJ | objects.makeTable(native.pointer(world.ctx), 0ULL, 0ULL)
+            meta = values.TAG_OBJ | objects.makeTable(intrinsics.pointer(world.ctx), 0ULL, 0ULL)
         end
         local _ = claimtables.setMeta(h, q, made, meta, (x >> 12ULL) & 3ULL)
         if one ~= values.NIL then
@@ -519,7 +520,7 @@ local function newClosure(world: World*, number: uint64, strong: uint64, value: 
     @unsafe do
         put(world.text, 0ULL, codeFor(world))
         put(world.text, 1ULL, numberOf(world, CLOSURE))
-        local made = objects.makeClosure(native.pointer(world.ctx), world.text)
+        local made = objects.makeClosure(intrinsics.pointer(world.ctx), world.text)
         fill(world, made, made + heap.HEADER_BYTES, codeFor(world), strong, strong, value)
 
         return values.TAG_OBJ | made
@@ -529,15 +530,15 @@ end
 -- What the check of stores answered so far.
 local function asked(world: World*): uint64
     @unsafe do
-        local ctx = native.pointer(world.ctx)
+        local ctx = intrinsics.pointer(world.ctx)
 
         return ownershipcheck.count(
             ctx,
-            answers.NEW
+            vm.ownershipcheck.NEW
         ) + ownershipcheck.count(
             ctx,
-            answers.ORDERED
-        ) * 1009ULL + ownershipcheck.count(ctx, answers.REFUSED) * 1000033ULL
+            vm.ownershipcheck.ORDERED
+        ) * 1009ULL + ownershipcheck.count(ctx, vm.ownershipcheck.REFUSED) * 1000033ULL
     end
 end
 
@@ -561,7 +562,7 @@ local function step(world: World*, x: uint64, most: uint64): uint64
             fill(world, object, object + heap.HEADER_BYTES, x >> 32ULL, other, held, third)
             claims.replace(h, q, root, made)
         elseif op < 8ULL then
-            local made = objects.makeList(native.pointer(world.ctx), numberOf(world, LIST), (x >> 32ULL) & 3ULL)
+            local made = objects.makeList(intrinsics.pointer(world.ctx), numberOf(world, LIST), (x >> 32ULL) & 3ULL)
             local i: uint64 = 0ULL
             while i < (x >> 36ULL) & 7ULL do
                 fill(world, made, push(world, made), i, other, held, third)
@@ -583,7 +584,11 @@ local function step(world: World*, x: uint64, most: uint64): uint64
             local slot = world.module + heap.HEADER_BYTES + VALUED
             put(root, 0ULL, word(slot))
             put(slot, 0ULL, held)
-            nativeclaims.weaken(native.pointer(world.ctx), world.module + heap.HEADER_BYTES + WEAKLY, addressOf(other))
+            core.claims.weaken(
+                intrinsics.pointer(world.ctx),
+                world.module + heap.HEADER_BYTES + WEAKLY,
+                addressOf(other)
+            )
         elseif isKind(world, held, 0ULL) then
             if op < 28ULL then
                 change(world, held & values.PAYLOAD, x >> 32ULL)
@@ -591,7 +596,7 @@ local function step(world: World*, x: uint64, most: uint64): uint64
                 -- Its first entry comes out.
                 local key = claimtables.following(h, q, held & values.PAYLOAD, values.NIL)
                 local value = claimtables.read(h, q, held & values.PAYLOAD, key)
-                seen = tables.length(held & values.PAYLOAD)
+                seen = coretables.length(held & values.PAYLOAD)
                 claims.release(h, q, key)
                 claims.replace(h, q, root, value)
             end
@@ -603,7 +608,7 @@ local function step(world: World*, x: uint64, most: uint64): uint64
                     claims.replaceAddress(h, q, at + STRONG, addressOf(admitted(world, held & values.PAYLOAD, other)))
                 end
             elseif op < 22ULL then
-                nativeclaims.weaken(native.pointer(world.ctx), at + WEAKLY, addressOf(other))
+                core.claims.weaken(intrinsics.pointer(world.ctx), at + WEAKLY, addressOf(other))
             elseif op < 24ULL then
                 if isKind(world, held, LIST) and heap.objectHeader(held).epoch as uint64 ~= nativeobjects.ELSEWHERE then
                     local made = fresh(world, 8ULL, x)
@@ -627,7 +632,7 @@ local function step(world: World*, x: uint64, most: uint64): uint64
                 claims.replace(h, q, root, below)
             end
         end
-        nativeclaims.settle(h, q, most)
+        core.claims.settle(h, q, most)
 
         return seen * 31ULL + (asked(world) - answered) * 7ULL + h.liveCount * 1000003ULL + q.waiting * 101ULL
     end
@@ -640,14 +645,14 @@ const CURSORS: uint64 = 48ULL
 
 local function pairOf(p: uint64, one: uint64, other: uint64): uint64
     @unsafe do
-        local map = native.pointer(p + MAP)
-        local slot = scratch.probe(map, one)
-        if native.load64(slot, 0) ~= 0ULL then
-            return miss(native.load64(slot, 8) == other)
+        local map = intrinsics.pointer(p + MAP)
+        local slot = snapshotscratch.probe(map, one)
+        if intrinsics.load64(slot, 0) ~= 0ULL then
+            return miss(intrinsics.load64(slot, 8) == other)
         end
-        scratch.fill(map, slot, one, other)
-        scratch.push(native.pointer(p), one)
-        scratch.push(native.pointer(p), other)
+        snapshotscratch.fill(map, slot, one, other)
+        snapshotscratch.push(intrinsics.pointer(p), one)
+        snapshotscratch.push(intrinsics.pointer(p), other)
 
         return 0ULL
     end
@@ -668,7 +673,10 @@ local function wordsDiffer(a: uint64, b: uint64, bytes: uint64): uint64
     while at < bytes do
         -- Bytes that aren't all of a word are compared one by one.
         bad = bad + miss(
-            native.load8(native.pointer(a), native.index(at)) == native.load8(native.pointer(b), native.index(at))
+            intrinsics.load8(
+                intrinsics.pointer(a),
+                intrinsics.index(at)
+            ) == intrinsics.load8(intrinsics.pointer(b), intrinsics.index(at))
         )
         at = at + 1ULL
     end
@@ -698,19 +706,19 @@ end
 local function tablesDiffer(p: uint64, a: uint64, b: uint64): uint64
     @unsafe do
         -- A cursor each, over keys and values in their order.
-        local one = native.pointer(p + CURSORS) as childwalk.Cursor*
-        local other = native.pointer(p + CURSORS + 24ULL) as childwalk.Cursor*
+        local one = intrinsics.pointer(p + CURSORS) as childwalk.Cursor*
+        local other = intrinsics.pointer(p + CURSORS + 24ULL) as childwalk.Cursor*
         one.phase = 0ULL
         one.index = 0ULL
         other.phase = 0ULL
         other.index = 0ULL
-        local bad = valuesDiffer(p, tables.meta(a), tables.meta(b))
-        bad = bad + miss(tables.length(a) == tables.length(b))
-        bad = bad + miss(tables.capacityOf(a, false) == tables.capacityOf(b, false))
+        local bad = valuesDiffer(p, coretables.meta(a), coretables.meta(b))
+        bad = bad + miss(coretables.length(a) == coretables.length(b))
+        bad = bad + miss(coretables.capacityOf(a, false) == coretables.capacityOf(b, false))
         local more: uint64 = 1ULL
         while more ~= 0ULL do
-            more = childwalk.childNext(native.pointer(a) as heap.Header*, one)
-            bad = bad + miss(more == childwalk.childNext(native.pointer(b) as heap.Header*, other))
+            more = childwalk.childNext(intrinsics.pointer(a) as heap.Header*, one)
+            bad = bad + miss(more == childwalk.childNext(intrinsics.pointer(b) as heap.Header*, other))
             if more ~= 0ULL then
                 bad = bad + valuesDiffer(p, one.value, other.value)
             end
@@ -727,8 +735,8 @@ end
 
 -- How the ranges of two owners differ, if they have some.
 local function rangesDiffer(p: uint64, one: World*, other: World*, a: uint64, b: uint64): uint64
-    local x = @unsafe native.pointer(orderOf(one)) as ownerorder.Order*
-    local y = @unsafe native.pointer(orderOf(other)) as ownerorder.Order*
+    local x = @unsafe intrinsics.pointer(orderOf(one)) as ownerorder.Order*
+    local y = @unsafe intrinsics.pointer(orderOf(other)) as ownerorder.Order*
     local bad = miss(ownerorder.lowOf(x, a) == ownerorder.lowOf(y, b))
     bad = bad + miss(ownerorder.highOf(x, a) == ownerorder.highOf(y, b))
     local holder = ownerorder.holderOf(x, a)
@@ -743,8 +751,8 @@ end
 -- How the objects at `a` and `b` differ, beside what they lead to.
 local function objectsDiffer(p: uint64, one: World*, other: World*, a: uint64, b: uint64): uint64
     @unsafe do
-        local x = native.pointer(a) as heap.Header*
-        local y = native.pointer(b) as heap.Header*
+        local x = intrinsics.pointer(a) as heap.Header*
+        local y = intrinsics.pointer(b) as heap.Header*
         local bad = miss(x.kind == y.kind and x.epoch == y.epoch and x.size == y.size and x.flags == y.flags)
         local kind = x.kind as uint64
         if bad ~= 0ULL then
@@ -806,10 +814,10 @@ end
 local function chainsDiffer(p: uint64, a: uint64, b: uint64): uint64
     local bad: uint64 = 0ULL
     while a ~= 0ULL and b ~= 0ULL do
-        local id = native.load64(native.pointer(a), continuation.FUNCTION)
-        local other = native.load64(native.pointer(b), continuation.FUNCTION)
-        local point = native.load64(native.pointer(a), continuation.POINT)
-        local twin = native.load64(native.pointer(b), continuation.POINT)
+        local id = intrinsics.load64(intrinsics.pointer(a), continuation.FUNCTION)
+        local other = intrinsics.load64(intrinsics.pointer(b), continuation.FUNCTION)
+        local point = intrinsics.load64(intrinsics.pointer(a), continuation.POINT)
+        local twin = intrinsics.load64(intrinsics.pointer(b), continuation.POINT)
         local x = a + continuation.WORDS
         local y = b + continuation.WORDS
         bad = bad + valuesDiffer(p, word(x), word(y))
@@ -824,8 +832,8 @@ local function chainsDiffer(p: uint64, a: uint64, b: uint64): uint64
             end
             bad = bad + valuesDiffer(p, word(x + 24ULL), word(y + 24ULL))
         end
-        a = native.load64(native.pointer(a), continuation.NEXT)
-        b = native.load64(native.pointer(b), continuation.NEXT)
+        a = intrinsics.load64(intrinsics.pointer(a), continuation.NEXT)
+        b = intrinsics.load64(intrinsics.pointer(b), continuation.NEXT)
     end
 
     return bad + miss(a == b)
@@ -835,7 +843,7 @@ end
 local function differ(one: World*, other: World*): uint64
     @unsafe do
         local p = one.pairs
-        scratch.clear(native.pointer(p + MAP))
+        snapshotscratch.clear(intrinsics.pointer(p + MAP))
         local bad = pairOf(p, one.module, other.module)
         local i: uint64 = 0ULL
         while i < ALL_ROOTS do
@@ -846,17 +854,23 @@ local function differ(one: World*, other: World*): uint64
             end
             i = i + 1ULL
         end
-        local list = native.pointer(p)
+        local list = intrinsics.pointer(p)
         i = 0ULL
-        while i < scratch.words(list) do
-            bad = bad + objectsDiffer(p, one, other, scratch.wordAt(list, i), scratch.wordAt(list, i + 1ULL))
+        while i < snapshotscratch.words(list) do
+            bad = bad + objectsDiffer(
+                p,
+                one,
+                other,
+                snapshotscratch.wordAt(list, i),
+                snapshotscratch.wordAt(list, i + 1ULL)
+            )
             i = i + 2ULL
         end
         bad = bad + miss(heapOf(one.ctx).liveCount == heapOf(other.ctx).liveCount)
         bad = bad + miss(claims.linksOf(queueOf(one.ctx)).count == claims.linksOf(queueOf(other.ctx)).count)
         bad = bad + miss(queueOf(other.ctx).waiting == 0ULL and queueOf(other.ctx).waitingBytes == 0ULL)
-        scratch.releaseRun(list)
-        scratch.releaseMap(native.pointer(p + MAP))
+        snapshotscratch.releaseRun(list)
+        snapshotscratch.releaseMap(intrinsics.pointer(p + MAP))
 
         return bad
     end
@@ -866,7 +880,7 @@ end
 -- there are some.
 local function park(world: World*, x: uint64): nil
     @unsafe do
-        local ctx = native.pointer(world.ctx)
+        local ctx = intrinsics.pointer(world.ctx)
         local q = queueOf(world.ctx)
         local slot = rootAt(world, ROOTS)
         if word(slot) ~= 0ULL then
@@ -898,13 +912,13 @@ local function unpark(world: World*): nil
         put(rootAt(world, ROOTS), 0ULL, 0ULL)
         put(rootAt(world, ROOTS + 2ULL), 0ULL, values.NIL)
         while frame ~= 0ULL do
-            local next = native.load64(native.pointer(frame), continuation.NEXT)
+            local next = intrinsics.load64(intrinsics.pointer(frame), continuation.NEXT)
             local words = frame + continuation.WORDS
             claims.release(h, q, word(words))
-            if native.load64(native.pointer(frame), continuation.FUNCTION) ~= continuation.OWN then
+            if intrinsics.load64(intrinsics.pointer(frame), continuation.FUNCTION) ~= continuation.OWN then
                 claims.releaseAddress(h, q, word(words + 16ULL))
             end
-            heap.reclaim(h, native.pointer(frame) as heap.Header*)
+            heap.reclaim(h, intrinsics.pointer(frame) as heap.Header*)
             frame = next
         end
     end
@@ -933,8 +947,8 @@ local function empty(world: World*): nil
         local at = world.module + heap.HEADER_BYTES
         claims.replaceAddress(h, q, at + STRONG, 0ULL)
         claims.replace(h, q, at + VALUED, values.NIL)
-        nativeclaims.weaken(native.pointer(world.ctx), at + WEAKLY, 0ULL)
-        nativeclaims.settle(h, q, ALL)
+        core.claims.weaken(intrinsics.pointer(world.ctx), at + WEAKLY, 0ULL)
+        core.claims.settle(h, q, ALL)
     end
 end
 
@@ -944,7 +958,7 @@ local function leftOf(world: World*): uint64
     @unsafe do
         local h = heapOf(world.ctx)
         local q = queueOf(world.ctx)
-        local order = native.pointer(orderOf(world)) as ownerorder.Order*
+        local order = intrinsics.pointer(orderOf(world)) as ownerorder.Order*
 
         return miss(
             h.liveCount == 3ULL
@@ -955,13 +969,13 @@ local function leftOf(world: World*): uint64
 end
 
 local function saved(world: World*, out: voidptr): uint64
-    return @unsafe snapshot.save(native.pointer(world.ctx), world.description, world.roots, ALL_ROOTS, out)
+    return @unsafe nativesnapshot.save(intrinsics.pointer(world.ctx), world.description, world.roots, ALL_ROOTS, out)
 end
 
 local function restored(world: World*, bytes: uint64, length: uint64): uint64
     @unsafe do
-        return snapshot.restore(
-            native.pointer(world.ctx),
+        return nativesnapshot.restore(
+            intrinsics.pointer(world.ctx),
             world.description,
             bytes,
             length,
@@ -991,8 +1005,8 @@ end
 
 local function finish(world: World*): nil
     @unsafe do
-        ownershipcheck.stop(native.pointer(world.ctx))
-        objects.stop(native.pointer(world.ctx))
+        ownershipcheck.stop(intrinsics.pointer(world.ctx))
+        objects.stop(intrinsics.pointer(world.ctx))
         heap.destroy(heapOf(world.ctx))
     end
 end
@@ -1016,8 +1030,8 @@ export function churned(seed: uint64, steps: uint64, rounds: uint64): uint64
         @unsafe do
             local h = heap.create(a)
             local k = heap.create(b)
-            local one = native.pointer(worldIn(a, h, 0ULL)) as World*
-            local other = native.pointer(worldIn(b, k, 1ULL)) as World*
+            local one = intrinsics.pointer(worldIn(a, h, 0ULL)) as World*
+            local other = intrinsics.pointer(worldIn(b, k, 1ULL)) as World*
             local x = 88172645463325252ULL + seed * 0x9e3779b97f4a7c15ULL
             local i: uint64 = 0ULL
             while i < steps do
@@ -1027,20 +1041,20 @@ export function churned(seed: uint64, steps: uint64, rounds: uint64): uint64
             end
             while rounds ~= 0ULL and bad == 0ULL do
                 rounds = rounds - 1ULL
-                nativeclaims.settle(heapOf(one.ctx), queueOf(one.ctx), ALL)
+                core.claims.settle(heapOf(one.ctx), queueOf(one.ctx), ALL)
                 park(one, x)
-                bad = bad + miss(saved(one, native.pointer(first)) == format.OK)
+                bad = bad + miss(saved(one, intrinsics.pointer(first)) == nativesnapshotformat.OK)
                 -- Its module still has what it had.
                 leave(other)
-                bad = bad + miss(restored(other, word(first), word(first + 8ULL)) == format.OK)
+                bad = bad + miss(restored(other, word(first), word(first + 8ULL)) == nativesnapshotformat.OK)
                 if bad == 0ULL then
                     bad = bad + differ(one, other)
                     -- The numbers of types don't show, nor does any address.
-                    bad = bad + miss(saved(other, native.pointer(again)) == format.OK)
+                    bad = bad + miss(saved(other, intrinsics.pointer(again)) == nativesnapshotformat.OK)
                     bad = bad + miss(same(first, again))
                 end
-                snapshot.drop(native.pointer(first))
-                snapshot.drop(native.pointer(again))
+                nativesnapshot.drop(intrinsics.pointer(first))
+                nativesnapshot.drop(intrinsics.pointer(again))
                 unpark(one)
                 unpark(other)
                 i = 0ULL
@@ -1056,7 +1070,7 @@ export function churned(seed: uint64, steps: uint64, rounds: uint64): uint64
                 local turn = one
                 one = other
                 other = turn
-                nativeclaims.settle(heapOf(other.ctx), queueOf(other.ctx), ALL)
+                core.claims.settle(heapOf(other.ctx), queueOf(other.ctx), ALL)
             end
             bad = bad + leftOf(one) + leftOf(other)
             finish(one)
@@ -1073,7 +1087,7 @@ local function mapped(bytes: uint64): uint64
         error("snapshot units: no pages")
     end
 
-    return native.address(base)
+    return intrinsics.address(base)
 end
 
 -- The words after a damaged snapshot. What they are must not matter.
@@ -1089,8 +1103,8 @@ end
 
 -- Makes a changed snapshot one that says it has `length` bytes and is whole.
 local function seal(bytes: uint64, length: uint64): nil
-    put(bytes + format.LENGTH_AT, 0ULL, length)
-    put(bytes + format.HASH_AT, 0ULL, format.hashOf(bytes, length))
+    put(bytes + nativesnapshotformat.LENGTH_AT, 0ULL, length)
+    put(bytes + nativesnapshotformat.HASH_AT, 0ULL, nativesnapshotformat.hashOf(bytes, length))
 end
 
 -- What a damaged word can be: a bit the other way, another word of the snapshot, a
@@ -1116,7 +1130,7 @@ local function harmed(bytes: uint64, length: uint64, was: uint64, sort: uint64, 
         now = was ~ (0xffULL << ((x & 3ULL) * 16ULL))
     end
 
-    return (now & ~format.LASTING) | (was & format.LASTING)
+    return (now & ~nativesnapshotformat.LASTING) | (was & nativesnapshotformat.LASTING)
 end
 
 -- Reads a snapshot that may be anything. Once it was taken it can be saved again, with
@@ -1127,12 +1141,12 @@ local function tried(world: World*, bytes: uint64, length: uint64, out: voidptr,
         local h = heapOf(world.ctx)
         local before = h.liveCount
         local bad: uint64 = 0ULL
-        local first = format.OK
+        local first = nativesnapshotformat.OK
         local i: uint64 = 0ULL
         while i < 2ULL do
             follow(bytes, length, 0ULL - i)
-            local status = snapshot.restore(
-                native.pointer(world.ctx),
+            local status = nativesnapshot.restore(
+                intrinsics.pointer(world.ctx),
                 world.description,
                 bytes,
                 length,
@@ -1144,10 +1158,10 @@ local function tried(world: World*, bytes: uint64, length: uint64, out: voidptr,
                 first = status
             end
             bad = bad + miss(status == first)
-            if status == format.OK then
+            if status == nativesnapshotformat.OK then
                 put(taken, 0ULL, word(taken) + 1ULL)
-                bad = bad + miss(saved(world, out) == format.OK) + leftOf(world)
-                snapshot.drop(out)
+                bad = bad + miss(saved(world, out) == nativesnapshotformat.OK) + leftOf(world)
+                nativesnapshot.drop(out)
             end
             bad = bad + miss(h.liveCount == before)
             i = i + 1ULL
@@ -1168,8 +1182,8 @@ export function damaged(seed: uint64, steps: uint64, rounds: uint64): uint64
         local first = room(a, 24ULL)
         local again = room(a, 32ULL)
         @unsafe do
-            local one = native.pointer(worldIn(a, heap.create(a), 0ULL)) as World*
-            local other = native.pointer(worldIn(b, heap.create(b), 1ULL)) as World*
+            local one = intrinsics.pointer(worldIn(a, heap.create(a), 0ULL)) as World*
+            local other = intrinsics.pointer(worldIn(b, heap.create(b), 1ULL)) as World*
             local x = 88172645463325252ULL + seed * 0x9e3779b97f4a7c15ULL
             local i: uint64 = 0ULL
             while i < steps do
@@ -1178,27 +1192,27 @@ export function damaged(seed: uint64, steps: uint64, rounds: uint64): uint64
                 i = i + 1ULL
             end
             park(one, x)
-            bad = miss(saved(one, native.pointer(first)) == format.OK)
+            bad = miss(saved(one, intrinsics.pointer(first)) == nativesnapshotformat.OK)
             local bytes = word(first)
             local length = word(first + 8ULL)
             local pages = length + BEHIND + BEHIND
             local to = mapped(pages)
-            scratch.copy(to, bytes, length)
+            snapshotscratch.copy(to, bytes, length)
             local taken = again + 24ULL
-            local out = native.pointer(again)
+            local out = intrinsics.pointer(again)
             local cut: uint64 = 0ULL
             while cut < length do
                 -- What was cut off is still there, and then isn't.
-                bad = bad + miss(restored(other, to, cut) == format.DAMAGED)
-                if cut >= format.HEAD_BYTES then
+                bad = bad + miss(restored(other, to, cut) == nativesnapshotformat.DAMAGED)
+                if cut >= nativesnapshotformat.HEAD_BYTES then
                     seal(to, cut)
-                    bad = bad + miss(restored(other, to, cut) == format.DAMAGED)
+                    bad = bad + miss(restored(other, to, cut) == nativesnapshotformat.DAMAGED)
                     bad = bad + tried(other, to, cut, out, taken) + miss(word(taken) == 0ULL)
                 end
-                scratch.copy(to, bytes, length)
+                snapshotscratch.copy(to, bytes, length)
                 cut = cut + 8ULL
             end
-            bad = bad + miss(restored(other, to, length + 1ULL) == format.DAMAGED)
+            bad = bad + miss(restored(other, to, length + 1ULL) == nativesnapshotformat.DAMAGED)
             local at: uint64 = 0ULL
             while at < length do
                 i = 0ULL
@@ -1208,13 +1222,13 @@ export function damaged(seed: uint64, steps: uint64, rounds: uint64): uint64
                     local now = harmed(bytes, length, was, (x >> 32ULL) & 7ULL, x)
                     if now ~= was then
                         put(to + at, 0ULL, now)
-                        bad = bad + miss(restored(other, to, length) == format.DAMAGED)
-                        if at ~= format.HASH_AT and at ~= format.LENGTH_AT then
-                            put(to + format.HASH_AT, 0ULL, format.hashOf(to, length))
+                        bad = bad + miss(restored(other, to, length) == nativesnapshotformat.DAMAGED)
+                        if at ~= nativesnapshotformat.HASH_AT and at ~= nativesnapshotformat.LENGTH_AT then
+                            put(to + nativesnapshotformat.HASH_AT, 0ULL, nativesnapshotformat.hashOf(to, length))
                             bad = bad + tried(other, to, length, out, taken)
                         end
                         put(to + at, 0ULL, was)
-                        put(to + format.HASH_AT, 0ULL, word(bytes + format.HASH_AT))
+                        put(to + nativesnapshotformat.HASH_AT, 0ULL, word(bytes + nativesnapshotformat.HASH_AT))
                     end
                     i = i + 1ULL
                 end
@@ -1222,10 +1236,10 @@ export function damaged(seed: uint64, steps: uint64, rounds: uint64): uint64
             end
             -- What wasn't harmed is still good, and some harm, as to a number, can't
             -- show.
-            bad = bad + miss(restored(other, to, length) == format.OK) + differ(one, other)
+            bad = bad + miss(restored(other, to, length) == nativesnapshotformat.OK) + differ(one, other)
             bad = bad + miss(word(taken) ~= 0ULL)
-            os.unmapPages(native.pointer(to), pages)
-            snapshot.drop(native.pointer(first))
+            os.unmapPages(intrinsics.pointer(to), pages)
+            nativesnapshot.drop(intrinsics.pointer(first))
             bad = bad + leftOf(one) + leftOf(other)
             finish(one)
             finish(other)
@@ -1253,10 +1267,10 @@ end
 -- The status of saving `one`, or of restoring that in `other`.
 local function moved(one: World*, other: World*, out: voidptr): uint64
     local status = saved(one, out)
-    if status == format.OK then
-        status = restored(other, native.load64(out, 0), native.load64(out, 8))
+    if status == nativesnapshotformat.OK then
+        status = restored(other, intrinsics.load64(out, 0), intrinsics.load64(out, 8))
     end
-    snapshot.drop(out)
+    nativesnapshot.drop(out)
 
     return status
 end
@@ -1264,7 +1278,7 @@ end
 -- How many words of the bytes at `bytes` are `was`, which it makes `now`.
 local function exchange(bytes: uint64, length: uint64, was: uint64, now: uint64): uint64
     local count: uint64 = 0ULL
-    local at = format.HEAD_BYTES
+    local at = nativesnapshotformat.HEAD_BYTES
     while at < length do
         if word(bytes + at) == was then
             put(bytes + at, 0ULL, now)
@@ -1272,7 +1286,7 @@ local function exchange(bytes: uint64, length: uint64, was: uint64, now: uint64)
         end
         at = at + 8ULL
     end
-    put(bytes + format.HASH_AT, 0ULL, format.hashOf(bytes, length))
+    put(bytes + nativesnapshotformat.HASH_AT, 0ULL, nativesnapshotformat.hashOf(bytes, length))
 
     return count
 end
@@ -1288,24 +1302,24 @@ local function rings(one: World*, other: World*, out: voidptr): uint64
         local at = (first & values.PAYLOAD) + heap.HEADER_BYTES + STRONG
         claims.retain(q, first)
         put(at, 0ULL, addressOf(first))
-        local bad = miss(moved(one, other, out) == format.RING)
+        local bad = miss(moved(one, other, out) == nativesnapshotformat.RING)
         claims.replaceAddress(h, q, at, 0ULL)
         local second = node(one, 2ULL, first)
         put(at, 0ULL, addressOf(second))
-        bad = bad + miss(moved(one, other, out) == format.RING)
+        bad = bad + miss(moved(one, other, out) == nativesnapshotformat.RING)
         claims.replaceAddress(h, q, at, 0ULL)
-        bad = bad + miss(moved(one, other, out) == format.OK) + differ(one, other)
+        bad = bad + miss(moved(one, other, out) == nativesnapshotformat.OK) + differ(one, other)
         -- Something has a claim that no root says.
         claims.retain(q, first)
-        bad = bad + miss(moved(one, other, out) == format.HELD)
+        bad = bad + miss(moved(one, other, out) == nativesnapshotformat.HELD)
         claims.release(h, q, first)
         -- An object that nobody frees stays one.
-        local o = native.pointer(addressOf(first)) as heap.Header*
+        local o = intrinsics.pointer(addressOf(first)) as heap.Header*
         o.epoch = nativeobjects.IMMORTAL
         leave(other)
-        bad = bad + miss(moved(one, other, out) == format.OK) + differ(one, other)
+        bad = bad + miss(moved(one, other, out) == nativesnapshotformat.OK) + differ(one, other)
         o.epoch = 1ULL
-        (native.pointer(addressOf(word(rootAt(other, 0ULL)))) as heap.Header*).epoch = 1ULL
+        (intrinsics.pointer(addressOf(word(rootAt(other, 0ULL)))) as heap.Header*).epoch = 1ULL
 
         return bad
     end
@@ -1318,43 +1332,43 @@ local function strangers(one: World*, other: World*, out: voidptr): uint64
         local held = other.description + 40ULL + (numberOf(other, NODE) - 1ULL) * 24ULL
         local identity = word(held)
         put(held, 0ULL, 0x77ULL)
-        local bad = miss(moved(one, other, out) == format.MISSING)
+        local bad = miss(moved(one, other, out) == nativesnapshotformat.MISSING)
         put(held, 0ULL, identity)
         local layouts = queueOf(other.ctx).layouts
         local layout = nativeobjects.layoutOf(layouts, numberOf(other, NODE))
         local size = word(layout)
         put(layout, 0ULL, size + 8ULL)
-        bad = bad + miss(moved(one, other, out) == format.MISSING)
+        bad = bad + miss(moved(one, other, out) == nativesnapshotformat.MISSING)
         put(layout, 0ULL, size)
         put(other.description + 200ULL, 0ULL, 0x77ULL)
-        bad = bad + miss(moved(one, other, out) == format.OK)
+        bad = bad + miss(moved(one, other, out) == nativesnapshotformat.OK)
         leave(other)
         put(other.description + 248ULL, 0ULL, 0x77ULL)
-        bad = bad + miss(moved(one, other, out) == format.MISSING)
+        bad = bad + miss(moved(one, other, out) == nativesnapshotformat.MISSING)
         put(other.description + 200ULL, 0ULL, 0xabc2ULL)
         put(other.description + 248ULL, 0ULL, 0xabc0ULL)
         -- The nodes' reference may be a list by what the types say.
         put(held, 2ULL, 384ULL)
         put(other.description + 384ULL, 0ULL, numberOf(other, LIST) << 32ULL)
-        bad = bad + miss(moved(one, other, out) == format.OK)
+        bad = bad + miss(moved(one, other, out) == nativesnapshotformat.OK)
         leave(other)
         set(one, 1ULL, node(one, 2ULL, word(rootAt(one, 0ULL))))
-        bad = bad + miss(moved(one, other, out) == format.DAMAGED)
+        bad = bad + miss(moved(one, other, out) == nativesnapshotformat.DAMAGED)
         put(other.description + 384ULL, 0ULL, numberOf(other, NODE) << 32ULL)
-        bad = bad + miss(moved(one, other, out) == format.OK)
+        bad = bad + miss(moved(one, other, out) == nativesnapshotformat.OK)
         leave(other)
-        put(other.description + 384ULL, 0ULL, format.FILLED)
-        bad = bad + miss(moved(one, other, out) == format.DAMAGED)
+        put(other.description + 384ULL, 0ULL, nativesnapshotformat.FILLED)
+        bad = bad + miss(moved(one, other, out) == nativesnapshotformat.DAMAGED)
         put(held, 2ULL, 0ULL)
-        put(other.roots, 4ULL, format.PLAIN)
-        bad = bad + miss(moved(one, other, out) == format.OTHER_ROOTS)
-        put(other.roots, 4ULL, format.VALUE)
-        bad = bad + miss(saved(one, out) == format.OK)
-        local ctx = native.pointer(other.ctx)
-        local bytes = native.load64(out, 0)
-        local length = native.load64(out, 8)
+        put(other.roots, 4ULL, nativesnapshotformat.PLAIN)
+        bad = bad + miss(moved(one, other, out) == nativesnapshotformat.OTHER_ROOTS)
+        put(other.roots, 4ULL, nativesnapshotformat.VALUE)
+        bad = bad + miss(saved(one, out) == nativesnapshotformat.OK)
+        local ctx = intrinsics.pointer(other.ctx)
+        local bytes = intrinsics.load64(out, 0)
+        local length = intrinsics.load64(out, 8)
         bad = bad + miss(
-            snapshot.restore(
+            nativesnapshot.restore(
                 ctx,
                 other.description,
                 bytes,
@@ -1362,12 +1376,20 @@ local function strangers(one: World*, other: World*, out: voidptr): uint64
                 ENOUGH,
                 other.roots,
                 ALL_ROOTS - 1ULL
-            ) == format.OTHER_ROOTS
+            ) == nativesnapshotformat.OTHER_ROOTS
         )
         bad = bad + miss(
-            snapshot.restore(ctx, other.description, bytes, length, 100ULL, other.roots, ALL_ROOTS) == format.TOO_LARGE
+            nativesnapshot.restore(
+                ctx,
+                other.description,
+                bytes,
+                length,
+                100ULL,
+                other.roots,
+                ALL_ROOTS
+            ) == nativesnapshotformat.TOO_LARGE
         )
-        snapshot.drop(out)
+        nativesnapshot.drop(out)
 
         return bad
     end
@@ -1379,7 +1401,7 @@ local function tabled(one: World*, other: World*, out: voidptr): uint64
     @unsafe do
         local h = heapOf(one.ctx)
         local q = queueOf(one.ctx)
-        local table = objects.makeTable(native.pointer(one.ctx), 0ULL, 0ULL)
+        local table = objects.makeTable(intrinsics.pointer(one.ctx), 0ULL, 0ULL)
         set(one, 0ULL, values.TAG_OBJ | table)
         local i: uint64 = 0ULL
         while i < 20ULL do
@@ -1392,7 +1414,7 @@ local function tabled(one: World*, other: World*, out: voidptr): uint64
         -- The last four keys have a root. The second of them is removed.
         claims.retain(q, word(rootAt(one, 2ULL)))
         claimtables.store(h, q, table, word(rootAt(one, 2ULL)), values.NIL)
-        local bad = miss(moved(one, other, out) == format.OK) + differ(one, other)
+        local bad = miss(moved(one, other, out) == nativesnapshotformat.OK) + differ(one, other)
         local k = heapOf(other.ctx)
         local r = queueOf(other.ctx)
         local copy = addressOf(word(rootAt(other, 0ULL)))
@@ -1404,31 +1426,31 @@ local function tabled(one: World*, other: World*, out: voidptr): uint64
         leave(other)
         -- A key that would be taken for a removed one's, one twice, and one that is no
         -- key.
-        bad = bad + miss(saved(one, out) == format.OK)
-        local bytes = native.load64(out, 0)
-        local length = native.load64(out, 8)
+        bad = bad + miss(saved(one, out) == nativesnapshotformat.OK)
+        local bytes = intrinsics.load64(out, 0)
+        local length = intrinsics.load64(out, 8)
         local at: uint64 = 0ULL
         while word(bytes + at) ~= 0x4059000000000000ULL do
             at = at + 8ULL
         end
         local place = word(bytes + at - 8ULL)
         bad = bad + miss(exchange(bytes, length, place, 0x7ffe000500000001ULL) == 1ULL)
-        bad = bad + miss(restored(other, bytes, length) == format.DAMAGED)
+        bad = bad + miss(restored(other, bytes, length) == nativesnapshotformat.DAMAGED)
         exchange(bytes, length, 0x7ffe000500000001ULL, values.QNAN)
-        bad = bad + miss(restored(other, bytes, length) == format.DAMAGED)
+        bad = bad + miss(restored(other, bytes, length) == nativesnapshotformat.DAMAGED)
         exchange(bytes, length, values.QNAN, 0x3ff0000000000000ULL)
-        bad = bad + miss(restored(other, bytes, length) == format.DAMAGED)
-        snapshot.drop(out)
+        bad = bad + miss(restored(other, bytes, length) == nativesnapshotformat.DAMAGED)
+        nativesnapshot.drop(out)
         -- The texts' methods.
-        q.strings = objects.makeTable(native.pointer(one.ctx), 0ULL, 0ULL)
+        q.strings = objects.makeTable(intrinsics.pointer(one.ctx), 0ULL, 0ULL)
         claims.retain(q, word(rootAt(one, 1ULL)))
         claimtables.store(h, q, q.strings, values.TRUE, word(rootAt(one, 1ULL)))
         i = 0ULL
         while i < 2ULL do
             -- The second time there is one already.
             leave(other)
-            bad = bad + miss(moved(one, other, out) == format.OK) + differ(one, other)
-            bad = bad + miss(r.strings ~= 0ULL and tables.get(r.strings, values.TRUE) == word(rootAt(other, 1ULL)))
+            bad = bad + miss(moved(one, other, out) == nativesnapshotformat.OK) + differ(one, other)
+            bad = bad + miss(r.strings ~= 0ULL and coretables.get(r.strings, values.TRUE) == word(rootAt(other, 1ULL)))
             i = i + 1ULL
         end
         claims.releaseAddress(h, q, q.strings)
@@ -1446,26 +1468,30 @@ local function twice(one: World*, other: World*, out: voidptr): uint64
     @unsafe do
         local h = heapOf(other.ctx)
         local q = queueOf(other.ctx)
-        local list = objects.makeList(native.pointer(one.ctx), numberOf(one, LIST), 2ULL)
+        local list = objects.makeList(intrinsics.pointer(one.ctx), numberOf(one, LIST), 2ULL)
         set(one, 0ULL, values.TAG_OBJ | list)
         set(one, 1ULL, fresh(one, 3ULL, 1ULL))
         fill(one, list, push(one, list), 1ULL, values.NIL, word(rootAt(one, 0ULL)), word(rootAt(one, 1ULL)))
-        local bad = miss(saved(one, out) == format.OK)
-        bad = bad + miss(restored(other, native.load64(out, 0), native.load64(out, 8)) == format.OK)
+        local bad = miss(saved(one, out) == nativesnapshotformat.OK)
+        bad = bad + miss(
+            restored(other, intrinsics.load64(out, 0), intrinsics.load64(out, 8)) == nativesnapshotformat.OK
+        )
         local old = word(rootAt(other, 0ULL))
         local text = word(rootAt(other, 1ULL))
-        bad = bad + miss(restored(other, native.load64(out, 0), native.load64(out, 8)) == format.OK)
-        snapshot.drop(out)
+        bad = bad + miss(
+            restored(other, intrinsics.load64(out, 0), intrinsics.load64(out, 8)) == nativesnapshotformat.OK
+        )
+        nativesnapshot.drop(out)
         local new = word(rootAt(other, 0ULL))
         bad = bad + miss(new ~= old and word(rootAt(other, 1ULL)) == text)
-        bad = bad + miss((native.pointer(addressOf(text)) as heap.Header*).epoch == 4ULL)
+        bad = bad + miss((intrinsics.pointer(addressOf(text)) as heap.Header*).epoch == 4ULL)
         put(fieldsOf(other, old), 0ULL, 5ULL)
         bad = bad + miss(word(fieldsOf(other, new)) == 1ULL)
         bad = bad + miss(word(fieldsOf(other, old) + WEAKLY) == addressOf(old))
         bad = bad + miss(word(fieldsOf(other, new) + WEAKLY) == addressOf(new))
         claims.release(h, q, old)
         claims.release(h, q, text)
-        nativeclaims.settle(h, q, ALL)
+        core.claims.settle(h, q, ALL)
 
         return bad + differ(one, other)
     end
@@ -1506,56 +1532,56 @@ local function ordered(one: World*, other: World*, out: voidptr): uint64
         set(one, 3ULL, node(one, 3ULL, word(rootAt(one, 2ULL))))
         set(one, 5ULL, node(one, 5ULL, word(rootAt(one, 1ULL))))
         set(one, 5ULL, values.NIL)
-        nativeclaims.settle(heapOf(one.ctx), queueOf(one.ctx), ALL)
-        local order = native.pointer(orderOf(one)) as ownerorder.Order*
+        core.claims.settle(heapOf(one.ctx), queueOf(one.ctx), ALL)
+        local order = intrinsics.pointer(orderOf(one)) as ownerorder.Order*
         local bad = miss(ownerorder.holderOf(order, addressOf(word(rootAt(one, 4ULL)))) == ownerorder.GONE)
-        bad = bad + miss(moved(one, other, out) == format.OK) + differ(one, other)
+        bad = bad + miss(moved(one, other, out) == nativesnapshotformat.OK) + differ(one, other)
         bad = bad + chained(one) + chained(other)
         -- Rows that no program has.
-        bad = bad + miss(saved(one, out) == format.OK)
-        local bytes = native.load64(out, 0)
-        local length = native.load64(out, 8)
-        local many = word(bytes + format.OWNERS_AT)
-        local first = bytes + length - many * format.OWNER_BYTES
+        bad = bad + miss(saved(one, out) == nativesnapshotformat.OK)
+        local bytes = intrinsics.load64(out, 0)
+        local length = intrinsics.load64(out, 8)
+        local many = word(bytes + nativesnapshotformat.OWNERS_AT)
+        local first = bytes + length - many * nativesnapshotformat.OWNER_BYTES
         bad = bad + miss(many == 4ULL)
         leave(other)
         local which: uint64 = 0ULL
         while which < 6ULL do
             local at = first
-            local now = word(first + format.OWNER_BYTES)
+            local now = word(first + nativesnapshotformat.OWNER_BYTES)
             if which == 0ULL then
                 now = 0ULL
             elseif which == 1ULL then
-                now = word(bytes + format.OBJECTS_AT) + 1ULL
+                now = word(bytes + nativesnapshotformat.OBJECTS_AT) + 1ULL
             elseif which == 3ULL then
                 -- Its low end above its high one.
                 at = first + 8ULL
                 now = ownerorder.HIGHEST
             elseif which == 4ULL then
                 at = first + 24ULL
-                now = word(bytes + format.OBJECTS_AT) + format.HOLDER_PAST + 1ULL
+                now = word(bytes + nativesnapshotformat.OBJECTS_AT) + nativesnapshotformat.HOLDER_PAST + 1ULL
             elseif which == 5ULL then
-                at = bytes + format.OWNERS_AT
+                at = bytes + nativesnapshotformat.OWNERS_AT
                 now = many - 1ULL
             end
             local was = word(at)
             put(at, 0ULL, now)
-            put(bytes + format.HASH_AT, 0ULL, format.hashOf(bytes, length))
-            bad = bad + miss(restored(other, bytes, length) == format.DAMAGED)
+            put(bytes + nativesnapshotformat.HASH_AT, 0ULL, nativesnapshotformat.hashOf(bytes, length))
+            bad = bad + miss(restored(other, bytes, length) == nativesnapshotformat.DAMAGED)
             put(at, 0ULL, was)
             which = which + 1ULL
         end
-        put(bytes + format.HASH_AT, 0ULL, format.hashOf(bytes, length))
+        put(bytes + nativesnapshotformat.HASH_AT, 0ULL, nativesnapshotformat.hashOf(bytes, length))
         -- A program that doesn't check its stores takes it too.
         local q = queueOf(other.ctx)
-        nativeclaims.settle(heapOf(other.ctx), q, ALL)
+        core.claims.settle(heapOf(other.ctx), q, ALL)
         local kept = q.order
         q.order = 0ULL
-        bad = bad + miss(restored(other, bytes, length) == format.OK)
+        bad = bad + miss(restored(other, bytes, length) == nativesnapshotformat.OK)
         leave(other)
-        nativeclaims.settle(heapOf(other.ctx), q, ALL)
+        core.claims.settle(heapOf(other.ctx), q, ALL)
         q.order = kept
-        snapshot.drop(out)
+        nativesnapshot.drop(out)
 
         return bad
     end
@@ -1569,9 +1595,9 @@ export function corners(which: uint64): uint64
         local b = arena.open(16777216ULL)
         local run = room(a, 24ULL)
         @unsafe do
-            local out = native.pointer(run)
-            local one = native.pointer(worldIn(a, heap.create(a), 0ULL)) as World*
-            local other = native.pointer(worldIn(b, heap.create(b), 1ULL)) as World*
+            local out = intrinsics.pointer(run)
+            local one = intrinsics.pointer(worldIn(a, heap.create(a), 0ULL)) as World*
+            local other = intrinsics.pointer(worldIn(b, heap.create(b), 1ULL)) as World*
             if which == 1ULL then
                 bad = rings(one, other, out)
             elseif which == 2ULL then

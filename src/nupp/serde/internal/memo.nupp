@@ -34,131 +34,131 @@ export record Memo
     @private active: integer = 0
     @private lastKey: unknown = nil
     @private lastEntry: Entry? = nil
+end
 
-    --- Returns whether a build for a key and direction finished, and what it
-    --- returned.
-    ---
-    --- The most recently used key is found without touching the eviction order.
-    --- @param key the identity the work belongs to
-    --- @param direction which of the key's two slots to read
-    --- @return true when a build finished
-    --- @return what that build returned
-    --- @raises unknown the failure that build raised
-    --- @raises string when the build for that slot is still running
-    function find(self, key: unknown, direction: core.Direction): (boolean, unknown)
-        local entry = self.lastKey == key and self.lastEntry or nil
+--- Returns whether a build for a key and direction finished, and what it
+--- returned.
+---
+--- The most recently used key is found without touching the eviction order.
+--- @param key the identity the work belongs to
+--- @param direction which of the key's two slots to read
+--- @return true when a build finished
+--- @return what that build returned
+--- @raises unknown the failure that build raised
+--- @raises string when the build for that slot is still running
+function Memo.find(self, key: unknown, direction: core.Direction): (boolean, unknown)
+    local entry = self.lastKey == key and self.lastEntry or nil
+    if entry == nil then
+        entry = self.entries[key]
         if entry == nil then
-            entry = self.entries[key]
-            if entry == nil then
-                return false, nil
-            end
-            self.clock += 1
-            entry.used = self.clock
-            self.lastKey, self.lastEntry = key, entry
-        end
-        local slot: Slot? = nil
-        if direction == "write" then
-            slot = entry.write
-        else
-            slot = entry.read
-        end
-        if slot == nil then
             return false, nil
-        elseif slot.state == "ready" then
-            return true, slot.value
-        elseif slot.state == "failed" then
-            error(slot.value, 0)
-        end
-
-        error("recursive " .. self.label .. " initialization", 0)
-    end
-
-    --- Starts the build for a key and direction that [](find) did not have.
-    ---
-    --- @param key the identity the work belongs to
-    --- @param direction which of the key's two slots to fill
-    --- @return the slot to hand to [](finish)
-    --- @raises string when the cache is full of builds still running
-    function start(self, key: unknown, direction: core.Direction): Slot
-        local entry = self.entries[key]
-        if entry == nil then
-            if self.count >= self.capacity then
-                self:evict()
-            end
-            entry = Entry(used = self.clock)
-            self.entries[key] = entry
-            self.count += 1
         end
         self.clock += 1
         entry.used = self.clock
         self.lastKey, self.lastEntry = key, entry
-        local slot = Slot()
-        if direction == "write" then
-            entry.write = slot
-        else
-            entry.read = slot
-        end
-        self.active += 1
-
-        return slot
+    end
+    local slot: Slot? = nil
+    if direction == "write" then
+        slot = entry.write
+    else
+        slot = entry.read
+    end
+    if slot == nil then
+        return false, nil
+    elseif slot.state == "ready" then
+        return true, slot.value
+    elseif slot.state == "failed" then
+        error(slot.value, 0)
     end
 
-    --- Records how a build ended and returns its result.
-    ---
-    --- A failure is kept, so the next lookup raises it rather than building
-    --- again.
-    ---
-    --- @param slot the slot [](start) returned
-    --- @param ok whether the build succeeded
-    --- @param value the build's result, or its failure
-    --- @return the result
-    --- @raises unknown the failure, when the build failed
-    function finish(self, slot: Slot, ok: boolean, value: unknown): unknown
-        self.active -= 1
-        slot.state, slot.value = ok and "ready" or "failed", value
-        if not ok then
-            error(value, 0)
-        end
+    error("recursive " .. self.label .. " initialization", 0)
+end
 
-        return value
+--- Starts the build for a key and direction that [](find) did not have.
+---
+--- @param key the identity the work belongs to
+--- @param direction which of the key's two slots to fill
+--- @return the slot to hand to [](finish)
+--- @raises string when the cache is full of builds still running
+function Memo.start(self, key: unknown, direction: core.Direction): Slot
+    local entry = self.entries[key]
+    if entry == nil then
+        if self.count >= self.capacity then
+            self:evict()
+        end
+        entry = Entry(used = self.clock)
+        self.entries[key] = entry
+        self.count += 1
+    end
+    self.clock += 1
+    entry.used = self.clock
+    self.lastKey, self.lastEntry = key, entry
+    local slot = Slot()
+    if direction == "write" then
+        entry.write = slot
+    else
+        entry.read = slot
+    end
+    self.active += 1
+
+    return slot
+end
+
+--- Records how a build ended and returns its result.
+---
+--- A failure is kept, so the next lookup raises it rather than building
+--- again.
+---
+--- @param slot the slot [](start) returned
+--- @param ok whether the build succeeded
+--- @param value the build's result, or its failure
+--- @return the result
+--- @raises unknown the failure, when the build failed
+function Memo.finish(self, slot: Slot, ok: boolean, value: unknown): unknown
+    self.active -= 1
+    slot.state, slot.value = ok and "ready" or "failed", value
+    if not ok then
+        error(value, 0)
     end
 
-    --- Forgets every entry. Results already handed out keep working.
-    --- @raises string when a build is still running
-    function clear(self): nil
-        if self.active ~= 0 then
-            error("cannot clear the " .. self.label .. " cache while it is initializing", 2)
+    return value
+end
+
+--- Forgets every entry. Results already handed out keep working.
+--- @raises string when a build is still running
+function Memo.clear(self): nil
+    if self.active ~= 0 then
+        error("cannot clear the " .. self.label .. " cache while it is initializing", 2)
+    end
+    self.entries, self.count, self.clock = {}, 0, 0
+    self.lastKey, self.lastEntry = nil, nil
+end
+
+--- Returns how many keys hold an entry.
+function Memo.size(self): integer
+    return self.count
+end
+
+--- Drops the least recently used entry whose build is not running.
+--- @raises string when every entry is still building
+function Memo.evict(self): nil
+    local oldest: unknown = nil
+    local age = self.clock + 1
+    for key, entry in pairs(self.entries) do
+        local busy = entry.write ~= nil and entry.write.state == "initializing"
+            or entry.read ~= nil and entry.read.state == "initializing"
+        if not busy and entry.used < age then
+            oldest, age = key, entry.used
         end
-        self.entries, self.count, self.clock = {}, 0, 0
+    end
+    if oldest == nil then
+        error(self.label .. " capacity exhausted by active initialization", 3)
+    end
+    self.entries[oldest] = nil
+    if self.lastKey == oldest then
         self.lastKey, self.lastEntry = nil, nil
     end
-
-    --- Returns how many keys hold an entry.
-    function size(self): integer
-        return self.count
-    end
-
-    --- Drops the least recently used entry whose build is not running.
-    --- @raises string when every entry is still building
-    function evict(self): nil
-        local oldest: unknown = nil
-        local age = self.clock + 1
-        for key, entry in pairs(self.entries) do
-            local busy = entry.write ~= nil and entry.write.state == "initializing"
-                or entry.read ~= nil and entry.read.state == "initializing"
-            if not busy and entry.used < age then
-                oldest, age = key, entry.used
-            end
-        end
-        if oldest == nil then
-            error(self.label .. " capacity exhausted by active initialization", 3)
-        end
-        self.entries[oldest] = nil
-        if self.lastKey == oldest then
-            self.lastKey, self.lastEntry = nil, nil
-        end
-        self.count -= 1
-    end
+    self.count -= 1
 end
 
 --- Makes an empty [](Memo).

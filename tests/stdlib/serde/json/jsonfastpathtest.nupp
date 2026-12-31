@@ -1,9 +1,10 @@
 -- The typed JSON codec's one-pass encoder and schema decoder. Each answer here
 -- is what the checked writer and reader give, so a fast path that drifts from
 -- them, in bytes or in the error it reports, fails.
+import serde
+import serde.json
+import bytes
 
-local serde = require("serde")
-local json = require("serde.json")
 local test = require("assert")
 local M = {}
 
@@ -62,7 +63,7 @@ end
 function M.encodesEveryMemberKindAsTheWriterDoes(): nil
     local text = json.encode(wides, sample())
     test(text == SAMPLE, text)
-    local out = require("bytes").Buffer.create()
+    local out = bytes.Buffer.create()
     json.encodeinto(wides, sample(), out)
     test(out:tostring() == SAMPLE)
 end
@@ -131,7 +132,7 @@ end
 
 -- base-passes: holds the fast path to the checked codec's answer
 function M.writesThroughACallersWriter(): nil
-    local out = require("bytes").Buffer.create()
+    local out = bytes.Buffer.create()
     local writer = json.Writer.of(out)
     writer:startarray()
     json.writevalue(wides, sample(), writer)

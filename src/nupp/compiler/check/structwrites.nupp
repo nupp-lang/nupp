@@ -12,9 +12,8 @@ of it is assigned, a method that may write its receiver is called on it, or it i
 argument its function changes in place. A write in the same loop as a site, or in
 another function, counts as after it.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local structvalues = require("nupp.compiler.check.structvalues")
+import nupp.compiler.syntax.cst
+import nupp.compiler.check.structvalues
 
 local type Span = {
     first: integer,

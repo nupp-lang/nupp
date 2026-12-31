@@ -13,9 +13,8 @@ A function that names a type and still follows the older rules stays a `funcStmt
 first operand instead of taking `self`, one that repeats a type parameter, and one whose
 signature a record or a struct lists in its block.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local lexer = require("nupp.compiler.syntax.lexer")
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.lexer
 
 --- The annotation on a function that supplies an interface's default.
 export const DEFAULT = "default"

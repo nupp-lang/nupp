@@ -13,8 +13,7 @@ One made in a loop goes in a region the loop closes each pass
 (nupp.compiler.vm.loopregions). A function that lands errors has none: what a join that
 failed left in its slot isn't known.
 ]]
-
-const corelibrary = require("nupp.compiler.vm.corelibrary")
+import nupp.compiler.vm.corelibrary
 
 --- A joined string a graph makes for itself: the block and operation that make it, and
 --- the values that hold it.

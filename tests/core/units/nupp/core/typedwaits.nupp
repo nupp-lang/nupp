@@ -1,7 +1,7 @@
 -- Stands in for nupp.runtime.core.nativetasks.poll in the programs of typed.nupp: it
 -- waits as often as the context says.
-const native = require("nupp.runtime.vm.intrinsics")
-const nativestate = require("nupp.runtime.core.nativestate")
+import nupp.runtime.core.nativestate
+import nupp.runtime.vm.intrinsics
 
 --- Where the context says how often, past `nativestate.CONTEXT_BYTES`.
 export const POLLS: int64 = 1024
@@ -9,11 +9,11 @@ export const POLLS: int64 = 1024
 export const CONTEXT_BYTES: uint64 = 1032ULL
 
 export function poll(ctx: voidptr): uint64
-    local left = native.load64(ctx, POLLS)
+    local left = intrinsics.load64(ctx, POLLS)
     if left == 0ULL then
         return 0ULL
     end
-    native.store64(ctx, POLLS, left - 1ULL)
+    intrinsics.store64(ctx, POLLS, left - 1ULL)
 
     return nativestate.SUSPENDED
 end

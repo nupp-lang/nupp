@@ -7,9 +7,8 @@ the ownership runtime's method. The core lowers the same call: the method is
 `_downcast`, and its one argument is the policy as a string literal of its
 own, replacing the call's arguments once, before the call is described.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local T = require("nupp.compiler.types")
+import nupp.compiler.syntax.cst
+import nupp.compiler.types
 
 export const MEMBER = "_downcast"
 
@@ -36,7 +35,7 @@ export function normalize(call: any): {any}?
         offset = at and at.offset,
         trivia = {}
     }
-    local policy = {kind = "string", token = token, inferredType = T.string, token}
+    local policy = {kind = "string", token = token, inferredType = types.string, token}
     args.sourceExprs, args.exprs, args.coreDowncast = args.exprs, {policy}, policy
     call.overloadMember = MEMBER
 

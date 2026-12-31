@@ -1,11 +1,11 @@
-const native = require("nupp.runtime.vm.intrinsics")
-const frames = require("nupp.runtime.core.frames")
-const arena = require("nupp.runtime.core.arena")
-const instances = require("nupp.runtime.core.instances")
-const entry = require("nupp.runtime.core.guestentry")
-const catalog = require("nupp.runtime.core.guestcatalog")
-const context = require("nupp.runtime.core.context")
-const values = require("nupp.runtime.vm.values")
+import nupp.runtime.core.frames
+import nupp.runtime.core.arena
+import nupp.runtime.core.instances
+import nupp.runtime.core.context
+import nupp.runtime.vm.values
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.guestentry
+import nupp.runtime.core.guestcatalog
 
 -- Fixed test-only checked leaves. The test transport lends explicit disjoint
 -- mapped audit storage and a completed primary entry's retained Binding. These
@@ -13,7 +13,7 @@ const values = require("nupp.runtime.vm.values")
 local function copy(dst: voidptr, src: voidptr, bytes: uint64): nil
     local at: uint64 = 0ULL
     while at < bytes do
-        native.store64(dst, native.index(at), native.load64(src, native.index(at)))
+        intrinsics.store64(dst, intrinsics.index(at), intrinsics.load64(src, intrinsics.index(at)))
         at = at + 8ULL
     end
 end
@@ -21,7 +21,7 @@ end
 local function same(a: voidptr, b: voidptr, bytes: uint64): uint64
     local at: uint64 = 0ULL
     while at < bytes do
-        if native.load64(a, native.index(at)) ~= native.load64(b, native.index(at)) then
+        if intrinsics.load64(a, intrinsics.index(at)) ~= intrinsics.load64(b, intrinsics.index(at)) then
             return 0ULL
         end
         at = at + 8ULL
@@ -33,60 +33,66 @@ end
 -- The actual program has already returned through mandatory complete. Inspect
 -- retained metadata only; retired Frame/window bytes are not dereferenced.
 export function after(ctx: voidptr, used: uint64, status: uint64, value: uint64, owner: uint64, pc: uint64): uint64
-    local state = native.loadPointer(ctx, context.STATE)
-    local root = native.loadPointer(ctx, context.ROOT_CONTROL)
-    local segment = native.loadPointer(state, native.fieldOffset<frames.State>("segment"))
-    local registry = native.loadPointer(ctx, context.REGISTRY)
-    local world = native.loadPointer(ctx, context.WORLD)
-    local mark = native.offset(root, native.fieldOffset<frames.RootControl>("mark"))
-    if native.load64(ctx, context.STATUS) ~= status
-        or native.load64(ctx, context.ERROR_OWNER) ~= owner
-        or native.load64(ctx, context.ERROR_PC) ~= pc
-        or native.load64(state, native.fieldOffset<frames.State>("active")) ~= 0ULL
-        or native.load64(state, native.fieldOffset<frames.State>("depth")) ~= 0ULL
-        or native.load64(root, native.fieldOffset<frames.RootControl>("frame")) ~= 0ULL
-        or native.load64(root, native.fieldOffset<frames.RootControl>("phase")) ~= frames.ROOT_RETIRED
-        or native.load64(root, native.fieldOffset<frames.RootControl>("state")) ~= native.address(state)
-        or native.load64(mark, native.fieldOffset<arena.Mark>("serial")) ~= native.load64(ctx, context.ROOT_SERIAL)
-        or native.load64(
+    local state = intrinsics.loadPointer(ctx, context.STATE)
+    local root = intrinsics.loadPointer(ctx, context.ROOT_CONTROL)
+    local segment = intrinsics.loadPointer(state, intrinsics.fieldOffset<frames.State>("segment"))
+    local registry = intrinsics.loadPointer(ctx, context.REGISTRY)
+    local world = intrinsics.loadPointer(ctx, context.WORLD)
+    local mark = intrinsics.offset(root, intrinsics.fieldOffset<frames.RootControl>("mark"))
+    if intrinsics.load64(ctx, context.STATUS) ~= status
+        or intrinsics.load64(ctx, context.ERROR_OWNER) ~= owner
+        or intrinsics.load64(ctx, context.ERROR_PC) ~= pc
+        or intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("active")) ~= 0ULL
+        or intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("depth")) ~= 0ULL
+        or intrinsics.load64(root, intrinsics.fieldOffset<frames.RootControl>("frame")) ~= 0ULL
+        or intrinsics.load64(root, intrinsics.fieldOffset<frames.RootControl>("phase")) ~= frames.ROOT_RETIRED
+        or intrinsics.load64(root, intrinsics.fieldOffset<frames.RootControl>("state")) ~= intrinsics.address(state)
+        or intrinsics.load64(
+            mark,
+            intrinsics.fieldOffset<arena.Mark>("serial")
+        ) ~= intrinsics.load64(ctx, context.ROOT_SERIAL)
+        or intrinsics.load64(
             segment,
-            native.fieldOffset<arena.Segment>("cursor")
-        ) ~= native.load64(segment, native.fieldOffset<arena.Segment>("base"))
-        or native.load64(segment, native.fieldOffset<arena.Segment>("top")) ~= 0ULL
+            intrinsics.fieldOffset<arena.Segment>("cursor")
+        ) ~= intrinsics.load64(segment, intrinsics.fieldOffset<arena.Segment>("base"))
+        or intrinsics.load64(segment, intrinsics.fieldOffset<arena.Segment>("top")) ~= 0ULL
     then
         return 1ULL
     end
-    local first = native.load64(registry, native.fieldOffset<instances.Registry>("first"))
-    local capacity = native.load64(registry, native.fieldOffset<instances.Registry>("capacity"))
-    if native.load64(registry, native.fieldOffset<instances.Registry>("used")) ~= used
-        or native.load64(registry, native.fieldOffset<instances.Registry>("phase")) ~= 2ULL
-        or native.load64(world, native.fieldOffset<instances.World>("next")) ~= first + capacity
+    local first = intrinsics.load64(registry, intrinsics.fieldOffset<instances.Registry>("first"))
+    local capacity = intrinsics.load64(registry, intrinsics.fieldOffset<instances.Registry>("capacity"))
+    if intrinsics.load64(registry, intrinsics.fieldOffset<instances.Registry>("used")) ~= used
+        or intrinsics.load64(registry, intrinsics.fieldOffset<instances.Registry>("phase")) ~= 2ULL
+        or intrinsics.load64(world, intrinsics.fieldOffset<instances.World>("next")) ~= first + capacity
         or used > capacity
     then
         return 2ULL
     end
-    local entries = native.loadPointer(registry, native.fieldOffset<instances.Registry>("entries"))
-    local catalogOwner = native.load64(registry, native.fieldOffset<instances.Registry>("catalog"))
+    local entries = intrinsics.loadPointer(registry, intrinsics.fieldOffset<instances.Registry>("entries"))
+    local catalogOwner = intrinsics.load64(registry, intrinsics.fieldOffset<instances.Registry>("catalog"))
     local index: uint64 = 0ULL
     while index < used do
-        local item = native.offset(entries, native.index(index * native.sizeOf<instances.Instance>()))
-        if native.load64(item, native.fieldOffset<instances.Instance>("handle")) ~= (values.TAG_FUNC | (first + index))
-            or native.load64(item, native.fieldOffset<instances.Instance>("owner")) ~= catalogOwner
+        local item = intrinsics.offset(entries, intrinsics.index(index * intrinsics.sizeOf<instances.Instance>()))
+        if intrinsics.load64(
+            item,
+            intrinsics.fieldOffset<instances.Instance>("handle")
+        ) ~= (values.TAG_FUNC | (first + index))
+            or intrinsics.load64(item, intrinsics.fieldOffset<instances.Instance>("owner")) ~= catalogOwner
         then
             return 3ULL
         end
         index = index + 1ULL
     end
     if status == 0ULL then
-        if native.load64(root, native.fieldOffset<frames.RootControl>("count")) ~= 1ULL
-            or native.load64(root, native.fieldOffset<frames.RootControl>("value")) ~= value
-            or native.load64(state, native.fieldOffset<frames.State>("lastResultCount")) ~= 1ULL
+        if intrinsics.load64(root, intrinsics.fieldOffset<frames.RootControl>("count")) ~= 1ULL
+            or intrinsics.load64(root, intrinsics.fieldOffset<frames.RootControl>("value")) ~= value
+            or intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("lastResultCount")) ~= 1ULL
         then
             return 4ULL
         end
-    elseif native.load64(root, native.fieldOffset<frames.RootControl>("count")) ~= 0ULL
-        or native.load64(root, native.fieldOffset<frames.RootControl>("value")) ~= values.NIL
-        or native.load64(state, native.fieldOffset<frames.State>("lastResultCount")) ~= 0ULL
+    elseif intrinsics.load64(root, intrinsics.fieldOffset<frames.RootControl>("count")) ~= 0ULL
+        or intrinsics.load64(root, intrinsics.fieldOffset<frames.RootControl>("value")) ~= values.NIL
+        or intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("lastResultCount")) ~= 0ULL
     then
         return 5ULL
     end
@@ -97,33 +103,33 @@ end
 -- A failed first initializer must retire its root and registry before the
 -- generated entry stops. The following Context is still fresh and unpublished.
 export function failedPrefix(ctx: voidptr, later: voidptr, expectedOwner: uint64, expectedPC: uint64): uint64
-    if native.load64(ctx, context.STATUS) ~= 2ULL then
+    if intrinsics.load64(ctx, context.STATUS) ~= 2ULL then
         return 1ULL
     end
-    local world = native.loadPointer(ctx, context.WORLD)
-    if native.load64(world, native.fieldOffset<instances.World>("modulePhase")) ~= 0ULL
-        or native.load64(world, native.fieldOffset<instances.World>("moduleValue")) ~= 0ULL
+    local world = intrinsics.loadPointer(ctx, context.WORLD)
+    if intrinsics.load64(world, intrinsics.fieldOffset<instances.World>("modulePhase")) ~= 0ULL
+        or intrinsics.load64(world, intrinsics.fieldOffset<instances.World>("moduleValue")) ~= 0ULL
     then
         return 6ULL
     end
     local at: uint64 = 0ULL
-    while at < native.word(context.SIZE) do
-        if native.load64(later, native.index(at)) ~= 0ULL then
+    while at < intrinsics.word(context.SIZE) do
+        if intrinsics.load64(later, intrinsics.index(at)) ~= 0ULL then
             return 2ULL
         end
         at = at + 8ULL
     end
-    local descriptor = native.loadPointer(ctx, context.CATALOG)
-    local owner = native.load64(ctx, context.ERROR_OWNER)
-    local pc = native.load64(ctx, context.ERROR_PC)
-    if owner >= native.load64(descriptor, native.fieldOffset<catalog.Catalog>("count")) then
+    local descriptor = intrinsics.loadPointer(ctx, context.CATALOG)
+    local owner = intrinsics.load64(ctx, context.ERROR_OWNER)
+    local pc = intrinsics.load64(ctx, context.ERROR_PC)
+    if owner >= intrinsics.load64(descriptor, intrinsics.fieldOffset<guestcatalog.Catalog>("count")) then
         return 3ULL
     end
-    local fn = native.offset(
-        native.loadPointer(descriptor, native.fieldOffset<catalog.Catalog>("records")),
-        native.index(owner * native.sizeOf<catalog.Function>())
+    local fn = intrinsics.offset(
+        intrinsics.loadPointer(descriptor, intrinsics.fieldOffset<guestcatalog.Catalog>("records")),
+        intrinsics.index(owner * intrinsics.sizeOf<guestcatalog.Function>())
     )
-    if pc >= native.load64(fn, native.fieldOffset<catalog.Function>("instructionCount")) then
+    if pc >= intrinsics.load64(fn, intrinsics.fieldOffset<guestcatalog.Function>("instructionCount")) then
         return 4ULL
     end
     if owner ~= expectedOwner or pc ~= expectedPC then
@@ -145,58 +151,62 @@ export function stale(
     helper: voidptr,
     helperBytes: uint64
 ): uint64
-    local state = native.loadPointer(ctx, context.STATE)
-    local root = native.loadPointer(ctx, context.ROOT_CONTROL)
-    local descriptor = native.loadPointer(ctx, context.CATALOG)
-    local oldRoot = native.load64(ctx, context.ORIGINAL_ROOT)
-    local oldSerial = native.load64(ctx, context.ROOT_SERIAL)
+    local state = intrinsics.loadPointer(ctx, context.STATE)
+    local root = intrinsics.loadPointer(ctx, context.ROOT_CONTROL)
+    local descriptor = intrinsics.loadPointer(ctx, context.CATALOG)
+    local oldRoot = intrinsics.load64(ctx, context.ORIGINAL_ROOT)
+    local oldSerial = intrinsics.load64(ctx, context.ROOT_SERIAL)
     -- The primary entry closed its host services. These synthetic roots
     -- have no backing registrations to retain when an old token is refused.
-    native.store64(ctx, context.SERVICE_SCOPE, 0ULL)
-    local id = native.load64(descriptor, native.fieldOffset<catalog.Catalog>("entry"))
-    local info = native.offset(
-        native.loadPointer(descriptor, native.fieldOffset<catalog.Catalog>("infos")),
-        native.index(id * native.sizeOf<frames.FunctionInfo>())
+    intrinsics.store64(ctx, context.SERVICE_SCOPE, 0ULL)
+    local id = intrinsics.load64(descriptor, intrinsics.fieldOffset<guestcatalog.Catalog>("entry"))
+    local info = intrinsics.offset(
+        intrinsics.loadPointer(descriptor, intrinsics.fieldOffset<guestcatalog.Catalog>("infos")),
+        intrinsics.index(id * intrinsics.sizeOf<frames.FunctionInfo>())
     )
-    local plan = native.offset(
-        native.loadPointer(descriptor, native.fieldOffset<catalog.Catalog>("plans")),
-        native.index(id * native.sizeOf<frames.WindowPlan>())
+    local plan = intrinsics.offset(
+        intrinsics.loadPointer(descriptor, intrinsics.fieldOffset<guestcatalog.Catalog>("plans")),
+        intrinsics.index(id * intrinsics.sizeOf<frames.WindowPlan>())
     )
-    native.store64(state, native.fieldOffset<frames.State>("helperBase"), native.address(helper))
-    native.store64(state, native.fieldOffset<frames.State>("helperBytes"), helperBytes)
+    intrinsics.store64(state, intrinsics.fieldOffset<frames.State>("helperBase"), intrinsics.address(helper))
+    intrinsics.store64(state, intrinsics.fieldOffset<frames.State>("helperBytes"), helperBytes)
     local nextRoot = frames.beginRoot(state, root, info, plan)
     if nextRoot == 0ULL or nextRoot ~= oldRoot then
         return 10ULL
     end
-    local mark = native.offset(root, native.fieldOffset<frames.RootControl>("mark"))
-    local serial = native.load64(mark, native.fieldOffset<arena.Mark>("serial"))
+    local mark = intrinsics.offset(root, intrinsics.fieldOffset<frames.RootControl>("mark"))
+    local serial = intrinsics.load64(mark, intrinsics.fieldOffset<arena.Mark>("serial"))
     if serial <= oldSerial then
         return 11ULL
     end
-    local parent = native.pointer(nextRoot)
+    local parent = intrinsics.pointer(nextRoot)
     local prepared = frames.prepareFixed(state, parent, info, values.NIL, 0ULL, 0ULL, 1ULL, plan)
     if prepared == 0ULL then
         return 12ULL
     end
     copy(snapshot, ctx, prefixBytes)
-    if entry.complete(ctx, native.pointer(oldRoot), oldSerial) ~= 0ULL or same(snapshot, ctx, prefixBytes) == 0ULL then
+    if guestentry.complete(ctx, intrinsics.pointer(oldRoot), oldSerial) ~= 0ULL
+        or same(snapshot, ctx, prefixBytes) == 0ULL
+    then
         return 13ULL
     end
-    if frames.publish(state, parent, native.pointer(prepared), 1ULL) ~= 1ULL then
+    if frames.publish(state, parent, intrinsics.pointer(prepared), 1ULL) ~= 1ULL then
         return 14ULL
     end
     copy(snapshot, ctx, prefixBytes)
-    if entry.complete(ctx, native.pointer(oldRoot), oldSerial) ~= 0ULL or same(snapshot, ctx, prefixBytes) == 0ULL then
+    if guestentry.complete(ctx, intrinsics.pointer(oldRoot), oldSerial) ~= 0ULL
+        or same(snapshot, ctx, prefixBytes) == 0ULL
+    then
         return 15ULL
     end
-    if frames.abortActive(state, native.pointer(prepared)) ~= 1ULL then
+    if frames.abortActive(state, intrinsics.pointer(prepared)) ~= 1ULL then
         return 16ULL
     end
     if frames.abortRoot(state, root, parent, serial) ~= 1ULL then
         return 17ULL
     end
-    if native.load64(state, native.fieldOffset<frames.State>("active")) ~= 0ULL
-        or native.load64(state, native.fieldOffset<frames.State>("depth")) ~= 0ULL
+    if intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("active")) ~= 0ULL
+        or intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("depth")) ~= 0ULL
     then
         return 18ULL
     end
@@ -207,13 +217,13 @@ export function stale(
     if currentRoot == 0ULL then
         return 26ULL
     end
-    local currentSerial = native.load64(mark, native.fieldOffset<arena.Mark>("serial"))
-    native.store64(ctx, context.ORIGINAL_ROOT, currentRoot)
-    native.store64(ctx, context.ROOT_SERIAL, currentSerial)
-    native.store64(ctx, context.STATUS, context.BUDGET_STATUS)
+    local currentSerial = intrinsics.load64(mark, intrinsics.fieldOffset<arena.Mark>("serial"))
+    intrinsics.store64(ctx, context.ORIGINAL_ROOT, currentRoot)
+    intrinsics.store64(ctx, context.ROOT_SERIAL, currentSerial)
+    intrinsics.store64(ctx, context.STATUS, context.BUDGET_STATUS)
     local currentChild = frames.prepareFixed(
         state,
-        native.pointer(currentRoot),
+        intrinsics.pointer(currentRoot),
         info,
         values.NIL,
         0ULL,
@@ -224,18 +234,18 @@ export function stale(
     if currentChild == 0ULL then
         return 27ULL
     end
-    if entry.complete(ctx, native.pointer(currentRoot), currentSerial) ~= 0ULL then
+    if guestentry.complete(ctx, intrinsics.pointer(currentRoot), currentSerial) ~= 0ULL then
         return 28ULL
     end
-    local segment = native.loadPointer(state, native.fieldOffset<frames.State>("segment"))
-    if native.load64(state, native.fieldOffset<frames.State>("active")) ~= 0ULL
-        or native.load64(state, native.fieldOffset<frames.State>("depth")) ~= 0ULL
-        or native.load64(root, native.fieldOffset<frames.RootControl>("phase")) ~= frames.ROOT_RETIRED
-        or native.load64(
+    local segment = intrinsics.loadPointer(state, intrinsics.fieldOffset<frames.State>("segment"))
+    if intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("active")) ~= 0ULL
+        or intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("depth")) ~= 0ULL
+        or intrinsics.load64(root, intrinsics.fieldOffset<frames.RootControl>("phase")) ~= frames.ROOT_RETIRED
+        or intrinsics.load64(
             segment,
-            native.fieldOffset<arena.Segment>("cursor")
-        ) ~= native.load64(segment, native.fieldOffset<arena.Segment>("base"))
-        or native.load64(segment, native.fieldOffset<arena.Segment>("top")) ~= 0ULL
+            intrinsics.fieldOffset<arena.Segment>("cursor")
+        ) ~= intrinsics.load64(segment, intrinsics.fieldOffset<arena.Segment>("base"))
+        or intrinsics.load64(segment, intrinsics.fieldOffset<arena.Segment>("top")) ~= 0ULL
     then
         return 29ULL
     end
@@ -253,9 +263,9 @@ export function failedStart(
     helper: voidptr,
     helperBytes: uint64
 ): uint64
-    local storageBytes = native.load64(binding, native.fieldOffset<entry.Binding>("storageBytes"))
-    local bindingBytes = (native.sizeOf<entry.Binding>() + 15ULL) & 0xfffffffffffffff0ULL
-    local contextBytes = (native.word(context.SIZE) + 15ULL) & 0xfffffffffffffff0ULL
+    local storageBytes = intrinsics.load64(binding, intrinsics.fieldOffset<guestentry.Binding>("storageBytes"))
+    local bindingBytes = (intrinsics.sizeOf<guestentry.Binding>() + 15ULL) & 0xfffffffffffffff0ULL
+    local contextBytes = (intrinsics.word(context.SIZE) + 15ULL) & 0xfffffffffffffff0ULL
     local storageOffset = bindingBytes + contextBytes
     local poolOffset = (storageOffset + storageBytes + 15ULL) & 0xfffffffffffffff0ULL
     if workspaceBytes < poolOffset + 16ULL then
@@ -263,50 +273,54 @@ export function failedStart(
     end
     local at: uint64 = 0ULL
     while at < poolOffset + 16ULL do
-        if native.load64(workspace, native.index(at)) ~= 0ULL then
+        if intrinsics.load64(workspace, intrinsics.index(at)) ~= 0ULL then
             return 21ULL
         end
         at = at + 8ULL
     end
-    copy(workspace, binding, native.sizeOf<entry.Binding>())
-    local ctx = native.offset(workspace, native.index(bindingBytes))
-    local storage = native.offset(workspace, native.index(storageOffset))
-    local pool = native.offset(workspace, native.index(poolOffset))
-    native.store64(workspace, native.fieldOffset<entry.Binding>("context"), native.address(ctx))
-    native.store64(workspace, native.fieldOffset<entry.Binding>("contextBytes"), native.word(context.SIZE))
-    native.store64(workspace, native.fieldOffset<entry.Binding>("storage"), native.address(storage))
-    native.store64(workspace, native.fieldOffset<entry.Binding>("pool"), native.address(pool))
-    native.store64(workspace, native.fieldOffset<entry.Binding>("poolBytes"), 16ULL)
-    native.store64(workspace, native.fieldOffset<entry.Binding>("helper"), native.address(helper))
-    native.store64(workspace, native.fieldOffset<entry.Binding>("helperBytes"), helperBytes)
-    local world = native.loadPointer(binding, native.fieldOffset<entry.Binding>("world"))
-    local before = native.load64(world, native.fieldOffset<instances.World>("next"))
-    if entry.start(workspace, 1ULL) ~= 0ULL
-        or native.load64(world, native.fieldOffset<instances.World>("next")) ~= before
+    copy(workspace, binding, intrinsics.sizeOf<guestentry.Binding>())
+    local ctx = intrinsics.offset(workspace, intrinsics.index(bindingBytes))
+    local storage = intrinsics.offset(workspace, intrinsics.index(storageOffset))
+    local pool = intrinsics.offset(workspace, intrinsics.index(poolOffset))
+    intrinsics.store64(workspace, intrinsics.fieldOffset<guestentry.Binding>("context"), intrinsics.address(ctx))
+    intrinsics.store64(
+        workspace,
+        intrinsics.fieldOffset<guestentry.Binding>("contextBytes"),
+        intrinsics.word(context.SIZE)
+    )
+    intrinsics.store64(workspace, intrinsics.fieldOffset<guestentry.Binding>("storage"), intrinsics.address(storage))
+    intrinsics.store64(workspace, intrinsics.fieldOffset<guestentry.Binding>("pool"), intrinsics.address(pool))
+    intrinsics.store64(workspace, intrinsics.fieldOffset<guestentry.Binding>("poolBytes"), 16ULL)
+    intrinsics.store64(workspace, intrinsics.fieldOffset<guestentry.Binding>("helper"), intrinsics.address(helper))
+    intrinsics.store64(workspace, intrinsics.fieldOffset<guestentry.Binding>("helperBytes"), helperBytes)
+    local world = intrinsics.loadPointer(binding, intrinsics.fieldOffset<guestentry.Binding>("world"))
+    local before = intrinsics.load64(world, intrinsics.fieldOffset<instances.World>("next"))
+    if guestentry.start(workspace, 1ULL) ~= 0ULL
+        or intrinsics.load64(world, intrinsics.fieldOffset<instances.World>("next")) ~= before
     then
         return 23ULL
     end
-    if entry.start(workspace, 0ULL) ~= 0ULL then
+    if guestentry.start(workspace, 0ULL) ~= 0ULL then
         return 22ULL
     end
-    local registry = native.offset(storage, native.fieldOffset<entry.Storage>("registry"))
-    local capacity = native.load64(registry, native.fieldOffset<instances.Registry>("capacity"))
-    local state = native.offset(storage, native.fieldOffset<entry.Storage>("state"))
+    local registry = intrinsics.offset(storage, intrinsics.fieldOffset<guestentry.Storage>("registry"))
+    local capacity = intrinsics.load64(registry, intrinsics.fieldOffset<instances.Registry>("capacity"))
+    local state = intrinsics.offset(storage, intrinsics.fieldOffset<guestentry.Storage>("state"))
     if capacity == 0ULL
-        or native.load64(world, native.fieldOffset<instances.World>("next")) ~= before + capacity
-        or native.load64(registry, native.fieldOffset<instances.Registry>("first")) ~= before
-        or native.load64(registry, native.fieldOffset<instances.Registry>("used")) ~= 0ULL
-        or native.load64(registry, native.fieldOffset<instances.Registry>("phase")) ~= 1ULL
-        or native.load64(state, native.fieldOffset<frames.State>("active")) ~= 0ULL
-        or native.load64(state, native.fieldOffset<frames.State>("depth")) ~= 0ULL
+        or intrinsics.load64(world, intrinsics.fieldOffset<instances.World>("next")) ~= before + capacity
+        or intrinsics.load64(registry, intrinsics.fieldOffset<instances.Registry>("first")) ~= before
+        or intrinsics.load64(registry, intrinsics.fieldOffset<instances.Registry>("used")) ~= 0ULL
+        or intrinsics.load64(registry, intrinsics.fieldOffset<instances.Registry>("phase")) ~= 1ULL
+        or intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("active")) ~= 0ULL
+        or intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("depth")) ~= 0ULL
     then
         return 23ULL
     end
-    local targets = native.loadPointer(registry, native.fieldOffset<instances.Registry>("catalog"))
+    local targets = intrinsics.loadPointer(registry, intrinsics.fieldOffset<instances.Registry>("catalog"))
     if instances.retire(registry, targets) ~= 1ULL then
         return 24ULL
     end
-    if native.load64(world, native.fieldOffset<instances.World>("next")) ~= before + capacity then
+    if intrinsics.load64(world, intrinsics.fieldOffset<instances.World>("next")) ~= before + capacity then
         return 25ULL
     end
 

@@ -1,3 +1,4 @@
 @!internal
+import nupp.runtime.provider.coreclock
 
-return require("nupp.runtime.provider.coreclock")
+return coreclock

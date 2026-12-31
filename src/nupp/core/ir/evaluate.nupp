@@ -6,33 +6,33 @@ nupp.core.ir.interpret has the ones that do.
 An operation reads its operands and gives its results in the frame. One that fails gives
 nothing and answers the name of its error (nupp.core.ir.errors).
 ]]
-local errors = require("nupp.core.ir.errors")
-local graphs = require("nupp.core.ir.graph")
-local objects = require("nupp.core.ir.objects")
-local dynamic = require("nupp.core.ir.dynamic")
-local scalars = require("nupp.core.ir.scalars")
-local tasks = require("nupp.core.ir.task")
-local view = require("nupp.core.ir.view")
+import nupp.core.ir.errors
+import nupp.core.ir.objects
+import nupp.core.ir.dynamic
+import nupp.core.ir.scalars
+import nupp.core.ir.view
+import nupp.core.ir.graph
+import nupp.core.ir.task
 
 --- An operation: the task, its frame, and which operation of the function it is.
-export type Handler = function(t: tasks.Task, f: tasks.Frame, at: integer): string?
+export type Handler = function(t: task.Task, f: task.Frame, at: integer): string?
 
 --- The operations here, by name.
 export const HANDLERS: {[string]: Handler} = {}
 
-const operand = tasks.operand
-const give = tasks.give
+const operand = task.operand
+const give = task.give
 
-local function immediatesOf(f: tasks.Frame, at: integer): graphs.Immediates
+local function immediatesOf(f: task.Frame, at: integer): graph.Immediates
     return view.keptImmediates(f.graph, at)
 end
 
 -- The row of the type argument of `at`.
-local function rowOf(t: tasks.Task, f: tasks.Frame, at: integer): graphs.Type
+local function rowOf(t: task.Task, f: task.Frame, at: integer): graph.Type
     return t.program.types.rows[view.argumentOf(f.graph, at)]
 end
 
-local function widthOf(t: tasks.Task, f: tasks.Frame, at: integer): scalars.Width
+local function widthOf(t: task.Task, f: task.Frame, at: integer): scalars.Width
     return scalars.WIDTHS[rowOf(t, f, at).kind] as scalars.Width
 end
 
@@ -357,7 +357,7 @@ unary("is.some", function(_, value)
     return value is objects.Some
 end)
 
-local function unwrap(_: tasks.Task, f: tasks.Frame, at: integer): string?
+local function unwrap(_: task.Task, f: task.Frame, at: integer): string?
     local value = operand(f, at, 0)
     if value is objects.Some then
         give(f, at, 0, value.value)
@@ -372,7 +372,7 @@ HANDLERS.unwrap = unwrap
 HANDLERS["unwrap.ref"] = unwrap
 
 HANDLERS["any.of"] = function(t, f, at)
-    give(f, at, 0, tasks.dynamicOf(t.program, view.argumentOf(f.graph, at), operand(f, at, 0)))
+    give(f, at, 0, task.dynamicOf(t.program, view.argumentOf(f.graph, at), operand(f, at, 0)))
 
     return nil
 end
@@ -382,13 +382,13 @@ HANDLERS["any.view"] = HANDLERS["any.of"] as Handler
 
 HANDLERS["any.is"] = function(t, f, at)
     local number = immediatesOf(f, at).type or view.argumentOf(f.graph, at)
-    give(f, at, 0, tasks.heldAs(t.program, number as integer, operand(f, at, 0)) ~= nil)
+    give(f, at, 0, task.heldAs(t.program, number as integer, operand(f, at, 0)) ~= nil)
 
     return nil
 end
 
-local function anyTo(t: tasks.Task, f: tasks.Frame, at: integer): string?
-    local value = tasks.heldAs(t.program, view.argumentOf(f.graph, at), operand(f, at, 0))
+local function anyTo(t: task.Task, f: task.Frame, at: integer): string?
+    local value = task.heldAs(t.program, view.argumentOf(f.graph, at), operand(f, at, 0))
     if value == nil then
         return errors.WRONG_TYPE
     end
@@ -451,7 +451,7 @@ passes("borrow")
 -- Structs. One is never written to, so another is made with the part replaced.
 
 HANDLERS["struct.make"] = function(t, f, at)
-    local shape = tasks.shapeOf(t.program, view.argumentOf(f.graph, at))
+    local shape = task.shapeOf(t.program, view.argumentOf(f.graph, at))
     local fields: {[integer]: any} = {}
     for index, id in ipairs(shape.ids) do
         fields[id] = operand(f, at, index - 1)
@@ -474,7 +474,7 @@ HANDLERS["struct.with"] = function(t, f, at)
     local place = found as objects.Place
     local before = objects.read(place)
     place.fields[place.key] = operand(f, at, 1)
-    if view.modeOf(f.graph, view.operand(f.graph, at, 1)) == graphs.OWN then
+    if view.modeOf(f.graph, view.operand(f.graph, at, 1)) == graph.OWN then
         objects.release(t.program.heap, before)
     end
     give(f, at, 0, made)
@@ -494,7 +494,7 @@ end
 -- Storage.
 
 -- The region operation `at` makes its object in, which is its last operand, or nil.
-local function regionOf(f: tasks.Frame, at: integer): objects.Object?
+local function regionOf(f: task.Frame, at: integer): objects.Object?
     if immediatesOf(f, at).owner == "region" then
         return operand(f, at, view.operandCount(f.graph, at) - 1) as objects.Object
     end
@@ -503,8 +503,8 @@ local function regionOf(f: tasks.Frame, at: integer): objects.Object?
 end
 
 -- The operands of `at` but for the region it makes its object in.
-local function ownOperands(f: tasks.Frame, at: integer): {any}
-    local out = tasks.operandsFrom(f, at, 0)
+local function ownOperands(f: task.Frame, at: integer): {any}
+    local out = task.operandsFrom(f, at, 0)
     if immediatesOf(f, at).owner == "region" then
         out[#out] = nil
     end
@@ -513,7 +513,7 @@ local function ownOperands(f: tasks.Frame, at: integer): {any}
 end
 
 function HANDLERS.new(t, f, at)
-    local shape = tasks.shapeOf(t.program, view.argumentOf(f.graph, at))
+    local shape = task.shapeOf(t.program, view.argumentOf(f.graph, at))
     give(f, at, 0, objects.make(t.program.heap, shape, regionOf(f, at)))
 
     return nil
@@ -524,7 +524,7 @@ HANDLERS["new.list"] = function(t, f, at)
         return errors.OUT_OF_BOUNDS
     end
     local g = f.graph
-    local shape = tasks.shapeOf(t.program, view.typeOf(g, view.resultOf(g, at)))
+    local shape = task.shapeOf(t.program, view.typeOf(g, view.resultOf(g, at)))
     give(f, at, 0, objects.make(t.program.heap, shape, regionOf(f, at)))
 
     return nil
@@ -538,7 +538,7 @@ function HANDLERS.seal(_, f, at)
 end
 
 HANDLERS["region.open"] = function(t, f, at)
-    local shape = tasks.shapeOf(t.program, tasks.typeNamed(t.program, "region"))
+    local shape = task.shapeOf(t.program, task.typeNamed(t.program, "region"))
     give(f, at, 0, objects.make(t.program.heap, shape, nil))
 
     return nil
@@ -550,14 +550,14 @@ end
 local function indexCount(path: {integer}): integer
     local count: integer = 0
     for _, step in ipairs(path) do
-        count += step == graphs.AT and 1 or 0
+        count += step == graph.AT and 1 or 0
     end
 
     return count
 end
 
 -- The place of operation `at`, and the number of the operand past its indices.
-local function placeOf(f: tasks.Frame, at: integer): (objects.Place?, integer, string?)
+local function placeOf(f: task.Frame, at: integer): (objects.Place?, integer, string?)
     local path = immediatesOf(f, at).path or {}
     local count = indexCount(path)
     local indexes: {integer} = {}
@@ -572,7 +572,7 @@ end
 -- One that works on a place, whose index can fail first.
 local function placed(
     name: string,
-    act: function(t: tasks.Task, f: tasks.Frame, at: integer, place: objects.Place, next: integer): nil
+    act: function(t: task.Task, f: task.Frame, at: integer, place: objects.Place, next: integer): nil
 ): nil
     HANDLERS[name] = function(t, f, at)
         local place, next, problem = placeOf(f, at)
@@ -589,15 +589,15 @@ placed("load", function(_, f, at, place, _)
     local g = f.graph
     local value = objects.read(place)
     -- A borrow is of the place. A plain value is one of its own.
-    if view.modeOf(g, view.resultOf(g, at)) == graphs.PLAIN then
+    if view.modeOf(g, view.resultOf(g, at)) == graph.PLAIN then
         value = objects.copied(value)
     end
     give(f, at, 0, value)
 end)
 
-local function put(t: tasks.Task, f: tasks.Frame, at: integer, place: objects.Place, next: integer): nil
+local function put(t: task.Task, f: task.Frame, at: integer, place: objects.Place, next: integer): nil
     local value = objects.copied(operand(f, at, next))
-    if view.modeOf(f.graph, view.operand(f.graph, at, next)) == graphs.OWN then
+    if view.modeOf(f.graph, view.operand(f.graph, at, next)) == graph.OWN then
         objects.kept(t.program.heap, place.owner, value)
     end
     place.fields[place.key] = value
@@ -694,7 +694,7 @@ function HANDLERS.claim(_, f, at)
     return nil
 end
 
-local function releaseOne(t: tasks.Task, f: tasks.Frame, value: any): nil
+local function releaseOne(t: task.Task, f: task.Frame, value: any): nil
     -- An error that is released is on its way no more.
     if value is objects.Raised and rawequal(value, f.raised) then
         f.raised = nil
@@ -702,7 +702,7 @@ local function releaseOne(t: tasks.Task, f: tasks.Frame, value: any): nil
     objects.release(t.program.heap, value)
 end
 
-local function release(t: tasks.Task, f: tasks.Frame, at: integer): string?
+local function release(t: task.Task, f: task.Frame, at: integer): string?
     releaseOne(t, f, operand(f, at, 0))
 
     return nil
@@ -746,7 +746,7 @@ end
 
 function HANDLERS.closure(t, f, at)
     local g = f.graph
-    local shape = tasks.shapeOf(t.program, view.typeOf(g, view.resultOf(g, at)))
+    local shape = task.shapeOf(t.program, view.typeOf(g, view.resultOf(g, at)))
     local made = objects.make(t.program.heap, shape, regionOf(f, at))
     made.code = immediatesOf(f, at).name as string
     local captures = ownOperands(f, at)
@@ -773,7 +773,7 @@ end
 
 function HANDLERS.cell(t, f, at)
     local g = f.graph
-    local shape = tasks.shapeOf(t.program, view.typeOf(g, view.resultOf(g, at)))
+    local shape = task.shapeOf(t.program, view.typeOf(g, view.resultOf(g, at)))
     local made = objects.make(t.program.heap, shape, regionOf(f, at))
     made.fields[0], made.count = objects.kept(t.program.heap, made, objects.copied(operand(f, at, 0))), 1
     give(f, at, 0, made)
@@ -805,7 +805,7 @@ end
 -- Packs.
 
 HANDLERS["pack.make"] = function(t, f, at)
-    give(f, at, 0, tasks.packOf(t.program, ownOperands(f, at)))
+    give(f, at, 0, task.packOf(t.program, ownOperands(f, at)))
 
     return nil
 end
@@ -825,7 +825,7 @@ HANDLERS["pack.get"] = function(_, f, at)
 end
 
 -- The values of `pack` from `first` on, whose claims are the caller's now.
-local function unpacked(t: tasks.Task, pack: objects.Object, first: integer): {any}
+local function unpacked(t: task.Task, pack: objects.Object, first: integer): {any}
     local out: {any} = {}
     for at = 0, pack.count - 1 do
         local value = pack.fields[at]
@@ -844,13 +844,13 @@ HANDLERS["pack.join"] = function(t, f, at)
     for _, value in ipairs(unpacked(t, operand(f, at, 1), 0)) do
         values[#values + 1] = value
     end
-    give(f, at, 0, tasks.packOf(t.program, values))
+    give(f, at, 0, task.packOf(t.program, values))
 
     return nil
 end
 
 HANDLERS["pack.rest"] = function(t, f, at)
-    give(f, at, 0, tasks.packOf(t.program, unpacked(t, operand(f, at, 0), operand(f, at, 1))))
+    give(f, at, 0, task.packOf(t.program, unpacked(t, operand(f, at, 0), operand(f, at, 1))))
 
     return nil
 end
@@ -994,7 +994,7 @@ end
 
 -- The elements `at` reads or writes: the list, where the first is, and the mask. One
 -- that is outside is an error only where the mask is set.
-local function elementsOf(f: tasks.Frame, at: integer, mask: objects.Lanes): (objects.Object, integer, string?)
+local function elementsOf(f: task.Frame, at: integer, mask: objects.Lanes): (objects.Object, integer, string?)
     local base = operand(f, at, 0)
     local path = immediatesOf(f, at).path or {}
     local held = base

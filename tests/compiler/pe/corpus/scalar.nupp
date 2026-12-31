@@ -232,15 +232,15 @@ end
 local record Counter
     count: int64
     step: int64
+end
 
-    function bump(self, by: int64): int64
-        self.count += by * self.step
-        return self.count
-    end
+function Counter.bump(self, by: int64): int64
+    self.count += by * self.step
+    return self.count
+end
 
-    function reset(self): nil
-        self.count = 0
-    end
+function Counter.reset(self): nil
+    self.count = 0
 end
 
 local function tally(n: int64, step: int64): int64

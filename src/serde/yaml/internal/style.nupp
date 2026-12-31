@@ -7,8 +7,7 @@ would both read it back as the same string; anything else is double-quoted,
 which every YAML reader takes as a string. Plain Nupp, so the rules are tested
 without the C library.
 ]]
-
-const resolve = require("serde.yaml.internal.resolve")
+import serde.yaml.internal.resolve
 
 -- YAML 1.1's Booleans and its merge and value keys, which a 1.1 reader would
 -- resolve a plain scalar to and the 1.2 core schema does not.

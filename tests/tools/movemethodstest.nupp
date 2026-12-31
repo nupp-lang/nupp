@@ -1,5 +1,6 @@
 -- `nupp migrate --methods`: a type's functions moved out of its block, on source text.
-local test = require("assert")
+import assert
+
 local loader: any = require
 local movemethods: any = loader("nupp.tools.movemethods")
 local fmt: any = loader("nupp.tools.fmt")
@@ -8,18 +9,18 @@ local M = {}
 
 local function moved(source: string): (string, any)
     local plan: any, why: any = movemethods.plan(source, "test.nupp")
-    test.truthy(plan, tostring(why))
+    assert.truthy(plan, tostring(why))
     local text: string = (fmt.format(plan.text, "test.nupp"))
-    test.eq(#parser.parse(text, "test.nupp").errors, 0, text)
+    assert.eq(#parser.parse(text, "test.nupp").errors, 0, text)
     local again: any = movemethods.plan(text, "test.nupp")
-    test.eq(again.moved, 0, "a second run moves something\n" .. text)
-    test.eq(again.text, text, "a second run changes the text")
+    assert.eq(again.moved, 0, "a second run moves something\n" .. text)
+    assert.eq(again.text, text, "a second run changes the text")
 
     return text, plan
 end
 
 local function becomes(source: string, wanted: string): nil
-    test.eq((moved(source)), wanted)
+    assert.eq((moved(source)), wanted)
 end
 
 function M.methodsKeepTheirOrderCommentsAndAnnotations(): nil
@@ -231,6 +232,28 @@ end
     )
 end
 
+function M.aResultBorrowedFromSelfListsTheReceiverType(): nil
+    becomes(
+        [[
+local interface Cursor<T>
+    function skip(borrows self, count: integer): Cursor<T> borrows (self)
+        return self
+    end
+end
+]],
+        [[
+local interface Cursor<T>
+    skip: function(borrows self: Cursor<T>, count: integer): Cursor<T> borrows (self)
+end
+
+@default
+function Cursor.skip(borrows self, count: integer): Cursor<T> borrows (self)
+    return self
+end
+]]
+    )
+end
+
 function M.structsAndTypesInFunctionsMove(): nil
     becomes(
         [[
@@ -336,15 +359,15 @@ local function scope(): nil
 end
 ]]
     local text, plan = moved(source)
-    test.eq(text, source)
-    test.eq(#plan.left, 3)
-    test.eq(plan.left[1].name, "File.odd")
-    test.eq(plan.left[1].line, 4)
-    test.truthy(plan.left[1].reason:find("any", 1, true), plan.left[1].reason)
-    test.eq(plan.left[2].name, "Reader.read")
-    test.truthy(plan.left[2].reason:find("no written type", 1, true), plan.left[2].reason)
-    test.eq(plan.left[3].name, "File.other")
-    test.truthy(plan.left[3].reason:find("another scope", 1, true), plan.left[3].reason)
+    assert.eq(text, source)
+    assert.eq(#plan.left, 3)
+    assert.eq(plan.left[1].name, "File.odd")
+    assert.eq(plan.left[1].line, 4)
+    assert.truthy(plan.left[1].reason:find("any", 1, true), plan.left[1].reason)
+    assert.eq(plan.left[2].name, "Reader.read")
+    assert.truthy(plan.left[2].reason:find("no written type", 1, true), plan.left[2].reason)
+    assert.eq(plan.left[3].name, "File.other")
+    assert.truthy(plan.left[3].reason:find("another scope", 1, true), plan.left[3].reason)
 end
 
 return M

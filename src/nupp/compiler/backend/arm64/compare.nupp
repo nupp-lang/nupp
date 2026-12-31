@@ -1,12 +1,11 @@
 -- Comparisons, the selects and branches that read their flags, and the ends of
 -- blocks.
-
-const ir = require("nupp.compiler.backend.ir")
-const arm = require("nupp.compiler.backend.arm64.encode")
-const target = require("nupp.compiler.backend.arm64.target")
-const shape = require("nupp.compiler.backend.arm64.shape")
-const state = require("nupp.compiler.backend.arm64.state")
-const flow = require("nupp.compiler.backend.flow")
+import nupp.compiler.backend.ir
+import nupp.compiler.backend.arm64.target
+import nupp.compiler.backend.arm64.shape
+import nupp.compiler.backend.arm64.state
+import nupp.compiler.backend.flow
+import nupp.compiler.backend.arm64.encode
 
 const ISUB: 4 = ir.OP_ISUB as 4
 const ICMP: 20 = ir.OP_ICMP as 20
@@ -56,8 +55,8 @@ export function compare(s: state.State, i: state.Instruction): nil
             local w = shape.machine(operandKind)
             if condition >= SIGNED_LT and condition <= SIGNED_GE and shape.bits(operandKind) < 32 then
                 local tx, ty = state.temporary(s, false), state.temporary(s, false)
-                state.emit(s, arm.sbfm(32, tx, x, 0, shape.bits(operandKind) - 1));
-                state.emit(s, arm.sbfm(32, ty, y, 0, shape.bits(operandKind) - 1));
+                state.emit(s, encode.sbfm(32, tx, x, 0, shape.bits(operandKind) - 1));
+                state.emit(s, encode.sbfm(32, ty, y, 0, shape.bits(operandKind) - 1));
                 x, y = tx, ty
             end
             local cc = assert(integerConditions[condition], "S0 select: integer comparison")
@@ -110,12 +109,12 @@ export function compare(s: state.State, i: state.Instruction): nil
                 code.blockWord[block] = #code.words + 1
                 state.emit(
                     s,
-                    immediate ~= nil and arm.ccmp_imm(w, x, immediate, flags, unless)
-                    or arm.ccmp_reg(w, x, y, flags, unless)
+                    immediate ~= nil and encode.ccmp_imm(w, x, immediate, flags, unless)
+                    or encode.ccmp_reg(w, x, y, flags, unless)
                 )
                 s.chained = #code.words
             elseif recipe then
-                state.emit(s, arm.tst_imm(w, x, shape.logical(recipe[2], w)))
+                state.emit(s, encode.tst_imm(w, x, shape.logical(recipe[2], w)))
             elseif immediate ~= nil then
                 local reusedFlags = false
                 if fused
@@ -136,7 +135,7 @@ export function compare(s: state.State, i: state.Instruction): nil
                 if not reusedFlags then
                     state.emit(
                         s,
-                        arm.cmp_imm(
+                        encode.cmp_imm(
                             w,
                             x,
                             immediate > 4095 and immediate >> 12 or immediate,
@@ -145,10 +144,10 @@ export function compare(s: state.State, i: state.Instruction): nil
                     )
                 end
             else
-                state.emit(s, arm.cmp_reg(w, x, y))
+                state.emit(s, encode.cmp_reg(w, x, y))
             end
             if not fused and not selected then
-                state.emit(s, arm.cset(32, rd, cc))
+                state.emit(s, encode.cset(32, rd, cc))
                 s.extended = true
             end
             if branched or selected then
@@ -159,19 +158,19 @@ export function compare(s: state.State, i: state.Instruction): nil
         end
         case FCMP -> do
             local condition = f.aux[at]
-            state.emit(s, arm.fcmp(shape.bits(f.valueKinds[f.args[firstArg]]), x, y))
+            state.emit(s, encode.fcmp(shape.bits(f.valueKinds[f.args[firstArg]]), x, y))
             local cc = floatConditions[condition]
             s.extended = true
             if cc ~= nil then
-                state.emit(s, arm.cset(32, rd, cc))
+                state.emit(s, encode.cset(32, rd, cc))
             elseif condition == UNORDERED_EQ then
                 local t = state.temporary(s, false)
-                state.emit(s, arm.cset(32, t, target.VS));
-                state.emit(s, arm.cset(32, rd, target.EQ));
-                state.emit(s, arm.orr_reg(32, rd, rd, t))
+                state.emit(s, encode.cset(32, t, target.VS));
+                state.emit(s, encode.cset(32, rd, target.EQ));
+                state.emit(s, encode.orr_reg(32, rd, rd, t))
             elseif condition == ORDERED_NE or condition == LESS_GREATER then
-                state.emit(s, arm.cset(32, rd, target.NE));
-                state.emit(s, arm.csel(32, rd, rd, 31, target.VC))
+                state.emit(s, encode.cset(32, rd, target.NE));
+                state.emit(s, encode.csel(32, rd, rd, 31, target.VC))
             else
                 error("S0 select: float comparison")
             end
@@ -180,7 +179,7 @@ export function compare(s: state.State, i: state.Instruction): nil
         case SELECT -> do
             local condition = s.fusedCondition
             if condition < 0 then
-                state.emit(s, arm.cmp_imm(32, x, 0, 0))
+                state.emit(s, encode.cmp_imm(32, x, 0, 0))
                 condition = target.NE
             end
             s.fusedReaders = s.fusedReaders - 1
@@ -189,8 +188,8 @@ export function compare(s: state.State, i: state.Instruction): nil
             end
             state.emit(
                 s,
-                ir.isFloat(kind) and arm.fcsel(shape.bits(kind), rd, y, z, condition)
-                or arm.csel(width, rd, y, z, condition)
+                ir.isFloat(kind) and encode.fcsel(shape.bits(kind), rd, y, z, condition)
+                or encode.csel(width, rd, y, z, condition)
             )
             yield true
         end
@@ -204,12 +203,12 @@ end
 -- reaches anywhere.
 local function away(s: state.State, condition: integer): integer
     if s.far then
-        state.emit(s, arm.b_cond(condition ~ 1, 8))
-        state.emit(s, arm.b(0))
+        state.emit(s, encode.b_cond(condition ~ 1, 8))
+        state.emit(s, encode.b(0))
 
         return -1
     end
-    state.emit(s, arm.b_cond(condition, 0))
+    state.emit(s, encode.b_cond(condition, 0))
 
     return condition
 end
@@ -235,7 +234,7 @@ export function leave(s: state.State, i: state.Instruction): nil
             local condition = s.fusedCondition
             if condition < 0 then
                 local value = state.source(s, f.args[firstArg])
-                state.emit(s, arm.cmp_imm(32, value, 0, 0))
+                state.emit(s, encode.cmp_imm(32, value, 0, 0))
                 condition = target.NE
                 state.finish(s, 0, 0)
             end
@@ -278,9 +277,9 @@ export function leave(s: state.State, i: state.Instruction): nil
                 state.edge(s, last, nextBlock)
             else
                 local branch = #code.words + 1
-                state.emit(s, arm.b_cond(skip, 0))
+                state.emit(s, encode.b_cond(skip, 0))
                 state.edge(s, first, 0)
-                code.words[branch] = arm.b_cond(skip, (#code.words + 1 - branch) * 4)
+                code.words[branch] = encode.b_cond(skip, (#code.words + 1 - branch) * 4)
                 state.edge(s, last, nextBlock)
             end
             s.fusedCondition = -1
@@ -301,10 +300,10 @@ export function leave(s: state.State, i: state.Instruction): nil
             state.transport(s, nargs)
             state.restoreLink(s)
             state.restorePreserved(s)
-            state.emit(s, arm.ret(30))
+            state.emit(s, encode.ret(30))
             yield true
         end
-        case TRAP -> state.emit(s, arm.brk(f.imm[at]))
+        case TRAP -> state.emit(s, encode.brk(f.imm[at]))
         else -> error("S0 select: unsupported operation " .. tostring(ir.opNames[op]))
     end
 end

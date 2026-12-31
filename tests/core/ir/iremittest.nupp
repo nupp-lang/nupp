@@ -3,9 +3,10 @@ Writing a module of the typed IR as its functions are made (nupp.core.ir.emit): 
 are those of the same functions sealed as graphs, what was taken back leaves no trace, and a
 function's revision is its own whatever else its module has.
 ]]
+import tests.helpers.typedir
+import assert
+
 local loader: any = require
-local test = require("assert")
-local typedir = require("tests.helpers.typedir")
 local admit: any = loader("nupp.core.ir.admit")
 local emits: any = loader("nupp.core.ir.emit")
 local interpret: any = loader("nupp.core.ir.interpret")
@@ -105,14 +106,14 @@ end
 function M.theBytesAreThoseOfTheGraphs(): nil
     local w = typedir.world()
     local bytes = emitted(w)
-    test.eq(bytes == seal.seal(graphs(w)), true)
+    assert.eq(bytes == seal.seal(graphs(w)), true)
     local m = modules.open(memory.ofString(bytes), {})
     admit.all(admit.new(m))
     local task = interpret.start(interpret.program(m, {}), "tests.times", {-6})
-    test.eq(interpret.run(task), "done")
-    test.eq(task.gives[1], -45)
+    assert.eq(interpret.run(task), "done")
+    assert.eq(task.gives[1], -45)
     task = interpret.start(interpret.program(m, {}), "tests.times", {math.maxinteger})
-    test.eq(interpret.run(task), "failed")
+    assert.eq(interpret.run(task), "failed")
 end
 
 -- What is taken back named a type, a string, a signature, side words and edges first.
@@ -141,13 +142,13 @@ function M.whatIsTakenBackLeavesNothing(): nil
                 emits.emit(b, "const", w.u64, {}, {plain(w.u64)}, {constant = index})
             end
             emits.rewind(b, start)
-            test.eq(emits.blockCount(b), blocks)
-            test.eq(#b.types, values)
+            assert.eq(emits.blockCount(b), blocks)
+            assert.eq(#b.types, values)
             tried += 1
         end
     end)
-    test.eq(tried, 3)
-    test.eq(bytes == plainly, true)
+    assert.eq(tried, 3)
+    assert.eq(bytes == plainly, true)
 end
 
 -- The revision of the function called `name` in the module `bytes`.
@@ -165,15 +166,15 @@ function M.aRevisionIsOfTheFunctionAlone(): nil
     times(emits, b, w, nothing)
     emits.finish(b)
     local alone = emits.module(e, units.new("tests.other"))
-    test.eq(revision(both, "tests.times") == revision(alone, "tests.times"), true)
-    test.eq(revision(both, "tests.times") == revision(both, "tests.keep"), false)
+    assert.eq(revision(both, "tests.times") == revision(alone, "tests.times"), true)
+    assert.eq(revision(both, "tests.times") == revision(both, "tests.keep"), false)
     -- Another field of a type that it uses is another revision.
     local before = revision(both, "tests.keep")
     local fields = w.all.rows[w.node].fields
     fields[#fields + 1] = {id = 3, name = "size", type = w.i64, holds = "plain"}
     local after = emitted(w)
-    test.eq(revision(after, "tests.keep") == before, false)
-    test.eq(revision(after, "tests.times") == revision(both, "tests.times"), true)
+    assert.eq(revision(after, "tests.keep") == before, false)
+    assert.eq(revision(after, "tests.times") == revision(both, "tests.times"), true)
 end
 
 function M.whatCantBeWrittenIsRefused(): nil
@@ -182,16 +183,16 @@ function M.whatCantBeWrittenIsRefused(): nil
     local b = emits.begin(e, "tests.times", named("tests.times", w))
     emits.block(b, {plain(w.i64)})
     local ok, why = pcall(emits.emit, b, "jump", 0, {}, {}, nil, {{to = ir.UNWIND, passes = {1}}})
-    test.eq(ok, false)
-    test(tostring(why):find("passes values to the standard unwind", 1, true) ~= nil, tostring(why))
+    assert.eq(ok, false)
+    assert(tostring(why):find("passes values to the standard unwind", 1, true) ~= nil, tostring(why))
     ok, why = pcall(emits.emit, b, "const", w.i64, {}, {plain(w.i64)}, {constant = nothing})
-    test.eq(ok, false)
-    test(tostring(why):find("a constant can't be a function", 1, true) ~= nil, tostring(why))
+    assert.eq(ok, false)
+    assert(tostring(why):find("a constant can't be a function", 1, true) ~= nil, tostring(why))
     local unit = units.new("tests.unit")
     unit.entry = "tests.main"
     ok, why = pcall(emits.module, emits.new(w.all), unit)
-    test.eq(ok, false)
-    test(tostring(why):find("begins at tests.main, which there isn't", 1, true) ~= nil, tostring(why))
+    assert.eq(ok, false)
+    assert(tostring(why):find("begins at tests.main, which there isn't", 1, true) ~= nil, tostring(why))
 end
 
 return M

@@ -17,15 +17,15 @@ local closed = 0
 local record Handle is own.Closeable
     @private _id: integer
     @private _closed: boolean
+end
 
-    function id(self): integer
-        return self._id
-    end
+function Handle.id(self): integer
+    return self._id
+end
 
-    function close(takes self): nil
-        self._closed = true
-        closed = closed + 1
-    end
+function Handle.close(takes self): nil
+    self._closed = true
+    closed = closed + 1
 end
 
 local function open(id: integer): Handle
@@ -44,23 +44,26 @@ end
 -- An interface parent with a default method, as io.Reader and io.Writer give
 -- io.net's streams.
 local interface Source is own.Closeable
-    function name(self): string
-        return "source"
-    end
+    name: function(self): string
 
     read: function(self): string
 end
 
+@default
+function Source.name(self): string
+    return "source"
+end
+
 local record Pipe is Source
     @private _text: string
+end
 
-    function read(self): string
-        return self._text
-    end
+function Pipe.read(self): string
+    return self._text
+end
 
-    function close(takes self): nil
-        closed = closed + 1
-    end
+function Pipe.close(takes self): nil
+    closed = closed + 1
 end
 
 local function pipe(text: string): Pipe
@@ -73,21 +76,22 @@ local interface Provider
 end
 
 local record Fixed is Provider
-    function label(self): string
-        return "fixed"
-    end
+end
+
+function Fixed.label(self): string
+    return "fixed"
 end
 
 local record Session is own.Closeable
     @private _provider: Provider
+end
 
-    function label(self): string
-        return self._provider:label()
-    end
+function Session.label(self): string
+    return self._provider:label()
+end
 
-    function close(takes self): nil
-        closed = closed + 1
-    end
+function Session.close(takes self): nil
+    closed = closed + 1
 end
 
 local function session(): Session
@@ -96,14 +100,14 @@ end
 
 local record Exported is own.Closeable
     @private _value: integer
+end
 
-    function value(self): integer
-        return self._value
-    end
+function Exported.value(self): integer
+    return self._value
+end
 
-    function close(takes self): nil
-        closed = closed + 1
-    end
+function Exported.close(takes self): nil
+    closed = closed + 1
 end
 
 local function exported(value: integer): Exported
@@ -143,10 +147,10 @@ end
 local record Envelope is own.Closeable
     handle: Handle
     stamp: integer
+end
 
-    function close(takes self): nil
-        self.handle:close()
-    end
+function Envelope.close(takes self): nil
+    self.handle:close()
 end
 
 do

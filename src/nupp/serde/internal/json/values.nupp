@@ -118,13 +118,10 @@ assert(json.encode(users, value) == [=[{"id":41}]=])
 See [serde.md](docs/learn/runtime/data/serde.md) for mappings, documents, and
 external models.
 ]==]
-
-const {type Buffer} = require("nupp.io.internal.bytes")
-
-const native = require("nupp.codec.json.provider")
-
-const contracts = require("serde.json.internal.contracts")
-const recipes = require("nupp.codec.json.internal.recipe")
+import serde.json.internal.contracts
+import nupp.codec.json.provider
+import nupp.codec.json.internal.recipe
+import nupp.io.internal.bytes.{Buffer}
 
 --- A complete JSON value whose immutable bytes have already been encoded or
 --- validated.
@@ -176,63 +173,66 @@ local record WriterImpl is Writer
     -- The caller's buffer, when the writer appends to one; held so the borrow is
     -- visible.
     @private @readonly anchor: any
+end
 
-    function startarray(exclusive self): Writer borrows (self)
-        self.raw:startarray()
-        return self
-    end
+function WriterImpl.startarray(exclusive self): Writer borrows (self)
+    self.raw:startarray()
+    return self
+end
 
-    function startobject(exclusive self): Writer borrows (self)
-        self.raw:startobject()
-        return self
-    end
+function WriterImpl.startobject(exclusive self): Writer borrows (self)
+    self.raw:startobject()
+    return self
+end
 
-    function key(exclusive self, name: string): Writer borrows (self)
-        self.raw:key(name)
-        return self
-    end
+function WriterImpl.key(exclusive self, name: string): Writer borrows (self)
+    self.raw:key(name)
+    return self
+end
 
-    function key(exclusive self, name: EncodedString): Writer borrows (self)
-        self.raw:key(name)
-        return self
-    end
+function WriterImpl.key(exclusive self, name: EncodedString): Writer borrows (self)
+    self.raw:key(name)
+    return self
+end
 
-    function write(exclusive self, value: string | number | boolean | {any} | {[string]: any}): Writer borrows (self)
-        self.raw:write(value)
-        return self
-    end
+function WriterImpl.write(
+    exclusive self,
+    value: string | number | boolean | {any} | {[string]: any}
+): Writer borrows (self)
+    self.raw:write(value)
+    return self
+end
 
-    function write(exclusive self, value: EncodedValue | EncodedString): Writer borrows (self)
-        self.raw:write(value)
-        return self
-    end
+function WriterImpl.write(exclusive self, value: EncodedValue | EncodedString): Writer borrows (self)
+    self.raw:write(value)
+    return self
+end
 
-    function null(exclusive self): Writer borrows (self)
-        self.raw:null()
-        return self
-    end
+function WriterImpl.null(exclusive self): Writer borrows (self)
+    self.raw:null()
+    return self
+end
 
-    function endarray(exclusive self): Writer borrows (self)
-        self.raw:endarray()
-        return self
-    end
+function WriterImpl.endarray(exclusive self): Writer borrows (self)
+    self.raw:endarray()
+    return self
+end
 
-    function endobject(exclusive self): Writer borrows (self)
-        self.raw:endobject()
-        return self
-    end
+function WriterImpl.endobject(exclusive self): Writer borrows (self)
+    self.raw:endobject()
+    return self
+end
 
-    function flush(exclusive self): nil
-        self.raw:flush()
-    end
+function WriterImpl.flush(exclusive self): nil
+    self.raw:flush()
+end
 
-    function abort(exclusive self): nil
-        self.raw:abort()
-    end
+function WriterImpl.abort(exclusive self): nil
+    self.raw:abort()
+end
 
-    function close(takes self): nil
-        self.raw:close()
-    end
+function WriterImpl.close(takes self): nil
+    self.raw:close()
 end
 
 -- Overloaded methods occupy signature-specific slots in checked code. The ordinary
@@ -264,12 +264,12 @@ rawset(WriterImpl, "write", writerWrite)
 --- assert(broken == nil and why ~= nil)
 --- ```
 --- @param text the complete JSON document
---- @param nullvalue the value used for JSON null, or nil to drop nulls
+--- @param nullValue the value used for JSON null, or nil to drop nulls
 --- @return the decoded value, or nil when the text is not one document
 --- @return why the text is not one JSON document, when it is not
 --- @export
-export function decode(text: string, nullvalue: any?): (any, string?)
-    local ok, value = pcall(native.decode, text, nullvalue)
+export function decodevalue(text: string, nullvalue: any?): (any, string?)
+    local ok, value = pcall(provider.decode, text, nullvalue)
     if not ok then
         return nil, tostring(value)
     end
@@ -281,7 +281,7 @@ end
 ---
 --- The whole document is still validated. Text that is not one JSON document,
 --- or a value the shape cannot select from, returns nil and a reason, as
---- `decode` does.
+--- `decodevalue` does.
 ---
 --- ```nupp
 --- local value = assert(serde.json.pull(
@@ -293,12 +293,12 @@ end
 --- ```
 --- @param text the complete JSON document
 --- @param shape the fields and array members to materialize
---- @param nullvalue the value used for JSON null, or nil to drop nulls
+--- @param nullValue the value used for JSON null, or nil to drop nulls
 --- @return the selected value, or nil when the text cannot be pulled
 --- @return why the text cannot be pulled, when it cannot
 --- @export
 export function pull(text: string, shape: any, nullvalue: any?): (any, string?)
-    local ok, value = pcall(native.pull, text, shape, nullvalue)
+    local ok, value = pcall(provider.pull, text, shape, nullvalue)
     if not ok then
         return nil, tostring(value)
     end
@@ -320,14 +320,14 @@ end
 --- @param shape the selection applied to each member, or every value when omitted
 --- @return an array pull shape
 --- @export
-export function arrayOf(shape: any?): table
+export function arrayof(shape: any?): table
     if shape == nil then
-        return native.arrayof()
+        return provider.arrayof()
     end
-    return native.arrayof(shape)
+    return provider.arrayof(shape)
 end
 
---- Marks a Lua table as a JSON array, including while it is empty.
+--- Marks a table as a JSON array, including while it is empty.
 ---
 --- ```nupp
 --- local values = serde.json.asarray({})
@@ -336,11 +336,11 @@ end
 --- @param value the table to mark
 --- @return the same table
 --- @export
-export function asArray<T is table>(takes value: T): T preserves value
-    return native.asarray(value)
+export function asarray<T is table>(takes value: T): T preserves value
+    return provider.asarray(value)
 end
 
---- Marks a Lua table as a JSON object.
+--- Marks a table as a JSON object.
 ---
 --- ```nupp
 --- const json = serde.json
@@ -350,8 +350,8 @@ end
 --- @param value the table to mark
 --- @return the same table
 --- @export
-export function asObject<T is table>(takes value: T): T preserves value
-    return native.asobject(value)
+export function asobject<T is table>(takes value: T): T preserves value
+    return provider.asobject(value)
 end
 
 --- Returns whether a value has JSON array shape.
@@ -371,25 +371,25 @@ end
 --- @return true for a JSON array and false for an object or scalar
 --- @raises string if a table mixes object and array keys or contains array holes
 --- @export
-export function isArray(value: any): boolean
-    return native.isarray(value)
+export function isarray(value: any): boolean
+    return provider.isarray(value)
 end
 
---- Serializes one Lua value as JSON.
+--- Serializes one value as JSON.
 ---
 --- ```nupp
 --- local text = serde.json.encodevalue({answer = 42})
 --- assert(text == [[{"answer":42}]])
 --- ```
 --- @param value the value to serialize
---- @param nullvalue an additional value treated as JSON null
+--- @param nullValue an additional value treated as JSON null
 --- @return the JSON document
 --- @export
-export function encode(value: any, nullvalue: any?): string
+export function encodevalue(value: any, nullvalue: any?): string
     if nullvalue == nil then
-        return native.encode(value)
+        return provider.encode(value)
     end
-    return native.encode(value, nullvalue)
+    return provider.encode(value, nullvalue)
 end
 
 --- A string as one JSON string token, escaped as `encode` escapes it.
@@ -402,8 +402,8 @@ end
 export function quote(borrows text: string): string
     -- Concatenation gives the string free of the caller's borrow.
     local fresh = text .. ""
-    if not recipes.plain(fresh, 1, #fresh) then
-        return native.encode(fresh)
+    if not recipe.plain(fresh, 1, #fresh) then
+        return provider.encode(fresh)
     end
 
     return "\"" .. fresh .. "\""
@@ -425,10 +425,10 @@ end
 --- @param bytes one complete JSON value
 --- @return the fragment
 export function fragment(bytes: string): EncodedValue
-    return native.fragment(bytes) as EncodedValue
+    return provider.fragment(bytes) as EncodedValue
 end
 
---- Encodes a Lua value once for trusted raw insertion by a `Writer`.
+--- Encodes a value once for trusted raw insertion by a `Writer`.
 ---
 --- The returned handle retains immutable encoded bytes. Each later write copies
 --- those bytes directly to its destination without walking or validating the value.
@@ -437,14 +437,14 @@ end
 --- local cached = serde.json.encoded({1, 2, 3})
 --- ```
 --- @param value the value to encode
---- @param nullvalue an additional value treated as JSON null
+--- @param nullValue an additional value treated as JSON null
 --- @return the reusable encoded value
 --- @export
 export function encoded(value: any, nullvalue: any?): EncodedValue
     if nullvalue == nil then
-        return native.encoded(value) as EncodedValue
+        return provider.encoded(value) as EncodedValue
     end
-    return native.encoded(value, nullvalue) as EncodedValue
+    return provider.encoded(value, nullvalue) as EncodedValue
 end
 
 --- Validates and retains one exact JSON number token.
@@ -457,8 +457,8 @@ end
 --- @return a validated fragment for a JSON writer or encoder
 --- @raises string when text is not one JSON number token
 --- @export
-export function numberToken(text: string): EncodedValue
-    return native.numbertoken(text) as EncodedValue
+export function numbertoken(text: string): EncodedValue
+    return provider.numbertoken(text) as EncodedValue
 end
 
 --- Encodes and interns a string for trusted use as either a key or value.
@@ -469,8 +469,8 @@ end
 --- @param value the unencoded string
 --- @return its reusable encoded representation
 --- @export
-export function encodedString(value: string): EncodedString
-    return native.encodedstring(value) as EncodedString
+export function encodedstring(value: string): EncodedString
+    return provider.encodedstring(value) as EncodedString
 end
 
 --- Validates existing JSON bytes once without decoding or re-encoding them.
@@ -482,7 +482,7 @@ end
 --- @return a handle retaining the original immutable string
 --- @export
 export function verified(text: string): EncodedValue
-    return native.verified(text) as EncodedValue
+    return provider.verified(text) as EncodedValue
 end
 
 --- Validates and interns existing bytes containing a complete JSON string.
@@ -493,8 +493,8 @@ end
 --- @param text an encoded JSON string, including its quotes
 --- @return a handle retaining the original immutable string
 --- @export
-export function verifiedString(text: string): EncodedString
-    return native.verifiedstring(text) as EncodedString
+export function verifiedstring(text: string): EncodedString
+    return provider.verifiedstring(text) as EncodedString
 end
 
 --- Creates an incremental JSON writer over an exclusively borrowed byte buffer.
@@ -503,9 +503,9 @@ end
 --- @return the writer, borrowed from its destination
 export function newWriter(exclusive out: Buffer, nullvalue: any?): affine(Writer) borrows (out)
     if nullvalue == nil then
-        return WriterImpl(raw = native.newwriter(out), anchor = out)
+        return WriterImpl(raw = provider.newwriter(out), anchor = out)
     end
-    return WriterImpl(raw = native.newwriter(out, nullvalue), anchor = out)
+    return WriterImpl(raw = provider.newwriter(out, nullvalue), anchor = out)
 end
 
 --- Creates an incremental JSON writer that appends to an [](bytes.Buffer).
@@ -525,12 +525,12 @@ export const newBufferWriter = newWriter
 --- Creates a schema-driven JSON codec with an immutable wire profile.
 --- Sentinel that decodes from and encodes as JSON null.
 --- @export
-export const NULL: any = native.NULL
+export const NULL: any = provider.NULL
 
 --- An explicit empty JSON array.
 --- @export
-export const EMPTY_ARRAY: table = native.EMPTY_ARRAY
+export const EMPTY_ARRAY: table = provider.EMPTY_ARRAY
 
 --- An explicit empty JSON object.
 --- @export
-export const EMPTY_OBJECT: table = native.EMPTY_OBJECT
+export const EMPTY_OBJECT: table = provider.EMPTY_OBJECT

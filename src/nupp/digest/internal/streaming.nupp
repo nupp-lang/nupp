@@ -25,8 +25,7 @@ The module resolves that optional implementation during initialization.
 Public callers use [](bytes.Digest) or [](bytes.Mac); these snapshot
 engines are private implementation details of their consuming provider contexts.
 ]]
-
-local span = require("bytes.span")
+import bytes.span
 
 --- A mutable incremental digest. Final reads snapshot the current state.
 export interface Hasher
@@ -168,27 +167,22 @@ local record Sha256 is Hasher
     @private tail: string
     @private length: {uint32}
     @private schedule: {int32}
+end
 
-    constructor(self)
-        self.state = {
-            i32(0x6A09E667),
-            i32(0xBB67AE85),
-            i32(0x3C6EF372),
-            i32(0xA54FF53A),
-            i32(0x510E527F),
-            i32(0x9B05688C),
-            i32(0x1F83D9AB),
-            i32(0x5BE0CD19),
-        }
-        self.tail = ""
-        self.length = {math.u32.wrap(0), math.u32.wrap(0)}
-        self.schedule = {}
-    end
-
-    update: function(self: Sha256, bytes: string): Hasher
-    digest: function(self: Sha256): string
-    hex: function(self: Sha256): string
-    writeDigest: function(self: Sha256, exclusive destination: span.ByteWriteSpan): nil
+function Sha256.constructor(self)
+    self.state = {
+        i32(0x6A09E667),
+        i32(0xBB67AE85),
+        i32(0x3C6EF372),
+        i32(0xA54FF53A),
+        i32(0x510E527F),
+        i32(0x9B05688C),
+        i32(0x1F83D9AB),
+        i32(0x5BE0CD19),
+    }
+    self.tail = ""
+    self.length = {math.u32.wrap(0), math.u32.wrap(0)}
+    self.schedule = {}
 end
 
 local function compress(self: Sha256, source: string, offset: integer): nil
@@ -247,7 +241,7 @@ local function addLength(self: Sha256, count: integer): nil
     end
 end
 
-function Sha256:update(bytes: string): Hasher
+function Sha256.update(self, bytes: string): Hasher
     addLength(self, #bytes)
     local offset: integer = 1
     if #self.tail > 0 then
@@ -335,15 +329,15 @@ local function hexadecimal(raw: string): string
     return table.concat(encoded)
 end
 
-function Sha256:digest(): string
+function Sha256.digest(self): string
     return rawDigest(self)
 end
 
-function Sha256:hex(): string
+function Sha256.hex(self): string
     return hexadecimal(rawDigest(self))
 end
 
-function Sha256.writeDigest(self: Sha256, exclusive destination: span.ByteWriteSpan): nil
+function Sha256.writeDigest(self, exclusive destination: span.ByteWriteSpan): nil
     local state = finalState(self)
     for index = 1, 8 do
         local value = math.u32.fromi32(wordAt(state.state, index)) as number
@@ -380,30 +374,25 @@ local record Hmac is Hasher
         self.inner:update(xorPad(key, 0x36))
         self.outerPad = xorPad(key, 0x5C)
     end
-
-    update: function(self: Hmac, bytes: string): Hasher
-    digest: function(self: Hmac): string
-    hex: function(self: Hmac): string
-    writeDigest: function(self: Hmac, exclusive destination: span.ByteWriteSpan): nil
 end
 
-function Hmac:update(bytes: string): Hasher
+function Hmac.update(self, bytes: string): Hasher
     self.inner:update(bytes)
     return self
 end
 
-function Hmac:digest(): string
+function Hmac.digest(self): string
     local outer = startSha256()
     outer:update(self.outerPad)
     outer:update(self.inner:digest())
     return outer:digest()
 end
 
-function Hmac:hex(): string
+function Hmac.hex(self): string
     return hexadecimal(self:digest())
 end
 
-function Hmac.writeDigest(self: Hmac, exclusive destination: span.ByteWriteSpan): nil
+function Hmac.writeDigest(self, exclusive destination: span.ByteWriteSpan): nil
     local outer = startSha256()
     outer:update(self.outerPad)
     outer:update(self.inner:digest())

@@ -5,9 +5,8 @@ The same source edits serve editor actions and repository migrations. A table
 whose identity escapes, has a metatable, or has computed members needs review.
 The repository tool may also opt in to rewriting a record after auditing callers.
 ]]
-
-local parser = require("nupp.compiler.syntax.parser")
-local cst = require("nupp.compiler.syntax.cst")
+import nupp.compiler.syntax.parser
+import nupp.compiler.syntax.cst
 
 local function tokens(node: any): {any}
     local out: {any} = {}

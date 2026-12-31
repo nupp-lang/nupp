@@ -117,12 +117,6 @@ and it answers for code that has to exist first, a task builds only when it
 says to. Most tasks name no target at all, and a manifest with no `build`
 section can still define and run them.
 
-Naming a target also puts the project's rock tree on `LUA_PATH` and `LUA_CPATH`
-for the command, since a task that built something usually wants to run it, and
-those rocks live in a tree the project owns rather than a global one. See
-[testing.md](testing.md#test-configuration) for the same arrangement under
-`test`.
-
 ## Environment
 
 `env` adds to what the command already inherits rather than replacing it. A

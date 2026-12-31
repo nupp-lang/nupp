@@ -1,0 +1,528 @@
+@!internal
+
+import nupp.internal.metatable
+import utf8
+
+--[[
+JSON text, read and written a byte at a time in plain Nupp.
+
+`decode` reads one complete document into tables, strings, numbers and
+booleans, and `quote` and `number` write the two tokens that need more than
+`tostring`. Nothing here needs FFI, a native parser or the `io` library, so the
+compiler reads its own caches with it before anything else is built.
+
+A decoded array carries `ARRAY` as its metatable and a decoded object `OBJECT`,
+which is how the provider above tells `[]` from `{}`. With no null value given
+a `null` is dropped: an array closes up over it and an object has no such key.
+
+What the codec refuses is fixed here rather than inherited from a host: a
+number whose value is not finite, a member name an object already has, a lone
+surrogate escape, a control byte inside a string, and nesting deeper than
+`MAX_DEPTH`. A refusal names the one-based byte it was noticed at.
+]]
+
+--- The metatable of a decoded array.
+export const ARRAY: table = {}
+
+--- The metatable of a decoded object.
+export const OBJECT: table = {}
+
+--- How many arrays and objects may be open at once.
+export const MAX_DEPTH: integer = 1024
+
+-- The string library's functions, called directly: a method call on a string
+-- costs several times what the function it reaches does.
+local sbyte, sfind, ssub, sgsub, sformat = string.byte, string.find, string.sub, string.gsub, string.format
+local mark = metatable.set
+
+-- A quote, a backslash or a control byte: where a string stops being bytes to
+-- copy.
+local STRING_STOP = "[\0-\31\"\\]"
+local CONTROL = "[\0-\31]"
+local NAME_STOP = "[\0-\31\\]"
+
+local QUOTE, BACKSLASH, COMMA, COLON, MINUS, POINT, ZERO, NINE = 34, 92, 44, 58, 45, 46, 48, 57
+local OPEN_ARRAY, CLOSE_ARRAY, OPEN_OBJECT, CLOSE_OBJECT = 91, 93, 123, 125
+local LOWER_U = 117
+
+local UNPAIRED_HIGH = "1st surrogate pair byte not continued by 2nd"
+local UNPAIRED_LOW = "2nd surrogate pair byte appeared without 1st"
+local BAD_CODEPOINT = "invalid unicode codepoint literal"
+
+-- What each one-letter escape stands for, by the letter's byte.
+local UNESCAPED: {
+    [integer]: string
+} = {[34] = "\"", [92] = "\\", [47] = "/", [98] = "\b", [102] = "\f", [110] = "\n", [114] = "\r", [116] = "\t",}
+
+local function fail(position: integer, reason: string): never
+    error("invalid JSON at byte " .. tostring(position) .. ": " .. reason, 0)
+end
+
+-- The first byte at or after `at` that is not JSON white space.
+local function space(text: string, at: integer): integer
+    local byte = sbyte(text, at)
+    while byte == 32 or byte == 10 or byte == 13 or byte == 9 do
+        at += 1
+        byte = sbyte(text, at)
+    end
+
+    return at
+end
+
+-- The first byte at or after `at` that is not a decimal digit.
+local function digits(text: string, at: integer): integer
+    local byte = sbyte(text, at)
+    while byte ~= nil and byte >= ZERO and byte <= NINE do
+        at += 1
+        byte = sbyte(text, at)
+    end
+
+    return at
+end
+
+-- A number whose first byte, `first`, is at `at`. A token that is not a JSON
+-- number is refused at its first digit, or just past a leading zero; one too
+-- large for a double is refused at its first byte.
+local function numberAt(text: string, at: integer, first: integer): (number, integer)
+    local negative = first == MINUS
+    local start = at
+    if negative then
+        start = at + 1
+        local digit = sbyte(text, start)
+        if digit == nil then
+            fail(start, "invalid number")
+        elseif digit < ZERO or digit > NINE then
+            fail(start + 1, "invalid number")
+        end
+        first = digit
+    end
+    local leadingZero = first == ZERO
+    local problem = leadingZero and start + 1 or start
+    local position = start + 1
+    local byte = sbyte(text, position)
+    if leadingZero then
+        if byte ~= nil and byte >= ZERO and byte <= NINE then
+            fail(problem, "invalid number")
+        end
+    else
+        -- Most numbers are integers of a few digits, and are summed as they
+        -- are read. Eighteen digits cannot overflow.
+        local sum: integer = (first - ZERO) as integer
+        local limit = start + 18
+        while byte ~= nil and byte >= ZERO and byte <= NINE and position < limit do
+            sum = (sum * 10 + (byte - ZERO)) as integer
+            position += 1
+            byte = sbyte(text, position)
+        end
+        if byte == nil or byte == COMMA or byte == CLOSE_ARRAY or byte == CLOSE_OBJECT or byte <= 32 then
+            return negative and -sum or sum, position
+        end
+        position = digits(text, position)
+        byte = sbyte(text, position)
+    end
+    local fraction, exponent = false, false
+    if byte == POINT then
+        local after = digits(text, position + 1)
+        if after == position + 1 then
+            fail(problem, "invalid number")
+        end
+        fraction = true
+        position = after
+        byte = sbyte(text, position)
+    end
+    if byte == 69 or byte == 101 then
+        local sign = sbyte(text, position + 1)
+        local from = (sign == 43 or sign == MINUS) and position + 2 or position + 1
+        local after = digits(text, from)
+        if after == from then
+            fail(problem, "invalid number")
+        end
+        exponent = true
+        position = after
+        byte = sbyte(text, position)
+    end
+    -- A sign, a point or a letter here is a malformed number rather than the
+    -- next token.
+    if byte ~= nil
+        and (byte == 43 or byte == MINUS or byte == POINT or byte >= 65 and byte <= 90 or byte >= 97 and byte <= 122)
+    then
+        fail(problem, "invalid number")
+    end
+    if leadingZero and not fraction then
+        -- Zero keeps its sign, and is an integer only when written as one.
+        if negative then
+            return -0.0, position
+        end
+
+        return exponent and 0.0 or 0, position
+    end
+    -- The magnitude is converted without its sign, and a zero before the point
+    -- is left out of it, so every token reads as it always has.
+    local magnitude = assert(tonumber(ssub(text, leadingZero and start + 1 or start, position - 1)))
+    if magnitude == math.huge then
+        fail(at, "number is out of range")
+    end
+    if not negative then
+        return magnitude, position
+    end
+    local value = -magnitude
+    if value == math.mininteger and not fraction and not exponent then
+        -- The one integer whose magnitude is not an integer.
+        return math.mininteger, position
+    end
+
+    return value, position
+end
+
+-- A hex digit's value by its byte, for the bytes that are hex digits.
+local HEX: {[integer]: integer} = {}
+
+for index = 1, 22 do
+    local value: integer = index <= 16 and index - 1 or index - 7
+    HEX[assert(sbyte("0123456789abcdefABCDEF", index))] = value
+end
+
+-- The UTF-16 unit written as four hex digits at `at`, or nil when those four
+-- bytes are not hex digits.
+local function unit(body: string, at: integer): integer?
+    local a, b, c, d = sbyte(body, at, at + 3)
+    if a == nil or b == nil or c == nil or d == nil then
+        return nil
+    end
+    local first, second, third, fourth = HEX[a], HEX[b], HEX[c], HEX[d]
+    if first == nil or second == nil or third == nil or fourth == nil then
+        return nil
+    end
+
+    return first * 4096 + second * 256 + third * 16 + fourth
+end
+
+-- The value of a string's contents, `body`, that hold at least one backslash.
+-- Every refusal is at `after`, the byte past the closing quote.
+local function unescape(body: string, after: integer): string
+    local parts: {string} = {}
+    local count: integer = 0
+    local position = 1
+    while true do
+        local slash = sfind(body, "\\", position, true)
+        if slash == nil then
+            break
+        end
+        if slash > position then
+            count += 1
+            parts[count] = ssub(body, position, slash - 1)
+        end
+        local letter = assert(sbyte(body, slash + 1))
+        if letter ~= LOWER_U then
+            local plain = UNESCAPED[letter]
+            if plain == nil then
+                fail(after, "invalid escape sequence")
+            end
+            count += 1
+            parts[count] = plain
+            position = slash + 2
+            continue
+        end
+        local code = unit(body, slash + 2)
+        if code == nil then
+            fail(after, BAD_CODEPOINT)
+        end
+        position = slash + 6
+        if code >= 0xDC00 and code < 0xE000 then
+            fail(after, UNPAIRED_LOW)
+        elseif code >= 0xD800 and code < 0xDC00 then
+            -- A high half is one code point with the low half escaped directly
+            -- after it, and nothing else.
+            if sbyte(body, position) ~= BACKSLASH or sbyte(body, position + 1) ~= LOWER_U then
+                fail(after, UNPAIRED_HIGH)
+            end
+            local low = unit(body, position + 2)
+            if low == nil then
+                fail(after, BAD_CODEPOINT)
+            elseif low < 0xDC00 or low >= 0xE000 then
+                fail(after, UNPAIRED_HIGH)
+            end
+            code = 0x10000 + (code - 0xD800) * 0x400 + (low - 0xDC00)
+            position += 6
+        end
+        count += 1
+        parts[count] = utf8.encode(code)
+    end
+    if position <= #body then
+        count += 1
+        parts[count] = ssub(body, position)
+    end
+
+    return table.concat(parts)
+end
+
+-- A string that does not end at the first quote, or holds something to
+-- refuse. The closing quote is found first, so a string with no end is said to
+-- have none whatever else is wrong with it.
+local function escapedString(text: string, start: integer): (string, integer)
+    local scan = start
+    local close: integer = start
+    while true do
+        local hit = sfind(text, "\"", scan, true)
+        if hit == nil then
+            fail(start, "unterminated string")
+        end
+        -- A quote ends the string unless an odd run of backslashes escapes it.
+        local before = hit - 1
+        while before >= start and sbyte(text, before) == BACKSLASH do
+            before -= 1
+        end
+        if (hit - before) % 2 == 1 then
+            close = hit
+            break
+        end
+        scan = hit + 1
+    end
+    local body = ssub(text, start, close - 1)
+    if sfind(body, CONTROL) ~= nil then
+        fail(close + 1, "unescaped control string")
+    end
+    if sfind(body, "\\", 1, true) == nil then
+        return body, close + 1
+    end
+
+    return unescape(body, close + 1), close + 1
+end
+
+-- The string whose first byte after the opening quote is at `start`, and the
+-- byte after its closing quote.
+local function stringAt(text: string, start: integer): (string, integer)
+    local stop = sfind(text, STRING_STOP, start)
+    if stop ~= nil and sbyte(text, stop) == QUOTE then
+        return ssub(text, start, stop - 1), stop + 1
+    end
+
+    return escapedString(text, start)
+end
+
+-- The member name whose first byte after the opening quote is at `start`, and
+-- the byte after its closing quote. `names` holds the names this document has
+-- already shown to be plain bytes, which a document of many like objects
+-- repeats for every one of them.
+local function nameAt(text: string, start: integer, names: {[string]: boolean}): (string, integer)
+    local close = sfind(text, "\"", start, true)
+    if close ~= nil and sbyte(text, close - 1) ~= BACKSLASH then
+        local name = ssub(text, start, close - 1)
+        if names[name] then
+            return name, close + 1
+        elseif sfind(name, NAME_STOP) == nil then
+            names[name] = true
+
+            return name, close + 1
+        end
+    end
+
+    return stringAt(text, start)
+end
+
+local type Names = {[string]: boolean}
+
+local valueAt: function(
+    text: string,
+    at: integer,
+    missing: integer,
+    depth: integer,
+    null: unknown,
+    names: Names
+): (unknown, integer)
+
+-- The array whose opening bracket is just before `at`.
+local function arrayAt(text: string, at: integer, depth: integer, null: unknown, names: Names): (unknown, integer)
+    if depth > MAX_DEPTH then
+        fail(at, "too deeply nested json (> 1024)")
+    end
+    local items: {unknown} = mark({}, ARRAY)
+    local position = space(text, at)
+    if sbyte(text, position) == CLOSE_ARRAY then
+        return items, position + 1
+    end
+    local count: integer = 0
+    local finish = position
+    while true do
+        local item: unknown
+        item, finish = valueAt(text, position, finish, depth, null, names)
+        if item ~= nil then
+            count += 1
+            items[count] = item
+        end
+        -- Compact text has the comma directly after the value and the next
+        -- value directly after the comma.
+        local byte = sbyte(text, finish)
+        position = finish
+        if byte ~= COMMA and byte ~= CLOSE_ARRAY then
+            position = space(text, finish)
+            byte = sbyte(text, position)
+        end
+        if byte == COMMA then
+            position += 1
+            local following = sbyte(text, position)
+            if following ~= nil and following <= 32 then
+                position = space(text, position)
+            end
+        elseif byte == CLOSE_ARRAY then
+            return items, position + 1
+        else
+            fail(finish, "no closing bracket of an array")
+        end
+    end
+end
+
+-- The object whose opening brace is just before `at`.
+local function objectAt(text: string, at: integer, depth: integer, null: unknown, names: Names): (unknown, integer)
+    if depth > MAX_DEPTH then
+        fail(at, "too deeply nested json (> 1024)")
+    end
+    local members: {[string]: unknown} = mark({}, OBJECT)
+    local position = space(text, at)
+    if sbyte(text, position) == CLOSE_OBJECT then
+        return members, position + 1
+    end
+    -- The names a dropped null left no key for.
+    local dropped: {[string]: boolean}? = nil
+    local finish = position
+    while true do
+        if sbyte(text, position) ~= QUOTE then
+            fail(finish, "not key")
+        end
+        local key, afterKey = nameAt(text, position + 1, names)
+        if members[key] ~= nil or dropped ~= nil and dropped[key] then
+            fail(position, "duplicate member name")
+        end
+        local colon = sbyte(text, afterKey) == COLON and afterKey or space(text, afterKey)
+        if sbyte(text, colon) ~= COLON then
+            fail(afterKey, "no colon after a key")
+        end
+        local first = colon + 1
+        local following = sbyte(text, first)
+        if following ~= nil and following <= 32 then
+            first = space(text, first)
+        end
+        local item: unknown
+        item, finish = valueAt(text, first, afterKey, depth, null, names)
+        if item == nil then
+            local names = dropped or {}
+            names[key] = true
+            dropped = names
+        else
+            members[key] = item
+        end
+        local byte = sbyte(text, finish)
+        position = finish
+        if byte ~= COMMA and byte ~= CLOSE_OBJECT then
+            position = space(text, finish)
+            byte = sbyte(text, position)
+        end
+        if byte == COMMA then
+            position += 1
+            if sbyte(text, position) ~= QUOTE then
+                position = space(text, position)
+            end
+        elseif byte == CLOSE_OBJECT then
+            return members, position + 1
+        else
+            fail(finish, "no closing bracket of an object")
+        end
+    end
+end
+
+-- The value whose first byte is at `at`, and the byte after it. Where the
+-- text ends instead, `missing` is the byte that is reported.
+valueAt = function(
+    text: string,
+    at: integer,
+    missing: integer,
+    depth: integer,
+    null: unknown,
+    names: Names
+): (unknown, integer)
+    local byte = sbyte(text, at)
+    if byte == nil or byte >= 128 then
+        fail(missing, "unexpected termination")
+    elseif byte == QUOTE then
+        return stringAt(text, at + 1)
+    elseif byte == OPEN_OBJECT then
+        return objectAt(text, at + 1, depth + 1, null, names)
+    elseif byte == OPEN_ARRAY then
+        return arrayAt(text, at + 1, depth + 1, null, names)
+    elseif byte == MINUS or byte >= ZERO and byte <= NINE then
+        return numberAt(text, at, byte)
+    elseif byte == 116 then
+        if ssub(text, at + 1, at + 3) == "rue" then
+            return true, at + 4
+        end
+    elseif byte == 102 then
+        if ssub(text, at + 1, at + 4) == "alse" then
+            return false, at + 5
+        end
+    elseif byte == 110 then
+        if ssub(text, at + 1, at + 3) == "ull" then
+            return null, at + 4
+        end
+    end
+
+    fail(at + 1, "invalid value")
+end
+
+--- Reads one JSON document.
+---
+--- @param text the document, which the caller has checked is UTF-8
+--- @param null what a JSON `null` decodes to, or nil to drop it
+--- @return the document's value
+--- @raises string `invalid JSON at byte N: reason` when `text` is not one JSON
+---     value with only white space around it
+export function decode(text: string, null: unknown): unknown
+    local at = space(text, 1)
+    local value, finish = valueAt(text, at, at, 0, null, {})
+    finish = space(text, finish)
+    if finish <= #text then
+        fail(finish - 1, "json ended")
+    end
+
+    return value
+end
+
+-- What each byte that cannot stand in a string is written as.
+local ESCAPED: {
+    [string]: string
+} = {["\""] = "\\\"", ["\\"] = "\\\\", ["\b"] = "\\b", ["\f"] = "\\f", ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t",}
+
+for byte = 0, 31 do
+    local character = string.char(byte)
+    if ESCAPED[character] == nil then
+        ESCAPED[character] = sformat("\\u00%02X", byte)
+    end
+end
+
+--- Writes a string as a JSON string token.
+---
+--- @param value the string, which the caller has checked is UTF-8
+--- @return the token, quotes included
+export function quote(value: string): string
+    if sfind(value, STRING_STOP) == nil then
+        return "\"" .. value .. "\""
+    end
+
+    return "\"" .. sgsub(value, STRING_STOP, ESCAPED) .. "\""
+end
+
+--- Writes a number as a JSON number token: an integer in full, and a float
+--- with the seventeen digits that read back as the same double.
+---
+--- @param value the number
+--- @return the token
+--- @raises string `invalid number` for a NaN or an infinity
+export function number(value: number): string
+    if not (value > -math.huge and value < math.huge) then
+        error("invalid number", 0)
+    end
+    if math.type(value) == "integer" then
+        return tostring(value)
+    end
+
+    return sformat("%.17g", value)
+end

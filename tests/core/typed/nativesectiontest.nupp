@@ -2,11 +2,12 @@
 -- compiled for both machines, its section says where each is and holds no address, the
 -- next build compiles only what changed, and a program runs on its image's code. For
 -- clang each is written once, and the section names the code that is linked in.
+import tests.helpers.keptvalues
+import tests.helpers.typedchunks
+import tests.helpers.tempproject
+
 local loader: any = require
 local test = require("assert")
-local projects = require("tests.helpers.tempproject")
-local keptvalues = require("tests.helpers.keptvalues")
-local typedchunks = require("tests.helpers.typedchunks")
 local bytecode: any = loader("nupp.core.optimize.source")
 local commands: any = loader("tests.helpers.incli")
 local construct: any = loader("nupp.core.optimize.construct")
@@ -323,7 +324,7 @@ return {
 -- and says nothing of release code, so each has a source of its own.
 local function built(source: string, variables: {[string]: string}): (string, string)
     local own = source .. "-- " .. tempnames.unique() .. "\n"
-    local directory: string = projects.create({["nupp.lua"] = MANIFEST, ["src/nupp/probe.nupp"] = own})
+    local directory: string = tempproject.create({["nupp.lua"] = MANIFEST, ["src/nupp/probe.nupp"] = own})
     local status, _, _, said = commands.run({"build"}, {cwd = directory, env = variables, merge = true})
     test.eq(status, 0, said)
     local program = directory .. "/build/app"

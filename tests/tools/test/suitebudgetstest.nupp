@@ -3,8 +3,9 @@
 -- has a budget, a declared one gives its reason within the cap, a run reports
 -- each suite over budget, and on the reference runner a kept suite more than a
 -- quarter over the budget it declares fails.
+import tests.triage
+
 local test = require("assert")
-local triage = require("tests.triage")
 local suite = {}
 
 local function budgets(): any

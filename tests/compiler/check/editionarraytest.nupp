@@ -2,8 +2,9 @@
 Edition 2's `Array<T>` as a program uses it: named with nothing imported, built from a
 literal, indexed from 0, bounded, looped over, and grown only by its methods.
 ]]
+import assert
+
 local loader: any = require
-local test = require("assert")
 
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
@@ -40,13 +41,13 @@ end
 
 -- What `source` answers, the same on both forms of the bytecode.
 local function answers(source: string, expected: any): nil
-    test.eq(run(source, false), expected)
-    test.eq(run(source, true), expected, "typed")
+    assert.eq(run(source, false), expected)
+    assert.eq(run(source, true), expected, "typed")
 end
 
 local function raises(source: string, needle: string): nil
     for _, typed in ipairs({false, true}) do
-        test.raises(
+        assert.raises(
             function(): any
                 return run(source, typed)
             end,
@@ -589,8 +590,8 @@ function M.editionOneHasNoSuchType(): nil
         nil,
         true
     )
-    test.eq(bytes, nil)
-    test(tostring(problem):find("unknown type name \"Array\"", 1, true) ~= nil, tostring(problem))
+    assert.eq(bytes, nil)
+    assert(tostring(problem):find("unknown type name \"Array\"", 1, true) ~= nil, tostring(problem))
 end
 
 -- Arrays of numbers, structs and records, and what `told` says of them.
@@ -687,8 +688,8 @@ end
 -- would be given storage of another width.
 function M.aStructIsSmallerThanTheBitAnArraysStorageSets(): nil
     local storage: any = loader("nupp.runtime.provider.heapstorage")
-    test.eq(storage.block(536870911), 1610612735)
-    test.raises(
+    assert.eq(storage.block(536870911), 1610612735)
+    assert.raises(
         function(): any
             return storage.block(536870912)
         end,

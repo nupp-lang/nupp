@@ -7,8 +7,7 @@ services into plain operations, so a body moves as it is.
 goes in place of a call depends only on the two bodies as lowered, never on what
 was put into either first, so a function comes out the same in any build order.
 ]]
-
-const ir = require("nupp.compiler.backend.ir")
+import nupp.compiler.backend.ir
 
 const CALL, INDIRECT = ir.OP_CALL, ir.OP_CALL_INDIRECT
 const JUMP, RETURN, TRAP = ir.OP_JUMP, ir.OP_RETURN, ir.OP_TRAP

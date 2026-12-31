@@ -1,24 +1,14 @@
 -- The runtime under a function of the typed IR in the tests of what it is lowered to: a
 -- heap that knows what each object is, checks that nothing is read or let go of once it
 -- is free, and has every object that is left.
-const functions = require("nupp.core.lowering.own.typed.functions")
-const graph = require("nupp.core.ir.graph")
-const objects = require("nupp.core.lowering.own.typed.objects")
-const oracle = require("nupp.compiler.backend.oracle")
-const shapes = require("nupp.core.lowering.own.typed.shapes")
-const {type Defined, type Edge, type Graph, type Immediates, type Passed} = require("nupp.core.ir.graph")
-const {
-    answer,
-    captured,
-    constants,
-    lowered,
-    number,
-    own,
-    zeros,
-    type Answer,
-    type Callee,
-    type Kinds
-} = require("nupp.core.lowering.own.typed.trial")
+import nupp.core.lowering.own.typed.functions
+import nupp.core.ir.graph
+import nupp.core.lowering.own.typed.objects
+import nupp.compiler.backend.oracle
+import nupp.core.lowering.own.typed.shapes
+import nupp.core.lowering.own.typed.trial
+import nupp.core.ir.graph.{Defined, Edge, Graph, Immediates, Passed}
+import nupp.core.lowering.own.typed.trial.{Answer, Callee, Kinds}
 
 const HEAP = 1024
 const HEAP_MEMORY = 16384
@@ -86,7 +76,7 @@ end
 
 --- An object of type `type_` with one claim.
 export function object(h: Heap, type_: integer): integer
-    local size = type_ == number(h.k, "string") and 48 or shapes.tableOf(h.k.all, type_).size
+    local size = type_ == trial.number(h.k, "string") and 48 or shapes.tableOf(h.k.all, type_).size
     local address = room(h, size)
     set(h, address + shapes.CLAIMS, 4, 1)
     h.of[address] = type_
@@ -144,7 +134,7 @@ end
 
 -- Lets go of what the object `address`, which had type `type_`, holds.
 local function empty(h: Heap, address: integer, type_: integer, region: integer): nil
-    if type_ == number(h.k, "string") then
+    if type_ == trial.number(h.k, "string") then
         return
     elseif type_ == CLOSURE then
         clear(h, address, address, h.closures[address] as shapes.Table, region)
@@ -210,7 +200,7 @@ end
 
 -- The function value of the unit's constant `constant`, with one claim.
 local function closure(h: Heap, constant: integer): integer
-    local t = shapes.closureTable(h.k.all, captured[constants[constant]:sub(9)] as {integer})
+    local t = shapes.closureTable(h.k.all, trial.captured[trial.constants[constant]:sub(9)] as {integer})
     local made = room(h, t.size)
     set(h, made + shapes.CLAIMS, 4, 1)
     set(h, made + shapes.ENTRY, 8, constant)
@@ -338,10 +328,10 @@ export function each(
     body: function(Heap, function({integer}): Answer): nil,
     more: {[string]: Callee}?
 ): nil
-    for _, f in ipairs(lowered(k, g)) do
+    for _, f in ipairs(trial.lowered(k, g)) do
         local h: Heap = {
             k = k,
-            memory = zeros(HEAP_MEMORY),
+            memory = trial.zeros(HEAP_MEMORY),
             free = HEAP,
             of = {},
             gone = {},
@@ -358,7 +348,7 @@ export function each(
             callees[name] = callee
         end
         body(h, function(arguments: {integer}): Answer
-            return answer(f, g, arguments, callees, h.memory, k.all)
+            return trial.answer(f, g, arguments, callees, h.memory, k.all)
         end)
     end
 end
@@ -413,9 +403,9 @@ end
 --- The block of a failure, which releases the owned values of types `lost` it is
 --- passed.
 export function raising(k: Kinds, g: Graph, lost: {integer}?): nil
-    local given: {Defined} = {own(number(k, "error"))}
+    local given: {Defined} = {trial.own(trial.number(k, "error"))}
     for _, type_ in ipairs(lost or {}) do
-        given[#given + 1] = own(type_)
+        given[#given + 1] = trial.own(type_)
     end
     local _, p = graph.block(g, given)
     for index = 2, #p do

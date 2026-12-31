@@ -86,7 +86,7 @@ Examples use the default language edition. The project manifest, `package.nupp`,
 selects the edition.
 
 The compiler accepts legacy `.lua` files with no guarantee of Lua compatibility.
-It reads LuaCATS and EmmyLua type comments there and allows unknown globals.
+It allows unknown globals there.
 Nupp declarations and annotations in these files produce `NUPP1006`.
 ]=]
     ),

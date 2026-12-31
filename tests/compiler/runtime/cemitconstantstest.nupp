@@ -1,10 +1,11 @@
 -- The module constants the runtime's generated C has (nupp.compiler.cemit): one number
 -- becomes a macro, and a function that reads any other is told where to write it out.
+import assert
+
 local loader: any = require
 local parser = loader("nupp.compiler.syntax.parser")
 local modules = loader("nupp.compiler.cemit.modules")
 local expressions = loader("nupp.compiler.cemit.expressions")
-local test = require("assert")
 local M = {}
 
 const SOURCE = [[
@@ -20,15 +21,15 @@ function M.aComputedConstantIsRefusedWhereItIsDeclared(): nil
     local fixture: any = {prefix = "fixture", scope = {path = "fixture.nupp"}, tree = tree, constants = {}}
     local state: any = {functions = {}, moduleNames = {"fixture"}, modules = {fixture = fixture}}
     modules.prepare(state)
-    test.eq(#fixture.macros, 1)
-    test.eq(fixture.macros[1], "#define FIXTURE_LIMIT 0xFFFF")
+    assert.eq(#fixture.macros, 1)
+    assert.eq(fixture.macros[1], "#define FIXTURE_LIMIT 0xFFFF")
 
     local ok, problem = pcall(expressions.expression, {cnames = {}, state = state}, {
         kind = "name",
         token = {text = "MASK", definition = definition}
     })
-    test(not ok)
-    test.eq(problem, "fixture.nupp:2:14: the runtime's C has no constant MASK: write its value as one number")
+    assert(not ok)
+    assert.eq(problem, "fixture.nupp:2:14: the runtime's C has no constant MASK: write its value as one number")
 end
 
 return M

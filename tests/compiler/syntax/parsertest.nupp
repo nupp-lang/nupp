@@ -928,7 +928,7 @@ function M.selfParseClean(): nil
         "tests/compiler/syntax/lexer/lexertest.nupp",
         "tests/compiler/syntax/parsertest.nupp",
         "tests/program.nupp",
-        "scripts/test-selection.lua",
+        "scripts/test-selection.nupp",
     }) do
         local f = assert(io.open(ROOT .. "/" .. rel))
         local src = f:read("*a")

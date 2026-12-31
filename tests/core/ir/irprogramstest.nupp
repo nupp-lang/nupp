@@ -3,11 +3,12 @@ Programs of the typed IR that need the runtime (tests/helpers/typedruns), held t
 verifier and run by the interpreter with small stand-ins for the core library. The same
 programs run as native code in tests/core/units/typed.nupp.
 ]]
+import tests.helpers.typedir
+import tests.helpers.typedcross
+import tests.helpers.typedruns
+import assert
+
 local loader: any = require
-local test = require("assert")
-local typedir = require("tests.helpers.typedir")
-local typedcross = require("tests.helpers.typedcross")
-local typedruns = require("tests.helpers.typedruns")
 local adapters: any = loader("nupp.core.lowering.own.typed.adapters")
 local checker: any = loader("nupp.core.ir.verify")
 local dynamic: any = loader("nupp.core.ir.dynamic")
@@ -69,9 +70,9 @@ local function hold(unwinds: boolean): nil
         local program = typedir.program(unit, LIBRARY)
         local called = ("%s(%d, %d) with %d waits"):format(case.name, case.a, case.b, case.polls)
         local gives, left = run(program, unwinds and "unwinds." or "runs.", case)
-        test.eq(gives, case.gives, called)
+        assert.eq(gives, case.gives, called)
         if gives ~= nil then
-            test.eq(left, 0, called .. " leaves nothing")
+            assert.eq(left, 0, called .. " leaves nothing")
         end
     end
 end

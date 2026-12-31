@@ -1,9 +1,9 @@
 -- The namespaces option: scoped default and prefixed bindings, the
 -- reserved prefixes, (URI, local) matching in the reader and the typed codec,
 -- and the default's behavior without it.
+import serde.xml
+import assert
 
-local xml = require("serde.xml")
-local test = require("assert")
 local M = {}
 
 local ATOM = "http://www.w3.org/2005/Atom"
@@ -11,7 +11,7 @@ local MEDIA = "http://search.yahoo.com/mrss/"
 
 local function raised(f: function(): any): any
     local ok, failure = pcall(f)
-    test(not ok, "expected a raise")
+    assert(not ok, "expected a raise")
 
     return failure
 end
@@ -35,7 +35,7 @@ function M.resolvesScopedDefaultAndPrefixedBindings(): nil
         .. MEDIA
         .. "'>"
         .. "<entry><m:content/><title xmlns=''>t</title><m:x xmlns:m='urn:other'/></entry><m:group/></feed>"
-    test(
+    assert(
         names(
             doc
         ) == "+{"
@@ -62,14 +62,14 @@ end
 
 function M.matchesNamesAndAttributesByUriAndLocalName(): nil
     local r = xml.reader("<a:item xmlns:a='urn:x' xmlns:b='urn:y' b:name='n' name='plain'/>", {namespaces = true})
-    test(r:next())
-    test(r:nameis("item", "urn:x") and not r:nameis("item", "urn:y") and r:nameis("a:item"))
-    test(r:attr("name", "urn:y") == "n" and r:attr("name") == "plain")
-    test(r:prefix() == "a" and r:localname() == "item")
-    test(r:attr("xml") == nil)
+    assert(r:next())
+    assert(r:nameis("item", "urn:x") and not r:nameis("item", "urn:y") and r:nameis("a:item"))
+    assert(r:attr("name", "urn:y") == "n" and r:attr("name") == "plain")
+    assert(r:prefix() == "a" and r:localname() == "item")
+    assert(r:attr("xml") == nil)
     local xmlLang = xml.reader("<a xml:lang='en'/>", {namespaces = true})
     xmlLang:next()
-    test(xmlLang:attr("lang", "http://www.w3.org/XML/1998/namespace") == "en")
+    assert(xmlLang:attr("lang", "http://www.w3.org/XML/1998/namespace") == "en")
 end
 
 function M.refusesWhatNamespacesForbid(): nil
@@ -80,27 +80,27 @@ function M.refusesWhatNamespacesForbid(): nil
         return err.rule as string
     end
 
-    test(rule("<p:a/>") == "unbound-prefix")
-    test(rule("<a p:x='1'/>") == "unbound-prefix")
-    test(rule("<a xmlns:xml='urn:wrong'/>") == "reserved-prefix")
-    test(rule("<a xmlns:xmlns='urn:x'/>") == "reserved-prefix")
-    test(rule("<a xmlns:p='http://www.w3.org/XML/1998/namespace'/>") == "reserved-namespace")
-    test(rule("<a xmlns='http://www.w3.org/2000/xmlns/'/>") == "reserved-namespace")
-    test(rule("<a xmlns:p=''/>") == "empty-namespace")
-    test(rule("<a xmlns:p='urn:x' xmlns:q='urn:x' p:v='1' q:v='2'/>") == "duplicate-attribute")
-    test(rule("<a:b:c xmlns:a='urn:x'/>") == "malformed-qualified-name")
-    test(rule("<:a/>") == "malformed-qualified-name")
-    test(names("<a xmlns:xml='http://www.w3.org/XML/1998/namespace'/>") ~= "")
+    assert(rule("<p:a/>") == "unbound-prefix")
+    assert(rule("<a p:x='1'/>") == "unbound-prefix")
+    assert(rule("<a xmlns:xml='urn:wrong'/>") == "reserved-prefix")
+    assert(rule("<a xmlns:xmlns='urn:x'/>") == "reserved-prefix")
+    assert(rule("<a xmlns:p='http://www.w3.org/XML/1998/namespace'/>") == "reserved-namespace")
+    assert(rule("<a xmlns='http://www.w3.org/2000/xmlns/'/>") == "reserved-namespace")
+    assert(rule("<a xmlns:p=''/>") == "empty-namespace")
+    assert(rule("<a xmlns:p='urn:x' xmlns:q='urn:x' p:v='1' q:v='2'/>") == "duplicate-attribute")
+    assert(rule("<a:b:c xmlns:a='urn:x'/>") == "malformed-qualified-name")
+    assert(rule("<:a/>") == "malformed-qualified-name")
+    assert(names("<a xmlns:xml='http://www.w3.org/XML/1998/namespace'/>") ~= "")
 end
 
 function M.withoutTheOptionNamesStayRawAndUnchecked(): nil
     local r = xml.reader("<p:a q:x='1'><p:b/></p:a>")
-    test(r:next() and r:name() == "p:a" and r:attr("q:x") == "1")
+    assert(r:next() and r:name() == "p:a" and r:attr("q:x") == "1")
     local err = raised(function(): any
         return r:space()
     end)
-    test(tostring(err):find("namespaces = true", 1, true) ~= nil)
-    test(
+    assert(tostring(err):find("namespaces = true", 1, true) ~= nil)
+    assert(
         not pcall(function(): any
             return r:nameis("a", "urn:x")
         end)
@@ -154,13 +154,13 @@ function M.theTypedCodecMatchesMembersByUriAndLocalName(): nil
         .. "<a:entry><a:title>B</a:title><a:thumbnail url='wrong-namespace'/></a:entry></a:feed>"
     local one = feeds:decode(first)
     local two = feeds:decode(second)
-    test(#one.entries == 2 and one.entries[1].thumbnail ~= nil and one.entries[2].thumbnail == nil)
-    test((one.entries[1].thumbnail as Thumbnail).url == "u1" and one.entries[1].rating == "pg")
-    test(feeds:encode(one) == feeds:encode(two), "the same document under other prefixes decodes alike")
+    assert(#one.entries == 2 and one.entries[1].thumbnail ~= nil and one.entries[2].thumbnail == nil)
+    assert((one.entries[1].thumbnail as Thumbnail).url == "u1" and one.entries[1].rating == "pg")
+    assert(feeds:encode(one) == feeds:encode(two), "the same document under other prefixes decodes alike")
     local wrong = raised(function(): any
         return feeds:decode("<feed><title>F</title></feed>")
     end)
-    test(wrong.rule == "unexpected-root")
+    assert(wrong.rule == "unexpected-root")
 end
 
 return M

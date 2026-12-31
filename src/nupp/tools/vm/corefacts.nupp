@@ -5,9 +5,10 @@ order, since a seed may not have ordered them and stages are compared by their b
 says why in REFUSAL when the compiler running it can't build programs for them: such a
 compiler can build its replacement, and is never selected.
 ]]
-const codec = require("nupp.compiler.project.nativeplaincodec")
-const fs = require("nupp.compiler.fs")
-const guestartifact = require("nupp.core.guestartifact")
+import nupp.compiler.fs
+import nupp.core.guestartifact
+import nupp.runtime.provider.zstd
+import nupp.compiler.project.nativeplaincodec
 
 const USAGE = "nupp: usage: __core-facts FACTS ORDERED REFUSAL\n"
 const USAGE_STATUS = 2
@@ -15,7 +16,6 @@ const USAGE_STATUS = 2
 -- A builder from before the zstd binding leaves the provider's foreign calls
 -- unresolved, so each side is opened, which calls into the library.
 local function probeCompression(): nil
-    const zstd = require("nupp.runtime.provider.zstd")
     local encoder = zstd.format:createencoder(nil)
     encoder:close()
     local decoder = zstd.format:createdecoder(nil)
@@ -32,8 +32,8 @@ export function main(argv: {string}): integer
         return USAGE_STATUS
     end
     local text = assert(fs.readFile(source as string)) as string
-    local facts: any = codec.decode(text)
-    assert(fs.writeFile(ordered as string, codec.encode(facts, true)))
+    local facts: any = nativeplaincodec.decode(text)
+    assert(fs.writeFile(ordered as string, nativeplaincodec.encode(facts, true)))
     local compatible, reason = pcall(function(): nil
         guestartifact.checkCatalogFacts(facts.facts)
         probeCompression()

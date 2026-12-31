@@ -4,7 +4,7 @@
 -- nearest deadline. A task parks from its own body, not from a coroutine it
 -- resumed. The core's scheduler takes this place; the reactor sees only the
 -- Parker either installs.
-const reactor = require("nupp.runtime.reactor")
+import nupp.runtime.reactor
 
 -- A task to resume, by its handle, and what it is resumed with.
 local record Ready

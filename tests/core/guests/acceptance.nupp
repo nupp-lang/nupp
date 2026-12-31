@@ -42,7 +42,7 @@
 -- artifacts. The deal reads only the committed costs: every part of a run has to
 -- deal alike, and a rerun of the same commit finds its programs in the same
 -- part's store.
-local json = require("serde.json")
+import serde.json
 
 const INVENTORY_SCHEMA = 1
 const COSTS_SCHEMA = 1

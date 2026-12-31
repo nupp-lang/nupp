@@ -337,6 +337,22 @@ function M.aHeaderListsWhatImportsAndExportsRead(): nil
     testAssert.eq(read.declarations[1].publishedFrom, "d.internal")
 end
 
+function M.aHeaderListsModulesReachedThroughWhatHoldsThem(): nil
+    local parsed = parser.parse(
+        "import app.internal\nlocal type R = internal.bytes.Reader\nlocal s = internal.scalars\nprint(s)\n",
+        "src/m.nupp"
+    )
+    testAssert.eq(#parsed.errors, 0)
+    local read = header.of("src/m.nupp", "m", parsed)
+    local listed: {[string]: boolean} = {}
+    for _, name in ipairs(read.dependencies) do
+        listed[name] = true
+    end
+    testAssert.eq(listed["app.internal"], true)
+    testAssert.eq(listed["app.internal.bytes"], true)
+    testAssert.eq(listed["app.internal.scalars"], true)
+end
+
 function M.anExportPublishesAnInternalModulesDeclarations(): nil
     local files = {
         ["src/geom/internal/shapes.nupp"] = SHAPES,

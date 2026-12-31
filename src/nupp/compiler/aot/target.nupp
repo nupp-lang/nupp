@@ -17,8 +17,7 @@ produce an artifact that only runs there.
 The triples are `nupp.compiler.targetlayout`'s. This does not invent a second
 vocabulary for the same thing.
 ]]
-
-local targetLayout = require("nupp.compiler.targetlayout")
+import nupp.compiler.targetlayout
 
 --- The widest vector each CPU feature tier has a register class for.
 ---
@@ -81,7 +80,7 @@ end
 --- What tells a cross-compilation from an ordinary one, which is the only thing
 --- that decides whether the compiler is told a target at all.
 export function hostTriple(): string?
-    return targetLayout.hostKey()
+    return targetlayout.hostKey()
 end
 
 --- The operating system one triple names.
@@ -150,11 +149,11 @@ end
 --- @param tier the CPU feature tier, or nothing for the architecture's default
 --- @return the target, or nothing and what was wrong with the request
 local function selectTarget(triple: string?, tier: string?): (Target?, string?)
-    local named = triple or targetLayout.hostKey()
+    local named = triple or targetlayout.hostKey()
     if named == nil then
         return nil, "this host is not a modeled target; name one with --target"
     end
-    if not targetLayout.has(named) then
+    if not targetlayout.has(named) then
         return nil, "unknown target " .. tostring(named)
     end
 

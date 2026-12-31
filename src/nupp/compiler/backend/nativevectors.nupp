@@ -1,7 +1,7 @@
---- The graph's vector operations as the machine IR's.
-const ir = require("nupp.compiler.backend.ir")
+import nupp.compiler.backend.ir
+import nupp.compiler.backend.literal
 
-const literal = require("nupp.compiler.backend.literal")
+--- The graph's vector operations as the machine IR's.
 
 -- The shape of each kind of vector.
 const SHAPES: {[string]: integer} = {int64x2 = ir.SHAPE_I64X2, float64x2 = ir.SHAPE_F64X2}

@@ -1,123 +1,121 @@
-const assert2 = require("assert")
-
-const {type Reader} = require("io")
-const {type Buffer} = require("bytes")
-const {type Writer} = require("io")
-const io2 = require("io")
+import bytes.span
+import assert
+import io
+import io.{Reader, Writer}
+import bytes.{Buffer}
 
 local text = require("bytes")
-local span = require("bytes.span")
 
 local M = {}
 
 local record ProbeReader is Reader
     state: any
+end
 
-    function read(exclusive self, count: integer): (string?, string?)
-        if self.state.bytes ~= nil then
-            self.state.maxRead = math.max(self.state.maxRead or 0, count)
-            if self.state.overread then
-                local all = self.state.bytes
-                self.state.bytes = ""
-                return all
-            end
-            local out = self.state.bytes:sub(1, count)
-            self.state.bytes = self.state.bytes:sub(#out + 1)
-            if #out > 0 then
-                return out
-            end
+function ProbeReader.read(exclusive self, count: integer): (string?, string?)
+    if self.state.bytes ~= nil then
+        self.state.maxRead = math.max(self.state.maxRead or 0, count)
+        if self.state.overread then
+            local all = self.state.bytes
+            self.state.bytes = ""
+            return all
         end
-        if self.state.failure ~= nil then
-            local failure = self.state.failure
-            self.state.failure = nil
-            return nil, failure
+        local out = self.state.bytes:sub(1, count)
+        self.state.bytes = self.state.bytes:sub(#out + 1)
+        if #out > 0 then
+            return out
         end
-
-        return ""
+    end
+    if self.state.failure ~= nil then
+        local failure = self.state.failure
+        self.state.failure = nil
+        return nil, failure
     end
 
-    function readspan(exclusive self, exclusive destination: span.ByteWriteSpan): (integer?, string?)
-        return 0
-    end
+    return ""
+end
 
-    function readinto(
-        exclusive self,
-        exclusive destination: Buffer,
-        offset: integer?,
-        count: integer?
-    ): (integer?, string?)
-        return 0
-    end
+function ProbeReader.readspan(exclusive self, exclusive destination: span.ByteWriteSpan): (integer?, string?)
+    return 0
+end
 
-    function transferto(exclusive self, exclusive destination: Writer): (integer?, string?)
-        return 0
-    end
+function ProbeReader.readinto(
+    exclusive self,
+    exclusive destination: Buffer,
+    offset: integer?,
+    count: integer?
+): (integer?, string?)
+    return 0
+end
 
-    function close(takes self): nil
-        self.state.closes = self.state.closes + 1
-    end
+function ProbeReader.transferto(exclusive self, exclusive destination: Writer): (integer?, string?)
+    return 0
+end
+
+function ProbeReader.close(takes self): nil
+    self.state.closes = self.state.closes + 1
 end
 
 -- A reader that supplies only what the contract cannot default, and counts how
 -- many bytes anyone took from it.
 local record PlainReader is Reader
     state: any
+end
 
-    function read(exclusive self, count: integer): (string?, string?)
-        if self.state.failure ~= nil then
-            return nil, self.state.failure
-        end
-        local out = self.state.bytes:sub(1, count)
-        self.state.bytes = self.state.bytes:sub(#out + 1)
-        self.state.taken = self.state.taken + #out
+function PlainReader.read(exclusive self, count: integer): (string?, string?)
+    if self.state.failure ~= nil then
+        return nil, self.state.failure
+    end
+    local out = self.state.bytes:sub(1, count)
+    self.state.bytes = self.state.bytes:sub(#out + 1)
+    self.state.taken = self.state.taken + #out
 
-        return out
+    return out
+end
+
+function PlainReader.readspan(exclusive self, exclusive destination: span.ByteWriteSpan): (integer?, string?)
+    local chunk, why = self:read(#destination)
+    if chunk == nil then
+        return nil, why
+    end
+    const bytes = span.fromstring(chunk)
+    for index = 1, #bytes do
+        destination[index] = bytes[index]
     end
 
-    function readspan(exclusive self, exclusive destination: span.ByteWriteSpan): (integer?, string?)
-        local chunk, why = self:read(#destination)
-        if chunk == nil then
-            return nil, why
-        end
-        const bytes = span.fromstring(chunk)
-        for index = 1, #bytes do
-            destination[index] = bytes[index]
-        end
+    return #chunk
+end
 
-        return #chunk
-    end
-
-    function close(takes self): nil
-        self.state.closes = self.state.closes + 1
-    end
+function PlainReader.close(takes self): nil
+    self.state.closes = self.state.closes + 1
 end
 
 local record ProbeWriter is Writer
     state: any
+end
 
-    function write(exclusive self, bytes: string): (boolean, string?)
-        if self.state.failure ~= nil then
-            return false, self.state.failure
-        end
-
-        return true
+function ProbeWriter.write(exclusive self, bytes: string): (boolean, string?)
+    if self.state.failure ~= nil then
+        return false, self.state.failure
     end
 
-    function writespan(exclusive self, borrows source: span.Span<uint8>): (integer?, string?)
-        return #source
+    return true
+end
+
+function ProbeWriter.writespan(exclusive self, borrows source: span.Span<uint8>): (integer?, string?)
+    return #source
+end
+
+function ProbeWriter.flush(self): (boolean, string?)
+    if self.state.flushFailure ~= nil then
+        return false, self.state.flushFailure
     end
 
-    function flush(self): (boolean, string?)
-        if self.state.flushFailure ~= nil then
-            return false, self.state.flushFailure
-        end
+    return true
+end
 
-        return true
-    end
-
-    function close(takes self): nil
-        self.state.closes = self.state.closes + 1
-    end
+function ProbeWriter.close(takes self): nil
+    self.state.closes = self.state.closes + 1
 end
 
 function M.roundTripsEveryCScalar(): nil
@@ -136,50 +134,50 @@ function M.roundTripsEveryCScalar(): nil
         writer:writefloat64(-1234.5)
 
     end
-    local reader = io2.Reader.of(stored as Buffer):scalar()
-    assert2(reader:remaining() == 42)
-    assert2(reader:readuint8() == 255)
-    assert2(reader:readint8() == -128)
-    assert2(reader:readuint16() == 65535)
-    assert2(reader:readint16() == -32768)
-    assert2(reader:readuint32() == 4294967295)
-    assert2(reader:readint32() == -2147483648)
-    assert2(reader:readuint64() == (1234567890123 as uint64))
-    assert2(reader:readint64() == (-1234567890123 as int64))
-    assert2(reader:readfloat32() == 1.5)
-    assert2(reader:readfloat64() == -1234.5)
-    assert2(reader:remaining() == 0)
-    assert2(reader:atend())
+    local reader = io.Reader.of(stored as Buffer):scalar()
+    assert(reader:remaining() == 42)
+    assert(reader:readuint8() == 255)
+    assert(reader:readint8() == -128)
+    assert(reader:readuint16() == 65535)
+    assert(reader:readint16() == -32768)
+    assert(reader:readuint32() == 4294967295)
+    assert(reader:readint32() == -2147483648)
+    assert(reader:readuint64() == (1234567890123 as uint64))
+    assert(reader:readint64() == (-1234567890123 as int64))
+    assert(reader:readfloat32() == 1.5)
+    assert(reader:readfloat64() == -1234.5)
+    assert(reader:remaining() == 0)
+    assert(reader:atend())
 end
 
 function M.movesRawBytesAndTracksTheCursor(): nil
-    local reader = io2.Reader.of("\1\2\3\4abcdef"):scalar()
-    assert2(reader:remaining() == 10)
-    assert2(reader:readuint32() == 67305985)
-    assert2(reader:readbytes(2) == "ab")
-    assert2(reader:skip(2) == reader)
-    assert2(reader:remaining() == 2)
-    assert2(reader:readbytes(2) == "ef")
-    assert2(reader:atend())
+    local reader = io.Reader.of("\1\2\3\4abcdef"):scalar()
+    assert(reader:remaining() == 10)
+    assert(reader:readuint32() == 67305985)
+    assert(reader:readbytes(2) == "ab")
+    assert(reader:skip(2) == reader)
+    assert(reader:remaining() == 2)
+    assert(reader:readbytes(2) == "ef")
+    assert(reader:atend())
 end
 
 function M.continuesAtTheByteWritersCurrentPosition(): nil
     local destination = require("bytes").Buffer.create()
     do
         local bytes = destination:writer()
-        assert2(bytes:write("head"))
+        assert(bytes:write("head"))
         local writer = bytes:scalar()
-        assert2(writer:writebytes(":"):writeuint8(33) == writer)
+        assert(writer:writebytes(":"):writeuint8(33) == writer)
     end
-    assert2(destination:tostring() == "head:!")
+    assert(destination:tostring() == "head:!")
 end
 
 function M.writesThroughSomebodyElsesWriter(): nil
     local destination = require("bytes").Buffer.create()
     local writer = (destination:writer()):scalar()
     writer:writeuint16(513)
-    assert2(writer:flush())
-    assert2(destination:tostring() == "\1\2")
+    assert(writer:flush())
+    assert(destination:tostring() == "\1\2")
 end
 
 function M.bridgesAStringBufferIntoTheReaderContract(): nil
@@ -188,19 +186,19 @@ function M.bridgesAStringBufferIntoTheReaderContract(): nil
 
     local destination = require("bytes").Buffer.create()
     local reader = queue:reader()
-    assert2(reader:transferto(destination:writer()) == 7)
-    assert2(destination:tostring() == "payload")
-    assert2(reader:read(8) == "")
+    assert(reader:transferto(destination:writer()) == 7)
+    assert(destination:tostring() == "payload")
+    assert(reader:read(8) == "")
 end
 
 function M.shortReadsRaiseBeforeConsuming(): nil
-    local reader = io2.Reader.of("x"):scalar()
+    local reader = io.Reader.of("x"):scalar()
     local ok, reason = pcall(function(): nil
         reader:readuint16()
     end)
-    assert2(not ok)
-    assert2(tostring(reason):find("needs 2 bytes, has 1", 1, true) ~= nil)
-    assert2(reader:remaining() == 1)
+    assert(not ok)
+    assert(tostring(reason):find("needs 2 bytes, has 1", 1, true) ~= nil)
+    assert(reader:remaining() == 1)
 end
 
 function M.bufferWriteLeasesCommitAtomically(): nil
@@ -216,29 +214,29 @@ function M.bufferWriteLeasesCommitAtomically(): nil
         end
         lease:commit(2)
     end
-    assert2(destination:tostring() == "headAB")
+    assert(destination:tostring() == "headAB")
 
     do
         local aborted = destination:reserve(2)
         local output = aborted:span()
         output[1] = 88
     end
-    assert2(destination:tostring() == "headAB")
+    assert(destination:tostring() == "headAB")
 end
 
 function M.readerCountsArePositiveAndEofDoesNotGrowBuffers(): nil
-    local reader = io2.Reader.of("x")
-    assert2(
+    local reader = io.Reader.of("x")
+    assert(
         not pcall(function(): nil
             reader:read(0)
         end)
     )
     local destination = require("bytes").Buffer.create("kept")
-    assert2(reader:readinto(destination, 4, 1) == 1)
-    assert2(destination:tostring() == "keptx")
-    assert2(reader:readinto(destination, 20, 1) == 0)
-    assert2(destination:tostring() == "keptx")
-    assert2(
+    assert(reader:readinto(destination, 4, 1) == 1)
+    assert(destination:tostring() == "keptx")
+    assert(reader:readinto(destination, 20, 1) == 0)
+    assert(destination:tostring() == "keptx")
+    assert(
         not pcall(function(): nil
             local other = require("bytes").Buffer.create()
             reader:readinto(other, 0, 0)
@@ -255,75 +253,75 @@ function M.defaultAdaptersValidateBeforeConsumingAndMoveEverything(): nil
             local scratch = require("bytes").Buffer.create()
             reader:readinto(scratch, bad as integer, 2)
         end)
-        assert2(not ok and tostring(problem):find("offset", 1, true) ~= nil, tostring(problem))
+        assert(not ok and tostring(problem):find("offset", 1, true) ~= nil, tostring(problem))
     end
     local ok = pcall(function(): nil
         local scratch = require("bytes").Buffer.create()
         reader:readinto(scratch, 0, 0)
     end)
-    assert2(not ok, "a zero count is refused")
-    assert2(state.taken == 0, "a malformed call consumed input")
+    assert(not ok, "a zero count is refused")
+    assert(state.taken == 0, "a malformed call consumed input")
 
-    assert2(reader:readinto(destination, 2, 3) == 3)
-    assert2(destination:tostring() == "xyabc")
-    assert2(destination:len() == 5, "only what arrived is reserved")
+    assert(reader:readinto(destination, 2, 3) == 3)
+    assert(destination:tostring() == "xyabc")
+    assert(destination:len() == 5, "only what arrived is reserved")
 
     local sink = require("bytes").Buffer.create()
     do
         local writer = sink:writer()
-        assert2(reader:transferto(writer) == 3)
+        assert(reader:transferto(writer) == 3)
         writer:close()
     end
-    assert2(sink:tostring() == "def")
-    assert2(reader:readinto(destination, 0, 4) == 0, "the end reads as zero")
+    assert(sink:tostring() == "def")
+    assert(reader:readinto(destination, 0, 4) == 0, "the end reads as zero")
 
     state.failure = "gone"
     local spare = require("bytes").Buffer.create()
     do
         local writer = spare:writer()
         local moved, why = reader:transferto(writer)
-        assert2(moved == nil and why == "gone")
+        assert(moved == nil and why == "gone")
         writer:close()
     end
     local read, reason = reader:readinto(destination)
-    assert2(read == nil and reason == "gone")
+    assert(read == nil and reason == "gone")
     reader:close()
-    assert2(state.closes == 1)
+    assert(state.closes == 1)
 end
 
 function M.scalarReadersConsumeBuffersWithoutClosingThem(): nil
     local buffer = require("bytes").Buffer.create("xy")
     do
         local reader = buffer:reader():scalar()
-        assert2(reader:remaining() == 2)
-        assert2(reader:readbytes(1) == "x")
-        assert2(reader:remaining() == 1)
+        assert(reader:remaining() == 2)
+        assert(reader:readbytes(1) == "x")
+        assert(reader:remaining() == 1)
     end
-    assert2(buffer:tostring() == "y")
+    assert(buffer:tostring() == "y")
 end
 
 function M.rejectsInvalidRangesAndQueueAdapters(): nil
     local buffer = require("bytes").Buffer.create("abc")
-    assert2(
+    assert(
         not pcall(function(): nil
             buffer:writestring(false as any, "x")
         end)
     )
-    assert2(
+    assert(
         not pcall(function(): nil
             local lease = buffer:reserve(9007199254740991)
             own.drop(lease)
         end)
     )
-    assert2(
+    assert(
         not pcall(function(): nil
-            local invalid = io2.Reader.of("x")
+            local invalid = io.Reader.of("x")
             invalid:read(math.huge as integer)
         end)
     )
-    assert2(
+    assert(
         not pcall(function(): nil
-            local invalid = io2.Reader.of("x")
+            local invalid = io.Reader.of("x")
             local destination = require("bytes").Buffer.create()
             invalid:readinto(destination, nil, false as any)
         end)
@@ -334,18 +332,18 @@ function M.rejectsInvalidRangesAndQueueAdapters(): nil
             return "x"
         end
     }
-    local open: any = (io2.Reader as table)["of"]
+    local open: any = (io.Reader as table)["of"]
     local ok, reason = pcall(function(): nil
         local reader = open(queue)
         reader:close()
     end)
-    assert2(not ok and tostring(reason):find("io.Reader.of needs", 1, true) ~= nil)
+    assert(not ok and tostring(reason):find("io.Reader.of needs", 1, true) ~= nil)
 
-    local scalar = io2.Reader.of("x"):scalar()
+    local scalar = io.Reader.of("x"):scalar()
     ok, reason = pcall(function(): nil
         scalar:readbytes(math.huge as integer)
     end)
-    assert2(not ok and tostring(reason):find("must be a non-negative integer", 1, true) ~= nil)
+    assert(not ok and tostring(reason):find("must be a non-negative integer", 1, true) ~= nil)
 end
 
 function M.scalarReadersRejectSourcesThatOverread(): nil
@@ -354,7 +352,7 @@ function M.scalarReadersRejectSourcesThatOverread(): nil
     local ok, reason = pcall(function(): nil
         reader:readuint8()
     end)
-    assert2(not ok and tostring(reason):find("more bytes than requested", 1, true) ~= nil)
+    assert(not ok and tostring(reason):find("more bytes than requested", 1, true) ~= nil)
 end
 
 function M.scalarWritersPropagateDestinationFailures(): nil
@@ -362,16 +360,16 @@ function M.scalarWritersPropagateDestinationFailures(): nil
     local ok, reason = pcall(function(): nil
         writer:writeuint16(1)
     end)
-    assert2(not ok and tostring(reason):find("destination failed: cancelled", 1, true) ~= nil)
+    assert(not ok and tostring(reason):find("destination failed: cancelled", 1, true) ~= nil)
 end
 
 function M.lineReadersBoundPullsAndOwnTheirSources(): nil
     local state = {bytes = "abc\r\nrest", closes = 0, maxRead = 0}
     local lines = (ProbeReader(state = state)):lines(3)
-    assert2(lines:read() == "abc")
-    assert2(state.maxRead <= 5)
+    assert(lines:read() == "abc")
+    assert(state.maxRead <= 5)
     lines:close()
-    assert2(state.closes == 1)
+    assert(state.closes == 1)
 end
 
 function M.lineReadersRejectInvalidLimitsAndSourcesThatOverread(): nil
@@ -379,13 +377,13 @@ function M.lineReadersRejectInvalidLimitsAndSourcesThatOverread(): nil
         local lines = (ProbeReader(state = {closes = 0})):lines(math.huge as integer)
         lines:close()
     end)
-    assert2(not ok)
+    assert(not ok)
 
     local lines = (ProbeReader(state = {bytes = "abcdef", closes = 0, overread = true})):lines(2)
     ok, reason = pcall(function(): nil
         lines:read()
     end)
-    assert2(not ok and tostring(reason):find("more bytes than requested", 1, true) ~= nil)
+    assert(not ok and tostring(reason):find("more bytes than requested", 1, true) ~= nil)
 end
 
 function M.scalarAdaptersFinishTakenEndpointsExactlyOnce(): nil
@@ -393,27 +391,27 @@ function M.scalarAdaptersFinishTakenEndpointsExactlyOnce(): nil
     do
         local scalar = (ProbeReader(state = readerDrop)):scalar()
     end
-    assert2(readerDrop.closes == 1)
+    assert(readerDrop.closes == 1)
 
     local readerClose = {drops = 0, closes = 0}
     do
         local scalar = (ProbeReader(state = readerClose)):scalar()
         scalar:close()
     end
-    assert2(readerClose.closes == 1)
+    assert(readerClose.closes == 1)
 
     local writerDrop = {drops = 0, closes = 0}
     do
         local scalar = (ProbeWriter(state = writerDrop)):scalar()
     end
-    assert2(writerDrop.closes == 1)
+    assert(writerDrop.closes == 1)
 
     local writerClose = {drops = 0, closes = 0}
     do
         local scalar = (ProbeWriter(state = writerClose)):scalar()
         scalar:close()
     end
-    assert2(writerClose.closes == 1)
+    assert(writerClose.closes == 1)
 end
 
 -- `close` answers nothing, so a destination that failed to take its bytes has to
@@ -424,82 +422,82 @@ function M.flushReportsAFailedDestinationBeforeClose(): nil
         local scalar = (ProbeWriter(state = state)):scalar()
         scalar:writeuint8(1)
         local flushed, reason = scalar:flush()
-        assert2(flushed == false)
-        assert2(reason == "disk full")
+        assert(flushed == false)
+        assert(reason == "disk full")
         scalar:close()
     end
-    assert2(state.closes == 1)
+    assert(state.closes == 1)
 end
 
 -- A reader drained whole answers one string; a limit is checked as bytes arrive,
 -- and the reader it took is closed either way.
 function M.readAllDrainsAReaderWithinItsLimit(): nil
-    assert2(io2.Reader.of(""):readall() == "")
+    assert(io.Reader.of(""):readall() == "")
     local big = string.rep("0123456789", 20000)
-    assert2(io2.Reader.of(big):readall() == big)
-    assert2(io2.Reader.of(big):readall(#big) == big, "exactly the limit is within it")
-    local refused, reason = io2.Reader.of(big):readall(#big - 1)
-    assert2(refused == nil and reason ~= nil, "one byte past the limit is refused")
+    assert(io.Reader.of(big):readall() == big)
+    assert(io.Reader.of(big):readall(#big) == big, "exactly the limit is within it")
+    local refused, reason = io.Reader.of(big):readall(#big - 1)
+    assert(refused == nil and reason ~= nil, "one byte past the limit is refused")
 
     local state = {closes = 0, bytes = "abc", maxRead = 0}
     local answered = ProbeReader(state = state):readall(2)
-    assert2(answered == nil)
-    assert2(state.maxRead <= 3, "it never asks for more than one byte past the limit")
-    assert2(state.closes == 1, "the reader is closed when the limit refuses it")
+    assert(answered == nil)
+    assert(state.maxRead <= 3, "it never asks for more than one byte past the limit")
+    assert(state.closes == 1, "the reader is closed when the limit refuses it")
 
     local failing = {closes = 0, bytes = "ab", failure = "broken pipe"}
     local text, why = ProbeReader(state = failing):readall()
-    assert2(text == nil and why == "broken pipe")
-    assert2(failing.closes == 1, "the reader is closed when it fails")
+    assert(text == nil and why == "broken pipe")
+    assert(failing.closes == 1, "the reader is closed when it fails")
 end
 
 local record LeaseReader is Reader
     state: any
+end
 
-    function read(exclusive self, count: integer): (string?, string?)
-        error("lease reads must use readspan")
+function LeaseReader.read(exclusive self, count: integer): (string?, string?)
+    error("lease reads must use readspan")
+end
+
+function LeaseReader.readspan(exclusive self, exclusive destination: span.ByteWriteSpan): (integer?, string?)
+    self.state.calls = self.state.calls + 1
+    self.state.available = #destination
+    destination[1] = 65
+    if self.state.throws then
+        error("lease read failed")
+    end
+    if self.state.failure ~= nil then
+        return nil, self.state.failure
     end
 
-    function readspan(exclusive self, exclusive destination: span.ByteWriteSpan): (integer?, string?)
-        self.state.calls = self.state.calls + 1
-        self.state.available = #destination
-        destination[1] = 65
-        if self.state.throws then
-            error("lease read failed")
-        end
-        if self.state.failure ~= nil then
-            return nil, self.state.failure
-        end
+    return self.state.count, nil
+end
 
-        return self.state.count, nil
-    end
-
-    function close(takes self): nil
-        self.state.closes = self.state.closes + 1
-    end
+function LeaseReader.close(takes self): nil
+    self.state.closes = self.state.closes + 1
 end
 
 function M.readintoConsumesAnAppendLeaseAndCommitsAShortRead(): nil
-    local reader = io2.Reader.of("abc")
+    local reader = io.Reader.of("abc")
     local destination = require("bytes").Buffer.create("head")
     local count, reason = reader:readinto(destination:reserve(10))
-    assert2(count == 3 and reason == nil)
-    assert2(destination:tostring() == "headabc")
-    assert2(reader:readinto(destination:reserve(2)) == 0)
-    assert2(destination:tostring() == "headabc")
+    assert(count == 3 and reason == nil)
+    assert(destination:tostring() == "headabc")
+    assert(reader:readinto(destination:reserve(2)) == 0)
+    assert(destination:tostring() == "headabc")
     destination:put("!")
-    assert2(destination:tostring() == "headabc!")
+    assert(destination:tostring() == "headabc!")
 end
 
 function M.readintoLeasesUseInheritedSpanReads(): nil
     local state = {calls = 0, closes = 0, count = 1}
     local reader = LeaseReader(state = state)
     local destination = require("bytes").Buffer.create("head")
-    assert2(reader:readinto(destination:reserve(10)) == 1)
-    assert2(state.calls == 1 and state.available == 10)
-    assert2(destination:tostring() == "headA")
+    assert(reader:readinto(destination:reserve(10)) == 1)
+    assert(state.calls == 1 and state.available == 10)
+    assert(destination:tostring() == "headA")
     reader:close()
-    assert2(state.closes == 1)
+    assert(state.closes == 1)
 end
 
 function M.failedLeaseReadsLeaveTheBufferLengthUnchanged(): nil
@@ -507,10 +505,10 @@ function M.failedLeaseReadsLeaveTheBufferLengthUnchanged(): nil
     local reader = LeaseReader(state = state)
     local destination = require("bytes").Buffer.create("head")
     local count, reason = reader:readinto(destination:reserve(10))
-    assert2(count == nil and reason == "unavailable")
-    assert2(destination:tostring() == "head")
+    assert(count == nil and reason == "unavailable")
+    assert(destination:tostring() == "head")
     destination:put("!")
-    assert2(destination:tostring() == "head!")
+    assert(destination:tostring() == "head!")
 end
 
 function M.throwingLeaseReadsAbandonTheirReservation(): nil
@@ -520,10 +518,10 @@ function M.throwingLeaseReadsAbandonTheirReservation(): nil
     local ok, reason = pcall(function(): nil
         reader:readinto(destination:reserve(10))
     end)
-    assert2(not ok and tostring(reason):find("lease read failed", 1, true) ~= nil)
-    assert2(destination:tostring() == "head")
+    assert(not ok and tostring(reason):find("lease read failed", 1, true) ~= nil)
+    assert(destination:tostring() == "head")
     destination:put("!")
-    assert2(destination:tostring() == "head!")
+    assert(destination:tostring() == "head!")
 end
 
 function M.invalidLeaseReadCountsNeverExtendTheBuffer(): nil
@@ -534,8 +532,8 @@ function M.invalidLeaseReadCountsNeverExtendTheBuffer(): nil
         local ok = pcall(function(): nil
             reader:readinto(destination:reserve(10))
         end)
-        assert2(not ok)
-        assert2(destination:tostring() == "head")
+        assert(not ok)
+        assert(destination:tostring() == "head")
         destination:put("!")
     end
 end
@@ -547,8 +545,8 @@ function M.emptyLeaseReadsAreRefusedBeforeReading(): nil
     local ok = pcall(function(): nil
         reader:readinto(destination:reserve(0))
     end)
-    assert2(not ok and state.calls == 0)
-    assert2(destination:tostring() == "head")
+    assert(not ok and state.calls == 0)
+    assert(destination:tostring() == "head")
     destination:put("!")
 end
 

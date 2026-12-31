@@ -3,8 +3,8 @@
 -- widths wherever a value goes, its arithmetic at both ends of its range, and a
 -- conversion between each pair of them in each form. Every program runs lowered
 -- plain and lowered to typed code.
-local test = require("assert")
-local conformance = require("tests.helpers.conformance")
+import tests.helpers.conformance
+import assert
 
 local EDITION_TWO = {edition = 2}
 
@@ -92,8 +92,8 @@ end
 
 --- `source`, run plain and as typed code, gives `expected`.
 local function gives(source: string, expected: string, label: string): nil
-    test.eq(conformance.run(source, false), expected, label .. ", plain\n" .. source)
-    test.eq(conformance.run(source, true), expected, label .. ", typed\n" .. source)
+    assert.eq(conformance.run(source, false), expected, label .. ", plain\n" .. source)
+    assert.eq(conformance.run(source, true), expected, label .. ", typed\n" .. source)
 end
 
 --- The samples of an integer type: its ends, and the values around 0.

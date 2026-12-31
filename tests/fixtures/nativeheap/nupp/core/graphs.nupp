@@ -4,12 +4,12 @@
 -- stress, interleaved, oracle and quarantine modes. A node is a closure-kind
 -- object whose payload is its slots. Each function answers a count the suite
 -- checks: survivors, or a large negative number when the oracle disagreed.
-const native = require("nupp.runtime.vm.intrinsics")
-const os = require("nupp.runtime.vm.os")
-const arena = require("nupp.runtime.vm.arena")
-const heap = require("nupp.runtime.vm.heap")
-const collector = require("nupp.runtime.vm.collector")
-const values = require("nupp.runtime.vm.values")
+import nupp.runtime.vm.os
+import nupp.runtime.vm.arena
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.collector
+import nupp.runtime.vm.values
+import nupp.runtime.vm.intrinsics
 
 -- A node of `slots` value slots, every one nil, initialized for the barrier.
 local function node(h: heap.Heap*, slots: uint64): uint64
@@ -18,7 +18,7 @@ local function node(h: heap.Heap*, slots: uint64): uint64
         o.auxLen = slots
         local i: uint64 = 0
         while i < slots do
-            native.store64(native.pointer(o.auxPtr), native.index(i * 8), values.NIL)
+            intrinsics.store64(intrinsics.pointer(o.auxPtr), intrinsics.index(i * 8), values.NIL)
             i = i + 1
         end
         collector.initialized(h, o)
@@ -31,14 +31,14 @@ local function link(h: heap.Heap*, parent: uint64, slot: uint64, child: uint64):
     @unsafe do
         local o = heap.objectHeader(parent)
         collector.barrier(h, o, child)
-        native.store64(native.pointer(o.auxPtr), native.index(slot * 8), child)
+        intrinsics.store64(intrinsics.pointer(o.auxPtr), intrinsics.index(slot * 8), child)
     end
 end
 
 local function slotOf(parent: uint64, slot: uint64): uint64
     @unsafe do
         local o = heap.objectHeader(parent)
-        return native.load64(native.pointer(o.auxPtr), native.index(slot * 8))
+        return intrinsics.load64(intrinsics.pointer(o.auxPtr), intrinsics.index(slot * 8))
     end
 end
 
@@ -47,9 +47,9 @@ local function verdict(h: heap.Heap*): int64
     @unsafe do
         local failures = h.oracleFailures + collector.checkOracle(h, true)
         if failures > 0 then
-            return -1000000000 * native.index(failures)
+            return -1000000000 * intrinsics.index(failures)
         end
-        return native.index(h.liveCount)
+        return intrinsics.index(h.liveCount)
     end
 end
 
@@ -61,10 +61,10 @@ local function rootsIn(borrows a: arena.Arena*, words: uint64): uint64
         if raw == nil then
             error("graphs: no room for the roots")
         end
-        local base = native.address(raw)
+        local base = intrinsics.address(raw)
         local i: uint64 = 0
         while i < words do
-            native.store64(native.pointer(base), native.index(i * 8), values.NIL)
+            intrinsics.store64(intrinsics.pointer(base), intrinsics.index(i * 8), values.NIL)
             i = i + 1
         end
         return base
@@ -72,11 +72,11 @@ local function rootsIn(borrows a: arena.Arena*, words: uint64): uint64
 end
 
 local function setRoot(base: uint64, i: uint64, value: uint64): nil
-    native.store64(native.pointer(base), native.index(i * 8), value)
+    intrinsics.store64(intrinsics.pointer(base), intrinsics.index(i * 8), value)
 end
 
 local function getRoot(base: uint64, i: uint64): uint64
-    return native.load64(native.pointer(base), native.index(i * 8))
+    return intrinsics.load64(intrinsics.pointer(base), intrinsics.index(i * 8))
 end
 
 -- A list of `kept` nodes from a root and `dropped` nodes nothing holds:
@@ -231,7 +231,7 @@ export function stressed(count: uint64): int64
             if raw == nil then
                 return -1
             end
-            local list = native.address(raw)
+            local list = intrinsics.address(raw)
             local roots = rootsIn(a, 2)
             collector.register(h, roots, 2)
             setRoot(roots, 0, node(h, 3))
@@ -282,7 +282,7 @@ export function initializedBlack(): int64
             collector.startCycle(h)
             collector.step(h, 10)
             local made = node(h, 1)
-            native.store64(native.pointer(heap.objectHeader(made).auxPtr), 0, child)
+            intrinsics.store64(intrinsics.pointer(heap.objectHeader(made).auxPtr), 0, child)
             collector.initialized(h, heap.objectHeader(made))
             setRoot(roots, 0, made)
             link(h, holder, 0, values.NIL)
@@ -323,7 +323,7 @@ export function barrierKeeps(skip: boolean): int64
             -- Scans the parent black; the other holder stays gray.
             collector.step(h, 1)
             if skip then
-                native.store64(native.pointer(heap.objectHeader(parent).auxPtr), 0, white)
+                intrinsics.store64(intrinsics.pointer(heap.objectHeader(parent).auxPtr), 0, white)
             else
                 link(h, parent, 0, white)
             end
@@ -359,38 +359,38 @@ export function frames(): int64
             if raw == nil or windows == nil or taskRaw == nil then
                 return -1
             end
-            local stack = native.address(raw)
+            local stack = intrinsics.address(raw)
             local task = taskRaw as collector.Task*
             -- Function 0 has three value words, function 1 five.
-            native.store64(windows, 0, 3)
-            native.store64(windows, 8, 5)
-            collector.setWindows(h, native.address(windows))
+            intrinsics.store64(windows, 0, 3)
+            intrinsics.store64(windows, 8, 5)
+            collector.setWindows(h, intrinsics.address(windows))
             local freed = heap.allocRaw(h, heap.KIND_CLOSURE, 8)
             heap.reclaim(h, freed)
             local inner = node(h, 1)
             -- Entry frame at word 0: function 0, no caller.
-            native.store64(native.pointer(stack), 0, 0)
-            native.store64(native.pointer(stack), 8, 0xffffffff)
-            native.store64(native.pointer(stack), 16, node(h, 1))
-            native.store64(native.pointer(stack), 24, 0)
-            native.store64(native.pointer(stack), 32, node(h, 1))
-            native.store64(native.pointer(stack), 40, 0x4010000000000000ULL)
-            native.store64(native.pointer(stack), 48, heap.objectValue(freed))
+            intrinsics.store64(intrinsics.pointer(stack), 0, 0)
+            intrinsics.store64(intrinsics.pointer(stack), 8, 0xffffffff)
+            intrinsics.store64(intrinsics.pointer(stack), 16, node(h, 1))
+            intrinsics.store64(intrinsics.pointer(stack), 24, 0)
+            intrinsics.store64(intrinsics.pointer(stack), 32, node(h, 1))
+            intrinsics.store64(intrinsics.pointer(stack), 40, 0x4010000000000000ULL)
+            intrinsics.store64(intrinsics.pointer(stack), 48, heap.objectValue(freed))
             -- Two varargs at words 7 and 8, then the callee's frame at 9:
             -- function 1, caller 0, two varargs.
-            native.store64(native.pointer(stack), 56, node(h, 1))
-            native.store64(native.pointer(stack), 64, node(h, 1))
-            native.store64(native.pointer(stack), 72, 1)
-            native.store64(native.pointer(stack), 80, 0)
-            native.store64(native.pointer(stack), 88, values.NIL)
-            native.store64(native.pointer(stack), 96, 2ULL << 49)
-            native.store64(native.pointer(stack), 104, inner)
-            native.store64(native.pointer(stack), 112, values.NIL)
-            native.store64(native.pointer(stack), 120, inner + 8)
-            native.store64(native.pointer(stack), 128, node(h, 1))
-            native.store64(native.pointer(stack), 136, values.TRUE)
+            intrinsics.store64(intrinsics.pointer(stack), 56, node(h, 1))
+            intrinsics.store64(intrinsics.pointer(stack), 64, node(h, 1))
+            intrinsics.store64(intrinsics.pointer(stack), 72, 1)
+            intrinsics.store64(intrinsics.pointer(stack), 80, 0)
+            intrinsics.store64(intrinsics.pointer(stack), 88, values.NIL)
+            intrinsics.store64(intrinsics.pointer(stack), 96, 2ULL << 49)
+            intrinsics.store64(intrinsics.pointer(stack), 104, inner)
+            intrinsics.store64(intrinsics.pointer(stack), 112, values.NIL)
+            intrinsics.store64(intrinsics.pointer(stack), 120, inner + 8)
+            intrinsics.store64(intrinsics.pointer(stack), 128, node(h, 1))
+            intrinsics.store64(intrinsics.pointer(stack), 136, values.TRUE)
             -- Past the callee's window: not a root.
-            native.store64(native.pointer(stack), 144, node(h, 1))
+            intrinsics.store64(intrinsics.pointer(stack), 144, node(h, 1))
             task.stack = stack
             task.top = 9
             collector.addTask(h, task)
@@ -523,7 +523,7 @@ export function paced(count: uint64, keep: uint64): int64
             local cycles = h.stats.cycles
             h.automatic = false
             collector.fullCycle(h)
-            local answer = native.index(cycles) * 1000 + verdict(h)
+            local answer = intrinsics.index(cycles) * 1000 + verdict(h)
             if peak > 4194304 then
                 answer = -1
             end

@@ -1,7 +1,8 @@
 -- An isolated child process (nupp.compiler.process.captureIsolated) stops at
 -- its wall-clock deadline, returns what a completed child wrote, and runs
 -- under a memory ceiling where the host has one.
-local test = require("assert")
+import assert
+
 local loader: any = require
 local process: any = loader("nupp.compiler.process")
 local hostSystem = tostring(loader("tests.helpers.projectfixture").hostSystem)
@@ -12,13 +13,13 @@ function M.isolatedProcessStopsAtItsWallClockDeadline(): nil
         return
     end
     local code = process.captureIsolated({"sh", "-c", "while :; do :; done"}, {timeoutMs = 50})
-    test.eq(code, 124, "the process is killed at its deadline")
+    assert.eq(code, 124, "the process is killed at its deadline")
 end
 
 function M.isolatedProcessCapturesACompletedResponse(): nil
     local code, output = process.captureIsolated({"sh", "-c", "printf worker-ready"}, {timeoutMs = 1000})
-    test.eq(code, 0, "the completed child succeeds")
-    test.eq(output, "worker-ready", "the private output is returned")
+    assert.eq(code, 0, "the completed child succeeds")
+    assert.eq(output, "worker-ready", "the private output is returned")
 end
 
 function M.isolatedProcessAppliesAMemoryCeilingWhenSupported(): nil
@@ -29,8 +30,8 @@ function M.isolatedProcessAppliesAMemoryCeilingWhenSupported(): nil
         timeoutMs = 1000,
         memoryMb = 256
     })
-    test.eq(code, 0, "the bounded child succeeds")
-    test.eq(output, "memory-bounded", "the bounded child returns its response")
+    assert.eq(code, 0, "the bounded child succeeds")
+    assert.eq(output, "memory-bounded", "the bounded child returns its response")
 end
 
 return M

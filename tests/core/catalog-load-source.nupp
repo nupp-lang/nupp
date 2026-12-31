@@ -3,12 +3,13 @@
 -- chunk's locals, loops, closures, tables, string methods, protected
 -- calls, varargs and globals, a require of this program's own module, a
 -- syntax error, and loadfile and dofile over a file.
+import nupp.runtime.luaload
+import nupp.core.catalogloadhelper
+
 @allow("unused-binding")
 const _DYNAMIC_REQUIRES = [[
 @requires-dynamically nupp.compiler.vm.corechunk
 ]]
-const helper = require("nupp.core.catalogloadhelper")
-const luaload = require("nupp.runtime.luaload")
 const compilerRoot = assert(os.getenv("NUPP_COMPILER_ROOT"))
 const path = compilerRoot .. "/tests/core/catalog-load-file.lua"
 
@@ -76,7 +77,7 @@ end
 if answer.count == 3 then
     score = score + 256
 end
-if answer.doubled == 42 and helper.count() == 1 then
+if answer.doubled == 42 and catalogloadhelper.count() == 1 then
     score = score + 512
 end
 if answer.extra == 3 then
@@ -99,7 +100,7 @@ if one == 2 and two == "two" then
     score = score + 16384
 end
 local again: any = make(1, "again")
-if again["global"] == 2 and again.total == 56 and helper.count() == 2 then
+if again["global"] == 2 and again.total == 56 and catalogloadhelper.count() == 2 then
     score = score + 32768
 end
 

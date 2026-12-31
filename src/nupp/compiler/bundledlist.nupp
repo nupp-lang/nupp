@@ -1,7 +1,7 @@
 -- Directory traversal for carried resources. Kept outside `bundled` so the
 -- in-memory compiler can read embedded declarations without importing host I/O.
+import nupp.compiler.bundled
 
-local bundled = require("nupp.compiler.bundled")
 export const source = bundled.source
 
 -- Where a build keeps its caches. A checkout's `src` gains one when the library

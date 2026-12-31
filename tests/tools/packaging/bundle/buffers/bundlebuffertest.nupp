@@ -1,6 +1,7 @@
 -- A built binary freezes a buffer into engine storage and feeds readers from
 -- it. Building and running the binary is the subject, so both are processes.
-local test = require("assert")
+import assert
+
 local loader: any = require
 local fixture: any = loader("tests.helpers.bundlefixture")
 local M = {}
@@ -36,10 +37,10 @@ print(region:tostring() == "abc\0def")
 ]],
     })
     local built, builtOk = fixture.run(dir, "'" .. tostring(fixture.NUPP) .. "' build")
-    test(builtOk, "the byte I/O binary builds: " .. tostring(built))
+    assert(builtOk, "the byte I/O binary builds: " .. tostring(built))
     local output, ranOk = fixture.run(dir, "./build/app")
-    test(ranOk, "the byte I/O binary runs: " .. tostring(output))
-    test.eq(output, "true\n", "buffer freezing selects and uses engine storage")
+    assert(ranOk, "the byte I/O binary runs: " .. tostring(output))
+    assert.eq(output, "true\n", "buffer freezing selects and uses engine storage")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 

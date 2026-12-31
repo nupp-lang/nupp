@@ -1,8 +1,7 @@
 -- Tier 1: give an isolated agent one diagnostic example and grade the repair
 -- only by what the compiler reports afterwards.
-
-local harness = require("harness")
-local json = require("serde.json")
+import harness
+import serde.json
 
 local tier1 = {}
 

@@ -38,10 +38,11 @@ reaches; it has no scope of its own. `nupp reference --section
 sendable-callables` is the whole rule, and
 [workers.md](docs/learn/runtime/concurrency/workers.md) is the guide.
 ]]
+import nupp.workers.contracts
+import nupp.runtime.target
+import nupp.runtime.workersprovider
 
-local contracts = require("nupp.workers.contracts")
-local target = require("nupp.runtime.target")
-local provider: contracts.Provider = require("nupp.runtime.workersprovider").provider ?? do
+local provider: contracts.Provider = workersprovider.provider ?? do
     if target.host == "native" then
         assert(
             package.preload["nupp.workers.native"] ~= nil or package.loaded["nupp.workers.native"] ~= nil,

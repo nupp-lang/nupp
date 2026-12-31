@@ -1,9 +1,8 @@
 @!internal
+import nupp.runtime.contracts
+import nupp.vm.storagebinding
 
-local contracts = require("nupp.runtime.contracts")
-local nativeStorage = require("nupp.vm.storagebinding")
-
-local storage: contracts.CstorageProvider? = nativeStorage
+local storage: contracts.CstorageProvider? = storagebinding
 if storage ~= nil then
     assert(storage.representation == "native", "nupp.runtime.storage: target requires native pointer storage")
 end

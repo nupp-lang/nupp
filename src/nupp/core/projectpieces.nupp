@@ -1,6 +1,6 @@
-local corepiece = require("nupp.compiler.vm.corepiece")
-local plain = require("nupp.compiler.project.plaincodec")
-local fingerprint = require("nupp.compiler.project.fingerprint")
+import nupp.compiler.vm.corepiece
+import nupp.compiler.project.fingerprint
+import nupp.compiler.project.plaincodec
 
 -- The outer content digest covers the full encoding.
 local encoding = {
@@ -50,7 +50,7 @@ export function compile(catalog: any, store: any): ({any}, integer)
     local digest = fingerprint.contentDigest(true)
 
     local function encode(value: any): string
-        return plain.encode(value, true, encoding)
+        return plaincodec.encode(value, true, encoding)
     end
 
     local function emit(index: integer): nil

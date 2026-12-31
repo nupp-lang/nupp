@@ -1,11 +1,10 @@
 --[[
 Caller-facing construction contracts and examples for records.
 ]]
-
-local extract = require("nupp.tools.doc.internal.extract")
-local api = require("nupp.tools.doc.api")
-local parser = require("nupp.compiler.syntax.parser")
-local cst = require("nupp.compiler.syntax.cst")
+import nupp.tools.doc.internal.extract
+import nupp.tools.doc.api
+import nupp.compiler.syntax.parser
+import nupp.compiler.syntax.cst
 
 local function typeNode(source): any
     local parsed = parser.parse("local value: " .. source, "documentation-construction.nupp")

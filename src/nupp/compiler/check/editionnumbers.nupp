@@ -16,11 +16,10 @@ both reach it.
 Only one file is read. A value that reaches a function from another module says
 nothing here, and the check of that module reports a type that does not fit it.
 ]]
-
-local T = require("nupp.compiler.types")
-local relations = require("nupp.compiler.types.relations")
-local S = require("nupp.compiler.check.syntaxreads")
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
+import nupp.compiler.types.relations
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.types
+import nupp.compiler.check.syntaxreads
 
 local type View = syntaxview.View
 
@@ -73,8 +72,8 @@ end
 --- The annotation inside parentheses and optional marks.
 local function plain(view: View, annotation: any): any
     local at = annotation
-    while at and (S.kind(view, at) == "tparen" or S.kind(view, at) == "topt") do
-        at = S.field(view, at, "inner")
+    while at and (syntaxreads.kind(view, at) == "tparen" or syntaxreads.kind(view, at) == "topt") do
+        at = syntaxreads.field(view, at, "inner")
     end
 
     return at
@@ -109,16 +108,16 @@ export function names(view: View, root: any, retired: {any}): {[any]: string}
     -- union the `number` it has.
     local function reached(annotation: any, through: {[string]: boolean}?): any
         local at = plain(view, annotation)
-        local kind = at and S.kind(view, at)
+        local kind = at and syntaxreads.kind(view, at)
         if kind == "tunion" then
-            for _, member in ipairs(S.field(view, at, "types") or {}) do
+            for _, member in ipairs(syntaxreads.field(view, at, "types") or {}) do
                 local inner = reached(member, through)
                 if inner and slots[inner] then
                     return inner
                 end
             end
         elseif kind == "tname" and not slots[at] and #syntaxview.items(view, at) == 1 then
-            local name = S.field(view, at, "base").text
+            local name = syntaxreads.field(view, at, "base").text
             local seen: {[string]: boolean} = through or {}
             if aliases[name] and not seen[name] then
                 seen[name] = true
@@ -130,28 +129,29 @@ export function names(view: View, root: any, retired: {any}): {[any]: string}
         return at
     end
 
-    local function note(slot: Slot, t: T.Type?): nil
+    local function note(slot: Slot, t: types.Type?): nil
         if t and t.tag == "union" then
-            for _, member in ipairs((t as T.Union).members) do
+            for _, member in ipairs((t as types.Union).members) do
                 note(slot, member)
             end
             return
         end
         local base: any = t and t.tag == "literal" and t.base or t
-        if base == nil or base == T.number or base == T.any or base == T.never then
+        if base == nil or base == types.number or base == types.any or base == types.never then
             return
         end
         local at = standing(slot)
-        if relations.isA(base, T.integer) then
+        if relations.isA(base, types.integer) then
             at.whole = true
-        elseif relations.isA(base, T.number) then
+        elseif relations.isA(base, types.number) then
             at.fraction = true
         end
     end
 
     local function bodyOf(call: any): any
-        local callee = S.field(view, call, "obj")
-        local token = callee and S.kind(view, callee) == "name" and S.field(view, callee, "token") or nil
+        local callee = syntaxreads.field(view, call, "obj")
+        local token = callee and syntaxreads.kind(view, callee) == "name" and syntaxreads.field(view, callee, "token")
+            or nil
 
         local definition = token and token.definition
         if not definition then
@@ -164,14 +164,14 @@ export function names(view: View, root: any, retired: {any}): {[any]: string}
     -- The annotations of the keys and the values of the array or map `annotation`,
     -- which an array has no first of, or nil twice for another type.
     local function parts(annotation: any): (any, any)
-        local kind = annotation and S.kind(view, annotation)
+        local kind = annotation and syntaxreads.kind(view, annotation)
         if kind == "tarray" then
-            return nil, S.field(view, annotation, "element")
+            return nil, syntaxreads.field(view, annotation, "element")
         elseif kind == "tmap" then
-            return S.field(view, annotation, "key"), S.field(view, annotation, "value")
+            return syntaxreads.field(view, annotation, "key"), syntaxreads.field(view, annotation, "value")
         elseif kind == "tname" then
-            local name = S.field(view, annotation, "base").text
-            local written = S.field(view, annotation, "typeArgs") or {}
+            local name = syntaxreads.field(view, annotation, "base").text
+            local written = syntaxreads.field(view, annotation, "typeArgs") or {}
             if records[name] or aliases[name] then
                 return nil, nil
             elseif name == "Array" and #written == 1 then
@@ -187,10 +187,11 @@ export function names(view: View, root: any, retired: {any}): {[any]: string}
     -- The annotation of the field `name` among a type's `entries`.
     local function fieldNamed(entries: any, name: string): any
         for _, entry in ipairs(entries) do
-            local kind = S.kind(view, entry)
-            local declared = (kind == "tshapeField" or kind == "fieldDecl") and S.field(view, entry, "name") or nil
+            local kind = syntaxreads.kind(view, entry)
+            local declared = (kind == "tshapeField" or kind == "fieldDecl") and syntaxreads.field(view, entry, "name")
+                or nil
             if declared and declared.text == name then
-                return reached(S.field(view, entry, "type"))
+                return reached(syntaxreads.field(view, entry, "type"))
             end
         end
 
@@ -199,12 +200,12 @@ export function names(view: View, root: any, retired: {any}): {[any]: string}
 
     -- The annotation of the field `name` in what `holder` annotates.
     local function fieldIn(holder: any, name: string): any
-        local kind = holder and S.kind(view, holder)
+        local kind = holder and syntaxreads.kind(view, holder)
         local fields: any = nil
         if kind == "tshape" then
-            fields = S.field(view, holder, "fields")
+            fields = syntaxreads.field(view, holder, "fields")
         elseif kind == "tname" and #syntaxview.items(view, holder) == 1 then
-            fields = records[S.field(view, holder, "base").text]
+            fields = records[syntaxreads.field(view, holder, "base").text]
         end
 
         return fields and fieldNamed(fields, name) or nil
@@ -214,7 +215,7 @@ export function names(view: View, root: any, retired: {any}): {[any]: string}
 
     -- The annotation of the field a dotted name reads or writes.
     local function fieldOf(value: any): any
-        local owner, name = S.field(view, value, "obj"), S.field(view, value, "name")
+        local owner, name = syntaxreads.field(view, value, "obj"), syntaxreads.field(view, value, "name")
         if not owner or not name then
             return nil
         end
@@ -223,20 +224,20 @@ export function names(view: View, root: any, retired: {any}): {[any]: string}
             return fieldIn(holder, name.text)
         end
         -- With no annotation, what it was made by says which record it is.
-        local held: T.Type? = owner.inferredType
-        local raw = held and T.unwrapOwnership(held) or nil
-        local declared = raw and raw.tag == "nominal" and records[(raw as T.Nominal).name] or nil
+        local held: types.Type? = owner.inferredType
+        local raw = held and types.unwrapOwnership(held) or nil
+        local declared = raw and raw.tag == "nominal" and records[(raw as types.Nominal).name] or nil
 
         return declared and fieldNamed(declared, name.text) or nil
     end
 
     -- The annotation that types `value`, when one written in this file does.
     annotationOf = function(value: any): any
-        local kind = value and S.kind(view, value)
+        local kind = value and syntaxreads.kind(view, value)
         if kind == "paren" then
-            return annotationOf(S.field(view, value, "expr"))
+            return annotationOf(syntaxreads.field(view, value, "expr"))
         elseif kind == "name" then
-            local definition = S.field(view, value, "token").definition
+            local definition = syntaxreads.field(view, value, "token").definition
 
             if not definition then
                 return nil
@@ -245,13 +246,13 @@ export function names(view: View, root: any, retired: {any}): {[any]: string}
             return reached(annotations[definition]) or sources[definition] and annotationOf(sources[definition]) or nil
         elseif kind == "call" then
             local body = bodyOf(value)
-            local results = body and S.field(view, body, "rets") or nil
+            local results = body and syntaxreads.field(view, body, "rets") or nil
 
             return results and reached(results[1]) or nil
         elseif kind == "dotIndex" then
             return fieldOf(value)
         elseif kind == "bracketIndex" or value and value.editionElement then
-            local holder = annotationOf(S.field(view, value.editionElement or value, "obj"))
+            local holder = annotationOf(syntaxreads.field(view, value.editionElement or value, "obj"))
             local _, element = parts(holder)
 
             return reached(element)
@@ -297,10 +298,10 @@ export function names(view: View, root: any, retired: {any}): {[any]: string}
     -- The value that a call of the method `name` stores, and its key, where the
     -- receiver is an array or a map.
     local function storeByMethod(node: any): nil
-        local name = S.field(view, node, "name")
-        local args = S.field(view, node, "args")
-        local values = args and S.field(view, args, "exprs") or {}
-        local holder = name and annotationOf(S.field(view, node, "obj")) or nil
+        local name = syntaxreads.field(view, node, "name")
+        local args = syntaxreads.field(view, node, "args")
+        local values = args and syntaxreads.field(view, args, "exprs") or {}
+        local holder = name and annotationOf(syntaxreads.field(view, node, "obj")) or nil
         if holder == nil then
             return
         elseif name.text == "push" then
@@ -325,15 +326,18 @@ export function names(view: View, root: any, retired: {any}): {[any]: string}
         local source = annotationOf(value)
         if source then
             meet(target, source)
-        elseif S.kind(view, value) == "tableExpr" or value.editionFields then
+        elseif syntaxreads.kind(view, value) == "tableExpr" or value.editionFields then
             local keys, values = parts(target)
-            for _, item in ipairs(value.editionFields or S.field(view, value, "fields") or {}) do
+            for _, item in ipairs(value.editionFields or syntaxreads.field(view, value, "fields") or {}) do
                 if keys then
-                    store(target, S.field(view, item, "key"), S.field(view, item, "value"))
-                elseif S.kind(view, item) == "fieldNamed" then
-                    into(fieldIn(target, S.field(view, item, "name").text), S.field(view, item, "value"))
-                elseif S.kind(view, item) == "fieldItem" and values then
-                    into(values, S.field(view, item, "value"))
+                    store(target, syntaxreads.field(view, item, "key"), syntaxreads.field(view, item, "value"))
+                elseif syntaxreads.kind(view, item) == "fieldNamed" then
+                    into(
+                        fieldIn(target, syntaxreads.field(view, item, "name").text),
+                        syntaxreads.field(view, item, "value")
+                    )
+                elseif syntaxreads.kind(view, item) == "fieldItem" and values then
+                    into(values, syntaxreads.field(view, item, "value"))
                 end
             end
         end
@@ -341,36 +345,36 @@ export function names(view: View, root: any, retired: {any}): {[any]: string}
 
     -- A value written to `slot`, through the arithmetic that makes it.
     flow = function(slot: Slot, value: any): nil
-        local kind = value and S.kind(view, value)
+        local kind = value and syntaxreads.kind(view, value)
         if kind == nil then
             return
         elseif kind == "paren" then
-            flow(slot, S.field(view, value, "expr"))
+            flow(slot, syntaxreads.field(view, value, "expr"))
             return
-        elseif kind == "unop" and S.field(view, value, "op").text == "-" then
-            flow(slot, S.field(view, value, "operand"))
+        elseif kind == "unop" and syntaxreads.field(view, value, "op").text == "-" then
+            flow(slot, syntaxreads.field(view, value, "operand"))
             return
         elseif kind == "compoundAssign" then
             -- `x += e` writes `x + e`, and `x` already says what it holds.
-            local op: string = S.field(view, value, "op").text:sub(1, -2)
+            local op: string = syntaxreads.field(view, value, "op").text:sub(1, -2)
             if MAKES_FRACTION[op] then
                 standing(slot).fraction = true
             elseif KEEPS_WHOLE[op] or CHOOSES[op] then
-                flow(slot, S.field(view, value, "value"))
+                flow(slot, syntaxreads.field(view, value, "value"))
             end
             return
         elseif kind == "binop" then
-            local op: string = S.field(view, value, "op").text
+            local op: string = syntaxreads.field(view, value, "op").text
             if KEEPS_WHOLE[op] or CHOOSES[op] then
-                flow(slot, S.field(view, value, "lhs"))
-                flow(slot, S.field(view, value, "rhs"))
+                flow(slot, syntaxreads.field(view, value, "lhs"))
+                flow(slot, syntaxreads.field(view, value, "rhs"))
                 return
             elseif MAKES_FRACTION[op] then
                 standing(slot).fraction = true
                 return
             end
         elseif kind == "name" then
-            local definition = S.field(view, value, "token").definition
+            local definition = syntaxreads.field(view, value, "token").definition
             local held = definition and slots[definition]
             if held then
                 join(slot, held as Slot)
@@ -389,11 +393,11 @@ export function names(view: View, root: any, retired: {any}): {[any]: string}
     -- call to a function in this file is spread over the places left.
     local function spread(values: {any}, index: integer): any
         local last = values[#values]
-        if index <= #values or not last or S.kind(view, last) ~= "call" then
+        if index <= #values or not last or syntaxreads.kind(view, last) ~= "call" then
             return nil
         end
         local body = bodyOf(last)
-        local results = body and S.field(view, body, "rets") or nil
+        local results = body and syntaxreads.field(view, body, "rets") or nil
 
         return results and reached(results[index - #values + 1]) or nil
     end
@@ -437,7 +441,7 @@ export function names(view: View, root: any, retired: {any}): {[any]: string}
 
     local function each(node: any, body: any, visit: function(node: any, body: any): nil): nil
         visit(node, body)
-        local kind = S.kind(view, node)
+        local kind = syntaxreads.kind(view, node)
         local inside = (kind == "funcbody" or kind == "shortfn") and node or body
         for _, child in ipairs(syntaxview.children(view, node)) do
             each(child, inside, visit)
@@ -446,9 +450,9 @@ export function names(view: View, root: any, retired: {any}): {[any]: string}
 
     -- One target of an assignment from `values`.
     local function assign(target: any, values: {any}, index: integer): nil
-        local kind = S.kind(view, target)
+        local kind = syntaxreads.kind(view, target)
         if kind == "name" then
-            local definition = S.field(view, target, "token").definition
+            local definition = syntaxreads.field(view, target, "token").definition
             if definition then
                 place(annotations[definition], slots[definition], values, index)
             end
@@ -458,91 +462,109 @@ export function names(view: View, root: any, retired: {any}): {[any]: string}
     end
 
     each(root, nil, function(node: any, _body: any): nil
-        local kind = S.kind(view, node)
+        local kind = syntaxreads.kind(view, node)
         if kind == "localStmt" then
-            for index, name in ipairs(S.field(view, node, "names") or {}) do
-                local annotation = (S.field(view, node, "types") or {})[index]
+            for index, name in ipairs(syntaxreads.field(view, node, "names") or {}) do
+                local annotation = (syntaxreads.field(view, node, "types") or {})[index]
                 bind(name, annotation)
                 if name.definition and not annotation then
-                    sources[name.definition] = (S.field(view, node, "exprs") or {})[index]
+                    sources[name.definition] = (syntaxreads.field(view, node, "exprs") or {})[index]
                 end
             end
         elseif kind == "localFuncStmt" then
-            local name = S.field(view, node, "name")
+            local name = syntaxreads.field(view, node, "name")
             if name and name.definition then
-                bodies[name.definition] = S.field(view, node, "body")
+                bodies[name.definition] = syntaxreads.field(view, node, "body")
             end
         elseif kind == "funcStmt" then
-            local name = S.field(view, node, "name")
+            local name = syntaxreads.field(view, node, "name")
             -- A method or a dotted name is reached through its table instead.
             if name and #syntaxview.items(view, name) == 1 then
-                bodies[S.field(view, name, "base")] = S.field(view, node, "body")
+                bodies[syntaxreads.field(view, name, "base")] = syntaxreads.field(view, node, "body")
             end
         elseif kind == "typeAlias" then
-            local name = S.field(view, node, "name")
-            if name and #(S.field(view, node, "qualifiers") or {}) == 0 and not S.field(view, node, "generics") then
-                aliases[name.text] = S.field(view, node, "value")
+            local name = syntaxreads.field(view, node, "name")
+            if name
+                and #(syntaxreads.field(view, node, "qualifiers") or {}) == 0
+                and not syntaxreads.field(view, node, "generics")
+            then
+                aliases[name.text] = syntaxreads.field(view, node, "value")
             end
         elseif kind == "recordDecl" then
-            local name = S.field(view, node, "name")
-            if name and #(S.field(view, node, "qualifiers") or {}) == 0 then
-                records[name.text] = S.field(view, node, "entries")
+            local name = syntaxreads.field(view, node, "name")
+            if name and #(syntaxreads.field(view, node, "qualifiers") or {}) == 0 then
+                records[name.text] = syntaxreads.field(view, node, "entries")
             end
         elseif kind == "tunion" then
-            for _, member in ipairs(S.field(view, node, "types") or {}) do
+            for _, member in ipairs(syntaxreads.field(view, node, "types") or {}) do
                 members[plain(view, member)] = true
             end
         elseif kind == "param" then
-            bind(S.field(view, node, "name"), S.field(view, node, "type"))
+            bind(syntaxreads.field(view, node, "name"), syntaxreads.field(view, node, "type"))
         end
     end)
 
     each(root, nil, function(node: any, body: any): nil
-        local kind = S.kind(view, node)
+        local kind = syntaxreads.kind(view, node)
         if kind == "localStmt" then
-            local values = S.field(view, node, "exprs") or {}
-            for index, name in ipairs(S.field(view, node, "names") or {}) do
+            local values = syntaxreads.field(view, node, "exprs") or {}
+            for index, name in ipairs(syntaxreads.field(view, node, "names") or {}) do
                 local definition = name.definition
                 if definition then
                     place(annotations[definition], slots[definition], values, index)
                 end
             end
         elseif kind == "assignStmt" then
-            local values = S.field(view, node, "exprs") or {}
-            for index, target in ipairs(S.field(view, node, "targets") or {}) do
+            local values = syntaxreads.field(view, node, "exprs") or {}
+            for index, target in ipairs(syntaxreads.field(view, node, "targets") or {}) do
                 assign(target, values, index)
             end
         elseif kind == "fieldDecl" then
-            into(S.field(view, node, "type"), S.field(view, node, "defaultValue"))
+            into(syntaxreads.field(view, node, "type"), syntaxreads.field(view, node, "defaultValue"))
         elseif kind == "compoundAssign" then
-            assign(S.field(view, node, "target"), {node}, 1)
+            assign(syntaxreads.field(view, node, "target"), {node}, 1)
         elseif kind == "returnStmt" then
-            local results = body and S.kind(view, body) == "funcbody" and S.field(view, body, "rets") or {}
-            local values = S.field(view, node, "exprs") or {}
+            local results = body
+                and syntaxreads.kind(view, body) == "funcbody"
+                and syntaxreads.field(view, body, "rets")
+                or {}
+            local values = syntaxreads.field(view, node, "exprs") or {}
             for index, result in ipairs(results) do
                 place(result, nil, values, index)
             end
         elseif kind == "call" then
             local called = bodyOf(node)
-            local params = called and S.field(view, called, "params") or {}
-            local args = called and S.field(view, node, "args")
-            local values = args and S.field(view, args, "exprs") or {}
-            local callee = S.field(view, node, "obj")
-            local made = callee and S.kind(view, callee) == "name" and records[S.field(view, callee, "token").text]
+            local params = called and syntaxreads.field(view, called, "params") or {}
+            local args = called and syntaxreads.field(view, node, "args")
+            local values = args and syntaxreads.field(view, args, "exprs") or {}
+            local callee = syntaxreads.field(view, node, "obj")
+            local made = callee
+                and syntaxreads.kind(view, callee) == "name"
+                and records[syntaxreads.field(view, callee, "token").text]
                 or nil
-            for _, value in ipairs(made and S.field(view, S.field(view, node, "args"), "exprs") or {}) do
-                if S.kind(view, value) == "namedArg" then
-                    into(fieldNamed(made, S.field(view, value, "name").text), S.field(view, value, "value"))
+            for _, value in ipairs(
+                made and syntaxreads.field(view, syntaxreads.field(view, node, "args"), "exprs") or {}
+            ) do
+                if syntaxreads.kind(view, value) == "namedArg" then
+                    into(
+                        fieldNamed(made, syntaxreads.field(view, value, "name").text),
+                        syntaxreads.field(view, value, "value")
+                    )
                 end
             end
             for index, param in ipairs(params) do
-                place(S.field(view, param, "type"), slotOf(S.field(view, param, "name")), values, index)
+                place(
+                    syntaxreads.field(view, param, "type"),
+                    slotOf(syntaxreads.field(view, param, "name")),
+                    values,
+                    index
+                )
             end
         elseif node.editionStored then
             store(annotationOf(node.editionStored.obj), node.editionStored.expr, node.editionStored.value)
         elseif kind == "bracketIndex" or node.editionElement then
             local place = node.editionElement or node
-            store(annotationOf(S.field(view, place, "obj")), S.field(view, place, "expr"), nil)
+            store(annotationOf(syntaxreads.field(view, place, "obj")), syntaxreads.field(view, place, "expr"), nil)
         elseif kind == "methodCall" then
             storeByMethod(node)
         end

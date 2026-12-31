@@ -24,12 +24,11 @@ A table filled by name is not refused. One that has functions or types defined o
 it, or that is written under several names and never read by a key, is a shape as
 `{x = 1, y = "a"}` is, and each name keeps its own type.
 ]]
-
-local T = require("nupp.compiler.types")
-local editiontypes = require("nupp.compiler.check.editiontypes")
-local editioncollections = require("nupp.compiler.check.editioncollections")
-local S = require("nupp.compiler.check.syntaxreads")
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
+import nupp.compiler.check.editiontypes
+import nupp.compiler.check.editioncollections
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.types
+import nupp.compiler.check.syntaxreads
 
 local type View = syntaxview.View
 
@@ -53,15 +52,15 @@ end
 
 --- Whether `node` reads the local `name` declares.
 local function names(view: View, node: any, name: any): boolean
-    if not node or S.kind(view, node) ~= "name" or not S.field(view, node, "token") then
+    if not node or syntaxreads.kind(view, node) ~= "name" or not syntaxreads.field(view, node, "token") then
         return false
     end
     local definition = name.definition
     if definition ~= nil then
-        return S.field(view, node, "token").definition == definition
+        return syntaxreads.field(view, node, "token").definition == definition
     end
 
-    return S.field(view, node, "token").text == name.text
+    return syntaxreads.field(view, node, "token").text == name.text
 end
 
 -- Whether the annotation is for code that runs as the program compiles, which has
@@ -82,23 +81,23 @@ export type Named = function(name: string): boolean
 --- An edition 2 annotation for a value's type, widened from the literal it may
 --- be. A type this file has no name for, such as a record another module keeps
 --- to itself, is `any`.
-local function typeName(t: T.Type?, named: Named): string
+local function typeName(t: types.Type?, named: Named): string
     if not t then
         return ANY
     end
-    local base = t.tag == "literal" and (t.base or T.string) or t
-    if base == T.number then
+    local base = t.tag == "literal" and (t.base or types.string) or t
+    if base == types.number then
         return "f64"
     end
-    local text = T.tostring(base)
+    local text = types.tostring(base)
     if text == "table" then
         -- Edition 2 has no untyped table to name.
         return ANY
     elseif not text:match("^[%w_%.?]+$") then
         if base.tag == "array" then
-            return arrayOf(typeName((base as T.Array).elem, named))
+            return arrayOf(typeName((base as types.Array).elem, named))
         elseif base.tag == "map" then
-            local map = base as T.Map
+            local map = base as types.Map
 
             return mapOf(typeName(map.key, named), typeName(map.value, named))
         elseif editioncollections.isArray(base) or editioncollections.isMap(base) then
@@ -123,7 +122,7 @@ local function typeName(t: T.Type?, named: Named): string
 end
 
 --- The name of a map's key type. No key is nil, whatever the type it is read by.
-local function keyName(t: T.Type?, named: Named): string
+local function keyName(t: types.Type?, named: Named): string
     return (typeName(t, named):gsub("%?$", ""))
 end
 
@@ -131,10 +130,10 @@ end
 --- the first free one is the length.
 local function appends(view: View, key: any, name: any): boolean
     return key ~= nil
-        and S.kind(view, key) == "unop"
-        and S.field(view, key, "op") ~= nil
-        and S.kind(view, S.field(view, key, "op")) == "#"
-        and names(view, S.field(view, key, "operand"), name)
+        and syntaxreads.kind(view, key) == "unop"
+        and syntaxreads.field(view, key, "op") ~= nil
+        and syntaxreads.kind(view, syntaxreads.field(view, key, "op")) == "#"
+        and names(view, syntaxreads.field(view, key, "operand"), name)
 end
 
 --- The annotation writing `value` to `target` implies for the local, or nil.
@@ -142,19 +141,19 @@ local function written(view: View, target: any, value: any, name: any, named: Na
     -- Writing nil takes a value away, and says nothing of what the table holds.
     if not target
         or not value
-        or S.kind(view, value) == "nilExpr"
-        or not names(view, S.field(view, target, "obj"), name)
+        or syntaxreads.kind(view, value) == "nilExpr"
+        or not names(view, syntaxreads.field(view, target, "obj"), name)
     then
         return nil
     end
-    if S.kind(view, target) == "bracketIndex" then
-        local at = S.field(view, target, "expr")
+    if syntaxreads.kind(view, target) == "bracketIndex" then
+        local at = syntaxreads.field(view, target, "expr")
         if appends(view, at, name) then
             return arrayOf(typeName(value.inferredType, named))
         end
 
         return mapOf(keyName(at and at.inferredType, named), typeName(value.inferredType, named))
-    elseif S.kind(view, target) == "dotIndex" then
+    elseif syntaxreads.kind(view, target) == "dotIndex" then
         return mapOf("string", typeName(value.inferredType, named))
     end
 
@@ -163,37 +162,40 @@ end
 
 --- The annotation one statement implies for the local, or nil when it says none.
 local function implied(view: View, stat: any, name: any, named: Named): string?
-    if S.kind(view, stat) == "assignStmt" then
-        local values = S.field(view, stat, "exprs") or {}
-        for index, target in ipairs(S.field(view, stat, "targets") or {}) do
+    if syntaxreads.kind(view, stat) == "assignStmt" then
+        local values = syntaxreads.field(view, stat, "exprs") or {}
+        for index, target in ipairs(syntaxreads.field(view, stat, "targets") or {}) do
             local found = written(view, target, values[index], name, named)
             if found then
                 return found
             end
         end
-    elseif S.kind(view, stat) == "callStmt" then
-        local call = S.field(view, stat, "expr")
-        local callee = call and S.kind(view, call) == "call" and S.field(view, call, "obj")
-        local args = call and S.field(view, call, "args") and S.field(view, S.field(view, call, "args"), "exprs")
+    elseif syntaxreads.kind(view, stat) == "callStmt" then
+        local call = syntaxreads.field(view, stat, "expr")
+        local callee = call and syntaxreads.kind(view, call) == "call" and syntaxreads.field(view, call, "obj")
+        local args = call
+            and syntaxreads.field(view, call, "args")
+            and syntaxreads.field(view, syntaxreads.field(view, call, "args"), "exprs")
         if callee
-            and S.kind(view, callee) == "dotIndex"
-            and S.field(view, callee, "name") ~= nil
-            and S.field(view, callee, "name").text == "insert"
-            and S.field(view, callee, "obj") ~= nil
-            and S.kind(view, S.field(view, callee, "obj")) == "name"
-            and S.field(view, S.field(view, callee, "obj"), "token") ~= nil
-            and S.field(view, S.field(view, callee, "obj"), "token").text == "table"
+            and syntaxreads.kind(view, callee) == "dotIndex"
+            and syntaxreads.field(view, callee, "name") ~= nil
+            and syntaxreads.field(view, callee, "name").text == "insert"
+            and syntaxreads.field(view, callee, "obj") ~= nil
+            and syntaxreads.kind(view, syntaxreads.field(view, callee, "obj")) == "name"
+            and syntaxreads.field(view, syntaxreads.field(view, callee, "obj"), "token") ~= nil
+            and syntaxreads.field(view, syntaxreads.field(view, callee, "obj"), "token").text == "table"
             and args ~= nil
             and #args >= 2
             and names(view, args[1], name)
         then
             return arrayOf(typeName(args[#args].inferredType, named))
         end
-    elseif S.kind(view, stat) == "call" then
+    elseif syntaxreads.kind(view, stat) == "call" then
         -- Passed to a function, it is what the parameter takes.
-        local callee = S.field(view, stat, "obj")
+        local callee = syntaxreads.field(view, stat, "obj")
         local takes = callee and callee.inferredType
-        local args = S.field(view, stat, "args") and S.field(view, S.field(view, stat, "args"), "exprs")
+        local args = syntaxreads.field(view, stat, "args")
+            and syntaxreads.field(view, syntaxreads.field(view, stat, "args"), "exprs")
         for index, value in ipairs(args or {}) do
             local expected = takes and takes.tag == "func" and names(view, value, name) and takes.params[index] or nil
             if expected
@@ -231,10 +233,10 @@ end
 --- The annotation the first read in `node` by a key that is no position implies,
 --- or nil.
 local function readBy(view: View, node: any, name: any, named: Named): string?
-    if S.kind(view, node) == "bracketIndex" and names(view, S.field(view, node, "obj"), name) then
-        local key: T.Type = S.field(view, node, "expr").inferredType or T.any
+    if syntaxreads.kind(view, node) == "bracketIndex" and names(view, syntaxreads.field(view, node, "obj"), name) then
+        local key: types.Type = syntaxreads.field(view, node, "expr").inferredType or types.any
         local text = keyName(key, named)
-        if T.unwrapOwnership(key).tag == "nominal" or text ~= ANY and text ~= "i64" and text ~= "f64" then
+        if types.unwrapOwnership(key).tag == "nominal" or text ~= ANY and text ~= "i64" and text ~= "f64" then
             return mapOf(text, ANY)
         end
     end
@@ -251,21 +253,21 @@ end
 --- The name that counts positions from 0 in the loop `node`: an `ipairs` loop's
 --- first, or the counter of one that starts at 0. Nil when it has none.
 local function counter(view: View, node: any): any
-    if S.kind(view, node) == "forinStmt" then
+    if syntaxreads.kind(view, node) == "forinStmt" then
         -- Checking an `ipairs` loop puts the written index in a local that opens
         -- the body.
-        local body = S.field(view, node, "body")
-        local first = body and (S.field(view, body, "stats") or {})[1]
+        local body = syntaxreads.field(view, node, "body")
+        local first = body and (syntaxreads.field(view, body, "stats") or {})[1]
 
-        return first and first.editionPosition and (S.field(view, first, "names") or {})[1] or nil
+        return first and first.editionPosition and (syntaxreads.field(view, first, "names") or {})[1] or nil
     elseif node.editionIndex then
         -- A loop over an array, as the checker writes it.
         return node.editionIndex
-    elseif S.kind(view, node) == "fornumStmt" then
-        local start = S.field(view, node, "start")
-        local token = start and S.kind(view, start) == "number" and S.field(view, start, "token")
+    elseif syntaxreads.kind(view, node) == "fornumStmt" then
+        local start = syntaxreads.field(view, node, "start")
+        local token = start and syntaxreads.kind(view, start) == "number" and syntaxreads.field(view, start, "token")
 
-        return token and token.text == "0" and S.field(view, node, "var") or nil
+        return token and token.text == "0" and syntaxreads.field(view, node, "var") or nil
     end
 
     return nil
@@ -273,11 +275,11 @@ end
 
 --- Whether anything in `node` writes the local at the position `index` counts.
 local function writesAt(view: View, node: any, name: any, index: any): boolean
-    if S.kind(view, node) == "assignStmt" then
-        for _, target in ipairs(S.field(view, node, "targets") or {}) do
-            if S.kind(view, target) == "bracketIndex"
-                and names(view, S.field(view, target, "obj"), name)
-                and names(view, S.field(view, target, "expr"), index)
+    if syntaxreads.kind(view, node) == "assignStmt" then
+        for _, target in ipairs(syntaxreads.field(view, node, "targets") or {}) do
+            if syntaxreads.kind(view, target) == "bracketIndex"
+                and names(view, syntaxreads.field(view, target, "obj"), name)
+                and names(view, syntaxreads.field(view, target, "expr"), index)
             then
                 return true
             end
@@ -297,16 +299,19 @@ end
 --- a loop counts.
 local function asList(view: View, node: any, name: any): boolean
     local index = counter(view, node)
-    if index and writesAt(view, S.field(view, node, "body"), name, index) then
+    if index and writesAt(view, syntaxreads.field(view, node, "body"), name, index) then
         return true
     end
-    if S.kind(view, node) == "unop" and S.field(view, node, "op").text == "#" then
-        return names(view, S.field(view, node, "operand"), name)
-    elseif S.kind(view, node) == "call" then
-        local callee = S.field(view, node, "obj")
-        local owner = callee and S.kind(view, callee) == "dotIndex" and S.field(view, callee, "obj") or callee
-        local token = owner and S.kind(view, owner) == "name" and S.field(view, owner, "token") or nil
-        local args = S.field(view, node, "args") and S.field(view, S.field(view, node, "args"), "exprs")
+    if syntaxreads.kind(view, node) == "unop" and syntaxreads.field(view, node, "op").text == "#" then
+        return names(view, syntaxreads.field(view, node, "operand"), name)
+    elseif syntaxreads.kind(view, node) == "call" then
+        local callee = syntaxreads.field(view, node, "obj")
+        local owner = callee and syntaxreads.kind(view, callee) == "dotIndex" and syntaxreads.field(view, callee, "obj")
+            or callee
+        local token = owner and syntaxreads.kind(view, owner) == "name" and syntaxreads.field(view, owner, "token")
+            or nil
+        local args = syntaxreads.field(view, node, "args")
+            and syntaxreads.field(view, syntaxreads.field(view, node, "args"), "exprs")
         if token
             and (owner == callee and token.text == "ipairs" or owner ~= callee and token.text == "table")
             and names(view, args and args[1], name)
@@ -342,36 +347,39 @@ local record Uses
 end
 
 -- Whether a key of type `t` is a string.
-local function textual(t: T.Type?): boolean
+local function textual(t: types.Type?): boolean
     local bare: any = t
 
-    return bare ~= nil and (bare == T.string or bare.tag == "literal" and (bare.base or T.string) == T.string)
+    return bare ~= nil
+        and (bare == types.string or bare.tag == "literal" and (bare.base or types.string) == types.string)
 end
 
 --- Adds what `node`, and everything in it, does with the local to `uses`.
 local function gather(view: View, node: any, name: any, uses: Uses): nil
-    local kind = S.kind(view, node)
+    local kind = syntaxreads.kind(view, node)
     if kind == "funcStmt" then
-        local path = S.field(view, node, "name")
-        local base = path and #syntaxview.items(view, path) > 1 and S.field(view, path, "base") or nil
+        local path = syntaxreads.field(view, node, "name")
+        local base = path and #syntaxview.items(view, path) > 1 and syntaxreads.field(view, path, "base") or nil
         uses.defines = uses.defines or base ~= nil and base.text == name.text
     elseif kind == "typeAlias" or kind == "recordDecl" then
-        local first = (S.field(view, node, "qualifiers") or {})[1]
+        local first = (syntaxreads.field(view, node, "qualifiers") or {})[1]
         uses.defines = uses.defines or first ~= nil and first.text == name.text
     elseif kind == "bracketIndex" then
-        if names(view, S.field(view, node, "obj"), name) then
-            local key = S.field(view, node, "expr")
+        if names(view, syntaxreads.field(view, node, "obj"), name) then
+            local key = syntaxreads.field(view, node, "expr")
             uses.keyed = true
             uses.named = uses.named or key ~= nil and textual(key.inferredType)
         end
     elseif kind == "args" then
-        for _, value in ipairs(S.field(view, node, "exprs") or {}) do
+        for _, value in ipairs(syntaxreads.field(view, node, "exprs") or {}) do
             uses.keyed = uses.keyed or names(view, value, name)
         end
     elseif kind == "assignStmt" then
-        for _, target in ipairs(S.field(view, node, "targets") or {}) do
-            if S.kind(view, target) == "dotIndex" and names(view, S.field(view, target, "obj"), name) then
-                local member = S.field(view, target, "name").text
+        for _, target in ipairs(syntaxreads.field(view, node, "targets") or {}) do
+            if syntaxreads.kind(view, target) == "dotIndex"
+                and names(view, syntaxreads.field(view, target, "obj"), name)
+            then
+                local member = syntaxreads.field(view, target, "name").text
                 if not uses.written[member] then
                     uses.written[member] = true
                     uses.count = uses.count + 1
@@ -399,19 +407,19 @@ end
 ---     type is
 export function annotation(view: View, pending: Pending, named: Named): (string?, boolean)
     tables = pending.compileTime
-    local stats = pending.block and S.field(view, pending.block, "stats") or {}
-    local name = S.field(view, pending, "name")
+    local stats = pending.block and syntaxreads.field(view, pending.block, "stats") or {}
+    local name = syntaxreads.field(view, pending, "name")
     local after, list = false, false
     local found: string? = nil
     local keyed: string? = nil
     local uses = Uses(defines = false, keyed = false, named = false, count = 0, written = {})
-    for _, stat in ipairs(S.items(view, stats)) do
+    for _, stat in ipairs(syntaxreads.items(view, stats)) do
         if after then
             gather(view, stat, name, uses)
             found = found or within(view, stat, name, named)
             keyed = keyed or readBy(view, stat, name, named)
             list = list or asList(view, stat, name)
-        elseif stat == S.field(view, pending, "stat") then
+        elseif stat == syntaxreads.field(view, pending, "stat") then
             after = true
         end
     end

@@ -18,13 +18,12 @@ that are one storage equal without reading them, but a struct isn't equal to its
 where a float in it is NaN. Whether a copy was left out would show there, so one side
 is copied where both could be the same struct.
 ]]
-
-local T = require("nupp.compiler.types")
-local state = require("nupp.compiler.check.state")
-local structvalues = require("nupp.compiler.check.structvalues")
-local structwrites = require("nupp.compiler.check.structwrites")
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
-local S = require("nupp.compiler.check.syntaxreads")
+import nupp.compiler.check.state
+import nupp.compiler.check.structvalues
+import nupp.compiler.check.structwrites
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.types
+import nupp.compiler.check.syntaxreads
 
 local type Site = {
     node: any,
@@ -52,13 +51,13 @@ local function rootToken(node: any): any
     return at and at.token
 end
 
-local floats: function(declared: T.Nominal): boolean
+local floats: function(declared: types.Nominal): boolean
 
 --- Whether a value of `given` may be a float, or a struct that holds one.
-local function mayBeFloat(given: T.Type): boolean
-    local t: any = T.unwrapOwnership(given)
+local function mayBeFloat(given: types.Type): boolean
+    local t: any = types.unwrapOwnership(given)
     while t.tag == "carray" or t.tag == "const" do
-        t = T.unwrapOwnership(t.tag == "carray" and t.elem or t.inner)
+        t = types.unwrapOwnership(t.tag == "carray" and t.elem or t.inner)
     end
     if t.tag == "union" then
         for _, member in ipairs(t.members) do
@@ -82,9 +81,9 @@ end
 
 --- Whether a struct of declaration `declared` holds a float, itself or in a struct in
 --- it.
-floats = function(declared: T.Nominal): boolean
+floats = function(declared: types.Nominal): boolean
     for _, field in ipairs((declared as any).fieldOrder or {}) do
-        if mayBeFloat(declared.byname[field] or T.any) then
+        if mayBeFloat(declared.byname[field] or types.any) then
             return true
         end
     end
@@ -95,8 +94,8 @@ end
 --- Whether `node` reads a place that holds a struct with a float in it.
 local function holdsFloats(c: state.Checker, node: any): boolean
     local at = node
-    while S.kind(c.view, at) == "paren" do
-        at = S.field(c.view, at, "expr")
+    while syntaxreads.kind(c.view, at) == "paren" do
+        at = syntaxreads.field(c.view, at, "expr")
     end
     local declared = structvalues.place(c.view, at) and structvalues.named(at.inferredType) or nil
 
@@ -106,8 +105,8 @@ end
 --- Marks the names of each `for ... in` that take a struct, and the comparisons of two
 --- structs that may be one.
 local function markOthers(c: state.Checker, root: any): nil
-    if S.kind(c.view, root) == "forinStmt" then
-        for _, name in ipairs(S.field(c.view, root, "names")) do
+    if syntaxreads.kind(c.view, root) == "forinStmt" then
+        for _, name in ipairs(syntaxreads.field(c.view, root, "names")) do
             local definition = name.definition
             name.structCopy = nil
             if definition ~= nil and structvalues.named(name.inferredType or definition.type) ~= nil then
@@ -115,9 +114,9 @@ local function markOthers(c: state.Checker, root: any): nil
             end
         end
     end
-    if S.kind(c.view, root) == "binop" then
-        local op: string = S.field(c.view, root, "op").text
-        local left, right = S.field(c.view, root, "lhs"), S.field(c.view, root, "rhs")
+    if syntaxreads.kind(c.view, root) == "binop" then
+        local op: string = syntaxreads.field(c.view, root, "op").text
+        local left, right = syntaxreads.field(c.view, root, "lhs"), syntaxreads.field(c.view, root, "rhs")
         if (op == "==" or op == "~=") and holdsFloats(c, left) and holdsFloats(c, right) then
             left.structCopy = "comparison"
         end

@@ -1,4 +1,5 @@
-const derive = require("types.derive")
+import types.derive
+
 const types2 = require("types")
 
 export sealed interface Value

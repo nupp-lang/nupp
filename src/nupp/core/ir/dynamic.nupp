@@ -6,10 +6,10 @@ call is answered, and nupp.core.ir.interpret calls it.
 A key is the host's number, string or boolean, or the object itself. A float that is whole
 is the same key as its integer.
 ]]
-const graphs = require("nupp.core.ir.graph")
-local objects = require("nupp.core.ir.objects")
-local scalars = require("nupp.core.ir.scalars")
-local tasks = require("nupp.core.ir.task")
+import nupp.core.ir.objects
+import nupp.core.ir.scalars
+import nupp.core.ir.graph
+import nupp.core.ir.task
 
 --- What came of an operation: a value with a claim, the text of an error, or a function
 --- to call and what it takes.
@@ -38,7 +38,7 @@ local function calls(method: any, passes: {any}): Outcome
 end
 
 --- `value`, of the host, as a dynamic value.
-export function dynamic(p: tasks.Program, value: any): any
+export function dynamic(p: task.Program, value: any): any
     local kind = "f64"
     if type(value) == "string" then
         kind = "string"
@@ -48,7 +48,7 @@ export function dynamic(p: tasks.Program, value: any): any
         kind = "i64"
     end
 
-    return tasks.valueOf(p, kind, value)
+    return task.valueOf(p, kind, value)
 end
 
 --- What a dynamic value holds.
@@ -107,8 +107,8 @@ export function newEntries(): objects.Entries
 end
 
 --- An empty table, with one claim.
-export function newTable(p: tasks.Program): objects.Object
-    local shape = tasks.shapeOf(p, tasks.typeNamed(p, "table"))
+export function newTable(p: task.Program): objects.Object
+    local shape = task.shapeOf(p, task.typeNamed(p, "table"))
     local made = objects.make(p.heap, shape, nil)
     made.entries = newEntries()
 
@@ -216,17 +216,17 @@ export function following(entries: objects.Entries, key: any): (any, any)
 end
 
 -- The class of a typed object, or nil.
-local function classOf(p: tasks.Program, object: objects.Object): objects.Object?
+local function classOf(p: task.Program, object: objects.Object): objects.Object?
     local first = p.types.rows[object.shape.type].fields[1]
-    if first == nil or first.id ~= graphs.CLASS or first.name ~= "" then
+    if first == nil or first.id ~= graph.CLASS or first.name ~= "" then
         return nil
     end
 
-    return object.fields[graphs.CLASS] as objects.Object
+    return object.fields[graph.CLASS] as objects.Object
 end
 
 --- The metamethod `event` of a dynamic value, or nil.
-export function metamethod(p: tasks.Program, value: any, event: string): any
+export function metamethod(p: task.Program, value: any, event: string): any
     local metatable: objects.Object? = nil
     local held = bare(value)
     if type(held) == "string" then
@@ -243,22 +243,22 @@ export function metamethod(p: tasks.Program, value: any, event: string): any
 end
 
 -- What a typed object has under `key`: an element, a field or a method.
-local function member(p: tasks.Program, object: objects.Object, key: any): any
+local function member(p: task.Program, object: objects.Object, key: any): any
     local name = keyOf(key)
     if object.shape.kind == "list" and math.type(name) == "integer" then
         local value = object.fields[name as integer - 1]
         local row = p.types.rows[object.shape.type]
 
-        return value == nil and objects.NIL or tasks.dynamicOf(p, row.of[1], value)
+        return value == nil and objects.NIL or task.dynamicOf(p, row.of[1], value)
     end
     for _, field in ipairs(p.types.rows[object.shape.type].fields) do
         if name ~= "" and field.name == name then
-            return tasks.dynamicOf(p, field.type, object.fields[field.id])
+            return task.dynamicOf(p, field.type, object.fields[field.id])
         end
     end
     local method = (p.methods[object.shape.type] or {})[tostring(name)]
     if method ~= nil then
-        return tasks.functionOf(p, method as string)
+        return task.functionOf(p, method as string)
     end
 
     return objects.NIL
@@ -266,11 +266,11 @@ end
 
 -- Puts `value` in the field of `object` called `key`, and answers whether there is one
 -- that can hold it. It takes the claims of both when there is.
-local function setMember(p: tasks.Program, object: objects.Object, key: any, value: any): boolean
+local function setMember(p: task.Program, object: objects.Object, key: any, value: any): boolean
     local name = keyOf(key)
     for _, field in ipairs(p.types.rows[object.shape.type].fields) do
         if name ~= "" and field.name == name then
-            local held = tasks.heldAs(p, field.type, value)
+            local held = task.heldAs(p, field.type, value)
             if held == nil then
                 return false
             end
@@ -303,7 +303,7 @@ local function claimed(value: any): Outcome
 end
 
 --- `base[key]`.
-export function get(p: tasks.Program, base: any, key: any): Outcome
+export function get(p: task.Program, base: any, key: any): Outcome
     local held = base
     for _ = 1, CHAIN do
         local entries, object = entriesOf(held), typedObject(held)
@@ -333,7 +333,7 @@ export function get(p: tasks.Program, base: any, key: any): Outcome
 end
 
 --- `base[key] = value`, whose claims it takes unless it answers a function to call.
-export function set(p: tasks.Program, base: any, key: any, value: any): Outcome
+export function set(p: task.Program, base: any, key: any, value: any): Outcome
     local held = base
     for _ = 1, CHAIN do
         local entries, object = entriesOf(held), typedObject(held)
@@ -354,7 +354,7 @@ export function set(p: tasks.Program, base: any, key: any, value: any): Outcome
                 -- A whole float is the integer it is equal to, as a key.
                 local whole = keyOf(key)
                 if math.type(whole) == "integer" and math.type(bare(key)) == "float" then
-                    key = tasks.valueOf(p, "i64", whole)
+                    key = task.valueOf(p, "i64", whole)
                 end
                 problem = rawSet(p.heap, entries as objects.Entries, key, value)
             end
@@ -509,7 +509,7 @@ local function isNumber(value: any): boolean
     return type(value) == "number"
 end
 
-local function arithmetic(p: tasks.Program, row: Arithmetic, a: any, b: any): Outcome
+local function arithmetic(p: task.Program, row: Arithmetic, a: any, b: any): Outcome
     local x, y = bare(a), bare(b)
     if isNumber(x) and isNumber(y) then
         local whole = math.type(x) == "integer" and math.type(y) == "integer"
@@ -543,7 +543,7 @@ local function arithmetic(p: tasks.Program, row: Arithmetic, a: any, b: any): Ou
     return fails(("attempt to perform arithmetic on a %s value"):format(typeName(wrong)))
 end
 
-local function concat(p: tasks.Program, a: any, b: any): Outcome
+local function concat(p: task.Program, a: any, b: any): Outcome
     local x, y = bare(a), bare(b)
     local first = isNumber(x) or type(x) == "string"
     if first and (isNumber(y) or type(y) == "string") then
@@ -557,7 +557,7 @@ local function concat(p: tasks.Program, a: any, b: any): Outcome
     return fails(("attempt to concatenate a %s value"):format(typeName(first and b or a)))
 end
 
-local function equal(p: tasks.Program, a: any, b: any): Outcome
+local function equal(p: task.Program, a: any, b: any): Outcome
     if objects.same(a, b) then
         return gives(dynamic(p, true))
     elseif (entriesOf(a) or typedObject(a)) ~= nil and (entriesOf(b) or typedObject(b)) ~= nil then
@@ -570,7 +570,7 @@ local function equal(p: tasks.Program, a: any, b: any): Outcome
     return gives(dynamic(p, false))
 end
 
-local function ordered(p: tasks.Program, event: string, a: any, b: any): Outcome
+local function ordered(p: task.Program, event: string, a: any, b: any): Outcome
     local x, y = bare(a), bare(b)
     if isNumber(x) and isNumber(y) or type(x) == "string" and type(y) == "string" then
         if event == "__lt" then
@@ -595,7 +595,7 @@ end
 export const TRUTHS: {[string]: boolean} = {eq = true, lt = true, le = true}
 
 --- `a` and `b` under the operator `code`.
-export function binary(p: tasks.Program, code: string, a: any, b: any): Outcome
+export function binary(p: task.Program, code: string, a: any, b: any): Outcome
     local row = ARITHMETIC[code]
     if row ~= nil then
         return arithmetic(p, row as Arithmetic, a, b)
@@ -611,7 +611,7 @@ export function binary(p: tasks.Program, code: string, a: any, b: any): Outcome
 end
 
 --- `a` under the operator `code`.
-export function unary(p: tasks.Program, code: string, a: any): Outcome
+export function unary(p: task.Program, code: string, a: any): Outcome
     local held = bare(a)
     if code == "not" then
         return gives(dynamic(p, held == objects.NIL or held == false))

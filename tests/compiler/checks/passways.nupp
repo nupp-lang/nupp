@@ -11,6 +11,8 @@ through, its three windows, a context, a service scope and a frame.
 The machine IR's oracle runs it, before and after registers are allocated. Its machine
 code is made but not run, since the runtime calls in it would need the runtime.
 ]]
+import tests.compiler.checks.passgraphs
+import tests.compiler.checks.passgraphs.{Graph, Random}
 
 local loader: any = require
 local allocationcheck: any = loader("nupp.compiler.backend.allocationcheck")
@@ -18,11 +20,9 @@ local allocate: any = loader("nupp.compiler.backend.allocate")
 local flat: any = loader("nupp.compiler.vm.graphflat")
 local flatgraph: any = loader("nupp.compiler.backend.flatgraph")
 local flatverify: any = loader("nupp.compiler.vm.graphflatverify")
-local graphs = require("tests.compiler.checks.passgraphs")
 local lower: any = loader("nupp.core.optimize.lower")
 local oracle: any = loader("nupp.compiler.backend.oracle")
 local passes: any = loader("nupp.core.optimize.passes")
-const {type Graph, type Random} = require("tests.compiler.checks.passgraphs")
 
 const WORD = 8
 
@@ -104,7 +104,7 @@ end
 
 local function pick(f: Filling): integer
     if #f.words == 0 or f.next_(5) == 1 then
-        hold(f, emit(f, "NativeConstant", "uint64", graphs.word(f.next_)))
+        hold(f, emit(f, "NativeConstant", "uint64", passgraphs.word(f.next_)))
     end
 
     return f.words[f.next_(#f.words)]
@@ -135,7 +135,7 @@ local function handed(f: Filling, index: integer): integer
 end
 
 local function runtimeCall(f: Filling): nil
-    local callee: any = f.next_(2) == 1 and FAILS or graphs.CALLEES[f.next_(#graphs.CALLEES)]
+    local callee: any = f.next_(2) == 1 and FAILS or passgraphs.CALLEES[f.next_(#passgraphs.CALLEES)]
     local list: {any} = {callee}
     for _, kind in ipairs(callee.params) do
         list[#list + 1] = kind == "voidptr" and window(f) or pick(f)
@@ -243,7 +243,7 @@ local function run(g: Graph, program: Program, resumes: boolean, memory: {intege
 
     local function record(arguments: {integer}): nil
         for index, offset in pairs(RECORD) do
-            graphs.writeMemory(memory, offset, WORD, arguments[index])
+            passgraphs.writeMemory(memory, offset, WORD, arguments[index])
         end
     end
 
@@ -258,16 +258,16 @@ local function run(g: Graph, program: Program, resumes: boolean, memory: {intege
 
             if name == "RuntimeCall" and (flat.argument(g, id, 1) as any).name == FAILS.name then
                 if operand(2) % 4 == 0 then
-                    graphs.writeMemory(memory, SCOPE + SCOPE_ERROR, WORD, 1)
-                    graphs.writeMemory(memory, RECORD[PC] as integer, WORD, 0)
+                    passgraphs.writeMemory(memory, SCOPE + SCOPE_ERROR, WORD, 1)
+                    passgraphs.writeMemory(memory, RECORD[PC] as integer, WORD, 0)
 
                     return "a call fails"
                 end
-                values[g.results[id]] = graphs.add(operand(2), 1)
+                values[g.results[id]] = passgraphs.add(operand(2), 1)
             elseif name == "CodeAddress" then
                 values[g.results[id]] = CODE + (flat.argument(g, id, 1) as integer)
             else
-                graphs.advance(g, id, values, {}, memory)
+                passgraphs.advance(g, id, values, {}, memory)
             end
             id = g.nexts[id]
         end
@@ -277,7 +277,7 @@ local function run(g: Graph, program: Program, resumes: boolean, memory: {intege
             operands[index] = values[g.arguments[g.terminatorStarts[at] + index - 1] as integer]
         end
         if name == "fail" then
-            graphs.writeMemory(memory, RECORD[PC] as integer, WORD, 0)
+            passgraphs.writeMemory(memory, RECORD[PC] as integer, WORD, 0)
 
             return "it fails"
         elseif name == "leave" then
@@ -310,13 +310,13 @@ local function memoryOf(next_: Random, entered: integer): {integer}
     -- Words as often from an edge, which branches compare.
     for _, window in ipairs(WINDOWS) do
         for slot = 0, 2 * SLOTS - 1 do
-            graphs.writeMemory(memory, PLACES[window] + slot * WORD, WORD, graphs.word(next_))
+            passgraphs.writeMemory(memory, PLACES[window] + slot * WORD, WORD, passgraphs.word(next_))
         end
     end
-    graphs.writeMemory(memory, RECORD[PC] as integer, WORD, entered)
-    graphs.writeMemory(memory, PLACES[CONTEXT] + CONTEXT_SCOPE, WORD, SCOPE)
-    graphs.writeMemory(memory, SCOPE + SCOPE_ERROR, WORD, 0)
-    graphs.writeMemory(memory, PLACES[FRAME] + FRAME_CODE, WORD, CODE)
+    passgraphs.writeMemory(memory, RECORD[PC] as integer, WORD, entered)
+    passgraphs.writeMemory(memory, PLACES[CONTEXT] + CONTEXT_SCOPE, WORD, SCOPE)
+    passgraphs.writeMemory(memory, SCOPE + SCOPE_ERROR, WORD, 0)
+    passgraphs.writeMemory(memory, PLACES[FRAME] + FRAME_CODE, WORD, CODE)
 
     return memory
 end
@@ -333,13 +333,13 @@ local function runLowered(label: string, f: any, memory: {integer}): nil
         local name = (f.importNames[import] as string):match("([^.]+)$") as string
         assert(passed[#passed] == SCOPE, "a call is not passed the scope")
         if name ~= FAILS.name then
-            return oracle.OK, graphs.call(name, passed[1], passed[2], memory), 0
+            return oracle.OK, passgraphs.call(name, passed[1], passed[2], memory), 0
         elseif passed[1] % 4 == 0 then
-            graphs.writeMemory(memory, SCOPE + SCOPE_ERROR, WORD, 1)
+            passgraphs.writeMemory(memory, SCOPE + SCOPE_ERROR, WORD, 1)
             return oracle.OK, 0, 0
         end
 
-        return oracle.OK, graphs.add(passed[1], 1), 0
+        return oracle.OK, passgraphs.add(passed[1], 1), 0
     end
 
     local hooks = oracle.Hooks()
@@ -378,14 +378,14 @@ end
 export function check(seed: integer, backends: {any}, ways: Ways): nil
     for _, optimized in ipairs({false, true}) do
         for _, addressed in ipairs({false, true}) do
-            local next_ = graphs.random(seed)
+            local next_ = passgraphs.random(seed)
             local program = generate(next_)
             flatverify.verify(program.graph)
             -- What the passes change is told by a graph of its own, since the runs
             -- below are of the one they are given.
             local built = program.graph
             if optimized then
-                program.graph = generate(graphs.random(seed)).graph
+                program.graph = generate(passgraphs.random(seed)).graph
                 passes.run(program.graph)
                 flatverify.verify(program.graph)
             end

@@ -7,15 +7,15 @@ local order: integer = 0
 
 local record File
     id: integer
+end
 
-    constructor(self, id: integer): affine(File, File.destroy)
-        self.id = id
-    end
+function File.constructor(self, id: integer): affine(File, File.destroy)
+    self.id = id
+end
 
-    function destroy(takes self): nil
-        closed = closed + 1
-        order = order * 10 + self.id
-    end
+function File.destroy(takes self): nil
+    closed = closed + 1
+    order = order * 10 + self.id
 end
 
 local function risky(n: integer): integer

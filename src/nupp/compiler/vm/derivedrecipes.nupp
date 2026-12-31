@@ -8,9 +8,8 @@ makes each by one checked call of a `nupp.runtime.provider.corederive`
 factory, issued here against the factory's declaration and never written into
 the checked tree, with the recipe's data as main renders it.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local ownedcallables = require("nupp.compiler.vm.ownedcallables")
+import nupp.compiler.syntax.cst
+import nupp.compiler.vm.ownedcallables
 
 export const MODULE = "nupp.runtime.provider.corederive"
 

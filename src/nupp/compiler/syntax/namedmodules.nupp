@@ -1,0 +1,76 @@
+--[[
+The modules a Nupp source names, read from its text alone: what each `import`,
+each `export` that publishes another module's declarations and each `require` of a
+literal name reaches. It is for a build step that needs a source's dependencies
+without checking it, or before anything can.
+]]
+
+--- The modules `text` names, each once, in no order to rely on. A path that may only
+--- name a member of one is among them, so a caller keeps those it finds.
+export function inText(text: string): {string}
+    local names: {string} = {}
+    local seen: {[string]: boolean} = {}
+
+    local function add(name: string): nil
+        if name ~= "" and not seen[name] then
+            seen[name] = true
+            names[#names + 1] = name
+        end
+    end
+
+    local lines = "\n" .. text
+    for path in lines:gmatch("\nimport%s+([%w_%.]+)") do
+        -- `import a.b.{T}` leaves the dot before its braces.
+        local module, braces = path:gsub("%.$", "")
+        add(module)
+        -- `import a.b` may bind what holds a module, which `b.c.T` or `= b.c` then
+        -- names. What is no module does a reader no harm: it finds no file.
+        local holder = braces == 0 and module:match("[^.]+$") or nil
+        if holder ~= nil then
+            for rest in text:gmatch("[^%w_.:]" .. holder .. "%.([%a_][%w_.]*)") do
+                local reached = module
+                for part in rest:gmatch("([%w_]+)%.") do
+                    reached = reached .. "." .. part
+                    add(reached)
+                end
+            end
+            for rest in text:gmatch("= " .. holder .. "%.([%w_.]*[%w_])") do
+                add(module .. "." .. rest)
+            end
+        end
+    end
+    for path in lines:gmatch("\nexport%s+([%w_%.]+)%.{") do
+        add(path)
+    end
+    for name in text:gmatch("require%s*%(?%s*[\"']([%w_%.]+)[\"']") do
+        add(name)
+    end
+
+    return names
+end
+
+--- The module that local `name` of `text` holds, bound by an `import` or by a
+--- `const` that requires it, or nil when it holds none.
+export function boundTo(text: string, name: string): string?
+    local lines = "\n" .. text .. "\n"
+    for path in lines:gmatch("\nimport%s+([%w_%.]+)[^\n]*") do
+        if path == name or path:sub(-#name - 1) == "." .. name then
+            return path
+        end
+    end
+
+    return lines:match("\nconst " .. name .. " = require%(\"([%w_.]+)\"%)")
+end
+
+--- The module `text` takes the type `name` from by an import's braces, or nil.
+export function declaring(text: string, name: string): string?
+    for path, selected in ("\n" .. text):gmatch("\nimport%s+([%w_%.]+)%.(%b{})") do
+        for taken in selected:gmatch("[%w_]+") do
+            if taken == name then
+                return path
+            end
+        end
+    end
+
+    return nil
+end

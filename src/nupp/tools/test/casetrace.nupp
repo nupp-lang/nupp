@@ -3,10 +3,9 @@ What a run can record of its cases beside their results: which case started each
 `nupp build` (NUPP_BUILD_TRACE_DIR) and the compiler work each case does
 (NUPP_TEST_WORKTRACE), to find work that is repeated.
 ]]
-
-const host = require("nupp.tools.test.host")
-const json = require("nupp.tools.test.json")
-const tempnames = require("nupp.tools.test.tempnames")
+import nupp.tools.test.host
+import nupp.tools.test.json
+import nupp.tools.test.tempnames
 
 const CASE = "NUPP_BUILD_TRACE_CASE"
 

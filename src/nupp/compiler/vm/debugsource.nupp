@@ -1,9 +1,8 @@
 -- What a debug image says of its source that the graphs don't
 -- (nupp.compiler.vm.debugsections): where each variable is in scope, and the
 -- records and structs a module declares.
-
-local cst = require("nupp.compiler.syntax.cst")
-local variablerows = require("nupp.compiler.vm.variablerows")
+import nupp.compiler.syntax.cst
+import nupp.compiler.vm.variablerows
 
 --- The places something in source starts and ends at.
 export type Extent = {

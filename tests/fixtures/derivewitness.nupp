@@ -1,6 +1,6 @@
-const derive2 = require("types.derive")
+import tests.fixtures.derivewitness
 
-const derivewitness = require("tests.fixtures.derivewitness")
+const derive2 = require("types.derive")
 
 @annotation(targets = {"field", "record"})
 export record inspectWitness

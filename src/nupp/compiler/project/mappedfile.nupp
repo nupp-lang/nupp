@@ -11,11 +11,10 @@ A mapping keeps what it mapped when the file is replaced by a rename. A file
 that is truncated in place faults its readers, so only files written beside
 themselves and renamed (`nupp.compiler.project.store`) are opened here.
 ]]
-
-local fs = require("nupp.compiler.fs")
-local span = require("bytes.span")
-local storage = require("nupp.runtime.storage")
-local metatable = require("nupp.internal.metatable")
+import nupp.compiler.fs
+import bytes.span
+import nupp.runtime.storage
+import nupp.internal.metatable
 
 cdef function nupp_core_map_file(path: string): voidptr?
 cdef function nupp_core_unmap_file(takes mapping: voidptr): int32

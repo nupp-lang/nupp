@@ -2,8 +2,8 @@
 -- (specs/design/planning/rewrite-core/incremental-compiler.md), a case or more
 -- for each of its sections, read from the programs the compiler accepts and
 -- from the query sources incremental core adds.
-local test = require("assert")
-local conformance = require("tests.helpers.conformance")
+import tests.helpers.conformance
+import assert
 
 local INCREMENTAL = {pending = "incremental-core"}
 
@@ -81,7 +81,7 @@ conformance.case(
 )
 
 conformance.case("incremental-compiler#language-rules", "inference stays inside a private function", function(): nil
-    test.eq(
+    assert.eq(
         conformance.run("local function twice(text: string)\n    return text .. text\nend\nreturn twice(\"ab\")\n"),
         "abab"
     )

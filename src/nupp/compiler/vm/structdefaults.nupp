@@ -1,4 +1,8 @@
-local lexer = require("nupp.compiler.syntax.lexer")
+import nupp.compiler.syntax.lexer
+import nupp.compiler.syntax.cst
+import nupp.compiler.vm.outsidedefaults
+import nupp.compiler.syntax.outsidemembers
+import nupp.internal.metatable
 
 -- A struct's instance on the core is its bytes, with no name a field is
 -- found by when the program runs. An interface's default method reads its
@@ -19,10 +23,6 @@ local lexer = require("nupp.compiler.syntax.lexer")
 -- A default written outside its interface's block reads the locals above it. The copy
 -- for a struct above it is a statement of its own after the default, as if written
 -- `function Struct.method(self)` there.
-local cst = require("nupp.compiler.syntax.cst")
-local outsidedefaults = require("nupp.compiler.vm.outsidedefaults")
-local outsidemembers = require("nupp.compiler.syntax.outsidemembers")
-local metatable = require("nupp.internal.metatable")
 
 -- Every node and token of `root`'s tree, into `into`.
 local function collect(root: any, into: {[any]: boolean}): nil

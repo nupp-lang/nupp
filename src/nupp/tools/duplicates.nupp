@@ -1,8 +1,7 @@
 --[[ Finds repeated statement sequences without checking or executing a project. ]]
-
-const {lineAndColumn} = require("nupp.compiler.diagnosticsource")
-local parser = require("nupp.compiler.syntax.parser")
-local cst = require("nupp.compiler.syntax.cst")
+import nupp.compiler.syntax.parser
+import nupp.compiler.syntax.cst
+import nupp.compiler.diagnosticsource
 
 local function resolveOptions(given: any): (any, string?)
     if given == nil then
@@ -258,7 +257,7 @@ export function scan(sources: {any}, given: any, checkpoint: any): any
     local function diagnostic(file, message, detail, text)
         local position: any = nil
         if detail then
-            local line, column = lineAndColumn(text, detail.span.offset)
+            local line, column = diagnosticsource.lineAndColumn(text, detail.span.offset)
             position = {line = line, column = column, offset = detail.span.offset}
         end
         report.diagnostics[

@@ -3,8 +3,8 @@
 -- not carry (catalog-instance-inherits): the default is the one the
 -- instance's require answers for that module, the program's own module or
 -- a stand-in for it.
-const luaload = require("nupp.runtime.luaload")
-const shapes = require("nupp.core.cataloginstanceshapes")
+import nupp.runtime.luaload
+import nupp.core.cataloginstanceshapes
 
 const path = (os.getenv("NUPP_GUEST_TEMP") or "/tmp") .. "/catalog-instance-inherits.chunk"
 
@@ -22,7 +22,7 @@ local function environment(module: any): table
 end
 
 local score: integer = 0
-local real: any = luaload.instance(path, environment(shapes))
+local real: any = luaload.instance(path, environment(cataloginstanceshapes))
 if real.describe(3) == "area 9" then
     score = score + 1
 end

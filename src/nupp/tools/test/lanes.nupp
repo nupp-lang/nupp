@@ -6,10 +6,9 @@ the modules its suites load. Looking at a suite's source as well as a short list
 makes the safe choice the default when a new suite reaches a process-wide
 facility.
 ]]
-
-const fs = require("nupp.compiler.fs")
-const {type Lane as LaneName} = require("nupp.tools.test.options")
-const {type Suite as SuiteFile} = require("nupp.tools.test.suites")
+import nupp.compiler.fs
+import nupp.tools.test.options.{Lane}
+import nupp.tools.test.suites.{Suite}
 
 -- Suites that need a process of their own, for state the scan below cannot see.
 const PROCESS_ISOLATED: {[string]: boolean} = {
@@ -190,7 +189,7 @@ const SHELL_CALLS: {
 
 local sources: {[string]: string} = {}
 
-local function sourceOf(root: string, suite: SuiteFile): string?
+local function sourceOf(root: string, suite: Suite): string?
     local cached = sources[suite.path]
     if cached ~= nil then
         return cached
@@ -214,7 +213,7 @@ local function containsAny(source: string, calls: {string}): boolean
 end
 
 --- The lane a suite named `name` whose text is `source` runs in.
-export function classify(name: string, source: string?): LaneName
+export function classify(name: string, source: string?): Lane
     if source == nil or PROCESS_ISOLATED[name] or containsAny(source, PROCESS_CALLS) then
         return "isolated"
     elseif SHELLING[name] or containsAny(source, SHELL_CALLS) then
@@ -225,6 +224,6 @@ export function classify(name: string, source: string?): LaneName
 end
 
 --- The lane `suite`, a file below `root`, runs in.
-export function of(root: string, suite: SuiteFile): LaneName
+export function of(root: string, suite: Suite): Lane
     return classify(suite.name, sourceOf(root, suite))
 end

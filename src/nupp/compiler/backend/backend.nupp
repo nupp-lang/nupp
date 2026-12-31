@@ -3,9 +3,8 @@ What the compiler knows of one processor. Code past the machine IR
 (nupp.compiler.backend.ir) reaches a processor through its record, and the
 records a build includes are in nupp.compiler.backend.list.
 ]]
-
-const allocate = require("nupp.compiler.backend.allocate")
-const ir = require("nupp.compiler.backend.ir")
+import nupp.compiler.backend.allocate
+import nupp.compiler.backend.ir
 
 --- What a compile chooses for itself.
 export type Options = {

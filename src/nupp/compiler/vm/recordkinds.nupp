@@ -1,4 +1,5 @@
-local signatures = require("nupp.compiler.vm.graphsignatures")
+import nupp.compiler.vm.graphsignatures
+
 local numeric = {int64 = true, uint64 = true, num = true, number = true, integer = true}
 local arithmetic = {Add = true, Sub = true, Mul = true, Mod = true}
 local comparison = {Not = true, Lt = true, Le = true, Eq = true}
@@ -76,7 +77,7 @@ export function infer(g: any, reads: {[integer]: string}?): {[integer]: string}
                 learn(dst, "unknown")
             end
         end
-        local offset = signatures.resultOffset(block.term)
+        local offset = graphsignatures.resultOffset(block.term)
         for _, edge in ipairs(block.term.edges) do
             local params = g.blocks[edge.target].params
             for i = 1, offset do

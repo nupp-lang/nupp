@@ -1,5 +1,6 @@
+import routes
+
 local queues = require("queue")
-local routes = require("routes")
 
 local seed: integer = 3
 

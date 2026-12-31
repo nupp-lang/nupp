@@ -16,48 +16,47 @@ See [bytes.md](docs/learn/runtime/data/bytes.md) for ownership, spans, and copie
 ]]
 
 --- @namespace table.Array
+import nupp.array
 
-local current = require("nupp.array")
-
-local layouts = require("nupp.array.internal.layout")
+import nupp.array.internal.layout
 
 --- Identifies array values accepted by the affine cleanup.
-export type Token = current.ArrayToken
+export type Token = array.ArrayToken
 
-export type Scalar<T> = current.Scalar<T>
-export type Layout = layouts.Layout
-export type FieldLayout = layouts.FieldLayout
-export type SegmentLayout = layouts.SegmentLayout
-export type InstanceLayout = layouts.InstanceLayout
+export type Scalar<T> = array.Scalar<T>
+export type Layout = layout.Layout
+export type FieldLayout = layout.FieldLayout
+export type SegmentLayout = layout.SegmentLayout
+export type InstanceLayout = layout.InstanceLayout
 
 --- Allocates zeroed managed storage with the struct value's layout.
-export const newarray = current.newarray
+export const newarray = array.newarray
 
 --- Allocates zeroed managed storage for a scalar representation witness.
-export const scalar = current.scalar
+export const scalar = array.scalar
 
 --- Allocates a zeroed managed byte array.
-export const bytes: function(count: integer): current.Array<uint8> = current.bytes
+export const bytes: function(count: integer): array.Array<uint8> = array.bytes
 
 --- Allocates owned storage for a C element type.
 ---
 --- The default layout is `"packed"`; `"columnar"` stores a struct's fields in
 --- separate columns. The result carries `destroy` as its affine cleanup.
-export const alloc = current.alloc
+export const alloc = array.alloc
 
 --- Consumes the array and drops any owned allocation.
-export const destroy = current.destroyarray
+export const destroy = array.destroyarray
 
 --- Reflects the columnar layout of a reified struct without allocating storage.
-export const layoutof = current.layoutof
+export const layoutof = array.layoutof
 
-export const uint8 = current.uint8
-export const int8 = current.int8
-export const uint16 = current.uint16
-export const int16 = current.int16
-export const uint32 = current.uint32
-export const int32 = current.int32
-export const uint64 = current.uint64
-export const int64 = current.int64
-export const float = current.float
-export const number = current.number
+export const uint8 = array.uint8
+export const int8 = array.int8
+export const uint16 = array.uint16
+export const int16 = array.int16
+export const uint32 = array.uint32
+export const int32 = array.int32
+export const uint64 = array.uint64
+export const int64 = array.int64
+export const float = array.float
+export const number = array.number

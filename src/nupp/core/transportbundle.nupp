@@ -1,3 +1,5 @@
+import nupp.compiler.vm.coreartifact
+
 const MAGIC = "NUPPCORE"
 const WORD_BYTES = 8
 const HEADER_BYTES = #MAGIC + 8 * WORD_BYTES
@@ -115,7 +117,7 @@ export function promoteBootstrap(bundle: string): string
         "invalid bootstrap bundle extent"
     )
     local data = bundle:sub(HEADER_BYTES + codeBytes + 1, HEADER_BYTES + codeBytes + dataBytes)
-    local fields = assert(require("nupp.compiler.vm.coreartifact").fields.Descriptor)
+    local fields = assert(coreartifact.fields.Descriptor)
     local descriptorBytes = #fields * WORD_BYTES
     assert(#data >= descriptorBytes, "truncated bootstrap catalog")
     local descriptor: {[string]: integer} = {}

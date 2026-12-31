@@ -3,13 +3,12 @@ How each function of a whole program is typed: its facts, which decide its typed
 and which versions of its modules' generics the program keeps
 (specs/todo/compiler/core-interpreter.md).
 ]]
-
-const {type Facts, type Typing} = require("nupp.compiler.vm.functiontyping")
-const {type Plan} = require("nupp.compiler.vm.genericversions")
-const functiontyping = require("nupp.compiler.vm.functiontyping")
-const typedentries = require("nupp.compiler.vm.typedentries")
-const genericversions = require("nupp.compiler.vm.genericversions")
-const definitionkeys = require("nupp.compiler.vm.definitionkeys")
+import nupp.compiler.vm.functiontyping
+import nupp.compiler.vm.typedentries
+import nupp.compiler.vm.genericversions
+import nupp.compiler.vm.definitionkeys
+import nupp.compiler.vm.functiontyping.{Facts, Typing}
+import nupp.compiler.vm.genericversions.{Plan}
 
 -- A version of a generic a program may keep: its name in the program, the place of its
 -- generic among the program's functions, from 1, its facts, and its id once it is kept.

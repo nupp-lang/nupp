@@ -1,6 +1,6 @@
 -- A type and its restore policy, for snapshotrecordtest, which loads this module only
 -- through a policy's name.
-local snapshot = require("nupp.snapshot")
+import nupp.snapshot
 
 export record Late
     name: string

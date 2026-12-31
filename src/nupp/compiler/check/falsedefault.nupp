@@ -23,12 +23,11 @@ Candidates are registered as the walk infers each operator, while the statement'
 `@allow` is still in scope, and judged at the end of the file, once the walk over
 the whole tree has said which expressions are conditions.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local state = require("nupp.compiler.check.state")
-local T = require("nupp.compiler.types")
-local narrowing = require("nupp.compiler.types.narrowing")
-local relations = require("nupp.compiler.types.relations")
+import nupp.compiler.syntax.cst
+import nupp.compiler.check.state
+import nupp.compiler.types.narrowing
+import nupp.compiler.types.relations
+import nupp.compiler.types
 
 const LINT = "false-default"
 
@@ -37,26 +36,26 @@ export type Ops = {
     @readonly sweep: function(any)
 }
 
-local FALSE_T = T.literal(false, T.boolean)
+local FALSE_T = types.literal(false, types.boolean)
 
 -- Whether a value of `t` may be `false`. `any` says nothing either way, so it is not
 -- reported: the lint is about what the types prove.
 local function mayBeFalse(t: any): boolean
-    return t ~= nil and t ~= T.any and relations.isA(FALSE_T, t)
+    return t ~= nil and t ~= types.any and relations.isA(FALSE_T, t)
 end
 
 local function mayBeNil(t: any): boolean
-    return t ~= nil and (t == T.nil_ or t.tag == "union" and t.hasNil == true)
+    return t ~= nil and (t == types.nil_ or t.tag == "union" and t.hasNil == true)
 end
 
 -- Whether `t` is known to be truthy, so `x or d` can never produce a falsy value.
 local function alwaysTruthy(t: any): boolean
-    if t == nil or t == T.any then
+    if t == nil or t == types.any then
         return false
     end
     local _, falsy = narrowing.truthiness(t)
 
-    return falsy == nil or falsy == T.never
+    return falsy == nil or falsy == types.never
 end
 
 local function isOperator(node: any, op: string): boolean

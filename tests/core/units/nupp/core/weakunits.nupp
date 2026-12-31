@@ -6,17 +6,17 @@
 -- (permanently old) weak table across minor and full collections; and a
 -- storage view as a weak value. Each check is one bit of the answer, plus
 -- a billion for every disagreement the reachability oracle reports.
-const native = require("nupp.runtime.vm.intrinsics")
-const arena = require("nupp.runtime.vm.arena")
-const heap = require("nupp.runtime.vm.heap")
-const collector = require("nupp.runtime.vm.collector")
-const values = require("nupp.runtime.vm.values")
-const weak = require("nupp.runtime.vm.gcweak")
-const final = require("nupp.runtime.vm.gcfinal")
-const tables = require("nupp.runtime.core.coretables")
-const corestorage = require("nupp.runtime.core.corestorage")
-const backing = require("nupp.runtime.vm.backing")
-const common = require("nupp.runtime.core.storage")
+import nupp.runtime.vm.arena
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.collector
+import nupp.runtime.vm.values
+import nupp.runtime.core.corestorage
+import nupp.runtime.vm.backing
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.vm.gcweak
+import nupp.runtime.vm.gcfinal
+import nupp.runtime.core.coretables
+import nupp.runtime.core
 
 const WRONG: uint64 = 1000000000ULL
 const ARENA_BYTES: uint64 = 67108864ULL
@@ -31,7 +31,7 @@ local function node(h: heap.Heap*, slots: uint64): uint64
         o.auxLen = slots
         local i: uint64 = 0ULL
         while i < slots do
-            native.store64(native.pointer(o.auxPtr), native.index(i * 8ULL), values.NIL)
+            intrinsics.store64(intrinsics.pointer(o.auxPtr), intrinsics.index(i * 8ULL), values.NIL)
             i = i + 1ULL
         end
         collector.initialized(h, o)
@@ -45,7 +45,7 @@ local function link(h: heap.Heap*, parent: uint64, slot: uint64, child: uint64):
     @unsafe do
         local o = heap.objectHeader(parent)
         collector.barrier(h, o, child)
-        native.store64(native.pointer(o.auxPtr), native.index(slot * 8ULL), child)
+        intrinsics.store64(intrinsics.pointer(o.auxPtr), intrinsics.index(slot * 8ULL), child)
     end
 end
 
@@ -56,10 +56,10 @@ local function rootsIn(borrows a: arena.Arena*, h: heap.Heap*, words: uint64): u
         if raw == nil then
             error("weak units: no room for the roots")
         end
-        local base = native.address(raw)
+        local base = intrinsics.address(raw)
         local i: uint64 = 0ULL
         while i < words do
-            native.store64(native.pointer(base + i * 8ULL), 0, values.NIL)
+            intrinsics.store64(intrinsics.pointer(base + i * 8ULL), 0, values.NIL)
             i = i + 1ULL
         end
         collector.register(h, base, words)
@@ -69,11 +69,11 @@ local function rootsIn(borrows a: arena.Arena*, h: heap.Heap*, words: uint64): u
 end
 
 local function setRoot(base: uint64, i: uint64, value: uint64): nil
-    native.store64(native.pointer(base + i * 8ULL), 0, value)
+    intrinsics.store64(intrinsics.pointer(base + i * 8ULL), 0, value)
 end
 
 local function getRoot(base: uint64, i: uint64): uint64
-    return native.load64(native.pointer(base + i * 8ULL), 0)
+    return intrinsics.load64(intrinsics.pointer(base + i * 8ULL), 0)
 end
 
 local function alive(h: heap.Heap*, value: uint64): boolean
@@ -113,21 +113,21 @@ end
 
 -- A weak table of `mode`, as setmetatable leaves one.
 local function weaktable(h: heap.Heap*, mode: uint64): uint64
-    local t = tables.create(h)
-    @unsafe collector.weakmode(h, native.pointer(t) as heap.Header*, mode)
+    local t = coretables.create(h)
+    @unsafe collector.weakmode(h, intrinsics.pointer(t) as heap.Header*, mode)
 
     return values.TAG_OBJ | t
 end
 
 local function minor(h: heap.Heap*): uint64
     collector.minorcycle(h)
-    tables.drain(h)
+    coretables.drain(h)
     return collector.checkOracle(h, false)
 end
 
 local function full(h: heap.Heap*): uint64
     collector.fullCycle(h)
-    tables.drain(h)
+    coretables.drain(h)
     return collector.checkOracle(h, true)
 end
 
@@ -146,24 +146,24 @@ export function ephemerons(length: uint64): uint64
             h.generational = collector.GENERATIONAL
             h.automatic = false
             local roots = rootsIn(a, h, 3ULL)
-            local t = weaktable(h, weak.WEAK_KEYS)
+            local t = weaktable(h, gcweak.WEAK_KEYS)
             setRoot(roots, 0ULL, t)
             -- The keys, held while the chain is made.
             local keys = weaktable(h, 0ULL)
             setRoot(roots, 1ULL, keys)
             local i: uint64 = 1ULL
             while i <= length + 1ULL do
-                tables.set(h, keys & values.PAYLOAD, int(i), node(h, 1ULL))
+                coretables.set(h, keys & values.PAYLOAD, int(i), node(h, 1ULL))
                 i = i + 1ULL
             end
             i = length
             while i >= 1ULL do
                 local value = node(h, 1ULL)
-                link(h, value, 0ULL, tables.get(keys & values.PAYLOAD, int(i + 1ULL)))
-                tables.set(h, t & values.PAYLOAD, tables.get(keys & values.PAYLOAD, int(i)), value)
+                link(h, value, 0ULL, coretables.get(keys & values.PAYLOAD, int(i + 1ULL)))
+                coretables.set(h, t & values.PAYLOAD, coretables.get(keys & values.PAYLOAD, int(i)), value)
                 i = i - 1ULL
             end
-            setRoot(roots, 2ULL, tables.get(keys & values.PAYLOAD, int(1ULL)))
+            setRoot(roots, 2ULL, coretables.get(keys & values.PAYLOAD, int(1ULL)))
             local first = getRoot(roots, 2ULL)
             setRoot(roots, 1ULL, values.NIL)
             local wrong = full(h) + minor(h) + full(h)
@@ -174,20 +174,20 @@ export function ephemerons(length: uint64): uint64
                 if alive(h, key) then
                     living = living + 1ULL
                 end
-                local value = tables.get(t & values.PAYLOAD, key)
+                local value = coretables.get(t & values.PAYLOAD, key)
                 key = values.NIL
                 if value ~= values.NIL then
                     entries = entries + 1ULL
-                    key = native.load64(native.pointer(heap.objectHeader(value).auxPtr), 0)
+                    key = intrinsics.load64(intrinsics.pointer(heap.objectHeader(value).auxPtr), 0)
                 end
             end
             setRoot(roots, 2ULL, values.NIL)
             wrong = wrong + full(h)
             local after: uint64 = 0ULL
-            local cursor = tables.nextKey(t & values.PAYLOAD, values.NIL)
+            local cursor = coretables.nextKey(t & values.PAYLOAD, values.NIL)
             while cursor ~= values.NIL do
                 after = after + 1ULL
-                cursor = tables.nextKey(t & values.PAYLOAD, cursor)
+                cursor = coretables.nextKey(t & values.PAYLOAD, cursor)
             end
             answer = bit(
                 living == length + 1ULL,
@@ -218,24 +218,24 @@ export function resurrection(minors: uint64): uint64
             h.generational = collector.GENERATIONAL
             h.automatic = false
             local roots = rootsIn(a, h, 6ULL)
-            local wv = weaktable(h, weak.WEAK_VALUES)
-            local wk = weaktable(h, weak.WEAK_KEYS)
+            local wv = weaktable(h, gcweak.WEAK_VALUES)
+            local wk = weaktable(h, gcweak.WEAK_KEYS)
             setRoot(roots, 0ULL, wv)
             setRoot(roots, 1ULL, wk)
             local i: uint64 = 0ULL
             while i < 3ULL do
-                local t = values.TAG_OBJ | tables.create(h)
+                local t = values.TAG_OBJ | coretables.create(h)
                 setRoot(roots, 2ULL + i, t)
-                final.mark(h, heap.objectHeader(t))
+                gcfinal.mark(h, heap.objectHeader(t))
                 i = i + 1ULL
             end
             local last = getRoot(roots, 4ULL)
             local child = node(h, 1ULL)
-            tables.set(h, last & values.PAYLOAD, int(1ULL), child)
-            tables.set(h, wv & values.PAYLOAD, int(1ULL), last)
+            coretables.set(h, last & values.PAYLOAD, int(1ULL), child)
+            coretables.set(h, wv & values.PAYLOAD, int(1ULL), last)
             local kept = node(h, 1ULL)
             setRoot(roots, 5ULL, kept)
-            tables.set(h, wk & values.PAYLOAD, last, kept)
+            coretables.set(h, wk & values.PAYLOAD, last, kept)
             local first = getRoot(roots, 2ULL)
             local middle = getRoot(roots, 3ULL)
             setRoot(roots, 2ULL, values.NIL)
@@ -247,19 +247,20 @@ export function resurrection(minors: uint64): uint64
             else
                 wrong = full(h)
             end
-            local pending = final.count(h)
+            local pending = gcfinal.count(h)
             local living = alive(h, first) and alive(h, middle) and alive(h, last) and alive(h, child)
-            local cleared = tables.get(wv & values.PAYLOAD, int(1ULL)) == values.NIL
-            local keyed = tables.get(wk & values.PAYLOAD, last) == kept
-            local a1 = final.take(h)
-            local a2 = final.take(h)
-            local a3 = final.take(h)
-            local order = a1 == last and a2 == middle and a3 == first and final.take(h) == values.NIL
-            local unmarked = not final.marked(heap.objectHeader(last)) and not final.marked(heap.objectHeader(first))
+            local cleared = coretables.get(wv & values.PAYLOAD, int(1ULL)) == values.NIL
+            local keyed = coretables.get(wk & values.PAYLOAD, last) == kept
+            local a1 = gcfinal.take(h)
+            local a2 = gcfinal.take(h)
+            local a3 = gcfinal.take(h)
+            local order = a1 == last and a2 == middle and a3 == first and gcfinal.take(h) == values.NIL
+            local unmarked = not gcfinal.marked(heap.objectHeader(last))
+                and not gcfinal.marked(heap.objectHeader(first))
             setRoot(roots, 5ULL, values.NIL)
             wrong = wrong + full(h)
             local gone = not alive(h, first) and not alive(h, last) and not alive(h, child)
-            local cursor = tables.nextKey(wk & values.PAYLOAD, values.NIL)
+            local cursor = coretables.nextKey(wk & values.PAYLOAD, values.NIL)
             answer = bit(
                 pending == 3ULL,
                 1ULL
@@ -276,7 +277,7 @@ export function resurrection(minors: uint64): uint64
                 order,
                 16ULL
             ) + bit(
-                unmarked and final.markedcount(h) == 0ULL,
+                unmarked and gcfinal.markedcount(h) == 0ULL,
                 32ULL
             ) + bit(gone and cursor == values.NIL, 64ULL) + wrong * WRONG
             heap.destroy(h)
@@ -301,38 +302,38 @@ export function cardsweak(count: uint64): uint64
             h.generational = collector.GENERATIONAL
             h.automatic = false
             local roots = rootsIn(a, h, 2ULL)
-            local t = values.TAG_OBJ | tables.create(h)
+            local t = values.TAG_OBJ | coretables.create(h)
             setRoot(roots, 0ULL, t)
             local i: uint64 = 1ULL
             while i <= count do
-                tables.set(h, t & values.PAYLOAD, int(i), int(i))
+                coretables.set(h, t & values.PAYLOAD, int(i), int(i))
                 i = i + 1ULL
             end
             local elder = node(h, 1ULL)
             setRoot(roots, 1ULL, elder)
             local wrong = minor(h) + minor(h) + minor(h)
-            tables.set(h, t & values.PAYLOAD, int(1ULL), elder)
+            coretables.set(h, t & values.PAYLOAD, int(1ULL), elder)
             i = 50ULL
             while i <= count do
-                tables.set(h, t & values.PAYLOAD, int(i), node(h, 1ULL))
+                coretables.set(h, t & values.PAYLOAD, int(i), node(h, 1ULL))
                 i = i + 50ULL
             end
             local carded = old(h, t) and flagsOf(t) & heap.F_CARDS ~= 0ULL
-            final.mark(h, heap.objectHeader(t))
-            collector.weakmode(h, heap.objectHeader(t), weak.WEAK_VALUES)
+            gcfinal.mark(h, heap.objectHeader(t))
+            collector.weakmode(h, heap.objectHeader(t), gcweak.WEAK_VALUES)
             local uncarded = flagsOf(t) & heap.F_CARDS == 0ULL and auxOf(t) >> 8ULL == 0ULL
             local remembered = flagsOf(t) & heap.F_TOUCHED ~= 0ULL
-            local kept = auxOf(t) & weak.WEAK_MODES == weak.WEAK_VALUES and final.marked(heap.objectHeader(t))
+            local kept = auxOf(t) & gcweak.WEAK_MODES == gcweak.WEAK_VALUES and gcfinal.marked(heap.objectHeader(t))
             wrong = wrong + minor(h)
             local cleared = true
             i = 50ULL
             while i <= count do
-                if tables.get(t & values.PAYLOAD, int(i)) ~= values.NIL then
+                if coretables.get(t & values.PAYLOAD, int(i)) ~= values.NIL then
                     cleared = false
                 end
                 i = i + 50ULL
             end
-            local elderkept = tables.get(t & values.PAYLOAD, int(1ULL)) == elder
+            local elderkept = coretables.get(t & values.PAYLOAD, int(1ULL)) == elder
             wrong = wrong + full(h)
             answer = bit(
                 carded,
@@ -363,24 +364,24 @@ export function frozenweak(): uint64
             h.generational = collector.GENERATIONAL
             h.automatic = false
             local roots = rootsIn(a, h, 2ULL)
-            local t = weaktable(h, weak.WEAK_KEYS)
+            local t = weaktable(h, gcweak.WEAK_KEYS)
             setRoot(roots, 0ULL, t)
             local held = node(h, 1ULL)
             setRoot(roots, 1ULL, held)
             local loose = node(h, 1ULL)
-            tables.set(h, t & values.PAYLOAD, held, int(1ULL))
-            tables.set(h, t & values.PAYLOAD, loose, int(2ULL))
+            coretables.set(h, t & values.PAYLOAD, held, int(1ULL))
+            coretables.set(h, t & values.PAYLOAD, loose, int(2ULL))
             collector.freeze(h, heap.objectHeader(t))
             local frozen = old(h, t) and flagsOf(t) & heap.F_FROZEN ~= 0ULL
             local wrong = minor(h)
-            local gone = tables.get(t & values.PAYLOAD, loose) == values.NIL and not alive(h, loose)
-            local kept = tables.get(t & values.PAYLOAD, held) == int(1ULL)
+            local gone = coretables.get(t & values.PAYLOAD, loose) == values.NIL and not alive(h, loose)
+            local kept = coretables.get(t & values.PAYLOAD, held) == int(1ULL)
             wrong = wrong + minor(h) + minor(h)
             setRoot(roots, 1ULL, values.NIL)
             wrong = wrong + minor(h) + minor(h)
-            local olderkept = old(h, held) and tables.get(t & values.PAYLOAD, held) == int(1ULL)
+            local olderkept = old(h, held) and coretables.get(t & values.PAYLOAD, held) == int(1ULL)
             wrong = wrong + full(h)
-            local cursor = tables.nextKey(t & values.PAYLOAD, values.NIL)
+            local cursor = coretables.nextKey(t & values.PAYLOAD, values.NIL)
             answer = bit(
                 frozen,
                 1ULL
@@ -409,12 +410,12 @@ export function views(mode: uint64): uint64
             h.generational = collector.GENERATIONAL
             h.automatic = false
             local roots = rootsIn(a, h, 2ULL)
-            local t = weaktable(h, weak.WEAK_VALUES)
-            local keys = weaktable(h, weak.WEAK_KEYS)
+            local t = weaktable(h, gcweak.WEAK_VALUES)
+            local keys = weaktable(h, gcweak.WEAK_KEYS)
             setRoot(roots, 0ULL, t)
             setRoot(roots, 1ULL, keys)
-            local o = collector.allocate(h, heap.KIND_SLICE, native.sizeOf<heap.SliceBody>())
-            local body = native.pointer(native.address(o as voidptr) + heap.HEADER_BYTES) as heap.SliceBody*
+            local o = collector.allocate(h, heap.KIND_SLICE, intrinsics.sizeOf<heap.SliceBody>())
+            local body = intrinsics.pointer(intrinsics.address(o as voidptr) + heap.HEADER_BYTES) as heap.SliceBody*
             body.source = values.NIL
             body.offset = 0
             body.length = 0
@@ -425,16 +426,16 @@ export function views(mode: uint64): uint64
             local loose = corestorage.newstorage(h, corestorage.UINT8, 16ULL)
             local taggedview = values.TAG_OBJ | view
             local taggedloose = values.TAG_OBJ | loose
-            local distinct = (native.pointer(storage) as heap.Header*).kind as uint64 == heap.KIND_CORE_STORAGE
-                and (native.pointer(view) as heap.Header*).kind as uint64 == heap.KIND_CORE_VIEW
+            local distinct = (intrinsics.pointer(storage) as heap.Header*).kind as uint64 == heap.KIND_CORE_STORAGE
+                and (intrinsics.pointer(view) as heap.Header*).kind as uint64 == heap.KIND_CORE_VIEW
                 and heap.KIND_CORE_STORAGE ~= values.KIND_BYTES
                 and heap.KIND_CORE_VIEW ~= values.KIND_SLICE
                 and o.kind as uint64 == values.KIND_SLICE
-            tables.set(h, t & values.PAYLOAD, int(1ULL), slice)
-            tables.set(h, t & values.PAYLOAD, int(2ULL), taggedview)
-            tables.set(h, t & values.PAYLOAD, int(3ULL), taggedloose)
-            tables.set(h, keys & values.PAYLOAD, slice, int(1ULL))
-            tables.set(h, keys & values.PAYLOAD, taggedview, int(2ULL))
+            coretables.set(h, t & values.PAYLOAD, int(1ULL), slice)
+            coretables.set(h, t & values.PAYLOAD, int(2ULL), taggedview)
+            coretables.set(h, t & values.PAYLOAD, int(3ULL), taggedloose)
+            coretables.set(h, keys & values.PAYLOAD, slice, int(1ULL))
+            coretables.set(h, keys & values.PAYLOAD, taggedview, int(2ULL))
             local wrong: uint64 = 0ULL
             if mode & 2ULL ~= 0ULL then
                 wrong = minor(h)
@@ -442,20 +443,20 @@ export function views(mode: uint64): uint64
                 wrong = full(h)
             end
             answer = bit(
-                tables.get(t & values.PAYLOAD, int(1ULL)) == slice
-                and tables.get(keys & values.PAYLOAD, slice) == int(1ULL)
+                coretables.get(t & values.PAYLOAD, int(1ULL)) == slice
+                and coretables.get(keys & values.PAYLOAD, slice) == int(1ULL)
                 and alive(h, slice),
                 1ULL
             ) + bit(
-                tables.get(t & values.PAYLOAD, int(2ULL)) == values.NIL and not alive(h, taggedview),
+                coretables.get(t & values.PAYLOAD, int(2ULL)) == values.NIL and not alive(h, taggedview),
                 2ULL
             ) + bit(
-                tables.get(t & values.PAYLOAD, int(3ULL)) == values.NIL
+                coretables.get(t & values.PAYLOAD, int(3ULL)) == values.NIL
                 and not alive(h, taggedloose)
                 and not alive(h, storage),
                 4ULL
             ) + bit(
-                tables.get(keys & values.PAYLOAD, taggedview) == values.NIL,
+                coretables.get(keys & values.PAYLOAD, taggedview) == values.NIL,
                 8ULL
             ) + bit(distinct, 16ULL) + wrong * WRONG
             heap.destroy(h)
@@ -480,12 +481,13 @@ export function storageowners(minorFirst: uint64): uint64
             local roots = rootsIn(a, h, 1ULL)
             local storage = corestorage.newstorage(h, corestorage.UINT8, 16ULL)
             local base = corestorage.storagebase(storage)
-            native.store8(native.pointer(base), 6, 42ULL)
+            intrinsics.store8(intrinsics.pointer(base), 6, 42ULL)
             local view = corestorage.newview(h, storage, corestorage.UINT8, 4ULL, 8ULL)
             local nested = corestorage.newview(h, view, corestorage.UINT8, 2ULL, 3ULL)
             local held = values.TAG_OBJ | nested
             setRoot(roots, 0ULL, held)
-            local normalized = native.load64(native.pointer(nested + heap.HEADER_BYTES), 0) == values.TAG_OBJ | storage
+            local normalized = intrinsics.load64(intrinsics.pointer(nested + heap.HEADER_BYTES), 0) == values.TAG_OBJ
+                | storage
             local wrong: uint64 = 0ULL
             if minorFirst ~= 0ULL then
                 wrong = minor(h)
@@ -494,7 +496,7 @@ export function storageowners(minorFirst: uint64): uint64
             end
             local kept = alive(h, storage) and alive(h, nested) and not alive(h, view)
             local bytes = corestorage.storagebase(nested) == base + 6ULL
-                and native.word(native.load8(native.pointer(base), 6)) == 42ULL
+                and intrinsics.word(intrinsics.load8(intrinsics.pointer(base), 6)) == 42ULL
                 and corestorage.elementcount(nested) == 3ULL
             wrong = wrong + minor(h) + minor(h)
             local promoted = old(h, storage) and old(h, nested)
@@ -506,8 +508,8 @@ export function storageowners(minorFirst: uint64): uint64
             local retired = not alive(h, storage)
                 and not alive(h, nested)
                 and h.released.count == 1ULL
-                and (native.pointer(storage) as heap.Header*).aux as uint64 == heap.KIND_CORE_STORAGE
-            tables.drain(h)
+                and (intrinsics.pointer(storage) as heap.Header*).aux as uint64 == heap.KIND_CORE_STORAGE
+            coretables.drain(h)
             local drained = h.released.count == 0ULL
             local reused = backing.wordBackingTake(h, 2ULL)
             local returned = reused == base
@@ -551,28 +553,28 @@ export function packedowners(mode: uint64): uint64
             if filled then
                 capacity = 16ULL
             end
-            local packed = tables.createpacked(h, corestorage.UINT8, capacity)
-            local empty = tables.create(h)
+            local packed = coretables.createpacked(h, corestorage.UINT8, capacity)
+            local empty = coretables.create(h)
             setRoot(roots, 0ULL, values.TAG_OBJ | packed)
             setRoot(roots, 1ULL, values.TAG_OBJ | empty)
             local expected = values.NIL
             if filled then
-                tables.set(h, packed, int(1ULL), int(42ULL))
+                coretables.set(h, packed, int(1ULL), int(42ULL))
                 expected = int(42ULL)
             end
-            local o = native.pointer(packed) as heap.Header*
-            local body = native.pointer(packed + heap.HEADER_BYTES) as heap.TableBody*
-            local tail = native.pointer(
-                packed + heap.HEADER_BYTES + native.sizeOf<heap.TableBody>()
+            local o = intrinsics.pointer(packed) as heap.Header*
+            local body = intrinsics.pointer(packed + heap.HEADER_BYTES) as heap.TableBody*
+            local tail = intrinsics.pointer(
+                packed + heap.HEADER_BYTES + intrinsics.sizeOf<heap.TableBody>()
             ) as heap.CoreTableTail*
             local address = tail.storage
-            local descriptor = native.pointer(address) as common.Storage*
+            local descriptor = intrinsics.pointer(address) as core.storage.Storage*
             local base = descriptor.base
             local words = (descriptor.cap + WORD_BYTES - 1ULL) // WORD_BYTES
             if not filled then
-                words = (native.sizeOf<common.Storage>() + WORD_BYTES - 1ULL) // WORD_BYTES
+                words = (intrinsics.sizeOf<core.storage.Storage>() + WORD_BYTES - 1ULL) // WORD_BYTES
             end
-            local isolated = tables.packedkind(packed) == corestorage.UINT8
+            local isolated = coretables.packedkind(packed) == corestorage.UINT8
                 and ((filled and base ~= 0ULL) or (not filled and base == 0ULL))
                 and body.arrayPtr == 0ULL
                 and body.hashPtr == 0ULL
@@ -586,7 +588,7 @@ export function packedowners(mode: uint64): uint64
             end
             local kept = alive(h, packed)
                 and alive(h, empty)
-                and tables.get(packed, int(1ULL)) == expected
+                and coretables.get(packed, int(1ULL)) == expected
                 and descriptor.base == base
             setRoot(roots, 0ULL, values.NIL)
             setRoot(roots, 1ULL, values.NIL)
@@ -594,19 +596,19 @@ export function packedowners(mode: uint64): uint64
             wrong = wrong + collector.checkOracle(h, true)
             local dead = not alive(h, packed) and not alive(h, empty)
             local retired = h.released.count == 1ULL and o.aux as uint64 == heap.KIND_TABLE
-            tables.drain(h)
+            coretables.drain(h)
             local drained = h.released.count == 0ULL
             -- Descriptor and data may use different backing classes. Recover
             -- each allocation through its own size, then prove that a second
             -- drain returns neither block to a live borrower.
-            local descriptorWords = (native.sizeOf<common.Storage>() + WORD_BYTES - 1ULL) // WORD_BYTES
+            local descriptorWords = (intrinsics.sizeOf<core.storage.Storage>() + WORD_BYTES - 1ULL) // WORD_BYTES
             local first = backing.wordBackingTake(h, descriptorWords)
             local second = backing.wordBackingTake(h, words)
             local reused = first == address
             if filled then
                 reused = (first == base and second == address) or (first == address and second == base)
             end
-            tables.drain(h)
+            coretables.drain(h)
             local third = backing.wordBackingTake(h, descriptorWords)
             local fourth = backing.wordBackingTake(h, words)
             local once = first ~= 0ULL

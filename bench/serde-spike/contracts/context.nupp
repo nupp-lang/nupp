@@ -1,19 +1,19 @@
-const util = require("types")
+import serde.json
+import types
+import serde
+import example.richmodel
 
-local contexts = require("serde.codec")
-local model = require("example.richmodel")
-local json = require("serde.json")
-local key = util.Key<model.Model>()
-local member = util.Key<string>()
-local inherited = util.Key<string?>()
-local schema = model.newModel()
+local key = types.Key<richmodel.Model>()
+local member = types.Key<string>()
+local inherited = types.Key<string?>()
+local schema = richmodel.newModel()
 local codec = {}
 local profile = {}
-local builder = contexts.contextbuilder(codec, profile)
+local builder = serde.codec.contextbuilder(codec, profile)
 builder:set(key, schema)
 builder:set(inherited, "parent")
 local root = builder:freeze()
-local childBuilder = contexts.contextbuilder(codec, profile, root)
+local childBuilder = serde.codec.contextbuilder(codec, profile, root)
 childBuilder:set(member, "document")
 childBuilder:set(inherited, nil)
 local child = childBuilder:freeze()
@@ -25,10 +25,10 @@ assert(
         builder:set(member, "mutated")
     end)
 )
-local policy = model.policy(true)
+local policy = richmodel.policy(true)
 local decoded = json.codec(policy)
     :decode(
-        model.binding(schema),
+        richmodel.binding(schema),
         [[{"identifier":"ctx","created":0,"document":{"nested":[null,999999999999999999999]}}]],
         child
     )

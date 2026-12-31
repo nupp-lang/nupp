@@ -14,10 +14,9 @@ by value comes after it.
 
 Only the compiler's tests can declare one (`allow`), until the language takes them.
 ]]
-
-local state = require("nupp.compiler.check.state")
-local T = require("nupp.compiler.types")
-local metatable = require("nupp.internal.metatable")
+import nupp.compiler.check.state
+import nupp.internal.metatable
+import nupp.compiler.types
 
 local allowed = false
 
@@ -54,10 +53,10 @@ const ZERO: {
 local waiting: any = metatable.weak("k")
 
 --- Calls `visit` with each struct a value of `t` holds by value.
-export function eachHeld(t: T.Type?, visit: function(T.Nominal): nil): nil
-    local at: any = t and T.unwrapOwnership(t)
+export function eachHeld(t: types.Type?, visit: function(types.Nominal): nil): nil
+    local at: any = t and types.unwrapOwnership(t)
     while at ~= nil and (at.tag == "const" or at.tag == "genericAlias" or at.tag == "carray") do
-        at = T.unwrapOwnership(at.tag == "const" and at.inner or at.tag == "carray" and at.elem or at.body)
+        at = types.unwrapOwnership(at.tag == "const" and at.inner or at.tag == "carray" and at.elem or at.body)
     end
     if at == nil then
         return
@@ -66,20 +65,20 @@ export function eachHeld(t: T.Type?, visit: function(T.Nominal): nil): nil
             eachHeld(member, visit)
         end
     elseif at.tag == "nominal" and (at.declKind == "struct" or at.byValue) then
-        visit((at.origin or at) as T.Nominal)
+        visit((at.origin or at) as types.Nominal)
     end
 end
 
 -- What keeps field `name` of `n`, of type `t`, out of a struct that holds references,
 -- or nil. Only bytes have a bit width or a fixed array, and copying what owns something
 -- would release it twice.
-local function problemWith(n: T.Nominal, name: string, t: T.Type): string?
+local function problemWith(n: types.Nominal, name: string, t: types.Type): string?
     local definition: any = n.fieldDefs[name]
     if definition ~= nil and definition.bitWidth ~= nil then
         return "has a bit width"
-    elseif T.unwrapOwnership(t).tag == "carray" then
+    elseif types.unwrapOwnership(t).tag == "carray" then
         return "is a fixed array"
-    elseif T.containedOwnershipKind(t) ~= nil then
+    elseif types.containedOwnershipKind(t) ~= nil then
         return "is owned or borrowed"
     end
 
@@ -88,7 +87,7 @@ end
 
 --- Gives struct `n`, which `stat` declares and whose fields are filled, the layout of a
 --- record when one of its fields isn't `reifiable`.
-export function settle(c: state.Checker, stat: any, n: T.Nominal, reifiable: function(T.Type): boolean): nil
+export function settle(c: state.Checker, stat: any, n: types.Nominal, reifiable: function(types.Type): boolean): nil
     local holders = waiting[n]
     waiting[n] = nil
     if not available(c) then
@@ -98,7 +97,7 @@ export function settle(c: state.Checker, stat: any, n: T.Nominal, reifiable: fun
     for _, name in ipairs(n.fieldOrder or {}) do
         local t = n.byname[name]
         references = references or t ~= nil and not reifiable(t)
-        eachHeld(t, function(held: T.Nominal): nil
+        eachHeld(t, function(held: types.Nominal): nil
             if held.awaitingBody then
                 waiting[held] = waiting[held] or {}
                 waiting[held][#waiting[held] + 1] = n.name
@@ -122,7 +121,7 @@ export function settle(c: state.Checker, stat: any, n: T.Nominal, reifiable: fun
         c.diag("NUPP2201", stat.name, ("struct %s holds both a vector and a reference"):format(n.name))
     end
     for _, name in ipairs(n.fieldOrder or {}) do
-        local t: any = n.byname[name] or T.any
+        local t: any = n.byname[name] or types.any
         local problem = problemWith(n, name, t)
         if problem ~= nil then
             c.diag(

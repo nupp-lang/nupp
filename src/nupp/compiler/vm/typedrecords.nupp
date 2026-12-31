@@ -35,15 +35,14 @@ A frame object built in a loop goes in a region the loop closes each pass
 (nupp.compiler.vm.loopregions), or on the collected heap when a pass can see
 one an earlier pass built.
 ]]
-
-const corelibrary = require("nupp.compiler.vm.corelibrary")
-const constructionsites = require("nupp.compiler.vm.constructionsites")
-const loopregions = require("nupp.compiler.vm.loopregions")
-const frametables = require("nupp.compiler.vm.frametables")
-const frameclosures = require("nupp.compiler.vm.frameclosures")
-const framestrings = require("nupp.compiler.vm.framestrings")
-const placement = require("nupp.compiler.placement")
-const slotassignment = require("nupp.compiler.vm.slotassignment")
+import nupp.compiler.vm.corelibrary
+import nupp.compiler.vm.constructionsites
+import nupp.compiler.vm.loopregions
+import nupp.compiler.vm.frametables
+import nupp.compiler.vm.frameclosures
+import nupp.compiler.vm.framestrings
+import nupp.compiler.placement
+import nupp.compiler.vm.slotassignment
 
 --- An object the typed interpreter builds: its record's name and declaration key, the
 --- text that names its fields and where each is (`describe`), the `NEW` opcode and

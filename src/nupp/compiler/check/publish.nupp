@@ -6,13 +6,12 @@ the names it has there. Any other export of a declaration another module made
 gives it a second public name, which is reported. So is a local alias that only
 repeats the name it copies, by the `redundant-alias` lint.
 ]]
-
-local T = require("nupp.compiler.types")
-local cst = require("nupp.compiler.syntax.cst")
-local lexer = require("nupp.compiler.syntax.lexer")
-local lints = require("nupp.compiler.lints")
-local moduleaccess = require("nupp.compiler.check.moduleaccess")
-local state = require("nupp.compiler.check.state")
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.lexer
+import nupp.compiler.lints
+import nupp.compiler.check.moduleaccess
+import nupp.compiler.check.state
+import nupp.compiler.types
 
 local type Token = lexer.Token
 
@@ -60,9 +59,16 @@ end
 
 -- Whether exporting a value of this type copies it, so the copy is a constant of
 -- its own rather than another name for one.
-local function copied(t: T.Type?): boolean
+local function copied(t: types.Type?): boolean
     return t ~= nil
-        and (t.tag == "literal" or t == T.number or t == T.integer or t == T.string or t == T.boolean or t == T.nil_)
+        and (
+            t.tag == "literal"
+            or t == types.number
+            or t == types.integer
+            or t == types.string
+            or t == types.boolean
+            or t == types.nil_
+        )
 end
 
 --- Remembers which exported declaration a `const` or `local` only names.
@@ -125,7 +131,7 @@ local function second(c: state.Checker, at: any, name: string, module: string, m
 end
 
 --- Reports an `export const` that only names another module's declaration.
-export function exportedConstant(c: state.Checker, name: any, value: any, t: T.Type?): nil
+export function exportedConstant(c: state.Checker, name: any, value: any, t: types.Type?): nil
     if not value or copied(t) then
         return
     end

@@ -11,17 +11,15 @@ Nothing is installed or constructed here. This is the shape the walk fills in
 and the passes read, so it says what a field is for rather than what to do with
 it. The walk itself is in nupp.compiler.check.
 ]]
-
-const {type AssociatedLookup} = require("nupp.compiler.types")
-
-local T = require("nupp.compiler.types")
-local cst = require("nupp.compiler.syntax.cst")
-local lexer = require("nupp.compiler.syntax.lexer")
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
-local diagnostic = require("nupp.compiler.diagnostic")
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.lexer
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.diagnostic
+import nupp.compiler.types
+import nupp.compiler.types.{AssociatedLookup}
 
 --- A type, as nupp.compiler.types builds them.
-local type Type = T.Type
+local type Type = types.Type
 
 --- A node of the tree being checked.
 local type Node = cst.Node
@@ -242,9 +240,9 @@ export record Binding
     auditedConsumer: boolean?
 
     --- Flow capability facts, for the binding as a whole and per result.
-    capabilityFacts: T.CapabilityFacts?
+    capabilityFacts: types.CapabilityFacts?
 
-    resultCapabilityFacts: {[integer]: T.CapabilityFacts}?
+    resultCapabilityFacts: {[integer]: types.CapabilityFacts}?
     resourceCapability: any
 
     --- The nominal a hoisted declaration produced before its statement is checked.
@@ -327,7 +325,7 @@ end
 export record Scope
     vars: {[string]: Binding}
     types: {[string]: Type}
-    packTypes: {[string]: T.Pack}
+    packTypes: {[string]: types.Pack}
     typeDefs: {[string]: Definition}
 
     --- Aliases hoisted to the top of the block and not yet resolved.
@@ -484,7 +482,7 @@ export record Checker
     --- not annotated and is therefore not checked.
     retStack: {Type | false}
 
-    retPackStack: {T.Pack | false}
+    retPackStack: {types.Pack | false}
 
     --- The packs each enclosing unannotated function has returned so far, or false
     --- for one whose results are declared and need no inference.
@@ -499,11 +497,11 @@ export record Checker
     --- returning a borrow is permitted there and only there.
     borrowReturnStack: {any}
 
-    varargPackStack: {T.Pack | false}
+    varargPackStack: {types.Pack | false}
 
-    yieldPackStack: {T.Pack | false}
+    yieldPackStack: {types.Pack | false}
 
-    resumePackStack: {T.Pack | false}
+    resumePackStack: {types.Pack | false}
     protocolStack: {any}
 
     --- The affine fields a consuming function still has to discharge.
@@ -717,7 +715,7 @@ export record Checker
     --- The type a name resolves to, or nil.
     lookupType: function(name: string): (Type?, any?)
 
-    lookupPack: function(name: string): (T.Pack?, any)
+    lookupPack: function(name: string): (types.Pack?, any)
 
     --- Records what a token means, for the editor and for go-to-definition.
     markToken: function(tok: lexer.Token?, def: Definition?, t: Type?, kind: string?)
@@ -805,7 +803,7 @@ export record Checker
     --- The complete obligation, loan, anchor, and retention facts carried by a
     --- flow value. This is the checker-wide ownership query; callers should not
     --- reconstruct a partial answer from wrapper tags and side fields.
-    capabilityOf: function(t: Type?, entry: any?): T.Capability
+    capabilityOf: function(t: Type?, entry: any?): types.Capability
 
     --- The entry an ownership fact is recorded on, following a narrowed copy back to
     --- the binding it came from.
@@ -928,7 +926,7 @@ export record Checker
     --- The declaration a `function R.m` / `function R:m` being checked attaches to,
     --- so a type name it cannot resolve can say when the name is one of R's own
     --- parameters, which are in scope only inside R's body.
-    definingOwner: T.Nominal?
+    definingOwner: types.Nominal?
 
     --- The member name that declaration gives the function.
     definingMember: string?
@@ -1003,9 +1001,9 @@ export record Checker
     --- The domain a const binder was written with, or nil for a word that is not one.
     constDomain: function(domainToken: lexer.Token?): string?
 
-    constvarAt: function(tok: lexer.Token, domain: string, role: string): T.ConstVar
+    constvarAt: function(tok: lexer.Token, domain: string, role: string): types.ConstVar
 
-    packvarAt: function(tok: lexer.Token, role: string): T.PackVar
+    packvarAt: function(tok: lexer.Token, role: string): types.PackVar
 
     --- The key a qualified declaration binds under, and the table it attaches to.
     declKey: function(stat: any): string
@@ -1079,7 +1077,7 @@ export record Checker
         paramModes: {string}?,
         destinationFor: (function(index: integer, head: {Type}): Type?)?
     ): any
-    checkPackDiscard: function(pack: T.Pack, first: integer, at: cst.Child?): boolean
+    checkPackDiscard: function(pack: types.Pack, first: integer, at: cst.Child?): boolean
 
     --- Records a `function m.f` or `m.x = v` as a member of the returned module.
     recordModuleField: function(target: Node, t: Type?, constant: boolean?, value: Node?)

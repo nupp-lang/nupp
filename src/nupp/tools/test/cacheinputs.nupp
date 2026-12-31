@@ -422,6 +422,10 @@ local function addSource(keyer: Keyer, into: Gathering, path: string): boolean
         return false
     end
     local complete = facts.complete
+    local listed: {[string]: boolean} = {}
+    for _, name in ipairs(facts.dependencies) do
+        listed[name] = true
+    end
     for _, name in ipairs(facts.dependencies) do
         if into.visited[name] then
             continue
@@ -432,6 +436,12 @@ local function addSource(keyer: Keyer, into: Gathering, path: string): boolean
             continue
         end
         local source = moduleSource(keyer, name)
+        -- A path that goes on from a listed module may name one below it, or only a
+        -- member of it, which that module's own source covers.
+        local holder = name:match("^(.*)%.[^.]+$")
+        if source == nil and holder ~= nil and listed[holder] then
+            continue
+        end
         complete = source ~= nil
             and addArtifact(keyer, into, name)
             and addSource(keyer, into, source as string)

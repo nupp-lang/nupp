@@ -1,8 +1,8 @@
-local json = require("serde.json")
-local fs = require("nupp.compiler.fs")
-local hash = require("nupp.compiler.hash")
-local process = require("nupp.compiler.process")
-local imagemodules = require("nupp.compiler.imagemodules")
+import serde.json
+import nupp.compiler.fs
+import nupp.compiler.hash
+import nupp.compiler.process
+import nupp.compiler.imagemodules
 
 export function fileDigest(path: string): string?
     local text = fs.readFile(path)

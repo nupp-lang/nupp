@@ -13,6 +13,9 @@ same.
 Every object has the same shape. `STAND_INS` are opcodes given builders of their own, one
 for each way a graph may leave its frame to others.
 ]]
+import tests.compiler.checks.passgraphs
+import tests.compiler.checks.passgraphs.{Graph, Random}
+
 local loader: any = require
 local cleanup: any = loader("nupp.core.optimize.cleanup")
 local construct: any = loader("nupp.core.optimize.construct")
@@ -25,9 +28,6 @@ local passes: any = loader("nupp.core.optimize.passes")
 local safepoints: any = loader("nupp.core.optimize.safepoints")
 local staged: any = loader("nupp.core.optimize.builder")
 local values: any = loader("nupp.runtime.vm.values")
-
-const {type Graph, type Random} = require("tests.compiler.checks.passgraphs")
-local graphs = require("tests.compiler.checks.passgraphs")
 
 --- An instruction, as `nupp.core.optimize.construct` takes it.
 export type Instruction = {any}
@@ -532,7 +532,7 @@ export function run(g: Graph, living: any, seed: integer): Noted
         graph = g,
         living = living,
         memory = {},
-        random = graphs.random(seed),
+        random = passgraphs.random(seed),
         heap = {},
         made = 0,
         collected = 0,
@@ -576,7 +576,7 @@ export function run(g: Graph, living: any, seed: integer): Noted
                     local base = held[flat.argument(g, id, 1) as integer]
                     assert(base < HEAP or r.heap[base] ~= nil, name .. " of a freed object")
                 end
-                graphs.advance(g, id, held, highs, r.memory)
+                passgraphs.advance(g, id, held, highs, r.memory)
             end
             id = g.nexts[id]
         end

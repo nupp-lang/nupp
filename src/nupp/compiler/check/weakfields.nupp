@@ -9,11 +9,10 @@ Until storage counts claims, a weak field keeps its object as any other field do
 program that waited for the nil would wait forever, so only the compiler's own modules
 and its tests can write one (`allow`).
 ]]
-
-local state = require("nupp.compiler.check.state")
-local F = require("nupp.compiler.syntax.syntaxfields")
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
-local T = require("nupp.compiler.types")
+import nupp.compiler.check.state
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.syntax.syntaxfields
+import nupp.compiler.types
 
 local allowed = false
 
@@ -23,7 +22,7 @@ export function allow(on: boolean): nil
 end
 
 -- Whether a value of `t` is a reference that other owners can share.
-local function shared(t: T.Type): boolean
+local function shared(t: types.Type): boolean
     if t.tag == "nominal" then
         return t.declKind == "record" and not t.byValue or t.declKind == "interface"
     end
@@ -32,12 +31,12 @@ local function shared(t: T.Type): boolean
 end
 
 -- What keeps `t` from being a weak field's type, or nil when nothing does.
-local function problemWith(t: T.Type): string?
+local function problemWith(t: types.Type): string?
     if t.tag ~= "union" then
         return shared(t) and "can't be nil" or "isn't a shared reference"
     end
     for _, member in ipairs(t.members) do
-        if member ~= T.nil_ and not shared(member) then
+        if member ~= types.nil_ and not shared(member) then
             return "isn't a shared reference"
         end
     end
@@ -47,9 +46,9 @@ end
 
 --- Whether the field `entry` of `stat`, of type `t`, is a weak field that can be one.
 --- Reports a weak field that can't.
-export function declared(c: state.Checker, stat: any, entry: any, t: T.Type): boolean
+export function declared(c: state.Checker, stat: any, entry: any, t: types.Type): boolean
     local view = c.view
-    local weak = F.FieldDecl.weakTok(view, entry)
+    local weak = syntaxfields.FieldDecl.weakTok(view, entry)
     if weak == nil then
         return false
     end
@@ -60,7 +59,7 @@ export function declared(c: state.Checker, stat: any, entry: any, t: T.Type): bo
 
         return false
     end
-    local name = F.FieldDecl.name(view, entry)
+    local name = syntaxfields.FieldDecl.name(view, entry)
     if stat.isAnnotationDefinition or stat.declKind ~= "record" and stat.declKind ~= "struct" then
         c.diag("NUPP2177", weak, "only a record or a struct has weak fields", nil, {
             help = "declare the field `weak` in the record that stores it"
@@ -72,15 +71,15 @@ export function declared(c: state.Checker, stat: any, entry: any, t: T.Type): bo
     if problem == nil then
         return true
     end
-    local written = F.FieldDecl.type(view, entry)
+    local written = syntaxfields.FieldDecl.type(view, entry)
     local fixes: {any}? = nil
-    if problem == "can't be nil" and written ~= nil and F.Tname.is(view, written) then
-        local base = F.Tname.base(view, written)
+    if problem == "can't be nil" and written ~= nil and syntaxfields.Tname.is(view, written) then
+        local base = syntaxfields.Tname.base(view, written)
         if #syntaxview.items(view, written) == 1 then
             fixes = {c.edits.fix("make the field optional", c.edits.replaceToken(base, base.text .. "?"))}
         end
     end
-    c.diag("NUPP2177", name, ("weak field %q: %s %s"):format(name.text, T.tostring(t), problem), fixes, {
+    c.diag("NUPP2177", name, ("weak field %q: %s %s"):format(name.text, types.tostring(t), problem), fixes, {
         help = "a weak field reads as nil once its object is gone, so its type is a record, "
         .. "interface, table or function that may be nil"
     })

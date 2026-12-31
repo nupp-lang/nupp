@@ -1,5 +1,5 @@
-local generator = require("nupp.core.librarycallsgen")
+import nupp.core.librarycallsgen
 
 export function source(): string
-    return generator.subject("debugging")
+    return librarycallsgen.subject("debugging")
 end

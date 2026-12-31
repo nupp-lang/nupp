@@ -1,14 +1,17 @@
-const facade = require("nupp.core.catalogmodulesboxes")
-local type Alias = facade.Box
+import nupp.core.catalogmodulesboxes
+
+local type Alias = catalogmodulesboxes.Box
 
 export record Pick
     answer: integer
-    constructor(self, value: Alias)
-        self.answer = 7
-    end
-    constructor(self, value: string)
-        self.answer = 9
-    end
 end
 
-export const Bound = facade.Box
+function Pick.constructor(self, value: Alias)
+    self.answer = 7
+end
+
+function Pick.constructor(self, value: string)
+    self.answer = 9
+end
+
+export const Bound = catalogmodulesboxes.Box

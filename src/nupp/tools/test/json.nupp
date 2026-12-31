@@ -6,12 +6,11 @@ prove something loads lazily, and one that fails part way through such a proof
 leaves it cleared. Taking the codec after the run would lose every other suite's
 result to one misbehaving suite.
 ]]
-
-const native = require("serde.json")
+import serde.json
 
 --- Decodes `text`, raising what is wrong with it.
 export function decode(text: string): any
-    local value, reason = native.decodevalue(text, native.NULL)
+    local value, reason = json.decodevalue(text, json.NULL)
     if reason ~= nil then
         error(reason, 2)
     end
@@ -20,7 +19,7 @@ export function decode(text: string): any
 end
 
 local function pull(text: any, shape: any): any
-    local library: any = native
+    local library: any = json
     local value, reason = library.pull(text, shape, library.NULL)
     if reason ~= nil then
         error(reason, 2)
@@ -30,16 +29,16 @@ local function pull(text: any, shape: any): any
 end
 
 export function encode(value: any): string
-    return native.encodevalue(value)
+    return json.encodevalue(value)
 end
 
 --- `value` marked as an array, so an empty one is written `[]`.
 export function asArray(value: any): any
-    return native.asarray(value)
+    return json.asarray(value)
 end
 
 export function isArray(value: any): boolean
-    return native.isarray(value)
+    return json.isarray(value)
 end
 
 --- The decoded document at `path`, and otherwise why there is none.
@@ -144,7 +143,7 @@ end
 
 --- Makes `require("testjson")` answer the codec under the names suites use.
 export function preload(): nil
-    local library: any = native
+    local library: any = json
     package.preload.testjson = package.preload.testjson or function(): any
         return {
             NULL = library.NULL,

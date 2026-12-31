@@ -1,9 +1,8 @@
 @!internal
-
-local contract = require("bytes.internal.allocatorcontract")
+import bytes.internal.allocatorcontract
 
 local function checkedPointer(
-    exclusive block: contract.Block,
+    exclusive block: allocatorcontract.Block,
     bytes: integer,
     alignment: integer
 ): uint8[?] borrows (block)
@@ -21,7 +20,7 @@ end
 
 -- Array and Buffer retain the Block until no pointer into it is in use.
 export const pointer: function(
-    exclusive block: contract.Block,
+    exclusive block: allocatorcontract.Block,
     bytes: integer,
     alignment: integer
 ): uint8[?] = checkedPointer as any

@@ -1,8 +1,9 @@
 -- Requires itself as it starts, which answers its own export table, published
 -- before its body runs. What it copies out of that table before a function's
 -- statement has run is the function's forwarder.
-const me = require("nupp.core.catalogmodulesmirror")
-local early = me.double
+import nupp.core.catalogmodulesmirror
+
+local early = catalogmodulesmirror.double
 
 export function double(n: integer): integer
     return n * 2
@@ -12,4 +13,4 @@ export function ready(): boolean
     return early(4) == 8
 end
 
-export const same = me
+export const same = catalogmodulesmirror

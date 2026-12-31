@@ -3,13 +3,12 @@ What the lowering to the typed IR (nupp.compiler.ir.lower) has to know of every 
 of a program before it writes one: which of its values are cells that closures share,
 which are packs, how many results it gives, and its signature.
 ]]
-
-const {type Passed, type Signature, type Types} = require("nupp.core.ir.graph")
-const {type Records} = require("nupp.compiler.vm.checkednames")
-const {type Source as Line} = require("nupp.core.ir.unit")
-const graphs = require("nupp.core.ir.graph")
-const records = require("nupp.compiler.ir.records")
-const corelibrary = require("nupp.compiler.vm.corelibrary")
+import nupp.compiler.ir.records
+import nupp.compiler.vm.corelibrary
+import nupp.core.ir.unit
+import nupp.core.ir.graph
+import nupp.core.ir.graph.{Passed, Signature, Types}
+import nupp.compiler.vm.checkednames.{Records}
 
 --- A function to lower.
 export type Source = records.Source
@@ -42,7 +41,7 @@ export record Kinds
 
     --- The lines of the source that operations are from, and the number of each by its
     --- file and line.
-    lines: {Line}
+    lines: {unit.Source}
 
     numbered: {[string]: {[integer]: integer}}
 
@@ -98,8 +97,8 @@ end
 const PACK_OPERANDS: {[integer]: integer} = {[corelibrary.id("PACK_COPY")] = 1, [corelibrary.id("PACK_NAMED")] = 1}
 
 --- The numbers of the types of `all`, for a program whose lines go into `lines`.
-export function kinds(all: Types, lines: {Line}): Kinds
-    local any = graphs.typeOf(all, "any")
+export function kinds(all: Types, lines: {unit.Source}): Kinds
+    local any = graph.typeOf(all, "any")
 
     return Kinds(
         all = all,
@@ -107,16 +106,16 @@ export function kinds(all: Types, lines: {Line}): Kinds
         lines = lines,
         numbered = {},
         any = any,
-        error = graphs.typeOf(all, "error"),
-        pack = graphs.typeOf(all, "pack"),
-        cell = graphs.typeOf(all, "cell", {any}, "own"),
-        string = graphs.typeOf(all, "string"),
-        table = graphs.typeOf(all, "table"),
-        closure = graphs.typeOf(all, "function"),
-        i64 = graphs.typeOf(all, "i64"),
-        f64 = graphs.typeOf(all, "f64"),
-        bool = graphs.typeOf(all, "bool"),
-        none = graphs.typeOf(all, "nil")
+        error = graph.typeOf(all, "error"),
+        pack = graph.typeOf(all, "pack"),
+        cell = graph.typeOf(all, "cell", {any}, "own"),
+        string = graph.typeOf(all, "string"),
+        table = graph.typeOf(all, "table"),
+        closure = graph.typeOf(all, "function"),
+        i64 = graph.typeOf(all, "i64"),
+        f64 = graph.typeOf(all, "f64"),
+        bool = graph.typeOf(all, "bool"),
+        none = graph.typeOf(all, "nil")
     )
 end
 
@@ -162,14 +161,14 @@ export function numberOf(k: Kinds, text: string): integer
         -- and only reading it as a number converts it.
         local either = inner == k.any or inner == k.i64 or inner == k.f64
 
-        return either and k.any or graphs.typeOf(k.all, "optional", {inner})
+        return either and k.any or graph.typeOf(k.all, "optional", {inner})
     elseif text:sub(1, 7) == "record " then
         local shape = records.shapeOf(k.shapes, text)
 
         return shape ~= nil and (shape as records.Shape).type or k.table
     end
 
-    return graphs.typeOf(k.all, NAMES[text] or "any")
+    return graph.typeOf(k.all, NAMES[text] or "any")
 end
 
 --- The type of value `value` of `known`.
@@ -281,7 +280,7 @@ end
 
 --- How a value of type `number` is passed, where one with an owner has mode `mode`.
 export function passed(k: Kinds, number: integer, mode: integer): Passed
-    return {type = number, mode = graphs.plain(k.all, number) and graphs.PLAIN or mode, from = 0}
+    return {type = number, mode = graph.plain(k.all, number) and graph.PLAIN or mode, from = 0}
 end
 
 -- Settles the types of the values of the functions `known`, whose calls `contracts`
@@ -365,14 +364,14 @@ export function of(k: Kinds, sources: {Source}, contracts: {any}, declared: Reco
     settle(k, sources, known, contracts)
     for _, its in pairs(known) do
         for value = 1, its.source.graph.nparams as integer do
-            its.signature.parameters[value] = passed(k, typeOf(k, its, value), graphs.REF)
+            its.signature.parameters[value] = passed(k, typeOf(k, its, value), graph.REF)
         end
         its.packed = its.gives == nil
         if its.packed then
-            its.signature.results[1] = passed(k, k.pack, graphs.OWN)
+            its.signature.results[1] = passed(k, k.pack, graph.OWN)
         end
         for index, text in ipairs(its.gives or {}) do
-            its.signature.results[index] = passed(k, numberOf(k, text), graphs.OWN)
+            its.signature.results[index] = passed(k, numberOf(k, text), graph.OWN)
         end
     end
 

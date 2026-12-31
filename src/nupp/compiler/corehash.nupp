@@ -7,8 +7,7 @@ core over the string's bytes (hashcalls, guesthash). Guest code runs the
 portable XXH64, which emulates 64-bit arithmetic over 32-bit halves, at a few
 kilobytes a second.
 ]]
-
-const hashcalls = require("nupp.runtime.hashcalls")
+import nupp.runtime.hashcalls
 
 --- The same 32 lowercase hex digits as `nupp.compiler.hash.digest`.
 export function digest(input: string): string

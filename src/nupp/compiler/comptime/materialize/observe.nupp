@@ -1,6 +1,5 @@
 -- Materialization facts retained by build records and exposed in bounded JSON form.
-
-local cst = require("nupp.compiler.syntax.cst")
+import nupp.compiler.syntax.cst
 
 local function copyPublic(entry)
     return {

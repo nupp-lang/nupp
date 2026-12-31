@@ -222,6 +222,9 @@ export function plan(source: string, path: string, env: any): (migrate.Plan?, st
 
     walk(result.root, nil)
 
+    -- The names the file declares itself, among the taken ones.
+    local declared: {[string]: boolean} = {}
+
     -- Every other name the file declares or reads from outside itself.
     local previous: any = nil
     for _, token in ipairs(result.tokens) do
@@ -232,6 +235,7 @@ export function plan(source: string, path: string, env: any): (migrate.Plan?, st
         then
             if definition ~= nil and definition.lexical and not ours[definition] then
                 taken[token.text] = true
+                declared[token.text] = true
             end
         end
         previous = token
@@ -279,7 +283,9 @@ export function plan(source: string, path: string, env: any): (migrate.Plan?, st
             return known
         end
         local name = lastPart(module)
-        if not taken[name] then
+        -- The `assert` module is the `assert` every file has, with members: it is
+        -- called the same way, so a file that calls one may import the other.
+        if not taken[name] or module == "assert" and not declared[name] then
             taken[name] = true
             modules[module] = name
             lines[#lines + 1] = "import " .. module

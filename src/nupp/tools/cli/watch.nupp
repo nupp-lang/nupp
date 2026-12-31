@@ -6,8 +6,9 @@ changing at a cooperative poll, and commits a new generation. This is the half
 of that which does not depend on how a patch reaches the running program:
 `nupp.tools.cli.watchcore` supplies the staging step for the native core.
 ]]
-
-local diagnosticMod = require("nupp.compiler.diagnostic")
+import nupp.compiler.fs
+import nupp.compiler.diagnostic
+import nupp.compiler.diagnostics
 
 --- Watching a session's inputs, staging what changed, and publishing it.
 ---
@@ -57,7 +58,6 @@ export type Stage = function(result: any): (Commit?, string?)
 --- changing it, and answers the step that publishes it.
 export function driver(watchSession: any, settle: (function(): nil)?, stage: Stage): Driver
     local stagePatch = stage
-    local fs = require("nupp.compiler.fs")
     local seen: {[string]: any} = {}
 
     local function watchFingerprint(input: any): string
@@ -125,7 +125,7 @@ export function driver(watchSession: any, settle: (function(): nil)?, stage: Sta
                 result = {
                     kind = "restart-required",
                     diagnostics = {
-                        diagnosticMod.about(nil, "NUPP5001", tostring(reason), {
+                        diagnostic.about(nil, "NUPP5001", tostring(reason), {
                             help = "restart the program to apply this structural change"
                         })
                     },
@@ -135,7 +135,7 @@ export function driver(watchSession: any, settle: (function(): nil)?, stage: Sta
         if result.kind == "prepared" then
             pending = result
         elseif result.diagnostics then
-            require("nupp.compiler.diagnostics").report(result.diagnostics)
+            diagnostics.report(result.diagnostics)
             io.stderr:write(("nupp: generation %d remains running\n"):format(watchSession.generation))
         end
         resetInputs()
@@ -153,7 +153,7 @@ export function driver(watchSession: any, settle: (function(): nil)?, stage: Sta
         commit = nil
         local committed, reason = publish()
         if not committed then
-            return {kind = "diagnostics", diagnostics = {diagnosticMod.about(nil, "", tostring(reason))}}
+            return {kind = "diagnostics", diagnostics = {diagnostic.about(nil, "", tostring(reason))}}
         end
         local generation = staged.generation
         reportNotices(watchSession:committed(generation))

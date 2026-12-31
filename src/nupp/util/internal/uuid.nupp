@@ -4,8 +4,7 @@ UUIDs are lowercase, hyphenated strings. Setup selects the canonical UUID servic
 before requiring this module. The built-in default uses the native or browser host.
 Each call checks the retained provider's result before returning it.
 ]]
-
-local provider = require("nupp.runtime.uuidprovider")
+import nupp.runtime.uuidprovider
 
 local function canonical(value: any, version: string): string
     if type(value) ~= "string" or #value ~= 36 then
@@ -30,12 +29,12 @@ end
 --- @return the UUID, hyphenated and lowercase
 --- @raises string when the provider fails or returns a malformed UUID
 export function uuid4(): string
-    return canonical(provider.uuid4(), "4")
+    return canonical(uuidprovider.uuid4(), "4")
 end
 
 --- Generates a time-ordered version 7 UUID.
 --- @return the UUID, hyphenated and lowercase
 --- @raises string when the provider fails or returns a malformed UUID
 export function uuid7(): string
-    return canonical(provider.uuid7(), "7")
+    return canonical(uuidprovider.uuid7(), "7")
 end

@@ -2,28 +2,18 @@
 -- chunk compiler with the typed lowering on (nupp.compiler.vm.coretyping),
 -- loaded and run in this process, where the runtime dispatches the typed
 -- opcodes beside today's.
+import tests.helpers.conformance
+import tests.helpers.typedchunks
+
 local loader: any = require
 local test = require("assert")
-local conformance = require("tests.helpers.conformance")
 local fs: any = loader("nupp.compiler.fs")
 local bytecode: any = loader("nupp.compiler.vm.corebytecode")
-local {
-    compiled,
-    run,
-    runtimeRunsTyped,
-    same,
-    word,
-    HEADER,
-    RECORD_WORDS,
-    typedChunk,
-    typedFunctions,
-    refusedChunk
-} = require("tests.helpers.typedchunks")
 
 local M = {}
 
 function M.recursionOverIntegers(): nil
-    same(
+    typedchunks.same(
         [[
 local function fib(n: integer): integer
     if n < 2 then
@@ -41,7 +31,7 @@ end
 -- A comparison and the branch that reads it run as one jump, whichever edge
 -- falls through, inside a loop's test and with NaN, which no opposite holds for.
 function M.branchesFusedWithTheirTests(): nil
-    same(
+    typedchunks.same(
         [[
 local function floats(a: float64, b: float64): integer
     local bits: integer = 0
@@ -108,7 +98,7 @@ end
 
 -- One body answers typed calls and every way today's calls enter it.
 function M.typedCallsAndTodaysShareABody(): nil
-    same(
+    typedchunks.same(
         [[
 local scale: integer = 3
 local function mixed(name: string, n: integer, other: string, x: float64, m: integer): float64
@@ -145,7 +135,7 @@ return table.concat(
 end
 
 function M.anErrorCrossesTypedCalls(): nil
-    same(
+    typedchunks.same(
         [[
 local function down(n: integer): integer
     if n == 0 then
@@ -166,7 +156,7 @@ end
 -- A call through a function value or an interface method raises what today's call
 -- does, whatever it reaches and whoever catches it.
 function M.callsOfUnknownFunctionsRaiseAsTodays(): nil
-    same(
+    typedchunks.same(
         [[
 local interface Scaled
     scale: function(self, n: int64): int64
@@ -246,7 +236,7 @@ return table.concat({
 end
 
 function M.typedRecursionOverflowsAsTodays(): nil
-    same(
+    typedchunks.same(
         [[
 local function forever(n: integer): integer
     return forever(n + 1) + 1
@@ -262,7 +252,7 @@ return tostring(ok) .. " " .. tostring(tostring(why):match("stack overflow"))
 end
 
 function M.aCoroutineYieldsUnderTypedCalls(): nil
-    same(
+    typedchunks.same(
         [[
 local function pause(n: integer): integer
     local got: any = coroutine.yield(n * 2)
@@ -283,7 +273,7 @@ end
 
 -- What the compiler folds keeps the 32 bits the operation keeps when it runs.
 function M.foldedFixedWidthArithmeticKeepsItsWidth(): nil
-    same(
+    typedchunks.same(
         [[
 local high: uint32 = 4294967290
 local five: uint32 = 5
@@ -302,7 +292,7 @@ return `${folded}/${tostring(folded == run(high, five, top, small))}`
 end
 
 function M.loopsCarryIntegersAndFloats(): nil
-    same(
+    typedchunks.same(
         [[
 local function sum(n: integer): integer
     local total: integer = 0
@@ -355,7 +345,7 @@ return run(]]
 end
 
 function M.aRecordBuiltInALoopNeedsOnePassOfStorage(): nil
-    same(
+    typedchunks.same(
         passes(
             [[
     for i = 1, count do
@@ -371,7 +361,7 @@ function M.aRecordBuiltInALoopNeedsOnePassOfStorage(): nil
 end
 
 function M.recordsInNestedLoopsOutliveTheInnerLoop(): nil
-    same(
+    typedchunks.same(
         passes(
             [[
     for i = 1, count // 3 do
@@ -388,7 +378,7 @@ function M.recordsInNestedLoopsOutliveTheInnerLoop(): nil
 end
 
 function M.everyWayRoundALoopClosesItsRegion(): nil
-    same(
+    typedchunks.same(
         passes(
             [[
     local i: integer = 0
@@ -413,7 +403,7 @@ end
 
 -- A record a loop variable carries round keeps its ordinary table.
 function M.aRecordTheNextPassReadsIsKept(): nil
-    same(
+    typedchunks.same(
         passes(
             [[
     local last = Pair(left = 0, right = 0)
@@ -431,7 +421,7 @@ function M.aRecordTheNextPassReadsIsKept(): nil
 end
 
 function M.loopsStopBeforeTheirCounterWraps(): nil
-    same(
+    typedchunks.same(
         [[
 local function up(from: integer): integer
     local count: integer = 0
@@ -465,7 +455,7 @@ return tostring(up(math.maxinteger - 2)) .. " " .. tostring(down(math.mininteger
 end
 
 function M.integerDivisionRoundsDown(): nil
-    same(
+    typedchunks.same(
         [[
 local function quotients(a: integer, b: integer): string
     return tostring(a // b) .. " " .. tostring(a % b) .. " " .. tostring(-a // b) .. " " .. tostring(-a % b)
@@ -479,7 +469,7 @@ end
 
 function M.aWrongCastRaisesWhereItsResultIsUsed(): nil
     -- Each use of the result checks it, since the signature proves nothing.
-    same(
+    typedchunks.same(
         [[
 local record Point
     x: integer
@@ -536,10 +526,10 @@ return table.concat({
 end
 
 function M.aWrongArgumentRaisesInTheFunctionItReaches(): nil
-    if not runtimeRunsTyped() then
+    if not typedchunks.runtimeRunsTyped() then
         return
     end
-    local ok, value = run(
+    local ok, value = typedchunks.run(
         [[
 local function double(n: integer): integer
     return n * 2
@@ -575,7 +565,7 @@ return {
 end
 
 function M.aCalledNumberIsNamedByItsType(): nil
-    same(
+    typedchunks.same(
         [[
 local call = (5 as any) as function(integer): integer
 local ok, why = pcall(function(): any
@@ -588,7 +578,7 @@ return tostring(ok) .. " " .. tostring(tostring(why):match("attempt.*")) .. " " 
 end
 
 function M.typedValuesReachUntypedCode(): nil
-    same(
+    typedchunks.same(
         [[
 local function label(n: integer): string
     local doubled = n * 2
@@ -604,7 +594,7 @@ return label(21)
 end
 
 function M.integerOverflowTrapsOnlyWhenTyped(): nil
-    if not runtimeRunsTyped() then
+    if not typedchunks.runtimeRunsTyped() then
         return
     end
     local source = [[
@@ -618,9 +608,9 @@ end
 
 return grow(1)
 ]]
-    local ok, value = run(source, false)
+    local ok, value = typedchunks.run(source, false)
     test(ok, value)
-    local typedOk, problem = run(source, true)
+    local typedOk, problem = typedchunks.run(source, true)
     test.eq(typedOk, false)
     test(tostring(problem):find("integer overflow", 1, true) ~= nil, tostring(problem))
 end
@@ -628,7 +618,7 @@ end
 -- A claimed `float64` is one: typed code keeps it in a float register, and today's
 -- interpreter keeps the integer it was. The numbers are equal.
 function M.anIntegerClaimedAsAFloatPrintsAsOne(): nil
-    if not runtimeRunsTyped() then
+    if not typedchunks.runtimeRunsTyped() then
         return
     end
     local source = [[
@@ -638,10 +628,10 @@ end
 
 return tostring(ratio(0)) .. " " .. tostring(ratio(3) - 9)
 ]]
-    local ok, value = run(source, false)
+    local ok, value = typedchunks.run(source, false)
     test(ok, value)
     test.eq(value, "0 -6")
-    local typedOk, typedValue = run(source, true)
+    local typedOk, typedValue = typedchunks.run(source, true)
     test(typedOk, typedValue)
     test.eq(typedValue, "0.0 -6.0")
 end
@@ -649,7 +639,7 @@ end
 -- What the checker takes for a number after the first test of a chain is still nil
 -- where the chain ends early, and no one reads it there.
 function M.aChainOfTestsMayEndOnANil(): nil
-    same(
+    typedchunks.same(
         [==[
 local function digit(text: string): integer
     local byte = text:byte(1)
@@ -721,7 +711,7 @@ end
 -- past the end. It raises only where the program computes with it, not where it is
 -- made, where another test comes first, or before what the program does in between.
 function M.aNumberThatMayBeNilRaisesOnlyWhereItIsUsed(): nil
-    same(
+    typedchunks.same(
         [==[
 local function unused(a: integer, limit: integer, text: string): integer
     local first: integer? = text:byte(1)
@@ -794,7 +784,7 @@ end
 
 -- A function cast to a signature it doesn't have checks each number it is given.
 function M.aWrongNumberThroughACastRaisesWhenTyped(): nil
-    if not runtimeRunsTyped() then
+    if not typedchunks.runtimeRunsTyped() then
         return
     end
     local source = [[
@@ -808,10 +798,10 @@ local ok, problem = pcall(cast, 2.5)
 
 return tostring(whole == 8) .. " " .. tostring(ok) .. " " .. tostring(problem)
 ]]
-    local ok, value = run(source, false)
+    local ok, value = typedchunks.run(source, false)
     test(ok, value)
     test.eq(value, "true true 5.0")
-    local typedOk, typedValue = run(source, true)
+    local typedOk, typedValue = typedchunks.run(source, true)
     test(typedOk, typedValue)
     test.contains(typedValue, "true false ")
     test.contains(typedValue, "number has no integer representation")
@@ -821,7 +811,7 @@ end
 -- or trap. The hash passes the largest integer before it is masked, and `least` does by
 -- each operator, on constants and on values known only as it runs.
 function M.integersWrapInALuaFile(): nil
-    if not runtimeRunsTyped() then
+    if not typedchunks.runtimeRunsTyped() then
         return
     end
     local hash = [[
@@ -849,12 +839,12 @@ end
 return each(math.mininteger, #"x") .. " " .. (math.maxinteger + 1) .. " " .. (-math.mininteger)
 ]]
     for name, source in pairs({hash = hash, least = least}) do
-        local ok, expected = run(source, false, true)
+        local ok, expected = typedchunks.run(source, false, true)
         assert(ok, expected)
-        local typedOk, value = run(source, true, true)
+        local typedOk, value = typedchunks.run(source, true, true)
         assert(typedOk, value)
         test.eq(value, expected, name .. " in a Lua file")
-        local nuppOk, problem = run(source, true)
+        local nuppOk, problem = typedchunks.run(source, true)
         test.eq(nuppOk, false, name .. " in a Nupp file")
         test(tostring(problem):find("integer overflow (uint64 arithmetic wraps)", 1, true) ~= nil, tostring(problem))
     end
@@ -862,7 +852,7 @@ end
 
 -- The error names the way to wrap, which both forms do alike.
 function M.unsignedArithmeticWraps(): nil
-    same(
+    typedchunks.same(
         [[
 local function digest(text: string): string
     local bits: uint64 = 0xcbf29ce484222325ULL
@@ -904,9 +894,9 @@ end
 
 -- Runs `source` both ways, in a Lua file when `lua`, and holds them to one answer.
 local function agrees(source: string, lua: boolean, name: string): nil
-    local ok, expected = run(source, false, lua)
+    local ok, expected = typedchunks.run(source, false, lua)
     assert(ok, name .. " untyped: " .. tostring(expected))
-    local typedOk, value = run(source, true, lua)
+    local typedOk, value = typedchunks.run(source, true, lua)
     assert(typedOk, name .. " typed: " .. tostring(value))
     test.eq(value, expected, name)
 end
@@ -914,7 +904,7 @@ end
 -- Unsigned words made from integers, which typed code holds unboxed. The operands pass
 -- 2^63 and 2^64 under every operator.
 function M.unsignedChainsWrap(): nil
-    if not runtimeRunsTyped() then
+    if not typedchunks.runtimeRunsTyped() then
         return
     end
     local sums, others = {"+", "-", "*"}, {"//", "%", "&", "|", "~"}
@@ -962,7 +952,7 @@ end
 
 -- A Lua file's integers, unboxed because each is a length or made from one.
 function M.integerChainsWrapInALuaFile(): nil
-    if not runtimeRunsTyped() then
+    if not typedchunks.runtimeRunsTyped() then
         return
     end
     local sums, others = {"+", "-", "*"}, {"//", "%", "&", "|", "~"}
@@ -1002,7 +992,7 @@ end
 -- A dynamic value beside an integer may be a float, so neither what `math.max` and
 -- `math.min` answer nor a loop's counter is an integer because the other is.
 function M.aDynamicNumberIsNotTakenForAnInteger(): nil
-    if not runtimeRunsTyped() then
+    if not typedchunks.runtimeRunsTyped() then
         return
     end
     local cases: {
@@ -1026,14 +1016,14 @@ function M.aDynamicNumberIsNotTakenForAnInteger(): nil
     local values = "{big = 2.5, half = 0.5, neg = -1.5, two = 2, three = 3, large = 2.0 ^ 53, list = {1, 2.5}}"
     for _, case in ipairs(cases) do
         for _, typed in ipairs({true, false}) do
-            local luaOk, inLua = run(
+            local luaOk, inLua = typedchunks.run(
                 "local bag = " .. values .. "\nlocal function f() " .. case[1] .. " end\nreturn tostring(f())",
                 typed,
                 true
             )
             test.eq(inLua, case[2], case[1] .. " in a Lua file")
             test.eq(luaOk, true)
-            local nuppOk, inNupp = run(
+            local nuppOk, inNupp = typedchunks.run(
                 "local bag: any = " .. values .. "\nlocal function f(): any " .. case[
                     1
                 ] .. " end\nreturn tostring(f())",
@@ -1048,7 +1038,7 @@ end
 -- The same of a function's own type parameter, unless the call writes it out or a
 -- container the call passes says it.
 function M.aGenericCallOverADynamicNumberIsNotTakenForAnInteger(): nil
-    if not runtimeRunsTyped() then
+    if not typedchunks.runtimeRunsTyped() then
         return
     end
     local head = [[
@@ -1070,7 +1060,10 @@ local function held<T>(list: {T}, other: T): T return list[1] end
     }
     for _, case in ipairs(cases) do
         for _, typed in ipairs({true, false}) do
-            local ok, answer = run(head .. "local function f(): any " .. case[1] .. " end\nreturn tostring(f())", typed)
+            local ok, answer = typedchunks.run(
+                head .. "local function f(): any " .. case[1] .. " end\nreturn tostring(f())",
+                typed
+            )
             test.eq(answer, case[2], case[1])
             test.eq(ok, true)
         end
@@ -1080,7 +1073,7 @@ end
 -- A closure that takes what it captures is called through the table that owns them,
 -- whether or not its own code types a number, and releases them however it ends.
 function M.aClosureThatTakesItsCapturesIsCalledThroughItsOwner(): nil
-    if not runtimeRunsTyped() then
+    if not typedchunks.runtimeRunsTyped() then
         return
     end
     local head = [[
@@ -1150,7 +1143,7 @@ return report(pcall(passed, 4))
     }
     for _, case in ipairs(cases) do
         for _, typed in ipairs({true, false}) do
-            local ok, answer = run(head .. case[1], typed)
+            local ok, answer = typedchunks.run(head .. case[1], typed)
             test.eq(answer, case[2])
             test.eq(ok, true)
         end
@@ -1160,7 +1153,7 @@ end
 -- A value that is no number is refused as it is unboxed, before the operation that
 -- reads it runs, and the error is that operation's.
 function M.aRefusedNumberNamesWhatReadIt(): nil
-    if not runtimeRunsTyped() then
+    if not typedchunks.runtimeRunsTyped() then
         return
     end
     local cases: {
@@ -1190,7 +1183,7 @@ function M.aRefusedNumberNamesWhatReadIt(): nil
                 1
             ] .. "\nend)\nreturn tostring(ok) .. \" \" .. tostring(problem)"
         for _, typed in ipairs({true, false}) do
-            local ok, answer = run(source, typed)
+            local ok, answer = typedchunks.run(source, typed)
             test.eq(ok, true)
             test(tostring(answer):sub(1, 6) == "false ", case[1] .. ": " .. tostring(answer))
             test(tostring(answer):find(case[2], 1, true) ~= nil, case[1] .. ": " .. tostring(answer))
@@ -1201,7 +1194,7 @@ end
 -- Each function's calling convention, as its first instruction gives it: whether typed
 -- calls enter it, then its parameters and result.
 local function conventions(source: string): string
-    local chunk, _, functions = typedChunk(source)
+    local chunk, _, functions = typedchunks.typedChunk(source)
     local out: {string} = {}
     for index, fn in ipairs(functions) do
         local code: integer = fn.code
@@ -1218,7 +1211,7 @@ end
 -- replaces it while a program runs is entered as it was
 -- (nupp.runtime.core.guestreload).
 function M.aDeclarationAloneGivesAFunctionItsEntry(): nil
-    if not runtimeRunsTyped() then
+    if not typedchunks.runtimeRunsTyped() then
         return
     end
     local before = [[
@@ -1243,7 +1236,7 @@ return tostring(answer(3, "x"))
     for _, body in ipairs(bodies) do
         local source = before:format(body[1])
         test.eq(conventions(source), first, body[1])
-        same(source, body[2])
+        typedchunks.same(source, body[2])
     end
     test.eq(
         conventions("local function f(a: any): any\n    return a\nend\n\nreturn f(1)"),
@@ -1253,11 +1246,11 @@ end
 
 -- A typed return checks a result its function held boxed.
 function M.aTypedReturnRefusesWhatIsNoNumber(): nil
-    if not runtimeRunsTyped() then
+    if not typedchunks.runtimeRunsTyped() then
         return
     end
     for _, typed in ipairs({true, false}) do
-        local ok, answer = run(
+        local ok, answer = typedchunks.run(
             [[
 local held: any = nil
 
@@ -1283,7 +1276,7 @@ end
 function M.valuesTypedByTheirVariablesComputeUnboxed(): nil
     -- A table's element read into an integer variable, a loop-carried sum
     -- it feeds, and a value that arrives tagged into a typed loop parameter.
-    same(
+    typedchunks.same(
         [[
 local values: {integer} = {3, 4, 5}
 local sum: integer = 0
@@ -1308,7 +1301,7 @@ function M.elementsReadDirectlyIntoArithmeticAgree(): nil
     -- beside an integer count: their checked kinds follow them through the
     -- build, so the element and the total compute unboxed and the string is
     -- never taken for a number.
-    same(
+    typedchunks.same(
         [[
 local function sum(t: {integer}): integer
     local total: integer = 0
@@ -1337,7 +1330,7 @@ end
 function M.registersSharedByLivenessKeepEachValue(): nil
     -- Values swapped and rotated around a loop: an edge's typed copies read
     -- every register before they write one.
-    same(
+    typedchunks.same(
         [[
 local function rotate(n: integer): integer
     local a: integer, b: integer, c: integer = 1, 2, 3
@@ -1356,7 +1349,7 @@ end
 -- An iterator's last call gives no value after its nil, whatever the later ones are
 -- typed as, so they are unboxed only on the way into the body.
 function M.aLoopUnboxesItsIteratorsNumbersAfterItsTest(): nil
-    same(
+    typedchunks.same(
         [[
 local function counting(limit: integer): function(): (integer?, integer)
     local at: integer = 0
@@ -1384,15 +1377,15 @@ return total(5) * 100 + total(0)
 end
 
 function M.integerDivisionByZeroRaisesWhatUntypedCodeRaises(): nil
-    if not runtimeRunsTyped() then
+    if not typedchunks.runtimeRunsTyped() then
         return
     end
     for _, operator in ipairs({"//", "%"}) do
         local source = (
             "local function divide(a: integer, b: integer): integer\n    return a %s b\nend\n\nreturn divide(1, 0)\n"
         ):format(operator)
-        local typedOk, typedProblem = run(source, true)
-        local untypedOk, untypedProblem = run(source, false)
+        local typedOk, typedProblem = typedchunks.run(source, true)
+        local untypedOk, untypedProblem = typedchunks.run(source, false)
         test.eq(typedOk, false, operator)
         test.eq(untypedOk, false, operator)
         -- Each run names its own chunk; the message after it is the same.
@@ -1404,10 +1397,10 @@ end
 -- window ENTER gives it, a second ENTER, a branch out of the function, and
 -- typed code ENTER does not open.
 function M.alteredTypedFunctionsAreRefused(): nil
-    if not runtimeRunsTyped() then
+    if not typedchunks.runtimeRunsTyped() then
         return
     end
-    local chunk, name, functions = typedChunk(
+    local chunk, name, functions = typedchunks.typedChunk(
         [[
 local function sum(n: integer): integer
     local total: integer = 0
@@ -1428,7 +1421,7 @@ return sum(10)
     end
 
     local function refused(at: integer, replacement: string, why: string): nil
-        refusedChunk(chunk, name, at, replacement, why)
+        typedchunks.refusedChunk(chunk, name, at, replacement, why)
     end
 
     local registers, branches = 0, 0
@@ -1464,10 +1457,10 @@ end
 -- A typed signature, call or return that breaks a rule of admission is
 -- refused before it runs, whatever its handler would have done with it.
 function M.alteredTypedCallsAreRefused(): nil
-    if not runtimeRunsTyped() then
+    if not typedchunks.runtimeRunsTyped() then
         return
     end
-    local chunk, name, functions = typedChunk(
+    local chunk, name, functions = typedchunks.typedChunk(
         [[
 local function mixed(a: integer, b: integer): integer
     if a == 0 then
@@ -1482,7 +1475,7 @@ return mixed(3, 4)
     local ids: any = bytecode.typedIds()
 
     local function refused(at: integer, replacement: string, why: string): nil
-        refusedChunk(chunk, name, at, replacement, why)
+        typedchunks.refusedChunk(chunk, name, at, replacement, why)
     end
 
     local entries, calls, returns = 0, 0, 0
@@ -1508,7 +1501,11 @@ return mixed(3, 4)
                 refused(at + 1, string.char(values - 1), "a call whose results pass the value window")
                 refused(at + 2, string.char(integers - 1), "a call whose integers pass their window")
                 refused(at + 5, "\1", "a call that names storage for an integer")
-                refused(at + 8, chunk:sub(HEADER + 2 * 8 + 1, HEADER + 3 * 8), "a call of no function")
+                refused(
+                    at + 8,
+                    chunk:sub(typedchunks.HEADER + 2 * 8 + 1, typedchunks.HEADER + 3 * 8),
+                    "a call of no function"
+                )
             elseif entered and op == ids["RET.I"] then
                 returns = returns + 1
                 refused(at, string.char(ids["RET.0"]), "a return of nothing for an integer")
@@ -1521,7 +1518,7 @@ end
 
 -- The main thread has frame storage of its own, as a coroutine does.
 function M.theMainThreadHasFrameStorage(): nil
-    same(
+    typedchunks.same(
         [[
 local record P
     x: int64
@@ -1575,7 +1572,7 @@ end
 -- Where each typed call of `source` puts an object result, in order, and how many
 -- objects it builds for a caller. An object's signature has bit 40 set.
 local function destinations(source: any): (string, integer)
-    local chunk, _, functions = typedChunk(source)
+    local chunk, _, functions = typedchunks.typedChunk(source)
     local ids: any = bytecode.typedIds()
     local codes: {string} = {}
     local built: integer = 0
@@ -1585,10 +1582,13 @@ local function destinations(source: any): (string, integer)
             local at = code + pc * 16
             local op = chunk:byte(at + 1)
             if op == ids["CALLT"] then
-                local callee = word(chunk, at + 8)
-                local record = HEADER + word(chunk, HEADER + 4 * 8) + callee * RECORD_WORDS * 8
-                local entered = HEADER + word(chunk, record + 5 * 8)
-                if word(chunk, entered + 8) >> 40 & 1 == 1 then
+                local callee = typedchunks.word(chunk, at + 8)
+                local record = typedchunks.HEADER + typedchunks.word(
+                    chunk,
+                    typedchunks.HEADER + 4 * 8
+                ) + callee * typedchunks.RECORD_WORDS * 8
+                local entered = typedchunks.HEADER + typedchunks.word(chunk, record + 5 * 8)
+                if typedchunks.word(chunk, entered + 8) >> 40 & 1 == 1 then
                     codes[#codes + 1] = tostring(chunk:byte(at + 6))
                 end
             elseif op == ids["NEW.RESULT"] then
@@ -1604,8 +1604,8 @@ end
 -- results where `codes` says.
 local function answers(body: any, codes: any, expected: any): any
     local source = answering(body)
-    same(source, expected)
-    if runtimeRunsTyped() then
+    typedchunks.same(source, expected)
+    if typedchunks.runtimeRunsTyped() then
         test.eq((destinations(source)), codes)
     end
 end
@@ -1752,7 +1752,7 @@ end
 
 -- A coroutine that yields inside the callee, before and after it builds.
 function M.aCoroutineYieldsInsideACalleeWithAResult(): nil
-    same(
+    typedchunks.same(
         answering(
             [[
 local function slow(n: integer): Named
@@ -1782,7 +1782,7 @@ end
 
 -- A panic partway through building a result leaves its caller's storage usable.
 function M.aPanicPartwayThroughAResult(): nil
-    same(
+    typedchunks.same(
         answering(
             [[
 local function broken(n: integer): Pair
@@ -1824,7 +1824,7 @@ end
 -- A function that may answer something else, builds in a loop, or is mostly called
 -- for a table keeps today's lowering.
 function M.aFunctionKeepsItsTables(): nil
-    if not runtimeRunsTyped() then
+    if not typedchunks.runtimeRunsTyped() then
         return
     end
     local reads = [[
@@ -1879,37 +1879,55 @@ end
 
 -- A typed signature that says its result is an object is held to it.
 function M.alteredObjectResultsAreRefused(): nil
-    if not runtimeRunsTyped() then
+    if not typedchunks.runtimeRunsTyped() then
         return
     end
     local source = answering(
         "local function read(n: integer): integer\n"
         .. "    local pair = make(n, 2)\n    return pair.left + pair.right\nend\n\nreturn read(5)\n"
     )
-    local chunk, name, functions = typedChunk(source)
+    local chunk, name, functions = typedchunks.typedChunk(source)
     local ids: any = bytecode.typedIds()
     local objects, returned = 0, 0
     for _, fn in ipairs(functions) do
         local code, sections = fn.code as integer, fn.typed as integer
-        if word(chunk, code + 8) >> 40 & 1 == 1 then
+        if typedchunks.word(chunk, code + 8) >> 40 & 1 == 1 then
             objects = objects + 1
             local top = chunk:byte(code + 14)
-            refusedChunk(chunk, name, code + 13, string.char(top & 0xfe), "an object its signature leaves out")
-            refusedChunk(chunk, name, code + 13, string.char(top + 2), "an object with fewer references than it says")
-            refusedChunk(chunk, name, code + 12, "\17", "an object said to be an integer")
-            refusedChunk(chunk, name, code + 14, string.char(chunk:byte(code + 15) | 8), "bits past the object")
-            refusedChunk(chunk, name, code + 4, "\1\0\0\0", "the table body as the typed one")
-            refusedChunk(chunk, name, sections + 8, string.rep("\0", 8), "an object without its fields")
-            local pool = HEADER + word(chunk, sections)
-            refusedChunk(chunk, name, pool, "\1", "fields that are a number")
+            typedchunks.refusedChunk(
+                chunk,
+                name,
+                code + 13,
+                string.char(top & 0xfe),
+                "an object its signature leaves out"
+            )
+            typedchunks.refusedChunk(
+                chunk,
+                name,
+                code + 13,
+                string.char(top + 2),
+                "an object with fewer references than it says"
+            )
+            typedchunks.refusedChunk(chunk, name, code + 12, "\17", "an object said to be an integer")
+            typedchunks.refusedChunk(
+                chunk,
+                name,
+                code + 14,
+                string.char(chunk:byte(code + 15) | 8),
+                "bits past the object"
+            )
+            typedchunks.refusedChunk(chunk, name, code + 4, "\1\0\0\0", "the table body as the typed one")
+            typedchunks.refusedChunk(chunk, name, sections + 8, string.rep("\0", 8), "an object without its fields")
+            local pool = typedchunks.HEADER + typedchunks.word(chunk, sections)
+            typedchunks.refusedChunk(chunk, name, pool, "\1", "fields that are a number")
             for pc = 1, fn.count - 1 do
                 local at = code + pc * 16
                 if chunk:byte(at + 1) == ids["NEW.RESULT"] then
                     returned = returned + 1
                     for _, other in ipairs({"NEW.FRAME", "NEW.REGION", "NEW.GC"}) do
-                        refusedChunk(chunk, name, at, string.char(ids[other]), other .. " returned")
+                        typedchunks.refusedChunk(chunk, name, at, string.char(ids[other]), other .. " returned")
                     end
-                    refusedChunk(chunk, name, at + 3, "\1", "an object smaller than it says")
+                    typedchunks.refusedChunk(chunk, name, at + 3, "\1", "an object smaller than it says")
                 end
             end
         end
@@ -1926,9 +1944,15 @@ function M.alteredObjectResultsAreRefused(): nil
             called = called or op == ids["CALLT"]
             if called and op == ids["LOADF.I64"] then
                 read = read + 1
-                refusedChunk(chunk, name, at + 3, "\9", "a field past the answer")
-                refusedChunk(chunk, name, at, string.char(ids["LOADF.V"]), "a raw field as a value")
-                refusedChunk(chunk, name, at, string.char(bytecode.opcodeIds()["Len"]), "the answer used as a table")
+                typedchunks.refusedChunk(chunk, name, at + 3, "\9", "a field past the answer")
+                typedchunks.refusedChunk(chunk, name, at, string.char(ids["LOADF.V"]), "a raw field as a value")
+                typedchunks.refusedChunk(
+                    chunk,
+                    name,
+                    at,
+                    string.char(bytecode.opcodeIds()["Len"]),
+                    "the answer used as a table"
+                )
             end
         end
     end
@@ -1937,10 +1961,10 @@ end
 
 -- A typed jump charges no budget, so a loaded chunk holds none that goes back.
 function M.typedJumpsGoForward(): nil
-    if not runtimeRunsTyped() then
+    if not typedchunks.runtimeRunsTyped() then
         return
     end
-    local chunk, name, functions = typedChunk(
+    local chunk, name, functions = typedchunks.typedChunk(
         [[
 local function largest(a: integer, b: integer): integer
     if a < b then
@@ -1961,8 +1985,8 @@ return largest(3, 4)
             local op = chunk:byte(at + 1)
             if op == ids["JLT.I64"] or op == ids["JLE.I64"] then
                 jumps = jumps + 1
-                refusedChunk(chunk, name, at + 4, "\255\255\255\255", "a typed jump to itself")
-                refusedChunk(chunk, name, at + 4, "\254\255\255\255", "a typed jump back")
+                typedchunks.refusedChunk(chunk, name, at + 4, "\255\255\255\255", "a typed jump to itself")
+                typedchunks.refusedChunk(chunk, name, at + 4, "\254\255\255\255", "a typed jump back")
             end
         end
     end
@@ -1983,10 +2007,10 @@ end
 -- in frame storage with `opcode`.
 local function frames(opcode: string, source: string, expected: any): nil
     test((conformance.opcodes(source, true)[opcode] or 0) > 0, source .. " lowers to " .. opcode)
-    if not runtimeRunsTyped() then
+    if not typedchunks.runtimeRunsTyped() then
         test.suite.skip("this process's runtime does not dispatch the typed opcodes")
     end
-    same(source, expected)
+    typedchunks.same(source, expected)
 end
 
 function M.aTableOnlyItsFunctionUsesIsInItsFrame(): nil
@@ -2257,9 +2281,9 @@ end
 -- How many times the typed code of `source`, a Lua file's where `lua` is set, calls
 -- library function `name`.
 local function libraryCalls(source: string, name: string, lua: boolean?): integer
-    local made = compiled(source, true, lua)
+    local made = typedchunks.compiled(source, true, lua)
     local chunk = made as string
-    local functions = typedFunctions(chunk)
+    local functions = typedchunks.typedFunctions(chunk)
     local call = bytecode.opcodeIds()["LibCall"]
     local id = loader("nupp.compiler.vm.corelibrary").id(name) as integer
     local count: integer = 0
@@ -2279,10 +2303,10 @@ end
 -- library call `name`.
 local function joins(name: string, source: string, expected: any): nil
     test(libraryCalls(source, name) > 0, source .. " joins by " .. name)
-    if not runtimeRunsTyped() then
+    if not typedchunks.runtimeRunsTyped() then
         test.suite.skip("this process's runtime does not dispatch the typed opcodes")
     end
-    same(source, expected)
+    typedchunks.same(source, expected)
 end
 
 -- A string in a frame equals, sorts and is found as one on the heap with its bytes is,
@@ -2410,10 +2434,10 @@ collectgarbage()
 return kept[1] .. " " .. kept[300] .. " " .. total
 ]]
     test(libraryCalls(source, "STRING_JOIN_FRAME", true) > 0, "the key is in the frame")
-    if not runtimeRunsTyped() then
+    if not typedchunks.runtimeRunsTyped() then
         test.suite.skip("this process's runtime does not dispatch the typed opcodes")
     end
-    local ok, answer = run(source, true, true)
+    local ok, answer = typedchunks.run(source, true, true)
     assert(ok, answer)
     test.eq(answer, "name.0 name.299 45150")
 end
@@ -2457,10 +2481,10 @@ end
 -- A loaded chunk whose join in the frame is one another opcode reads, or that joins
 -- there what it then returns.
 function M.aLoadedChunkKeepsItsStringsInTheirFrames(): nil
-    if not runtimeRunsTyped() then
+    if not typedchunks.runtimeRunsTyped() then
         test.suite.skip("this process's runtime does not dispatch the typed opcodes")
     end
-    local chunk, name, functions = typedChunk(
+    local chunk, name, functions = typedchunks.typedChunk(
         [[
 local function run(a: string, b: string): string
     return a .. b .. a
@@ -2479,8 +2503,20 @@ return run("a", "b")
             if chunk:byte(at + 1) == call and id == library.id("STRING_JOIN") then
                 seen += 1
                 local other = library.id("STRING_JOIN_FRAME") as integer
-                refusedChunk(chunk, name, at + 4, string.char(other & 255, other >> 8), "a framed string returned")
-                refusedChunk(chunk, name, at + 4, string.char(library.id("CONCAT2"), 0), "a metamethod's operand")
+                typedchunks.refusedChunk(
+                    chunk,
+                    name,
+                    at + 4,
+                    string.char(other & 255, other >> 8),
+                    "a framed string returned"
+                )
+                typedchunks.refusedChunk(
+                    chunk,
+                    name,
+                    at + 4,
+                    string.char(library.id("CONCAT2"), 0),
+                    "a metamethod's operand"
+                )
             end
         end
     end
@@ -2489,7 +2525,7 @@ end
 
 -- A pass over a table may write and clear the entries it is at.
 function M.aPassOverPairsMayChangeWhatItIsAt(): nil
-    same(
+    typedchunks.same(
         [[
 local function run(names: {[string]: integer}): string
     local total: integer = 0
@@ -2510,7 +2546,7 @@ return run({a = 1, b = 2, c = 3, d = 4})
 ]],
         "10true"
     )
-    local ok, problem = run("local t: any = 3\nfor _ in pairs(t) do\nend\nreturn 1\n", true)
+    local ok, problem = typedchunks.run("local t: any = 3\nfor _ in pairs(t) do\nend\nreturn 1\n", true)
     test(not ok, "a number has no pairs")
     test(tostring(problem):find("table expected", 1, true) ~= nil, tostring(problem))
 end
@@ -2588,13 +2624,13 @@ function M.aFunctionThatCallsItselfKeepsItsIdentity(): nil
             .. "\nend\nlocal made: any = make(4)\nlocal first = made(3)\ncollectgarbage()\n"
             .. "local again = first[1](1)\nreturn tostring(again[1] == first[1]) .. first[2] .. again[2]"
         test.eq(conformance.opcodes(source, true)["NEWCLOSURE.FRAME"], nil, what)
-        same(source, "true1415")
+        typedchunks.same(source, "true1415")
     end
 end
 
 -- One assigned again reads what it was given last, so a cell holds it.
 function M.aFunctionAssignedAgainCallsTheNewOne(): nil
-    same(
+    typedchunks.same(
         [[
 local function run(): integer
     local function step(left: integer): integer
@@ -2617,7 +2653,7 @@ return run()
 end
 
 function M.aFunctionThatCallsItselfSuspends(): nil
-    same(
+    typedchunks.same(
         [[
 local function run(n: integer): string
     local out: {string} = {}
@@ -2803,7 +2839,7 @@ function M.aClosureThatGetsAwayIsCollected(): nil
             .. "\nend\nlocal made: any = make(4)\nlocal first = made(1)\nreturn first + made(1)"
         test.eq(conformance.opcodes(source, true)["NEWCLOSURE.FRAME"], nil, what)
         test.eq(conformance.opcodes(source, true)["NEWCELL.FRAME"], nil, what)
-        same(source, 19)
+        typedchunks.same(source, 19)
     end
 end
 
@@ -2860,7 +2896,7 @@ return run(3)
 ]],
         "0 3 6 9 12 15 18 1 4 7 10 13 16 19 2 5 8 11 14 17 true"
     )
-    same(
+    typedchunks.same(
         [[
 local function run(less: any): integer
     local items: {integer} = {3, 1, 2}
@@ -2876,7 +2912,7 @@ end
 
 -- A function whose type isn't known is called back as one that is.
 function M.anyFunctionIsCalledBack(): nil
-    same(
+    typedchunks.same(
         [[
 local function sorted(less: any): integer
     local items: {integer} = {3, 1, 2}
@@ -2929,10 +2965,10 @@ end
 -- A change to what makes, reads or calls a framed closure or cell that would let it be
 -- used after its frame, or as something else.
 function M.aLoadedChunkKeepsItsClosuresInTheirFrames(): nil
-    if not runtimeRunsTyped() then
+    if not typedchunks.runtimeRunsTyped() then
         test.suite.skip("this process's runtime does not dispatch the typed opcodes")
     end
-    local chunk, name, functions = typedChunk(TALLIES)
+    local chunk, name, functions = typedchunks.typedChunk(TALLIES)
     local ids: any, plain: any = bytecode.typedIds(), bytecode.opcodeIds()
     local closures, cells, reads = 0, 0, 0
     for _, fn in ipairs(functions) do
@@ -2943,16 +2979,22 @@ function M.aLoadedChunkKeepsItsClosuresInTheirFrames(): nil
             if op == ids["NEWCLOSURE.FRAME"] then
                 closures = closures + 1
                 local captures = chunk:byte(at + 4)
-                refusedChunk(chunk, name, at, string.char(plain["NewClosure"]), "a collected closure of a cell")
-                refusedChunk(chunk, name, at + 3, string.char(captures - 1), "fewer captures than it reads")
-                refusedChunk(chunk, name, at + 8, "\0", "a closure of the module")
-                refusedChunk(chunk, name, at + 8, "\255", "a closure of no function")
+                typedchunks.refusedChunk(
+                    chunk,
+                    name,
+                    at,
+                    string.char(plain["NewClosure"]),
+                    "a collected closure of a cell"
+                )
+                typedchunks.refusedChunk(chunk, name, at + 3, string.char(captures - 1), "fewer captures than it reads")
+                typedchunks.refusedChunk(chunk, name, at + 8, "\0", "a closure of the module")
+                typedchunks.refusedChunk(chunk, name, at + 8, "\255", "a closure of no function")
             elseif op == ids["NEWCELL.FRAME"] then
                 making = true
                 cells = cells + 1
             elseif making and (op == ids["GETCELL.V"] or op == plain["GetCell"]) then
                 reads = reads + 1
-                refusedChunk(chunk, name, at, string.char(plain["Move"]), "a cell read as a value")
+                typedchunks.refusedChunk(chunk, name, at, string.char(plain["Move"]), "a cell read as a value")
             end
         end
     end
@@ -2962,10 +3004,10 @@ end
 
 -- A change that would let a function in frame storage do anything but call itself.
 function M.aLoadedChunkOnlyCallsItsOwnClosure(): nil
-    if not runtimeRunsTyped() then
+    if not typedchunks.runtimeRunsTyped() then
         test.suite.skip("this process's runtime does not dispatch the typed opcodes")
     end
-    local chunk, name, functions = typedChunk(DESCENT)
+    local chunk, name, functions = typedchunks.typedChunk(DESCENT)
     local ids: any, plain: any = bytecode.typedIds(), bytecode.opcodeIds()
     local own = string.char(bytecode.OWN_CLOSURE & 255, bytecode.OWN_CLOSURE >> 8, 0, 0)
     local reads: integer = 0
@@ -2975,8 +3017,14 @@ function M.aLoadedChunkOnlyCallsItsOwnClosure(): nil
             local op = chunk:byte(at + 1)
             if (op == ids["GETUPVAL.V"] or op == plain["GetUpval"]) and chunk:sub(at + 5, at + 8) == own then
                 reads += 1
-                refusedChunk(chunk, name, at + 4, "\1", "a capture past every one it has")
-                refusedChunk(chunk, name, at + 16, string.char(plain["Ret"], chunk:byte(at + 2)), "a return of itself")
+                typedchunks.refusedChunk(chunk, name, at + 4, "\1", "a capture past every one it has")
+                typedchunks.refusedChunk(
+                    chunk,
+                    name,
+                    at + 16,
+                    string.char(plain["Ret"], chunk:byte(at + 2)),
+                    "a return of itself"
+                )
             end
         end
     end
@@ -2999,8 +3047,8 @@ end
 return answers()
 ]]
     for _, typed in ipairs({false, true}) do
-        if not typed or runtimeRunsTyped() then
-            local ok, answer = run(source, typed)
+        if not typed or typedchunks.runtimeRunsTyped() then
+            local ok, answer = typedchunks.run(source, typed)
             assert(ok, answer)
             test.eq(answer, "1,1,1,a")
         end
@@ -3010,7 +3058,7 @@ end
 -- A list read past its end is nil where the checker says an element, and a program
 -- that looks for the nil, or never uses it, runs as it does untyped.
 function M.aMissingElementIsNilUntilArithmeticReadsIt(): nil
-    same(
+    typedchunks.same(
         [[
 local function span(range: {integer}): integer
     local total: integer = 0
@@ -3068,7 +3116,7 @@ end
 -- The opcodes the step function of untyped code still handles: a typed function runs
 -- none of them, so the step function can go when untyped code does.
 function M.typedFunctionsRunOnlyTypedHandlers(): nil
-    if not runtimeRunsTyped() then
+    if not typedchunks.runtimeRunsTyped() then
         return
     end
     local step = assert(fs.readFile("src/nupp/runtime/core/gueststep.nupp"))
@@ -3096,7 +3144,7 @@ function M.typedFunctionsRunOnlyTypedHandlers(): nil
 end
 
 function M.everyFunctionIsTyped(): nil
-    if not runtimeRunsTyped() then
+    if not typedchunks.runtimeRunsTyped() then
         test.suite.skip("the runtime does not dispatch the typed opcodes")
     end
     local source = [[
@@ -3121,9 +3169,9 @@ local function each(list: {string}, act: function(string): string): string
 end
 return greeted(nil) .. " " .. greeted(named("a")) .. " " .. each({"b", "c"}, |item: string| -> item .. "!")
 ]]
-    local chunk, _, functions = typedChunk(source)
-    test.eq(#functions, word(chunk, HEADER + 2 * 8))
-    same(source, "nobody hello a b!c!")
+    local chunk, _, functions = typedchunks.typedChunk(source)
+    test.eq(#functions, typedchunks.word(chunk, typedchunks.HEADER + 2 * 8))
+    typedchunks.same(source, "nobody hello a b!c!")
 end
 
 -- A branch on the opposite of a value reads the value, once or twice negated.
@@ -3156,7 +3204,7 @@ return table.concat(out, " ") .. " " .. tostring(either(nil, false)) .. tostring
     .. " " .. looped({false, false, 2.5})
 ]]
     test.eq(conformance.opcodes(source, true)["NOT.V"], nil, "a branch's test is negated")
-    same(source, "bfalseno 0byes xbyes truebyes falsenilno 3")
+    typedchunks.same(source, "bfalseno 0byes xbyes truebyes falsenilno 3")
 end
 
 -- A number the checker says may be nil is unboxed where arithmetic reads it, after a
@@ -3222,7 +3270,7 @@ return table.concat(out, " ") .. " " .. tostring(ok) .. " " .. text
     for _, op in ipairs({"Add", "Sub", "Mul", "Mod", "Lt", "Le"}) do
         test.eq(counts[op], record[op], op .. " reads a tagged number")
     end
-    same(
+    typedchunks.same(
         source,
         "9007199254741007 9007199254740975 -3.75e299 0.125 -2 -4 true false true false false 0.375 false true "
         .. "9007199254740994 false attempt to perform arithmetic on a nil value"
@@ -3232,7 +3280,7 @@ end
 -- A body whose loop has no way out has no return for its result to be read
 -- from: it is left by an error or a `return` inside, or only paused.
 function M.functionsThatEndInAnEndlessLoop(): nil
-    same(
+    typedchunks.same(
         [[
 local function idle(): nil
     while true do end
@@ -3297,20 +3345,20 @@ end
 ]]
             .. loop
         for _, typed in ipairs({false, true}) do
-            local ok, raised = run(source, typed)
+            local ok, raised = typedchunks.run(source, typed)
             assert(not ok, "the loop ended")
             test.eq(raised, "step 4", loop)
         end
     end
     -- Nothing runs the loop, but the program holds a module that never answers.
-    local bytes = compiled("while true do end\n", false)
+    local bytes = typedchunks.compiled("while true do end\n", false)
     assert(#(bytes as string) > 0)
 end
 
 -- The call that ends a loop answers nil for every variable, whatever the checker says
 -- of those after the first: the loop looks at the first before any is computed with.
 function M.aLoopEndsBeforeItsNumbersAreComputedWith(): nil
-    same(
+    typedchunks.same(
         [[
 local function pairsTo(n: integer): function(): (integer?, integer)
     local at: integer = 0
@@ -3355,7 +3403,7 @@ end
 
 -- A call that answers a number only when it succeeds, read after the test that says so.
 function M.aNumberBesideATestedAnswer(): nil
-    same(
+    typedchunks.same(
         [[
 local function sized(text: string): (boolean, integer)
     if text == "" then return false, nil as any end

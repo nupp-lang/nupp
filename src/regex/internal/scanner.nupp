@@ -5,12 +5,11 @@ What the regex parser's pieces share: its limits and flags, the cursor over
 the pattern with the arena it fills, and the helpers that read bytes, add
 nodes and refuse a pattern with the span at fault.
 ]]
-
-const sets = require("regex.internal.sets")
-const unicode = require("regex.internal.unicode")
-const syntax = require("regex.internal.syntax")
-const {type Ranges} = require("regex.internal.sets")
-const {type Node, type Error} = require("regex.internal.syntax")
+import regex.internal.sets
+import regex.internal.unicode
+import regex.internal.syntax
+import regex.internal.sets.{Ranges}
+import regex.internal.syntax.{Error, Node}
 
 export record Limits
     --- The longest pattern, in bytes.

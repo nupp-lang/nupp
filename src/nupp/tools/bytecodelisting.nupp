@@ -7,6 +7,7 @@ its correspondence written down, and this module is the one place that writes it
 
 `bc` renders to stdout, and asks here for the bytes.
 ]]
+import nupp.tools.fmt.displaywidth
 
 --- What a listing line stands for, which is what a client synchronizing a cursor
 --- across the two views has to know.
@@ -190,16 +191,15 @@ export function render(functions: {any}, source: string, opts: Options?): string
     end
 
     -- What the two halves need, before deciding what they get.
-    local width = require("nupp.tools.fmt.displaywidth").displayWidth
     local numbers = math.max(#tostring(last), 3)
     local widest, widestCode = 0, 0
     for at = 1, last do
         local text = sourceLines[at]
         if text ~= nil then
-            widest = math.max(widest, math.floor(width(text)))
+            widest = math.max(widest, math.floor(displaywidth.displayWidth(text)))
         end
         for _, held in ipairs(byLine[at] or {}) do
-            widestCode = math.max(widestCode, math.floor(width(held.ins.text)))
+            widestCode = math.max(widestCode, math.floor(displaywidth.displayWidth(held.ins.text)))
         end
     end
     -- The source column is as wide as the file needs, unless the terminal cannot
@@ -253,7 +253,7 @@ export function render(functions: {any}, source: string, opts: Options?): string
         if right == "" then
             return gutter(at, true) .. fitted
         end
-        local occupied = math.min(math.floor(width(shown)), column)
+        local occupied = math.min(math.floor(displaywidth.displayWidth(shown)), column)
 
         return gutter(at, true) .. fitted .. (" "):rep(column - occupied) .. palette.gutter(DIVIDER) .. right
     end

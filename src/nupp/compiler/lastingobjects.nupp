@@ -14,9 +14,8 @@ A module says which record types it makes, and whether it keeps every object it 
 each. Only a whole program can say that a type lasts: another module may make one and
 let go of it.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local storeeffects = require("nupp.compiler.storeeffects")
+import nupp.compiler.syntax.cst
+import nupp.compiler.storeeffects
 
 --- For each record type a module makes, by the name the caller gives it: whether the
 --- module keeps every one.

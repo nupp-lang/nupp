@@ -22,113 +22,71 @@ dropped as it waits in such a call, the same cleanup runs without an error. So t
 blocks are written once for each (`mode`). An error in the cleanup is added to the first,
 or is lost when there is none.
 ]]
+import nupp.compiler.ir.places
+import nupp.compiler.vm.corelibrary
+import nupp.compiler.ir.callorder
+import nupp.compiler.ir.facts
+import nupp.compiler.ir.ownedblocks
+import nupp.compiler.ir.ownerchecks
+import nupp.compiler.ir.library
+import nupp.compiler.ir.rings
+import nupp.compiler.ir.standing
+import nupp.compiler.ir.unseen
+import nupp.compiler.ir.records
+import nupp.core.ir.graph
+import nupp.core.ir.unit
+import nupp.compiler.ir.blocks
+import nupp.compiler.ir.operators
+import nupp.compiler.ir.calls
+import nupp.compiler.ir.facts.{Kinds, Known, Source}
+import nupp.compiler.ir.ownedblocks.{Writer}
+import nupp.compiler.ir.standing.{Making}
+import nupp.compiler.ir.records.{Shape}
+import nupp.compiler.vm.checkednames.{Records}
+import nupp.core.ir.graph.{Defined, Field, Graph, Passed, Types}
+import nupp.compiler.ir.places.{Place, Scope}
 
-const places = require("nupp.compiler.ir.places")
-const corelibrary = require("nupp.compiler.vm.corelibrary")
-const callorder = require("nupp.compiler.ir.callorder")
-const facts = require("nupp.compiler.ir.facts")
-const {type Kinds, type Known, type Source} = require("nupp.compiler.ir.facts")
-const ownedblocks = require("nupp.compiler.ir.ownedblocks")
-const ownerchecks = require("nupp.compiler.ir.ownerchecks")
-const {type Writer} = require("nupp.compiler.ir.ownedblocks")
-const graphs = require("nupp.core.ir.graph")
-const {type Source as Line} = require("nupp.core.ir.unit")
-const library = require("nupp.compiler.ir.library")
-const rings = require("nupp.compiler.ir.rings")
-const standing = require("nupp.compiler.ir.standing")
-const unseen = require("nupp.compiler.ir.unseen")
-const {type Making} = require("nupp.compiler.ir.standing")
-const records = require("nupp.compiler.ir.records")
-const {type Shape} = require("nupp.compiler.ir.records")
-const {type Records} = require("nupp.compiler.vm.checkednames")
-const {type Defined, type Field, type Graph, type Passed, type Types} = require("nupp.core.ir.graph")
-const {
-    LANDED,
-    type Place,
-    RERAISE,
-    SETMETATABLE,
-    type Scope,
-    boolean,
-    borrow,
-    constantOf,
-    convert,
-    define,
-    defined,
-    held,
-    holder,
-    integerConstant,
-    integerOf,
-    literal,
-    none,
-    one,
-    onlyFails,
-    operate,
-    originOf,
-    own,
-    refuse,
-    sourceOf,
-    sweep,
-    typeOf,
-    typed
-} = require("nupp.compiler.ir.places")
-const {branchTo, call, jumpTo, lastReads, waysAt, passed, unknown} = require("nupp.compiler.ir.blocks")
-const {
-    DYNAMIC,
-    DYNAMIC_CALLS,
-    DYNAMIC_UNARY,
-    arithmetic,
-    canHaveMethods,
-    concatenated,
-    dynamic,
-    equal,
-    isNil,
-    libraryCall,
-    numeric,
-    truth
-} = require("nupp.compiler.ir.operators")
-const {append, destroy, invoke, pick, raising, reraise, returned} = require("nupp.compiler.ir.calls")
-
-const PLAIN = graphs.PLAIN
-const REF = graphs.REF
-const OWN = graphs.OWN
+const PLAIN = graph.PLAIN
+const REF = graph.REF
+const OWN = graph.OWN
 
 -- The operand of a GetUpval that is the running closure itself.
 const OWN_CLOSURE = 65535
 
 local function terminate(p: Place): nil
-    local term = sourceOf(p).blocks[p.id].term
-    p.now = #sourceOf(p).blocks[p.id].op + 1
+    local term = places.sourceOf(p).blocks[p.id].term
+    p.now = #places.sourceOf(p).blocks[p.id].op + 1
     local _ = switch term.kind do
         case "return" -> do
-            returned(p, term)
+            calls.returned(p, term)
             yield nil
         end
         case "jump" -> do
-            jumpTo(p, term.edges[1])
+            blocks.jumpTo(p, term.edges[1])
             yield nil
         end
         case "branch" -> do
             local answer = p.of.truths[p.at[term.value] or 0]
             if answer ~= nil then
-                jumpTo(p, term.edges[answer and 1 or 2])
+                blocks.jumpTo(p, term.edges[answer and 1 or 2])
                 yield nil
             end
-            local test = truth(p, term.value)
-            local first, second = branchTo(p, term.edges[1]), branchTo(p, term.edges[2])
-            graphs.emit(p.of.w.g, "branch", 0, {test}, {}, nil, {first, second})
+            local test = operators.truth(p, term.value)
+            local first, second = blocks.branchTo(p, term.edges[1]), blocks.branchTo(p, term.edges[2])
+            graph.emit(p.of.w.g, "branch", 0, {test}, {}, nil, {first, second})
             p.stopped = true
             yield nil
         end
         case "invoke" -> do
-            invoke(p, term)
+            calls.invoke(p, term)
             yield nil
         end
-        else -> refuse(p, "ends in " .. tostring(term.kind))
+        else -> places.refuse(p, "ends in " .. tostring(term.kind))
     end
 end
 
 local function isText(p: Place, value: integer): boolean
-    local k, number = p.of.k, typeOf(p, value)
+    local k, number = p.of.k, places.typeOf(p, value)
 
     return number == k.string or number == k.i64 or number == k.f64
 end
@@ -138,33 +96,33 @@ local function libraryOperation(p: Place, args: {integer}, dst: integer): intege
     local id, method, forward = corelibrary.split(args[1])
     local row = facts.library(id)
     if row == nil then
-        return refuse(p, ("calls the library's %d, which has no name"):format(id))
+        return places.refuse(p, ("calls the library's %d, which has no name"):format(id))
     elseif row.name == "ERROR" and (#args == 2 or #args == 3) then
-        raising(p, args)
+        calls.raising(p, args)
 
         return nil
-    elseif row.name == "PACK_APPEND" and typeOf(p, args[2]) == k.pack then
-        append(p, {args[2], args[3]})
+    elseif row.name == "PACK_APPEND" and places.typeOf(p, args[2]) == k.pack then
+        calls.append(p, {args[2], args[3]})
 
         return nil
     elseif row.name == "CONCAT2" and #args == 3 and isText(p, args[2]) and isText(p, args[3]) then
-        return concatenated(p, {args[2], args[3]})
-    elseif DYNAMIC_CALLS[row.name] ~= nil and #args == 3 then
-        return dynamic(p, "dynamic.binary", DYNAMIC_CALLS[row.name] as string, {args[2], args[3]})
-    elseif DYNAMIC_UNARY[row.name] ~= nil and #args == 2 then
-        return dynamic(p, "dynamic.unary", DYNAMIC_UNARY[row.name] as string, {args[2]})
+        return operators.concatenated(p, {args[2], args[3]})
+    elseif operators.DYNAMIC_CALLS[row.name] ~= nil and #args == 3 then
+        return operators.dynamic(p, "dynamic.binary", operators.DYNAMIC_CALLS[row.name] as string, {args[2], args[3]})
+    elseif operators.DYNAMIC_UNARY[row.name] ~= nil and #args == 2 then
+        return operators.dynamic(p, "dynamic.unary", operators.DYNAMIC_UNARY[row.name] as string, {args[2]})
     end
     local operands: {integer}, kinds: {integer} = {}, {}
     local objects = false
     for index = 2, #args do
-        local want = typeOf(p, args[index]) == k.pack and k.pack or k.any
-        operands[index - 1], kinds[index - 1] = borrow(p, args[index], want), want
-        objects = objects or canHaveMethods(p, args[index])
+        local want = places.typeOf(p, args[index]) == k.pack and k.pack or k.any
+        operands[index - 1], kinds[index - 1] = places.borrow(p, args[index], want), want
+        objects = objects or operators.canHaveMethods(p, args[index])
     end
-    local gives = p.of.its.packs[dst] and k.pack or graphs.typeOf(k.all, library.rowOf(row.name).gives)
+    local gives = p.of.its.packs[dst] and k.pack or graph.typeOf(k.all, library.rowOf(row.name).gives)
     local suffix = (method and ":method" or "") .. (forward and ":forward" or "")
 
-    return libraryCall(p, row.name, suffix, operands, kinds, gives, objects)
+    return operators.libraryCall(p, row.name, suffix, operands, kinds, gives, objects)
 end
 
 local function closure(p: Place, args: {integer}): integer
@@ -173,13 +131,13 @@ local function closure(p: Place, args: {integer}): integer
     local parameters: {Passed}, operands: {integer} = {}, {}
     for index = 2, #args do
         local want = inner.captures[index - 1] and k.cell or k.any
-        operands[index - 1], parameters[index - 1] = own(p, args[index], want), passed(p, want, OWN)
+        operands[index - 1], parameters[index - 1] = places.own(p, args[index], want), blocks.passed(p, want, OWN)
     end
     if #operands == 0 then
-        return one(p, "const.function", 0, {}, {}, defined(p, k.closure, REF, 0), {name = inner.name})
+        return places.one(p, "const.function", 0, {}, {}, places.defined(p, k.closure, REF, 0), {name = inner.name})
     end
 
-    return holder(p, "closure", 0, operands, k.closure, {
+    return places.holder(p, "closure", 0, operands, k.closure, {
         name = inner.name,
         signature = {parameters = parameters, results = {}, fails = false, suspends = false, frees = false}
     })
@@ -187,28 +145,28 @@ end
 
 local function constant(p: Place, index: integer): integer
     local k = p.of.k
-    local its = sourceOf(p).constants[index + 1]
-    local value = literal(its)
+    local its = places.sourceOf(p).constants[index + 1]
+    local value = places.literal(its)
     local _ = switch its.kind do
         case "nil" -> do
-            return none(p, k.none)
+            return places.none(p, k.none)
         end
         case "true", "false" -> do
-            return boolean(p, value)
+            return places.boolean(p, value)
         end
         case "str" -> do
-            return one(p, "const.string", 0, {}, {}, defined(p, k.string, REF, 0), {constant = value})
+            return places.one(p, "const.string", 0, {}, {}, places.defined(p, k.string, REF, 0), {constant = value})
         end
         case "int64" -> do
-            return integerConstant(p, value)
+            return places.integerConstant(p, value)
         end
         case "num" -> do
-            return one(p, "const", k.f64, {}, {}, defined(p, k.f64, PLAIN), {constant = value})
+            return places.one(p, "const", k.f64, {}, {}, places.defined(p, k.f64, PLAIN), {constant = value})
         end
         else -> nil
     end
 
-    return refuse(p, "has a constant of kind " .. tostring(its.kind))
+    return places.refuse(p, "has a constant of kind " .. tostring(its.kind))
 end
 
 -- The function's capture `index`, from 0.
@@ -217,53 +175,53 @@ local function capture(p: Place, index: integer): integer
     local running = index == OWN_CLOSURE
     local want = running and k.closure or p.of.its.captures[index + 1] and k.cell or k.any
 
-    return one(p, "capture", want, {}, {}, defined(p, want, REF, 0), {field = running and 0 or index + 1})
+    return places.one(p, "capture", want, {}, {}, places.defined(p, want, REF, 0), {field = running and 0 or index + 1})
 end
 
 -- Reads of a pack, which is a table whose place 0 has the number of its values.
 local function packAt(p: Place, args: {integer}): integer
     local k = p.of.k
-    local pack = held(p, args[1])
-    if integerOf(p.of, args[2]) == 0 then
-        return one(p, "pack.count", 0, {pack}, {}, defined(p, k.i64, PLAIN))
+    local pack = places.held(p, args[1])
+    if places.integerOf(p.of, args[2]) == 0 then
+        return places.one(p, "pack.count", 0, {pack}, {}, places.defined(p, k.i64, PLAIN))
     end
-    local place = one(
+    local place = places.one(
         p,
         "sub.wrapping",
         k.i64,
-        {borrow(p, args[2], k.i64), integerConstant(p, 1)},
+        {places.borrow(p, args[2], k.i64), places.integerConstant(p, 1)},
         {},
-        defined(p, k.i64, PLAIN)
+        places.defined(p, k.i64, PLAIN)
     )
 
-    return pick(p, pack, place)
+    return calls.pick(p, pack, place)
 end
 
 -- The shape and field that operation `p.now` reads or writes by name, or nil.
 local function fieldOf(p: Place): (Shape?, Field?)
     local its = p.of.its
 
-    return records.fieldAt(p.of.k.shapes, its.source, its.kinds, sourceOf(p).blocks[p.id], p.now)
+    return records.fieldAt(p.of.k.shapes, its.source, its.kinds, places.sourceOf(p).blocks[p.id], p.now)
 end
 
 local function getField(p: Place, object: integer, shape: Shape, field: Field): integer
-    local base = borrow(p, object, shape.type)
+    local base = places.borrow(p, object, shape.type)
     if field.holds == "weak" then
         -- What it names may go at any time, so a read has a claim of its own.
         local named = p.of.k.all.rows[field.type].of[1]
 
-        return one(p, "weak.load", named, {base}, {}, defined(p, field.type, OWN), {path = {field.id}})
+        return places.one(p, "weak.load", named, {base}, {}, places.defined(p, field.type, OWN), {path = {field.id}})
     end
-    local gives = defined(p, field.type, REF, originOf(p, base))
+    local gives = places.defined(p, field.type, REF, places.originOf(p, base))
     gives.loaned = gives.mode == REF
 
-    return one(p, "load", field.type, {base}, {}, gives, {path = {field.id}})
+    return places.one(p, "load", field.type, {base}, {}, gives, {path = {field.id}})
 end
 
 -- Has the weak field `field` of `base` name `value`, which it doesn't keep.
 local function link(p: Place, base: integer, field: Field, value: integer): nil
     local named = p.of.k.all.rows[field.type].of[1]
-    operate(p, "weak.store", named, {base, value}, {}, {}, {path = {field.id}})
+    places.operate(p, "weak.store", named, {base, value}, {}, {}, {path = {field.id}})
 end
 
 -- Has `object` keep `value` of type `number` at `path`, in place of what it kept there.
@@ -271,24 +229,24 @@ end
 -- code puts in a cell stays as long as the program, so it isn't asked about.
 local function keep(p: Place, object: integer, value: integer, number: integer, from: integer, path: {integer}): nil
     local lasts = p.of.its.source.starts == true and #path == 0
-    if not lasts and ownerchecks.asked(p.of.k.all, from, typed(p, object)) then
-        operate(p, "owner.check", number, {object, value}, {}, {}, nil, onlyFails(p))
+    if not lasts and ownerchecks.asked(p.of.k.all, from, places.typed(p, object)) then
+        places.operate(p, "owner.check", number, {object, value}, {}, {}, nil, places.onlyFails(p))
     end
-    operate(p, "replace", number, {object, value}, {value}, {}, {path = path})
+    places.operate(p, "replace", number, {object, value}, {value}, {}, {path = path})
     p.of.w.doing.frees = true
 end
 
 local function setField(p: Place, object: integer, shape: Shape, field: Field, value: integer): nil
     if field.holds == "weak" then
-        local given = borrow(p, value, field.type)
-        link(p, borrow(p, object, shape.type), field, given)
+        local given = places.borrow(p, value, field.type)
+        link(p, places.borrow(p, object, shape.type), field, given)
         return
     end
-    local from = typed(p, held(p, value))
-    local given = own(p, value, field.type)
-    local base = borrow(p, object, shape.type)
+    local from = places.typed(p, places.held(p, value))
+    local given = places.own(p, value, field.type)
+    local base = places.borrow(p, object, shape.type)
     if field.holds == "plain" then
-        operate(p, "store", field.type, {base, given}, {}, {}, {path = {field.id}})
+        places.operate(p, "store", field.type, {base, given}, {}, {}, {path = {field.id}})
     else
         keep(p, base, given, field.type, from, {field.id})
     end
@@ -299,17 +257,29 @@ local function finished(p: Place, object: integer, class: integer, shape: Shape)
     local k = p.of.k
     local parts = p.making[object] as {[string]: integer}
     local rows = k.all.rows[shape.type].fields
-    local values: {integer} = {own(p, class, rows[1].type)}
+    local values: {integer} = {places.own(p, class, rows[1].type)}
     for index = 2, #rows do
-        values[index] = parts[rows[index].name] or convert(p, none(p, k.none), rows[index].type, true, true)
+        values[index] = parts[rows[index].name]
+            or places.convert(p, places.none(p, k.none), rows[index].type, true, true)
     end
-    local made = one(p, "new", shape.type, {}, {}, defined(p, shape.type, OWN), {owner = "shared"}, onlyFails(p))
+    local made = places.one(
+        p,
+        "new",
+        shape.type,
+        {},
+        {},
+        places.defined(p, shape.type, OWN),
+        {owner = "shared"},
+        places.onlyFails(p)
+    )
     for index, value in ipairs(values) do
         local field = rows[index]
-        local first = field.holds == "weak" and none(p, field.type) or value
-        operate(p, "init", field.type, {made, first}, field.holds == "plain" and {} or {first}, {}, {path = {field.id}})
+        local first = field.holds == "weak" and places.none(p, field.type) or value
+        places.operate(p, "init", field.type, {made, first}, field.holds == "plain" and {} or {first}, {}, {
+            path = {field.id}
+        })
     end
-    operate(p, "seal", shape.type, {made}, {}, {})
+    places.operate(p, "seal", shape.type, {made}, {}, {})
     for index, value in ipairs(values) do
         if rows[index].holds == "weak" then
             link(p, made, rows[index], value)
@@ -326,12 +296,12 @@ end
 -- Whether the store `p` is at goes into a table nothing else has seen, with a key that
 -- is sure to be one.
 local function storesUnseen(p: Place, args: {integer}): boolean
-    local k, key = p.of.k, typeOf(p, args[2])
+    local k, key = p.of.k, places.typeOf(p, args[2])
     local stores = p.of.stores[p.id]
 
     return stores ~= nil
         and (stores as {[integer]: boolean})[p.now] == true
-        and typeOf(p, args[1]) == k.table
+        and places.typeOf(p, args[1]) == k.table
         and (key == k.string or key == k.i64 or key == k.bool)
 end
 
@@ -339,10 +309,10 @@ local function setIndex(p: Place, args: {integer}): nil
     local k = p.of.k
     local parts = p.making[args[1]]
     if parts ~= nil then
-        local name = constantOf(p.of, args[2]).value as string
+        local name = places.constantOf(p.of, args[2]).value as string
         local shape = records.shapeOf(k.shapes, p.of.its.source.typed.types[args[1]]) as Shape
         local values = parts as {[string]: integer}
-        values[name] = own(p, args[3], (shape.fields[name] as Field).type)
+        values[name] = places.own(p, args[3], (shape.fields[name] as Field).type)
         return
     end
     local shape, field = fieldOf(p)
@@ -352,64 +322,68 @@ local function setIndex(p: Place, args: {integer}): nil
     end
     if p.of.its.packs[args[1]] then
         local parts = p.building[args[1]]
-        local place = integerOf(p.of, args[2])
+        local place = places.integerOf(p.of, args[2])
         if parts == nil or place == nil or place ~= 0 and place ~= #(parts as {integer}) + 1 then
-            refuse(p, "writes to a pack that is made")
+            places.refuse(p, "writes to a pack that is made")
         elseif place > 0 then
-            (parts as {integer})[place as integer] = own(p, args[3], k.any)
+            (parts as {integer})[place as integer] = places.own(p, args[3], k.any)
         end
         return
     end
-    local key, value = own(p, args[2], k.any), own(p, args[3], k.any)
+    local key, value = places.own(p, args[2], k.any), places.own(p, args[3], k.any)
     if storesUnseen(p, args) then
-        operate(p, "table.put", 0, {held(p, args[1]), key, value}, {key, value}, {})
+        places.operate(p, "table.put", 0, {places.held(p, args[1]), key, value}, {key, value}, {})
         p.of.w.doing.frees = true
         return
     end
-    local signature = unknown(p, {passed(p, k.any, REF), passed(p, k.any, OWN), passed(p, k.any, OWN)}, {})
-    call(p, "table.set", {}, {borrow(p, args[1], k.any), key, value}, signature)
+    local signature = blocks.unknown(
+        p,
+        {blocks.passed(p, k.any, REF), blocks.passed(p, k.any, OWN), blocks.passed(p, k.any, OWN)},
+        {}
+    )
+    blocks.call(p, "table.set", {}, {places.borrow(p, args[1], k.any), key, value}, signature)
 end
 
 local function operation(p: Place, op: string, args: {integer}, dst: integer): integer?
     local k = p.of.k
     local form = p.of.its.source.typed.forms[p.id][p.now]
     if form ~= nil then
-        return numeric(p, form, args, facts.IMMEDIATES[op] or 0)
+        return operators.numeric(p, form, args, facts.IMMEDIATES[op] or 0)
     end
     local _ = switch op do
         case "K" -> do
             return constant(p, args[1])
         end
         case "Nil" -> do
-            return none(p, k.none)
+            return places.none(p, k.none)
         end
         case "Move" -> do
-            return own(p, args[1], typeOf(p, args[1]))
+            return places.own(p, args[1], places.typeOf(p, args[1]))
         end
         case "Not" -> do
-            return one(p, "not.bool", 0, {truth(p, args[1])}, {}, defined(p, k.bool, PLAIN))
+            return places.one(p, "not.bool", 0, {operators.truth(p, args[1])}, {}, places.defined(p, k.bool, PLAIN))
         end
         case "Eq" -> do
-            if typeOf(p, args[2]) == k.none then
-                return isNil(p, args[1])
-            elseif typeOf(p, args[1]) == k.none then
-                return isNil(p, args[2])
+            if places.typeOf(p, args[2]) == k.none then
+                return operators.isNil(p, args[1])
+            elseif places.typeOf(p, args[1]) == k.none then
+                return operators.isNil(p, args[2])
             end
 
-            return equal(p, args)
+            return operators.equal(p, args)
         end
         case "Add", "Sub", "Mul" -> do
-            return arithmetic(p, DYNAMIC[op] as string, args, p.of.its.source.typed.wraps[dst])
+            return operators.arithmetic(p, operators.DYNAMIC[op] as string, args, p.of.its.source.typed.wraps[dst])
         end
         case "Mod", "Lt", "Le" -> do
-            return dynamic(p, "dynamic.binary", DYNAMIC[op] as string, args)
+            return operators.dynamic(p, "dynamic.binary", operators.DYNAMIC[op] as string, args)
         end
         case "Len" -> do
-            if typeOf(p, args[1]) == k.string then
-                return one(p, "length", k.string, {held(p, args[1])}, {}, defined(p, k.i64, PLAIN))
+            if places.typeOf(p, args[1]) == k.string then
+                return places.one(p, "length", k.string, {places.held(p, args[1])}, {}, places.defined(p, k.i64, PLAIN))
             end
 
-            return dynamic(p, "dynamic.unary", "len", args)
+            return operators.dynamic(p, "dynamic.unary", "len", args)
         end
         case "NewTable" -> do
             if p.of.its.packs[dst] then
@@ -420,21 +394,38 @@ local function operation(p: Place, op: string, args: {integer}, dst: integer): i
                 p.making[dst] = {}
                 return nil
             end
-            local room = integerConstant(p, 0)
+            local room = places.integerConstant(p, 0)
 
-            return one(p, "table.new", 0, {room, room}, {}, defined(p, k.table, OWN), {owner = "shared"}, onlyFails(p))
+            return places.one(
+                p,
+                "table.new",
+                0,
+                {room, room},
+                {},
+                places.defined(p, k.table, OWN),
+                {owner = "shared"},
+                places.onlyFails(p)
+            )
         end
         case "GetIdx" -> do
-            if typeOf(p, args[1]) == k.pack then
+            if places.typeOf(p, args[1]) == k.pack then
                 return packAt(p, args)
             end
             local shape, field = fieldOf(p)
             if shape ~= nil then
                 return getField(p, args[1], shape as Shape, field as Field)
             end
-            local signature = unknown(p, {passed(p, k.any, REF), passed(p, k.any, REF)}, {passed(p, k.any, OWN)})
+            local signature = blocks.unknown(p, {blocks.passed(p, k.any, REF), blocks.passed(p, k.any, REF)}, {
+                blocks.passed(p, k.any, OWN)
+            })
 
-            return call(p, "table.get", {}, {borrow(p, args[1], k.any), borrow(p, args[2], k.any)}, signature)[1]
+            return blocks.call(
+                p,
+                "table.get",
+                {},
+                {places.borrow(p, args[1], k.any), places.borrow(p, args[2], k.any)},
+                signature
+            )[1]
         end
         case "SetIdx" -> do
             setIndex(p, args)
@@ -447,52 +438,62 @@ local function operation(p: Place, op: string, args: {integer}, dst: integer): i
             return capture(p, args[1])
         end
         case "NewCell" -> do
-            local value = own(p, args[1], k.any)
+            local value = places.own(p, args[1], k.any)
 
-            return holder(p, "cell", k.any, {value}, k.cell, {})
+            return places.holder(p, "cell", k.any, {value}, k.cell, {})
         end
         case "GetCell" -> do
-            local cell = held(p, args[1])
-            local gives = defined(p, k.any, REF, originOf(p, cell))
+            local cell = places.held(p, args[1])
+            local gives = places.defined(p, k.any, REF, places.originOf(p, cell))
             gives.loaned = true
 
-            return one(p, "load", k.any, {cell}, {}, gives, {path = {}})
+            return places.one(p, "load", k.any, {cell}, {}, gives, {path = {}})
         end
         case "SetCell" -> do
-            local from = typed(p, held(p, args[2]))
-            local value = own(p, args[2], k.any)
-            keep(p, held(p, args[1]), value, k.any, from, {})
+            local from = places.typed(p, places.held(p, args[2]))
+            local value = places.own(p, args[2], k.any)
+            keep(p, places.held(p, args[1]), value, k.any, from, {})
             return nil
         end
         case "Require" -> do
-            local name = sourceOf(p).constants[args[1] + 1].value
-            local text = one(p, "const.string", 0, {}, {}, defined(p, k.string, REF, 0), {constant = name})
+            local name = places.sourceOf(p).constants[args[1] + 1].value
+            local text = places.one(p, "const.string", 0, {}, {}, places.defined(p, k.string, REF, 0), {
+                constant = name
+            })
 
-            return libraryCall(p, "REQUIRE", "", {text}, {k.string}, k.any, false)
+            return operators.libraryCall(p, "REQUIRE", "", {text}, {k.string}, k.any, false)
         end
         case "MathFloor" -> do
-            local objects = canHaveMethods(p, args[1])
+            local objects = operators.canHaveMethods(p, args[1])
 
-            return libraryCall(p, "MATH_FLOOR", "", {borrow(p, args[1], k.any)}, {k.any}, k.any, objects)
+            return operators.libraryCall(
+                p,
+                "MATH_FLOOR",
+                "",
+                {places.borrow(p, args[1], k.any)},
+                {k.any},
+                k.any,
+                objects
+            )
         end
         case "Destroy" -> do
-            destroy(p, args)
+            calls.destroy(p, args)
             return nil
         end
         case "LibCall" -> do
             local id = corelibrary.split(args[1])
-            if id == LANDED then
+            if id == places.LANDED then
                 -- A failure goes its own way, so none is left to land but in the block
                 -- one went to.
                 local answer = not p.landed
                 p.landed = false
-                define(p, dst, boolean(p, answer))
+                places.define(p, dst, places.boolean(p, answer))
                 p.of.truths[p.at[dst] as integer] = answer
                 return nil
-            elseif id == RERAISE then
-                reraise(p)
+            elseif id == places.RERAISE then
+                calls.reraise(p)
                 return nil
-            elseif id == SETMETATABLE and p.making[args[2]] ~= nil then
+            elseif id == places.SETMETATABLE and p.making[args[2]] ~= nil then
                 local shape = records.shapeOf(k.shapes, p.of.its.source.typed.types[args[2]]) as Shape
 
                 return finished(p, args[2], args[3], shape)
@@ -503,21 +504,21 @@ local function operation(p: Place, op: string, args: {integer}, dst: integer): i
         else -> nil
     end
 
-    return refuse(p, "has no lowering for " .. op)
+    return places.refuse(p, "has no lowering for " .. op)
 end
 
 local function again(p: Place, making: Making): integer
     if making.op == "K" then
         return constant(p, making.args[1])
     elseif making.op == "Nil" then
-        return none(p, p.of.k.none)
+        return places.none(p, p.of.k.none)
     end
 
     return capture(p, making.args[1])
 end
 
 local function run(p: Place, from: integer): nil
-    local block = sourceOf(p).blocks[p.id]
+    local block = places.sourceOf(p).blocks[p.id]
     for at = from, #block.op do
         p.now = at
         local dst: integer = block.dst[at] or 0
@@ -525,16 +526,16 @@ local function run(p: Place, from: integer): nil
         if p.stopped then
             return
         elseif made ~= nil then
-            define(p, dst, made as integer)
+            places.define(p, dst, made as integer)
         end
-        sweep(p)
+        places.sweep(p)
     end
     terminate(p)
 end
 
 -- Lowers one function by what is known of those it calls so far.
 local function lowered(k: Kinds, its: Known, known: {[integer]: Known}, contracts: {any}): Writer
-    local g = graphs.new(its.name, its.signature)
+    local g = graph.new(its.name, its.signature)
     local w = ownedblocks.writer(g, k.all)
     local stores = unseen.of(its.source)
     local sc = places.Scope(
@@ -545,7 +546,7 @@ local function lowered(k: Kinds, its: Known, known: {[integer]: Known}, contract
         contracts = contracts,
         stores = stores,
         rings = rings.of(its.source, stores),
-        ways = waysAt,
+        ways = blocks.waysAt,
         run = run,
         standing = standing.of(its.source.graph),
         again = again,
@@ -555,7 +556,7 @@ local function lowered(k: Kinds, its: Known, known: {[integer]: Known}, contract
         truths = {},
         made = {}
     )
-    lastReads(sc)
+    blocks.lastReads(sc)
     ownedblocks.reserve(w, function(): nil
         local parameters: {Defined} = {}
         for index, each in ipairs(its.signature.parameters) do
@@ -598,7 +599,7 @@ export function lower(
     sources: {Source},
     contracts: {any},
     declared: Records,
-    lines: {Line}
+    lines: {unit.Source}
 ): {[integer]: Graph}
     local k = facts.kinds(types, lines)
     local known = facts.of(k, sources, contracts, declared)

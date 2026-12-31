@@ -17,8 +17,7 @@ digest of those lines, one opcode and a newline each, so an edit to a sealed
 line, or a line moved, deleted or inserted among them, is refused. A new
 opcode appends a line after them. `digest -` goes with `sealed 0`.
 ]]
-
-local hash = require("nupp.compiler.hash")
+import nupp.compiler.hash
 
 --- The opcode that selects the extended space.
 export const EXT_NAME = "EXT"

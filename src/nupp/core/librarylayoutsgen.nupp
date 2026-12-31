@@ -1,5 +1,5 @@
-local corelibrary = require("nupp.compiler.vm.corelibrary")
-local bytecode = require("nupp.compiler.vm.corebytecode")
+import nupp.compiler.vm.corelibrary
+import nupp.compiler.vm.corebytecode
 
 -- The layouts the runtime's library calls share with the compiler, from the
 -- one table (nupp.compiler.vm.corelibrary) and the instruction recipes
@@ -18,14 +18,14 @@ export function source(): string
     -- The instruction: its opcode, the bytes its id and its argument count
     -- are at, and the count byte's method-form flag. A landing check reads
     -- past the Move and Nil before it.
-    local libcall = bytecode.describe("LibCall")
+    local libcall = corebytecode.describe("LibCall")
     local idField, countField = libcall.fields[2], libcall.fields[4]
     assert(idField.class == "n" and countField.class == "n", "LibCall layout")
     lines[#lines + 1] = ""
     lines[#lines + 1] = "-- The LibCall instruction and the two a landing check reads past."
     constant("OPCODE_LIBCALL", libcall.id as integer)
-    constant("OPCODE_MOVE", bytecode.describe("Move").id as integer)
-    constant("OPCODE_NIL", bytecode.describe("Nil").id as integer)
+    constant("OPCODE_MOVE", corebytecode.describe("Move").id as integer)
+    constant("OPCODE_NIL", corebytecode.describe("Nil").id as integer)
     constant("INSTRUCTION_BYTES", libcall.bytes as integer)
     constant("ID_OFFSET", idField.offset as integer)
     constant("COUNT_OFFSET", countField.offset as integer)

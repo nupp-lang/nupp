@@ -1,5 +1,6 @@
-local snapshot = require("nupp.snapshot")
-local storage = require("nupp.runtime.storage")
+import nupp.snapshot
+import nupp.runtime.storage
+
 local bytes = require("bytes")
 local loader: any = require
 local compactsave: any = loader("nupp.runtime.compactsave")

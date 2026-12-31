@@ -3,8 +3,8 @@
 -- for each declaration of the call, failure and dynamic families
 -- (src/nupp/runtime/typed/handlers), each a program the lowering writes that
 -- opcode for and the answer it gives.
-local conformance = require("tests.helpers.conformance")
-local test = require("assert")
+import tests.helpers.conformance
+import assert
 
 conformance.case("typed-bytecode#typed-opcodes", "CALL a function of the module is called by its id", function(): nil
     conformance.lowersTo(
@@ -233,8 +233,8 @@ local function double(v: any): float64
 end
 return double(%s)
 ]]
-        test.eq(conformance.opcodes(source:format("3"), true)["ANYCAST.F64"], nil)
-        test.eq(conformance.run(source:format("3"), true), 6.0)
+        assert.eq(conformance.opcodes(source:format("3"), true)["ANYCAST.F64"], nil)
+        assert.eq(conformance.run(source:format("3"), true), 6.0)
         conformance.traps(source:format("\"1.25\""), "attempt to perform arithmetic on a string value", true)
     end
 )

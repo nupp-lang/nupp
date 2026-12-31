@@ -1,8 +1,9 @@
 -- What an executable's functions admit together: how many instructions they
 -- hold, the calls among them, the instances their modules create and how deep their
 -- frames nest.
-local schema = require("nupp.compiler.vm.coregraphschema")
-local bounds = schema.limits()
+import nupp.compiler.vm.coregraphschema
+
+local bounds = coregraphschema.limits()
 
 local function need(ok: any, message: string): any
     -- The message is built only for a failure: checks run millions of times.

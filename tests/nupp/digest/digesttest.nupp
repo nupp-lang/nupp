@@ -4,9 +4,9 @@
 -- padding: SHA-256's failure modes cluster at the block boundary, at the
 -- 56-byte point where the length tally stops fitting beside the message, and
 -- at the point where that forces a second padded block.
+import assert
+import nupp.digest.internal.sha256
 
-local check = require("assert")
-local digest = require("nupp.digest.internal.sha256")
 local data = require("bytes").digest
 
 local M = {}
@@ -36,27 +36,27 @@ const VECTORS: {
 
 function M.matchesThePublishedVectors(): nil
     for index, vector in ipairs(VECTORS) do
-        check.eq(digest.sha256(vector[1]), vector[2], "vector " .. index)
+        assert.eq(sha256.sha256(vector[1]), vector[2], "vector " .. index)
     end
 end
 
 function M.hashesThePublishedMillionByteMessage(): nil
-    check.eq(
-        digest.sha256(string.rep("a", 1000000)),
+    assert.eq(
+        sha256.sha256(string.rep("a", 1000000)),
         "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
     )
 end
 
 function M.isReachedThroughTheDataFacility(): nil
     for _, vector in ipairs(VECTORS) do
-        check.eq(data("sha256"):computehex(vector[1]), vector[2])
+        assert.eq(data("sha256"):computehex(vector[1]), vector[2])
     end
 end
 
 function M.answersSixtyFourLowercaseHexadecimalDigitsAtEveryLength(): nil
     for length = 0, 200 do
-        local answer = digest.sha256(("abcdefghij"):rep(21):sub(1, length))
-        check(answer:match("^[0-9a-f]+$") ~= nil and #answer == 64, ("length %d answered %q"):format(length, answer))
+        local answer = sha256.sha256(("abcdefghij"):rep(21):sub(1, length))
+        assert(answer:match("^[0-9a-f]+$") ~= nil and #answer == 64, ("length %d answered %q"):format(length, answer))
     end
 end
 
@@ -80,7 +80,7 @@ function M.paddingBoundariesMatchIndependentVectors(): nil
         {length = 129, hex = "0ec9eb33e74510bcdd1f2ea55206e82f21649c5c2becbf2b433eb475b34c01bd"},
     }
     for _, vector in ipairs(vectors) do
-        check.eq(digest.sha256(("x"):rep(vector.length)), vector.hex, "length " .. vector.length)
+        assert.eq(sha256.sha256(("x"):rep(vector.length)), vector.hex, "length " .. vector.length)
     end
 end
 
@@ -91,18 +91,18 @@ function M.hashesEveryByteValueIncludingNul(): nil
     for value = 0, 255 do
         bytes[value + 1] = string.char(value)
     end
-    check.eq(digest.sha256(table.concat(bytes)), "40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880")
-    check.eq(digest.sha256("a\0b"), "59b271ae1bbcb1d31d41929817f4b16fb439eb4f31520b5ad1d5ce98920a7138")
+    assert.eq(sha256.sha256(table.concat(bytes)), "40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880")
+    assert.eq(sha256.sha256("a\0b"), "59b271ae1bbcb1d31d41929817f4b16fb439eb4f31520b5ad1d5ce98920a7138")
 end
 
 -- The entry reuses one scratch buffer per call and, when compiled, one
 -- registered closure table per Lua state. A digest leaking into the next one
 -- would show up as an answer that depends on what was hashed before it.
 function M.oneCallDoesNotDisturbTheNext(): nil
-    local first = digest.sha256("first")
-    digest.sha256(("y"):rep(5000))
-    digest.sha256("")
-    check.eq(digest.sha256("first"), first)
+    local first = sha256.sha256("first")
+    sha256.sha256(("y"):rep(5000))
+    sha256.sha256("")
+    assert.eq(sha256.sha256("first"), first)
 end
 
 return M

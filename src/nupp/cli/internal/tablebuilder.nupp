@@ -4,9 +4,8 @@
 Terminal tables retain flat column and cell storage until they are rendered.
 Colors are applied after measuring text, and only the last column can be cut.
 ]]
-
-const {type Style} = require("nupp.cli.internal.terminal")
-local terminal = require("nupp.cli.internal.terminal")
+import nupp.cli.internal.terminal
+import nupp.cli.internal.terminal.{Style}
 
 --- A table of aligned text built without row or cell records.
 ---
@@ -139,197 +138,197 @@ local record Builder is Table
     @private _gap: string = "  "
     @private _indent: string = ""
     @private _width: integer?
+end
 
-    function column(self, heading: string, align: ("left" | "right")?, paint: Paint?, minimumwidth: integer?): Table
-        if self._rowcount ~= 0 then
-            error("io.cli.table: define columns before rows", 2)
-        end
-        if minimumwidth ~= nil and minimumwidth < 0 then
-            error("io.cli.table: minimum width must not be negative", 2)
-        end
-        local slot = (self._columncount * COLUMN) as integer
-        local columns = self._columns
-        columns[slot + 1] = heading
-        columns[slot + 2] = align == "right"
-        columns[slot + 3] = paint
-        columns[slot + 4] = minimumwidth or 0
-        columns[slot + 5] = minimumwidth or 0
-        columns[slot + 6] = minimumwidth or 0
-        self._columncount = (self._columncount + 1) as integer
-
-        return self
+function Builder.column(self, heading: string, align: ("left" | "right")?, paint: Paint?, minimumwidth: integer?): Table
+    if self._rowcount ~= 0 then
+        error("io.cli.table: define columns before rows", 2)
     end
-
-    function row(self): Table
-        if self._columncount == 0 then
-            error("io.cli.table: define a column before rows", 2)
-        end
-        if self._rowcount > 0 and self._rowcells ~= self._columncount then
-            error("io.cli.table: complete the current row first", 2)
-        end
-        self._rowcount = (self._rowcount + 1) as integer
-        self._rowcells = 0
-
-        return self
+    if minimumwidth ~= nil and minimumwidth < 0 then
+        error("io.cli.table: minimum width must not be negative", 2)
     end
+    local slot = (self._columncount * COLUMN) as integer
+    local columns = self._columns
+    columns[slot + 1] = heading
+    columns[slot + 2] = align == "right"
+    columns[slot + 3] = paint
+    columns[slot + 4] = minimumwidth or 0
+    columns[slot + 5] = minimumwidth or 0
+    columns[slot + 6] = minimumwidth or 0
+    self._columncount = (self._columncount + 1) as integer
 
-    function cell(self, text: string, paint: Paint?, note: string?, notepaint: Paint?): Table
-        if self._rowcount == 0 then
-            error("io.cli.table: begin a row before adding cells", 2)
-        end
-        if self._rowcells == self._columncount then
-            error("io.cli.table: the current row is full", 2)
-        end
-        local slot = (((self._rowcount - 1) * self._columncount + self._rowcells) * CELL) as integer
-        self._cells[slot + 1] = text
-        self._cells[slot + 2] = paint
-        self._cells[slot + 3] = note
-        self._cells[slot + 4] = notepaint
-        local column = (self._rowcells * COLUMN) as integer
-        local measured = #text + (note ~= nil and #note or 0)
-        if measured > self._columns[column + 5] then
-            self._columns[column + 5] = measured
-        end
-        self._rowcells = (self._rowcells + 1) as integer
+    return self
+end
 
-        return self
+function Builder.row(self): Table
+    if self._columncount == 0 then
+        error("io.cli.table: define a column before rows", 2)
     end
-
-    function style(self, styles: Style): Table
-        self._styles = styles
-        return self
+    if self._rowcount > 0 and self._rowcells ~= self._columncount then
+        error("io.cli.table: complete the current row first", 2)
     end
+    self._rowcount = (self._rowcount + 1) as integer
+    self._rowcells = 0
 
-    function headings(self, shown: boolean, paint: Paint?): Table
-        self._showheading = shown
-        self._headingpaint = paint
-        return self
+    return self
+end
+
+function Builder.cell(self, text: string, paint: Paint?, note: string?, notepaint: Paint?): Table
+    if self._rowcount == 0 then
+        error("io.cli.table: begin a row before adding cells", 2)
     end
-
-    function gap(self, text: string): Table
-        self._gap = text
-        return self
+    if self._rowcells == self._columncount then
+        error("io.cli.table: the current row is full", 2)
     end
-
-    function indent(self, text: string): Table
-        self._indent = text
-        return self
+    local slot = (((self._rowcount - 1) * self._columncount + self._rowcells) * CELL) as integer
+    self._cells[slot + 1] = text
+    self._cells[slot + 2] = paint
+    self._cells[slot + 3] = note
+    self._cells[slot + 4] = notepaint
+    local column = (self._rowcells * COLUMN) as integer
+    local measured = #text + (note ~= nil and #note or 0)
+    if measured > self._columns[column + 5] then
+        self._columns[column + 5] = measured
     end
+    self._rowcells = (self._rowcells + 1) as integer
 
-    function width(self, columns: integer?): Table
-        if columns ~= nil and columns < 0 then
-            error("io.cli.table: width must not be negative", 2)
+    return self
+end
+
+function Builder.style(self, styles: Style): Table
+    self._styles = styles
+    return self
+end
+
+function Builder.headings(self, shown: boolean, paint: Paint?): Table
+    self._showheading = shown
+    self._headingpaint = paint
+    return self
+end
+
+function Builder.gap(self, text: string): Table
+    self._gap = text
+    return self
+end
+
+function Builder.indent(self, text: string): Table
+    self._indent = text
+    return self
+end
+
+function Builder.width(self, columns: integer?): Table
+    if columns ~= nil and columns < 0 then
+        error("io.cli.table: width must not be negative", 2)
+    end
+    self._width = columns
+
+    return self
+end
+
+function Builder.clear(self): Table
+    local size = (self._rowcount * self._columncount * CELL) as integer
+    for index = 1, size do
+        self._cells[index] = nil
+    end
+    table.clear(self._parts)
+    for index = 1, self._columncount do
+        local slot = ((index - 1) * COLUMN) as integer
+        self._columns[slot + 5] = self._columns[slot + 4]
+    end
+    self._rowcount = 0
+    self._rowcells = 0
+
+    return self
+end
+
+function Builder.render(self, width: integer?): string
+    if self._rowcount > 0 and self._rowcells ~= self._columncount then
+        error("io.cli.table: complete the current row before rendering", 2)
+    end
+    local parts = self._parts
+    table.clear(parts)
+    if self._rowcount == 0 then
+        return ""
+    end
+    local columns = self._columns
+    local cells = self._cells
+    local count = self._columncount
+    local styles = self._styles
+    local headingpaint = self._headingpaint or styles.heading
+    local faint = styles.faint
+    local before = #self._indent
+    for index = 1, count do
+        local slot = ((index - 1) * COLUMN) as integer
+        local measured = columns[slot + 5] as integer
+        local heading = columns[slot + 1] as string
+        if self._showheading and #heading > measured then
+            measured = #heading
         end
-        self._width = columns
-
-        return self
+        columns[slot + 6] = measured
+        if index < count then
+            before = (before + measured + #self._gap) as integer
+        end
     end
-
-    function clear(self): Table
-        local size = (self._rowcount * self._columncount * CELL) as integer
-        for index = 1, size do
-            self._cells[index] = nil
+    if width ~= nil and count > 1 then
+        local room = (width - before) as integer
+        local slot = ((count - 1) * COLUMN) as integer
+        if room >= NARROWEST and columns[slot + 6] > room then
+            columns[slot + 6] = room
         end
-        table.clear(self._parts)
-        for index = 1, self._columncount do
-            local slot = ((index - 1) * COLUMN) as integer
-            self._columns[slot + 5] = self._columns[slot + 4]
-        end
-        self._rowcount = 0
-        self._rowcells = 0
-
-        return self
     end
-
-    function render(self, width: integer?): string
-        if self._rowcount > 0 and self._rowcells ~= self._columncount then
-            error("io.cli.table: complete the current row before rendering", 2)
-        end
-        local parts = self._parts
-        table.clear(parts)
-        if self._rowcount == 0 then
-            return ""
-        end
-        local columns = self._columns
-        local cells = self._cells
-        local count = self._columncount
-        local styles = self._styles
-        local headingpaint = self._headingpaint or styles.heading
-        local faint = styles.faint
-        local before = #self._indent
+    local first = self._showheading and 0 or 1
+    for row = first, self._rowcount do
+        parts[#parts + 1] = self._indent
         for index = 1, count do
-            local slot = ((index - 1) * COLUMN) as integer
-            local measured = columns[slot + 5] as integer
-            local heading = columns[slot + 1] as string
-            if self._showheading and #heading > measured then
-                measured = #heading
+            if index > 1 then
+                parts[#parts + 1] = self._gap
             end
-            columns[slot + 6] = measured
-            if index < count then
-                before = (before + measured + #self._gap) as integer
+            local column = ((index - 1) * COLUMN) as integer
+            local text: string
+            local note: string?
+            local paint: Paint
+            local notepaint: Paint = faint
+            if row == 0 then
+                text = columns[column + 1] as string
+                paint = headingpaint
+            else
+                local cell = (((row - 1) * count + index - 1) * CELL) as integer
+                text = cells[cell + 1] as string
+                note = cells[cell + 3] as string?
+                paint = (cells[cell + 2] or columns[column + 3] or identity) as Paint
+                notepaint = (cells[cell + 4] or faint) as Paint
             end
+            parts[
+                #parts + 1
+            ] = laid(
+                text,
+                note,
+                paint,
+                notepaint,
+                faint,
+                columns[column + 6] as integer,
+                columns[column + 2] as boolean,
+                index < count
+            )
         end
-        if width ~= nil and count > 1 then
-            local room = (width - before) as integer
-            local slot = ((count - 1) * COLUMN) as integer
-            if room >= NARROWEST and columns[slot + 6] > room then
-                columns[slot + 6] = room
-            end
-        end
-        local first = self._showheading and 0 or 1
-        for row = first, self._rowcount do
-            parts[#parts + 1] = self._indent
-            for index = 1, count do
-                if index > 1 then
-                    parts[#parts + 1] = self._gap
-                end
-                local column = ((index - 1) * COLUMN) as integer
-                local text: string
-                local note: string?
-                local paint: Paint
-                local notepaint: Paint = faint
-                if row == 0 then
-                    text = columns[column + 1] as string
-                    paint = headingpaint
-                else
-                    local cell = (((row - 1) * count + index - 1) * CELL) as integer
-                    text = cells[cell + 1] as string
-                    note = cells[cell + 3] as string?
-                    paint = (cells[cell + 2] or columns[column + 3] or identity) as Paint
-                    notepaint = (cells[cell + 4] or faint) as Paint
-                end
-                parts[
-                    #parts + 1
-                ] = laid(
-                    text,
-                    note,
-                    paint,
-                    notepaint,
-                    faint,
-                    columns[column + 6] as integer,
-                    columns[column + 2] as boolean,
-                    index < count
-                )
-            end
-            parts[#parts + 1] = "\n"
-        end
-
-        return table.concat(parts)
+        parts[#parts + 1] = "\n"
     end
 
-    function tostring(self): string
-        return self:render(self._width)
-    end
+    return table.concat(parts)
+end
 
-    function write(self): nil
-        local width = self._width
-        if width == nil and terminal.isTerminal(self._stream) then
-            width = terminal.columns(self._stream)
-        end
-        local rendered = self:render(width)
-        if rendered ~= "" then
-            self._stream:write(rendered)
-        end
+function Builder.tostring(self): string
+    return self:render(self._width)
+end
+
+function Builder.write(self): nil
+    local width = self._width
+    if width == nil and terminal.isTerminal(self._stream) then
+        width = terminal.columns(self._stream)
+    end
+    local rendered = self:render(width)
+    if rendered ~= "" then
+        self._stream:write(rendered)
     end
 end
 

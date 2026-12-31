@@ -6,12 +6,11 @@ hot path. It reads the coverage build state and the one shard the built-in
 runner wrote, turns them into one aggregate model, then writes JSON, LCOV, and
 HTML from that model.
 ]]
-
-local json = require("serde.json")
-local fs = require("nupp.compiler.fs")
-local cache = require("nupp.tools.build.cache")
-local highlight = require("nupp.tools.doc.internal.highlight")
-local report = require("nupp.tools.cli.report")
+import serde.json
+import nupp.compiler.fs
+import nupp.tools.build.cache
+import nupp.tools.doc.internal.highlight
+import nupp.tools.cli.report
 
 local readFile, writeFile, normalize = fs.readFile, fs.writeFile, fs.normalize
 

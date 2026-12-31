@@ -11,19 +11,18 @@ that function's declaration gives it, `declared`, unless the module publishes th
 another. So a piece depends on what other modules declare and not on their bodies, and
 typed objects pass only between functions of one module.
 ]]
-
-const bytecode = require("nupp.compiler.vm.corebytecode")
-const checkedkinds = require("nupp.compiler.vm.checkedkinds")
-const constructionsites = require("nupp.compiler.vm.constructionsites")
-const coretyping = require("nupp.compiler.vm.coretyping")
-const frameclosures = require("nupp.compiler.vm.frameclosures")
-const genericversions = require("nupp.compiler.vm.genericversions")
-const interfacecalls = require("nupp.compiler.vm.interfacecalls")
-const placement = require("nupp.compiler.placement")
-const slotassignment = require("nupp.compiler.vm.slotassignment")
-const typedentries = require("nupp.compiler.vm.typedentries")
-const typedrecords = require("nupp.compiler.vm.typedrecords")
-const unboxreasons = require("nupp.compiler.vm.unboxreasons")
+import nupp.compiler.vm.checkedkinds
+import nupp.compiler.vm.constructionsites
+import nupp.compiler.vm.coretyping
+import nupp.compiler.vm.frameclosures
+import nupp.compiler.vm.genericversions
+import nupp.compiler.vm.interfacecalls
+import nupp.compiler.placement
+import nupp.compiler.vm.slotassignment
+import nupp.compiler.vm.typedentries
+import nupp.compiler.vm.typedrecords
+import nupp.compiler.vm.unboxreasons
+import nupp.compiler.vm.corebytecode
 
 -- The registers of a class a function that takes or gives typed objects may use,
 -- which leaves the calls' windows and its loops' regions room.
@@ -120,7 +119,7 @@ export function registers(g: any, class: {[integer]: string}, entry: typedentrie
             out.floatCount = base + used
         end
     end
-    if out.intCount + 2 >= bytecode.REGISTER_CAPACITY or out.floatCount + 2 >= bytecode.REGISTER_CAPACITY then
+    if out.intCount + 2 >= corebytecode.REGISTER_CAPACITY or out.floatCount + 2 >= corebytecode.REGISTER_CAPACITY then
         return nil
     end
 

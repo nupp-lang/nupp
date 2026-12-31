@@ -1,12 +1,12 @@
 -- Compares compiler-lowered SoA rows with hand-written parallel cdata columns
 -- and the canonical AoS struct layout.
 -- Run: nupp bench --file bench/soa.bench.nupp
+import debug.bench
+import bytes.span
+import ffi
+import debug.bench.{Invocation}
 
-local bench = require("debug.bench")
-const {type Invocation} = require("debug.bench")
 local soa = table.Array
-local span = require("bytes.span")
-local ffi = require("ffi")
 
 local struct Particle
     x: float

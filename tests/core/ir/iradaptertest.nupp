@@ -2,9 +2,10 @@
 The adapters that call functions through dynamic values
 (nupp.core.lowering.own.typed.adapters), held to the verifier and run by the interpreter.
 ]]
+import tests.helpers.typedir
+import assert
+
 local loader: any = require
-local test = require("assert")
-local typedir = require("tests.helpers.typedir")
 local adapters: any = loader("nupp.core.lowering.own.typed.adapters")
 local checker: any = loader("nupp.core.ir.verify")
 local interpret: any = loader("nupp.core.ir.interpret")
@@ -77,25 +78,25 @@ function M.eachArgumentIsWhatTheFunctionTakes(): nil
     declareMixed(w, "mixed")
     declareMixed(w, "same")
     local found, program = adapted(w, {"mixed", "same"})
-    test.eq(found.mixed, found.same)
+    assert.eq(found.mixed, found.same)
     local pack = tasks.packOf(program, {
         tasks.valueOf(program, "i64", -9007199254740995),
         tasks.textOf(program, "text")
     })
     local status, task = call(program, found.mixed as string, "mixed", pack)
-    test.eq(status, "done")
-    test.eq(valuesOf(task.gives[1]), "text -9007199254740995")
+    assert.eq(status, "done")
+    assert.eq(valuesOf(task.gives[1]), "text -9007199254740995")
     objects.release(program.heap, task.gives[1])
 
     -- A value of another type fails, and what was claimed before it goes.
     local wrong = tasks.packOf(program, {tasks.textOf(program, "text"), tasks.textOf(program, "text")})
     local failed, other = call(program, found.mixed as string, "mixed", wrong)
-    test.eq(failed, "failed")
+    assert.eq(failed, "failed")
     objects.release(program.heap, other.gives[1])
     objects.release(program.heap, wrong)
     objects.release(program.heap, pack)
     interpret.run(other)
-    test.eq(program.heap.live, 0)
+    assert.eq(program.heap.live, 0)
 end
 
 function M.aPackTakesTheRestAndIsJoined(): nil
@@ -120,16 +121,16 @@ function M.aPackTakesTheRestAndIsJoined(): nil
             local pack = tasks.packOf(program, given)
             local expected = ({[0] = "", "1.5", "1.5 2.5", "1.5 2.5 3.5"} as {[integer]: string})[count]
             local status, task = call(program, adapter, name, pack)
-            test.eq(status, "done")
+            assert.eq(status, "done")
             ran = task
-            test.eq(valuesOf(task.gives[1]), (name == "rest" and count == 0) and "nil" or expected)
-            test.eq(valuesOf(pack), expected)
+            assert.eq(valuesOf(task.gives[1]), (name == "rest" and count == 0) and "nil" or expected)
+            assert.eq(valuesOf(pack), expected)
             objects.release(program.heap, task.gives[1])
             objects.release(program.heap, pack)
         end
     end
     interpret.run(ran)
-    test.eq(program.heap.live, 0)
+    assert.eq(program.heap.live, 0)
 end
 
 -- A borrowed result is claimed for the pack, and one from nothing is a pack of none.
@@ -149,7 +150,7 @@ function M.whatIsGivenHasItsOwnClaim(): nil
     effect(fails, "raise", 0, {value(fails, "error.of", 0, {why, typedir.number(fails, w, 0)}, own(w.error))})
     local found, program = adapted(w, {"same", "none", "fails"})
     local made = interpret.start(program, "node", {"name", objects.NIL})
-    test.eq(interpret.run(made), "done")
+    assert.eq(interpret.run(made), "done")
     local node = made.gives[1]
     -- A module numbers the types it uses itself.
     local type_: integer = -1
@@ -160,19 +161,19 @@ function M.whatIsGivenHasItsOwnClaim(): nil
     end
     local pack = tasks.packOf(program, {tasks.dynamicOf(program, type_, node)})
     local status, task = call(program, found.same as string, "same", pack)
-    test.eq(status, "done")
-    test(objects.same(task.gives[1].fields[0].value, node), "the object itself comes back")
+    assert.eq(status, "done")
+    assert(objects.same(task.gives[1].fields[0].value, node), "the object itself comes back")
     objects.release(program.heap, task.gives[1])
     local _, empty = call(program, found.none as string, "none", pack)
-    test.eq(empty.gives[1].count, 0)
+    assert.eq(empty.gives[1].count, 0)
     objects.release(program.heap, empty.gives[1])
     local failed, last = call(program, found.fails as string, "fails", pack)
-    test.eq(failed, "failed")
-    test(tasks.describe(program, last.gives[1]):find("why", 1, true) ~= nil, "the function's own error comes out")
+    assert.eq(failed, "failed")
+    assert(tasks.describe(program, last.gives[1]):find("why", 1, true) ~= nil, "the function's own error comes out")
     objects.release(program.heap, last.gives[1])
     objects.release(program.heap, pack)
     interpret.run(last)
-    test.eq(program.heap.live, 0)
+    assert.eq(program.heap.live, 0)
 end
 
 -- A function that waits does so under its adapter, which goes on or is dropped with it.
@@ -196,14 +197,14 @@ function M.anAdapterWaitsWithItsFunction(): nil
     for _, drops in ipairs({false, true}) do
         local pack = tasks.packOf(program, {tasks.valueOf(program, "f64", -0.25)})
         local status, task = call(program, found.waits as string, "waits", pack)
-        test.eq(status, "yielded")
-        test.eq(valuesOf(task.gives[1]), "-0.25")
+        assert.eq(status, "yielded")
+        assert.eq(valuesOf(task.gives[1]), "-0.25")
         if drops then
-            test.eq(interpret.drop(task), "dropped")
+            assert.eq(interpret.drop(task), "dropped")
         else
             local back = tasks.packOf(program, {tasks.textOf(program, "back")})
-            test.eq(interpret.resume(task, {back}), "done")
-            test.eq(valuesOf(task.gives[1]), "back")
+            assert.eq(interpret.resume(task, {back}), "done")
+            assert.eq(valuesOf(task.gives[1]), "back")
             objects.release(program.heap, task.gives[1])
         end
         objects.release(program.heap, pack)

@@ -1,5 +1,6 @@
-local corelibrary = require("nupp.compiler.vm.corelibrary")
-local coretexts = require("nupp.compiler.vm.coretexts")
+import nupp.compiler.vm.corelibrary
+import nupp.compiler.vm.coretexts
+
 const SELECTOR_BITS: integer = 32
 const SELECTOR_BASE: integer = 4294967296
 

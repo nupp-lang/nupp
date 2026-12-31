@@ -5,10 +5,11 @@
 -- mark. Both are observable only through what they must not change, so most of
 -- this compares against a naive set-of-positions oracle instead of asserting
 -- particular internals.
+import assert
+
 local loader: any = require
 
 local legacy: any = require("tests.helpers.legacymetatables")
-local check = require("assert")
 local bitset: any = loader("bytes")
 local WORD_BITS = 32
 
@@ -16,7 +17,7 @@ local FAR = 2 ^ 20
 
 -- A case passes its name after the pattern for the reader; the assertion
 -- itself takes only the function and the pattern.
-local raises: any = check.raises
+local raises: any = assert.raises
 local M = {}
 
 -- Lengths where a word boundary, an empty range, or a full word is in play.
@@ -114,7 +115,7 @@ end
 -- a word-at-a-time read reassembled by hand.
 local function assertSame(set: any, want: any, label: any)
     local positions = want:positions()
-    check.eq(set:count(), #positions, label .. ": count")
+    assert.eq(set:count(), #positions, label .. ": count")
 
     local walked: any = {}
     local index = set:nextsetbit(0)
@@ -122,13 +123,13 @@ local function assertSame(set: any, want: any, label: any)
         walked[#walked + 1] = index
         index = set:nextsetbit(index + 1)
     end
-    check.eq(#walked, #positions, label .. ": walk length")
+    assert.eq(#walked, #positions, label .. ": walk length")
     for at = 1, #positions do
-        check.eq(walked[at], positions[at], label .. ": walk position " .. at)
+        assert.eq(walked[at], positions[at], label .. ": walk position " .. at)
     end
 
     for _, position in ipairs(positions) do
-        check(set:get(position), label .. ": get " .. position)
+        assert(set:get(position), label .. ": get " .. position)
     end
 
     local fromWords = 0
@@ -137,21 +138,21 @@ local function assertSame(set: any, want: any, label: any)
         for offset = 0, WORD_BITS - 1 do
             if math.floor(bits / 2 ^ offset) % 2 ~= 0 then
                 fromWords += 1
-                check(
+                assert(
                     want:get(word * WORD_BITS + offset),
                     label .. ": word " .. word .. " bit " .. offset .. " unexpected"
                 )
             end
         end
     end
-    check.eq(fromWords, #positions, label .. ": words hold exactly the set bits")
+    assert.eq(fromWords, #positions, label .. ": words hold exactly the set bits")
 end
 
 function M.publicBitsetPreservesItsTypeAndThirtyTwoBitWords(): nil
     local implementation = loader("nupp.util.internal.bitset")
-    check.eq(bitset.Bitset, implementation.Bitset)
-    check.eq(implementation.WORD_BITS, nil, "word width is not an exported API key")
-    check.eq(WORD_BITS, 32)
+    assert.eq(bitset.Bitset, implementation.Bitset)
+    assert.eq(implementation.WORD_BITS, nil, "word width is not an exported API key")
+    assert.eq(WORD_BITS, 32)
     local set = bitset.Bitset(65)
     for preceding, current in pairs({
         andNotWith = "andnotwith",
@@ -169,28 +170,28 @@ function M.publicBitsetPreservesItsTypeAndThirtyTwoBitWords(): nil
         wordCount = "wordcount",
         xorWith = "xorwith",
     }) do
-        check.eq(set[preceding], nil, "the preceding public method is retired")
-        check.eq(type(set[current]), "function", "the canonical method is available")
+        assert.eq(set[preceding], nil, "the preceding public method is retired")
+        assert.eq(type(set[current]), "function", "the canonical method is available")
     end
 
     for _, position in ipairs({31, 32, 63, 64}) do
         set:set(position)
     end
-    check.eq(set:count(), 4)
-    check.eq(set:wordcount(), 3)
-    check.eq(set:wordat(0), -2147483648)
-    check.eq(set:wordat(1), -2147483647)
-    check.eq(set:wordat(2), 1)
+    assert.eq(set:count(), 4)
+    assert.eq(set:wordcount(), 3)
+    assert.eq(set:wordat(0), -2147483648)
+    assert.eq(set:wordat(1), -2147483647)
+    assert.eq(set:wordat(2), 1)
 end
 
 function M.emptySet(): nil
     local set = bitset.Bitset()
-    check.eq(set:count(), 0, "empty count")
-    check(set:isempty(), "empty isEmpty")
-    check.eq(set:wordcount(), 0, "empty wordCount")
-    check.eq(set:nextsetbit(0), -1, "empty walk")
-    check(not set:get(0), "empty get 0")
-    check(not set:get(FAR), "empty get far")
+    assert.eq(set:count(), 0, "empty count")
+    assert(set:isempty(), "empty isEmpty")
+    assert.eq(set:wordcount(), 0, "empty wordCount")
+    assert.eq(set:nextsetbit(0), -1, "empty walk")
+    assert(not set:get(0), "empty get 0")
+    assert(not set:get(FAR), "empty get far")
 end
 
 function M.setAndGetAcrossWordBoundaries(): nil
@@ -201,15 +202,15 @@ function M.setAndGetAcrossWordBoundaries(): nil
         want:set(position)
         assertSame(set, want, "single bit " .. position)
 
-        check(not set:get(position + 1), "neighbour above " .. position)
+        assert(not set:get(position + 1), "neighbour above " .. position)
         if position > 0 then
-            check(not set:get(position - 1), "neighbour below " .. position)
+            assert(not set:get(position - 1), "neighbour below " .. position)
         end
 
         set:clear(position)
         want:clear(position)
         assertSame(set, want, "cleared " .. position)
-        check(set:isempty(), "empty after clear " .. position)
+        assert(set:isempty(), "empty after clear " .. position)
     end
 end
 
@@ -218,7 +219,7 @@ function M.setIsIdempotent(): nil
     set:set(70)
     set:set(70)
     set:set(70)
-    check.eq(set:count(), 1, "count counts distinct positions, not calls")
+    assert.eq(set:count(), 1, "count counts distinct positions, not calls")
 end
 
 function M.growthPreservesContents(): nil
@@ -298,8 +299,8 @@ function M.clearIsDefinedPastTheEnd(): nil
     set:set(5)
     set:clear(1000)
     set:clear(-1)
-    check.eq(set:count(), 1, "clearing past the end changes nothing")
-    check(set:get(5), "the real bit survives")
+    assert.eq(set:count(), 1, "clearing past the end changes nothing")
+    assert(set:get(5), "the real bit survives")
 end
 
 function M.negativeWritesRaise(): nil
@@ -347,9 +348,9 @@ function M.positionsPastTheBoundAreRefused(): nil
         )
         set:set(0)
         set:set(100)
-        check.eq(set:get(bad), false, "get " .. tostring(bad))
+        assert.eq(set:get(bad), false, "get " .. tostring(bad))
         set:clear(bad)
-        check(set:get(0), "clear " .. tostring(bad) .. " leaves bit 0")
+        assert(set:get(0), "clear " .. tostring(bad) .. " leaves bit 0")
     end
     raises(
         function()
@@ -386,44 +387,44 @@ function M.positionsPastTheBoundAreRefused(): nil
         "bitset",
         "reserve NaN"
     )
-    check.eq(set:wordcount(), before, "storage bound unchanged")
-    check.eq(set:count(), 2, "population unchanged")
-    check.eq(set:nextsetbit(TWO32), -1, "a walk from past the bound finds nothing")
-    check.eq(set:nextsetbit(nan), -1, "a walk from NaN finds nothing")
-    check.eq(set:wordat(nan), 0, "wordAt NaN reads zero")
+    assert.eq(set:wordcount(), before, "storage bound unchanged")
+    assert.eq(set:count(), 2, "population unchanged")
+    assert.eq(set:nextsetbit(TWO32), -1, "a walk from past the bound finds nothing")
+    assert.eq(set:nextsetbit(nan), -1, "a walk from NaN finds nothing")
+    assert.eq(set:wordat(nan), 0, "wordAt NaN reads zero")
 end
 
 function M.numericValidationKeepsIntegralFloatsAndIgnoresInvalidReads(): nil
     local set = bitset.Bitset(8)
     set:set(31.0)
     set:setrange(64.0, 65.0)
-    check(set:get(31.0))
-    check.eq(set:wordat(2.0), 3)
+    assert(set:get(31.0))
+    assert.eq(set:wordat(2.0), 3)
     set:clear(31.0)
-    check.eq(set:get(31), false)
+    assert.eq(set:get(31), false)
     local nan = 0.0 / 0.0
     for _, invalid in ipairs({nan, 1.5, math.huge}) do
-        check.eq(set:get(invalid), false)
+        assert.eq(set:get(invalid), false)
         set:clear(invalid)
-        check.eq(set:wordat(invalid), 0)
-        check.eq(set:nextsetbit(invalid), -1)
+        assert.eq(set:wordat(invalid), 0)
+        assert.eq(set:nextsetbit(invalid), -1)
     end
-    check.eq(set:nextsetbit(64.0), 64)
-    check.eq(set:count(), 2)
+    assert.eq(set:nextsetbit(64.0), 64)
+    assert.eq(set:count(), 2)
 end
 
 function M.clearAllKeepsCapacity(): nil
     local set = bitset.Bitset(8)
     set:set(4000)
-    check.eq(set:count(), 1, "grew and set")
+    assert.eq(set:count(), 1, "grew and set")
     set:clearall()
-    check.eq(set:count(), 0, "cleared")
-    check.eq(set:wordcount(), 0, "bound reset")
-    check.eq(set:nextsetbit(0), -1, "nothing to walk")
+    assert.eq(set:count(), 0, "cleared")
+    assert.eq(set:wordcount(), 0, "bound reset")
+    assert.eq(set:nextsetbit(0), -1, "nothing to walk")
 
     -- Reusing it must not need another growth to reach the same position.
     set:set(4000)
-    check(set:get(4000), "reusable after clearAll")
+    assert(set:get(4000), "reusable after clearAll")
 end
 
 function M.setOnlyReplacesEverything(): nil
@@ -447,21 +448,21 @@ function M.comparisonsMatchTheOracle(): nil
         rightWant:set(position)
     end
 
-    check(left:containsall(right), "evens contain multiples of four")
-    check(not right:containsall(left), "not the other way")
-    check(left:overlaps(right), "they overlap")
-    check(not left:disjoint(right), "so they are not disjoint")
+    assert(left:containsall(right), "evens contain multiples of four")
+    assert(not right:containsall(left), "not the other way")
+    assert(left:overlaps(right), "they overlap")
+    assert(not left:disjoint(right), "so they are not disjoint")
 
     local odd = bitset.Bitset(64)
     odd:set(1)
-    check(not left:overlaps(odd), "evens miss an odd bit")
-    check(left:disjoint(odd), "so they are disjoint")
+    assert(not left:overlaps(odd), "evens miss an odd bit")
+    assert(left:disjoint(odd), "so they are disjoint")
 
     local empty = bitset.Bitset()
-    check(left:containsall(empty), "everything contains the empty set")
-    check(not left:overlaps(empty), "nothing overlaps the empty set")
-    check(empty:containsall(empty), "the empty set contains itself")
-    check(empty:disjoint(empty), "and is disjoint from itself")
+    assert(left:containsall(empty), "everything contains the empty set")
+    assert(not left:overlaps(empty), "nothing overlaps the empty set")
+    assert(empty:containsall(empty), "the empty set contains itself")
+    assert(empty:disjoint(empty), "and is disjoint from itself")
 end
 
 function M.containsAllAcrossDifferentCapacities(): nil
@@ -469,11 +470,11 @@ function M.containsAllAcrossDifferentCapacities(): nil
     local narrow = bitset.Bitset(8)
     wide:set(3)
     narrow:set(3)
-    check(wide:containsall(narrow), "capacity does not affect containment")
-    check(narrow:containsall(wide), "in either direction")
+    assert(wide:containsall(narrow), "capacity does not affect containment")
+    assert(narrow:containsall(wide), "in either direction")
 
     narrow:set(5000)
-    check(not wide:containsall(narrow), "a bit beyond is not contained")
+    assert(not wide:containsall(narrow), "a bit beyond is not contained")
 end
 
 function M.containsAllIgnoresClearedTrailingWords(): nil
@@ -484,10 +485,10 @@ function M.containsAllIgnoresClearedTrailingWords(): nil
     formerlyWide:set(5000)
     formerlyWide:clear(5000)
 
-    check(narrow:containsall(formerlyWide), "a cleared high bit does not prevent containment")
+    assert(narrow:containsall(formerlyWide), "a cleared high bit does not prevent containment")
 
     formerlyWide:clear(3)
-    check(narrow:containsall(formerlyWide), "a loose bound does not make an empty set nonempty")
+    assert(narrow:containsall(formerlyWide), "a loose bound does not make an empty set nonempty")
 end
 
 function M.copyFromIsIndependent(): nil
@@ -505,14 +506,14 @@ function M.copyFromIsIndependent(): nil
 
     -- Writing through one must not reach the other.
     target:set(1)
-    check(not source:get(1), "copy does not share storage")
-    check.eq(source:count(), want:count(), "source untouched")
+    assert(not source:get(1), "copy does not share storage")
+    assert.eq(source:count(), want:count(), "source untouched")
 
     local fromEmpty = bitset.Bitset(64)
     fromEmpty:setrange(0, 100)
     fromEmpty:copyfrom(bitset.Bitset())
-    check.eq(fromEmpty:count(), 0, "copying an empty set empties the target")
-    check.eq(fromEmpty:nextsetbit(0), -1, "and leaves nothing to walk")
+    assert.eq(fromEmpty:count(), 0, "copying an empty set empties the target")
+    assert.eq(fromEmpty:nextsetbit(0), -1, "and leaves nothing to walk")
 end
 
 function M.setAlgebraMatchesTheOracle(): nil
@@ -612,10 +613,10 @@ function M.randomOperationSequence(): nil
         elseif choice < 90 then
             -- Reading the count resolves a stale population; the sequence must be
             -- the same whether or not anyone looked.
-            check.eq(set:count(), want:count(), "count at step " .. step)
+            assert.eq(set:count(), want:count(), "count at step " .. step)
         else
             local position = next(300)
-            check.eq(set:get(position), want:get(position), "get at step " .. step .. " position " .. position)
+            assert.eq(set:get(position), want:get(position), "get at step " .. step .. " position " .. position)
         end
 
         if step % 200 == 0 then
@@ -643,30 +644,30 @@ function M.walkIsStatelessAndNestable(): nil
         end
         outer = set:nextsetbit(outer + 1)
     end
-    check.eq(pairsSeen, 16, "4 by 4 interleaved walk")
+    assert.eq(pairsSeen, 16, "4 by 4 interleaved walk")
 
     -- A walk resumed after a mutation still terminates and reports live bits.
     local index = set:nextsetbit(0)
     set:clear(40)
     index = set:nextsetbit(index + 1)
-    check.eq(index, 41, "cleared bit is skipped")
+    assert.eq(index, 41, "cleared bit is skipped")
 
-    check.eq(set:nextsetbit(-5), 3, "a negative start reads as zero")
-    check.eq(set:nextsetbit(301), -1, "past the last bit")
-    check.eq(set:nextsetbit(FAR), -1, "far past the end")
+    assert.eq(set:nextsetbit(-5), 3, "a negative start reads as zero")
+    assert.eq(set:nextsetbit(301), -1, "past the last bit")
+    assert.eq(set:nextsetbit(FAR), -1, "far past the end")
 end
 
 function M.wordAtIsBoundedAndSigned(): nil
     local set = bitset.Bitset(64)
-    check.eq(set:wordat(0), 0, "unset word reads zero")
-    check.eq(set:wordat(-1), 0, "negative word index reads zero")
-    check.eq(set:wordat(FAR), 0, "word index past the end reads zero")
+    assert.eq(set:wordat(0), 0, "unset word reads zero")
+    assert.eq(set:wordat(-1), 0, "negative word index reads zero")
+    assert.eq(set:wordat(FAR), 0, "word index past the end reads zero")
 
     set:set(WORD_BITS - 1)
-    check(set:wordat(0) < 0, "the top bit of a word reads negative")
+    assert(set:wordat(0) < 0, "the top bit of a word reads negative")
 
     set:set(WORD_BITS)
-    check.eq(set:wordat(1), 1, "the next word holds the next position")
+    assert.eq(set:wordat(1), 1, "the next word holds the next position")
 end
 
 function M.wordCountBoundsEverySetBit(): nil
@@ -685,7 +686,7 @@ function M.wordCountBoundsEverySetBit(): nil
         highest = index
         index = set:nextsetbit(index + 1)
     end
-    check(set:wordcount() * WORD_BITS > highest, "every set bit is below the bound")
+    assert(set:wordcount() * WORD_BITS > highest, "every set bit is below the bound")
 end
 
 function M.positionsIntoMatchesTheWalk(): nil
@@ -702,10 +703,10 @@ function M.positionsIntoMatchesTheWalk(): nil
         local expected = want:positions()
         local target = storage.allocateArray(storage.scalar("int32"), math.max(1, #expected))
         local written, resume = set:positionsinto(target, #expected, 0)
-        check.eq(written, #expected, "written at width " .. bits)
-        check.eq(resume, -1, "exhausted at width " .. bits)
+        assert.eq(written, #expected, "written at width " .. bits)
+        assert.eq(resume, -1, "exhausted at width " .. bits)
         for at = 1, #expected do
-            check.eq(target[at - 1], expected[at], ("position %d at width %d"):format(at, bits))
+            assert.eq(target[at - 1], expected[at], ("position %d at width %d"):format(at, bits))
         end
     end
 end
@@ -729,13 +730,13 @@ function M.positionsIntoResumesWhenTargetFills(): nil
         for at = 1, written do
             collected[#collected + 1] = target[at - 1]
         end
-        check(resume == -1 or written == 7, "a partial fill means the set was exhausted")
+        assert(resume == -1 or written == 7, "a partial fill means the set was exhausted")
         from = resume
     end
 
-    check.eq(#collected, #expected, "chunked total")
+    assert.eq(#collected, #expected, "chunked total")
     for at = 1, #expected do
-        check.eq(collected[at], expected[at], "chunked position " .. at)
+        assert.eq(collected[at], expected[at], "chunked position " .. at)
     end
 end
 
@@ -745,33 +746,33 @@ function M.positionsIntoEdges(): nil
 
     local empty = bitset.Bitset(64)
     local written, resume = empty:positionsinto(target, 4, 0)
-    check.eq(written, 0, "nothing written for an empty set")
-    check.eq(resume, -1, "and it is exhausted")
+    assert.eq(written, 0, "nothing written for an empty set")
+    assert.eq(resume, -1, "and it is exhausted")
 
     local set = bitset.Bitset(64)
     set:set(5)
     set:set(100)
 
     written, resume = set:positionsinto(target, 0, 0)
-    check.eq(written, 0, "a zero capacity writes nothing")
-    check.eq(resume, 0, "and resumes where it started")
+    assert.eq(written, 0, "a zero capacity writes nothing")
+    assert.eq(resume, 0, "and resumes where it started")
 
     written, resume = set:positionsinto(target, 4, 6)
-    check.eq(written, 1, "a start past the first position skips it")
-    check.eq(target[0], 100, "and finds the next")
-    check.eq(resume, -1, "then is exhausted")
+    assert.eq(written, 1, "a start past the first position skips it")
+    assert.eq(target[0], 100, "and finds the next")
+    assert.eq(resume, -1, "then is exhausted")
 
     written, resume = set:positionsinto(target, 4, 101)
-    check.eq(written, 0, "a start past every position writes nothing")
-    check.eq(resume, -1, "and is exhausted")
+    assert.eq(written, 0, "a start past every position writes nothing")
+    assert.eq(resume, -1, "and is exhausted")
 
     written, resume = set:positionsinto(target, 4, -5)
-    check.eq(written, 2, "a negative start reads as zero")
-    check.eq(target[0], 5, "first position")
+    assert.eq(written, 2, "a negative start reads as zero")
+    assert.eq(target[0], 5, "first position")
 
     written, resume = set:positionsinto(target, 4, FAR)
-    check.eq(written, 0, "a start far past the end writes nothing")
-    check.eq(resume, -1, "and is exhausted")
+    assert.eq(written, 0, "a start far past the end writes nothing")
+    assert.eq(resume, -1, "and is exhausted")
 
     raises(
         function()
@@ -803,10 +804,10 @@ function M.positionsIntoAfterSetAlgebra(): nil
 
     local target = storage.allocateArray(storage.scalar("int32"), math.max(1, #expected))
     local written, resume = set:positionsinto(target, #expected, 0)
-    check.eq(written, #expected, "written after intersection")
-    check.eq(resume, -1, "exhausted after intersection")
+    assert.eq(written, #expected, "written after intersection")
+    assert.eq(resume, -1, "exhausted after intersection")
     for at = 1, #expected do
-        check.eq(target[at - 1], expected[at], "position " .. at)
+        assert.eq(target[at - 1], expected[at], "position " .. at)
     end
 end
 

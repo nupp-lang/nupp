@@ -1,6 +1,5 @@
 -- Byte offsets and relocations for the x86-64 selector.
-
-local x64 = require("nupp.compiler.backend.x64.encode")
+import nupp.compiler.backend.x64.encode
 
 const FAR_JUMP_REGISTER = 11
 const RELATIVE_LIMIT = 1 << 31
@@ -69,13 +68,13 @@ export function label(b: Buffer, label: integer): nil
 end
 
 export function branch(b: Buffer, opcode: string, target: integer): nil
-    write(b, x64.relative32(opcode, 0))
+    write(b, encode.relative32(opcode, 0))
     local at = #b.localBranches + 1
     b.localBranches[at], b.branchTargets[at] = #b.parts, target
 end
 
 export function link(b: Buffer, opcode: string, name: string, held: boolean?): nil
-    write(b, x64.relative32(opcode, 0))
+    write(b, encode.relative32(opcode, 0))
     local at = #b.linked + 1
     b.linked[at], b.names[at], b.held[at] = #b.parts, name, held == true
 end
@@ -138,7 +137,7 @@ export function finish(b: Buffer, short: boolean?): Code
         if opcode ~= nil then
             b.parts[piece] = opcode .. string.char(delta & 0xff)
         else
-            b.parts[piece] = x64.relative32(b.parts[piece]:sub(1, -RELATIVE_BYTES - 1), delta)
+            b.parts[piece] = encode.relative32(b.parts[piece]:sub(1, -RELATIVE_BYTES - 1), delta)
         end
     end
     local calls: {Relocation} = {}
@@ -173,12 +172,15 @@ export function place(code: Code, address: integer, symbols: {[string]: integer}
                 veneerAt[target] = localAddress
                 veneers[
                     #veneers + 1
-                ] = x64.moveImmediate(FAR_JUMP_REGISTER, target) .. x64.registers(32, "\xff", 4, FAR_JUMP_REGISTER)
+                ] = encode.moveImmediate(
+                    FAR_JUMP_REGISTER,
+                    target
+                ) .. encode.registers(32, "\xff", 4, FAR_JUMP_REGISTER)
             end
             delta = localAddress - nextInstruction
         end
         parts[#parts + 1] = code.bytes:sub(cursor + 1, offset)
-        parts[#parts + 1] = x64.relative32("", delta)
+        parts[#parts + 1] = encode.relative32("", delta)
         cursor = offset + RELATIVE_BYTES
     end
     parts[#parts + 1] = code.bytes:sub(cursor + 1)

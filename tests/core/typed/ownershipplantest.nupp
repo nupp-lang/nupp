@@ -3,7 +3,8 @@ The check of which slots hold a claim (nupp.core.bytecode.ownership): a plan tha
 for each rule, the same plan with one change that breaks it, and random plans run on
 counted objects, where one that passes must never read, free or keep a wrong one.
 ]]
-local test = require("assert")
+import assert
+
 local loader: any = require
 local ownership: any = loader("nupp.core.bytecode.ownership")
 
@@ -62,12 +63,12 @@ local function wrong(steps: {Step}, taken: {boolean}?): string?
 end
 
 local function passes(name: string, steps: {Step}, taken: {boolean}?): nil
-    test.eq(wrong(steps, taken), nil, name)
+    assert.eq(wrong(steps, taken), nil, name)
 end
 
 local function fails(name: string, needle: string, steps: {Step}, taken: {boolean}?): nil
     local problem = wrong(steps, taken)
-    test(problem ~= nil and problem:find(needle, 1, true) ~= nil, name .. ": " .. tostring(problem))
+    assert(problem ~= nil and problem:find(needle, 1, true) ~= nil, name .. ": " .. tostring(problem))
 end
 
 local function make(slot: integer): Step
@@ -350,19 +351,19 @@ function M.everyOpcodeHasItsRow(): nil
             local named: {[integer]: boolean} = {[0] = true}
             for _, effect in ipairs(found.effects) do
                 local gives = not ownership.consumes(effect)
-                test.eq(modes[effect.slot], gives and "def" or "use", opcode.name .. " " .. effect.kind)
-                test(effect.from == 0 or modes[effect.from] == "use", opcode.name .. " comes from a slot it reads")
+                assert.eq(modes[effect.slot], gives and "def" or "use", opcode.name .. " " .. effect.kind)
+                assert(effect.from == 0 or modes[effect.from] == "use", opcode.name .. " comes from a slot it reads")
                 named[effect.slot], named[effect.from] = true, true
             end
             for offset in pairs(modes) do
-                test(named[offset], opcode.name .. " says nothing of the slot in byte " .. offset)
+                assert(named[offset], opcode.name .. " says nothing of the slot in byte " .. offset)
             end
         end
     end
     for _, name in ipairs(rules.names()) do
-        test(listed[name], "a row for an opcode there isn't: " .. name)
+        assert(listed[name], "a row for an opcode there isn't: " .. name)
     end
-    test(not pcall(rules.of, "NEW.THING", {{class = "v"}}, "next"), "an opcode without a row is refused")
+    assert(not pcall(rules.of, "NEW.THING", {{class = "v"}}, "next"), "an opcode without a row is refused")
 end
 
 -- ---- Random plans ---------------------------------------------------------
@@ -685,11 +686,11 @@ function M.plansThatPassKeepTheirCounts(): nil
             end
         end
         for _ = 1, 8 do
-            test.eq(execute(plan.steps), nil, "a plan that passes goes wrong when run")
+            assert.eq(execute(plan.steps), nil, "a plan that passes goes wrong when run")
         end
     end
     for _, kind in ipairs({"reads", "takes", "keeps", "plain", "owned", "copied", "moved", "part", "loan"}) do
-        test((seen[kind] or 0) >= 20, "too few plans have " .. kind .. ": " .. tostring(seen[kind]))
+        assert((seen[kind] or 0) >= 20, "too few plans have " .. kind .. ": " .. tostring(seen[kind]))
     end
 end
 

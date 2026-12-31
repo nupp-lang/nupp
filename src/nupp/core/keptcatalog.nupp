@@ -24,16 +24,16 @@
 -- a checked module's interface or callable facts changed, the modules that
 -- read it, transitively, are checked again with it: their pieces' keys hold
 -- its interface.
-local piecestore = require("nupp.core.piecestore")
-local kernelcompiler = require("nupp.core.kernelcompiler")
-local programgraph = require("nupp.compiler.vm.programgraph")
-local stubmodules = require("nupp.compiler.vm.stubmodules")
-local forwardedexports = require("nupp.compiler.vm.forwardedexports")
-local fingerprint = require("nupp.compiler.project.fingerprint")
-local fs = require("nupp.compiler.fs")
-local corepiece = require("nupp.compiler.vm.corepiece")
-local coretarget = require("nupp.compiler.vm.coretarget")
-local checkinputs = require("nupp.compiler.project.checkinputs")
+import nupp.core.piecestore
+import nupp.core.kernelcompiler
+import nupp.compiler.vm.programgraph
+import nupp.compiler.vm.stubmodules
+import nupp.compiler.vm.forwardedexports
+import nupp.compiler.project.fingerprint
+import nupp.compiler.fs
+import nupp.compiler.vm.corepiece
+import nupp.compiler.vm.coretarget
+import nupp.compiler.project.checkinputs
 
 -- Bumped when a record's shape or meaning changes.
 const FORMAT = "guest-catalog/11"

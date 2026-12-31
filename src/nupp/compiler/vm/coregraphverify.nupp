@@ -1,9 +1,10 @@
-local graph = require("nupp.compiler.vm.graph")
-local imagebytes = require("nupp.compiler.vm.imagebytes")
-local schema = require("nupp.compiler.vm.coregraphschema")
-local budget = require("nupp.compiler.vm.coregraphbudget")
-local metatable = require("nupp.internal.metatable")
-local bounds = schema.limits()
+import nupp.compiler.vm.graph
+import nupp.compiler.vm.imagebytes
+import nupp.internal.metatable
+import nupp.compiler.vm.coregraphschema
+import nupp.compiler.vm.coregraphbudget
+
+local bounds = coregraphschema.limits()
 -- A checked graph's values before the executable assigns registers, more
 -- than a raw image's (schema `values`): a block passes every live binding as
 -- a parameter, so a long chunk's top level holds many.
@@ -145,7 +146,7 @@ export function copyGraph(g: any, version: integer?, fromSource: boolean?): any
         need(
             constant.kind == "str"
             and type(value) == "string"
-            and #value <= ((version or 2) >= 8 and schema.STRING_CONSTANT_BYTES or 256)
+            and #value <= ((version or 2) >= 8 and coregraphschema.STRING_CONSTANT_BYTES or 256)
             and (#value > 0 or (version or 2) >= 8)
             or (constant.kind == "num" or kind == "int64") and type(value) == "string" and #value == 8
             or constant.kind ~= "str" and constant.kind ~= "num" and kind ~= "int64" and value == "",
@@ -945,7 +946,7 @@ export function catalog(p: any): any
         type(p.schema.version) == "number" and p.schema.version >= 2 and p.schema.version <= 8,
         "unknown source graph profile"
     )
-    same(p.schema, schema.describe(p.schema.version))
+    same(p.schema, coregraphschema.describe(p.schema.version))
     local count = dense(p.catalog, bounds.owners)
     need(count > 0 and dense(p.graphs, bounds.owners) == count, "complete semantic graph table required")
     local moduleCount = dense(p.modules, bounds.modules)
@@ -985,7 +986,7 @@ export function catalog(p: any): any
 end
 
 export function semantic(p: any): nil
-    budget.measure(p)
+    coregraphbudget.measure(p)
     local described = catalog(p)
     -- Source evidence is deliberately absent. The shared verifier only checks
     -- SSA structure with independently validated scalar arities for each block.
@@ -1017,7 +1018,7 @@ end
 -- program's budget.
 export function piece(view: any, count: integer, kinds: {string}): any
     need(view.schema.version == 8, "module pieces are v8 programs")
-    same(view.schema, schema.describe(view.schema.version))
+    same(view.schema, coregraphschema.describe(view.schema.version))
     need(count > 0 and dense(view.graphs, bounds.owners) == count, "complete semantic graph table required")
     dense(view.contracts, bounds.calls)
     need(dense(view.catalog, bounds.owners) >= count, "complete semantic catalog required")
@@ -1054,7 +1055,7 @@ export function piece(view: any, count: integer, kinds: {string}): any
     for index = 1, count do
         owners[index] = view.catalog[index]
     end
-    local measured = budget.measure({
+    local measured = coregraphbudget.measure({
         catalog = owners,
         signatures = view.signatures,
         graphs = view.graphs,
