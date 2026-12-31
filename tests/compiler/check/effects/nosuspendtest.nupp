@@ -1,6 +1,7 @@
+import assert
+
 local loader: any = require
 local places: any = loader("tests.helpers.places")
-local testAssert = require("assert")
 -- S1: `@nosuspend` regions.
 --
 -- Lexical, static, and erased. What is asserted here is the verdict and the erasure:
@@ -24,7 +25,7 @@ local sharedEnv = envMod.new(HERE)
 local function diagnose(src: any): (any, any, any)
     local env = sharedEnv
     local result = parser.parse(src, "test.nupp")
-    testAssert.eq(#result.errors, 0, "syntax errors in test source")
+    assert.eq(#result.errors, 0, "syntax errors in test source")
     local diags = places.seen(check.check(result, "test.nupp", env, {moduleName = "nupp.test.nosuspend"}), src)
     local refusals = {}
     for _, diag in ipairs(diags) do
@@ -43,7 +44,7 @@ local M = {}
 
 function M.refusesACallThatSuspends(): nil
     local refusals = diagnose(NOISY .. "@nosuspend do\n    noisy()\nend")
-    testAssert.eq(#refusals, 1, "one refusal")
+    assert.eq(#refusals, 1, "one refusal")
     assert(refusals[1].message:find("noisy", 1, true) ~= nil, "it names the callee: " .. refusals[1].message)
 end
 
@@ -51,7 +52,7 @@ function M.aFunctionCanBeTheRegion(): nil
     local refusals = diagnose(
         NOISY .. QUIET .. "@nosuspend\nlocal function f(): nil\n    quiet()\n    noisy()\nend\nreturn f"
     )
-    testAssert.eq(#refusals, 1, "one refusal")
+    assert.eq(#refusals, 1, "one refusal")
     assert(refusals[1].message:find("noisy", 1, true) ~= nil, "it names the callee: " .. refusals[1].message)
 end
 
@@ -62,7 +63,7 @@ function M.aNonsuspendingFunctionFitsANonsuspendingSlot(): nil
         .. "local function run(g: @nosuspend function(): nil): nil\n    g()\nend\n"
         .. "run(f)"
     )
-    testAssert.eq(#diags, 0, "the annotation is on the type" .. (diags[1] and (": " .. diags[1].message) or ""))
+    assert.eq(#diags, 0, "the annotation is on the type" .. (diags[1] and (": " .. diags[1].message) or ""))
 end
 
 function M.directSuspendIsRefusedInANonsuspendingRegion(): nil
@@ -77,10 +78,10 @@ end
 end
 ]]
     )
-    testAssert.eq(#refusals, 1)
+    assert.eq(#refusals, 1)
     for _, diagnostic in ipairs(diagnostics) do
         if diagnostic.severity == "error" then
-            testAssert.eq(diagnostic.code, "NUPP2701", diagnostic.message)
+            assert.eq(diagnostic.code, "NUPP2701", diagnostic.message)
         end
     end
 end
@@ -101,10 +102,10 @@ end
 ]]
             source = source:gsub("MODE", quiet and "@nosuspend " or ""):gsub("ACCESS", access)
             local found, diagnostics = diagnose(source)
-            testAssert.eq(#found, quiet and 0 or 1, access)
+            assert.eq(#found, quiet and 0 or 1, access)
             for _, diagnostic in ipairs(diagnostics) do
                 if diagnostic.severity == "error" then
-                    testAssert.eq(diagnostic.code, "NUPP2701", diagnostic.message)
+                    assert.eq(diagnostic.code, "NUPP2701", diagnostic.message)
                 end
             end
         end
@@ -113,7 +114,7 @@ end
 
 function M.allowsACallThatCannot(): nil
     local refusals = diagnose(QUIET .. "@nosuspend do\n    quiet()\nend")
-    testAssert.eq(#refusals, 0, "a proved-quiet callee is silent")
+    assert.eq(#refusals, 0, "a proved-quiet callee is silent")
 end
 
 function M.followsTheCallGraph(): nil
@@ -121,7 +122,7 @@ function M.followsTheCallGraph(): nil
     -- `coroutine.yield` would catch almost nothing real.
     local src = NOISY .. "local function middle(): nil\n    noisy()\nend\n" .. "@nosuspend do\n    middle()\nend"
     local refusals = diagnose(src)
-    testAssert.eq(#refusals, 1, "the transitive call is refused")
+    assert.eq(#refusals, 1, "the transitive call is refused")
     assert(refusals[1].message:find("middle", 1, true) ~= nil, "reported at the call that was written")
 end
 
@@ -141,7 +142,7 @@ function M.reachesAcrossAModuleBoundary(): nil
             "\n"
         )
     )
-    testAssert.eq(#refusals, 1, "only the yielding export is refused")
+    assert.eq(#refusals, 1, "only the yielding export is refused")
     assert(refusals[1].message:find("waits", 1, true) ~= nil, "and it is the right one: " .. refusals[1].message)
 end
 
@@ -149,19 +150,19 @@ function M.refusesAnUnresolvableCall(): nil
     -- A call the compiler cannot follow is exactly what a region exists to be careful
     -- about, so silence would be the wrong default.
     local refusals = diagnose("@nosuspend do\n    someUnknownGlobal()\nend")
-    testAssert.eq(#refusals, 1, "an unresolved callee is refused")
+    assert.eq(#refusals, 1, "an unresolved callee is refused")
 end
 
 function M.constructsARecordWithoutSuspending(): nil
     -- A construction runs its declared constructor and nothing else. Without one it
     -- is a table and a metatable; with one, the constructor's body answers.
     local plain = "local record P\n    x: integer\nend\n"
-    testAssert.eq(
+    assert.eq(
         #diagnose(plain .. "@nosuspend do\n    local p = P(x = 1)\nend"),
         0,
         "a record with no constructor cannot suspend"
     )
-    testAssert.eq(
+    assert.eq(
         #diagnose(
             plain
             .. "local function make(): P\n    return P(x = 1)\nend\n"
@@ -172,7 +173,7 @@ function M.constructsARecordWithoutSuspending(): nil
     )
     local quiet = "local record Q\n    x: integer\n    constructor(self, x: integer)\n"
         .. "        self.x = x\n    end\nend\n"
-    testAssert.eq(
+    assert.eq(
         #diagnose(quiet .. "@nosuspend do\n    local q = Q(1)\nend"),
         0,
         "a constructor that cannot suspend is silent"
@@ -180,7 +181,7 @@ function M.constructsARecordWithoutSuspending(): nil
     local noisy = "local record R\n    x: integer\n    constructor(self, x: integer)\n"
         .. "        coroutine.yield()\n        self.x = x\n    end\nend\n"
     local refusals = diagnose(noisy .. "@nosuspend do\n    local r = R(1)\nend")
-    testAssert.eq(#refusals, 1, "a constructor that suspends is refused")
+    assert.eq(#refusals, 1, "a constructor that suspends is refused")
     assert(refusals[1].message:find("R", 1, true) ~= nil, "it names the record: " .. refusals[1].message)
 end
 
@@ -190,17 +191,17 @@ function M.judgesTheIteratorOfAGenericFor(): nil
     local plain = "local function iter(): function(): integer?\n"
         .. "    return function(): integer?\n        coroutine.yield()\n        return nil\n    end\nend\n"
     local refusals = diagnose(plain .. "@nosuspend do\n    for v in iter() do\n        print(v)\n    end\nend")
-    testAssert.eq(#refusals, 1, "an iterator that may suspend is refused")
+    assert.eq(#refusals, 1, "an iterator that may suspend is refused")
     assert(refusals[1].message:find("iterator", 1, true) ~= nil, "it says what was judged: " .. refusals[1].message)
     local quiet = "local function iter(): @nosuspend function(): integer?\n"
         .. "    return function(): integer?\n        return nil\n    end\nend\n"
-    testAssert.eq(
+    assert.eq(
         #diagnose(quiet .. "@nosuspend do\n    for v in iter() do\n        print(v)\n    end\nend"),
         0,
         "an iterator that cannot suspend is silent"
     )
     -- The prelude's traversals answer the same way.
-    testAssert.eq(
+    assert.eq(
         #diagnose(
             table.concat(
                 {
@@ -232,7 +233,7 @@ function M.judgesCallableRecordIteratorsByTheirContract(): nil
         },
         "\n"
     )
-    testAssert.eq(#diagnose(quiet), 0, "a nonsuspending callable record iterator is accepted")
+    assert.eq(#diagnose(quiet), 0, "a nonsuspending callable record iterator is accepted")
 
     local noisy = table.concat(
         {
@@ -246,7 +247,7 @@ function M.judgesCallableRecordIteratorsByTheirContract(): nil
         "\n"
     )
     local refusals = diagnose(noisy)
-    testAssert.eq(#refusals, 1, "a callable record iterator that may suspend is refused")
+    assert.eq(#refusals, 1, "a callable record iterator that may suspend is refused")
     assert(refusals[1].message:find("iterator", 1, true) ~= nil, refusals[1].message)
 end
 
@@ -270,9 +271,9 @@ function M.judgesADispatchedMetamethod(): nil
     end
 
     local refusals = diagnose(operand("coroutine.yield()"))
-    testAssert.eq(#refusals, 1, "a contract that may suspend is refused")
+    assert.eq(#refusals, 1, "a contract that may suspend is refused")
     assert(refusals[1].message:find("__add", 1, true) ~= nil, "it names the operator method: " .. refusals[1].message)
-    testAssert.eq(#diagnose(operand("")), 0, "a contract that cannot suspend is silent")
+    assert.eq(#diagnose(operand("")), 0, "a contract that cannot suspend is silent")
 end
 
 function M.resolvesTheSelectedOverload(): nil
@@ -289,8 +290,8 @@ function M.resolvesTheSelectedOverload(): nil
         "\n"
     )
     local refusals = diagnose(src)
-    testAssert.eq(#refusals, 1, "only the arm that may suspend is refused")
-    testAssert.eq(refusals[1].line, 4, "and it is the string arm")
+    assert.eq(#refusals, 1, "only the arm that may suspend is refused")
+    assert.eq(refusals[1].line, 4, "and it is the string arm")
 end
 
 function M.judgesTheTerminalsARegionDischarges(): nil
@@ -318,7 +319,7 @@ function M.judgesTheTerminalsARegionDischarges(): nil
     local refusals = diagnose(
         resource .. table.concat({"@nosuspend do", "    local value = openSettling()", "end",}, "\n")
     )
-    testAssert.eq(#refusals, 1, "an owner discharged at its scope boundary is judged")
+    assert.eq(#refusals, 1, "an owner discharged at its scope boundary is judged")
     assert(refusals[1].message:find("settling", 1, true) ~= nil, "it names the terminal: " .. refusals[1].message)
     refusals = diagnose(
         resource .. table.concat(
@@ -326,15 +327,15 @@ function M.judgesTheTerminalsARegionDischarges(): nil
             "\n"
         )
     )
-    testAssert.eq(#refusals, 1, "a scoped acquisition is judged")
+    assert.eq(#refusals, 1, "a scoped acquisition is judged")
     refusals = diagnose(
         resource .. table.concat(
             {"@nosuspend do", "    local value = openSettling()", "    own.drop(value)", "end",},
             "\n"
         )
     )
-    testAssert.eq(#refusals, 1, "an explicit drop is the same obligation, reported once")
-    testAssert.eq(
+    assert.eq(#refusals, 1, "an explicit drop is the same obligation, reported once")
+    assert.eq(
         #diagnose(
             resource .. table.concat(
                 {
@@ -351,7 +352,7 @@ function M.judgesTheTerminalsARegionDischarges(): nil
         0,
         "a terminal that cannot suspend is silent"
     )
-    testAssert.eq(
+    assert.eq(
         #diagnose(
             resource .. table.concat(
                 {
@@ -372,7 +373,7 @@ end
 
 function M.nestsAndEnds(): nil
     local src = QUIET .. NOISY .. table.concat({"@nosuspend do", "    quiet()", "end", "noisy()",}, "\n")
-    testAssert.eq(#diagnose(src), 0, "the region ends where it closes")
+    assert.eq(#diagnose(src), 0, "the region ends where it closes")
 end
 
 function M.typedCallsDoNotHideUnknownCleanupOperations(): nil
@@ -395,7 +396,7 @@ function M.typedCallsDoNotHideUnknownCleanupOperations(): nil
                 "\n"
             )
         )
-        testAssert.eq(#refusals, 1, "the terminal may suspend through " .. expression)
+        assert.eq(#refusals, 1, "the terminal may suspend through " .. expression)
     end
 end
 
@@ -404,14 +405,14 @@ function M.erasesToAPlainBlock(): nil
         .. "@nosuspend do\n    quiet()\nend\nreturn calls\n"
     local _, _, result = diagnose(src)
     local image = program.image(result, "test")
-    testAssert.eq(image:find("nosuspend", 1, true), nil, "nothing of the region survives")
-    testAssert.eq(program.run(result, "test"), 1, "the block remains")
+    assert.eq(image:find("nosuspend", 1, true), nil, "nothing of the region survives")
+    assert.eq(program.run(result, "test"), 1, "the block remains")
 end
 
 function M.staysAName(): nil
     -- Contextual on the same rule as `unsafe`: a name followed by `do`.
     local refusals, diags = diagnose("local nosuspend = 1\nreturn nosuspend")
-    testAssert.eq(#refusals, 0, "no region was opened")
+    assert.eq(#refusals, 0, "no region was opened")
     for _, diag in ipairs(diags) do
         assert(diag.severity == "warning" or diag.severity == "note", "an ordinary name still checks: " .. diag.code)
     end
@@ -435,7 +436,7 @@ function M.acceptsAnAnnotatedPreludeCall(): nil
             "\n"
         )
     )
-    testAssert.eq(#refusals, 1, "only the unannotated one is refused")
+    assert.eq(#refusals, 1, "only the unannotated one is refused")
     assert(
         refusals[1].message:find("time", 1, true) ~= nil,
         "and it is `os.time`, which says nothing about its effects: " .. refusals[1].message
@@ -455,7 +456,7 @@ function M.aBodylessAnnotatedDeclarationIsAccepted(): nil
             "\n"
         )
     )
-    testAssert.eq(#refusals, 0, "a declared guarantee is a guarantee")
+    assert.eq(#refusals, 0, "a declared guarantee is a guarantee")
 end
 
 function M.aBodylessUnannotatedDeclarationIsRefused(): nil
@@ -465,7 +466,7 @@ function M.aBodylessUnannotatedDeclarationIsRefused(): nil
             "\n"
         )
     )
-    testAssert.eq(#refusals, 1, "silence is not a guarantee")
+    assert.eq(#refusals, 1, "silence is not a guarantee")
 end
 
 function M.theModifierSurvivesAnAlias(): nil
@@ -481,7 +482,7 @@ function M.theModifierSurvivesAnAlias(): nil
             "\n"
         )
     )
-    testAssert.eq(#refusals, 0, "the fact is the type's, so renaming does not lose it")
+    assert.eq(#refusals, 0, "the fact is the type's, so renaming does not lose it")
 end
 
 function M.aNoSuspendFunctionSatisfiesAnOrdinarySlot(): nil
@@ -496,7 +497,7 @@ function M.aNoSuspendFunctionSatisfiesAnOrdinarySlot(): nil
             "\n"
         )
     )
-    testAssert.eq(#refusals, 0, "no region here")
+    assert.eq(#refusals, 0, "no region here")
     for _, diag in ipairs(diags) do
         assert(
             diag.severity == "warning" or diag.severity == "note",
@@ -532,8 +533,8 @@ function M.theModifierSurvivesGenericSubstitution(): nil
     local tv = T.typevar("T")
     local safe = T.withYields(T.func({tv}, {tv}), false)
     local concrete = generics.materialize(safe, {[tv] = T.string})
-    testAssert.eq(concrete.noYield, true, "substitution rewrites types, not effects")
-    testAssert.eq(concrete.params[1], T.string, "and the substitution happened")
+    assert.eq(concrete.noYield, true, "substitution rewrites types, not effects")
+    assert.eq(concrete.params[1], T.string, "and the substitution happened")
 end
 
 function M.aHandleRegionInstallsAndRestores(): nil
@@ -551,14 +552,14 @@ function M.aHandleRegionInstallsAndRestores(): nil
         "\n"
     )
     local refusals, diags, result = diagnose(src)
-    testAssert.eq(#refusals, 0, "no region check here")
+    assert.eq(#refusals, 0, "no region check here")
     for _, diag in ipairs(diags) do
         assert(diag.severity == "warning" or diag.severity == "note", "it checks: " .. diag.code .. " " .. diag.message)
     end
     local before, inside, after = program.run(result, "test")
-    testAssert.eq(before, false, "no handler before the region")
-    testAssert.eq(inside, true, "it installs a handler")
-    testAssert.eq(after, false, "and closes it")
+    assert.eq(before, false, "no handler before the region")
+    assert.eq(inside, true, "it installs a handler")
+    assert.eq(after, false, "and closes it")
 end
 
 local function runGenerated(src: any): ...any
@@ -590,9 +591,9 @@ function M.aReturnLeavesAHandleRegionAfterReleasingIt(): nil
             "\n"
         )
     )
-    testAssert.eq(first, 1, "the first return survives the protected boundary")
-    testAssert.eq(second, 0, "return values are evaluated before release")
-    testAssert.eq(released, 1, "the installation is released exactly once")
+    assert.eq(first, 1, "the first return survives the protected boundary")
+    assert.eq(second, 0, "return values are evaluated before release")
+    assert.eq(released, 1, "the installation is released exactly once")
 end
 
 function M.aBodyAndReleaseFailureAreBothPreserved(): nil
@@ -610,7 +611,7 @@ function M.aBodyAndReleaseFailureAreBothPreserved(): nil
             "\n"
         )
     )
-    testAssert.eq(ok, false, "the handled body still raises")
+    assert.eq(ok, false, "the handled body still raises")
     assert(problem:find("body failed", 1, true) ~= nil, "the body failure remains primary: " .. problem)
     assert(problem:find("release failed", 1, true) ~= nil, "the release failure is retained: " .. problem)
 end
@@ -637,8 +638,8 @@ function M.loopControlCanLeaveAHandleRegion(): nil
             "\n"
         )
     )
-    testAssert.eq(continued, 4, "continue reaches the enclosing loop")
-    testAssert.eq(broken, true, "break reaches the enclosing loop")
+    assert.eq(continued, 4, "continue reaches the enclosing loop")
+    assert.eq(broken, true, "break reaches the enclosing loop")
 end
 
 function M.aGotoCanLeaveAHandleRegion(): nil
@@ -658,7 +659,7 @@ function M.aGotoCanLeaveAHandleRegion(): nil
             "\n"
         )
     )
-    testAssert.eq(answer, 1, "goto resumes outside after releasing the installation")
+    assert.eq(answer, 1, "goto resumes outside after releasing the installation")
 end
 
 function M.aHandleRegionRequiresAHandler(): nil
@@ -689,7 +690,7 @@ function M.allowsABreakInsideAnInstallationScope(): nil
             "\n"
         )
     )
-    testAssert.eq(#diags, 0, "a loop can break within an ordinary installation scope")
+    assert.eq(#diags, 0, "a loop can break within an ordinary installation scope")
 end
 
 function M.handleIsContextualInBothWords(): nil
@@ -987,7 +988,7 @@ function M.anImplementationOfANoSuspendMemberMayNotSuspend(): nil
         end
     end
     assert(refused ~= nil, "a suspending body does not implement a nosuspend member")
-    testAssert.eq(refused.line, 8, "reported at the method")
+    assert.eq(refused.line, 8, "reported at the method")
     assert(refused.message:find("nosuspend", 1, true) ~= nil, "and the refusal says why: " .. refused.message)
     local _, quietDiags = diagnose(
         QUIET .. iface .. table.concat(
@@ -1003,7 +1004,7 @@ function M.anImplementationOfANoSuspendMemberMayNotSuspend(): nil
             "\n"
         )
     )
-    testAssert.eq(
+    assert.eq(
         #quietDiags,
         0,
         "a proved-quiet body is silent" .. (quietDiags[1] and (": " .. quietDiags[1].message) or "")

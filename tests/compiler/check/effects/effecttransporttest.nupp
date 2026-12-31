@@ -1,5 +1,6 @@
+import assert
+
 local loader: any = require
-local testAssert = require("assert")
 -- S0: the suspension effect, transported across a module boundary.
 --
 -- The fact rides on the function type rather than beside it, so an alias carries it
@@ -28,7 +29,7 @@ local sharedEnv = envMod.new(HERE)
 local function moduleTypeOf(src: any, name: any): (any, any, any)
     local env = sharedEnv
     local result = parser.parse(src, (name or "test") .. ".nupp")
-    testAssert.eq(#result.errors, 0, "syntax errors in test source")
+    assert.eq(#result.errors, 0, "syntax errors in test source")
     local diags, moduleType, exports = check.check(result, (name or "test") .. ".nupp", env)
     for _, diag in ipairs(diags) do
         if diag.severity ~= "warning" and diag.severity ~= "note" then
@@ -96,11 +97,11 @@ function M.sameSignatureExportsGetDistinctTypes(): nil
     local exported = moduleTypeOf(readFixture("effects"), "fixtures/effects")
     local safe, waits = fieldType(exported, "safe"), fieldType(exported, "waits")
     assert(safe ~= nil and waits ~= nil, "both exports are present")
-    testAssert.eq(safe.tag, "func", "safe is callable")
-    testAssert.eq(waits.tag, "func", "waits is callable")
+    assert.eq(safe.tag, "func", "safe is callable")
+    assert.eq(waits.tag, "func", "waits is callable")
     assert(safe ~= waits, "identical signatures must not share one type when only one yields")
-    testAssert.eq(safe.noYield, true, "safe cannot suspend")
-    testAssert.eq(waits.noYield, nil, "waits may suspend")
+    assert.eq(safe.noYield, true, "safe cannot suspend")
+    assert.eq(waits.noYield, nil, "waits may suspend")
     assert(moduleType ~= nil, "the consumer checks")
 end
 
@@ -108,14 +109,14 @@ function M.anAliasOfANonYieldingExportStaysNonYielding(): nil
     local _, result = moduleTypeOf(FIXTURE .. "local f = B.safe\nreturn f", "consumer")
     local t = localType(result, "f")
     assert(t ~= nil and t.tag == "func", "the alias is callable")
-    testAssert.eq(t.noYield, true, "the guarantee rides on the type, not on the name")
+    assert.eq(t.noYield, true, "the guarantee rides on the type, not on the name")
 end
 
 function M.anAliasOfAYieldingExportStaysYielding(): nil
     local _, result = moduleTypeOf(FIXTURE .. "local f = B.waits\nreturn f", "consumer")
     local t = localType(result, "f")
     assert(t ~= nil and t.tag == "func", "the alias is callable")
-    testAssert.eq(t.noYield, nil, "a may-yield export does not become safe by being renamed")
+    assert.eq(t.noYield, nil, "a may-yield export does not become safe by being renamed")
 end
 
 function M.nestedExportedTablesAnswerPerLeaf(): nil
@@ -126,8 +127,8 @@ function M.nestedExportedTablesAnswerPerLeaf(): nil
     for _, field in ipairs(ops.fields or {}) do
         byName[field.name] = field.read or field.type
     end
-    testAssert.eq(byName.reader and byName.reader.noYield, true, "the non-yielding leaf")
-    testAssert.eq(byName.waiter and byName.waiter.noYield, nil, "the yielding leaf")
+    assert.eq(byName.reader and byName.reader.noYield, true, "the non-yielding leaf")
+    assert.eq(byName.waiter and byName.waiter.noYield, nil, "the yielding leaf")
 end
 
 function M.aCallbackParameterIsNotStampedWithItsOwnersEffect(): nil
@@ -138,7 +139,7 @@ function M.aCallbackParameterIsNotStampedWithItsOwnersEffect(): nil
     assert(outer ~= nil and outer.tag == "func", "the export is callable")
     local param = (outer.params or {})[1]
     assert(param ~= nil and param.tag == "func", "its parameter is callable")
-    testAssert.eq(param.noYield, nil, "a parameter is a separate callable and stays conservatively may-yield")
+    assert.eq(param.noYield, nil, "a parameter is a separate callable and stays conservatively may-yield")
 end
 
 function M.anUncontractedVisibleBodyThatCannotBeReadMayYield(): nil
@@ -148,7 +149,7 @@ function M.anUncontractedVisibleBodyThatCannotBeReadMayYield(): nil
     )
     local t = fieldType(moduleType, "f")
     assert(t ~= nil, "the export is present")
-    testAssert.eq(t.noYield, nil, "an unreadable body may suspend")
+    assert.eq(t.noYield, nil, "an unreadable body may suspend")
 end
 
 function M.nonCallUnknownOperationsDoNotPublishNoSuspend(): nil
@@ -173,7 +174,7 @@ function M.nonCallUnknownOperationsDoNotPublishNoSuspend(): nil
         )
         local render = fieldType(exported, "render")
         assert(render ~= nil and render.tag == "func", "the export is callable")
-        testAssert.eq(render.noYield, nil, "a non-call operation may suspend: " .. expression)
+        assert.eq(render.noYield, nil, "a non-call operation may suspend: " .. expression)
     end
 end
 
@@ -193,7 +194,7 @@ function M.noSuspendBuiltinCallsStillPublishNoSuspend(): nil
     )
     local round = fieldType(exported, "round")
     assert(round ~= nil and round.tag == "func", "the export is callable")
-    testAssert.eq(round.noYield, true, "a typed non-suspending call keeps its guarantee")
+    assert.eq(round.noYield, true, "a typed non-suspending call keeps its guarantee")
 end
 
 function M.aGenuinelyBodylessDeclarationMayYield(): nil
@@ -204,7 +205,7 @@ function M.aGenuinelyBodylessDeclarationMayYield(): nil
     )
     local t = fieldType(moduleType, "spin")
     assert(t ~= nil and t.tag == "func", "the export is callable")
-    testAssert.eq(t.noYield, nil, "a foreign implementation may do anything")
+    assert.eq(t.noYield, nil, "a foreign implementation may do anything")
 end
 
 function M.anEffectsContractSuppliesTheNegativeFact(): nil
@@ -213,7 +214,7 @@ function M.anEffectsContractSuppliesTheNegativeFact(): nil
     )
     local t = fieldType(moduleType, "f")
     assert(t ~= nil, "the export is present")
-    testAssert.eq(t.noYield, true, "a declared contract establishes the guarantee")
+    assert.eq(t.noYield, true, "a declared contract establishes the guarantee")
 end
 
 function M.aNonYieldingFunctionSatisfiesAMayYieldSlot(): nil
@@ -226,7 +227,7 @@ function M.aMayYieldFunctionDoesNotSatisfyANoYieldSlot(): nil
     local safe = T.withYields(T.func({}, {T.nil_}), false)
     local any = T.func({}, {T.nil_})
     local ok, why = relations.isA(any, safe)
-    testAssert.eq(ok, false, "a may-yield function cannot fill a slot that forbids it")
+    assert.eq(ok, false, "a may-yield function cannot fill a slot that forbids it")
     assert(tostring(why):find("suspend", 1, true) ~= nil, "the refusal says why: " .. tostring(why))
 end
 
@@ -273,10 +274,10 @@ function M.nominalMethodsCarryTheirOwnGuarantees(): nil
     assert(thing ~= nil and thing.tag == "nominal", "the record is exported")
     local method = thing.byname and thing.byname.quiet
     assert(method ~= nil and method.tag == "func", "and its method is reachable")
-    testAssert.eq(method.noYield, true, "the quiet method carries its guarantee")
+    assert.eq(method.noYield, true, "the quiet method carries its guarantee")
     local waits = thing.byname and thing.byname.waits
     assert(waits ~= nil and waits.tag == "func", "the yielding method is reachable")
-    testAssert.eq(waits.noYield, nil, "a yielding method remains may-yield")
+    assert.eq(waits.noYield, nil, "a yielding method remains may-yield")
 end
 
 function M.forwardModuleCallsCarryTheirCalleeEffect(): nil
@@ -297,7 +298,7 @@ function M.forwardModuleCallsCarryTheirCalleeEffect(): nil
     )
     local waits = fieldType(moduleType, "waits")
     assert(waits ~= nil, "the forward caller is exported")
-    testAssert.eq(waits.noYield, nil, "the later callee's suspension reaches its caller")
+    assert.eq(waits.noYield, nil, "the later callee's suspension reaches its caller")
 end
 
 function M.inlineNominalMethodsCarryTheirOwnGuarantees(): nil
@@ -320,8 +321,8 @@ function M.inlineNominalMethodsCarryTheirOwnGuarantees(): nil
     )
     local inline = exports and exports.types and exports.types.Inline
     assert(inline ~= nil and inline.tag == "nominal", "the inline record is exported")
-    testAssert.eq(inline.byname.quiet.noYield, true, "the inline quiet method is qualified")
-    testAssert.eq(inline.byname.waits.noYield, nil, "the inline yielding method stays may-yield")
+    assert.eq(inline.byname.quiet.noYield, true, "the inline quiet method is qualified")
+    assert.eq(inline.byname.waits.noYield, nil, "the inline yielding method stays may-yield")
 end
 
 function M.overloadedNominalMethodsKeepTheRightGuarantee(): nil
@@ -352,8 +353,8 @@ function M.overloadedNominalMethodsKeepTheRightGuarantee(): nil
         local callable = generics.dropSelf(member)
         found[callable.params[1]] = member
     end
-    testAssert.eq(found[T.string].noYield, true, "the string overload keeps the quiet body's guarantee")
-    testAssert.eq(found[T.integer].noYield, nil, "the integer overload keeps the yielding body's effect")
+    assert.eq(found[T.string].noYield, true, "the string overload keeps the quiet body's guarantee")
+    assert.eq(found[T.integer].noYield, nil, "the integer overload keeps the yielding body's effect")
 
     -- The other overload yields instead, and says so.
     local reversed = source:gsub("%) yields%(%) resumes%(%): string", "): string")
@@ -390,25 +391,25 @@ function M.withYieldsPreservesEverythingElse(): nil
         nil
     )
     local qualified = T.withYields(original, false)
-    testAssert.eq(qualified.noYield, true, "the qualifier is set")
-    testAssert.eq(#qualified.params, #original.params, "parameters survive")
-    testAssert.eq(qualified.params[1], original.params[1], "and are the same types")
-    testAssert.eq(qualified.rets[1], original.rets[1], "results survive")
-    testAssert.eq(qualified.vararg, original.vararg, "the vararg flag survives")
-    testAssert.eq(qualified.varargType, original.varargType, "the vararg type survives")
-    testAssert.eq(qualified.paramModes[1], original.paramModes[1], "ownership modes survive")
-    testAssert.eq(T.withYields(qualified, false), qualified, "setting what is already set answers the same type")
+    assert.eq(qualified.noYield, true, "the qualifier is set")
+    assert.eq(#qualified.params, #original.params, "parameters survive")
+    assert.eq(qualified.params[1], original.params[1], "and are the same types")
+    assert.eq(qualified.rets[1], original.rets[1], "results survive")
+    assert.eq(qualified.vararg, original.vararg, "the vararg flag survives")
+    assert.eq(qualified.varargType, original.varargType, "the vararg type survives")
+    assert.eq(qualified.paramModes[1], original.paramModes[1], "ownership modes survive")
+    assert.eq(T.withYields(qualified, false), qualified, "setting what is already set answers the same type")
 end
 
 function M.qualifyingIsIdempotent(): nil
     local exported = moduleTypeOf(readFixture("effects"), "fixtures/effects")
     local again = moduleTypeOf(readFixture("effects"), "fixtures/effects")
-    testAssert.eq(
+    assert.eq(
         fieldType(exported, "safe"),
         fieldType(again, "safe"),
         "two checks of one source agree, so the interface hash is stable"
     )
-    testAssert.eq(exported, again, "and so does the whole boundary")
+    assert.eq(exported, again, "and so does the whole boundary")
 end
 
 function M.reExportingPreservesAnImportedGuarantee(): nil
@@ -419,10 +420,10 @@ function M.reExportingPreservesAnImportedGuarantee(): nil
     local facade = moduleTypeOf(readFixture("effectsfacade"), "fixtures/effectsfacade")
     local safe = fieldType(facade, "safe")
     assert(safe ~= nil and safe.tag == "func", "the re-export is callable")
-    testAssert.eq(safe.noYield, true, "a guarantee survives being handed on")
+    assert.eq(safe.noYield, true, "a guarantee survives being handed on")
     local waits = fieldType(facade, "waits")
     assert(waits ~= nil and waits.tag == "func", "and so is the other")
-    testAssert.eq(waits.noYield, nil, "while a may-yield export stays may-yield")
+    assert.eq(waits.noYield, nil, "while a may-yield export stays may-yield")
 end
 
 function M.aReExportChainKeepsTheFactAcrossTwoBoundaries(): nil
@@ -432,7 +433,7 @@ function M.aReExportChainKeepsTheFactAcrossTwoBoundaries(): nil
     )
     local t = localType(result, "f")
     assert(t ~= nil and t.tag == "func", "the alias is callable")
-    testAssert.eq(t.noYield, true, "two hops do not wear the guarantee away")
+    assert.eq(t.noYield, true, "two hops do not wear the guarantee away")
 end
 
 function M.aDirectlyReturnedFunctionIsQualified(): nil
@@ -440,7 +441,7 @@ function M.aDirectlyReturnedFunctionIsQualified(): nil
     -- has a boundary too, and it used to be left unqualified.
     local moduleType = moduleTypeOf("return function(): nil\nend")
     assert(moduleType ~= nil and moduleType.tag == "func", "the module is a function")
-    testAssert.eq(moduleType.noYield, true, "and it is qualified")
+    assert.eq(moduleType.noYield, true, "and it is qualified")
 end
 
 function M.aDirectlyReturnedTableLiteralIsQualifiedPerLeaf(): nil
@@ -466,8 +467,8 @@ function M.aDirectlyReturnedTableLiteralIsQualifiedPerLeaf(): nil
     for _, field in ipairs(moduleType.fields or {}) do
         byName[field.name] = field.read or field.type
     end
-    testAssert.eq(byName.reader and byName.reader.noYield, true, "the safe leaf")
-    testAssert.eq(byName.waiter and byName.waiter.noYield, nil, "the yielding leaf")
+    assert.eq(byName.reader and byName.reader.noYield, true, "the safe leaf")
+    assert.eq(byName.waiter and byName.waiter.noYield, nil, "the yielding leaf")
 end
 
 function M.aContractOutranksAnUnreadableBody(): nil
@@ -484,7 +485,7 @@ function M.aContractOutranksAnUnreadableBody(): nil
     )
     local t = fieldType(moduleType, "f")
     assert(t ~= nil, "the export is present")
-    testAssert.eq(t.noYield, true, "a declared negative establishes the guarantee")
+    assert.eq(t.noYield, true, "a declared negative establishes the guarantee")
 end
 
 function M.genericSubstitutionKeepsTheQualifier(): nil
@@ -498,8 +499,8 @@ function M.genericSubstitutionKeepsTheQualifier(): nil
     end
     local safe = T.withYields(T.func({tv}, {tv}), false)
     local concrete = generics.subst(safe, {[tv] = T.string})
-    testAssert.eq(concrete.noYield, true, "the qualifier survives substitution")
-    testAssert.eq(concrete.params[1], T.string, "and the substitution happened")
+    assert.eq(concrete.noYield, true, "the qualifier survives substitution")
+    assert.eq(concrete.params[1], T.string, "and the substitution happened")
 end
 
 -- Two edits to one dependency, one of which changes the boundary and one of which
@@ -552,7 +553,7 @@ function M.aBodyThatStartsYieldingInvalidatesDependents(): nil
         -- Same signature, same everything the eye sees. The boundary changed anyway.
         inc.changeDocument(depPath, (QUIET:gsub("local n = 1", "coroutine.yield()")))
         inc.checkFile(mainPath)
-        testAssert.eq(inc.q.stats.checkModule, cold + 2, "dep AND main recheck: the export stopped being non-yielding")
+        assert.eq(inc.q.stats.checkModule, cold + 2, "dep AND main recheck: the export stopped being non-yielding")
     end)
 end
 
@@ -562,11 +563,7 @@ function M.aBodyEditThatKeepsTheEffectDoesNot(): nil
         local cold = inc.q.stats.checkModule
         inc.changeDocument(depPath, (QUIET:gsub("local n = 1", "local n = 2")))
         inc.checkFile(mainPath)
-        testAssert.eq(
-            inc.q.stats.checkModule,
-            cold + 1,
-            "only dep rechecks: the boundary is unchanged, so cutoff holds"
-        )
+        assert.eq(inc.q.stats.checkModule, cold + 1, "only dep rechecks: the boundary is unchanged, so cutoff holds")
     end)
 end
 
@@ -595,7 +592,7 @@ function M.aNominalMethodThatStartsYieldingInvalidatesDependents(): nil
     local inc = incremental.new(dir)
     local ok, err = pcall(function()
         local before = inc.checkFile(mainPath)
-        testAssert.eq(
+        assert.eq(
             #before.diags,
             0,
             "the original nominal method is non-suspending: " .. tostring(
@@ -605,7 +602,7 @@ function M.aNominalMethodThatStartsYieldingInvalidatesDependents(): nil
         local cold = inc.q.stats.checkModule
         inc.changeDocument(depPath, (QUIET_METHOD:gsub("local n = 1", "coroutine.yield()")))
         local after = inc.checkFile(mainPath)
-        testAssert.eq(
+        assert.eq(
             inc.q.stats.checkModule,
             cold + 2,
             "the nominal effect digest invalidates the dependency and consumer"
@@ -627,7 +624,7 @@ end
 -- Codes the checker reports for a source, in order.
 local function codes(src: string): string
     local result = parser.parse(src, "published.nupp")
-    testAssert.eq(#result.errors, 0, "syntax errors in test source")
+    assert.eq(#result.errors, 0, "syntax errors in test source")
     local found: {string} = {}
     for _, diag in ipairs(check.check(result, "published.nupp", sharedEnv)) do
         found[#found + 1] = diag.code
@@ -637,9 +634,9 @@ local function codes(src: string): string
 end
 
 function M.aBodyCannotAddAYieldToAPublishedSignature(): nil
-    testAssert.eq(codes("export function f(): nil\n    coroutine.yield(\"x\")\nend\n"), "NUPP2163")
-    testAssert.eq(codes("local M = {}\nfunction M.f(): nil\n    coroutine.yield(\"x\")\nend\nreturn M\n"), "NUPP2163")
-    testAssert.eq(
+    assert.eq(codes("export function f(): nil\n    coroutine.yield(\"x\")\nend\n"), "NUPP2163")
+    assert.eq(codes("local M = {}\nfunction M.f(): nil\n    coroutine.yield(\"x\")\nend\nreturn M\n"), "NUPP2163")
+    assert.eq(
         codes(
             "export record R\n    x: integer\n    function f(self): nil\n"
             .. "        coroutine.yield(self.x)\n    end\nend\n"
@@ -649,7 +646,7 @@ function M.aBodyCannotAddAYieldToAPublishedSignature(): nil
 end
 
 function M.aPublishedYieldThroughALocalFunctionIsReportedOnce(): nil
-    testAssert.eq(
+    assert.eq(
         codes(
             "local function g(): nil\n    coroutine.yield(\"x\")\nend\n" .. "export function f(): nil\n    g()\nend\n"
         ),
@@ -658,7 +655,7 @@ function M.aPublishedYieldThroughALocalFunctionIsReportedOnce(): nil
 end
 
 function M.aMethodOfAnUnexportedRecordHasItsYieldInferred(): nil
-    testAssert.eq(
+    assert.eq(
         codes(
             "local record R\n    x: integer\n    function f(self): nil\n"
             .. "        coroutine.yield(self.x)\n    end\nend\nlocal _ = R(x = 1)\n"
@@ -668,7 +665,7 @@ function M.aMethodOfAnUnexportedRecordHasItsYieldInferred(): nil
 end
 
 function M.aWrittenYieldIsAccepted(): nil
-    testAssert.eq(codes("export function f() yields(string) resumes(any): nil\n    coroutine.yield(\"x\")\nend\n"), "")
+    assert.eq(codes("export function f() yields(string) resumes(any): nil\n    coroutine.yield(\"x\")\nend\n"), "")
 end
 
 return M

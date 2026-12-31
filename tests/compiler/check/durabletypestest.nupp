@@ -1,5 +1,6 @@
 -- Saved types held to what `nupp.schemas` records of them.
-local test = require("assert")
+import assert
+
 local loader: any = require
 local fs: any = loader("nupp.compiler.fs")
 local incremental: any = loader("nupp.compiler.project.incremental")
@@ -87,7 +88,7 @@ local function project(): Project
 end
 
 local function only(found: {any}, message: string): any
-    test.eq(#found, 1)
+    assert.eq(#found, 1)
     assert(found[1].message:find(message, 1, true), found[1].message)
 
     return found[1]
@@ -115,14 +116,14 @@ local function checking(body: function(reported: any): nil): function(): nil
 end
 
 M.aProjectThatRecordsNothingIsNotChecked = checking(function(reported: any): nil
-    test.eq(#reported(registering(RECORD, FIRST), nil), 0)
+    assert.eq(#reported(registering(RECORD, FIRST), nil), 0)
 end)
 
 M.aRecordedVersionPasses = checking(function(reported: any): nil
     local source = registering(RECORD, FIRST)
     local line = lineFor(reported, source)
     assert(line:match("^1 %x+ settings$"), line)
-    test.eq(#reported(source, "# what we save\n\n" .. line .. "\n"), 0)
+    assert.eq(#reported(source, "# what we save\n\n" .. line .. "\n"), 0)
 end)
 
 M.aChangedTypeNeedsAnotherVersionAndAMigration = checking(function(reported: any): nil
@@ -140,7 +141,7 @@ M.aNewVersionNeedsAMigration = checking(function(reported: any): nil
     only(reported(registering(changed, SECOND), before), "version 2 of \"settings\" has no migration from version 1")
     local diag = only(reported(registering(changed, MIGRATED), before), "version 2 of \"settings\" is not recorded")
     local line = assert(diag.help:match("^add `([^`]+)`"), diag.help)
-    test.eq(#reported(registering(changed, MIGRATED), before .. "\n" .. line .. "\n"), 0)
+    assert.eq(#reported(registering(changed, MIGRATED), before .. "\n" .. line .. "\n"), 0)
 end)
 
 M.onlyWhatIsWrittenCounts = checking(function(reported: any): nil
@@ -160,17 +161,17 @@ function Settings.loud(self): boolean
     return self.volume.level > 5
 end
 ]]
-    test.eq(lineFor(reported, registering(same, FIRST)), line)
+    assert.eq(lineFor(reported, registering(same, FIRST)), line)
 end)
 
 M.aNameThatIsNoLiteralIsNotChecked = checking(function(reported: any): nil
     local source = registering(RECORD, FIRST):gsub("register%(\"settings\"", "register(tostring(1)")
-    test.eq(#reported(source, ""), 0)
+    assert.eq(#reported(source, ""), 0)
 end)
 
 M.aMalformedLineIsReported = checking(function(reported: any): nil
     only(reported(registering(RECORD, FIRST), "# first\nsettings 1\n"), "line 2 of nupp.schemas")
-    test.eq(durable.parse("1 AB12 a name \r\n").names["a name"][1], "ab12")
+    assert.eq(durable.parse("1 AB12 a name \r\n").names["a name"][1], "ab12")
 end)
 
 return M
