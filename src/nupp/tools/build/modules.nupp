@@ -8,7 +8,6 @@ own text, the interfaces it imported, the compiler that would compile it -- so a
 change anywhere in that set rebuilds it and a change anywhere else does not.
 ]]
 
-local diagnosticMod = require("nupp.compiler.diagnostic")
 const assert2 = require("assert")
 
 local fileops = require("nupp.runtime.standardos")
@@ -28,7 +27,6 @@ local lints = require("nupp.compiler.lints")
 local fs = require("nupp.compiler.fs")
 local cache = require("nupp.tools.build.cache")
 local fingerprint = require("nupp.compiler.project.fingerprint")
-local deps = require("nupp.tools.build.deps")
 local materializeObserve = require("nupp.compiler.comptime.materialize.observe")
 local progress = require("nupp.tools.build.progress")
 local constspecialize = require("nupp.compiler.constspecialize")

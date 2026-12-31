@@ -14,7 +14,6 @@ exists but is not visible here.
 
 const moduleaccess = require("nupp.compiler.check.moduleaccess")
 
-local diagnosticMod = require("nupp.compiler.diagnostic")
 local apiidentity = require("nupp.compiler.apiidentity")
 local builtinExtensions = require("nupp.compiler.builtinextensions")
 local T = require("nupp.compiler.types")

@@ -1,4 +1,3 @@
-const {lineAndColumn} = require("nupp.compiler.diagnosticsource")
 const {type Options as ChildOptions} = require("io.internal.process.types")
 
 --[[

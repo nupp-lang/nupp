@@ -31,8 +31,6 @@ local hashFiles = fingerprint.hashFiles
 -- from it, and a type costs nothing at run time where a require would have loaded the
 -- validator into every process that builds a dependency.
 
-local windows = package.config:sub(1, 1) == "\\"
-
 export const scopeKey = projectconfig.scopeKey
 local dependencyRecord = projectconfig.record
 
