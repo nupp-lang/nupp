@@ -526,24 +526,24 @@ local record WriteChunksImpl<T, const Layout: string = "packed"> is span.WriteCh
     @private @readonly size: integer
     @private @readonly total: integer
     @readonly count: integer
+
+    function __index(borrows self: WriteChunksImpl<T, Layout>, index: integer): span.WriteSpan<T, Layout> borrows (self)
+        if index % 1 ~= 0 or index < 1 or index > self.count then
+            error("nupp: write chunk index out of bounds", 2)
+        end
+        const before = (index - 1) * self.size
+        const last = math.min(before + self.size, self.total)
+        -- Every index names its own region, so a child made here overlaps none made
+        -- for another index while the parent stays lent to these chunks.
+        @unsafe do
+            const chunk = (self.rows as any):slice(before + 1, last) as span.WriteSpan<T, Layout>
+            return own.region(self, chunk, before + 1, last)
+        end
+    end
 end
 
 function WriteChunksImpl.__len(borrows self): integer
     return self.count
-end
-
-function WriteChunksImpl.__index(borrows self, index: integer): span.WriteSpan<T, Layout> borrows (self)
-    if index % 1 ~= 0 or index < 1 or index > self.count then
-        error("nupp: write chunk index out of bounds", 2)
-    end
-    const before = (index - 1) * self.size
-    const last = math.min(before + self.size, self.total)
-    -- Every index names its own region, so a child made here overlaps none made
-    -- for another index while the parent stays lent to these chunks.
-    @unsafe do
-        const chunk = (self.rows as any):slice(before + 1, last) as span.WriteSpan<T, Layout>
-        return own.region(self, chunk, before + 1, last)
-    end
 end
 
 --- The sole runtime representation of a dynamic writable span.

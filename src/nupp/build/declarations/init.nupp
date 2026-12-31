@@ -550,7 +550,7 @@ local function step(declared: {Family}, all: {Opcode}): string
         ""
     }
     for _, name in ipairs(names) do
-        out[#out + 1] = "import " .. requires[name]
+        out[#out + 1] = "import " .. (requires[name] or name)
     end
     out[#out + 1] = ""
     local inline: {[string]: families.Inline} = {}

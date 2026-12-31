@@ -65,33 +65,33 @@ export record Pool<T>
     @private usedcount: integer
     @private pagecount: integer
     @private leases: table
-end
 
-function Pool.constructor(self, witness: Type<T>, size: integer?)
-    local initial = size ?? 32
-    if not iscount(initial) then
-        error("nupp: pool size must be a nonnegative integer", 2)
+    constructor(self, witness: Type<T>, size: integer?)
+        local initial = size ?? 32
+        if not iscount(initial) then
+            error("nupp: pool size must be a nonnegative integer", 2)
+        end
+        local backend: any = nil
+        local layout = type(witness) == "table" and rawget(witness as any, "\0nupp:structLayout") or nil
+        if layout ~= nil or isstruct(witness) then
+            local implementation = "nupp.util.internal.structpool"
+            backend = _G.require(implementation).new(witness, layout)
+        elseif type(witness) ~= "table" or rawget(witness as any, "__index") ~= witness then
+            error("nupp: pool expects a record or struct declaration", 2)
+        end
+        self.witness = witness
+        self.growth = math.max(1, initial)
+        self.backend = backend
+        self.capacity = 0
+        self.available = {}
+        self.values = {}
+        self.freecount = 0
+        self.livecount = 0
+        self.usedcount = 0
+        self.pagecount = 0
+        self.leases = {}
+        self:reserve(initial)
     end
-    local backend: any = nil
-    local layout = type(witness) == "table" and rawget(witness as any, "\0nupp:structLayout") or nil
-    if layout ~= nil or isstruct(witness) then
-        local implementation = "nupp.util.internal.structpool"
-        backend = _G.require(implementation).new(witness, layout)
-    elseif type(witness) ~= "table" or rawget(witness as any, "__index") ~= witness then
-        error("nupp: pool expects a record or struct declaration", 2)
-    end
-    self.witness = witness
-    self.growth = math.max(1, initial)
-    self.backend = backend
-    self.capacity = 0
-    self.available = {}
-    self.values = {}
-    self.freecount = 0
-    self.livecount = 0
-    self.usedcount = 0
-    self.pagecount = 0
-    self.leases = {}
-    self:reserve(initial)
 end
 
 local setfield: function(exclusive destination: table, key: string, value: integer): nil = rawset as any

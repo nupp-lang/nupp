@@ -308,17 +308,18 @@ export function of(path: string, moduleName: string?, parsed: parser.ParseResult
     end
     local tokens: {any} = next(holders) ~= nil and parsed.tokens or {}
     for index, token in ipairs(tokens) do
-        local path = token.kind == "name" and holders[token.text] or nil
+        local path: string? = token.kind == "name" and holders[token.text] or nil
         local before = index > 1 and tokens[index - 1].kind or ""
         if path ~= nil and before ~= "." and before ~= ":" then
+            local reached: string = path
             local at = index as integer
             while tokens[at + 1] and tokens[at + 1].kind == "." and tokens[at + 2] and tokens[at + 2].kind == "name" do
-                path = path .. "." .. tokens[at + 2].text
+                reached = reached .. "." .. tokens[at + 2].text
                 at += 2
                 -- The last name is a member, unless a declaration binds the whole path.
                 local more = tokens[at + 1] and tokens[at + 1].kind == "."
                 if more or before == "=" then
-                    dependencySet[path] = true
+                    dependencySet[reached] = true
                 end
             end
         end

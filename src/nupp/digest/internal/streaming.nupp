@@ -364,16 +364,16 @@ end
 local record Hmac is Hasher
     @private inner: Sha256
     @private outerPad: string
-end
 
-function Hmac.constructor(self, key: string)
-    if #key > 64 then
-        key = startSha256():update(key):digest()
+    constructor(self, key: string)
+        if #key > 64 then
+            key = startSha256():update(key):digest()
+        end
+        key = key .. string.rep("\0", 64 - #key)
+        self.inner = startSha256()
+        self.inner:update(xorPad(key, 0x36))
+        self.outerPad = xorPad(key, 0x5C)
     end
-    key = key .. string.rep("\0", 64 - #key)
-    self.inner = startSha256()
-    self.inner:update(xorPad(key, 0x36))
-    self.outerPad = xorPad(key, 0x5C)
 end
 
 function Hmac.update(self, bytes: string): Hasher

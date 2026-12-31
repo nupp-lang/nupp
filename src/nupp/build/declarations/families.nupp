@@ -213,7 +213,7 @@ local function normalized(source: string, parsed: any): string
                 local module = requiredName(stat.exprs[1])
                 if module ~= nil then
                     local sibling = module:sub(1, #HANDLERS_PREFIX) == HANDLERS_PREFIX
-                    renamed[stat.names[1].text] = sibling and "" or module:match("[^.]+$")
+                    renamed[stat.names[1].text] = sibling and "" or module:match("[^.]+$") or module
                 end
             end
         end
@@ -228,10 +228,10 @@ local function normalized(source: string, parsed: any): string
         if name ~= nil and name ~= token.text and before ~= "." and after ~= nil then
             if name ~= "" then
                 out[#out + 1] = source:sub(from, token.offset - 1) .. name
-                from = token.offset + #token.text
+                from = (token.offset + #token.text) as integer
             elseif after.kind == "." then
                 out[#out + 1] = source:sub(from, token.offset - 1)
-                from = after.offset + 1
+                from = (after.offset + 1) as integer
             end
         end
     end
