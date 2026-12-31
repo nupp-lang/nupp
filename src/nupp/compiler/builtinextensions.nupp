@@ -205,9 +205,31 @@ local function present(env: any, root: string): boolean
         or from == "carried" and env.bundledImplementation ~= nil and env.bundledImplementation(name) ~= nil
 end
 
+-- Whether a module the extension reads is still being checked, so that what it
+-- exports now is not yet all of it.
+local function unfinished(env: any, specification: any): boolean
+    if env.moduleInitializing == nil then
+        return false
+    end
+    if env.moduleInitializing(env, specification.module) then
+        return true
+    end
+    for _, name in pairs(specification.namespaces or {}) do
+        if env.moduleInitializing(env, name) then
+            return true
+        end
+    end
+
+    return false
+end
+
 -- Compile an extension at most once per environment, outside the prelude and
 -- outside its own dependency cycle. Missing modules are normal in the accepting
 -- seed, before their source adoption.
+--
+-- A check can start at the extension's own module, and what that module loads may
+-- read the root. The view made then holds only what the module has declared so far,
+-- so it serves until the module is done and is made again after that.
 export function type(c: any, root: string): any
     local specification = ROOTS[root]
     local env = c.env
@@ -218,6 +240,14 @@ export function type(c: any, root: string): any
     if not pending then
         pending = {};
         env.builtinExtensions = pending
+        env.builtinExtensionPartials = {}
+    end
+    -- What the root held before the unfinished view, held beside `pending` so the
+    -- environments that share one share both.
+    local partials = env.builtinExtensionPartials
+    local before = partials[root]
+    if before ~= nil and not unfinished(env, specification) then
+        pending[root], partials[root] = nil, nil
     end
     if pending[root] ~= nil then
         if pending[root] and firstUse(c, root) then
@@ -236,7 +266,7 @@ export function type(c: any, root: string): any
         return nil
     end
     local extension = env.resolveModule and env.resolveModule(env, specification.module)
-    local original = env.globals and env.globals[root]
+    local original = before or env.globals and env.globals[root]
     if not extension or not original or not specification.direct and original.t.tag ~= "shape" then
         return nil
     end
@@ -335,6 +365,9 @@ export function type(c: any, root: string): any
         end
     end
     pending[root] = merged
+    if unfinished(env, specification) then
+        partials[root] = original
+    end
     firstUse(c, root)
 
     return merged

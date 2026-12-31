@@ -101,6 +101,42 @@ export const value: table = rawget(_G, "os") as table
     assert(os.remove(directory, true))
 end
 
+-- Checking starts at the library's own module, and what that loads reads `io` while
+-- the module has declared only part of itself. What is checked later reads all of it.
+function M.aStandardModuleReadWhileItIsCheckedIsReadAgainOnceItIsDone(): nil
+    local directory = os.tmpname()
+    os.remove(directory)
+    assert(loader("nupp.compiler.fs").mkdir(directory .. "/src/nupp/runtime"))
+
+    local function write(name: string, source: string): string
+        local path = directory .. "/src/" .. name .. ".nupp"
+        local file = assert(io.open(path, "wb"))
+        file:write(source)
+        file:close()
+
+        return path
+    end
+
+    local library = write(
+        "nupp/runtime/standardio",
+        [[
+@!internal
+import reads
+export function cwd(): string return reads.where() end
+export const Path = {of = function(text: string): string return text end}
+]]
+    )
+    write("reads", "export function where(): string return io.cwd() end\n")
+    local after = write("after", "return io.Path.of(\"a\")\n")
+    local inc = incremental.new(directory, {config = {include = {"src"}}, cache = false})
+    -- One root already read, so every file's check shares the session's extensions.
+    loader("nupp.compiler.builtinextensions").type({env = inc.env}, "math")
+    assert.eq(#inc.checkFile(library).diags, 0, "the library's own module")
+    local result = inc.checkFile(after)
+    assert.eq(#result.diags, 0, result.diags[1] and result.diags[1].message or "a file checked after it")
+    assert(os.remove(directory, true))
+end
+
 function M.memoizationAndInvalidation(): nil
     local q = query.new()
     q:setInput("src", "a", 10)
