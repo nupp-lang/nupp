@@ -1,8 +1,9 @@
 -- table.Pool: retained record instances, cleared on release.
+import assert
+import tests.helpers.allocation
+
 local {type Pool} = require("table")
 const Pool = table.Pool
-local test = require("assert")
-local {allocated} = require("tests.helpers.allocation")
 
 local M = {}
 
@@ -18,25 +19,25 @@ end
 function M.publicPoolPreservesTheHostTableAndRecordIdentity(): nil
     local tables = require("table")
     local events: Pool<Event> = tables.Pool(Event, 1)
-    test.eq(tables, table)
-    test((events as any) is Pool<Event>)
+    assert.eq(tables, table)
+    assert((events as any) is Pool<Event>)
     local event = events:acquire()
-    test((event as any) is Event)
+    assert((event as any) is Event)
     event.x = 17
     events:release(event)
     local reused = events:acquire()
-    test.eq(reused, event)
-    test(hasNoFields(reused))
+    assert.eq(reused, event)
+    assert(hasNoFields(reused))
     events:release(reused)
 end
 
 function M.newReservesTheCapacityUpFront(): nil
     local events = Pool(Event, 4)
-    test.eq(events.capacity, 4)
-    test.eq(events:free(), 4)
-    test.eq(events:live(), 0)
-    test.eq(Pool(Event).capacity, 32)
-    test.raises(
+    assert.eq(events.capacity, 4)
+    assert.eq(events:free(), 4)
+    assert.eq(events:live(), 0)
+    assert.eq(Pool(Event).capacity, 32)
+    assert.raises(
         function()
             Pool(Event, -1)
         end,
@@ -46,20 +47,20 @@ end
 
 function M.invalidSizesAndWitnessesAreRefused(): nil
     for _, size in ipairs({-1, 0.5, math.huge, 0 / 0}) do
-        test.raises(
+        assert.raises(
             function()
                 (Pool as any)(Event, size)
             end,
             "nonnegative integer"
         )
     end
-    test.raises(
+    assert.raises(
         function()
             (Pool as any)(Event, false)
         end,
         "nonnegative integer"
     )
-    test.raises(
+    assert.raises(
         function()
             (Pool as any)({}, 1)
         end,
@@ -70,10 +71,10 @@ end
 function M.acquireStampsTheDeclarationWithNoFieldsSet(): nil
     local events = Pool(Event, 2)
     local event = events:acquire()
-    test(event is Event, "the instance carries the record's metatable")
-    test(hasNoFields(event), "a fresh instance has no fields")
-    test.eq(events:live(), 1)
-    test.eq(events:free(), 1)
+    assert(event is Event, "the instance carries the record's metatable")
+    assert(hasNoFields(event), "a fresh instance has no fields")
+    assert.eq(events:live(), 1)
+    assert.eq(events:free(), 1)
     events:release(event)
 end
 
@@ -92,10 +93,10 @@ function M.reserveThenAcquireWithinCapacityAllocatesNothing(): nil
     -- The first rounds are where the trace is recorded, which is its own
     -- allocation; the measured rounds run on the warmed path.
     churn(500)
-    local bytes = allocated(function()
+    local bytes = allocation.allocated(function()
         churn(10000)
     end)
-    test(bytes < 1024, "acquire and release within capacity allocated " .. tostring(bytes) .. " bytes")
+    assert(bytes < 1024, "acquire and release within capacity allocated " .. tostring(bytes) .. " bytes")
 
     -- A burst of the whole capacity out at once and back, also warm.
     local held: {Event} = {}
@@ -114,10 +115,10 @@ function M.reserveThenAcquireWithinCapacityAllocatesNothing(): nil
     end
 
     burst(200)
-    bytes = allocated(function()
+    bytes = allocation.allocated(function()
         burst(100)
     end)
-    test(bytes < 1024, "a warm burst to capacity allocated " .. tostring(bytes) .. " bytes")
+    assert(bytes < 1024, "a warm burst to capacity allocated " .. tostring(bytes) .. " bytes")
 end
 
 function M.releaseClearsEveryField(): nil
@@ -126,11 +127,11 @@ function M.releaseClearsEveryField(): nil
     event.x = 7
     event.name = "seven"
     events:release(event)
-    test.eq(events:live(), 0)
-    test.eq(events:free(), 1)
+    assert.eq(events:live(), 0)
+    assert.eq(events:free(), 1)
     local again = events:acquire()
-    test(again == event, "within capacity the same instance comes back")
-    test(hasNoFields(again), "a released instance comes back with no fields")
+    assert(again == event, "within capacity the same instance comes back")
+    assert(hasNoFields(again), "a released instance comes back with no fields")
     events:release(again)
 end
 
@@ -140,16 +141,16 @@ function M.instancesAreDistinctWhileLive(): nil
     local held: {Event} = {}
     for index = 1, 8 do
         local event = events:acquire()
-        test(not seen[event], "a live instance was handed out twice")
+        assert(not seen[event], "a live instance was handed out twice")
         seen[event] = true
         event.x = index
         held[index] = event
     end
-    test.eq(events:live(), 8)
-    test.eq(events:free(), 1)
-    test.eq(events.capacity, 9)
+    assert.eq(events:live(), 8)
+    assert.eq(events:free(), 1)
+    assert.eq(events.capacity, 9)
     for index = 1, 8 do
-        test.eq(held[index].x, index)
+        assert.eq(held[index].x, index)
     end
     for index = 1, 8 do
         events:release(held[index])
@@ -165,10 +166,10 @@ function M.growthAndReleaseRetainAllInstances(): nil
     for index = 1, 5 do
         events:release(held[index])
     end
-    test.eq(events:free(), 6)
-    test.eq(events.capacity, 6)
-    test.eq(events:pages(), 3)
-    test.eq(events:live(), 0)
+    assert.eq(events:free(), 6)
+    assert.eq(events.capacity, 6)
+    assert.eq(events:pages(), 3)
+    assert.eq(events:live(), 0)
 end
 
 function M.reserveTopsTheFreeListUp(): nil
@@ -177,15 +178,15 @@ function M.reserveTopsTheFreeListUp(): nil
     for index = 1, 4 do
         held[index] = events:acquire()
     end
-    test.eq(events:free(), 0)
+    assert.eq(events:free(), 0)
     events:reserve(2)
-    test.eq(events:free(), 4, "reserve grows in allocation batches")
+    assert.eq(events:free(), 4, "reserve grows in allocation batches")
     events:reserve(1)
-    test.eq(events:free(), 4, "reserve never shrinks the free list")
+    assert.eq(events:free(), 4, "reserve never shrinks the free list")
     events:reserve(6)
-    test.eq(events:free(), 8)
-    test.eq(events.capacity, 12, "capacity includes the four live instances")
-    test.raises(
+    assert.eq(events:free(), 8)
+    assert.eq(events.capacity, 12, "capacity includes the four live instances")
+    assert.raises(
         function()
             events:reserve(-1)
         end,
@@ -194,28 +195,28 @@ function M.reserveTopsTheFreeListUp(): nil
     for index = 1, 4 do
         events:release(held[index])
     end
-    test.eq(events:free(), 12, "every retained instance becomes reusable")
+    assert.eq(events:free(), 12, "every retained instance becomes reusable")
 end
 
 function M.resetWithLiveInstancesRaisesAndChangesNothing(): nil
     local events = Pool(Event, 3)
     local event = events:acquire()
-    test.raises(
+    assert.raises(
         function()
             events:reset()
         end,
         "live"
     )
-    test.eq(events:live(), 1)
-    test.eq(events:free(), 2)
-    test.eq(events.capacity, 3)
+    assert.eq(events:live(), 1)
+    assert.eq(events:free(), 2)
+    assert.eq(events.capacity, 3)
     events:release(event)
     events:reset()
-    test.eq(events:free(), 3)
-    test.eq(events:live(), 0)
-    test.eq(events.capacity, 3)
+    assert.eq(events:free(), 3)
+    assert.eq(events:live(), 0)
+    assert.eq(events.capacity, 3)
     events:reserve(3)
-    test.eq(events:free(), 3)
+    assert.eq(events:free(), 3)
 end
 
 function M.resetKeepsInstancesAndRestartsAcquisitionCount(): nil
@@ -227,43 +228,43 @@ function M.resetKeepsInstancesAndRestartsAcquisitionCount(): nil
     events:release(first)
     events:release(second)
     events:release(third)
-    test.eq(events.capacity, 4)
-    test.eq(events:used(), 3)
+    assert.eq(events.capacity, 4)
+    assert.eq(events:used(), 3)
     events:reset()
-    test.eq(events.capacity, 4)
-    test.eq(events:free(), 4)
-    test.eq(events:used(), 0)
+    assert.eq(events.capacity, 4)
+    assert.eq(events:free(), 4)
+    assert.eq(events:used(), 0)
     local reused = events:acquire()
-    test(reused == first, "reset restarts at the first retained instance")
-    test(hasNoFields(reused), "released record fields remain cleared")
+    assert(reused == first, "reset restarts at the first retained instance")
+    assert(hasNoFields(reused), "released record fields remain cleared")
     events:release(reused)
 end
 
 function M.zeroSizeStartsEmptyAndStillReusesInstances(): nil
     local events = Pool(Event, 0)
-    test.eq(events.capacity, 0)
-    test.eq(events:pages(), 0)
+    assert.eq(events.capacity, 0)
+    assert.eq(events:pages(), 0)
     local event = events:acquire()
-    test.eq(events.capacity, 1)
-    test.eq(events:pages(), 1)
+    assert.eq(events.capacity, 1)
+    assert.eq(events:pages(), 1)
     events:release(event)
     events:reset()
-    test.eq(events:free(), 1)
+    assert.eq(events:free(), 1)
     local reused = events:acquire()
-    test(reused == event)
+    assert(reused == event)
     events:release(reused)
 end
 
 function M.releaseRefusesWhatThePoolDidNotStamp(): nil
     local events = Pool(Event, 1)
-    test.raises(
+    assert.raises(
         function()
             events:release(Event(x = 1))
         end,
         "without a live lease"
     )
     local event = events:acquire()
-    test.raises(
+    assert.raises(
         function()
             (events as any):release({})
         end,
@@ -277,18 +278,18 @@ function M.releaseRefusesValuesNotLiveInThatPool(): nil
     local first = events:acquire()
     local second = events:acquire()
     events:release(first)
-    test.raises(
+    assert.raises(
         function()
             events:release(first)
         end,
         "not live in this pool"
     )
-    test.eq(events:live(), 1)
-    test.eq(events:free(), 1)
+    assert.eq(events:live(), 1)
+    assert.eq(events:free(), 1)
 
     local other = Pool(Event, 1)
     local foreign = other:acquire()
-    test.raises(
+    assert.raises(
         function()
             events:release(foreign)
         end,

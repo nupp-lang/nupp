@@ -32,207 +32,218 @@ local record Project<T, V is own.Copyable> is Entry<T>
     @readonly present: structures.Has<T>
     @readonly get: structures.Get<T, V>
     @readonly encoding: lowering.Encoding<V>
-    function writeTo(self, borrows value: T, exclusive sink: json.Writer, budget: lowering.Budget?): nil
-        if self.present(value) then
-            sink:key(self.key)
-            local get = self.get
-            if get.kind == "borrowed" then
-                self.encoding:write(get.read(value), sink, budget)
-            else
-                self.encoding:write(get.read(value), sink, budget)
-            end
-        end
-    end
+end
 
-    function write(self, borrows value: T, exclusive sink: json.Writer, budget: lowering.Budget?): nil
-        local ok, problem = pcall(self.writeTo, self, value, sink, budget)
-        if not ok then
-            error(errors.wrap(problem, self.path, nil), 0)
-        end
-    end
-
-    function emit(self, borrows value: T, out: lowering.Out, budget: lowering.Budget?, empty: boolean): boolean
-        if not self.present(value) then
-            return empty
-        end
-        out:put(empty and self.first or self.later)
+function Project.writeTo(self, borrows value: T, exclusive sink: json.Writer, budget: lowering.Budget?): nil
+    if self.present(value) then
+        sink:key(self.key)
         local get = self.get
         if get.kind == "borrowed" then
-            self.encoding:emit(get.read(value), out, budget)
+            self.encoding:write(get.read(value), sink, budget)
         else
-            self.encoding:emit(get.read(value), out, budget)
+            self.encoding:write(get.read(value), sink, budget)
         end
-
-        return false
     end
 end
+
+function Project.write(self, borrows value: T, exclusive sink: json.Writer, budget: lowering.Budget?): nil
+    local ok, problem = pcall(self.writeTo, self, value, sink, budget)
+    if not ok then
+        error(errors.wraperror(problem, self.path, nil), 0)
+    end
+end
+
+function Project.emit(self, borrows value: T, out: lowering.Out, budget: lowering.Budget?, empty: boolean): boolean
+    if not self.present(value) then
+        return empty
+    end
+    out:put(empty and self.first or self.later)
+    local get = self.get
+    if get.kind == "borrowed" then
+        self.encoding:emit(get.read(value), out, budget)
+    else
+        self.encoding:emit(get.read(value), out, budget)
+    end
+
+    return false
+end
+
 local record Field<T, S is own.Closeable, M is core.Member> is structures.FieldConsumer<T, S, M, boolean>
     @readonly resolver: lowering.EncodeResolver<M>
     @readonly plan: plans.Plan<M>
     @readonly path: string
     @readonly fields: {Entry<T>}
-    function apply<V is own.Copyable>(
-        self,
-        member: M,
-        has: structures.Has<T>,
-        get: structures.Get<T, V>,
-        set: structures.Set<S, V>,
-        adapter: core.Adapter<V, M>,
-        fallback: (function(): V)?
-    ): boolean
-        if self.plan:action(member) ~= "traverse" then
-            return false
-        end
-        local child = self.plan:child(member)
-        if child == nil then
-            return false
-        end
-        local path = self.path .. "[" .. json.encode(member.name) .. "]"
-        local encoding = self.resolver:resolve(adapter, child, path)
-        if encoding == nil then
-            return false
-        end
-        local key = json.quote(assert2(self.plan:wireName(member))) .. ":"
-        self.fields[
-            #self.fields + 1
-        ] = Project<T, V>(
-            dynamic = encoding.dynamic,
-            key = assert2(self.plan:key(member)),
-            first = key,
-            later = "," .. key,
-            path = path,
-            present = has,
-            get = get,
-            encoding = encoding
-        )
-
-        return true
-    end
 end
+
+function Field.apply<V is own.Copyable>(
+    self,
+    member: M,
+    has: structures.Has<T>,
+    get: structures.Get<T, V>,
+    set: structures.Set<S, V>,
+    adapter: core.Adapter<V, M>,
+    fallback: (function(): V)?
+): boolean
+    if self.plan:action(member) ~= "traverse" then
+        return false
+    end
+    local child = self.plan:child(member)
+    if child == nil then
+        return false
+    end
+    local path = self.path .. "[" .. json.encodevalue(member.name) .. "]"
+    local encoding = self.resolver:resolve(adapter, child, path)
+    if encoding == nil then
+        return false
+    end
+    local key = json.quote(assert2(self.plan:wireName(member))) .. ":"
+    self.fields[
+        #self.fields + 1
+    ] = Project<T, V>(
+        dynamic = encoding.dynamic,
+        key = assert2(self.plan:key(member)),
+        first = key,
+        later = "," .. key,
+        path = path,
+        present = has,
+        get = get,
+        encoding = encoding
+    )
+
+    return true
+end
+
 local record Structure<T> is lowering.Encoding<T>
     @readonly dynamic: boolean
     @readonly path: string
     @readonly fields: {Entry<T>}
-    function write(self, borrows value: T, exclusive sink: json.Writer, budget: lowering.Budget?): nil
-        if budget ~= nil then
-            budget:step(self.path)
-        end
-        sink:startobject()
-        for _, field in ipairs(self.fields) do
-            field:write(value, sink, budget)
-        end
-        sink:endobject()
-    end
-
-    function emit(self, borrows value: T, out: lowering.Out, budget: lowering.Budget?): nil
-        if budget ~= nil then
-            budget:step(self.path)
-        end
-        out:put("{")
-        local empty = true
-        for _, field in ipairs(self.fields) do
-            empty = field:emit(value, out, budget, empty)
-        end
-        out:put("}")
-    end
 end
-local record SelectStructure<T, M is core.Member> is structures.Consumer<T, M, lowering.Encoding<T>?>
+
+function Structure.write(self, borrows value: T, exclusive sink: json.Writer, budget: lowering.Budget?): nil
+    if budget ~= nil then
+        budget:step(self.path)
+    end
+    sink:startobject()
+    for _, field in ipairs(self.fields) do
+        field:write(value, sink, budget)
+    end
+    sink:endobject()
+end
+
+function Structure.emit(self, borrows value: T, out: lowering.Out, budget: lowering.Budget?): nil
+    if budget ~= nil then
+        budget:step(self.path)
+    end
+    out:put("{")
+    local empty = true
+    for _, field in ipairs(self.fields) do
+        empty = field:emit(value, out, budget, empty)
+    end
+    out:put("}")
+end
+
+local record SelectStructure<T, M is core.Member> is structures.StructureConsumer<T, M, lowering.Encoding<T>?>
     @readonly resolver: lowering.EncodeResolver<M>
     @readonly plan: plans.Plan<M>
     @readonly path: string
-    function apply<S is own.Closeable>(
-        self,
-        member: M,
-        fields: const{structures.Field<T, S, M>},
-        construction: structures.Construction<T, S>,
-        unknown: core.UnknownConsumer<S>,
-        additional: core.Members<M, T>?
-    ): lowering.Encoding<T>?
-        if additional ~= nil then
+end
+
+function SelectStructure.apply<S is own.Closeable>(
+    self,
+    member: M,
+    fields: const{structures.Field<T, S, M>},
+    construction: structures.Construction<T, S>,
+    unknown: core.UnknownConsumer<S>,
+    additional: core.Members<M, T>?
+): lowering.Encoding<T>?
+    if additional ~= nil then
+        return nil
+    end
+    local selected: {Entry<T>} = {}
+    for _, field in ipairs(fields) do
+        if not field:accept(
+            Field<T, S, M>(resolver = self.resolver, plan = self.plan, path = self.path, fields = selected)
+        ) then
             return nil
         end
-        local selected: {Entry<T>} = {}
-        for _, field in ipairs(fields) do
-            if not field:accept(
-                Field<T, S, M>(resolver = self.resolver, plan = self.plan, path = self.path, fields = selected)
-            ) then
-                return nil
-            end
-        end
-
-        local dynamic = false
-        for _, field in ipairs(selected) do
-            dynamic = dynamic or field.dynamic
-        end
-
-        return Structure<T>(fields = selected, dynamic = dynamic, path = self.path)
     end
+
+    local dynamic = false
+    for _, field in ipairs(selected) do
+        dynamic = dynamic or field.dynamic
+    end
+
+    return Structure<T>(fields = selected, dynamic = dynamic, path = self.path)
 end
+
 local record Primitive<T> is lowering.Encoding<T>
     @readonly dynamic: boolean = false
     @readonly kind: string
     @readonly path: string
-    function write(self, borrows value: T, exclusive sink: json.Writer, budget: lowering.Budget?): nil
-        if budget ~= nil then
-            budget:step(self.path)
-        end
-        if self.kind == "string" then
-            sink:write((value as unknown as string):sub(1))
-        elseif self.kind == "boolean" then
-            sink:write(value == true)
-        else
-            sink:write(numbers.floating((value as unknown as number) * 1, 64))
-        end
-    end
+end
 
-    function emit(self, borrows value: T, out: lowering.Out, budget: lowering.Budget?): nil
-        if budget ~= nil then
-            budget:step(self.path)
-        end
-        if self.kind == "string" then
-            out:put(json.quote(value as unknown as string))
-        elseif self.kind == "boolean" then
-            out:put(value == true and "true" or "false")
-        else
-            out:put(json.number(numbers.floating((value as unknown as number) * 1, 64)))
-        end
+function Primitive.write(self, borrows value: T, exclusive sink: json.Writer, budget: lowering.Budget?): nil
+    if budget ~= nil then
+        budget:step(self.path)
+    end
+    if self.kind == "string" then
+        sink:write((value as unknown as string):sub(1))
+    elseif self.kind == "boolean" then
+        sink:write(value == true)
+    else
+        sink:write(numbers.float((value as unknown as number) * 1, 64))
     end
 end
+
+function Primitive.emit(self, borrows value: T, out: lowering.Out, budget: lowering.Budget?): nil
+    if budget ~= nil then
+        budget:step(self.path)
+    end
+    if self.kind == "string" then
+        out:put(json.quote(value as unknown as string))
+    elseif self.kind == "boolean" then
+        out:put(value == true and "true" or "false")
+    else
+        out:put(json.number(numbers.float((value as unknown as number) * 1, 64)))
+    end
+end
+
 local record Resolver<M is core.Member> is lowering.EncodeResolver<M>
     @readonly active: {[unknown]: boolean} = {}
     depth: integer = 0
     values: integer = 0
-    function resolve<T>(
-        self,
-        adapter: core.Adapter<T, M>,
-        plan: plans.Plan<M>,
-        path: string,
-        present: boolean?
-    ): lowering.Encoding<T>?
-        if self.active[adapter]
-            or plan.description.nullable and not present and not declarations.transparent(adapter)
-            or self.depth >= 64
-            or self.values >= 1000000
-        then
-            return nil
-        end
-        self.active[adapter] = true
-        self.depth += 1
-        self.values += 1
-        local encoding = declarations.nativeEncoding(adapter, plan, self, path, present)
-        if encoding == nil then
-            local scalar = scalars.nativeScalar(adapter)
-            if scalar ~= nil then
-                encoding = Primitive<T>(kind = scalar, path = path)
-            else
-                encoding = structures.inspect(adapter, SelectStructure<T, M>(resolver = self, plan = plan, path = path))
-            end
-        end
-        self.active[adapter] = nil
-        self.depth -= 1
+end
 
-        return encoding
+function Resolver.resolve<T>(
+    self,
+    adapter: core.Adapter<T, M>,
+    plan: plans.Plan<M>,
+    path: string,
+    present: boolean?
+): lowering.Encoding<T>?
+    if self.active[adapter]
+        or plan.description.nullable and not present and not declarations.transparent(adapter)
+        or self.depth >= 64
+        or self.values >= 1000000
+    then
+        return nil
     end
+    self.active[adapter] = true
+    self.depth += 1
+    self.values += 1
+    local encoding = declarations.nativeEncoding(adapter, plan, self, path, present)
+    if encoding == nil then
+        local scalar = scalars.nativeScalar(adapter)
+        if scalar ~= nil then
+            encoding = Primitive<T>(kind = scalar, path = path)
+        else
+            encoding = structures.inspect(adapter, SelectStructure<T, M>(resolver = self, plan = plan, path = path))
+        end
+    end
+    self.active[adapter] = nil
+    self.depth -= 1
+
+    return encoding
 end
 
 -- All accepted operations come from identity-checked adapters and inspected

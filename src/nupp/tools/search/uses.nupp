@@ -10,10 +10,9 @@ A local that holds one declaration and is never assigned again is followed, so a
 call through it is a use of what it holds. A function handed on as an argument or
 stored in a table is a use where it is handed on, and nothing past that is.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local lexer = require("nupp.compiler.syntax.lexer")
-local declarations = require("nupp.tools.search.declarations")
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.lexer
+import nupp.tools.search.declarations
 
 --- How a use names what it uses.
 export type Relation = "any" | "call" | "local" | "reference"

@@ -5,8 +5,7 @@ Functions a type's block does not hold, documented with the ones it does.
 so its page lists it as an entry of the block. An interface lists the signature of a
 default itself, and the body marked `@default` only says that the method has one.
 ]]
-
-local outsidemembers = require("nupp.compiler.syntax.outsidemembers")
+import nupp.compiler.syntax.outsidemembers
 
 local function compact(node: any, syntax: function(any): string): string
     return node and (syntax(node):gsub("%s+", "")) or ""

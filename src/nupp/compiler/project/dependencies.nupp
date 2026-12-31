@@ -3,10 +3,9 @@ What a recorded read of the project amounts to, for whoever keeps an answer to s
 later whether it still stands: the build's record of a module, a cached chunk and a
 function's own record all name their reads by query and key.
 ]]
-
-local query = require("nupp.compiler.project.query")
-local stable = require("nupp.compiler.stable")
-local views = require("nupp.compiler.project.views")
+import nupp.compiler.project.query
+import nupp.compiler.stable
+import nupp.compiler.project.views
 
 --- The two questions about a recorded read.
 export type Dependencies = {

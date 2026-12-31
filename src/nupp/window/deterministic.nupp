@@ -14,11 +14,11 @@ does under a real driver.
 It runs the same [](nupp.window.pump) protocol the SDL3 provider runs, so the
 frame loop's rules are tested here and not only on a machine with a display.
 ]]
+import nupp.window.contracts
+import nupp.window.surfaces
+import nupp.window.types
 
-local contracts = require("nupp.window.contracts")
 local pump = require("nupp.window.pump")
-local surfaces = require("nupp.window.surfaces")
-local types = require("nupp.window.types")
 
 const DEFAULT_WIDTH = 800
 const DEFAULT_HEIGHT = 600
@@ -48,31 +48,31 @@ export record Window is contracts.MutableWindow
 
     --- Frame times the display has scheduled, taken one per poll of a wait.
     scheduled: {number}
+end
 
-    function nextFrame(borrows self): number?
-        local scheduled = self.scheduled
-        local pump = self.pump
-        return pump:next(self, || -> do
-            local nextTime = table.remove(scheduled, 1)
-            if nextTime ~= nil then
-                pump:pass(nextTime)
-            end
-        end)
-    end
-
-    function frames(borrows self): types.FrameSource borrows (self)
-        return function(): number?
-            return self:nextFrame()
+function Window.nextFrame(borrows self): number?
+    local scheduled = self.scheduled
+    local pump = self.pump
+    return pump:next(self, || -> do
+        local nextTime = table.remove(scheduled, 1)
+        if nextTime ~= nil then
+            pump:pass(nextTime)
         end
-    end
+    end)
+end
 
-    function shutdown(borrows self): nil
-        self.closed = true
-        local registration = self.registration
-        if registration ~= nil then
-            self.registration = nil
-            registration:unregister()
-        end
+function Window.frames(borrows self): types.FrameSource borrows (self)
+    return function(): number?
+        return self:nextFrame()
+    end
+end
+
+function Window.shutdown(borrows self): nil
+    self.closed = true
+    local registration = self.registration
+    if registration ~= nil then
+        self.registration = nil
+        registration:unregister()
     end
 end
 
@@ -150,43 +150,43 @@ export record Deterministic is contracts.Provider
 
     --- The display the provider's windows appear on.
     display: Display
+end
 
-    --- Schedules one frame of `deltaSeconds`: the display delivers it while the
-    --- program waits for its next frame.
-    function frame(self, deltaSeconds: number): nil
-        local window = currentWindow(self.display)
-        window.scheduled[#window.scheduled + 1] = deltaSeconds
-    end
+--- Schedules one frame of `deltaSeconds`: the display delivers it while the
+--- program waits for its next frame.
+function Deterministic.frame(self, deltaSeconds: number): nil
+    local window = currentWindow(self.display)
+    window.scheduled[#window.scheduled + 1] = deltaSeconds
+end
 
-    --- One driver pass now, as the driver's own task runs between a parked
-    --- frame body's resumptions.
-    function pass(self, deltaSeconds: number): nil
-        currentWindow(self.display).pump:pass(deltaSeconds)
-    end
+--- One driver pass now, as the driver's own task runs between a parked
+--- frame body's resumptions.
+function Deterministic.pass(self, deltaSeconds: number): nil
+    currentWindow(self.display).pump:pass(deltaSeconds)
+end
 
-    --- The platform changed the window's pixel size and scale. The window shows
-    --- it from the next frame.
-    function resize(self, pixelWidth: integer, pixelHeight: integer, scale: number): nil
-        local window = currentWindow(self.display)
-        window.pump:post(|| -> do
-            if window.pixelWidth ~= pixelWidth or window.pixelHeight ~= pixelHeight or window.scale ~= scale then
-                window.pixelWidth = pixelWidth
-                window.pixelHeight = pixelHeight
-                window.scale = scale
-                window.width = logical(pixelWidth, scale)
-                window.height = logical(pixelHeight, scale)
-                window.revision = window.revision + 1
-            end
-        end)
-    end
+--- The platform changed the window's pixel size and scale. The window shows
+--- it from the next frame.
+function Deterministic.resize(self, pixelWidth: integer, pixelHeight: integer, scale: number): nil
+    local window = currentWindow(self.display)
+    window.pump:post(|| -> do
+        if window.pixelWidth ~= pixelWidth or window.pixelHeight ~= pixelHeight or window.scale ~= scale then
+            window.pixelWidth = pixelWidth
+            window.pixelHeight = pixelHeight
+            window.scale = scale
+            window.width = logical(pixelWidth, scale)
+            window.height = logical(pixelHeight, scale)
+            window.revision = window.revision + 1
+        end
+    end)
+end
 
-    --- The platform took the window away, from the next frame.
-    function requestClose(self): nil
-        local window = currentWindow(self.display)
-        window.pump:post(|| -> do
-            window.closed = true
-        end)
-    end
+--- The platform took the window away, from the next frame.
+function Deterministic.requestClose(self): nil
+    local window = currentWindow(self.display)
+    window.pump:post(|| -> do
+        window.closed = true
+    end)
 end
 
 --- A deterministic provider. `canPresent`, `openScale` and `platform` are set

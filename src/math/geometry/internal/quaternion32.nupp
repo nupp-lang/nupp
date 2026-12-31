@@ -1,7 +1,6 @@
 @!internal
-
-const vectors = require("math.geometry.internal.vector32")
-const norm = require("math.geometry.internal.norm")
+import math.geometry.internal.norm
+import math.geometry.internal.vector32
 
 --- A quaternion in (x, y, z, w) order, with w the scalar component.
 export struct Quat
@@ -121,7 +120,7 @@ function Quat.tryInverse(borrows q: Quat): Quat?
 end
 
 --- Builds the rotation of angle radians about a unit axis.
-function Quat.axisAngleInto(exclusive out: Quat, borrows axis: vectors.Vec3, angle: number): nil
+function Quat.axisAngleInto(exclusive out: Quat, borrows axis: vector32.Vec3, angle: number): nil
     const half = math.f32.mul(math.f32.narrow(angle), 0.5)
     const sine = math.f32.narrow(math.sin(half))
     out.x, out.y, out.z, out.w = math.f32.mul(
@@ -130,7 +129,7 @@ function Quat.axisAngleInto(exclusive out: Quat, borrows axis: vectors.Vec3, ang
     ), math.f32.mul(axis.y, sine), math.f32.mul(axis.z, sine), math.f32.narrow(math.cos(half))
 end
 
-function Quat.axisAngle(borrows axis: vectors.Vec3, angle: number): Quat
+function Quat.axisAngle(borrows axis: vector32.Vec3, angle: number): Quat
     local out = Quat()
     Quat.axisAngleInto(out, axis, angle)
     return out
@@ -138,7 +137,7 @@ end
 
 --- Writes the axis of a unit quaternion and returns the angle in radians.
 --- If the axis is undetermined, returns the positive x axis.
-function Quat.toAxisAngleInto(exclusive axis: vectors.Vec3, borrows q: Quat): number
+function Quat.toAxisAngleInto(exclusive axis: vector32.Vec3, borrows q: Quat): number
     const length = norm.length32(q.x, q.y, q.z, 0.0)
     const angle = math.f32.mul(2.0, math.f32.narrow(math.vec2.angle(q.w, length)))
     const ok, x, y, z = norm.normalize32(q.x, q.y, q.z, 0.0)
@@ -151,14 +150,14 @@ function Quat.toAxisAngleInto(exclusive axis: vectors.Vec3, borrows q: Quat): nu
     return angle
 end
 
-function Quat.toAxisAngle(borrows q: Quat): (vectors.Vec3, number)
-    local axis = vectors.Vec3()
+function Quat.toAxisAngle(borrows q: Quat): (vector32.Vec3, number)
+    local axis = vector32.Vec3()
     const angle = Quat.toAxisAngleInto(axis, q)
     return axis, angle
 end
 
 --- Rotates a vector by a unit quaternion.
-function Quat.rotateInto(exclusive out: vectors.Vec3, borrows q: Quat, borrows v: vectors.Vec3): nil
+function Quat.rotateInto(exclusive out: vector32.Vec3, borrows q: Quat, borrows v: vector32.Vec3): nil
 
     const tx = math.f32.mul(2.0, math.f32.sub(math.f32.mul(q.y, v.z), math.f32.mul(q.z, v.y)))
 
@@ -185,8 +184,8 @@ function Quat.rotateInto(exclusive out: vectors.Vec3, borrows q: Quat, borrows v
 
 end
 
-function Quat.rotate(borrows q: Quat, borrows v: vectors.Vec3): vectors.Vec3
-    local out = vectors.Vec3()
+function Quat.rotate(borrows q: Quat, borrows v: vector32.Vec3): vector32.Vec3
+    local out = vector32.Vec3()
     Quat.rotateInto(out, q, v)
     return out
 end

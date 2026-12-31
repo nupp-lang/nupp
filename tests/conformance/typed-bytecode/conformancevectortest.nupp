@@ -5,8 +5,8 @@
 -- traps. No source lowers to a vector opcode yet, so each case runs its instructions as
 -- a typed function's body (conformance.runCode) and compares every lane of the answer
 -- with this file's model of it.
-local test = require("assert")
-local conformance = require("tests.helpers.conformance")
+import tests.helpers.conformance
+import assert
 
 local ANCHOR = "typed-bytecode#typed-opcodes"
 
@@ -237,7 +237,7 @@ local function holds(p: Program): nil
             end
         end
     end
-    test.eq(conformance.runCode(p.code), 0)
+    assert.eq(conformance.runCode(p.code), 0)
 end
 
 -- Runs `p`, which must trap with an integer overflow.
@@ -245,8 +245,8 @@ local function traps(p: Program): nil
     emit(p, {"BOX.I", 0, 3})
     emit(p, {"Ret", 0})
     local ok, failure = pcall(conformance.runCode, p.code)
-    test(not ok, "the program runs to its end")
-    test(tostring(failure):find("integer overflow", 1, true) ~= nil, tostring(failure))
+    assert(not ok, "the program runs to its end")
+    assert(tostring(failure):find("integer overflow", 1, true) ~= nil, tostring(failure))
 end
 
 -- The lanes of `a` and `b` combined by `f`.

@@ -5,8 +5,8 @@ through a typed codec.
 
     nupp run bench/xml/feeds.nupp [OUT.json]
 ]]
-local xml = require("serde.xml")
-local json = require("serde.json")
+import serde.xml
+import serde.json
 
 const TARGET_BYTES = 1048576
 const REPEATS = 5

@@ -10,8 +10,7 @@ constant, a parameter declared `Static<T>`, a read of the instruction stream
 (`program`), or a pure operation of static values. What a frame, a heap or a
 context holds is dynamic.
 ]]
-
-const cst = require("nupp.compiler.syntax.cst")
+import nupp.compiler.syntax.cst
 
 --- What a handler is checked against, across every family.
 export type Rules = {
@@ -48,7 +47,7 @@ const PURE_INTRINSICS: {
 }
 
 -- The calls that allocate, which a family declared not to allocate makes none of.
-const ALLOCATING: {[string]: boolean} = {["guestscope.integer"] = true, ["ints.make"] = true}
+const ALLOCATING: {[string]: boolean} = {["guestscope.integer"] = true, ["coreintegers.make"] = true}
 
 -- The module whose every call allocates.
 const HEAP_MODULE = "heap"
@@ -234,7 +233,7 @@ export function check(path: string, name: string, body: any, rules: Rules): nil
         local moduleName, field = callee:match("^([%w_]+)%.([%w_]+)$")
 
         return moduleName == "program"
-            or moduleName == "native" and PURE_INTRINSICS[field or ""] == true
+            or moduleName == "intrinsics" and PURE_INTRINSICS[field or ""] == true
             or rules.helpers[callee] == true
     end)
 

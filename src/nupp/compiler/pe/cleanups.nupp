@@ -45,13 +45,12 @@ stays retained while the unit runs, so a release that was not allowed is not
 tried again. `refusal` holds a unit to the owners the native variant releases: a
 local bound to a call's fresh result, and lent from there.
 ]]
-
-local builder = require("nupp.compiler.pe.builder")
-local construction = require("nupp.compiler.vm.construction")
-local coreform = require("nupp.compiler.pe.coreform")
-local cst = require("nupp.compiler.syntax.cst")
-local functioncleanup = require("nupp.compiler.vm.functioncleanup")
-local graph = require("nupp.compiler.vm.graph")
+import nupp.compiler.pe.builder
+import nupp.compiler.vm.construction
+import nupp.compiler.pe.coreform
+import nupp.compiler.syntax.cst
+import nupp.compiler.vm.functioncleanup
+import nupp.compiler.vm.graph
 
 local freshOwner = functioncleanup.freshOwner
 

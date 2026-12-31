@@ -9,9 +9,8 @@ lands on the wrong line. So the sites are a function of the checked syntax alone
 here, and every backend that instruments a module asks for them rather than
 numbering what it happens to emit.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local metatable = require("nupp.internal.metatable")
+import nupp.compiler.syntax.cst
+import nupp.internal.metatable
 
 --- One place a coverage build counts. A function site also carries the name a report
 --- shows for it and the line its declaration ends on.

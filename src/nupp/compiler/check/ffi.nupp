@@ -11,22 +11,21 @@ rewritten, while a spec built at run time yields cdata rather than any.
 that depends on what was passed rather than on what the callee was declared to
 return, and `cheader` reaches LuaJIT's own C parser to find out.
 ]]
-
-local T = require("nupp.compiler.types")
-local clayout = require("nupp.compiler.types.clayout")
-local relations = require("nupp.compiler.types.relations")
-local narrowing = require("nupp.compiler.types.narrowing")
-local cst = require("nupp.compiler.syntax.cst")
-local F = require("nupp.compiler.syntax.syntaxfields")
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
-local operators = require("nupp.compiler.check.operators")
-local state = require("nupp.compiler.check.state")
-local capabilities = require("nupp.compiler.capabilities")
-local targetLayout = require("nupp.compiler.targetlayout")
+import nupp.compiler.types.clayout
+import nupp.compiler.types.relations
+import nupp.compiler.types.narrowing
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.check.operators
+import nupp.compiler.check.state
+import nupp.compiler.capabilities
+import nupp.compiler.types
+import nupp.compiler.syntax.syntaxfields
+import nupp.compiler.targetlayout
 
 local isA = relations.isA
 local subtract = narrowing.subtract
-local rawType = T.unwrapOwnership
+local rawType = types.unwrapOwnership
 
 -- The names of the call that declares C: `ffi.declare`, and `ffi.cdef` in a
 -- `.lua` file, where `cdef` stays an ordinary name.
@@ -58,7 +57,7 @@ local function optionalHeader(c: state.Checker): any
 end
 
 --- A type, as nupp.compiler.types builds them.
-local type Type = T.Type
+local type Type = types.Type
 
 --- A node of the tree being checked.
 local type Node = cst.Node
@@ -86,8 +85,8 @@ local function fieldlessCdef(t: any): boolean
 end
 
 local function genericNumberStorage(t: Type): boolean
-    local raw = T.unwrapOwnership(t)
-    if raw == T.number then
+    local raw = types.unwrapOwnership(t)
+    if raw == types.number then
         return true
     elseif raw.tag == "ptr" or raw.tag == "carray" then
         return genericNumberStorage(raw.elem)
@@ -113,12 +112,12 @@ export function install(c: state.Checker): Intrinsic
 
     -- The token of a string literal `e`, or nil for any other node.
     local function stringToken(e: Node?): any
-        return e and F.StringLit.is(view, e) and F.StringLit.token(view, e) or nil
+        return e and syntaxfields.StringLit.is(view, e) and syntaxfields.StringLit.token(view, e) or nil
     end
 
     -- The token of a name expression `e`, or nil for any other node.
     local function nameToken(e: Node?): any
-        return e and F.NameExpr.is(view, e) and F.NameExpr.token(view, e) or nil
+        return e and syntaxfields.NameExpr.is(view, e) and syntaxfields.NameExpr.token(view, e) or nil
     end
 
     --- The type an intrinsic call has, or nil when this call is not one and the
@@ -147,8 +146,11 @@ export function install(c: state.Checker): Intrinsic
         -- nil on the native core, in place of the local `ffi` the chunk had.
         if baseName == "ffi" then
             local callee: any = syntaxview.field(view, node, "obj")
-            local base: any = callee and F.DotIndex.is(view, callee) and F.DotIndex.obj(view, callee) or nil
-            if c.lookupEntry(baseName) and base and F.NameExpr.is(view, base) then
+            local base: any = callee
+                and syntaxfields.DotIndex.is(view, callee)
+                and syntaxfields.DotIndex.obj(view, callee)
+                or nil
+            if c.lookupEntry(baseName) and base and syntaxfields.NameExpr.is(view, base) then
                 c.infer(base)
             end
         end
@@ -160,7 +162,7 @@ export function install(c: state.Checker): Intrinsic
                 c.infer(e)
             end
             if not capabilities.demand(c, "cinterop", node) then
-                return T.any
+                return types.any
             end
             local spec = nil
             local firstArg = args[1]
@@ -189,26 +191,26 @@ export function install(c: state.Checker): Intrinsic
                     resolved = t
                 elseif header ~= nil then
                     c.diag("NUPP2304", node, ("not a C type: %s (%s)"):format(spec, tostring(err)))
-                    return T.any
+                    return types.any
                 end
             end
             if name == "istype" then
-                return T.boolean
+                return types.boolean
             end
             if name == "sizeof" or name == "alignof" then
-                return T.integer
+                return types.integer
             end
             if not resolved then
                 -- built at run time: a cdata, deliberately not `any`
-                return name == "typeof" and T.ctype(T.cdata) or T.cdata
+                return name == "typeof" and types.ctype(types.cdata) or types.cdata
             end
             if name == "typeof" then
-                return T.ctype(resolved)
+                return types.ctype(resolved)
 
             elseif name == "cast" then
                 -- a cast is the programmer asserting a type, so the result is the
                 -- non-null form
-                return subtract(resolved, T.nil_)
+                return subtract(resolved, types.nil_)
             end
             return resolved
         end
@@ -220,7 +222,7 @@ export function install(c: state.Checker): Intrinsic
                 for _, e in ipairs(argExprs) do
                     c.infer(e)
                 end
-                return T.any
+                return types.any
             end
             local name = memberName
             local argT = c.resolveType(typeArg)
@@ -241,7 +243,7 @@ export function install(c: state.Checker): Intrinsic
             end
             if genericNumberStorage(argT) then
                 c.diag("NUPP2203", typeArg, "FFI storage requires a physical numeric type, not generic number")
-                return T.any
+                return types.any
             end
             if name == "new" and fieldlessCdef(argT) then
                 c.diag(
@@ -254,7 +256,7 @@ export function install(c: state.Checker): Intrinsic
                 return argT
             end
             if name == "new" or name == "cast" then
-                if name == "cast" and c.pointerShaped(argT) and ffiArgs[1] and isA(ffiArgs[1], T.string) then
+                if name == "cast" and c.pointerShaped(argT) and ffiArgs[1] and isA(ffiArgs[1], types.string) then
                     local roots = c.own.provenanceOwners(argExprs[1])
                     if #roots == 0 then
                         c.diag(
@@ -265,7 +267,7 @@ export function install(c: state.Checker): Intrinsic
                     else
                         c.own.capabilityFacts(node).roots = roots
                     end
-                    return T.borrowed(argT)
+                    return types.borrowed(argT)
                 end
                 if name == "cast" and c.pointerShaped(argT) and ffiArgs[1] and rawType(ffiArgs[1]).tag == "func" then
                     -- Ahead of the `unsafe` question, because `unsafe` says the
@@ -303,19 +305,22 @@ export function install(c: state.Checker): Intrinsic
             elseif name == "typeof" then
                 -- The intrinsic returns before ordinary callee inference. Retain
                 -- the namespace's normal binding for checked backend projections.
-                local callee = F.Call.is(view, node) and F.Call.obj(view, node) or nil
-                local namespace = callee and F.DotIndex.is(view, callee) and F.DotIndex.obj(view, callee) or nil
+                local callee = syntaxfields.Call.is(view, node) and syntaxfields.Call.obj(view, node) or nil
+                local namespace = callee
+                    and syntaxfields.DotIndex.is(view, callee)
+                    and syntaxfields.DotIndex.obj(view, callee)
+                    or nil
                 local namespaceToken = nameToken(namespace)
                 if namespaceToken and c.lookupEntry(namespaceToken.text) ~= nil then
                     c.infer(namespace)
                 end
-                return T.ctype(argT)
+                return types.ctype(argT)
             elseif name == "istype" then
-                return T.boolean
+                return types.boolean
             elseif name == "sizeof" or name == "alignof" then
-                return T.integer
+                return types.integer
             end
-            return T.any
+            return types.any
         end
 
         -- carray(Struct, n) allocates a contiguous array of n of them
@@ -329,7 +334,7 @@ export function install(c: state.Checker): Intrinsic
             local countT = args[2] and c.infer(args[2]) or nil
             if not elemT or elemT.tag ~= "nominal" or elemT.declKind ~= "struct" then
                 c.diag("NUPP2401", node, "carray needs a struct type as its first argument")
-                return T.any
+                return types.any
             end
             if fieldlessCdef(elemT) then
                 c.diag(
@@ -339,11 +344,11 @@ export function install(c: state.Checker): Intrinsic
                         "%s declares no fields, so C gives it no size and an array of it has no elements"
                     ):format(tostring(elemT.name))
                 )
-                return T.any
+                return types.any
             end
-            if not countT or not (countT == T.any or isA(countT, T.number)) then
+            if not countT or not (countT == types.any or isA(countT, types.number)) then
                 c.diag("NUPP2401", node, "carray needs an element count as its second argument")
-                return T.any
+                return types.any
             end
             -- Preserve the expression that names the type. A nominal's short name is
             -- not enough here: `carray(game.Position, n)` must construct the array
@@ -355,7 +360,7 @@ export function install(c: state.Checker): Intrinsic
                 and countT.constant % 1 == 0
                 and countT.constant
                 or nil
-            return T.carray(elemT, count as integer?)
+            return types.carray(elemT, count as integer?)
 
             -- types.layoutof(Struct) answers how one is laid out in C memory: the
             -- fields in declaration order with their offsets, sizes and padding, the
@@ -373,7 +378,7 @@ export function install(c: state.Checker): Intrinsic
             local args = argExprs
             if #args ~= 1 then
                 c.diag("NUPP2402", node, "types.layoutof expects one struct type as its argument")
-                return T.any
+                return types.any
             end
             local subject = args[1] and c.infer(args[1]) or nil
             if subject and subject.tag == "typeobject" then
@@ -383,7 +388,7 @@ export function install(c: state.Checker): Intrinsic
                 c.diag("NUPP2402", node, "types.layoutof needs a struct type as its argument", nil, {
                     help = "a record is a table and has no C layout; only a " .. "struct is laid out in memory"
                 })
-                return T.any
+                return types.any
             end
 
             -- The fingerprint expands a nested struct rather than naming it. Naming it
@@ -396,11 +401,11 @@ export function install(c: state.Checker): Intrinsic
             local parts, nested, printed = {}, {}, {}
             for _, name in ipairs(subject.fieldOrder or {}) do
                 local fieldType = subject.byname[name] as Type
-                local spelling = T.cName(fieldType)
+                local spelling = types.cName(fieldType)
                 -- A C function pointer is one pointer wide whatever its signature.
                 local callable = fieldType
                 if callable and callable.tag == "union" and callable.hasNil and #callable.members == 2 then
-                    callable = callable.members[1] == T.nil_ and callable.members[2] or callable.members[1]
+                    callable = callable.members[1] == types.nil_ and callable.members[2] or callable.members[1]
                 end
                 if not spelling and callable and callable.tag == "func" and (callable as any).foreign then
                     spelling = "void *"
@@ -423,30 +428,30 @@ export function install(c: state.Checker): Intrinsic
                     -- A struct whose every field reified cannot reach this, so it means
                     -- the type moved and the spelling did not follow.
                     c.diag("NUPP2402", node, ("field %q of %s has no C spelling"):format(name, subject.name))
-                    return T.any
+                    return types.any
                 end
                 -- A stored `Fixed<N>` vector occupies more than its C array's payload,
                 -- aligned as the target layout model lays it out; the C array cannot
                 -- say so, so the spec carries the occupied size and alignment.
-                local vectorElement, vectorLanes = targetLayout.storageVector(fieldType)
+                local vectorElement, vectorLanes = targetlayout.storageVector(fieldType)
                 local occupied = ""
                 if vectorElement ~= nil then
-                    local laid = targetLayout.vector(
+                    local laid = targetlayout.vector(
                         "x86_64-unknown-linux-gnu",
-                        targetLayout.VECTOR_ELEMENT_BYTES[vectorElement as string] as integer,
+                        targetlayout.VECTOR_ELEMENT_BYTES[vectorElement as string] as integer,
                         vectorLanes as integer
-                    ) as targetLayout.Vector
+                    ) as targetlayout.Vector
                     occupied = ("@%d/%d"):format(laid.size, laid.alignment)
                 end
                 parts[#parts + 1] = name .. ":" .. (byValue and ("$" .. spelling) or spelling) .. occupied
                 printed[#printed + 1] = name .. ":" .. (clayout.expanded(fieldType) or spelling)
                 if byValue then
-                    nested[#nested + 1] = elementOf and (elementOf as T.Nominal).name or spelling
+                    nested[#nested + 1] = elementOf and (elementOf as types.Nominal).name or spelling
                 end
             end
             if #parts == 0 then
                 c.diag("NUPP2402", node, ("%s declares no fields, so it has no layout"):format(subject.name))
-                return T.any
+                return types.any
             end
             node.layoutOf = {
                 name = subject.name,
@@ -454,7 +459,7 @@ export function install(c: state.Checker): Intrinsic
                 printed = table.concat(printed, ","),
                 nested = nested
             }
-            return c.lookupType("types.Layout") or T.any
+            return c.lookupType("types.Layout") or types.any
 
             -- cheader("path.h" [, "lib"]) types a pinned C header at compile time:
             -- LuaJIT parses it and reports back what it declares, so there is no
@@ -462,7 +467,7 @@ export function install(c: state.Checker): Intrinsic
             -- actually uses.
         elseif calleeName == "cheader" then
             if not capabilities.demand(c, "cinterop", node) then
-                return T.any
+                return types.any
             end
             local args = argExprs
 
@@ -480,23 +485,23 @@ export function install(c: state.Checker): Intrinsic
             local lib = literal(args[2])
             if not headerPath then
                 c.diag("NUPP2301", node, "cheader needs a header path written as a literal")
-                return T.any
+                return types.any
             end
             -- The library and the preprocess flag are read here, at compile time, like
             -- the path. Anything else in their place was dropped without a word: a
             -- library held in a variable bound the default namespace instead, and a
             -- misspelled "preprocess" read the header unpreprocessed.
-            if args[2] and not lib and not F.NilExpr.is(view, args[2]) then
+            if args[2] and not lib and not syntaxfields.NilExpr.is(view, args[2]) then
                 c.diag("NUPP2301", args[2], "cheader's library must be a literal string or nil")
-                return T.any
+                return types.any
             end
             if args[3] and literal(args[3]) ~= "preprocess" then
                 c.diag("NUPP2301", args[3], "cheader's third argument can only be the literal \"preprocess\"")
-                return T.any
+                return types.any
             end
             if #args > 3 then
                 c.diag("NUPP2301", args[4], "cheader takes a path, a library and \"preprocess\", and nothing more")
-                return T.any
+                return types.any
             end
             local preprocess = args[3] ~= nil
             -- An absolute path names one file. A relative one is tried beside the
@@ -555,7 +560,7 @@ export function install(c: state.Checker): Intrinsic
                     node,
                     missing and ("cannot read " .. headerPath) or err or ("cannot read " .. headerPath)
                 )
-                return T.any
+                return types.any
             end
             -- A header the program named is the program's own declaration, so its
             -- exports join `ffi.C` the way a literal block's do.
@@ -564,7 +569,7 @@ export function install(c: state.Checker): Intrinsic
             for name, t in pairs(loaded.exports) do
                 fields[#fields + 1] = {name = name, type = t}
             end
-            return T.shape(fields)
+            return types.shape(fields)
         end
         -- `pcall(ffi.declare, "...")` is the same declaration wearing a guard, and the
         -- guard is there because redeclaring a name LuaJIT already holds raises. The
@@ -573,8 +578,11 @@ export function install(c: state.Checker): Intrinsic
         if calleeName == "pcall" or calleeName == "xpcall" then
             local callee = argExprs[1]
             local subject = argExprs[calleeName == "pcall" and 2 or 3]
-            local member = callee and F.DotIndex.is(view, callee) and F.DotIndex.name(view, callee) or nil
-            local namespace = member and nameToken(F.DotIndex.obj(view, callee)) or nil
+            local member = callee
+                and syntaxfields.DotIndex.is(view, callee)
+                and syntaxfields.DotIndex.name(view, callee)
+                or nil
+            local namespace = member and nameToken(syntaxfields.DotIndex.obj(view, callee)) or nil
             local subjectToken = stringToken(subject)
             if member and DECLARES[member.text] and namespace and namespace.text == "ffi" and subjectToken then
                 local body = cdefBody(subjectToken.text)
@@ -619,7 +627,7 @@ export function install(c: state.Checker): Intrinsic
                     c.infer(e)
                 end
             end
-            return T.nil_
+            return types.nil_
         end
 
         -- ffi.load names a library, and what it holds is whatever has been declared:
@@ -641,7 +649,7 @@ export function install(c: state.Checker): Intrinsic
 
         if baseName == "ffi" and memberName == "gc" then
             local args = argExprs
-            local valueT = args[1] and c.infer(args[1]) or T.any
+            local valueT = args[1] and c.infer(args[1]) or types.any
             for j = 2, #args do
                 c.infer(args[j])
             end

@@ -9,9 +9,8 @@ it from under a live mapping. So each name carries the shard and process, then a
 count within the process, and a nested runner cannot restart its parent's
 sequence.
 ]]
-
-const files = require("io.internal.files")
-const fs = require("nupp.compiler.fs")
+import io.internal.files
+import nupp.compiler.fs
 
 --- This process, for a lock to name its holder by; nil where the host cannot say.
 export const processId: integer? = do

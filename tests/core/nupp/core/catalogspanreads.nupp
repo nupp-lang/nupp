@@ -1,9 +1,8 @@
-const {SharedBytes as SharedBytes2} = require("bytes")
-const {type SharedBytes as SharedBytes2} = require("bytes")
+import bytes
+import bytes.span.{Span}
 
 local own = require("own")
-local {type Span} = require("bytes.span")
-local SharedBytes = SharedBytes2
+local SharedBytes = bytes.SharedBytes
 local events = 0
 local closed = 0
 
@@ -12,13 +11,14 @@ local interface Closer is own.Affine<self.close>
 end
 local record Sink is Closer
     n: integer
-    function close(takes self): nil
-        local state = @unsafe own.release(self)
-        closed += state.n
-    end
 end
 
-local function receiver(borrows region: SharedBytes2): Span<uint8> borrows (region)
+function Sink.close(takes self): nil
+    local state = @unsafe own.release(self)
+    closed += state.n
+end
+
+local function receiver(borrows region: bytes.SharedBytes): Span<uint8> borrows (region)
     events = events * 10 + 1
     return region:view()
 end

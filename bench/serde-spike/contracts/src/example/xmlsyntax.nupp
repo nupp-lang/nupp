@@ -1,16 +1,18 @@
-local core = require("serde")
-local utf8 = require("utf8")
+import utf8
+import serde
 
 -- This fixture accepts ASCII qualified names and UTF-8 content. It deliberately
 -- refuses DTDs and processing instructions; it never fetches external entities.
-export record Field is core.WireField
+export record Field is serde.WireField
     @readonly namespaceUri: string
     @readonly localName: string
     @readonly role: "attribute" | "element"
-    function diagnosticlabel(self): string
-        return "XML field"
-    end
 end
+
+function Field.diagnosticlabel(self): string
+    return "XML field"
+end
+
 export record Attribute
     @readonly field: Field
     @readonly value: string
@@ -100,173 +102,173 @@ export record Reader
     @private pendingEnd: boolean
     @private roots: integer
     @private events: integer
+end
 
-    function space(self): nil
-        while self.input:sub(self.position, self.position):match("%s") do
-            self.position += 1
-        end
+function Reader.space(self): nil
+    while self.input:sub(self.position, self.position):match("%s") do
+        self.position += 1
     end
+end
 
-    function name(self): string
-        local value = self.input:sub(self.position):match("^([A-Za-z_][A-Za-z0-9_.:-]*)")
-        if value == nil then
-            error("expected an ASCII XML qualified name", 2)
-        end
-        self.position += #value
-
-        return value
+function Reader.name(self): string
+    local value = self.input:sub(self.position):match("^([A-Za-z_][A-Za-z0-9_.:-]*)")
+    if value == nil then
+        error("expected an ASCII XML qualified name", 2)
     end
+    self.position += #value
 
-    function next(self): Event?
-        self.events += 1
-        if self.events > 1000000 then
-            error("XML event budget exceeded", 2)
-        end
-        if self.pendingEnd then
-            self.pendingEnd = false
-            local frame = table.remove(self.frames)
-            return Event(kind = "end", field = frame.field, attributes = {})
-        end
-        while true do
-            local position = self.position
-            if position > #self.input then
-                if #self.frames ~= 0 or self.roots ~= 1 then
-                    error("incomplete XML root", 2)
-                end
-                return nil
+    return value
+end
+
+function Reader.next(self): Event?
+    self.events += 1
+    if self.events > 1000000 then
+        error("XML event budget exceeded", 2)
+    end
+    if self.pendingEnd then
+        self.pendingEnd = false
+        local frame = table.remove(self.frames)
+        return Event(kind = "end", field = frame.field, attributes = {})
+    end
+    while true do
+        local position = self.position
+        if position > #self.input then
+            if #self.frames ~= 0 or self.roots ~= 1 then
+                error("incomplete XML root", 2)
             end
-            if self.input:sub(position, position + 3) == "<!--" then
-                local last = self.input:find("-->", position + 4, true)
-                if last == nil or self.input:sub(position + 4, last - 1):find("--", 1, true) then
-                    error("invalid XML comment", 2)
+            return nil
+        end
+        if self.input:sub(position, position + 3) == "<!--" then
+            local last = self.input:find("-->", position + 4, true)
+            if last == nil or self.input:sub(position + 4, last - 1):find("--", 1, true) then
+                error("invalid XML comment", 2)
+            end
+            self.position = last + 3
+        elseif self.input:sub(position, position) ~= "<" then
+            local last = self.input:find("<", position, true) or #self.input + 1
+            local text = self.input:sub(position, last - 1)
+            self.position = last
+            if #self.frames == 0 then
+                if text:find("%S") then
+                    error("text outside XML root", 2)
                 end
-                self.position = last + 3
-            elseif self.input:sub(position, position) ~= "<" then
-                local last = self.input:find("<", position, true) or #self.input + 1
-                local text = self.input:sub(position, last - 1)
-                self.position = last
-                if #self.frames == 0 then
-                    if text:find("%S") then
-                        error("text outside XML root", 2)
-                    end
-                else
-                    if text:find("]]>", 1, true) then
-                        error("invalid XML text", 2)
-                    end
-                    return Event(kind = "text", attributes = {}, text = unescape(text))
-                end
-            elseif self.input:sub(position, position + 1) == "</" then
-                self.position += 2
-                local qualified = self:name()
-                self:space()
-                if self.input:sub(self.position, self.position) ~= ">" then
-                    error("invalid XML end tag", 2)
-                end
-                self.position += 1
-                local frame = table.remove(self.frames)
-                if frame == nil or frame.qualified ~= qualified then
-                    error("mismatched XML end tag", 2)
-                end
-                return Event(kind = "end", field = frame.field, attributes = {})
             else
-                if self.input:sub(position, position + 1) == "<!" or self.input:sub(position, position + 1) == "<?" then
-                    error("unsupported XML declaration", 2)
+                if text:find("]]>", 1, true) then
+                    error("invalid XML text", 2)
                 end
-                self.position += 1
-                local qualified = self:name()
-                local raw: {RawAttribute} = {}
-                local bindings: {[string]: string} = {xml = "http://www.w3.org/XML/1998/namespace"}
-                local parent = self.frames[#self.frames]
-                if parent ~= nil then
-                    for key, value in pairs(parent.bindings) do
-                        bindings[key] = value
-                    end
-                end
-                local names: {[string]: boolean} = {}
-                while true do
-                    local before = self.position
-                    self:space()
-                    local mark = self.input:sub(self.position, self.position)
-                    if mark == ">" or mark == "/" then
-                        break
-                    end
-                    if before == self.position then
-                        error("missing XML attribute separator", 2)
-                    end
-                    local name = self:name()
-                    if names[name] then
-                        error("duplicate XML attribute", 2)
-                    end
-                    names[name] = true
-                    self:space()
-                    if self.input:sub(self.position, self.position) ~= "=" then
-                        error("expected XML attribute equals", 2)
-                    end
-                    self.position += 1
-                    self:space()
-                    local quote = self.input:sub(self.position, self.position)
-                    if quote ~= "\"" and quote ~= "'" then
-                        error("expected quoted XML attribute", 2)
-                    end
-                    local last = self.input:find(quote, self.position + 1, true)
-                    if last == nil then
-                        error("unterminated XML attribute", 2)
-                    end
-                    local text = self.input:sub(self.position + 1, last - 1)
-                    if text:find("<", 1, true) then
-                        error("invalid XML attribute value", 2)
-                    end
-                    local value = unescape((text:gsub("[\t\n]", " ")))
-                    self.position = last + 1
-                    local prefix = name:match("^xmlns:(.+)$")
-                    if name == "xmlns" then
-                        bindings[""] = value
-                    elseif prefix ~= nil then
-                        if prefix == "xmlns"
-                            or prefix == "xml" and value ~= bindings.xml
-                            or value == ""
-                            or value == "http://www.w3.org/2000/xmlns/"
-                            or value == bindings.xml and prefix ~= "xml"
-                        then
-                            error("reserved XML namespace", 2)
-                        end
-                        bindings[prefix] = value
-                    else
-                        raw[#raw + 1] = RawAttribute(name = name, value = value)
-                    end
-                end
-                self.pendingEnd = self.input:sub(self.position, self.position) == "/"
-                if self.pendingEnd then
-                    self.position += 1
-                end
-                if self.input:sub(self.position, self.position) ~= ">" then
-                    error("invalid XML start tag", 2)
-                end
-                self.position += 1
-                if #self.frames == 0 then
-                    self.roots += 1
-                    if self.roots ~= 1 then
-                        error("multiple XML roots", 2)
-                    end
-                end
-                if #self.frames >= 128 then
-                    error("XML depth limit exceeded", 2)
-                end
-                local identity = field(qualified, "element", bindings)
-                local attributes: {Attribute} = {}
-                local expanded: {[string]: boolean} = {}
-                for _, attribute in ipairs(raw) do
-                    local name = field(attribute.name, "attribute", bindings)
-                    local key = #name.namespaceUri .. ":" .. name.namespaceUri .. name.localName
-                    if expanded[key] then
-                        error("duplicate expanded XML attribute", 2)
-                    end
-                    expanded[key] = true
-                    attributes[#attributes + 1] = Attribute(field = name, value = attribute.value)
-                end
-                self.frames[#self.frames + 1] = Frame(qualified = qualified, field = identity, bindings = bindings)
-                return Event(kind = "start", field = identity, attributes = attributes)
+                return Event(kind = "text", attributes = {}, text = unescape(text))
             end
+        elseif self.input:sub(position, position + 1) == "</" then
+            self.position += 2
+            local qualified = self:name()
+            self:space()
+            if self.input:sub(self.position, self.position) ~= ">" then
+                error("invalid XML end tag", 2)
+            end
+            self.position += 1
+            local frame = table.remove(self.frames)
+            if frame == nil or frame.qualified ~= qualified then
+                error("mismatched XML end tag", 2)
+            end
+            return Event(kind = "end", field = frame.field, attributes = {})
+        else
+            if self.input:sub(position, position + 1) == "<!" or self.input:sub(position, position + 1) == "<?" then
+                error("unsupported XML declaration", 2)
+            end
+            self.position += 1
+            local qualified = self:name()
+            local raw: {RawAttribute} = {}
+            local bindings: {[string]: string} = {xml = "http://www.w3.org/XML/1998/namespace"}
+            local parent = self.frames[#self.frames]
+            if parent ~= nil then
+                for key, value in pairs(parent.bindings) do
+                    bindings[key] = value
+                end
+            end
+            local names: {[string]: boolean} = {}
+            while true do
+                local before = self.position
+                self:space()
+                local mark = self.input:sub(self.position, self.position)
+                if mark == ">" or mark == "/" then
+                    break
+                end
+                if before == self.position then
+                    error("missing XML attribute separator", 2)
+                end
+                local name = self:name()
+                if names[name] then
+                    error("duplicate XML attribute", 2)
+                end
+                names[name] = true
+                self:space()
+                if self.input:sub(self.position, self.position) ~= "=" then
+                    error("expected XML attribute equals", 2)
+                end
+                self.position += 1
+                self:space()
+                local quote = self.input:sub(self.position, self.position)
+                if quote ~= "\"" and quote ~= "'" then
+                    error("expected quoted XML attribute", 2)
+                end
+                local last = self.input:find(quote, self.position + 1, true)
+                if last == nil then
+                    error("unterminated XML attribute", 2)
+                end
+                local text = self.input:sub(self.position + 1, last - 1)
+                if text:find("<", 1, true) then
+                    error("invalid XML attribute value", 2)
+                end
+                local value = unescape((text:gsub("[\t\n]", " ")))
+                self.position = last + 1
+                local prefix = name:match("^xmlns:(.+)$")
+                if name == "xmlns" then
+                    bindings[""] = value
+                elseif prefix ~= nil then
+                    if prefix == "xmlns"
+                        or prefix == "xml" and value ~= bindings.xml
+                        or value == ""
+                        or value == "http://www.w3.org/2000/xmlns/"
+                        or value == bindings.xml and prefix ~= "xml"
+                    then
+                        error("reserved XML namespace", 2)
+                    end
+                    bindings[prefix] = value
+                else
+                    raw[#raw + 1] = RawAttribute(name = name, value = value)
+                end
+            end
+            self.pendingEnd = self.input:sub(self.position, self.position) == "/"
+            if self.pendingEnd then
+                self.position += 1
+            end
+            if self.input:sub(self.position, self.position) ~= ">" then
+                error("invalid XML start tag", 2)
+            end
+            self.position += 1
+            if #self.frames == 0 then
+                self.roots += 1
+                if self.roots ~= 1 then
+                    error("multiple XML roots", 2)
+                end
+            end
+            if #self.frames >= 128 then
+                error("XML depth limit exceeded", 2)
+            end
+            local identity = field(qualified, "element", bindings)
+            local attributes: {Attribute} = {}
+            local expanded: {[string]: boolean} = {}
+            for _, attribute in ipairs(raw) do
+                local name = field(attribute.name, "attribute", bindings)
+                local key = #name.namespaceUri .. ":" .. name.namespaceUri .. name.localName
+                if expanded[key] then
+                    error("duplicate expanded XML attribute", 2)
+                end
+                expanded[key] = true
+                attributes[#attributes + 1] = Attribute(field = name, value = attribute.value)
+            end
+            self.frames[#self.frames + 1] = Frame(qualified = qualified, field = identity, bindings = bindings)
+            return Event(kind = "start", field = identity, attributes = attributes)
         end
     end
 end
@@ -284,7 +286,7 @@ export function reader(input: string): Reader
     return Reader(input = input, position = 1, frames = {}, pendingEnd = false, roots = 0, events = 0)
 end
 
-export function identity(value: core.WireField): Field
+export function identity(value: serde.WireField): Field
     if not (value is Field) then
         error("not an XML field identity", 2)
     end

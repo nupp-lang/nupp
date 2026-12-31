@@ -20,18 +20,17 @@ Two operands of different widths are an error (`NUPP2171`), and so is `/` on
 integers (`NUPP2172`). A numeric literal, and an expression of nothing but
 literals and constants, takes the type the other operand has.
 ]]
-
-local T = require("nupp.compiler.types")
-local fixed = require("nupp.compiler.types.fixedwidth")
-local relations = require("nupp.compiler.types.relations")
-local narrowing = require("nupp.compiler.types.narrowing")
-local state = require("nupp.compiler.check.state")
-local editionconstants = require("nupp.compiler.check.editionconstants")
-local editiontypes = require("nupp.compiler.check.editiontypes")
-local repeated = require("nupp.compiler.check.repeated")
-local syntax = require("nupp.compiler.check.editionsyntax")
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
-local S = require("nupp.compiler.check.syntaxreads")
+import nupp.compiler.types.relations
+import nupp.compiler.types.narrowing
+import nupp.compiler.check.state
+import nupp.compiler.check.editionconstants
+import nupp.compiler.check.editiontypes
+import nupp.compiler.check.repeated
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.types
+import nupp.compiler.types.fixedwidth
+import nupp.compiler.check.editionsyntax
+import nupp.compiler.check.syntaxreads
 
 --- The module whose functions compute and convert.
 const MODULE = "\"nupp.internal.editiontwo\""
@@ -74,58 +73,58 @@ const ANY: {[string]: string} = {checked = "anyinteger", wrap = "anywrapped", sa
 --- What a conversion call asks for a value that does not fit.
 local type Form = "checked" | "wrap" | "saturate"
 
-local firstToken = syntax.firstToken
-local tokenAt = syntax.tokenAt
+local firstToken = editionsyntax.firstToken
+local tokenAt = editionsyntax.tokenAt
 
-local function isInteger(t: T.Type): boolean
+local function isInteger(t: types.Type): boolean
     return not FLOATS[t.tag]
 end
 
 --- Whether `t` is held in fewer bits than its slot.
-local function isNarrow(t: T.Type): boolean
+local function isNarrow(t: types.Type): boolean
     return BITS[t.tag] < 64
 end
 
 --- The edition 2 name of a sized type.
-local function shown(t: T.Type): string
+local function shown(t: types.Type): string
     return editiontypes.shortName(t.tag) or t.tag
 end
 
 --- The number a literal type is, and whether it is a float's, or nil when `t`
 --- is no numeric constant's.
-local function constant(t: T.Type?): (number?, boolean)
+local function constant(t: types.Type?): (number?, boolean)
     if t == nil then
         return nil, false
     end
-    local raw = T.unwrapOwnership(t as T.Type)
+    local raw = types.unwrapOwnership(t as types.Type)
     if raw.tag ~= "literal" or type(raw.constant) ~= "number" then
         return nil, false
     end
 
-    return raw.constant as number, raw.base ~= T.integer
+    return raw.constant as number, raw.base ~= types.integer
 end
 
 --- The sized type every value of `t` has, or nil. A union has one when each member
 --- does, or is a constant, which takes it; one of nothing but constants has the type
 --- they default to.
-export function width(t: T.Type?): T.Type?
+export function width(t: types.Type?): types.Type?
     if t == nil then
         return nil
     end
-    local raw = T.unwrapOwnership(t as T.Type)
+    local raw = types.unwrapOwnership(t as types.Type)
     if BITS[raw.tag] then
         return raw
     elseif raw.tag ~= "union" then
         return nil
     end
-    local found: T.Type? = nil
-    local default: T.Type? = nil
-    for _, member in ipairs((raw as T.Union).members) do
+    local found: types.Type? = nil
+    local default: types.Type? = nil
+    for _, member in ipairs((raw as types.Union).members) do
         local value, float = constant(member)
         if value ~= nil then
-            local own = float and T.float or T.integer
+            local own = float and types.float or types.integer
             if default ~= nil and default ~= own then
-                default = T.float
+                default = types.float
             else
                 default = own
             end
@@ -143,8 +142,8 @@ end
 
 --- `node` inside its parentheses.
 local function bare(c: state.Checker, node: any): any
-    while node and S.kind(c.view, node) == "paren" do
-        node = S.field(c.view, node, "expr")
+    while node and syntaxreads.kind(c.view, node) == "paren" do
+        node = syntaxreads.field(c.view, node, "expr")
     end
 
     return node
@@ -152,21 +151,21 @@ end
 
 --- The kind of `node`'s operator.
 local function operator(c: state.Checker, node: any): string
-    return S.kind(c.view, S.field(c.view, node, "op"))
+    return syntaxreads.kind(c.view, syntaxreads.field(c.view, node, "op"))
 end
 
 --- Whether `node` is a numeric literal, or one negated.
 local function isLiteral(c: state.Checker, node: any): boolean
-    if S.kind(c.view, node) == "unop" and operator(c, node) == "-" then
-        node = S.field(c.view, node, "operand")
+    if syntaxreads.kind(c.view, node) == "unop" and operator(c, node) == "-" then
+        node = syntaxreads.field(c.view, node, "operand")
     end
 
-    return node ~= nil and S.kind(c.view, node) == "number"
+    return node ~= nil and syntaxreads.kind(c.view, node) == "number"
 end
 
 --- Whether integer constant `value` is in the range of integer type `target`.
-local function inRange(value: number, target: T.Type): boolean
-    return fixed.physicalLiteralFits(value, target)
+local function inRange(value: number, target: types.Type): boolean
+    return fixedwidth.physicalLiteralFits(value, target)
 end
 
 --- Makes `node` the float literal `value`, which a constant is where it meets a
@@ -184,23 +183,23 @@ local function becomeFloat(c: state.Checker, node: any, value: number): nil
         local minus = tokenAt(at, "-", "-")
         literal = {minus, literal, kind = "unop", op = minus, operand = literal}
     end
-    syntax.become(c.view, node, literal)
+    editionsyntax.become(c.view, node, literal)
     c.infer(node)
 end
 
 --- Writes the literal `written` as the 64-bit word it is when its digits are past
 --- the `i64`s, which a lowering would read as a float, and it fits `target`.
-local function becomeWord(c: state.Checker, written: any, value: number, target: T.Type): nil
-    if target ~= T.uint64
+local function becomeWord(c: state.Checker, written: any, value: number, target: types.Type): nil
+    if target ~= types.uint64
         or math.type(value) == "integer"
-        or S.kind(c.view, written) ~= "number"
+        or syntaxreads.kind(c.view, written) ~= "number"
         or editionconstants.problem(written, false, target) ~= nil
     then
         return
     end
-    local text = S.field(c.view, written, "token").text:gsub("_", ""):gsub("[Uu]?[Ll][Ll]$", "")
+    local text = syntaxreads.field(c.view, written, "token").text:gsub("_", ""):gsub("[Uu]?[Ll][Ll]$", "")
     local token = tokenAt(firstToken(c.view, written), "number", text .. "ULL")
-    syntax.become(c.view, written, {token, kind = "number", token = token})
+    editionsyntax.become(c.view, written, {token, kind = "number", token = token})
     c.infer(written)
 end
 
@@ -208,10 +207,10 @@ end
 --- A literal that does not fit is reported with the file's other constants
 --- (`nupp.compiler.check.editions`), and any other constant here. Answers whether
 --- it is one the type can hold.
-local function settle(c: state.Checker, node: any, value: number, target: T.Type): boolean
+local function settle(c: state.Checker, node: any, value: number, target: types.Type): boolean
     local written = bare(c, node)
     if FLOATS[target.tag] then
-        local rounded = target == T.float32 and math.f32.narrow(value) or value
+        local rounded = target == types.float32 and math.f32.narrow(value) or value
         if math.abs(rounded) == math.huge and math.abs(value) ~= math.huge then
             written.expectedResult = target
         elseif rounded ~= value or math.type(value) == "integer" then
@@ -259,7 +258,7 @@ local function conversionFix(c: state.Checker, title: string, nodes: {any}, targ
 end
 
 --- Whether every value of sized type `from` is one of `into`.
-local function holds(into: T.Type, from: T.Type): boolean
+local function holds(into: types.Type, from: types.Type): boolean
     if FLOATS[into.tag] then
         return FLOATS[from.tag] == true and BITS[into.tag] >= BITS[from.tag]
     elseif FLOATS[from.tag] or UNSIGNED[into.tag] and not UNSIGNED[from.tag] then
@@ -273,26 +272,26 @@ end
 
 --- The type two mixed widths are converted to: the one that holds both when one
 --- does, a float beside an integer, and otherwise `i64`, or `u64` beside one.
-local function common(left: T.Type, right: T.Type): T.Type
+local function common(left: types.Type, right: types.Type): types.Type
     if holds(left, right) or FLOATS[left.tag] and not FLOATS[right.tag] then
         return left
     elseif holds(right, left) or FLOATS[right.tag] and not FLOATS[left.tag] then
         return right
     end
 
-    return (left == T.uint64 or right == T.uint64) and T.uint64 or T.integer
+    return (left == types.uint64 or right == types.uint64) and types.uint64 or types.integer
 end
 
 --- Reports the operands `node` mixes, and answers the type both should have.
-local function mixed(c: state.Checker, node: any, left: T.Type, right: T.Type): T.Type
+local function mixed(c: state.Checker, node: any, left: types.Type, right: types.Type): types.Type
     local target = common(left, right)
     local name = shown(target)
     local nodes: {any} = {}
     if left ~= target then
-        nodes[#nodes + 1] = S.field(c.view, node, "lhs")
+        nodes[#nodes + 1] = syntaxreads.field(c.view, node, "lhs")
     end
     if right ~= target then
-        nodes[#nodes + 1] = S.field(c.view, node, "rhs")
+        nodes[#nodes + 1] = syntaxreads.field(c.view, node, "rhs")
     end
     c.diag(
         "NUPP2171",
@@ -315,17 +314,17 @@ end
 local function through(c: state.Checker, at: any, name: string, values: {any}): any
     local passed: {any} = {}
     for index, value in ipairs(values) do
-        passed[index] = MANY[S.kind(c.view, value)] and single(at, value) or value
+        passed[index] = MANY[syntaxreads.kind(c.view, value)] and single(at, value) or value
         if not isLiteral(c, value) then
             passed[index].widthOperand = true
         end
     end
 
-    return syntax.libraryCall(at, MODULE, name, passed)
+    return editionsyntax.libraryCall(at, MODULE, name, passed)
 end
 
 --- `made`, an operation of the checker's own, typed as `t` and never rewritten.
-local function plain(made: any, t: T.Type): any
+local function plain(made: any, t: types.Type): any
     made.widthInner = t
 
     return made
@@ -333,11 +332,11 @@ end
 
 --- Makes `node` the expression `made`, whose value is a `result`. `operands` keep
 --- the types they were checked with.
-local function rewrite(c: state.Checker, node: any, made: any, result: T.Type, operands: {any}): T.Type
-    syntax.become(c.view, node, made)
+local function rewrite(c: state.Checker, node: any, made: any, result: types.Type, operands: {any}): types.Type
+    editionsyntax.become(c.view, node, made)
     node.widthResult = result
 
-    return repeated.keeping(c, operands, function(): T.Type
+    return repeated.keeping(c, operands, function(): types.Type
         return c.infer(node)
     end)
 end
@@ -379,28 +378,28 @@ local function floats(op: string, a: number, b: number): number?
 end
 
 --- Reports `/` over integers.
-local function slash(c: state.Checker, node: any, left: boolean, right: boolean): T.Type
+local function slash(c: state.Checker, node: any, left: boolean, right: boolean): types.Type
     local nodes: {any} = {}
     if left then
-        nodes[#nodes + 1] = S.field(c.view, node, "lhs")
+        nodes[#nodes + 1] = syntaxreads.field(c.view, node, "lhs")
     end
     if right then
-        nodes[#nodes + 1] = S.field(c.view, node, "rhs")
+        nodes[#nodes + 1] = syntaxreads.field(c.view, node, "rhs")
     end
     local fixes = conversionFix(c, "divide as `f64`", nodes, "f64") or {}
     fixes[
         #fixes + 1
-    ] = c.edits.fix("divide as integers with `//`", c.edits.replaceToken(S.field(c.view, node, "op"), "//"))
+    ] = c.edits.fix("divide as integers with `//`", c.edits.replaceToken(syntaxreads.field(c.view, node, "op"), "//"))
     c.diag("NUPP2172", node, "'/' divides floats; divide integers with '//'", fixes, {
         help = "`//` rounds toward negative infinity; convert to `f64` for a quotient with a fraction"
     })
 
-    return T.float
+    return types.float
 end
 
 --- The type of an operation on two constants, which is a constant too when it has
 --- a value to write.
-local function folded(c: state.Checker, node: any, lt: T.Type, rt: T.Type): T.Type?
+local function folded(c: state.Checker, node: any, lt: types.Type, rt: types.Type): types.Type?
     local left, leftFloat = constant(lt)
     local right, rightFloat = constant(rt)
     local op = operator(c, node)
@@ -417,7 +416,7 @@ local function folded(c: state.Checker, node: any, lt: T.Type, rt: T.Type): T.Ty
         value = (value as number) + 0.0
         c.fixedWidth.markLiteral(node, value as number)
 
-        return T.literal(value as number, T.float)
+        return types.literal(value as number, types.float)
     end
     local value = integers(op, left as integer, right as integer)
     if value == nil then
@@ -428,11 +427,11 @@ local function folded(c: state.Checker, node: any, lt: T.Type, rt: T.Type): T.Ty
         c.diag("NUPP2155", node, "this constant does not fit i64", nil, {
             help = "an edition 2 constant takes the type it meets; write a wider type or a smaller constant"
         })
-        return T.integer
+        return types.integer
     end
     c.fixedWidth.markLiteral(node, value as number)
 
-    return T.literal(value as integer, T.integer)
+    return types.literal(value as integer, types.integer)
 end
 
 --- Whether the function being checked is a GPU kernel, whose arithmetic is the
@@ -444,20 +443,23 @@ local function onDevice(c: state.Checker): boolean
 end
 
 --- A copy of the binary operation `node` for a call around it.
-local function inner(c: state.Checker, node: any, lhs: any, t: T.Type): any
-    return plain(syntax.binop(lhs, operator(c, node), S.field(c.view, node, "rhs"), firstToken(c.view, node)), t)
+local function inner(c: state.Checker, node: any, lhs: any, t: types.Type): any
+    return plain(
+        editionsyntax.binop(lhs, operator(c, node), syntaxreads.field(c.view, node, "rhs"), firstToken(c.view, node)),
+        t
+    )
 end
 
 --- The type of a narrow shift. The count may be of any integer type. Bits leave
 --- the width rather than stopping the program, and `>>` fills it with zeros.
-local function shift(c: state.Checker, node: any, held: T.Type): T.Type
-    local lhs = S.field(c.view, node, "lhs")
+local function shift(c: state.Checker, node: any, held: types.Type): types.Type
+    local lhs = syntaxreads.field(c.view, node, "lhs")
     if operator(c, node) == ">>" and not UNSIGNED[held.tag] then
         local at = firstToken(c.view, node)
-        local mask = syntax.numberNode(at, (1 << (BITS[held.tag] as integer)) - 1)
-        lhs = plain(syntax.binop(lhs, "&", mask, at), T.integer)
+        local mask = editionsyntax.numberNode(at, (1 << (BITS[held.tag] as integer)) - 1)
+        lhs = plain(editionsyntax.binop(lhs, "&", mask, at), types.integer)
     end
-    local made = inner(c, node, lhs, T.integer)
+    local made = inner(c, node, lhs, types.integer)
 
     return rewrite(
         c,
@@ -467,34 +469,34 @@ local function shift(c: state.Checker, node: any, held: T.Type): T.Type
         }),
         held,
         {
-            S.field(c.view, node, "lhs"),
-            S.field(c.view, node, "rhs")
+            syntaxreads.field(c.view, node, "lhs"),
+            syntaxreads.field(c.view, node, "rhs")
         }
     )
 end
 
 --- The one type both operands of `node` have, or nil when either has none. Mixed
 --- types are reported. A constant is held to the type the other has.
-local function agreed(c: state.Checker, node: any, lt: T.Type, rt: T.Type): (T.Type?, boolean)
+local function agreed(c: state.Checker, node: any, lt: types.Type, rt: types.Type): (types.Type?, boolean)
     local left, right = width(lt), width(rt)
     local leftValue, leftFloat = constant(lt)
     local rightValue, rightFloat = constant(rt)
     if left ~= nil and right ~= nil then
         if left ~= right then
-            return mixed(c, node, left as T.Type, right as T.Type), true
+            return mixed(c, node, left as types.Type, right as types.Type), true
         end
         return left, false
     end
     local held = left or right
     local value, float = leftValue, leftFloat
-    local side = S.field(c.view, node, "lhs")
+    local side = syntaxreads.field(c.view, node, "lhs")
     if left ~= nil then
-        value, float, side = rightValue, rightFloat, S.field(c.view, node, "rhs")
+        value, float, side = rightValue, rightFloat, syntaxreads.field(c.view, node, "rhs")
     end
     if held == nil or value == nil then
         return nil, false
     elseif float and isInteger(held) then
-        return mixed(c, node, left or T.float, right or T.float), true
+        return mixed(c, node, left or types.float, right or types.float), true
     end
     settle(c, side, value as number, held)
 
@@ -503,7 +505,7 @@ end
 
 --- The type of `node`, an arithmetic or bitwise operation on operands typed `lt`
 --- and `rt`, or nil when it is checked as edition 1's is.
-export function binary(c: state.Checker, node: any, lt: T.Type, rt: T.Type): T.Type?
+export function binary(c: state.Checker, node: any, lt: types.Type, rt: types.Type): types.Type?
     if node.widthInner then
         return node.widthInner
     elseif node.inserted and not node.written then
@@ -535,30 +537,32 @@ export function binary(c: state.Checker, node: any, lt: T.Type, rt: T.Type): T.T
         return nil
     end
     local at = firstToken(c.view, node)
-    local operands = {S.field(c.view, node, "lhs"), S.field(c.view, node, "rhs")}
-    if held == T.integer then
+    local operands = {syntaxreads.field(c.view, node, "lhs"), syntaxreads.field(c.view, node, "rhs")}
+    if held == types.integer then
         node.checkedArithmetic = LEAVES[op] or nil
         return nil
-    elseif held == T.uint64 then
+    elseif held == types.uint64 then
         if not LEAVES[op] then
             return nil
         end
         return rewrite(c, node, through(c, at, WORDS[op] as string, operands), held, operands)
     elseif not whole then
-        if held ~= T.float32 then
+        if held ~= types.float32 then
             return nil
         end
         return rewrite(
             c,
             node,
             through(c, at, "narrowed", {
-                inner(c, node, S.field(c.view, node, "lhs"), T.float)
+                inner(c, node, syntaxreads.field(c.view, node, "lhs"), types.float)
             }),
             held,
             operands
         )
     elseif LEAVES[op] or op == "//" and not UNSIGNED[held.tag] then
-        local made = through(c, at, "fit" .. shown(held), {inner(c, node, S.field(c.view, node, "lhs"), T.integer)})
+        local made = through(c, at, "fit" .. shown(held), {
+            inner(c, node, syntaxreads.field(c.view, node, "lhs"), types.integer)
+        })
         return rewrite(c, node, made, held, operands)
     end
     -- `%`, `//` on an unsigned type, `&`, `|` and `~` of values in range are in it.
@@ -568,7 +572,7 @@ export function binary(c: state.Checker, node: any, lt: T.Type, rt: T.Type): T.T
 end
 
 --- Holds the operands of comparison `node` to one type.
-export function compared(c: state.Checker, node: any, lt: T.Type, rt: T.Type): nil
+export function compared(c: state.Checker, node: any, lt: types.Type, rt: types.Type): nil
     if not node.widthInner and (constant(lt) == nil or constant(rt) == nil) then
         agreed(c, node, lt, rt)
     end
@@ -576,39 +580,50 @@ end
 
 --- The type of `node`, `-` or `~` on an operand typed `t`, or nil when it is
 --- checked as edition 1's is.
-export function unary(c: state.Checker, node: any, t: T.Type): T.Type?
+export function unary(c: state.Checker, node: any, t: types.Type): types.Type?
     if node.widthInner then
         return node.widthInner
     end
     local held = width(t)
-    local op, operand = operator(c, node), S.field(c.view, node, "operand")
+    local op, operand = operator(c, node), syntaxreads.field(c.view, node, "operand")
     local value, float = constant(t)
     if value == 2.0 ^ 63
         and op == "-"
         and not float
-        and S.kind(c.view, operand) == "number"
-        and editionconstants.problem(operand, true, T.integer) == nil
+        and syntaxreads.kind(c.view, operand) == "number"
+        and editionconstants.problem(operand, true, types.integer) == nil
     then
         -- The smallest `i64`: its digits are past the largest, so they are written
         -- as its bits, and neither literal is judged by its digits again.
         local token = tokenAt(firstToken(c.view, node), "number", "0x8000000000000000")
         operand.constantHeld = true
-        syntax.become(c.view, node, {token, kind = "number", token = token})
+        editionsyntax.become(c.view, node, {token, kind = "number", token = token})
         node.constantHeld = true
         return c.infer(node)
     elseif value ~= nil and op == "~" and not float then
         c.fixedWidth.markLiteral(node, ~(value as integer))
-        return T.literal(~(value as integer), T.integer)
+        return types.literal(~(value as integer), types.integer)
     elseif held == nil or value ~= nil or onDevice(c) then
         return nil
     end
     local at = firstToken(c.view, node)
-    if op == "-" and held == T.integer then
+    if op == "-" and held == types.integer then
         node.checkedArithmetic = true
         return nil
-    elseif op == "-" and held == T.uint64 then
-        return rewrite(c, node, through(c, at, "subtractwords", {syntax.numberNode(at, 0), operand}), held, {operand})
-    elseif held == T.float32 and op == "-" then
+    elseif op == "-" and held == types.uint64 then
+        return rewrite(
+            c,
+            node,
+            through(c, at, "subtractwords", {
+                editionsyntax.numberNode(at, 0),
+                operand
+            }),
+            held,
+            {
+                operand
+            }
+        )
+    elseif held == types.float32 and op == "-" then
         c.fixedWidth.mark(node, held)
         return held
     elseif not isInteger(held) or not isNarrow(held) then
@@ -618,7 +633,7 @@ export function unary(c: state.Checker, node: any, t: T.Type): T.Type?
         return held
     end
     local token = tokenAt(at, op, op)
-    local made = plain({token, operand, kind = "unop", op = token, operand = operand}, T.integer)
+    local made = plain({token, operand, kind = "unop", op = token, operand = operand}, types.integer)
     local name = (op == "-" and "fit" or "wrap") .. shown(held)
 
     return rewrite(c, node, through(c, at, name, {made}), held, {operand})
@@ -626,19 +641,19 @@ end
 
 --- Whether a compound assignment to a target of type `t` calls a function, so is
 --- checked as the assignment it means.
-export function compounds(op: string, t: T.Type): boolean
+export function compounds(op: string, t: types.Type): boolean
     local held = width(t)
 
     return held ~= nil
-        and held ~= T.integer
-        and held ~= T.float
-        and (held == T.uint64 and LEAVES[op] or held ~= T.uint64 and op ~= ".." and op ~= "??")
+        and held ~= types.integer
+        and held ~= types.float
+        and (held == types.uint64 and LEAVES[op] or held ~= types.uint64 and op ~= ".." and op ~= "??")
 end
 
 --- The counter type of a numeric loop over bounds typed `bounds`: the narrow type
 --- they all have, or nil.
-export function counter(bounds: {T.Type}): T.Type?
-    local found: T.Type? = nil
+export function counter(bounds: {types.Type}): types.Type?
+    local found: types.Type? = nil
     for _, t in ipairs(bounds) do
         local value, float = constant(t)
         if value == nil or float then
@@ -665,28 +680,28 @@ end
 
 --- The type and form a callee converts by: `i8`, `math.i8.wrap` or
 --- `math.i8.saturate`, where no declaration hides the name.
-local function conversionOf(c: state.Checker, callee: any): (T.Type?, Form)
-    if S.kind(c.view, callee) == "name" then
-        local name = S.field(c.view, callee, "token").text
+local function conversionOf(c: state.Checker, callee: any): (types.Type?, Form)
+    if syntaxreads.kind(c.view, callee) == "name" then
+        local name = syntaxreads.field(c.view, callee, "token").text
         local target = editiontypes.sized(name)
         if target ~= nil and c.lookupEntry(name) == nil then
             return target, "checked"
         end
         return nil, "checked"
     end
-    local family = S.kind(c.view, callee) == "dotIndex" and S.field(c.view, callee, "obj") or nil
+    local family = syntaxreads.kind(c.view, callee) == "dotIndex" and syntaxreads.field(c.view, callee, "obj") or nil
     if family == nil
-        or S.kind(c.view, family) ~= "dotIndex"
-        or not S.field(c.view, callee, "name")
-        or not S.field(c.view, family, "name")
+        or syntaxreads.kind(c.view, family) ~= "dotIndex"
+        or not syntaxreads.field(c.view, callee, "name")
+        or not syntaxreads.field(c.view, family, "name")
     then
         return nil, "checked"
     end
-    local form = S.field(c.view, callee, "name").text
-    local target = editiontypes.sized(S.field(c.view, family, "name").text)
+    local form = syntaxreads.field(c.view, callee, "name").text
+    local target = editiontypes.sized(syntaxreads.field(c.view, family, "name").text)
     if target == nil or not isInteger(target) or form ~= "wrap" and form ~= "saturate" then
         return nil, "checked"
-    elseif syntax.globalNamed(c, S.field(c.view, family, "obj")) ~= "math" then
+    elseif editionsyntax.globalNamed(c, syntaxreads.field(c.view, family, "obj")) ~= "math" then
         return nil, "checked"
     end
 
@@ -695,10 +710,10 @@ end
 
 --- The functions that take a value of sized type `from`, or of any number type
 --- when it is nil, to integer type `target`, in the order they are called.
-local function toInteger(form: Form, from: T.Type?, target: T.Type): {string}
+local function toInteger(form: Form, from: types.Type?, target: types.Type): {string}
     local steps: {string} = {}
     local name = shown(target)
-    local word = target == T.uint64
+    local word = target == types.uint64
     if from == target then
         return steps
     elseif from == nil then
@@ -716,10 +731,10 @@ local function toInteger(form: Form, from: T.Type?, target: T.Type): {string}
         end
     elseif holds(target, from) then
         return steps
-    elseif from == T.uint64 and form ~= "wrap" then
+    elseif from == types.uint64 and form ~= "wrap" then
         steps[1] = form == "saturate" and "saturateword" or "fitword"
     end
-    if target ~= T.integer and not (word and form == "wrap") then
+    if target ~= types.integer and not (word and form == "wrap") then
         steps[#steps + 1] = (form == "checked" and "fit" or form) .. name
     end
 
@@ -727,15 +742,15 @@ local function toInteger(form: Form, from: T.Type?, target: T.Type): {string}
 end
 
 --- The functions that take a value to a float type, as `toInteger` does.
-local function toFloat(from: T.Type?, target: T.Type): {string}
-    local narrow = target == T.float32
+local function toFloat(from: types.Type?, target: types.Type): {string}
+    local narrow = target == types.float32
     if from == nil then
         return narrow and {"anyfloat", "narrowed"} or {"anyfloat"}
-    elseif from == target or from == T.float32 then
+    elseif from == target or from == types.float32 then
         return {}
     elseif FLOATS[from.tag] then
         return {"narrowed"}
-    elseif from == T.uint64 then
+    elseif from == types.uint64 then
         return {narrow and "narrowedword" or "floatedword"}
     end
 
@@ -744,21 +759,21 @@ end
 
 --- The type of the call `node` when it converts a number, once it is rewritten as
 --- the calls that do; nil when it is another call.
-export function call(c: state.Checker, node: any): T.Type?
-    local callee = S.field(c.view, node, "obj")
-    if node.widthResult or S.kind(c.view, node) ~= "call" or not callee then
+export function call(c: state.Checker, node: any): types.Type?
+    local callee = syntaxreads.field(c.view, node, "obj")
+    if node.widthResult or syntaxreads.kind(c.view, node) ~= "call" or not callee then
         return nil
     end
     local target, form = conversionOf(c, callee)
     if target == nil then
         return nil
     end
-    local args = S.field(c.view, node, "args")
-        and S.field(c.view, node, "args").kind == "args"
-        and S.field(c.view, node, "args").exprs
+    local args = syntaxreads.field(c.view, node, "args")
+        and syntaxreads.field(c.view, node, "args").kind == "args"
+        and syntaxreads.field(c.view, node, "args").exprs
         or {}
     local name = shown(target)
-    if #args ~= 1 or S.kind(c.view, args[1]) == "namedArg" then
+    if #args ~= 1 or syntaxreads.kind(c.view, args[1]) == "namedArg" then
         c.diag("NUPP2007", node, ("%s converts one value, got %d"):format(name, #args))
         return target
     end
@@ -771,10 +786,10 @@ export function call(c: state.Checker, node: any): T.Type?
         settle(c, value, number as number, target)
         return rewrite(c, node, single(at, value), target, {value})
     end
-    local from = number ~= nil and (float and T.float or T.integer) or width(t)
-    local raw = T.unwrapOwnership(t)
-    if from == nil and raw ~= T.any and not relations.isA(t, T.number) then
-        c.diag("NUPP2003", value, ("%s does not convert to %s"):format(T.tostring(t), name))
+    local from = number ~= nil and (float and types.float or types.integer) or width(t)
+    local raw = types.unwrapOwnership(t)
+    if from == nil and raw ~= types.any and not relations.isA(t, types.number) then
+        c.diag("NUPP2003", value, ("%s does not convert to %s"):format(types.tostring(t), name))
         return target
     end
     local steps = FLOATS[target.tag] and toFloat(from, target) or toInteger(form, from, target)
@@ -791,18 +806,18 @@ end
 ---------------------------------------------------------------------------
 
 --- `t` without `nil`.
-local function present(t: T.Type): T.Type
-    return narrowing.subtract(t, T.nil_)
+local function present(t: types.Type): types.Type
+    return narrowing.subtract(t, types.nil_)
 end
 
 --- Whether each member of `t` is a constant or of type `goal`, with a constant
 --- among them.
-local function choices(t: T.Union, goal: T.Type): boolean
+local function choices(t: types.Union, goal: types.Type): boolean
     local any = false
     for _, member in ipairs(t.members) do
         if constant(member) ~= nil then
             any = true
-        elseif T.unwrapOwnership(member) ~= goal then
+        elseif types.unwrapOwnership(member) ~= goal then
             return false
         end
     end
@@ -812,24 +827,30 @@ end
 
 --- Holds each constant `node` may answer, through `and` and `or`, to `goal`, and
 --- answers why one can't be.
-local function chosen(c: state.Checker, node: any, goal: T.Type): string?
+local function chosen(c: state.Checker, node: any, goal: types.Type): string?
     local written = bare(c, node)
-    if S.kind(c.view, written) == "binop" and (operator(c, written) == "and" or operator(c, written) == "or") then
-        local why = operator(c, written) == "or" and chosen(c, S.field(c.view, written, "lhs"), goal) or nil
+    if syntaxreads.kind(c.view, written) == "binop"
+        and (operator(c, written) == "and" or operator(c, written) == "or")
+    then
+        local why = operator(c, written) == "or" and chosen(c, syntaxreads.field(c.view, written, "lhs"), goal) or nil
 
-        return why or chosen(c, S.field(c.view, written, "rhs"), goal)
-    elseif S.kind(c.view, written) == "ternary" then
-        return chosen(c, S.field(c.view, written, "ifTrue"), goal)
-            or chosen(c, S.field(c.view, written, "ifFalse"), goal)
-    elseif S.kind(c.view, written) == "switchExpr" then
-        for _, arm in ipairs(S.field(c.view, written, "cases")) do
-            local why = S.field(c.view, arm, "expr") and chosen(c, S.field(c.view, arm, "expr"), goal) or nil
+        return why or chosen(c, syntaxreads.field(c.view, written, "rhs"), goal)
+    elseif syntaxreads.kind(c.view, written) == "ternary" then
+        return chosen(c, syntaxreads.field(c.view, written, "ifTrue"), goal)
+            or chosen(c, syntaxreads.field(c.view, written, "ifFalse"), goal)
+    elseif syntaxreads.kind(c.view, written) == "switchExpr" then
+        for _, arm in ipairs(syntaxreads.field(c.view, written, "cases")) do
+            local why = syntaxreads.field(c.view, arm, "expr")
+                and chosen(c, syntaxreads.field(c.view, arm, "expr"), goal)
+                or nil
             if why ~= nil then
                 return why
             end
         end
 
-        local last = S.field(c.view, written, "elseCase") and S.field(c.view, written, "elseCase").expr or nil
+        local last = syntaxreads.field(c.view, written, "elseCase")
+            and syntaxreads.field(c.view, written, "elseCase").expr
+            or nil
 
         return last and chosen(c, last, goal) or nil
     end
@@ -839,10 +860,10 @@ local function chosen(c: state.Checker, node: any, goal: T.Type): string?
 
         return not reported and why or nil
     end
-    local t = T.unwrapOwnership(present(written.inferredType or T.any))
-    if t.tag == "union" and choices(t as T.Union, goal) then
+    local t = types.unwrapOwnership(present(written.inferredType or types.any))
+    if t.tag == "union" and choices(t as types.Union, goal) then
         -- The constants are written elsewhere, so they can't be converted here.
-        for _, member in ipairs((t as T.Union).members) do
+        for _, member in ipairs((t as types.Union).members) do
             local one, fraction = constant(member)
             if one ~= nil and (fraction == isInteger(goal) or not fraction and not inRange(one as number, goal)) then
                 return ("the constant %s is not %s"):format(tostring(one), shown(goal))
@@ -856,12 +877,12 @@ end
 --- Whether a value typed `source` may go where `target` is expected, for `node`:
 --- nil when nothing here decides it, and otherwise what `Ops.fits` answers. A
 --- constant takes the type it meets, and a value of another width is an error.
-export function fits(c: state.Checker, source: T.Type, target: T.Type, node: any): (boolean?, string?, boolean)
+export function fits(c: state.Checker, source: types.Type, target: types.Type, node: any): (boolean?, string?, boolean)
     if node ~= nil and node.widthOperand then
         return true, nil, false
     end
     local goal = width(present(target))
-    if goal == nil or source == T.nil_ then
+    if goal == nil or source == types.nil_ then
         return nil, nil, false
     end
     local value, float = constant(source)
@@ -883,8 +904,8 @@ export function fits(c: state.Checker, source: T.Type, target: T.Type, node: any
         -- An optional value is refused as one.
         return nil, nil, false
     end
-    local raw = T.unwrapOwnership(present(source))
-    if raw.tag == "union" and node ~= nil and choices(raw as T.Union, goal) then
+    local raw = types.unwrapOwnership(present(source))
+    if raw.tag == "union" and node ~= nil and choices(raw as types.Union, goal) then
         local why = chosen(c, node, goal)
         if why ~= nil then
             return false, why, false
@@ -896,7 +917,7 @@ export function fits(c: state.Checker, source: T.Type, target: T.Type, node: any
     if from == nil then
         return nil, nil, false
     elseif from == goal then
-        if node == nil or S.kind(c.view, bare(c, node)) == "castExpr" then
+        if node == nil or syntaxreads.kind(c.view, bare(c, node)) == "castExpr" then
             return nil, nil, false
         end
         -- Every value of a sized type was made in its range; only `as` claims it.
@@ -922,7 +943,7 @@ end
 
 --- Holds an assignment to a local of inferred type `declared` to the number type
 --- its first value gave it. A local that held another kind of value may take any.
-export function reassigned(c: state.Checker, source: T.Type, declared: T.Type, node: any, name: string): nil
+export function reassigned(c: state.Checker, source: types.Type, declared: types.Type, node: any, name: string): nil
     if width(declared) == nil or constant(source) == nil and width(source) == nil then
         return
     end
@@ -934,19 +955,19 @@ end
 
 --- The type a variable or field declared as `declared` has once it holds a
 --- `source`: a constant stored in one is a number of its type from then on.
-export function held(source: T.Type, declared: T.Type?): T.Type
+export function held(source: types.Type, declared: types.Type?): types.Type
     local value, float = constant(source)
     if value == nil then
         return source
     end
 
-    return width(declared) or (float and T.float or T.integer)
+    return width(declared) or (float and types.float or types.integer)
 end
 
 --- The edition 2 name of a type a conversion names, for a value that is not
 --- established as it.
-export function conversionName(t: T.Type): string?
-    local raw = T.unwrapOwnership(t)
+export function conversionName(t: types.Type): string?
+    local raw = types.unwrapOwnership(t)
 
     return BITS[raw.tag] and shown(raw) or nil
 end

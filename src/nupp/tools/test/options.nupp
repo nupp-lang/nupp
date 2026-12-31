@@ -2,8 +2,7 @@
 The command line of the bundled test runner, and the failure report `--rerun`
 reads its selection from.
 ]]
-
-const json = require("nupp.tools.test.json")
+import nupp.tools.test.json
 
 --- The version of the `--json` report, which `--rerun` reads back. A report of any
 --- other version is refused rather than migrated.

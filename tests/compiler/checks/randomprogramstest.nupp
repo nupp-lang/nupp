@@ -2,11 +2,12 @@
 -- to fixtures nobody computed with it: 64-bit words against the decimal values
 -- a calculator gives, and what a program logs against a program whose cleanup
 -- order is written out by hand.
+import tests.compiler.checks.random.words
+import tests.compiler.checks.random.calls
+import tests.compiler.checks.random.numbers
+import tests.compiler.checks.random.programs
+
 local test = require("assert")
-local words = require("tests.compiler.checks.random.words")
-local calls = require("tests.compiler.checks.random.calls")
-local numbers = require("tests.compiler.checks.random.numbers")
-local programs = require("tests.compiler.checks.random.programs")
 
 local M = {}
 

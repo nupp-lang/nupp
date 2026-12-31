@@ -1,10 +1,9 @@
 -- What the x86-64 selector writes for small functions
 -- (nupp.compiler.backend.x64.select): the operations it folds together, the
 -- registers it puts aside and the values it saves around a call.
-
-const code = require("nupp.compiler.backend.x64.code")
-const reader = require("nupp.compiler.backend.reader")
-const select = require("nupp.compiler.backend.x64.select")
+import nupp.compiler.backend.x64.code
+import nupp.compiler.backend.reader
+import nupp.compiler.backend.x64.select
 
 -- `mov rax, rdi` and the jump to the return address in the arena.
 const RETURN_RDI = "\x48\x8b\xc7\x41\xff\x27"

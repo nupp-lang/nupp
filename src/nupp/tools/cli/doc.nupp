@@ -173,10 +173,10 @@ local record Doc
     --- Source paths to document.
     @cli(positional = "PATH")
     paths: {string} = {}
+end
 
-    function run(self): integer
-        return run(self)
-    end
+function Doc.run(self): integer
+    return run(self)
 end
 
 function Doc.reportSchema(): any

@@ -6,9 +6,8 @@ window, rather than in the pack the graph builds for them
 `YIELD.V`. The instruction takes the place of the pack's table, its keys and count,
 and the library call.
 ]]
-
-local corelibrary = require("nupp.compiler.vm.corelibrary")
-local frametables = require("nupp.compiler.vm.frametables")
+import nupp.compiler.vm.corelibrary
+import nupp.compiler.vm.frametables
 
 const FOREIGN: integer = corelibrary.id("FOREIGN_CALL")
 const YIELD: integer = corelibrary.id("COROUTINE_YIELD")

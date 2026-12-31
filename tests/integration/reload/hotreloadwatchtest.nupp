@@ -1,18 +1,11 @@
 -- The compiler matches a changed module's functions to their running
 -- definitions. These are watched programs run in this process through the
 -- watching run the command opens: what a commit patches and what it refuses.
+import tests.helpers.hotreload
+
 local loader: any = require
 
 local testAssert = require("assert")
-local {
-    temporaryProject,
-    write,
-    loadedCompilerSession,
-    running,
-    edit,
-    commit,
-    guard
-} = require("tests.helpers.hotreload")
 
 local M = {}
 
@@ -28,10 +21,10 @@ function M.retainedFunctionUsesPatchedBodyAndCapturedCell(): nil
         },
         "\n"
     )
-    local api, state = running(before)
+    local api, state = hotreload.running(before)
     local retained = api.advance
     testAssert.eq(retained(1), 2, "initial implementation")
-    commit(state, (before:gsub("value = value %+ by", "value = value + by * 2")))
+    hotreload.commit(state, (before:gsub("value = value %+ by", "value = value + by * 2")))
     testAssert.eq(api.advance, retained, "public function identity")
     testAssert.eq(retained(1), 4, "patched implementation shares old value cell")
     testAssert.eq(state.reload.generation(), 2, "committed generation")
@@ -52,21 +45,21 @@ function M.anonymousClosuresArePatchIdentities(): nil
         },
         "\n"
     )
-    local api, state = running(before)
+    local api, state = hotreload.running(before)
     testAssert.eq(api.handlers[1](), 1)
     testAssert.eq(api.made(), 10)
     local after = before:gsub("return 1 end%)", "return 2 end)"):gsub("return 10 end", "return 20 end")
-    commit(state, after)
+    hotreload.commit(state, after)
     testAssert.eq(api.handlers[1](), 2, "a registered top-level closure takes its new body")
     testAssert.eq(api.made(), 20, "a closure made before the commit takes its new body")
 end
 
 function M.aChangedBodyMayAddAClosure(): nil
     local before = table.concat({"local function compute(): integer", "   return 1", "end", "return compute",}, "\n")
-    local compute, state = running(before)
+    local compute, state = hotreload.running(before)
     testAssert.eq(compute(), 1)
     -- The old body neither calls nor allocates and the new one does both.
-    commit(
+    hotreload.commit(
         state,
         table.concat(
             {
@@ -81,7 +74,7 @@ function M.aChangedBodyMayAddAClosure(): nil
     )
     testAssert.eq(compute(), 42, "the replacement makes and calls its new closure")
     -- The closure the last commit added is one a later commit replaces.
-    commit(
+    hotreload.commit(
         state,
         table.concat(
             {
@@ -102,8 +95,8 @@ function M.rejectedCaptureChangeLeavesOldGenerationRunning(): nil
         {"local value: integer = 3", "local function read(): integer", "   return value", "end", "return read",},
         "\n"
     )
-    local retained, state = running(before)
-    local result = edit(
+    local retained, state = hotreload.running(before)
+    local result = hotreload.edit(
         state,
         table.concat(
             {
@@ -151,10 +144,10 @@ function M.sessionRefusesSignatureAndDeclarationChanges(): nil
         },
     }
     for _, case in ipairs(cases) do
-        local dir = temporaryProject({["main.nupp"] = before})
+        local dir = hotreload.temporaryProject({["main.nupp"] = before})
         local path = dir .. "/main.nupp"
-        local session = loadedCompilerSession(dir, path)
-        write(path, case[1])
+        local session = hotreload.loadedCompilerSession(dir, path)
+        hotreload.write(path, case[1])
         session:diskChanged(path, 2)
         local result = session:prepare({path})
         testAssert.eq(result.kind, "restart-required", case[3])
@@ -208,11 +201,11 @@ function M.sessionRefusesRecordLayoutChanges(): nil
         {"a field takes another type", "@writeonly value: string | integer", "@writeonly value: string | number"},
     }
     for _, case in ipairs(edits) do
-        local dir = temporaryProject({["main.nupp"] = before})
+        local dir = hotreload.temporaryProject({["main.nupp"] = before})
         local path = dir .. "/main.nupp"
-        local session = loadedCompilerSession(dir, path)
+        local session = hotreload.loadedCompilerSession(dir, path)
         local start: any, finish: any = before:find(case[2], 1, true)
-        write(path, before:sub(1, start - 1) .. case[3] .. before:sub(finish + 1))
+        hotreload.write(path, before:sub(1, start - 1) .. case[3] .. before:sub(finish + 1))
         session:diskChanged(path, 2)
         local result = session:prepare({path})
         testAssert.eq(result.kind, "restart-required", case[1])
@@ -225,10 +218,10 @@ function M.sessionRefusesRecordLayoutChanges(): nil
     end
 
     -- A body edit beside unchanged layouts is still a patch.
-    local dir = temporaryProject({["main.nupp"] = before})
+    local dir = hotreload.temporaryProject({["main.nupp"] = before})
     local path = dir .. "/main.nupp"
-    local session = loadedCompilerSession(dir, path)
-    write(path, (before:gsub("return p.x", "return p.x * 2")))
+    local session = hotreload.loadedCompilerSession(dir, path)
+    hotreload.write(path, (before:gsub("return p.x", "return p.x * 2")))
     session:diskChanged(path, 2)
     local result = session:prepare({path})
     testAssert.eq(result.kind, "prepared", result.diagnostics and result.diagnostics[1].message)
@@ -245,9 +238,9 @@ function M.selfRecursionUsesNewPrivateImplementation(): nil
         },
         "\n"
     )
-    local retained, state = running(before)
+    local retained, state = hotreload.running(before)
     testAssert.eq(retained(3), 6, "initial recursion")
-    commit(state, (before:gsub("then return 0 end", "then return 1 end")))
+    hotreload.commit(state, (before:gsub("then return 0 end", "then return 1 end")))
     testAssert.eq(retained(3), 7, "replacement self recursion stays on replacement")
 end
 
@@ -267,8 +260,8 @@ function M.mutualRecursionUsesTheNewestPartnerSlot(): nil
         },
         "\n"
     )
-    local api, state = running(before)
-    commit(state, (before:gsub("if n == 0 then return false end", "if n == 0 then return true end")))
+    local api, state = hotreload.running(before)
+    hotreload.commit(state, (before:gsub("if n == 0 then return false end", "if n == 0 then return true end")))
     testAssert.eq(api.even(1), true, "unchanged partner calls the patched odd")
 end
 
@@ -286,11 +279,11 @@ function M.inlineRecordMethodKeepsItsPublicIdentity(): nil
         },
         "\n"
     )
-    local api, state = running(before)
+    local api, state = hotreload.running(before)
     local instance = api.make(3)
     local retained = instance.add
     testAssert.eq(instance:add(2), 5)
-    commit(state, (before:gsub("self.value %+ by", "self.value + by * 2")))
+    hotreload.commit(state, (before:gsub("self.value %+ by", "self.value + by * 2")))
     testAssert.eq(instance.add, retained, "record method identity")
     testAssert.eq(instance:add(2), 7, "record method replacement")
 end
@@ -306,10 +299,10 @@ function M.activeCallFinishesOnTheImplementationItEntered(): nil
         },
         "\n"
     )
-    local retained, state = running(before)
+    local retained, state = hotreload.running(before)
     local committed = nil
     local oldResult = retained(function()
-        committed = commit(state, (before:gsub("return 1", "return 2")))
+        committed = hotreload.commit(state, (before:gsub("return 1", "return 2")))
     end)
     assert(committed, "the callback committed")
     testAssert.eq(oldResult, 1, "active call finishes on the body it entered")
@@ -330,8 +323,8 @@ function M.refusedMultiFunctionEditPublishesNothing(): nil
         },
         "\n"
     )
-    local api, state = running(before)
-    local result = edit(
+    local api, state = hotreload.running(before)
+    local result = hotreload.edit(
         state,
         table.concat(
             {
@@ -363,9 +356,9 @@ function M.refusedStageOrPublishLeavesTheSessionOnItsGeneration(): nil
         )
     end
 
-    local dir = temporaryProject({["main.nupp"] = source(1, 2)})
+    local dir = hotreload.temporaryProject({["main.nupp"] = source(1, 2)})
     local path = dir .. "/main.nupp"
-    local session = loadedCompilerSession(dir, path)
+    local session = hotreload.loadedCompilerSession(dir, path)
     local live = session.running.main
     local refuseStage, refusePublish = true, false
     local staged, published = 0, 0
@@ -387,7 +380,7 @@ function M.refusedStageOrPublishLeavesTheSessionOnItsGeneration(): nil
         end
     end)
 
-    write(path, source(10, 20))
+    hotreload.write(path, source(10, 20))
     local refused = driver.poll()
     testAssert.eq(refused.kind, "restart-required")
     testAssert.eq(refused.diagnostics[1].code, "NUPP5001")
@@ -398,7 +391,7 @@ function M.refusedStageOrPublishLeavesTheSessionOnItsGeneration(): nil
     testAssert.eq(driver.poll().kind, "no-change", "the refused edit is not offered again")
 
     refuseStage, refusePublish = false, true
-    write(path, source(11, 21))
+    hotreload.write(path, source(11, 21))
     local unpublished = driver.poll()
     testAssert.eq(unpublished.kind, "diagnostics")
     assert(unpublished.diagnostics[1].message:find("refused to publish", 1, true), unpublished.diagnostics[1].message)
@@ -406,7 +399,7 @@ function M.refusedStageOrPublishLeavesTheSessionOnItsGeneration(): nil
     assert(session.running.main == live, "a refused publish commits nothing")
 
     refusePublish = false
-    write(path, source(12, 22))
+    hotreload.write(path, source(12, 22))
     local committed = driver.poll()
     testAssert.eq(committed.kind, "prepared")
     testAssert.eq(committed.generation, 2)
@@ -429,10 +422,10 @@ function M.sessionAdvancesOnlyAfterCommitAcknowledgement(): nil
         },
         "\n"
     )
-    local dir = temporaryProject({["main.nupp"] = before})
+    local dir = hotreload.temporaryProject({["main.nupp"] = before})
     local path = dir .. "/main.nupp"
-    local session = loadedCompilerSession(dir, path)
-    write(path, (before:gsub("value = value %+ by", "value = value + by * 2")))
+    local session = hotreload.loadedCompilerSession(dir, path)
+    hotreload.write(path, (before:gsub("value = value %+ by", "value = value + by * 2")))
     session:diskChanged(path, 2)
     local prepared = session:prepare({path})
     testAssert.eq(prepared.kind, "prepared")
@@ -445,6 +438,6 @@ function M.sessionAdvancesOnlyAfterCommitAcknowledgement(): nil
     testAssert.eq(session.generation, 2)
 end
 
-guard(M)
+hotreload.guard(M)
 
 return M

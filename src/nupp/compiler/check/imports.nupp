@@ -7,10 +7,10 @@ one. What is the import's own is here: they stand at the top of the file, no two
 bind one name, their braces hold types, and a path that starts at an imported name
 reaches the modules below it.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local lexer = require("nupp.compiler.syntax.lexer")
-local state = require("nupp.compiler.check.state")
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.lexer
+import nupp.compiler.check.state
+import nupp.compiler.types
 
 local type Token = lexer.Token
 
@@ -177,7 +177,7 @@ export function settle(c: state.Checker, stat: any): boolean
     if not stat.pattern and hasChildren(c, path) then
         stat.namespaceOnly = true
         local name = stat.names[1]
-        c.bindVar(name.text, require("nupp.compiler.types").any, true, name, nil, true)
+        c.bindVar(name.text, types.any, true, name, nil, true)
         local entry = c.scope.vars[name.text]
         if entry then
             entry.requiredModule = path

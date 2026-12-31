@@ -3,8 +3,8 @@
 -- what the CST and the token stream actually are could not be said without them.
 -- These are its records: private fields, nominals, identity, optional fields
 -- and maps.
-local testAssert = require("assert")
-local {diagsOf, run} = require("tests.helpers.selfhostcheck")
+import assert
+import tests.helpers.selfhostcheck
 
 local M = {}
 
@@ -26,15 +26,15 @@ function M.privateRecordFieldsBelongToTheirCanonicalModule(): nil
         },
         "\n"
     )
-    testAssert.eq(diagsOf(source), "", "the declaring module reads and constructs private fields")
+    assert.eq(selfhostcheck.diagsOf(source), "", "the declaring module reads and constructs private fields")
 end
 
 -- Hoisting a nominal also hoists the identity of its generic binders. Otherwise a
 -- reference to a later generic record sees the raw declaration and leaves `T` in its
 -- fields instead of substituting the concrete application.
 function M.forwardGenericNominalsPreserveTheirApplications(): nil
-    testAssert.eq(
-        diagsOf(
+    assert.eq(
+        selfhostcheck.diagsOf(
             table.concat(
                 {
                     "local m = {}",
@@ -73,8 +73,8 @@ function M.inlineMethodsPreserveExplicitReceiverModes(): nil
         },
         "\n"
     )
-    testAssert.eq(
-        diagsOf(
+    assert.eq(
+        selfhostcheck.diagsOf(
             declaration .. table.concat(
                 {
                     "",
@@ -88,34 +88,37 @@ function M.inlineMethodsPreserveExplicitReceiverModes(): nil
         "",
         "an inline method exports its exclusive receiver"
     )
-    testAssert.eq(
-        diagsOf(declaration .. "\nlocal plain: function(self: Box): nil = Box.mutate\nprint(plain)"),
+    assert.eq(
+        selfhostcheck.diagsOf(declaration .. "\nlocal plain: function(self: Box): nil = Box.mutate\nprint(plain)"),
         "NUPP2001",
         "receiver ownership is part of the exported callable"
     )
 end
 
 function M.privateIsAFieldModifierOnlyForRecords(): nil
-    testAssert.eq(diagsOf("local struct S\n   @private value: int32\nend"), "NUPP2209")
-    testAssert.eq(diagsOf("local interface I\n   @private value: int32\nend"), "NUPP2209")
+    assert.eq(selfhostcheck.diagsOf("local struct S\n   @private value: int32\nend"), "NUPP2209")
+    assert.eq(selfhostcheck.diagsOf("local interface I\n   @private value: int32\nend"), "NUPP2209")
 end
 
 -- A field whose type admits nil need not be there at all: an absent field
 -- reads as nil, which is what makes `missing: boolean?` optional.
 function M.aNilAdmittingFieldIsOptional(): nil
     local shape = "local type Tok = {kind: string, missing: boolean?}\n"
-    testAssert.eq(diagsOf(shape .. "local t: Tok = {kind = \"name\"}"), "")
-    testAssert.eq(diagsOf(shape .. "local t: Tok = {kind = \"n\", missing = true}"), "")
+    assert.eq(selfhostcheck.diagsOf(shape .. "local t: Tok = {kind = \"name\"}"), "")
+    assert.eq(selfhostcheck.diagsOf(shape .. "local t: Tok = {kind = \"n\", missing = true}"), "")
     -- a field that does not admit nil is still required
-    testAssert.eq(diagsOf("local type R = {kind: string, n: integer}\n" .. "local r: R = {kind = \"n\"}"), "NUPP2001")
+    assert.eq(
+        selfhostcheck.diagsOf("local type R = {kind: string, n: integer}\n" .. "local r: R = {kind = \"n\"}"),
+        "NUPP2001"
+    )
 end
 
 -- A record that is also a sequence declares `{T}` among its fields. The CST
 -- needs this: a node's array part is the whole basis of the round trip.
 function M.aRecordCanHaveAnArrayPart(): nil
     local decl = table.concat({"local record Node", "    {Node}", "    kind: string", "end",}, "\n")
-    testAssert.eq(
-        diagsOf(
+    assert.eq(
+        selfhostcheck.diagsOf(
             decl .. "\n" .. table.concat(
                 {
                     "local n = Node(kind = \"if\")",
@@ -131,7 +134,7 @@ function M.aRecordCanHaveAnArrayPart(): nil
         "index, length, append and ipairs all work"
     )
     -- and the element type is enforced
-    testAssert.eq(diagsOf(decl .. "\nlocal n = Node(kind = \"if\")\nn[1] = 5"), "NUPP2001")
+    assert.eq(selfhostcheck.diagsOf(decl .. "\nlocal n = Node(kind = \"if\")\nn[1] = 5"), "NUPP2001")
 end
 
 -- `x is T` as a return type says the function answers whether its parameter
@@ -153,8 +156,8 @@ function M.aPredicateNarrowsItsArgument(): nil
         },
         "\n"
     )
-    testAssert.eq(
-        diagsOf(
+    assert.eq(
+        selfhostcheck.diagsOf(
             decl .. "\n" .. table.concat(
                 {
                     "local function textOf(c: Child): string",
@@ -170,14 +173,17 @@ function M.aPredicateNarrowsItsArgument(): nil
         "narrowed both ways"
     )
     -- without the call there is no narrowing, and the field is not shared
-    testAssert.eq(diagsOf(decl .. "\nlocal function f(c: Child): string\n" .. "    return c.text\nend"), "NUPP2004")
+    assert.eq(
+        selfhostcheck.diagsOf(decl .. "\nlocal function f(c: Child): string\n" .. "    return c.text\nend"),
+        "NUPP2004"
+    )
 end
 
 -- Copying an integer into an inferred local keeps it an integer. Widening
 -- there made `integer` unusable: every offset lost it on the first copy.
 function M.anIntegerSurvivesAnInferredLocal(): nil
-    testAssert.eq(
-        diagsOf(
+    assert.eq(
+        selfhostcheck.diagsOf(
             table.concat(
                 {"local function f(pos: integer): integer", "    local start = pos", "    return start + 1", "end",},
                 "\n"
@@ -186,12 +192,12 @@ function M.anIntegerSurvivesAnInferredLocal(): nil
         ""
     )
     -- an integer *literal* still widens, so arithmetic on it stays open
-    testAssert.eq(diagsOf("local x = 1\nx = 1.5"), "")
+    assert.eq(selfhostcheck.diagsOf("local x = 1\nx = 1.5"), "")
 end
 
 function M.fixedWidthArithmeticWidensToAnInteger(): nil
-    testAssert.eq(
-        diagsOf(
+    assert.eq(
+        selfhostcheck.diagsOf(
             table.concat(
                 {
                     "local unsigned: uint32 = 0",
@@ -209,7 +215,7 @@ end
 -- A record's runtime table is its identity, so `is` compiles to a real test
 -- rather than failing for want of one.
 function M.recordIdentityCompiles(): nil
-    local hit, miss = run(
+    local hit, miss = selfhostcheck.run(
         table.concat(
             {
                 "local record R",
@@ -224,14 +230,14 @@ function M.recordIdentityCompiles(): nil
             "\n"
         )
     )
-    testAssert.eq(hit, true, "`is` on a record answers for an instance")
-    testAssert.eq(miss, false, "`is` on a record refuses a plain table")
+    assert.eq(hit, true, "`is` on a record answers for an instance")
+    assert.eq(miss, false, "`is` on a record refuses a plain table")
 end
 
 -- A test the subject's own type already answers is not worth running, and an
 -- optional's nil is the only part of that answer its declaration leaves open.
 function M.aProvenIdentityIsNotTested(): nil
-    local proven, present, absent = run(
+    local proven, present, absent = selfhostcheck.run(
         table.concat(
             {
                 "local record R",
@@ -245,16 +251,16 @@ function M.aProvenIdentityIsNotTested(): nil
             "\n"
         )
     )
-    testAssert.eq(proven, true)
-    testAssert.eq(present, true)
-    testAssert.eq(absent, false, "the optional still answers for its nil")
+    assert.eq(proven, true)
+    assert.eq(present, true)
+    assert.eq(absent, false, "the optional still answers for its nil")
 end
 
 -- A variable holds what was just written to it. Without this the common
 -- `if not x then x = f() end` leaves x nilable forever.
 function M.assignmentNarrowsToWhatWasWritten(): nil
-    testAssert.eq(
-        diagsOf(
+    assert.eq(
+        selfhostcheck.diagsOf(
             table.concat(
                 {
                     "local function f(m: {[string]: integer}, k: string): integer",
@@ -277,8 +283,8 @@ end
 -- Truthiness of a field path is the same fact a plain name gives.
 function M.aFieldPathNarrowsOnTruthiness(): nil
     local decl = "local record R\n    xs: {integer}?\nend\n"
-    testAssert.eq(
-        diagsOf(
+    assert.eq(
+        selfhostcheck.diagsOf(
             decl .. table.concat(
                 {
                     "local function f(r: R): integer",
@@ -294,8 +300,8 @@ function M.aFieldPathNarrowsOnTruthiness(): nil
         "",
         "r.xs is not nil inside the guard"
     )
-    testAssert.eq(
-        diagsOf(decl .. "local function f(r: R): integer\n" .. "    return r.xs[1]\nend"),
+    assert.eq(
+        selfhostcheck.diagsOf(decl .. "local function f(r: R): integer\n" .. "    return r.xs[1]\nend"),
         "NUPP2004",
         "and nilable without it"
     )
@@ -304,8 +310,8 @@ end
 -- Indexing a union indexes every member, which is what makes the `xs or {}`
 -- default usable.
 function M.aUnionIsIndexable(): nil
-    testAssert.eq(
-        diagsOf(
+    assert.eq(
+        selfhostcheck.diagsOf(
             table.concat(
                 {
                     "local function f(xs: {integer}?): number",
@@ -322,9 +328,9 @@ end
 
 -- A table written with string keys and one value type is a map of it.
 function M.aStringKeyedTableIsAMap(): nil
-    testAssert.eq(diagsOf("local m: {[string]: boolean} = {a = true, b = false}"), "")
-    testAssert.eq(
-        diagsOf("local m: {[string]: boolean} = {a = true, b = 2}"),
+    assert.eq(selfhostcheck.diagsOf("local m: {[string]: boolean} = {a = true, b = false}"), "")
+    assert.eq(
+        selfhostcheck.diagsOf("local m: {[string]: boolean} = {a = true, b = 2}"),
         "NUPP2001",
         "a value of the wrong type still fails"
     )
@@ -344,7 +350,7 @@ function M.aModuleAliasResolvesTypes(): nil
         },
         "\n"
     )
-    testAssert.eq(diagsOf(src), "")
+    assert.eq(selfhostcheck.diagsOf(src), "")
 end
 
 -- Writing nil to a table entry is how Lua removes it, so a container takes
@@ -352,8 +358,8 @@ end
 -- is not that: it is declared, and removing it would leave the type
 -- describing something that is not there.
 function M.writingNilRemovesAContainerEntry(): nil
-    testAssert.eq(
-        diagsOf(
+    assert.eq(
+        selfhostcheck.diagsOf(
             table.concat(
                 {
                     "local xs: {integer} = {1, 2, 3}",
@@ -366,16 +372,22 @@ function M.writingNilRemovesAContainerEntry(): nil
         ),
         ""
     )
-    testAssert.eq(diagsOf("local xs: {integer} = {1}\nxs[1] = \"no\""), "NUPP2001", "a wrong type is still wrong")
-    testAssert.eq(
-        diagsOf(
+    assert.eq(
+        selfhostcheck.diagsOf("local xs: {integer} = {1}\nxs[1] = \"no\""),
+        "NUPP2001",
+        "a wrong type is still wrong"
+    )
+    assert.eq(
+        selfhostcheck.diagsOf(
             table.concat({"local record R", "    x: integer", "end", "local r = R(x = 1)", "r[\"x\"] = nil",}, "\n")
         ),
         "NUPP2004",
         "a record is not bracket-indexable to begin with"
     )
-    testAssert.eq(
-        diagsOf(table.concat({"local record R", "    x: integer", "end", "local r = R(x = 1)", "r.x = nil",}, "\n")),
+    assert.eq(
+        selfhostcheck.diagsOf(
+            table.concat({"local record R", "    x: integer", "end", "local r = R(x = 1)", "r.x = nil",}, "\n")
+        ),
         "NUPP2001",
         "and a declared field cannot be removed"
     )

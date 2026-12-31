@@ -2,15 +2,14 @@
 Objects a graph has not made (nupp.core.optimize.escape): what each holds, how one is
 made where it is needed, and what each instruction does to them.
 ]]
-
-const allocations = require("nupp.core.optimize.allocations")
-const flat = require("nupp.compiler.vm.graphflat")
-const scope = require("nupp.core.optimize.scope")
-const words = require("nupp.core.optimize.words")
-const {type Site} = require("nupp.core.optimize.allocations")
-const {type Flow} = require("nupp.core.optimize.flow")
-const {type Graph} = require("nupp.compiler.vm.graphflat")
-const {type Living} = require("nupp.core.optimize.liveness")
+import nupp.core.optimize.allocations
+import nupp.core.optimize.scope
+import nupp.core.optimize.words
+import nupp.compiler.vm.graphflat
+import nupp.core.optimize.allocations.{Site}
+import nupp.core.optimize.flow.{Flow}
+import nupp.compiler.vm.graphflat.{Graph}
+import nupp.core.optimize.liveness.{Living}
 
 const LATER = {
     module = allocations.STORAGE,
@@ -177,10 +176,10 @@ local function put(p: Pass, name: string, kind: string?, list: {any}): integer
     local g = p.graph
     local id: integer
     if p.before == 0 then
-        id = flat.appendList(g, p.at, name, kind, p.position, list)
+        id = graphflat.appendList(g, p.at, name, kind, p.position, list)
     else
-        id = flat.insert(g, p.before, name, kind, p.position)
-        flat.addArguments(g, id, list)
+        id = graphflat.insert(g, p.before, name, kind, p.position)
+        graphflat.addArguments(g, id, list)
     end
 
     return g.results[id]
@@ -218,7 +217,7 @@ local function recast(p: Pass, id: integer, kind: string): integer
     elseif kind == "value" then
         local bits = words.made(g, id, "ValueBits")
 
-        return bits ~= 0 and flat.argument(g, bits, 1) as integer or put(p, "ValueOf", kind, {id})
+        return bits ~= 0 and graphflat.argument(g, bits, 1) as integer or put(p, "ValueOf", kind, {id})
     elseif kind == "float64" then
         return put(p, "NativeFloatFromBits", kind, {id})
     elseif kind == "voidptr" then
@@ -475,7 +474,7 @@ end
 local function become(p: Pass, id: integer, value: integer): boolean
     if p.writing then
         p.replaced[p.graph.results[id]] = value
-        flat.remove(p.graph, id)
+        graphflat.remove(p.graph, id)
     end
 
     return true
@@ -486,7 +485,7 @@ local function alias(p: Pass, id: integer, site: integer, form: string): boolean
     local result = p.graph.results[id]
     p.aliases[result], p.forms[result] = site, form
     if p.writing then
-        flat.remove(p.graph, id)
+        graphflat.remove(p.graph, id)
     end
 
     return true
@@ -504,7 +503,7 @@ const CONVERTED: {
 }
 
 local function convert(p: Pass, id: integer): boolean
-    local operand = resolved(p, flat.argument(p.graph, id, 1) as integer)
+    local operand = resolved(p, graphflat.argument(p.graph, id, 1) as integer)
     local site = p.aliases[operand]
     if site == nil then
         return false
@@ -518,9 +517,9 @@ end
 local function mask(p: Pass, id: integer): boolean
     local g = p.graph
     for place = 1, 2 do
-        local operand = resolved(p, flat.argument(g, id, place) as integer)
+        local operand = resolved(p, graphflat.argument(g, id, place) as integer)
         local site = p.aliases[operand]
-        local by = words.known(g, flat.argument(g, id, 3 - place) as integer)
+        local by = words.known(g, graphflat.argument(g, id, 3 - place) as integer)
         if site ~= nil and by ~= nil and p.forms[operand] == BITS then
             if by == PAYLOAD then
                 return alias(p, id, site as integer, ADDRESS)
@@ -536,12 +535,12 @@ end
 -- A compare of a virtual object, which nothing else is equal to.
 local function compare(p: Pass, state: State, id: integer): boolean
     local g = p.graph
-    local condition = flat.argument(g, id, 3) as string
+    local condition = graphflat.argument(g, id, 3) as string
     if condition ~= "==" and condition ~= "~=" then
         return false
     end
-    local left = resolved(p, flat.argument(g, id, 1) as integer)
-    local right = resolved(p, flat.argument(g, id, 2) as integer)
+    local left = resolved(p, graphflat.argument(g, id, 1) as integer)
+    local right = resolved(p, graphflat.argument(g, id, 2) as integer)
     if virtualOf(p, state, left) == 0 and virtualOf(p, state, right) == 0 then
         return false
     end
@@ -567,11 +566,11 @@ end
 
 local function load(p: Pass, state: State, id: integer): boolean
     local g = p.graph
-    local base = flat.argument(g, id, 1) as integer
+    local base = graphflat.argument(g, id, 1) as integer
     local site = virtualOf(p, state, base)
     local word = site ~= 0
         and p.forms[resolved(p, base)] == POINTER
-        and wordAt(p, site, flat.argument(g, id, 2) as integer, flat.argument(g, id, 3) as integer)
+        and wordAt(p, site, graphflat.argument(g, id, 2) as integer, graphflat.argument(g, id, 3) as integer)
         or 0
     if word == 0 then
         return false
@@ -610,7 +609,7 @@ end
 
 local function drop(p: Pass, id: integer): boolean
     if p.writing then
-        flat.remove(p.graph, id)
+        graphflat.remove(p.graph, id)
     end
 
     return true
@@ -618,16 +617,16 @@ end
 
 local function store(p: Pass, state: State, id: integer): boolean
     local g = p.graph
-    local base = flat.argument(g, id, 1) as integer
+    local base = graphflat.argument(g, id, 1) as integer
     local site = virtualOf(p, state, base)
     local word = site ~= 0
         and p.forms[resolved(p, base)] == POINTER
-        and wordAt(p, site, flat.argument(g, id, 2) as integer, flat.argument(g, id, 4) as integer)
+        and wordAt(p, site, graphflat.argument(g, id, 2) as integer, graphflat.argument(g, id, 4) as integer)
         or 0
     if word == 0 then
         return false
     end
-    setField(p, state, site, word, flat.argument(g, id, 3) as integer)
+    setField(p, state, site, word, graphflat.argument(g, id, 3) as integer)
 
     return drop(p, id)
 end
@@ -635,8 +634,11 @@ end
 -- A slot's new value. One that is a virtual object is nil until that is made.
 local function storeSlot(p: Pass, state: State, id: integer): boolean
     local g = p.graph
-    local value = resolved(p, flat.argument(g, id, 2) as integer)
-    local key = resolved(p, flat.argument(g, id, 1) as integer) * SLOT_ROOM + (flat.argument(g, id, 3) as integer)
+    local value = resolved(p, graphflat.argument(g, id, 2) as integer)
+    local key = resolved(
+        p,
+        graphflat.argument(g, id, 1) as integer
+    ) * SLOT_ROOM + (graphflat.argument(g, id, 3) as integer)
     settleOthers(p, state, key)
     state.held[key] = nil
     local site = virtualOf(p, state, value)
@@ -648,8 +650,8 @@ local function storeSlot(p: Pass, state: State, id: integer): boolean
         state.held[key] = site
     end
     if p.writing then
-        flat.setArgument(g, id, 2, constant(p, g.kinds[value], allocations.NIL_BITS))
-        flat.setArgument(g, id, 1, key // SLOT_ROOM)
+        graphflat.setArgument(g, id, 2, constant(p, g.kinds[value], allocations.NIL_BITS))
+        graphflat.setArgument(g, id, 1, key // SLOT_ROOM)
     end
 
     return true
@@ -657,7 +659,10 @@ end
 
 local function loadSlot(p: Pass, state: State, id: integer): boolean
     local g = p.graph
-    local key = resolved(p, flat.argument(g, id, 1) as integer) * SLOT_ROOM + (flat.argument(g, id, 2) as integer)
+    local key = resolved(
+        p,
+        graphflat.argument(g, id, 1) as integer
+    ) * SLOT_ROOM + (graphflat.argument(g, id, 2) as integer)
     settleOthers(p, state, key)
     local site = state.held[key]
     if site == nil then
@@ -718,7 +723,7 @@ end
 
 local function call(p: Pass, state: State, id: integer): boolean
     local g = p.graph
-    local callee = flat.argument(g, id, 1)
+    local callee = graphflat.argument(g, id, 1)
     local number = p.siteOf[id]
     if number ~= nil and not p.sites[number].kept then
         allocate(p, state, number as integer, id)
@@ -727,11 +732,11 @@ local function call(p: Pass, state: State, id: integer): boolean
     end
     local name = (callee.module as string) .. "." .. (callee.name as string)
     if callee.module == allocations.STORAGE and callee.name == STORE_REFERENCE.name then
-        local object = resolved(p, flat.argument(g, id, 3) as integer)
+        local object = resolved(p, graphflat.argument(g, id, 3) as integer)
         local site = virtualOf(p, state, object)
-        local word = words.known(g, resolved(p, flat.argument(g, id, 4) as integer))
+        local word = words.known(g, resolved(p, graphflat.argument(g, id, 4) as integer))
         if site ~= 0 and p.forms[object] == BITS and word ~= nil and (word as integer) < p.sites[site].refs then
-            setField(p, state, site, (word as integer) + 1, flat.argument(g, id, 5) as integer)
+            setField(p, state, site, (word as integer) + 1, graphflat.argument(g, id, 5) as integer)
 
             return drop(p, id)
         end

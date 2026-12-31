@@ -9,9 +9,8 @@ arguments' expressions are replaced by it once, before the call is described,
 and a skipped slot is a `nil` literal of its own. A plucked argument
 (`{x, y} = position`) is the field read main emits, `position.x`.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local T = require("nupp.compiler.types")
+import nupp.compiler.syntax.cst
+import nupp.compiler.types
 
 --- Replaces a call's named and plucked arguments with the positional list the checker
 --- bound them to, answering the `nil` literals it made for skipped slots, or
@@ -44,7 +43,7 @@ export function normalize(call: any): {any}?
         if lowered.generatedKind == "expr" then
             exprs[index] = lowered.expr
         elseif lowered.generatedKind == "nil" then
-            local skipped = {kind = "nilExpr", token = token, inferredType = T.nil_, token}
+            local skipped = {kind = "nilExpr", token = token, inferredType = types.nil_, token}
             exprs[index] = skipped
             made[#made + 1] = skipped
         elseif lowered.generatedKind == "field" and lowered.source and type(lowered.name) == "string" then

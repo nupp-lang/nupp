@@ -6,8 +6,8 @@
 -- A fact speaks of storage rather than of objects. A value stored into a parameter
 -- lives where that parameter does from then on, so a caller joins the two before it
 -- reads the remaining facts.
-local cst = require("nupp.compiler.syntax.cst")
-local T = require("nupp.compiler.types")
+import nupp.compiler.syntax.cst
+import nupp.compiler.types
 
 --- The most parameters a function can have and still get facts.
 export const MAX_PARAMS: integer = 30
@@ -288,7 +288,7 @@ end
 -- The kind of declaration a value is typed by, or nil for a structural type.
 local function declaredKind(value: any): string?
     local t = value and value.inferredType
-    local raw: any = t and T.unwrapOwnership(t)
+    local raw: any = t and types.unwrapOwnership(t)
     if raw and raw.tag == "const" then
         raw = raw.inner
     end

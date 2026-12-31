@@ -2,6 +2,7 @@
 -- gets every argument as C sends it, and its result comes back, by the convention of
 -- the platform this runs on. Clang also builds the functions to Windows' own, so
 -- that one runs on any arm64 machine.
+import nupp.compiler.backend.backend.{Options}
 
 local suite: any = (require as any)("assert").suite
 -- The backend's modules come from the compiler running this, which holds them
@@ -13,7 +14,6 @@ local backends: any = loader("nupp.compiler.backend.list")
 local reader: any = loader("nupp.compiler.backend.reader")
 local targetlayout: any = loader("nupp.compiler.targetlayout")
 local transport: any = loader("nupp.core.transportbundle")
-const {type Options} = require("nupp.compiler.backend.backend")
 
 const FIXTURE = "tests/nupp/compiler/backend/fixtures/foreigncalls.c"
 const WORD = 8

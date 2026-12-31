@@ -1,5 +1,7 @@
 -- The bundled standard surfaces: the random generator, pure libraries,
 -- bitsets, keysets, open files, buffers and UTF-8.
+import tests.helpers.stdlibcheck
+
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 local byteapi: any = loader("bytes")
@@ -7,7 +9,6 @@ local testAssert = require("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
-local stdlibcheck = require("tests.helpers.stdlibcheck")
 local diagsOf = stdlibcheck.diagsOf
 local assertClean = stdlibcheck.assertClean
 local runClean = stdlibcheck.runClean
@@ -587,7 +588,7 @@ local UTF8_SHAPES: any = {
 }
 
 function M.jsonEncodingRefusesEveryMalformedUtf8Shape(): nil
-    local json = loader("nupp.codec.json.aot")
+    local json = loader("nupp.runtime.provider.portablejson")
     for _, case in ipairs(UTF8_SHAPES) do
         local value, valid = case[1], case[2]
         local what = case[3] or ("%q"):format(value)
@@ -628,7 +629,7 @@ function M.utf8ValidationCoversEveryShape(): nil
 end
 
 function M.portableJsonAndUriRejectTheSameMalformedUtf8(): nil
-    local json = loader("nupp.runtime.provider.lunajson")
+    local json = loader("nupp.runtime.provider.portablejson")
     local uri = loader("nupp.io.uri.whatwg")
     for _, case in ipairs(UTF8_SHAPES) do
         local value, valid = case[1], case[2]

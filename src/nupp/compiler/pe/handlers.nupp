@@ -18,17 +18,16 @@ adds only what evaluation knows and the lowering does not: the opcode byte,
 other modules' number constants and field offsets, a word choice on a known
 condition, and the handler's transfers.
 ]]
-
-const {type Module} = require("nupp.compiler.pe.coreform")
-local builder = require("nupp.compiler.pe.builder")
-local coreform = require("nupp.compiler.pe.coreform")
-local evaluate = require("nupp.compiler.pe.evaluate")
-local units = require("nupp.compiler.pe.units")
-local nativegraph = require("nupp.compiler.vm.nativegraph")
-local nativelayout = require("nupp.compiler.vm.nativelayout")
-local service = require("nupp.compiler.vm.nativeservice")
-local corebytecode = require("nupp.compiler.vm.corebytecode")
-local metatable = require("nupp.internal.metatable")
+import nupp.compiler.pe.builder
+import nupp.compiler.pe.coreform
+import nupp.compiler.pe.evaluate
+import nupp.compiler.pe.units
+import nupp.compiler.vm.nativegraph
+import nupp.compiler.vm.nativelayout
+import nupp.compiler.vm.corebytecode
+import nupp.internal.metatable
+import nupp.compiler.vm.nativeservice
+import nupp.compiler.pe.coreform.{Module}
 
 const INTRINSICS = "nupp.runtime.vm.intrinsics"
 const PROGRAM = "nupp.runtime.vm.program"
@@ -193,13 +192,13 @@ export function derive(m: Module, opcode: integer, runtime: Runtime, stepModule:
         owners[name] = fn
     end
     owners.step = stepOwner
-    local closure = service.closure(runtime.catalog)
+    local closure = nativeservice.closure(runtime.catalog)
     local item = closure.owners[stepOwner]
     local known = units.constants(runtime.session, m)
 
     -- One evaluation, loading the service scope at entry when `scoped`.
     local function run(scoped: boolean): (any, any)
-        local options = service.options(runtime.catalog, stepOwner)
+        local options = nativeservice.options(runtime.catalog, stepOwner)
         local g = nativegraph.initialize(stepOwner, options)
         g.source = {path = stepOwner.scope.path, module = stepOwner.scope.name, name = stepOwner.name}
         local d: any = {g = g, options = options, owners = owners, opcode = opcode, constants = known}
@@ -230,7 +229,7 @@ export function derive(m: Module, opcode: integer, runtime: Runtime, stepModule:
                     ctx.bind = function(_: any, value: integer): nil
                         d.scope = value
                     end
-                    service.entryBindings(ctx, stepOwner.node)
+                    nativeservice.entryBindings(ctx, stepOwner.node)
                 end
             end,
             finish = function(done: any): nil

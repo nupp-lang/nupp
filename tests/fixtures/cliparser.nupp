@@ -1,33 +1,31 @@
-const terminal = require("io.cli")
-
-local cliModule = require("io.cli")
+import io.cli
 
 -- Runtime-facing aliases are retired, while the real token values stay canonical.
-assert((cliModule as any).shortOption == nil)
-assert((cliModule as any).longOption == nil)
-assert((cliModule as any).optionalAttached == nil)
-assert((cliModule as any).attachedOnly == nil)
-assert(cliModule.shortoption == "shortoption" and cliModule.longoption == "longoption")
+assert((cli as any).shortOption == nil)
+assert((cli as any).longOption == nil)
+assert((cli as any).optionalAttached == nil)
+assert((cli as any).attachedOnly == nil)
+assert(cli.shortoption == "shortoption" and cli.longoption == "longoption")
 
 local function assertRaises(body: function(): nil): nil
     local ok = pcall(body)
     assert(not ok)
 end
 
-local parser = cliModule.optparser({"-v", "--output=result.txt", "main.nupp", "--", "--literal"}, {
-    arity = {v = cliModule.none, output = cliModule.required},
+local parser = cli.optparser({"-v", "--output=result.txt", "main.nupp", "--", "--literal"}, {
+    arity = {v = cli.none, output = cli.required},
 })
 assertRaises(function(): nil
     parser:kind()
 end)
 local first = assert(parser:next())
-assert(first == cliModule.shortoption and parser:kind() == first)
+assert(first == cli.shortoption and parser:kind() == first)
 assert(parser:key() == "v" and parser:index() == 1)
 local second = assert(parser:next())
-assert(second == cliModule.longoption and parser:key() == "output")
+assert(second == cli.longoption and parser:key() == "output")
 assert(parser:value() == "result.txt" and parser:attached())
 local third = assert(parser:next())
-assert(third == cliModule.argument and parser:raw() == "main.nupp")
+assert(third == cli.argument and parser:raw() == "main.nupp")
 assertRaises(function(): nil
     parser:key()
 end)
@@ -41,9 +39,9 @@ assertRaises(function(): nil
     parser:pattern()
 end)
 local fourth = assert(parser:next())
-assert(fourth == cliModule.terminator and parser:raw() == "--")
+assert(fourth == cli.terminator and parser:raw() == "--")
 local fifth = assert(parser:next())
-assert(fifth == cliModule.argument and parser:raw() == "--literal")
+assert(fifth == cli.argument and parser:raw() == "--literal")
 local finished = parser:next()
 assert(finished == nil)
 assertRaises(function(): nil
@@ -52,26 +50,26 @@ end)
 assert(parser:original()[1] == "-v")
 assert(#parser:remaining() == 0)
 
-local hiddenTerminator = cliModule.optparser({"first", "--", "--second"}, {exposeterminator = false})
-assert(hiddenTerminator:next() == cliModule.argument and hiddenTerminator:raw() == "first")
-assert(hiddenTerminator:next() == cliModule.argument and hiddenTerminator:raw() == "--second")
+local hiddenTerminator = cli.optparser({"first", "--", "--second"}, {exposeterminator = false})
+assert(hiddenTerminator:next() == cli.argument and hiddenTerminator:raw() == "first")
+assert(hiddenTerminator:next() == cli.argument and hiddenTerminator:raw() == "--second")
 
 local iterated = {}
-for kind, current in cliModule.getopt({"--flag", "value"}) do
+for kind, current in cli.getopt({"--flag", "value"}) do
     assert(kind == assert(current):kind())
     iterated[#iterated + 1] = assert(current):raw()
 end
 assert(#iterated == 2 and iterated[2] == "value")
 
-local values = cliModule.optparser({"--unknown", "file", "--output", "next"}, {arity = {output = cliModule.required},})
+local values = cli.optparser({"--unknown", "file", "--output", "next"}, {arity = {output = cli.required},})
 local unknown = assert(values:next())
-assert(unknown == cliModule.longoption and values:key() == "unknown" and values:value() == nil)
-assert(values:next() == cliModule.argument and values:raw() == "file")
+assert(unknown == cli.longoption and values:key() == "unknown" and values:value() == nil)
+assert(values:next() == cli.argument and values:raw() == "file")
 local output = assert(values:next())
-assert(output == cliModule.longoption and values:key() == "output")
+assert(output == cli.longoption and values:key() == "output")
 assert(values:value() == "next" and not values:attached())
 
-local missing = cliModule.optparser({"--output"}, {arity = {output = cliModule.required}})
+local missing = cli.optparser({"--output"}, {arity = {output = cli.required}})
 local missingToken, problem = missing:next()
 assert(missingToken == nil)
 assert(problem ~= nil and problem.kind == "missingvalue")
@@ -80,29 +78,29 @@ assertRaises(function(): nil
     missing:raw()
 end)
 
-local iterMissing = cliModule.getopt({"--output"}, {arity = {output = cliModule.required}})
+local iterMissing = cli.getopt({"--output"}, {arity = {output = cli.required}})
 assertRaises(function(): nil
     iterMissing()
 end)
 
-local attached = cliModule.optparser({"-Zno-opt"}, {arity = {["Zno-opt"] = cliModule.attachedonly}})
+local attached = cli.optparser({"-Zno-opt"}, {arity = {["Zno-opt"] = cli.attachedonly}})
 local attachedToken, attachedProblem = attached:next()
 assert(attachedToken == nil)
 assert(attachedProblem ~= nil and attachedProblem.kind == "needsattachedvalue")
 
-local stopped = cliModule.optparser({"-O2", "program.nupp", "--flag"}, {
+local stopped = cli.optparser({"-O2", "program.nupp", "--flag"}, {
     patterns = {{pattern = "^%-O(%d)$", key = "O"}},
     stopatfirstargument = true,
 })
 local level = assert(stopped:next())
-assert(level == cliModule.shortoption and stopped:key() == "O" and stopped:value() == "2")
+assert(level == cli.shortoption and stopped:key() == "O" and stopped:value() == "2")
 assert(stopped:pattern())
-assert(stopped:next() == cliModule.argument and stopped:raw() == "program.nupp")
+assert(stopped:next() == cli.argument and stopped:raw() == "program.nupp")
 local literal = assert(stopped:next())
-assert(literal == cliModule.argument and stopped:raw() == "--flag")
+assert(literal == cli.argument and stopped:raw() == "--flag")
 
 --- Options accepted by a checked command.
-@derive(cliModule.arguments)
+@derive(cli.arguments)
 local record CheckArgs
     --- Show each file as it is checked.
     @cli(short = "v")
@@ -134,7 +132,7 @@ assert(checked ~= nil, checkProblem and checkProblem.message)
 assert(checked.verbose and checked.format == "json" and checked.jobs == 3 and checked.enabled)
 assert(#checked.files == 2 and checked.files[2] == "b.nupp")
 
-local same, sameProblem = cliModule.parse(CheckArgs, {"--format=text", "main.nupp"})
+local same, sameProblem = cli.parse(CheckArgs, {"--format=text", "main.nupp"})
 assert(same ~= nil, sameProblem and sameProblem.message)
 assert(not same.verbose and same.format == "text" and same.jobs == nil)
 assert(#same.files == 1 and same.files[1] == "main.nupp")
@@ -142,33 +140,34 @@ local aliased = assert(CheckArgs.fromcli({"--json", "--disable"}))
 assert(aliased.format == "json" and not aliased.enabled)
 local numeric = assert(CheckArgs.fromcli({"--ratio", "1.25"}))
 assert(numeric.ratio == 1.25)
-local cachedSchema = assert(cliModule.schema(CheckArgs))
+local cachedSchema = assert(cli.schema(CheckArgs))
 assert(cachedSchema.byName == nil)
 assert(CheckArgs.fromcli({}) ~= nil)
 assert(cachedSchema.byName == nil)
 
 --- Print greeting commands.
 @cli(name = "greet", group = true)
-@derive(cliModule.command)
+@derive(cli.command)
 local record Greet
 end
 
-local record Names is cliModule.Completer
-    function complete(self, request: cliModule.CompletionRequest): {cliModule.CompletionCandidate}
-        assert(request.field == "name" and request.commandpath[1] == "hello")
-        assert((request as any)["wordIndex"] == nil)
-        assert((request as any)["commandPath"] == nil)
-        assert(request.cwd == "." and request.environment.mode == "test")
+local record Names is cli.Completer
+end
 
-        return {cliModule.CompletionCandidate(value = request.prefix .. "Ada")}
-    end
+function Names.complete(self, request: cli.CompletionRequest): {cli.CompletionCandidate}
+    assert(request.field == "name" and request.commandpath[1] == "hello")
+    assert((request as any)["wordIndex"] == nil)
+    assert((request as any)["commandPath"] == nil)
+    assert(request.cwd == "." and request.environment.mode == "test")
+
+    return {cli.CompletionCandidate(value = request.prefix .. "Ada")}
 end
 
 --- Print one greeting.
 ---
 --- The command has no separately configured help text.
 @cli(name = "hello", aliases = {"hi"})
-@derive(cliModule.command)
+@derive(cli.command)
 local record Hello
     --- Greeting representation.
     mode: "text" | "json" = "text"
@@ -176,10 +175,10 @@ local record Hello
     --- Person to greet.
     @cli(positional = "NAME", complete = Names)
     name: string
+end
 
-    function run(self): integer
-        return self.name == "Ada" and 7 or 1
-    end
+function Hello.run(self): integer
+    return self.name == "Ada" and 7 or 1
 end
 
 assert(Hello.cliname() == "hello")
@@ -188,16 +187,16 @@ assert((Hello as any).cliAliases == nil)
 assert((Hello as any).cliSummary == nil)
 assert(Hello.clialiases()[1] == "hi")
 assert(Hello.clisummary() == "Print one greeting.")
-assert(assert(cliModule.descriptor(Hello)).completers[2] == Names)
+assert(assert(cli.descriptor(Hello)).completers[2] == Names)
 local greeting, greetingProblem = Hello.fromcli({"Ada"})
 assert(greeting ~= nil, greetingProblem and greetingProblem.message)
 assert(greeting:run() == 7)
 
-function Greet.subcommands(): {cliModule.CommandType}
+function Greet.subcommands(): {cli.CommandType}
     return {Hello}
 end
 
-local app = cliModule.application(Greet, {name = "greeter", version = "1.0.0"})
+local app = cli.application(Greet, {name = "greeter", version = "1.0.0"})
 local invocation, invocationProblem = app:resolve({"hi", "Ada"})
 assert(invocation ~= nil, invocationProblem and invocationProblem.message)
 assert(invocation.commandtype == Hello and invocation.options.name == "Ada")
@@ -244,7 +243,7 @@ assert(app:completion("bash"):match("__complete bash"))
 assert(app:completion("zsh"):match("#compdef greeter"))
 assert(app:completion("fish"):match("complete %-c greeter"))
 
-local hello = cliModule.application(Hello, {name = "hello"})
+local hello = cli.application(Hello, {name = "hello"})
 local afterTerminator = app:complete({
     argv = {"hello", "--", "--m"},
     wordindex = 3,
@@ -268,7 +267,7 @@ assert(duplicate ~= nil and duplicate.kind == "duplicateOption")
 local _, unknownOption = CheckArgs.fromcli({"--unknown"})
 assert(unknownOption ~= nil and unknownOption.kind == "unknownOption")
 
-@derive(cliModule.arguments)
+@derive(cli.arguments)
 local record PatternArgs
     --- Optimization level.
     @cli(name = "O", long = false, pattern = "^%-O([0-2])$", display = "-O0, -O1, -O2", choices = {"0", "1", "2"})
@@ -280,7 +279,7 @@ local _, syntheticPatternName = PatternArgs.fromcli({"--O", "2"})
 assert(syntheticPatternName ~= nil and syntheticPatternName.kind == "unknownOption")
 
 @cli(preserveunknown = true)
-@derive(cliModule.arguments)
+@derive(cli.arguments)
 local record Forwarded
     --- Optional attached profiling interval.
     @cli(arity = "optionalattached", constant = "")
@@ -298,7 +297,7 @@ assert(forwarded.arguments[1] == "--other" and forwarded.arguments[3] == "suite"
 local bareProfile = assert(Forwarded.fromcli({"--profile"}))
 assert(bareProfile.profile == "")
 
-@derive(cliModule.arguments)
+@derive(cli.arguments)
 local record Sets
     --- Tags to enable.
     tags: {[string]: boolean} = {}
@@ -307,7 +306,7 @@ end
 local tags = assert(Sets.fromcli({"--tags", "fast", "--tags", "portable", "--tags", "fast"}))
 assert(tags.tags.fast and tags.tags.portable)
 
-@derive(cliModule.arguments)
+@derive(cli.arguments)
 local record OptionalChoices
     --- Optional execution mode.
     @cli(positional = "MODE", choices = {"fast", "thorough"})
@@ -327,14 +326,14 @@ assert(choicesSkipped.mode == nil and choicesSkipped.format == nil and choicesSk
 local secondChoice = assert(OptionalChoices.fromcli({"json", "main.nupp"}))
 assert(secondChoice.mode == nil and secondChoice.format == "json" and secondChoice.file == "main.nupp")
 
-terminal.withcolormode("always", function()
-    local style = terminal.style(io.stdout)
-    assert(terminal.colorenabled(io.stdout))
+cli.withcolormode("always", function()
+    local style = cli.style(io.stdout)
+    assert(cli.colorenabled(io.stdout))
     assert(style.red("problem") == "\27[1;31mproblem\27[0m")
 end)
-terminal.withcolormode("never", function()
-    local style = terminal.style(io.stdout)
-    assert(not terminal.colorenabled(io.stdout))
+cli.withcolormode("never", function()
+    local style = cli.style(io.stdout)
+    assert(not cli.colorenabled(io.stdout))
     assert(style.red("problem") == "problem" and style.strong("heading") == "heading")
 end)
 

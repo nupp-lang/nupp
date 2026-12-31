@@ -1,4 +1,4 @@
-const hostcalls = require("nupp.runtime.hostcalls")
+import nupp.runtime.hostcalls
 
 const path = (os.getenv("NUPP_GUEST_TEMP") or "/tmp") .. "/catalog-chunk-value-source.chunk"
 local file = assert(io.open(path, "rb"))

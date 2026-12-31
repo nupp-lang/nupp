@@ -1,6 +1,7 @@
 -- A task scope's failure keeps the primary failure and every sibling's
 -- cleanup failure, each with its identity and position.
-local test = require("assert")
+import assert
+
 local loader: any = require
 loader("nupp.runtime.standardcoroutine")
 local tasks: any = loader("coroutine")
@@ -9,7 +10,7 @@ local M = {}
 
 local function raises(body: function(): nil): any
     local ok, problem = pcall(body)
-    test.eq(ok, false, "expected a failure")
+    assert.eq(ok, false, "expected a failure")
 
     return problem
 end
@@ -33,13 +34,13 @@ local function failWithCleanupErrors(scope: any, primary: any, first: any, secon
 end
 
 local function assertCleanupErrors(problem: any, primary: any, first: any, second: any): nil
-    test.eq(problem.primary, primary, "the original failure keeps its identity")
-    test.eq(#problem.suppressed, 2, "both sibling failures survive")
+    assert.eq(problem.primary, primary, "the original failure keeps its identity")
+    assert.eq(#problem.suppressed, 2, "both sibling failures survive")
     local seen: any = {}
     for _, failure in ipairs(problem.suppressed) do
         seen[failure] = true
     end
-    test.truthy(seen[first] and seen[second], "the cleanup failures keep their identities")
+    assert.truthy(seen[first] and seen[second], "the cleanup failures keep their identities")
 end
 
 local function whole(count: int64): int64
@@ -54,33 +55,33 @@ function M.aBodyThatRefusesItsFirstArgumentEndsOnlyItsCoroutine(): nil
     local body: any = whole
     local thread: any = coroutine.create(body)
     local ok, problem = coroutine.resume(thread, {})
-    test.eq(ok, false)
-    test.eq(problem, WANTS_A_NUMBER)
-    test.eq(coroutine.status(thread), "dead")
+    assert.eq(ok, false)
+    assert.eq(problem, WANTS_A_NUMBER)
+    assert.eq(coroutine.status(thread), "dead")
     local again, reason = coroutine.resume(thread, 1)
-    test.eq(again, false)
-    test.eq(reason, "cannot resume dead coroutine")
+    assert.eq(again, false)
+    assert.eq(reason, "cannot resume dead coroutine")
     local closed, ended = coroutine.close(thread)
-    test.eq(closed, false)
-    test.eq(ended, WANTS_A_NUMBER)
+    assert.eq(closed, false)
+    assert.eq(ended, WANTS_A_NUMBER)
     local fine, result = coroutine.resume(coroutine.create(body), 1)
-    test.eq(fine, true)
-    test.eq(result, 2)
+    assert.eq(fine, true)
+    assert.eq(result, 2)
 end
 
 function M.aWrappedBodyThatRefusesItsArgumentRaisesInItsCaller(): nil
     local body: any = whole
     local wrapped: any = coroutine.wrap(body)
     local ok, problem = pcall(wrapped, {})
-    test.eq(ok, false)
-    test.eq(problem, WANTS_A_NUMBER)
+    assert.eq(ok, false)
+    assert.eq(problem, WANTS_A_NUMBER)
     local called: any = coroutine.wrap(body)
     local raised = tostring(
         raises(function(): nil
             called({})
         end)
     )
-    test.truthy(raised:find(WANTS_A_NUMBER, 1, true) ~= nil, raised)
+    assert.truthy(raised:find(WANTS_A_NUMBER, 1, true) ~= nil, raised)
 end
 
 function M.aTaskWhoseBodyRefusesItsArgumentFailsItsScope(): nil
@@ -92,7 +93,7 @@ function M.aTaskWhoseBodyRefusesItsArgumentFailsItsScope(): nil
             end)
         end)
     )
-    test.truthy(problem:find(WANTS_A_NUMBER, 1, true) ~= nil, problem)
+    assert.truthy(problem:find(WANTS_A_NUMBER, 1, true) ~= nil, problem)
 end
 
 function M.closeRetainsEverySiblingCleanupFailure(): nil
@@ -125,8 +126,8 @@ function M.runRetainsCleanupFailureAfterADeadline(): nil
             time.sleep(5000)
         end)
     end)
-    test.truthy(tasks.iscancelled(problem.primary), "the deadline stays primary")
-    test.eq(problem.suppressed[1], cleanup, "cleanup survives deadline cancellation")
+    assert.truthy(tasks.iscancelled(problem.primary), "the deadline stays primary")
+    assert.eq(problem.suppressed[1], cleanup, "cleanup survives deadline cancellation")
 end
 
 function M.equalFailuresFromDifferentChildrenAreRetained(): nil
@@ -135,10 +136,10 @@ function M.equalFailuresFromDifferentChildrenAreRetained(): nil
     local problem = raises(function(): nil
         scope:close()
     end)
-    test.eq(problem.primary, "same failure")
-    test.eq(problem.suppressedCount, 2)
-    test.eq(problem.suppressed[1], "same failure")
-    test.eq(problem.suppressed[2], "same failure")
+    assert.eq(problem.primary, "same failure")
+    assert.eq(problem.suppressedCount, 2)
+    assert.eq(problem.suppressed[1], "same failure")
+    assert.eq(problem.suppressed[2], "same failure")
 end
 
 -- base-passes: moved from `taskfailuretest.lua`, with this suite's helpers.
@@ -148,8 +149,8 @@ function M.nilCleanupFailuresKeepTheirPosition(): nil
     local problem = raises(function(): nil
         scope:close()
     end)
-    test.eq(problem.primary, "primary")
-    test.eq(problem.suppressedCount, 2)
+    assert.eq(problem.primary, "primary")
+    assert.eq(problem.suppressedCount, 2)
     local nils, lasts = 0, 0
     for index = 1, problem.suppressedCount do
         if problem.suppressed[index] == nil then
@@ -159,9 +160,9 @@ function M.nilCleanupFailuresKeepTheirPosition(): nil
             lasts += 1
         end
     end
-    test.eq(nils, 1)
-    test.eq(lasts, 1)
-    test.contains(tostring(problem), "cleanup: nil")
+    assert.eq(nils, 1)
+    assert.eq(lasts, 1)
+    assert.contains(tostring(problem), "cleanup: nil")
 end
 
 return M

@@ -1,4 +1,4 @@
-local coretexts = require("nupp.compiler.vm.coretexts")
+import nupp.compiler.vm.coretexts
 
 -- The widest line the formatter keeps whole.
 local WIDTH = 120

@@ -1,40 +1,39 @@
-local byteapi = require("bytes")
+import bytes
+import serde.json
+import serde
+import serde.document
+import example.richmodel
 
-local __serdeJson = require("serde.json")
-local core = require("serde")
-local documents = require("serde.document")
-local codec = require("serde.json")
-local model = require("example.richmodel")
-
-local binding = documents.adapter():contents()
-local profile = model.policy(true)
-local profileJson = codec.codec(profile)
-local buffer = byteapi.Buffer.create()
+local binding = document.adapter():contents()
+local profile = richmodel.policy(true)
+local profileJson = json.codec(profile)
+local buffer = bytes.Buffer.create()
 buffer:put("prefix:")
-profileJson:encodeinto(binding, documents.string("ok"), buffer)
+profileJson:encodeinto(binding, document.string("ok"), buffer)
 assert(buffer:tostring() == "prefix:\"ok\"")
-local record Unsupported is core.Atom
+local record Unsupported is serde.Atom
     @readonly family: table
-    function snapshot(borrows self): core.Atom
-        return Unsupported(family = self.family)
-    end
 end
-local value = documents.list({documents.string("already written"), documents.atom(Unsupported(family = {}))})
+
+function Unsupported.snapshot(borrows self): serde.Atom
+    return Unsupported(family = self.family)
+end
+
+local value = document.list({document.string("already written"), document.atom(Unsupported(family = {}))})
 
 assert(not pcall(profileJson.encodeinto, profileJson, binding, value, buffer))
 assert(buffer:tostring() == "prefix:\"ok\"")
-profileJson:encodeinto(binding, documents.null(), buffer)
+profileJson:encodeinto(binding, document.null(), buffer)
 assert(buffer:tostring() == "prefix:\"ok\"null")
 print("direct Buffer output rolls back partial writes and remains reusable")
 
-local syntax = require("serde.json")
-local embedded = byteapi.Buffer.create()
-local sink = syntax.Writer.of(embedded)
+local embedded = bytes.Buffer.create()
+local sink = json.Writer.of(embedded)
 sink:startobject()
 sink:key("items")
 sink:startarray()
-codec.writevalue(binding, documents.string("one"), sink)
-codec.codec():writevalue(binding, documents.null(), sink)
+json.writevalue(binding, document.string("one"), sink)
+json.codec():writevalue(binding, document.null(), sink)
 sink:endarray()
 sink:endobject()
 sink:close()

@@ -1,14 +1,14 @@
 -- Untraced objects on the owned backend (nupp.runtime.vm.chunkmap): strings and raw
 -- storage that a collection marks, keeps, ages and frees without touching them. Each
 -- fixture answers how many of its checks failed.
-const native = require("nupp.runtime.vm.intrinsics")
-const arena = require("nupp.runtime.vm.arena")
-const chunkmap = require("nupp.runtime.vm.chunkmap")
-const collector = require("nupp.runtime.vm.collector")
-const corestorage = require("nupp.runtime.core.corestorage")
-const heap = require("nupp.runtime.vm.heap")
-const tables = require("nupp.runtime.core.coretables")
-const values = require("nupp.runtime.vm.values")
+import nupp.runtime.vm.arena
+import nupp.runtime.vm.chunkmap
+import nupp.runtime.vm.collector
+import nupp.runtime.core.corestorage
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.values
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.coretables
 
 const ARENA_BYTES: uint64 = 268435456
 
@@ -54,14 +54,14 @@ end
 
 -- An array's list of `length` numbers, which it keeps side by side.
 local function numbers(h: heap.Heap*, length: uint64): uint64
-    local list = tables.createpacked(h, corestorage.INT64, length)
+    local list = coretables.createpacked(h, corestorage.INT64, length)
     local i: uint64 = 1ULL
     while i <= length do
-        tables.set(h, list, values.TAG_INTEGER | i, values.TAG_INTEGER | i)
+        coretables.set(h, list, values.TAG_INTEGER | i, values.TAG_INTEGER | i)
         i = i + 1ULL
     end
 
-    return heap.objectValue(@unsafe native.pointer(list) as heap.Header*)
+    return heap.objectValue(@unsafe intrinsics.pointer(list) as heap.Header*)
 end
 
 -- A closure of `slots` leaves in the root slot at `root`: its address, since a function
@@ -71,26 +71,26 @@ local function held(h: heap.Heap*, root: uint64, slots: uint64): uint64
         local parent = collector.allocate(h, heap.KIND_CLOSURE, slots * 8ULL)
         local i: uint64 = 0ULL
         while i < slots do
-            native.store64(native.pointer(parent.auxPtr), native.index(i * 8ULL), values.NIL)
+            intrinsics.store64(intrinsics.pointer(parent.auxPtr), intrinsics.index(i * 8ULL), values.NIL)
             i = i + 1ULL
         end
         parent.auxLen = slots
         collector.initialized(h, parent)
-        native.store64(native.pointer(root), 0, heap.objectValue(parent))
+        intrinsics.store64(intrinsics.pointer(root), 0, heap.objectValue(parent))
         i = 0ULL
         while i < slots do
             local child = leaf(h, i)
             collector.barrier(h, parent, child)
-            native.store64(native.pointer(parent.auxPtr), native.index(i * 8ULL), child)
+            intrinsics.store64(intrinsics.pointer(parent.auxPtr), intrinsics.index(i * 8ULL), child)
             i = i + 1ULL
         end
 
-        return native.address(parent as voidptr)
+        return intrinsics.address(parent as voidptr)
     end
 end
 
 local function childAt(parent: heap.Header*, i: uint64): uint64
-    return @unsafe native.load64(native.pointer(parent.auxPtr), native.index(i * 8ULL))
+    return @unsafe intrinsics.load64(intrinsics.pointer(parent.auxPtr), intrinsics.index(i * 8ULL))
 end
 
 -- One registered root slot.
@@ -100,10 +100,10 @@ local function root(borrows a: arena.Arena*, h: heap.Heap*): uint64
         if raw == nil then
             error("untraced units: no root slot")
         end
-        native.store64(raw, 0, values.NIL)
-        collector.register(h, native.address(raw), 1ULL)
+        intrinsics.store64(raw, 0, values.NIL)
+        collector.register(h, intrinsics.address(raw), 1ULL)
 
-        return native.address(raw)
+        return intrinsics.address(raw)
     end
 end
 
@@ -112,15 +112,17 @@ local function measured(borrows a: arena.Arena*, h: heap.Heap*): uint64
     @unsafe do
         local block = arena.alloc(
             a,
-            native.sizeOf<heap.AllocationMetrics>() + heap.OBJECT_KIND_COUNT * native.sizeOf<heap.AllocationKind>(),
-            native.alignmentOf<heap.AllocationMetrics>()
+            intrinsics.sizeOf<
+                heap.AllocationMetrics
+            >() + heap.OBJECT_KIND_COUNT * intrinsics.sizeOf<heap.AllocationKind>(),
+            intrinsics.alignmentOf<heap.AllocationMetrics>()
         )
         if block == nil then
             error("untraced units: no metrics")
         end
         h.allocationMetrics = block as heap.AllocationMetrics*
 
-        return native.address(block)
+        return intrinsics.address(block)
     end
 end
 
@@ -134,9 +136,9 @@ export function unread(count: uint64): uint64
         @unsafe do
             local h = heap.create(a)
             h.automatic = false
-            local metrics = native.pointer(measured(a, h)) as heap.AllocationMetrics*
+            local metrics = intrinsics.pointer(measured(a, h)) as heap.AllocationMetrics*
             local slot = root(a, h)
-            local parent = native.pointer(held(h, slot, count)) as heap.Header*
+            local parent = intrinsics.pointer(held(h, slot, count)) as heap.Header*
             collector.markAll(h)
             wrong = miss(metrics.headerVisits <= FEW_HEADERS and metrics.untraced == count)
             collector.sweepAll(h)
@@ -147,7 +149,7 @@ export function unread(count: uint64): uint64
                 i = i + 1ULL
             end
             wrong = wrong + collector.checkOracle(h, true)
-            native.store64(native.pointer(slot), 0, values.NIL)
+            intrinsics.store64(intrinsics.pointer(slot), 0, values.NIL)
             collector.fullCycle(h)
             wrong = wrong + miss(h.liveCount == 0ULL and h.stats.freed == count + 1ULL)
             local chunks = h.stats.chunks
@@ -170,21 +172,21 @@ export function unreadElements(count: uint64, length: uint64): uint64
         @unsafe do
             local h = heap.create(a)
             h.automatic = false
-            local metrics = native.pointer(measured(a, h)) as heap.AllocationMetrics*
+            local metrics = intrinsics.pointer(measured(a, h)) as heap.AllocationMetrics*
             local slot = root(a, h)
-            local parent = native.pointer(held(h, slot, count)) as heap.Header*
+            local parent = intrinsics.pointer(held(h, slot, count)) as heap.Header*
             local i: uint64 = 0ULL
             while i < count do
                 local list = numbers(h, length)
                 collector.barrier(h, parent, list)
-                native.store64(native.pointer(parent.auxPtr), native.index(i * 8ULL), list)
+                intrinsics.store64(intrinsics.pointer(parent.auxPtr), intrinsics.index(i * 8ULL), list)
                 i = i + 1ULL
             end
             collector.fullCycle(h)
             metrics.childVisits = 0ULL
             collector.fullCycle(h)
             wrong = miss(metrics.childVisits == count) + miss(h.liveCount == count + 1ULL)
-            wrong = wrong + miss(tables.length(childAt(parent, count - 1ULL) & values.PAYLOAD) == length)
+            wrong = wrong + miss(coretables.length(childAt(parent, count - 1ULL) & values.PAYLOAD) == length)
             heap.destroy(h)
         end
     end
@@ -203,7 +205,7 @@ export function aged(count: uint64): uint64
             h.automatic = false
             h.generational = collector.GENERATIONAL
             local slot = root(a, h)
-            local parent = native.pointer(held(h, slot, count)) as heap.Header*
+            local parent = intrinsics.pointer(held(h, slot, count)) as heap.Header*
             local i: uint64 = 0ULL
             while i < count do
                 leaf(h, i)
@@ -223,11 +225,11 @@ export function aged(count: uint64): uint64
             -- A young one an old parent takes lives through the next.
             local late = leaf(h, 0ULL)
             collector.barrier(h, parent, late)
-            native.store64(native.pointer(parent.auxPtr), 0, late)
+            intrinsics.store64(intrinsics.pointer(parent.auxPtr), 0, late)
             collector.minorcycle(h)
             wrong = wrong + miss(heap.isLiveSlot(h, late & values.PAYLOAD))
             wrong = wrong + collector.checkOracle(h, false)
-            native.store64(native.pointer(slot), 0, values.NIL)
+            intrinsics.store64(intrinsics.pointer(slot), 0, values.NIL)
             collector.fullCycle(h)
             wrong = wrong + miss(h.liveCount == 0ULL)
             heap.destroy(h)
@@ -247,13 +249,13 @@ export function stepped(count: uint64, budget: uint64): uint64
             local h = heap.create(a)
             h.automatic = false
             local slot = root(a, h)
-            local parent = native.pointer(held(h, slot, count)) as heap.Header*
+            local parent = intrinsics.pointer(held(h, slot, count)) as heap.Header*
             collector.startCycle(h)
             local i: uint64 = 0ULL
             while h.phase ~= heap.PHASE_IDLE do
                 local child = leaf(h, i)
                 collector.barrier(h, parent, child)
-                native.store64(native.pointer(parent.auxPtr), native.index((i % count) * 8ULL), child)
+                intrinsics.store64(intrinsics.pointer(parent.auxPtr), intrinsics.index((i % count) * 8ULL), child)
                 collector.step(h, budget)
                 i = i + 1ULL
             end
@@ -264,7 +266,7 @@ export function stepped(count: uint64, budget: uint64): uint64
             end
             collector.fullCycle(h)
             wrong = wrong + miss(h.liveCount == count + 1ULL) + collector.checkOracle(h, true)
-            native.store64(native.pointer(slot), 0, values.NIL)
+            intrinsics.store64(intrinsics.pointer(slot), 0, values.NIL)
             collector.fullCycle(h)
             wrong = wrong + miss(h.liveCount == 0ULL)
             heap.destroy(h)

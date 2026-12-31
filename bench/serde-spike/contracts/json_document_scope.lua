@@ -3,15 +3,15 @@ local documents = require("nupp.serde.internal.document")
 local core = require("nupp.serde.internal.value")
 local contexts = require("nupp.serde.internal.context")
 local key = require("types").Key()
-local builder = contexts.builder({}, {})
+local builder = contexts.contextbuilder({}, {})
 builder:set(key, "schema context")
 local parent = builder:freeze()
-local value = json.decodedocument(documents.documentAdapter(), '{"child":[null,18446744073709551615]}', parent)
+local value = json.decodedocument(documents.adapter(), '{"child":[null,18446744073709551615]}', parent)
 local child = assert(value:get("child"))
 assert(value:context():get(key) == "schema context")
 assert(child:at(2):context():get(key) == "schema context")
 assert(child:at(2):numbertoken() == "18446744073709551615")
-assert(json.encodedocument(documents.documentAdapter(), value) == '{"child":[null,18446744073709551615]}')
+assert(json.encodedocument(documents.adapter(), value) == '{"child":[null,18446744073709551615]}')
 
 local result, retained = {}, nil
 local disposed = 0

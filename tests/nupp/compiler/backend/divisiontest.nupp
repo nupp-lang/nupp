@@ -1,10 +1,9 @@
 -- Division by a constant without a divide instruction
 -- (nupp.compiler.backend.division): what the operations it writes give, worked out
 -- here, is what the division gives.
-
-const division = require("nupp.compiler.backend.division")
-const ir = require("nupp.compiler.backend.ir")
-const literal = require("nupp.compiler.backend.literal")
+import nupp.compiler.backend.division
+import nupp.compiler.backend.ir
+import nupp.compiler.backend.literal
 
 local function lessUnsigned(a: integer, b: integer): boolean
     return a ~ math.mininteger < b ~ math.mininteger

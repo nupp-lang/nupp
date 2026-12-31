@@ -7,11 +7,10 @@ answers read: the answers about a file, while the file is in the project, and wh
 last check of a module that parsed needs. That check fills the module's declarations,
 which anything in the project can still name while the file does not parse.
 ]]
-
-local claims = require("nupp.compiler.project.claims")
-local handedout = require("nupp.compiler.project.handedout")
-local query = require("nupp.compiler.project.query")
-local revisions = require("nupp.compiler.types.revisions")
+import nupp.compiler.project.claims
+import nupp.compiler.project.handedout
+import nupp.compiler.project.query
+import nupp.compiler.types.revisions
 
 -- Answers about one file, named by its path.
 const OF_FILE: {

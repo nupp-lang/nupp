@@ -7,8 +7,7 @@ Every pass goes over the function's columns, which hold many operations and few 
 for a pass to look at. Only a jump and a branch have edges, and each is the last
 instruction of its block, so what follows edges looks at blocks alone.
 ]]
-
-const ir = require("nupp.compiler.backend.ir")
+import nupp.compiler.backend.ir
 
 const ICONST = ir.OP_ICONST
 const IADD, ISUB, IMUL = ir.OP_IADD, ir.OP_ISUB, ir.OP_IMUL

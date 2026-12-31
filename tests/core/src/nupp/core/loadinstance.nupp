@@ -1,4 +1,4 @@
-const clock = require("nupp.runtime.clockcalls")
+import nupp.runtime.clockcalls
 
 local count: integer = 0
 
@@ -8,5 +8,5 @@ export function bump(): integer
 end
 
 export function now(): number
-    return clock.walltime()
+    return clockcalls.walltime()
 end

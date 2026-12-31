@@ -1353,9 +1353,9 @@ export function corecallmodule(name: string?): boolean
     return name ~= nil and corecallmodules[name] ~= nil
 end
 
--- Whether a statement is a comptime helper the checker ran while compiling,
--- or the `@comptime` pragma before one: the program never sees it, as the
--- VM's lowering leaves it out.
+-- Whether a statement is one the checker alone reads, such as a comptime helper it
+-- ran while compiling or the `@comptime` pragma before one: the program never sees
+-- it, as the VM's lowering leaves it out.
 export function erased(node: any): boolean
     local kind = node.kind
     -- What annotated Lua imports from its comments, declarations and casts,
@@ -1366,6 +1366,11 @@ export function erased(node: any): boolean
     -- A name of `export a.b.{X}` that is a type alone: the checker read the type and
     -- left the `export const` written for it unchecked.
     if node.typeOnlyExport == true then
+        return true
+    end
+    -- An import of a path that only holds other modules: it has nothing to load, and
+    -- each use of its name reads the module it reaches.
+    if node.namespaceOnly == true then
         return true
     end
     if kind == "pragmaStmt" and node.name and node.name.text == "comptime" and node.stat then

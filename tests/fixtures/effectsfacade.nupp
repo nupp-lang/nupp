@@ -3,11 +3,11 @@
 -- Nothing here has a body to consult, so finalization must leave what arrived alone.
 -- Stamping these may-yield because this file cannot see their definitions would erase a
 -- fact the type already carried, which is the opposite of conservative.
-local B = require("fixtures.effects")
+import fixtures.effects
 
 local M = {}
 
-M.safe = B.safe
-M.waits = B.waits
+M.safe = effects.safe
+M.waits = effects.waits
 
 return M

@@ -11,7 +11,7 @@ Each receipt keeps:
 
 - **Workload and scope:** the leg's name, which names its lane and shard, and
   its tests.
-- **Worker count:** the `jobs` from `compose-integration-matrix.lua`, where 0
+- **Worker count:** the `jobs` from `compose-integration-matrix.nupp`, where 0
   means one per core, 4 on both runners.
 - **Timing:** the job's minutes, the suite wall time and the suite work. Suite
   work is the sum over workers.
@@ -54,7 +54,7 @@ Each receipt keeps:
 - **Memory.** A Linux leg regresses when its lowest available memory falls
   below 1,000 MB of the runner's 15,941. The lowest receipt is 2,217 MB, in
   `shared 2/4`. Runners were shut down on 8 and 9 December once four workers
-  held 15.4 of 15.9 GB, about 500 MB free (`compose-integration-matrix.lua`).
+  held 15.4 of 15.9 GB, about 500 MB free (`compose-integration-matrix.nupp`).
   1,000 MB sits between the two. No leg used swap.
 - **Worker counts.** A leg's worker count changes only with new receipts at
   the new count. The shared and shell lanes run four workers. Their memory

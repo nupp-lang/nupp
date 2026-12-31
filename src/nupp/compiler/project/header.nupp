@@ -14,10 +14,9 @@ generator, and everything they reach. Editing any of them threw away every
 header in the project and made the next command reparse all of it. Here the
 answer is the parser and this file.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local lexer = require("nupp.compiler.syntax.lexer")
-local parser = require("nupp.compiler.syntax.parser")
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.lexer
+import nupp.compiler.syntax.parser
 
 --- An exported declaration, as a file's header records it.
 export type Declaration = {
@@ -291,6 +290,41 @@ export function of(path: string, moduleName: string?, parsed: parser.ParseResult
     end
 
     dependencies(parsed.root)
+    -- Where a module's own name is taken, a file imports what holds it and writes the
+    -- rest where it uses it: `import app.internal`, then `internal.bytes.Reader`.
+    -- That names `app.internal.bytes`, which nothing else here would. Each longer path
+    -- may be a module; only the project can say which, and one that isn't does no harm.
+    local holders: {[string]: string} = {}
+    for _, block in ipairs(parsed.root.blocks or {}) do
+        for _, stat in ipairs(block.stats or {}) do
+            if stat.kind == "localStmt" and stat.importTok and not stat.pattern then
+                local parts: {string} = {}
+                for index, token in ipairs(stat.importPath or {}) do
+                    parts[index] = token.text
+                end
+                holders[parts[#parts] or ""] = table.concat(parts, ".")
+            end
+        end
+    end
+    local tokens: {any} = next(holders) ~= nil and parsed.tokens or {}
+    for index, token in ipairs(tokens) do
+        local path: string? = token.kind == "name" and holders[token.text] or nil
+        local before = index > 1 and tokens[index - 1].kind or ""
+        if path ~= nil and before ~= "." and before ~= ":" then
+            local reached: string = path
+            local at = index as integer
+            while tokens[at + 1] and tokens[at + 1].kind == "." and tokens[at + 2] and tokens[at + 2].kind == "name" do
+                reached = reached .. "." .. tokens[at + 2].text
+                at += 2
+                -- The last name is a member, unless a declaration binds the whole path.
+                local after = tokens[at + 1] and tokens[at + 1].kind or ""
+                local bound = before == "=" and after ~= "(" and after ~= "<" and after ~= "{" and after ~= ":"
+                if after == "." or bound then
+                    dependencySet[reached] = true
+                end
+            end
+        end
+    end
     for name in pairs(dependencySet) do
         produced.dependencies[#produced.dependencies + 1] = name
     end

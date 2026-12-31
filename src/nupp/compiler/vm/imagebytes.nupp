@@ -1,4 +1,5 @@
-local floatparts = require("nupp.compiler.floatparts")
+import nupp.compiler.floatparts
+
 local two32 = 4294967296
 
 export function wordbytes(n: number): string

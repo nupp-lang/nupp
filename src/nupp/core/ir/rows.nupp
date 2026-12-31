@@ -2,9 +2,8 @@
 The operation list of the portable typed IR (nupp.core.ir.operations) with what each row
 says taken apart, for whatever follows operations without knowing each one.
 ]]
-
-const operations = require("nupp.core.ir.operations")
-const {OWN, PLAIN, REF} = require("nupp.core.ir.graph")
+import nupp.core.ir.operations
+import nupp.core.ir.graph
 
 --- An operand or a result as its row spells it.
 export type Spelled = {
@@ -33,17 +32,17 @@ end
 
 local function spelled(text: string): {Spelled}
     local out: {Spelled} = {}
-    local mode: integer = PLAIN
+    local mode: integer = graph.PLAIN
     for found in text:gmatch("%S+") do
         local word = found as string
         if word == "own" then
-            mode = OWN
+            mode = graph.OWN
         elseif word == "ref" then
-            mode = REF
+            mode = graph.REF
         else
             local many = word:sub(-3) == "..."
             out[#out + 1] = {mode = mode, type = many and word:sub(1, -4) or word, many = many}
-            mode = PLAIN
+            mode = graph.PLAIN
         end
     end
 

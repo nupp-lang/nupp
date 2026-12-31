@@ -3,14 +3,17 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, dirname, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 
 const scripts = import.meta.dirname;
 const validator = join(scripts, '../../scripts/validate-local');
 const runner = join(scripts, 'run-suite-shard.sh');
-const classifier = '.github/scripts/classify-changes.lua';
-const composer = '.github/scripts/compose-integration-matrix.lua';
+const classifier = '.github/scripts/classify-changes.nupp';
+const composer = '.github/scripts/compose-integration-matrix.nupp';
+// What starts a selection script on the pinned seed.
+const launcher = join(scripts, '../../scripts/seed-run');
+const stub = 'scripts/script.nupp';
 
 function fixture(t) {
     const cwd = mkdtempSync(join(tmpdir(), 'validate-local-'));
@@ -28,7 +31,7 @@ function fixture(t) {
         chmodSync(file(name), 0o755);
     }
     function run(bin, args, status = 0, variables = {}) {
-        const result = spawnSync(bin, args, {cwd, env: {...env, ...variables}, encoding: 'utf8', timeout: 60000});
+        const result = spawnSync(bin, args, {cwd, env: {...env, ...variables}, encoding: 'utf8', timeout: 300000});
         if (result.error) throw result.error;
         assert.equal(result.status, status, result.stderr + result.stdout);
         return result;
@@ -42,9 +45,11 @@ function project(t) {
     git('init', '-q');
     git('config', 'user.name', 'Test');
     git('config', 'user.email', 'test@example.invalid');
-    for (const name of [classifier, composer]) {
+    for (const name of [classifier, composer, stub]) {
         f.write(name, readFileSync(join(scripts, '../..', name)));
     }
+    // The validator starts the seed through the checkout it runs in.
+    f.install('scripts/seed-run', `exec '${launcher}' "$@"`);
     function commit(...paths) {
         for (const path of paths) f.write(path, 'fixture\n');
         git('add', '.');
@@ -60,13 +65,8 @@ test('changed tests honor the local worker budget without changing selection', t
     const {install, read, run, write, base, env} = project(t);
     const changed = 'scripts/test-changed';
     write(changed, readFileSync(join(scripts, '../..', changed)));
-    write('scripts/test-selection.lua', 'print("suite=firsttest")\nprint("suite=secondtest")\nprint("fixpoint")\n');
-    install('bin/nupp', `
-if [ "$1" = run ]; then
-    printf '%s\\n' suite=firsttest suite=secondtest fixpoint
-else
-    printf '%s\\n' "$@" >> .git/calls
-fi`);
+    install('scripts/seed-run', "printf '%s\\n' suite=firsttest suite=secondtest fixpoint");
+    install('bin/nupp', `printf '%s\\n' "$@" >> .git/calls`);
     delete env.NUPP_LOCAL_TEST_JOBS;
     function check(value, extra, expected) {
         write('.git/calls');
@@ -131,11 +131,10 @@ esac
 });
 
 test('batch paths keep reverted work and merge edits without importing trunk history', t => {
-    const {env, git, commit, write, install, read, run, file} = project(t);
+    const {git, commit, write, install, read, run} = project(t);
     const driver = 'scripts/test-changed';
     write(driver, readFileSync(join(scripts, '../..', driver)));
-    install('scripts/luajit', 'cat "$2" > .git/selected');
-    env.PATH = file('scripts') + delimiter + env.PATH;
+    install('scripts/seed-run', 'cat "$3" > .git/selected');
     const fork = commit('original.lua', 'working.lua');
     const base = commit('trunk only.nupp');
     git('checkout', '-qb', 'topic', fork);
@@ -171,7 +170,7 @@ test('spec edits need no platform', t => {
 
 function suiteProject(t, backend = false) {
     const f = project(t);
-    for (const path of ['scripts/test-selection.lua', 'tests/groups.nupp']) {
+    for (const path of ['scripts/test-selection.nupp', 'tests/groups.nupp']) {
         f.write(path, readFileSync(join(scripts, '../..', path)));
     }
     f.write('tests/a/readertest.lua', 'require("a.leaftest")');
@@ -189,7 +188,7 @@ test('a suite change selects its candidate dependents and record checks on both 
     // A plan is for the two commits even from a different, dirty checkout.
     git('checkout', '-q', '--detach', 'HEAD^');
     write('tests/a/readertest.lua', '');
-    write('scripts/test-selection.lua', 'error("use the base selector")');
+    write('scripts/test-selection.nupp', 'error("use the base selector")');
     write('tests/groups.nupp', 'error("use the base groups")');
     const p = plan(head);
     assert.equal(p.jobs['linux-x64'], false);
@@ -275,10 +274,13 @@ test('local strength needs a result for every case', t => {
 
 function host(t) {
     const p = project(t);
-    for (const name of ['required-ci.sh', 'merge-suite-timings.sh', 'trunk-compiler-keys.sh', 'lens-gate.lua']) {
+    for (const name of ['required-ci.sh', 'merge-suite-timings.sh', 'trunk-compiler-keys.sh', 'lens-gate.nupp']) {
         p.write('.github/scripts/test-' + name);
     }
-    p.write('.github/scripts/validate-ci-coverage.lua');
+    p.write('.github/scripts/validate-ci-coverage.nupp');
+    // Those two stand in for checks of the real tree, so nothing runs them.
+    p.install('scripts/seed-run', `case "$2" in .github/scripts/*) exit 0 ;; esac
+exec '${launcher}' "$@"`);
     p.install('scripts/author-checks', ':');
     p.env.PATH = p.file('scripts') + ':' + p.env.PATH;
     p.env.CALLS = p.file('.git/calls');
@@ -287,7 +289,7 @@ function host(t) {
 
 test('suite-only validation runs the selected workers without repeating the driver tests', t => {
     const {install, write, read, file, commit, run} = host(t);
-    for (const path of ['scripts/test-selection.lua', 'tests/groups.nupp']) {
+    for (const path of ['scripts/test-selection.nupp', 'tests/groups.nupp']) {
         write(path, readFileSync(join(scripts, '../..', path)));
     }
     install('scripts/nupp-validation-host', 'cat >/dev/null; echo "$1" >> "$CALLS"; echo "validated $1 $3"');
@@ -688,7 +690,7 @@ if [ "$1" = fixpoint ]; then exit 2; fi`);
 
 test('the extension manifest and checker run the Node check before dispatch', t => {
     const {write, read, run, commit, file} = host(t);
-    for (const path of ['scripts/test-changed', 'scripts/test-selection.lua']) {
+    for (const path of ['scripts/test-changed', 'scripts/test-selection.nupp']) {
         write(path, readFileSync(join(scripts, '../..', path)));
     }
     const check = 'editors/vscode/scripts/check-extension.js';

@@ -12,11 +12,10 @@ A fresh binding must not capture a name the file already uses anywhere, `require
 must still be the builtin where the import lands, and an existing top-level module
 binding is reused only where it already holds the module at every use.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local lexer = require("nupp.compiler.syntax.lexer")
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
-local F = require("nupp.compiler.syntax.syntaxfields")
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.lexer
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.syntax.syntaxfields
 
 local type View = syntaxview.View
 
@@ -62,9 +61,9 @@ end
 
 -- The `module` statement the file opens with, as `cst.declaredModule` finds it.
 local function moduleStatement(view: View, root: any): any
-    for _, block in ipairs(root and F.Chunk.blocks(view, root) or {}) do
-        for _, stat in ipairs(F.Block.stats(view, block) or {}) do
-            if F.ModuleStmt.is(view, stat) then
+    for _, block in ipairs(root and syntaxfields.Chunk.blocks(view, root) or {}) do
+        for _, stat in ipairs(syntaxfields.Block.stats(view, block) or {}) do
+            if syntaxfields.ModuleStmt.is(view, stat) then
                 return stat
             end
         end
@@ -114,9 +113,9 @@ local function occupiedNames(view: View, tokens: {any}, root: any, env: any, use
     -- Importing Reader must not make `record process.Reader is Reader` resolve its
     -- contract to the record being declared.
     walk(view, root, function(node: any): nil
-        local name = F.RecordDecl.is(view, node) and F.RecordDecl.name(view, node)
-            or F.TypeAlias.is(view, node) and F.TypeAlias.name(view, node)
-            or F.CdefStruct.is(view, node) and F.CdefStruct.name(view, node)
+        local name = syntaxfields.RecordDecl.is(view, node) and syntaxfields.RecordDecl.name(view, node)
+            or syntaxfields.TypeAlias.is(view, node) and syntaxfields.TypeAlias.name(view, node)
+            or syntaxfields.CdefStruct.is(view, node) and syntaxfields.CdefStruct.name(view, node)
             or nil
         if name then
             occupied[name.text] = true
@@ -131,9 +130,9 @@ end
 local function assignsRequire(view: View, root: any): boolean
     local found = false
     walk(view, root, function(node: any): nil
-        if F.AssignStmt.is(view, node) then
-            for _, lhs in ipairs(F.AssignStmt.targets(view, node) or {}) do
-                if F.NameExpr.is(view, lhs) and F.NameExpr.token(view, lhs).text == "require" then
+        if syntaxfields.AssignStmt.is(view, node) then
+            for _, lhs in ipairs(syntaxfields.AssignStmt.targets(view, node) or {}) do
+                if syntaxfields.NameExpr.is(view, lhs) and syntaxfields.NameExpr.token(view, lhs).text == "require" then
                     found = true
                 end
             end
@@ -165,22 +164,22 @@ local function reusableBindings(
     end
     walk(view, root, function(node: any): nil
         local targets: {any} = {}
-        if F.AssignStmt.is(view, node) then
-            targets = F.AssignStmt.targets(view, node) or {}
-        elseif F.CompoundAssign.is(view, node) then
-            targets = {F.CompoundAssign.target(view, node)}
+        if syntaxfields.AssignStmt.is(view, node) then
+            targets = syntaxfields.AssignStmt.targets(view, node) or {}
+        elseif syntaxfields.CompoundAssign.is(view, node) then
+            targets = {syntaxfields.CompoundAssign.target(view, node)}
         end
         for _, target in ipairs(targets) do
-            if F.NameExpr.is(view, target) then
-                assigned[F.NameExpr.token(view, target).text] = true
+            if syntaxfields.NameExpr.is(view, target) then
+                assigned[syntaxfields.NameExpr.token(view, target).text] = true
             end
         end
     end)
-    for _, block in ipairs(F.Chunk.blocks(view, root) or {}) do
-        for _, stat in ipairs(F.Block.stats(view, block) or {}) do
-            local isLocal = F.LocalStmt.is(view, stat)
-            local exprs = isLocal and F.LocalStmt.exprs(view, stat) or nil
-            local names = isLocal and F.LocalStmt.names(view, stat) or {}
+    for _, block in ipairs(syntaxfields.Chunk.blocks(view, root) or {}) do
+        for _, stat in ipairs(syntaxfields.Block.stats(view, block) or {}) do
+            local isLocal = syntaxfields.LocalStmt.is(view, stat)
+            local exprs = isLocal and syntaxfields.LocalStmt.exprs(view, stat) or nil
+            local names = isLocal and syntaxfields.LocalStmt.names(view, stat) or {}
             local value = isLocal and exprs and #exprs == 1 and exprs[1]
             local token = isLocal and #names == 1 and names[1]
             local moduleName = value
@@ -188,7 +187,7 @@ local function reusableBindings(
                     value.requiredModule
                     or not shadowedRequire and #(value.qualifiedMembers or {}) == 0 and value.qualifiedModule
                 )
-            if isLocal and not F.LocalStmt.pattern(view, stat) and moduleName and token then
+            if isLocal and not syntaxfields.LocalStmt.pattern(view, stat) and moduleName and token then
                 local count = 0
                 for _ in pairs(definitions[token.text] or {}) do
                     count = count + 1

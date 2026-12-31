@@ -1,15 +1,14 @@
 -- Calls and tail calls: the arguments moved to where the callee takes them,
 -- the frame lowered past this one, and what the call leaves stale.
-
-const ir = require("nupp.compiler.backend.ir")
-const arm = require("nupp.compiler.backend.arm64.encode")
-const target = require("nupp.compiler.backend.arm64.target")
-const shape = require("nupp.compiler.backend.arm64.shape")
-const state = require("nupp.compiler.backend.arm64.state")
-const plan = require("nupp.compiler.backend.arm64.plan")
-const saves = require("nupp.compiler.backend.saves")
-const foreign = require("nupp.compiler.backend.arm64.foreign")
-const metatable = require("nupp.internal.metatable")
+import nupp.compiler.backend.ir
+import nupp.compiler.backend.arm64.target
+import nupp.compiler.backend.arm64.shape
+import nupp.compiler.backend.arm64.state
+import nupp.compiler.backend.arm64.plan
+import nupp.compiler.backend.saves
+import nupp.compiler.backend.arm64.foreign
+import nupp.internal.metatable
+import nupp.compiler.backend.arm64.encode
 
 const ICONST: 1 = ir.OP_ICONST as 1
 const STACK_ADDR: 46 = ir.OP_STACK_ADDR as 46
@@ -56,7 +55,7 @@ export function call(s: state.State, i: state.Instruction): nil
         -- What the registers do not hold goes on the C stack
         -- below sp, which Nupp code leaves aligned.
         assert(stackBytes < 4096, "S0 select: C stack argument extent")
-        state.emit(s, arm.sub_imm(64, 31, 31, stackBytes, 0))
+        state.emit(s, encode.sub_imm(64, 31, 31, stackBytes, 0))
         for p, physical in ipairs(registers) do
             if physical == 0 then
                 local value = args[firstArg + shift + p - 1]
@@ -64,8 +63,8 @@ export function call(s: state.State, i: state.Instruction): nil
                 local reg = state.source(s, value)
                 state.emit(
                     s,
-                    ir.isFloat(valueKind) and arm.str_fp(shape.bits(valueKind), reg, 31, s.abiOffsets[p])
-                    or arm.str(s.abiSizes[p], reg, 31, s.abiOffsets[p])
+                    ir.isFloat(valueKind) and encode.str_fp(shape.bits(valueKind), reg, 31, s.abiOffsets[p])
+                    or encode.str(s.abiSizes[p], reg, 31, s.abiOffsets[p])
                 )
                 state.finish(s, 0, 0)
             end
@@ -148,7 +147,7 @@ export function call(s: state.State, i: state.Instruction): nil
     if stackBytes > 0 then
         for p, home in ipairs(s.abiHomes) do
             if home ~= 0 and p <= #registers then
-                state.emit(s, arm.ldr(s.abiSizes[p], target.register(home), 31, s.abiOffsets[p]))
+                state.emit(s, encode.ldr(s.abiSizes[p], target.register(home), 31, s.abiOffsets[p]))
             end
         end
     end
@@ -156,10 +155,10 @@ export function call(s: state.State, i: state.Instruction): nil
     -- only before the function leaves (or joins a path that did not
     -- call): its paths that call nothing touch no memory for it.
     if not tail and not s.lrSaved then
-        state.emit(s, arm.str(8, 30, 23, 0))
+        state.emit(s, encode.str(8, 30, 23, 0))
         s.lrSaved = true
     elseif tail and s.lrStale then
-        state.emit(s, arm.ldr(8, 30, 23, 0))
+        state.emit(s, encode.ldr(8, 30, 23, 0))
         s.lrStale = false
     end
     if tail then
@@ -170,17 +169,17 @@ export function call(s: state.State, i: state.Instruction): nil
             state.addOffset(s, 23, 23, code.frameBytes)
         end
         if indirect then
-            state.emit(s, tail and arm.br(16) or arm.blr(16))
+            state.emit(s, tail and encode.br(16) or encode.blr(16))
         else
             state.symbolic(s, tail and state.B26 or state.BL26, name)
         end
         if not tail then
             local high, low = code.frameBytes >> 12, code.frameBytes & 4095
             if high ~= 0 then
-                state.emit(s, arm.sub_imm(64, 23, 23, high, 1))
+                state.emit(s, encode.sub_imm(64, 23, 23, high, 1))
             end
             if low ~= 0 then
-                state.emit(s, arm.sub_imm(64, 23, 23, low, 0))
+                state.emit(s, encode.sub_imm(64, 23, 23, low, 0))
             end
         end
     elseif name:sub(1, #foreign.FOREIGN_PREFIX) == foreign.FOREIGN_PREFIX then
@@ -188,7 +187,7 @@ export function call(s: state.State, i: state.Instruction): nil
         foreign.resolve(s, name)
     elseif registered then
         assert(not tail and stackBytes == 0, "S0 select: the fast path passes registers alone")
-        state.emit(s, arm.blr(16))
+        state.emit(s, encode.blr(16))
     elseif name == foreign.ROUTINE_CALL then
         assert(not tail and nargs == 1, "S0 select: a foreign call takes its block")
         foreign.foreignCall(s, foreign.CALL_REGISTERS, foreign.CALL_REGISTERS, foreign.CALL_STACK_WORDS, true)
@@ -210,23 +209,23 @@ export function call(s: state.State, i: state.Instruction): nil
         -- The sequentially consistent word at base (x0) plus
         -- offset (x1).
         assert(not tail and nargs == 2, "S0 select: an atomic load takes base and offset")
-        state.emit(s, arm.add_reg(64, 16, 0, 1, 0))
-        state.emit(s, arm.ldar(0, 16))
+        state.emit(s, encode.add_reg(64, 16, 0, 1, 0))
+        state.emit(s, encode.ldar(0, 16))
     elseif name == foreign.ROUTINE_ATOMIC_CAS then
         -- Base (x0) plus offset (x1): replaced by x3 when it
         -- is x2; x0 answers the word it was.
         assert(not tail and nargs == 4, "S0 select: a compare-and-swap takes four words")
-        state.emit(s, arm.add_reg(64, 16, 0, 1, 0))
-        state.emit(s, arm.mov_reg(64, 0, 2))
-        state.emit(s, arm.casal(0, 3, 16))
+        state.emit(s, encode.add_reg(64, 16, 0, 1, 0))
+        state.emit(s, encode.mov_reg(64, 0, 2))
+        state.emit(s, encode.casal(0, 3, 16))
     elseif name:sub(1, #foreign.ROUTINE_CELLS) == foreign.ROUTINE_CELLS then
         assert(not tail and nargs == 0, "S0 select: the symbol table takes nothing")
-        state.emit(s, arm.ldr(8, 0, 22, (tonumber(name:sub(#foreign.ROUTINE_CELLS + 1)) as integer) * 8))
+        state.emit(s, encode.ldr(8, 0, 22, (tonumber(name:sub(#foreign.ROUTINE_CELLS + 1)) as integer) * 8))
     else
         if not indirect then
             state.symbolic(s, state.IMPORT_LOAD, name)
         end
-        state.emit(s, tail and arm.br(16) or arm.blr(16))
+        state.emit(s, tail and encode.br(16) or encode.blr(16))
     end
     state.popStack(s, stackBytes)
     if not tail then
@@ -258,7 +257,7 @@ export function call(s: state.State, i: state.Instruction): nil
         if rd ~= 0 or not internal then
             state.emit(
                 s,
-                ir.isFloat(kind) and arm.fmov(shape.bits(kind), rd, 0) or arm.mov_reg(shape.machine(kind), rd, 0)
+                ir.isFloat(kind) and encode.fmov(shape.bits(kind), rd, 0) or encode.mov_reg(shape.machine(kind), rd, 0)
             )
         end
         state.finish(s, result, rd, internal)

@@ -3,15 +3,16 @@
 -- the same function does without passes, by an interpreter that frees what no slot
 -- leads to (tests/compiler/checks/passobjects.nupp), which the random check runs on
 -- many more.
+import tests.compiler.checks.passgraphs
+import tests.compiler.checks.passbuilders
+import tests.compiler.checks.passobjects
+import tests.compiler.checks.passobjects.{Checked, Instruction}
+
 local test = require("assert")
 
 -- The compiler is internal to the `nupp` namespace, so it is reached by name.
 local loader: any = require
 local liveness: any = loader("nupp.core.optimize.liveness")
-local graphs = require("tests.compiler.checks.passgraphs")
-local builders = require("tests.compiler.checks.passbuilders")
-local objects = require("tests.compiler.checks.passobjects")
-const {type Checked, type Instruction} = require("tests.compiler.checks.passobjects")
 
 local M = {}
 
@@ -26,11 +27,11 @@ local ready: boolean = false
 -- As `objects.check`, with the builders it takes, which the first use compiles.
 local function checked(code: {Instruction}, seed: integer): Checked
     if not ready then
-        objects.use(builders.compiled())
+        passobjects.use(passbuilders.compiled())
         ready = true
     end
 
-    return objects.check(code, seed)
+    return passobjects.check(code, seed)
 end
 
 local function check(code: {Instruction}): Checked
@@ -162,14 +163,14 @@ end
 -- for one: each has a slot for the object and none for the bits.
 function M.anObjectAndItsBitsAreOneThroughLoops(): nil
     for _, seed in ipairs({10402, 10457, 10727, 10946, 11404, 11451}) do
-        test.eq(checked(objects.generate(graphs.random(seed)), seed).refused, nil)
+        test.eq(checked(passobjects.generate(passgraphs.random(seed)), seed).refused, nil)
     end
 end
 
 function M.randomFunctionsMeanTheSameWithFewerObjects(): nil
     local before, after = 0, 0
     for seed = 1, FUNCTIONS do
-        local found = checked(objects.generate(graphs.random(seed)), seed)
+        local found = checked(passobjects.generate(passgraphs.random(seed)), seed)
         before += found.before
         after += found.after
     end

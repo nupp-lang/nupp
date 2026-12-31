@@ -599,16 +599,18 @@ local function loadModules(root, config, settings, requested)
     end
 
     local function reference(path: string, context: any): any
-        if path:sub(1, #context.name + 1) == context.name .. "." and byPath[path] then
-            return byPath[path]
-        end
         local first, rest = path:match("^([%w_]+)%.(.*)$")
         first = first or path
+        -- A name the module imports comes first: `import nupp.io.internal.bytes` in the
+        -- module `bytes` makes `bytes.Buffer` the imported module's, not its own.
         local imported = context.imports and context.imports[first]
         if imported then
             local member = context.importedMembers and context.importedMembers[first]
             local selected = member and (member .. (rest and "." .. rest or "")) or rest or ""
             return byPath[imported .. "." .. selected]
+        end
+        if path:sub(1, #context.name + 1) == context.name .. "." and byPath[path] then
+            return byPath[path]
         end
         if (first == context.moduleLocal or first == context.name:match("([^.]+)$")) and rest then
             return byPath[context.name .. "." .. rest]
@@ -782,6 +784,25 @@ local function loadModules(root, config, settings, requested)
         local target = aliasTarget(item, declaringModule[item])
 
         return target and original(target, seen) or item
+    end
+
+    -- `export a.b.{x}` publishes `x` as its declaration has it, and a declaration
+    -- marked `@internal` is published for the tree's own use, not for a reader.
+    if not settings.includePrivate then
+        local internalNames = {}
+        for _, module in ipairs(modules) do
+            internalNames[module.name] = module.internalNames
+        end
+        for _, module in ipairs(modules) do
+            local kept = {}
+            for _, item in ipairs(module.items) do
+                local hidden = item.publishedFrom and internalNames[item.publishedFrom]
+                if not (hidden and hidden[item.name]) then
+                    kept[#kept + 1] = item
+                end
+            end
+            module.items = kept
+        end
     end
 
     -- Resolve every public alias before projecting any of them. A sibling can refer

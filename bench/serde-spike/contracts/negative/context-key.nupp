@@ -1,6 +1,6 @@
-const util = require("types")
+import types
+import serde.codec
 
-local contexts = require("serde.codec")
-local strings = util.Key<string>()
-local builder = contexts.contextbuilder({}, {})
+local strings = types.Key<string>()
+local builder = codec.contextbuilder({}, {})
 builder:set(strings, 123)

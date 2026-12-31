@@ -42,25 +42,25 @@ the profile.
 | `compiler.yml` | proofs | 10 | 2.0 | 2.0 | 10 | 10 |  |
 | `compiler.yml` | no-rust-macos | 6 | 92.3 | 92.3 | 240 | 240 | fewer than 10 runs of an entry; kept, above the rule's 185 |
 | `compiler.yml` | required-ci | 291 | 1.2 | 1.8 | 3 / 10 | 10 |  |
-| `compiler.yml` | integration-linux / native gates | 226 | 28.2 | 29.1 | 26 / 90 | 60 | leg `timeout` in `compose-integration-matrix.lua` |
-| `compiler.yml` | integration-linux / native core | 908 | 5.2 | 5.9 | 26 / 90 | 15 | leg `timeout` in `compose-integration-matrix.lua` |
-| `compiler.yml` | integration-linux / worker channels | 454 | 7.5 | 7.8 | 26 / 90 | 20 | leg `timeout` in `compose-integration-matrix.lua` |
-| `compiler.yml` | integration-linux / shared | 885 | 15.9 | 25.8 | 26 / 90 | 35 | leg `timeout` in `compose-integration-matrix.lua` |
-| `compiler.yml` | integration-linux / shared cases | 1589 | 12.4 | 13.9 | 26 / 90 | 25 | leg `timeout` in `compose-integration-matrix.lua` |
-| `compiler.yml` | integration-linux / isolated | 654 | 11.3 | 12.2 | 26 / 90 | 25 | leg `timeout` in `compose-integration-matrix.lua` |
-| `compiler.yml` | integration-linux / bundle cases | 1361 | 11.7 | 13.2 | 26 / 90 | 25 | leg `timeout` in `compose-integration-matrix.lua` |
-| `compiler.yml` | integration-linux / shell | 100 | 14.6 | 14.6 | 26 / 90 | 30 | leg `timeout` in `compose-integration-matrix.lua` |
-| `compiler.yml` | integration-linux / shell cases | 1362 | 16.7 | 20.1 | 26 / 90 | 35 | leg `timeout` in `compose-integration-matrix.lua` |
-| `compiler.yml` | integration-windows / shell | 274 | 13.6 | 15.8 | 120 | 30 | leg `timeout` in `compose-integration-matrix.lua` |
-| `compiler.yml` | integration-windows / shell cases | 895 | 32.4 | 34.4 | 120 | 65 | leg `timeout` in `compose-integration-matrix.lua` |
-| `compiler.yml` | integration-windows / native gates | 127 | 24.5 | 25.9 | 120 | 50 | leg `timeout` in `compose-integration-matrix.lua` |
-| `compiler.yml` | integration-windows / native preflight | 302 | 5.9 | 6.5 | 120 | 15 | leg `timeout` in `compose-integration-matrix.lua` |
-| `compiler.yml` | integration-windows / runner | 254 | 6.4 | 6.5 | 120 | 15 | leg `timeout` in `compose-integration-matrix.lua` |
-| `compiler.yml` | integration-windows / worker channels | 256 | 20.6 | 20.9 | 120 | 45 | leg `timeout` in `compose-integration-matrix.lua` |
-| `compiler.yml` | integration-windows / shared | 630 | 15.2 | 29.1 | 120 | 35 | leg `timeout` in `compose-integration-matrix.lua` |
-| `compiler.yml` | integration-windows / shared cases | 420 | 15.8 | 19.0 | 120 | 35 | leg `timeout` in `compose-integration-matrix.lua` |
-| `compiler.yml` | integration-windows / isolated | 350 | 12.8 | 14.2 | 120 | 30 | leg `timeout` in `compose-integration-matrix.lua` |
-| `compiler.yml` | integration-windows / bundle cases | 1022 | 24.1 | 51.6 | 120 | 60 | leg `timeout` in `compose-integration-matrix.lua` |
+| `compiler.yml` | integration-linux / native gates | 226 | 28.2 | 29.1 | 26 / 90 | 60 | leg `timeout` in `compose-integration-matrix.nupp` |
+| `compiler.yml` | integration-linux / native core | 908 | 5.2 | 5.9 | 26 / 90 | 15 | leg `timeout` in `compose-integration-matrix.nupp` |
+| `compiler.yml` | integration-linux / worker channels | 454 | 7.5 | 7.8 | 26 / 90 | 20 | leg `timeout` in `compose-integration-matrix.nupp` |
+| `compiler.yml` | integration-linux / shared | 885 | 15.9 | 25.8 | 26 / 90 | 35 | leg `timeout` in `compose-integration-matrix.nupp` |
+| `compiler.yml` | integration-linux / shared cases | 1589 | 12.4 | 13.9 | 26 / 90 | 25 | leg `timeout` in `compose-integration-matrix.nupp` |
+| `compiler.yml` | integration-linux / isolated | 654 | 11.3 | 12.2 | 26 / 90 | 25 | leg `timeout` in `compose-integration-matrix.nupp` |
+| `compiler.yml` | integration-linux / bundle cases | 1361 | 11.7 | 13.2 | 26 / 90 | 25 | leg `timeout` in `compose-integration-matrix.nupp` |
+| `compiler.yml` | integration-linux / shell | 100 | 14.6 | 14.6 | 26 / 90 | 30 | leg `timeout` in `compose-integration-matrix.nupp` |
+| `compiler.yml` | integration-linux / shell cases | 1362 | 16.7 | 20.1 | 26 / 90 | 35 | leg `timeout` in `compose-integration-matrix.nupp` |
+| `compiler.yml` | integration-windows / shell | 274 | 13.6 | 15.8 | 120 | 30 | leg `timeout` in `compose-integration-matrix.nupp` |
+| `compiler.yml` | integration-windows / shell cases | 895 | 32.4 | 34.4 | 120 | 65 | leg `timeout` in `compose-integration-matrix.nupp` |
+| `compiler.yml` | integration-windows / native gates | 127 | 24.5 | 25.9 | 120 | 50 | leg `timeout` in `compose-integration-matrix.nupp` |
+| `compiler.yml` | integration-windows / native preflight | 302 | 5.9 | 6.5 | 120 | 15 | leg `timeout` in `compose-integration-matrix.nupp` |
+| `compiler.yml` | integration-windows / runner | 254 | 6.4 | 6.5 | 120 | 15 | leg `timeout` in `compose-integration-matrix.nupp` |
+| `compiler.yml` | integration-windows / worker channels | 256 | 20.6 | 20.9 | 120 | 45 | leg `timeout` in `compose-integration-matrix.nupp` |
+| `compiler.yml` | integration-windows / shared | 630 | 15.2 | 29.1 | 120 | 35 | leg `timeout` in `compose-integration-matrix.nupp` |
+| `compiler.yml` | integration-windows / shared cases | 420 | 15.8 | 19.0 | 120 | 35 | leg `timeout` in `compose-integration-matrix.nupp` |
+| `compiler.yml` | integration-windows / isolated | 350 | 12.8 | 14.2 | 120 | 30 | leg `timeout` in `compose-integration-matrix.nupp` |
+| `compiler.yml` | integration-windows / bundle cases | 1022 | 24.1 | 51.6 | 120 | 60 | leg `timeout` in `compose-integration-matrix.nupp` |
 | `compiler.yml` | integration-macos / native gates | 2 | 10.8 | 10.8 | 150 | 150 | fewer than 10 runs of an entry; kept, above the rule's 25 |
 | `compiler.yml` | integration-macos / native core | 2 | 6.6 | 6.6 | 150 | 150 | fewer than 10 runs of an entry; kept, above the rule's 15 |
 | `compiler.yml` | integration-macos / core guests | 6 | 145.9 | 145.9 | 330 | 330 | fewer than 10 runs of an entry; kept, above the rule's 295 |

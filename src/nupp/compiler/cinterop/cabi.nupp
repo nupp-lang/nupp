@@ -7,10 +7,9 @@ names. A C function signature is likewise represented once and rendered either
 as its public typed prototype or as the physical LuaJIT declaration whose
 ordinary-struct pointer slots are intentionally erased.
 ]]
-
-local targetLayout = require("nupp.compiler.targetlayout")
-local reflection = require("nupp.compiler.reflection")
-local hash = require("nupp.compiler.hash")
+import nupp.compiler.reflection
+import nupp.compiler.hash
+import nupp.compiler.targetlayout
 
 export const ABI: integer = 1
 
@@ -214,7 +213,7 @@ export function aggregate(t: any, target: string): any?, string?
     if not ordinaryStruct(t) then
         return nil, "only ordinary Nupp structs have canonical exported C identities"
     end
-    local layout, why = targetLayout.of(t, target)
+    local layout, why = targetlayout.of(t, target)
     if not layout then
         return nil, why
     end
@@ -265,7 +264,7 @@ export function aggregate(t: any, target: string): any?, string?
         identity = qualifiedName,
         semanticFingerprint = semantic,
         target = target,
-        layoutSchema = targetLayout.ABI,
+        layoutSchema = targetlayout.ABI,
         layoutFingerprint = layoutFingerprint,
         size = layout.size,
         alignment = layout.alignment,

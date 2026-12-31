@@ -8,10 +8,9 @@ for the few that have any, and values are placed in the order they start. What a
 holds then ends mostly behind the value being placed, and what is left to look at starts
 at a cursor that only moves on.
 ]]
-
-local compact = require("nupp.compiler.backend.compact")
-local ir = require("nupp.compiler.backend.ir")
-local tidy = require("nupp.compiler.backend.tidy")
+import nupp.compiler.backend.compact
+import nupp.compiler.backend.ir
+import nupp.compiler.backend.tidy
 
 export record Target
     integerRegisters: {integer}

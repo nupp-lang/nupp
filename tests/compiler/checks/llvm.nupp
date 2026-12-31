@@ -11,18 +11,19 @@
 -- longer than compiling them. The seeds are 1 to the number of graphs; NUPP_LLVM_SEED
 -- starts the range elsewhere and NUPP_LLVM_GRAPHS sets its length. `CC` names another
 -- clang.
+import tests.compiler.checks.budget
+import tests.compiler.checks.passgraphs
+import tests.compiler.checks.passspans
+import tests.compiler.checks.passsums
+import tests.compiler.checks.passgraphs.{Graph, Outcome}
+
 local loader: any = require
-local budget = require("tests.compiler.checks.budget")
 local flatgraph: any = loader("nupp.compiler.llvm.flatgraph")
 local fs: any = loader("nupp.compiler.fs")
-local graphs = require("tests.compiler.checks.passgraphs")
 local modules: any = loader("nupp.compiler.llvm.module")
 local passes: any = loader("nupp.core.optimize.passes")
 local process: any = loader("nupp.compiler.process")
-local spans = require("tests.compiler.checks.passspans")
-local sums = require("tests.compiler.checks.passsums")
 local x64: any = loader("nupp.compiler.backend.x64.encode")
-const {type Graph, type Outcome} = require("tests.compiler.checks.passgraphs")
 
 local FIRST = tonumber(os.getenv("NUPP_LLVM_SEED") or "") as integer? or 1
 local GRAPHS = tonumber(os.getenv("NUPP_LLVM_GRAPHS") or "") as integer? or 600
@@ -138,15 +139,15 @@ local function dispatches(g: Graph): boolean
 end
 
 -- The graph of `seed`, made anew, and what its inputs are drawn with.
-local function generated(seed: integer): (Graph, graphs.Random, integer)
-    local next_ = graphs.random(seed)
+local function generated(seed: integer): (Graph, passgraphs.Random, integer)
+    local next_ = passgraphs.random(seed)
     if seed % SUMS == SUMS_AT then
-        return sums.generate(next_), next_, sums.MEMORY
+        return passsums.generate(next_), next_, passsums.MEMORY
     elseif seed % SPANS == 0 then
-        return spans.generate(next_), next_, graphs.MEMORY
+        return passspans.generate(next_), next_, passgraphs.MEMORY
     end
 
-    return graphs.generate(next_, seed % 3 == 0), next_, graphs.MEMORY
+    return passgraphs.generate(next_, seed % 3 == 0), next_, passgraphs.MEMORY
 end
 
 local function symbolOf(declaration: any): string
@@ -170,14 +171,14 @@ local function add(seed: integer, file: any, names: {string}, runs: {Run}): nil
     end
     for input = 1, INPUTS do
         local arguments: {integer} = {}
-        for place = 1, #graphs.PARAMETERS - 1 do
-            arguments[place] = graphs.word(next_)
+        for place = 1, #passgraphs.PARAMETERS - 1 do
+            arguments[place] = passgraphs.word(next_)
         end
         local memory: {integer} = {}
         for at = 1, bytes do
             memory[at] = next_(256) - 1
         end
-        local expected = graphs.run(built, {0, table.unpack(arguments)}, memory, sums.ROUNDS)
+        local expected = passgraphs.run(built, {0, table.unpack(arguments)}, memory, passsums.ROUNDS)
         for index, form in ipairs({"as built", "after the passes"}) do
             runs[
                 #runs + 1
@@ -199,7 +200,7 @@ local function packed(runs: {Run}): string
             parts[#parts + 1] = x64.littleEndian(value, WORD)
         end
         for at = 0, #run.memory - 1, WORD do
-            parts[#parts + 1] = x64.littleEndian(graphs.readMemory(run.memory, at, WORD), WORD)
+            parts[#parts + 1] = x64.littleEndian(passgraphs.readMemory(run.memory, at, WORD), WORD)
         end
     end
 
@@ -227,7 +228,7 @@ local function requireSame(runs: {Run}, output: string): nil
         end
         for place = 0, #run.memory - 1, WORD do
             local word = wordAt(output, at)
-            local expected = graphs.readMemory(run.expected.memory, place, WORD)
+            local expected = passgraphs.readMemory(run.expected.memory, place, WORD)
             at += WORD
             if word ~= expected then
                 error(("%s: leaves %016x at byte %d, not %016x"):format(run.label, word, place, expected), 0)

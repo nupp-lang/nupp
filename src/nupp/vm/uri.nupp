@@ -1,3 +1,4 @@
 @!internal
+import nupp.runtime.provider.coreuri
 
-return require("nupp.runtime.provider.coreuri")
+return coreuri

@@ -5,12 +5,11 @@ The module's last lowering is restored as it was, the digests of what each funct
 reads now are set, and every function is asked for: one whose own digest and whose
 module's shared one both stand keeps its code, and any other is lowered again.
 ]]
-
-const engine = require("nupp.compiler.queries.engine")
-const dispatch = require("nupp.compiler.queries.dispatch")
-const numbers = require("nupp.compiler.queries.kindnumbers")
-const prepared = require("nupp.compiler.queries.kinds.prepared")
-const {type KindCount, type Request} = require("nupp.compiler.queries.engine")
+import nupp.compiler.queries.engine
+import nupp.compiler.queries.dispatch
+import nupp.compiler.queries.kinds.prepared
+import nupp.compiler.queries.kindnumbers
+import nupp.compiler.queries.engine.{KindCount, Request}
 
 --- What a module's code was lowered from, as digests.
 export type Inputs = {
@@ -63,7 +62,7 @@ export function run(
     end)
     const shared = prepared.contentKey(module, "")
     if before ~= nil then
-        engine.restore(e, numbers.PREPARED, shared, before.inputs.shared, {})
+        engine.restore(e, kindnumbers.PREPARED, shared, before.inputs.shared, {})
     end
     for _, each in ipairs(wanted) do
         const key = prepared.contentKey(module, each.name)
@@ -71,21 +70,21 @@ export function run(
         const own = before and before.inputs.own[each.name]
         const code = before and before.code[each.name]
         if own ~= nil and code ~= nil then
-            engine.restore(e, numbers.PREPARED, key, own, {})
-            engine.restore(e, each.version and numbers.INSTANTIATION or numbers.LOWERING, key, code, {
-                request(numbers.PREPARED, shared),
-                request(numbers.PREPARED, key)
+            engine.restore(e, kindnumbers.PREPARED, key, own, {})
+            engine.restore(e, each.version and kindnumbers.INSTANTIATION or kindnumbers.LOWERING, key, code, {
+                request(kindnumbers.PREPARED, shared),
+                request(kindnumbers.PREPARED, key)
             })
         end
     end
     const since = engine.revision(e)
-    engine.setInput(e, numbers.PREPARED, shared, inputs.shared)
+    engine.setInput(e, kindnumbers.PREPARED, shared, inputs.shared)
     for _, each in ipairs(wanted) do
-        engine.setInput(e, numbers.PREPARED, prepared.contentKey(module, each.name), assert(inputs.own[each.name]))
+        engine.setInput(e, kindnumbers.PREPARED, prepared.contentKey(module, each.name), assert(inputs.own[each.name]))
     end
     const out: Run = {code = {}, lowered = {}, counts = {}}
     for _, each in ipairs(wanted) do
-        const kind = each.version and numbers.INSTANTIATION or numbers.LOWERING
+        const kind = each.version and kindnumbers.INSTANTIATION or kindnumbers.LOWERING
         const key = prepared.contentKey(module, each.name)
         out.code[each.name] = engine.get(e, kind, key)
         if engine.reran(e, kind, key, since) then

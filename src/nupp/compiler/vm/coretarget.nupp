@@ -1,4 +1,6 @@
-local metatable = require("nupp.internal.metatable")
+import nupp.internal.metatable
+import nupp.compiler.fs
+import nupp.compiler.project.nativeplaincodec
 
 -- A snapshot keeps the inputs to lowering and keys together. It is plain
 -- data so compiler workers receive the same facts as their coordinator.
@@ -21,10 +23,9 @@ export function capture(): Snapshot
     local path = os.getenv("NUPP_CORE_RUNTIME_FACTS")
     local runtime = os.getenv("NUPP_CORE_RUNTIME")
     if path == nil and runtime ~= nil then
-        local fs = require("nupp.compiler.fs")
         path = fs.join(fs.dirname(runtime), "catalog-facts")
     end
-    local facts = path and require("nupp.compiler.fs").readFile(path) or nil
+    local facts = path and fs.readFile(path) or nil
     if facts == nil then
         return UNATTACHED
     end
@@ -43,8 +44,7 @@ local digested: {[any]: {[any]: string}} = metatable.weak("k")
 export function layout(snapshot: Snapshot): any
     local held = decoded[snapshot]
     if held == nil and snapshot.facts ~= nil then
-        local codec = require("nupp.compiler.project.nativeplaincodec")
-        local ok, value = pcall(codec.decode, snapshot.facts)
+        local ok, value = pcall(nativeplaincodec.decode, snapshot.facts)
         held = ok and type(value) == "table" and value or false
         decoded[snapshot] = held
     end

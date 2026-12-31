@@ -5,10 +5,9 @@ program is known (nupp.compiler.ownershipcycles).
 One module may link objects and another let go of them, so neither can be judged alone.
 Each module's record keeps what it does, and this compares them.
 ]]
-
-const diagnostic = require("nupp.compiler.diagnostic")
-const ownershipcycles = require("nupp.compiler.ownershipcycles")
-const {type ModuleRecord} = require("nupp.tools.build.cache")
+import nupp.compiler.diagnostic
+import nupp.compiler.ownershipcycles
+import nupp.tools.build.cache.{ModuleRecord}
 
 --- The errors in each of the modules `order` names, by the module's name.
 ---

@@ -16,17 +16,16 @@ stays, and the pass that removes what nothing reads takes the rest.
 A vector can't be spilled or live across a call, so all the code of one pair
 stands together and holds few at a time.
 ]]
-
-const addresses = require("nupp.core.optimize.addresses")
-const flat = require("nupp.compiler.vm.graphflat")
-const numbering = require("nupp.core.optimize.numbering")
-const ranges = require("nupp.core.optimize.ranges")
-const scope = require("nupp.core.optimize.scope")
-const signatures = require("nupp.compiler.vm.graphsignatures")
-const literal = require("nupp.compiler.backend.literal")
-const words = require("nupp.core.optimize.words")
-const {type Access} = require("nupp.core.optimize.addresses")
-const {type Graph} = require("nupp.compiler.vm.graphflat")
+import nupp.core.optimize.addresses
+import nupp.core.optimize.numbering
+import nupp.core.optimize.ranges
+import nupp.core.optimize.scope
+import nupp.compiler.backend.literal
+import nupp.core.optimize.words
+import nupp.compiler.vm.graphflat
+import nupp.compiler.vm.graphsignatures
+import nupp.core.optimize.addresses.{Access}
+import nupp.compiler.vm.graphflat.{Graph}
 
 const WORD = 8
 
@@ -88,7 +87,7 @@ local function vectorOf(kind: string): string?
     if kind == "uint64" then
         return "int64x2"
     end
-    for vector, lane in pairs(signatures.nativeVectorLanes) do
+    for vector, lane in pairs(graphsignatures.nativeVectorLanes) do
         if lane == kind then
             return vector
         end
@@ -139,8 +138,8 @@ end
 -- The value store `id` writes, 0 for an instruction that is no store.
 local function storedBy(g: Graph, id: integer): integer
     return switch g.operations[id] do
-        case "NativeStore" -> flat.argument(g, id, 3) as integer
-        case "SlotStore" -> flat.argument(g, id, 2) as integer
+        case "NativeStore" -> graphflat.argument(g, id, 3) as integer
+        case "SlotStore" -> graphflat.argument(g, id, 2) as integer
         else -> 0
     end
 end
@@ -176,7 +175,7 @@ local function indexOf(g: Graph, id: integer): integer
         return 0
     end
 
-    return ranges.elementIndex(g, flat.argument(g, id, 2) as integer)
+    return ranges.elementIndex(g, graphflat.argument(g, id, 2) as integer)
 end
 
 -- Whether the accesses `low` and `high` can be proved inside their span as one,
@@ -187,7 +186,7 @@ local function provable(g: Graph, low: integer, high: integer): boolean
     local first, second = indexOf(g, low), indexOf(g, high)
     for _, id in ipairs({low, high}) do
         local cited = g.facts[id]
-        if cited ~= 0 and (first == 0 or g.kinds[flat.argument(g, cited, 1) as integer] ~= "uint64") then
+        if cited ~= 0 and (first == 0 or g.kinds[graphflat.argument(g, cited, 1) as integer] ~= "uint64") then
             return false
         end
     end
@@ -197,7 +196,9 @@ local function provable(g: Graph, low: integer, high: integer): boolean
     local from, more = words.shifted(g, first)
     local to, further = words.shifted(g, second)
 
-    return from == to and further == literal.add(more, 1) and flat.argument(g, low, 1) == flat.argument(g, high, 1)
+    return from == to
+        and further == literal.add(more, 1)
+        and graphflat.argument(g, low, 1) == graphflat.argument(g, high, 1)
 end
 
 -- Whether `low` and `high`, instructions of the block, read or write the two
@@ -287,7 +288,7 @@ local function read(tree: Tree, id: integer): nil
     tree.packed[id] = (tree.packed[id] or 0) + 1
     local cast = words.recast(g, id)
     if cast ~= 0 and tree.packed[id] == tree.block.readers[id] then
-        read(tree, flat.argument(g, cast, 1) as integer)
+        read(tree, graphflat.argument(g, cast, 1) as integer)
     end
 end
 
@@ -297,8 +298,8 @@ local pack: function(Tree, integer, integer, string?): integer
 -- nil when its operands can't be packed.
 local function operating(tree: Tree, name: string, low: integer, high: integer): Pack?
     local g = tree.block.graph
-    local a, b = flat.argument(g, low, 1) as integer, flat.argument(g, low, 2) as integer
-    local c, d = flat.argument(g, high, 1) as integer, flat.argument(g, high, 2) as integer
+    local a, b = graphflat.argument(g, low, 1) as integer, graphflat.argument(g, low, 2) as integer
+    local c, d = graphflat.argument(g, high, 1) as integer, graphflat.argument(g, high, 2) as integer
     if COMMUTATIVE[name]
         and not (alike(tree, a, c) and alike(tree, b, d))
         and alike(tree, a, d)
@@ -392,20 +393,20 @@ local function put(
 ): integer
     local g = tree.block.graph
 
-    return flat.insert(g, tree.last, name, kind, g.positions[tree.last], first, second, third, fourth)
+    return graphflat.insert(g, tree.last, name, kind, g.positions[tree.last], first, second, third, fourth)
 end
 
 -- The address and byte offset, as values, that load or store `id` is at.
 local function addressOf(tree: Tree, id: integer): (integer, integer)
     local g = tree.block.graph
-    local base = flat.argument(g, id, 1) as integer
+    local base = graphflat.argument(g, id, 1) as integer
     local index = switch g.operations[id] do
-        case "SlotLoad" -> flat.argument(g, id, 2)
-        case "SlotStore" -> flat.argument(g, id, 3)
+        case "SlotLoad" -> graphflat.argument(g, id, 2)
+        case "SlotStore" -> graphflat.argument(g, id, 3)
         else -> nil
     end
     if index == nil then
-        return base, flat.argument(g, id, 2) as integer
+        return base, graphflat.argument(g, id, 2) as integer
     end
 
     return base, g.results[put(tree, "NativeConstant", "int64", (index as integer) * WORD)]
@@ -413,7 +414,7 @@ end
 
 -- Has vector access `made` cite what the scalar accesses `low` and `high` do.
 local function cite(g: Graph, made: integer, low: integer, high: integer): nil
-    flat.cite(g, made, g.facts[high] ~= 0 and g.facts[high] or g.facts[low])
+    graphflat.cite(g, made, g.facts[high] ~= 0 and g.facts[high] or g.facts[low])
 end
 
 -- Puts the tree's code in the block and takes out the two stores.
@@ -424,7 +425,7 @@ local function replace(tree: Tree, low: integer, high: integer): nil
         local id: integer
         if made.form == "load" then
             local base, offset = addressOf(tree, made.low)
-            id = put(tree, "NativeVLoad", made.vector, base, offset, flat.VECTOR_BYTES)
+            id = put(tree, "NativeVLoad", made.vector, base, offset, graphflat.VECTOR_BYTES)
             cite(g, id, made.low, made.high)
         elseif made.form == "operate" then
             id = put(tree, "NativeVBinary", made.vector, values[made.left], values[made.right], made.operator)
@@ -436,10 +437,10 @@ local function replace(tree: Tree, low: integer, high: integer): nil
         values[index] = g.results[id]
     end
     local base, offset = addressOf(tree, low)
-    local stored = put(tree, "NativeVStore", nil, base, offset, values[#values], flat.VECTOR_BYTES)
+    local stored = put(tree, "NativeVStore", nil, base, offset, values[#values], graphflat.VECTOR_BYTES)
     cite(g, stored, low, high)
-    flat.remove(g, low)
-    flat.remove(g, high)
+    graphflat.remove(g, low)
+    graphflat.remove(g, high)
 end
 
 -- Makes one store of `low` and `high`, which write words next to each other,

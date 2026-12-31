@@ -7,11 +7,10 @@ work (compiler.internal.units), which takes the type as one more argument. Lower
 fills that in with an encoded interface image (nupp.compiler.vm.unitcontracts),
 because a packaged program has no source to look a type up in.
 ]]
-
-local apiidentity = require("nupp.compiler.apiidentity")
-local syntax = require("nupp.compiler.check.editionsyntax")
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
-local T = require("nupp.compiler.types")
+import nupp.compiler.apiidentity
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.check.editionsyntax
+import nupp.compiler.types
 
 -- By public name, which argument of the function that does the work the contract is.
 const CONTRACTS: {[string]: integer} = {["compiler.compile"] = 4, ["compiler.load"] = 3, ["compiler.imports"] = 1}
@@ -95,7 +94,11 @@ export function redirect(c: any, node: any): string?
     end
     c.infer(callee)
     syntaxview.detach(c.view, node)
-    local worker = syntax.libraryMember(syntax.firstToken(nil, callee), WORKER, identity:match("([^.]+)$") as string)
+    local worker = editionsyntax.libraryMember(
+        editionsyntax.firstToken(nil, callee),
+        WORKER,
+        identity:match("([^.]+)$") as string
+    )
     for index, child in ipairs(node) do
         if child == callee then
             node[index] = worker
@@ -135,7 +138,7 @@ export function called(c: any, node: any, identity: string): nil
             c.diag(
                 "NUPP6001",
                 argument,
-                ("%s is not known until a caller picks it, so it cannot be passed on"):format(T.tostring(resolved)),
+                ("%s is not known until a caller picks it, so it cannot be passed on"):format(types.tostring(resolved)),
                 nil,
                 {help = "write a type with no type parameters of the enclosing function"}
             )

@@ -1,7 +1,6 @@
 @!internal
 -- Fixed-layout vectors with binary64 arithmetic.
-
-const norm = require("math.geometry.internal.norm")
+import math.geometry.internal.norm
 
 --- A 2-component vector with contiguous binary64 fields.
 export struct Vec2

@@ -18,17 +18,16 @@ clean up.
 What follows a point is the same however it is reached, from the call or from its frame. So
 that is a block of its own, which takes what a frame keeps and what the call gave.
 ]]
-
-const calls = require("nupp.core.lowering.own.typed.calls")
-const ir = require("nupp.compiler.backend.ir")
-const leaving = require("nupp.core.lowering.own.typed.leaving")
-const objects = require("nupp.core.lowering.own.typed.objects")
-const reading = require("nupp.core.lowering.own.typed.reading")
-const state = require("nupp.core.lowering.own.typed.state")
-const unwinding = require("nupp.core.lowering.own.typed.unwinding")
-const {type Lowering} = require("nupp.core.lowering.own.typed.state")
-const {type Point} = require("nupp.core.ir.points")
-const {type Crossing} = require("nupp.core.lowering.own.typed.crossing")
+import nupp.core.lowering.own.typed.calls
+import nupp.compiler.backend.ir
+import nupp.core.lowering.own.typed.leaving
+import nupp.core.lowering.own.typed.objects
+import nupp.core.lowering.own.typed.reading
+import nupp.core.lowering.own.typed.state
+import nupp.core.lowering.own.typed.unwinding
+import nupp.core.lowering.own.typed.state.{Lowering}
+import nupp.core.ir.points.{Point}
+import nupp.core.lowering.own.typed.crossing.{Crossing}
 
 --- The runtime function that makes a frame. It takes the context, the function's
 --- number, the point's and how many words it is to hold, and gives where those are.

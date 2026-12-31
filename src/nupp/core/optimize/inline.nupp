@@ -27,9 +27,8 @@ From there the frame is real, and what the function calls or leaves for goes on 
 function's own code. Its return comes back to the caller at the instruction after the
 call, as any typed call's does.
 ]]
-
-const staged = require("nupp.core.optimize.builder")
-const {type Builder, type Operands, type Runtime, type Scope} = require("nupp.core.optimize.builder")
+import nupp.core.optimize.builder
+import nupp.core.optimize.builder.{Builder, Operands, Runtime, Scope}
 
 --- A function that may be built into its callers.
 export type Callee = {
@@ -147,31 +146,31 @@ const WINDOWS: {
 }
 
 local function word(b: Builder, value: integer): integer
-    return staged.constant(b, "uint64", value)
+    return builder.constant(b, "uint64", value)
 end
 
 local function pointer(b: Builder, address: integer): integer
-    return staged.convert(b, "NativePointer", "voidptr", address)
+    return builder.convert(b, "NativePointer", "voidptr", address)
 end
 
 local function runtimeState(b: Builder): integer
-    return pointer(b, staged.call(b, STATE, {staged.ctx(b)}))
+    return pointer(b, builder.call(b, STATE, {builder.ctx(b)}))
 end
 
 -- Fails here unless `answer` is 1.
 local function requireDone(b: Builder, answer: integer): nil
-    local failed = staged.branch(b, staged.binaryKnown(b, "==", answer, 1, false))
+    local failed = builder.branch(b, builder.binaryKnown(b, "==", answer, 1, false))
     local after = b.current
-    staged.enter(b, failed)
-    staged.call(b, FAILURE, {staged.ctx(b), word(b, INVALID)})
-    staged.fail(b)
-    staged.enter(b, after)
+    builder.enter(b, failed)
+    builder.call(b, FAILURE, {builder.ctx(b), word(b, INVALID)})
+    builder.fail(b)
+    builder.enter(b, after)
 end
 
 -- How many results the call of a value at byte `pc` of the current scope takes. One
 -- that wants none has its slot written anyway.
 local function wantedBy(b: Builder, pc: integer): integer
-    return math.max(staged.readByte(b, pc, 3), 1) as integer
+    return math.max(builder.readByte(b, pc, 3), 1) as integer
 end
 
 local make: function(Builder, Scope): nil
@@ -179,53 +178,53 @@ local make: function(Builder, Scope): nil
 -- Makes the frame of the function typed call `at` runs, whose closure is `closure`, and
 -- answers it. The current scope is its caller.
 local function prepared(b: Builder, scope: Scope, at: integer, closure: integer): integer
-    local child = staged.call(b, PREPARE, {staged.ctx(b), staged.frame(b), at, closure, word(b, scope.target)})
-    staged.flush(b, b.graph.definitions[child], b.scope)
-    local refused = staged.branch(b, staged.binaryKnown(b, "~=", child, 0, false))
+    local child = builder.call(b, PREPARE, {builder.ctx(b), builder.frame(b), at, closure, word(b, scope.target)})
+    builder.flush(b, b.graph.definitions[child], b.scope)
+    local refused = builder.branch(b, builder.binaryKnown(b, "~=", child, 0, false))
     local after = b.current
-    staged.enter(b, refused)
-    staged.call(b, REFUSED, {staged.ctx(b), staged.frame(b), at, closure})
-    staged.fail(b)
-    staged.enter(b, after)
+    builder.enter(b, refused)
+    builder.call(b, REFUSED, {builder.ctx(b), builder.frame(b), at, closure})
+    builder.fail(b)
+    builder.enter(b, after)
     local frame = pointer(b, child)
-    requireDone(b, staged.call(b, PUBLISH, {runtimeState(b), staged.frame(b), frame, word(b, scope.position)}))
+    requireDone(b, builder.call(b, PUBLISH, {runtimeState(b), builder.frame(b), frame, word(b, scope.position)}))
 
     return frame
 end
 
 -- As `prepared`, for the call of a value at byte `pc`, `at`.
 local function called(b: Builder, pc: integer, at: integer): integer
-    local started = staged.call(b, CALL_VALUE, {
-        staged.ctx(b),
-        staged.frame(b),
+    local started = builder.call(b, CALL_VALUE, {
+        builder.ctx(b),
+        builder.frame(b),
         at,
-        word(b, staged.readByte(b, pc, 1)),
-        word(b, staged.readByte(b, pc, 2)),
+        word(b, builder.readByte(b, pc, 1)),
+        word(b, builder.readByte(b, pc, 2)),
         word(b, wantedBy(b, pc)),
         word(b, ANY_CALLEE)
     })
-    staged.flush(b, b.graph.definitions[started], b.scope)
+    builder.flush(b, b.graph.definitions[started], b.scope)
     requireDone(b, started)
 
-    return pointer(b, staged.call(b, ACTIVE, {runtimeState(b)}))
+    return pointer(b, builder.call(b, ACTIVE, {runtimeState(b)}))
 end
 
 -- Makes the frame of `scope`, whose caller's is made, where it has none. The current
 -- scope is its caller.
 local function makeOne(b: Builder, scope: Scope): nil
-    local pc = (scope.position - 1) * staged.INSTRUCTION_BYTES
-    local at = staged.constant(b, "voidptr", pc)
-    local closure = staged.read(b, scope.closure)
-    staged.call(b, CHECKPOINT, {staged.ctx(b), staged.frame(b), at})
+    local pc = (scope.position - 1) * builder.INSTRUCTION_BYTES
+    local at = builder.constant(b, "voidptr", pc)
+    local closure = builder.read(b, scope.closure)
+    builder.call(b, CHECKPOINT, {builder.ctx(b), builder.frame(b), at})
     local frame = scope.boxed ~= nil and called(b, pc, at) or prepared(b, scope, at, closure)
     local state = runtimeState(b)
     for class = VALUE, FLOAT do
-        local base = pointer(b, staged.call(b, WINDOWS[class] as Runtime, {state, frame}))
-        staged.write(b, scope.bases[class] as integer, base)
+        local base = pointer(b, builder.call(b, WINDOWS[class] as Runtime, {state, frame}))
+        builder.write(b, scope.bases[class] as integer, base)
     end
-    staged.write(b, scope.frame, frame)
-    staged.call(b, REFRESH, {state, frame, staged.ctx(b)})
-    staged.setFrames(b, scope.depth, scope.depth, staged.MADE)
+    builder.write(b, scope.frame, frame)
+    builder.call(b, REFRESH, {state, frame, builder.ctx(b)})
+    builder.setFrames(b, scope.depth, scope.depth, builder.MADE)
 end
 
 -- Makes the frame of `scope` and of each it is called through, where there is none.
@@ -233,28 +232,28 @@ make = function(b: Builder, scope: Scope): nil
     if scope.depth == 0 then
         return
     end
-    local held = staged.frameState(b, scope)
-    if held == staged.MADE then
+    local held = builder.frameState(b, scope)
+    if held == builder.MADE then
         return
     end
     local current = b.scope
-    local after = staged.newBlock(b)
-    if held == staged.EITHER then
-        local address = staged.convert(b, "NativeAddress", "uint64", staged.read(b, scope.frame))
-        local unmade = staged.branch(b, staged.binaryKnown(b, "~=", address, 0, false))
+    local after = builder.newBlock(b)
+    if held == builder.EITHER then
+        local address = builder.convert(b, "NativeAddress", "uint64", builder.read(b, scope.frame))
+        local unmade = builder.branch(b, builder.binaryKnown(b, "~=", address, 0, false))
         -- A function whose frame is made was called from one that has one.
-        staged.setFrames(b, 1, scope.depth, staged.MADE)
-        staged.reach(b, after)
-        staged.enter(b, unmade)
-        staged.setFrames(b, scope.depth, scope.depth, staged.UNMADE)
+        builder.setFrames(b, 1, scope.depth, builder.MADE)
+        builder.reach(b, after)
+        builder.enter(b, unmade)
+        builder.setFrames(b, scope.depth, scope.depth, builder.UNMADE)
     end
-    local caller = staged.callerOf(b, scope)
+    local caller = builder.callerOf(b, scope)
     make(b, caller)
     b.scope = caller
     makeOne(b, scope)
     b.scope = current
-    staged.reach(b, after)
-    staged.settle(b, after)
+    builder.reach(b, after)
+    builder.settle(b, after)
 end
 
 -- The outermost scope the current one is called through whose frame may be made or
@@ -263,10 +262,10 @@ local function firstUnsettled(b: Builder): Scope?
     local found: Scope? = nil
     local at = b.scope
     while at.depth > 0 do
-        if staged.frameState(b, at) == staged.EITHER then
+        if builder.frameState(b, at) == builder.EITHER then
             found = at
         end
-        at = staged.callerOf(b, at)
+        at = builder.callerOf(b, at)
     end
 
     return found
@@ -281,13 +280,13 @@ export function eachFrame(b: Builder, build: function(): nil): nil
         return
     end
     local depth = (scope as Scope).depth
-    local address = staged.convert(b, "NativeAddress", "uint64", staged.read(b, (scope as Scope).frame))
-    local unmade = staged.branch(b, staged.binaryKnown(b, "~=", address, 0, false))
-    staged.setFrames(b, depth, depth, staged.MADE)
+    local address = builder.convert(b, "NativeAddress", "uint64", builder.read(b, (scope as Scope).frame))
+    local unmade = builder.branch(b, builder.binaryKnown(b, "~=", address, 0, false))
+    builder.setFrames(b, depth, depth, builder.MADE)
     eachFrame(b, build)
-    staged.enter(b, unmade)
+    builder.enter(b, unmade)
     -- What a function calls has no frame while it has none itself.
-    staged.setFrames(b, depth, b.scope.depth, staged.UNMADE)
+    builder.setFrames(b, depth, b.scope.depth, builder.UNMADE)
     eachFrame(b, build)
 end
 
@@ -313,13 +312,13 @@ export function scopeFor(b: Builder, callee: Callee, position: integer, target: 
         target = target,
         bytes = b.scope.bytes + callee.bytes,
         bases = {
-            [VALUE] = staged.temporary(b, "voidptr"),
-            [INTEGER] = staged.temporary(b, "voidptr"),
-            [FLOAT] = staged.temporary(b, "voidptr")
+            [VALUE] = builder.temporary(b, "voidptr"),
+            [INTEGER] = builder.temporary(b, "voidptr"),
+            [FLOAT] = builder.temporary(b, "voidptr")
         },
-        frame = staged.temporary(b, "voidptr"),
-        closure = staged.temporary(b, "uint64"),
-        calledFrom = staged.valueVariable(b, staged.readByte(b, (position - 1) * staged.INSTRUCTION_BYTES, 1)),
+        frame = builder.temporary(b, "voidptr"),
+        closure = builder.temporary(b, "uint64"),
+        calledFrom = builder.valueVariable(b, builder.readByte(b, (position - 1) * builder.INSTRUCTION_BYTES, 1)),
         parameters = callee.parameters,
         results = callee.results,
         boxed = boxed and callee.accepts or nil
@@ -332,35 +331,35 @@ end
 -- Slot `slot` of `class` in the current scope, as its class holds it.
 local function readSlot(b: Builder, class: integer, slot: integer): integer
     if class == VALUE then
-        return staged.readValue(b, slot)
+        return builder.readValue(b, slot)
     elseif class == INTEGER then
-        return staged.readIntegerSlot(b, slot)
+        return builder.readIntegerSlot(b, slot)
     end
 
-    return staged.readFloat(b, slot)
+    return builder.readFloat(b, slot)
 end
 
 local function writeSlot(b: Builder, class: integer, slot: integer, id: integer): nil
     if class == VALUE then
-        staged.writeValue(b, slot, id)
+        builder.writeValue(b, slot, id)
     elseif class == INTEGER then
-        staged.writeIntegerSlot(b, slot, id)
+        builder.writeIntegerSlot(b, slot, id)
     else
-        staged.writeFloat(b, slot, id)
+        builder.writeFloat(b, slot, id)
     end
 end
 
 -- The slot of the caller the first argument of each class is in, and the first result
 -- goes to, by the typed call at byte `pc` of the current scope.
 local function argumentSlots(b: Builder, pc: integer): Slots
-    return {staged.readByte(b, pc, 1) + 1, staged.readByte(b, pc, 2), staged.readByte(b, pc, 3)}
+    return {builder.readByte(b, pc, 1) + 1, builder.readByte(b, pc, 2), builder.readByte(b, pc, 3)}
 end
 
 -- Goes on in `caller`, which the function that returned with `done` was called from.
 local function returnedTo(b: Builder, caller: Scope, done: integer): nil
     requireDone(b, done)
     b.scope = caller
-    staged.call(b, REFRESH, {runtimeState(b), staged.frame(b), staged.ctx(b)})
+    builder.call(b, REFRESH, {runtimeState(b), builder.frame(b), builder.ctx(b)})
 end
 
 --- Goes from the call at byte `pc` into `scope`, which `scopeFor` made for it.
@@ -368,28 +367,28 @@ end
 --- called function, which has no frame.
 export function enter(b: Builder, scope: Scope, pc: integer): integer
     local caller = b.scope
-    local closure = staged.readValue(b, staged.readByte(b, pc, 1))
-    local holds = staged.call(b, INLINES, {
-        staged.ctx(b),
+    local closure = builder.readValue(b, builder.readByte(b, pc, 1))
+    local holds = builder.call(b, INLINES, {
+        builder.ctx(b),
         closure,
         word(b, scope.target),
         word(b, scope.body),
         word(b, scope.depth),
         word(b, scope.bytes)
     })
-    local otherwise = staged.branch(b, staged.binaryKnown(b, "==", holds, 1, false))
-    local first = staged.newBlock(b)
-    staged.reach(b, first)
-    staged.settle(b, first)
+    local otherwise = builder.branch(b, builder.binaryKnown(b, "==", holds, 1, false))
+    local first = builder.newBlock(b)
+    builder.reach(b, first)
+    builder.settle(b, first)
     b.fresh[first] = scope
-    staged.setFrames(b, scope.depth, scope.depth, staged.UNMADE)
+    builder.setFrames(b, scope.depth, scope.depth, builder.UNMADE)
 
     -- The class, the place among the class's parameters and the value of each argument.
     local from = argumentSlots(b, pc)
     local passed: {{integer}} = {}
     local boxed = scope.boxed
     if boxed ~= nil then
-        for index = 0, math.min(staged.readByte(b, pc, 2), boxed as integer) - 1 do
+        for index = 0, math.min(builder.readByte(b, pc, 2), boxed as integer) - 1 do
             passed[index + 1] = {VALUE, index, readSlot(b, VALUE, from[1] + index)}
         end
     end
@@ -398,11 +397,11 @@ export function enter(b: Builder, scope: Scope, pc: integer): integer
             passed[#passed + 1] = {class, index, readSlot(b, class, from[class + 1] + index)}
         end
     end
-    staged.write(b, scope.closure, closure)
+    builder.write(b, scope.closure, closure)
     local nowhere = pointer(b, word(b, 0))
-    staged.write(b, scope.frame, nowhere)
+    builder.write(b, scope.frame, nowhere)
     for class = VALUE, FLOAT do
-        staged.write(b, scope.bases[class] as integer, nowhere)
+        builder.write(b, scope.bases[class] as integer, nowhere)
     end
     b.scope = scope
     for _, argument in ipairs(passed) do
@@ -417,13 +416,13 @@ end
 --- in its caller. Its frame is made or it is not.
 export function leave(b: Builder, slots: Slots): nil
     local scope = b.scope
-    local caller = staged.callerOf(b, scope)
-    local pc = (scope.position - 1) * staged.INSTRUCTION_BYTES
-    if staged.frameState(b, scope) == staged.MADE then
+    local caller = builder.callerOf(b, scope)
+    local pc = (scope.position - 1) * builder.INSTRUCTION_BYTES
+    if builder.frameState(b, scope) == builder.MADE then
         local state = runtimeState(b)
-        local done = staged.call(b, RETURN, {
+        local done = builder.call(b, RETURN, {
             state,
-            staged.frame(b),
+            builder.frame(b),
             word(b, slots[VALUE + 1]),
             word(b, slots[INTEGER + 1]),
             word(b, slots[FLOAT + 1]),
@@ -452,22 +451,22 @@ end
 --- is not.
 export function answer(b: Builder, first: integer, count: integer): nil
     local scope = b.scope
-    local caller = staged.callerOf(b, scope)
-    if staged.frameState(b, scope) == staged.MADE then
-        local from = staged.offset(b, staged.regs(b), staged.constant(b, "int64", first * SLOT_BYTES))
-        local done = staged.call(b, RETURN_VALUES, {runtimeState(b), staged.frame(b), from, word(b, count)})
+    local caller = builder.callerOf(b, scope)
+    if builder.frameState(b, scope) == builder.MADE then
+        local from = builder.offset(b, builder.regs(b), builder.constant(b, "int64", first * SLOT_BYTES))
+        local done = builder.call(b, RETURN_VALUES, {runtimeState(b), builder.frame(b), from, word(b, count)})
         returnedTo(b, caller, done)
         return
     end
-    local pc = (scope.position - 1) * staged.INSTRUCTION_BYTES
+    local pc = (scope.position - 1) * builder.INSTRUCTION_BYTES
     local values: {integer} = {}
     for index = 1, count do
-        values[index] = staged.readValue(b, first + index - 1)
+        values[index] = builder.readValue(b, first + index - 1)
     end
     b.scope = caller
-    local base = staged.readByte(b, pc, 1)
+    local base = builder.readByte(b, pc, 1)
     for index = 1, wantedBy(b, pc) do
-        staged.writeValue(b, base + index, values[index] or word(b, staged.NIL_BITS))
+        builder.writeValue(b, base + index, values[index] or word(b, builder.NIL_BITS))
     end
 end
 
@@ -478,11 +477,11 @@ end
 local function destinationOf(b: Builder): integer?
     local scope = b.scope
     while scope.boxed == nil do
-        local caller = staged.callerOf(b, scope)
+        local caller = builder.callerOf(b, scope)
         local code = caller.operands.d[scope.position] >> DESTINATION_SHIFT & DESTINATIONS
         if code == ON_HEAP or code == HELD then
             return nil
-        elseif staged.frameState(b, caller) == staged.MADE then
+        elseif builder.frameState(b, caller) == builder.MADE then
             return code
         elseif code ~= PASSED_ON then
             return nil
@@ -497,17 +496,17 @@ end
 --- has no frame, and goes on after it. What follows is for where there is no room, and
 --- all of it where the record goes somewhere that needs a frame.
 export function buildResult(b: Builder, pc: integer): nil
-    if staged.frameState(b, b.scope) == staged.MADE then
+    if builder.frameState(b, b.scope) == builder.MADE then
         return
     end
     local destination = destinationOf(b)
     if destination == nil then
         return
     end
-    local refs, raws = word(b, staged.readByte(b, pc, 2)), word(b, staged.readByte(b, pc, 3))
-    local object = staged.call(b, OBJECT_FOR, {staged.ctx(b), word(b, destination), refs, raws})
-    local otherwise = staged.branch(b, staged.binaryKnown(b, "~=", object, 0, false))
-    staged.writeValue(b, staged.readByte(b, pc, 1), object)
-    b.goTo(pc + staged.INSTRUCTION_BYTES)
-    staged.enter(b, otherwise)
+    local refs, raws = word(b, builder.readByte(b, pc, 2)), word(b, builder.readByte(b, pc, 3))
+    local object = builder.call(b, OBJECT_FOR, {builder.ctx(b), word(b, destination), refs, raws})
+    local otherwise = builder.branch(b, builder.binaryKnown(b, "~=", object, 0, false))
+    builder.writeValue(b, builder.readByte(b, pc, 1), object)
+    b.goTo(pc + builder.INSTRUCTION_BYTES)
+    builder.enter(b, otherwise)
 end

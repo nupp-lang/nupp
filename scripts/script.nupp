@@ -1,0 +1,22 @@
+-- Runs a script's `main` on the pinned seed:
+--
+--     scripts/seed-run scripts/script.nupp FILE [ARGUMENT...]
+--
+-- FILE returns a table whose `main` takes the arguments, with FILE itself at
+-- index 0, and returns the exit status. The seed checks the file it is given
+-- against the whole standard library before running it, which takes it ten
+-- seconds or more for a script that reads a file. It runs a file loaded with
+-- `dofile` as written, so the checks that hold up every pull request start
+-- here and load their script that way. `nupp check` still checks each script.
+local host: any = _G
+local given: {any} = {...}
+local arguments: {[integer]: string} = {}
+for index = 1, #given do
+    arguments[index - 1] = given[index]
+end
+if arguments[0] == nil then
+    host.io.stderr:write("usage: scripts/seed-run scripts/script.nupp FILE [ARGUMENT...]\n")
+    host.os.exit(2)
+end
+local script: any = dofile(arguments[0])
+host.os.exit(script.main(arguments))

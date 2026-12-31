@@ -1,7 +1,8 @@
-local provider = require("tests.fixtures.ecsderiveprovider")
+import tests.fixtures.ecsderiveprovider
+
 local M = {}
 
-@derive(provider.Component)
+@derive(ecsderiveprovider.Component)
 record M.Position
     x: number = 0
 end

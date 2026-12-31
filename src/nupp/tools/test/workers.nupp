@@ -6,12 +6,11 @@ group of its own and ends the whole group once it is done. A case that starts a
 process which outlives it (a server left running, one spinning in a native loop)
 otherwise outlived the run as well, for days, on a core nobody knew was taken.
 ]]
-
-const console = require("nupp.tools.test.console")
-const files = require("io.internal.files")
-const shell = require("nupp.tools.test.shell")
-const tempnames = require("nupp.tools.test.tempnames")
-const workerreport = require("nupp.tools.test.workerreport")
+import nupp.tools.test.console
+import io.internal.files
+import nupp.tools.test.shell
+import nupp.tools.test.tempnames
+import nupp.tools.test.workerreport
 
 -- How long a worker may go without starting a case. One that never finished held
 -- its lane, and the run with it, for six and a half hours.

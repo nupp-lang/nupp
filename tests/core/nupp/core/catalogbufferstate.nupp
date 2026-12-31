@@ -1,6 +1,8 @@
-const bytes = require("bytes")
+import bytes
+import bytes.span
+import nupp.io.internal.bufferstate
+import nupp.runtime.storagecalls
 
-local span = require("bytes.span")
 const Buffer = bytes.Buffer
 local initial = string.rep("a", 80)
 local b = Buffer.create(initial)
@@ -41,26 +43,24 @@ assert(frozen == initial and shrink:tostring() == string.rep("\0", 80), "zero gr
 shrink:resize(0)
 shrink:put("after")
 assert(frozen == initial and shrink:tostring() == "after", "append after shrink preserves prior snapshot")
-local state = require("nupp.io.internal.bufferstate")
-local calls = require("nupp.runtime.storagecalls")
 
 local function refuses(borrows operation: function(): nil): nil
     local okay, problem = pcall(operation)
     assert(not okay and problem ~= nil, "invalid capability is refused")
 end
 
-local private = state.create(initial, 80)
-local before = calls.view(state.data(private), 1, 0, 80)
-local prepared, token = state.preparewrite(private, 80, 80)
-local narrower = calls.view(prepared, 1, 0, 1)
+local private = bufferstate.create(initial, 80)
+local before = storagecalls.view(bufferstate.data(private), 1, 0, 80)
+local prepared, token = bufferstate.preparewrite(private, 80, 80)
+local narrower = storagecalls.view(prepared, 1, 0, 1)
 refuses(function(): nil
-    state.admitwrite(private, token, narrower)
+    bufferstate.admitwrite(private, token, narrower)
 end)
-state.admitwrite(private, token, prepared)
-calls.copy(prepared, before, 80)
-state.commitwrite(private, token, prepared, 80, 80)
+bufferstate.admitwrite(private, token, prepared)
+storagecalls.copy(prepared, before, 80)
+bufferstate.commitwrite(private, token, prepared, 80, 80)
 refuses(function(): nil
-    state.admitwrite(private, token, prepared)
+    bufferstate.admitwrite(private, token, prepared)
 end)
 refuses(function(): nil
     @unsafe do
@@ -68,32 +68,32 @@ refuses(function(): nil
     end
 end)
 refuses(function(): nil
-    calls.fill(prepared, 1, 1)
+    storagecalls.fill(prepared, 1, 1)
 end)
 refuses(function(): nil
-    calls.text(before, 1)
+    storagecalls.text(before, 1)
 end)
-local fresh = calls.view(state.data(private), 1, 0, 80)
-local active, nexttoken = state.preparewrite(private, 0, 1)
-state.admitwrite(private, nexttoken, active)
-state.dropwrite(private, token)
-state.dropwrite(private, 0)
-calls.fill(active, 1, 90)
+local fresh = storagecalls.view(bufferstate.data(private), 1, 0, 80)
+local active, nexttoken = bufferstate.preparewrite(private, 0, 1)
+bufferstate.admitwrite(private, nexttoken, active)
+bufferstate.dropwrite(private, token)
+bufferstate.dropwrite(private, 0)
+storagecalls.fill(active, 1, 90)
 refuses(function(): nil
-    state.commitwrite(private, nexttoken, active, 1, 1)
+    bufferstate.commitwrite(private, nexttoken, active, 1, 1)
 end)
-state.commitwrite(private, nexttoken, active, 0, 1)
-assert(state.text(private, 0, 1) == "Z", "admitted write commits selected bytes")
+bufferstate.commitwrite(private, nexttoken, active, 0, 1)
+assert(bufferstate.text(private, 0, 1) == "Z", "admitted write commits selected bytes")
 refuses(function(): nil
-    calls.fill(state.data(private), 1, 1)
+    storagecalls.fill(bufferstate.data(private), 1, 1)
 end)
-local target = state.create("", 1)
-local destination, targettoken = state.preparewrite(target, 0, 1)
-state.admitwrite(target, targettoken, destination)
+local target = bufferstate.create("", 1)
+local destination, targettoken = bufferstate.preparewrite(target, 0, 1)
+bufferstate.admitwrite(target, targettoken, destination)
 refuses(function(): nil
-    calls.copy(destination, fresh, 1)
+    storagecalls.copy(destination, fresh, 1)
 end)
-state.dropwrite(target, targettoken)
-state.close(target)
-state.close(private)
+bufferstate.dropwrite(target, targettoken)
+bufferstate.close(target)
+bufferstate.close(private)
 export const result = 1

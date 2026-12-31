@@ -13,23 +13,22 @@ finalization can replace function types. Suppression, however, belongs to the ex
 statement, so it is captured when that statement is checked and carried to the sweep.
 See [lints.md](docs/reference/lints.md#private-export-type).
 ]]
-
-local T = require("nupp.compiler.types")
-local state = require("nupp.compiler.check.state")
-local F = require("nupp.compiler.syntax.syntaxfields")
+import nupp.compiler.check.state
+import nupp.compiler.types
+import nupp.compiler.syntax.syntaxfields
 
 export type Ops = {
-    declared: function(stat: any, t: T.Type, visibility: string),
+    declared: function(stat: any, t: types.Type, visibility: string),
     exported: function(tok: any, layer: string),
     sweep: function()
 }
 
-local function nominalOrigin(t: T.Type): T.Type
+local function nominalOrigin(t: types.Type): types.Type
     return t.tag == "nominal" and (t.origin or t) or t
 end
 
 --- The nominal an alias names directly, rather than merely mentioning in a member.
-local function aliasedNominalOrigin(t: T.Type): T.Type?
+local function aliasedNominalOrigin(t: types.Type): types.Type?
     local current = t
     while current.tag == "genericAlias" do
         current = current.body
@@ -52,12 +51,16 @@ export function install(c: state.Checker): Ops
         token: any
     }} = {}
 
-    function ops.declared(stat: any, t: T.Type, visibility: string)
-        if t.tag == "nominal" and F.RecordDecl.is(c.view, stat) then
+    function ops.declared(stat: any, t: types.Type, visibility: string)
+        if t.tag == "nominal" and syntaxfields.RecordDecl.is(c.view, stat) then
             local origin = nominalOrigin(t)
             localNominals[
                 origin
-            ] = {token = F.RecordDecl.name(c.view, stat), kind = t.declKind, private = visibility == "local",}
+            ] = {
+                token = syntaxfields.RecordDecl.name(c.view, stat),
+                kind = t.declKind,
+                private = visibility == "local",
+            }
         end
         if visibility == "module" then
             local public = aliasedNominalOrigin(t)

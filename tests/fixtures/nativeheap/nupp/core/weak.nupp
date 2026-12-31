@@ -3,12 +3,12 @@
 -- and hash parts come from the arena, with its weak mode in the header's
 -- `aux` bits as the object library keeps it. Each function answers decimal
 -- digits, one per property, a 1 where the property holds.
-const native = require("nupp.runtime.vm.intrinsics")
-const arena = require("nupp.runtime.vm.arena")
-const heap = require("nupp.runtime.vm.heap")
-const collector = require("nupp.runtime.vm.collector")
-const gcweak = require("nupp.runtime.vm.gcweak")
-const values = require("nupp.runtime.vm.values")
+import nupp.runtime.vm.arena
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.collector
+import nupp.runtime.vm.gcweak
+import nupp.runtime.vm.values
+import nupp.runtime.vm.intrinsics
 
 local function item(h: heap.Heap*, slots: uint64): uint64
     @unsafe do
@@ -16,7 +16,7 @@ local function item(h: heap.Heap*, slots: uint64): uint64
         o.auxLen = slots
         local i: uint64 = 0
         while i < slots do
-            native.store64(native.pointer(o.auxPtr), native.index(i * 8), values.NIL)
+            intrinsics.store64(intrinsics.pointer(o.auxPtr), intrinsics.index(i * 8), values.NIL)
             i = i + 1
         end
         collector.initialized(h, o)
@@ -27,7 +27,7 @@ end
 local function text(h: heap.Heap*): uint64
     @unsafe do
         local o = collector.allocate(h, heap.KIND_STR, 16)
-        o.auxPtr = native.address(o as voidptr) + 40
+        o.auxPtr = intrinsics.address(o as voidptr) + 40
         o.auxLen = 7
         return heap.objectValue(o)
     end
@@ -39,10 +39,10 @@ local function words(borrows a: arena.Arena*, count: uint64): uint64
         if raw == nil then
             error("weak: the arena is full")
         end
-        local base = native.address(raw)
+        local base = intrinsics.address(raw)
         local i: uint64 = 0
         while i < count do
-            native.store64(native.pointer(base), native.index(i * 8), values.NIL)
+            intrinsics.store64(intrinsics.pointer(base), intrinsics.index(i * 8), values.NIL)
             i = i + 1
         end
         return base
@@ -52,8 +52,8 @@ end
 -- A table of `arrayCount` array slots and `pairs` hash entries under `mode`.
 local function newTable(h: heap.Heap*, borrows a: arena.Arena*, arrayCount: uint64, pairs: uint64, mode: uint64): uint64
     @unsafe do
-        local o = collector.allocate(h, heap.KIND_TABLE, native.sizeOf<heap.TableBody>())
-        local t = native.pointer(native.address(o as voidptr) + heap.HEADER_BYTES) as heap.TableBody*
+        local o = collector.allocate(h, heap.KIND_TABLE, intrinsics.sizeOf<heap.TableBody>())
+        local t = intrinsics.pointer(intrinsics.address(o as voidptr) + heap.HEADER_BYTES) as heap.TableBody*
         t.arrayOwner = 0ULL
         t.arrayPtr = 0
         t.arrayLen = 0
@@ -82,7 +82,11 @@ local function newTable(h: heap.Heap*, borrows a: arena.Arena*, arrayCount: uint
             t.hashOrder = words(a, (pairs + 1ULL) // 2ULL)
             local position: uint64 = 0ULL
             while position < pairs do
-                native.store32(native.pointer(t.hashOrder), native.index(position * 4ULL), native.index(position))
+                intrinsics.store32(
+                    intrinsics.pointer(t.hashOrder),
+                    intrinsics.index(position * 4ULL),
+                    intrinsics.index(position)
+                )
                 position = position + 1ULL
             end
         end
@@ -93,7 +97,7 @@ local function newTable(h: heap.Heap*, borrows a: arena.Arena*, arrayCount: uint
 end
 
 local function body(table: uint64): heap.TableBody*
-    return native.pointer((table & values.PAYLOAD) + heap.HEADER_BYTES) as heap.TableBody*
+    return intrinsics.pointer((table & values.PAYLOAD) + heap.HEADER_BYTES) as heap.TableBody*
 end
 
 -- A store into the array part; past its length it appends, so the length
@@ -102,7 +106,7 @@ local function putSlot(h: heap.Heap*, table: uint64, i: uint64, value: uint64): 
     @unsafe do
         local o = heap.objectHeader(table)
         collector.barrier(h, o, value)
-        native.store64(native.pointer(body(table).arrayPtr), native.index(i * 8), value)
+        intrinsics.store64(intrinsics.pointer(body(table).arrayPtr), intrinsics.index(i * 8), value)
         if i >= o.auxLen then
             o.auxLen = i + 1
             body(table).arrayLen = i + 1
@@ -116,20 +120,20 @@ local function setEntry(h: heap.Heap*, table: uint64, i: uint64, key: uint64, va
         collector.barrier(h, o, key)
         collector.barrier(h, o, value)
         local hash = body(table).hashPtr
-        native.store64(native.pointer(hash), native.index(i * 16), key)
-        native.store64(native.pointer(hash), native.index(i * 16 + 8), value)
+        intrinsics.store64(intrinsics.pointer(hash), intrinsics.index(i * 16), key)
+        intrinsics.store64(intrinsics.pointer(hash), intrinsics.index(i * 16 + 8), value)
     end
 end
 
 local function entryValue(table: uint64, i: uint64): uint64
     @unsafe do
-        return native.load64(native.pointer(body(table).hashPtr), native.index(i * 16 + 8))
+        return intrinsics.load64(intrinsics.pointer(body(table).hashPtr), intrinsics.index(i * 16 + 8))
     end
 end
 
 local function slotOf(table: uint64, i: uint64): uint64
     @unsafe do
-        return native.load64(native.pointer(body(table).arrayPtr), native.index(i * 8))
+        return intrinsics.load64(intrinsics.pointer(body(table).arrayPtr), intrinsics.index(i * 8))
     end
 end
 
@@ -177,9 +181,9 @@ export function weakValues(): uint64
             local roots = words(a, 2)
             collector.register(h, roots, 2)
             local t = newTable(h, a, 3, 2, gcweak.WEAK_VALUES)
-            native.store64(native.pointer(roots), 0, t)
+            intrinsics.store64(intrinsics.pointer(roots), 0, t)
             local kept = item(h, 1)
-            native.store64(native.pointer(roots), 8, kept)
+            intrinsics.store64(intrinsics.pointer(roots), 8, kept)
             local lost = item(h, 1)
             local named = item(h, 1)
             putSlot(h, t, 0, kept)
@@ -191,7 +195,7 @@ export function weakValues(): uint64
             drain(h)
             local answer: uint64 = body(t).arrayLen * 10000 + heap.objectHeader(t).auxLen * 1000
             answer = answer + bit(entryValue(t, 0) == values.NIL) * 100 + bit(entryValue(t, 1) == kept) * 10
-            answer = answer + bit(native.both(alive(h, lost) + alive(h, named) == 0, slotOf(t, 1) ~= values.NIL))
+            answer = answer + bit(intrinsics.both(alive(h, lost) + alive(h, named) == 0, slotOf(t, 1) ~= values.NIL))
             if collector.checkOracle(h, true) > 0 then
                 answer = 0ULL
             end
@@ -213,15 +217,15 @@ export function ephemerons(): uint64
             local roots = words(a, 2)
             collector.register(h, roots, 2)
             local t = newTable(h, a, 0, 3, gcweak.WEAK_KEYS)
-            native.store64(native.pointer(roots), 0, t)
+            intrinsics.store64(intrinsics.pointer(roots), 0, t)
             local deadKey = item(h, 1)
             local deadValue = item(h, 1)
             local rootKey = item(h, 1)
-            native.store64(native.pointer(roots), 8, rootKey)
+            intrinsics.store64(intrinsics.pointer(roots), 8, rootKey)
             local holder = item(h, 1)
             local laterKey = item(h, 1)
             local laterValue = item(h, 1)
-            native.store64(native.pointer(heap.objectHeader(holder).auxPtr), 0, laterKey)
+            intrinsics.store64(intrinsics.pointer(heap.objectHeader(holder).auxPtr), 0, laterKey)
             setEntry(h, t, 0, laterKey, laterValue)
             setEntry(h, t, 1, rootKey, holder)
             setEntry(h, t, 2, deadKey, deadValue)
@@ -250,9 +254,9 @@ export function weakBoth(): uint64
             local roots = words(a, 2)
             collector.register(h, roots, 2)
             local t = newTable(h, a, 0, 3, gcweak.WEAK_MODES)
-            native.store64(native.pointer(roots), 0, t)
+            intrinsics.store64(intrinsics.pointer(roots), 0, t)
             local rooted = item(h, 1)
-            native.store64(native.pointer(roots), 8, rooted)
+            intrinsics.store64(intrinsics.pointer(roots), 8, rooted)
             setEntry(h, t, 0, text(h), item(h, 1))
             setEntry(h, t, 1, rooted, text(h))
             setEntry(h, t, 2, item(h, 1), rooted)
@@ -279,11 +283,11 @@ export function lookupBarrier(): uint64
             local roots = words(a, 11)
             collector.register(h, roots, 11)
             local survivor = item(h, 1)
-            native.store64(native.pointer(roots), 0, survivor)
+            intrinsics.store64(intrinsics.pointer(roots), 0, survivor)
             local found = item(h, 1)
             local i: uint64 = 1
             while i < 11 do
-                native.store64(native.pointer(roots), native.index(i * 8), item(h, 1))
+                intrinsics.store64(intrinsics.pointer(roots), intrinsics.index(i * 8), item(h, 1))
                 i = i + 1
             end
             collector.startCycle(h)
@@ -300,7 +304,7 @@ export function lookupBarrier(): uint64
             collector.step(h, 1)
             local miss = not gcweak.lookupHit(h, heap.objectHeader(condemned))
             local passed = gcweak.lookupHit(h, heap.objectHeader(survivor))
-            local answer: uint64 = bit(native.both(hit, foundKept == 1)) * 100 + bit(miss) * 10 + bit(passed)
+            local answer: uint64 = bit(intrinsics.both(hit, foundKept == 1)) * 100 + bit(miss) * 10 + bit(passed)
             heap.destroy(h)
             return answer
         end
@@ -321,15 +325,17 @@ export function released(): uint64
             collector.fullCycle(h)
             local first = gcweak.nextReleased(h)
             local second = gcweak.nextReleased(h)
-            local o = native.pointer(first) as heap.Header*
-            local answer: uint64 = bit(native.both(first == (withParts & values.PAYLOAD), second == 0)) * 1000
-            answer = answer + bit(native.both(o.aux as uint64 == heap.KIND_TABLE, body(withParts).arrayPtr ~= 0)) * 100
+            local o = intrinsics.pointer(first) as heap.Header*
+            local answer: uint64 = bit(intrinsics.both(first == (withParts & values.PAYLOAD), second == 0)) * 1000
+            answer = answer + bit(
+                intrinsics.both(o.aux as uint64 == heap.KIND_TABLE, body(withParts).arrayPtr ~= 0)
+            ) * 100
             -- The bare table's slot is free already; the next allocation of the
             -- class takes it, and the released one only after it is recycled.
-            local next = heap.objectValue(heap.allocRaw(h, heap.KIND_TABLE, native.sizeOf<heap.TableBody>()))
+            local next = heap.objectValue(heap.allocRaw(h, heap.KIND_TABLE, intrinsics.sizeOf<heap.TableBody>()))
             answer = answer + bit(next == bare) * 10
             gcweak.recycleReleased(h, first)
-            local again = heap.objectValue(heap.allocRaw(h, heap.KIND_TABLE, native.sizeOf<heap.TableBody>()))
+            local again = heap.objectValue(heap.allocRaw(h, heap.KIND_TABLE, intrinsics.sizeOf<heap.TableBody>()))
             answer = answer + bit(again == withParts)
             heap.destroy(h)
             return answer
@@ -356,25 +362,25 @@ export function interleavedWeak(count: uint64): uint64
             local t = newTable(h, a, count, 0, gcweak.WEAK_VALUES)
             heap.objectHeader(t).auxLen = 0
             body(t).arrayLen = 0
-            native.store64(native.pointer(roots), 0, t)
+            intrinsics.store64(intrinsics.pointer(roots), 0, t)
             local i: uint64 = 0
             while i < count do
                 local n = item(h, 1)
                 putSlot(h, t, i, n)
                 if i % 3 == 0 then
-                    native.store64(native.pointer(roots), 16, n)
+                    intrinsics.store64(intrinsics.pointer(roots), 16, n)
                     local cell = item(h, 2)
-                    native.store64(
-                        native.pointer(heap.objectHeader(cell).auxPtr),
+                    intrinsics.store64(
+                        intrinsics.pointer(heap.objectHeader(cell).auxPtr),
                         0,
-                        native.load64(native.pointer(roots), 8)
+                        intrinsics.load64(intrinsics.pointer(roots), 8)
                     )
-                    native.store64(native.pointer(heap.objectHeader(cell).auxPtr), 8, n)
+                    intrinsics.store64(intrinsics.pointer(heap.objectHeader(cell).auxPtr), 8, n)
                     -- Allocated black while marking: its initial references
                     -- are scanned as a constructor's are (4.3a).
                     collector.initialized(h, heap.objectHeader(cell))
-                    native.store64(native.pointer(roots), 8, cell)
-                    native.store64(native.pointer(roots), 16, values.NIL)
+                    intrinsics.store64(intrinsics.pointer(roots), 8, cell)
+                    intrinsics.store64(intrinsics.pointer(roots), 16, values.NIL)
                 end
                 drain(h)
                 i = i + 1
@@ -407,7 +413,7 @@ export function unchangedWeakExtent(): uint64
             local roots = words(a, 1)
             collector.register(h, roots, 1)
             local t = newTable(h, a, 2, 0, gcweak.WEAK_VALUES)
-            native.store64(native.pointer(roots), 0, t)
+            intrinsics.store64(intrinsics.pointer(roots), 0, t)
             putSlot(h, t, 0, values.TRUE)
             collector.fullCycle(h)
             local answer = body(t).arrayLen * 10ULL + heap.objectHeader(t).auxLen

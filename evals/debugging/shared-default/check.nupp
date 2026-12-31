@@ -1,4 +1,4 @@
-local orders = require("orders")
+import orders
 
 local first = orders.place("first", {100.0})
 first:discount("loyal", 0.5)

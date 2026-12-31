@@ -1,6 +1,7 @@
+import assert
+
 local loader: any = require
 local places: any = loader("tests.helpers.places")
-local testAssert = require("assert")
 local assertions: any = loader("tests.helpers.assertions")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
@@ -13,7 +14,7 @@ local env = envMod.new(HERE .. "/..")
 
 local function diagsOf(src: any): (any, any)
     local result = parser.parse(src, "test.nupp")
-    testAssert.eq(#result.errors, 0, "syntax errors in test source")
+    assert.eq(#result.errors, 0, "syntax errors in test source")
     local diags = check.check(result, "test.nupp", env)
     local out = {}
     for j, d in ipairs(diags) do
@@ -32,15 +33,15 @@ local M = {}
 function M.narrowingRetainsExplicitOpaqueOwnership(): nil
     local source = T.affine(T.optional(T.string), nil, true)
     local narrowed = narrowing.subtract(source, T.nil_)
-    testAssert.eq(narrowed.transferOnly, true, "narrowing erased explicit transfer-only affinity")
-    testAssert.eq(T.tostring(narrowed), "affine(string)")
+    assert.eq(narrowed.transferOnly, true, "narrowing erased explicit transfer-only affinity")
+    assert.eq(T.tostring(narrowed), "affine(string)")
 end
 
 function M.nilCheckNarrowing(): nil
     assertClean(table.concat({"local s: string?", "if s ~= nil then", "   local t: string = s", "end",}, "\n"))
     assertClean(table.concat({"local s: string?", "if s == nil then", "else", "   local t: string = s", "end",}, "\n"))
     -- without the check it still errors
-    testAssert.eq((diagsOf("local s: string?\nlocal t: string = s")), "NUPP2001:2")
+    assert.eq((diagsOf("local s: string?\nlocal t: string = s")), "NUPP2001:2")
 end
 
 function M.truthinessNarrowing(): nil
@@ -54,7 +55,7 @@ function M.orDropsAFalseLeftOperand(): nil
     assertClean("local i = 2\nlocal v: string = i == 2 and nil or \"s\"")
     assertClean("local i = 2\nlocal w: string = (i == 2 and false) or \"s\"")
     assertClean("local f: false | nil = nil\n@allow(\"false-default\")\nlocal s: string = f or \"s\"")
-    testAssert.eq((diagsOf("local b: boolean = true\nlocal s: string = b or \"s\"")), "NUPP2001:2")
+    assert.eq((diagsOf("local b: boolean = true\nlocal s: string = b or \"s\"")), "NUPP2001:2")
 end
 
 function M.isNarrowing(): nil
@@ -144,7 +145,7 @@ end
 -- Every caller of analyzeCond infers the condition first, so a condition the
 -- narrowing pass looked at a second time reported its problems twice.
 function M.conditionIsCheckedOnce(): nil
-    testAssert.eq(
+    assert.eq(
         (
             diagsOf(
                 table.concat(
@@ -165,7 +166,7 @@ function M.conditionIsCheckedOnce(): nil
         ),
         "NUPP2006:5 NUPP2006:8"
     )
-    testAssert.eq(
+    assert.eq(
         (diagsOf(table.concat({"local x: any", "if x is Unknowable then", "end",}, "\n"))),
         "NUPP2101:2 NUPP3001:2"
     )
@@ -190,7 +191,7 @@ end
 -- A test whose subject and target share no value answers false on every run, so the
 -- branch it guards is one nothing reaches.
 function M.isRefusesATestNoValueCouldPass(): nil
-    testAssert.eq(
+    assert.eq(
         (
             diagsOf(
                 table.concat(
@@ -206,7 +207,7 @@ function M.isRefusesATestNoValueCouldPass(): nil
         ),
         "NUPP2147:4"
     )
-    testAssert.eq(
+    assert.eq(
         (
             diagsOf(
                 table.concat(
@@ -225,7 +226,7 @@ function M.isRefusesATestNoValueCouldPass(): nil
         ),
         "NUPP2147:7"
     )
-    testAssert.eq(
+    assert.eq(
         (diagsOf(table.concat({"local function test(count: integer): boolean return count is string end",}, "\n"))),
         "NUPP2147:1"
     )
@@ -264,7 +265,7 @@ function M.isLeavesATestItCannotRuleOut(): nil
 end
 
 function M.isStillRefusesATypeWithNoRuntimeIdentity(): nil
-    testAssert.eq(
+    assert.eq(
         (
             diagsOf(
                 table.concat(
@@ -302,7 +303,7 @@ end
 -- And leaves it alone when the second conjunct could have been the one that failed:
 -- an optional field says nothing about the test beside it.
 function M.aConjunctionWithAFalsyRightSideLeavesItsFallbackAlone(): nil
-    testAssert.eq(
+    assert.eq(
         (
             diagsOf(
                 table.concat(

@@ -6,9 +6,8 @@ and what it exports.
 A call can only fail when it is inside the arguments of a call of `error`, or in a block
 that ends by calling `error`.
 ]]
-
-const cst = require("nupp.compiler.syntax.cst")
-const types = require("nupp.compiler.types")
+import nupp.compiler.syntax.cst
+import nupp.compiler.types
 
 -- The kinds that open a body of their own.
 const NESTED: {

@@ -1,3 +1,5 @@
+import nupp.compiler.native
+
 local function facility(kind: string, effect: string): any
     return {kind = kind, effect = effect}
 end
@@ -221,7 +223,6 @@ local MODULES: {[string]: {
 }
 
 local BROWSER_IMPLEMENTATIONS = {
-    ["nupp.runtime.browser.crc"] = true,
     ["nupp.runtime.browser.system"] = true,
     ["nupp.runtime.browser.host"] = true,
     ["nupp.runtime.browser.webgpu.internal"] = true,
@@ -245,7 +246,6 @@ export function supports(moduleName: string, host: string?): boolean
         return true
     end
     if selectedHost == "browser" then
-        local native = require("nupp.compiler.native")
         -- Implementation aliases belong to the same host as their feature's
         -- primary runtime module.
         local classification = MODULES[moduleName]
@@ -268,7 +268,6 @@ export function supports(moduleName: string, host: string?): boolean
         or moduleName == "nupp.runtime.workerlanes"
         or moduleName == "nupp.runtime.workerentry"
         or moduleName == "nupp.runtime.provider.suspension"
-        or moduleName == "nupp.codec.json.aot"
     then
         return selectedHost == "native"
     end
@@ -295,7 +294,6 @@ export function compatible(moduleName: string): boolean
     if classification and classification.kind == "unavailable" then
         return false
     end
-    local native = require("nupp.compiler.native")
     for _, effect in ipairs(native.effectNames()) do
         local feature = native.feature(effect) as any
         if feature.runtimeModule == moduleName and not feature.portableRuntime then

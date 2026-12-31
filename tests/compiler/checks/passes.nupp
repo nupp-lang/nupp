@@ -31,28 +31,29 @@
 -- cases, so a run is the same everywhere and a failure names a seed;
 -- NUPP_PASS_SEED starts the range elsewhere and NUPP_PASS_GRAPHS sets its
 -- length.
+import tests.compiler.checks.budget
+import tests.compiler.checks.passgraphs
+import tests.compiler.checks.passnative
+import tests.compiler.checks.passobjects
+import tests.compiler.checks.passspans
+import tests.compiler.checks.passsums
+import tests.compiler.checks.passways
+import tests.compiler.checks.passnative.{Call}
+import tests.compiler.checks.passgraphs.{Graph, Outcome}
+
 local loader: any = require
 local allocationcheck: any = loader("nupp.compiler.backend.allocationcheck")
 local allocate: any = loader("nupp.compiler.backend.allocate")
 local backends: any = loader("nupp.compiler.backend.list")
-local budget = require("tests.compiler.checks.budget")
 local boundscheck: any = loader("nupp.core.optimize.boundscheck")
 local flatgraph: any = loader("nupp.compiler.backend.flatgraph")
 local flatverify: any = loader("nupp.compiler.vm.graphflatverify")
 local fs: any = loader("nupp.compiler.fs")
-local graphs = require("tests.compiler.checks.passgraphs")
-local native = require("tests.compiler.checks.passnative")
-local objects = require("tests.compiler.checks.passobjects")
-local spans = require("tests.compiler.checks.passspans")
-local sums = require("tests.compiler.checks.passsums")
-local ways = require("tests.compiler.checks.passways")
 local ir: any = loader("nupp.compiler.backend.ir")
 local oracle: any = loader("nupp.compiler.backend.oracle")
 local passes: any = loader("nupp.core.optimize.passes")
 local process: any = loader("nupp.compiler.process")
 local targetlayout: any = loader("nupp.compiler.targetlayout")
-const {type Call} = require("tests.compiler.checks.passnative")
-const {type Graph, type Outcome} = require("tests.compiler.checks.passgraphs")
 
 local FIRST = tonumber(os.getenv("NUPP_PASS_SEED") or "") as integer? or 1
 local GRAPHS = tonumber(os.getenv("NUPP_PASS_GRAPHS") or "") as integer? or 600
@@ -107,12 +108,12 @@ local host = targetlayout.hostKey() as string
 
 assert(fs.mkdir(STAGE), "cannot make " .. STAGE)
 
-local function inputsOf(next_: graphs.Random, bytes: integer): {Input}
+local function inputsOf(next_: passgraphs.Random, bytes: integer): {Input}
     local inputs: {Input} = {}
     for index = 1, INPUTS do
         local arguments: {integer} = {}
-        for place = 1, #graphs.PARAMETERS - 1 do
-            arguments[place] = graphs.word(next_)
+        for place = 1, #passgraphs.PARAMETERS - 1 do
+            arguments[place] = passgraphs.word(next_)
         end
         local memory: {integer} = {}
         for at = 1, bytes do
@@ -154,7 +155,7 @@ local function requireMeaning(label: string, g: Graph, inputs: {Input}, expected
         error(label .. ": " .. tostring(problem), 0)
     end
     for index, input in ipairs(inputs) do
-        requireSame(label, index, graphs.run(g, withAddress(input), input.memory, sums.ROUNDS), expected[index])
+        requireSame(label, index, passgraphs.run(g, withAddress(input), input.memory, passsums.ROUNDS), expected[index])
     end
 end
 
@@ -233,7 +234,7 @@ local function runBatch(bridge: string, batch: {Pending}): nil
             end
         end
     end
-    for index, outcome in ipairs(native.run(bridge, STAGE .. "/passes", host, pieces, calls)) do
+    for index, outcome in ipairs(passnative.run(bridge, STAGE .. "/passes", host, pieces, calls)) do
         checks[index](outcome)
     end
 end
@@ -246,22 +247,22 @@ local function examine(seed: integer): Pending
     local tier = seed % 3 == 0 and not sum
 
     -- A pass changes the graph it is given, so each gets the same one anew.
-    local function fresh(): (Graph, graphs.Random)
-        local next_ = graphs.random(seed)
+    local function fresh(): (Graph, passgraphs.Random)
+        local next_ = passgraphs.random(seed)
 
         if sum then
-            return sums.generate(next_), next_
+            return passsums.generate(next_), next_
         end
 
-        return span and spans.generate(next_) or graphs.generate(next_, tier), next_
+        return span and passspans.generate(next_) or passgraphs.generate(next_, tier), next_
     end
 
     local first, next_ = fresh()
-    local inputs = inputsOf(next_, sum and sums.MEMORY or graphs.MEMORY)
+    local inputs = inputsOf(next_, sum and passsums.MEMORY or passgraphs.MEMORY)
     flatverify.verify(first)
     local expected: {Outcome} = {}
     for index, input in ipairs(inputs) do
-        expected[index] = graphs.run(first, withAddress(input), input.memory, sums.ROUNDS)
+        expected[index] = passgraphs.run(first, withAddress(input), input.memory, passsums.ROUNDS)
     end
     local forms: {{
         label: string,
@@ -323,7 +324,7 @@ local function compiledBuilders(): string
 end
 
 local bridge = budget.prepared(STAGE .. "/passes-bridge", bridgePath)
-objects.use(budget.prepared(STAGE .. "/passes-builders", compiledBuilders))
+passobjects.use(budget.prepared(STAGE .. "/passes-builders", compiledBuilders))
 local check = budget.open()
 for seed = FIRST, FIRST + GRAPHS - 1 do
     budget.plan(check, "graph " .. seed)
@@ -337,7 +338,7 @@ local leavers = 0
 local functions, refused, before, after = 0, 0, 0, 0
 
 local function examineObjects(seed: integer): nil
-    local checked = objects.check(objects.generate(graphs.random(seed)), seed)
+    local checked = passobjects.check(passobjects.generate(passgraphs.random(seed)), seed)
     functions += 1
     refused += checked.refused ~= nil and 1 or 0
     before += checked.before
@@ -366,7 +367,7 @@ end
 -- How many graphs with `bytes` of memory one process runs, each on every input
 -- in both its forms.
 local function batchOf(bytes: integer): integer
-    return math.min(BATCH, native.most(bytes) // (2 * INPUTS))
+    return math.min(BATCH, passnative.most(bytes) // (2 * INPUTS))
 end
 
 for seed = FIRST, FIRST + GRAPHS - 1 do
@@ -376,7 +377,7 @@ for seed = FIRST, FIRST + GRAPHS - 1 do
                 examineObjects(seed)
             end
             if seed % LEAVERS == 0 then
-                ways.check(seed, backends.backends, left)
+                passways.check(seed, backends.backends, left)
                 leavers += 1
             end
             local pending = examine(seed)
@@ -394,12 +395,12 @@ for seed = FIRST, FIRST + GRAPHS - 1 do
             error(("seed %d: %s"):format(seed, tostring(problem)), 0)
         end
         if seed == FIRST + GRAPHS - 1 then
-            for _, bytes in ipairs({graphs.MEMORY, sums.MEMORY}) do
+            for _, bytes in ipairs({passgraphs.MEMORY, passsums.MEMORY}) do
                 runWaiting(bytes)
             end
             requireSaved()
             if leavers >= LEAVING then
-                ways.requireEvery(left)
+                passways.requireEvery(left)
             end
         end
     end)

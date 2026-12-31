@@ -1,4 +1,5 @@
-local test = require("assert")
+import assert
+
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 local shape: any = loader("nupp.runtime.reflectionshape")
@@ -31,19 +32,19 @@ end
 function M.acceptsOnlyKnownMetadataPositionsWithoutChangingPrivateInputs(): nil
     local source, user = descriptor()
     local value = shape.accept(source)
-    test.eq(value.qualifiedname, source.qualifiedName)
-    test.eq(value.fields[1].typename, "string")
-    test.eq(value.fields[1].hasdefault, false)
-    test.eq(value.fields[1].defaultvalue, user)
-    test.eq(value.types[1].noreturn, false)
-    test.eq(value.types[1].typeparameters, source.types[1].typeParameters)
-    test.eq(value.types[1].staticFields, nil)
-    test.eq(value.types[1].staticfields[1].defaultvalue, user)
-    test.eq(legacy.rawget(source, "qualifiedname"), nil)
-    test.eq(legacy.rawget(source.fields[1], "hasdefault"), nil)
-    test.eq(legacy.rawget(user, "sourcekind"), nil)
-    test.eq(legacy.rawget(user, "hasdefault"), nil)
-    test.eq(user.qualifiedName, "user-owned")
+    assert.eq(value.qualifiedname, source.qualifiedName)
+    assert.eq(value.fields[1].typename, "string")
+    assert.eq(value.fields[1].hasdefault, false)
+    assert.eq(value.fields[1].defaultvalue, user)
+    assert.eq(value.types[1].noreturn, false)
+    assert.eq(value.types[1].typeparameters, source.types[1].typeParameters)
+    assert.eq(value.types[1].staticFields, nil)
+    assert.eq(value.types[1].staticfields[1].defaultvalue, user)
+    assert.eq(legacy.rawget(source, "qualifiedname"), nil)
+    assert.eq(legacy.rawget(source.fields[1], "hasdefault"), nil)
+    assert.eq(legacy.rawget(user, "sourcekind"), nil)
+    assert.eq(legacy.rawget(user, "hasdefault"), nil)
+    assert.eq(user.qualifiedName, "user-owned")
 end
 
 function M.comptimeCanonicalKeysPreserveDescriptorAndUserValueIdentity(): nil
@@ -52,18 +53,18 @@ function M.comptimeCanonicalKeysPreserveDescriptorAndUserValueIdentity(): nil
     local source = descriptor()
     local first = providers.reflect(state, source)
     local second = providers.reflect(state, source)
-    test.eq(providers.operator(state, "==", first, second), true)
-    test.eq(providers.index(state, first, "qualifiedname"), "fixture.Value")
+    assert.eq(providers.operator(state, "==", first, second), true)
+    assert.eq(providers.index(state, first, "qualifiedname"), "fixture.Value")
     local fields = providers.index(state, first, "fields")
     local field = providers.index(state, fields, 1)
-    test.eq(providers.index(state, field, "hasdefault"), false)
+    assert.eq(providers.index(state, field, "hasdefault"), false)
     local oldvalue, failure = providers.index(state, field, "defaultValue")
-    test.eq(oldvalue, nil)
-    test.eq(failure, nil)
+    assert.eq(oldvalue, nil)
+    assert.eq(failure, nil)
     local newvalue = providers.index(state, field, "defaultvalue")
-    test.eq(providers.operator(state, "==", newvalue, providers.index(state, field, "defaultvalue")), true)
-    test.eq(providers.index(state, newvalue, "sourceKind"), "user")
-    test.eq(providers.index(state, newvalue, "sourcekind"), nil)
+    assert.eq(providers.operator(state, "==", newvalue, providers.index(state, field, "defaultvalue")), true)
+    assert.eq(providers.index(state, newvalue, "sourceKind"), "user")
+    assert.eq(providers.index(state, newvalue, "sourcekind"), nil)
 end
 
 function M.runtimeDescriptorsRetainTheirCacheAndPrivateBlueprint(): nil
@@ -73,12 +74,12 @@ function M.runtimeDescriptorsRetainTheirCacheAndPrivateBlueprint(): nil
     local witness: any = {}
     namespace.__reflect.blueprints[witness] = source
     local first = api.runtime(witness)
-    test.eq(api.runtime(witness), first)
-    test.eq(first.qualifiedname, "fixture.Value")
-    test.eq(first.fields[1].defaultvalue, user)
-    test.eq(first.types[1].staticfields[1].hasdefault, true)
-    test.eq(legacy.rawget(source, "qualifiedname"), nil)
-    test.eq(legacy.rawget(user, "sourcekind"), nil)
+    assert.eq(api.runtime(witness), first)
+    assert.eq(first.qualifiedname, "fixture.Value")
+    assert.eq(first.fields[1].defaultvalue, user)
+    assert.eq(first.types[1].staticfields[1].hasdefault, true)
+    assert.eq(legacy.rawget(source, "qualifiedname"), nil)
+    assert.eq(legacy.rawget(user, "sourcekind"), nil)
 end
 
 function M.managedExclusiveOperationRetiresThePrecedingMethod(): nil
@@ -91,20 +92,20 @@ function M.managedExclusiveOperationRetiresThePrecedingMethod(): nil
         "fixture"
     )
     local alias = cell:alias()
-    test.eq(type(alias.withexclusive), "function")
-    test.eq(alias.withExclusive, nil)
+    assert.eq(type(alias.withexclusive), "function")
+    assert.eq(alias.withExclusive, nil)
     local value, reason = alias:withexclusive(function(held: any)
         held.count = held.count + 1
         return held.count
     end)
-    test.eq(value, 1)
-    test.eq(reason, nil)
+    assert.eq(value, 1)
+    assert.eq(reason, nil)
     cell:close()
     value, reason = alias:withexclusive(function()
         return 2
     end)
-    test.eq(value, nil)
-    test.eq(reason.code, "NUPP2614")
+    assert.eq(value, nil)
+    assert.eq(reason.code, "NUPP2614")
 end
 
 function M.acceptsEveryProducedDescriptorKeyAtItsExactRecordBoundary(): nil
@@ -159,9 +160,9 @@ function M.acceptsEveryProducedDescriptorKeyAtItsExactRecordBoundary(): nil
             {"writevalue", "writeValue"},
         } as any
     ) do
-        test.eq(current[names[1]], node[names[2]], names[1])
-        test.eq(current[names[2]], nil, "preceding public key is retired")
-        test.eq(legacy.rawget(node, names[1]), nil, "private graph was not changed")
+        assert.eq(current[names[1]], node[names[2]], names[1])
+        assert.eq(current[names[2]], nil, "preceding public key is retired")
+        assert.eq(legacy.rawget(node, names[1]), nil, "private graph was not changed")
     end
     for _, names in ipairs(
         {
@@ -171,24 +172,24 @@ function M.acceptsEveryProducedDescriptorKeyAtItsExactRecordBoundary(): nil
             {"writevalue", "writeValue"},
         } as any
     ) do
-        test.eq(current.index[names[1]], (node.index as any)[names[2]])
-        test.eq(current.index[names[2]], nil)
-        test.eq(legacy.rawget(node.index, names[1]), nil)
+        assert.eq(current.index[names[1]], (node.index as any)[names[2]])
+        assert.eq(current.index[names[2]], nil)
+        assert.eq(legacy.rawget(node.index, names[1]), nil)
     end
-    test.eq(current.construction.requiresfactory, false)
-    test.eq(current.construction.requiresFactory, nil)
-    test.eq(current.construction.params, node.construction.params)
-    test.eq(current.cleanups[1].functiontype, 2)
-    test.eq(current.cleanups[1].functionType, nil)
-    test.eq(current.cleanups[1].key, "tasks.isDone", "native ID is unchanged")
-    test.eq(current.cleanups[1].name, "readKey", "user member identity is unchanged")
-    test.eq(current.kind, "protocolthread")
-    test.eq(current.operation, "comptimetypecall")
-    test.eq(public.fields[1].defaultvalue, user)
-    test.eq(user.qualifiedName, "user-owned")
-    test.eq(legacy.rawget(user, "qualifiedname"), nil)
-    test.eq(legacy.rawget(node.construction, "requiresfactory"), nil)
-    test.eq(legacy.rawget(node.cleanups[1], "functiontype"), nil)
+    assert.eq(current.construction.requiresfactory, false)
+    assert.eq(current.construction.requiresFactory, nil)
+    assert.eq(current.construction.params, node.construction.params)
+    assert.eq(current.cleanups[1].functiontype, 2)
+    assert.eq(current.cleanups[1].functionType, nil)
+    assert.eq(current.cleanups[1].key, "tasks.isDone", "native ID is unchanged")
+    assert.eq(current.cleanups[1].name, "readKey", "user member identity is unchanged")
+    assert.eq(current.kind, "protocolthread")
+    assert.eq(current.operation, "comptimetypecall")
+    assert.eq(public.fields[1].defaultvalue, user)
+    assert.eq(user.qualifiedName, "user-owned")
+    assert.eq(legacy.rawget(user, "qualifiedname"), nil)
+    assert.eq(legacy.rawget(node.construction, "requiresfactory"), nil)
+    assert.eq(legacy.rawget(node.cleanups[1], "functiontype"), nil)
 
     local state: any = {}
     providers.installEvaluator(state, {})
@@ -196,16 +197,16 @@ function M.acceptsEveryProducedDescriptorKeyAtItsExactRecordBoundary(): nil
     local types = providers.index(state, held, "types")
     local first = providers.index(state, types, 1)
     local index = providers.index(state, first, "index")
-    test.eq(providers.index(state, first, "modulename"), "owner.Value")
-    test.eq(providers.index(state, index, "readkey"), 2)
+    assert.eq(providers.index(state, first, "modulename"), "owner.Value")
+    assert.eq(providers.index(state, index, "readkey"), 2)
     local namespace: any = {}
     local runtime = reflect.install(namespace)
     local witness: any = {}
     namespace.__reflect.blueprints[witness] = source
     local published = runtime.runtime(witness)
-    test.eq(published.types[1].index.readkey, 2)
-    test.eq(published.types[1].cleanups[1].functiontype, 2)
-    test.eq(runtime.runtime(witness), published)
+    assert.eq(published.types[1].index.readkey, 2)
+    assert.eq(published.types[1].cleanups[1].functiontype, 2)
+    assert.eq(runtime.runtime(witness), published)
 end
 
 -- Old accepting-seed descriptors and current descriptors converge at one public
@@ -228,33 +229,33 @@ function M.acceptingSeedTagsNormalizeAtEveryPublishedPosition(): nil
             types = {{kind = names[1], operation = "comptimeTypeCall"}}
         }
         local current = shape.accept(source)
-        test.eq(current.kind, names[2])
-        test.eq(current.fields[1].kind, names[2])
-        test.eq(current.types[1].kind, names[2])
-        test.eq(current.types[1].operation, "comptimetypecall")
-        test.eq(current.fields[1].defaultvalue, user)
-        test.eq(source.kind, names[1])
-        test.eq(source.fields[1].kind, names[1])
-        test.eq(source.types[1].kind, names[1])
-        test.eq(source.types[1].operation, "comptimeTypeCall")
-        test.eq(user.kind, names[1])
-        test.eq(user.operation, "comptimeTypeCall")
+        assert.eq(current.kind, names[2])
+        assert.eq(current.fields[1].kind, names[2])
+        assert.eq(current.types[1].kind, names[2])
+        assert.eq(current.types[1].operation, "comptimetypecall")
+        assert.eq(current.fields[1].defaultvalue, user)
+        assert.eq(source.kind, names[1])
+        assert.eq(source.fields[1].kind, names[1])
+        assert.eq(source.types[1].kind, names[1])
+        assert.eq(source.types[1].operation, "comptimeTypeCall")
+        assert.eq(user.kind, names[1])
+        assert.eq(user.operation, "comptimeTypeCall")
         local again = shape.accept(current)
-        test.eq(again.kind, names[2])
-        test.eq(again.fields[1].kind, names[2])
-        test.eq(again.types[1].kind, names[2])
-        test.eq(again.types[1].operation, "comptimetypecall")
-        test.eq(again.fields[1].defaultvalue, user)
+        assert.eq(again.kind, names[2])
+        assert.eq(again.fields[1].kind, names[2])
+        assert.eq(again.types[1].kind, names[2])
+        assert.eq(again.types[1].operation, "comptimetypecall")
+        assert.eq(again.fields[1].defaultvalue, user)
         local state: any = {}
         providers.installEvaluator(state, {})
         local held = providers.reflect(state, source)
-        test.eq(providers.index(state, held, "kind"), names[2])
+        assert.eq(providers.index(state, held, "kind"), names[2])
         local fields = providers.index(state, held, "fields")
-        test.eq(providers.index(state, providers.index(state, fields, 1), "kind"), names[2])
+        assert.eq(providers.index(state, providers.index(state, fields, 1), "kind"), names[2])
         local nodes = providers.index(state, held, "types")
         local first = providers.index(state, nodes, 1)
-        test.eq(providers.index(state, first, "kind"), names[2])
-        test.eq(providers.index(state, first, "operation"), "comptimetypecall")
+        assert.eq(providers.index(state, first, "kind"), names[2])
+        assert.eq(providers.index(state, first, "operation"), "comptimetypecall")
     end
 end
 
@@ -266,14 +267,14 @@ function M.canonicalDescriptorKeysWinWithoutMergingUserData(): nil
         types = {{noReturn = true, noreturn = false}}
     }
     local value = shape.accept(source)
-    test.eq(value.qualifiedname, "current")
-    test.eq(value.qualifiedName, nil)
-    test.eq(value.fields[1].hasdefault, false)
-    test.eq(value.fields[1].hasDefault, nil)
-    test.eq(value.types[1].noreturn, false)
-    test.eq(value.types[1].noReturn, nil)
-    test.eq(source.fields[1].hasDefault, true)
-    test.eq(source.fields[1].hasdefault, false)
+    assert.eq(value.qualifiedname, "current")
+    assert.eq(value.qualifiedName, nil)
+    assert.eq(value.fields[1].hasdefault, false)
+    assert.eq(value.fields[1].hasDefault, nil)
+    assert.eq(value.types[1].noreturn, false)
+    assert.eq(value.types[1].noReturn, nil)
+    assert.eq(source.fields[1].hasDefault, true)
+    assert.eq(source.fields[1].hasdefault, false)
 end
 
 -- Two declarations that name each other: the later one keeps the earlier, and nothing
@@ -288,11 +289,11 @@ local function targetsAlone(earlier: any): any
     links.link(earlier, links.declaration("earlier"), {links.reference("later", nil)})
     links.link(kept.later, links.declaration("later"), {links.reference("earlier", nil), links.reference("later", nil)})
     local targets = legacy.rawget(earlier, links.targetsKey)
-    test.eq(targets.earlier[1], earlier)
-    test.eq(targets.later[1], kept.later)
-    test.eq(#legacy.rawget(earlier, links.heldKey), 0)
-    test.eq(#legacy.rawget(kept.later, links.heldKey), 1)
-    test.eq(legacy.rawget(kept.later, links.heldKey)[1], earlier)
+    assert.eq(targets.earlier[1], earlier)
+    assert.eq(targets.later[1], kept.later)
+    assert.eq(#legacy.rawget(earlier, links.heldKey), 0)
+    assert.eq(#legacy.rawget(kept.later, links.heldKey), 1)
+    assert.eq(legacy.rawget(kept.later, links.heldKey)[1], earlier)
 
     return targets
 end
@@ -302,8 +303,8 @@ function M.declarationsKeepOnlyThoseBeforeThem(): nil
     local targets = targetsAlone(earlier)
     collectgarbage("collect")
     collectgarbage("collect")
-    test.eq(targets.earlier[1], earlier)
-    test.eq(targets.later[1], nil)
+    assert.eq(targets.earlier[1], earlier)
+    assert.eq(targets.later[1], nil)
 end
 
 -- A derived declaration holds its entry, which leads back to it weakly.
@@ -314,8 +315,8 @@ local function entryAlone(): any
     derive.install(namespace)
     local kept: any = {declaration = {}}
     local entry = namespace.__derive.register("fixture", kept.declaration, {data = {}})
-    test.eq(derive.entry(kept.declaration), entry)
-    test.eq(entry.declaration[1], kept.declaration)
+    assert.eq(derive.entry(kept.declaration), entry)
+    assert.eq(entry.declaration[1], kept.declaration)
 
     return entry
 end
@@ -324,7 +325,7 @@ function M.aDerivedDeclarationIsNotKeptByItsEntry(): nil
     local entry = entryAlone()
     collectgarbage("collect")
     collectgarbage("collect")
-    test.eq(entry.declaration[1], nil)
+    assert.eq(entry.declaration[1], nil)
 end
 
 return M

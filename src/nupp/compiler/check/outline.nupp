@@ -20,9 +20,8 @@ there. That is wider than what is read and never narrower:
 - a statement that assigns a name of the file, or a member of the module's table,
   belongs to whoever spells that name.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local lexer = require("nupp.compiler.syntax.lexer")
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.lexer
 
 local type Token = lexer.Token
 

@@ -33,7 +33,7 @@ Every command takes `-h`, and `nupp help <command>` prints the same reference.
 | `lints` | List the lints and their levels | [lints.md](../../reference/lints.md) |
 | `import-c` | Turn a C header into declarations | [c-interop.md](../runtime/c-interop/index.md) |
 | `export-c` | Export Nupp struct layouts and entry declarations | [c-interop.md](../runtime/c-interop/index.md) |
-| `migrate` | Convert annotated Lua into Nupp | [luacats.md](../projects/integrations/luacats.md) |
+| `migrate` | Rewrite retired APIs, imports, methods, or a package's edition | [cli.md](../../reference/cli.md#migrate) |
 | `bc` | Show the core instructions a file compiles to | [performance.md](../performance/index.md) |
 | `bench` | Run isolated benchmark programs | [benchmarks.md](../performance/benchmarks.md) |
 | `reference` | Print focused language and tool reference | [diagnostics.md](../../reference/diagnostics.md) |

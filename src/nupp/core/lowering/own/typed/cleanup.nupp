@@ -7,8 +7,7 @@ to the next: a block with `n` ways out and `m` claims has about `m` steps and no
 A step is given the status the function will end with: the error, or that it was dropped.
 It ends the same claims for either, so ways out of both kinds share steps.
 ]]
-
-const {type Exit} = require("nupp.core.ir.owed")
+import nupp.core.ir.owed.{Exit}
 
 --- One claim to end. `filled` has the fields of an object that is unfinished, and is
 --- nil for any other value. `next` is the step after it, or 0 where the function ends.

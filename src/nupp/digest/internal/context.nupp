@@ -9,108 +9,108 @@ retains ownership of its destination. Dropping an unfinished context also closes
 its provider state. Allocation, encoding, and cleanup use retained module methods;
 context operations perform no provider resolution.
 ]]
+import bytes.span
+import nupp.runtime.storage
+import nupp.util.internal.encoding
+import nupp.digest.internal.contracts
+import nupp.digest.internal.digestprovider
 
-const span = require("bytes.span")
-const storage = require("nupp.runtime.storage")
-const encoding = require("nupp.util.internal.encoding")
-const provider = require("nupp.digest.internal.digestprovider")
-
-local contracts = require("nupp.digest.internal.contracts")
 export type Digest = contracts.Digest
 export const Digest = contracts.Digest
 
 local record StateOwner is own.Closeable
-    state: provider.State
-    function close(takes self): nil
-        self.state:close()
-    end
+    state: digestprovider.State
+end
+
+function StateOwner.close(takes self): nil
+    self.state:close()
 end
 
 local record Context is Digest
-    @private state: affine(provider.State)
+    @private state: affine(digestprovider.State)
     @private name: string
     @private size: integer
 
-    function close(takes self): nil
-        self.state:close()
-    end
-
-    function algorithm(self): string
-        return self.name
-    end
-
-    function digestsize(self): integer
-        return self.size
-    end
-
-    function write(exclusive self, bytes: string): (boolean, string?)
-        if type(bytes) ~= "string" then
-            error("nupp: Digest:write bytes must be a string", 2)
-        end
-        local update = (
-            self.state as any
-        ).updatestring as(function(exclusive state: provider.State, bytes: string): nil)?
-        if update ~= nil then
-            update(self.state, bytes)
-        else
-            local view = span.fromstring(bytes)
-            self.state:update(view)
-        end
-
-        return true, nil
-    end
-
-    function writespan(exclusive self, borrows bytes: span.Span<uint8>): (integer?, string?)
-        self.state:update(bytes)
-
-        return #bytes, nil
-    end
-
-    function flush(self): (boolean, string?)
-        return true, nil
-    end
-
-    function digest(takes self, exclusive destination: span.ByteWriteSpan): integer
-        -- Take custody before any operation that can raise, including allocation
-        -- and destination validation. The context closes on every exit.
-        local size = self.size
-        do
-            local owner = StateOwner(state = self.state)
-            if #destination < size then
-                error("digest destination needs " .. size .. " bytes", 2)
-            end
-            local exact = destination:slice(1, size)
-            owner.state:finish(exact)
-            return size
-        end
-    end
-
-    function digest(takes self): string
-        local size = self.size
-        do
-            local owner = StateOwner(state = self.state)
-            local bytes = storage.allocateBytes(size)
-            local output = span.writecarray(bytes, size)
-            owner.state:finish(output)
-            own.drop(output)
-            return storage.string(bytes, size)
-        end
-    end
-
-    function hexdigest(takes self): string
-        local size = self.size
-        do
-            local owner = StateOwner(state = self.state)
-            local bytes = storage.allocateBytes(size)
-            local output = span.writecarray(bytes, size)
-            owner.state:finish(output)
-            own.drop(output)
-            return encoding.hexencode(storage.string(bytes, size))
-        end
-    end
-
 end
 
-export function wrap(takes state: provider.State, name: string, size: integer): Digest
+function Context.close(takes self): nil
+    self.state:close()
+end
+
+function Context.algorithm(self): string
+    return self.name
+end
+
+function Context.digestsize(self): integer
+    return self.size
+end
+
+function Context.write(exclusive self, bytes: string): (boolean, string?)
+    if type(bytes) ~= "string" then
+        error("nupp: Digest:write bytes must be a string", 2)
+    end
+    local update = (
+        self.state as any
+    ).updatestring as(function(exclusive state: digestprovider.State, bytes: string): nil)?
+    if update ~= nil then
+        update(self.state, bytes)
+    else
+        local view = span.fromstring(bytes)
+        self.state:update(view)
+    end
+
+    return true, nil
+end
+
+function Context.writespan(exclusive self, borrows bytes: span.Span<uint8>): (integer?, string?)
+    self.state:update(bytes)
+
+    return #bytes, nil
+end
+
+function Context.flush(self): (boolean, string?)
+    return true, nil
+end
+
+function Context.digest(takes self, exclusive destination: span.ByteWriteSpan): integer
+    -- Take custody before any operation that can raise, including allocation
+    -- and destination validation. The context closes on every exit.
+    local size = self.size
+    do
+        local owner = StateOwner(state = self.state)
+        if #destination < size then
+            error("digest destination needs " .. size .. " bytes", 2)
+        end
+        local exact = destination:slice(1, size)
+        owner.state:finish(exact)
+        return size
+    end
+end
+
+function Context.digest(takes self): string
+    local size = self.size
+    do
+        local owner = StateOwner(state = self.state)
+        local bytes = storage.allocateBytes(size)
+        local output = span.writecarray(bytes, size)
+        owner.state:finish(output)
+        own.drop(output)
+        return storage.string(bytes, size)
+    end
+end
+
+function Context.hexdigest(takes self): string
+    local size = self.size
+    do
+        local owner = StateOwner(state = self.state)
+        local bytes = storage.allocateBytes(size)
+        local output = span.writecarray(bytes, size)
+        owner.state:finish(output)
+        own.drop(output)
+        return encoding.hexencode(storage.string(bytes, size))
+    end
+end
+
+export function wrap(takes state: digestprovider.State, name: string, size: integer): Digest
     return Context(state = state, name = name, size = size)
 end

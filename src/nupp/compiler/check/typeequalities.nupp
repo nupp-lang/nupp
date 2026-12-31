@@ -1,23 +1,22 @@
 @!internal
+import nupp.compiler.types.associated
+import nupp.compiler.types.equalities
+import nupp.compiler.types.generics
+import nupp.compiler.types.relations
+import nupp.compiler.types
+import nupp.compiler.check.state.{Checker}
+import nupp.compiler.syntax.cst.{FunctionEqualities}
 
-local {type Checker} = require("nupp.compiler.check.state")
-local {type FunctionEqualities} = require("nupp.compiler.syntax.cst")
-local T = require("nupp.compiler.types")
-local associated = require("nupp.compiler.types.associated")
-local equalities = require("nupp.compiler.types.equalities")
-local generics = require("nupp.compiler.types.generics")
-local relations = require("nupp.compiler.types.relations")
-
-local function isParameterProjection(term: T.Type): boolean
+local function isParameterProjection(term: types.Type): boolean
     return term.tag == "projection" and term.of.tag == "typevar"
 end
 
 --- Resolves a clause in the scope of its function's generic parameters.
-export function resolve(c: Checker, clause: FunctionEqualities?): ({T.TypeEquality}?, equalities.Groups?)
+export function resolve(c: Checker, clause: FunctionEqualities?): ({types.TypeEquality}?, equalities.Groups?)
     if clause == nil then
         return nil, nil
     end
-    const terms: {T.TypeEquality} = {}
+    const terms: {types.TypeEquality} = {}
     for index, written in ipairs(clause.equalities) do
         const left = c.resolveType(written.left)
         const right = generics.normalize(c.resolveType(written.right)).type
@@ -29,7 +28,9 @@ export function resolve(c: Checker, clause: FunctionEqualities?): ({T.TypeEquali
             )
             return nil, nil
         end
-        if not isParameterProjection(right) and (right == T.any or T.hasTypevar(right) or T.hasProjection(right)) then
+        if not isParameterProjection(right)
+            and (right == types.any or types.hasTypevar(right) or types.hasProjection(right))
+        then
             c.diag(
                 "NUPP2150",
                 written.right or written,
@@ -59,7 +60,7 @@ export function resolve(c: Checker, clause: FunctionEqualities?): ({T.TypeEquali
                         clause.equalities[index],
                         (
                             "%s cannot equal %s because it is bounded by %s"
-                        ):format(T.tostring(operand), T.tostring(answer), T.tostring(bound))
+                        ):format(types.tostring(operand), types.tostring(answer), types.tostring(bound))
                     )
                     return nil, nil
                 end

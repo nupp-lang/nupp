@@ -6,14 +6,13 @@ which the program's own functions don't take: they read a record's fields in pla
 the program gets a function for each of its records, which makes one of a table's class
 and fields, and a module that gives those functions by name.
 ]]
+import nupp.compiler.ir.ownedblocks
+import nupp.core.ir.graph
+import nupp.compiler.ir.ownedblocks.{Open, Ways, Writer}
+import nupp.core.ir.graph.{Defined, Edge, Field, Signature, Type}
+import nupp.core.ir.unit.{Unit}
 
-const ownedblocks = require("nupp.compiler.ir.ownedblocks")
-const {type Open, type Ways, type Writer} = require("nupp.compiler.ir.ownedblocks")
-const {type Defined, type Edge, type Field, type Signature, type Type} = require("nupp.core.ir.graph")
-const graphs = require("nupp.core.ir.graph")
-const {type Unit} = require("nupp.core.ir.unit")
-
-const PLAIN, OWN, REF = graphs.PLAIN, graphs.OWN, graphs.REF
+const PLAIN, OWN, REF = graph.PLAIN, graph.OWN, graph.REF
 
 --- The module that gives the functions, which no source is called.
 export const MODULE = "record makers"
@@ -26,7 +25,7 @@ export function keyOf(type_: Type): string
         names[index] = field.name
     end
 
-    return type_.name .. "(" .. table.concat(names, ",", graphs.CLASS + 1) .. ")"
+    return type_.name .. "(" .. table.concat(names, ",", graph.CLASS + 1) .. ")"
 end
 
 -- What a function here is written with.
@@ -58,7 +57,7 @@ end
 
 -- The text `constant` as a dynamic value with a claim.
 local function text(to: Writing, constant: string): integer
-    local string_ = graphs.typeOf(to.w.types, "string")
+    local string_ = graph.typeOf(to.w.types, "string")
     local held = one(to, "const.string", 0, {}, {}, given(to, string_, REF, 0), {constant = constant})
     local kept = ownedblocks.claim(to.w, to.s, held)
 
@@ -67,7 +66,7 @@ end
 
 -- Adds the function `name` of one block to the unit. `writes` answers what it returns.
 local function add(unit: Unit, name: string, signature: Signature, writes: function(Writing, {integer}): integer): nil
-    local g = graphs.new(name, signature)
+    local g = graph.new(name, signature)
     local w = ownedblocks.writer(g, unit.types)
     ownedblocks.reserve(w, function(): nil
         local parameters: {Defined} = {}
@@ -83,7 +82,7 @@ local function add(unit: Unit, name: string, signature: Signature, writes: funct
                 return ownedblocks.dropping(w, open)
             end
         }
-        local result = writes({w = w, s = s, ways = ways, any = graphs.typeOf(unit.types, "any")}, values)
+        local result = writes({w = w, s = s, ways = ways, any = graph.typeOf(unit.types, "any")}, values)
         ownedblocks.releaseAll(w, s, {[result] = true})
         ownedblocks.operate(w, s, "return", 0, {result}, {result}, {})
     end)
@@ -98,7 +97,7 @@ local function converted(to: Writing, value: integer, number: integer): integer
         return value
     elseif kind == "i64" or kind == "f64" then
         return one(to, "any.number", number, {value}, {}, given(to, number, PLAIN), nil, {fails = to.ways.fails})
-    elseif graphs.plain(to.w.types, number) then
+    elseif graph.plain(to.w.types, number) then
         return one(to, "any.ref", number, {value}, {}, given(to, number, PLAIN), nil, {fails = to.ways.fails})
     end
 
@@ -107,7 +106,7 @@ end
 
 -- Adds the function `name` that makes a record of type `number` of a class and a table.
 local function addMaker(unit: Unit, name: string, number: integer): nil
-    local any = graphs.typeOf(unit.types, "any")
+    local any = graph.typeOf(unit.types, "any")
     local borrowed = {type = any, mode = REF, from = 0}
     local owned = {type = any, mode = OWN, from = 0}
     local reads: Signature = {
@@ -161,14 +160,14 @@ export function addTo(unit: Unit): string
     local all = unit.types
     local keys: {string}, names: {string} = {}, {}
     for number, row in ipairs(all.rows) do
-        if row.kind == "record" and row.fields[1] ~= nil and (row.fields[1] as Field).id == graphs.CLASS then
+        if row.kind == "record" and row.fields[1] ~= nil and (row.fields[1] as Field).id == graph.CLASS then
             -- A record's name has bytes of 0 between its parts.
             local name = "make " .. (row.name:gsub("%z", "."))
             addMaker(unit, name, number)
             keys[#keys + 1], names[#names + 1] = keyOf(row), name
         end
     end
-    local any = graphs.typeOf(all, "any")
+    local any = graph.typeOf(all, "any")
     local owned = {type = any, mode = OWN, from = 0}
     local sets: Signature = {
         parameters = {{type = any, mode = REF, from = 0}, owned, owned},
@@ -188,8 +187,8 @@ export function addTo(unit: Unit): string
             frees = true
         },
         function(to: Writing, _: {integer}): integer
-            local i64, table_ = graphs.typeOf(all, "i64"), graphs.typeOf(all, "table")
-            local closure = graphs.typeOf(all, "function")
+            local i64, table_ = graph.typeOf(all, "i64"), graph.typeOf(all, "table")
+            local closure = graph.typeOf(all, "function")
             local sizes: {integer} = {}
             for index, size in ipairs({0, #keys}) do
                 sizes[index] = one(to, "const", i64, {}, {}, given(to, i64, PLAIN), {constant = size})

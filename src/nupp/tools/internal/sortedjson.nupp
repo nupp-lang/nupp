@@ -1,4 +1,4 @@
-local json = require("serde.json")
+import serde.json
 
 -- Stable tool serialization preserves the JSON provider's sentinel identities.
 export function encode(value: any): string

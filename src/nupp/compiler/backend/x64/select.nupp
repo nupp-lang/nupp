@@ -4,21 +4,20 @@ of one function. Each family of operations has a selection function of its own
 (integer, float, compare, memory and calls), which selects through the
 operations of nupp.compiler.backend.x64.state.
 ]]
-
-const {type Family} = require("nupp.compiler.backend.backend")
-const allocate = require("nupp.compiler.backend.allocate")
-const ir = require("nupp.compiler.backend.ir")
-const family = require("nupp.compiler.backend.family")
-const saves = require("nupp.compiler.backend.saves")
-const code = require("nupp.compiler.backend.x64.code")
-const scalar = require("nupp.compiler.backend.x64.scalar")
-const target = require("nupp.compiler.backend.x64.target")
-const state = require("nupp.compiler.backend.x64.state")
-const calls = require("nupp.compiler.backend.x64.calls")
-const integer = require("nupp.compiler.backend.x64.integer")
-const float = require("nupp.compiler.backend.x64.float")
-const compare = require("nupp.compiler.backend.x64.compare")
-const memory = require("nupp.compiler.backend.x64.memory")
+import nupp.compiler.backend.allocate
+import nupp.compiler.backend.ir
+import nupp.compiler.backend.family
+import nupp.compiler.backend.saves
+import nupp.compiler.backend.x64.code
+import nupp.compiler.backend.x64.scalar
+import nupp.compiler.backend.x64.target
+import nupp.compiler.backend.x64.state
+import nupp.compiler.backend.x64.calls
+import nupp.compiler.backend.x64.integer
+import nupp.compiler.backend.x64.float
+import nupp.compiler.backend.x64.compare
+import nupp.compiler.backend.x64.memory
+import nupp.compiler.backend.backend.{Family}
 
 const FIRST_ARGUMENT = 16
 const RAX = target.RAX

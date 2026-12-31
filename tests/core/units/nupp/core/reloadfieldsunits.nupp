@@ -2,11 +2,11 @@
 -- size each pair of entries at the start of their typed pools gives, over a program's
 -- typed block written by hand (nupp.runtime.core.guestcatalog). A signature says only
 -- which values are objects, so two records differ here alone.
-const native = require("nupp.runtime.vm.intrinsics")
-const arena = require("nupp.runtime.vm.arena")
-const values = require("nupp.runtime.vm.values")
-const catalog = require("nupp.runtime.core.guestcatalog")
-const guestreload = require("nupp.runtime.core.guestreload")
+import nupp.runtime.vm.arena
+import nupp.runtime.vm.values
+import nupp.runtime.core.guestreload
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.guestcatalog
 
 const WORD: uint64 = 8ULL
 const VERSION: uint64 = 8ULL
@@ -31,10 +31,10 @@ local function zeroed(borrows a: arena.Arena*, bytes: uint64): uint64
         if made == nil then
             error("reload fields units: no room")
         end
-        local base = native.address(made)
+        local base = intrinsics.address(made)
         local at: uint64 = 0ULL
         while at < bytes do
-            native.store64(native.pointer(base), native.index(at), 0ULL)
+            intrinsics.store64(intrinsics.pointer(base), intrinsics.index(at), 0ULL)
             at = at + WORD
         end
 
@@ -45,7 +45,7 @@ end
 -- Writes at word `index` of what is at `base`.
 local function put(base: uint64, index: uint64, value: uint64): nil
     @unsafe do
-        native.store64(native.pointer(base), native.index(index * WORD), value)
+        intrinsics.store64(intrinsics.pointer(base), intrinsics.index(index * WORD), value)
     end
 end
 
@@ -54,9 +54,9 @@ local function text(data: uint64, id: uint64, count: uint64, first: uint64, seco
     @unsafe do
         local at = STRINGS + id * STRING_BYTES
         put(data + at, 0ULL, count)
-        local bytes = native.pointer(data + at + WORD)
-        native.store8(bytes, 0, first)
-        native.store8(bytes, 1, second)
+        local bytes = intrinsics.pointer(data + at + WORD)
+        intrinsics.store8(bytes, 0, first)
+        intrinsics.store8(bytes, 1, second)
 
         return at
     end
@@ -72,24 +72,24 @@ export function fields(how: uint64): uint64
         local data = zeroed(a, ARTIFACT_BYTES)
         local c = zeroed(a, CATALOG_BYTES)
         @unsafe do
-            local d = native.pointer(data)
-            native.store64(d, native.fieldOffset<catalog.DescriptorV5>("version"), VERSION)
-            native.store64(
+            local d = intrinsics.pointer(data)
+            intrinsics.store64(d, intrinsics.fieldOffset<guestcatalog.DescriptorV5>("version"), VERSION)
+            intrinsics.store64(
                 d,
-                native.fieldOffset<catalog.DescriptorV5>("records"),
-                native.sizeOf<catalog.DescriptorV5>()
+                intrinsics.fieldOffset<guestcatalog.DescriptorV5>("records"),
+                intrinsics.sizeOf<guestcatalog.DescriptorV5>()
             )
-            native.store64(d, native.fieldOffset<catalog.DescriptorV5>("typed"), BLOCK)
-            native.store64(native.pointer(c), native.fieldOffset<catalog.Catalog>("data"), data)
+            intrinsics.store64(d, intrinsics.fieldOffset<guestcatalog.DescriptorV5>("typed"), BLOCK)
+            intrinsics.store64(intrinsics.pointer(c), intrinsics.fieldOffset<guestcatalog.Catalog>("data"), data)
         end
-        local types = data + BLOCK + catalog.TYPED_HEADER_WORDS * WORD
-        local rows = types + FUNCTIONS * catalog.TYPE_WORDS * WORD
-        put(data + BLOCK, catalog.TYPED_TYPES, FUNCTIONS)
+        local types = data + BLOCK + guestcatalog.TYPED_HEADER_WORDS * WORD
+        local rows = types + FUNCTIONS * guestcatalog.TYPE_WORDS * WORD
+        put(data + BLOCK, guestcatalog.TYPED_TYPES, FUNCTIONS)
         local id: uint64 = 0ULL
         while id < FUNCTIONS do
             local count = FIELD_COUNT
             local first, second = LEFT, RIGHT
-            local kind = catalog.POOL_TYPE
+            local kind = guestcatalog.POOL_TYPE
             local entries: uint64 = 2ULL
             local size = SIZE
             if id == 1ULL then
@@ -100,7 +100,7 @@ export function fields(how: uint64): uint64
                 elseif how == 3ULL then
                     entries = 0ULL
                 elseif how == 4ULL then
-                    kind = catalog.POOL_I64
+                    kind = guestcatalog.POOL_I64
                 elseif how == 5ULL then
                     size = size + 1ULL
                 elseif how == 6ULL then
@@ -108,18 +108,18 @@ export function fields(how: uint64): uint64
                 end
             end
             local symbol = values.TAG_OBJ | text(data, id, count, first, second)
-            put(types + id * catalog.TYPE_WORDS * WORD, catalog.TYPE_SYMBOL, symbol)
+            put(types + id * guestcatalog.TYPE_WORDS * WORD, guestcatalog.TYPE_SYMBOL, symbol)
             local pool = POOLS + id * POOL_BYTES
-            put(rows + id * catalog.TYPED_ROW_WORDS * WORD, catalog.TYPED_POOL, pool)
-            put(rows + id * catalog.TYPED_ROW_WORDS * WORD, catalog.TYPED_POOL_COUNT, entries)
+            put(rows + id * guestcatalog.TYPED_ROW_WORDS * WORD, guestcatalog.TYPED_POOL, pool)
+            put(rows + id * guestcatalog.TYPED_ROW_WORDS * WORD, guestcatalog.TYPED_POOL_COUNT, entries)
             put(data + pool, 0ULL, kind)
             put(data + pool, 1ULL, id)
-            put(data + pool, 2ULL, catalog.POOL_I64)
+            put(data + pool, 2ULL, guestcatalog.POOL_I64)
             put(data + pool, 3ULL, size)
             id = id + 1ULL
         end
         @unsafe do
-            if guestreload.sameFields(native.pointer(c), 0ULL, 1ULL, 1ULL) then
+            if guestreload.sameFields(intrinsics.pointer(c), 0ULL, 1ULL, 1ULL) then
                 answer = 1ULL
             end
         end

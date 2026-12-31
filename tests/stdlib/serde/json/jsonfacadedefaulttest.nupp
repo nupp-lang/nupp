@@ -1,5 +1,5 @@
--- Using JSON must not depend on AOT. `serde.json` resolves its provider
--- during module initialization, with Lunajson as the explicit fallback.
+-- Using JSON must not depend on a native codec. `serde.json` resolves its
+-- provider during module initialization, and that provider is the portable one.
 --
 -- What that claims is about a process that has done nothing else, so it is
 -- asked of one: a spawned interpreter requires the facade, uses it, and prints
@@ -8,7 +8,6 @@
 -- second copy of a provider is its own source of confusion.
 local test = require("assert")
 local loader: any = require
-local HERE: string = loader("tests.helpers.paths").tests
 local NUPP: string = loader("tests.helpers.nuppcommand").command
 local M = {}
 
@@ -41,7 +40,7 @@ function M.valueBuildingWithoutByteViewsDoesNotLoadStorage(): nil
     test.contains(output, "done")
 end
 
-function M.scalarFusedDecodingAndSpeciesWitnessesDoNotLoadStorage(): nil
+function M.scalarSpeciesWitnessesDoNotLoadStorage(): nil
     local output = runScript(
         [[
         package.preload["nupp.mem.span"] = function() error("unexpected span import") end
@@ -50,52 +49,29 @@ function M.scalarFusedDecodingAndSpeciesWitnessesDoNotLoadStorage(): nil
         for _, name in ipairs({"uint8", "int8", "uint16", "int16", "uint32", "int32", "uint64", "int64", "float", "number"}) do
             assert(simd.vectors(array[name]) == nil)
         end
-        local fused = require("nupp.codec.json.internal.decoder.fused")
-        local value, status = fused.decodeEager("[1,\"hello\",true]", nil, {}, {})
-        assert(status == 0 and value[1] == 1 and value[2] == "hello" and value[3] == true)
         print("done")
     ]]
     )
     test.contains(output, "done")
 end
 
-function M.theJsonProviderModuleIsLunajson(): nil
+function M.theJsonProviderModuleIsThePortableProvider(): nil
     -- The same claim from inside this process, without moving anything: the
-    -- module the facade holds is the Lunajson provider itself.
+    -- module the facade holds is the portable provider itself.
     local provider: any = loader("nupp.codec.json.provider")
-    local lunajson: any = loader("nupp.runtime.provider.lunajson")
-    test.truthy(provider.decode == lunajson.decode, "the assembled JSON provider is not Lunajson")
-    test.truthy(provider.encode == lunajson.encode, "the assembled JSON provider is not Lunajson")
+    local portable: any = loader("nupp.runtime.provider.portablejson")
+    test.truthy(provider.decode == portable.decode, "the assembled JSON provider is not the portable one")
+    test.truthy(provider.encode == portable.encode, "the assembled JSON provider is not the portable one")
 end
 
-function M.fusedEntryModulesRetainTheirBuilderAndStatusIdentity(): nil
-    local fused: any = loader("nupp.codec.json.internal.decoder.fused")
-    local pull: any = loader("nupp.codec.json.internal.decode")
-    local eager: any = loader("nupp.codec.json.internal.decoder.eager")
-    local serde: any = loader("nupp.codec.json.internal.decoder.serde")
-    test.truthy(pull.decode == fused.decodePull)
-    test.truthy(eager.decode == fused.decodeEager)
-    test.truthy(serde.decode == fused.decodeSerde)
-    for _, entry in ipairs({pull, eager, serde}) do
-        test.eq(entry.OK, 0)
-        test.eq(entry.SYNTAX, 1)
-        test.eq(entry.INVALID_UTF8, 2)
-        test.eq(entry.INVALID_CONTROL, 3)
-        test.eq(entry.INVALID_BACKSLASH, 4)
-        test.eq(entry.TAPE, 5)
-    end
+-- The decoder beneath the provider, which reads the text itself.
+local function textDecoder(): any
+    return loader("nupp.codec.json.internal.text").decode
 end
 
--- The vendored Lunajson decoder, loaded from its source.
-local function vendoredDecoder(): any
-    local read: any = loadfile
-
-    return assert(read(HERE .. "/../src/nupp/runtime/vendor/lunajson/decoder.lua"))()()
-end
-
--- Its constant table historically coalesced literal -0.0 with positive zero.
-function M.theVendoredDecoderPreservesBothZeroSigns(): nil
-    local decode = vendoredDecoder()
+-- A zero keeps the sign it was written with, however it was written.
+function M.theDecoderPreservesBothZeroSigns(): nil
+    local decode = textDecoder()
     for _, magnitude in ipairs({"0", "0e1", "0.0", "0.0e1", "0E-9", "0.000"}) do
         for _, sign in ipairs({"", "-"}) do
             local text = sign .. magnitude
@@ -109,8 +85,8 @@ function M.theVendoredDecoderPreservesBothZeroSigns(): nil
     end
 end
 
-function M.theVendoredDecoderResetsSurrogateStateAfterFailure(): nil
-    local decode = vendoredDecoder()
+function M.theDecoderKeepsNoSurrogateStateAfterFailure(): nil
+    local decode = textDecoder()
     local ok, problem = pcall(decode, [["\ud800x"]])
     test.falsy(ok)
     test.contains(tostring(problem), "surrogate")

@@ -21,14 +21,13 @@ A name or version that is no literal is not checked either. `serde.Options` can
 write a type otherwise than its fields say, and the fingerprint does not see it.
 See [snapshot policies](docs/learn/runtime/data/snapshot-policies.md#record-what-is-saved).
 ]]
-
-local T = require("nupp.compiler.types")
-local F = require("nupp.compiler.syntax.syntaxfields")
-local hash = require("nupp.compiler.hash")
-local lexer = require("nupp.compiler.syntax.lexer")
-local members = require("nupp.compiler.types.members")
-local state = require("nupp.compiler.check.state")
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
+import nupp.compiler.hash
+import nupp.compiler.syntax.lexer
+import nupp.compiler.types.members
+import nupp.compiler.check.state
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.types
+import nupp.compiler.syntax.syntaxfields
 
 --- The file a project records its saved types in, beside its manifest.
 export const FILE = "nupp.schemas"
@@ -54,11 +53,11 @@ local type Recorded = {
 
 --- The form a type is saved in, as text: equal for two types that are written
 --- alike. A type met inside itself is how far out it is.
-local function written(t: T.Type?, open: {T.Type}): string
+local function written(t: types.Type?, open: {types.Type}): string
     if t == nil then
         return "?"
     end
-    t = T.unwrapOwnership(t)
+    t = types.unwrapOwnership(t)
     for depth, outer in ipairs(open) do
         if outer == t then
             return "^" .. tostring(#open - depth)
@@ -68,12 +67,12 @@ local function written(t: T.Type?, open: {T.Type}): string
     if tag == "const" then
         return written((t as any).inner, open)
     elseif tag == "array" then
-        return "[" .. written((t as T.Array).elem, open) .. "]"
+        return "[" .. written((t as types.Array).elem, open) .. "]"
     elseif tag == "map" then
-        return "{" .. written((t as T.Map).key, open) .. ":" .. written((t as T.Map).value, open) .. "}"
+        return "{" .. written((t as types.Map).key, open) .. ":" .. written((t as types.Map).value, open) .. "}"
     elseif tag == "tuple" then
         local parts: {string} = {}
-        for index, element in ipairs((t as T.Tuple).elems) do
+        for index, element in ipairs((t as types.Tuple).elems) do
             parts[index] = written(element, open)
         end
         return "(" .. table.concat(parts, ",") .. ")"
@@ -85,13 +84,13 @@ local function written(t: T.Type?, open: {T.Type}): string
         table.sort(parts)
         return "<" .. table.concat(parts, "|") .. ">"
     elseif tag == "shape"
-        or tag == "nominal" and ((t as T.Nominal).declKind == "record" or (t as T.Nominal).declKind == "struct")
+        or tag == "nominal" and ((t as types.Nominal).declKind == "record" or (t as types.Nominal).declKind == "struct")
     then
         open[#open + 1] = t
         local parts: {string} = {}
         for _, entry in ipairs(members.view(t).ordered) do
             -- A function is no saved value, so one here is a method.
-            local kind = entry.readType and T.unwrapOwnership(entry.readType).tag or nil
+            local kind = entry.readType and types.unwrapOwnership(entry.readType).tag or nil
             if kind ~= "func" and kind ~= "intersection" and kind ~= "typeobject" then
                 parts[#parts + 1] = entry.name .. "=" .. written(entry.readType, open)
             end
@@ -101,11 +100,11 @@ local function written(t: T.Type?, open: {T.Type}): string
         return "{" .. table.concat(parts, ";") .. "}"
     end
 
-    return T.tostring(t)
+    return types.tostring(t)
 end
 
 --- The fingerprint of what a value of `t` is saved as.
-export function fingerprint(t: T.Type): string
+export function fingerprint(t: types.Type): string
     return hash.sha256(written(t, {})):sub(1, FINGERPRINT_DIGITS)
 end
 
@@ -160,21 +159,23 @@ export function install(c: state.Checker): Ops
     end
 
     local function literalString(expr: any): string?
-        local token = expr and F.StringLit.is(c.view, expr) and syntaxview.field(c.view, expr, "token") or nil
+        local token = expr and syntaxfields.StringLit.is(c.view, expr) and syntaxview.field(c.view, expr, "token")
+            or nil
 
         return token and lexer.literalstring(token.text) or nil
     end
 
     local function literalVersion(expr: any): integer?
-        local token = expr and F.NumberLit.is(c.view, expr) and F.NumberLit.token(c.view, expr) or nil
+        local token = expr and syntaxfields.NumberLit.is(c.view, expr) and syntaxfields.NumberLit.token(c.view, expr)
+            or nil
 
         return token and math.tointeger(tonumber(token.text)) or nil
     end
 
     local function check(node: any, exprs: {any}, file: Recorded): nil
         local name, version = literalString(exprs[1]), literalVersion(exprs[4])
-        local key = exprs[2] and exprs[2].inferredType and T.unwrapOwnership(exprs[2].inferredType) or nil
-        local saved = key and key.tag == "nominal" and (key as T.Nominal).typeArgs
+        local key = exprs[2] and exprs[2].inferredType and types.unwrapOwnership(exprs[2].inferredType) or nil
+        local saved = key and key.tag == "nominal" and (key as types.Nominal).typeArgs
         local type_ = saved and saved[1] or nil
         if name == nil or version == nil or type_ == nil then
             return
@@ -194,7 +195,7 @@ export function install(c: state.Checker): Ops
             c.diag(
                 CODE,
                 exprs[1],
-                ("%s changed since version %d of %q was recorded"):format(T.tostring(type_), version, name),
+                ("%s changed since version %d of %q was recorded"):format(types.tostring(type_), version, name),
                 nil,
                 {
                     help = (

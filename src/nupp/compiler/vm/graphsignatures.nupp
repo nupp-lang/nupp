@@ -1,7 +1,8 @@
+import nupp.compiler.vm.opcodes
+
 --- The closed-block graph's operations: one signature per opcode, parsed
 --- once, the classes of native operations, and the result and operand
 --- classes every pass reads.
-local opcodes = require("nupp.compiler.vm.opcodes")
 
 -- One signature per operation, its operands in order, a letter each:
 --   v i f x   a value, integer, float or vector register value, uppercase

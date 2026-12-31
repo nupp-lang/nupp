@@ -1,7 +1,8 @@
 -- Stamping a payload onto a Mach-O stub (nupp.tools.build.package) replaces
 -- the stub's signature with a layout the next signer can sign.
-local test = require("assert")
-local packaging = require("nupp.tools.build.package")
+import assert
+import nupp.tools.build.package
+
 local M = {}
 
 -- `value` as `width` little-endian bytes.
@@ -40,7 +41,7 @@ function M.machOPackagingReplacesTheStubSignatureWithASignableLayout(): nil
         8
     ) .. little(120, 8) .. little(8, 8) .. little(1, 4) .. little(1, 4) .. little(0, 4) .. little(0, 4)
     local signature = little(0x1d, 4) .. little(16, 4) .. little(120, 4) .. little(8, 4)
-    local stamped, problem = packaging.stampBinary(
+    local stamped, problem = package.stampBinary(
         header .. linkedit .. signature .. "SIGNHERE",
         "return true\n",
         0,
@@ -50,10 +51,14 @@ function M.machOPackagingReplacesTheStubSignatureWithASignableLayout(): nil
         error("the stub does not stamp: " .. tostring(problem))
     end
     local bytes = tostring(stamped)
-    test.eq(bytes:sub(-48, -41), "NUPPLOAD", "the unsigned trailer ends the stamped file")
-    test.eq(bytes:sub(17, 20), little(1, 4), "the old signature load command is removed")
-    test.eq(bytes:sub(21, 24), little(72, 4), "the load-command byte count is updated")
-    test.eq(bytes:sub(81, 88), little(#bytes - 120, 8), "__LINKEDIT covers the payload and trailer for the next signer")
+    assert.eq(bytes:sub(-48, -41), "NUPPLOAD", "the unsigned trailer ends the stamped file")
+    assert.eq(bytes:sub(17, 20), little(1, 4), "the old signature load command is removed")
+    assert.eq(bytes:sub(21, 24), little(72, 4), "the load-command byte count is updated")
+    assert.eq(
+        bytes:sub(81, 88),
+        little(#bytes - 120, 8),
+        "__LINKEDIT covers the payload and trailer for the next signer"
+    )
 end
 
 return M

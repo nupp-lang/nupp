@@ -66,7 +66,7 @@ checkout and 4.74 s in the peer.
 - A fresh checkout reuses nothing from a copied cache: `peer` and `peer-fresh`
   take the same time and produce the same bytes. Their bundle and runtime
   differ from the first checkout's because the compiler embeds the checkout
-  path, as [compiler-overlay/default.md](compiler-overlay/default.md) records.
+  path, as the removed compiler-overlay experiment recorded.
 - Priming the retained-piece cache from empty costs 433.77 s, 1.8 times a
   cold build, at 5.72 GiB peak RSS.
 - The warm standalone check still accepts the invalid field rename

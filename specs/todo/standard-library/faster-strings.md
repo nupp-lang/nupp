@@ -68,8 +68,8 @@ The causes, from the source:
 - `corestrings.make` hashes every string of up to 4,096 bytes as it is made, a
   byte at a time. One of up to 40 bytes that is new is hashed a second time as
   it is interned.
-- `nupp.codec.json.provider` selects the portable decoder. Only tests load the
-  vector one, `nupp.codec.json.aot`.
+- `nupp.codec.json.provider` selects the portable decoder, which is the only
+  one.
 
 ### Scanning
 

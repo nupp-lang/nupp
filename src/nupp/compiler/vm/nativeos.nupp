@@ -1,7 +1,8 @@
-local unit = require("nupp.compiler.vm.nativeunit")
-local physical = require("nupp.compiler.vm.nativephysical")
-local effects = require("nupp.compiler.vm.helpercontract")
-local metatable = require("nupp.internal.metatable")
+import nupp.internal.metatable
+import nupp.compiler.vm.nativeunit
+import nupp.compiler.vm.nativephysical
+import nupp.compiler.vm.helpercontract
+
 local issued: any = metatable.weak("k")
 local definitions = {
     -- The bridge's imports: the blocking-work pool (the workers' owner's),
@@ -179,7 +180,7 @@ local function shape(bound: any): any
     local result = checked.rets[1]
     need(checked.retPack.head[1] == result and not checked.borrowsResult, "OS result contract differs")
     if bound.name == "mapPages" then
-        local descriptor = physical.describe(bound.context, result)
+        local descriptor = nativephysical.describe(bound.context, result)
         need(
             descriptor.machineKind == "voidptr"
             and descriptor.nullable
@@ -190,15 +191,15 @@ local function shape(bound: any): any
     else
         need(result.tag == spec.result, "OS result differs")
     end
-    local effect = effects.read(bound.definition, bound.name)
+    local effect = helpercontract.read(bound.definition, bound.name)
     need(not effect.mayCollect and not effect.mayPark and not effect.mayRaise and not effect.pure, "OS effects differ")
-    need(effects.normalReturn(bound.definition, bound.name) == nil, "OS normal-return contract differs")
+    need(helpercontract.normalReturn(bound.definition, bound.name) == nil, "OS normal-return contract differs")
 
     return spec
 end
 
 export function call(owner: any, call: any): any
-    local bound = unit.osDeclaration(owner, call)
+    local bound = nativeunit.osDeclaration(owner, call)
     local spec = shape(bound)
     need(#call.args.exprs == #spec.params, "OS source argument count")
     local params, snapshot = {}, {}
@@ -247,7 +248,7 @@ export function foreign(owner: any, site: any, expected: string?): any
     local identity = need(cdefOf(site), "foreign site requires a cdef function")
     local definition = site.obj.token.definition
     need(
-        unit.callee(owner, site) == nil and not (definition and definition.reassigned),
+        nativeunit.callee(owner, site) == nil and not (definition and definition.reassigned),
         "foreign callee is not its cdef"
     )
     local kind, library, symbol = (identity as string):match("^(.-)\0(.-)\0(.*)$")
@@ -465,7 +466,7 @@ export function validate(declaration: any, owner: any?): any
         )
         return true
     end
-    local bound = unit.osDeclaration(held.bound.owner, held.bound.call)
+    local bound = nativeunit.osDeclaration(held.bound.owner, held.bound.call)
     need(owner == nil or owner == bound.owner, "OS source owner differs")
     need(
         bound.definition == held.bound.definition

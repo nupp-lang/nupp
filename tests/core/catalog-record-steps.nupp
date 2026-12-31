@@ -2,7 +2,7 @@
 -- budget stops before the charged operation, so a restored copy replays
 -- it once and repeats no side effect, and at the yield the checkpoint
 -- holds the one concrete record.
-const hostcalls = require("nupp.runtime.hostcalls")
+import nupp.runtime.hostcalls
 
 local record Sample
     first: string

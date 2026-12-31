@@ -1,10 +1,8 @@
 @!internal
-
-local memory = require("nupp.runtime.provider.wgpumemory")
-local wgpu = require("nupp.runtime.provider.wgpu")
-local json = require("nupp.codec.json.provider")
-
-local E = require("nupp.graphics.transport.wgpuflags")
+import nupp.runtime.provider.wgpu
+import nupp.runtime.provider.wgpumemory
+import nupp.codec.json.provider
+import nupp.graphics.transport.wgpuflags
 
 export type Registry = {
     device: any,
@@ -18,7 +16,7 @@ export type Registry = {
 }
 
 export function value(input: any): any
-    if input == json.NULL then
+    if input == provider.NULL then
         return nil
     end
     return input
@@ -28,7 +26,7 @@ export function named(group: string, input: any): integer
     if value(input) == nil then
         return 0
     end
-    local codes: {[string]: integer} = assert((E as any)[group:gsub(" ", "_")], "unknown GPU enum " .. group)
+    local codes: {[string]: integer} = assert((wgpuflags as any)[group:gsub(" ", "_")], "unknown GPU enum " .. group)
     local code = codes[input]
     assert(code ~= nil, "unsupported GPU " .. group .. " " .. tostring(input))
 
@@ -118,8 +116,8 @@ local function bytes(registry: Registry, source: any): string
     return data
 end
 
-export function dimensions(source: any): memory.Extent3D
-    local result: memory.Extent3D = memory.new("WGPUExtent3D")
+export function dimensions(source: any): wgpumemory.Extent3D
+    local result: wgpumemory.Extent3D = wgpumemory.new("WGPUExtent3D")
     result.width = source.width
     result.height = source.height
     result.depthOrArrayLayers = assert(
@@ -133,8 +131,8 @@ end
 local function createBuffer(registry: Registry, action: any): nil
     local ref, source = action[1], action[2]
     assert(not source.mapped_at_creation, "mapped GPU buffers are outside the fixture format")
-    local desc: memory.BufferDescriptor = memory.new("WGPUBufferDescriptor")
-    desc.label = memory.view(value(source.label))
+    local desc: wgpumemory.BufferDescriptor = wgpumemory.new("WGPUBufferDescriptor")
+    desc.label = wgpumemory.view(value(source.label))
     desc.size = source.size
     desc.usage = flags("buffer usage", source.usage)
     retain(
@@ -148,8 +146,8 @@ end
 
 local function createTexture(registry: Registry, action: any): nil
     local ref, source = action[1], action[2]
-    local desc: memory.TextureDescriptor = memory.new("WGPUTextureDescriptor")
-    desc.label = memory.view(value(source.label))
+    local desc: wgpumemory.TextureDescriptor = wgpumemory.new("WGPUTextureDescriptor")
+    desc.label = wgpumemory.view(value(source.label))
     desc.size = dimensions(source.size)
     desc.usage = flags("texture usage", source.usage)
     desc.dimension = named("texture dimension", source.dimension)
@@ -162,11 +160,11 @@ local function createTexture(registry: Registry, action: any): nil
     end
     if #formats > 0 then
         desc.viewFormatCount = #formats
-        local array = memory.new("uint32_t[?]", #formats)
+        local array = wgpumemory.new("uint32_t[?]", #formats)
         for i, format in ipairs(formats) do
             array[i - 1] = format
         end
-        desc.viewFormats = memory.raw(array)
+        desc.viewFormats = wgpumemory.raw(array)
     end
     local render = registry.render
     retain(registry, ref, "texture", render.createtexture(registry.device, desc), render.releasetexture)
@@ -174,15 +172,15 @@ end
 
 local function createView(registry: Registry, action: any): nil
     local source = action.desc
-    local desc: memory.TextureViewDescriptor = memory.new("WGPUTextureViewDescriptor")
-    desc.label = memory.view(value(source.label))
+    local desc: wgpumemory.TextureViewDescriptor = wgpumemory.new("WGPUTextureViewDescriptor")
+    desc.label = wgpumemory.view(value(source.label))
     desc.format = named("texture format", source.format)
     desc.dimension = named("view dimension", source.dimension)
     local range = source.range or {}
     desc.baseMipLevel = value(range.baseMipLevel) or 0
-    desc.mipLevelCount = value(range.mipLevelCount) or E.undefined
+    desc.mipLevelCount = value(range.mipLevelCount) or wgpuflags.undefined
     desc.baseArrayLayer = value(range.baseArrayLayer) or 0
-    desc.arrayLayerCount = value(range.arrayLayerCount) or E.undefined
+    desc.arrayLayerCount = value(range.arrayLayerCount) or wgpuflags.undefined
     desc.aspect = named("texture aspect", value(range.aspect) or "all")
     desc.usage = value(source.usage) == nil and 0 or flags("texture usage", source.usage)
     local texture = handle(registry, action.parent, "texture")
@@ -192,8 +190,8 @@ end
 
 local function createSampler(registry: Registry, action: any): nil
     local ref, source = action[1], action[2]
-    local desc: memory.SamplerDescriptor = memory.new("WGPUSamplerDescriptor")
-    desc.label = memory.view(value(source.label))
+    local desc: wgpumemory.SamplerDescriptor = wgpumemory.new("WGPUSamplerDescriptor")
+    desc.label = wgpumemory.view(value(source.label))
     desc.addressModeU = named("address mode", source.address_modes[1])
     desc.addressModeV = named("address mode", source.address_modes[2])
     desc.addressModeW = named("address mode", source.address_modes[3])
@@ -209,12 +207,12 @@ local function createSampler(registry: Registry, action: any): nil
 end
 
 local function createShader(registry: Registry, action: any): nil
-    local source: memory.ShaderSourceWGSL = memory.new("WGPUShaderSourceWGSL")
-    source.code = memory.view(bytes(registry, action.data))
+    local source: wgpumemory.ShaderSourceWGSL = wgpumemory.new("WGPUShaderSourceWGSL")
+    source.code = wgpumemory.view(bytes(registry, action.data))
     source.chain.sType = wgpu.STYPE_SHADER_SOURCE_WGSL
-    local desc: memory.ShaderModuleDescriptor = memory.new("WGPUShaderModuleDescriptor")
-    desc.label = memory.view(value(action.desc.label))
-    desc.nextInChain = memory.cast("WGPUChainedStruct *", source)
+    local desc: wgpumemory.ShaderModuleDescriptor = wgpumemory.new("WGPUShaderModuleDescriptor")
+    desc.label = wgpumemory.view(value(action.desc.label))
+    desc.nextInChain = wgpumemory.cast("WGPUChainedStruct *", source)
     retain(
         registry,
         action.id,
@@ -231,28 +229,28 @@ local function writeBuffer(registry: Registry, action: any): nil
         registry.queue,
         handle(registry, action.id, "buffer"),
         action.offset,
-        memory.raw(source),
+        wgpumemory.raw(source),
         #source
     )
 end
 
 local function writeTexture(registry: Registry, action: any): nil
     local source = bytes(registry, action.data)
-    local target: memory.TexelCopyTextureInfo = memory.new("WGPUTexelCopyTextureInfo")
+    local target: wgpumemory.TexelCopyTextureInfo = wgpumemory.new("WGPUTexelCopyTextureInfo")
     target.texture = handle(registry, action.to.texture, "texture")
     target.mipLevel = action.to.mip_level
     target.origin.x = action.to.origin.x
     target.origin.y = action.to.origin.y
     target.origin.z = action.to.origin.z
     target.aspect = named("texture aspect", action.to.aspect)
-    local layout: memory.TexelCopyBufferLayout = memory.new("WGPUTexelCopyBufferLayout")
+    local layout: wgpumemory.TexelCopyBufferLayout = wgpumemory.new("WGPUTexelCopyBufferLayout")
     layout.offset = action.layout.offset
     layout.bytesPerRow = action.layout.bytes_per_row
     layout.rowsPerImage = action.layout.rows_per_image
     registry.render.writetexture(
         registry.queue,
         target,
-        memory.raw(source),
+        wgpumemory.raw(source),
         #source as uint64,
         layout,
         dimensions(action.size)

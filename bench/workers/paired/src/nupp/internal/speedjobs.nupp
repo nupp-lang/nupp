@@ -1,6 +1,8 @@
+import ffi
+import nupp.runtime.provider.workers
+
 const heap = table.Array
-local provider = require("nupp.runtime.provider.workers") as any
-local ffi = require("ffi")
+local provider = workers as any
 ffi.declare("int usleep(unsigned int usec);")
 export function mode(enabled: boolean): nil
     rawset(_G.nupp as table, "__workerGenericArrays", not enabled)

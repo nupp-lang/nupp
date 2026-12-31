@@ -27,7 +27,7 @@ function M.aGameShapedManifestNeedsNoFieldsTheBuildDoesNotHave(): nil
     -- `path`.
     local manifest: any = loader("nupp.tools.build.manifest")
     local dir: string = fixture.templateDirectory({
-        ["template.lua"] = [[return {description = "a game", raw = {"assets/**"}}]],
+        ["template.nupp"] = [[return {description = "a game", raw = {"assets/**"}}]],
         [
             "nupp.lua"
         ] = [[

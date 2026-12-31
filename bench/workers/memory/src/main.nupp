@@ -1,5 +1,6 @@
-local jobs = require("jobs")
-local ffi = require("ffi")
+import jobs
+import ffi
+
 ffi.declare([[int getpid(void); int usleep(unsigned int usec);]])
 local pid = tonumber(ffi.C.getpid()) as integer
 

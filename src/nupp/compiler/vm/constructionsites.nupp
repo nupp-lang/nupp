@@ -15,10 +15,9 @@ A field is a raw word (`I64`, `F64`) when its type is a number of one kind
 that cannot be nil, and a reference word (`V`) otherwise: a tagged value, which
 the collector traces.
 ]]
-
-const analysis = require("nupp.compiler.analysis")
-const placement = require("nupp.compiler.placement")
-local metatable = require("nupp.internal.metatable")
+import nupp.compiler.analysis
+import nupp.compiler.placement
+import nupp.internal.metatable
 
 --- One field of a constructed record: its name and the word it takes.
 export record Field

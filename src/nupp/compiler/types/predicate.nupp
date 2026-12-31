@@ -19,9 +19,8 @@ The subset is deliberately small. A predicate has to be evaluable wherever `is`
 is written, cheap enough to inline, and free of side effects, which rules out
 calls, arithmetic and anything reaching outside the subject.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local lexer = require("nupp.compiler.syntax.lexer")
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.lexer
 
 --- A node of a refinement. `op` says which of the shapes this is; the fields a shape
 --- does not use are absent.

@@ -27,8 +27,7 @@ passed on or released once on every path, and `REF` for a borrow. A borrow has a
 A borrow is `loaned` when it was read from a place that holds a claim. What frees anything
 may free that too, so it isn't read after one. The function claims it first.
 ]]
-
-const operations = require("nupp.core.ir.operations")
+import nupp.core.ir.operations
 
 export const PLAIN = 0
 

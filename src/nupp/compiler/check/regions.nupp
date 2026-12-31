@@ -9,13 +9,13 @@ This module adds what those rules can't say: a store that stays inside one regio
 store that brings a value into a region, and an argument a callee doesn't keep. The
 last two need the facts of other functions, so they are judged once inference settles.
 ]]
-local apiidentity = require("nupp.compiler.apiidentity")
-local state = require("nupp.compiler.check.state")
-local storeeffects = require("nupp.compiler.storeeffects")
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
-local T = require("nupp.compiler.types")
+import nupp.compiler.apiidentity
+import nupp.compiler.check.state
+import nupp.compiler.storeeffects
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.types
 
-local type Type = T.Type
+local type Type = types.Type
 
 --- The region a borrow points into: the owner that holds it, and the path from there
 --- to the region's handle.
@@ -119,11 +119,11 @@ end
 
 -- Whether `t` is the standard library's region.
 local function isRegion(t: Type): boolean
-    local raw = T.unwrapOwnership(t)
+    local raw = types.unwrapOwnership(t)
     if raw.tag ~= "nominal" then
         return false
     end
-    local origin = (raw.origin or raw) as T.Nominal
+    local origin = (raw.origin or raw) as types.Nominal
 
     return origin.name == "Region" and apiidentity.declaring(origin) == "region"
 end
@@ -213,7 +213,7 @@ export function install(c: state.Checker): Ops
             facts.region, facts.roots = place, roots
         end
 
-        return T.borrowed(t)
+        return types.borrowed(t)
     end
 
     function ops.read(node: any, parent: any, parentType: Type, t: Type): Type
@@ -247,7 +247,7 @@ export function install(c: state.Checker): Ops
             return t
         end
 
-        return T.borrowed(t)
+        return types.borrowed(t)
     end
 
     function ops.bindElement(entry: any, source: any): nil
@@ -268,7 +268,7 @@ export function install(c: state.Checker): Ops
 
     -- A region's drop runs no cleanup yet, so an owner in one would never be closed.
     function ops.made(node: any, t: Type): nil
-        local raw = isRegion(t) and T.unwrapOwnership(t) as T.Nominal or nil
+        local raw = isRegion(t) and types.unwrapOwnership(t) as types.Nominal or nil
         local root = raw ~= nil and (raw.typeArgs or {})[1] or nil
         if root ~= nil and c.ownershipKind(root) == "affine" then
             c.diag(
@@ -276,7 +276,7 @@ export function install(c: state.Checker): Ops
                 node,
                 (
                     "a region can't hold %s, because dropping the region doesn't run its cleanup"
-                ):format(T.tostring(T.unwrapOwnership(root))),
+                ):format(types.tostring(types.unwrapOwnership(root))),
                 nil,
                 {help = "keep the value with a cleanup beside the region, and give the region the rest"}
             )

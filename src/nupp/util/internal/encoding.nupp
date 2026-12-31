@@ -1,5 +1,11 @@
 @!internal
+import serde.valuebuilder
 
+--- Encodes raw bytes as lowercase hexadecimal.
+---
+--- ```nupp
+--- assert(bytes.hexencode("Nu") == "4e75")
+--- ```
 export function hexencode(bytes: string): string
     local parts: {string} = {}
     for index = 1, #bytes do
@@ -8,8 +14,6 @@ export function hexencode(bytes: string): string
 
     return table.concat(parts)
 end
-
-local valuebuilder = require("serde.valuebuilder")
 
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 

@@ -9,20 +9,19 @@ const time = coroutine
 time.sleep(50)
 ```
 ]]
-
-local provider = require("nupp.runtime.clocks").selected
+import nupp.runtime.clocks
 
 --- Waits for a finite, non-negative interval through the suspension context.
 ---
 --- @raises string when the interval is invalid or cannot be scheduled
-export const sleep: function(milliseconds: number): nil = provider.sleep
+export const sleep: function(milliseconds: number): nil = clocks.selected.sleep
 
 --- Waits until a non-negative deadline in the [](os.monotonic) domain.
 ---
 --- A deadline already past returns without waiting.
 ---
 --- @raises string when the deadline is invalid or cannot be scheduled
-export const sleepUntil: function(deadline: number): nil = provider.sleepuntil
+export const sleepUntil: function(deadline: number): nil = clocks.selected.sleepuntil
 
 --- Schedules a callback for a non-negative deadline in the [](os.monotonic) domain.
 ---
@@ -30,4 +29,7 @@ export const sleepUntil: function(deadline: number): nil = provider.sleepuntil
 --- Registration itself does not suspend.
 ---
 --- @raises string when the deadline is invalid or cannot be scheduled
-export const wakeAt: function(deadline: number, resume: function(boolean): nil): function(): nil = provider.wakeat
+export const wakeAt: function(
+    deadline: number,
+    resume: function(boolean): nil
+): function(): nil = clocks.selected.wakeat

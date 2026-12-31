@@ -1,7 +1,6 @@
-local harness = require("harness")
-local batch = require("batcheval")
-
-local json = require("serde.json")
+import harness
+import serde.json
+import batcheval
 
 local arguments = {...} as {string}
 
@@ -104,7 +103,7 @@ local function main(): integer
     if not harness.commandAvailable("claude") then
         error("the `claude` CLI is not on PATH", 0)
     end
-    codes = codes or batch.runnable(nupp, jobs)
+    codes = codes or batcheval.runnable(nupp, jobs)
     if limit ~= nil and #codes > limit then
         local limited: {string} = {}
         for selected = 1, limit do
@@ -120,10 +119,17 @@ local function main(): integer
     io.stdout:flush()
 
     local started = os.monotonic()
-    local options: batch.Options = {nupp = nupp, out = out, model = model, jobs = jobs, timeout = timeout, lean = lean,}
-    local records = batch.run(options, codes)
+    local options: batcheval.Options = {
+        nupp = nupp,
+        out = out,
+        model = model,
+        jobs = jobs,
+        timeout = timeout,
+        lean = lean,
+    }
+    local records = batcheval.run(options, codes)
     local elapsed = (os.monotonic() - started) / 1000
-    local summary = batch.summarize(records)
+    local summary = batcheval.summarize(records)
     summary.model = model or "default"
     summary.lean = lean
     local timedOut, sortedCodes = {}, {}
@@ -141,7 +147,7 @@ local function main(): integer
     summary.codes = json.asarray(sortedCodes)
     local board = harness.join(out, label .. "-scoreboard.json")
     harness.writeJson(board, summary)
-    batch.report(summary, model, elapsed)
+    batcheval.report(summary, model, elapsed)
     print("\n scoreboard=" .. board)
 
     return 0

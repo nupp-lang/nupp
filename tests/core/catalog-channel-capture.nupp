@@ -6,8 +6,8 @@
 -- each look at their channels after the checkpoint, and find the same
 -- messages in order and the same room left. The copy's endpoints have new
 -- channel identities, and closing its scope releases its channels.
-const coresnapshot = require("nupp.runtime.provider.coresnapshot")
-const channels = require("nupp.runtime.provider.corechannels")
+import nupp.runtime.provider.coresnapshot
+import nupp.runtime.provider.corechannels
 
 -- What the coroutine found after the checkpoint, one bit each.
 const ORDER = 1
@@ -27,18 +27,18 @@ end
 
 local function body(): integer
     local scope: any = {}
-    local sender, receiver = channels.create(scope, 3, 1024)
+    local sender, receiver = corechannels.create(scope, 3, 1024)
     assert(sender:trysend("one") == "sent")
     assert(sender:trysend(nil) == "sent")
     assert(sender:trysend({two = 2}) == "sent")
     -- Room for one payload and a half: a second waits on bytes, not count.
-    local cost = channels.prepare(PAYLOAD).cost
-    local bounded, small = channels.create(scope, 10, cost + cost // 2)
+    local cost = corechannels.prepare(PAYLOAD).cost
+    local bounded, small = corechannels.create(scope, 10, cost + cost // 2)
     assert(bounded:trysend(PAYLOAD) == "sent" and bounded:trysend(PAYLOAD) == "full")
-    local ending, last = channels.create(scope, 2, 1024)
+    local ending, last = corechannels.create(scope, 2, 1024)
     assert(ending:trysend("last") == "sent")
     ending:close()
-    local refusing, gone = channels.create(scope, 2, 1024)
+    local refusing, gone = corechannels.create(scope, 2, 1024)
     gone:close()
     assert(refusing:trysend("dropped") == "closed")
     local before = handle(sender)
@@ -84,8 +84,8 @@ local function body(): integer
         found = found | REBUILT
     end
     local held = handle(sender)
-    channels.closeScope(scope)
-    if channels.direction(held) == -1 and not pcall(function(): any
+    corechannels.closeScope(scope)
+    if corechannels.direction(held) == -1 and not pcall(function(): any
         return receiver:tryreceive()
     end) then
         found = found | OWNED

@@ -11,9 +11,10 @@ end
 @event(name = "combat.Heal")
 local record Heal
     amount: number
-    constructor(self, amount: number)
-        self.amount = amount * 2
-    end
+end
+
+function Heal.constructor(self, amount: number)
+    self.amount = amount * 2
 end
 
 @derive(events.event)

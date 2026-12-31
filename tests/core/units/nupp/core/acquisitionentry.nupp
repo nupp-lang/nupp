@@ -1,42 +1,42 @@
-const native = require("nupp.runtime.vm.intrinsics")
-const service = require("nupp.runtime.core.servicescope")
-const entry = require("nupp.core.unitentry")
-const os = require("nupp.runtime.vm.os")
-const context = require("nupp.runtime.core.context")
-const fixture = require("nupp.core.acquisitionunits")
-const poll = require("nupp.runtime.core.hostpoll")
+import nupp.runtime.vm.os
+import nupp.runtime.core.context
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.servicescope
+import nupp.core.unitentry
+import nupp.core.acquisitionunits
+import nupp.runtime.core.hostpoll
 
 const ORIGINAL: uint64 = 88ULL
 
 export function prepare(base: voidptr, bytes: uint64): uint64
-    return entry.prepare(base, bytes)
+    return unitentry.prepare(base, bytes)
 end
 
 -- Runs after the interrupted native stack has retired. Checking the real OS
 -- objects, not record counts, detects a leaked pool job or the descriptor it opened.
 export function finish(scope: voidptr): uint64
-    local extra = native.offset(scope, native.index(native.sizeOf<service.ServiceScope>()))
-    local ticket = native.load64(extra, 8)
-    local poller = native.load64(extra, 16)
-    local cancel = native.load64(extra, 24)
-    local ctx = native.offset(extra, 128)
+    local extra = intrinsics.offset(scope, intrinsics.index(intrinsics.sizeOf<servicescope.ServiceScope>()))
+    local ticket = intrinsics.load64(extra, 8)
+    local poller = intrinsics.load64(extra, 16)
+    local cancel = intrinsics.load64(extra, 24)
+    local ctx = intrinsics.offset(extra, 128)
     local wanted = context.BUDGET_STATUS
     if cancel ~= 0ULL then
         wanted = context.CANCELLED_STATUS
     end
     local okay = ticket >> 63ULL == 0ULL
         and poller >> 63ULL == 0ULL
-        and native.load64(ctx, context.STATUS) == wanted
-        and native.load64(ctx, context.ERROR_OWNER) == ORIGINAL
-        and native.load64(ctx, context.ERROR_PC) == 0ULL
-    okay = native.load64(scope, native.fieldOffset<service.ServiceScope>("error")) == ORIGINAL and okay
-    native.store64(scope, native.fieldOffset<service.ServiceScope>("error"), 0ULL)
-    okay = service.close(scope) == 1ULL and okay
-    okay = fixture.descriptors() == native.load64(extra, 32) and okay
-    okay = native.load64(ctx, context.STATUS) == wanted and okay
+        and intrinsics.load64(ctx, context.STATUS) == wanted
+        and intrinsics.load64(ctx, context.ERROR_OWNER) == ORIGINAL
+        and intrinsics.load64(ctx, context.ERROR_PC) == 0ULL
+    okay = intrinsics.load64(scope, intrinsics.fieldOffset<servicescope.ServiceScope>("error")) == ORIGINAL and okay
+    intrinsics.store64(scope, intrinsics.fieldOffset<servicescope.ServiceScope>("error"), 0ULL)
+    okay = servicescope.close(scope) == 1ULL and okay
+    okay = acquisitionunits.descriptors() == intrinsics.load64(extra, 32) and okay
+    okay = intrinsics.load64(ctx, context.STATUS) == wanted and okay
     -- The raw fallback spent this ticket and retired this opaque poller.
-    okay = os.poolCancel(ticket) == 0 and poll.closePoller(poller) < 0 and okay
-    native.store64(scope, native.fieldOffset<service.ServiceScope>("error"), 0ULL)
+    okay = os.poolCancel(ticket) == 0 and hostpoll.closePoller(poller) < 0 and okay
+    intrinsics.store64(scope, intrinsics.fieldOffset<servicescope.ServiceScope>("error"), 0ULL)
     if okay then
         return 1ULL
     end

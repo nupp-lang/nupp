@@ -31,9 +31,8 @@ typed form reads is boxed for it, so the classes this answers only decide
 where a number lives, never what an operation means beyond the integer
 forms' overflow trap.
 ]]
-
-local corelibrary = require("nupp.compiler.vm.corelibrary")
-local provednumbers = require("nupp.compiler.vm.provednumbers")
+import nupp.compiler.vm.corelibrary
+import nupp.compiler.vm.provednumbers
 
 -- The library calls arithmetic on operands not known to be numbers makes.
 const DIVIDE = 6

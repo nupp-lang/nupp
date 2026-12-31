@@ -10,8 +10,9 @@
 -- under tests/ that makes one, found from those modules themselves: the helpers
 -- under tests/helpers and any other module a suite loads, such as a harness
 -- beside its suites.
+import tests.triage
+
 local test = require("assert")
-local triage = require("tests.triage")
 local suite = {}
 
 -- Spelled in pieces so this suite's own source names no process start, which
@@ -119,6 +120,10 @@ local function starts(text: string, helpers: {[string]: boolean}): integer
                 count = count + 1
             end
         end
+        local imported = line.raw:match("^import%s+([%w_.]*[%w_])") as string?
+        if imported ~= nil and helpers[imported] then
+            count = count + 1
+        end
     end
 
     return count
@@ -192,9 +197,11 @@ function suite.aHelperThatStartsAProcessCountsForWhatRequiresIt(): nil
         ["helpers.shell"] = "local pipe = " .. DIRECT[1] .. "(command)\n",
         ["helpers.wrapper"] = "local shell = require(\"helpers.shell\")\n",
         ["tools.harness"] = "local w = require(\"helpers.wrapper\")\n",
+        ["helpers.importer"] = "import helpers.shell\n",
         ["helpers.paths"] = "-- " .. DIRECT[1] .. " is only named here\nreturn {}\n",
     })
     test(helpers["helpers.shell"] and helpers["helpers.wrapper"], "a helper and its wrapper start processes")
+    test(helpers["helpers.importer"], "an import reaches a helper as a require does")
     test(helpers["tools.harness"], "a module outside tests/helpers counts as a helper does")
     test(not helpers["helpers.paths"], "a comment is not a process start")
     test(

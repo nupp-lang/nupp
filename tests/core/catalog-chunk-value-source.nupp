@@ -1,4 +1,4 @@
-const hostcalls = require("nupp.runtime.hostcalls")
+import nupp.runtime.hostcalls
 
 local function number(value: integer): integer
     return value + 1

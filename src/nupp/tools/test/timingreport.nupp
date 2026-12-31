@@ -5,12 +5,11 @@ Wall clock is what was waited for, and work is what was spent, added up over the
 workers. The distance between them is the parallelism achieved, and a phase's
 busiest worker is the floor that no more workers move.
 ]]
-
-const console = require("nupp.tools.test.console")
-const {type Over} = require("nupp.tools.test.budgets")
-const {type Predictions} = require("nupp.tools.test.fanout")
-const {type Prediction} = require("nupp.tools.test.timings")
-const {type Tally} = require("nupp.tools.test.tally")
+import nupp.tools.test.console
+import nupp.tools.test.budgets.{Over}
+import nupp.tools.test.fanout.{Predictions}
+import nupp.tools.test.timings.{Prediction}
+import nupp.tools.test.tally.{Tally}
 
 -- How much suite work a package may hold before the report says so.
 const PACKAGE_LIMIT_MS = 60000

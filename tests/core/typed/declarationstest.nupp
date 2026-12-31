@@ -102,11 +102,36 @@ function M.generatingTwiceGivesTheSameBytes(): nil
     test(step:find("export const OPCODES = \"NOP=0\"", 1, true) ~= nil, step)
     -- A helper that returns one expression is written in place; another is
     -- the step module's own function, ahead of the arms.
-    test(step:find("native.dispatch((pc), regs", 1, true) ~= nil)
+    test(step:find("intrinsics.dispatch((pc), regs", 1, true) ~= nil)
     test(step:find("local function nextWord", 1, true) == nil)
     test(step:find("export function chosen", 1, true) ~= nil)
     -- `Static<T>` is the generator's to check; the step holds `T`.
     test(step:find("Static<", 1, true) == nil)
+end
+
+-- An import binds the last part of a module's path, so a converted family reads its
+-- helpers and the intrinsics by other names. The step is the same.
+function M.aFamilyWithImportsGivesTheSameStep(): nil
+    local converted = FAMILY:gsub(
+        "^.-\n\n",
+        function(): string
+            return "import nupp.runtime.typed.declare\n"
+            .. "import nupp.runtime.vm.intrinsics\n"
+            .. "import nupp.runtime.typed.handlers.fields\n\n"
+        end,
+        1
+    )
+    converted = converted:gsub("native%.", "intrinsics."):gsub("nextWord%(", "fields.nextWord(")
+    local paths = {declarations.STEP_PATH}
+    local written = declarations.generate(
+        {list = HEADER .. "NOP\n", families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = FAMILY}},
+        paths
+    )
+    local imported = declarations.generate(
+        {list = HEADER .. "NOP\n", families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = converted}},
+        paths
+    )
+    test.eq(imported[declarations.STEP_PATH], written[declarations.STEP_PATH])
 end
 
 -- A handler that enters native code ends there, and in compiled code it leaves for the
@@ -117,8 +142,8 @@ function M.aHandlerMayEndByEnteringNativeCode(): nil
     end)
     local sources: any = {list = HEADER .. "NOP\n", families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = entering}}
     local step = declarations.generate(sources, {declarations.STEP_PATH})[declarations.STEP_PATH]
-    test(step:find("return native.enter(regs, (pc), regs", 1, true) ~= nil)
-    test(declarations.buildersFor(sources):find("staged.leave(b, ", 1, true) ~= nil)
+    test(step:find("return intrinsics.enter(regs, (pc), regs", 1, true) ~= nil)
+    test(declarations.buildersFor(sources):find("builder.leave(b, ", 1, true) ~= nil)
 end
 
 -- What `generate` raises when the sample handler's body is `body`, its
@@ -390,7 +415,7 @@ function M.valueInstructionsNameTheirHandlers(): nil
             test.eq(declarations.handlerName(opcode), handler)
             local body = bodies[handler]
             test(body ~= nil, handler .. " is a handler")
-            test.eq(body:find("ops.charge(", 1, true) ~= nil, charges, handler)
+            test.eq(body:find("guestops.charge(", 1, true) ~= nil, charges, handler)
         end
     end
 

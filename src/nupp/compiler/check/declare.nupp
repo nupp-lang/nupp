@@ -1516,7 +1516,15 @@ export function install(
                 local entry = nextNode
                 for _, target in ipairs(F.AssignStmt.targets(view, stat) or {}) do
                     local token = F.NameExpr.is(view, target) and F.NameExpr.token(view, target) or nil
-                    if token and receiver and token.definition == receiver.definition then
+                    -- A constructor written outside its type is read here before its
+                    -- body is checked, so no name has a definition yet and every name
+                    -- would look like the receiver. Then only the receiver's own name
+                    -- is it.
+                    local same = token ~= nil and receiver ~= nil and token.definition == receiver.definition
+                    if same and token.definition == nil then
+                        same = token.text == receiver.text
+                    end
+                    if same then
                         local reassignment = point({entry}, nil)
                         reassignment.rebindsReceiver = true
                         entry = reassignment

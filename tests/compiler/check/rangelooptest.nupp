@@ -1,5 +1,5 @@
 -- `for i in range(n)`: 0 to n - 1, as the plain counting loop.
-local test = require("assert")
+import assert
 
 local M = {}
 
@@ -13,10 +13,10 @@ local function counted(n: integer): string
 end
 
 function M.countsFromZeroToOneLess(): nil
-    test.eq(counted(4), "0 1 2 3")
-    test.eq(counted(1), "0")
-    test.eq(counted(0), "")
-    test.eq(counted(-3), "")
+    assert.eq(counted(4), "0 1 2 3")
+    assert.eq(counted(1), "0")
+    assert.eq(counted(0), "")
+    assert.eq(counted(-3), "")
 end
 
 function M.theCountIsReadOnce(): nil
@@ -33,8 +33,8 @@ function M.theCountIsReadOnce(): nil
         limit = 10
         steps += 1
     end
-    test.eq(steps, 3)
-    test.eq(reads, 1)
+    assert.eq(steps, 3)
+    assert.eq(reads, 1)
 end
 
 function M.theVariableIsAFreshInteger(): nil
@@ -45,9 +45,9 @@ function M.theVariableIsAFreshInteger(): nil
         end
         kept[#kept + 1] = || -> i
     end
-    test.eq(#kept, 2)
-    test.eq(kept[1](), 0)
-    test.eq(kept[2](), 2)
+    assert.eq(#kept, 2)
+    assert.eq(kept[1](), 0)
+    assert.eq(kept[2](), 2)
 end
 
 function M.aRangeInScopeIsUsedInstead(): nil
@@ -59,7 +59,7 @@ function M.aRangeInScopeIsUsedInstead(): nil
     for i in range(3) do
         total += i
     end
-    test.eq(total, 6)
+    assert.eq(total, 6)
 end
 
 return M

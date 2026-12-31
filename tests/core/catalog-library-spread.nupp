@@ -30,16 +30,17 @@ end
 assert(count(forwardbytes()) == 3)
 
 local record Results
-    function empty(self): ()
-    end
+end
 
-    function pair(self): (integer, integer)
-        return 107, 109
-    end
+function Results.empty(self): ()
+end
 
-    function consume(self, ...: any): integer
-        return select("#", ...)
-    end
+function Results.pair(self): (integer, integer)
+    return 107, 109
+end
+
+function Results.consume(self, ...: any): integer
+    return select("#", ...)
 end
 
 local receiver = Results()

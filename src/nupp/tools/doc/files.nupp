@@ -4,8 +4,7 @@ Paths and the filesystem.
 Documentation reads a source tree and writes a site, and both halves want the
 same normalized, forward-slashed paths regardless of platform.
 ]]
-
-local fs = require("nupp.compiler.fs")
+import nupp.compiler.fs
 
 export const normalize: function(path: string): string = fs.normalize
 export const join: function(left: string?, right: string): string = fs.join

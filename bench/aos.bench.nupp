@@ -1,9 +1,8 @@
 -- The AoS loop the reification thesis rests on, raced against the plain-table
 -- code the same program would otherwise be.
 -- Run: nupp bench --file bench/aos.bench.nupp
-
-local bench = require("debug.bench")
-const {type Invocation} = require("debug.bench")
+import debug.bench
+import debug.bench.{Invocation}
 
 local struct Particle
     x: float

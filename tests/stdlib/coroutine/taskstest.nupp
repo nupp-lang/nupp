@@ -11,6 +11,8 @@
 --
 -- These are a scope's own children: inspection, spawning, cancellation,
 -- limits and deadlines.
+import tests.helpers.taskscopes
+
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 loader("nupp.runtime.standardcoroutine")
@@ -18,12 +20,11 @@ local testAssert = require("assert")
 local tasks: any = require("coroutine")
 local time: any = require("coroutine")
 local suspensionHost: any = loader("coroutine.host")
-local {raises, scoped} = require("tests.helpers.taskscopes")
 
 local M = {}
 
 function M.inspectionCopiesALiveWaitAndKeepsTheFinalOutcome(): nil
-    scoped({inspect = true}, function(scope: any)
+    taskscopes.scoped({inspect = true}, function(scope: any)
         local wake
         local child = scope:_spawnNamed(
             function()
@@ -63,8 +64,8 @@ function M.inspectionCopiesALiveWaitAndKeepsTheFinalOutcome(): nil
 end
 
 function M.inspectionIncludesNestedScopesWithoutRetainingSettledChildren(): nil
-    scoped(nil, function(outer: any)
-        scoped(nil, function(inner: any)
+    taskscopes.scoped(nil, function(outer: any)
+        taskscopes.scoped(nil, function(inner: any)
             local child = inner:spawn(function()
                 return "nested"
             end)
@@ -81,7 +82,7 @@ function M.inspectionIncludesNestedScopesWithoutRetainingSettledChildren(): nil
 end
 
 function M.inspectionReportsAWaitingSubmission(): nil
-    scoped({limit = 1}, function(scope: any)
+    taskscopes.scoped({limit = 1}, function(scope: any)
         local first = scope:_spawnNamed(
             function()
                 local family = scope:inspect()
@@ -105,7 +106,7 @@ function M.inspectionReportsAWaitingSubmission(): nil
 end
 
 function M.inspectionReportsLentSlotsAndCancelledHandles(): nil
-    scoped({limit = 1, inspect = true}, function(scope: any)
+    taskscopes.scoped({limit = 1, inspect = true}, function(scope: any)
         local parent
         parent = scope:spawn(function()
             local child = scope:spawn(function()
@@ -142,7 +143,7 @@ function M.reportsProgressWithoutSettlingTheTask(): nil
     )
     assert(ok, problem)
 
-    scoped({inspect = true}, function(scope: any)
+    taskscopes.scoped({inspect = true}, function(scope: any)
         local first
         local job
         job = scope:spawn(function()
@@ -157,13 +158,13 @@ function M.reportsProgressWithoutSettlingTheTask(): nil
             testAssert.eq(halfway.completed, 2)
             testAssert.eq(halfway.percentage, 50)
             testAssert.eq(halfway.unit, "files")
-            raises(function()
+            taskscopes.raises(function()
                 tasks.report(nil, 5)
             end)
-            raises(function()
+            taskscopes.raises(function()
                 tasks.report(nil, 0 / 0)
             end)
-            raises(function()
+            taskscopes.raises(function()
                 tasks.report(nil, 1, math.huge)
             end)
             testAssert.eq(job:inspect().report.completed, 2)
@@ -194,7 +195,7 @@ end
 
 function M.aBlockCarriesResultsThroughItsLocals(): nil
     local one, two
-    scoped(nil, function(scope: any)
+    taskscopes.scoped(nil, function(scope: any)
         local first = scope:spawn(function()
             return "first"
         end)
@@ -208,7 +209,7 @@ function M.aBlockCarriesResultsThroughItsLocals(): nil
 
     -- Nil positions in the middle of a pack are positions, not absences.
     local a, b, c
-    scoped(nil, function(scope: any)
+    taskscopes.scoped(nil, function(scope: any)
         a, b, c = scope:spawn(function()
             return 1, nil, 3
         end):await()
@@ -219,7 +220,7 @@ function M.aBlockCarriesResultsThroughItsLocals(): nil
 end
 
 function M.spawnHandsItsArgumentsToTheBody(): nil
-    scoped(nil, function(scope: any)
+    taskscopes.scoped(nil, function(scope: any)
         -- Library order: the callable first, then what it is called with. Source
         -- order puts the callable last and the compiler rotates it.
         local sum = scope:spawn(
@@ -261,7 +262,7 @@ function M.childrenRunConcurrentlyAndAwaitAnswersEachOne(): nil
     end
 
     local first, second
-    scoped(nil, function(scope: any)
+    taskscopes.scoped(nil, function(scope: any)
         -- Library order again: the named overload takes the callable first, and the
         -- compiler routes it to this member so the two need no runtime test.
         local a = scope:_spawnNamed(answer("a"), "a")
@@ -273,7 +274,7 @@ function M.childrenRunConcurrentlyAndAwaitAnswersEachOne(): nil
 end
 
 function M.awaitingTwiceObservesOneSettlement(): nil
-    scoped(nil, function(scope: any)
+    taskscopes.scoped(nil, function(scope: any)
         local ran = 0
         local child = scope:spawn(function()
             ran += 1
@@ -286,8 +287,8 @@ function M.awaitingTwiceObservesOneSettlement(): nil
 end
 
 function M.aChildFailureIsTheScopesEvenWhereNobodyAwaitedIt(): nil
-    local problem = raises(function()
-        scoped(nil, function(scope: any)
+    local problem = taskscopes.raises(function()
+        taskscopes.scoped(nil, function(scope: any)
             scope:spawn(function()
                 error("the child failed")
             end)
@@ -305,8 +306,8 @@ end
 function M.aTaskOperationSettlesAgainstTheScopeBeforeItsOwnTask(): nil
     -- The visible edge of fail-fast: awaiting the slow child raises the fast
     -- child's failure, because by then the scope owns it.
-    local problem = raises(function()
-        scoped(nil, function(scope: any)
+    local problem = taskscopes.raises(function()
+        taskscopes.scoped(nil, function(scope: any)
             scope:spawn(function()
                 time.sleep(10)
                 error("the sibling failed")
@@ -328,8 +329,8 @@ function M.aBlockFailureIsPrimaryAndItsChildrenCompleteFirst(): nil
     -- The block is not a child, so its own failure does not cancel the family: the
     -- scope settles the children it has before the failure propagates.
     local completed = false
-    local problem = raises(function()
-        scoped(nil, function(scope: any)
+    local problem = taskscopes.raises(function()
+        taskscopes.scoped(nil, function(scope: any)
             scope:spawn(function()
                 time.sleep(40)
                 completed = true
@@ -346,7 +347,7 @@ function M.aBlockFailureIsPrimaryAndItsChildrenCompleteFirst(): nil
 end
 
 function M.cancellingBeforeAChildStartsNeverRunsItsBody(): nil
-    scoped(nil, function(scope: any)
+    taskscopes.scoped(nil, function(scope: any)
         local ran = false
         local child = scope:spawn(function()
             ran = true
@@ -358,7 +359,7 @@ function M.cancellingBeforeAChildStartsNeverRunsItsBody(): nil
         testAssert.eq(child:status(), "cancelled", "the child did not settle as cancelled")
         testAssert.eq(ran, false, "the body of a cancelled queued child ran")
 
-        local problem = raises(function()
+        local problem = taskscopes.raises(function()
             child:await()
         end)
         assert(tasks.iscancelled(problem), "await did not raise a cancellation")
@@ -370,7 +371,7 @@ function M.cancellingBeforeAChildStartsNeverRunsItsBody(): nil
 end
 
 function M.cancellingAParkedChildUnwindsIt(): nil
-    scoped(nil, function(scope: any)
+    taskscopes.scoped(nil, function(scope: any)
         local unwound = false
         local child = scope:spawn(function()
             local ok, caught = pcall(function()
@@ -385,7 +386,7 @@ function M.cancellingAParkedChildUnwindsIt(): nil
         time.sleep(20)
         testAssert.eq(child:status(), "running", "the child had not started")
         child:cancel("the scene ended")
-        local problem = raises(function()
+        local problem = taskscopes.raises(function()
             child:await()
         end)
         assert(tasks.iscancelled(problem), "await did not answer with the cancellation")
@@ -399,7 +400,7 @@ function M.checkpointIsWhatReachesAChildThatNeverParks(): nil
     -- while it runs is not seen until it asks. The child here parks once to let the
     -- block cancel it, swallows the cancellation its park raised, and then computes:
     -- the checkpoint is the only thing left that can stop it.
-    scoped(nil, function(scope: any)
+    taskscopes.scoped(nil, function(scope: any)
         local iterations = 0
         local child = scope:spawn(function()
             pcall(time.sleep, 60)
@@ -412,7 +413,7 @@ function M.checkpointIsWhatReachesAChildThatNeverParks(): nil
         end)
         time.sleep(20)
         child:cancel("enough")
-        local problem = raises(function()
+        local problem = taskscopes.raises(function()
             child:await()
         end)
         assert(tasks.iscancelled(problem), "the compute loop did not answer the cancellation")
@@ -426,7 +427,7 @@ end
 
 function M.cancelIsTheScopesOwnDecisionAndTheExitStaysQuiet(): nil
     local settledQuietly = false
-    scoped(nil, function(scope: any)
+    taskscopes.scoped(nil, function(scope: any)
         local children: any = {}
         for _ = 1, 3 do
             children[#children + 1] = scope:spawn(function()
@@ -437,7 +438,7 @@ function M.cancelIsTheScopesOwnDecisionAndTheExitStaysQuiet(): nil
         time.sleep(10)
         scope:cancel("one is enough")
         for _, child in ipairs(children) do
-            local problem = raises(function()
+            local problem = taskscopes.raises(function()
                 child:await()
             end)
             assert(tasks.iscancelled(problem), "a child did not answer the scope's cancellation")
@@ -453,7 +454,7 @@ function M.cancelIsTheScopesOwnDecisionAndTheExitStaysQuiet(): nil
         end)
         assert(
             tasks.iscancelled(
-                raises(function()
+                taskscopes.raises(function()
                     late:await()
                 end)
             ),
@@ -468,7 +469,7 @@ end
 function M.aLimitParksSpawnUntilAChildSettles(): nil
     local live, peak, ran = 0, 0, 0
     local started = os.monotonic()
-    scoped({limit = 2}, function(scope: any)
+    taskscopes.scoped({limit = 2}, function(scope: any)
         for _ = 1, 6 do
             scope:spawn(function()
                 live += 1
@@ -507,8 +508,8 @@ function M.aSpawnParkedForASlotDropsItsBodyWhenASiblingFails(): nil
             end
         }
     )
-    local problem = raises(function()
-        scoped({limit = 1}, function(scope: any)
+    local problem = taskscopes.raises(function()
+        taskscopes.scoped({limit = 1}, function(scope: any)
             scope:spawn(function()
                 time.sleep(10)
                 error("first fails", 0)
@@ -522,8 +523,8 @@ function M.aSpawnParkedForASlotDropsItsBodyWhenASiblingFails(): nil
 
     -- Refused before parking, by a failure the scope already owns: the same.
     released, ran = 0, false
-    problem = raises(function()
-        scoped(nil, function(scope: any)
+    problem = taskscopes.raises(function()
+        taskscopes.scoped(nil, function(scope: any)
             local first = scope:spawn(function()
                 error("first fails", 0)
             end)
@@ -541,7 +542,7 @@ function M.aLimitCountsAChildSpawningIntoItsOwnScope(): nil
     -- one it starts and parks until a sibling settles, so the bound holds whoever
     -- is spawning: the spawner runs only while it holds a slot.
     local live, peak = 0, 0
-    scoped({limit = 2}, function(scope: any)
+    taskscopes.scoped({limit = 2}, function(scope: any)
         scope:spawn(function()
             for _ = 1, 4 do
                 scope:spawn(function()
@@ -565,7 +566,7 @@ function M.aChildStartingOnAFullScopeLendsItsSlotRatherThanDeadlocking(): nil
     -- parked and the scope with nothing to run; the child lends the slot it holds
     -- to the one it starts instead, and parks until it can hold one again.
     local total, live, peak = 0, 0, 0
-    scoped({limit = 2}, function(scope: any)
+    taskscopes.scoped({limit = 2}, function(scope: any)
         for index = 1, 5 do
             scope:spawn(function()
                 local nested = scope:spawn(function()
@@ -611,8 +612,8 @@ function M.aDeadlineUnwindsEveryParkedChildThroughItsCleanup(): nil
     end
 
     local started = os.monotonic()
-    local problem = raises(function()
-        scoped({deadline = 30}, function(scope: any)
+    local problem = taskscopes.raises(function()
+        taskscopes.scoped({deadline = 30}, function(scope: any)
             scope:spawn(child)
             scope:spawn(child)
         end)
@@ -626,8 +627,8 @@ function M.aDeadlineUnwindsEveryParkedChildThroughItsCleanup(): nil
     -- wait is cancelled, and settling still drives the children through cleanup.
     closes, unwound = 0, 0
     started = os.monotonic()
-    problem = raises(function()
-        scoped({deadline = 30}, function(scope: any)
+    problem = taskscopes.raises(function()
+        taskscopes.scoped({deadline = 30}, function(scope: any)
             local task = scope:spawn(child)
             scope:spawn(child)
             task:await()
@@ -643,8 +644,8 @@ function M.aDeadlineCancelsTheBlocksOwnWait(): nil
     -- The block is not a child, but its waits are the scope's: a deadline reaches
     -- the block where it is waiting rather than at its next task operation.
     local started = os.monotonic()
-    local problem = raises(function()
-        scoped({deadline = 30}, function()
+    local problem = taskscopes.raises(function()
+        taskscopes.scoped({deadline = 30}, function()
             time.sleep(4000)
         end)
     end)
@@ -653,24 +654,24 @@ function M.aDeadlineCancelsTheBlocksOwnWait(): nil
 end
 
 function M.aNestedDeadlineTakesTheEarlierOfTheTwo(): nil
-    scoped({deadline = 5000}, function()
+    taskscopes.scoped({deadline = 5000}, function()
         local outer = tasks.deadline()
         assert(outer ~= nil, "the outer scope reported no deadline")
 
         -- A tighter child bound is its own.
-        scoped({deadline = 50}, function()
+        taskscopes.scoped({deadline = 50}, function()
             local inner = tasks.deadline()
             assert(inner < outer, "the tighter child deadline was not taken")
         end)
 
         -- A looser one cannot extend what the parent already promised.
-        scoped({deadline = 50000}, function()
+        taskscopes.scoped({deadline = 50000}, function()
             local inner = tasks.deadline()
             testAssert.eq(inner, outer, "a child extended its parent's deadline")
         end)
 
         -- And a scope with none of its own inherits it.
-        scoped(nil, function()
+        taskscopes.scoped(nil, function()
             testAssert.eq(tasks.deadline(), outer, "a child without a deadline escaped its parent's")
         end)
     end)
@@ -680,10 +681,10 @@ end
 
 function M.aScopeOpenedInsideAChildIsDrivenFromThatChild(): nil
     local total
-    scoped(nil, function(outer: any)
+    taskscopes.scoped(nil, function(outer: any)
         total = outer:spawn(function()
             local sum = 0
-            scoped({limit = 2}, function(inner: any)
+            taskscopes.scoped({limit = 2}, function(inner: any)
                 testAssert.eq(tasks.deadline(), nil, "the inner scope reported a deadline nobody set")
                 local handles: any = {}
                 for value = 1, 5 do
@@ -708,7 +709,7 @@ end
 
 function M.aBadLimitOrDeadlineIsRefused(): nil
     for _, bad in ipairs({-1, math.huge}) do
-        local problem = raises(function()
+        local problem = taskscopes.raises(function()
             tasks.scope(nil, bad)
         end)
         assert(
@@ -718,7 +719,7 @@ function M.aBadLimitOrDeadlineIsRefused(): nil
     end
     for _, bad in ipairs({0, -3, 1.5}) do
         local why = bad == 1.5 and "no integer representation" or "positive integer"
-        local problem = raises(function()
+        local problem = taskscopes.raises(function()
             tasks.scope(bad)
         end)
         assert(tostring(problem):find(why, 1, true) ~= nil, "the refusal did not say why: " .. tostring(problem))
@@ -731,7 +732,7 @@ function M.aSettledScopeRefusesNewChildren(): nil
     -- Idempotent: a scope closed early, as `own.drop` does, settles once when its
     -- block ends.
     scope:close()
-    local problem = raises(function()
+    local problem = taskscopes.raises(function()
         scope:spawn(function()
         end)
     end)
@@ -761,7 +762,7 @@ function M.aScopeNestsInsideAHostHandlerWithoutAnsweringItsOwnWaits(): nil
     local answer
     do
         local handling = suspensionHost.install(handler)
-        scoped(nil, function(scope: any)
+        taskscopes.scoped(nil, function(scope: any)
             local child = scope:spawn(function()
                 time.sleep(25)
                 return "parked"
@@ -791,7 +792,7 @@ function M.aNamedChildIsTheOperationAStuckHostSees(): nil
     }
     do
         local handling = suspensionHost.install(handler)
-        scoped(nil, function(scope: any)
+        taskscopes.scoped(nil, function(scope: any)
             local child = scope:_spawnNamed(
                 function()
                     time.sleep(10)
@@ -833,7 +834,7 @@ function M.oneTurnBudgetIsSharedByNestedAndSequentialScopes(): nil
         -- Forty children leave 24 of this host turn's 64 activations. The next scope
         -- consumes those 24 before it must return to the host.
         for _ = 1, 2 do
-            scoped(nil, function(scope: any)
+            taskscopes.scoped(nil, function(scope: any)
                 for _ = 1, 40 do
                     scope:spawn(function()
                         ran += 1
@@ -850,9 +851,9 @@ function M.oneTurnBudgetIsSharedByNestedAndSequentialScopes(): nil
         boundaries = {}
         ran = 0
         local handling = suspensionHost.install(handler)
-        scoped(nil, function(outer: any)
+        taskscopes.scoped(nil, function(outer: any)
             outer:spawn(function()
-                scoped(nil, function(inner: any)
+                taskscopes.scoped(nil, function(inner: any)
                     for _ = 1, 90 do
                         inner:spawn(function()
                             ran += 1
@@ -884,8 +885,8 @@ function M.aHostBarrierStaysVisibleThroughAScope(): nil
     local problem
     do
         local handling = suspensionHost.install(handler)
-        problem = raises(function()
-            scoped(nil, function(scope: any)
+        problem = taskscopes.raises(function()
+            taskscopes.scoped(nil, function(scope: any)
                 local child = scope:spawn(function()
                     time.sleep(10)
                     return "parked"

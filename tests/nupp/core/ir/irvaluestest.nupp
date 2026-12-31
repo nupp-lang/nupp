@@ -1,58 +1,27 @@
 -- What Nupp's backend makes of function values, the unit's constants, module variables,
 -- dynamic values and packs in the portable typed IR (nupp.core.lowering.own.typed).
-const backend = require("nupp.compiler.backend.ir")
-const continuations = require("nupp.core.lowering.own.typed.continuations")
-const dynamic = require("nupp.core.lowering.own.typed.dynamic")
-const functions = require("nupp.core.lowering.own.typed.functions")
-const graph = require("nupp.core.ir.graph")
-const lowering = require("nupp.core.lowering.own.typed")
-const memories = require("nupp.core.ir.memory")
-const modules = require("nupp.core.ir.module")
-const corelibrary = require("nupp.compiler.vm.corelibrary")
-const objects = require("nupp.core.lowering.own.typed.objects")
-const oracle = require("nupp.compiler.backend.oracle")
-const seal = require("nupp.core.ir.seal")
-const shapes = require("nupp.core.lowering.own.typed.shapes")
-const state = require("nupp.core.lowering.own.typed.state")
-const unit = require("nupp.core.lowering.own.typed.unit")
-const codes = require("nupp.runtime.core.nativecodes")
-const {type Graph} = require("nupp.core.ir.graph")
-const {
-    begin,
-    claims,
-    each,
-    emit,
-    get,
-    letGo,
-    living,
-    NIL_WORD,
-    object,
-    raising,
-    ref,
-    set,
-    takes,
-    type Heap
-} = require("nupp.core.lowering.own.typed.trialheap")
-const {
-    captured,
-    CONSTANTS,
-    constants,
-    CONTEXT,
-    FUEL,
-    LAYOUT,
-    number,
-    own,
-    plain,
-    reason,
-    resuming,
-    unread,
-    VARIABLES,
-    world,
-    type Answer,
-    read
-} = require("nupp.core.lowering.own.typed.trial")
-
-local test = require("assert")
+import nupp.core.lowering.own.typed.continuations
+import nupp.core.lowering.own.typed.dynamic
+import nupp.core.lowering.own.typed.functions
+import nupp.core.ir.graph
+import nupp.compiler.vm.corelibrary
+import nupp.core.lowering.own.typed.objects
+import nupp.compiler.backend.oracle
+import nupp.core.ir.seal
+import nupp.core.lowering.own.typed.shapes
+import nupp.core.lowering.own.typed.state
+import nupp.core.lowering.own.typed.unit
+import nupp.compiler.backend.ir
+import nupp.core.lowering.own.typed
+import nupp.core.ir.memory
+import nupp.core.ir.module
+import nupp.runtime.core.nativecodes
+import nupp.core.lowering.own.typed.trialheap
+import nupp.core.lowering.own.typed.trial
+import assert
+import nupp.core.ir.graph.{Graph}
+import nupp.core.lowering.own.typed.trialheap.{Heap}
+import nupp.core.lowering.own.typed.trial.{Answer}
 
 local M = {}
 
@@ -63,37 +32,43 @@ const FALSE = 0x7ffa000000000000
 -- Gives the run's context its constants: each word is the constant's place from 1, or
 -- for one of `held`, what that says.
 local function fill(h: Heap, held: {[string]: integer}): nil
-    set(h, CONTEXT + LAYOUT.constants, 8, CONSTANTS)
-    for index, name in ipairs(constants) do
-        set(h, CONSTANTS + (index - 1) * 8, 8, held[name] or index)
+    trialheap.set(h, trial.CONTEXT + trial.LAYOUT.constants, 8, trial.CONSTANTS)
+    for index, name in ipairs(trial.constants) do
+        trialheap.set(h, trial.CONSTANTS + (index - 1) * 8, 8, held[name] or index)
     end
 end
 
 -- A function value of a number, a shared variable and a text, and a call of it.
 function M.aFunctionValueHasItsCaptures(): nil
-    local k = world()
-    local i16, text, callable = number(k, "i16"), number(k, "string"), graph.typeOf(k.all, "function")
+    local k = trial.world()
+    local i16, text, callable = trial.number(k, "i16"), trial.number(k, "string"), graph.typeOf(k.all, "function")
     local maybe = graph.typeOf(k.all, "optional", {text})
     local cell = graph.typeOf(k.all, "cell", {maybe}, "own")
-    captured["tests.inner"] = {i16, cell, text}
-    local g, p = begin(
+    trial.captured["tests.inner"] = {i16, cell, text}
+    local g, p = trialheap.begin(
         "outer",
-        {takes(i16, graph.PLAIN), takes(maybe, graph.OWN), takes(text, graph.OWN)},
-        {takes(callable, graph.OWN)},
+        {trialheap.takes(i16, graph.PLAIN), trialheap.takes(maybe, graph.OWN), trialheap.takes(text, graph.OWN)},
+        {trialheap.takes(callable, graph.OWN)},
         true
     )
-    local shared = emit(g, "cell", maybe, {p[2]}, {own(cell)}, {owner = "shared"}, {{to = 2, passes = {p[3]}}})
-    local made = emit(
+    local shared = trialheap.emit(g, "cell", maybe, {p[2]}, {trial.own(cell)}, {owner = "shared"}, {
+        {to = 2, passes = {p[3]}}
+    })
+    local made = trialheap.emit(
         g,
         "closure",
         0,
         {p[1], shared, p[3]},
-        {own(callable)},
+        {trial.own(callable)},
         {
             name = "tests.inner",
             owner = "shared",
             signature = {
-                parameters = {takes(i16, graph.PLAIN), takes(cell, graph.OWN), takes(text, graph.OWN)},
+                parameters = {
+                    trialheap.takes(i16, graph.PLAIN),
+                    trialheap.takes(cell, graph.OWN),
+                    trialheap.takes(text, graph.OWN)
+                },
                 results = {},
                 fails = false,
                 suspends = false,
@@ -102,87 +77,92 @@ function M.aFunctionValueHasItsCaptures(): nil
         },
         {{to = 3, passes = {}}}
     )
-    emit(g, "return", 0, {made}, {})
-    raising(k, g, {text})
-    raising(k, g)
+    trialheap.emit(g, "return", 0, {made}, {})
+    trialheap.raising(k, g, {text})
+    trialheap.raising(k, g)
 
     -- Puts what it is given in the variable, and gives the number, the text and itself.
-    local inner, q = begin(
+    local inner, q = trialheap.begin(
         "tests.inner",
-        {takes(maybe, graph.OWN)},
-        {takes(i16, graph.PLAIN), takes(text, graph.OWN), takes(callable, graph.OWN)},
+        {trialheap.takes(maybe, graph.OWN)},
+        {trialheap.takes(i16, graph.PLAIN), trialheap.takes(text, graph.OWN), trialheap.takes(callable, graph.OWN)},
         false
     )
-    local count = emit(inner, "capture", i16, {}, {plain(i16)}, {field = 1})
-    local variable = emit(inner, "capture", cell, {}, {ref(cell, 0)}, {field = 2})
-    local name = emit(inner, "capture", text, {}, {ref(text, 0)}, {field = 3})
-    local itself = emit(inner, "capture", callable, {}, {ref(callable, 0)}, {field = 0})
-    emit(inner, "replace", maybe, {variable, q[1]}, {}, {path = {}})
-    local named = emit(inner, "claim", text, {name}, {own(text)})
-    local kept = emit(inner, "claim", callable, {itself}, {own(callable)})
-    emit(inner, "return", 0, {count, named, kept}, {})
+    local count = trialheap.emit(inner, "capture", i16, {}, {trial.plain(i16)}, {field = 1})
+    local variable = trialheap.emit(inner, "capture", cell, {}, {trialheap.ref(cell, 0)}, {field = 2})
+    local name = trialheap.emit(inner, "capture", text, {}, {trialheap.ref(text, 0)}, {field = 3})
+    local itself = trialheap.emit(inner, "capture", callable, {}, {trialheap.ref(callable, 0)}, {field = 0})
+    trialheap.emit(inner, "replace", maybe, {variable, q[1]}, {}, {path = {}})
+    local named = trialheap.emit(inner, "claim", text, {name}, {trial.own(text)})
+    local kept = trialheap.emit(inner, "claim", callable, {itself}, {trial.own(callable)})
+    trialheap.emit(inner, "return", 0, {count, named, kept}, {})
 
     local values: {integer} = {}
-    each(k, g, function(h: Heap, call: function({integer}): Answer): nil
+    trialheap.each(k, g, function(h: Heap, call: function({integer}): Answer): nil
         fill(h, {})
-        local first, name_ = object(h, text), object(h, text)
+        local first, name_ = trialheap.object(h, text), trialheap.object(h, text)
         local value = call({-7, first, name_}).values[1]
-        test.eq(living(h), 4)
-        test.eq(get(h, value + shapes.CAPTURES, 2), 65536 - 7)
-        test.eq(get(h, value + shapes.CAPTURES + 16, 8), name_)
-        test.eq(get(h, get(h, value + shapes.CAPTURES + 8, 8) + shapes.HEADER, 8), first)
-        letGo(h, value)
-        test.eq(living(h), 0)
+        assert.eq(trialheap.living(h), 4)
+        assert.eq(trialheap.get(h, value + shapes.CAPTURES, 2), 65536 - 7)
+        assert.eq(trialheap.get(h, value + shapes.CAPTURES + 16, 8), name_)
+        assert.eq(trialheap.get(h, trialheap.get(h, value + shapes.CAPTURES + 8, 8) + shapes.HEADER, 8), first)
+        trialheap.letGo(h, value)
+        assert.eq(trialheap.living(h), 0)
         h.full = true
-        test.eq(reason(call({-7, object(h, text), object(h, text)})), state.REASONS.memory)
-        test.eq(living(h), 0)
+        assert.eq(trial.reason(call({-7, trialheap.object(h, text), trialheap.object(h, text)})), state.REASONS.memory)
+        assert.eq(trialheap.living(h), 0)
     end)
-    each(k, inner, function(h: Heap, call: function({integer}): Answer): nil
-        local variable_, name_, new = object(h, cell), object(h, text), object(h, text)
-        local old = object(h, text)
-        set(h, variable_ + shapes.HEADER, 8, old)
-        local value = object(h, callable)
-        set(h, value + shapes.CAPTURES, 2, 9)
-        set(h, value + shapes.CAPTURES + 8, 8, variable_)
-        set(h, value + shapes.CAPTURES + 16, 8, name_)
+    trialheap.each(k, inner, function(h: Heap, call: function({integer}): Answer): nil
+        local variable_, name_, new = trialheap.object(h, cell), trialheap.object(h, text), trialheap.object(h, text)
+        local old = trialheap.object(h, text)
+        trialheap.set(h, variable_ + shapes.HEADER, 8, old)
+        local value = trialheap.object(h, callable)
+        trialheap.set(h, value + shapes.CAPTURES, 2, 9)
+        trialheap.set(h, value + shapes.CAPTURES + 8, 8, variable_)
+        trialheap.set(h, value + shapes.CAPTURES + 16, 8, name_)
         values = call({new, value}).values
-        test.eq(values[1], 9)
-        test.eq(values[2], name_)
-        test.eq(values[3], value)
-        test.eq(claims(h, name_), 2)
-        test.eq(claims(h, value), 2)
-        test.eq(h.gone[old], true)
-        test.eq(get(h, variable_ + shapes.HEADER, 8), new)
+        assert.eq(values[1], 9)
+        assert.eq(values[2], name_)
+        assert.eq(values[3], value)
+        assert.eq(trialheap.claims(h, name_), 2)
+        assert.eq(trialheap.claims(h, value), 2)
+        assert.eq(h.gone[old], true)
+        assert.eq(trialheap.get(h, variable_ + shapes.HEADER, 8), new)
     end)
 end
 
 -- A function that calls itself through a variable it shares has one owner with that, so
 -- the last claim on it from outside ends both. `kind` is what the variable has.
 local function callsItself(kind: string): nil
-    local k = world()
-    local text, callable = number(k, "string"), graph.typeOf(k.all, "function")
+    local k = trial.world()
+    local text, callable = trial.number(k, "string"), graph.typeOf(k.all, "function")
     local region = graph.typeOf(k.all, "region")
     local held = kind == "any" and graph.typeOf(k.all, "any") or graph.typeOf(k.all, "optional", {callable})
     local cell = graph.typeOf(k.all, "cell", {held}, "own")
-    captured["tests.inner"] = {cell, text}
-    local g, p = begin("outer", {takes(text, graph.OWN)}, {takes(callable, graph.OWN)}, true)
-    local owner = emit(g, "region.open", 0, {}, {own(region)})
-    local none = emit(g, "const.nil", held, {}, {own(held)})
-    local variable = emit(g, "cell", held, {none, owner}, {ref(cell, owner)}, {owner = "region"}, {
+    trial.captured["tests.inner"] = {cell, text}
+    local g, p = trialheap.begin(
+        "outer",
+        {trialheap.takes(text, graph.OWN)},
+        {trialheap.takes(callable, graph.OWN)},
+        true
+    )
+    local owner = trialheap.emit(g, "region.open", 0, {}, {trial.own(region)})
+    local none = trialheap.emit(g, "const.nil", held, {}, {trial.own(held)})
+    local variable = trialheap.emit(g, "cell", held, {none, owner}, {trialheap.ref(cell, owner)}, {owner = "region"}, {
         {to = 3, passes = {owner, p[1]}}
     })
-    local shared = emit(g, "claim", cell, {variable}, {own(cell)})
-    local made = emit(
+    local shared = trialheap.emit(g, "claim", cell, {variable}, {trial.own(cell)})
+    local made = trialheap.emit(
         g,
         "closure",
         0,
         {shared, p[1], owner},
-        {ref(callable, owner)},
+        {trialheap.ref(callable, owner)},
         {
             name = "tests.inner",
             owner = "region",
             signature = {
-                parameters = {takes(cell, graph.OWN), takes(text, graph.OWN)},
+                parameters = {trialheap.takes(cell, graph.OWN), trialheap.takes(text, graph.OWN)},
                 results = {},
                 fails = false,
                 suspends = false,
@@ -191,26 +171,26 @@ local function callsItself(kind: string): nil
         },
         {{to = 2, passes = {owner}}}
     )
-    local again = emit(g, "claim", callable, {made}, {own(callable)})
-    local value = emit(g, kind == "any" and "any.of" or "some", callable, {again}, {own(held)}, {
+    local again = trialheap.emit(g, "claim", callable, {made}, {trial.own(callable)})
+    local value = trialheap.emit(g, kind == "any" and "any.of" or "some", callable, {again}, {trial.own(held)}, {
         owner = kind == "any" and "shared" or nil
     })
-    emit(g, "replace", held, {variable, value}, {}, {path = {}})
-    local kept = emit(g, "claim", callable, {made}, {own(callable)})
-    emit(g, "region.close", 0, {owner}, {})
-    emit(g, "return", 0, {kept}, {})
-    raising(k, g, {region})
-    raising(k, g, {region, text})
+    trialheap.emit(g, "replace", held, {variable, value}, {}, {path = {}})
+    local kept = trialheap.emit(g, "claim", callable, {made}, {trial.own(callable)})
+    trialheap.emit(g, "region.close", 0, {owner}, {})
+    trialheap.emit(g, "return", 0, {kept}, {})
+    trialheap.raising(k, g, {region})
+    trialheap.raising(k, g, {region, text})
 
-    each(k, g, function(h: Heap, call: function({integer}): Answer): nil
+    trialheap.each(k, g, function(h: Heap, call: function({integer}): Answer): nil
         fill(h, {})
-        local value_ = call({object(h, text)}).values[1]
-        test.eq(living(h), 4)
+        local value_ = call({trialheap.object(h, text)}).values[1]
+        assert.eq(trialheap.living(h), 4)
         local owner_ = h.regions[value_] as integer
-        test.eq(claims(h, owner_), 1)
-        test.eq(h.regions[get(h, value_ + shapes.CAPTURES, 8)], owner_)
-        letGo(h, value_)
-        test.eq(living(h), 0)
+        assert.eq(trialheap.claims(h, owner_), 1)
+        assert.eq(h.regions[trialheap.get(h, value_ + shapes.CAPTURES, 8)], owner_)
+        trialheap.letGo(h, value_)
+        assert.eq(trialheap.living(h), 0)
     end)
 end
 
@@ -221,36 +201,36 @@ end
 
 -- What leaves such a variable gets a claim of its own.
 function M.aSharedVariableIsTakenFrom(): nil
-    local k = world()
+    local k = trial.world()
     local callable = graph.typeOf(k.all, "function")
     local maybe = graph.typeOf(k.all, "optional", {callable})
     local cell = graph.typeOf(k.all, "cell", {maybe}, "own")
     for _, name in ipairs({"take", "exchange"}) do
-        local parameters = {takes(cell, graph.REF)}
+        local parameters = {trialheap.takes(cell, graph.REF)}
         if name == "exchange" then
-            parameters[2] = takes(maybe, graph.OWN)
+            parameters[2] = trialheap.takes(maybe, graph.OWN)
         end
-        local g, p = begin("tests." .. name, parameters, {takes(maybe, graph.OWN)}, false)
-        emit(g, "return", 0, {emit(g, name, maybe, p, {own(maybe)}, {path = {}})}, {})
-        each(k, g, function(h: Heap, call: function({integer}): Answer): nil
+        local g, p = trialheap.begin("tests." .. name, parameters, {trialheap.takes(maybe, graph.OWN)}, false)
+        trialheap.emit(g, "return", 0, {trialheap.emit(g, name, maybe, p, {trial.own(maybe)}, {path = {}})}, {})
+        trialheap.each(k, g, function(h: Heap, call: function({integer}): Answer): nil
             -- A region with a variable that has its function, and one more claim on
             -- each function that is given to it.
-            local owner, value, other = object(h, cell), object(h, cell), object(h, cell)
-            local variable = object(h, cell)
+            local owner, value, other = trialheap.object(h, cell), trialheap.object(h, cell), trialheap.object(h, cell)
+            local variable = trialheap.object(h, cell)
             for _, member in ipairs({value, other, variable}) do
                 h.regions[member] = owner
-                set(h, member + shapes.CLAIMS, 4, objects.ELSEWHERE)
+                trialheap.set(h, member + shapes.CLAIMS, 4, objects.ELSEWHERE)
             end
-            set(h, variable + shapes.HEADER, 8, value)
+            trialheap.set(h, variable + shapes.HEADER, 8, value)
             if name == "take" then
-                test.eq(call({variable}).values[1], value)
-                test.eq(get(h, variable + shapes.HEADER, 8), 0)
-                test.eq(claims(h, owner), 2)
+                assert.eq(call({variable}).values[1], value)
+                assert.eq(trialheap.get(h, variable + shapes.HEADER, 8), 0)
+                assert.eq(trialheap.claims(h, owner), 2)
             else
-                set(h, owner + shapes.CLAIMS, 4, 2)
-                test.eq(call({variable, other}).values[1], value)
-                test.eq(get(h, variable + shapes.HEADER, 8), other)
-                test.eq(claims(h, owner), 2)
+                trialheap.set(h, owner + shapes.CLAIMS, 4, 2)
+                assert.eq(call({variable, other}).values[1], value)
+                assert.eq(trialheap.get(h, variable + shapes.HEADER, 8), other)
+                assert.eq(trialheap.claims(h, owner), 2)
             end
         end)
     end
@@ -259,8 +239,8 @@ end
 -- A call of a function value, and one of a method, which are told apart by what they
 -- pass.
 function M.aCallFindsItsCode(): nil
-    local k = world()
-    local i64, callable = number(k, "i64"), graph.typeOf(k.all, "function")
+    local k = trial.world()
+    local i64, callable = trial.number(k, "i64"), graph.typeOf(k.all, "function")
     local shape = graph.intern(k.all, {
         kind = "record",
         name = "tests.Shape",
@@ -270,53 +250,61 @@ function M.aCallFindsItsCode(): nil
         fields = {}
     })
     local does = {
-        parameters = {takes(i64, graph.PLAIN)},
-        results = {takes(i64, graph.PLAIN)},
+        parameters = {trialheap.takes(i64, graph.PLAIN)},
+        results = {trialheap.takes(i64, graph.PLAIN)},
         fails = true,
         suspends = false,
         frees = false
     }
-    local g, p = begin(
+    local g, p = trialheap.begin(
         "calls",
-        {takes(callable, graph.REF), takes(shape, graph.REF), takes(i64, graph.PLAIN)},
-        {takes(i64, graph.PLAIN), takes(i64, graph.PLAIN)},
+        {trialheap.takes(callable, graph.REF), trialheap.takes(shape, graph.REF), trialheap.takes(i64, graph.PLAIN)},
+        {trialheap.takes(i64, graph.PLAIN), trialheap.takes(i64, graph.PLAIN)},
         true
     )
-    local a = emit(g, "call.value", 0, {p[1], p[3]}, {plain(i64)}, {signature = does}, {{to = 2, passes = {}}})
-    local b = emit(g, "call.interface", 0, {p[2], a}, {plain(i64)}, {signature = does, name = "tests.Area.area"}, {
+    local a = trialheap.emit(g, "call.value", 0, {p[1], p[3]}, {trial.plain(i64)}, {signature = does}, {
         {to = 2, passes = {}}
     })
-    emit(g, "return", 0, {a, b}, {})
-    raising(k, g)
+    local b = trialheap.emit(
+        g,
+        "call.interface",
+        0,
+        {p[2], a},
+        {trial.plain(i64)},
+        {signature = does, name = "tests.Area.area"},
+        {{to = 2, passes = {}}}
+    )
+    trialheap.emit(g, "return", 0, {a, b}, {})
+    trialheap.raising(k, g)
     local value: integer, receiver: integer = 0, 0
-    each(
+    trialheap.each(
         k,
         g,
         function(h: Heap, call: function({integer}): Answer): nil
             fill(h, {["method tests.Area.area"] = 31})
-            value, receiver = object(h, callable), object(h, shape)
-            set(h, value + shapes.ENTRY, 8, 5000)
+            value, receiver = trialheap.object(h, callable), trialheap.object(h, shape)
+            trialheap.set(h, value + shapes.ENTRY, 8, 5000)
             local made = call({value, receiver, 6}).values
-            test.eq(made[1], 60)
-            test.eq(made[2], 61)
-            test.eq(call({value, receiver, 1}).failed, 77)
+            assert.eq(made[1], 60)
+            assert.eq(made[2], 61)
+            assert.eq(call({value, receiver, 1}).failed, 77)
         end,
         {
             ["at 5000"] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
-                test.eq(#arguments, 2)
-                test.eq(arguments[2], value)
+                assert.eq(#arguments, 2)
+                assert.eq(arguments[2], value)
 
                 return arguments[1] * 10, arguments[1] == 1 and 77 or 0
             end,
             [functions.METHOD] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
-                test.eq(arguments[1], receiver)
-                test.eq(arguments[2], 31)
+                assert.eq(arguments[1], receiver)
+                assert.eq(arguments[2], 31)
 
                 return 6000, 0
             end,
             ["at 6000"] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
-                test.eq(#arguments, 2)
-                test.eq(arguments[1], receiver)
+                assert.eq(#arguments, 2)
+                assert.eq(arguments[1], receiver)
 
                 return arguments[2] + 1, 0
             end
@@ -325,25 +313,25 @@ function M.aCallFindsItsCode(): nil
 end
 
 function M.constantsAndVariablesAreTheUnits(): nil
-    local k = world()
-    local i64, text = number(k, "i64"), number(k, "string")
-    local g, p = begin(
+    local k = trial.world()
+    local i64, text = trial.number(k, "i64"), trial.number(k, "string")
+    local g, p = trialheap.begin(
         "module",
-        {takes(text, graph.OWN)},
-        {takes(text, graph.OWN), takes(i64, graph.PLAIN), takes(i64, graph.PLAIN)},
+        {trialheap.takes(text, graph.OWN)},
+        {trialheap.takes(text, graph.OWN), trialheap.takes(i64, graph.PLAIN), trialheap.takes(i64, graph.PLAIN)},
         false
     )
-    local hello = emit(g, "const.string", 0, {}, {ref(text, 0)}, {constant = "hello"})
-    local length = emit(g, "length", text, {hello}, {plain(i64)})
-    local old = emit(g, "module.load", text, {}, {ref(text, 0, true)}, {field = 3})
-    local kept = emit(g, "claim", text, {old}, {own(text)})
-    emit(g, "module.replace", text, {p[1]}, {}, {field = 3})
-    local type_ = emit(g, "const.type", 0, {}, {plain(i64)}, {type = text})
-    emit(g, "return", 0, {kept, length, type_}, {})
-    each(k, g, function(h: Heap, call: function({integer}): Answer): nil
-        local hello_, held, new = object(h, text), object(h, text), object(h, text)
-        set(h, hello_ + shapes.COUNT, 8, 5)
-        local names: {[string]: integer} = {["string hello"] = hello_, ["module "] = VARIABLES}
+    local hello = trialheap.emit(g, "const.string", 0, {}, {trialheap.ref(text, 0)}, {constant = "hello"})
+    local length = trialheap.emit(g, "length", text, {hello}, {trial.plain(i64)})
+    local old = trialheap.emit(g, "module.load", text, {}, {trialheap.ref(text, 0, true)}, {field = 3})
+    local kept = trialheap.emit(g, "claim", text, {old}, {trial.own(text)})
+    trialheap.emit(g, "module.replace", text, {p[1]}, {}, {field = 3})
+    local type_ = trialheap.emit(g, "const.type", 0, {}, {trial.plain(i64)}, {type = text})
+    trialheap.emit(g, "return", 0, {kept, length, type_}, {})
+    trialheap.each(k, g, function(h: Heap, call: function({integer}): Answer): nil
+        local hello_, held, new = trialheap.object(h, text), trialheap.object(h, text), trialheap.object(h, text)
+        trialheap.set(h, hello_ + shapes.COUNT, 8, 5)
+        local names: {[string]: integer} = {["string hello"] = hello_, ["module "] = trial.VARIABLES}
         for there, type_ in pairs(k.read) do
             -- A constant has the number the module gives the type.
             if type_ == text then
@@ -351,53 +339,59 @@ function M.constantsAndVariablesAreTheUnits(): nil
             end
         end
         fill(h, names)
-        set(h, VARIABLES + 32, 8, held)
+        trialheap.set(h, trial.VARIABLES + 32, 8, held)
         local made = call({new}).values
-        test.eq(made[1], held)
-        test.eq(made[2], 5)
-        test.eq(made[3], 77)
-        test.eq(claims(h, held), 1)
-        test.eq(get(h, VARIABLES + 32, 8), new)
+        assert.eq(made[1], held)
+        assert.eq(made[2], 5)
+        assert.eq(made[3], 77)
+        assert.eq(trialheap.claims(h, held), 1)
+        assert.eq(trialheap.get(h, trial.VARIABLES + 32, 8), new)
     end)
 end
 
 -- A value goes into a dynamic one and comes out, and only as what it is.
 function M.aDynamicValueKeepsWhatItHolds(): nil
-    local k = world()
-    local any_, bool = graph.typeOf(k.all, "any"), number(k, "bool")
-    local text = number(k, "string")
+    local k = trial.world()
+    local any_, bool = graph.typeOf(k.all, "any"), trial.number(k, "bool")
+    local text = trial.number(k, "string")
     local maybe = graph.typeOf(k.all, "optional", {text})
 
     -- Gives the word of a `type_`, whether it is one of `other`, whether it is truthy
     -- and what comes out as a `type_`.
     local function through(type_: integer, other: integer): Graph
         local owned = not graph.plain(k.all, type_)
-        local g, p = begin(
+        local g, p = trialheap.begin(
             "through",
-            {takes(type_, owned and graph.OWN or graph.PLAIN)},
+            {trialheap.takes(type_, owned and graph.OWN or graph.PLAIN)},
             {
-                takes(any_, graph.OWN),
-                takes(bool, graph.PLAIN),
-                takes(bool, graph.PLAIN),
-                takes(type_, owned and graph.OWN or graph.PLAIN)
+                trialheap.takes(any_, graph.OWN),
+                trialheap.takes(bool, graph.PLAIN),
+                trialheap.takes(bool, graph.PLAIN),
+                trialheap.takes(type_, owned and graph.OWN or graph.PLAIN)
             },
             true
         )
-        local word = emit(g, "any.of", type_, {p[1]}, {own(any_)}, {owner = "unique"})
-        local again = emit(g, "claim", any_, {word}, {own(any_)})
-        local is = emit(g, "any.is", any_, {word}, {plain(bool)}, {type = other})
-        local truthy = emit(g, "any.truthy", 0, {word}, {plain(bool)})
-        local out = emit(g, "any.to", type_, {again}, {owned and own(type_) or plain(type_)}, nil, {
-            {to = 2, passes = {word, again}}
-        })
-        emit(g, "return", 0, {word, is, truthy, out}, {})
-        raising(k, g, {any_, any_})
+        local word = trialheap.emit(g, "any.of", type_, {p[1]}, {trial.own(any_)}, {owner = "unique"})
+        local again = trialheap.emit(g, "claim", any_, {word}, {trial.own(any_)})
+        local is = trialheap.emit(g, "any.is", any_, {word}, {trial.plain(bool)}, {type = other})
+        local truthy = trialheap.emit(g, "any.truthy", 0, {word}, {trial.plain(bool)})
+        local out = trialheap.emit(
+            g,
+            "any.to",
+            type_,
+            {again},
+            {owned and trial.own(type_) or trial.plain(type_)},
+            nil,
+            {{to = 2, passes = {word, again}}}
+        )
+        trialheap.emit(g, "return", 0, {word, is, truthy, out}, {})
+        trialheap.raising(k, g, {any_, any_})
 
         return g
     end
 
     local function holds(h: Heap, word: integer, type_: integer): boolean
-        return type_ == codes.STRING as integer and word >> 48 == 0x7ffd and h.of[word & 0xffffffffffff] == text
+        return type_ == nativecodes.STRING as integer and word >> 48 == 0x7ffd and h.of[word & 0xffffffffffff] == text
     end
 
     local heap: Heap? = nil
@@ -406,7 +400,7 @@ function M.aDynamicValueKeepsWhatItHolds(): nil
             return holds(heap as Heap, arguments[1], arguments[2]) and 1 or 0, 0
         end,
         [dynamic.BOX] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
-            test.eq(arguments[2], codes.INTEGER as integer)
+            assert.eq(arguments[2], nativecodes.INTEGER as integer)
 
             return arguments[1] + 1000, 0
         end,
@@ -416,7 +410,7 @@ function M.aDynamicValueKeepsWhatItHolds(): nil
     }
 
     local function run(type_: integer, other: integer, body: function(Heap, function({integer}): Answer): nil): nil
-        each(
+        trialheap.each(
             k,
             through(type_, other),
             function(h: Heap, call: function({integer}): Answer): nil
@@ -427,95 +421,95 @@ function M.aDynamicValueKeepsWhatItHolds(): nil
         )
     end
 
-    local f64 = number(k, "f64")
+    local f64 = trial.number(k, "f64")
     local one = oracle.encode(1.5, 6)
     run(f64, f64, function(_: Heap, call: function({integer}): Answer): nil
-        test.eq(table.concat(call({one}).values, " "), ("%d 1 1 %d"):format(one, one))
+        assert.eq(table.concat(call({one}).values, " "), ("%d 1 1 %d"):format(one, one))
         -- Any float that isn't a number has one word, which is no tag.
         for _, bits in ipairs({0x7ffd000000000010, -1, 0x7ff0000000000001}) do
             local made = call({bits}).values
-            test.eq(made[1], 0x7ff8000000000000)
-            test.eq(made[2], 1)
+            assert.eq(made[1], 0x7ff8000000000000)
+            assert.eq(made[2], 1)
         end
         local least = oracle.encode(-1.0 / 0.0, 6)
-        test.eq(call({least}).values[1], least)
-        test.eq(call({least}).values[2], 1)
+        assert.eq(call({least}).values[1], least)
+        assert.eq(call({least}).values[2], 1)
     end)
     run(bool, f64, function(_: Heap, call: function({integer}): Answer): nil
-        test.eq(table.concat(call({1}).values, " "), ("%d 0 1 1"):format(TRUE))
-        test.eq(table.concat(call({0}).values, " "), ("%d 0 0 0"):format(FALSE))
+        assert.eq(table.concat(call({1}).values, " "), ("%d 0 1 1"):format(TRUE))
+        assert.eq(table.concat(call({0}).values, " "), ("%d 0 0 0"):format(FALSE))
     end)
     run(text, bool, function(h: Heap, call: function({integer}): Answer): nil
-        local held = object(h, text)
-        test.eq(table.concat(call({held}).values, " "), ("%d 0 1 %d"):format(OBJECT | held, held))
-        test.eq(claims(h, held), 2)
+        local held = trialheap.object(h, text)
+        assert.eq(table.concat(call({held}).values, " "), ("%d 0 1 %d"):format(OBJECT | held, held))
+        assert.eq(trialheap.claims(h, held), 2)
     end)
     run(maybe, text, function(h: Heap, call: function({integer}): Answer): nil
-        local held = object(h, text)
-        test.eq(table.concat(call({held}).values, " "), ("%d 1 1 %d"):format(OBJECT | held, held))
-        test.eq(table.concat(call({0}).values, " "), ("%d 0 0 0"):format(NIL_WORD))
+        local held = trialheap.object(h, text)
+        assert.eq(table.concat(call({held}).values, " "), ("%d 1 1 %d"):format(OBJECT | held, held))
+        assert.eq(table.concat(call({0}).values, " "), ("%d 0 0 0"):format(trialheap.NIL_WORD))
     end)
     -- A small number is in the word with its type, so another type's isn't it.
-    local i32, u8 = number(k, "i32"), number(k, "u8")
+    local i32, u8 = trial.number(k, "i32"), trial.number(k, "u8")
     run(i32, i32, function(_: Heap, call: function({integer}): Answer): nil
-        test.eq(table.concat(call({-5}).values, " "), ("%d 1 1 -5"):format(0x7ffe0005fffffffb))
+        assert.eq(table.concat(call({-5}).values, " "), ("%d 1 1 -5"):format(0x7ffe0005fffffffb))
     end)
     run(u8, i32, function(_: Heap, call: function({integer}): Answer): nil
-        test.eq(table.concat(call({200}).values, " "), ("%d 0 1 200"):format(0x7ffe0002000000c8))
+        assert.eq(table.concat(call({200}).values, " "), ("%d 0 1 200"):format(0x7ffe0002000000c8))
     end)
     run(graph.typeOf(k.all, "optional", {i32}), i32, function(_: Heap, call: function({integer}): Answer): nil
-        test.eq(table.concat(call({1, 7}).values, " "), ("%d 1 1 1 7"):format(0x7ffe000500000007))
+        assert.eq(table.concat(call({1, 7}).values, " "), ("%d 1 1 1 7"):format(0x7ffe000500000007))
         local none = call({0, 7}).values
-        test.eq(table.concat({none[1], none[2], none[3], none[4]}, " "), ("%d 0 0 0"):format(NIL_WORD))
+        assert.eq(table.concat({none[1], none[2], none[3], none[4]}, " "), ("%d 0 0 0"):format(trialheap.NIL_WORD))
     end)
 
-    local g, p = begin("only", {takes(any_, graph.OWN)}, {takes(bool, graph.PLAIN)}, true)
-    local out = emit(g, "any.to", bool, {p[1]}, {plain(bool)}, nil, {{to = 2, passes = {p[1]}}})
-    emit(g, "return", 0, {out}, {})
-    raising(k, g, {any_})
-    each(k, g, function(h: Heap, call: function({integer}): Answer): nil
-        test.eq(call({TRUE}).values[1], 1)
-        test.eq(call({FALSE}).values[1], 0)
-        local held = object(h, text)
-        for _, word in ipairs({NIL_WORD, one, 0, OBJECT | held}) do
-            test.eq(reason(call({word})), state.REASONS.type)
+    local g, p = trialheap.begin("only", {trialheap.takes(any_, graph.OWN)}, {trialheap.takes(bool, graph.PLAIN)}, true)
+    local out = trialheap.emit(g, "any.to", bool, {p[1]}, {trial.plain(bool)}, nil, {{to = 2, passes = {p[1]}}})
+    trialheap.emit(g, "return", 0, {out}, {})
+    trialheap.raising(k, g, {any_})
+    trialheap.each(k, g, function(h: Heap, call: function({integer}): Answer): nil
+        assert.eq(call({TRUE}).values[1], 1)
+        assert.eq(call({FALSE}).values[1], 0)
+        local held = trialheap.object(h, text)
+        for _, word in ipairs({trialheap.NIL_WORD, one, 0, OBJECT | held}) do
+            assert.eq(trial.reason(call({word})), state.REASONS.type)
         end
-        test.eq(living(h), 0)
+        assert.eq(trialheap.living(h), 0)
     end)
 end
 
 function M.aPackIsARunOfValues(): nil
-    local k = world()
-    local any_, pack, i64 = graph.typeOf(k.all, "any"), graph.typeOf(k.all, "pack"), number(k, "i64")
-    local g, p = begin(
+    local k = trial.world()
+    local any_, pack, i64 = graph.typeOf(k.all, "any"), graph.typeOf(k.all, "pack"), trial.number(k, "i64")
+    local g, p = trialheap.begin(
         "pack",
-        {takes(any_, graph.OWN), takes(any_, graph.OWN), takes(i64, graph.PLAIN)},
-        {takes(i64, graph.PLAIN), takes(any_, graph.OWN), takes(pack, graph.OWN)},
+        {trialheap.takes(any_, graph.OWN), trialheap.takes(any_, graph.OWN), trialheap.takes(i64, graph.PLAIN)},
+        {trialheap.takes(i64, graph.PLAIN), trialheap.takes(any_, graph.OWN), trialheap.takes(pack, graph.OWN)},
         false
     )
-    local made = emit(g, "pack.make", 0, {p[1], p[2]}, {own(pack)}, {owner = "shared"})
-    local count = emit(g, "pack.count", 0, {made}, {plain(i64)})
-    local value = emit(g, "pack.get", 0, {made, p[3]}, {ref(any_, made)})
-    local kept = emit(g, "claim", any_, {value}, {own(any_)})
-    emit(g, "return", 0, {count, kept, made}, {})
+    local made = trialheap.emit(g, "pack.make", 0, {p[1], p[2]}, {trial.own(pack)}, {owner = "shared"})
+    local count = trialheap.emit(g, "pack.count", 0, {made}, {trial.plain(i64)})
+    local value = trialheap.emit(g, "pack.get", 0, {made, p[3]}, {trialheap.ref(any_, made)})
+    local kept = trialheap.emit(g, "claim", any_, {value}, {trial.own(any_)})
+    trialheap.emit(g, "return", 0, {count, kept, made}, {})
     local heap: Heap? = nil
-    each(
+    trialheap.each(
         k,
         g,
         function(h: Heap, call: function({integer}): Answer): nil
             heap = h
-            for index, expected in ipairs({11, 22, NIL_WORD, NIL_WORD}) do
+            for index, expected in ipairs({11, 22, trialheap.NIL_WORD, trialheap.NIL_WORD}) do
                 local values = call({11, 22, index == 4 and -1 or index - 1}).values
-                test.eq(values[1], 2)
-                test.eq(values[2], expected)
+                assert.eq(values[1], 2)
+                assert.eq(values[2], expected)
             end
         end,
         {
             [dynamic.PACK] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
                 local h = heap as Heap
-                local made_ = object(h, pack)
-                set(h, made_ + shapes.COUNT, 8, arguments[1])
-                set(h, made_ + shapes.ELEMENTS, 8, 9000)
+                local made_ = trialheap.object(h, pack)
+                trialheap.set(h, made_ + shapes.COUNT, 8, arguments[1])
+                trialheap.set(h, made_ + shapes.ELEMENTS, 8, 9000)
 
                 return made_, 0
             end
@@ -525,56 +519,56 @@ end
 
 -- A function value that waits keeps itself first, and reads its captures again after.
 function M.aFunctionValueGoesOnWithItsCaptures(): nil
-    local k = world()
-    local i64 = number(k, "i64")
-    captured["tests.waits"] = {i64}
+    local k = trial.world()
+    local i64 = trial.number(k, "i64")
+    trial.captured["tests.waits"] = {i64}
     local does = {
-        parameters = {takes(i64, graph.PLAIN)},
-        results = {takes(i64, graph.PLAIN)},
+        parameters = {trialheap.takes(i64, graph.PLAIN)},
+        results = {trialheap.takes(i64, graph.PLAIN)},
         fails = true,
         suspends = true,
         frees = true
     }
     local g = graph.new("tests.waits", does)
-    local _, p = graph.block(g, {plain(i64)})
-    local two = emit(g, "const", i64, {}, {plain(i64)}, {constant = 2})
-    emit(g, "poll", 0, {}, {}, {point = 1}, {{to = 2, passes = {}}, {to = 3, passes = {}}})
-    local held = emit(g, "capture", i64, {}, {plain(i64)}, {field = 1})
-    local sum = emit(g, "mul.wrapping", i64, {held, p[1]}, {plain(i64)})
-    emit(g, "jump", 0, {}, {}, nil, {{to = 4, passes = {sum, two}}})
-    raising(k, g)
+    local _, p = graph.block(g, {trial.plain(i64)})
+    local two = trialheap.emit(g, "const", i64, {}, {trial.plain(i64)}, {constant = 2})
+    trialheap.emit(g, "poll", 0, {}, {}, {point = 1}, {{to = 2, passes = {}}, {to = 3, passes = {}}})
+    local held = trialheap.emit(g, "capture", i64, {}, {trial.plain(i64)}, {field = 1})
+    local sum = trialheap.emit(g, "mul.wrapping", i64, {held, p[1]}, {trial.plain(i64)})
+    trialheap.emit(g, "jump", 0, {}, {}, nil, {{to = 4, passes = {sum, two}}})
+    trialheap.raising(k, g)
     graph.block(g, {})
-    emit(g, "dropped", 0, {}, {})
+    trialheap.emit(g, "dropped", 0, {}, {})
     -- Another block that reads the capture.
-    local _, q = graph.block(g, {plain(i64), plain(i64)})
-    local more = emit(g, "capture", i64, {}, {plain(i64)}, {field = 1})
-    local both = emit(g, "add.wrapping", i64, {more, q[1]}, {plain(i64)})
-    emit(g, "return", 0, {emit(g, "add.wrapping", i64, {both, q[2]}, {plain(i64)})}, {})
-    local after = lowering.lower(read(k, g), LAYOUT, 12)
+    local _, q = graph.block(g, {trial.plain(i64), trial.plain(i64)})
+    local more = trialheap.emit(g, "capture", i64, {}, {trial.plain(i64)}, {field = 1})
+    local both = trialheap.emit(g, "add.wrapping", i64, {more, q[1]}, {trial.plain(i64)})
+    trialheap.emit(g, "return", 0, {trialheap.emit(g, "add.wrapping", i64, {both, q[2]}, {trial.plain(i64)})}, {})
+    local after = typed.lower(trial.read(k, g), trial.LAYOUT, 12)
     local stops = false
-    each(
+    trialheap.each(
         k,
         g,
         function(h: Heap, call: function({integer}): Answer): nil
-            local value = object(h, i64)
-            set(h, value + shapes.CAPTURES, 8, 100)
+            local value = trialheap.object(h, i64)
+            trialheap.set(h, value + shapes.CAPTURES, 8, 100)
             stops = false
-            test.eq(call({3, value}).values[1], 402)
+            assert.eq(call({3, value}).values[1], 402)
             stops = true
-            test.eq(call({3, value}).failed, state.SUSPENDED)
-            test.eq(get(h, 9000, 8), value)
-            test.eq(get(h, 9008, 8), 3)
-            resuming(h.memory, {9000, 1, 0, 0})
-            local made = oracle.run(after, unread(after), h.memory, {} as any, FUEL)
-            test.eq(made.word, 402)
-            test.eq(made.word2, 0)
+            assert.eq(call({3, value}).failed, state.SUSPENDED)
+            assert.eq(trialheap.get(h, 9000, 8), value)
+            assert.eq(trialheap.get(h, 9008, 8), 3)
+            trial.resuming(h.memory, {9000, 1, 0, 0})
+            local made = oracle.run(after, trial.unread(after), h.memory, {} as any, trial.FUEL)
+            assert.eq(made.word, 402)
+            assert.eq(made.word2, 0)
         end,
         {
             [dynamic.TASKS .. "poll"] = function(_: {integer}, _: oracle.Memory): (integer, integer)
                 return stops and state.SUSPENDED or 0, 0
             end,
             [continuations.SAVE] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
-                test.eq(table.concat(arguments, " "), "1 1 2")
+                assert.eq(table.concat(arguments, " "), "1 1 2")
 
                 return 9000, 0
             end
@@ -585,64 +579,70 @@ end
 -- Text is joined from where the operands are left, and what they lend stays lent. A
 -- call of the core library says how many operands it has.
 function M.textIsJoinedAndTheLibraryCalled(): nil
-    local k = world()
-    local text, f64 = number(k, "string"), number(k, "f64")
+    local k = trial.world()
+    local text, f64 = trial.number(k, "string"), trial.number(k, "f64")
     local library = {
-        parameters = {takes(text, graph.REF)},
-        results = {takes(f64, graph.PLAIN)},
+        parameters = {trialheap.takes(text, graph.REF)},
+        results = {trialheap.takes(f64, graph.PLAIN)},
         fails = true,
         suspends = false,
         frees = false
     }
-    local g, p = begin(
+    local g, p = trialheap.begin(
         "joins",
-        {takes(text, graph.REF), takes(text, graph.REF)},
-        {takes(text, graph.OWN), takes(f64, graph.PLAIN)},
+        {trialheap.takes(text, graph.REF), trialheap.takes(text, graph.REF)},
+        {trialheap.takes(text, graph.OWN), trialheap.takes(f64, graph.PLAIN)},
         true
     )
-    local joined = emit(g, "string.concat", 0, {p[1], p[2], p[1]}, {own(text)}, {owner = "unique"}, {
+    local joined = trialheap.emit(g, "string.concat", 0, {p[1], p[2], p[1]}, {trial.own(text)}, {owner = "unique"}, {
         {to = 2, passes = {}}
     })
-    local size = emit(g, "call.library", 0, {p[2]}, {plain(f64)}, {name = "TONUMBER", signature = library}, {
-        {to = 3, passes = {joined}}
-    })
-    emit(g, "return", 0, {joined, size}, {})
-    raising(k, g)
-    raising(k, g, {text})
+    local size = trialheap.emit(
+        g,
+        "call.library",
+        0,
+        {p[2]},
+        {trial.plain(f64)},
+        {name = "TONUMBER", signature = library},
+        {{to = 3, passes = {joined}}}
+    )
+    trialheap.emit(g, "return", 0, {joined, size}, {})
+    trialheap.raising(k, g)
+    trialheap.raising(k, g, {text})
     local heap: Heap? = nil
     local fails = false
-    each(
+    trialheap.each(
         k,
         g,
         function(h: Heap, call: function({integer}): Answer): nil
             heap, fails = h, false
-            local a, b = object(h, text), object(h, text)
+            local a, b = trialheap.object(h, text), trialheap.object(h, text)
             local made = call({a, b})
-            test.eq(made.values[2], oracle.encode(2.5, 6))
-            test.eq(living(h), 3)
-            letGo(h, made.values[1])
+            assert.eq(made.values[2], oracle.encode(2.5, 6))
+            assert.eq(trialheap.living(h), 3)
+            trialheap.letGo(h, made.values[1])
             fails = true
-            test.eq(call({a, b}).failed, 77)
-            test.eq(living(h), 2)
+            assert.eq(call({a, b}).failed, 77)
+            assert.eq(trialheap.living(h), 2)
         end,
         {
             [functions.CONCAT] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
                 local h = heap as Heap
-                local place = CONTEXT + LAYOUT.results
-                test.eq(arguments[1], 3)
-                test.eq(get(h, place, 8), get(h, place + 16, 8))
-                test.eq(claims(h, get(h, place + 8, 8)), 1)
+                local place = trial.CONTEXT + trial.LAYOUT.results
+                assert.eq(arguments[1], 3)
+                assert.eq(trialheap.get(h, place, 8), trialheap.get(h, place + 16, 8))
+                assert.eq(trialheap.claims(h, trialheap.get(h, place + 8, 8)), 1)
 
-                return object(h, text), 0
+                return trialheap.object(h, text), 0
             end,
             ["nupp.runtime.core.library.enter"] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
-                test.eq(arguments[1], corelibrary.id("TONUMBER"))
-                test.eq(arguments[2], 1)
+                assert.eq(arguments[1], corelibrary.id("TONUMBER"))
+                assert.eq(arguments[2], 1)
 
                 return 0, 0
             end,
             ["nupp.runtime.core.library.settle"] = function(_: {integer}, _: oracle.Memory): (integer, integer)
-                set(heap as Heap, CONTEXT + LAYOUT.results, 8, oracle.encode(2.5, 6))
+                trialheap.set(heap as Heap, trial.CONTEXT + trial.LAYOUT.results, 8, oracle.encode(2.5, 6))
 
                 return fails and 77 or 0, 0
             end
@@ -653,8 +653,8 @@ end
 -- Lowers the module of the functions `whole` and variables of these types.
 local function lowered(k: any, whole: {Graph}, variables: {integer}): unit.Lowered
     return unit.lower(
-        modules.open(
-            memories.ofString(
+        module.open(
+            memory.ofString(
                 seal.seal({
                     types = k.all,
                     module = "tests",
@@ -681,27 +681,27 @@ end
 -- A unit's functions share the run of constants, and each is lowered with what the
 -- others capture.
 function M.aUnitIsLoweredWhole(): nil
-    local k = world()
-    local i64, text, callable = number(k, "i64"), number(k, "string"), graph.typeOf(k.all, "function")
-    local inner = begin("inner", {}, {takes(i64, graph.PLAIN)}, false)
-    emit(inner, "return", 0, {emit(inner, "capture", i64, {}, {plain(i64)}, {field = 2})}, {})
-    local outer, p = begin(
+    local k = trial.world()
+    local i64, text, callable = trial.number(k, "i64"), trial.number(k, "string"), graph.typeOf(k.all, "function")
+    local inner = trialheap.begin("inner", {}, {trialheap.takes(i64, graph.PLAIN)}, false)
+    trialheap.emit(inner, "return", 0, {trialheap.emit(inner, "capture", i64, {}, {trial.plain(i64)}, {field = 2})}, {})
+    local outer, p = trialheap.begin(
         "outer",
-        {takes(text, graph.OWN), takes(i64, graph.PLAIN)},
-        {takes(callable, graph.OWN)},
+        {trialheap.takes(text, graph.OWN), trialheap.takes(i64, graph.PLAIN)},
+        {trialheap.takes(callable, graph.OWN)},
         true
     )
-    local made = emit(
+    local made = trialheap.emit(
         outer,
         "closure",
         0,
         p,
-        {own(callable)},
+        {trial.own(callable)},
         {
             name = "inner",
             owner = "shared",
             signature = {
-                parameters = {takes(text, graph.OWN), takes(i64, graph.PLAIN)},
+                parameters = {trialheap.takes(text, graph.OWN), trialheap.takes(i64, graph.PLAIN)},
                 results = {},
                 fails = false,
                 suspends = false,
@@ -710,23 +710,23 @@ function M.aUnitIsLoweredWhole(): nil
         },
         {{to = 2, passes = {}}}
     )
-    emit(outer, "return", 0, {made}, {})
-    raising(k, outer)
+    trialheap.emit(outer, "return", 0, {made}, {})
+    trialheap.raising(k, outer)
     local whole = lowered(k, {inner, outer}, {i64, text})
-    test.eq(#whole.functions, 2)
-    test.eq(whole.goesOn[1], false)
-    test.eq(whole.goesOn[2], false)
-    test.eq(#whole.constants, 1)
-    test.eq(whole.constants[1].kind .. " " .. whole.constants[1].key, "closure inner")
-    test.eq(whole.variables[2] - whole.variables[1], 8)
-    test.eq((whole.captures.inner as shapes.Table).size, shapes.CAPTURES + 16)
+    assert.eq(#whole.functions, 2)
+    assert.eq(whole.goesOn[1], false)
+    assert.eq(whole.goesOn[2], false)
+    assert.eq(#whole.constants, 1)
+    assert.eq(whole.constants[1].kind .. " " .. whole.constants[1].key, "closure inner")
+    assert.eq(whole.variables[2] - whole.variables[1], 8)
+    assert.eq((whole.captures.inner as shapes.Table).size, shapes.CAPTURES + 16)
 end
 
 -- How often a function has something last as long as the program.
-local function lastingIn(f: backend.Function): integer
+local function lastingIn(f: ir.Function): integer
     local found: integer = 0
     for at, op in ipairs(f.op) do
-        if op == backend.OP_CALL and f.importNames[f.aux[at]] == objects.LAST then
+        if op == ir.OP_CALL and f.importNames[f.aux[at]] == objects.LAST then
             found += 1
         end
     end
@@ -736,56 +736,72 @@ end
 
 -- What a variable is given once as its module is set up lasts, and nothing else does.
 function M.aModulesConstantLasts(): nil
-    local k = world()
-    local text, truth = number(k, "string"), number(k, "bool")
-    local g, p = begin("tests#1 <init>", {takes(truth, graph.PLAIN)}, {}, false)
+    local k = trial.world()
+    local text, truth = trial.number(k, "string"), trial.number(k, "bool")
+    local g, p = trialheap.begin("tests#1 <init>", {trialheap.takes(truth, graph.PLAIN)}, {}, false)
 
     local function store(to: Graph, field: integer): nil
-        local hello = emit(to, "const.string", 0, {}, {ref(text, 0)}, {constant = "hello"})
-        emit(to, "module.replace", text, {emit(to, "claim", text, {hello}, {own(text)})}, {}, {field = field})
+        local hello = trialheap.emit(to, "const.string", 0, {}, {trialheap.ref(text, 0)}, {constant = "hello"})
+        trialheap.emit(
+            to,
+            "module.replace",
+            text,
+            {
+                trialheap.emit(to, "claim", text, {hello}, {
+                    trial.own(text)
+                })
+            },
+            {},
+            {field = field}
+        )
     end
 
     -- The first alone is stored into once: the second has another store, the third is
     -- in a loop, and the fourth in a function that may run again.
     store(g, 1)
     store(g, 2)
-    emit(g, "jump", 0, {}, {}, nil, {{to = 2, passes = {p[1]}}})
-    local _, again = graph.block(g, {plain(truth)})
+    trialheap.emit(g, "jump", 0, {}, {}, nil, {{to = 2, passes = {p[1]}}})
+    local _, again = graph.block(g, {trial.plain(truth)})
     store(g, 3)
-    emit(g, "branch", 0, {again[1]}, {}, nil, {{to = 2, passes = {again[1]}}, {to = 3, passes = {}}})
+    trialheap.emit(g, "branch", 0, {again[1]}, {}, nil, {{to = 2, passes = {again[1]}}, {to = 3, passes = {}}})
     graph.block(g, {})
-    emit(g, "return", 0, {}, {})
-    local other = begin("other", {}, {}, false)
+    trialheap.emit(g, "return", 0, {}, {})
+    local other = trialheap.begin("other", {}, {}, false)
     store(other, 2)
     store(other, 4)
-    emit(other, "return", 0, {}, {})
+    trialheap.emit(other, "return", 0, {}, {})
     local whole = lowered(k, {g, other}, {text, text, text, text})
     for index, count in ipairs({1, 0}) do
-        test.eq(lastingIn(whole.functions[index]), count)
+        assert.eq(lastingIn(whole.functions[index]), count)
     end
 end
 
 -- So does what a function captures that is made once as its module is set up.
 function M.whatAModulesFunctionsCaptureLasts(): nil
-    local k = world()
-    local text, callable = number(k, "string"), graph.typeOf(k.all, "function")
+    local k = trial.world()
+    local text, callable = trial.number(k, "string"), graph.typeOf(k.all, "function")
     local graphs: {Graph} = {}
     for index, name in ipairs({"tests#1 <init>", "other"}) do
-        local inner = begin("inner" .. index, {}, {}, false)
-        emit(inner, "capture", text, {}, {ref(text, 0)}, {field = 1})
-        emit(inner, "return", 0, {}, {})
-        local outer, p = begin(name, {takes(text, graph.OWN)}, {takes(callable, graph.OWN)}, true)
-        local made = emit(
+        local inner = trialheap.begin("inner" .. index, {}, {}, false)
+        trialheap.emit(inner, "capture", text, {}, {trialheap.ref(text, 0)}, {field = 1})
+        trialheap.emit(inner, "return", 0, {}, {})
+        local outer, p = trialheap.begin(
+            name,
+            {trialheap.takes(text, graph.OWN)},
+            {trialheap.takes(callable, graph.OWN)},
+            true
+        )
+        local made = trialheap.emit(
             outer,
             "closure",
             0,
             p,
-            {own(callable)},
+            {trial.own(callable)},
             {
                 name = "inner" .. index,
                 owner = "shared",
                 signature = {
-                    parameters = {takes(text, graph.OWN)},
+                    parameters = {trialheap.takes(text, graph.OWN)},
                     results = {},
                     fails = false,
                     suspends = false,
@@ -794,13 +810,13 @@ function M.whatAModulesFunctionsCaptureLasts(): nil
             },
             {{to = 2, passes = {}}}
         )
-        emit(outer, "return", 0, {made}, {})
-        raising(k, outer)
+        trialheap.emit(outer, "return", 0, {made}, {})
+        trialheap.raising(k, outer)
         graphs[#graphs + 1], graphs[#graphs + 2] = outer, inner
     end
     local whole = lowered(k, graphs, {})
-    test.eq(lastingIn(whole.functions[1]), 1)
-    test.eq(lastingIn(whole.functions[3]), 0)
+    assert.eq(lastingIn(whole.functions[1]), 1)
+    assert.eq(lastingIn(whole.functions[3]), 0)
 end
 
 return M

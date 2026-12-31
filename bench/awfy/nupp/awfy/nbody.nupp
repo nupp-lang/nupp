@@ -2,8 +2,7 @@
 The Benchmarks Game's n-body simulation of the outer planets. Ported from Are
 We Fast Yet's NBody (MIT, see bench/awfy/notices/).
 ]]
-
-local {type Runnable} = require("awfy.benchmark")
+import awfy.benchmark.{Runnable}
 
 local PI: number = 3.141592653589793
 local SOLAR_MASS: number = 4 * PI * PI
@@ -23,22 +22,22 @@ local record Body
     vz: number
 
     mass: number
+end
 
-    constructor(self, x: number, y: number, z: number, vx: number, vy: number, vz: number, mass: number)
-        self.x = x
-        self.y = y
-        self.z = z
-        self.vx = vx * DAYS_PER_YEAR
-        self.vy = vy * DAYS_PER_YEAR
-        self.vz = vz * DAYS_PER_YEAR
-        self.mass = mass * SOLAR_MASS
-    end
+function Body.constructor(self, x: number, y: number, z: number, vx: number, vy: number, vz: number, mass: number)
+    self.x = x
+    self.y = y
+    self.z = z
+    self.vx = vx * DAYS_PER_YEAR
+    self.vy = vy * DAYS_PER_YEAR
+    self.vz = vz * DAYS_PER_YEAR
+    self.mass = mass * SOLAR_MASS
+end
 
-    function offsetMomentum(self, px: number, py: number, pz: number): nil
-        self.vx = -(px / SOLAR_MASS)
-        self.vy = -(py / SOLAR_MASS)
-        self.vz = -(pz / SOLAR_MASS)
-    end
+function Body.offsetMomentum(self, px: number, py: number, pz: number): nil
+    self.vx = -(px / SOLAR_MASS)
+    self.vy = -(py / SOLAR_MASS)
+    self.vz = -(pz / SOLAR_MASS)
 end
 
 local function jupiter(): Body
@@ -95,68 +94,68 @@ end
 
 local record NBodySystem
     bodies: {Body}
+end
 
-    constructor(self)
-        local bodies = {sun(), jupiter(), saturn(), uranus(), neptune()}
-        local px: number = 0.0
-        local py: number = 0.0
-        local pz: number = 0.0
-        for _, b in ipairs(bodies) do
-            px += b.vx * b.mass
-            py += b.vy * b.mass
-            pz += b.vz * b.mass
-        end
-        bodies[1]:offsetMomentum(px, py, pz)
-        self.bodies = bodies
+function NBodySystem.constructor(self)
+    local bodies = {sun(), jupiter(), saturn(), uranus(), neptune()}
+    local px: number = 0.0
+    local py: number = 0.0
+    local pz: number = 0.0
+    for _, b in ipairs(bodies) do
+        px += b.vx * b.mass
+        py += b.vy * b.mass
+        pz += b.vz * b.mass
     end
+    bodies[1]:offsetMomentum(px, py, pz)
+    self.bodies = bodies
+end
 
-    function advance(self, dt: number): nil
-        local bodies = self.bodies
-        local count = #bodies
-        for i = 1, count do
-            local iBody = bodies[i]
-            for j = i + 1, count do
-                local jBody = bodies[j]
-                local dx = iBody.x - jBody.x
-                local dy = iBody.y - jBody.y
-                local dz = iBody.z - jBody.z
-                local dSquared = dx * dx + dy * dy + dz * dz
-                local distance = math.sqrt(dSquared)
-                local mag = dt / (dSquared * distance)
-                iBody.vx = iBody.vx - (dx * jBody.mass * mag)
-                iBody.vy = iBody.vy - (dy * jBody.mass * mag)
-                iBody.vz = iBody.vz - (dz * jBody.mass * mag)
-                jBody.vx = jBody.vx + (dx * iBody.mass * mag)
-                jBody.vy = jBody.vy + (dy * iBody.mass * mag)
-                jBody.vz = jBody.vz + (dz * iBody.mass * mag)
-            end
-        end
-        for _, body in ipairs(bodies) do
-            body.x = body.x + dt * body.vx
-            body.y = body.y + dt * body.vy
-            body.z = body.z + dt * body.vz
+function NBodySystem.advance(self, dt: number): nil
+    local bodies = self.bodies
+    local count = #bodies
+    for i = 1, count do
+        local iBody = bodies[i]
+        for j = i + 1, count do
+            local jBody = bodies[j]
+            local dx = iBody.x - jBody.x
+            local dy = iBody.y - jBody.y
+            local dz = iBody.z - jBody.z
+            local dSquared = dx * dx + dy * dy + dz * dz
+            local distance = math.sqrt(dSquared)
+            local mag = dt / (dSquared * distance)
+            iBody.vx = iBody.vx - (dx * jBody.mass * mag)
+            iBody.vy = iBody.vy - (dy * jBody.mass * mag)
+            iBody.vz = iBody.vz - (dz * jBody.mass * mag)
+            jBody.vx = jBody.vx + (dx * iBody.mass * mag)
+            jBody.vy = jBody.vy + (dy * iBody.mass * mag)
+            jBody.vz = jBody.vz + (dz * iBody.mass * mag)
         end
     end
-
-    function energy(self): number
-        local e: number = 0.0
-        local bodies = self.bodies
-        local count = #bodies
-        for i = 1, count do
-            local iBody = bodies[i]
-            e += 0.5 * iBody.mass * (iBody.vx * iBody.vx + iBody.vy * iBody.vy + iBody.vz * iBody.vz)
-            for j = i + 1, count do
-                local jBody = bodies[j]
-                local dx = iBody.x - jBody.x
-                local dy = iBody.y - jBody.y
-                local dz = iBody.z - jBody.z
-                local distance = math.sqrt(dx * dx + dy * dy + dz * dz)
-                e -= (iBody.mass * jBody.mass) / distance
-            end
-        end
-
-        return e
+    for _, body in ipairs(bodies) do
+        body.x = body.x + dt * body.vx
+        body.y = body.y + dt * body.vy
+        body.z = body.z + dt * body.vz
     end
+end
+
+function NBodySystem.energy(self): number
+    local e: number = 0.0
+    local bodies = self.bodies
+    local count = #bodies
+    for i = 1, count do
+        local iBody = bodies[i]
+        e += 0.5 * iBody.mass * (iBody.vx * iBody.vx + iBody.vy * iBody.vy + iBody.vz * iBody.vz)
+        for j = i + 1, count do
+            local jBody = bodies[j]
+            local dx = iBody.x - jBody.x
+            local dy = iBody.y - jBody.y
+            local dz = iBody.z - jBody.z
+            local distance = math.sqrt(dx * dx + dy * dy + dz * dz)
+            e -= (iBody.mass * jBody.mass) / distance
+        end
+    end
+
+    return e
 end
 
 --- The energy after each number of steps the suite checks.
@@ -179,23 +178,24 @@ local EXPECTED: {
 }
 
 export record NBody is Runnable
-    function innerBenchmarkLoop(self, innerIterations: integer): boolean
-        local system = NBodySystem()
-        for _ = 1, innerIterations do
-            system:advance(0.01)
-        end
+end
 
-        return self:verifyResult(system:energy(), innerIterations)
+function NBody.innerBenchmarkLoop(self, innerIterations: integer): boolean
+    local system = NBodySystem()
+    for _ = 1, innerIterations do
+        system:advance(0.01)
     end
 
-    function verifyResult(self, result: number, innerIterations: integer): boolean
-        local expected = EXPECTED[innerIterations]
-        if expected == nil then
-            print("No verification result for " .. innerIterations .. " found")
-            print("Result is: " .. result)
-            return false
-        end
+    return self:verifyResult(system:energy(), innerIterations)
+end
 
-        return result == expected
+function NBody.verifyResult(self, result: number, innerIterations: integer): boolean
+    local expected = EXPECTED[innerIterations]
+    if expected == nil then
+        print("No verification result for " .. innerIterations .. " found")
+        print("Result is: " .. result)
+        return false
     end
+
+    return result == expected
 end

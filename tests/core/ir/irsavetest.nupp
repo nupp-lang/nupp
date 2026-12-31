@@ -3,9 +3,10 @@ Tasks of the typed IR that are saved where they wait (nupp.core.ir.save) and go 
 another program, made from the unit's bytes as another machine would make it. Each case is
 compared with the same task when nobody saves it.
 ]]
+import tests.helpers.typedir
+import assert
+
 local loader: any = require
-local test = require("assert")
-local typedir = require("tests.helpers.typedir")
 local dynamic: any = loader("nupp.core.ir.dynamic")
 local modules: any = loader("nupp.core.ir.module")
 local memory: any = loader("nupp.core.ir.memory")
@@ -86,8 +87,8 @@ end
 local function waiting(w: any, bytes: string): (any, any)
     local p = fresh(w, bytes)
     local task = interpret.start(p, "outer", {tasks.packOf(p, {tasks.textOf(p, "sent")}), 9007199254740993, -0.1})
-    test.eq(interpret.run(task), "yielded")
-    test.eq(task.gives[1].fields[0].value, "sent")
+    assert.eq(interpret.run(task), "yielded")
+    assert.eq(task.gives[1].fields[0].value, "sent")
     objects.release(p.heap, task.gives[1])
     interpret.finishEnds(p)
 
@@ -95,13 +96,13 @@ local function waiting(w: any, bytes: string): (any, any)
 end
 
 local function goesOn(p: any, task: any): nil
-    test.eq(interpret.resume(task, {tasks.packOf(p, {tasks.textOf(p, "back")})}), "done")
-    test.eq(task.gives[1].fields[0].value, "back")
-    test.eq(task.gives[2], 9007199254740995)
-    test.eq(task.gives[3], -0.1)
+    assert.eq(interpret.resume(task, {tasks.packOf(p, {tasks.textOf(p, "back")})}), "done")
+    assert.eq(task.gives[1].fields[0].value, "back")
+    assert.eq(task.gives[2], 9007199254740995)
+    assert.eq(task.gives[3], -0.1)
     objects.release(p.heap, task.gives[1])
     interpret.finishEnds(p)
-    test.eq(p.heap.live, 0)
+    assert.eq(p.heap.live, 0)
 end
 
 function M.aTaskGoesOnInAnotherProgram(): nil
@@ -110,13 +111,13 @@ function M.aTaskGoesOnInAnotherProgram(): nil
     local saved = save.save(p, {task}, {})
     local other = fresh(w, bytes)
     local came = restore.restore(other, saved)
-    test.eq(#came.waiting, 1)
-    test.eq(other.heap.live, p.heap.live)
-    test.eq(save.save(other, came.waiting, {}), saved, "a save of what was restored")
+    assert.eq(#came.waiting, 1)
+    assert.eq(other.heap.live, p.heap.live)
+    assert.eq(save.save(other, came.waiting, {}), saved, "a save of what was restored")
     goesOn(other, came.waiting[1])
-    test.eq(table.concat(names, " "), "inner outer")
+    assert.eq(table.concat(names, " "), "inner outer")
     goesOn(p, task)
-    test.eq(table.concat(names, " "), "inner outer inner outer", "the one that was saved goes on too")
+    assert.eq(table.concat(names, " "), "inner outer inner outer", "the one that was saved goes on too")
 end
 
 function M.aRestoredTaskIsDropped(): nil
@@ -124,9 +125,9 @@ function M.aRestoredTaskIsDropped(): nil
     local p, task = waiting(w, bytes)
     local other = fresh(w, bytes)
     local came = restore.restore(other, save.save(p, {task}, {}))
-    test.eq(interpret.drop(came.waiting[1]), "dropped")
-    test.eq(table.concat(names, " "), "inner outer")
-    test.eq(other.heap.live, 0)
+    assert.eq(interpret.drop(came.waiting[1]), "dropped")
+    assert.eq(table.concat(names, " "), "inner outer")
+    assert.eq(other.heap.live, 0)
 end
 
 function M.aTaskThatHasNotBegunIsSaved(): nil
@@ -135,7 +136,7 @@ function M.aTaskThatHasNotBegunIsSaved(): nil
     local task = interpret.start(p, "outer", {tasks.packOf(p, {}), 9007199254740993, -0.1})
     local other = fresh(w, bytes)
     local came = restore.restore(other, save.save(p, {task}, {}))
-    test.eq(interpret.run(came.waiting[1]), "yielded")
+    assert.eq(interpret.run(came.waiting[1]), "yielded")
     objects.release(other.heap, came.waiting[1].gives[1])
     interpret.finishEnds(other)
     goesOn(other, came.waiting[1])
@@ -148,7 +149,7 @@ function M.tablesKeepTheirShape(): nil
     local p = fresh(w, bytes)
 
     local function set(entries: any, key: any, held: any): nil
-        test.eq(dynamic.rawSet(p.heap, entries, dynamic.dynamic(p, key), held), nil)
+        assert.eq(dynamic.rawSet(p.heap, entries, dynamic.dynamic(p, key), held), nil)
     end
 
     local outer, shared, meta = dynamic.newTable(p), dynamic.newTable(p), dynamic.newTable(p)
@@ -169,22 +170,22 @@ function M.tablesKeepTheirShape(): nil
     local saved = save.save(p, {}, {itself})
     local other = fresh(w, bytes)
     local came = restore.restore(other, saved).beside[1].value
-    test.eq(other.heap.live, 3)
+    assert.eq(other.heap.live, 3)
 
     local function get(entries: any, key: any): any
         return dynamic.rawGet(entries, dynamic.dynamic(other, key))
     end
 
-    test(get(came.entries, "one").value == get(came.entries, "two").value, "one table twice")
+    assert(get(came.entries, "one").value == get(came.entries, "two").value, "one table twice")
     local inner = get(came.entries, "one").value
-    test(inner.entries.frozen, "it stays frozen")
-    test(get(inner.entries, "up").value == came, "the way back up")
-    test.eq(1 / (get(came.entries, 0.1).value as number), -math.huge)
-    test.eq(get(came.entries, 3).value, math.mininteger)
-    test.eq(get(came.entries, "inf").value, -math.huge)
-    test.eq(get(came.entries, "gone"), objects.NIL)
-    test(other.heap.metatables[came] ~= nil, "it has its metatable")
-    test.eq(save.save(other, {}, {tasks.valueOf(other, "table", came)}), saved)
+    assert(inner.entries.frozen, "it stays frozen")
+    assert(get(inner.entries, "up").value == came, "the way back up")
+    assert.eq(1 / (get(came.entries, 0.1).value as number), -math.huge)
+    assert.eq(get(came.entries, 3).value, math.mininteger)
+    assert.eq(get(came.entries, "inf").value, -math.huge)
+    assert.eq(get(came.entries, "gone"), objects.NIL)
+    assert(other.heap.metatables[came] ~= nil, "it has its metatable")
+    assert.eq(save.save(other, {}, {tasks.valueOf(other, "table", came)}), saved)
 end
 
 -- A function that was added moves the numbers of everything after it, and changes
@@ -197,7 +198,7 @@ function M.anUnrelatedEditKeepsASave(): nil
     table.insert(w.unit.functions, 1, table.remove(w.unit.functions))
     local other = fresh(w, seal.seal(w.unit))
     goesOn(other, restore.restore(other, saved).waiting[1])
-    test.eq(table.concat(names, " "), "inner outer")
+    assert.eq(table.concat(names, " "), "inner outer")
 end
 
 function M.anotherRevisionOfAFunctionIsRefused(): nil
@@ -213,11 +214,11 @@ function M.anotherRevisionOfAFunctionIsRefused(): nil
             end
         end
     end
-    test.eq(changed, 1)
+    assert.eq(changed, 1)
     local other = fresh(w, seal.seal(w.unit))
     local ok, why = pcall(restore.restore, other, saved)
-    test.eq(ok, false)
-    test(tostring(why):find("can't go on in outer as it is now", 1, true) ~= nil, tostring(why))
+    assert.eq(ok, false)
+    assert(tostring(why):find("can't go on in outer as it is now", 1, true) ~= nil, tostring(why))
 end
 
 -- A function that yields with a node, a number and a limit in hand, which `edit`
@@ -291,7 +292,7 @@ local function stepped(): string
     local w, _, bytes = stepping("")
     local p = fresh(w, bytes)
     local task = interpret.start(p, "step", {tasks.packOf(p, {}), -3})
-    test.eq(interpret.run(task), "yielded")
+    assert.eq(interpret.run(task), "yielded")
     objects.release(p.heap, task.gives[1])
     interpret.finishEnds(p)
 
@@ -306,12 +307,12 @@ function M.aTaskGoesOnInAnEditedFunction(): nil
     local p = fresh(w, bytes)
     local task = restore.restore(p, saved).waiting[1]
     interpret.finishEnds(p)
-    test.eq(table.concat(names, " "), "held")
-    test.eq(interpret.resume(task, {tasks.packOf(p, {})}), "done")
-    test.eq(task.gives[1], 18014398509481983)
+    assert.eq(table.concat(names, " "), "held")
+    assert.eq(interpret.resume(task, {tasks.packOf(p, {})}), "done")
+    assert.eq(task.gives[1], 18014398509481983)
     interpret.finishEnds(p)
-    test.eq(table.concat(names, " "), "held")
-    test.eq(p.heap.live, 0)
+    assert.eq(table.concat(names, " "), "held")
+    assert.eq(p.heap.live, 0)
 end
 
 function M.anEditThatNeedsMoreIsRefused(): nil
@@ -320,9 +321,9 @@ function M.anEditThatNeedsMoreIsRefused(): nil
         local w, _, bytes = stepping(edit)
         local p = fresh(w, bytes)
         local ok, why = pcall(restore.restore, p, saved)
-        test.eq(ok, false, edit)
-        test(tostring(why):find(reason, 1, true) ~= nil, tostring(why))
-        test.eq(p.heap.live, 0)
+        assert.eq(ok, false, edit)
+        assert(tostring(why):find(reason, 1, true) ~= nil, tostring(why))
+        assert.eq(p.heap.live, 0)
     end
 end
 
@@ -343,13 +344,13 @@ function M.badBytesAreRefused(): nil
         if ok then
             return
         end
-        test(tostring(why):find("^save: ") ~= nil, tostring(why))
-        test.eq(other.heap.live, before)
+        assert(tostring(why):find("^save: ") ~= nil, tostring(why))
+        assert.eq(other.heap.live, before)
     end
 
     for length = 0, #saved - 1, 23 do
         try(saved:sub(1, length))
-        test.eq(other.heap.live, 0)
+        assert.eq(other.heap.live, 0)
     end
     local head = #format.MAGIC + 12
     local place = head + 7 * wire.ROW_BYTES + 1
@@ -404,16 +405,16 @@ function M.aWaitIsNotAskedForAgain(): nil
     local bytes = seal.seal(w.unit)
     local p = fresh(w, bytes)
     local task = interpret.start(p, "asks", {})
-    test.eq(interpret.run(task), "waiting")
+    assert.eq(interpret.run(task), "waiting")
     local other = fresh(w, bytes)
     local came = restore.restore(other, save.save(p, {task}, {})).waiting[1]
-    test.eq(came.gives[1].fields[typedir.NAME], "job")
-    test.eq(interpret.resume(came, {}), "done")
-    test.eq(came.gives[1], 11)
-    test.eq(table.concat(names, " "), "job")
-    test.eq(other.heap.live, 0)
-    test.eq(interpret.drop(task), "dropped")
-    test.eq(p.heap.live, 0)
+    assert.eq(came.gives[1].fields[typedir.NAME], "job")
+    assert.eq(interpret.resume(came, {}), "done")
+    assert.eq(came.gives[1], 11)
+    assert.eq(table.concat(names, " "), "job")
+    assert.eq(other.heap.live, 0)
+    assert.eq(interpret.drop(task), "dropped")
+    assert.eq(p.heap.live, 0)
 end
 
 -- A callee that waits with a place of its caller's writes there when it goes on.
@@ -469,14 +470,14 @@ function M.aLentPlaceIsTheSameOne(): nil
     local bytes = seal.seal(w.unit)
     local running = fresh(w, bytes)
     local task = interpret.start(running, "lends", {})
-    test.eq(interpret.run(task), "yielded")
+    assert.eq(interpret.run(task), "yielded")
     objects.release(running.heap, task.gives[1])
     interpret.finishEnds(running)
     local other = fresh(w, bytes)
     local waits = restore.restore(other, save.save(running, {task}, {})).waiting[1]
-    test.eq(interpret.resume(waits, {tasks.packOf(other, {})}), "done")
-    test.eq(waits.gives[1], 9007199254740993)
-    test.eq(other.heap.live, 0)
+    assert.eq(interpret.resume(waits, {tasks.packOf(other, {})}), "done")
+    assert.eq(waits.gives[1], 9007199254740993)
+    assert.eq(other.heap.live, 0)
 end
 
 -- A function that fills one field of a node, yields and fills the other.
@@ -526,7 +527,7 @@ function M.anUnfinishedRecordStaysUnfinished(): nil
     local function begins(): (any, any, any)
         local p = fresh(w, bytes)
         local task = interpret.start(p, "build", {"half", tasks.packOf(p, {})})
-        test.eq(interpret.run(task), "yielded")
+        assert.eq(interpret.run(task), "yielded")
         objects.release(p.heap, task.gives[1])
         interpret.finishEnds(p)
 
@@ -537,14 +538,14 @@ function M.anUnfinishedRecordStaysUnfinished(): nil
     local saved = save.save(p, {task}, {})
     local other = fresh(w, bytes)
     local waits = restore.restore(other, saved).waiting[1]
-    test.eq(interpret.resume(waits, {tasks.packOf(other, {})}), "done")
-    test.eq(waits.gives[1].fields[typedir.NAME], "half")
+    assert.eq(interpret.resume(waits, {tasks.packOf(other, {})}), "done")
+    assert.eq(waits.gives[1].fields[typedir.NAME], "half")
     objects.release(other.heap, waits.gives[1])
     interpret.finishEnds(other)
-    test.eq(other.heap.live, 0)
+    assert.eq(other.heap.live, 0)
     other = fresh(w, bytes)
-    test.eq(interpret.drop(restore.restore(other, saved).waiting[1]), "dropped")
-    test.eq(other.heap.live, 0)
+    assert.eq(interpret.drop(restore.restore(other, saved).waiting[1]), "dropped")
+    assert.eq(other.heap.live, 0)
 
     for _, edit in ipairs({"more", "fewer", "whole", "beside"}) do
         local values: any
@@ -566,8 +567,8 @@ function M.anUnfinishedRecordStaysUnfinished(): nil
             beside[1] = tasks.dynamicOf(p, node.shape.type, node)
         end
         local ok, why = pcall(restore.restore, fresh(w, bytes), save.save(p, {task}, beside))
-        test.eq(ok, false, edit)
-        test(tostring(why):find("unfinished object", 1, true) ~= nil, tostring(why))
+        assert.eq(ok, false, edit)
+        assert(tostring(why):find("unfinished object", 1, true) ~= nil, tostring(why))
     end
 end
 
@@ -582,7 +583,7 @@ function M.positionsAreNotARevision(): nil
         end
     end
     local moved = seal.seal(w.unit)
-    test(moved ~= bytes, "the bytes have the positions")
+    assert(moved ~= bytes, "the bytes have the positions")
     local other = fresh(w, moved)
     goesOn(other, restore.restore(other, saved).waiting[1])
 end
@@ -610,11 +611,11 @@ function M.aPointKeepsWhatLaterBlocksRead(): nil
     ir.block(g, {})
     effect(g, "dropped", 0, {})
     local seen = view.open(modules.open(memory.ofString(seal.graph(g, w.all)), {}), 0)
-    test.eq(table.concat(points.of(seen)[1].saved, " "), tostring(late - 1))
+    assert.eq(table.concat(points.of(seen)[1].saved, " "), tostring(late - 1))
     local enters = points.entering(seen)
-    test.eq(enters[0], nil)
-    test.eq(table.concat(enters[1], " "), tostring(late - 1))
-    test.eq(table.concat(enters[2], " "), tostring(late - 1))
+    assert.eq(enters[0], nil)
+    assert.eq(table.concat(enters[1], " "), tostring(late - 1))
+    assert.eq(table.concat(enters[2], " "), tostring(late - 1))
 end
 
 return M

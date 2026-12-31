@@ -12,9 +12,9 @@ assert(fields == 1)
 
 See [reflection.md](docs/learn/language/reflection.md) for descriptor graphs.
 ]]
+import nupp.compiler.runtime.reflect
 
-local implementation = require("nupp.compiler.runtime.reflect")
-local api = implementation.install(rawget(_G, "nupp"))
+local api = reflect.install(rawget(_G, "nupp"))
 
 export type ExtensionKey<T> = types.reflect.ExtensionKey<T>
 export type AnnotationArgument = types.reflect.AnnotationArgument

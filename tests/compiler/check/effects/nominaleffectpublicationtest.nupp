@@ -4,6 +4,7 @@ local envMod: any = loader("nupp.compiler.project.env")
 local interfaceimage: any = loader("nupp.compiler.project.interfaceimage")
 local reflection: any = loader("nupp.compiler.reflection")
 local generics: any = loader("nupp.compiler.types.generics")
+local types: any = loader("nupp.compiler.types")
 local stable: any = loader("nupp.compiler.stable")
 local fs: any = loader("nupp.compiler.fs")
 
@@ -17,28 +18,38 @@ local function checkedPool(): (any, any)
     return assert(exports.types.Pool), exports
 end
 
+-- What the declaration and one application of it say of the methods `expected` names.
 local function effects(nominal: any, expected: any): any
-    local descriptor = reflection.describe(nominal, nominal.name, true)
+    local applied = generics.instantiate(nominal, {[nominal.typeParams[1]] = types.STRING})
     local answer = {}
-    for index, node in ipairs(descriptor.types) do
-        if node.kind == "record" and node.name == nominal.name then
-            local methods = {}
-            for _, field in ipairs(node.staticFields or {}) do
-                if expected[field.name] ~= nil then
-                    local callable = assert(descriptor.types[field.read])
-                    testAssert.eq(callable.noYield, expected[field.name], node.name .. "." .. field.name)
-                    methods[field.name] = callable.noYield
+    for _, described in ipairs({nominal, applied}) do
+        local descriptor = reflection.describe(described, nominal.name, true)
+        for index, node in ipairs(descriptor.types) do
+            if node.kind == "record" and node.name == nominal.name then
+                local methods = {}
+                for _, members in ipairs({node.fields or {}, node.staticFields or {}}) do
+                    for _, field in ipairs(members) do
+                        if expected[field.name] ~= nil then
+                            local callable = assert(descriptor.types[field.read])
+                            testAssert.eq(callable.noYield, expected[field.name], node.name .. "." .. field.name)
+                            methods[field.name] = callable.noYield
+                        end
+                    end
                 end
-            end
-            testAssert.eq(stable(methods), stable(expected), "every application retains the complete effect surface")
-            answer[#answer + 1] = stable(methods)
-            local source = descriptor.sources[index]
-            if source.origin then
-                assert(source.origin == nominal, "the application keeps its declaration identity")
+                testAssert.eq(
+                    stable(methods),
+                    stable(expected),
+                    "every application retains the complete effect surface"
+                )
+                answer[#answer + 1] = stable(methods)
+                local source = descriptor.sources[index]
+                if source.origin then
+                    assert(source.origin == nominal, "the application keeps its declaration identity")
+                end
             end
         end
     end
-    assert(#answer > 1, "the declaration and applications were reflected")
+    assert(#answer > 1, "the declaration and an application were reflected")
     table.sort(answer)
 
     return answer
@@ -58,7 +69,7 @@ function M.restoredPoolEffectsMatchFreshSourceWithoutReplacingMembers(): nil
     local expected, members = {}, {}
     for _, name in ipairs(QUIET_POOL_METHODS) do
         expected[name] = true
-        members[name] = pool.staticByname[name]
+        members[name] = pool.byname[name]
     end
     local before = effects(pool, expected)
     local path = ROOT .. "/src/nupp/util/internal/pool.nupp"
@@ -69,7 +80,7 @@ function M.restoredPoolEffectsMatchFreshSourceWithoutReplacingMembers(): nil
     local after = effects(restored.pool.exports.types.Pool, expected)
     testAssert.eq(stable(after), stable(before), "restoration preserves all reflected suspension effects")
     for _, name in ipairs(QUIET_POOL_METHODS) do
-        testAssert.eq(pool.staticByname[name], members[name], "source publication keeps member identity")
+        testAssert.eq(pool.byname[name], members[name], "source publication keeps member identity")
         testAssert.eq(generics.rebind(members[name], {}), members[name], "an empty rebind keeps callable identity")
     end
 end

@@ -1,11 +1,12 @@
+import nupp.compiler.vm.variablerows
+import nupp.compiler.vm.graphsignatures
+import nupp.compiler.vm.nativeframecontract
+
 --- Passes over a verified graph: pruning transport values, dropping
 --- unreachable blocks, and finding the regions its annotations describe.
-local finalframe = require("nupp.compiler.vm.nativeframecontract")
 
-local variablerows = require("nupp.compiler.vm.variablerows")
-
-local graphsignatures = require("nupp.compiler.vm.graphsignatures")
 local classes = graphsignatures.classes
+
 local parsed = graphsignatures.parsed
 local resultOffset = graphsignatures.resultOffset
 
@@ -20,7 +21,7 @@ end
 --- values that only fed them. Nothing else is deleted: every instruction
 --- with a result keeps it, so an instruction that may fail still runs.
 export function prune(g: any): nil
-    finalframe.refuse(g, "pruning")
+    nativeframecontract.refuse(g, "pruning")
     local used = {}
     local blocks = g.blocks
     local nparams = g.nparams

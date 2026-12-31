@@ -84,26 +84,28 @@ owners, so each closes at its lexical boundary unless it is transferred. A file
 body is an immutable path value with no cleanup obligation. Closing a request
 also closes a reader body transferred into it.
 ]]
+import nupp.io.http
 
-local implementation = require("nupp.io.http")
-export type Capabilities = implementation.Capabilities
-export interface Client is implementation.Client
+export nupp.io.http.messages.{Capabilities}
+export nupp.io.http.{
+    FileBody,
+    Options,
+    ReaderBody,
+    Request,
+    RequestBody,
+    Response,
+    Version,
+    capabilities,
+    file,
+    reader,
+}
+
+export interface Client is http.Client
     --- Opens an owned client using the selected HTTP provider.
-    function create(options: implementation.Options?): Client
-        return implementation.newClient(options)
-    end
+    create: function(options: http.Options?): Client
 end
-export type FileBody = implementation.FileBody
-export type Options = implementation.Options
-export type ReaderBody = implementation.ReaderBody
-export type Request = implementation.Request
-export type RequestBody = implementation.RequestBody
-export type Response = implementation.Response
-export type Version = implementation.Version
-export const Capabilities = implementation.Capabilities
-export const FileBody = implementation.FileBody
-export const ReaderBody = implementation.ReaderBody
-export const Request = implementation.Request
-export const capabilities: function(): Capabilities = implementation.capabilities
-export const file = implementation.file
-export const reader = implementation.reader
+
+@default
+function Client.create(options: http.Options?): Client
+    return http.newClient(options)
+end

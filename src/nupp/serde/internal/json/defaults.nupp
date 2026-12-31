@@ -1,16 +1,22 @@
-local core = require("nupp.serde.internal.value")
-local plans = require("nupp.serde.internal.json.plan")
-local declarations = require("nupp.serde.internal.declaration")
-local documents = require("nupp.serde.internal.document")
-local declarationPolicy = declarations.policy()
-local record Factory is plans.PolicyFactory
-    function policy<M is core.Member>(self, member: M): plans.Policy<M>
-        local documentPolicy = documents.policy(member, false)
-        if documentPolicy ~= nil then
-            return documentPolicy
-        end
+import nupp.serde.internal.value
+import nupp.serde.internal.json.plan
+import nupp.serde.internal.declaration
+import nupp.serde.internal.document
 
-        return declarationPolicy:policy<M>(member)
-    end
+local declarationPolicy = declaration.policy()
+local record Factory is plan.PolicyFactory
 end
-export const factory: plans.PolicyFactory = Factory()
+
+function Factory.policy<M is value.Member>(self, member: M): plan.Policy<M>
+    local documentPolicy = document.policy(member, false)
+    if documentPolicy ~= nil then
+        return documentPolicy
+    end
+
+    return declarationPolicy:policy<M>(member)
+end
+
+--- The policy for declaration bindings and documents, which the module-level
+--- functions use. A model's own factory can delegate to it for members it does
+--- not own.
+export const defaultpolicy: plan.PolicyFactory = Factory()

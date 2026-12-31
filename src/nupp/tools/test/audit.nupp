@@ -2,11 +2,10 @@
 `--audit`: reports the files and environment variables a test package reads that
 its input contract does not name, which is what makes a reused result wrong.
 ]]
-
-const cacheinputs = require("nupp.tools.test.cacheinputs")
-const fs = require("nupp.compiler.fs")
-const {refuse} = require("nupp.tools.test.options")
-const {type Cache} = require("nupp.tools.test.cache")
+import nupp.tools.test.cacheinputs
+import nupp.compiler.fs
+import nupp.tools.test.options
+import nupp.tools.test.cache.{Cache}
 
 -- Whether the code running is a suite's rather than the runner's own.
 local active = false
@@ -27,12 +26,12 @@ local function packageOf(cache: Cache): string
     for _, suite in ipairs(cache.request.selected) do
         local name = cacheinputs.packageOf(suite.path)
         if directory ~= nil and directory ~= name then
-            refuse("--audit requires suites from one test package")
+            options.refuse("--audit requires suites from one test package")
         end
         directory = name
     end
     if directory == nil then
-        refuse("--audit requires a selected test package")
+        options.refuse("--audit requires a selected test package")
     end
 
     return directory as string

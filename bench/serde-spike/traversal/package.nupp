@@ -1,1 +1,0 @@
-return Manifest(edition = 1, include = {"src", "../contracts/src"})

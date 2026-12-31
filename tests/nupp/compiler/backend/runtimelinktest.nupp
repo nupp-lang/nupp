@@ -1,6 +1,7 @@
 -- The x86-64 runtime as assembler text (nupp.compiler.backend.x64.runtimelink).
-local test = require("assert")
-local runtimelink = require("nupp.compiler.backend.x64.runtimelink")
+import nupp.compiler.backend.x64.runtimelink
+import assert
+
 local M = {}
 
 local type Call = {
@@ -39,14 +40,14 @@ local function written(functions: {[string]: any}, windows: boolean): (string, i
 end
 
 local function has(text: string, wanted: string): nil
-    test(text:find(wanted, 1, true) ~= nil, wanted .. " is in\n" .. text)
+    assert(text:find(wanted, 1, true) ~= nil, wanted .. " is in\n" .. text)
 end
 
 function M.callsAreBoundByLabel(): nil
     local text = written({outer = selected(13, 0, {{offset = 9, name = "inner"}}), inner = selected(1, 0, {})}, false)
     has(text, ".globl f_outer\nf_outer:\n  .quad 0x0000000000000000\n  .byte 0\n  .long f_inner-.-4\n")
     has(text, "f_inner:\n  .byte 0\n")
-    test(text:find(".globl f_inner", 1, true) == nil, "only what others link to is global")
+    assert(text:find(".globl f_inner", 1, true) == nil, "only what others link to is global")
 end
 
 -- A call the caller's frame outlives nests; a tail call takes its place.
@@ -62,12 +63,12 @@ function M.theArenaHoldsTheDeepestChain(): nil
         },
         false
     )
-    test.eq(spill, 80)
+    assert.eq(spill, 80)
 end
 
 function M.aRecursiveRuntimeIsRefused(): nil
     local ok, problem = pcall(written, {outer = selected(4, 0, {{offset = 0, name = "outer", held = true}})}, false)
-    test.eq(ok, false)
+    assert.eq(ok, false)
     has(tostring(problem), "recursive call graph")
 end
 

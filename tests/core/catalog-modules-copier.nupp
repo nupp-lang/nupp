@@ -1,10 +1,10 @@
 -- Copies `twice` out of a partner that is still loading. Main's partner has
 -- published a forwarder for it: a function, whose call raises until the
 -- partner's statement has run and calls the function from then on.
-const early = require("nupp.core.catalogmodulesearly")
+import nupp.core.catalogmodulesearly
 
-export const copy = early.twice
-export const test = early.positive
+export const copy = catalogmodulesearly.twice
+export const test = catalogmodulesearly.positive
 local ok, problem = pcall(copy, 1)
 
 -- What this module saw while its partner was loading.

@@ -1,7 +1,8 @@
 -- table.Pool: zero-filled struct rows leased from pages that never move.
-local tables = require("table")
+import table
+import tests.helpers.allocation
+
 local test = require("assert")
-local {allocated} = require("tests.helpers.allocation")
 
 local M = {}
 
@@ -18,7 +19,7 @@ local function same(a: Row, b: Row): boolean
 end
 
 function M.newWarmsOneBatchAndGrowsWithoutMovingRows(): nil
-    local rows = tables.Pool(Row, 4)
+    local rows = table.Pool(Row, 4)
     test.eq(rows.capacity, 4)
     test.eq(rows:pages(), 1)
     test.eq(rows:used(), 0)
@@ -31,17 +32,17 @@ function M.newWarmsOneBatchAndGrowsWithoutMovingRows(): nil
     test.eq(rows:pages(), 2, "the fifth row needs a second page")
     test.eq(rows:used(), 5)
     test.eq(rows:live(), 5)
-    test.eq(tables.Pool(Row).capacity, 32)
+    test.eq(table.Pool(Row).capacity, 32)
     test.raises(
         function()
-            tables.Pool(Row, -1)
+            table.Pool(Row, -1)
         end,
         "nonnegative"
     )
 end
 
 function M.rowsAreStructReferencesIntoThePage(): nil
-    local rows = tables.Pool(Row, 4)
+    local rows = table.Pool(Row, 4)
     local first = rows:acquire()
     first.x = 1.5
     local second = rows:acquire()
@@ -51,7 +52,7 @@ function M.rowsAreStructReferencesIntoThePage(): nil
 end
 
 function M.nestedAcquiresGiveDistinctRows(): nil
-    local rows = tables.Pool(Row, 8)
+    local rows = table.Pool(Row, 8)
     local outer = rows:acquire()
     outer.x = 1
     local inner = rows:acquire()
@@ -74,7 +75,7 @@ function M.nestedAcquiresGiveDistinctRows(): nil
 end
 
 function M.acquireAllocatesNothingOnceItsPageExists(): nil
-    local rows = tables.Pool(Row, 64)
+    local rows = table.Pool(Row, 64)
 
     local function epoch(count: integer): nil
         for _ = 1, count do
@@ -90,14 +91,14 @@ function M.acquireAllocatesNothingOnceItsPageExists(): nil
     -- The first epochs are where the trace is recorded, which is its own
     -- allocation; the measured epochs run on the warmed path.
     epoch(50)
-    local bytes = allocated(function()
+    local bytes = allocation.allocated(function()
         epoch(200)
     end)
     assert(bytes < 1024, "acquire and release on an existing page allocated " .. tostring(bytes) .. " bytes")
 end
 
 function M.resetWithLiveLeasesRaisesAndChangesNothing(): nil
-    local rows = tables.Pool(Row, 4)
+    local rows = table.Pool(Row, 4)
     local first = rows:acquire()
     local second = rows:acquire()
     second.x = 9
@@ -119,7 +120,7 @@ function M.resetWithLiveLeasesRaisesAndChangesNothing(): nil
 end
 
 function M.resetRewindsToPageOneAndRowsReadAsZero(): nil
-    local rows = tables.Pool(Row, 2)
+    local rows = table.Pool(Row, 2)
     local first = rows:acquire()
     first.x = 7
     first.y = 8
@@ -148,7 +149,7 @@ function M.resetRewindsToPageOneAndRowsReadAsZero(): nil
 end
 
 function M.pagesNeverMoveWhenThePoolGrows(): nil
-    local rows = tables.Pool(Row, 2)
+    local rows = table.Pool(Row, 2)
     local first = rows:acquire()
     first.x = 3
     local kept: {Row} = {first}
@@ -180,7 +181,7 @@ function M.pagesNeverMoveWhenThePoolGrows(): nil
 end
 
 function M.releaseWithoutALeaseRaises(): nil
-    local rows = tables.Pool(Row, 2)
+    local rows = table.Pool(Row, 2)
     local row = rows:acquire()
     rows:release(row)
     test.raises(
@@ -192,7 +193,7 @@ function M.releaseWithoutALeaseRaises(): nil
 end
 
 function M.releaseTracksTheExactLeasedRow(): nil
-    local rows = tables.Pool(Row, 2)
+    local rows = table.Pool(Row, 2)
     local first = rows:acquire()
     local second = rows:acquire()
     rows:release(first)
@@ -210,7 +211,7 @@ function M.releaseTracksTheExactLeasedRow(): nil
         "1 live lease"
     )
 
-    local other = tables.Pool(Row, 1)
+    local other = table.Pool(Row, 1)
     local foreign = other:acquire()
     test.raises(
         function()

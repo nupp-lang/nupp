@@ -3,20 +3,19 @@ One function's code, made ahead of time (specs/todo/compiler/native-code.md,
 "Ahead-of-time code"). Its types are the only facts, so it guesses nothing. A lowering
 (nupp.core.lowering) writes the machine's part.
 ]]
-
-const compile = require("nupp.core.optimize.compile")
-const flatverify = require("nupp.compiler.vm.graphflatverify")
-const lower = require("nupp.core.optimize.lower")
-const encoding = require("nupp.core.optimize.encoding")
-const phases = require("nupp.core.optimize.phases")
-const publish = require("nupp.core.optimize.publish")
-const source = require("nupp.core.optimize.source")
-local context = require("nupp.runtime.core.context")
-const {type Lowering, type Made, type Windows} = require("nupp.core.lowering")
-const {type Refusals} = require("nupp.core.optimize.compile")
-const {type Inlined, type Result} = require("nupp.core.optimize.construct")
-const {type Phases} = require("nupp.core.optimize.phases")
-const {type Called, type Kit} = require("nupp.core.optimize.publish")
+import nupp.core.optimize.compile
+import nupp.core.optimize.lower
+import nupp.core.optimize.encoding
+import nupp.core.optimize.phases
+import nupp.core.optimize.publish
+import nupp.core.optimize.source
+import nupp.runtime.core.context
+import nupp.compiler.vm.graphflatverify
+import nupp.core.lowering.{Lowering, Made, Windows}
+import nupp.core.optimize.compile.{Refusals}
+import nupp.core.optimize.construct.{Inlined, Result}
+import nupp.core.optimize.phases.{Phases}
+import nupp.core.optimize.publish.{Called, Kit}
 
 const WORD_BYTES: integer = encoding.WORD_BYTES
 const INSTRUCTION_BYTES: integer = encoding.INSTRUCTION_BYTES
@@ -121,7 +120,7 @@ local function emit(kit: Kit, opcodes: {integer}, built: Result, lowering: Lower
     local started = phases.now()
     local graph = lower.run(built.graph, where)
     started = phases.lap(spent, "lower", started)
-    flatverify.verify(graph)
+    graphflatverify.verify(graph)
     phases.lap(spent, "verify", started)
 
     return lowering.lower({

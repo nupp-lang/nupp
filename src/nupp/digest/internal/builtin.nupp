@@ -10,57 +10,56 @@ facade owns output allocation and consuming cleanup; these states write into
 the supplied destination. This module selects no implementation during
 operations.
 ]]
+import nupp.digest.internal.streaming
+import bytes.span
+import nupp.runtime.storage
+import nupp.digest.internal.words
+import nupp.digest.internal.digestprovider
 
-const provider = require("nupp.digest.internal.digestprovider")
-const streaming = require("nupp.digest.internal.streaming")
-const span = require("bytes.span")
-const storage = require("nupp.runtime.storage")
-const words = require("nupp.digest.internal.words")
-
-local record State is provider.State
+local record State is digestprovider.State
     @private value: streaming.Hasher
+end
 
-    function updatestring(exclusive self, bytes: string): nil
-        if #bytes > 0 then
-            self.value:update(bytes)
-        end
-    end
-
-    function update(exclusive self, borrows bytes: span.Span<uint8>): nil
-        -- Bound temporary copies for span-backed portable implementations.
-        local offset: integer = 1
-        while offset <= #bytes do
-            local last: integer = math.min(offset + 4095, #bytes)
-            local part = bytes:slice(offset, last)
-            local pointer, count = part:ref()
-            self.value:update(storage.string(pointer, count))
-            offset = last + 1
-        end
-    end
-
-    function finish(exclusive self, exclusive destination: span.ByteWriteSpan): nil
-        self.value:writeDigest(destination)
-    end
-
-    function close(takes self): nil
-        -- Portable state owns no external resource.
+function State.updatestring(exclusive self, bytes: string): nil
+    if #bytes > 0 then
+        self.value:update(bytes)
     end
 end
 
-local record Algorithm is provider.Algorithm
+function State.update(exclusive self, borrows bytes: span.Span<uint8>): nil
+    -- Bound temporary copies for span-backed portable implementations.
+    local offset: integer = 1
+    while offset <= #bytes do
+        local last: integer = math.min(offset + 4095, #bytes)
+        local part = bytes:slice(offset, last)
+        local pointer, count = part:ref()
+        self.value:update(storage.string(pointer, count))
+        offset = last + 1
+    end
+end
+
+function State.finish(exclusive self, exclusive destination: span.ByteWriteSpan): nil
+    self.value:writeDigest(destination)
+end
+
+function State.close(takes self): nil
+    -- Portable state owns no external resource.
+end
+
+local record Algorithm is digestprovider.Algorithm
     @readonly name: string
     @readonly digestsize: integer
+end
 
-    function create(self): provider.State
-        if self.name == "sha256" then
-            return State(value = streaming.sha256())
-        end
-        return State(value = words.create(self.name))
+function Algorithm.create(self): digestprovider.State
+    if self.name == "sha256" then
+        return State(value = streaming.sha256())
     end
+    return State(value = words.create(self.name))
 end
 
 const ALGORITHMS: {
-    [string]: provider.Algorithm
+    [string]: digestprovider.Algorithm
 } = {
     md5 = Algorithm(name = "md5", digestsize = 16),
     sha1 = Algorithm(name = "sha1", digestsize = 20),
@@ -68,7 +67,7 @@ const ALGORITHMS: {
     sha512 = Algorithm(name = "sha512", digestsize = 64),
 }
 
-export function lookup(name: string): provider.Algorithm?
+export function lookup(name: string): digestprovider.Algorithm?
     return ALGORITHMS[name]
 end
 
@@ -76,6 +75,6 @@ export function names(): {string}
     return {"md5", "sha1", "sha256", "sha512"}
 end
 
-export function hmacSha256(key: string): provider.State
+export function hmacSha256(key: string): digestprovider.State
     return State(value = streaming.hmac(key))
 end

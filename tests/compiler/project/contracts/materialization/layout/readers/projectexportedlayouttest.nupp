@@ -1,7 +1,8 @@
 -- An exported struct's layout is part of its module's interface: a body edit
 -- rechecks only its module, and a field layout edit rechecks the module that
 -- reads the layout.
-local test = require("assert")
+import assert
+
 local loader: any = require
 local fixture: any = loader("tests.helpers.projectfixture")
 local M = {}
@@ -19,7 +20,7 @@ return models
 -- What building `dir` checked and reused.
 local function build(dir: string): any
     local stats: any = {}
-    test.eq(fixture.project.build(dir, {stats = stats}), 0)
+    assert.eq(fixture.project.build(dir, {stats = stats}), 0)
 
     return stats
 end
@@ -46,15 +47,15 @@ return comptime do return types.sizeof(models.Wire) end
 
     local cold = build(dir)
     local runtime = fixture.compiledRuntimeSources(dir, {"main", "models"})
-    test.eq(cold.checkedModules, 2 + runtime, "the layout reader, declaration and runtime source check cold")
+    assert.eq(cold.checkedModules, 2 + runtime, "the layout reader, declaration and runtime source check cold")
 
     fixture.write(dir .. "/src/models.nupp", (MODEL:gsub("return 1", "return 2")))
     local body = build(dir)
-    test.eq(body.checkedModules, 1, "a body edit checks only its module")
-    test.eq(body.reusedModules, 1 + runtime, "the layout reader and runtime cut off at the interface")
+    assert.eq(body.checkedModules, 1, "a body edit checks only its module")
+    assert.eq(body.reusedModules, 1 + runtime, "the layout reader and runtime cut off at the interface")
 
     fixture.write(dir .. "/src/models.nupp", (MODEL:gsub("value: int32", "value: float64")))
-    test.eq(build(dir).checkedModules, 2, "a field layout edit rechecks its reader")
+    assert.eq(build(dir).checkedModules, 2, "a field layout edit rechecks its reader")
     fixture.remove(dir)
 end
 

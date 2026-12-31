@@ -16,18 +16,17 @@ to be matched, as `Point.saved` is the same.
 - A variable that had a constant value in the old version is made from it.
 - A saved claim that the new version doesn't read is released.
 ]]
-
-const graphs = require("nupp.core.ir.graph")
-const {type Immediates, type Label, type Signature} = require("nupp.core.ir.graph")
-const modules = require("nupp.core.ir.module")
-const operations = require("nupp.core.ir.operations")
-const points = require("nupp.core.ir.points")
-const {type Point} = require("nupp.core.ir.points")
-const seals = require("nupp.core.ir.seal")
-const view = require("nupp.core.ir.view")
+import nupp.core.ir.operations
+import nupp.core.ir.points
+import nupp.core.ir.view
+import nupp.core.ir.graph
+import nupp.core.ir.module
+import nupp.core.ir.seal
+import nupp.core.ir.graph.{Immediates, Label, Signature}
+import nupp.core.ir.points.{Point}
 
 local type Graph = view.View
-local type Types = modules.Types
+local type Types = module.Types
 
 --- What the variables hold at each point, by its operation, with values and operations
 --- as the sealed form numbers them. `Label.value` is -1 for a constant.
@@ -168,7 +167,7 @@ end
 local function entryOf(g: Graph, labels: Labels, point: Point, value: integer, known: {[string]: string}): Entry
     local all = g.module.types
     if value == points.CLOSURE then
-        return {names = {{name = RUNNING, which = 1, among = 1}}, type = "function", mode = graphs.REF, owner = -1}
+        return {names = {{name = RUNNING, which = 1, among = 1}}, type = "function", mode = graph.REF, owner = -1}
     end
     local filled: {string}? = nil
     local listed = point.filled[value]
@@ -222,9 +221,9 @@ local function givesOf(g: Graph, at: integer, known: {[string]: string}): string
 end
 
 --- The labels of `g`, a graph that is yet to be sealed, as `of` takes them.
-export function labelsOf(g: graphs.Graph): Labels
+export function labelsOf(g: graph.Graph): Labels
     local out: Labels = {}
-    local values = seals.numbered(g)
+    local values = seal.numbered(g)
     local place: integer = 0
     for block = 1, #g.firsts do
         for at = g.firsts[block], g.firsts[block] + g.counts[block] - 1 do
@@ -382,14 +381,14 @@ end
 local function settle(old: Frame, new: Frame, entries: {Source}): {integer}
     local given: {[integer]: boolean} = {}
     for index, source in ipairs(entries) do
-        if source.from > 0 and new.entries[index].mode == graphs.OWN then
-            source.claims = given[source.from] or old.entries[source.from].mode ~= graphs.OWN
+        if source.from > 0 and new.entries[index].mode == graph.OWN then
+            source.claims = given[source.from] or old.entries[source.from].mode ~= graph.OWN
             given[source.from] = true
         end
     end
     local released: {integer} = {}
     for index, entry in ipairs(old.entries) do
-        if entry.mode == graphs.OWN and not given[index] then
+        if entry.mode == graph.OWN and not given[index] then
             released[#released + 1] = index
         end
     end
@@ -401,10 +400,10 @@ end
 local function unowned(old: Frame, new: Frame, entries: {Source}): string?
     for index, entry in ipairs(new.entries) do
         local source = entries[index]
-        if entry.mode == graphs.REF and source.from > 0 then
+        if entry.mode == graph.REF and source.from > 0 then
             local before = old.entries[source.from]
             local owner = entry.owner > 0 and entries[entry.owner].from or entry.owner
-            local was = before.mode == graphs.OWN and source.from or before.owner
+            local was = before.mode == graph.OWN and source.from or before.owner
             if owner ~= was then
                 return shown(entry) .. " is borrowed from something else"
             end

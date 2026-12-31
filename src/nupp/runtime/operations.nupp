@@ -28,7 +28,9 @@ new instance's list never holds what the old one's did.
 --- wait of a library that says no more.
 export type PendingKind = "file" | "request" | "stream" | "atomic" | "wait"
 
---- One operation a drain found in flight.
+--- An operation in flight: a file's (`"file"`, as a child process's is), a
+--- network request (`"request"`), a network stream's next read (`"stream"`), an
+--- `atomic` section (`"atomic"`), or another library's wait (`"wait"`).
 ---
 --- @field operation what it does
 --- @field kind what it is

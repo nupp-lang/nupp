@@ -3,8 +3,9 @@
 -- `function File.close(takes self)` below `record File` is one of the type's functions
 -- as one in its block is: what it may say, what callers see and what runs are the
 -- same. The rules are specs/todo/language/methods.md's.
-local test = require("assert")
-local shelved = require("tests.helpers.shelved")
+import tests.helpers.shelved
+import assert
+
 local loader: any = require
 local parser: any = loader("nupp.compiler.syntax.parser")
 local program: any = loader("tests.program")
@@ -49,7 +50,7 @@ end
 
 local function runs(source: string): any
     local result: any = parser.parse(source, "test.nupp")
-    test.eq(#result.errors, 0, result.errors[1] and result.errors[1].message or "syntax")
+    assert.eq(#result.errors, 0, result.errors[1] and result.errors[1].message or "syntax")
     for _, diagnostic in ipairs(check.check(result, "test.nupp", env)) do
         if diagnostic.severity == "error" then
             error(("%s: %s\n%s"):format(diagnostic.code, diagnostic.message, source), 2)
@@ -70,13 +71,13 @@ local function refuses(source: string, code: string, text: string): nil
     for index, diagnostic in ipairs(found) do
         all[index] = diagnostic.code .. ": " .. diagnostic.message .. " " .. tostring(diagnostic.help)
     end
-    test.eq(#found, 1, "one error: " .. table.concat(all, "\n"))
-    test.eq(found[1].code, code, all[1])
-    test.truthy(all[1]:find(text, 1, true), all[1] .. "\nlacks " .. text)
+    assert.eq(#found, 1, "one error: " .. table.concat(all, "\n"))
+    assert.eq(found[1].code, code, all[1])
+    assert.truthy(all[1]:find(text, 1, true), all[1] .. "\nlacks " .. text)
 end
 
 function M.methodsAndStaticFunctionsRun(): nil
-    test.eq(
+    assert.eq(
         runs(
             [[
 local record File
@@ -131,7 +132,7 @@ return A
 end
 
 function M.genericTypesGiveTheirParameters(): nil
-    test.eq(
+    assert.eq(
         runs(
             [[
 local record Pool<T>
@@ -162,7 +163,7 @@ return sizes[1]
 end
 
 function M.nestedAndLocalTypesTakeMethods(): nil
-    test.eq(
+    assert.eq(
         runs(
             [[
 local record Outer
@@ -201,7 +202,7 @@ return Outer(name = "x"):wrap(4):twice() + inside(3)
 end
 
 function M.structsAndForeignStructsTakeMethods(): nil
-    test.eq(
+    assert.eq(
         runs(
             [[
 local struct Box
@@ -230,7 +231,7 @@ return Box(2.0, 3.0):area() + Pair(1, 2):sum()
 end
 
 function M.protocolMethodsInstall(): nil
-    test.eq(
+    assert.eq(
         runs(
             [[
 local protocol = require("nupp.protocol")
@@ -272,7 +273,7 @@ return tostring(a + b * 3) .. tostring(a < b) .. tostring(a >= b) .. tostring(2 
 end
 
 function M.constructorsAndOverloadsRun(): nil
-    test.eq(
+    assert.eq(
         runs(
             [[
 local closed = 0
@@ -325,8 +326,72 @@ return tostring(closed) .. Point():show() .. Point(3):show("t") .. Point():show(
     )
 end
 
+-- A constructor outside its type may assign its locals and parameters before it
+-- fills the fields: those are not the instance, so the fields still count as set.
+function M.aConstructorOutsideAssignsLocalsBeforeItsFields(): nil
+    assert.eq(
+        runs(
+            [[
+local record Pool
+    size: integer
+    label: string
+end
+function Pool.constructor(self, size: integer?, label: string)
+    local initial: integer = 0
+    if size ~= nil then
+        initial = size
+    end
+    label = label .. "!"
+    self.size = initial
+    self.label = label
+end
+local pool = Pool(3, "p")
+return pool.label .. tostring(pool.size)
+]]
+        ),
+        "p!3"
+    )
+    refuses(
+        [[
+local record Pool
+    size: integer
+    label: string
+end
+function Pool.constructor(self, size: integer)
+    local initial: integer = 0
+    initial = size
+    self.size = initial
+end
+return Pool
+]],
+        "NUPP2208",
+        "leaves label unset"
+    )
+end
+
+-- Inside a type, the type's own parameter is nearer than a type of the same name the
+-- file selects from a module, in a signature written outside the block too.
+function M.aTypeParameterIsNearerThanASelectedTypeOfItsName(): nil
+    local found = problems(
+        [[
+const {type Shelved} = require("tests.helpers.shelved")
+local record View<T, const Shelved: string = "packed">
+    count: integer
+end
+local record Chunks<T, const Shelved: string = "packed">
+    rows: View<T, Shelved>
+end
+function Chunks.pick(self, index: integer): View<T, Shelved>
+    return self.rows
+end
+return Chunks
+]]
+    )
+    assert.eq(#found, 0, found[1] and found[1].code .. ": " .. found[1].message or "")
+end
+
 function M.constructorIsNoOrdinaryName(): nil
-    test.truthy(
+    assert.truthy(
         #problems(
             [[
 local record File
@@ -364,7 +429,7 @@ end
 ]]
 
 function M.defaultsReachTypesAboveAndBelow(): nil
-    test.eq(
+    assert.eq(
         runs(
             READER
             .. [[
@@ -424,7 +489,7 @@ return file:all()
 end
 
 function M.defaultsReachStructs(): nil
-    test.eq(
+    assert.eq(
         runs(
             [[
 local interface Shape
@@ -463,13 +528,13 @@ return Above(3.0):scaled() + Below(3.0):scaled()
 end
 
 function M.defaultsReachAnotherModule(): nil
-    test.eq(Book(name = "Emma"):label(), "'Emma'")
-    test.eq(Slot(3):label(), "'row 3'")
-    test.eq(shelved.Shelved.width(), 12)
+    assert.eq(Book(name = "Emma"):label(), "'Emma'")
+    assert.eq(Slot(3):label(), "'row 3'")
+    assert.eq(shelved.Shelved.width(), 12)
 end
 
 function M.childReplacesAParentsDefault(): nil
-    test.eq(
+    assert.eq(
         runs(
             [[
 local interface Named
@@ -510,7 +575,7 @@ return R(n = 1):title()
 end
 
 function M.overloadedDefaultsMatchTheirSignature(): nil
-    test.eq(
+    assert.eq(
         runs(
             [[
 local interface Out
@@ -590,25 +655,41 @@ function M.aTypeTakesFunctionsOnlyWhereItIsDeclared(): nil
     )
 end
 
+-- A signature is published before the block's records have their fields. What
+-- was decided about a record then is not what is decided once it has them.
+function M.aSignatureOutsideNamesARecordUnderAnotherModulesBound(): nil
+    local found = problems(
+        "import tests.helpers.shelved\n\n"
+        .. "local record Book\n    @readonly name: string\nend\n\n"
+        .. "local record Desk\n    n: integer\nend\n\n"
+        .. "function Desk.put(self, rack: shelved.Rack<Book>): integer\n    return self.n\nend\n\n"
+        .. "return Desk\n"
+    )
+    assert.eq(#found, 0, found[1] and found[1].message or "a record with the bound's fields fits it")
+end
+
 -- What another file is checked again for is a signature, wherever it is written.
 function M.aSignatureOutsideIsPartOfItsTypesHeader(): nil
     local function signature(method: string): string
         local source = "export record R\n    n: integer\nend\n\n" .. method
         local parsed: any = parser.parse(source, "m.nupp")
-        test.eq(#parsed.errors, 0)
+        assert.eq(#parsed.errors, 0)
 
         return header.of("m.nupp", "m", parsed).declarations[1].signature
     end
 
     local first = signature("function R.get(self): integer\n    return 1\nend\n")
-    test.eq(signature("function R.get(self): integer\n    return 2\nend\n"), first)
-    test.truthy(signature("function R.get(self): number\n    return 1\nend\n") ~= first, "its result")
-    test.truthy(signature("function R.other(self): integer\n    return 1\nend\n") ~= first, "its name")
-    test.truthy(signature("@nosuspend\nfunction R.get(self): integer\n    return 1\nend\n") ~= first, "its annotation")
+    assert.eq(signature("function R.get(self): integer\n    return 2\nend\n"), first)
+    assert.truthy(signature("function R.get(self): number\n    return 1\nend\n") ~= first, "its result")
+    assert.truthy(signature("function R.other(self): integer\n    return 1\nend\n") ~= first, "its name")
+    assert.truthy(
+        signature("@nosuspend\nfunction R.get(self): integer\n    return 1\nend\n") ~= first,
+        "its annotation"
+    )
 end
 
 function M.theOlderFormsStillRun(): nil
-    test.eq(
+    assert.eq(
         runs(
             [[
 local record Old<T>

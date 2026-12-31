@@ -16,10 +16,12 @@ every function's header, constants, line table and instructions. Both carry
 their correspondence to the source as entries, read from the line table the
 lowering records for every instruction (nupp.compiler.vm.coreinspect).
 ]]
-
-local text = require("nupp.tools.lsp.text")
-local tree = require("nupp.tools.lsp.tree")
-local wire = require("nupp.tools.lsp.wire")
+import nupp.tools.lsp.text
+import nupp.tools.lsp.tree
+import nupp.tools.lsp.wire
+import nupp.compiler.fs
+import nupp.compiler.vm.coreinspect
+import nupp.tools.bytecodelisting
 
 local uriToPath = text.uriToPath
 local offsetAtPosition = text.offsetAtPosition
@@ -104,12 +106,7 @@ export function install(s: Session): Api
     --- thing that stays correct when a dependency changed under a session that
     --- has been open for a day.
     local function inspect(kind: string, doc: any, path: string): (any?, any?)
-        local ok, listing, refused = pcall(
-            require("nupp.compiler.vm.coreinspect").inspect,
-            s.currentRoot or ".",
-            path,
-            doc.text
-        )
+        local ok, listing, refused = pcall(coreinspect.inspect, s.currentRoot or ".", path, doc.text)
         if not ok then
             return nil, unavailable(kind, "not-lowered", tostring(listing))
         end
@@ -132,7 +129,7 @@ export function install(s: Session): Api
         end
         -- Laid out against the source, not beside it: the editor already has the
         -- file in the pane next to this one.
-        local rendered, mappings = require("nupp.tools.bytecodelisting").aligned(functions, doc.text)
+        local rendered, mappings = bytecodelisting.aligned(functions, doc.text)
         local entries = wire.array({})
         for _, mapping in ipairs(mappings) do
             entries[#entries + 1] = mapping
@@ -197,7 +194,6 @@ export function install(s: Session): Api
         local aotSymbol: string? = nil
         local aotSource: string? = nil
         if selected ~= nil and selected.body ~= nil and selected.body.gpuKernel == true then
-            local fs = require("nupp.compiler.fs")
             local path = uriToPath(uri as string)
             local root = fs.absolute(s.useRoot(path))
             local absolute = fs.absolute(path)
@@ -225,7 +221,6 @@ export function install(s: Session): Api
 
     -- Whether every other open document says what its file on disk says.
     local function othersSaved(uri: any): boolean
-        local fs = require("nupp.compiler.fs")
         for other, open in pairs(s.documents) do
             if other ~= uri and fs.readFile(uriToPath(other)) ~= open.text then
                 return false

@@ -11,10 +11,9 @@ A name counts wherever it is spelled, in code or in a string, whatever it means
 there. That is wider than what is read and never narrower. A module used as a
 value, handed on or walked, is read whole.
 ]]
-
-local interfacehash = require("nupp.compiler.project.interfacehash")
-local query = require("nupp.compiler.project.query")
-local carried = require("nupp.compiler.project.carried")
+import nupp.compiler.project.interfacehash
+import nupp.compiler.project.query
+import nupp.compiler.project.carried
 
 --- The answers about the project a check's record keeps with a fingerprint of each.
 export const PROJECT_QUERY: {

@@ -9,13 +9,12 @@ They make the same pieces: tokens placed where the written code stands, names,
 argument lists, and a call wrapped in a library function that adjusts what it
 answers.
 ]]
-
-local metatable = require("nupp.internal.metatable")
-local lexer = require("nupp.compiler.syntax.lexer")
-local cst = require("nupp.compiler.syntax.cst")
-local state = require("nupp.compiler.check.state")
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
-local S = require("nupp.compiler.check.syntaxreads")
+import nupp.internal.metatable
+import nupp.compiler.syntax.lexer
+import nupp.compiler.syntax.cst
+import nupp.compiler.check.state
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.check.syntaxreads
 
 local type View = syntaxview.View
 
@@ -26,7 +25,7 @@ export function firstToken(view: View?, node: any): any
     if isToken(node) then
         return node
     end
-    for _, child in ipairs(S.items(view, node)) do
+    for _, child in ipairs(syntaxreads.items(view, node)) do
         local found = firstToken(view, child)
         if found then
             return found
@@ -101,7 +100,7 @@ end
 --- The global a name resolves to, when it is not shadowed.
 export function globalNamed(c: state.Checker, node: any): string?
     local view = c.view
-    local token = node and S.kind(view, node) == "name" and S.field(view, node, "token") or nil
+    local token = node and syntaxreads.kind(view, node) == "name" and syntaxreads.field(view, node, "token") or nil
     if not token then
         return nil
     end

@@ -1,4 +1,4 @@
-local book = require("book")
+import book
 
 local people = book.open()
 local expected: {[string]: string} = {}

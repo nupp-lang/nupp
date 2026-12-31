@@ -12,12 +12,11 @@ missing tokens, and parsing continues to the end of the file.
 
 The grammar is `docs/grammar.abnf`, whose level 0 is the untyped LuaJIT 3.0 base.
 ]]
-
-local lexer = require("nupp.compiler.syntax.lexer")
-local cst = require("nupp.compiler.syntax.cst")
-local fileDirectives = require("nupp.compiler.syntax.filedirectives")
-local diagnostic = require("nupp.compiler.diagnostic")
-local outsidemembers = require("nupp.compiler.syntax.outsidemembers")
+import nupp.compiler.syntax.lexer
+import nupp.compiler.syntax.cst
+import nupp.compiler.diagnostic
+import nupp.compiler.syntax.outsidemembers
+import nupp.compiler.syntax.filedirectives
 
 --- A token, as the lexer produced it or the parser inserted it.
 local type Token = lexer.Token
@@ -4221,7 +4220,7 @@ export function parse(source: string, filename: string?): ParseResult
             and tokens[i + 2]
             and tokens[i + 2].kind == "name" do
             local name = tokens[i + 2].text
-            local directive = fileDirectives[name]
+            local directive = filedirectives[name]
             if directive == nil then
                 break
             end

@@ -42,8 +42,14 @@ GATE_RUST_STD_SHA256_X86_64_UNKNOWN_LINUX_GNU=27c6ff8ce7d6a968dc98c74e0c214a92a1
 
 # The load generator: wrk2, an open-loop HTTP generator that records
 # HdrHistogram output corrected for coordinated omission. It is built from
-# source against the LuaJIT scripts/toolchain pins and the OpenSSL
+# source against the LuaJIT pinned below and the OpenSSL
 # scripts/native-libraries pins, with bench/gates/wrk2.patch applied.
 GATE_WRK2_REV=44a94c17d8e6a0bac8559b53da76848e430cb7a7
 GATE_WRK2_URL='https://github.com/giltene/wrk2/archive/44a94c17d8e6a0bac8559b53da76848e430cb7a7.tar.gz'
 GATE_WRK2_SHA256=40fb577303ae83bfc211855880696b6e14daf1eaea2a684fe8cf2252c735b47e
+
+# LuaJIT v2.1, at 2.1.1785763465: the interpreter wrk2 embeds for its request
+# scripts. Only the load generator uses it.
+GATE_LUAJIT_REV=1edc3e52b67eaf6ce5f809be8e17d6862594b8bc
+GATE_LUAJIT_URL='https://github.com/LuaJIT/LuaJIT/archive/1edc3e52b67eaf6ce5f809be8e17d6862594b8bc.tar.gz'
+GATE_LUAJIT_SHA256=85497ea149d136afbe2d7ef222e08849248e52cecc6dc8deefd8588e551e4e00

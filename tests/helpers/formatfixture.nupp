@@ -1,5 +1,7 @@
+import assert
+
 local loader: any = require
-export const testAssert: any = require("assert")
+export const testAssert: any = assert
 export const fmt: any = loader("nupp.tools.fmt")
 export const formatter: any = fmt.new()
 export const lexer: any = loader("nupp.compiler.syntax.lexer")

@@ -1,7 +1,7 @@
 -- Reading a failure's report and showing what is in it (nupp.tools.debug.report, view
 -- and paths), over reports written by hand.
-local test = require("assert")
-local written = require("tests.helpers.failurereports")
+import assert
+import tests.helpers.failurereports
 
 local loader: any = require
 local paths: any = loader("nupp.tools.debug.paths")
@@ -13,8 +13,8 @@ local M = {}
 const LIMITS = {depth = 2, entries = 64, text = 4096}
 
 local function read(): any
-    local report, problem = reports.decode(written.sample())
-    test(report ~= nil, problem)
+    local report, problem = reports.decode(failurereports.sample())
+    assert(report ~= nil, problem)
 
     return report
 end
@@ -36,12 +36,12 @@ end
 
 function M.readsFramesVariablesAndObjects(): nil
     local report = read()
-    test.eq(#report.frames, 2)
-    test.eq(report.frames[1].name, "score")
-    test.eq(report.frames[1].path, "score.nupp")
-    test.eq(report.frames[1].line, 3)
-    test.eq(report.frames[2].variables[1].value.value, -4)
-    test.eq(view.show(report, report.error, "values", LIMITS).text, "score is negative")
+    assert.eq(#report.frames, 2)
+    assert.eq(report.frames[1].name, "score")
+    assert.eq(report.frames[1].path, "score.nupp")
+    assert.eq(report.frames[1].line, 3)
+    assert.eq(report.frames[2].variables[1].value.value, -4)
+    assert.eq(view.show(report, report.error, "values", LIMITS).text, "score is negative")
 end
 
 function M.everyNumberComesBackAsItWas(): nil
@@ -49,79 +49,79 @@ function M.everyNumberComesBackAsItWas(): nil
         {number, integer}
     } = {{1.5, 0x3ff8000000000000}, {-0.1, 0xbfb999999999999a}, {5e-324, 1}, {1e308, 0x7fe1ccf385ebc8a0}}
     for _, case in ipairs(cases) do
-        local report = reports.decode(written.report({state = 5, word = case[2]}, 0, {}))
-        test.eq(report.error.value, case[1])
-        test.eq(tonumber(view.show(report, report.error, "values", LIMITS).value), case[1])
+        local report = reports.decode(failurereports.report({state = 5, word = case[2]}, 0, {}))
+        assert.eq(report.error.value, case[1])
+        assert.eq(tonumber(view.show(report, report.error, "values", LIMITS).value), case[1])
     end
     for _, value in ipairs({0, 1, -1, 140737488355327, -140737488355328}) do
-        local report = reports.decode(written.report(written.integer_(value as integer), 0, {}))
-        test.eq(report.error.value, value)
+        local report = reports.decode(failurereports.report(failurereports.integer_(value as integer), 0, {}))
+        assert.eq(report.error.value, value)
     end
 end
 
 function M.aPathGoesThroughFieldsIndexesAndKeys(): nil
     local report = read()
-    test.eq(at(report, "state.score").value, "-4")
-    test.eq(at(report, "state.items[3]").value, "30")
-    test.eq(at(report, "state.names[\"high score\"]").text, "score is negative")
-    test.eq(at(report, "state.names['high score']").text, "score is negative")
-    test.eq(at(report, "state.names[-7]").value, "nil")
-    test.eq(at(report, "label").text, "fixed")
+    assert.eq(at(report, "state.score").value, "-4")
+    assert.eq(at(report, "state.items[3]").value, "30")
+    assert.eq(at(report, "state.names[\"high score\"]").text, "score is negative")
+    assert.eq(at(report, "state.names['high score']").text, "score is negative")
+    assert.eq(at(report, "state.names[-7]").value, "nil")
+    assert.eq(at(report, "label").text, "fixed")
 end
 
 function M.aPathSaysTheFirstPartThatIsNotThere(): nil
     local report = read()
     local _, missing = at(report, "state.scores.left")
-    test.eq(missing, "no state.scores: state has no such key")
+    assert.eq(missing, "no state.scores: state has no such key")
     local _, scalar = at(report, "state.score.left")
-    test.eq(scalar, "no state.score.left: state.score is a integer and holds nothing")
+    assert.eq(scalar, "no state.score.left: state.score is a integer and holds nothing")
     local _, cut = at(report, "state.items[65]")
-    test.contains(cut, "among the 64 of its 1000000 entries the report kept")
+    assert.contains(cut, "among the 64 of its 1000000 entries the report kept")
     local _, secret = at(report, "state.password.length")
-    test.contains(secret, "state.password is withheld")
+    assert.contains(secret, "state.password is withheld")
     for _, bad in ipairs({"", "1", "state.", "state[", "state[x]", "state[\"a]", "state score"}) do
-        test(paths.parse(bad) == nil, "`" .. bad .. "` is no path")
+        assert(paths.parse(bad) == nil, "`" .. bad .. "` is no path")
     end
 end
 
 function M.whatIsMissingSaysWhy(): nil
     local report = read()
-    test.eq(at(report, "gone").missing, "unavailable")
-    test.eq(at(report, "state.password").missing, "withheld")
-    test.eq(at(report, "state.lost").missing, "left out")
+    assert.eq(at(report, "gone").missing, "unavailable")
+    assert.eq(at(report, "state.password").missing, "withheld")
+    assert.eq(at(report, "state.lost").missing, "left out")
 end
 
 -- A variable that nothing reads again says so, in an answer and in what a person reads.
 function M.anUnkeptValueSaysWhy(): nil
     local report = read()
     local shown = at(report, "gone")
-    test.contains(shown.note, "nothing reads it after this line")
-    test.contains(view.line(shown), "<unavailable: not kept")
-    test.eq(at(report, "state.password").note, nil)
+    assert.contains(shown.note, "nothing reads it after this line")
+    assert.contains(view.line(shown), "<unavailable: not kept")
+    assert.eq(at(report, "state.password").note, nil)
     local _, stopped = at(report, "gone.length")
-    test.contains(stopped, "gone was not kept")
+    assert.contains(stopped, "gone was not kept")
 end
 
 function M.aBuiltInFunctionHasNoPlace(): nil
-    test.eq(view.called("error", ""), "error")
-    test.eq(view.called("<function>#5", ""), "(built-in)")
-    test.eq(view.called("<function>#5", "main.nupp"), "<function>#5", "the program's own keeps its key")
-    test.eq(view.place("", 0), nil)
-    test.eq(view.place("@main.nupp", 3), "main.nupp:3")
+    assert.eq(view.called("error", ""), "error")
+    assert.eq(view.called("<function>#5", ""), "(built-in)")
+    assert.eq(view.called("<function>#5", "main.nupp"), "<function>#5", "the program's own keeps its key")
+    assert.eq(view.place("", 0), nil)
+    assert.eq(view.place("@main.nupp", 3), "main.nupp:3")
 end
 
 function M.aCollectionIsShownAPageAtATime(): nil
     local report = read()
     local page = {depth = 1, entries = 4, text = 64}
     local first = at(report, "state.items", page)
-    test.eq(#first.items, 4)
-    test.eq(first.items[4].key, "[4]")
-    test.eq(first.more.after, 4)
-    test.eq(first.more.left, 999996)
+    assert.eq(#first.items, 4)
+    assert.eq(first.items[4].key, "[4]")
+    assert.eq(first.more.after, 4)
+    assert.eq(first.more.left, 999996)
     local last = at(report, "state.items", page, 60)
-    test.eq(last.items[1].key, "[61]")
-    test.eq(last.more.after, nil, "the report has no more to ask for")
-    test.eq(last.more.lost, 999936)
+    assert.eq(last.items[1].key, "[61]")
+    assert.eq(last.more.after, nil, "the report has no more to ask for")
+    assert.eq(last.more.lost, 999936)
 end
 
 -- An object that holds itself is shown as deep as was asked, and no deeper.
@@ -130,27 +130,27 @@ function M.aCycleEnds(): nil
     for _ = 1, 3 do
         shown = shown.items[3].value
     end
-    test.eq(shown.items, nil)
-    test.eq(shown.size, 3)
+    assert.eq(shown.items, nil)
+    assert.eq(shown.size, 3)
 end
 
 function M.structureShowsNoValue(): nil
     local report = read()
     local shown = at(report, "state", LIMITS, nil, "structure")
-    test.eq(shown.type, "State")
-    test.eq(shown.items[1].key, "score", "a class's fields are in its source")
-    test.eq(shown.items[1].value.type, "integer")
-    test.eq(shown.items[1].value.value, nil)
-    test.eq(shown.items[3].value.items, nil, "a map's keys are data")
+    assert.eq(shown.type, "State")
+    assert.eq(shown.items[1].key, "score", "a class's fields are in its source")
+    assert.eq(shown.items[1].value.type, "integer")
+    assert.eq(shown.items[1].value.value, nil)
+    assert.eq(shown.items[3].value.items, nil, "a map's keys are data")
     local encoded = loader("nupp.tools.cli.report").encode(shown)
-    test(not encoded:find("high score", 1, true) and not encoded:find("-4", 1, true), encoded)
+    assert(not encoded:find("high score", 1, true) and not encoded:find("-4", 1, true), encoded)
 end
 
 function M.aDamagedReportIsRefused(): nil
-    local whole = written.sample()
+    local whole = failurereports.sample()
     for size = 0, #whole - 1, 8 do
         local report, problem = reports.decode(whole:sub(1, size))
-        test(report == nil and type(problem) == "string", "a report cut to " .. tostring(size))
+        assert(report == nil and type(problem) == "string", "a report cut to " .. tostring(size))
     end
     -- A small generator, so a failure repeats.
     local seed: integer = 20261226
@@ -168,8 +168,8 @@ function M.aDamagedReportIsRefused(): nil
             bytes = bytes:sub(1, place) .. string.char(pick(256)) .. bytes:sub(place + 2)
         end
         local ok, report, problem = pcall(reports.decode, bytes)
-        test(ok, report)
-        test(report ~= nil or type(problem) == "string")
+        assert(ok, report)
+        assert(report ~= nil or type(problem) == "string")
         -- One that reads is shown without an error too, whatever it says.
         if report ~= nil then
             view.show(report, report.error, "values", LIMITS)

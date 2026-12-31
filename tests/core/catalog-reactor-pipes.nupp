@@ -3,13 +3,14 @@
 -- tasks at their deadlines, a parked read is cancelled without taking what
 -- arrives after it, many operations wait at once, and a collection runs
 -- while they do. Each check is a bit of the score.
-const reactor = require("nupp.runtime.reactor")
-const files = require("nupp.runtime.files")
+import nupp.runtime.reactor
+import nupp.runtime.files
+import nupp.core.catalogtasksreactor
+import nupp.core.catalogreactorstale
+import nupp.core.catalogreactordriver
+
 -- Run the production scheduler checks before the test driver installs its
 -- own parker. All three sets still run in every bridge and GC mode.
-const tasks = require("nupp.core.catalogtasksreactor")
-const lifetime = require("nupp.core.catalogreactorstale")
-const driver = require("nupp.core.catalogreactordriver")
 
 local score = 0
 local bit = 1
@@ -26,20 +27,20 @@ do
     local reader, writer = reactor.pipe()
     check(reader >= 0 and writer >= 0 and reactor.pollable(reader) and reactor.pollable(writer))
     local log: {string} = {}
-    driver.spawn(function(): nil
+    catalogreactordriver.spawn(function(): nil
         log[#log + 1] = "read"
         local got = files.read(reader, 64)
         log[#log + 1] = "got " .. got.text
     end)
-    driver.spawn(function(): nil
+    catalogreactordriver.spawn(function(): nil
         log[#log + 1] = "sleep"
-        driver.sleep(20)
+        catalogreactordriver.sleep(20)
         log[#log + 1] = "write"
         local wrote = files.write(writer, "hello", 1)
         log[#log + 1] = "wrote " .. tostring(wrote.value)
     end)
     local began = os.monotonic()
-    driver.run()
+    catalogreactordriver.run()
     check(#log == 5 and log[1] == "read" and log[2] == "sleep" and log[3] == "write")
     check(
         log[4] ~= log[5]
@@ -52,10 +53,10 @@ do
     files.close(writer)
     check(not reactor.pollable(writer))
     local ended = ""
-    driver.spawn(function(): nil
+    catalogreactordriver.spawn(function(): nil
         ended = files.read(reader, 8).text
     end)
-    driver.run()
+    catalogreactordriver.run()
     check(ended == "")
     files.close(reader)
 end
@@ -64,12 +65,12 @@ end
 do
     local order: {integer} = {}
     for _, millis in ipairs({30, 10, 20}) do
-        driver.spawn(function(): nil
-            driver.sleep(millis)
+        catalogreactordriver.spawn(function(): nil
+            catalogreactordriver.sleep(millis)
             order[#order + 1] = millis
         end)
     end
-    driver.run()
+    catalogreactordriver.run()
     check(#order == 3 and order[1] == 10 and order[2] == 20 and order[3] == 30)
 end
 
@@ -78,15 +79,15 @@ end
 do
     local reader, writer = reactor.pipe()
     local outcome = ""
-    local victim = driver.spawn(function(): nil
+    local victim = catalogreactordriver.spawn(function(): nil
         local ok, problem = pcall(files.read, reader, 16)
         outcome = ok and "read" or tostring(problem)
     end)
-    driver.spawn(function(): nil
-        driver.sleep(10)
-        driver.cancel(victim)
+    catalogreactordriver.spawn(function(): nil
+        catalogreactordriver.sleep(10)
+        catalogreactordriver.cancel(victim)
     end)
-    driver.run()
+    catalogreactordriver.run()
     check(outcome == "cancelled" and reactor.pending() == 0)
     -- Outside any task, a wait drives the reactor where it stands.
     check(files.write(writer, "kept", 1).value == 4)
@@ -153,13 +154,13 @@ do
         local reader, writer = reactor.pipe()
         readers[index] = reader
         writers[index] = writer
-        driver.spawn(function(): nil
+        catalogreactordriver.spawn(function(): nil
             got[index] = files.read(reader, 32).text
         end)
     end
     local collected = false
-    driver.spawn(function(): nil
-        driver.sleep(5)
+    catalogreactordriver.spawn(function(): nil
+        catalogreactordriver.sleep(5)
         collected = reactor.pending() == count
         collectgarbage()
         collectgarbage()
@@ -167,7 +168,7 @@ do
             files.write(writers[index], "pipe " .. tostring(index), 1)
         end
     end)
-    driver.run()
+    catalogreactordriver.run()
     local all = true
     for index = 1, count do
         all = all and got[index] == "pipe " .. tostring(index)
@@ -184,7 +185,7 @@ do
     local chunk = string.rep("0123456789abcdef", 1024)
     local total: integer = 0
     local sent: integer = 0
-    driver.spawn(function(): nil
+    catalogreactordriver.spawn(function(): nil
         local text = string.rep(chunk, 16)
         local at: integer = 1
         while at <= #text do
@@ -195,7 +196,7 @@ do
         files.close(writer)
     end)
     local same = true
-    driver.spawn(function(): nil
+    catalogreactordriver.spawn(function(): nil
         while true do
             local got = files.read(reader, 4096)
             if got.text == "" then
@@ -206,9 +207,9 @@ do
             total = total + #got.text
         end
     end)
-    driver.run()
+    catalogreactordriver.run()
     check(sent == 16 * #chunk and total == sent and same)
     files.close(reader)
 end
 
-export const result = score | (tasks.result << 19) | (lifetime.result << 24)
+export const result = score | (catalogtasksreactor.result << 19) | (catalogreactorstale.result << 24)

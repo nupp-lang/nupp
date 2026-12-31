@@ -23,10 +23,11 @@
 --
 -- Set NUPP_RANDOM_SEED to start at a seed alone, and NUPP_RANDOM_PROGRAMS to
 -- explore for longer. A failure is shrunk and printed as a corpus file.
+import tests.compiler.checks.budget
+import tests.compiler.checks.random.numbers
+import tests.compiler.checks.random.programs
+
 local loader: any = require
-local budget = require("tests.compiler.checks.budget")
-local numbers = require("tests.compiler.checks.random.numbers")
-local programs = require("tests.compiler.checks.random.programs")
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
 local bytecode: any = loader("nupp.compiler.vm.corebytecode")

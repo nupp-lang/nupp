@@ -4,7 +4,7 @@
 -- by a raised error; and the errors SQLite and misuse raise. The provider's
 -- count of open handles shows that everything opened was let go. Each check
 -- is a bit of the score.
-const provider = require("nupp.runtime.provider.nativesqlite")
+import nupp.runtime.provider.nativesqlite
 
 local score = 0
 local bit = 1
@@ -29,7 +29,7 @@ check(sqlite.version() == "3.54.1")
 
 do
     local db = sqlite.open(":memory:")
-    check(provider.openhandles() == 1)
+    check(nativesqlite.openhandles() == 1)
 
     -- Several statements at once, and one with its parameters.
     db:exec(
@@ -49,20 +49,20 @@ do
         titles[#titles + 1] = tostring(row.title)
     end
     check(#titles == 2 and titles[1] == "Severance" and titles[2] == "Andor")
-    check(provider.openhandles() == 1)
+    check(nativesqlite.openhandles() == 1)
 
     -- A loop left by break, and one left by a raised error, still finalize.
     for row in db:rows("select title from shows order by id") do
         check(row.title == "Severance")
         break
     end
-    check(provider.openhandles() == 1)
+    check(nativesqlite.openhandles() == 1)
     local problem = raised(function(): nil
         for _ in db:rows("select title from shows") do
             error("stop")
         end
     end)
-    check(tostring(problem):find("stop", 1, true) ~= nil and provider.openhandles() == 1)
+    check(tostring(problem):find("stop", 1, true) ~= nil and nativesqlite.openhandles() == 1)
 
     -- first answers a row or nil.
     local andor = db:first("select title, rating, art from shows where id = ?", 2)
@@ -93,7 +93,7 @@ do
         local _ = db:run("select ?", {} as any)
     end)
     check(type(refused) == "string" and tostring(refused):find("cannot bind a table", 1, true) ~= nil)
-    check(provider.openhandles() == 1)
+    check(nativesqlite.openhandles() == 1)
 
     -- A prepared statement: bound by index and name, stepped, read, reset.
     do
@@ -112,9 +112,9 @@ do
         statement:reset()
         statement:clearbindings()
         check(statement:step() and statement:column(1) == nil and statement:columntype(1) == "null")
-        check(provider.openhandles() == 2)
+        check(nativesqlite.openhandles() == 2)
     end
-    check(provider.openhandles() == 1)
+    check(nativesqlite.openhandles() == 1)
 
     -- SQLite's failures carry its diagnosis.
     local unique = raised(function(): nil
@@ -147,10 +147,10 @@ do
         local _ = db:first("select 1 as a, 2 as a")
     end)
     check(tostring(twice):find("give one another name with AS", 1, true) ~= nil)
-    check(provider.openhandles() == 1)
+    check(nativesqlite.openhandles() == 1)
 end
 
 -- The connection closed at the end of its scope.
-check(provider.openhandles() == 0)
+check(nativesqlite.openhandles() == 0)
 
 export const result = score

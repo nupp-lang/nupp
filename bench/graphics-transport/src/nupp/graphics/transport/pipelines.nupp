@@ -1,8 +1,7 @@
 @!internal
-
-local memory = require("nupp.runtime.provider.wgpumemory")
-local resources = require("nupp.graphics.transport.resources")
-local json = require("nupp.codec.json.provider")
+import nupp.graphics.transport.resources
+import nupp.runtime.provider.wgpumemory
+import nupp.codec.json.provider
 
 local value = resources.value
 local named = resources.named
@@ -17,7 +16,7 @@ end
 
 local function bindLayout(registry: resources.Registry, action: any): nil
     local id, source = action[1], action[2]
-    local entries = carray(memory.BindGroupLayoutEntry, #source.entries)
+    local entries = carray(wgpumemory.BindGroupLayoutEntry, #source.entries)
     for i, input in ipairs(source.entries) do
         local entry = @unsafe entries[i - 1]
         entry.binding = input.binding
@@ -58,23 +57,23 @@ local function bindLayout(registry: resources.Registry, action: any): nil
             error("unsupported GPU binding layout")
         end
     end
-    local desc: memory.BindGroupLayoutDescriptor = memory.new("WGPUBindGroupLayoutDescriptor")
-    desc.label = memory.view(value(source.label))
+    local desc: wgpumemory.BindGroupLayoutDescriptor = wgpumemory.new("WGPUBindGroupLayoutDescriptor")
+    desc.label = wgpumemory.view(value(source.label))
     desc.entryCount = #source.entries
-    desc.entries = memory.raw(entries)
+    desc.entries = wgpumemory.raw(entries)
     retain(
         registry,
         id,
         "bind group layout",
         registry.lib.wgpuDeviceCreateBindGroupLayout(registry.device, desc),
         registry.lib.wgpuBindGroupLayoutRelease,
-        json.encode(source)
+        provider.encode(source)
     )
 end
 
 local function bindGroup(registry: resources.Registry, action: any): nil
     local id, source = action[1], action[2]
-    local entries = carray(memory.BindGroupEntry, #source.entries)
+    local entries = carray(wgpumemory.BindGroupEntry, #source.entries)
     for i, input in ipairs(source.entries) do
         local entry = @unsafe entries[i - 1]
         entry.binding = input.binding
@@ -91,11 +90,11 @@ local function bindGroup(registry: resources.Registry, action: any): nil
             error("unsupported GPU bind group resource")
         end
     end
-    local desc: memory.BindGroupDescriptor = memory.new("WGPUBindGroupDescriptor")
-    desc.label = memory.view(value(source.label))
+    local desc: wgpumemory.BindGroupDescriptor = wgpumemory.new("WGPUBindGroupDescriptor")
+    desc.label = wgpumemory.view(value(source.label))
     desc.layout = handle(registry, source.layout, "bind group layout")
     desc.entryCount = #source.entries
-    desc.entries = memory.raw(entries)
+    desc.entries = wgpumemory.raw(entries)
     retain(
         registry,
         id,
@@ -108,14 +107,14 @@ end
 local function pipelineLayout(registry: resources.Registry, action: any): nil
     local id, source = action[1], action[2]
     local count = #source.bind_group_layouts
-    local layouts = memory.new("WGPUBindGroupLayout[?]", count)
+    local layouts = wgpumemory.new("WGPUBindGroupLayout[?]", count)
     for i, ref in ipairs(source.bind_group_layouts) do
         layouts[i - 1] = optional(registry, ref, "bind group layout")
     end
-    local desc: memory.PipelineLayoutDescriptor = memory.new("WGPUPipelineLayoutDescriptor")
-    desc.label = memory.view(value(source.label))
+    local desc: wgpumemory.PipelineLayoutDescriptor = wgpumemory.new("WGPUPipelineLayoutDescriptor")
+    desc.label = wgpumemory.view(value(source.label))
     desc.bindGroupLayoutCount = count
-    desc.bindGroupLayouts = memory.raw(layouts)
+    desc.bindGroupLayouts = wgpumemory.raw(layouts)
     retain(
         registry,
         id,
@@ -127,12 +126,12 @@ end
 
 local function computePipeline(registry: resources.Registry, action: any): nil
     local source = action.desc
-    local desc: memory.ComputePipelineDescriptor = memory.new("WGPUComputePipelineDescriptor")
-    desc.label = memory.view(value(source.label))
+    local desc: wgpumemory.ComputePipelineDescriptor = wgpumemory.new("WGPUComputePipelineDescriptor")
+    desc.label = wgpumemory.view(value(source.label))
     desc.layout = optional(registry, source.layout, "pipeline layout")
     stage(source.stage)
     desc.compute.module = handle(registry, source.stage.module, "shader")
-    desc.compute.entryPoint = memory.view(value(source.stage.entry_point))
+    desc.compute.entryPoint = wgpumemory.view(value(source.stage.entry_point))
     retain(
         registry,
         action.id,
@@ -146,12 +145,12 @@ local function vertexBuffers(source: {any}): any
     if #source == 0 then
         return nil
     end
-    local buffers = carray(memory.VertexBufferLayout, #source)
+    local buffers = carray(wgpumemory.VertexBufferLayout, #source)
     for i, input in ipairs(source) do
         local layout = @unsafe buffers[i - 1]
         layout.arrayStride = input.arrayStride
         layout.stepMode = named("vertex step", input.stepMode)
-        local attributes = carray(memory.VertexAttribute, #input.attributes)
+        local attributes = carray(wgpumemory.VertexAttribute, #input.attributes)
         for j, inputAttr in ipairs(input.attributes) do
             local attribute = @unsafe attributes[j - 1]
             attribute.format = named("vertex format", inputAttr.format)
@@ -159,7 +158,7 @@ local function vertexBuffers(source: {any}): any
             attribute.shaderLocation = inputAttr.shaderLocation
         end
         layout.attributeCount = #input.attributes
-        layout.attributes = memory.raw(attributes)
+        layout.attributes = wgpumemory.raw(attributes)
     end
 
     return buffers
@@ -169,7 +168,7 @@ local function blend(source: any): any
     if value(source) == nil then
         return nil
     end
-    local result: memory.BlendState = memory.new("WGPUBlendState")
+    local result: wgpumemory.BlendState = wgpumemory.new("WGPUBlendState")
     result.color.operation = named("blend operation", source.color.operation)
     result.color.srcFactor = named("blend factor", source.color.srcFactor)
     result.color.dstFactor = named("blend factor", source.color.dstFactor)
@@ -184,25 +183,25 @@ local function fragment(registry: resources.Registry, source: any): any
     if value(source) == nil then
         return nil
     end
-    local desc: memory.FragmentState = memory.new("WGPUFragmentState")
+    local desc: wgpumemory.FragmentState = wgpumemory.new("WGPUFragmentState")
     stage(source.stage)
     desc.module = handle(registry, source.stage.module, "shader")
-    desc.entryPoint = memory.view(value(source.stage.entry_point))
-    local targets = carray(memory.ColorTargetState, #source.targets)
+    desc.entryPoint = wgpumemory.view(value(source.stage.entry_point))
+    local targets = carray(wgpumemory.ColorTargetState, #source.targets)
     for i, input in ipairs(source.targets) do
         local target = @unsafe targets[i - 1]
         target.format = named("texture format", input.format)
-        target.blend = memory.raw(blend(input.blend))
+        target.blend = wgpumemory.raw(blend(input.blend))
         target.writeMask = input.writeMask
     end
     desc.targetCount = #source.targets
-    desc.targets = memory.raw(targets)
+    desc.targets = wgpumemory.raw(targets)
 
     return desc
 end
 
-local function stencil(input: any): memory.StencilFaceState
-    local face: memory.StencilFaceState = memory.new("WGPUStencilFaceState")
+local function stencil(input: any): wgpumemory.StencilFaceState
+    local face: wgpumemory.StencilFaceState = wgpumemory.new("WGPUStencilFaceState")
     face.compare = named("compare", input.compare)
     face.failOp = named("stencil op", input.failOp)
     face.depthFailOp = named("stencil op", input.depthFailOp)
@@ -215,7 +214,7 @@ local function depth(source: any): any
     if value(source) == nil then
         return nil
     end
-    local desc: memory.DepthStencilState = memory.new("WGPUDepthStencilState")
+    local desc: wgpumemory.DepthStencilState = wgpumemory.new("WGPUDepthStencilState")
     desc.format = named("texture format", source.format)
     desc.depthWriteEnabled = named("optional bool", source.depth_write_enabled and "yes" or "no")
     desc.depthCompare = named("compare", source.depth_compare)
@@ -232,15 +231,15 @@ end
 
 local function renderPipeline(registry: resources.Registry, action: any): nil
     local source = action.desc
-    local desc: memory.RenderPipelineDescriptor = memory.new("WGPURenderPipelineDescriptor")
-    desc.label = memory.view(value(source.label))
+    local desc: wgpumemory.RenderPipelineDescriptor = wgpumemory.new("WGPURenderPipelineDescriptor")
+    desc.label = wgpumemory.view(value(source.label))
     desc.layout = optional(registry, source.layout, "pipeline layout")
     local vertex = assert(source.vertex.Vertex, "GPU mesh pipelines are outside the fixture format")
     stage(vertex.stage)
     desc.vertex.module = handle(registry, vertex.stage.module, "shader")
-    desc.vertex.entryPoint = memory.view(value(vertex.stage.entry_point))
+    desc.vertex.entryPoint = wgpumemory.view(value(vertex.stage.entry_point))
     desc.vertex.bufferCount = #vertex.buffers
-    desc.vertex.buffers = memory.raw(vertexBuffers(vertex.buffers))
+    desc.vertex.buffers = wgpumemory.raw(vertexBuffers(vertex.buffers))
     local primitive = source.primitive
     if value(primitive) ~= nil then
         assert(primitive.polygonMode == "fill" and not primitive.conservative, "unsupported GPU primitive raster mode")
@@ -252,13 +251,13 @@ local function renderPipeline(registry: resources.Registry, action: any): nil
         desc.primitive.topology = named("primitive topology", "triangle-list")
         desc.primitive.frontFace = named("front face", "ccw")
     end
-    desc.depthStencil = memory.raw(depth(source.depth_stencil))
+    desc.depthStencil = wgpumemory.raw(depth(source.depth_stencil))
     desc.multisample.count = value(source.multisample) == nil and 1 or source.multisample.count
     desc.multisample.mask = value(source.multisample) == nil and 4294967295
         or math.min(source.multisample.mask, 4294967295)
     desc.multisample.alphaToCoverageEnabled = source.multisample and source.multisample.alphaToCoverageEnabled and 1
         or 0
-    desc.fragment = memory.raw(fragment(registry, source.fragment))
+    desc.fragment = wgpumemory.raw(fragment(registry, source.fragment))
     local render = registry.render
     retain(registry, action.id, "render pipeline", render.createpipeline(registry.device, desc), render.releasepipeline)
 end

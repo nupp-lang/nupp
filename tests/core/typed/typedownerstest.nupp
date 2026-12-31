@@ -2,8 +2,8 @@
 -- instruction that failed, its owners are destroyed, and the error goes on
 -- (nupp.runtime.core.guestlanding). Nothing between the two may raise again, so a
 -- number such an instruction leaves tagged is unboxed only once the check has passed.
-local test = require("assert")
-local typedchunks = require("tests.helpers.typedchunks")
+import tests.helpers.typedchunks
+import assert
 
 -- The compiler is internal to the `nupp` namespace, so the suite reaches it
 -- by name when it runs.
@@ -195,7 +195,7 @@ return tried(guarded, 2, 7)
     )
     same(source, "true 374 [6] false grown to 11 [6] ")
     if runtimeRunsTyped() then
-        test(counted(source, "NEW.FRAME") > 0, "the record beside an owner is a table")
+        assert(counted(source, "NEW.FRAME") > 0, "the record beside an owner is a table")
     end
 end
 
@@ -230,7 +230,7 @@ return tried(summed, 3, 6)
     )
     same(source, "true 6 [123] false past four [12345] ")
     if runtimeRunsTyped() then
-        test(counted(source, "NEW.REGION") > 0, "the record a pass makes is a table")
+        assert(counted(source, "NEW.REGION") > 0, "the record a pass makes is a table")
     end
 end
 
@@ -336,8 +336,8 @@ end
 local function releases(source: string, expected: string): nil
     same(source, expected)
     if runtimeRunsTyped() then
-        test(counted(source, "NEW.FRAME") + counted(source, "NEW.REGION") > 0, "no record is a typed object")
-        test.eq(counted(source, "NEW.GC"), 0, "a record goes on the heap")
+        assert(counted(source, "NEW.FRAME") + counted(source, "NEW.REGION") > 0, "no record is a typed object")
+        assert.eq(counted(source, "NEW.GC"), 0, "a record goes on the heap")
     end
 end
 
@@ -454,7 +454,7 @@ return tried(tripled, 1, 2)
             end
         end
     end
-    test(found > 0, "the owner's multiplication is not typed")
+    assert(found > 0, "the owner's multiplication is not typed")
 end
 
 return M

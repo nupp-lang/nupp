@@ -1,10 +1,9 @@
 -- Which types can lead to each other by claims (nupp.core.ownershipgroups), against a
 -- plain search from each type.
-const graph = require("nupp.core.ir.graph")
-const ownershipgroups = require("nupp.core.ownershipgroups")
-const {type Holding, type Types} = require("nupp.core.ir.graph")
-
-local test = require("assert")
+import nupp.core.ir.graph
+import nupp.core.ownershipgroups
+import assert
+import nupp.core.ir.graph.{Holding, Types}
 
 local M = {}
 
@@ -24,8 +23,8 @@ end
 -- The group of each type, and then of each function's object.
 local function groupsOf(all: Types, closures: {{integer}}?, regions: {{integer}}?): {integer}
     const words = ownershipgroups.words(all.rows, closures or {}, regions or {})
-    test.eq(words[1], #all.rows + #(closures or {}))
-    test.eq(#words, words[1] + 1)
+    assert.eq(words[1], #all.rows + #(closures or {}))
+    assert.eq(#words, words[1] + 1)
     local groups: {integer} = {}
     for index = 2, #words do
         groups[index - 1] = words[index]
@@ -46,9 +45,9 @@ function M.testWhatItsOwnerTakesApart(): nil
         field(all, holder, optional(all, kept), "own")
     end
     local groups = groupsOf(all)
-    test.eq(groups[ours], ownershipgroups.NONE)
-    test.eq(groups[others], groups[holder])
-    test.eq(groups[others] > ownershipgroups.DYNAMIC, true)
+    assert.eq(groups[ours], ownershipgroups.NONE)
+    assert.eq(groups[others], groups[holder])
+    assert.eq(groups[others] > ownershipgroups.DYNAMIC, true)
 end
 
 function M.testTypesThatLeadToEachOther(): nil
@@ -63,11 +62,11 @@ function M.testTypesThatLeadToEachOther(): nil
     field(all, over, node, "own")
     field(all, leaf, text, "own")
     local groups = groupsOf(all)
-    test.eq(groups[node], groups[side])
-    test.eq(groups[node], groups[nodes])
-    test.eq(groups[node] > ownershipgroups.DYNAMIC, true)
-    test.eq(groups[over] ~= groups[node] and groups[over] > ownershipgroups.DYNAMIC, true)
-    test.eq(groups[leaf], ownershipgroups.NONE)
+    assert.eq(groups[node], groups[side])
+    assert.eq(groups[node], groups[nodes])
+    assert.eq(groups[node] > ownershipgroups.DYNAMIC, true)
+    assert.eq(groups[over] ~= groups[node] and groups[over] > ownershipgroups.DYNAMIC, true)
+    assert.eq(groups[leaf], ownershipgroups.NONE)
 end
 
 function M.testReferencesWithoutAClaim(): nil
@@ -77,12 +76,12 @@ function M.testReferencesWithoutAClaim(): nil
     field(all, child, optional(all, parent), "weak")
     field(all, child, optional(all, parent), "plain")
     local groups = groupsOf(all)
-    test.eq(groups[child], ownershipgroups.NONE)
-    test.eq(groups[parent] > ownershipgroups.DYNAMIC, true)
+    assert.eq(groups[child], ownershipgroups.NONE)
+    assert.eq(groups[parent] > ownershipgroups.DYNAMIC, true)
     -- Those inside one owner make the two one.
     field(all, child, optional(all, parent), "inner")
     groups = groupsOf(all)
-    test.eq(groups[child], groups[parent])
+    assert.eq(groups[child], groups[parent])
 end
 
 function M.testAnyLeadsToAll(): nil
@@ -101,9 +100,9 @@ function M.testAnyLeadsToAll(): nil
     field(all, user, bag, "own")
     field(all, pair, optional(all, pair), "own")
     local groups = groupsOf(all)
-    test.eq(groups[bag], ownershipgroups.DYNAMIC)
-    test.eq(groups[user], ownershipgroups.DYNAMIC)
-    test.eq(groups[pair] > ownershipgroups.DYNAMIC, true)
+    assert.eq(groups[bag], ownershipgroups.DYNAMIC)
+    assert.eq(groups[user], ownershipgroups.DYNAMIC)
+    assert.eq(groups[pair] > ownershipgroups.DYNAMIC, true)
 end
 
 function M.testCaptures(): nil
@@ -114,9 +113,9 @@ function M.testCaptures(): nil
     field(all, plain, optional(all, plain), "own")
     local count = #all.rows
     local groups = groupsOf(all, {{holder}, {plain}, {}})
-    test.eq(groups[count + 1], groups[holder])
-    test.eq(groups[count + 2] ~= groups[holder] and groups[count + 2] ~= groups[plain], true)
-    test.eq(groups[count + 3], ownershipgroups.NONE)
+    assert.eq(groups[count + 1], groups[holder])
+    assert.eq(groups[count + 2] ~= groups[holder] and groups[count + 2] ~= groups[plain], true)
+    assert.eq(groups[count + 3], ownershipgroups.NONE)
 end
 
 function M.testMembersOfARegion(): nil
@@ -124,11 +123,11 @@ function M.testMembersOfARegion(): nil
     local first, second, over = record(all, "First"), record(all, "Second"), record(all, "Over")
     field(all, over, first, "own")
     field(all, second, over, "own")
-    test.eq(groupsOf(all)[over] ~= groupsOf(all)[second], true)
+    assert.eq(groupsOf(all)[over] ~= groupsOf(all)[second], true)
     -- The region leads to what either member does.
     local groups = groupsOf(all, nil, {{first, second}})
-    test.eq(groups[first], groups[second])
-    test.eq(groups[over], groups[second])
+    assert.eq(groups[first], groups[second])
+    assert.eq(groups[over], groups[second])
 end
 
 -- A graph of records, with 1 of `sparse` references in each place, and one `any` where
@@ -137,7 +136,7 @@ local function random(seed: integer, count: integer, sparse: integer, dynamic: b
     local all = graph.types()
     local leads: {{[integer]: boolean}} = {}
     for number = 1, count do
-        test.eq(record(all, "R" .. tostring(number)), number)
+        assert.eq(record(all, "R" .. tostring(number)), number)
         leads[number] = {}
     end
     local any_ = graph.typeOf(all, "any")
@@ -172,11 +171,11 @@ local function random(seed: integer, count: integer, sparse: integer, dynamic: b
     end
     local groups = groupsOf(all)
     for from = 1, count do
-        test.eq(groups[from] == ownershipgroups.NONE, next(leads[from]) == nil)
+        assert.eq(groups[from] == ownershipgroups.NONE, next(leads[from]) == nil)
         for to = 1, count do
             if from ~= to and groups[from] ~= ownershipgroups.NONE and groups[to] ~= ownershipgroups.NONE then
                 local both = reached[from][to] == true and reached[to][from] == true
-                test.eq(groups[from] == groups[to], both, ("%d and %d of seed %d"):format(from, to, seed))
+                assert.eq(groups[from] == groups[to], both, ("%d and %d of seed %d"):format(from, to, seed))
             end
         end
     end

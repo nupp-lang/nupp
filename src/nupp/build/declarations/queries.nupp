@@ -25,8 +25,7 @@ A kind file declares, at the start of a line:
   cutoff in place of plain equality, and `export function initial(key: string):
   any`, where a recursive group starts it.
 ]]
-
-local fs = require("nupp.compiler.fs")
+import nupp.compiler.fs
 
 --- Where the kind files are, from the repository root.
 export const DIRECTORY = "src/nupp/compiler/queries/kinds"
@@ -238,7 +237,7 @@ local function branches(
     for _, kind in ipairs(kinds) do
         if applies(kind) then
             lines[#lines + 1] = ("    %s number == %d then"):format(word, kind.number)
-            lines[#lines + 1] = "        return " .. call:format(kind.name .. "Kind")
+            lines[#lines + 1] = "        return " .. call:format(kind.name)
             word = "elseif"
         end
     end
@@ -258,15 +257,13 @@ local function dispatchText(all: Kinds): string
         "What the query engine calls in each kind, by the kind's number.",
         GENERATED .. "]]",
         "",
-        "const engine = require(\"nupp.compiler.queries.engine\")",
-        "const {type Dispatch, type Engine} = require(\"nupp.compiler.queries.engine\")"
+        "import nupp.compiler.queries.engine",
+        "import nupp.compiler.queries.engine.{Dispatch, Engine}"
     }
     for _, kind in ipairs(all.kinds) do
         local used = not kind.input or kind.written or kind.equal or kind.initial
         if used then
-            lines[
-                #lines + 1
-            ] = ("const %sKind = require(\"nupp.compiler.queries.kinds.%s\")"):format(kind.name, kind.name)
+            lines[#lines + 1] = "import nupp.compiler.queries.kinds." .. kind.name
         end
     end
 

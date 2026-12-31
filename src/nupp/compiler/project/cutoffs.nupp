@@ -7,9 +7,8 @@ what read it isn't computed again.
 ]]
 
 @!internal
-
-const env = require("nupp.compiler.project.env")
-const stable = require("nupp.compiler.stable")
+import nupp.compiler.project.env
+import nupp.compiler.stable
 
 local function sameDeprecation(left: any?, right: any?): boolean
     if left == nil or right == nil then

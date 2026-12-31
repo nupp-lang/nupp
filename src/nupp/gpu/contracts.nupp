@@ -17,8 +17,7 @@ cannot change the representation compiled into a kernel. Device and artifact
 failures must be reported before incompatible operations are published or run.
 The facade exports the retained open function directly.
 ]]
-
-local types = require("nupp.gpu.api")
+import nupp.gpu.api
 
 export interface Provider
 
@@ -27,20 +26,20 @@ export interface Provider
 
     --- Opens an owned, closeable device context.
     --- Raises if the host cannot provide a compatible device.
-    @readonly open: function(): types.KernelContext
+    @readonly open: function(): api.KernelContext
 end
 
 --- Complete shared context protocol, including generated-kernel operations.
-export type Context = types.KernelContext
+export type Context = api.KernelContext
 
 --- Canonical typed resident buffer/view borrowing its context.
-export type Buffer<T> = types.Buffer<T>
+export type Buffer<T> = api.Buffer<T>
 
 --- Canonical opaque kernel handle borrowing its context.
-export type Kernel = types.Kernel
+export type Kernel = api.Kernel
 
 --- Canonical kernel invocation with buffer slots and uniform dispatch.
-export type Binding = types.Binding
+export type Binding = api.Binding
 
 --- Generated shader formats and entrypoint accepted by provider compilation.
-export type ArtifactSet = types.ArtifactSet
+export type ArtifactSet = api.ArtifactSet

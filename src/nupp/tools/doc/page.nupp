@@ -3,20 +3,18 @@ The chrome around a page: the module tree in the sidebar, the outline on the
 right, the breadcrumbs, the previous and next links, the hero on the home page,
 and the shell that holds them. What goes in the middle is somebody else's answer.
 ]]
+import nupp.tools.doc.strings
+import nupp.tools.doc.urls
+import nupp.tools.doc.html
+import nupp.tools.doc.assets
+import nupp.tools.doc.internal.extract.{Module}
+import nupp.tools.doc.stdlib.{Navigation}
 
-const {type Module} = require("nupp.tools.doc.internal.extract")
-const {type Navigation} = require("nupp.tools.doc.stdlib")
-
-local stringsMod = require("nupp.tools.doc.strings")
-local urlsMod = require("nupp.tools.doc.urls")
-local htmlMod = require("nupp.tools.doc.html")
-local assetsMod = require("nupp.tools.doc.assets")
-
-local htmlEscape = stringsMod.htmlEscape
-local moduleFile, pageLink = urlsMod.moduleFile, urlsMod.pageLink
-local relativePrefix = urlsMod.relativePrefix
-local markdownHtml = htmlMod.markdownHtml
-local ICONS = assetsMod.ICONS
+local htmlEscape = strings.htmlEscape
+local moduleFile, pageLink = urls.moduleFile, urls.pageLink
+local relativePrefix = urls.relativePrefix
+local markdownHtml = html.markdownHtml
+local ICONS = assets.ICONS
 
 --- The documentation settings the chrome reads. `nupp.tools.doc` owns the whole
 --- table;
@@ -128,7 +126,7 @@ local function moduleTree(modules, pages)
     for _, candidate in ipairs(pages or {}) do
         if candidate.navigation then
             local catalog = candidate.navigation
-            local target = urlsMod.routeFile(candidate.path)
+            local target = urls.routeFile(candidate.path)
             for _, library in ipairs(catalog.libraries) do
                 local node = qualified(library.name)
                 node.href = moduleFile(library.name)
@@ -512,7 +510,7 @@ local function pageNavigation(route, pages, prefix)
     return table.concat(out)
 end
 
-export function homeHero(config: Hero, links: urlsMod.Links?, resolveHref: (function(string): string)?): string
+export function homeHero(config: Hero, links: urls.Links?, resolveHref: (function(string): string)?): string
     if config.layout ~= "home" then
         return ""
     end
@@ -568,7 +566,7 @@ end
 
 --- The alternating showcase belongs after the home's introductory Markdown, where the
 --- page author decides what the reader should try first.
-export function homeFeatures(config: Hero, links: urlsMod.Links?): string
+export function homeFeatures(config: Hero, links: urls.Links?): string
     if config.layout ~= "home" or #(config.features or {}) == 0 then
         return ""
     end

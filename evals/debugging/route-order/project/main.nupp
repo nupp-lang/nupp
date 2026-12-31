@@ -1,4 +1,4 @@
-local routes = require("routes")
+import routes
 
 const PLACES = 26
 

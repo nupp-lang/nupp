@@ -1,5 +1,6 @@
-local allocator = require("bytes.allocator")
-local bytes = require("bytes")
+import bytes.allocator
+import bytes
+
 local type Allocator = allocator.Allocator
 local type Block = allocator.Block
 local type Buffer = bytes.Buffer
@@ -30,17 +31,17 @@ end
 local record Budget is Allocator
     allocations: integer
     retained: integer
+end
 
-    function allocate(self, count: integer, alignment: integer): Block
-        @nosuspend do
-            if count > BUDGET - self.retained then
-                error("stream backing exceeds the 512 KiB budget", 2)
-            end
-            local block: Block = allocator.system:allocate(count, alignment)
-            self.allocations = self.allocations + 1
-            self.retained = self.retained + count
-            return block
+function Budget.allocate(self, count: integer, alignment: integer): Block
+    @nosuspend do
+        if count > BUDGET - self.retained then
+            error("stream backing exceeds the 512 KiB budget", 2)
         end
+        local block: Block = allocator.system:allocate(count, alignment)
+        self.allocations = self.allocations + 1
+        self.retained = self.retained + count
+        return block
     end
 end
 

@@ -15,7 +15,7 @@ local M = {}
 
 function M.aValueHoldingASeparatorIsRefusedByName(): nil
     planRefuses(
-        {["template.lua"] = [[return {variables = {sub = {default = "a/b"}}}]], ["${sub}.txt"] = "x",},
+        {["template.nupp"] = [[return {variables = {sub = {default = "a/b"}}}]], ["${sub}.txt"] = "x",},
         "a separator in a value produces no plan",
         "may not contain a path separator"
     )
@@ -24,7 +24,7 @@ end
 function M.twoFilesBecomingOnePathIsRefused(): nil
     planRefuses(
         {
-            ["template.lua"] = [[return {variables = {a = {default = "same"}}}]],
+            ["template.nupp"] = [[return {variables = {a = {default = "same"}}}]],
             ["${a}.txt"] = "one",
             ["same.txt"] = "two",
         },
@@ -34,7 +34,7 @@ function M.twoFilesBecomingOnePathIsRefused(): nil
 end
 
 function M.aDestinationIsFreeWhenItHoldsNothingButGit(): nil
-    local dir = templateDirectory({["template.lua"] = "return {}", ["a.txt"] = "x"})
+    local dir = templateDirectory({["template.nupp"] = "return {}", ["a.txt"] = "x"})
     local source = {kind = "directory", path = dir}
 
     local empty = tempDirectory()

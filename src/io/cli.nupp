@@ -39,20 +39,22 @@ Use `style` for terminal colors and `table` for aligned columns.
 See
 [command-line-applications.md](docs/learn/projects/command-line-applications.md).
 ]]
+import nupp.cli.internal.optparser
+import nupp.derive.{Entry}
+import nupp.cli.internal.decode.{DecodeError}
+import nupp.cli.internal.application.{Application, ApplicationOptions, Invocation}
+import nupp.cli.internal.terminal.{ColorMode, Style}
+import nupp.cli.internal.tablebuilder.{Table}
+
+export nupp.cli.internal.optparser.{TokenKind}
 
 local cliModule = {}
-const {type Entry} = require("nupp.derive")
 
-const parser = require("nupp.cli.internal.optparser")
-const {type DecodeError} = require("nupp.cli.internal.decode")
-const {type ApplicationOptions, type Application, type Invocation} = require("nupp.cli.internal.application")
-
-export type TokenKind = parser.TokenKind
-type cliModule.ValueArity = parser.ValueArity
-type cliModule.Pattern = parser.Pattern
-type cliModule.OptParserConfig = parser.OptParserConfig
-type cliModule.SyntaxError = parser.SyntaxError
-type cliModule.OptParser = parser.OptParser
+type cliModule.ValueArity = optparser.ValueArity
+type cliModule.Pattern = optparser.Pattern
+type cliModule.OptParserConfig = optparser.OptParserConfig
+type cliModule.SyntaxError = optparser.SyntaxError
+type cliModule.OptParser = optparser.OptParser
 type cliModule.DecodeError = DecodeError
 type cliModule.ApplicationOptions = ApplicationOptions
 type cliModule.Application = Application
@@ -111,27 +113,27 @@ cliModule.attachedonly = "attachedonly" as cliModule.ValueArity
 
 --- A short option token.
 --- @export
-cliModule.shortoption = parser.shortOption
+cliModule.shortoption = optparser.shortOption
 
 --- A long option token.
 --- @export
-cliModule.longoption = parser.longOption
+cliModule.longoption = optparser.longOption
 
 --- A positional or literal argument token.
 --- @export
-cliModule.argument = parser.argument
+cliModule.argument = optparser.argument
 
 --- The `--` option terminator token.
 --- @export
-cliModule.terminator = parser.terminator
+cliModule.terminator = optparser.terminator
 
 --- Creates an incremental syntax-only option parser.
 --- @export
-cliModule.optparser = parser.optParser
+cliModule.optparser = optparser.optParser
 
 --- Iterates syntax-only option tokens.
 --- @export
-cliModule.getopt = parser.getopt
+cliModule.getopt = optparser.getopt
 
 --- Returns the descriptor generated for a command type.
 function cliModule.descriptor<T is table>(subject: Type<T>): table?, string?
@@ -766,9 +768,6 @@ local hostArgs = rawget(_G, "arg")
 --- ```
 --- @export
 cliModule.args = type(hostArgs) == "table" and hostArgs as {string} or {}
-
-const {type ColorMode, type Style} = require("nupp.cli.internal.terminal")
-const {type Table} = require("nupp.cli.internal.tablebuilder")
 
 type cliModule.ColorMode = ColorMode
 type cliModule.Style = Style

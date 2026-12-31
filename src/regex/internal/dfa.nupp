@@ -31,15 +31,13 @@ starts a thread. The DFA starts threads at every byte and lets a caller
 check that last case, because only an empty match can begin where a
 thread could not.
 ]]
-
-const looks = require("regex.internal.looks")
-const prefilter = require("regex.internal.prefilter")
-const work = require("regex.internal.work")
-const {type Program} = require("regex.internal.program")
-const {type Prefilter, type Cursor} = require("regex.internal.prefilter")
-const {type Account} = require("regex.internal.work")
-const {MATCH, TRANS, SPLIT, SAVE, LOOK, EMPTY} = require("regex.internal.program")
-const {CLASSEND, CLASSES} = require("regex.internal.looks")
+import regex.internal.looks
+import regex.internal.prefilter
+import regex.internal.work
+import regex.internal.program
+import regex.internal.program.{Program}
+import regex.internal.prefilter.{Cursor, Prefilter}
+import regex.internal.work.{Account}
 
 --- A search found no match.
 export const NOMATCH: integer = -1
@@ -111,7 +109,7 @@ end
 
 local function clear(dfa: Dfa): nil
     dfa.entries = {{}}
-    dfa.behind = {CLASSEND}
+    dfa.behind = {looks.CLASSEND}
     dfa.matched = {true}
     dfa.idle = {}
     dfa.keys = {}
@@ -135,15 +133,15 @@ local function invert(dfa: Dfa): nil
     end
     for pc = 1, count do
         local kind = prog.op[pc]
-        if kind == SPLIT then
+        if kind == program.SPLIT then
             local into = dfa.epsilonfrom[prog.a[pc]]
             into[#into + 1] = pc
             into = dfa.epsilonfrom[prog.b[pc]]
             into[#into + 1] = pc
-        elseif kind == SAVE or kind == EMPTY or kind == LOOK then
+        elseif kind == program.SAVE or kind == program.EMPTY or kind == program.LOOK then
             local into = dfa.epsilonfrom[prog.a[pc]]
             into[#into + 1] = pc
-        elseif kind == TRANS then
+        elseif kind == program.TRANS then
             local first = prog.first[pc]
             for position = first, first + prog.count[pc] - 1 do
                 local target = prog.to[position]
@@ -234,13 +232,13 @@ local function close(dfa: Dfa, state: integer, ahead: integer, list: {integer}):
                 end
                 mark[pc] = gen
                 local kind = op[pc]
-                if kind == SPLIT then
+                if kind == program.SPLIT then
                     depth += 1
                     stack[depth] = b[pc]
                     pc = a[pc]
-                elseif kind == SAVE or kind == EMPTY then
+                elseif kind == program.SAVE or kind == program.EMPTY then
                     pc = a[pc]
-                elseif kind == LOOK then
+                elseif kind == program.LOOK then
                     local holds = looks.holdsbetween(b[pc], before, ahead)
                     if holds < 0 then
                         return false, true
@@ -248,10 +246,10 @@ local function close(dfa: Dfa, state: integer, ahead: integer, list: {integer}):
                         break
                     end
                     pc = a[pc]
-                elseif kind == TRANS then
+                elseif kind == program.TRANS then
                     list[#list + 1] = pc
                     break
-                elseif kind == MATCH then
+                elseif kind == program.MATCH then
                     return true, false
                 else
                     break
@@ -289,7 +287,7 @@ local function closeback(dfa: Dfa, state: integer, ahead: integer, list: {intege
         for _, from in ipairs(dfa.epsilonfrom[pc]) do
             if mark[from] ~= gen then
                 local passes = true
-                if prog.op[from] == LOOK then
+                if prog.op[from] == program.LOOK then
                     local holds = looks.holdsbetween(prog.b[from], ahead, after)
                     if holds < 0 then
                         return false, true
@@ -367,7 +365,7 @@ end
 -- Computes the transition of `state` on `byte`, or with `byte` negative
 -- the final transition before a side of class `-byte`, and answers its code.
 local function compute(dfa: Dfa, state: integer, byte: integer): integer
-    local ahead = byte < 0 and -byte or CLASSES[byte + 1]
+    local ahead = byte < 0 and -byte or looks.CLASSES[byte + 1]
     local list: {integer} = {}
     local matches: boolean
     local undecided: boolean
@@ -507,9 +505,9 @@ export function forward(
         end
     end
     spend(account, position - counted)
-    local value = transitions[base + 256 + CLASSEND]
+    local value = transitions[base + 256 + looks.CLASSEND]
     if value == nil then
-        value = compute(dfa, base // STRIDE + 1, -CLASSEND)
+        value = compute(dfa, base // STRIDE + 1, -looks.CLASSEND)
     end
     if value == QUIT then
         return GAVEUP

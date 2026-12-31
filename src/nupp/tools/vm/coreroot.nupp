@@ -4,25 +4,27 @@
 -- answers with its status. `nupp __core-compiler` emits the compiler as a core
 -- bundle of this program (`nupp.tools.vm.corecompiler`), which scripts/core-cli
 -- runs as `runtime compiler.bundle /dev/null /dev/null ARGUMENT...`.
-const root = require("nupp.tools.vm.root")
+import nupp.tools.vm.root
 
 -- A project's nupp.lua is a text chunk, which the core compiles with the
 -- compiler the program carries. The release backend's graph and passes are
 -- carried for the checks on random graphs (tests/compiler/checks/passes.nupp). A
 -- program that loads a module this one does not carry checks it again every
--- time.
+-- time. `nupp.runtime.standardmath` is what a program's `math.Random` and a
+-- `math` passed as a value load (nupp.compiler.builtinextensions): nothing the
+-- compiler itself is written with names either, so it is carried by name here.
 @allow("unused-binding")
 const _DYNAMIC_REQUIRES = [[
 @requires-dynamically nupp.compiler.vm.corechunk
 @requires-dynamically nupp.compiler.vm.unit
 @requires-dynamically nupp.runtime.provider.corehttp
 @requires-dynamically nupp.build.declarations
+@requires-dynamically nupp.runtime.standardmath
 @requires-dynamically nupp.compiler.vm.graphflatverify
 @requires-dynamically nupp.core.optimize.boundscheck
 @requires-dynamically nupp.core.optimize.builders
 @requires-dynamically nupp.core.optimize.compile
 @requires-dynamically nupp.core.optimize.construct
-@requires-dynamically nupp.core.optimize.handlercalls
 @requires-dynamically nupp.core.optimize.lower
 @requires-dynamically nupp.core.optimize.passes
 @requires-dynamically nupp.core.optimize.source

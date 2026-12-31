@@ -1,8 +1,8 @@
 -- Opaque poller ownership, readiness retirement and completion-before-park.
-const poll = require("nupp.runtime.pollcalls")
-const rawfiles = require("nupp.runtime.filecalls")
-const reactor = require("nupp.runtime.reactor")
-const files = require("nupp.runtime.files")
+import nupp.runtime.reactor
+import nupp.runtime.files
+import nupp.runtime.pollcalls
+import nupp.runtime.filecalls
 
 local score = 0
 local bit = 1
@@ -15,19 +15,19 @@ local function check(ok: boolean): nil
 end
 
 do
-    local ends = poll.pipe()
+    local ends = pollcalls.pipe()
     local reader, writer = ends & 0xffffffff, ends >> 32
-    local token = poll.open()
+    local token = pollcalls.open()
     check(token > 0 and ends >= 0)
-    check(poll.arm(token, reader, 1) == 0 and rawfiles.write(writer, "x", 1) == 1)
-    check(poll.wait(token, 1000000000) >> 5 == reader)
-    check(poll.close(token) == 0 and rawfiles.read(reader, 1) == "x")
-    check(poll.close(token) < 0 and poll.arm(token, reader, 1) < 0)
-    local next = poll.open()
-    check(next > token and poll.wait(next, 0) == 0)
-    poll.close(next)
-    rawfiles.close(reader)
-    rawfiles.close(writer)
+    check(pollcalls.arm(token, reader, 1) == 0 and filecalls.write(writer, "x", 1) == 1)
+    check(pollcalls.wait(token, 1000000000) >> 5 == reader)
+    check(pollcalls.close(token) == 0 and filecalls.read(reader, 1) == "x")
+    check(pollcalls.close(token) < 0 and pollcalls.arm(token, reader, 1) < 0)
+    local next = pollcalls.open()
+    check(next > token and pollcalls.wait(next, 0) == 0)
+    pollcalls.close(next)
+    filecalls.close(reader)
+    filecalls.close(writer)
 end
 
 -- The callback fires twice before park; only the first wakes the task.

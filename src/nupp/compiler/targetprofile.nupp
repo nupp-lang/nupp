@@ -5,8 +5,7 @@ A profile records a platform's loader, FFI callback, and static linking
 capabilities. The checker consults it for constructs that require a dynamic
 loader or an FFI callback trampoline.
 ]]
-
-local layouts = require("nupp.compiler.targetlayout")
+import nupp.compiler.targetlayout
 
 --- Records the capabilities of a modeled target.
 export record Profile
@@ -78,7 +77,7 @@ end
 --- a module loader and working callbacks, and has neither a tracing JIT nor a
 --- native archive for a host to link.
 local function builtin(target: string): Profile?
-    if not layouts.has(target) then
+    if not targetlayout.has(target) then
         return nil
     end
     local system = targetSystem(target)

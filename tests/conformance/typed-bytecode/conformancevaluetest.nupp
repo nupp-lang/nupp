@@ -4,8 +4,9 @@
 -- (src/nupp/runtime/typed/handlers), which runs the opcode as a typed function's
 -- body (conformance.runCode) and compares what it does with what today's
 -- instruction does.
-local test = require("assert")
-local conformance = require("tests.helpers.conformance")
+import tests.helpers.conformance
+import assert
+
 local legacy: any = require("tests.helpers.legacymetatables")
 
 local type Code = {{any}}
@@ -33,30 +34,30 @@ end
 -- its typed pool is a type and its string is entry 1.
 local function refused(code: Code, why: string): nil
     local ok, problem = pcall(conformance.runCode, code)
-    test(not ok, why)
-    test(tostring(problem):find("bad binary format", 1, true) ~= nil, why .. ": " .. tostring(problem))
+    assert(not ok, why)
+    assert(tostring(problem):find("bad binary format", 1, true) ~= nil, why .. ": " .. tostring(problem))
 end
 
 -- Raises unless calling `body` with `argument` raises `why`.
 local function raises(body: any, argument: any, why: string): nil
     local ok, problem = pcall(body, argument)
-    test(not ok, "raises " .. why)
-    test(tostring(problem):find(why, 1, true) ~= nil, tostring(problem))
+    assert(not ok, "raises " .. why)
+    assert(tostring(problem):find(why, 1, true) ~= nil, tostring(problem))
 end
 
 conformance.case("typed-bytecode#typed-opcodes", "KV names nil, false and true and no other value", function(): nil
-    test.eq(answers({ENTER, {"KV", 2, 0}, {"Ret", 2}}, 7), nil)
-    test.eq(answers({ENTER, {"KV", 2, 1}, {"Ret", 2}}, 7), false)
-    test.eq(answers({ENTER, {"KV", 2, 2}, {"Ret", 2}}, 7), true)
+    assert.eq(answers({ENTER, {"KV", 2, 0}, {"Ret", 2}}, 7), nil)
+    assert.eq(answers({ENTER, {"KV", 2, 1}, {"Ret", 2}}, 7), false)
+    assert.eq(answers({ENTER, {"KV", 2, 2}, {"Ret", 2}}, 7), true)
     refused({ENTER, {"KV", 2, 3}, {"Ret", 2}}, "a fourth plain value")
     refused({ENTER, {"KV", 2, -1}, {"Ret", 2}}, "a value before nil")
 end)
 
 conformance.case("typed-bytecode#typed-opcodes", "KSTR names a string of the function's typed pool", function(): nil
     local body = bodyOf({ENTER, {"KSTR", 2, NAME}, {"Ret", 2}})
-    test.eq(body(7), conformance.NAME)
+    assert.eq(body(7), conformance.NAME)
     collectgarbage("collect")
-    test.eq(body(7), conformance.NAME, "after a collection")
+    assert.eq(body(7), conformance.NAME, "after a collection")
     refused({ENTER, {"KSTR", 2, 0}, {"Ret", 2}}, "a type named as a string")
     refused({ENTER, {"KSTR", 2, 99}, {"Ret", 2}}, "an entry past the pool")
 end)
@@ -71,16 +72,16 @@ conformance.case("typed-bytecode#typed-opcodes", "GETCELL.V and SETCELL.V read a
         {"GETCELL.V", 5, 2},
         {"Ret", 3}
     }
-    test.eq(answers(code, "first"), "first")
+    assert.eq(answers(code, "first"), "first")
     code[7] = {"Ret", 5}
-    test.eq(answers(code, "first"), true)
+    assert.eq(answers(code, "first"), true)
 end)
 
 conformance.case("typed-bytecode#typed-opcodes", "GETUPVAL.V reads what the running closure captured", function(): nil
     -- The carrier captures the cell its table is in.
     local code: Code = {ENTER, {"GETUPVAL.V", 2, 0}, {"GETCELL.V", 3, 2}, {"Ret", 3}}
     local held: any = conformance.runCode(code, "return {body = " .. BODY .. ", captured = captured as table}\n")
-    test.eq(held.body(7), held.captured)
+    assert.eq(held.body(7), held.captured)
     -- The carrier with a record captures its type too.
     refused({ENTER, {"GETUPVAL.V", 2, 2}, {"Ret", 2}}, "a capture the closure lacks")
     refused({ENTER, {"GETUPVAL.V", 2, -1}, {"Ret", 2}}, "a negative capture")
@@ -91,10 +92,10 @@ conformance.case("typed-bytecode#typed-opcodes", "JT.V and JF.V jump forward on 
         -- Answers true where it jumps.
         local body = bodyOf({ENTER, {"KV", 2, 2}, {name, 1, 1}, {"KV", 2, 1}, {"Ret", 2}})
         for _, value in ipairs({true, 0, "", 0.5, {}} as {any}) do
-            test.eq(body(value), whenTrue, name .. " on " .. tostring(value))
+            assert.eq(body(value), whenTrue, name .. " on " .. tostring(value))
         end
-        test.eq(body(false), not whenTrue, name .. " on false")
-        test.eq(body(nil), not whenTrue, name .. " on nil")
+        assert.eq(body(false), not whenTrue, name .. " on false")
+        assert.eq(body(nil), not whenTrue, name .. " on nil")
         refused({ENTER, {"KV", 2, 1}, {name, 2, -2}, {"Ret", 2}}, name .. " jumps back")
         refused({ENTER, {"KV", 2, 1}, {name, 2, -1}, {"Ret", 2}}, name .. " jumps to itself")
     end
@@ -104,15 +105,15 @@ conformance.case("typed-bytecode#typed-opcodes", "NOT.V and ISNIL.V test a value
     local negated = bodyOf({ENTER, {"NOT.V", 2, 1}, {"Ret", 2}})
     local missing = bodyOf({ENTER, {"ISNIL.V", 2, 1}, {"Ret", 2}})
     for _, value in ipairs({true, 0, "", 0.0 / 0.0, {}} as {any}) do
-        test.eq(negated(value), false)
-        test.eq(missing(value), false)
+        assert.eq(negated(value), false)
+        assert.eq(missing(value), false)
     end
-    test.eq(negated(false), true)
-    test.eq(negated(nil), true)
-    test.eq(missing(false), false)
-    test.eq(missing(nil), true)
+    assert.eq(negated(false), true)
+    assert.eq(negated(nil), true)
+    assert.eq(missing(false), false)
+    assert.eq(missing(nil), true)
     -- An instruction may write the slot it reads.
-    test.eq(answers({ENTER, {"NOT.V", 1, 1}, {"Ret", 1}}, nil), true)
+    assert.eq(answers({ENTER, {"NOT.V", 1, 1}, {"Ret", 1}}, nil), true)
 end)
 
 -- What reads and writes the field a chunk names in its pool, or the one in slot 3.
@@ -140,10 +141,10 @@ conformance.case(
             local object = {[conformance.NAME] = 7} as any
             for _ = 1, 3 do
                 -- The second read finds the field where the first left word of it.
-                test.eq(body(object), 7, name)
+                assert.eq(body(object), 7, name)
             end
-            test.eq(body({other = 1}), nil, name)
-            test.eq(body(legacy.set({}, {__index = {[conformance.NAME] = 8}})), 8, name)
+            assert.eq(body({other = 1}), nil, name)
+            assert.eq(body(legacy.set({}, {__index = {[conformance.NAME] = 8}})), 8, name)
             local called = legacy.set({}, {
                 __index = function(_: any, key: any): any
                     collectgarbage("collect")
@@ -151,7 +152,7 @@ conformance.case(
                     return key .. "!"
                 end
             })
-            test.eq(body(called), conformance.NAME .. "!", name)
+            assert.eq(body(called), conformance.NAME .. "!", name)
             raises(body, nil, "attempt to index")
             raises(body, 7, "attempt to index")
             local failing = legacy.set({}, {
@@ -173,8 +174,8 @@ conformance.case(
         for name, code in pairs(WRITES) do
             local body = bodyOf(code)
             local object: any = {}
-            test.eq(body(object), object, name)
-            test.eq(object[conformance.NAME], true, name)
+            assert.eq(body(object), object, name)
+            assert.eq(object[conformance.NAME], true, name)
             local held: any = {}
             local called = legacy.set({}, {
                 __newindex = function(_: any, key: any, value: any): any
@@ -184,9 +185,9 @@ conformance.case(
                     return "dropped"
                 end
             })
-            test.eq(body(called), called, name)
-            test.eq(held[conformance.NAME], true, name)
-            test.eq(legacy.rawget(called, conformance.NAME), nil, name)
+            assert.eq(body(called), called, name)
+            assert.eq(held[conformance.NAME], true, name)
+            assert.eq(legacy.rawget(called, conformance.NAME), nil, name)
             raises(body, nil, "attempt to index")
         end
         refused({ENTER, {"SETKEY.V", 1, 1, 0}, {"Ret", 1}}, "a type written as a field's name")
@@ -210,21 +211,21 @@ conformance.case("typed-bytecode#typed-opcodes", "GETIDX.V and SETIDX.V index an
         {"Ret", 4}
     })
     local list = {"a", "b"}
-    test.eq(body(list), "a")
-    test.eq(list[2], "a")
+    assert.eq(body(list), "a")
+    assert.eq(list[2], "a")
 end)
 
 -- A struct whose declaration says when two are equal.
 local struct Point
     x: int64
+end
 
-    function __eq(self, other: Point): boolean
-        return self.x == other.x
-    end
+function Point.__eq(self, other: Point): boolean
+    return self.x == other.x
+end
 
-    function __hash(self): uint64
-        return self.x as uint64
-    end
+function Point.__hash(self): uint64
+    return self.x as uint64
 end
 
 conformance.case("typed-bytecode#typed-opcodes", "EQ.V and Eq compare values and call an __eq", function(): nil
@@ -242,31 +243,31 @@ conformance.case("typed-bytecode#typed-opcodes", "EQ.V and Eq compare values and
             {"Ret", 5}
         })
         local shared = {}
-        test.eq(body({1, 1.0}), true)
-        test.eq(body({"a", "a"}), true)
+        assert.eq(body({1, 1.0}), true)
+        assert.eq(body({"a", "a"}), true)
         -- Strings too long to be interned, and integers too wide for a word's payload.
         local long = ("a"):rep(200)
-        test.eq(body({long .. "b", long .. "b"}), true)
-        test.eq(body({long .. "b", long .. "c"}), false)
-        test.eq(body({1 << 60, 1 << 60}), true)
-        test.eq(body({1 << 60, 2.0 ^ 60}), true)
-        test.eq(body({2.0 ^ 60, (1 << 60) + 1}), false)
-        test.eq(body({0.0, -0.0}), true)
-        test.eq(body({true, 1}), false)
-        test.eq(body({shared, shared}), true)
-        test.eq(body({shared, {}}), false)
-        test.eq(body({1, "1"}), false)
-        test.eq(body({false}), false, "false is not nil")
-        test.eq(body({}), true, "nil is nil")
-        test.eq(body({0.0 / 0.0, 0.0 / 0.0}), false)
+        assert.eq(body({long .. "b", long .. "b"}), true)
+        assert.eq(body({long .. "b", long .. "c"}), false)
+        assert.eq(body({1 << 60, 1 << 60}), true)
+        assert.eq(body({1 << 60, 2.0 ^ 60}), true)
+        assert.eq(body({2.0 ^ 60, (1 << 60) + 1}), false)
+        assert.eq(body({0.0, -0.0}), true)
+        assert.eq(body({true, 1}), false)
+        assert.eq(body({shared, shared}), true)
+        assert.eq(body({shared, {}}), false)
+        assert.eq(body({1, "1"}), false)
+        assert.eq(body({false}), false, "false is not nil")
+        assert.eq(body({}), true, "nil is nil")
+        assert.eq(body({0.0 / 0.0, 0.0 / 0.0}), false)
         local itself = bodyOf({ENTER, {name, 2, 1, 1}, {"Ret", 2}})
-        test.eq(itself(0.0 / 0.0), false, name .. " on a NaN and itself")
-        test.eq(itself(0.5), true)
-        test.eq(itself(shared), true)
+        assert.eq(itself(0.0 / 0.0), false, name .. " on a NaN and itself")
+        assert.eq(itself(0.5), true)
+        assert.eq(itself(shared), true)
         local one: any, same: any, other: any = Point(1), Point(1), Point(2)
-        test.eq(body({one, same}), true, name .. " on equal structs")
-        test.eq(body({one, other}), false)
-        test.eq(body({one}), false, name .. " on a struct and nil")
+        assert.eq(body({one, same}), true, name .. " on equal structs")
+        assert.eq(body({one, other}), false)
+        assert.eq(body({one}), false, name .. " on a struct and nil")
         for _, answer in ipairs({7, false} as {any}) do
             local meta = {
                 __eq = function(): any
@@ -275,7 +276,7 @@ conformance.case("typed-bytecode#typed-opcodes", "EQ.V and Eq compare values and
                     return answer
                 end
             }
-            test.eq(body({legacy.set({}, meta), legacy.set({}, meta)}), answer == 7, "an __eq's answer is a boolean")
+            assert.eq(body({legacy.set({}, meta), legacy.set({}, meta)}), answer == 7, "an __eq's answer is a boolean")
         end
     end
 end)
@@ -292,8 +293,8 @@ conformance.case(
         })
         local co = coroutine.create(body)
         local ok, sent = coroutine.resume(co, waits)
-        test(ok, tostring(sent))
-        test.eq(sent, conformance.NAME)
+        assert(ok, tostring(sent))
+        assert.eq(sent, conformance.NAME)
         local loader: any = require
         local snapshots: any = loader("nupp.vm.snapshot")
         -- The frame has no callsite for a call its instruction only sometimes makes,
@@ -301,11 +302,11 @@ conformance.case(
         local kept, problem = pcall(function(): any
             return snapshots.loadThread(snapshots.saveThread(co))
         end)
-        test(not kept, "a checkpoint holds it")
-        test(tostring(problem):find("snapshot: ", 1, true) ~= nil, tostring(problem))
+        assert(not kept, "a checkpoint holds it")
+        assert(tostring(problem):find("snapshot: ", 1, true) ~= nil, tostring(problem))
         local resumed, answer = coroutine.resume(co, 9)
-        test(resumed, tostring(answer))
-        test.eq(answer, 9)
+        assert(resumed, tostring(answer))
+        assert.eq(answer, 9)
     end
 )
 

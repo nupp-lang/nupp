@@ -1,27 +1,28 @@
 -- The YAML 1.2 core schema's resolution of plain and tagged scalars
 -- (serde.yaml.internal.resolve), which is plain Nupp and runs without libyaml.
-local resolve = require("serde.yaml.internal.resolve")
-local test = require("assert")
+import serde.yaml.internal.resolve
+import assert
+
 local M = {}
 
 local function resolved(text: string): (resolve.Kind, any)
     local kind, value, problem = resolve.plain(text)
-    test(problem == nil, tostring(problem))
+    assert(problem == nil, tostring(problem))
 
     return kind, value
 end
 
 function M.nullsAndBooleansAreTheCoreSchemas(): nil
     for _, text in ipairs({"", "~", "null", "Null", "NULL"}) do
-        test(resolved(text) == "null", text)
+        assert(resolved(text) == "null", text)
     end
     for _, text in ipairs({"true", "True", "TRUE"}) do
         local kind, value = resolved(text)
-        test(kind == "boolean" and value == true, text)
+        assert(kind == "boolean" and value == true, text)
     end
     for _, text in ipairs({"false", "False", "FALSE"}) do
         local kind, value = resolved(text)
-        test(kind == "boolean" and value == false, text)
+        assert(kind == "boolean" and value == false, text)
     end
 end
 
@@ -42,7 +43,7 @@ function M.yamlOneOneWordsAreStrings(): nil
         "0b101"
     }) do
         local kind, value = resolved(text)
-        test(kind == "string" and value == text, text)
+        assert(kind == "string" and value == text, text)
     end
 end
 
@@ -64,11 +65,11 @@ function M.integersAreDecimalOctalAndHexadecimal(): nil
     }
     for text, expected in pairs(cases) do
         local kind, value = resolved(text)
-        test(kind == "integer" and math.type(value) == "integer" and value == expected, text)
+        assert(kind == "integer" and math.type(value) == "integer" and value == expected, text)
     end
     -- Signs and digits the core schema's octal and hexadecimal forms lack.
     for _, text in ipairs({"0o8", "-0x1", "0X1F", "0O7", "0x", "0o"}) do
-        test(resolved(text) == "string", text)
+        assert(resolved(text) == "string", text)
     end
 end
 
@@ -80,7 +81,7 @@ function M.anIntegerOutOfRangeIsAnError(): nil
         "0o1000000000000000000000"
     }) do
         local kind, value, problem = resolve.plain(text)
-        test(kind == "integer" and value == nil and problem ~= nil, text)
+        assert(kind == "integer" and value == nil and problem ~= nil, text)
     end
 end
 
@@ -102,40 +103,40 @@ function M.floatsAreDecimalExponentAndSpecial(): nil
     }
     for text, expected in pairs(cases) do
         local kind, value = resolved(text)
-        test(kind == "float" and math.type(value) == "float" and value == expected, text)
+        assert(kind == "float" and math.type(value) == "float" and value == expected, text)
     end
     for _, text in ipairs({".nan", ".NaN", ".NAN"}) do
         local kind, value = resolved(text)
-        test(kind == "float" and value ~= value, text)
+        assert(kind == "float" and value ~= value, text)
     end
     for _, text in ipairs({".", "1.2.3", "e3", "1e", ".e1", "-.nan", "inf", "nan", "1,5"}) do
-        test(resolved(text) == "string", text)
+        assert(resolved(text) == "string", text)
     end
 end
 
 function M.coreTagsForceTheirTypeAndRefuseWhatDoesNotFit(): nil
-    test(resolve.tagged(resolve.STRING, "123") == "string")
-    test(resolve.tagged(resolve.NONSPECIFIC, "true") == "string")
+    assert(resolve.tagged(resolve.STRING, "123") == "string")
+    assert(resolve.tagged(resolve.NONSPECIFIC, "true") == "string")
     local kind, value = resolve.tagged(resolve.INTEGER, "0x10")
-    test(kind == "integer" and value == 16)
+    assert(kind == "integer" and value == 16)
     kind, value = resolve.tagged(resolve.FLOAT, "1")
-    test(kind == "float" and value == 1.0 and math.type(value) == "float")
+    assert(kind == "float" and value == 1.0 and math.type(value) == "float")
     kind, value = resolve.tagged(resolve.BOOLEAN, "False")
-    test(kind == "boolean" and value == false)
-    test(resolve.tagged(resolve.NULL, "~") == "null")
+    assert(kind == "boolean" and value == false)
+    assert(resolve.tagged(resolve.NULL, "~") == "null")
     const refusals: {
         {string}
     } = {{resolve.INTEGER, "1.5"}, {resolve.FLOAT, "abc"}, {resolve.BOOLEAN, "yes"}, {resolve.NULL, "nothing"},}
     for _, pair in ipairs(refusals) do
         local refused, _, problem = resolve.tagged(pair[1], pair[2])
-        test(refused == nil and problem ~= nil, pair[1] .. " " .. pair[2])
+        assert(refused == nil and problem ~= nil, pair[1] .. " " .. pair[2])
     end
 end
 
 function M.anyOtherTagIsRefusedByName(): nil
     for _, tag in ipairs({"tag:yaml.org,2002:binary", "tag:yaml.org,2002:timestamp", "!python/object", "!local"}) do
         local kind, _, problem = resolve.tagged(tag, "x")
-        test(kind == nil and problem ~= nil and tostring(problem):find(tag, 1, true) ~= nil, tag)
+        assert(kind == nil and problem ~= nil and tostring(problem):find(tag, 1, true) ~= nil, tag)
     end
 end
 

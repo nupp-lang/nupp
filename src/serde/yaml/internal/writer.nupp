@@ -144,7 +144,7 @@ end
 -- array mark, or keys 1 through n. A table serde.json could not write, with
 -- holes or mixed keys, is a mapping, which YAML can.
 local function listed(candidate: table): boolean
-    local ok, answer = pcall(marks.isArray, candidate)
+    local ok, answer = pcall(marks.isarray, candidate)
 
     return ok and answer == true
 end
@@ -274,7 +274,7 @@ tree = function(writer: Writer, document: documents.Document): nil
         local decimal = document:decimal()
         bare(writer, style.float(assert(tonumber(decimal.coefficient .. "e" .. tostring(decimal.exponent)))))
     elseif kind == "timestamp" then
-        text(writer, timestamps.dateTime(document:timestamp()))
+        text(writer, timestamps.formatdatetime(document:timestamp()))
     elseif kind == "list" or kind == "tuple" then
         local depth = #writer.path + 1
         writer.emitter:sequencestart(codec.BLOCK)

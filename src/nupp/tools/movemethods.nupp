@@ -13,12 +13,11 @@ Every rewrite is read off the tree, so a file is moved without being checked. Wh
 cannot be moved is reported with its reason and left as it was. The rules are
 specs/todo/language/methods.md's.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local lexer = require("nupp.compiler.syntax.lexer")
-local parser = require("nupp.compiler.syntax.parser")
-local outsidemembers = require("nupp.compiler.syntax.outsidemembers")
-local migrate = require("nupp.tools.migrate")
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.lexer
+import nupp.compiler.syntax.parser
+import nupp.compiler.syntax.outsidemembers
+import nupp.tools.migrate
 
 --- A function that was not moved.
 export record Left
@@ -242,7 +241,7 @@ local function annotated(annotations: {any}, name: string): boolean
 end
 
 -- The signature an interface's block lists for the function `body`, or why it has none.
-local function listedSignature(body: any, written: Spelling, annotations: {any}): (string?, string?)
+local function listedSignature(body: any, owner: Owner, written: Spelling, annotations: {any}): (string?, string?)
     for index, parameter in ipairs(body.params or {}) do
         if parameter.type == nil and not (index == 1 and parameter.name and parameter.name.text == "self") then
             return nil, "a parameter has no written type, which the block has to list"
@@ -273,21 +272,40 @@ local function listedSignature(body: any, written: Spelling, annotations: {any})
         end
     end
 
-    return prefix .. "function" .. render(body, listed, 0, false), nil
+    local text = render(body, listed, 0, false)
+    if text:find("borrows%s*%(%s*self") then
+        -- A result that borrows from `self` names a parameter, and in a function type a
+        -- bare `self` is a type, so the listed signature writes the receiver's type.
+        local receiver = owner.path
+        local names = parameterNames(owner.declaration.generics)
+        if #names > 0 then
+            receiver = receiver .. "<" .. table.concat(names, ", ") .. ">"
+        end
+        local typed = text:gsub(
+            "([%(%s])self(%s*[,%)])",
+            function(before: string, after: string): string
+                return before .. "self: " .. receiver .. after
+            end,
+            1
+        )
+        text = typed
+    end
+
+    return prefix .. "function" .. text, nil
 end
 
-function Reading:edit(offset: integer, length: integer, text: string): nil
+function Reading.edit(self, offset: integer, length: integer, text: string): nil
     self.edits[#self.edits + 1] = migrate.Edit(offset = offset, length = length, newText = text)
 end
 
-function Reading:leave(token: lexer.Token, name: string, reason: string): nil
+function Reading.leave(self, token: lexer.Token, name: string, reason: string): nil
     self.left[
         #self.left + 1
     ] = Left(name = name, reason = reason, offset = token.offset, line = token.line, col = token.col)
 end
 
 -- Where the text put after the statement `stat` goes: past a comment on its last line.
-function Reading:after(stat: any): integer
+function Reading.after(self, stat: any): integer
     local at = endOf(lastToken(stat))
     local _, comment = self.source:find("^[ \t]*%-%-[^%[\n][^\n]*", at)
 
@@ -319,7 +337,7 @@ local function outside(entry: any, owner: Owner, outdent: integer): (string?, st
     local isInterface = declaration.declKind == "interface"
     local signature: string? = nil
     if isInterface then
-        signature, why = listedSignature(body, written, annotations)
+        signature, why = listedSignature(body, owner, written, annotations)
         if signature == nil then
             return nil, nil, why
         end
@@ -351,7 +369,7 @@ end
 
 -- Moves the functions in the block of `owner`, and of each type nested in it, to
 -- `into`.
-function Reading:empty(owner: Owner, base: integer, into: {string}): nil
+function Reading.empty(self, owner: Owner, base: integer, into: {string}): nil
     for _, entry in ipairs(owner.declaration.entries or {}) do
         if entry.kind == "recordDecl" and entry.name then
             self:empty(Owner(declaration = entry, path = owner.path .. "." .. entry.name.text), base, into)
@@ -378,9 +396,11 @@ function Reading:empty(owner: Owner, base: integer, into: {string}): nil
 end
 
 -- Takes the signatures the block of `owner` repeats for its function `name` out of it.
-function Reading:unlist(owner: Owner, name: string): nil
+function Reading.unlist(self, owner: Owner, name: string): nil
     for _, entry in ipairs(outsidemembers.listed(owner.declaration, name)) do
-        if entry.type and entry.type.kind == "tfunc" then
+        -- A `@private` signature stays: privacy is a field's, and the function outside
+        -- the block has no way to say it.
+        if entry.type and entry.type.kind == "tfunc" and not annotated(annotationsOf(entry), "private") then
             local start = firstToken(annotationsOf(entry)[1] or entry)
             local from = triviaStart(start)
             self:edit(from, endOf(lastToken(entry)) - from, "")
@@ -389,7 +409,7 @@ function Reading:unlist(owner: Owner, name: string): nil
 end
 
 -- Lists `signature` in the block of the interface `owner`, after what it has.
-function Reading:list(owner: Owner, signature: string): nil
+function Reading.list(self, owner: Owner, signature: string): nil
     local declaration = owner.declaration
     local close = lastToken(declaration)
     local at = triviaStart(close)
@@ -397,17 +417,25 @@ function Reading:list(owner: Owner, signature: string): nil
 end
 
 -- Respells the function statement `stat`, written outside the block of `owner`.
-function Reading:respell(whole: any, stat: any, owner: Owner, annotations: {any}): nil
+function Reading.respell(self, whole: any, stat: any, owner: Owner, annotations: {any}): nil
     local body, path = stat.body, stat.name
     local token = path.method or path[#path]
     local name = owner.path .. "." .. token.text
     local isInterface = owner.declaration.declKind == "interface"
     local written = spelling()
     local implicit = path.method ~= nil and not body.explicitReceiver
+    -- Privacy is a field's: a function whose `@private` signature the block lists stays
+    -- as it is written, typed receiver and all.
+    for _, entry in ipairs(outsidemembers.listed(owner.declaration, token.text)) do
+        if annotated(annotationsOf(entry), "private") then
+            self:leave(firstToken(stat), name, "its @private signature is a field of the type")
+            return
+        end
+    end
     local why = receive(body, owner, written, implicit) or dropRepeated(body, owner, written)
     local signature: string? = nil
     if why == nil and isInterface and #outsidemembers.listed(owner.declaration, token.text) == 0 then
-        signature, why = listedSignature(body, written, annotations)
+        signature, why = listedSignature(body, owner, written, annotations)
     end
     if why then
         self:leave(firstToken(stat), name, why)
@@ -473,7 +501,7 @@ local function older(stat: any, owner: Owner, annotations: {any}): boolean
     return true
 end
 
-function Reading:walk(node: any, outer: {[string]: Owner}): nil
+function Reading.walk(self, node: any, outer: {[string]: Owner}): nil
     if type(node) ~= "table" or cst.isToken(node) then
         return
     elseif node.stats == nil then

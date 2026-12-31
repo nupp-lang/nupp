@@ -24,11 +24,10 @@ Add it with interface restore (the plan's `edge-cache-interfaces` task).
 Records are plain data in `nupp.compiler.project.store` files, so a damaged or
 foreign one is a miss. Never load-bearing: deleting them costs a compile.
 ]]
-
-local storeMod = require("nupp.compiler.project.store")
-local fs = require("nupp.compiler.fs")
-local fingerprint = require("nupp.compiler.project.fingerprint")
-local views = require("nupp.compiler.project.views")
+import nupp.compiler.fs
+import nupp.compiler.project.fingerprint
+import nupp.compiler.project.views
+import nupp.compiler.project.store
 
 --- Bumped when a record's shape or meaning changes.
 export const FORMAT = "edges/1"
@@ -126,7 +125,7 @@ end
 
 --- The record kept for the module at `path`, or nil.
 export function lookup(records: Records, path: string): Record?
-    local value = storeMod.openValue(recordFile(records, path), records.stamp).value
+    local value = store.openValue(recordFile(records, path), records.stamp).value
     if type(value) ~= "table" or value.format ~= FORMAT or value.path ~= path then
         return nil
     end
@@ -139,7 +138,7 @@ end
 
 --- Keeps `record` for its module.
 export function keep(records: Records, record: Record): nil
-    local kept = storeMod.openValue(recordFile(records, record.path), records.stamp)
+    local kept = store.openValue(recordFile(records, record.path), records.stamp)
     kept.set(record)
     kept.save()
 end
@@ -192,13 +191,13 @@ export function prune(records: Records): nil
     local gone: {string} = {}
     for name in fs.children(directory) do
         local file = directory .. "/" .. (name as string)
-        local value = storeMod.openValue(file, records.stamp).value
+        local value = store.openValue(file, records.stamp).value
         if type(value) == "table" and type(value.path) == "string" and not fs.exists(value.path as string) then
             gone[#gone + 1] = file
         end
     end
     for _, file in ipairs(gone) do
-        storeMod.drop(file, records.stamp)
+        store.drop(file, records.stamp)
     end
 end
 

@@ -1,9 +1,17 @@
-local cdecl = require("nupp.compiler.cinterop.model")
-local json = require("nupp.serde.internal.json.values")
-local native = require("nupp.compiler.nativecdecl")
+import nupp.compiler.cinterop.model
+import nupp.serde.internal.json.values
+import nupp.compiler.nativecdecl
 
 local function request(operation: string, text: string?, id: integer?): any, string?
-    local response = json.decode(native.request(json.encode({operation = operation, text = text, id = id}))) as any
+    local response = values.decodevalue(
+        nativecdecl.request(
+            values.encodevalue({
+                operation = operation,
+                text = text,
+                id = id
+            })
+        )
+    ) as any
     if not response.ok then
         return nil, response.error
     end
@@ -11,16 +19,16 @@ local function request(operation: string, text: string?, id: integer?): any, str
     return response.value
 end
 
-function cdecl.declare(text: string): boolean, string?, {[string]: boolean}?
+function model.declare(text: string): boolean, string?, {[string]: boolean}?
     local names, problem = request("declare", text)
     return names ~= nil, problem, names
 end
 
-function cdecl.typeFromString(spec: string): cdecl.CType?, string?
+function model.typeFromString(spec: string): model.CType?, string?
     return request("type", spec)
 end
 
-function cdecl.structById(id: integer?): cdecl.Struct?
+function model.structById(id: integer?): model.Struct?
     if not id then
         return nil
     end
@@ -29,7 +37,7 @@ function cdecl.structById(id: integer?): cdecl.Struct?
     return declaration
 end
 
-function cdecl.declaredFunctions(only: {[string]: boolean}?): {[string]: cdecl.Function}
+function model.declaredFunctions(only: {[string]: boolean}?): {[string]: model.Function}
     local all, problem = request("functions")
     assert(all, problem)
     local selected = {}
@@ -42,31 +50,31 @@ function cdecl.declaredFunctions(only: {[string]: boolean}?): {[string]: cdecl.F
     return selected
 end
 
-function cdecl.sizeof(spec: string): integer?
-    local value = cdecl.typeFromString(spec)
+function model.sizeof(spec: string): integer?
+    local value = model.typeFromString(spec)
     return value and value.size
 end
 
-function cdecl.layout(kind: string, body: string): cdecl.Layout?, string?
-    local value, problem = cdecl.typeFromString(kind .. " { " .. body .. " }")
+function model.layout(kind: string, body: string): model.Layout?, string?
+    local value, problem = model.typeFromString(kind .. " { " .. body .. " }")
     if not value then
         return nil, problem
     end
-    local declaration = cdecl.structById(value.id)
+    local declaration = model.structById(value.id)
 
     return declaration and {size = declaration.size, align = declaration.align, fields = declaration.fields}, nil
 end
 
-function cdecl.float32(value: number): number
+function model.float32(value: number): number
     return (assert(request("float32", string.format("%.17g", value))))
 end
 
-function cdecl.abiTag(): string
+function model.abiTag(): string
     return (assert(request("abi")))
 end
 
-function cdecl.inspect(text: string | {string}, prelude: (string | {string})?): cdecl.Inspection?, string?
-    return request("inspect", json.encode({text = text, prelude = prelude}))
+function model.inspect(text: string | {string}, prelude: (string | {string})?): model.Inspection?, string?
+    return request("inspect", values.encodevalue({text = text, prelude = prelude}))
 end
 
-return cdecl
+return model

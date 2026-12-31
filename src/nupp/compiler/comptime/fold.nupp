@@ -7,10 +7,9 @@ through the comptime host (nupp.compiler.comptime.execute), against the
 evaluation's own budget. One that needs anything the program has only as it
 runs is not run, and the caller compiles the call instead.
 ]]
-
-local comptime = require("nupp.compiler.comptime")
-local execute = require("nupp.compiler.comptime.execute")
-local metatable = require("nupp.internal.metatable")
+import nupp.compiler.comptime
+import nupp.compiler.comptime.execute
+import nupp.internal.metatable
 
 -- What the environment a run-time function reads keeps of a comptime one:
 -- the libraries and builtins that answer the same as when the program runs.

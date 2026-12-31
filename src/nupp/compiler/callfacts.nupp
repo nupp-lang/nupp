@@ -1,6 +1,6 @@
 -- Bounded facts over resolved bindings and sealed indexed views. A summary describes
 -- ordinary checked behavior; it never adds an obligation to a public signature.
-local cst = require("nupp.compiler.syntax.cst")
+import nupp.compiler.syntax.cst
 
 local NESTED = {
     localFuncStmt = true,

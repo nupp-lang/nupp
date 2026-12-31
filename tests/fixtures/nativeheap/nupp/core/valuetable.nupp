@@ -1,11 +1,11 @@
-const native = require("nupp.runtime.vm.intrinsics")
-const arena = require("nupp.runtime.vm.arena")
-const heap = require("nupp.runtime.vm.heap")
-const values = require("nupp.runtime.vm.values")
-const tables = require("nupp.runtime.vm.objecttable")
+import nupp.runtime.vm.arena
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.values
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.vm.objecttable
 
 local function descriptor(borrows a: arena.Arena*): heap.ValueTable* borrows (a)
-    local raw = arena.alloc(a, native.sizeOf<heap.ValueTable>(), native.alignmentOf<heap.ValueTable>())
+    local raw = arena.alloc(a, intrinsics.sizeOf<heap.ValueTable>(), intrinsics.alignmentOf<heap.ValueTable>())
     if raw == nil then
         error("fixture: descriptor allocation refused")
     end
@@ -30,16 +30,16 @@ export function ownedHashChurn(count: uint64): int64
             local h = heap.create(a)
             local t = descriptor(a)
             local wrong: int64 = 0
-            if tables.tableOwnedInitialize(t, h, 0ULL) ~= 0ULL then
+            if objecttable.tableOwnedInitialize(t, h, 0ULL) ~= 0ULL then
                 error("fixture: hash initialization refused")
             end
             local i: uint64 = 0ULL
             while i < count do
-                if tables.tableOwnedInsert(t, i * 16ULL, i) ~= 0ULL then
+                if objecttable.tableOwnedInsert(t, i * 16ULL, i) ~= 0ULL then
                     wrong = wrong + 1
                 end
                 if i >= 8ULL then
-                    if tables.tableOwnedInsert(t, (i - 8ULL) * 16ULL, values.NIL) ~= 0ULL then
+                    if objecttable.tableOwnedInsert(t, (i - 8ULL) * 16ULL, values.NIL) ~= 0ULL then
                         wrong = wrong + 1
                     end
                 end
@@ -51,13 +51,13 @@ export function ownedHashChurn(count: uint64): int64
             local next: uint64 = count - 8ULL
             local key = values.NIL
             while true do
-                local position = tables.tableOwnedNextAfter(t, key)
+                local position = objecttable.tableOwnedNextAfter(t, key)
                 if position == 0xffffffffffffffffULL then
                     break
                 end
-                local bucket = tables.tableOwnedEntryBucket(t, position)
-                key = native.load64(native.pointer(t.ptr), native.index(bucket * 16ULL))
-                local value = native.load64(native.pointer(t.ptr), native.index(bucket * 16ULL + 8ULL))
+                local bucket = objecttable.tableOwnedEntryBucket(t, position)
+                key = intrinsics.load64(intrinsics.pointer(t.ptr), intrinsics.index(bucket * 16ULL))
+                local value = intrinsics.load64(intrinsics.pointer(t.ptr), intrinsics.index(bucket * 16ULL + 8ULL))
                 if key ~= next * 16ULL or value ~= next then
                     wrong = wrong + 1
                 end
@@ -66,7 +66,7 @@ export function ownedHashChurn(count: uint64): int64
             if next ~= count then
                 wrong = wrong + 1
             end
-            tables.tableOwnedRelease(t)
+            objecttable.tableOwnedRelease(t)
             heap.destroy(h)
             return wrong
         end
@@ -80,27 +80,27 @@ export function ownedHashRefusalAndPoolReuse(): int64
             local h = heap.create(a)
             local t = descriptor(a)
             local wrong: int64 = 0
-            tables.tableOwnedInitialize(t, h, 1ULL)
-            tables.tableOwnedInsert(t, 0ULL, 7ULL)
+            objecttable.tableOwnedInitialize(t, h, 1ULL)
+            objecttable.tableOwnedInsert(t, 0ULL, 7ULL)
             local base = t.ptr
             local length = t.length
             t.length = t.capacity + 1ULL
-            if tables.tableOwnedGrow(t) ~= 1ULL or t.ptr ~= base or t.length ~= t.capacity + 1ULL then
+            if objecttable.tableOwnedGrow(t) ~= 1ULL or t.ptr ~= base or t.length ~= t.capacity + 1ULL then
                 wrong = wrong + 1
             end
             t.length = length
-            if tables.tableOwnedInitialize(t, h, 0xffffffffffffffffULL) ~= 1ULL or t.ptr ~= base then
+            if objecttable.tableOwnedInitialize(t, h, 0xffffffffffffffffULL) ~= 1ULL or t.ptr ~= base then
                 wrong = wrong + 1
             end
-            tables.tableOwnedRelease(t)
+            objecttable.tableOwnedRelease(t)
             if t.ptr ~= 0ULL or t.capacity ~= 0ULL or t.length ~= 0ULL then
                 wrong = wrong + 1
             end
-            tables.tableOwnedInitialize(t, h, 1ULL)
-            if t.ptr ~= base or tables.tableOwnedNextAfter(t, values.NIL) ~= 0xffffffffffffffffULL then
+            objecttable.tableOwnedInitialize(t, h, 1ULL)
+            if t.ptr ~= base or objecttable.tableOwnedNextAfter(t, values.NIL) ~= 0xffffffffffffffffULL then
                 wrong = wrong + 1
             end
-            tables.tableOwnedRelease(t)
+            objecttable.tableOwnedRelease(t)
             heap.destroy(h)
             return wrong
         end

@@ -3,14 +3,14 @@
 local record Point
     x: integer
     y: integer = 2
+end
 
-    constructor(self, x: integer)
-        self.x = x
-    end
+function Point.constructor(self, x: integer)
+    self.x = x
+end
 
-    function sum(self): integer
-        return self.x + self.y
-    end
+function Point.sum(self): integer
+    return self.x + self.y
 end
 
 local p = Point(5)
@@ -140,17 +140,18 @@ local function forward(which: integer): (() | (nil) | (integer, string))
 end
 
 local record Results
-    function get(self, which: integer): (() | (nil) | (integer, string))
-        return results(which)
-    end
+end
 
-    function forward(self, which: integer): (() | (nil) | (integer, string))
-        return self:get(which)
-    end
+function Results.get(self, which: integer): (() | (nil) | (integer, string))
+    return results(which)
+end
 
-    function consume(self, ...: any): integer
-        return select("#", ...)
-    end
+function Results.forward(self, which: integer): (() | (nil) | (integer, string))
+    return self:get(which)
+end
+
+function Results.consume(self, ...: any): integer
+    return select("#", ...)
 end
 
 local receiverResults = Results()

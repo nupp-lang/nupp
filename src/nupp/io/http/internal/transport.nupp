@@ -4,6 +4,8 @@
 The checked native HTTP transport. Its host owns transfers and reports the
 readiness that wakes header, body, upload, and admission waiters.
 ]]
+import nupp.io.http.internal.readiness
+import nupp.vm.http
 
 export interface NativeTransfer
     onHead: function(self: NativeTransfer, wake: function()): function()
@@ -30,8 +32,6 @@ export interface NativeClient
     close: @nosuspend function(self: NativeClient): nil
 end
 
-const host = require("nupp.vm.http")
-const readiness = require("nupp.io.http.internal.readiness")
 export type UploadFile = readiness.UploadFile
 export const openUploadFile = readiness.openUploadFile
 
@@ -170,160 +170,160 @@ local record Transfer is NativeTransfer
     _headWaiters: {function()}?
     _bodyWaiters: {function()}?
     _uploadWaiters: {function()}?
+end
 
-    --- Wakes whatever this event moved, and returns how many waiters that was.
-    --- @raises any whatever a woken waiter raised first, after every ready channel
-    ---     is drained
-    function _ready(self: Transfer, tokens: integer): integer
-        local moved: integer = 0
-        local failure: any = nil
-        local count: integer
-        local problem: any
-        -- A failure is reported as the headers arriving, because that is where the
-        -- caller is waiting and the head call is what will report it.
-        if (tokens & (TOKEN_HEADERS + TOKEN_FAILED)) ~= 0 then
-            count, problem = dispatch(self, "_headWaiters")
-            moved = moved + count
+--- Wakes whatever this event moved, and returns how many waiters that was.
+--- @raises any whatever a woken waiter raised first, after every ready channel
+---     is drained
+function Transfer._ready(self, tokens: integer): integer
+    local moved: integer = 0
+    local failure: any = nil
+    local count: integer
+    local problem: any
+    -- A failure is reported as the headers arriving, because that is where the
+    -- caller is waiting and the head call is what will report it.
+    if (tokens & (TOKEN_HEADERS + TOKEN_FAILED)) ~= 0 then
+        count, problem = dispatch(self, "_headWaiters")
+        moved = moved + count
+        failure = problem
+    end
+    if (tokens & TOKEN_BODY) ~= 0 then
+        count, problem = dispatch(self, "_bodyWaiters")
+        moved = moved + count
+        if problem ~= nil and failure == nil then
             failure = problem
         end
-        if (tokens & TOKEN_BODY) ~= 0 then
-            count, problem = dispatch(self, "_bodyWaiters")
-            moved = moved + count
-            if problem ~= nil and failure == nil then
-                failure = problem
-            end
+    end
+    if (tokens & TOKEN_UPLOAD) ~= 0 then
+        count, problem = dispatch(self, "_uploadWaiters")
+        moved = moved + count
+        if problem ~= nil and failure == nil then
+            failure = problem
         end
-        if (tokens & TOKEN_UPLOAD) ~= 0 then
-            count, problem = dispatch(self, "_uploadWaiters")
-            moved = moved + count
-            if problem ~= nil and failure == nil then
-                failure = problem
-            end
-        end
-        if failure ~= nil then
-            error(failure, 0)
-        end
-
-        return moved
+    end
+    if failure ~= nil then
+        error(failure, 0)
     end
 
-    function onHead(self: Transfer, wake: function()): function()
-        return addWaiter(self, "_headWaiters", wake)
+    return moved
+end
+
+function Transfer.onHead(self, wake: function()): function()
+    return addWaiter(self, "_headWaiters", wake)
+end
+
+function Transfer.onBody(self, wake: function()): function()
+    local forget = addWaiter(self, "_bodyWaiters", wake)
+    -- Arming is what tells the native transport somebody is waiting on body bytes;
+    -- without it a body that is already complete never produces another readiness
+    -- event.
+    const body = self._body
+    if body ~= nil then
+        http.bodyArm(body)
     end
 
-    function onBody(self: Transfer, wake: function()): function()
-        local forget = addWaiter(self, "_bodyWaiters", wake)
-        -- Arming is what tells the native transport somebody is waiting on body bytes;
-        -- without it a body that is already complete never produces another readiness
-        -- event.
-        const body = self._body
-        if body ~= nil then
-            host.bodyArm(body)
-        end
+    return forget
+end
 
-        return forget
+function Transfer.onUpload(self, wake: function()): function()
+    return addWaiter(self, "_uploadWaiters", wake)
+end
+
+function Transfer.head(self): (string, integer?, integer?, string?, string?, string?)
+    const handle = self._handle
+    if handle == nil then
+        return "failed", nil, nil, nil, nil, "the transfer is closed"
     end
 
-    function onUpload(self: Transfer, wake: function()): function()
-        return addWaiter(self, "_uploadWaiters", wake)
+    return http.transferHead(handle)
+end
+
+function Transfer.offer(self, value: any, count: integer?): string
+    local bytes = value as string
+    local length = count or #bytes
+    if length < 0 or length > #bytes then
+        error("nupp: HTTP upload offer is outside its bytes", 2)
     end
-
-    function head(self: Transfer): (string, integer?, integer?, string?, string?, string?)
-        const handle = self._handle
-        if handle == nil then
-            return "failed", nil, nil, nil, nil, "the transfer is closed"
-        end
-
-        return host.transferHead(handle)
-    end
-
-    function offer(self: Transfer, value: any, count: integer?): string
-        local bytes = value as string
-        local length = count or #bytes
-        if length < 0 or length > #bytes then
-            error("nupp: HTTP upload offer is outside its bytes", 2)
-        end
-        const handle = self._handle
-        if handle == nil then
-            return "closed"
-        end
-        local answer = host.transferOffer(handle, bytes, length, false)
-        if answer == UPLOAD_ACCEPTED then
-            return "accepted"
-        end
-        if answer == UPLOAD_BACKPRESSURE then
-            return "backpressure"
-        end
-
+    const handle = self._handle
+    if handle == nil then
         return "closed"
     end
+    local answer = http.transferOffer(handle, bytes, length, false)
+    if answer == UPLOAD_ACCEPTED then
+        return "accepted"
+    end
+    if answer == UPLOAD_BACKPRESSURE then
+        return "backpressure"
+    end
 
-    function finishUpload(self: Transfer): string
+    return "closed"
+end
+
+function Transfer.finishUpload(self): string
+    const handle = self._handle
+    if handle ~= nil and http.transferOffer(handle, nil, 0, true) == UPLOAD_ACCEPTED then
+        return "accepted"
+    end
+
+    return "closed"
+end
+
+function Transfer.takeBody(self): (boolean?, string?)
+    if self._body == nil then
         const handle = self._handle
-        if handle ~= nil and host.transferOffer(handle, nil, 0, true) == UPLOAD_ACCEPTED then
-            return "accepted"
+        if handle == nil then
+            return nil, "the transfer is closed"
         end
-
-        return "closed"
-    end
-
-    function takeBody(self: Transfer): (boolean?, string?)
-        if self._body == nil then
-            const handle = self._handle
-            if handle == nil then
-                return nil, "the transfer is closed"
-            end
-            local body, problem = host.transferTakeBody(handle)
-            if body == nil then
-                return nil, problem
-            end
-            self._body = body
-        end
-
-        return true, nil
-    end
-
-    --- Reads body bytes as a string.
-    function bodyRead(self: Transfer, count: integer): (string, any?, string?)
-        const body = self._body
+        local body, problem = http.transferTakeBody(handle)
         if body == nil then
-            return "closed", nil, "the body is closed"
+            return nil, problem
         end
-
-        return host.bodyRead(body, count)
+        self._body = body
     end
 
-    function cancel(self: Transfer): nil
-        const handle = self._handle
-        if handle ~= nil then
-            host.transferCancel(handle)
-        end
+    return true, nil
+end
+
+--- Reads body bytes as a string.
+function Transfer.bodyRead(self, count: integer): (string, any?, string?)
+    const body = self._body
+    if body == nil then
+        return "closed", nil, "the body is closed"
     end
 
-    --- Releases the transfer and its body. A transfer with no body taken is
-    --- cancelled by its release, because the native transport keeps producing
-    --- for one that was not.
-    function close(self: Transfer): nil
-        if self._closed then
-            return
+    return http.bodyRead(body, count)
+end
+
+function Transfer.cancel(self): nil
+    const handle = self._handle
+    if handle ~= nil then
+        http.transferCancel(handle)
+    end
+end
+
+--- Releases the transfer and its body. A transfer with no body taken is
+--- cancelled by its release, because the native transport keeps producing
+--- for one that was not.
+function Transfer.close(self): nil
+    if self._closed then
+        return
+    end
+    self._closed = true
+    const handle = self._handle
+    if handle ~= nil then
+        self._client._byHandle[handle] = nil
+    end
+    const body = self._body
+    if body ~= nil then
+        self._body = nil
+        self._client._byHandle[body] = nil
+        if body ~= handle then
+            http.transferRelease(body)
         end
-        self._closed = true
-        const handle = self._handle
-        if handle ~= nil then
-            self._client._byHandle[handle] = nil
-        end
-        const body = self._body
-        if body ~= nil then
-            self._body = nil
-            self._client._byHandle[body] = nil
-            if body ~= handle then
-                host.transferRelease(body)
-            end
-        end
-        self._handle = nil
-        if handle ~= nil then
-            host.transferRelease(handle)
-        end
+    end
+    self._handle = nil
+    if handle ~= nil then
+        http.transferRelease(handle)
     end
 end
 
@@ -343,125 +343,125 @@ local record Client is NativeClient
     _admissionWaiters: {function()}?
     _maxPending: integer
     _ready: {integer}
+end
 
-    function onAdmission(self: Client, wake: function()): function()
-        if self._closed or host.clientPending(self._handle) < self._maxPending then
-            wake()
+function Client.onAdmission(self, wake: function()): function()
+    if self._closed or http.clientPending(self._handle) < self._maxPending then
+        wake()
 
-            return function(): nil
+        return function(): nil
+        end
+    end
+
+    return addWaiter(self, "_admissionWaiters", wake)
+end
+
+function Client.send(self, descriptor: any): (NativeTransfer?, string?, boolean?)
+    local body: string? = nil
+    if descriptor.bodyKind == BODY_INLINE or descriptor.bodyKind == BODY_FILE then
+        -- Inline bytes, or the path the native transport opens for itself.
+        body = descriptor.body as string
+    end
+    local handle, problem, capacity = http.clientSend(
+        self._handle,
+        descriptor.uri:tostring(),
+        descriptor.method,
+        descriptor.headers or {},
+        body,
+        descriptor.bodyKind,
+        descriptor.bodyLength,
+        descriptor.timeoutMs,
+        descriptor.stallTimeoutMs,
+        descriptor.maxBytes,
+        descriptor.insecure and true or false
+    )
+    if handle == nil then
+        return nil, problem, capacity
+    end
+    local transfer = Transfer(_client = self, _handle = handle, _body = nil, _closed = false)
+    self._byHandle[handle] = transfer
+
+    return transfer, nil, nil
+end
+
+--- Collects readiness events and wakes what they moved, without blocking.
+---
+--- A wake is run under `pcall` so that one waiter raising still lets every event
+--- in the batch wake its waiters. The first raise is kept and re-raised at the end.
+--- @raises any whatever a woken waiter raised first, once the whole batch has
+---     been dispatched
+function Client.poll(self): integer
+    local moved: integer = 0
+    local count, problem = http.clientPoll(self._handle, self._ready)
+    if count == nil then
+        error("nupp: " .. (problem or "HTTP poll failed"), 2)
+    end
+    local failure: any = nil
+    for index = 1, count do
+        local transfer = self._byHandle[self._ready[2 * index - 1]]
+        local tokens = self._ready[2 * index]
+        if transfer ~= nil then
+            local ok, raised = pcall(function(): nil
+                moved = moved + transfer:_ready(tokens)
+            end)
+            if not ok and failure == nil then
+                failure = raised
             end
         end
-
-        return addWaiter(self, "_admissionWaiters", wake)
+    end
+    if failure ~= nil then
+        error(failure, 0)
+    end
+    if self._admissionWaiters ~= nil and http.clientPending(self._handle) < self._maxPending then
+        moved = moved + dispatchOne(self, "_admissionWaiters")
     end
 
-    function send(self: Client, descriptor: any): (NativeTransfer?, string?, boolean?)
-        local body: string? = nil
-        if descriptor.bodyKind == BODY_INLINE or descriptor.bodyKind == BODY_FILE then
-            -- Inline bytes, or the path the native transport opens for itself.
-            body = descriptor.body as string
-        end
-        local handle, problem, capacity = host.clientSend(
-            self._handle,
-            descriptor.uri:tostring(),
-            descriptor.method,
-            descriptor.headers or {},
-            body,
-            descriptor.bodyKind,
-            descriptor.bodyLength,
-            descriptor.timeoutMs,
-            descriptor.stallTimeoutMs,
-            descriptor.maxBytes,
-            descriptor.insecure and true or false
-        )
-        if handle == nil then
-            return nil, problem, capacity
-        end
-        local transfer = Transfer(_client = self, _handle = handle, _body = nil, _closed = false)
-        self._byHandle[handle] = transfer
+    return moved
+end
 
-        return transfer, nil, nil
+function Client.pending(self): integer
+    if self._closed then
+        return 0
     end
 
-    --- Collects readiness events and wakes what they moved, without blocking.
-    ---
-    --- A wake is run under `pcall` so that one waiter raising still lets every event
-    --- in the batch wake its waiters. The first raise is kept and re-raised at the end.
-    --- @raises any whatever a woken waiter raised first, once the whole batch has
-    ---     been dispatched
-    function poll(self: Client): integer
-        local moved: integer = 0
-        local count, problem = host.clientPoll(self._handle, self._ready)
-        if count == nil then
-            error("nupp: " .. (problem or "HTTP poll failed"), 2)
-        end
-        local failure: any = nil
-        for index = 1, count do
-            local transfer = self._byHandle[self._ready[2 * index - 1]]
-            local tokens = self._ready[2 * index]
-            if transfer ~= nil then
-                local ok, raised = pcall(function(): nil
-                    moved = moved + transfer:_ready(tokens)
-                end)
-                if not ok and failure == nil then
-                    failure = raised
-                end
-            end
-        end
-        if failure ~= nil then
-            error(failure, 0)
-        end
-        if self._admissionWaiters ~= nil and host.clientPending(self._handle) < self._maxPending then
-            moved = moved + dispatchOne(self, "_admissionWaiters")
-        end
+    return http.clientPending(self._handle)
+end
 
-        return moved
+function Client.watch(self, watching: boolean): nil
+    if not self._closed then
+        readiness.watchClient(self._handle, watching)
     end
+end
 
-    function pending(self: Client): integer
-        if self._closed then
-            return 0
-        end
+-- A request deadline is comparable with a process deadline and with a task
+-- deadline because all three read this one clock.
+function Client.now(self): number
+    return os.monotonic()
+end
 
-        return host.clientPending(self._handle)
+--- Closes every transfer still in flight, then the pool.
+--- @raises any whatever an admission waiter raised first, after every resource
+---     is closed
+function Client.close(self): nil
+    if self._closed then
+        return
     end
-
-    function watch(self: Client, watching: boolean): nil
-        if not self._closed then
-            readiness.watchClient(self._handle, watching)
+    self._closed = true
+    local _, failure = dispatch(self, "_admissionWaiters")
+    local transfers: {Transfer} = {}
+    local seen: {[Transfer]: boolean} = {}
+    for _, transfer in pairs(self._byHandle) do
+        if not seen[transfer] then
+            seen[transfer] = true
+            transfers[#transfers + 1] = transfer
         end
     end
-
-    -- A request deadline is comparable with a process deadline and with a task
-    -- deadline because all three read this one clock.
-    function now(self: Client): number
-        return os.monotonic()
+    for index = 1, #transfers do
+        transfers[index]:close()
     end
-
-    --- Closes every transfer still in flight, then the pool.
-    --- @raises any whatever an admission waiter raised first, after every resource
-    ---     is closed
-    function close(self: Client): nil
-        if self._closed then
-            return
-        end
-        self._closed = true
-        local _, failure = dispatch(self, "_admissionWaiters")
-        local transfers: {Transfer} = {}
-        local seen: {[Transfer]: boolean} = {}
-        for _, transfer in pairs(self._byHandle) do
-            if not seen[transfer] then
-                seen[transfer] = true
-                transfers[#transfers + 1] = transfer
-            end
-        end
-        for index = 1, #transfers do
-            transfers[index]:close()
-        end
-        host.clientRelease(self._handle)
-        if failure ~= nil then
-            error(failure, 0)
-        end
+    http.clientRelease(self._handle)
+    if failure ~= nil then
+        error(failure, 0)
     end
 end
 
@@ -470,7 +470,7 @@ export function newClient(options: any): (NativeClient?, string?)
     -- Three proxy modes rather than two: unset means take the environment's, and empty
     -- means deliberately none, which is not the same answer.
     local proxyMode = options.proxy == nil and 0 or (options.proxy == "" and 1 or 2)
-    local handle, problem = host.clientCreate(
+    local handle, problem = http.clientCreate(
         options.connectTimeoutMs,
         options.maxRedirects,
         options.maxPendingRequests,

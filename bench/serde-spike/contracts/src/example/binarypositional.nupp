@@ -1,5 +1,6 @@
-local core = require("serde")
-local integers = require("example.binarynumbers")
+import serde
+import example.binarynumbers
+import serde.codec
 
 -- Tuple slots have no tags. The selected schema gives integer widths and
 -- distinguishes text from bytes; variable-sized slots carry a u32 byte count.
@@ -9,7 +10,7 @@ export record Slot
     @readonly width: 8 | 16 | 32 | 64 = 64
     @readonly signed: boolean = true
 end
-export type Value = string | core.Integer
+export type Value = string | serde.Integer
 
 local function length(size: integer): string
     assert(size >= 0 and size <= 16777216, "positional slot exceeds byte limit")
@@ -28,9 +29,8 @@ export function encode(layout: const{Slot}, values: const{Value}): string
         local value = values[index]
         if slot.kind == "integer" then
             assert(type(value) ~= "string", "integer slot requires an integer carrier")
-            local selected = value as core.Integer
-            local numbers = require("serde.codec")
-            parts[index] = integers.encode(numbers.integer(selected.decimal, slot.width, slot.signed))
+            local selected = value as serde.Integer
+            parts[index] = binarynumbers.encode(codec.integer(selected.decimal, slot.width, slot.signed))
         else
             assert(type(value) == "string", "variable slot requires bytes")
             local bytes = value as string
@@ -59,7 +59,7 @@ export function decode(layout: const{Slot}, bytes: string): {Value}
         end
         assert(position + size - 1 <= #bytes, "truncated positional slot")
         local value = bytes:sub(position, position + size - 1)
-        values[index] = slot.kind == "integer" and integers.decode(value, slot.width, slot.signed) or value
+        values[index] = slot.kind == "integer" and binarynumbers.decode(value, slot.width, slot.signed) or value
         position += size
     end
     assert(position == #bytes + 1, "positional suffix has no layout schema")

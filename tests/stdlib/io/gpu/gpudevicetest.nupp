@@ -4,13 +4,14 @@
 -- from a skip into a failure, which is how the GPU conformance jobs run it;
 -- NUPP_EXPECT_GPU_BACKEND and NUPP_EXPECT_GPU_ADAPTER name the device those
 -- jobs must have found.
+import tests.stdlib.io.gpu.gpusupport
+
 local loader: any = require
 local memory: any = loader("nupp.runtime.provider.wgpumemory")
 local assertions = require("assert")
 local device: any = loader("nupp.runtime.provider.gpudevice")
 local costs: any = loader("nupp.runtime.provider.gpucosts")
 local json: any = loader("nupp.codec.json.provider")
-local {fails, open, check, computeOnly} = require("tests.stdlib.io.gpu.gpusupport")
 
 local function upload(context: any, buffer: any, offset: any, source: any, length: any)
     return device.upload(context, buffer, offset, memory.raw(source), length)
@@ -57,7 +58,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
 local NO_UNIFORMS = memory.new("uint8_t[1]")
 
 function M.generatedCountedMapsAgreeWithCpu(): nil
-    loader("tests.stdlib.io.gpu.gpumapcases").counted(open, check, upload, readdownload, dispatch)
+    loader("tests.stdlib.io.gpu.gpumapcases").counted(gpusupport.open, gpusupport.check, upload, readdownload, dispatch)
 end
 
 function M.generatedMapsRefuseUnsupportedOperationsAtSource(): nil
@@ -65,15 +66,19 @@ function M.generatedMapsRefuseUnsupportedOperationsAtSource(): nil
 end
 
 function M.generatedMapsCarryScalarAndVectorElements(): nil
-    loader("tests.stdlib.io.gpu.gpumapcases").elements(open, check, upload, readdownload, dispatch)
+    loader(
+        "tests.stdlib.io.gpu.gpumapcases"
+    ).elements(gpusupport.open, gpusupport.check, upload, readdownload, dispatch)
 end
 
 function M.generatedGeometryProjectionAgreesWithCpu(): nil
-    loader("tests.stdlib.io.gpu.gpumapcases").geometryProjection(open, check, upload, readdownload, dispatch)
+    loader(
+        "tests.stdlib.io.gpu.gpumapcases"
+    ).geometryProjection(gpusupport.open, gpusupport.check, upload, readdownload, dispatch)
 end
 
 function M.generatedSpecsCompileBindAndDispatchThroughPublicContext(): nil
-    loader("tests.stdlib.io.gpu.gpumapcases").publicContext(open, check)
+    loader("tests.stdlib.io.gpu.gpumapcases").publicContext(gpusupport.open, gpusupport.check)
 end
 
 function M.invalidTimestampIntervalsDoNotClaimDeviceDuration(): nil
@@ -92,14 +97,14 @@ end
 function M.resourceTablesRejectWrongAndStaleHandles(): nil
     local table = device.resources()
     local buffer = device.insert(table, "buffer", 11)
-    fails(
+    gpusupport.fails(
         function()
             device.remove(table, buffer, "kernel")
         end,
         "is a buffer, not a kernel"
     )
     assert(device.remove(table, buffer, "buffer") == 11)
-    fails(
+    gpusupport.fails(
         function()
             device.remove(table, buffer, "buffer")
         end,
@@ -110,7 +115,7 @@ end
 function M.publicHandlesDoNotCrossContexts(): nil
     local left, right = device.resources(), device.resources()
     local handle = device.insert(left, "buffer", true)
-    fails(
+    gpusupport.fails(
         function()
             device.lookup(right, handle, "buffer")
         end,
@@ -121,13 +126,13 @@ end
 
 function M.rangeChecksRejectOverflowAndOverrun(): nil
     device.checkedrange("test", 4, 4, 8)
-    fails(
+    gpusupport.fails(
         function()
             device.checkedrange("test", 5, 4, 8)
         end,
         "test range 5..9 exceeds buffer size 8"
     )
-    fails(
+    gpusupport.fails(
         function()
             device.checkedrange("test", 2 ^ 53, 2, 2 ^ 53)
         end,
@@ -139,13 +144,13 @@ function M.aRangeThatEndsTheBufferMayEndPartwayThroughAWord(): nil
     assert(device.copyextent("upload", 0, 8, 8) == 8)
     assert(device.copyextent("upload", 0, 3, 3) == 4)
     assert(device.copyextent("upload", 4, 3, 7) == 4)
-    fails(
+    gpusupport.fails(
         function()
             device.copyextent("upload", 0, 3, 8)
         end,
         "does not end the buffer"
     )
-    fails(
+    gpusupport.fails(
         function()
             device.copyextent("upload", 2, 2, 4)
         end,
@@ -198,77 +203,102 @@ function M.recordsAreJsonAndKeepHostAndGpuTimesDistinct(): nil
 end
 
 function M.narrowBuffersMoveBytesThatEndPartwayThroughAWordWhenAvailable(): nil
-    local gpu = open()
-    local buffer = check(device.createbuffer(gpu, 3))
-    check(upload(gpu, buffer, 0, memory.new("uint8_t[3]", {1, 2, 3}), 3))
-    check(device.queuedownload(gpu, buffer, 0, 3))
-    check(device.synchronize(gpu))
+    local gpu = gpusupport.open()
+    local buffer = gpusupport.check(device.createbuffer(gpu, 3))
+    gpusupport.check(upload(gpu, buffer, 0, memory.new("uint8_t[3]", {1, 2, 3}), 3))
+    gpusupport.check(device.queuedownload(gpu, buffer, 0, 3))
+    gpusupport.check(device.synchronize(gpu))
     local bytes = memory.new("uint8_t[3]")
-    check(readdownload(gpu, buffer, 0, 3, bytes))
+    gpusupport.check(readdownload(gpu, buffer, 0, 3, bytes))
     assert(bytes[0] == 1 and bytes[1] == 2 and bytes[2] == 3)
-    local kernel = check(device.createwgslkernel(gpu, ROUND_TRIP, {1, 1, 1}))
-    local bindings = check(device.createbindings(gpu, kernel))
-    check(device.setbuffer(gpu, bindings, true, 0, buffer, 0, 3))
-    check(device.releasebindings(gpu, bindings))
-    check(device.releasekernel(gpu, kernel))
-    check(device.releasebuffer(gpu, buffer))
-    check(device.close(gpu))
+    local kernel = gpusupport.check(device.createwgslkernel(gpu, ROUND_TRIP, {1, 1, 1}))
+    local bindings = gpusupport.check(device.createbindings(gpu, kernel))
+    gpusupport.check(device.setbuffer(gpu, bindings, true, 0, buffer, 0, 3))
+    gpusupport.check(device.releasebindings(gpu, bindings))
+    gpusupport.check(device.releasekernel(gpu, kernel))
+    gpusupport.check(device.releasebuffer(gpu, buffer))
+    gpusupport.check(device.close(gpu))
 end
 
 function M.anUnreadDownloadSaysSoWhenAvailable(): nil
-    local gpu = open()
-    local buffer = check(device.createbuffer(gpu, 16))
-    check(device.queuedownload(gpu, buffer, 0, 16))
+    local gpu = gpusupport.open()
+    local buffer = gpusupport.check(device.createbuffer(gpu, 16))
+    gpusupport.check(device.queuedownload(gpu, buffer, 0, 16))
     local _, pending = device.queuedownload(gpu, buffer, 0, 16)
     assert(pending == "gpu: buffer " .. buffer .. " already has a queued download", pending)
     local _, held = device.releasebuffer(gpu, buffer)
     assert(held == pending, held)
-    check(device.synchronize(gpu))
+    gpusupport.check(device.synchronize(gpu))
     local _, unread = device.queuedownload(gpu, buffer, 0, 16)
     assert(unread == "gpu: buffer " .. buffer .. " has a synchronized download that has not been read yet", unread)
     local _, mismatch = readdownload(gpu, buffer, 4, 12, memory.new("uint8_t[12]"))
     assert(mismatch == "gpu: downloaded range 0..16 does not match requested range 4..16", mismatch)
-    check(readdownload(gpu, buffer, 0, 16, memory.new("uint8_t[16]")))
+    gpusupport.check(readdownload(gpu, buffer, 0, 16, memory.new("uint8_t[16]")))
     local _, missing = readdownload(gpu, buffer, 0, 16, memory.new("uint8_t[16]"))
     assert(missing == "gpu: buffer " .. buffer .. " has no synchronized download", missing)
-    check(device.queuedownload(gpu, buffer, 0, 16))
-    check(device.synchronize(gpu))
-    check(device.releasebuffer(gpu, buffer))
-    check(device.close(gpu))
+    gpusupport.check(device.queuedownload(gpu, buffer, 0, 16))
+    gpusupport.check(device.synchronize(gpu))
+    gpusupport.check(device.releasebuffer(gpu, buffer))
+    gpusupport.check(device.close(gpu))
 end
 
 function M.aCostOutputFailureLeavesAConsumedDownloadReadWhenAvailable(): nil
-    local gpu = open()
-    local buffer = check(device.createbuffer(gpu, 16))
-    check(upload(gpu, buffer, 0, memory.new("uint8_t[16]", {9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9}), 16))
-    check(device.queuedownload(gpu, buffer, 0, 16))
-    check(device.synchronize(gpu))
+    local gpu = gpusupport.open()
+    local buffer = gpusupport.check(device.createbuffer(gpu, 16))
+    gpusupport.check(
+        upload(
+            gpu,
+            buffer,
+            0,
+            memory.new("uint8_t[16]", {
+                9,
+                9,
+                9,
+                9,
+                9,
+                9,
+                9,
+                9,
+                9,
+                9,
+                9,
+                9,
+                9,
+                9,
+                9,
+                9
+            }),
+            16
+        )
+    )
+    gpusupport.check(device.queuedownload(gpu, buffer, 0, 16))
+    gpusupport.check(device.synchronize(gpu))
     costs.injectfailure("injected write failure")
     local bytes = memory.new("uint8_t[16]")
-    check(readdownload(gpu, buffer, 0, 16, bytes))
+    gpusupport.check(readdownload(gpu, buffer, 0, 16, bytes))
     assert(bytes[0] == 9 and bytes[15] == 9)
     assert(costs.check() == "injected write failure")
-    check(device.releasebuffer(gpu, buffer))
-    check(device.close(gpu))
+    gpusupport.check(device.releasebuffer(gpu, buffer))
+    gpusupport.check(device.close(gpu))
 end
 
 function M.submittedWorkIsAnsweredWithoutBlockingWhenAvailable(): nil
-    local gpu = open()
-    local kernel = check(device.createwgslkernel(gpu, ROUND_TRIP, {1, 1, 1}))
-    local buffer = check(device.createbuffer(gpu, 65536))
-    local bindings = check(device.createbindings(gpu, kernel))
-    check(device.setbuffer(gpu, bindings, true, 0, buffer, 0, 65536))
+    local gpu = gpusupport.open()
+    local kernel = gpusupport.check(device.createwgslkernel(gpu, ROUND_TRIP, {1, 1, 1}))
+    local buffer = gpusupport.check(device.createbuffer(gpu, 65536))
+    local bindings = gpusupport.check(device.createbindings(gpu, kernel))
+    gpusupport.check(device.setbuffer(gpu, bindings, true, 0, buffer, 0, 65536))
     for _ = 1, 8 do
-        check(dispatch(gpu, bindings, {16384, 1, 1}, NO_UNIFORMS, 0))
+        gpusupport.check(dispatch(gpu, bindings, {16384, 1, 1}, NO_UNIFORMS, 0))
     end
     local deadline = os.time() + 30
-    while not check(device.workdone(gpu)) do
+    while not gpusupport.check(device.workdone(gpu)) do
         assert(os.time() < deadline, "GPU work never finished")
         device.pause(1)
     end
-    assert(check(device.workdone(gpu)))
-    check(device.synchronize(gpu))
-    check(device.close(gpu))
+    assert(gpusupport.check(device.workdone(gpu)))
+    gpusupport.check(device.synchronize(gpu))
+    gpusupport.check(device.close(gpu))
 end
 
 function M.adapterComputeRoundTripWhenAvailable(): nil
@@ -287,8 +317,8 @@ function M.adapterComputeRoundTripWhenAvailable(): nil
     assert(adapter == nil or description:lower():find(adapter:lower(), 1, true), description)
     local contextId = device.costid(gpu)
     local timestamps = device.timestamps(gpu)
-    local kernel = check(device.createwgslkernel(gpu, ROUND_TRIP, {1, 1, 1}))
-    check(
+    local kernel = gpusupport.check(device.createwgslkernel(gpu, ROUND_TRIP, {1, 1, 1}))
+    gpusupport.check(
         device.metadata(gpu, kernel, true, {
             sourceFile = "round-trip.nupp",
             sourceLine = 8,
@@ -296,35 +326,35 @@ function M.adapterComputeRoundTripWhenAvailable(): nil
             writableNames = {"values"}
         })
     )
-    local buffer = check(device.createbuffer(gpu, 16))
-    check(device.metadata(gpu, buffer, false, {format = "uint32", shape = {4}, elementBytes = 4}))
-    check(upload(gpu, buffer, 0, memory.new("uint32_t[4]", {1, 2, 3, 4}), 16))
-    local bindings = check(device.createbindings(gpu, kernel))
-    check(device.setbuffer(gpu, bindings, true, 0, buffer, 0, 16))
-    check(device.metadata(gpu, buffer, false, {shape = {2, 2}, strides = {2, 1}}))
-    check(dispatch(gpu, bindings, {4, 1, 1}, NO_UNIFORMS, 0))
-    check(dispatch(gpu, bindings, {4, 1, 1}, NO_UNIFORMS, 0))
-    check(device.queuedownload(gpu, buffer, 0, 16))
+    local buffer = gpusupport.check(device.createbuffer(gpu, 16))
+    gpusupport.check(device.metadata(gpu, buffer, false, {format = "uint32", shape = {4}, elementBytes = 4}))
+    gpusupport.check(upload(gpu, buffer, 0, memory.new("uint32_t[4]", {1, 2, 3, 4}), 16))
+    local bindings = gpusupport.check(device.createbindings(gpu, kernel))
+    gpusupport.check(device.setbuffer(gpu, bindings, true, 0, buffer, 0, 16))
+    gpusupport.check(device.metadata(gpu, buffer, false, {shape = {2, 2}, strides = {2, 1}}))
+    gpusupport.check(dispatch(gpu, bindings, {4, 1, 1}, NO_UNIFORMS, 0))
+    gpusupport.check(dispatch(gpu, bindings, {4, 1, 1}, NO_UNIFORMS, 0))
+    gpusupport.check(device.queuedownload(gpu, buffer, 0, 16))
     -- This upload is ordered after the queued copy; its version must not
     -- replace the downloaded snapshot's provenance.
-    check(device.metadata(gpu, buffer, false, {shape = {1, 4}, strides = {4, 1}}))
-    check(upload(gpu, buffer, 0, memory.new("uint32_t[4]"), 16))
-    check(device.synchronize(gpu))
+    gpusupport.check(device.metadata(gpu, buffer, false, {shape = {1, 4}, strides = {4, 1}}))
+    gpusupport.check(upload(gpu, buffer, 0, memory.new("uint32_t[4]"), 16))
+    gpusupport.check(device.synchronize(gpu))
     local values = memory.new("uint32_t[4]")
-    check(readdownload(gpu, buffer, 0, 16, values))
+    gpusupport.check(readdownload(gpu, buffer, 0, 16, values))
     assert(values[0] == 3 and values[1] == 4 and values[2] == 5 and values[3] == 6)
     -- Hardware without timestamp support, even on an adapter that has it: no
     -- host duration may masquerade as device time.
     device.timestamps(gpu, false)
-    check(dispatch(gpu, bindings, {4, 1, 1}, NO_UNIFORMS, 0))
-    check(device.synchronize(gpu))
+    gpusupport.check(dispatch(gpu, bindings, {4, 1, 1}, NO_UNIFORMS, 0))
+    gpusupport.check(device.synchronize(gpu))
     assert(costs.configure(nil) == nil)
     -- A retained device keeps its capability, but disabling costs must stop
     -- allocating and resolving queries on later dispatches.
     device.timestamps(gpu, timestamps)
-    check(dispatch(gpu, bindings, {4, 1, 1}, NO_UNIFORMS, 0))
+    gpusupport.check(dispatch(gpu, bindings, {4, 1, 1}, NO_UNIFORMS, 0))
     assert(device.pendingtimestamps(gpu) == 0)
-    check(device.synchronize(gpu))
+    gpusupport.check(device.synchronize(gpu))
     local rows: any = {}
     for _, line in ipairs(lines(path)) do
         local row = assert(json.decode(line, json.NULL))
@@ -393,17 +423,17 @@ function M.adapterComputeRoundTripWhenAvailable(): nil
         assert(dispatches[1].gpuTiming == "unavailable")
     end
     os.remove(path)
-    check(device.releasebindings(gpu, bindings))
-    check(device.releasekernel(gpu, kernel))
-    check(device.releasebuffer(gpu, buffer))
+    gpusupport.check(device.releasebindings(gpu, bindings))
+    gpusupport.check(device.releasekernel(gpu, kernel))
+    gpusupport.check(device.releasebuffer(gpu, buffer))
     local _, stale = device.releasebuffer(gpu, buffer)
     assert(stale == "gpu: unknown or released GPU handle " .. buffer, stale)
-    check(device.close(gpu))
+    gpusupport.check(device.close(gpu))
 end
 
 -- A compute-only conformance run must not have loaded the render bindings.
 function M.afterAll(): nil
-    computeOnly()
+    gpusupport.computeOnly()
 end
 
 return M

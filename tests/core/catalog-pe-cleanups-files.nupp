@@ -15,18 +15,18 @@ end
 
 export record File is own.Closeable
     id: integer
+end
 
-    function close(takes self): nil
-        local state = @unsafe own.release(self)
-        log = log * 10 + state.id
-    end
+function File.close(takes self): nil
+    local state = @unsafe own.release(self)
+    log = log * 10 + state.id
+end
 
-    --- Closes the file and answers its id.
-    function finish(takes self): integer
-        local n = self.id
-        self:close()
-        return n
-    end
+--- Closes the file and answers its id.
+function File.finish(takes self): integer
+    local n = self.id
+    self:close()
+    return n
 end
 
 export function open(id: integer): File
@@ -43,11 +43,11 @@ end
 --- A record that takes the file it is given; closing it logs that file's id.
 export record Holder is own.Closeable
     inner: File
+end
 
-    function close(takes self): nil
-        local state = @unsafe own.release(self)
-        log = log * 10 + state.inner.id
-    end
+function Holder.close(takes self): nil
+    local state = @unsafe own.release(self)
+    log = log * 10 + state.inner.id
 end
 
 --- Logs a file's id as if it closed.
@@ -90,12 +90,12 @@ end
 
 export record Faulty is own.Closeable
     id: integer
+end
 
-    function close(takes self): nil
-        local state = @unsafe own.release(self)
-        log = log * 10 + state.id
-        error("faulty", 0)
-    end
+function Faulty.close(takes self): nil
+    local state = @unsafe own.release(self)
+    log = log * 10 + state.id
+    error("faulty", 0)
 end
 
 export function faulty(id: integer): Faulty

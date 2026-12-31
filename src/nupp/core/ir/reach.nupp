@@ -10,8 +10,7 @@ lower number.
 
 That a value was defined doesn't say that it is still there: its claim may have gone.
 ]]
-
-const view = require("nupp.core.ir.view")
+import nupp.core.ir.view
 
 --- `pieces` has the piece each block starts with, `made` the one that defines each
 --- value, and `parents` the one that immediately dominates each, or -1. `enters` and

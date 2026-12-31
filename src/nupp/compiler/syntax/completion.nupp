@@ -1,4 +1,4 @@
-local cst = require("nupp.compiler.syntax.cst")
+import nupp.compiler.syntax.cst
 
 -- Source completion is shared by checking and target specialization.
 export function neverReturns(call: any): boolean

@@ -14,19 +14,18 @@ an ordinary field, so it keeps its name correction.
 Only literals. What a function returns cannot be seen from here, so a computed
 metatable stays gradual, which is what the documentation has always said.
 ]]
-
-local T = require("nupp.compiler.types")
-local relations = require("nupp.compiler.types.relations")
-local cst = require("nupp.compiler.syntax.cst")
-local operators = require("nupp.compiler.check.operators")
-local state = require("nupp.compiler.check.state")
-local F = require("nupp.compiler.syntax.syntaxfields")
+import nupp.compiler.types.relations
+import nupp.compiler.syntax.cst
+import nupp.compiler.check.operators
+import nupp.compiler.check.state
+import nupp.compiler.types
+import nupp.compiler.syntax.syntaxfields
 
 local isA = relations.isA
-local rawType = T.unwrapOwnership
+local rawType = types.unwrapOwnership
 
 --- A type, as nupp.compiler.types builds them.
-local type Type = T.Type
+local type Type = types.Type
 
 --- A node of the tree being checked.
 local type Node = cst.Node
@@ -87,7 +86,7 @@ export function install(c: state.Checker): Ops
     --- boundary gives back and says nothing either way.
     local function callable(t: Type): boolean
         local bare = rawType(t)
-        if t == T.any or bare.tag == "func" then
+        if t == types.any or bare.tag == "func" then
             return true
         end
         if bare.tag == "intersection" then
@@ -124,7 +123,7 @@ export function install(c: state.Checker): Ops
         if bare.tag ~= "func" then
             return contract
         end
-        local signature = bare as T.Func
+        local signature = bare as types.Func
         if #(signature.typeParams or {}) > 0
             or #(signature.packParams or {}) > 0
             or #(signature.constParams or {}) > 0
@@ -132,7 +131,7 @@ export function install(c: state.Checker): Ops
             return contract
         end
 
-        return T.funcWith(signature, {typeParams = params, typeBounds = owner.typeBounds or false})
+        return types.funcWith(signature, {typeParams = params, typeBounds = owner.typeBounds or false})
     end
 
     --- The value with only the relations it promised or the contract states. A relation
@@ -144,13 +143,13 @@ export function install(c: state.Checker): Ops
         if value.tag ~= "func" or wanted.tag ~= "func" or valueT ~= value then
             return valueT
         end
-        local signature = value as T.Func
+        local signature = value as types.Func
         local inferred = signature.preservesResults
         if not inferred then
             return valueT
         end
         local explicit = signature.explicitPreserves or {}
-        local stated = (wanted as T.Func).preservesResults or {}
+        local stated = (wanted as types.Func).preservesResults or {}
         local kept = {}
         for result, source in pairs(inferred) do
             if explicit[result] or stated[result] == source then
@@ -158,7 +157,7 @@ export function install(c: state.Checker): Ops
             end
         end
 
-        return T.funcWith(signature, {preservesResults = next(kept) and kept or false})
+        return types.funcWith(signature, {preservesResults = next(kept) and kept or false})
     end
 
     function ops.checkContract(at: any, name: string, valueT: Type, contract: Type, of: Type?)
@@ -171,9 +170,9 @@ export function install(c: state.Checker): Ops
             at,
             (
                 "%s does not fulfil the contract %s declares: %s"
-            ):format(name, of and T.tostring(of) or "the receiver", why),
+            ):format(name, of and types.tostring(of) or "the receiver", why),
             nil,
-            {help = ("the contract is %s"):format(T.tostring(contract))}
+            {help = ("the contract is %s"):format(types.tostring(contract))}
         )
     end
 
@@ -183,8 +182,8 @@ export function install(c: state.Checker): Ops
     --- on both sides are compared. What that catches is a member given the wrong shape,
     --- which the declaration is the authority on.
     local function checkIndexTable(value: cst.TableExpr, valueT: Type?, of: Type)
-        for _, field in ipairs(F.TableExpr.fields(view, value) or {}) do
-            local key = F.FieldNamed.is(view, field) and F.FieldNamed.name(view, field) or nil
+        for _, field in ipairs(syntaxfields.TableExpr.fields(view, value) or {}) do
+            local key = syntaxfields.FieldNamed.is(view, field) and syntaxfields.FieldNamed.name(view, field) or nil
             if key then
                 local name = key.text
                 local declared = c.fieldType(of, name)
@@ -194,10 +193,10 @@ export function install(c: state.Checker): Ops
                     if not ok then
                         c.diag(
                             "NUPP2123",
-                            F.FieldNamed.value(view, field) or field,
+                            syntaxfields.FieldNamed.value(view, field) or field,
                             ("__index %s: %s"):format(name, why),
                             nil,
-                            {help = ("%s declares it as %s"):format(T.tostring(of), T.tostring(declared))}
+                            {help = ("%s declares it as %s"):format(types.tostring(of), types.tostring(declared))}
                         )
                     end
                 end
@@ -206,7 +205,7 @@ export function install(c: state.Checker): Ops
     end
 
     local function checkField(field: cst.FieldNamed, of: Type, literalType: Type?)
-        local key = F.FieldNamed.name(view, field)
+        local key = syntaxfields.FieldNamed.name(view, field)
         if not key then
             return
         end
@@ -214,7 +213,7 @@ export function install(c: state.Checker): Ops
         if name:sub(1, 2) ~= "__" then
             return
         end
-        local value = F.FieldNamed.value(view, field)
+        local value = syntaxfields.FieldNamed.value(view, field)
         local at = value or field
         local contract = c.metamethodOf(of, name)
         local valueT = fieldOf(literalType, name)
@@ -239,24 +238,24 @@ export function install(c: state.Checker): Ops
         if name == "__metatable" then
             -- Whatever the program wants handed out in place of the real one.
         elseif name == "__mode" then
-            if not isA(valueT, T.string) then
-                c.diag("NUPP2123", at, ("__mode is read as a string, not %s"):format(T.tostring(valueT)))
+            if not isA(valueT, types.string) then
+                c.diag("NUPP2123", at, ("__mode is read as a string, not %s"):format(types.tostring(valueT)))
             end
         elseif name == "__index" or name == "__newindex" then
-            if not callable(valueT) and not isA(valueT, T.table_) then
+            if not callable(valueT) and not isA(valueT, types.table_) then
                 c.diag(
                     "NUPP2123",
                     at,
-                    ("%s is a table to defer to or a function to run, not %s"):format(name, T.tostring(valueT))
+                    ("%s is a table to defer to or a function to run, not %s"):format(name, types.tostring(valueT))
                 )
-            elseif name == "__index" and value and F.TableExpr.is(view, value) then
+            elseif name == "__index" and value and syntaxfields.TableExpr.is(view, value) then
                 checkIndexTable(value, valueT, of)
             end
         elseif not callable(valueT) then
             c.diag(
                 "NUPP2123",
                 at,
-                ("%s is called, so it holds a function, " .. "not %s"):format(name, T.tostring(valueT))
+                ("%s is called, so it holds a function, " .. "not %s"):format(name, types.tostring(valueT))
             )
         end
     end
@@ -267,15 +266,15 @@ export function install(c: state.Checker): Ops
     --- @param literalType what inference made of it
     --- @param target the type it has to fit, which says whose metatable it is
     function ops.checkLiteral(node: Node?, literalType: Type?, target: Type?)
-        if not node or not F.TableExpr.is(view, node) then
+        if not node or not syntaxfields.TableExpr.is(view, node) then
             return
         end
         local of = receiverOf(target)
         if not of then
             return
         end
-        for _, field in ipairs(F.TableExpr.fields(view, node) or {}) do
-            if F.FieldNamed.is(view, field) then
+        for _, field in ipairs(syntaxfields.TableExpr.fields(view, node) or {}) do
+            if syntaxfields.FieldNamed.is(view, field) then
                 checkField(field, of, literalType)
             end
         end

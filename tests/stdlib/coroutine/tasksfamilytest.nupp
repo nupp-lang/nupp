@@ -11,6 +11,8 @@
 --
 -- These are the whole-family calls, gather and race, and the families a
 -- cancelled task owns.
+import tests.helpers.taskscopes
+
 local loader: any = require
 loader("nupp.runtime.standardcoroutine")
 local testAssert = require("assert")
@@ -18,7 +20,6 @@ local tasks: any = require("coroutine")
 local time: any = require("coroutine")
 local suspension: any = loader("nupp.runtime.standardcoroutine").value
 local suspensionHost: any = loader("coroutine.host")
-local {raises, scoped} = require("tests.helpers.taskscopes")
 
 local M = {}
 
@@ -276,7 +277,7 @@ end
 
 function M.raceRaisesWhereTheWinnerWonByFailing(): nil
     local g = gate()
-    local problem = raises(function()
+    local problem = taskscopes.raises(function()
         tasks.race({
             function()
                 g.wait(1)
@@ -393,7 +394,7 @@ local function nestedFamily(inBlock: any)
     end
 
     local function task()
-        scoped(nil, function(inner: any)
+        taskscopes.scoped(nil, function(inner: any)
             local handle = inner:spawn(grandchild)
             if inBlock then
                 handle:await()
@@ -407,7 +408,7 @@ end
 function M.cancellingATaskReachesTheScopeItIsDraining(): nil
     local state, task = nestedFamily(false)
     local status
-    scoped(nil, function(outer: any)
+    taskscopes.scoped(nil, function(outer: any)
         local handle = outer:spawn(task)
         outer:spawn(function()
             time.sleep(10)
@@ -424,7 +425,7 @@ end
 
 function M.cancellingATaskReachesTheScopeItIsWaitingIn(): nil
     local state, task = nestedFamily(true)
-    scoped(nil, function(outer: any)
+    taskscopes.scoped(nil, function(outer: any)
         local handle = outer:spawn(task)
         outer:spawn(function()
             time.sleep(10)
@@ -436,8 +437,8 @@ end
 
 function M.aSiblingFailureReachesAChildsOwnScope(): nil
     local state, task = nestedFamily(false)
-    local problem = raises(function()
-        scoped(nil, function(outer: any)
+    local problem = taskscopes.raises(function()
+        taskscopes.scoped(nil, function(outer: any)
             outer:spawn(task)
             outer:spawn(function()
                 time.sleep(10)
@@ -492,9 +493,9 @@ function M.aCancelledTaskCanParkWhileItDrainsItsOwnScope(): nil
     -- without running, so it was never there to unwind.
     local started, unwound = 0, 0
     handled(handler, function()
-        scoped(nil, function(outer: any)
+        taskscopes.scoped(nil, function(outer: any)
             local handle = outer:spawn(function()
-                scoped(nil, function(inner: any)
+                taskscopes.scoped(nil, function(inner: any)
                     for _ = 1, 150 do
                         inner:spawn(function()
                             started += 1

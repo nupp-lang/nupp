@@ -1,14 +1,11 @@
-const assert2 = require("assert")
-
-local core = require("serde")
-local smithy = require("example.smithy")
-local scalar = require("serde.adapters")
-local structures = require("serde.adapters")
-local indexed = require("serde.adapters")
-local bridge = require("serde.document")
-local json = require("serde.json")
-local protocol = require("example.smithyprotocol")
-local routing = require("example.routing")
+import example.smithy
+import serde.json
+import example.routing
+import assert
+import serde
+import serde.adapters
+import serde.document
+import example.smithyprotocol
 
 local model = smithy.parse(
     [[{"smithy":"2.0","shapes":{
@@ -22,61 +19,69 @@ local model = smithy.parse(
 )
 local shape = model:shape("example#Request")
 local root = smithy.root(shape)
-local name, payload = assert2(shape:member("name")), assert2(shape:member("payload"))
-local streaming = assert2(shape:member("stream"))
+local name, payload = assert(shape:member("name")), assert(shape:member("payload"))
+local streaming = assert(shape:member("stream"))
 local record Stream
     reads: integer = 0
-    function next(self): string?
-        self.reads += 1
-        return self.reads == 1 and "unbuffered bytes" or nil
-    end
 end
-local record Description is core.Description<smithy.Member>
+
+function Stream.next(self): string?
+    self.reads += 1
+    return self.reads == 1 and "unbuffered bytes" or nil
+end
+
+local record Description is serde.Description<smithy.Member>
     @readonly member: smithy.Member
-    @readonly kind: core.Kind = "opaque"
+    @readonly kind: serde.Kind = "opaque"
     @readonly nullable: boolean = false
     @readonly width: integer?
     @readonly signed: boolean?
     @readonly canread: boolean = false
-    @readonly children: {core.Child<smithy.Member>} = {}
+    @readonly children: {serde.Child<smithy.Member>} = {}
 end
-local record Streaming is core.Adapter<Stream, smithy.Member>
+local record Streaming is serde.Adapter<Stream, smithy.Member>
     @readonly description: Description
-    function describe(self, direction: core.Direction): core.Description<smithy.Member>
-        return self.description
-    end
-
-    function write(self, borrows value: Stream, exclusive writer: core.Writer<smithy.Member>): nil
-        error("stream must be routed outside finite serialization")
-    end
-
-    function read(self, exclusive reader: core.Reader<smithy.Member>): Stream
-        error("stream must be supplied by the transport")
-    end
 end
+
+function Streaming.describe(self, direction: serde.Direction): serde.Description<smithy.Member>
+    return self.description
+end
+
+function Streaming.write(self, borrows value: Stream, exclusive writer: serde.Writer<smithy.Member>): nil
+    error("stream must be routed outside finite serialization")
+end
+
+function Streaming.read(self, exclusive reader: serde.Reader<smithy.Member>): Stream
+    error("stream must be supplied by the transport")
+end
+
 local record Request
     name: string
     payload: string
     stream: Stream
 end
 local record Builder is own.Closeable
-    function close(takes self): nil
-    end
 end
-local record Construction is structures.Construction<Request, Builder>
-    function begin(self): Builder
-        return Builder()
-    end
 
-    function finish(self, takes state: Builder): Request
-        local owned: Builder = state
-        owned:close()
-        error("encoding-only request")
-    end
+function Builder.close(takes self): nil
 end
+
+local record Construction is adapters.Construction<Request, Builder>
+end
+
+function Construction.begin(self): Builder
+    return Builder()
+end
+
+function Construction.finish(self, takes state: Builder): Request
+    local owned: Builder = state
+    owned:close()
+    error("encoding-only request")
+end
+
 local streamAdapter = Streaming(description = Description(member = streaming))
-local fields: {structures.Field<Request, Builder, smithy.Member>} = {
-    structures.field<Request, Builder, string, smithy.Member>(
+local fields: {adapters.Field<Request, Builder, smithy.Member>} = {
+    adapters.field<Request, Builder, string, smithy.Member>(
         name,
         function(borrows value: Request): string borrows (value)
             return value.name
@@ -84,11 +89,11 @@ local fields: {structures.Field<Request, Builder, smithy.Member>} = {
         function(exclusive state: Builder, value: string): nil
             error("encoding only")
         end,
-        scalar.text(name),
+        adapters.text(name),
         false,
         false
     ),
-    structures.field<Request, Builder, string, smithy.Member>(
+    adapters.field<Request, Builder, string, smithy.Member>(
         payload,
         function(borrows value: Request): string borrows (value)
             return value.payload
@@ -96,11 +101,11 @@ local fields: {structures.Field<Request, Builder, smithy.Member>} = {
         function(exclusive state: Builder, value: string): nil
             error("encoding only")
         end,
-        scalar.text(payload),
+        adapters.text(payload),
         false,
         false
     ),
-    structures.field<Request, Builder, Stream, smithy.Member>(
+    adapters.field<Request, Builder, Stream, smithy.Member>(
         streaming,
         function(borrows value: Request): Stream borrows (value)
             return value.stream
@@ -113,42 +118,42 @@ local fields: {structures.Field<Request, Builder, smithy.Member>} = {
         false
     )
 }
-local binding = core.Bound<Request, smithy.Member>(
-    adapter = structures.structure(root, fields, Construction(), nil, nil)
+local binding = serde.Bound<Request, smithy.Member>(
+    adapter = adapters.structure(root, fields, Construction(), nil, nil)
 )
 local stream = Stream()
 local request = Request(name = "a b", payload = "metadata", stream = stream)
-local body = json.codec(protocol.body(smithy.policy(true, false)))
-local parameters = routing.codec(protocol.parameters(shape))
-assert2(body:encode(binding, request) == "{\"payload\":\"metadata\"}")
-assert2(routing.query(parameters:encode(binding, request)) == "name=a%20b")
-local layout = indexed.layout(root)
-local nameSlot = layout:add(name, scalar.text(name), false)
-local payloadSlot = layout:add(payload, scalar.text(payload), false)
+local body = json.codec(smithyprotocol.body(smithy.policy(true, false)))
+local parameters = routing.codec(smithyprotocol.parameters(shape))
+assert(body:encode(binding, request) == "{\"payload\":\"metadata\"}")
+assert(routing.query(parameters:encode(binding, request)) == "name=a%20b")
+local layout = adapters.layout(root)
+local nameSlot = layout:add(name, adapters.text(name), false)
+local payloadSlot = layout:add(payload, adapters.text(payload), false)
 local streamSlot = layout:add(streaming, streamAdapter, false)
 local slots = layout:value()
 slots:set(nameSlot, request.name)
 slots:set(payloadSlot, request.payload)
 slots:set(streamSlot, stream)
-assert2(body:encode(layout:binding(), slots) == "{\"payload\":\"metadata\"}")
-assert2(routing.query(parameters:encode(layout:binding(), slots)) == "name=a%20b")
-assert2(stream.reads == 0 and slots:get(streamSlot) == stream)
-assert2(
+assert(body:encode(layout:binding(), slots) == "{\"payload\":\"metadata\"}")
+assert(routing.query(parameters:encode(layout:binding(), slots)) == "name=a%20b")
+assert(stream.reads == 0 and slots:get(streamSlot) == stream)
+assert(
     not pcall(function(): nil
-        bridge.from(binding, request)
+        document.from(binding, request)
     end)
 )
 local finite = json.codec(smithy.policy(true, false))
-assert2(
+assert(
     not pcall(function(): nil
         finite:encode(binding, request)
     end)
 )
-assert2(
+assert(
     not pcall(function(): nil
         finite:decode(smithy.binding(shape), "{\"stream\":\"not a finite blob\"}")
     end)
 )
-assert2(stream.reads == 0)
+assert(stream.reads == 0)
 -- Transport owns the stream; serialization only supplied the finite metadata.
-assert2(stream:next() == "unbuffered bytes" and stream:next() == nil)
+assert(stream:next() == "unbuffered bytes" and stream:next() == nil)

@@ -7,15 +7,14 @@ shell, JSON, C and a few more -- are colored by the small tables in
 [](nupp.tools.doc.lexers), and a fence in anything else renders as plain escaped
 text.
 ]]
+import nupp.compiler.syntax.lexer
+import nupp.compiler.syntax.parser
+import nupp.tools.lsp.semantic
+import nupp.tools.syntaxstyle
+import nupp.tools.doc.lexers
+import nupp.tools.doc.strings
 
-local lexer = require("nupp.compiler.syntax.lexer")
-local parser = require("nupp.compiler.syntax.parser")
-local semantic = require("nupp.tools.lsp.semantic")
-local syntaxstyle = require("nupp.tools.syntaxstyle")
-local stringsMod = require("nupp.tools.doc.strings")
-local lexers = require("nupp.tools.doc.lexers")
-
-local htmlEscape = stringsMod.htmlEscape
+local htmlEscape = strings.htmlEscape
 
 local function tokenClasses(style, text)
     if style == "type" then

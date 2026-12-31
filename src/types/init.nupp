@@ -18,25 +18,15 @@ struct's C layout on the running platform from ordinary code.
 See [derives.md](docs/reference/derives.md) for [](Debug),
 [](types.derive) for recipes, and [](types.reflect) for reflection.
 ]]
+import nupp.derive
 
-local store = require("nupp.util.internal.store")
-local runtime = require("nupp.derive")
+export nupp.util.internal.store.{Key, Store}
 
 --- The interface implemented by the Debug provider.
 export type Debug = nupp.__Debug
 
 --- The C memory layout of a reified struct, with fields of type `Layout.Field`.
 export type Layout = types.Layout
-
---- A typed identity for a value in a [](Store).
-export type Key<T> = store.Key<T>
-
-export const Key = store.Key
-
---- An independent typed bag indexed by keys.
-export type Store = store.Store
-
-export const Store = store.Store
 
 @comptime
 local function option(items, annotationName: string, name: string): any
@@ -170,7 +160,7 @@ export function debug(info: types.derive.Info): types.derive.Result<types.Debug>
     return types.derive.implement({
         methods = {
             debug = types.derive.forward({
-                helper = types.derive.helper(runtime, "debug"),
+                helper = types.derive.helper(derive, "debug"),
                 arguments = {types.derive.witness(info.ownertype), types.derive.receiver()},
             })
         },

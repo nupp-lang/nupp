@@ -15,18 +15,19 @@ its module line opens included.
 
 `nupp bc` and the language server's artifacts read this.
 ]]
-const {lineAndColumn} = require("nupp.compiler.diagnosticsource")
-local corechunk = require("nupp.compiler.vm.corechunk")
-local program = require("nupp.compiler.vm.programgraph")
-local executable = require("nupp.compiler.vm.coregraphexecutable")
-local route = require("nupp.compiler.pe.route")
-local bytecode = require("nupp.compiler.vm.corebytecode")
-const fallbackreport = require("nupp.compiler.vm.fallbackreport")
-const ownershipreport = require("nupp.compiler.vm.ownershipreport")
-local numbertext = require("nupp.compiler.numbertext")
+import nupp.compiler.vm.corechunk
+import nupp.compiler.pe.route
+import nupp.compiler.vm.fallbackreport
+import nupp.compiler.vm.ownershipreport
+import nupp.compiler.numbertext
+import nupp.compiler.fs
+import nupp.compiler.syntax.parser
+import nupp.compiler.diagnosticsource
+import nupp.compiler.vm.programgraph
+import nupp.compiler.vm.coregraphexecutable
+import nupp.compiler.vm.corebytecode
+
 local envMod: any = require("nupp.compiler.project.env")
-local fs = require("nupp.compiler.fs")
-local parser = require("nupp.compiler.syntax.parser")
 local checker: any = require("nupp.compiler.check")
 
 -- What a listing reports as the backend that lowered it.
@@ -202,15 +203,15 @@ end
 local constantOperand: {[string]: integer} = {}
 local jumpOperand: {[string]: integer} = {}
 local inspected: {string} = {}
-for name in pairs(bytecode.opcodeIds()) do
+for name in pairs(corebytecode.opcodeIds()) do
     inspected[#inspected + 1] = name
 end
-local typedIds = bytecode.typedIds()
+local typedIds = corebytecode.typedIds()
 for name in pairs(typedIds) do
     inspected[#inspected + 1] = name
 end
 for _, name in ipairs(inspected) do
-    for index, field in ipairs(bytecode.describe(name).fields) do
+    for index, field in ipairs(corebytecode.describe(name).fields) do
         if field.class == "k" and name ~= "Require" then
             constantOperand[name] = index + 1
         elseif field.class == "j" then
@@ -355,7 +356,7 @@ local function unchecked(env: any, path: string, source: string): string?
     end
     for _, diagnostic in ipairs(checker.check(tree, path, env, {}) as {any}) do
         if diagnostic.severity == "error" then
-            local line, column = lineAndColumn(source, diagnostic.span.offset)
+            local line, column = diagnosticsource.lineAndColumn(source, diagnostic.span.offset)
             return ("%s:%d:%d: %s %s"):format(path, line, column, diagnostic.code, diagnostic.message)
         end
     end
@@ -413,9 +414,9 @@ end
 -- lines.
 local function derived(catalog: any, path: string, typed: boolean?): (any, Problem?)
     local lowered, code = pcall(function(): any
-        local compiled = program.compile(catalog, route.profile())
+        local compiled = programgraph.compile(catalog, route.profile())
 
-        return executable.fromChecked(compiled, VERSION, true, typed)
+        return coregraphexecutable.fromChecked(compiled, VERSION, true, typed)
     end)
     if not lowered then
         return nil, {stage = "lower", message = path .. ": " .. tostring(code)}

@@ -3,7 +3,7 @@ A unit of the portable typed IR: a module's functions as graphs (nupp.core.ir.gr
 what they name. It is what the wire format holds, and what the interpreter and a backend
 are given. Nothing writes to one once it is made.
 ]]
-local graphs = require("nupp.core.ir.graph")
+import nupp.core.ir.graph
 
 --- What a type's own functions are, which a graph can't say: those that give an
 --- interface its methods, and the one that runs before an object is freed.
@@ -26,7 +26,7 @@ export const DROP = "drop"
 export type Import = {
     name: string,
     kind: string,
-    signature: graphs.Signature
+    signature: graph.Signature
 }
 
 --- A line of the source, for the errors of the operations that are from it.
@@ -38,10 +38,10 @@ export type Source = {
 export type Unit = {
     --- The module's portable name.
     module: string,
-    types: graphs.Types,
+    types: graph.Types,
 
     --- The functions. `entry` is the one that runs the module, or "".
-    functions: {graphs.Graph},
+    functions: {graph.Graph},
     entry: string,
     methods: {Method},
     imports: {Import},
@@ -71,7 +71,7 @@ end
 export function new(module: string): Unit
     return {
         module = module,
-        types = graphs.types(),
+        types = graph.types(),
         functions = {},
         entry = "",
         methods = {},

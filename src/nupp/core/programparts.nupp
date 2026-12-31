@@ -3,8 +3,7 @@ What the code of some of a program's functions asks of the rest of the program
 (nupp.core.nativeprogram), so that several processes can each write a part of a large one.
 Its text is a word for each thing and then its bytes, as a constant's name can have any.
 ]]
-
-const {type Constant} = require("nupp.core.lowering.own.typed.unit")
+import nupp.core.lowering.own.typed.unit.{Constant}
 
 --- How many constants the functions of one part can read: the run of constants has this
 --- many places for each part but the last.

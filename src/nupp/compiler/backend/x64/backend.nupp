@@ -1,21 +1,13 @@
 -- The x86-64 backend's record.
-
-const {
-    type Backend,
-    type Call,
-    type Code,
-    type Convention,
-    type Options,
-    type RuntimeCode
-} = require("nupp.compiler.backend.backend")
-const abi = require("nupp.compiler.backend.x64.abi")
-const allocate = require("nupp.compiler.backend.allocate")
-const code = require("nupp.compiler.backend.x64.code")
-const ir = require("nupp.compiler.backend.ir")
-const runtimelink = require("nupp.compiler.backend.x64.runtimelink")
-const select = require("nupp.compiler.backend.x64.select")
-const state = require("nupp.compiler.backend.x64.state")
-const target = require("nupp.compiler.backend.x64.target")
+import nupp.compiler.backend.x64.abi
+import nupp.compiler.backend.allocate
+import nupp.compiler.backend.x64.code
+import nupp.compiler.backend.ir
+import nupp.compiler.backend.x64.runtimelink
+import nupp.compiler.backend.x64.select
+import nupp.compiler.backend.x64.state
+import nupp.compiler.backend.x64.target
+import nupp.compiler.backend.backend.{Backend, Call, Code, Convention, Options, RuntimeCode}
 
 const NAME = "x86_64"
 const WORD_BYTES = 4

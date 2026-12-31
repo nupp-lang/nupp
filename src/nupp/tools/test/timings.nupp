@@ -6,12 +6,11 @@ Nothing about a suite says in advance how long it takes, so the only honest
 estimate is what happened last time. A first run with no record is guessed evenly
 and slow; every one after it is planned from measurement.
 ]]
-
-const deals = require("nupp.tools.test.deal")
-const files = require("io.internal.files")
-const fs = require("nupp.compiler.fs")
-const json = require("nupp.tools.test.json")
-const {type Suite} = require("nupp.tools.test.suites")
+import io.internal.files
+import nupp.compiler.fs
+import nupp.tools.test.json
+import nupp.tools.test.deal
+import nupp.tools.test.suites.{Suite}
 
 -- What is kept, below the build directory.
 const RECORD = ".nupp-test-times.json"
@@ -100,11 +99,11 @@ end
 --- finished, so the two cannot disagree within a run.
 export function slices(cases: {string}, costs: Durations, count: integer): ({[string]: integer}, {number})
     local guess = average(costs)
-    local items: {deals.Item} = {}
+    local items: {deal.Item} = {}
     for _, name in ipairs(cases) do
         items[#items + 1] = {name = name, cost = costs[name] or guess}
     end
-    local bins, loads = deals.deal(items, count)
+    local bins, loads = deal.deal(items, count)
     local where: {[string]: integer} = {}
     for name, bin in pairs(bins) do
         where[name] = bin - 1

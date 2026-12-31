@@ -9,7 +9,7 @@ end
 if ("a\0b\0c"):gsub("%z", "-") == "a-b-c" then
     score = score | 2
 end
--- A set whose range starts at NUL, as lunajson's string escape is.
+-- A set whose range starts at NUL, as a JSON string's escape set is.
 if ("a\0b"):find("[\0-\31\"\\]") == 2 and ("a\0b"):gsub("[\0-\31]", "-") == "a-b" then
     score = score | 4
 end

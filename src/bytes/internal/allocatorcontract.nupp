@@ -1,4 +1,4 @@
-local span = require("bytes.span")
+import bytes.span
 
 export interface Block is own.Closeable
     @readonly size: integer

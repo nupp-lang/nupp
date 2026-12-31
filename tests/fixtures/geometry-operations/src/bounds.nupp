@@ -1,5 +1,5 @@
-const f32 = require("math.geometry.f32")
-const f64 = require("math.geometry.f64")
+import math.geometry.f32
+import math.geometry.f64
 
 local function binary32PlanarBounds(): nil
     const Box, Vec, Mat = f32.Aabb2, f32.Vec2, f32.Mat3

@@ -1,12 +1,9 @@
 @!internal
-
-const {type Span} = require("bytes.span")
-
-local scalarAdapters = require("nupp.io.internal.scalars")
-
-local io = require("nupp.io")
-local paths = require("io.internal.path")
-local messages = require("io.internal.files.messages")
+import nupp.io
+import io.internal.files.messages
+import nupp.io.internal.scalars
+import io.internal.path
+import bytes.span.{Span}
 
 --- An affine open file and its exclusive platform handle. The file is itself the
 --- byte stream: every read and write moves its one cursor.
@@ -14,9 +11,7 @@ export interface File is io.Reader, io.Writer
     --- Takes this file and adds scalar reads and writes at its shared cursor.
     --- @param self the file to take
     --- @return the scalar stream, owned by the caller
-    function scalar(takes self): affine(io.ScalarStream)
-        return scalarAdapters.duplex(self)
-    end
+    scalar: function(takes self): affine(io.ScalarStream)
 
     --- Returns the file's byte length without moving its cursor.
     size: function(borrows self: File): (integer?, io.Error?)
@@ -37,13 +32,18 @@ export interface File is io.Reader, io.Writer
     close: @nosuspend function(takes self: File): nil
 end
 
+@default
+function File.scalar(takes self): affine(io.ScalarStream)
+    return scalars.duplex(self)
+end
+
 --- A native temporary path removed on close unless persisted.
 export interface TemporaryPath is own.Closeable
     --- Returns the native path text.
     tostring: function(self: TemporaryPath): string
 
     --- Returns the created path as a path value.
-    path: function(self: TemporaryPath): paths.Path
+    path: function(self: TemporaryPath): path.Path
 
     --- Moves the temporary path to a durable destination.
     persist: function(self: TemporaryPath, destination: any): (boolean, io.Error?)
@@ -63,13 +63,13 @@ export interface Provider
     @readonly capabilities: function(): messages.FsCaps
     @readonly stat: function(path: any, follow: boolean): (messages.FileKind?, integer?, number?, boolean?, string?)
     @readonly exists: function(path: any): (boolean?, string?)
-    @readonly readLink: function(path: any): (paths.Path?, string?)
+    @readonly readLink: function(path: any): (path.Path?, string?)
     @readonly createSymlink: function(target: any, link: any, kind: ("file" | "directory")?): (boolean, string?)
     @readonly createDirectory: function(path: any): (boolean, string?)
     @readonly remove: function(path: any, recursive: boolean?): (boolean, string?)
     @readonly rename: function(from: any, to: any): (boolean, string?)
     @readonly list: function(path: any): (Entries?, string?)
-    @readonly glob: function(pattern: string): ({paths.Path}?, string?)
+    @readonly glob: function(pattern: string): ({path.Path}?, string?)
     @readonly read: function(path: any): (string?, string?)
     @readonly write: function(path: any, borrows bytes: string | Span<uint8>): (boolean, string?)
     @readonly append: function(path: any, borrows bytes: string | Span<uint8>): (boolean, string?)
@@ -83,6 +83,6 @@ export interface Provider
         suffix: string?,
         within: any?
     ): (affine(TemporaryPath?), string?)
-    @readonly apppath: function(kind: string, organization: string, app: string): (paths.Path?, string?)
+    @readonly apppath: function(kind: string, organization: string, app: string): (path.Path?, string?)
     @readonly requestPersistentStorage: function(): (boolean, string?)
 end

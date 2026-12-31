@@ -1,4 +1,4 @@
-local orders = require("orders")
+import orders
 
 local type Request = {
     customer: string,

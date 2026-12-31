@@ -18,7 +18,7 @@ local {type Array} = require("nupp.runtime.array")
 local function made(source: any, kind: integer?, like: any?): any
     local held, count = arrays.elements(source, kind, like)
 
-    return (span as any).fromCarray(held, count)
+    return (span as any).fromcarray(held, count)
 end
 
 --- A shared span of the elements of `source`. `kind` and `like` are what

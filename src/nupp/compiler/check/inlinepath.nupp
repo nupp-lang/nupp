@@ -13,12 +13,11 @@ compiler carries, shadowed package roots, compile-time code, a path with a comme
 inside it, and a file that is plain Lua, a declaration file, or generated. See
 [lints.md](docs/reference/lints.md#inline-module-path).
 ]]
-
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
-local F = require("nupp.compiler.syntax.syntaxfields")
-local lints = require("nupp.compiler.lints")
-local state = require("nupp.compiler.check.state")
-local importplan = require("nupp.compiler.check.importplan")
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.lints
+import nupp.compiler.check.state
+import nupp.compiler.check.importplan
+import nupp.compiler.syntax.syntaxfields
 
 const LINT = "inline-module-path"
 const FIX_TITLE = "import module paths"
@@ -33,7 +32,7 @@ local function walk(view: syntaxview.View, node: any, visit: function(any): nil,
         or syntaxview.isToken(node)
         or syntaxview.field(view, node, "comptimeTok")
         or node.comptimeFunction
-        or F.ComptimeExpr.is(view, node)
+        or syntaxfields.ComptimeExpr.is(view, node)
     then
         return
     end
@@ -55,12 +54,12 @@ local function names(view: syntaxview.View, node: any): {any}
     local out = {}
 
     local function add(value: any): nil
-        if F.DotIndex.is(view, value) then
-            add(F.DotIndex.obj(view, value))
-            out[#out + 1] = F.DotIndex.name(view, value)
-        elseif F.NameExpr.is(view, value) then
-            out[#out + 1] = F.NameExpr.token(view, value)
-        elseif F.Tname.is(view, value) then
+        if syntaxfields.DotIndex.is(view, value) then
+            add(syntaxfields.DotIndex.obj(view, value))
+            out[#out + 1] = syntaxfields.DotIndex.name(view, value)
+        elseif syntaxfields.NameExpr.is(view, value) then
+            out[#out + 1] = syntaxfields.NameExpr.token(view, value)
+        elseif syntaxfields.Tname.is(view, value) then
             for _, child in ipairs(syntaxview.items(view, value)) do
                 if isToken(child) and child.kind == "name" then
                     out[#out + 1] = child
@@ -159,11 +158,11 @@ export function sweep(c: state.Checker): nil
         result.root,
         function(node: any): nil
             -- A written module binding already has its name and placement.
-            local localNames = F.LocalStmt.is(view, node) and F.LocalStmt.names(view, node) or nil
-            local localExprs = localNames and F.LocalStmt.exprs(view, node) or nil
+            local localNames = syntaxfields.LocalStmt.is(view, node) and syntaxfields.LocalStmt.names(view, node) or nil
+            local localExprs = localNames and syntaxfields.LocalStmt.exprs(view, node) or nil
             if not shadowedRequire
             and localNames
-            and not F.LocalStmt.pattern(view, node)
+            and not syntaxfields.LocalStmt.pattern(view, node)
             and #localNames == 1
             and localExprs
             and #localExprs == 1
@@ -196,24 +195,24 @@ export function sweep(c: state.Checker): nil
             end
             -- A simple local type alias is already a binding. Keep its name,
             -- position and documentation and express the import directly.
-            if F.TypeAlias.is(view, node)
+            if syntaxfields.TypeAlias.is(view, node)
             and not shadowedRequire
             and node.visibility == "local"
-            and not F.TypeAlias.generics(view, node)
+            and not syntaxfields.TypeAlias.generics(view, node)
             and not node.comptimeOnly
             and not node.annotations
             then
-                local value = F.TypeAlias.value(view, node)
+                local value = syntaxfields.TypeAlias.value(view, node)
                 if value
-                and F.Tname.is(view, value)
+                and syntaxfields.Tname.is(view, value)
                 and value.qualifiedTypeModule
                 and value.qualifiedTypeModule ~= ownModule
-                and not F.Tname.typeArgs(view, value)
+                and not syntaxfields.Tname.typeArgs(view, value)
                 and not builtinAccess(value.qualifiedTypeModule, names(view, value))
                 then
                     local path = names(view, value)
                     local first, last = syntaxview.firstToken(view, node), syntaxview.lastToken(view, node)
-                    local aliasName = F.TypeAlias.name(view, node)
+                    local aliasName = syntaxfields.TypeAlias.name(view, node)
                     if not first or not last then
                         return
                     end

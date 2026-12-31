@@ -16,9 +16,10 @@
 --
 -- `hostileimages.json` beside this is the check, run within 60 s and held to its
 -- floor of cases (`budget.nupp`).
+import tests.compiler.checks.budget
+import tests.helpers.conformance
+
 local loader: any = require
-local budget = require("tests.compiler.checks.budget")
-local conformance = require("tests.helpers.conformance")
 local bytecode: any = loader("nupp.compiler.vm.corebytecode")
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local executable: any = loader("nupp.compiler.vm.coregraphexecutable")

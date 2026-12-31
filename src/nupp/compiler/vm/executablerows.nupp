@@ -1,11 +1,10 @@
 -- What an executable says of the source it came from: where each function is defined,
 -- the names a link knows it by, and whether its calls need their diagnostics
 -- (nupp.compiler.vm.coregraphexecutable).
-
-local corelibrary = require("nupp.compiler.vm.corelibrary")
-local sections = require("nupp.compiler.vm.typedsections")
-local definitionkeys = require("nupp.compiler.vm.definitionkeys")
-local cst = require("nupp.compiler.syntax.cst")
+import nupp.compiler.vm.corelibrary
+import nupp.compiler.vm.definitionkeys
+import nupp.compiler.syntax.cst
+import nupp.compiler.vm.typedsections
 
 --- Where Lua's debug.getinfo says checked `owner`'s function is defined: the
 --- lines its definition starts and ends on, 0 for a module's chunk and the
@@ -44,7 +43,7 @@ export function describe(result: any, catalog: any): nil
             end
         end
         if fn.typed ~= nil then
-            sections.identify(fn.typed as sections.Sections, digests)
+            typedsections.identify(fn.typed as typedsections.Sections, digests)
         end
     end
 end

@@ -1,7 +1,7 @@
 local native = require("serde.native")
 local wire = require("nupp.serde.internal.native.wire")
 local documents = require("nupp.serde.internal.document")
-local adapter = documents.documentAdapter()
+local adapter = documents.adapter()
 
 local function refused(fn, text)
     local ok, failure = pcall(fn)

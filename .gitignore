@@ -4,11 +4,6 @@
 **/build/cache/
 # Benchmark build output.
 /bench/*/build/
-# The retention pilot's summaries; `pilot.py --summarize` writes them from the samples.
-/bench/compiler-reuse/shared-state/runs/*/summary.json
-/bench/compiler-reuse/shared-state/runs/*/*.nupp
-/bench/compiler-reuse/shared-state/runs/*/sockets/
-/bench/compiler-reuse/shared-state/runs/*/server-logs/
 /.rocks
 /.nupp-cache/
 .claude/
@@ -20,9 +15,6 @@ tests/build/
 !/src/nupp/serde/internal/identity.lua
 !/src/nupp/serde/internal/binarycodec.lua
 !/src/nupp/io/internal/nativebuffer.lua
-!/src/nupp/runtime/vendor/
-!/src/nupp/runtime/vendor/lunajson/
-!/src/nupp/runtime/vendor/lunajson/*.lua
 _stage2/
 _stage1/
 /evals/results/

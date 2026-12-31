@@ -1022,7 +1022,6 @@ function M.shippedImplementationModulesAreNotApplicationImports(): nil
             "nupp.compiler.syntax.lexer",
             "nupp.runtime.browser.effects",
             "nupp.codec.json.provider",
-            "nupp.codec.json.aot",
             "nupp.serde.internal.json.values",
             "nupp.io.net.internal",
             "nupp.gpu.internal",
@@ -1456,7 +1455,7 @@ function M.mergedSpanFacadeKeepsTrustedRangeProofsAndRefusals(): nil
             [
                 "src/bytes/span.nupp"
             ] = [[
-export nupp.mem.span.{Span, WriteSpan, writeCarray}
+export nupp.mem.span.{Span, WriteSpan, writecarray}
 export nupp.mem.indexed.{Range, range}
 ]],
             [
@@ -1472,7 +1471,7 @@ export function work(exclusive output: span.WriteSpan<Cell>): nil
     end
 end
 export function fill(exclusive storage: Cell[?], count: integer): nil
-    const values = span.writeCarray(storage, count)
+    const values = span.writecarray(storage, count)
     for index = 1, #values do
         values[index].value = 7
     end
@@ -1535,7 +1534,7 @@ local main = require("main")
 local span = require("bytes.span")
 const storage = carray(main.Cell, 2)
 main.fill(storage, 2)
-const values = span.writeCarray(storage, 2)
+const values = span.writecarray(storage, 2)
 main.work(values)
 local result = values[1].value + values[2].value
 own.drop(values)

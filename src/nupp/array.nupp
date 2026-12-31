@@ -94,64 +94,58 @@ local record ArrayImpl<T, const Kind: string> is Array<T, Kind>
     @readonly count: integer
     @readonly storagekind: Kind
     @readonly fingerprint: string
+end
 
-    function read(borrows self): Span<T, Kind> borrows (self)
-        if self.closed then
-            error("nupp: array is closed", 2)
-        end
-        if self.storagekind == "columnar" then
-            local create: function(
-                borrows anchor: any,
-                element: any,
-                descriptor: ColumnLayout,
-                columns: {any},
-                count: integer
-            ): Span<T, "columnar"> borrows (anchor) = views().__columnRead as any
-            return create(
-                self,
-                self.element,
-                self.descriptor as ColumnLayout,
-                self.columns,
-                self.count
-            ) as Span<T, Kind>
-        end
+function ArrayImpl.read(borrows self): Span<T, Kind> borrows (self)
+    if self.closed then
+        error("nupp: array is closed", 2)
+    end
+    if self.storagekind == "columnar" then
         local create: function(
             borrows anchor: any,
-            pointer: any,
+            element: any,
+            descriptor: ColumnLayout,
+            columns: {any},
             count: integer
-        ): Span<T> borrows (anchor) = views().__arrayRead as any
-
-        return create(self, self.pointer, self.count) as Span<T, Kind>
+        ): Span<T, "columnar"> borrows (anchor) = views().__columnRead as any
+        return create(self, self.element, self.descriptor as ColumnLayout, self.columns, self.count) as Span<T, Kind>
     end
+    local create: function(
+        borrows anchor: any,
+        pointer: any,
+        count: integer
+    ): Span<T> borrows (anchor) = views().__arrayRead as any
 
-    function write(exclusive self): Writable<T, Kind> borrows (self)
-        if self.closed then
-            error("nupp: array is closed", 2)
-        end
-        if self.storagekind == "columnar" then
-            local create: function(
-                borrows anchor: any,
-                element: any,
-                descriptor: ColumnLayout,
-                columns: {any},
-                count: integer
-            ): Writable<T, "columnar"> borrows (anchor) = views().__columnWrite as any
-            return create(
-                self,
-                self.element,
-                self.descriptor as ColumnLayout,
-                self.columns,
-                self.count
-            ) as WriteSpan<T, Kind>
-        end
+    return create(self, self.pointer, self.count) as Span<T, Kind>
+end
+
+function ArrayImpl.write(exclusive self): Writable<T, Kind> borrows (self)
+    if self.closed then
+        error("nupp: array is closed", 2)
+    end
+    if self.storagekind == "columnar" then
         local create: function(
             borrows anchor: any,
-            pointer: any,
+            element: any,
+            descriptor: ColumnLayout,
+            columns: {any},
             count: integer
-        ): Writable<T> borrows (anchor) = views().__arrayWrite as any
-
-        return create(self, self.pointer, self.count) as WriteSpan<T, Kind>
+        ): Writable<T, "columnar"> borrows (anchor) = views().__columnWrite as any
+        return create(
+            self,
+            self.element,
+            self.descriptor as ColumnLayout,
+            self.columns,
+            self.count
+        ) as WriteSpan<T, Kind>
     end
+    local create: function(
+        borrows anchor: any,
+        pointer: any,
+        count: integer
+    ): Writable<T> borrows (anchor) = views().__arrayWrite as any
+
+    return create(self, self.pointer, self.count) as WriteSpan<T, Kind>
 end
 
 export function newarray<T>(takes witness: T, count: integer): Array<T>

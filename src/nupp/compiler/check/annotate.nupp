@@ -9,21 +9,20 @@ it is installed on.
 
 See `docs/learn/language/annotations.md`.
 ]]
-
-local T = require("nupp.compiler.types")
-local cst = require("nupp.compiler.syntax.cst")
-local lexer = require("nupp.compiler.syntax.lexer")
-local F = require("nupp.compiler.syntax.syntaxfields")
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
-local relations = require("nupp.compiler.types.relations")
-local state = require("nupp.compiler.check.state")
-local annotationMod = require("nupp.compiler.annotations")
-local nogc = require("nupp.compiler.check.nogc")
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.lexer
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.types.relations
+import nupp.compiler.check.state
+import nupp.compiler.check.nogc
+import nupp.compiler.types
+import nupp.compiler.syntax.syntaxfields
+import nupp.compiler.annotations
 
 local isA = relations.isA
 
 --- A type, as nupp.compiler.types builds them.
-local type Type = T.Type
+local type Type = types.Type
 
 --- What the walk asks about an annotation. The pragma statement reaches all three, and
 --- a declaration reaches `validateAnnotation` for whatever is attached to it.
@@ -68,14 +67,14 @@ export function install(c: state.Checker): Ops
         local function collect(node: any): boolean
             if not node then
                 return false
-            elseif F.NameExpr.is(view, node) and F.NameExpr.token(view, node) then
-                names[#names + 1] = F.NameExpr.token(view, node)
+            elseif syntaxfields.NameExpr.is(view, node) and syntaxfields.NameExpr.token(view, node) then
+                names[#names + 1] = syntaxfields.NameExpr.token(view, node)
                 return true
-            elseif F.DotIndex.is(view, node)
-                and F.DotIndex.name(view, node)
-                and collect(F.DotIndex.obj(view, node))
+            elseif syntaxfields.DotIndex.is(view, node)
+                and syntaxfields.DotIndex.name(view, node)
+                and collect(syntaxfields.DotIndex.obj(view, node))
             then
-                names[#names + 1] = F.DotIndex.name(view, node)
+                names[#names + 1] = syntaxfields.DotIndex.name(view, node)
                 return true
             end
 
@@ -97,19 +96,19 @@ export function install(c: state.Checker): Ops
     --- can leave a name node without its token, so an annotation argument written
     --- against a half-parsed declaration reads as absent rather than crashing the run.
     function ops.nameText(expr: cst.Node?): string?
-        if not expr or not F.NameExpr.is(view, expr) then
+        if not expr or not syntaxfields.NameExpr.is(view, expr) then
             return nil
         end
-        local tok = F.NameExpr.token(view, expr)
+        local tok = syntaxfields.NameExpr.token(view, expr)
 
         return tok and tok.text or nil
     end
 
     function ops.stringValue(expr)
-        if not expr or not F.StringLit.is(view, expr) then
+        if not expr or not syntaxfields.StringLit.is(view, expr) then
             return nil
         end
-        local text = F.StringLit.token(view, expr).text
+        local text = syntaxfields.StringLit.token(view, expr).text
         local quote = text:sub(1, 1)
         if (quote == "\"" or quote == "'") and text:sub(-1) == quote then
             return text:sub(2, -2)
@@ -129,8 +128,8 @@ export function install(c: state.Checker): Ops
         if kind ~= "tableExpr" then
             return false
         end
-        for _, field in ipairs(F.TableExpr.fields(view, expr) or {}) do
-            if F.FieldItem.is(view, field) or F.FieldNamed.is(view, field) then
+        for _, field in ipairs(syntaxfields.TableExpr.fields(view, expr) or {}) do
+            if syntaxfields.FieldItem.is(view, field) or syntaxfields.FieldNamed.is(view, field) then
                 if not constantAnnotationExpr(fieldOf(view, field, "value")) then
                     return false
                 end
@@ -169,13 +168,15 @@ export function install(c: state.Checker): Ops
             return text
         elseif kind == "tableExpr" then
             local value, nextIndex = {}, 1
-            for _, field in ipairs(F.TableExpr.fields(view, expr) or {}) do
-                if F.FieldItem.is(view, field) then
-                    value[nextIndex] = constantAnnotationValue(F.FieldItem.value(view, field))
+            for _, field in ipairs(syntaxfields.TableExpr.fields(view, expr) or {}) do
+                if syntaxfields.FieldItem.is(view, field) then
+                    value[nextIndex] = constantAnnotationValue(syntaxfields.FieldItem.value(view, field))
                     nextIndex = nextIndex + 1
-                elseif F.FieldNamed.is(view, field) then
-                    local name = F.FieldNamed.name(view, field)
-                    value[name and name.text or ""] = constantAnnotationValue(F.FieldNamed.value(view, field))
+                elseif syntaxfields.FieldNamed.is(view, field) then
+                    local name = syntaxfields.FieldNamed.name(view, field)
+                    value[
+                        name and name.text or ""
+                    ] = constantAnnotationValue(syntaxfields.FieldNamed.value(view, field))
                 end
             end
             return value
@@ -196,7 +197,7 @@ export function install(c: state.Checker): Ops
                 if arg.annotationReferenceType then
                     entry.kind = "type"
                     entry.type = arg.annotationReferenceType
-                elseif exprOf(arg) and F.NilExpr.is(view, exprOf(arg)) then
+                elseif exprOf(arg) and syntaxfields.NilExpr.is(view, exprOf(arg)) then
                     entry.kind = "nil"
                 else
                     entry.kind = "value"
@@ -213,18 +214,18 @@ export function install(c: state.Checker): Ops
         if not expr then
             return nil
         end
-        if F.NameExpr.is(view, expr) then
-            local token = F.NameExpr.token(view, expr)
+        if syntaxfields.NameExpr.is(view, expr) then
+            local token = syntaxfields.NameExpr.token(view, expr)
             return {token.text}, {token}
         end
-        if not F.DotIndex.is(view, expr) then
+        if not syntaxfields.DotIndex.is(view, expr) then
             return nil
         end
-        local names, tokens = annotationReferencePath(F.DotIndex.obj(view, expr))
+        local names, tokens = annotationReferencePath(syntaxfields.DotIndex.obj(view, expr))
         if not names then
             return nil
         end
-        local name = F.DotIndex.name(view, expr)
+        local name = syntaxfields.DotIndex.name(view, expr)
         names[#names + 1] = name.text
         tokens[#tokens + 1] = name
 
@@ -251,7 +252,7 @@ export function install(c: state.Checker): Ops
         local tok = tokens[#tokens]
         local t, def
         if #names == 1 then
-            t = T.builtins[name]
+            t = types.builtins[name]
             if not t then
                 t, def = c.lookupType(name)
             end
@@ -287,12 +288,14 @@ export function install(c: state.Checker): Ops
         for _, arg in ipairs(fieldOf(view, application, "annotationArgs") or {}) do
             if not nameOf(arg) or nameOf(arg).text ~= "targets" or targets then
                 c.diag("NUPP2114", arg, "@annotation accepts one named argument: targets")
-            elseif not exprOf(arg) or not F.TableExpr.is(view, exprOf(arg)) then
+            elseif not exprOf(arg) or not syntaxfields.TableExpr.is(view, exprOf(arg)) then
                 c.diag("NUPP2114", arg, "@annotation targets must be an array of target names")
             else
                 targets = {}
-                for _, field in ipairs(F.TableExpr.fields(view, exprOf(arg)) or {}) do
-                    local value = F.FieldItem.is(view, field) and ops.stringValue(F.FieldItem.value(view, field)) or nil
+                for _, field in ipairs(syntaxfields.TableExpr.fields(view, exprOf(arg)) or {}) do
+                    local value = syntaxfields.FieldItem.is(view, field)
+                        and ops.stringValue(syntaxfields.FieldItem.value(view, field))
+                        or nil
                     if not value then
                         c.diag("NUPP2114", field, "annotation targets must be string literals")
                     else
@@ -371,8 +374,8 @@ export function install(c: state.Checker): Ops
                             ):format(
                                 definition2.name,
                                 member.name,
-                                T.tostring(actual),
-                                T.tostring(member.type),
+                                types.tostring(actual),
+                                types.tostring(member.type),
                                 why and (" (" .. why .. ")") or ""
                             )
                         )
@@ -441,19 +444,20 @@ export function install(c: state.Checker): Ops
             accepts = annotation.builtin
                 and (nameOf(application).text == "readonly" or nameOf(application).text == "writeonly")
                 and (
-                    F.TshapeField.is(view, target) and annotation.targetSet.field
-                    or (F.Tmap.is(view, target) or F.Tmapped.is(view, target)) and annotation.targetSet.indexer
+                    syntaxfields.TshapeField.is(view, target) and annotation.targetSet.field
+                    or (syntaxfields.Tmap.is(view, target) or syntaxfields.Tmapped.is(view, target))
+                    and annotation.targetSet.indexer
                 )
         elseif application.expressionAttachment then
             local direct = target
-            while direct and F.Paren.is(view, direct) do
-                direct = F.Paren.expr(view, direct)
+            while direct and syntaxfields.Paren.is(view, direct) do
+                direct = syntaxfields.Paren.expr(view, direct)
             end
             accepts = annotation.builtin
                 and annotation.targetSet.expression
                 and direct
-                and not F.FuncExpr.is(view, direct)
-                and not F.Shortfn.is(view, direct)
+                and not syntaxfields.FuncExpr.is(view, direct)
+                and not syntaxfields.Shortfn.is(view, direct)
         end
         if not accepts then
             c.diag(
@@ -479,13 +483,15 @@ export function install(c: state.Checker): Ops
                 if not expr then
                     return false
                 end
-                if F.NameExpr.is(view, expr) then
+                if syntaxfields.NameExpr.is(view, expr) then
                     return true
                 end
-                if not F.DotIndex.is(view, expr) or not derivePath(F.DotIndex.obj(view, expr)) then
+                if not syntaxfields.DotIndex.is(view, expr)
+                    or not derivePath(syntaxfields.DotIndex.obj(view, expr))
+                then
                     return false
                 end
-                local name = F.DotIndex.name(view, expr)
+                local name = syntaxfields.DotIndex.name(view, expr)
 
                 return name and name.text ~= nil
             end
@@ -495,8 +501,8 @@ export function install(c: state.Checker): Ops
                 if nameOf(arg)
                     or not exprOf(arg)
                     or (
-                        not F.NameExpr.is(view, exprOf(arg))
-                        and not F.StringLit.is(view, exprOf(arg))
+                        not syntaxfields.NameExpr.is(view, exprOf(arg))
+                        and not syntaxfields.StringLit.is(view, exprOf(arg))
                         and not qualifiedProvider
                     )
                 then
@@ -536,7 +542,7 @@ export function install(c: state.Checker): Ops
                 application.semanticAnnotationTarget = target
             end
             if reflected and reflected.name == "deprecated" then
-                targetAny.deprecation = annotationMod.deprecationOf({reflected})
+                targetAny.deprecation = annotations.deprecationOf({reflected})
                 local targetName = nameOf(target)
                 if targetName and syntaxview.isToken(targetName) then
                     targetName.deprecation = targetAny.deprecation
@@ -562,11 +568,11 @@ export function install(c: state.Checker): Ops
         local members, order = {}, {}
         local singleValue = nil
         for _, entry in ipairs(fieldOf(view, declaration, "entries") or {}) do
-            if F.FieldDecl.is(view, entry) then
-                local name = F.FieldDecl.name(view, entry).text
+            if syntaxfields.FieldDecl.is(view, entry) then
+                local name = syntaxfields.FieldDecl.name(view, entry).text
                 local member = {
                     name = name,
-                    type = nominal and nominal.byname[name] or T.any,
+                    type = nominal and nominal.byname[name] or types.any,
                     optional = nominal
                     and nominal.byname[name]
                     and nominal.byname[name].tag == "union"
@@ -576,7 +582,7 @@ export function install(c: state.Checker): Ops
                 }
                 members[name] = member
                 order[#order + 1] = name
-                for _, attached in ipairs(F.FieldDecl.annotations(view, entry) or {}) do
+                for _, attached in ipairs(syntaxfields.FieldDecl.annotations(view, entry) or {}) do
                     if nameOf(attached).text == "annotationvalue" then
                         if singleValue then
                             c.diag("NUPP2114", attached, "an annotation has only one @annotationvalue member")

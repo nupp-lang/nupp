@@ -31,10 +31,10 @@ those are, so a save with others is refused. A place that was lent is its object
 to it from there. How often an object is claimed isn't written: the reader counts who claims
 it.
 ]]
-local graphs = require("nupp.core.ir.graph")
-local operations = require("nupp.core.ir.operations")
-local points = require("nupp.core.ir.points")
-local view = require("nupp.core.ir.view")
+import nupp.core.ir.operations
+import nupp.core.ir.points
+import nupp.core.ir.view
+import nupp.core.ir.graph
 
 export const MAGIC = "NUPPSV\0\1"
 export const MAJOR = 1
@@ -77,7 +77,7 @@ const NUMBERS: {
 }
 
 --- Whether a value of type `number` is the number of an object.
-export function isReference(all: graphs.Types, number: integer): boolean
+export function isReference(all: graph.Types, number: integer): boolean
     local kind = all.rows[number].kind
 
     return not NUMBERS[kind]
@@ -89,7 +89,7 @@ export function isReference(all: graphs.Types, number: integer): boolean
 end
 
 --- How many words a value of type `number` has.
-export function width(all: graphs.Types, number: integer): integer
+export function width(all: graph.Types, number: integer): integer
     local row = all.rows[number]
     if row.kind == "struct" then
         local sum: integer = 0

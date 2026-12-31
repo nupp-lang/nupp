@@ -1,11 +1,12 @@
-local T = require("nupp.compiler.types")
-local relations = require("nupp.compiler.types.relations")
+import nupp.compiler.types.relations
+import nupp.compiler.types
+import nupp.compiler.types.generics
 
 -- Runtime domains deliberately erase generic arguments and function signatures.
 -- Two overloads need a disjoint domain or arity; static differences alone cannot
 -- select the same body when a declaration is called from Lua.
 local function domains(value: any): {any}
-    local t = T.unwrapOwnership(value)
+    local t = types.unwrapOwnership(value)
     if t.tag == "const" then
         return domains(t.inner)
     end
@@ -69,7 +70,7 @@ end
 local function arity(signature: any): (integer, integer)
     local minimum: integer = 0
     for index, param in ipairs(signature.params) do
-        if not relations.isA(T.nil_, param) then
+        if not relations.isA(types.nil_, param) then
             minimum = index
         end
     end
@@ -101,15 +102,14 @@ end
 -- Public callable signatures keep the same constructor policy and generic
 -- binders as a direct construction. A generic interface is not a signature.
 local function constructorSignatures(nominal: any): {any}
-    local generic = require("nupp.compiler.types.generics")
-    local instance = generic.ownInstance(nominal)
+    local instance = generics.ownInstance(nominal)
     local signatures = {}
     for index, signature in ipairs(nominal.constructors or {}) do
         local entry = nominal.constructorEntries and nominal.constructorEntries[index]
         local policy = entry and entry.result
         local result = policy
             and policy.tag == "affine"
-            and T.affine(instance, policy.cleanups, policy.transferOnly, policy.obligation)
+            and types.affine(instance, policy.cleanups, policy.transferOnly, policy.obligation)
             or instance
         local params, bounds, bounded = {}, {}, false
         for j, variable in ipairs(nominal.typeParams or {}) do
@@ -122,9 +122,9 @@ local function constructorSignatures(nominal: any): {any}
             bounds[#params] = signature.typeBounds and signature.typeBounds[j]
             bounded = bounded or bounds[#params] ~= nil
         end
-        signatures[#signatures + 1] = T.funcWith(signature as T.Func, {
+        signatures[#signatures + 1] = types.funcWith(signature as types.Func, {
             rets = {result},
-            retPack = T.pack({
+            retPack = types.pack({
                 result
             }),
             typeParams = #params > 0 and params or false,
@@ -141,7 +141,7 @@ export function signatureAt(call: any): any
     if not call.construction or call.constructorCall then
         return call.signatureType
     end
-    local nominal = call.inferredType and T.unwrapOwnership(call.inferredType)
+    local nominal = call.inferredType and types.unwrapOwnership(call.inferredType)
     if not nominal or nominal.tag ~= "nominal" then
         return call.signatureType
     end
@@ -154,7 +154,7 @@ export function signatureAt(call: any): any
         modes[#modes + 1] = raw.tag == "affine" and "takes" or "plain"
     end
 
-    return T.funcWith(T.func(params, {call.inferredType}, false, modes) as T.Func, {paramNames = names})
+    return types.funcWith(types.func(params, {call.inferredType}, false, modes) as types.Func, {paramNames = names})
 end
 
 local function identity(nominal: any, moduleName: string?): string

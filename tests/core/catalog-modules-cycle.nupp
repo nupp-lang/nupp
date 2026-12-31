@@ -1,5 +1,6 @@
 -- Two modules that require each other: the second sees the first's table
 -- as it stands while the first is loading, and once both have loaded each
 -- reaches the other's functions.
-const ping = require("nupp.core.catalogmodulesping")
-export const result = ping.ping(5)
+import nupp.core.catalogmodulesping
+
+export const result = catalogmodulesping.ping(5)

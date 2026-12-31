@@ -1,21 +1,20 @@
+import awfy.benchmark.{Runnable}
+import awfy.bounce.{Bounce}
+import awfy.cd.{CD}
+import awfy.deltablue.{DeltaBlue}
+import awfy.havlak.{Havlak}
+import awfy.json.{Json}
+import awfy.list.{List}
+import awfy.mandelbrot.{Mandelbrot}
+import awfy.nbody.{NBody}
+import awfy.permute.{Permute}
+import awfy.queens.{Queens}
+import awfy.richards.{Richards}
+import awfy.sieve.{Sieve}
+import awfy.storage.{Storage}
+import awfy.towers.{Towers}
+
 --- The fourteen benchmarks by name.
-
-local {type Runnable} = require("awfy.benchmark")
-
-local {Bounce} = require("awfy.bounce")
-local {CD} = require("awfy.cd")
-local {DeltaBlue} = require("awfy.deltablue")
-local {Havlak} = require("awfy.havlak")
-local {Json} = require("awfy.json")
-local {List} = require("awfy.list")
-local {Mandelbrot} = require("awfy.mandelbrot")
-local {NBody} = require("awfy.nbody")
-local {Permute} = require("awfy.permute")
-local {Queens} = require("awfy.queens")
-local {Richards} = require("awfy.richards")
-local {Sieve} = require("awfy.sieve")
-local {Storage} = require("awfy.storage")
-local {Towers} = require("awfy.towers")
 
 --- The benchmark named `name`, or nothing.
 export function find(name: string): Runnable?

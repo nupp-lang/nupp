@@ -1,5 +1,5 @@
-const native = require("nupp.runtime.vm.intrinsics")
-const os = require("nupp.runtime.vm.os")
+import nupp.runtime.vm.os
+import nupp.runtime.vm.intrinsics
 
 const FIRST: uint64 = 7ULL
 const SECOND: uint64 = 11ULL
@@ -21,8 +21,8 @@ export function operations(replacement: uint64): uint64
         error("atomic units: allocation refused")
     end
     @unsafe do
-        native.store64(base, 0, FIRST)
-        native.store64(base, WORD_BYTES, SECOND)
+        intrinsics.store64(base, 0, FIRST)
+        intrinsics.store64(base, WORD_BYTES, SECOND)
         local answer = bit(os.atomicload64(base, 0) == FIRST, 1ULL)
         answer = answer | bit(os.atomiccas64(base, WORD_BYTES, 0ULL, replacement) == SECOND, 2ULL)
         answer = answer | bit(os.atomicload64(base, WORD_BYTES) == SECOND, 4ULL)

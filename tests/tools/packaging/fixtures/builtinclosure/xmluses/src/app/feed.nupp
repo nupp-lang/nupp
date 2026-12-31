@@ -1,4 +1,4 @@
-local xml = require("serde.xml")
+import serde.xml
 
 export function title(): string
     local root = xml.parse("<feed><title>hello</title></feed>")

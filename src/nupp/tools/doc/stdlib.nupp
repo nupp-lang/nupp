@@ -5,13 +5,12 @@ The module pages combine the compiler's builtin declarations with the APIs
 implemented in Nupp. The index keeps globals, intrinsic types, and links to
 those shared pages.
 ]]
-
-local bundledMod = require("nupp.compiler.bundled")
-local extractMod = require("nupp.tools.doc.internal.extract")
-local markdownMod = require("nupp.tools.doc.internal.markdown")
-local stringsMod = require("nupp.tools.doc.strings")
-local urlsMod = require("nupp.tools.doc.urls")
-local annotationapi = require("nupp.tools.doc.annotationapi")
+import nupp.tools.doc.annotationapi
+import nupp.compiler.bundled
+import nupp.tools.doc.internal.extract
+import nupp.tools.doc.internal.markdown
+import nupp.tools.doc.strings
+import nupp.tools.doc.urls
 
 --- A declaration and its nested members, linked to the generated index.
 export record Entry
@@ -39,11 +38,11 @@ export type Page = {
     symbols: {[string]: string}?,
     title: string,
     navigation: Navigation?,
-    modules: {extractMod.Module},
-    indexModules: {extractMod.Module}?,
-    globalItems: {extractMod.Item},
-    typeItems: {extractMod.Item},
-    annotationItems: {extractMod.Item}
+    modules: {extract.Module},
+    indexModules: {extract.Module}?,
+    globalItems: {extract.Item},
+    typeItems: {extract.Item},
+    annotationItems: {extract.Item}
 }
 
 --- Where a manifest asked the page to live, and what to call it.
@@ -245,15 +244,15 @@ local TYPES = "The types the declarations above name in their signatures. They a
 -- of its own. `item.module` is set on a declaration whose name qualifies it into
 -- another module -- a prelude-qualified record belongs to its owning namespace
 -- -- and that module documents it already.
-local function isGlobal(item: extractMod.Item): boolean
+local function isGlobal(item: extract.Item): boolean
     return not item.module and (item.kind == "function" or item.kind == "variable")
 end
 
-local function isType(item: extractMod.Item): boolean
+local function isType(item: extract.Item): boolean
     return not item.module and item.kind ~= "function" and item.kind ~= "variable"
 end
 
-local function only(items: {extractMod.Item}, wanted: function(extractMod.Item): boolean): {extractMod.Item}
+local function only(items: {extract.Item}, wanted: function(extract.Item): boolean): {extract.Item}
     local kept = {}
     for _, item in ipairs(items) do
         if wanted(item) then
@@ -275,7 +274,7 @@ end
 -- that declares it, and a link that said so would be naming an implementation detail a
 -- reader has no other reason to learn. The types the prelude declares are named the
 -- same way, for the same reason.
-local function anchorByName(items: {extractMod.Item})
+local function anchorByName(items: {extract.Item})
     for _, item in ipairs(items) do
         item.path = item.name
         relocateMembers(item)
@@ -285,7 +284,7 @@ end
 -- A declaration file's library is the record it hands back, and the binding underneath
 -- it -- `local util: JitUtil` -- adds a second entry that repeats the first. The record
 -- carries the documentation, so the binding goes.
-local function withoutRedeclaredBindings(items: {extractMod.Item}): {extractMod.Item}
+local function withoutRedeclaredBindings(items: {extract.Item}): {extract.Item}
     local types: {[string]: boolean} = {}
     for _, item in ipairs(items) do
         if isType(item) then
@@ -293,7 +292,7 @@ local function withoutRedeclaredBindings(items: {extractMod.Item}): {extractMod.
         end
     end
 
-    return only(items, function(item: extractMod.Item): boolean
+    return only(items, function(item: extract.Item): boolean
         return not (item.kind == "variable" and types[item.signature:match(": ([%w_]+)$") or ""])
     end)
 end
@@ -301,7 +300,7 @@ end
 --- A section of the generated index, with declarations kept as structured items.
 export type IndexPart = {
     markdown: string,
-    items: {extractMod.Item}?
+    items: {extract.Item}?
 }
 
 -- Keep declaration paths beside the labels before qualification changes their
@@ -317,10 +316,10 @@ local function navigationItems(items: {any}): {Entry}
     return entries
 end
 
-local function libraryEntry(module: extractMod.Module): Entry
+local function libraryEntry(module: extract.Module): Entry
     return Entry(
         name = module.name,
-        path = stringsMod.headingId(module.name),
+        path = strings.headingId(module.name),
         items = navigationItems(module.items),
         module = module.name
     )
@@ -328,7 +327,7 @@ end
 
 export function indexParts(document: Page): {IndexPart}
     local parts: {IndexPart} = {{markdown = "# " .. document.title .. "\n\n" .. INTRO .. "\n"}}
-    local prefix = urlsMod.relativePrefix(urlsMod.routeFile(document.path))
+    local prefix = urls.relativePrefix(urls.routeFile(document.path))
     local owners, kinds = {}, {}
     for _, entry in ipairs(document.navigation and document.navigation.globals or {}) do
         kinds[entry.name] = entry.kind
@@ -347,7 +346,7 @@ export function indexParts(document: Page): {IndexPart}
             links[#links + 1] = "<a id=\"" .. item.path .. "\"></a>"
             links[
                 #links + 1
-            ] = "- [`" .. item.name .. "`](" .. prefix .. urlsMod.moduleFile(owner) .. "#" .. item.path .. ")"
+            ] = "- [`" .. item.name .. "`](" .. prefix .. urls.moduleFile(owner) .. "#" .. item.path .. ")"
         else
             items[#items + 1] = item
         end
@@ -357,48 +356,44 @@ export function indexParts(document: Page): {IndexPart}
         entries: {string}
     }} = {}
     local moduleEntries: {string} = {}
-    local sortedModules: {extractMod.Module} = {}
+    local sortedModules: {extract.Module} = {}
     for _, module in ipairs(document.indexModules or document.modules) do
         sortedModules[#sortedModules + 1] = module
     end
-    table.sort(sortedModules, function(left: extractMod.Module, right: extractMod.Module): boolean
+    table.sort(sortedModules, function(left: extract.Module, right: extract.Module): boolean
         return left.name:lower() < right.name:lower()
     end)
     for _, module in ipairs(sortedModules) do
         moduleEntries[
             #moduleEntries + 1
-        ] = "[`" .. module.name .. "`](" .. prefix .. urlsMod.moduleFile(module.name) .. ")"
+        ] = "[`" .. module.name .. "`](" .. prefix .. urls.moduleFile(module.name) .. ")"
     end
     overview[#overview + 1] = {title = "Modules", entries = moduleEntries}
 
-    local function overviewItems(
-        title: string,
-        items: {extractMod.Item},
-        filter: function(extractMod.Item): boolean
-    ): nil
+    local function overviewItems(title: string, items: {extract.Item}, filter: function(extract.Item): boolean): nil
         local entries: {string} = {}
-        local sorted: {extractMod.Item} = {}
+        local sorted: {extract.Item} = {}
         for _, item in ipairs(items) do
             if filter(item) then
                 sorted[#sorted + 1] = item
             end
         end
-        table.sort(sorted, function(left: extractMod.Item, right: extractMod.Item): boolean
+        table.sort(sorted, function(left: extract.Item, right: extract.Item): boolean
             local a, b = left.name:lower(), right.name:lower()
             return a == b and left.path < right.path or a < b
         end)
         for _, item in ipairs(sorted) do
-            local target = owners[item.name] and prefix .. urlsMod.moduleFile(owners[item.name]) .. "#" .. item.path
+            local target = owners[item.name] and prefix .. urls.moduleFile(owners[item.name]) .. "#" .. item.path
                 or "#" .. item.path
             entries[#entries + 1] = "[`" .. item.name .. "`](" .. target .. ")"
         end
         overview[#overview + 1] = {title = title, entries = entries}
     end
 
-    overviewItems("Functions", document.globalItems, function(item: extractMod.Item): boolean
+    overviewItems("Functions", document.globalItems, function(item: extract.Item): boolean
         return item.kind == "function" or kinds[item.name] == "function"
     end)
-    overviewItems("Globals", document.globalItems, function(item: extractMod.Item): boolean
+    overviewItems("Globals", document.globalItems, function(item: extract.Item): boolean
         return item.kind ~= "function" and kinds[item.name] ~= "function"
     end)
     overviewItems("Types", document.typeItems, function(): boolean
@@ -407,9 +402,9 @@ export function indexParts(document: Page): {IndexPart}
     overviewItems("Annotations", document.annotationItems, function(): boolean
         return true
     end)
-    parts[#parts + 1] = {markdown = markdownMod.overview(overview)}
+    parts[#parts + 1] = {markdown = markdown.overview(overview)}
 
-    local function addSection(title: string, text: string, items: {extractMod.Item}, links: {string}?): nil
+    local function addSection(title: string, text: string, items: {extract.Item}, links: {string}?): nil
         if #items == 0 and (not links or #links == 0) then
             return
         end
@@ -433,15 +428,15 @@ export function indexParts(document: Page): {IndexPart}
 end
 
 local function indexMarkdown(document: Page): string
-    local prefix = urlsMod.relativePrefix(urlsMod.routeFile(document.path))
+    local prefix = urls.relativePrefix(urls.routeFile(document.path))
     local extra = {}
     for name, anchor in pairs(document.symbols or {}) do
         extra[name] = "#" .. anchor
     end
-    local links = urlsMod.symbolLinkIndex(
+    local links = urls.symbolLinkIndex(
         document.modules,
         function(module: string, path: string?): string
-            return prefix .. urlsMod.moduleFile(module) .. (path and "#" .. path or "")
+            return prefix .. urls.moduleFile(module) .. (path and "#" .. path or "")
         end,
         extra
     )
@@ -449,7 +444,7 @@ local function indexMarkdown(document: Page): string
     for _, part in ipairs(indexParts(document)) do
         out[#out + 1] = part.markdown
         if part.items then
-            out[#out + 1] = markdownMod.items(part.items, nil, nil, true, links)
+            out[#out + 1] = markdown.items(part.items, nil, nil, true, links)
         end
     end
 
@@ -461,10 +456,10 @@ export function page(settings: Settings?): Page?
     if not settings then
         return nil
     end
-    local types: {extractMod.Item} = {}
-    local globals: {extractMod.Item} = {}
-    local modules: {extractMod.Module} = {}
-    local qualified: {extractMod.Item} = {}
+    local types: {extract.Item} = {}
+    local globals: {extract.Item} = {}
+    local modules: {extract.Module} = {}
+    local qualified: {extract.Item} = {}
     local annotationItems = annotationapi.items()
     local navigation: Navigation = {
         libraries = {},
@@ -472,19 +467,19 @@ export function page(settings: Settings?): Page?
         types = {},
         annotations = navigationItems(annotationItems)
     }
-    local callableTypes: {[string]: extractMod.Member} = {}
+    local callableTypes: {[string]: extract.Member} = {}
     for _, source in ipairs(SOURCES) do
-        local text = bundledMod.source(source.file)
+        local text = bundled.source(source.file)
         if text then
             local path = source.file:gsub("^/", "")
-            local module, _, libraries = extractMod.extract(text, path, source.required or "globals", {
+            local module, _, libraries = extract.extract(text, path, source.required or "globals", {
                 shapesAsModules = source.required == nil,
                 returnedAsModule = source.required ~= nil,
                 publicNames = source.file == "/prelude/globals.nupp" and {_G = true, _VERSION = true} or nil
             })
             if source.file == "/prelude/globals.nupp" then
                 -- Internal interfaces can still describe the call of a public global.
-                local all = extractMod.extract(text, path, "globals", {includePrivate = true})
+                local all = extract.extract(text, path, "globals", {includePrivate = true})
                 for _, item in ipairs(all and all.items or {}) do
                     if item.module and item.doc.tags.internal then
                         for _, member in ipairs(item.members or {}) do
@@ -532,7 +527,7 @@ export function page(settings: Settings?): Page?
     end
     -- Callable namespaces may have no shape declaration to create their page.
     -- Keep qualified types with their namespace in either case.
-    local byModule: {[string]: extractMod.Module} = {}
+    local byModule: {[string]: extract.Module} = {}
     for _, library in ipairs(modules) do
         byModule[library.name] = library
     end
@@ -557,7 +552,7 @@ export function page(settings: Settings?): Page?
     for _, item in ipairs(globals) do
         local typeName = item.signature:match(":%s*([%w_.]+)%s*$")
         local call = typeName and callableTypes[typeName] or nil
-        local signature = call and extractMod.callSignature(call.type) or nil
+        local signature = call and extract.callSignature(call.type) or nil
         if item.kind == "variable" and call and signature then
             item.kind = "function"
             item.signature = signature
@@ -568,7 +563,7 @@ export function page(settings: Settings?): Page?
                 end
             end
             item.returns = call.returns
-            item.forms = extractMod.callForms(call.forms)
+            item.forms = extract.callForms(call.forms)
             item.typeargs = call.typeargs or {}
             for _, entry in ipairs(navigation.globals) do
                 if entry.name == item.name then
@@ -577,7 +572,7 @@ export function page(settings: Settings?): Page?
             end
         end
     end
-    table.sort(globals, function(left: extractMod.Item, right: extractMod.Item): boolean
+    table.sort(globals, function(left: extract.Item, right: extract.Item): boolean
         return left.name:lower() < right.name:lower()
     end)
     table.sort(navigation.globals, function(left: Entry, right: Entry): boolean
@@ -614,7 +609,7 @@ export function page(settings: Settings?): Page?
 end
 
 --- Combines builtin declarations with the source-owned module for the same name.
-export function merge(modules: {extractMod.Module}, document: Page?): nil
+export function merge(modules: {extract.Module}, document: Page?): nil
     if not document then
         return
     end

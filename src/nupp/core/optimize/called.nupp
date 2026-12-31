@@ -3,9 +3,8 @@ Which functions may be built into the one that calls them
 (specs/todo/compiler/native-code.md, "Inlining"): the small ones
 its typed calls name, and those that they call. Whoever asks says what each is.
 ]]
-
-const source = require("nupp.core.optimize.source")
-const {type Called} = require("nupp.core.optimize.publish")
+import nupp.core.optimize.source
+import nupp.core.optimize.publish.{Called}
 
 --- The largest function worth building into its callers, in instructions.
 export const LARGEST: integer = 200

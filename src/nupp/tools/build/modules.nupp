@@ -8,7 +8,6 @@ own text, the interfaces it imported, the compiler that would compile it -- so a
 change anywhere in that set rebuilds it and a change anywhere else does not.
 ]]
 
-local diagnosticMod = require("nupp.compiler.diagnostic")
 const assert2 = require("assert")
 
 local fileops = require("nupp.runtime.standardos")
@@ -28,7 +27,6 @@ local lints = require("nupp.compiler.lints")
 local fs = require("nupp.compiler.fs")
 local cache = require("nupp.tools.build.cache")
 local fingerprint = require("nupp.compiler.project.fingerprint")
-local deps = require("nupp.tools.build.deps")
 local materializeObserve = require("nupp.compiler.comptime.materialize.observe")
 local progress = require("nupp.tools.build.progress")
 local constspecialize = require("nupp.compiler.constspecialize")
@@ -297,8 +295,6 @@ local function openSession(root: string, outDir: string, config: Config, target:
     for _, name in ipairs(generatorNames) do
         envConfig.include[#envConfig.include + 1] = join(outDir, "generated/" .. name)
     end
-    local rocks = deps.rockPaths(root, config, target, dependencies)
-    local ambientTypeRoots = deps.typeRoots(root, config, dependencies)
     local checkMs: {[string]: number} = {}
     local stagedRoot = join(root, join(outDir, "cache/runtime-source"))
     local stagedReady = false
@@ -347,8 +343,6 @@ local function openSession(root: string, outDir: string, config: Config, target:
         config = envConfig,
         settleRefused = true,
         nativeCompilerServices = true,
-        typeRoots = rocks and rocks.typeRoots or {},
-        ambientTypeRoots = ambientTypeRoots,
         runtimeSourceRoots = {stagedRoot},
         observe = observer,
         projectNominals = projectNominals,
@@ -740,30 +734,6 @@ local function buildModules(root: string, outDir: string, config: Config, target
     local authoredLints: {[string]: {any}} = {}
     for path, diagnostics in pairs(authoredUnused or {}) do
         authoredLints[normalize(path)] = diagnostics
-    end
-
-    -- A declaration file a type dependency carries that the importer could not take.
-    -- Reported once, as a warning against the file itself, because that is where the
-    -- reader can see what was skipped; the API the rest of the tree declares is
-    -- checked either way.
-    for _, problem in ipairs(inc.env.ambientTypeProblems or {}) do
-        local diagnostic = diagnosticMod.at(
-            problem.path,
-            problem.offset,
-            1,
-            "NUPP0005",
-            "type dependency declaration not imported: " .. problem.message,
-            {
-                severity = "warning",
-                help = "the declarations beside it were imported; pin a revision this "
-                .. "compiler can read, or report the construct",
-            }
-        )
-        if diagnostics ~= nil then
-            diagnostics[#diagnostics + 1] = diagnostic
-        else
-            require("nupp.compiler.diagnostics").report({diagnostic})
-        end
     end
 
     local linkedModules: {[string]: boolean} = {}

@@ -23,8 +23,7 @@ named by the module and member the checker resolved it to, as it is read
 (`workerlanes.named`): the core's package.loaded holds only the standard
 libraries, so the provider cannot find it there.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
+import nupp.compiler.syntax.cst
 
 --- The module outlines register with and closures are bound through.
 export const MODULE = "nupp.runtime.workerlanes"

@@ -1,8 +1,7 @@
 -- Checked elements and bindings shared by kernel verification and WGSL emission.
-
-local T = require("nupp.compiler.types")
-local indexed = require("nupp.compiler.types.indexedviews")
-local targetLayout = require("nupp.compiler.targetlayout")
+import nupp.compiler.types
+import nupp.compiler.types.indexedviews
+import nupp.compiler.targetlayout
 
 export record Element
     kind: string
@@ -37,13 +36,13 @@ local VECTORS: {
 }
 
 --- The WGSL value and host-shareable storage for a checked element.
-export function element(t: T.Type): Element?
-    local raw = T.unwrapOwnership(t)
+export function element(t: types.Type): Element?
+    local raw = types.unwrapOwnership(t)
     local scalar = SCALARS[raw.tag]
     if scalar ~= nil then
         return scalar
     end
-    local lane, width = targetLayout.storageVector(raw)
+    local lane, width = targetlayout.storageVector(raw)
     if lane == "float32" and width ~= nil then
         return VECTORS[width]
     end
@@ -53,8 +52,8 @@ end
 
 --- The element and binding class a checked parameter may have on the GPU.
 --- Only packed spans give the shader an element-stride storage binding.
-export function parameter(index: integer, t: T.Type): Parameter?
-    local span = indexed.describe(t)
+export function parameter(index: integer, t: types.Type): Parameter?
+    local span = indexedviews.describe(t)
     if span ~= nil and span.adapter ~= "span" then
         return nil
     end
@@ -67,7 +66,7 @@ export function parameter(index: integer, t: T.Type): Parameter?
 end
 
 --- The checked element named by a parameter, for a type refusal.
-export function parameterType(t: T.Type): T.Type
-    local span = indexed.describe(t)
-    return T.unwrapOwnership(span and span.element or t)
+export function parameterType(t: types.Type): types.Type
+    local span = indexedviews.describe(t)
+    return types.unwrapOwnership(span and span.element or t)
 end

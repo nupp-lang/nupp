@@ -1,11 +1,12 @@
 -- The bootstrapped geometric mean against cases whose answer is known in
 -- closed form.
-local test = require("assert")
-local bootstrap = require("gates.bootstrap")
+import gates.bootstrap
+import assert
+
 local suite = {}
 
 local function close(actual: number, expected: number): nil
-    test(
+    assert(
         math.abs(actual - expected) <= 1e-12 * math.abs(expected),
         tostring(actual) .. " is not " .. tostring(expected)
     )
@@ -43,9 +44,9 @@ function suite.aSeedGivesTheSameIntervalTwice(): nil
     }
     local first = bootstrap.geometricMean(pairs, 2000, 9)
     local second = bootstrap.geometricMean(pairs, 2000, 9)
-    test.eq(first.low, second.low)
-    test.eq(first.upper, second.upper)
-    test(first.low < first.point and first.point < first.upper)
+    assert.eq(first.low, second.low)
+    assert.eq(first.upper, second.upper)
+    assert(first.low < first.point and first.point < first.upper)
 end
 
 return suite

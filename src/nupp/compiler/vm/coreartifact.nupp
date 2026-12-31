@@ -3,11 +3,12 @@
 -- chunks `load` installs (nupp.runtime.luaload). The core's catalog layouts
 -- and value words it writes by are named here; the guest builder holds them
 -- to the runtime's checked scopes (nupp.core.guestartifact).
-local executable = require("nupp.compiler.vm.coregraphexecutable")
-local schema = require("nupp.compiler.vm.coregraphschema")
-local bytecode = require("nupp.compiler.vm.corebytecode")
-local sections = require("nupp.compiler.vm.typedsections")
-local debugsections = require("nupp.compiler.vm.debugsections")
+import nupp.compiler.vm.debugsections
+import nupp.compiler.vm.coregraphexecutable
+import nupp.compiler.vm.coregraphschema
+import nupp.compiler.vm.corebytecode
+import nupp.compiler.vm.typedsections
+
 -- The constant-word tag of a v8 string constant; the payload is its offset.
 local STRING_CONSTANT = 0x7ffe000000000000
 -- A wide integer constant (past the 48-bit immediate) over its eight bytes'
@@ -19,7 +20,7 @@ const IMMEDIATE_BITS = 0xFFFFFFFFFFFF
 const WORD_BYTES = 8
 
 -- The most bytes an artifact may hold, which the bridge's regions admit.
-local ARTIFACT_BOUND: integer = schema.artifactBytes()
+local ARTIFACT_BOUND: integer = coregraphschema.artifactBytes()
 local ZERO_WORD = string.rep("\0", 8)
 -- A dispatch table's handlers, and an instruction's bytes.
 const HANDLERS = 256
@@ -51,10 +52,10 @@ export const constants = {
     RELOCATE_FUNCTION = 1,
     RELOCATE_MODULE = 2,
     RELOCATION_SHIFT = 48,
-    TYPED_HEADER_WORDS = sections.constants.TYPED_HEADER_WORDS,
-    TYPE_WORDS = sections.constants.TYPE_WORDS,
-    TYPED_ROW_WORDS = sections.constants.TYPED_ROW_WORDS,
-    TYPE_RECORD = sections.constants.TYPE_RECORD
+    TYPED_HEADER_WORDS = typedsections.constants.TYPED_HEADER_WORDS,
+    TYPE_WORDS = typedsections.constants.TYPE_WORDS,
+    TYPED_ROW_WORDS = typedsections.constants.TYPED_ROW_WORDS,
+    TYPE_RECORD = typedsections.constants.TYPE_RECORD
 }
 
 -- The flag a call's diagnostic carries for the kind of name it gives the
@@ -341,7 +342,7 @@ end
 -- loop opts out (NUPP_GUEST_VALIDATE=0); batch gates keep the check.
 local function revalidate(code: any): nil
     if os.getenv("NUPP_GUEST_VALIDATE") ~= "0" then
-        executable.validate(code)
+        coregraphexecutable.validate(code)
     end
 end
 
@@ -410,7 +411,7 @@ export function encode(code: any, dispatch: {integer}, codeBytes: integer, raise
         descriptorName = "DescriptorV4"
     end
     -- One with typed functions carries the typed image's tables too.
-    local typedBlock = sections.block(code.functions)
+    local typedBlock = typedsections.block(code.functions)
     if typedBlock ~= nil then
         assert(identities, "typed functions need their identities")
         descriptorName = "DescriptorV5"
@@ -852,7 +853,7 @@ export function chunk(code: any, compileTime: boolean?): string
         dispatch[index] = 0
     end
     local packed = encode(code, dispatch, INSTRUCTION_BYTES)
-    local operands = bytecode.functionOperands()
+    local operands = corebytecode.functionOperands()
     local shift = constants.RELOCATION_SHIFT
     local words: {string} = {}
     for index, fn in ipairs(code.functions) do

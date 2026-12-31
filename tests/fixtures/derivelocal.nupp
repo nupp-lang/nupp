@@ -1,6 +1,5 @@
-const assert2 = require("assert")
-
-const derive2 = require("types.derive")
+import assert
+import types.derive
 
 local M = {}
 
@@ -24,14 +23,14 @@ end
 function M.deriveNamed(info: types.derive.Info): types.derive.Result<M.Named>
     local field = info.fields[1]
     if not field or field.name ~= "name" then
-        return derive2.error("Named requires a first field named name", info.reference)
+        return derive.error("Named requires a first field named name", info.reference)
     end
 
-    return derive2.implement({
+    return derive.implement({
         methods = {
-            named = derive2.forward({
-                helper = derive2.helper(M, "nameValue"),
-                arguments = {derive2.field(field)},
+            named = derive.forward({
+                helper = derive.helper(M, "nameValue"),
+                arguments = {derive.field(field)},
             }),
         },
     })
@@ -39,10 +38,10 @@ end
 
 @comptime
 function M.deriveLabelled(info: types.derive.Info): types.derive.Result<M.Labelled>
-    return derive2.implement({
+    return derive.implement({
         methods = {
-            label = derive2.forward({
-                helper = derive2.helper(M, "genericLabel"),
+            label = derive.forward({
+                helper = derive.helper(M, "genericLabel"),
                 arguments = {},
             }),
         },
@@ -55,7 +54,7 @@ record M.Value
 end
 
 local value = M.Value(name = "local")
-assert2(value:named() == "name=local")
+assert(value:named() == "name=local")
 
 @derive(M.deriveLabelled)
 record M.Box<T>
@@ -63,6 +62,6 @@ record M.Box<T>
 end
 
 local box = M.Box(value = "anything")
-assert2(box:label() == "generic")
+assert(box:label() == "generic")
 
 return M

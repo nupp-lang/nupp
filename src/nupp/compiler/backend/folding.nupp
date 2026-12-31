@@ -3,9 +3,8 @@ What every selector asks before it folds one operation into another: how often
 each value is read, which operations make nothing anyone reads, and whether an
 operation's operands are still where they were when a later one selects it.
 ]]
-
-const ir = require("nupp.compiler.backend.ir")
-const allocate = require("nupp.compiler.backend.allocate")
+import nupp.compiler.backend.ir
+import nupp.compiler.backend.allocate
 
 const ICONST: 1 = ir.OP_ICONST as 1
 const IMUL: 5 = ir.OP_IMUL as 5

@@ -1,4 +1,4 @@
-local bytes = require("bytes")
+import bytes
 
 local gzip = bytes.compress("gzip")
 local zstd = bytes.compress("zstd")

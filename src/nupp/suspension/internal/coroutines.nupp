@@ -1,7 +1,6 @@
 @!internal
-
-local rawCoroutine = require("nupp.runtime.rawcoroutine")
-local metatable = require("nupp.internal.metatable")
+import nupp.internal.metatable
+import nupp.runtime.rawcoroutine
 
 export function localMap(_: string): any
     return metatable.weak("k")
@@ -12,5 +11,5 @@ export function localState(_: string, initialize: function(): any): any
 end
 
 export function create(body: any, ...: any): thread
-    return rawCoroutine.create(body, ...)
+    return rawcoroutine.create(body, ...)
 end

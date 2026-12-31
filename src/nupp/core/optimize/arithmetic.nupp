@@ -11,11 +11,10 @@ that added comes off after.
 
 A constant added to a sum with another is one sum.
 ]]
-
-const flat = require("nupp.compiler.vm.graphflat")
-const literal = require("nupp.compiler.backend.literal")
-const words = require("nupp.core.optimize.words")
-const {type Graph} = require("nupp.compiler.vm.graphflat")
+import nupp.compiler.backend.literal
+import nupp.core.optimize.words
+import nupp.compiler.vm.graphflat
+import nupp.compiler.vm.graphflat.{Graph}
 
 const WORD_BITS = 64
 
@@ -30,13 +29,13 @@ local type Division = {
 }
 
 local function operand(g: Graph, id: integer, index: integer): integer
-    return flat.argument(g, id, index) as integer
+    return graphflat.argument(g, id, index) as integer
 end
 
 -- The instruction `id` is if it is the comparison `op` of something with 0, or 0.
 local function comparedWithZero(g: Graph, id: integer, op: string): integer
     local compare = words.made(g, id, "NativeICmp")
-    if compare == 0 or flat.argument(g, compare, 3) ~= op or words.known(g, operand(g, compare, 2)) ~= 0 then
+    if compare == 0 or graphflat.argument(g, compare, 3) ~= op or words.known(g, operand(g, compare, 2)) ~= 0 then
         return 0
     end
 
@@ -96,8 +95,8 @@ end
 -- Has instruction `id` be operation `name` of `left` and `right`, two words.
 local function become(g: Graph, id: integer, name: string, left: integer, right: integer): nil
     g.operations[id], g.argumentCounts[id] = name, 2
-    flat.setArgument(g, id, 1, left)
-    flat.setArgument(g, id, 2, right)
+    graphflat.setArgument(g, id, 1, left)
+    graphflat.setArgument(g, id, 2, right)
 end
 
 -- What `value` divided by 1 << `shift` rounds down to, as instruction `id`.
@@ -105,7 +104,7 @@ local function shiftDown(g: Graph, id: integer, value: integer, shift: integer):
     local position = g.positions[id]
 
     local function add(name: string, first: any, second: any?): integer
-        return g.results[flat.insert(g, id, name, "int64", position, first, second)]
+        return g.results[graphflat.insert(g, id, name, "int64", position, first, second)]
     end
 
     local turned = add("IXor", value, add("NativeConstant", math.mininteger))
@@ -122,11 +121,11 @@ local function divide(g: Graph, id: integer): boolean
     end
     local divisor, position = found.divisor, g.positions[id]
     if divisor & divisor - 1 ~= 0 then
-        local zero = g.results[flat.insert(g, id, "NativeConstant", "int64", position, 0)]
-        local below = flat.insert(g, id, "NativeICmp", "boolean", position, found.remainder, zero, "<")
+        local zero = g.results[graphflat.insert(g, id, "NativeConstant", "int64", position, 0)]
+        local below = graphflat.insert(g, id, "NativeICmp", "boolean", position, found.remainder, zero, "<")
         local corrected = words.made(g, operand(g, id, 2), "NativeSelect")
-        flat.setArgument(g, id, 1, g.results[below])
-        flat.setArgument(g, id, 2, operand(g, corrected, 2))
+        graphflat.setArgument(g, id, 1, g.results[below])
+        graphflat.setArgument(g, id, 2, operand(g, corrected, 2))
     elseif found.quotient then
         local shift: integer = 0
         while 1 << shift ~= divisor do
@@ -134,7 +133,7 @@ local function divide(g: Graph, id: integer): boolean
         end
         shiftDown(g, id, found.value, shift)
     else
-        local low = flat.insert(g, id, "NativeConstant", "int64", position, divisor - 1)
+        local low = graphflat.insert(g, id, "NativeConstant", "int64", position, divisor - 1)
         become(g, id, "IAnd", found.value, g.results[low])
     end
 
@@ -166,7 +165,7 @@ local function addOnce(g: Graph, id: integer): boolean
     end
     local kind = g.kinds[g.results[id]]
     local total = literal.add(more as integer, first as integer)
-    local constant = flat.insert(g, id, "NativeConstant", kind, g.positions[id], total)
+    local constant = graphflat.insert(g, id, "NativeConstant", kind, g.positions[id], total)
     become(g, id, "IAdd", operand(g, inner, 1), g.results[constant])
 
     return true

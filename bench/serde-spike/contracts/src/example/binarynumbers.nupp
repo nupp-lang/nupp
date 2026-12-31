@@ -1,5 +1,5 @@
-local core = require("serde")
-local numbers = require("serde.codec")
+import serde
+import serde.codec
 
 -- Big-endian two's complement integers. Decimal carriers never pass through a
 -- double as a whole, so all 64 bits survive on portable Lua as well as LuaJIT.
@@ -43,8 +43,8 @@ local function complement(bytes: {integer}): nil
     end
 end
 
-export function encode(borrows value: core.Integer): string
-    numbers.integer(value.decimal, value.width, value.signed)
+export function encode(borrows value: serde.Integer): string
+    codec.integer(value.decimal, value.width, value.signed)
     local negative = value.decimal:sub(1, 1) == "-"
     local digits = negative and value.decimal:sub(2) or value.decimal
     local bytes: {integer} = {}
@@ -65,7 +65,7 @@ export function encode(borrows value: core.Integer): string
     return table.concat(parts)
 end
 
-export function decode(source: string, width: 8 | 16 | 32 | 64, signed: boolean): core.Integer
+export function decode(source: string, width: 8 | 16 | 32 | 64, signed: boolean): serde.Integer
     assert(#source == width / 8, "integer payload length does not match its schema")
     local bytes: {integer} = {}
     for index = 1, #source do
@@ -80,5 +80,5 @@ export function decode(source: string, width: 8 | 16 | 32 | 64, signed: boolean)
         digits = multiply(digits, byte)
     end
 
-    return numbers.integer((negative and "-" or "") .. digits, width, signed)
+    return codec.integer((negative and "-" or "") .. digits, width, signed)
 end

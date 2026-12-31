@@ -11,13 +11,14 @@
 --
 -- These are what a scope holds over its life, `run`, and the coroutines a
 -- task runs.
+import tests.helpers.taskscopes
+
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 loader("nupp.runtime.standardcoroutine")
 local testAssert = require("assert")
 local tasks: any = require("coroutine")
 local time: any = require("coroutine")
-local {raises, scoped} = require("tests.helpers.taskscopes")
 
 local M = {}
 
@@ -36,7 +37,7 @@ function M.aLongLivedScopeHoldsOnlyItsLiveChildren(): nil
     local total = 200
     local ran = 0
     local mostListed, mostQueued = 0, 0
-    scoped({limit = 8}, function(scope: any)
+    taskscopes.scoped({limit = 8}, function(scope: any)
         for _ = 1, total do
             scope:spawn(function()
                 ran += 1
@@ -56,7 +57,7 @@ function M.aLongLivedScopeHoldsOnlyItsLiveChildren(): nil
 end
 
 function M.aSettledChildsHandleAnswersAfterItLeavesTheScope(): nil
-    scoped({limit = 2}, function(scope: any)
+    taskscopes.scoped({limit = 2}, function(scope: any)
         local kept = scope:spawn(function()
             return 1, nil, 3
         end)
@@ -80,7 +81,7 @@ end
 function M.childrenCancelledBeforeTheyRunLeaveNothingQueued(): nil
     -- Cancelled before the driver ever runs: each settles where it stands, and the
     -- entries they leave in the queue are dropped rather than kept for the driver.
-    scoped(nil, function(scope: any)
+    taskscopes.scoped(nil, function(scope: any)
         for _ = 1, 100 do
             local child = scope:spawn(function()
                 error("never runs")
@@ -95,8 +96,8 @@ function M.childrenCancelledBeforeTheyRunLeaveNothingQueued(): nil
 end
 
 function M.aFailedChildIsTheScopesBeforeItLeavesIt(): nil
-    local problem = raises(function()
-        scoped({limit = 4}, function(scope: any)
+    local problem = taskscopes.raises(function()
+        taskscopes.scoped({limit = 4}, function(scope: any)
             for index = 1, 20 do
                 scope:spawn(function()
                     if index == 10 then
@@ -149,7 +150,7 @@ end
 function M.runCancelsChildrenWhenTheBodyFails(): nil
     local started = os.monotonic()
     local unwound = false
-    local problem = raises(function()
+    local problem = taskscopes.raises(function()
         tasks.run(function(scope: any)
             scope:spawn(function()
                 local ok, caught = pcall(time.sleep, 5000)
@@ -175,7 +176,7 @@ function M.runRaisesAChildsFailureAsItself(): nil
             return "the child failed"
         end
     })
-    local problem = raises(function()
+    local problem = taskscopes.raises(function()
         tasks.run(function(scope: any)
             scope:spawn(function()
                 error(failure)
@@ -187,7 +188,7 @@ function M.runRaisesAChildsFailureAsItself(): nil
 end
 
 function M.runKeepsTheBodysFailurePrimaryOverACleanupFailure(): nil
-    local problem = raises(function()
+    local problem = taskscopes.raises(function()
         tasks.run(function(scope: any)
             scope:spawn(function()
                 local ok = pcall(time.sleep, 5000)
@@ -211,7 +212,7 @@ end
 
 function M.runRaisesItsDeadline(): nil
     local started = os.monotonic()
-    local problem = raises(function()
+    local problem = taskscopes.raises(function()
         tasks.run(nil, 20, function(scope: any)
             scope:spawn(function()
                 time.sleep(5000)
@@ -224,8 +225,8 @@ function M.runRaisesItsDeadline(): nil
 end
 
 function M.runInsideAChildFailsThatChild(): nil
-    local problem = raises(function()
-        scoped(nil, function(outer: any)
+    local problem = taskscopes.raises(function()
+        taskscopes.scoped(nil, function(outer: any)
             outer:spawn(function()
                 tasks.run(2, nil, function(inner: any)
                     inner:spawn(function()
@@ -240,7 +241,7 @@ function M.runInsideAChildFailsThatChild(): nil
 end
 
 function M.runRefusesABadLimit(): nil
-    local problem = raises(function()
+    local problem = taskscopes.raises(function()
         tasks.run(0, nil, function()
         end)
     end)
@@ -250,7 +251,7 @@ end
 -- A worker child's whole result pack is vmstandardrootloadertest's
 -- nativeCoroutineFacadeReusesTaskConstructorsAndCompleteResults.
 function M.canonicalTaskCompletionRetiresThePrecedingMethod(): nil
-    scoped(nil, function(scope: any)
+    taskscopes.scoped(nil, function(scope: any)
         testAssert.eq(scope.fork, nil, "the preceding worker method is absent")
         testAssert.eq(type(scope.work), "function", "and work replaces it")
         local child = scope:spawn(function()

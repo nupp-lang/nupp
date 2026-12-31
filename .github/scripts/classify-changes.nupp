@@ -1,0 +1,976 @@
+-- Which correctness obligations a change actually has.
+--
+-- Returns, for a list of changed paths, the jobs that can observe their effects.
+-- An unclassified path selects the general jobs because its reach is unknown.
+-- The C proofs require an explicit match to a covered C input, or a run with
+-- no paths at all, such as the nightly one.
+--
+-- Run it with `scripts/seed-run scripts/script.nupp` and this file's path:
+-- it runs in the cheap gate before any compiler is built, so it keeps to what
+-- the pinned seed understands. `tests/tools/repository/cichangeclassifiertest.nupp`
+-- loads it with `dofile` and asserts on representative files.
+
+local classifier = {}
+
+--- One compiler check, `tests/compiler/checks/NAME.json`.
+local type Check = {
+    name: string,
+    about: string,
+    command: {string},
+    floor: number,
+    limit: number?,
+    paths: {string}
+}
+
+--- What a change selects. `jobs` and `surfaces` are sets.
+local type Selection = {
+    surfaces: {[string]: boolean},
+    jobs: {[string]: boolean},
+    reasons: {[string]: string},
+    proofs: {string},
+    checks: {string}
+}
+
+--- A surface rule: the paths matching `pattern` reach `surfaces`, apart from
+--- the exact paths in `excluded` and those matching a pattern in `except`.
+local type Rule = {
+    pattern: string,
+    surfaces: {string},
+    excluded: {[string]: boolean},
+    except: {string}
+}
+
+const SIMPLE_ESCAPES: {
+    [string]: string
+} = {["\""] = "\"", ["\\"] = "\\", ["/"] = "/", b = "\b", f = "\f", n = "\n", r = "\r", t = "\t",}
+
+-- A JSON reader for the subset this repository's own data files use: objects,
+-- arrays, strings, numbers, and the three literals. Deliberately strict, so a
+-- malformed map is a parse error rather than a silently truncated document.
+function classifier.decodeJson(text: string): any
+    local position = 1
+
+    local function fail(what: string): never
+        error(("%s at byte %d"):format(what, position), 0)
+    end
+
+    local function skip(): nil
+        local _, stop = text:find("^[ \t\r\n]*", position)
+        position = (stop as integer) + 1
+    end
+
+    local function readString(): string
+        position = position + 1
+        local parts: {string} = {}
+        while true do
+            local character = text:sub(position, position)
+            if character == "" then
+                fail("unterminated string")
+            elseif character == "\"" then
+                position = position + 1
+
+                return table.concat(parts)
+            elseif character == "\\" then
+                local simple = SIMPLE_ESCAPES[text:sub(position + 1, position + 1)]
+                if simple then
+                    parts[#parts + 1] = simple
+                    position = position + 2
+                elseif text:sub(position + 1, position + 1) == "u" then
+                    -- No file here needs one, and accepting it without
+                    -- implementing it would be the kind of quiet wrong answer
+                    -- this whole check exists to prevent.
+                    fail("\\u escapes are not supported")
+                else
+                    fail("unknown escape")
+                end
+            else
+                parts[#parts + 1] = character
+                position = position + 1
+            end
+        end
+    end
+
+    local function value(): any
+        skip()
+        local character = text:sub(position, position)
+        if character == "{" then
+            position = position + 1
+            local object: {[string]: any} = {}
+            skip()
+            if text:sub(position, position) == "}" then
+                position = position + 1
+
+                return object
+            end
+            while true do
+                skip()
+                if text:sub(position, position) ~= "\"" then
+                    fail("expected a key")
+                end
+                local key = readString()
+                skip()
+                if text:sub(position, position) ~= ":" then
+                    fail("expected ':'")
+                end
+                position = position + 1
+                object[key] = value()
+                skip()
+                local separator = text:sub(position, position)
+                position = position + 1
+                if separator == "}" then
+                    return object
+                elseif separator ~= "," then
+                    fail("expected ',' or '}'")
+                end
+            end
+        elseif character == "[" then
+            position = position + 1
+            local array: {any} = {}
+            skip()
+            if text:sub(position, position) == "]" then
+                position = position + 1
+
+                return array
+            end
+            while true do
+                array[#array + 1] = value()
+                skip()
+                local separator = text:sub(position, position)
+                position = position + 1
+                if separator == "]" then
+                    return array
+                elseif separator ~= "," then
+                    fail("expected ',' or ']'")
+                end
+            end
+        elseif character == "\"" then
+            return readString()
+        elseif text:find("^true", position) then
+            position = position + 4
+
+            return true
+        elseif text:find("^false", position) then
+            position = position + 5
+
+            return false
+        elseif text:find("^null", position) then
+            position = position + 4
+
+            return nil
+        end
+
+        local number = text:match("^%-?%d+%.?%d*[eE]?[%+%-]?%d*", position)
+        if number and number ~= "" then
+            position = position + #number
+
+            return tonumber(number)
+        end
+        fail("unexpected character " .. ("%q"):format(character))
+    end
+
+    local decoded = value()
+    skip()
+    if position <= #text then
+        fail("trailing content")
+    end
+
+    return decoded
+end
+
+-- Repository-relative C inputs keyed by the names accepted by nupp task proofs.
+-- The shared proofintrinsics.h header applies to every harness.
+const PROOF_INPUTS: {
+    [string]: {string}
+} = {
+    [
+        "bundle-header"
+    ] = {
+        "native/corebridge/main.c",
+        "native/corebridge/netbridge.h",
+        "native/corebridge/reactor.h",
+        "native/corebridge/transport.h",
+        "native/httpcurl/uriidna.h",
+        "native/proofs/bundleheaderproof.c",
+    },
+    [
+        "file-io-tickets"
+    ] = {
+        "native/corebridge/uv.c",
+        "native/corebridge/filetickets.h",
+        "native/corebridge/reactor.h",
+        "native/corebridge/transport.h",
+        "native/proofs/fileticketproof.c",
+    },
+    [
+        "http-response-headers"
+    ] = {
+        "native/httpcurl/transport.c",
+        "native/httpcurl/transport.h",
+        "native/httpcurl/replyheaders.h",
+        "native/proofs/replyheadersproof.c",
+    },
+    [
+        "markdown-allocator"
+    ] = {"native/markdown/markdown.c", "native/markdown/allocationbudget.h", "native/proofs/markdownallocatorproof.c",},
+    [
+        "ring-buffer"
+    ] = {
+        "native/httpcurl/transport.c",
+        "native/httpcurl/transport.h",
+        "native/httpcurl/ringbuffer.h",
+        "native/proofs/ringbufferproof.c",
+    },
+    [
+        "tcp-lifecycle"
+    ] = {
+        "native/corebridge/tcp.c",
+        "native/corebridge/tcp.h",
+        "native/corebridge/streamio.c",
+        "native/corebridge/streamio.h",
+        "native/proofs/tcplifecycleproof.c",
+        "native/proofs/tcpmodel/uv.h",
+    },
+}
+
+local function rule(pattern: string, surfaces: {string}, excluded: {string}?, except: {string}?): Rule
+    local set: {[string]: boolean} = {}
+    for _, path in ipairs(excluded or {}) do
+        set[path] = true
+    end
+
+    return {pattern = pattern, surfaces = surfaces, excluded = set, except = except or {}}
+end
+
+-- Ordered, but not first-match-wins: a path contributes every surface whose
+-- pattern it matches. `src/nupp/compiler/aot/lower.nupp` is both the AOT surface
+-- and the compiler surface, and dropping either would lose a real obligation.
+-- A rule's third entry exempts exact paths from it, and its fourth exempts
+-- patterns.
+const RULES: {Rule} = {
+    rule("^docs/", {"docs"}),
+    rule("%.md$", {"docs"}, nil, {"^specs/"}),
+    -- Design specs are outside the documentation target's sources and pages.
+    rule("^specs/.*%.md$", {"specs"}),
+    -- `builtinwithouttest` reads this page, and it runs outside the docs group.
+    rule("^docs/learn/projects/builtins%.md$", {
+        "docs",
+        "packaging"
+    }),
+    rule("^scripts/build%-pages%.mjs$", {
+        "docs"
+    }),
+    rule("^scripts/docs%-serve%.mjs$", {"docs"}),
+
+    rule("^src/nupp/compiler/aot/", {
+        "compiler",
+        "aot",
+        "browser"
+    }),
+    rule("^src/nupp/tools/build/project%.nupp$", {
+        "compiler"
+    }),
+    rule("^src/nupp/compiler/check/aot%.nupp$", {"compiler", "aot"}),
+    rule("^src/nupp/compiler/constspecialize%.nupp$", {"compiler"}),
+    rule("^src/nupp/compiler/scalarintrinsics%.nupp$", {"compiler"}),
+    rule("^src/nupp/compiler/targetlayout%.nupp$", {"compiler"}),
+    rule("^src/nupp/compiler/targetprofile%.nupp$", {"compiler"}),
+    rule("^src/nupp/compiler/capabilities%.nupp$", {"compiler", "browser", "aot"}),
+    rule("^src/nupp/tools/benchrunner%.nupp$", {"compiler", "measurement"}),
+    rule("^src/nupp/tools/cli/bench%.nupp$", {"compiler", "cli", "measurement"}),
+    rule("^src/nupp/tools/cli/", {"compiler", "cli"}),
+    -- The tools are built with the compiler, ship in its binary and are verified by
+    -- its suite and its fixpoint, so they select what compiler source does.
+    rule("^src/nupp/tools/", {
+        "compiler"
+    }),
+    rule("^scripts/module%-exports%.nupp$", {
+        "compiler"
+    }),
+    rule("^src/nupp/compiler/", {"compiler"}),
+    rule("^src/simd%.nupp$", {"library", "aot", "browser", "simd"}),
+    rule("^src/simd/", {"library", "aot", "browser", "simd"}),
+    -- The generated conformance programs allocate and view their lanes through
+    -- these modules on both native and Wasm routes.
+    rule("^src/nupp/array%.nupp$", {
+        "library",
+        "simd"
+    }),
+    rule("^src/nupp/mem/span%.nupp$", {
+        "library",
+        "simd"
+    }),
+    rule("^src/nupp/soa%.nupp$", {"library", "simd"}),
+    rule("^src/bytes/_representation%.nupp$", {"library", "browser", "native", "simd"}),
+    rule("^src/nupp/runtime/storage%.nupp$", {"library", "browser", "native", "simd"}),
+    rule("^src/nupp/runtime/provider/nativestorage%.nupp$", {"library", "browser", "native", "simd"}),
+    -- The browser and native UUID providers both implement this interface.
+    rule("^src/nupp/util/spi%.nupp$", {
+        "library",
+        "browser",
+        "native"
+    }),
+    rule("^src/utf8%.nupp$", {
+        "library"
+    }),
+    rule("^src/serde/valuebuilder%.nupp$", {"library"}),
+    rule("^src/debug/log%.nupp$", {"library"}),
+    rule("^src/warn%.nupp$", {"library"}),
+    rule("^src/io/", {"library", "native", "macos-platform"}),
+    rule("^src/assert%.nupp$", {"library"}),
+    rule("^src/io/cli%.nupp$", {"library", "cli"}),
+    rule("^src/types/", {"compiler", "library"}),
+    rule("^src/own%.nupp$", {"compiler", "library"}),
+    rule("^scripts/wgpu%-native", {"gpu"}),
+    rule("^src/nupp/runtime/provider/wgpu", {"gpu"}),
+    rule("^src/nupp/runtime/provider/gpudevice%.nupp$", {"gpu"}),
+    rule("^src/nupp/runtime/provider/gpucosts%.nupp$", {"gpu"}),
+    rule("^src/nupp/runtime/provider/nativegpu%.nupp$", {"gpu"}),
+    rule("^tests/stdlib/io/gpu/", {"gpu"}),
+    rule("^tests/tools/toolchain/wgpunativepintest%.mjs$", {"gpu"}),
+    rule("^tests/fixtures/wgpu/", {"gpu"}),
+    rule("^tests/fixtures/naga%-panic%.spv$", {"gpu"}),
+    rule("^%.github/scripts/wgpu%-conformance%.nupp$", {"gpu"}),
+    rule("^%.github/scripts/test%-gpu%-conformance%.sh$", {"gpu"}),
+    rule("^%.github/scripts/test%-gpu%-conformance%-windows%.sh$", {"gpu"}),
+    rule("^%.github/scripts/test%-wgpu%-conformance%.mjs$", {"gpu"}),
+    rule("^src/nupp/gpu/", {"library", "gpu"}),
+    rule("^src/nupp/compiler/gpu/", {"gpu"}),
+    rule("^bench/wgpu%-spike/typed/counted%.nupp$", {"gpu"}),
+    rule("^src/debug/bench%.nupp$", {"library", "measurement"}),
+    rule("^src/nupp/bench/internal/", {"library", "measurement"}),
+    rule("^src/io/gpu/", {"library", "gpu"}),
+    rule("^src/events%.nupp$", {"library"}),
+    rule("^src/nupp/runtime/", {"library", "browser", "native"}, {
+        "src/nupp/runtime/provider/wgpu.nupp",
+        "src/nupp/runtime/provider/wgpumemory.nupp",
+        "src/nupp/runtime/provider/wgpurender.nupp",
+        "src/nupp/runtime/provider/gpudevice.nupp",
+        "src/nupp/runtime/provider/gpucosts.nupp",
+    }),
+    -- The native core's build tooling: it builds the guest programs and
+    -- runtime units the core runs, so it reaches what core runtime code does.
+    rule("^src/nupp/core/", {
+        "native",
+        "macos-platform"
+    }),
+    rule("^src/nupp/io/", {
+        "library",
+        "native",
+        "macos-platform"
+    }),
+    -- What the native core runs and how its programs are lowered and selected:
+    -- the core's guests and units run against their inventoried baseline
+    -- (tests/core/guests/acceptance.nupp) when any of it changes.
+    rule("^src/nupp/runtime/core/", {
+        "core"
+    }),
+    rule("^src/nupp/core/", {
+        "core"
+    }),
+    rule("^src/nupp/compiler/vm/", {
+        "core"
+    }),
+    rule("^src/nupp/compiler/backend/", {"core"}),
+    rule("^tests/core/", {"core"}),
+    -- The C bridge the guests run through, which that leg also runs under
+    -- the sanitizers.
+    rule("^native/corebridge/", {"core"}),
+    -- The CBMC harnesses run in their own job, selected by proofInputs above.
+    -- Like the core tests, they are linted with the bridge they prove.
+    rule("^native/proofs/", {"core", "tests"}),
+    -- The host facility's browser and native providers both implement it.
+    rule("^src/os/host%.nupp$", {
+        "library",
+        "browser",
+        "native"
+    }),
+    rule("^src/math/random%.nupp$", {
+        "library",
+        "browser"
+    }),
+    rule("^src/math/internal/random%.nupp$", {"library", "browser"}),
+    rule("^src/package/nupp/", {"compiler", "library", "browser", "native"}),
+    rule("^src/nupp/", {"library"}),
+
+    -- The core's portable lowering has a Linux guest smoke test. C bridges,
+    -- host providers and the runtime build can still change Mac execution.
+    rule("^src/nupp/runtime/", {"macos-platform"}, nil, {
+        "^src/nupp/runtime/core/"
+    }),
+    rule("^src/nupp/runtime/core/foreignabi%.nupp$", {"macos-platform"}),
+    rule("^src/nupp/compiler/targetlayout%.nupp$", {"macos-platform"}),
+    rule("^src/nupp/compiler/targetprofile%.nupp$", {"macos-platform"}),
+    rule("^src/nupp/compiler/vm/nativeos%.nupp$", {"macos-platform"}),
+    rule("^src/nupp/compiler/vm/nativeframecontract%.nupp$", {"macos-platform"}),
+    rule("^src/nupp/compiler/vm/nativeservice%.nupp$", {"macos-platform"}),
+    rule("^native/", {"native", "macos-platform"}, nil, {"^native/proofs/"}),
+    -- The VM's declarations and modules, which the compiler carries.
+    rule("^vm/", {
+        "native",
+        "macos-platform"
+    }),
+    rule("^runtime/wasm/", {
+        "browser"
+    }),
+    rule("^runtime/", {
+        "native"
+    }),
+    rule("^runtime/", {"macos-platform"}, nil, {"^runtime/wasm/"}),
+    rule("^NOTICE%.md$", {"native"}),
+    rule("^notices/", {"native"}),
+
+    rule("^templates/", {"packaging"}),
+    -- Only the manifest and its standalone check have no compiler inputs.
+    rule("^editors/vscode/package%.json$", {
+        "vscode-manifest"
+    }),
+    rule("^editors/vscode/scripts/check%-extension%.js$", {
+        "vscode-manifest"
+    }),
+    rule("^editors/", {"editors"}, {"editors/vscode/package.json", "editors/vscode/scripts/check-extension.js",}),
+
+    -- The budget suite compiles these and holds what they compile to: an edit to
+    -- one moves a budget, so it has to reach the suite holding it.
+    rule("^bench/[^/]+%.bench%.nupp$", {
+        "tests",
+        "measurement"
+    }),
+    rule("^bench/", {
+        "measurement"
+    }),
+    rule("^evals/", {
+        "evals"
+    }),
+
+    rule("^tests/tools/bench/benchrunnertest%.lua$", {
+        "tests",
+        "measurement"
+    }),
+    rule("^tests/tools/bench/process/", {
+        "tests",
+        "measurement"
+    }),
+    rule("^tests/helpers/benchprocess%.nupp$", {"tests", "measurement"}),
+    rule("^tests/fixtures/bench_", {"tests", "measurement"}),
+    rule("^tests/integration/simd/", {"tests", "aot"}),
+    rule("^tests/integration/acceptance/", {"tests"}),
+    rule("^tests/tools/packaging/pages%-current%.test%.mjs$", {"docs"}),
+    rule("^tests/", {"tests"}, {
+        "tests/tools/packaging/pages-current.test.mjs",
+        "tests/stdlib/io/gpu/gpudevicetest.nupp",
+        "tests/stdlib/io/gpu/gpusnapshottest.nupp",
+        "tests/stdlib/io/gpu/gpuspirvtest.nupp",
+        "tests/stdlib/io/gpu/gpusupport.nupp",
+        "tests/tools/toolchain/wgpunativepintest.mjs",
+        "tests/fixtures/wgpu/abi.c",
+        "tests/fixtures/naga-panic.spv",
+    }),
+
+    -- What a clean machine's setup, build and packaging run through. The
+    -- launcher stays `everything` as well, as it was while no rule claimed it.
+    rule("^bin/", {
+        "bootstrap",
+        "everything"
+    }),
+    rule("^scripts/toolchain", {
+        "bootstrap"
+    }),
+    rule("^scripts/core%-cli$", {
+        "bootstrap"
+    }),
+    rule("^scripts/core%-overlay", {"bootstrap"}),
+    rule("^scripts/core%-self%-build$", {"bootstrap"}),
+    rule("^scripts/core%-bridge", {"bootstrap"}),
+    rule("^scripts/stage0%-runtime$", {"bootstrap"}),
+    rule("^scripts/host%-machine$", {"bootstrap"}),
+    rule("^scripts/native%-libraries$", {"bootstrap"}),
+    rule("^scripts/c%-libraries/", {"bootstrap"}),
+    rule("^src/nupp/tools/build/package%.nupp$", {"bootstrap"}),
+    rule("^src/nupp/core/guestbuild%.nupp$", {"bootstrap"}),
+
+    -- Only the local coordinator and its contract tests are independent of
+    -- the compiler. The bootstrap driver still selects the full matrix.
+    rule("^scripts/validate%-local$", {
+        "local-validation"
+    }),
+    rule("^%.github/scripts/test%-validate%-local%.mjs$", {
+        "local-validation"
+    }),
+
+    -- Avoozl reads this for task coordination. The compiler matrix only
+    -- consumes the source and CI files reached by the tasks it queues.
+    rule("^%.github/avoozl%-toolkit%.json$", {"automation"}),
+    -- The work loop's status workflows read PR and status data and build
+    -- nothing; the classify job checks the lens gate's triggers on every run.
+    rule("^%.github/workflows/minimal%.yml$", {
+        "automation"
+    }),
+    rule("^%.github/workflows/lens%-gate%.yml$", {
+        "automation"
+    }),
+    rule("^%.github/workflows/spec%-status%.yml$", {"automation"}),
+    rule("^%.github/scripts/test%-lens%-gate%.nupp$", {"automation"}),
+
+    -- A scheduled job of its own (compile cache verify mode), which no pull
+    -- request runs and nothing in the compiler matrix reads.
+    rule("^%.github/workflows/compile%-cache%-verify%.yml$", {"scheduled"}),
+
+    -- Everything below decides how the whole tree is built, tested or released,
+    -- so it has no smaller blast radius than "all of it".
+    rule("^%.github/", {"everything"}, {
+        ".github/avoozl-toolkit.json",
+        ".github/workflows/compile-cache-verify.yml",
+        ".github/workflows/minimal.yml",
+        ".github/workflows/lens-gate.yml",
+        ".github/workflows/spec-status.yml",
+        ".github/scripts/test-lens-gate.nupp",
+        ".github/scripts/test-validate-local.mjs",
+        ".github/scripts/wgpu-conformance.nupp",
+        ".github/scripts/test-gpu-conformance.sh",
+        ".github/scripts/test-gpu-conformance-windows.sh",
+        ".github/scripts/test-wgpu-conformance.mjs",
+    }),
+    rule("^%.githooks/", {"everything"}),
+    rule("^scripts/toolchain", {"everything"}),
+    rule("^scripts/", {"everything"}, {
+        "scripts/validate-local",
+        "scripts/wgpu-native",
+        "scripts/wgpu-native.mjs",
+        "scripts/wgpu-native.pins.json",
+    }),
+    rule("^nupp%.lua$", {"everything"}),
+    rule("^package%.nupp$", {"everything"}),
+}
+
+-- Every job `required-ci` can wait on. Adding one here without adding it to the
+-- workflow, or the other way round, is what
+-- `tests/tools/repository/cichangeclassifiertest.nupp` and `.github/ci-coverage.json`
+-- exist to catch.
+classifier.jobs = {
+    "docs-site",
+    "fast-checks",
+    "compiler-checks",
+    "linux-integration",
+    "linux-x64",
+    "macos-integration",
+    "macos-smoke",
+    "windows-integration",
+    "gpu-linux",
+    "gpu-windows",
+    "fixpoint",
+    "proofs",
+}
+
+-- The files every compiler check runs through. A change to one selects every
+-- check, as a change to a check's own file selects that check.
+classifier.compilerCheckSupport = {"tests/compiler/checks/budget.nupp", ".github/scripts/run-compiler-check.nupp"}
+
+local function whole(value: any): boolean
+    return type(value) == "number" and value >= 1 and value % 1 == 0
+end
+
+--- One check file, `tests/compiler/checks/NAME.json`, read and held to its
+--- shape: what it checks, the command that runs it, the floor of cases it
+--- must complete and the path prefixes whose change selects it.
+function classifier.compilerCheck(name: string, text: string): Check
+    local check: any = classifier.decodeJson(text)
+
+    local function require_(condition: boolean, what: string): nil
+        if not condition then
+            error(("compiler check %s %s"):format(name, what), 0)
+        end
+    end
+
+    require_(type(check) == "table", "is not an object")
+    require_(type(check.about) == "string" and check.about ~= "", "does not say what it checks")
+    require_(type(check.command) == "table" and #check.command > 0, "has no command")
+    for _, word in ipairs(check.command) do
+        require_(type(word) == "string", "has a command word that is not a string")
+    end
+    require_(whole(check.floor), "has no floor of cases")
+    require_(check.limit == nil or whole(check.limit), "has a limit that is not whole seconds")
+    require_(type(check.paths) == "table" and #check.paths > 0, "names no path that selects it")
+    for _, prefix in ipairs(check.paths) do
+        require_(type(prefix) == "string" and prefix ~= "", "has an empty path")
+    end
+    check.name = name
+
+    return check
+end
+
+local function readFile(path: string): string
+    local handle = assert(io.open(path, "rb"))
+    local text = handle:read("*a")
+    handle:close()
+
+    return text or ""
+end
+
+-- The check files in the checkout, listed once per process: the suites that
+-- load this file load it many times over. Outside a Git checkout there are
+-- none, which leaves the job unselected rather than failing the run.
+local function checkFiles(): {string}
+    local host: any = _G
+    local listed: {string}? = host.__NUPP_COMPILER_CHECK_FILES
+    if listed then
+        return listed
+    end
+    local found: {string} = {}
+    local pipe = io.popen(
+        "git ls-files --cached --others --exclude-standard -- \"tests/compiler/checks/*.json\" 2>" .. (
+            package.config:sub(1, 1) == "\\" and "NUL" or "/dev/null"
+        )
+    )
+    if pipe then
+        for path in pipe:lines() do
+            found[#found + 1] = (path:gsub("\r$", ""))
+        end
+        pipe:close()
+    end
+    host.__NUPP_COMPILER_CHECK_FILES = found
+
+    return found
+end
+
+--- Every check file under `tests/compiler/checks/`, sorted by name. `files`
+--- and `read` stand in for the checkout's listing and contents.
+function classifier.compilerChecks(files: {string}?, read: (function(path: string): string)?): {Check}
+    local reader = read or readFile
+    local checks: {Check} = {}
+    for _, path in ipairs(files or checkFiles()) do
+        local name = path:match("^tests/compiler/checks/([%a][%w%-]*)%.json$")
+        if name then
+            checks[#checks + 1] = classifier.compilerCheck(name, reader(path))
+        end
+    end
+    table.sort(checks, function(left: Check, right: Check): boolean
+        return left.name < right.name
+    end)
+
+    return checks
+end
+
+local function underAny(path: string, prefixes: {string}): boolean
+    for _, prefix in ipairs(prefixes) do
+        if path:sub(1, #prefix) == prefix then
+            return true
+        end
+    end
+
+    return false
+end
+
+--- The names of the checks a change selects: every check on a full run,
+--- otherwise each whose paths, own file or shared support a path reaches.
+function classifier.selectedChecks(checks: {Check}, paths: {string}, full: boolean?): {string}
+    local names: {string} = {}
+    for _, check in ipairs(checks) do
+        local wanted = full == true
+        local own = {"tests/compiler/checks/" .. check.name .. ".json"}
+        for _, path in ipairs(paths) do
+            if wanted then
+                break
+            end
+            wanted = underAny(path, check.paths)
+                or underAny(path, own)
+                or underAny(path, classifier.compilerCheckSupport)
+        end
+        if wanted then
+            names[#names + 1] = check.name
+        end
+    end
+
+    return names
+end
+
+--- Which surfaces a path belongs to, and `unclassified` when no rule claims it.
+function classifier.surfacesOf(path: string): {[string]: boolean}
+    local found: {[string]: boolean} = {}
+    local any = false
+    for _, entry in ipairs(RULES) do
+        local skipped = entry.excluded[path] == true
+        for _, pattern in ipairs(entry.except) do
+            skipped = skipped or path:match(pattern) ~= nil
+        end
+        if not skipped and path:match(entry.pattern) then
+            for _, surface in ipairs(entry.surfaces) do
+                found[surface] = true
+                any = true
+            end
+        end
+    end
+    if not any then
+        found.unclassified = true
+    end
+
+    return found
+end
+
+local function onlySurfaces(paths: {string}, allowed: {[string]: boolean}): boolean
+    for _, path in ipairs(paths) do
+        for surface in pairs(classifier.surfacesOf(path)) do
+            if not allowed[surface] then
+                return false
+            end
+        end
+    end
+
+    return #paths > 0
+end
+
+--- Whether every path is documentation or a design spec, and there is one.
+function classifier.docsOnly(paths: {string}): boolean
+    return onlySurfaces(paths, {docs = true, specs = true})
+end
+
+local function choose(jobs: {[string]: boolean}, name: string, why: string, reasons: {[string]: string}): nil
+    if not jobs[name] then
+        jobs[name] = true
+        reasons[name] = why
+    end
+end
+
+-- The Linux x64 backend runs this suite independently of the ARM matrix.
+-- Only a complete suite-only selection can prove that it didn't change.
+const BACKEND_SUITES: {[string]: boolean} = {pegraphemittest = true}
+
+local function needsBackend(paths: {string}, suites: string?): boolean
+    if not suites or suites == "" then
+        return true
+    end
+    local reached: {[string]: boolean} = {}
+    for name in suites:gmatch("%S+") do
+        if BACKEND_SUITES[name] then
+            return true
+        end
+        reached[name] = true
+    end
+    for _, path in ipairs(paths) do
+        local name = path:match("/([%w_]+test)%.lua$") or path:match("/([%w_]+test)%.nupp$")
+        if not path:match("^tests/") or not name or not reached[name] then
+            return true
+        end
+    end
+
+    return false
+end
+
+--- The selection for a whole change.
+---
+--- `jobs` is a set of job names, `surfaces` the union of the surfaces the paths
+--- reached, and `reasons` says which surface selected each job, so a run can
+--- print why it is doing what it is doing. `proofs` lists the selected CBMC
+--- task arguments in a stable order, and `checks` the names of the compiler
+--- checks the change selects, from `checks` when given and otherwise from the
+--- check files in the checkout.
+function classifier.classify(paths: {string}, suites: string?, checks: {Check}?): Selection
+    local surfaces: {[string]: boolean} = {}
+    local jobs: {[string]: boolean} = {}
+    local reasons: {[string]: string} = {}
+    local changedC: {[string]: boolean} = {}
+    for _, path in ipairs(paths) do
+        if path:match("%.[ch]$") then
+            changedC[path] = true
+        end
+        for surface in pairs(classifier.surfacesOf(path)) do
+            surfaces[surface] = true
+        end
+    end
+
+    -- A change with no paths at all is a manual dispatch or a tag: it has no
+    -- diff to narrow, so it gets the general jobs.
+    if #paths == 0 then
+        surfaces.everything = true
+        surfaces.measurement = true
+    end
+
+    local function everything(why: string): nil
+        for _, name in ipairs(classifier.jobs) do
+            -- Proofs require a matching C path unless the run has no diff.
+            if (name ~= "proofs" or #paths == 0) and name ~= "macos-smoke" then
+                choose(jobs, name, why, reasons)
+            end
+        end
+    end
+
+    if surfaces.everything then
+        everything("a build, toolchain or workflow input changed")
+    end
+    if surfaces.unclassified then
+        everything("a path no rule classifies changed")
+    end
+
+    local proofs: {string} = {}
+    local shared = #paths == 0 or changedC["native/proofs/proofintrinsics.h"] == true
+    for name, inputs in pairs(PROOF_INPUTS) do
+        local matched = shared
+        for _, path in ipairs(inputs) do
+            matched = matched or changedC[path] == true
+        end
+        if matched then
+            proofs[#proofs + 1] = name
+        end
+    end
+    table.sort(proofs)
+    if #proofs > 0 then
+        choose(jobs, "proofs", "C inputs to the proofs changed", reasons)
+    end
+
+    if surfaces.docs then
+        choose(jobs, "docs-site", "documentation or site sources changed", reasons)
+    end
+
+    -- Every source change gets the fast checker and the in-process suites. That
+    -- is the floor, not a judgement about what the change can reach.
+    local broadSource = surfaces.compiler
+        or surfaces.library
+        or surfaces.native
+        or surfaces.browser
+        or surfaces.aot
+        or surfaces.gpu
+        or surfaces.packaging
+        or surfaces.tests
+        or surfaces.cli
+        or surfaces.editors
+        or surfaces.measurement
+        or surfaces.evals
+    if broadSource then
+        choose(jobs, "fast-checks", "source changed", reasons)
+        choose(jobs, "linux-integration", "source changed", reasons)
+        if needsBackend(paths, suites) then
+            choose(jobs, "linux-x64", "the Linux x64 backend can observe this change", reasons)
+        end
+    end
+
+    -- Shared compiler and runtime code, platform code, packaging and test
+    -- changes are the ones whose behaviour differs between operating systems.
+    if surfaces.compiler or surfaces.native or surfaces.packaging or surfaces.tests or surfaces.cli then
+        local why = "shared compiler, runtime, packaging or test code changed"
+        choose(jobs, "macos-integration", why, reasons)
+        choose(jobs, "windows-integration", why, reasons)
+    end
+    -- The core's regression step runs only on macOS ARM64, the one target the
+    -- core runs on before the flip; the macOS leg composer adds it when the
+    -- selection names the `core` surface.
+    if surfaces.core then
+        choose(jobs, "macos-integration", "the native core or its lowering changed", reasons)
+    end
+
+    if surfaces.compiler or surfaces.aot or surfaces.library or surfaces.native then
+        choose(jobs, "fixpoint", "the compiler's own inputs changed", reasons)
+    end
+    if surfaces.gpu or surfaces.compiler or surfaces.native then
+        local why = "GPU sources or a stage beneath them changed"
+        choose(jobs, "gpu-linux", why, reasons)
+        choose(jobs, "gpu-windows", why, reasons)
+    end
+
+    -- A compiler check names its own paths, so it runs exactly when one of them
+    -- changed, and every check runs when the reach of a change is unknown. With
+    -- none selected the job has no legs to run.
+    local full = surfaces.everything or surfaces.unclassified
+    local selectedChecks = classifier.selectedChecks(checks or classifier.compilerChecks(), paths, full)
+    jobs["compiler-checks"] = nil
+    reasons["compiler-checks"] = nil
+    if #selectedChecks > 0 then
+        choose(jobs, "compiler-checks", "a compiler check's paths changed", reasons)
+    end
+
+    return {surfaces = surfaces, jobs = jobs, reasons = reasons, proofs = proofs, checks = selectedChecks}
+end
+
+--- Nightly and requested full runs keep the macOS suite. Any other run can
+--- run a native smoke test on the compiler build runner.
+function classifier.withoutMacos(selection: Selection): Selection
+    for _, name in ipairs({"macos-integration", "macos-smoke"}) do
+        if selection.jobs[name] then
+            selection.jobs[name] = nil
+            selection.reasons[name] = "the full macOS suite runs nightly and on request"
+        end
+    end
+
+    return selection
+end
+
+function classifier.withMacosSmoke(selection: Selection, undiffed: boolean?): Selection
+    classifier.withoutMacos(selection)
+    local surfaces = selection.surfaces
+    if undiffed or surfaces.unclassified or surfaces["macos-platform"] or surfaces.bootstrap or surfaces.packaging then
+        choose(
+            selection.jobs,
+            "macos-smoke",
+            "the native runtime, toolchain or packaging could change",
+            selection.reasons
+        )
+    end
+
+    return selection
+end
+
+--- The selection as one JSON object, hand-encoded because this runs before
+--- any library exists. Only booleans and short identifier-shaped strings are
+--- emitted, so the escaping this omits cannot arise.
+function classifier.encode(selection: Selection): string
+    local parts: {string} = {}
+    for _, name in ipairs(classifier.jobs) do
+        parts[#parts + 1] = ("\"%s\":%s"):format(name, selection.jobs[name] and "true" or "false")
+    end
+    local surfaces: {string} = {}
+    for surface in pairs(selection.surfaces) do
+        surfaces[#surfaces + 1] = surface
+    end
+    table.sort(surfaces)
+    local quoted: {string} = {}
+    for index, surface in ipairs(surfaces) do
+        quoted[index] = ("\"%s\""):format(surface)
+    end
+
+    return ("{%s,\"surfaces\":[%s]}"):format(table.concat(parts, ","), table.concat(quoted, ","))
+end
+
+--- Run as a program: paths in `arguments`, or on standard input when none
+--- are given. Writes the JSON document on standard output, and one
+--- `name=true|false` line per job to `$GITHUB_OUTPUT` when that is set.
+function classifier.main(arguments: {string}): integer
+    local paths: {string} = {}
+    for index = 1, #arguments do
+        paths[#paths + 1] = arguments[index]
+    end
+    if #paths == 0 then
+        for line in io.stdin:lines() do
+            local path = line:gsub("%s+$", "")
+            if path ~= "" then
+                paths[#paths + 1] = path
+            end
+        end
+    end
+
+    local selection = classifier.classify(paths)
+    if os.getenv("NUPP_CI_MACOS_MODE") == "smoke" then
+        classifier.withMacosSmoke(selection, #paths == 0)
+    end
+    io.stdout:write(classifier.encode(selection), "\n")
+    for _, name in ipairs(classifier.jobs) do
+        local chosen = selection.jobs[name] and "true" or "false"
+        io.stderr:write(("%-20s %-5s %s\n"):format(name, chosen, selection.reasons[name] or ""))
+    end
+    local output = os.getenv("GITHUB_OUTPUT")
+    if output then
+        local handle = assert(io.open(output, "a"))
+        for _, name in ipairs(classifier.jobs) do
+            handle:write(("%s=%s\n"):format(name, selection.jobs[name] and "true" or "false"))
+        end
+        handle:write("proof-names=", table.concat(selection.proofs, " "), "\n")
+        local legs: {string} = {}
+        for index, name in ipairs(selection.jobs["compiler-checks"] and selection.checks or {}) do
+            legs[index] = ("\"%s\""):format(name)
+        end
+        handle:write("compiler-check-legs=[", table.concat(legs, ","), "]\n")
+        handle:write("selection=", classifier.encode(selection), "\n")
+        handle:close()
+    end
+
+    return 0
+end
+
+return classifier

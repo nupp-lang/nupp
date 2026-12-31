@@ -9,10 +9,9 @@ that this never reads.
 
 This runs once a module is typed, when each name says which global it means.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local state = require("nupp.compiler.check.state")
-local protocolmethods = require("nupp.compiler.check.protocolmethods")
+import nupp.compiler.syntax.cst
+import nupp.compiler.check.state
+import nupp.compiler.check.protocolmethods
 
 const METATABLE_CALL, RAW_CALL, METAMETHOD = "NUPP2161", "NUPP2162", "NUPP2160"
 

@@ -11,9 +11,8 @@ The comparison is made on the literal's digits, not on the double a Lua number
 would round them to, so it is exact over the whole `i64` and `u64` range:
 `18446744073709551615` fits `u64` and `9223372036854775808` does not fit `i64`.
 ]]
-
-local T = require("nupp.compiler.types")
-local editiontypes = require("nupp.compiler.check.editiontypes")
+import nupp.compiler.check.editiontypes
+import nupp.compiler.types
 
 --- The inclusive range of each sized integer type, as decimal magnitudes: the
 --- largest negative value's magnitude and the largest positive value.
@@ -84,12 +83,12 @@ end
 
 --- The sized type a constant meets: what its destination expects, unwrapped, or
 --- nil when that is not a numeric type a constant is checked against.
-local function destination(expected: T.Type?): T.Type?
+local function destination(expected: types.Type?): types.Type?
     if expected == nil then
         return nil
     end
-    local raw = T.unwrapOwnership(expected)
-    if RANGES[raw.tag] or raw == T.float or raw == T.float32 then
+    local raw = types.unwrapOwnership(expected)
+    if RANGES[raw.tag] or raw == types.float or raw == types.float32 then
         return raw
     end
 
@@ -97,8 +96,8 @@ local function destination(expected: T.Type?): T.Type?
 end
 
 --- The edition 2 spelling of a sized type.
-local function spelled(t: T.Type): string
-    if t == T.float then
+local function spelled(t: types.Type): string
+    if t == types.float then
         return "f64"
     end
     local tag = t.tag
@@ -109,7 +108,7 @@ end
 --- Why the constant `literal` does not fit, or nil when it does. `negative` is
 --- whether a unary minus is applied to it, and `expected` the type its
 --- destination expects, if any.
-export function problem(literal: any, negative: boolean, expected: T.Type?): string?
+export function problem(literal: any, negative: boolean, expected: types.Type?): string?
     local token = literal and literal.token
     if not token then
         return nil
@@ -137,11 +136,11 @@ export function problem(literal: any, negative: boolean, expected: T.Type?): str
         return nil
     end
     if value == math.huge then
-        return ("the constant %s does not fit %s"):format(written, spelled(target or T.float))
+        return ("the constant %s does not fit %s"):format(written, spelled(target or types.float))
     end
     -- A float constant meeting an integer type is a type mismatch, which the
     -- checker reports on its own.
-    if target == T.float32 and value > MAX_F32 then
+    if target == types.float32 and value > MAX_F32 then
         return ("the constant %s does not fit f32"):format(written)
     end
 

@@ -1,16 +1,17 @@
-local __serdeCodec = require("serde.codec")
-local errors = require("serde")
-local codec = require("serde.json")
-local model = require("example.richmodel")
-local schema = model.newModel()
-local binding, profile = model.binding(schema), model.policy(true)
-local profileJson = codec.codec(profile)
+import serde.codec
+import serde
+import serde.json
+import example.richmodel
+
+local schema = richmodel.newModel()
+local binding, profile = richmodel.binding(schema), richmodel.policy(true)
+local profileJson = json.codec(profile)
 local input = "{\"identifier\":42,\"created\":0}"
 local ok, problem = pcall(function(): unknown
     return profileJson:decode(binding, input)
 end)
-assert(not ok and problem is errors.Error)
-local diagnostic = problem as errors.Error
+assert(not ok and problem is serde.Error)
+local diagnostic = problem as serde.Error
 assert(diagnostic.code == "syntax")
 assert(diagnostic.path == "$[\"id\"]")
 assert(diagnostic.byte == input:find("42", 1, true))
@@ -19,8 +20,8 @@ local validSyntax = "{\"identifier\":\"ok\",\"created\":\"not an epoch\"}"
 local success, failure = pcall(function(): unknown
     return profileJson:decode(binding, validSyntax)
 end)
-assert(not success and failure is errors.Error)
-local conversion = failure as errors.Error
+assert(not success and failure is serde.Error)
+local conversion = failure as serde.Error
 assert(conversion.code == "model" and conversion.path == "$[\"created\"]")
 assert(conversion.cause ~= nil and conversion.byte ~= nil)
 

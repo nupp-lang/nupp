@@ -8,17 +8,16 @@ object is of a type.
 
 A pack is an object with a run of such words, laid out as a list's are.
 ]]
-
-const calls = require("nupp.core.lowering.own.typed.calls")
-const functions = require("nupp.core.lowering.own.typed.functions")
-const ir = require("nupp.compiler.backend.ir")
-const objects = require("nupp.core.lowering.own.typed.objects")
-const reading = require("nupp.core.lowering.own.typed.reading")
-const codes = require("nupp.runtime.core.nativecodes")
-const shapes = require("nupp.core.lowering.own.typed.shapes")
-const state = require("nupp.core.lowering.own.typed.state")
-const values = require("nupp.runtime.vm.values")
-const {type Lowering} = require("nupp.core.lowering.own.typed.state")
+import nupp.core.lowering.own.typed.calls
+import nupp.core.lowering.own.typed.functions
+import nupp.compiler.backend.ir
+import nupp.core.lowering.own.typed.objects
+import nupp.core.lowering.own.typed.reading
+import nupp.core.lowering.own.typed.shapes
+import nupp.core.lowering.own.typed.state
+import nupp.runtime.vm.values
+import nupp.runtime.core.nativecodes
+import nupp.core.lowering.own.typed.state.{Lowering}
 
 --- The runtime's part, each with the context first. `BOX` takes an i64 or a u64 and its
 --- type, and gives the dynamic value, which has no object for 0. `IS` takes one and
@@ -89,11 +88,11 @@ const SMALL: {[string]: integer} = {i8 = 1, u8 = 2, i16 = 3, u16 = 4, i32 = 5, u
 const KNOWN: {
     [string]: integer
 } = {
-    i64 = codes.INTEGER as integer,
-    u64 = codes.INTEGER as integer,
-    string = codes.STRING as integer,
-    ["function"] = codes.FUNCTION as integer,
-    ["table"] = codes.TABLE as integer
+    i64 = nativecodes.INTEGER as integer,
+    u64 = nativecodes.INTEGER as integer,
+    string = nativecodes.STRING as integer,
+    ["function"] = nativecodes.FUNCTION as integer,
+    ["table"] = nativecodes.TABLE as integer
 }
 
 -- An i64 that is 0, which is what a number the word holds whole is made of.
@@ -246,9 +245,9 @@ local function number(l: Lowering, at: integer, value: integer, kind: string): i
         local past = state.binary(l, ir.OP_ISUB, tag, state.word(l, FIRST_TAG))
         state.leave(l, state.compare(l, state.NOT_BELOW_WORDS, past, state.word(l, TAGS)), label, {value})
     end
-    local wanted = whole and codes.INTEGER or codes.NO_NUMBER
+    local wanted = whole and nativecodes.INTEGER or nativecodes.NO_NUMBER
     local answer = calls.run(l, NUMBER, {value, state.word(l, wanted as integer)}, true)
-    state.failing(l, at, state.compare(l, state.EQUAL, answer, state.word(l, codes.NO_NUMBER as integer)), "type")
+    state.failing(l, at, state.compare(l, state.EQUAL, answer, state.word(l, nativecodes.NO_NUMBER as integer)), "type")
     if whole then
         state.failing(l, at, answer, "integer")
     end

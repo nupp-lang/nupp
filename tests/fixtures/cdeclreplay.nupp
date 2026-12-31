@@ -6,7 +6,7 @@ local service: any = loader("nupp.compiler.corecdecl")
 local json: any = loader("nupp.serde.internal.json.values")
 
 local function declare(text: string): (any, any)
-    local answer = json.decode(service.request(json.encode({operation = "declare", text = text})))
+    local answer = json.decodevalue(service.request(json.encodevalue({operation = "declare", text = text})))
     return answer.ok, answer.error
 end
 

@@ -2,13 +2,14 @@
 -- to the runtime's checked scopes. The catalog layouts, value words, bounds,
 -- library call ids and element kinds the writer emits by must be the
 -- runtime's own, or a guest reads its artifact wrongly.
-local extent = require("nupp.compiler.vm.coregraphextent")
-local targetLayout = require("nupp.compiler.targetlayout")
-local literal = require("nupp.compiler.backend.literal")
-local schema = require("nupp.compiler.vm.coregraphschema")
-local corelibrary = require("nupp.compiler.vm.corelibrary")
-local debugsections = require("nupp.compiler.vm.debugsections")
-local writer = require("nupp.compiler.vm.coreartifact")
+import nupp.compiler.backend.literal
+import nupp.compiler.vm.corelibrary
+import nupp.compiler.vm.debugsections
+import nupp.compiler.vm.coregraphextent
+import nupp.compiler.targetlayout
+import nupp.compiler.vm.coregraphschema
+import nupp.compiler.vm.coreartifact
+
 const DEFAULT_TARGET = "aarch64-apple-darwin"
 const WORD_BYTES = 8
 const CATALOG = "nupp.runtime.core.guestcatalog"
@@ -84,7 +85,7 @@ local function validate(scopes: any, loader: boolean, target: string, saved: any
         local scope = assert(scopes[CATALOG])
         local checked = assert(scope.checkedExports.types[name], "checked catalog layout " .. name)
         assert(scope.checkedExports.typeDefs[name], "checked catalog definition " .. name)
-        local layout = assert(targetLayout.of(checked, target))
+        local layout = assert(targetlayout.of(checked, target))
         if captured ~= nil then
             local fields: {any} = {}
             for index, field in ipairs(layout.fields) do
@@ -99,14 +100,14 @@ local function validate(scopes: any, loader: boolean, target: string, saved: any
     end
 
     -- The loader's program-size bounds are the schema's.
-    local bounds = schema.limits()
+    local bounds = coregraphschema.limits()
     for name, expected in pairs({
         ownerbound = bounds.owners,
         signaturebound = bounds.signatures,
         modulebound = bounds.modules,
         callbound = bounds.calls,
         instructionbound = bounds.instructions,
-        depthbound = extent.depthbound
+        depthbound = coregraphextent.depthbound
     }) do
         assert(
             value(CATALOG, name, "guest catalog bound") == expected,
@@ -139,7 +140,7 @@ local function validate(scopes: any, loader: boolean, target: string, saved: any
         )
     end
     -- Each catalog record is the writer's fields, a word each, in order.
-    for name, fields in pairs(writer.fields) do
+    for name, fields in pairs(coreartifact.fields) do
         local layout = record(name)
         assert(layout.target == target and layout.alignment == WORD_BYTES and layout.size == #fields * WORD_BYTES)
         assert(#layout.fields == #fields, "catalog layout " .. name .. " differs from the writer's")
@@ -156,7 +157,7 @@ local function validate(scopes: any, loader: boolean, target: string, saved: any
     for name, owner in pairs(CONSTANT_OWNERS) do
         if loader or not CHUNK_OWNERS[owner] then
             assert(
-                value(owner, name, "guest constant") == (writer.constants)[name],
+                value(owner, name, "guest constant") == (coreartifact.constants)[name],
                 "guest constant " .. name .. " differs from the writer's"
             )
         end
@@ -191,12 +192,12 @@ export function encode(
 ): any
     validate(scopes, false, target or DEFAULT_TARGET, facts)
 
-    return writer.encode(code, dispatch, codeBytes, raises, compiled)
+    return coreartifact.encode(code, dispatch, codeBytes, raises, compiled)
 end
 
 -- A binary chunk (coreartifact.chunk), once `scopes` agree with it.
 export function chunk(code: any, scopes: any, target: string?): string
     validate(scopes, true, target or DEFAULT_TARGET)
 
-    return writer.chunk(code)
+    return coreartifact.chunk(code)
 end

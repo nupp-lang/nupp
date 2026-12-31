@@ -99,28 +99,28 @@ export record Lease is own.Closeable
     source: Source
 
     entry: Entry
+end
 
-    function close(takes self): nil
-        self.entry.leased = false
-        release(self.entry)
-    end
+function Lease.close(takes self): nil
+    self.entry.leased = false
+    release(self.entry)
 end
 
 --- The proof that a window is registered. [](Registration.unregister) is what
 --- closing the window does.
 export record Registration
     entry: Entry
+end
 
-    --- Makes the source unavailable to new leases and releases the registry's
-    --- hold. The handles are destroyed once the last lease is released.
-    function unregister(self): nil
-        local entry = self.entry
-        if entry.unregistered then
-            return
-        end
-        entry.unregistered = true
-        release(entry)
+--- Makes the source unavailable to new leases and releases the registry's
+--- hold. The handles are destroyed once the last lease is released.
+function Registration.unregister(self): nil
+    local entry = self.entry
+    if entry.unregistered then
+        return
     end
+    entry.unregistered = true
+    release(entry)
 end
 
 --- Registers the one source of this runtime, holding `destroyer`'s window

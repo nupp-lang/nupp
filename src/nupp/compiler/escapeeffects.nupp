@@ -1,4 +1,4 @@
-local cst = require("nupp.compiler.syntax.cst")
+import nupp.compiler.syntax.cst
 
 -- Parameter masks fit both bootstrap backends. Larger signatures, spreads
 -- and large bodies use the same conservative summary as an opaque call.

@@ -1,6 +1,7 @@
 -- Scalar intrinsic aliases and namespaces follow writes to them: a written or
 -- rebound alias loses its static identity, and an unrelated shadow keeps it.
-local test = require("assert")
+import assert
+
 local loader: any = require
 local parser: any = loader("nupp.compiler.syntax.parser")
 local checker: any = loader("tests.helpers.fragment")
@@ -12,13 +13,13 @@ local M = {}
 
 local function checked(source: string): any
     local parsed: any = parser.parse(source, "=scalar_alias.nupp")
-    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
+    assert.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
     local diagnostics: any = checker.check(parsed, "=scalar_alias.nupp", env, {
         moduleName = "scalar_alias",
         strict = false
     })
     for _, diagnostic in ipairs(diagnostics) do
-        test.ne(diagnostic.severity, "error", diagnostic.message)
+        assert.ne(diagnostic.severity, "error", diagnostic.message)
     end
 
     return parsed
@@ -40,7 +41,7 @@ local function namedcalls(parsed: any, name: string): {any}
     end
 
     walk(parsed.root)
-    test.gt(#found, 0, "missing alias call")
+    assert.gt(#found, 0, "missing alias call")
 
     return found
 end
@@ -55,8 +56,8 @@ rotate = math.i32.rotateright
 return invoke(1, 1)
 ]]
     )
-    test.falsy(namedcalls(parsed, "rotate")[1].scalarIntrinsic, "a later assignment left a stale scalar identity")
-    test.eq(program.run(parsed, "scalar-alias-reassigned"), -2147483648)
+    assert.falsy(namedcalls(parsed, "rotate")[1].scalarIntrinsic, "a later assignment left a stale scalar identity")
+    assert.eq(program.run(parsed, "scalar-alias-reassigned"), -2147483648)
 end
 
 -- base-passes: moved from `scalaraliastest.lua`, with this suite's helpers.
@@ -70,8 +71,8 @@ change()
 return invoke(1, 1)
 ]]
     )
-    test.falsy(namedcalls(parsed, "rotate")[1].scalarIntrinsic, "a nested assignment left a stale scalar identity")
-    test.eq(program.run(parsed, "scalar-alias-captured"), -2147483648)
+    assert.falsy(namedcalls(parsed, "rotate")[1].scalarIntrinsic, "a nested assignment left a stale scalar identity")
+    assert.eq(program.run(parsed, "scalar-alias-captured"), -2147483648)
 end
 
 -- base-passes: moved from `scalaraliastest.lua`, with this suite's helpers.
@@ -88,11 +89,11 @@ return result
 ]]
     )
     local token: any = parsed.root.blocks[1].stats[1].names[1]
-    test.truthy(
+    assert.truthy(
         not token.namespacePath and not (token.definition and token.definition.namespacePath),
         "a written namespace kept its canonical path"
     )
-    test.eq(program.run(parsed, "scalar-namespace-member"), -2147483648)
+    assert.eq(program.run(parsed, "scalar-namespace-member"), -2147483648)
 end
 
 -- base-passes: moved from `scalaraliastest.lua`, with this suite's helpers.
@@ -107,11 +108,11 @@ return invoke(1, 1)
 ]]
     )
     local token: any = parsed.root.blocks[1].stats[1].names[1]
-    test.truthy(
+    assert.truthy(
         not token.namespacePath and not (token.definition and token.definition.namespacePath),
         "a rebound namespace kept its canonical path"
     )
-    test.eq(program.run(parsed, "scalar-namespace-rebound"), 2)
+    assert.eq(program.run(parsed, "scalar-namespace-rebound"), 2)
 end
 
 -- base-passes: moved from `scalaraliastest.lua`, with this suite's helpers.
@@ -121,12 +122,12 @@ local rotate = math.i32.rotateleft
 do local rotate = 0; rotate = 1 end
 return rotate(1, 1)
 ]])
-    test.eq(
+    assert.eq(
         namedcalls(parsed, "rotate")[1].scalarIntrinsic,
         "i32.rotateLeft",
         "an unrelated shadow invalidated the alias"
     )
-    test.eq(program.run(parsed, "scalar-alias-shadow"), 2)
+    assert.eq(program.run(parsed, "scalar-alias-shadow"), 2)
 end
 
 return M

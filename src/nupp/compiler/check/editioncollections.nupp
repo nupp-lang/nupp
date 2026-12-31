@@ -22,12 +22,11 @@ stops the program. The index is chosen before 1 is added because typed code keep
 number it computes with unboxed. An index that is no `i64`, or too long to write three
 times, is left to `place` alone.
 ]]
-
-local T = require("nupp.compiler.types")
-local relations = require("nupp.compiler.types.relations")
-local state = require("nupp.compiler.check.state")
-local structvalues = require("nupp.compiler.check.structvalues")
-local syntax = require("nupp.compiler.check.editionsyntax")
+import nupp.compiler.types.relations
+import nupp.compiler.check.state
+import nupp.compiler.check.structvalues
+import nupp.compiler.types
+import nupp.compiler.check.editionsyntax
 
 --- The module of `Array`.
 export const ARRAYS = "nupp.runtime.array"
@@ -76,7 +75,7 @@ const MODULES: {
 --- Whether the type `found` for `name` in the file `c` checks gives way to the
 --- collection of that name: one that nothing declares, or the prelude's `Set`, which
 --- edition 2's extends.
-export function yields(c: state.Checker, name: string, found: T.Type?): boolean
+export function yields(c: state.Checker, name: string, found: types.Type?): boolean
     if found == nil then
         return true
     end
@@ -87,7 +86,7 @@ end
 
 --- The type and the definition a root name means in the file `c` checks, or nil
 --- where it names no collection.
-export function named(c: state.Checker, name: string): (T.Type?, any)
+export function named(c: state.Checker, name: string): (types.Type?, any)
     local module = c.edition == 2 and MODULES[name] or nil
     if module == nil or not c.env or not c.env.resolveQualifiedType then
         return nil, nil
@@ -98,18 +97,18 @@ export function named(c: state.Checker, name: string): (T.Type?, any)
 end
 
 -- Whether `t` is the type `name` of `module`, whatever its ownership.
-local function isNamed(t: T.Type?, module: string, name: string): boolean
+local function isNamed(t: types.Type?, module: string, name: string): boolean
     if t == nil then
         return false
     end
-    local bare: any = T.unwrapOwnership(t as T.Type)
+    local bare: any = types.unwrapOwnership(t as types.Type)
     local origin = bare.tag == "nominal" and (bare.origin or bare) or nil
 
     return origin ~= nil and origin.name == name and origin.moduleName == module
 end
 
 --- Whether `t` is an `Array<T>`, whatever its ownership.
-export function isArray(t: T.Type?): boolean
+export function isArray(t: types.Type?): boolean
     return isNamed(t, ARRAYS, ARRAY)
 end
 
@@ -131,13 +130,13 @@ const UNSURE: {
 
 --- Whether `t` is an `Array<T>` whose elements are never nil, so its list is exactly as
 --- long as it is.
-export function isFilled(t: T.Type?): boolean
+export function isFilled(t: types.Type?): boolean
     if not isArray(t) then
         return false
     end
-    local array: any = T.unwrapOwnership(t as T.Type)
+    local array: any = types.unwrapOwnership(t as types.Type)
     local element = array.typeArgs and array.typeArgs[1] or nil
-    if element == nil or relations.isA(T.nil_, element) then
+    if element == nil or relations.isA(types.nil_, element) then
         return false
     end
     for _, member in ipairs(element.tag == "union" and element.members or {element}) do
@@ -150,9 +149,9 @@ export function isFilled(t: T.Type?): boolean
 end
 
 -- Whether struct `declared` has any bytes.
-local function sized(declared: T.Nominal): boolean
+local function sized(declared: types.Nominal): boolean
     for _, name in ipairs((declared as any).fieldOrder or {}) do
-        local t: any = T.unwrapOwnership(declared.byname[name] or T.any)
+        local t: any = types.unwrapOwnership(declared.byname[name] or types.any)
         local nested = structvalues.named(t)
         if (nested == nil or sized(nested)) and not (t.tag == "carray" and t.count == 0) then
             return true
@@ -165,13 +164,13 @@ end
 --- The struct whose bytes the array type `t` keeps side by side, or nil for an array
 --- of anything else. A struct the file `c` checks can't name is left in a list, which
 --- every access of an array takes too.
-export function structOf(c: state.Checker, t: T.Type): T.Nominal?
+export function structOf(c: state.Checker, t: types.Type): types.Nominal?
     if not isFilled(t) then
         return nil
     end
-    local element: any = (T.unwrapOwnership(t) as any).typeArgs[1]
+    local element: any = (types.unwrapOwnership(t) as any).typeArgs[1]
     local declared: any = structvalues.plain(element)
-    if declared == nil or #(declared.typeParams or {}) > 0 or not sized(declared as T.Nominal) then
+    if declared == nil or #(declared.typeParams or {}) > 0 or not sized(declared as types.Nominal) then
         return nil
     end
     local module = declared.moduleName
@@ -186,7 +185,7 @@ export function structOf(c: state.Checker, t: T.Type): T.Nominal?
         end
     end
 
-    return declared as T.Nominal
+    return declared as types.Nominal
 end
 
 -- The kinds of storage a number or a boolean is kept in
@@ -211,42 +210,42 @@ const KINDS: {
 
 --- The kind of storage the numbers or booleans of the array type `t` are read as, or
 --- nil for an array of anything else.
-export function storageKind(t: T.Type): integer?
+export function storageKind(t: types.Type): integer?
     if not isFilled(t) then
         return nil
     end
-    local element: any = T.unwrapOwnership((T.unwrapOwnership(t) as any).typeArgs[1])
+    local element: any = types.unwrapOwnership((types.unwrapOwnership(t) as any).typeArgs[1])
 
     return KINDS[element.tag]
 end
 
 --- Whether `t` is the interface `Map<K, V>`, which a literal builds a `HashMap` for.
-export function isMap(t: T.Type?): boolean
+export function isMap(t: types.Type?): boolean
     return isNamed(t, MAPS, MAP)
 end
 
 --- Whether `t` is a `HashMap<K, V>`.
-export function isHashMap(t: T.Type?): boolean
+export function isHashMap(t: types.Type?): boolean
     return isNamed(t, MAPS, HASH_MAP)
 end
 
 --- Whether `t` is the interface `Set<T>`, which a literal builds a `HashSet` for.
-export function isSet(t: T.Type?): boolean
+export function isSet(t: types.Type?): boolean
     return isNamed(t, SETS, SET)
 end
 
 --- Whether `t` is a `HashSet<T>`.
-export function isHashSet(t: T.Type?): boolean
+export function isHashSet(t: types.Type?): boolean
     return isNamed(t, SETS, HASH_SET)
 end
 
 --- The class a literal where the interface `t` is expected builds, placed at `at`, or
 --- nil when `t` is no interface that takes one.
-export function implementation(at: any, t: T.Type): any
+export function implementation(at: any, t: types.Type): any
     if isMap(t) then
-        return syntax.libraryMember(at, MAP_LIBRARY, HASH_MAP)
+        return editionsyntax.libraryMember(at, MAP_LIBRARY, HASH_MAP)
     elseif isSet(t) then
-        return syntax.libraryMember(at, SET_LIBRARY, HASH_SET)
+        return editionsyntax.libraryMember(at, SET_LIBRARY, HASH_SET)
     end
 
     return nil
@@ -254,11 +253,11 @@ end
 
 -- The field `name` of the array `receiver`, which only its own module may name.
 local function field(at: any, receiver: any, name: string): any
-    local member = syntax.tokenAt(at, "name", name)
+    local member = editionsyntax.tokenAt(at, "name", name)
 
     return {
         receiver,
-        syntax.tokenAt(at, ".", "."),
+        editionsyntax.tokenAt(at, ".", "."),
         member,
         kind = "dotIndex",
         obj = receiver,
@@ -277,9 +276,9 @@ end
 export function listed(at: any, items: any, position: any): any
     return {
         items,
-        syntax.tokenAt(at, "[", "["),
+        editionsyntax.tokenAt(at, "[", "["),
         position,
-        syntax.tokenAt(at, "]", "]"),
+        editionsyntax.tokenAt(at, "]", "]"),
         kind = "bracketIndex",
         obj = items,
         expr = position,
@@ -305,23 +304,28 @@ export function element(
     counted: boolean
 ): any
     local items = field(at, copied(receiver), "items")
-    local place = syntax.libraryMember(at, LIBRARY, "place")
-    local args = syntax.argsNode(at, {length(at, receiver), key})
+    local place = editionsyntax.libraryMember(at, LIBRARY, "place")
+    local args = editionsyntax.argsNode(at, {length(at, receiver), key})
     local index: any = {place, args, kind = "call", obj = place, args = args}
     if direct then
-        local inside = syntax.binop(copied(key), "<", length(at, copied(receiver)), at)
+        local inside = editionsyntax.binop(copied(key), "<", length(at, copied(receiver)), at)
         if not counted and key.kind ~= "number" then
-            inside = syntax.binop(syntax.binop(copied(key), ">=", syntax.numberNode(at, 0), at), "and", inside, at)
+            inside = editionsyntax.binop(
+                editionsyntax.binop(copied(key), ">=", editionsyntax.numberNode(at, 0), at),
+                "and",
+                inside,
+                at
+            )
         end
-        index = syntax.ternary(inside, copied(key), index, at)
+        index = editionsyntax.ternary(inside, copied(key), index, at)
     end
-    local position = syntax.binop(index, "+", syntax.numberNode(at, 1), at)
+    local position = editionsyntax.binop(index, "+", editionsyntax.numberNode(at, 1), at)
 
     return {
         items,
-        syntax.tokenAt(at, "[", "["),
+        editionsyntax.tokenAt(at, "[", "["),
         position,
-        syntax.tokenAt(at, "]", "]"),
+        editionsyntax.tokenAt(at, "]", "]"),
         kind = "bracketIndex",
         obj = items,
         expr = position,

@@ -4,9 +4,10 @@ refuses the code or the claims nupp.core.bytecode.ownershipplan's own check does
 admits the rest. None of the code is run. Each refused case is an accepted one with one
 change.
 ]]
+import tests.helpers.conformance
+import assert
+
 local loader: any = require
-local test = require("assert")
-const conformance = require("tests.helpers.conformance")
 local bytecode: any = loader("nupp.compiler.vm.corebytecode")
 local corelibrary: any = loader("nupp.compiler.vm.corelibrary")
 local coretarget: any = loader("nupp.compiler.vm.coretarget")
@@ -37,7 +38,7 @@ local function needsTypedRuntime(): nil
     local snapshot = coretarget.capture()
     for name, id in pairs(bytecode.typedIds()) do
         if not coretarget.supports(snapshot, (name:gsub("%.", "_")), id) then
-            test.suite.skip("the runtime does not dispatch " .. name)
+            assert.suite.skip("the runtime does not dispatch " .. name)
         end
     end
 end
@@ -81,20 +82,20 @@ const CONTEXT: any = {
 local function admits(name: string, code: string, fn: any): boolean
     local wrong, at = plans.check(fn, CONTEXT)
     local admitted = conformance.loads(code, plans.encode(fn.claims), fn.lands)
-    test.eq(admitted, wrong == nil, name .. ": " .. tostring(wrong) .. " at " .. tostring(at))
+    assert.eq(admitted, wrong == nil, name .. ": " .. tostring(wrong) .. " at " .. tostring(at))
 
     return admitted
 end
 
 local function accepted(name: string, body: {{any}}, runs: {Run}): nil
     local code = encoded(body)
-    test(admits(name, code, functionOf(code, runs)), name .. " is refused")
+    assert(admits(name, code, functionOf(code, runs)), name .. " is refused")
 end
 
 local function refused(name: string, body: {{any}}, runs: {Run}): nil
     local code = encoded(body)
-    test(conformance.loads(code), name .. " is refused without its claims too")
-    test(not admits(name, code, functionOf(code, runs)), name .. " is admitted")
+    assert(conformance.loads(code), name .. " is refused without its claims too")
+    assert(not admits(name, code, functionOf(code, runs)), name .. " is admitted")
 end
 
 -- A claim made in slot 2, borrowed by slot 3 and returned.
@@ -148,10 +149,10 @@ function M.changedClaimsAreHeldToo(): nil
     local code = encoded({{"BOX.I", 2, 0}, {"GETIDX.V", 3, 1, 1}, {"SETIDX.V", 1, 1, 3}, {"Ret", 2}})
     local fn = functionOf(code, {{pc = 2, slots = {2}}, {pc = 4, slots = {}}})
     local bytes: string = plans.encode(fn.claims)
-    test(conformance.loads(code, bytes), "the claims as written")
-    test(not conformance.loads(code, ""), "no bytes")
-    test(not conformance.loads(code, bytes:sub(1, -2)), "a byte short")
-    test(not conformance.loads(code, bytes .. "\0"), "a byte over")
+    assert(conformance.loads(code, bytes), "the claims as written")
+    assert(not conformance.loads(code, ""), "no bytes")
+    assert(not conformance.loads(code, bytes:sub(1, -2)), "a byte short")
+    assert(not conformance.loads(code, bytes .. "\0"), "a byte over")
     for at = 1, #bytes do
         for bit = 0, 7 do
             local changed = bytes:sub(1, at - 1) .. string.char(bytes:byte(at) ~ (1 << bit)) .. bytes:sub(at + 1)
@@ -163,7 +164,7 @@ function M.changedClaimsAreHeldToo(): nil
                     CONTEXT
                 ) == nil
             end
-            test.eq(conformance.loads(code, changed), same, "byte " .. at .. ", bit " .. bit)
+            assert.eq(conformance.loads(code, changed), same, "byte " .. at .. ", bit " .. bit)
         end
     end
 end
@@ -193,7 +194,7 @@ function M.onlyAFunctionWithClaimsCallsOneTyped(): nil
                     end
                 end
             end
-            test.eq(target, called == "weigh" and weigh.owner or nil, "what " .. called .. " calls typed")
+            assert.eq(target, called == "weigh" and weigh.owner or nil, "what " .. called .. " calls typed")
             weigh.typed.claims = plans.encode({
                 slots = weigh.valueCount,
                 taken = {},
@@ -204,8 +205,8 @@ function M.onlyAFunctionWithClaimsCallsOneTyped(): nil
         end)
     end
 
-    test(loads("hidden"), "called as anything")
-    test(not loads("weigh"), "called typed")
+    assert(loads("hidden"), "called as anything")
+    assert(not loads("weigh"), "called typed")
 end
 
 -- ---- Random code ----------------------------------------------------------
@@ -351,7 +352,7 @@ function M.randomCodeIsJudgedAlike(): nil
                 local wrong, at = plans.check(fn, CONTEXT)
                 local dead = wrong ~= nil and conformance.loads(code, plans.encode(fn.claims), lands)
                 if dead then
-                    test(not reaches(fn, at as integer), name .. ": " .. tostring(wrong) .. " at " .. tostring(at))
+                    assert(not reaches(fn, at as integer), name .. ": " .. tostring(wrong) .. " at " .. tostring(at))
                 elseif admits(name, code, fn) then
                     admitted += 1
                     parts[#parts + 1] = tried:sub(-INSTRUCTION)
@@ -366,7 +367,7 @@ function M.randomCodeIsJudgedAlike(): nil
             end
         end
     end
-    test(admitted > PROGRAMS and turned > PROGRAMS, admitted .. " admitted, " .. turned .. " refused")
+    assert(admitted > PROGRAMS and turned > PROGRAMS, admitted .. " admitted, " .. turned .. " refused")
 end
 
 return M

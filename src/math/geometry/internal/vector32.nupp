@@ -1,8 +1,7 @@
 @!internal
 -- Fixed-layout vectors with binary32 arithmetic.
-
-const norm = require("math.geometry.internal.norm")
-const f64 = require("math.geometry.internal.vector64")
+import math.geometry.internal.norm
+import math.geometry.internal.vector64
 
 --- A 2-component vector with contiguous binary32 fields.
 export struct Vec2
@@ -138,20 +137,20 @@ function Vec2.tryNormalizeInto(exclusive out: Vec2, borrows v: Vec2): boolean
 end
 
 --- Converts binary64 components to binary32 with one rounding per component.
-function Vec2.narrow(borrows v: f64.Vec2): Vec2
+function Vec2.narrow(borrows v: vector64.Vec2): Vec2
     return Vec2(math.f32.narrow(v.x), math.f32.narrow(v.y))
 end
 
-function Vec2.narrowInto(exclusive out: Vec2, borrows v: f64.Vec2): nil
+function Vec2.narrowInto(exclusive out: Vec2, borrows v: vector64.Vec2): nil
     out.x, out.y = math.f32.narrow(v.x), math.f32.narrow(v.y)
 end
 
 --- Converts binary32 components to binary64 without rounding.
-function Vec2.widen(borrows v: Vec2): f64.Vec2
-    return f64.Vec2(v.x, v.y)
+function Vec2.widen(borrows v: Vec2): vector64.Vec2
+    return vector64.Vec2(v.x, v.y)
 end
 
-function Vec2.widenInto(exclusive out: f64.Vec2, borrows v: Vec2): nil
+function Vec2.widenInto(exclusive out: vector64.Vec2, borrows v: Vec2): nil
     out.x, out.y = v.x, v.y
 end
 
@@ -280,20 +279,20 @@ function Vec3.tryNormalizeInto(exclusive out: Vec3, borrows v: Vec3): boolean
 end
 
 --- Converts binary64 components to binary32 with one rounding per component.
-function Vec3.narrow(borrows v: f64.Vec3): Vec3
+function Vec3.narrow(borrows v: vector64.Vec3): Vec3
     return Vec3(math.f32.narrow(v.x), math.f32.narrow(v.y), math.f32.narrow(v.z))
 end
 
-function Vec3.narrowInto(exclusive out: Vec3, borrows v: f64.Vec3): nil
+function Vec3.narrowInto(exclusive out: Vec3, borrows v: vector64.Vec3): nil
     out.x, out.y, out.z = math.f32.narrow(v.x), math.f32.narrow(v.y), math.f32.narrow(v.z)
 end
 
 --- Converts binary32 components to binary64 without rounding.
-function Vec3.widen(borrows v: Vec3): f64.Vec3
-    return f64.Vec3(v.x, v.y, v.z)
+function Vec3.widen(borrows v: Vec3): vector64.Vec3
+    return vector64.Vec3(v.x, v.y, v.z)
 end
 
-function Vec3.widenInto(exclusive out: f64.Vec3, borrows v: Vec3): nil
+function Vec3.widenInto(exclusive out: vector64.Vec3, borrows v: Vec3): nil
     out.x, out.y, out.z = v.x, v.y, v.z
 end
 
@@ -418,19 +417,19 @@ function Vec4.tryNormalizeInto(exclusive out: Vec4, borrows v: Vec4): boolean
 end
 
 --- Converts binary64 components to binary32 with one rounding per component.
-function Vec4.narrow(borrows v: f64.Vec4): Vec4
+function Vec4.narrow(borrows v: vector64.Vec4): Vec4
     return Vec4(math.f32.narrow(v.x), math.f32.narrow(v.y), math.f32.narrow(v.z), math.f32.narrow(v.w))
 end
 
-function Vec4.narrowInto(exclusive out: Vec4, borrows v: f64.Vec4): nil
+function Vec4.narrowInto(exclusive out: Vec4, borrows v: vector64.Vec4): nil
     out.x, out.y, out.z, out.w = math.f32.narrow(v.x), math.f32.narrow(v.y), math.f32.narrow(v.z), math.f32.narrow(v.w)
 end
 
 --- Converts binary32 components to binary64 without rounding.
-function Vec4.widen(borrows v: Vec4): f64.Vec4
-    return f64.Vec4(v.x, v.y, v.z, v.w)
+function Vec4.widen(borrows v: Vec4): vector64.Vec4
+    return vector64.Vec4(v.x, v.y, v.z, v.w)
 end
 
-function Vec4.widenInto(exclusive out: f64.Vec4, borrows v: Vec4): nil
+function Vec4.widenInto(exclusive out: vector64.Vec4, borrows v: Vec4): nil
     out.x, out.y, out.z, out.w = v.x, v.y, v.z, v.w
 end

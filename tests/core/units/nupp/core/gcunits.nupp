@@ -3,15 +3,15 @@
 -- garbage, large objects, the insertion barrier and black allocation while
 -- marking. Each answers the live objects after collecting, plus a billion
 -- for every disagreement the collector's own reachability oracle reports.
-const native = require("nupp.runtime.vm.intrinsics")
-const arena = require("nupp.runtime.vm.arena")
-const heap = require("nupp.runtime.vm.heap")
-const collector = require("nupp.runtime.vm.collector")
-const values = require("nupp.runtime.vm.values")
-const segments = require("nupp.runtime.core.arena")
-const frames = require("nupp.runtime.core.frames")
-const stacks = require("nupp.runtime.core.stacks")
-const datastacks = require("nupp.runtime.core.datastacks")
+import nupp.runtime.vm.arena
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.collector
+import nupp.runtime.vm.values
+import nupp.runtime.core.frames
+import nupp.runtime.core.stacks
+import nupp.runtime.core.datastacks
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core
 
 const ORACLE: uint64 = 1000000000ULL
 
@@ -22,7 +22,7 @@ local function node(h: heap.Heap*, slots: uint64): uint64
         o.auxLen = slots
         local i: uint64 = 0ULL
         while i < slots do
-            native.store64(native.pointer(o.auxPtr), native.index(i * 8ULL), values.NIL)
+            intrinsics.store64(intrinsics.pointer(o.auxPtr), intrinsics.index(i * 8ULL), values.NIL)
             i = i + 1ULL
         end
         collector.initialized(h, o)
@@ -36,7 +36,7 @@ local function link(h: heap.Heap*, parent: uint64, slot: uint64, child: uint64):
     @unsafe do
         local o = heap.objectHeader(parent)
         collector.barrier(h, o, child)
-        native.store64(native.pointer(o.auxPtr), native.index(slot * 8ULL), child)
+        intrinsics.store64(intrinsics.pointer(o.auxPtr), intrinsics.index(slot * 8ULL), child)
     end
 end
 
@@ -47,10 +47,10 @@ local function rootsIn(borrows a: arena.Arena*, words: uint64): uint64
         if raw == nil then
             error("gc units: no room for the roots")
         end
-        local base = native.address(raw)
+        local base = intrinsics.address(raw)
         local i: uint64 = 0ULL
         while i < words do
-            native.store64(native.pointer(base + i * 8ULL), 0, values.NIL)
+            intrinsics.store64(intrinsics.pointer(base + i * 8ULL), 0, values.NIL)
             i = i + 1ULL
         end
 
@@ -59,11 +59,11 @@ local function rootsIn(borrows a: arena.Arena*, words: uint64): uint64
 end
 
 local function setRoot(base: uint64, i: uint64, value: uint64): nil
-    native.store64(native.pointer(base + i * 8ULL), 0, value)
+    intrinsics.store64(intrinsics.pointer(base + i * 8ULL), 0, value)
 end
 
 local function getRoot(base: uint64, i: uint64): uint64
-    return native.load64(native.pointer(base + i * 8ULL), 0)
+    return intrinsics.load64(intrinsics.pointer(base + i * 8ULL), 0)
 end
 
 local function verdict(h: heap.Heap*): uint64
@@ -138,9 +138,9 @@ end
 
 -- 1 when the core's stack chunk and the collector's reading of one agree.
 export function chunkLayout(): uint64
-    if native.fieldOffset<frames.Chunk>("tag") == datastacks.STACK_TAG
-        and native.fieldOffset<frames.Chunk>("above") == datastacks.STACK_ABOVE
-        and native.fieldOffset<frames.Chunk>("bytes") == datastacks.STACK_BYTES
+    if intrinsics.fieldOffset<frames.Chunk>("tag") == datastacks.STACK_TAG
+        and intrinsics.fieldOffset<frames.Chunk>("above") == datastacks.STACK_ABOVE
+        and intrinsics.fieldOffset<frames.Chunk>("bytes") == datastacks.STACK_BYTES
         and frames.CHUNK == datastacks.STACK_CHUNK
     then
         return 1ULL
@@ -153,45 +153,45 @@ end
 -- `state` runs, as a call's frame is (frames.prepareFixed, then stacks.grow):
 -- in the chunk holding the top frame, the chunk above it, or one mapped.
 local function push(state: voidptr, bytes: uint64, mark: voidptr): uint64
-    local segment = native.loadPointer(state, native.fieldOffset<frames.State>("segment"))
-    local chunk = native.address(segment)
-    if segments.reserve(segment, bytes, 16ULL, mark) == 0ULL then
-        chunk = datastacks.chunkAbove(native.address(segment))
-        if chunk == 0ULL or segments.reserve(native.pointer(chunk), bytes, 16ULL, mark) == 0ULL then
+    local segment = intrinsics.loadPointer(state, intrinsics.fieldOffset<frames.State>("segment"))
+    local chunk = intrinsics.address(segment)
+    if core.arena.reserve(segment, bytes, 16ULL, mark) == 0ULL then
+        chunk = datastacks.chunkAbove(intrinsics.address(segment))
+        if chunk == 0ULL or core.arena.reserve(intrinsics.pointer(chunk), bytes, 16ULL, mark) == 0ULL then
             if stacks.grow(state, bytes) == 0ULL then
                 return 0ULL
             end
-            chunk = datastacks.chunkAbove(native.address(segment))
-            if segments.reserve(native.pointer(chunk), bytes, 16ULL, mark) == 0ULL then
+            chunk = datastacks.chunkAbove(intrinsics.address(segment))
+            if core.arena.reserve(intrinsics.pointer(chunk), bytes, 16ULL, mark) == 0ULL then
                 return 0ULL
             end
         end
     end
-    native.store64(state, native.fieldOffset<frames.State>("segment"), chunk)
-    native.store64(
+    intrinsics.store64(state, intrinsics.fieldOffset<frames.State>("segment"), chunk)
+    intrinsics.store64(
         state,
-        native.fieldOffset<frames.State>("depth"),
-        native.load64(state, native.fieldOffset<frames.State>("depth")) + 1ULL
+        intrinsics.fieldOffset<frames.State>("depth"),
+        intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("depth")) + 1ULL
     )
 
-    return native.load64(mark, native.fieldOffset<segments.Mark>("payload"))
+    return intrinsics.load64(mark, intrinsics.fieldOffset<core.arena.Mark>("payload"))
 end
 
 -- Releases the top frame, reserved under `mark`, as a return does: a chunk
 -- it empties leaves the chunk below holding the top frame.
 local function pop(state: voidptr, mark: voidptr): nil
-    local segment = native.loadPointer(state, native.fieldOffset<frames.State>("segment"))
-    if segments.release(segment, mark) == 0ULL then
+    local segment = intrinsics.loadPointer(state, intrinsics.fieldOffset<frames.State>("segment"))
+    if core.arena.release(segment, mark) == 0ULL then
         error("gc units: a frame does not release")
     end
-    local below = native.load64(segment, native.fieldOffset<frames.Chunk>("below"))
-    if native.load64(segment, native.fieldOffset<segments.Segment>("top")) == 0ULL and below ~= 0ULL then
-        native.store64(state, native.fieldOffset<frames.State>("segment"), below)
+    local below = intrinsics.load64(segment, intrinsics.fieldOffset<frames.Chunk>("below"))
+    if intrinsics.load64(segment, intrinsics.fieldOffset<core.arena.Segment>("top")) == 0ULL and below ~= 0ULL then
+        intrinsics.store64(state, intrinsics.fieldOffset<frames.State>("segment"), below)
     end
-    native.store64(
+    intrinsics.store64(
         state,
-        native.fieldOffset<frames.State>("depth"),
-        native.load64(state, native.fieldOffset<frames.State>("depth")) - 1ULL
+        intrinsics.fieldOffset<frames.State>("depth"),
+        intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("depth")) - 1ULL
     )
 end
 
@@ -210,41 +210,44 @@ export function stackChain(count: uint64, bytes: uint64, keep: uint64): uint64
             setRoot(cache, 0ULL, 0ULL)
             setRoot(cache, 1ULL, 0ULL)
             setRoot(cache, 2ULL, 0ULL)
-            local state = rootsIn(a, native.sizeOf<frames.State>() // 8ULL)
+            local state = rootsIn(a, intrinsics.sizeOf<frames.State>() // 8ULL)
             local at: uint64 = 0ULL
-            while at < native.sizeOf<frames.State>() // 8ULL do
+            while at < intrinsics.sizeOf<frames.State>() // 8ULL do
                 setRoot(state, at, 0ULL)
                 at = at + 1ULL
             end
-            local marks = rootsIn(a, count * (native.sizeOf<segments.Mark>() // 8ULL))
-            local first = stacks.first(native.pointer(cache), bytes, native.address(h as voidptr))
+            local marks = rootsIn(a, count * (intrinsics.sizeOf<core.arena.Mark>() // 8ULL))
+            local first = stacks.first(intrinsics.pointer(cache), bytes, intrinsics.address(h as voidptr))
             if first == 0ULL then
                 error("gc units: no first chunk")
             end
-            native.store64(native.pointer(state), native.fieldOffset<frames.State>("segment"), first)
-            native.store64(native.pointer(state), native.fieldOffset<frames.State>("limit"), count + 1ULL)
+            intrinsics.store64(intrinsics.pointer(state), intrinsics.fieldOffset<frames.State>("segment"), first)
+            intrinsics.store64(intrinsics.pointer(state), intrinsics.fieldOffset<frames.State>("limit"), count + 1ULL)
             collector.registerChain(h, first)
             local i: uint64 = 0ULL
             while i < count do
                 local payload = push(
-                    native.pointer(state),
+                    intrinsics.pointer(state),
                     bytes,
-                    native.pointer(marks + i * native.sizeOf<segments.Mark>())
+                    intrinsics.pointer(marks + i * intrinsics.sizeOf<core.arena.Mark>())
                 )
                 if payload == 0ULL then
                     error("gc units: no room for a frame")
                 end
-                native.store64(native.pointer(payload), 0, values.NIL)
-                native.store64(native.pointer(payload), 0, node(h, 1ULL))
+                intrinsics.store64(intrinsics.pointer(payload), 0, values.NIL)
+                intrinsics.store64(intrinsics.pointer(payload), 0, node(h, 1ULL))
                 i = i + 1ULL
             end
             local peak = stacks.mapped(first)
             while i > keep do
                 i = i - 1ULL
-                pop(native.pointer(state), native.pointer(marks + i * native.sizeOf<segments.Mark>()))
+                pop(intrinsics.pointer(state), intrinsics.pointer(marks + i * intrinsics.sizeOf<core.arena.Mark>()))
             end
             -- The chunks up to the one holding the top frame, and one more.
-            local current = native.load64(native.pointer(state), native.fieldOffset<frames.State>("segment"))
+            local current = intrinsics.load64(
+                intrinsics.pointer(state),
+                intrinsics.fieldOffset<frames.State>("segment")
+            )
             local holding = stacks.count(first) - stacks.count(current) + 1ULL
             local expected = holding
             if stacks.count(current) > 1ULL then
@@ -258,8 +261,8 @@ export function stackChain(count: uint64, bytes: uint64, keep: uint64): uint64
             if stacks.count(first) == expected then
                 answer = answer + 2000000ULL
             end
-            stacks.release(native.pointer(cache), first)
-            stacks.drain(native.pointer(cache))
+            stacks.release(intrinsics.pointer(cache), first)
+            stacks.drain(intrinsics.pointer(cache))
             heap.destroy(h)
         end
     end
@@ -359,7 +362,7 @@ export function barrier(skip: uint64): uint64
             collector.startCycle(h)
             collector.step(h, 1ULL)
             if skip == 1ULL then
-                native.store64(native.pointer(heap.objectHeader(parent).auxPtr), 0, white)
+                intrinsics.store64(intrinsics.pointer(heap.objectHeader(parent).auxPtr), 0, white)
             else
                 link(h, parent, 0ULL, white)
             end
@@ -406,7 +409,7 @@ export function initializedBlack(chain: uint64): uint64
             collector.startCycle(h)
             collector.step(h, 10ULL)
             local made = node(h, 1ULL)
-            native.store64(native.pointer(heap.objectHeader(made).auxPtr), 0, child)
+            intrinsics.store64(intrinsics.pointer(heap.objectHeader(made).auxPtr), 0, child)
             collector.initialized(h, heap.objectHeader(made))
             setRoot(roots, 0ULL, made)
             link(h, holder, 0ULL, values.NIL)

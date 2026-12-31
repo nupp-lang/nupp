@@ -1,8 +1,8 @@
 -- The language core contract
 -- (specs/design/planning/rewrite-core/language-core.md), a case or more for
 -- each of its sections. Programs are written as the contract writes them.
-local test = require("assert")
-local conformance = require("tests.helpers.conformance")
+import tests.helpers.conformance
+import assert
 
 local EDITIONS = {pending = "editions-and-migration", edition = 2}
 local TYPES = {pending = "edition-two-types", edition = 2}
@@ -25,6 +25,8 @@ conformance.case(
     function(): nil
         -- The reader that gives annotated `.lua` typed facts goes with `.lua` input.
         conformance.absent("src/nupp/compiler/annotatedlua.nupp")
+        -- The reader is gone, but a `.lua` program still compiles and runs.
+        conformance.refusesLua("return 1\n")
     end,
     EDITIONS
 )
@@ -43,7 +45,7 @@ assert(total == 12)
 return half
 ]]
         )
-        test.eq(half, 1.5)
+        assert.eq(half, 1.5)
     end,
     EDITION_TWO
 )
@@ -61,7 +63,7 @@ conformance.case(
     "language-core#untyped-constants",
     "a constant takes the type it meets",
     function(): nil
-        test.eq(
+        assert.eq(
             conformance.run(
                 "local small: u8 = 255\nconst MASK = 1 << 40\nlocal wide = MASK\nreturn wide + i64(small)\n"
             ),
@@ -115,7 +117,7 @@ conformance.case(
 )
 
 conformance.case("language-core#arithmetic-and-conversion", "a uint64 counts its set bits", function(): nil
-    test.eq(
+    assert.eq(
         words(
             [[
     local count = math.u64.popcount
@@ -131,7 +133,7 @@ conformance.case(
     "language-core#arithmetic-and-conversion",
     "a uint64 counts the zeros above its highest set bit",
     function(): nil
-        test.eq(
+        assert.eq(
             words(
                 [[
     local zeros = math.u64.leadingzeros
@@ -148,7 +150,7 @@ conformance.case(
     "language-core#arithmetic-and-conversion",
     "a uint64 counts the zeros below its lowest set bit",
     function(): nil
-        test.eq(
+        assert.eq(
             words(
                 [[
     local zeros = math.u64.trailingzeros
@@ -162,7 +164,7 @@ conformance.case(
 )
 
 conformance.case("language-core#arithmetic-and-conversion", "a uint64 rotates left by a count modulo 64", function(): nil
-    test.eq(
+    assert.eq(
         words(
             [[
     local rotate = math.u64.rotateleft
@@ -175,7 +177,7 @@ conformance.case("language-core#arithmetic-and-conversion", "a uint64 rotates le
 end)
 
 conformance.case("language-core#arithmetic-and-conversion", "a uint64 rotates right by a count modulo 64", function(): nil
-    test.eq(
+    assert.eq(
         words(
             [[
     local rotate = math.u64.rotateright
@@ -188,7 +190,7 @@ conformance.case("language-core#arithmetic-and-conversion", "a uint64 rotates ri
 end)
 
 conformance.case("language-core#arithmetic-and-conversion", "a uint64's prefix parity covers every bit below", function(): nil
-    test.eq(
+    assert.eq(
         words(
             [[
     local parity = math.u64.prefixxor
@@ -201,7 +203,7 @@ conformance.case("language-core#arithmetic-and-conversion", "a uint64's prefix p
 end)
 
 conformance.case("language-core#floats", "NaN is unequal to itself", function(): nil
-    test.eq(
+    assert.eq(
         conformance.run("local zero = 0.0\nlocal nan = zero / zero\nreturn nan ~= nan and not (nan == nan)\n"),
         true
     )
@@ -218,7 +220,7 @@ assert(scores[0] == 10)
 return scores[#scores - 1]
 ]]
         )
-        test.eq(last, 30)
+        assert.eq(last, 30)
     end,
     EDITION_TWO
 )
@@ -246,11 +248,11 @@ local function size(text: string?): boolean
 end
 return size("a") and not size(nil)
 ]]
-    test.eq(conformance.run(source), true)
+    assert.eq(conformance.run(source), true)
 end)
 
 conformance.case("language-core#strings-and-bytes", "a string length counts its bytes", function(): nil
-    test.eq(conformance.run("local name = \"café\"\nreturn #name\n"), 5)
+    assert.eq(conformance.run("local name = \"café\"\nreturn #name\n"), 5)
 end)
 
 conformance.case(
@@ -275,7 +277,7 @@ local b = a
 b.x = 2
 return a.x
 ]]
-        test.eq(conformance.run(source), 1)
+        assert.eq(conformance.run(source), 1)
     end,
     EDITION_TWO
 )
@@ -290,7 +292,7 @@ local b = a
 b.value = "two"
 return a.value
 ]]
-    test.eq(conformance.run(source), "two")
+    assert.eq(conformance.run(source), "two")
 end)
 
 conformance.case(
@@ -308,7 +310,7 @@ assert(second.older ~= nil)
 first = nil
 return second.older == nil
 ]]
-        test.eq(conformance.run(source), true)
+        assert.eq(conformance.run(source), true)
     end,
     COLLECTOR
 )
@@ -338,7 +340,7 @@ local middle = root.children[2]
 local last = root.children[3]
 return middle.parent == root and middle.next == last and last.previous == middle
 ]]
-        test.eq(conformance.run(source), true)
+        assert.eq(conformance.run(source), true)
     end
 )
 
@@ -386,7 +388,7 @@ function Vec.length(self): f64
 end
 return Vec(x = 3.0, y = 4.0):length()
 ]]
-        test.eq(conformance.run(source), 5.0)
+        assert.eq(conformance.run(source), 5.0)
     end,
     EDITION_TWO
 )
@@ -435,7 +437,7 @@ local function greet(who: Named): string
 end
 return greet(Person(first = "ada"))
 ]]
-        test.eq(conformance.run(source), "hello ada")
+        assert.eq(conformance.run(source), "hello ada")
     end
 )
 
@@ -449,7 +451,7 @@ local function pick<T>(first: boolean, a: T, b: T): T
 end
 return pick(true, "a", "z") .. tostring(pick(false, true, false))
 ]]
-    test.eq(conformance.run(source), "afalse")
+    assert.eq(conformance.run(source), "afalse")
 end)
 
 conformance.case("language-core#inference-stops-at-exports", "an export states its type", function(): nil
@@ -474,7 +476,7 @@ end
 local sum = Vec2(x = 1, y = 2) + Vec2(x = 3, y = 4)
 return sum.x + sum.y
 ]]
-        test.eq(conformance.run(source), 10.0)
+        assert.eq(conformance.run(source), 10.0)
     end,
     EDITION_TWO
 )
@@ -498,7 +500,7 @@ local record Box
 end
 return Box(value = "a") == Box(value = "a")
 ]]
-    test.eq(conformance.run(source), false)
+    assert.eq(conformance.run(source), false)
 end)
 
 conformance.case(
@@ -512,7 +514,7 @@ local struct Point
 end
 return Point(x = 1, y = 2) == Point(x = 1, y = 2)
 ]]
-        test.eq(conformance.run(source), true)
+        assert.eq(conformance.run(source), true)
     end,
     EDITION_TWO
 )
@@ -529,7 +531,7 @@ for name, _ in ages do
 end
 return #names
 ]]
-        test.eq(conformance.run(source), 2)
+        assert.eq(conformance.run(source), 2)
     end,
     EDITION_TWO
 )
@@ -543,7 +545,7 @@ local names: Set<string> = {"ada", "grace"}
 local ages: Map<string, u8> = {["ada"] = 36}
 return names:contains("ada") and ages["ada"] == 36
 ]]
-        test.eq(conformance.run(source), true)
+        assert.eq(conformance.run(source), true)
     end,
     EDITION_TWO
 )
@@ -568,7 +570,7 @@ for i = 0, 99 do
 end
 return #items + items[99]
 ]]
-        test.eq(conformance.run(source), 199)
+        assert.eq(conformance.run(source), 199)
     end,
     EDITION_TWO
 )
@@ -613,7 +615,7 @@ bump()
 bump()
 return count
 ]]
-        test.eq(conformance.run(source), 2)
+        assert.eq(conformance.run(source), 2)
     end
 )
 
@@ -628,7 +630,7 @@ end
 local shared = freeze(Level(name = "one"))
 return shared.name
 ]]
-        test.eq(conformance.run(source), "one")
+        assert.eq(conformance.run(source), "one")
     end,
     COLLECTOR
 )
@@ -645,7 +647,7 @@ end
 local level = region.create(build, "one")
 return level.root.name
 ]]
-    test.eq(conformance.run(source), "one")
+    assert.eq(conformance.run(source), "one")
 end)
 
 conformance.case("language-core#dynamic-values", "an any narrows before it is used", function(): nil
@@ -658,7 +660,7 @@ if type(boxed) == "string" then
 end
 return size
 ]]
-    test.eq(conformance.run(source), 4)
+    assert.eq(conformance.run(source), 4)
 end)
 
 conformance.case(
@@ -685,7 +687,7 @@ local _, a = coroutine.resume(co)
 local _, b = coroutine.resume(co)
 return a .. b
 ]]
-    test.eq(conformance.run(source), "firstsecond")
+    assert.eq(conformance.run(source), "firstsecond")
 end)
 
 conformance.case("language-core#effects", "nosuspend refuses a block that may suspend", function(): nil
@@ -706,7 +708,7 @@ return #keep
 ]]
     local accepted = program:format("do")
     conformance.refuses(accepted, program:format("@noalloc do"))
-    test.eq(conformance.run(accepted), 1)
+    assert.eq(conformance.run(accepted), 1)
 end)
 
 conformance.case(
@@ -726,10 +728,10 @@ return total
 ]],
             true
         )
-        test.eq(counts["LISTGET.I64"], 1, "the element is read unboxed from the list")
+        assert.eq(counts["LISTGET.I64"], 1, "the element is read unboxed from the list")
         -- What stands ahead of any program reads a name of its own.
         local before = conformance.opcodes("return 1", true)["GETKEY.V"] or 0
-        test.eq((counts["GETKEY.V"] or 0) - before, 2, "the array's list and count are read once each")
+        assert.eq((counts["GETKEY.V"] or 0) - before, 2, "the array's list and count are read once each")
     end,
     EDITION_TWO
 )
@@ -752,8 +754,8 @@ return doubled
 ]],
             true
         )
-        test(counts["LISTGET.I64"] ~= nil, "an element is read unboxed from the list")
-        test(counts["LISTSET.I64"] ~= nil, "and written to it")
+        assert(counts["LISTGET.I64"] ~= nil, "an element is read unboxed from the list")
+        assert(counts["LISTSET.I64"] ~= nil, "and written to it")
     end,
     EDITION_TWO
 )
@@ -776,9 +778,9 @@ return total
             local counts = conformance.opcodes((source:gsub("KIND", kind)), true)
             -- What stands ahead of any program calls functions of its own.
             local before = conformance.opcodes("return 1", true)
-            test.eq(counts[op], 1, "the element is read unboxed from the list")
+            assert.eq(counts[op], 1, "the element is read unboxed from the list")
             for _, call in ipairs({"CALL", "CALLF", "CALLI", "CALLC", "CALLT"}) do
-                test.eq(counts[call] or 0, before[call] or 0, kind .. ": " .. call)
+                assert.eq(counts[call] or 0, before[call] or 0, kind .. ": " .. call)
             end
         end
     end,
@@ -786,7 +788,7 @@ return total
 )
 
 conformance.case("language-core#compile-time-evaluation", "a comptime block runs at compile time", function(): nil
-    test.eq(
+    assert.eq(
         conformance.run(
             "local squares = comptime do\n    local sum = 0\n    for i = 1, 4 do\n        sum = sum + i * i\n    end\n    return sum\nend\nreturn squares\n"
         ),
@@ -803,7 +805,7 @@ const ring: any = comptime do
 end
 return ring.next.next == ring
 ]]
-    test.eq(conformance.run(source), true)
+    assert.eq(conformance.run(source), true)
 end)
 
 conformance.case("language-core#run-time-evaluation", "source compiled while running is checked", function(): nil
@@ -811,7 +813,7 @@ conformance.case("language-core#run-time-evaluation", "source compiled while run
 local chunk = load("return 40 + 2")
 return chunk()
 ]]
-    test.eq(conformance.run(source), 42)
+    assert.eq(conformance.run(source), 42)
 end)
 
 conformance.case(

@@ -25,11 +25,10 @@ a foreign one has no summary here.
 
 See `docs/learn/runtime/concurrency/suspension.md`.
 ]]
-
-local state = require("nupp.compiler.check.state")
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
-local F = require("nupp.compiler.syntax.syntaxfields")
-local T = require("nupp.compiler.types")
+import nupp.compiler.check.state
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.syntax.syntaxfields
+import nupp.compiler.types
 
 --- How deep a chain a diagnostic will describe before it stops naming links. A caller
 --- four modules from the suspension needs the path; one that needs forty is being told
@@ -115,12 +114,12 @@ export function install(c: state.Checker): Ops
     -- suspend. The operator's contract was copied from the method before its body
     -- was judged, and the type's member carries the answer.
     local function methodStaysQuiet(candidate: any): boolean
-        local owner = candidate.receiver and T.unwrapOwnership(candidate.receiver) or nil
+        local owner = candidate.receiver and types.unwrapOwnership(candidate.receiver) or nil
         if owner == nil or owner.tag ~= "nominal" or not (owner.metamethods or {})[candidate.method] then
             return false
         end
         local method = (owner.byname or {})[candidate.method]
-        method = method and T.unwrapOwnership(method) or nil
+        method = method and types.unwrapOwnership(method) or nil
 
         return method ~= nil and method.tag == "func" and method.noYield == true
     end
@@ -241,17 +240,19 @@ export function install(c: state.Checker): Ops
 
     -- Whether `node` is a call in any of its spellings.
     local function isCall(node: any): boolean
-        return F.Call.is(view, node) or F.SafeCall.is(view, node) or F.MethodCall.is(view, node)
+        return syntaxfields.Call.is(view, node)
+            or syntaxfields.SafeCall.is(view, node)
+            or syntaxfields.MethodCall.is(view, node)
     end
 
     -- Whether `node` starts a function of its own.
     local function isFunction(node: any): boolean
-        return F.FuncExpr.is(view, node)
-            or F.Shortfn.is(view, node)
-            or F.LocalFuncStmt.is(view, node)
-            or F.FuncStmt.is(view, node)
-            or F.InlineMethod.is(view, node)
-            or F.ConstructorDecl.is(view, node)
+        return syntaxfields.FuncExpr.is(view, node)
+            or syntaxfields.Shortfn.is(view, node)
+            or syntaxfields.LocalFuncStmt.is(view, node)
+            or syntaxfields.FuncStmt.is(view, node)
+            or syntaxfields.InlineMethod.is(view, node)
+            or syntaxfields.ConstructorDecl.is(view, node)
     end
 
     local function firstSuspendingCall(queries, body, flag)
@@ -333,9 +334,9 @@ export function install(c: state.Checker): Ops
     -- from its type where it does not.
     local function cleanupMayYield(cleanup: any, queries: any, ownerType: any?): boolean
         if cleanup and cleanup.kind == "method" then
-            local owner = ownerType and T.unwrapOwnership(ownerType) or nil
+            local owner = ownerType and types.unwrapOwnership(ownerType) or nil
             local method = owner and owner.tag == "nominal" and owner.byname[cleanup.name] or nil
-            method = method and T.unwrapOwnership(method) or nil
+            method = method and types.unwrapOwnership(method) or nil
             return method == nil or method.tag ~= "func" or method.noYield ~= true
         end
         local token = cleanup and cleanup.token
@@ -357,7 +358,7 @@ export function install(c: state.Checker): Ops
     local function terminalOf(cleanup: any, ownerType: any?): any, any?
         local operation = cleanup
         while operation and operation.kind == "field" do
-            local owner = ownerType and T.unwrapOwnership(ownerType) or nil
+            local owner = ownerType and types.unwrapOwnership(ownerType) or nil
             ownerType = owner and owner.tag == "nominal" and owner.byname[operation.field] or nil
             operation = operation.cleanup
         end

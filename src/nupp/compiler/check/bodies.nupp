@@ -25,18 +25,17 @@ and names the functions to walk after all.
 Only a function that said nothing is recorded: one with a diagnostic is checked every
 time. So is one that does something a record has no place for, which `keep` lists.
 ]]
+import nupp.compiler.analysis
+import nupp.compiler.syntax.cst
+import nupp.compiler.heapfacts
+import nupp.internal.metatable
+import nupp.compiler.stable
+import nupp.compiler.check.state
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.check.outline
+import nupp.compiler.types
 
-local analysis = require("nupp.compiler.analysis")
-local cst = require("nupp.compiler.syntax.cst")
-local heapfacts = require("nupp.compiler.heapfacts")
-local metatable = require("nupp.internal.metatable")
-local outlineMod = require("nupp.compiler.check.outline")
-local stable = require("nupp.compiler.stable")
-local state = require("nupp.compiler.check.state")
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
-local T = require("nupp.compiler.types")
-
-local type Unit = outlineMod.Unit
+local type Unit = outline.Unit
 
 --- One read of something outside the file, with what it answered.
 export type Read = {
@@ -250,11 +249,11 @@ end
 --- @param store what to restore from
 export function install(c: state.Checker, store: Store): Ops
     local result = c.result
-    local split: outlineMod.Outline? = nil
+    local split: outline.Outline? = nil
 
     -- The file's functions, worked out at the first one the walk reaches.
-    local function outlined(): outlineMod.Outline
-        local known = split or outlineMod.of(result, store.settings, store.digest, store.seen, store.checked)
+    local function outlined(): outline.Outline
+        local known = split or outline.of(result, store.settings, store.digest, store.seen, store.checked)
         split = known
 
         return known
@@ -378,7 +377,7 @@ export function install(c: state.Checker, store: Store): Ops
         local shape = store.digest(
             table.concat(
                 {
-                    T.tostring(checked),
+                    types.tostring(checked),
                     stable({
                         fields,
                         capturedPaths,
@@ -474,7 +473,7 @@ export function install(c: state.Checker, store: Store): Ops
         if unit == nil or walked[unit] ~= nil or restored[unit] ~= nil then
             return walk(body, selfType)
         end
-        outlineMod.settle(outlined(), unit)
+        outline.settle(outlined(), unit)
         local record = store.previous[unit.name]
         if record and record.digest == unit.digest and not store.forced[unit.name] and store.replay(record.outside) then
             return restoreBody(unit, record, body, selfType, walk)
@@ -505,7 +504,7 @@ export function install(c: state.Checker, store: Store): Ops
     end
 
     -- The function written outside its type whose text holds an offset.
-    local function memberAt(offset: integer?): outlineMod.Member?
+    local function memberAt(offset: integer?): outline.Member?
         if offset ~= nil then
             for _, member in ipairs(outlined().members) do
                 if offset >= member.from and offset < member.to then
@@ -569,7 +568,7 @@ export function install(c: state.Checker, store: Store): Ops
                     end
                 end
             elseif info.body and outlined().memberByBody[info.body] then
-                key = "/:" .. (outlined().memberByBody[info.body] as outlineMod.Member).name
+                key = "/:" .. (outlined().memberByBody[info.body] as outline.Member).name
             else
                 local inside = unitOf(info.node)
                 local token = inside == nil and cst.firstToken(info.node) or nil
@@ -775,7 +774,7 @@ export function install(c: state.Checker, store: Store): Ops
                             if other ~= nil then
                                 calls[#calls + 1] = other.name
                             elseif outlined().memberByBody[called] then
-                                calls[#calls + 1] = "/:" .. (outlined().memberByBody[called] as outlineMod.Member).name
+                                calls[#calls + 1] = "/:" .. (outlined().memberByBody[called] as outline.Member).name
                             elseif inside == nil then
                                 -- Nothing went on to ask, having found an effect first.
                                 whole = false
@@ -818,12 +817,12 @@ export function install(c: state.Checker, store: Store): Ops
         local named: {[string]: Unit} = {}
         local shapes: {[string]: string} = {}
         for _, unit in ipairs(outlined().units) do
-            outlineMod.settle(outlined(), unit)
+            outline.settle(outlined(), unit)
             named[unit.name] = unit
             local record: any = restored[unit] or walked[unit]
             shapes[unit.name] = record and record.shape or shapeOf[unit] or store.digest(
                 stable({
-                    T.tostring(unit.body.signatureType or T.any),
+                    types.tostring(unit.body.signatureType or types.any),
                     (plain({unit.body.mutatesParams, unit.body.mutatesParamPaths, unit.body.mutatesSelf})),
                 })
             )
@@ -876,10 +875,10 @@ export function install(c: state.Checker, store: Store): Ops
                     {
                         -- What cannot be told apart from the body is told as the body.
                         ok and "" or member.text,
-                        T.tostring(body.signatureType or T.any),
-                        T.tostring(member.decl.publishedSignature or T.any),
-                        T.tostring(entry and entry.signature or T.any),
-                        T.tostring(body.receiverContractType or T.any),
+                        types.tostring(body.signatureType or types.any),
+                        types.tostring(member.decl.publishedSignature or types.any),
+                        types.tostring(entry and entry.signature or types.any),
+                        types.tostring(body.receiverContractType or types.any),
                         stable({fields, captured}),
                     },
                     "\0"

@@ -2,10 +2,10 @@
 -- backend's reference interpreter: a native pointer compared with nil, which
 -- is a test of the word and never a constant; scoped units whose returns are
 -- staged; and units the evaluator refuses, `foreignValue` among them.
-const native = require("nupp.runtime.vm.intrinsics")
-const program = require("nupp.runtime.vm.program")
-const strings = require("nupp.runtime.core.corestrings")
-const guestvalues = require("nupp.runtime.core.guestvalues")
+import nupp.runtime.vm.program
+import nupp.runtime.core.guestvalues
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.corestrings
 
 cdef function nupp_pe_units_probe(word: uint64): uint64
 
@@ -18,7 +18,7 @@ export function foreignValue(): uint64
 end
 
 export function nullLoad(p: voidptr): uint64
-    local q = native.loadPointer(p, 0)
+    local q = intrinsics.loadPointer(p, 0)
     if q == nil then
         return 1ULL
     end
@@ -27,7 +27,7 @@ export function nullLoad(p: voidptr): uint64
 end
 
 export function presentLoad(p: voidptr): uint64
-    local q = native.loadPointer(p, 0)
+    local q = intrinsics.loadPointer(p, 0)
     if q ~= nil then
         return 1ULL
     end
@@ -36,19 +36,19 @@ export function presentLoad(p: voidptr): uint64
 end
 
 export function nullSlot(p: voidptr): uint64
-    local q: voidptr? = native.loadPointer(p, 0)
+    local q: voidptr? = intrinsics.loadPointer(p, 0)
     if q == nil then
         return 1ULL
     end
 
-    return native.load64(q, 0)
+    return intrinsics.load64(q, 0)
 end
 
 -- Two pointers that may be nil, equal where both are nil or both are one
 -- address, and one that may be beside one that may not.
 export function sameLoads(p: voidptr): uint64
-    local a: voidptr? = native.loadPointer(p, 0)
-    local b: voidptr? = native.loadPointer(p, 8)
+    local a: voidptr? = intrinsics.loadPointer(p, 0)
+    local b: voidptr? = intrinsics.loadPointer(p, 8)
     if a == b then
         return 1ULL
     end
@@ -57,8 +57,8 @@ export function sameLoads(p: voidptr): uint64
 end
 
 export function differentLoads(p: voidptr): uint64
-    local a: voidptr? = native.loadPointer(p, 0)
-    local b: voidptr? = native.loadPointer(p, 8)
+    local a: voidptr? = intrinsics.loadPointer(p, 0)
+    local b: voidptr? = intrinsics.loadPointer(p, 8)
     if a ~= b then
         return 1ULL
     end
@@ -67,7 +67,7 @@ export function differentLoads(p: voidptr): uint64
 end
 
 export function sameAsPresent(p: voidptr): uint64
-    local a: voidptr? = native.loadPointer(p, 0)
+    local a: voidptr? = intrinsics.loadPointer(p, 0)
     if p == a then
         return 1ULL
     end
@@ -76,7 +76,7 @@ export function sameAsPresent(p: voidptr): uint64
 end
 
 local function second(p: voidptr): voidptr
-    return native.loadPointer(p, 8)
+    return intrinsics.loadPointer(p, 8)
 end
 
 export function nullResult(p: voidptr): uint64
@@ -94,7 +94,7 @@ export function nullBinding(p: voidptr): uint64
         return 1ULL
     end
 
-    return native.load64(q, 0)
+    return intrinsics.load64(q, 0)
 end
 
 local function checked(word: uint64): uint64
@@ -119,7 +119,7 @@ end
 -- truth value, nil written to a word that may be nil, and a cast of a
 -- pointer that may be nil before anything tests it.
 export function pointerTruth(p: voidptr): uint64
-    local q = native.loadPointer(p, 0)
+    local q = intrinsics.loadPointer(p, 0)
     if q then
         return 1ULL
     end
@@ -152,44 +152,44 @@ end
 -- holds it across a call that may fail and a raise of its own, and
 -- releases it on the failure edge of each and as it returns.
 export function ownerFromCall(ctx: voidptr, text: uint64): uint64
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = guestvalues.guestheap(ctx)
-        local guard = strings.open(h, state as strings.Builder*)
-        local builder = state as strings.Builder*
-        if strings.appendString(h, builder, text) ~= 0ULL then
+        local guard = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
+        if corestrings.appendString(h, builder, text) ~= 0ULL then
             error("peunits: no memory")
         end
 
-        return strings.finish(h, builder)
+        return corestrings.finish(h, builder)
     end
 end
 
 -- The same with no statement call after the owner is made, as
 -- `hostfiles.openFile` is written: each return releases it.
 export function ownerHeldToReturn(ctx: voidptr, text: uint64): uint64
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = guestvalues.guestheap(ctx)
-        local guard = strings.open(h, state as strings.Builder*)
-        local builder = state as strings.Builder*
-        if strings.appendString(h, builder, text) ~= 0ULL then
+        local guard = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
+        if corestrings.appendString(h, builder, text) ~= 0ULL then
             return 0ULL
         end
 
-        return strings.finish(h, builder)
+        return corestrings.finish(h, builder)
     end
 end
 
 -- An owner of a block that ends before the unit does: released where the
 -- block ends, before the call after it.
 export function ownerReleasedAtScopeEnd(ctx: voidptr, text: uint64): uint64
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = guestvalues.guestheap(ctx)
         do
-            local guard = strings.open(h, state as strings.Builder*)
-            local _ = strings.appendString(h, state as strings.Builder*, text)
+            local guard = corestrings.open(h, state as corestrings.Builder*)
+            local _ = corestrings.appendString(h, state as corestrings.Builder*, text)
         end
 
         return checked(text)
@@ -198,14 +198,14 @@ end
 
 -- Two owners, released last made first.
 export function twoOwners(ctx: voidptr, text: uint64): uint64
-    local left = strings.Builder(0ULL, 0ULL)
-    local right = strings.Builder(0ULL, 0ULL)
+    local left = corestrings.Builder(0ULL, 0ULL)
+    local right = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = guestvalues.guestheap(ctx)
-        local first = strings.open(h, left as strings.Builder*)
-        local last = strings.open(h, right as strings.Builder*)
+        local first = corestrings.open(h, left as corestrings.Builder*)
+        local last = corestrings.open(h, right as corestrings.Builder*)
 
-        return strings.appendString(h, right as strings.Builder*, text)
+        return corestrings.appendString(h, right as corestrings.Builder*, text)
     end
 end
 
@@ -213,10 +213,10 @@ end
 -- its statement's until the names are bound, so the failure edge of the
 -- call after it releases it.
 export function ownerBesideFailingCall(ctx: voidptr, text: uint64): uint64
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = guestvalues.guestheap(ctx)
-        local guard, n = strings.open(h, state as strings.Builder*), checked(text)
+        local guard, n = corestrings.open(h, state as corestrings.Builder*), checked(text)
 
         return n
     end
@@ -225,12 +225,12 @@ end
 -- What the evaluator refuses of a unit that holds an owner: a call that
 -- takes it, since the native profile passes a pointer only as lent.
 export function ownerTakenByCall(ctx: voidptr, text: uint64): uint64
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = guestvalues.guestheap(ctx)
-        local guard = strings.open(h, state as strings.Builder*)
+        local guard = corestrings.open(h, state as corestrings.Builder*)
         if text == 7ULL then
-            strings.close(guard)
+            corestrings.close(guard)
         end
 
         return checked(text)
@@ -240,25 +240,25 @@ end
 -- A fresh owner lent to a call with no name to hold it: the native profile
 -- lends an owner by its name.
 export function ownerLentUnnamed(ctx: voidptr, text: uint64): uint64
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = guestvalues.guestheap(ctx)
 
-        return strings.appendString(h, strings.open(h, state as strings.Builder*), text)
+        return corestrings.appendString(h, corestrings.open(h, state as corestrings.Builder*), text)
     end
 end
 
 -- A numeric `for`, which the native profile does not lower, here around an
 -- owner of each iteration.
 export function forOwner(ctx: voidptr, text: uint64): uint64
-    local a = strings.Builder(0ULL, 0ULL)
-    local b = strings.Builder(0ULL, 0ULL)
+    local a = corestrings.Builder(0ULL, 0ULL)
+    local b = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = guestvalues.guestheap(ctx)
-        local outer = strings.open(h, a as strings.Builder*)
+        local outer = corestrings.open(h, a as corestrings.Builder*)
         for i = 1, 3 do
-            local guard = strings.open(h, b as strings.Builder*)
-            if strings.appendString(h, b as strings.Builder*, text) == 1ULL then
+            local guard = corestrings.open(h, b as corestrings.Builder*)
+            if corestrings.appendString(h, b as corestrings.Builder*, text) == 1ULL then
                 return 4ULL
             end
         end
@@ -783,8 +783,8 @@ end
 
 local function within(borrows link: Link*, word: uint64): Link* borrows (link)
     @unsafe do
-        local address = native.address(link as voidptr)
-        return borrowFrom(native.pointer(address + word) as Link*, link)
+        local address = intrinsics.address(link as voidptr)
+        return borrowFrom(intrinsics.pointer(address + word) as Link*, link)
     end
 end
 
@@ -888,14 +888,14 @@ export function stepped(
 ): uint64
     local opcode = program.readByte(pc, 0)
     if opcode == 1 then
-        native.store64(regs, 0, checked(native.load64(regs, 8)))
+        intrinsics.store64(regs, 0, checked(intrinsics.load64(regs, 8)))
     elseif opcode == 2 then
-        return native.fail()
+        return intrinsics.fail()
     elseif opcode == 3 then
-        return native.enter(native.loadPointer(ints, 0), pc, regs, ints, floats, ctx, frame)
+        return intrinsics.enter(intrinsics.loadPointer(ints, 0), pc, regs, ints, floats, ctx, frame)
     end
 
-    return native.dispatch(native.pointer(native.address(pc) + 8ULL), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(intrinsics.pointer(intrinsics.address(pc) + 8ULL), regs, ints, floats, ctx, frame)
 end
 
 export function steppedToAWord(
@@ -907,8 +907,8 @@ export function steppedToAWord(
     frame: voidptr
 ): uint64
     if program.readByte(pc, 0) == 1 then
-        return native.dispatch(pc, regs, ints, floats, ctx, frame)
+        return intrinsics.dispatch(pc, regs, ints, floats, ctx, frame)
     end
 
-    return native.load64(regs, 0)
+    return intrinsics.load64(regs, 0)
 end

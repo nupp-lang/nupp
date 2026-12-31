@@ -1,4 +1,4 @@
-local corelibrary = require("nupp.compiler.vm.corelibrary")
+import nupp.compiler.vm.corelibrary
 
 -- The prefix of a core call module's name, which its operations' library
 -- names (`filecalls.open`) leave off.

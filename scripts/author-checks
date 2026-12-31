@@ -1,8 +1,8 @@
 #!/bin/sh
 # Run the author checks, each under a hard time bound, and print their
-# table (scripts/author-checks.lua says how). The checks are plain Lua:
-# LuaJIT runs them in milliseconds where it is on PATH, as in CI, and
-# ./bin/nupp run otherwise.
+# table (scripts/author-checks.nupp says how). The checks are Nupp run on the
+# pinned seed (scripts/seed-run), so they need no compiler built from this
+# checkout and give the same answer whatever compiler it has.
 set -eu
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 cd "$root"
@@ -14,7 +14,4 @@ case "$(uname -s)" in
         exit 0
         ;;
 esac
-if command -v luajit >/dev/null 2>&1; then
-    exec luajit scripts/author-checks.lua "$@"
-fi
-exec ./bin/nupp run scripts/author-checks.lua "$@"
+exec sh scripts/seed-run scripts/author-checks.nupp "$@"

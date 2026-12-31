@@ -1,5 +1,5 @@
-const {type Camera} = require("camera")
-const geometry = require("math.geometry")
+import math.geometry
+import camera.{Camera}
 
 -- Match the camera's table lifetime and zero-based column-major layout.
 export function writeMatrices(self: Camera, width: number, height: number): nil

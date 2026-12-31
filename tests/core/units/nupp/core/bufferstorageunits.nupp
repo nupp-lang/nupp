@@ -1,7 +1,8 @@
-const native = require("nupp.runtime.vm.intrinsics")
-const storage = require("nupp.runtime.core.storage")
-const shared = require("nupp.runtime.core.sharedbacking")
-const pages = require("nupp.runtime.core.pagemappings")
+import nupp.runtime.core.storage
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.sharedbacking
+import nupp.runtime.core.pagemappings
+
 const MAXIMUM: uint64 = 0xffffffffffffffffULL
 
 local function miss(ok: boolean): uint64
@@ -18,7 +19,7 @@ local function filled(s: storage.Storage*, count: uint64, stats: storage.CopySta
         end
         local i: uint64 = 0ULL
         while i < count do
-            native.store8(native.pointer(s.base), native.index(i), i + 1ULL)
+            intrinsics.store8(intrinsics.pointer(s.base), intrinsics.index(i), i + 1ULL)
             i = i + 1ULL
         end
         return storage.buffercommit(s, s.writer, 0ULL, count, count) == storage.OK
@@ -28,11 +29,11 @@ end
 export function cow(): uint64
     local descriptor = storage.Storage(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
     local copies = storage.CopyStats(0ULL)
-    local ticket = shared.TicketResult(0ULL)
-    local status = pages.Scope(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
+    local ticket = sharedbacking.TicketResult(0ULL)
+    local status = pagemappings.Scope(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
     @unsafe do
         local s = descriptor as storage.Storage*
-        local held = ticket as shared.TicketResult*
+        local held = ticket as sharedbacking.TicketResult*
         local stats = copies as storage.CopyStats*
         local wrong = miss(storage.bufferinitialize(s, 1ULL, 512ULL) == storage.OK)
         wrong = wrong + miss(s.base == 0ULL and s.block == 0ULL and s.cap == 512ULL)
@@ -43,16 +44,22 @@ export function cow(): uint64
         local before = s.block
         local oldbase = s.base
         wrong = wrong + miss(
-            shared.ticketacquire(
-                ticket as shared.TicketResult*,
-                native.pointer(before),
+            sharedbacking.ticketacquire(
+                ticket as sharedbacking.TicketResult*,
+                intrinsics.pointer(before),
                 0ULL,
                 200ULL
-            ) == shared.TICKET_OK
+            ) == sharedbacking.TICKET_OK
         )
         local generation = s.generation
         wrong = wrong + miss(
-            storage.bufferstart(s, 0ULL, 1ULL, stats, shared.mapped(native.pointer(before))) == storage.NO_MEMORY
+            storage.bufferstart(
+                s,
+                0ULL,
+                1ULL,
+                stats,
+                sharedbacking.mapped(intrinsics.pointer(before))
+            ) == storage.NO_MEMORY
         )
         wrong = wrong + miss(
             s.block == before and s.generation == generation and s.writer == 0ULL and stats.bytes == 0ULL
@@ -60,13 +67,15 @@ export function cow(): uint64
         wrong = wrong + miss(storage.bufferstart(s, 0ULL, 1ULL, stats, MAXIMUM) == storage.OK)
         wrong = wrong + miss(s.block ~= before and s.base ~= oldbase and stats.bytes == 200ULL)
         wrong = wrong + miss(s.len == 200ULL and s.read == 50ULL and s.cap == 512ULL)
-        wrong = wrong + miss(native.word(native.load8(native.pointer(s.base), 199)) == 200ULL)
-        native.store8(native.pointer(s.base), 0, 255ULL)
+        wrong = wrong + miss(intrinsics.word(intrinsics.load8(intrinsics.pointer(s.base), 199)) == 200ULL)
+        intrinsics.store8(intrinsics.pointer(s.base), 0, 255ULL)
         wrong = wrong + miss(storage.buffercommit(s, s.writer, 0ULL, 1ULL, 1ULL) == storage.OK)
-        wrong = wrong + miss(native.word(native.load8(native.pointer(oldbase), 0)) == 1ULL)
-        wrong = wrong + miss(native.word(native.load8(native.pointer(oldbase), 199)) == 200ULL)
-        wrong = wrong + miss(native.word(native.load8(native.pointer(s.base), 200)) == 0ULL)
-        wrong = wrong + miss(shared.ticketrelease(status as pages.Scope*, held.ticket) == shared.RELEASED)
+        wrong = wrong + miss(intrinsics.word(intrinsics.load8(intrinsics.pointer(oldbase), 0)) == 1ULL)
+        wrong = wrong + miss(intrinsics.word(intrinsics.load8(intrinsics.pointer(oldbase), 199)) == 200ULL)
+        wrong = wrong + miss(intrinsics.word(intrinsics.load8(intrinsics.pointer(s.base), 200)) == 0ULL)
+        wrong = wrong + miss(
+            sharedbacking.ticketrelease(status as pagemappings.Scope*, held.ticket) == sharedbacking.RELEASED
+        )
         wrong = wrong + miss(storage.bufferclose(s) == storage.OK and storage.bufferclose(s) == storage.OK)
         return wrong
     end
@@ -75,12 +84,12 @@ end
 export function admission(): uint64
     local descriptor = storage.Storage(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
     local copies = storage.CopyStats(0ULL)
-    local ticket = shared.TicketResult(0ULL)
-    local other = shared.TicketResult(0ULL)
-    local status = pages.Scope(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
+    local ticket = sharedbacking.TicketResult(0ULL)
+    local other = sharedbacking.TicketResult(0ULL)
+    local status = pagemappings.Scope(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
     @unsafe do
         local s = descriptor as storage.Storage*
-        local held = ticket as shared.TicketResult*
+        local held = ticket as sharedbacking.TicketResult*
         local stats = copies as storage.CopyStats*
         local wrong = miss(storage.bufferinitialize(s, 1ULL, 128ULL) == storage.OK)
         if not filled(s, 64ULL, stats) then
@@ -88,23 +97,23 @@ export function admission(): uint64
         end
         local before = s.block
         wrong = wrong + miss(
-            shared.ticketacquire(
-                ticket as shared.TicketResult*,
-                native.pointer(before),
+            sharedbacking.ticketacquire(
+                ticket as sharedbacking.TicketResult*,
+                intrinsics.pointer(before),
                 0ULL,
                 16ULL
-            ) == shared.TICKET_OK
+            ) == sharedbacking.TICKET_OK
         )
         wrong = wrong + miss(storage.bufferstart(s, 64ULL, 16ULL, stats, MAXIMUM) == storage.OK)
         local token = s.writer
         wrong = wrong + miss(before == s.block and stats.bytes == 0ULL)
         wrong = wrong + miss(
-            shared.ticketacquire(
-                other as shared.TicketResult*,
-                native.pointer(before),
+            sharedbacking.ticketacquire(
+                other as sharedbacking.TicketResult*,
+                intrinsics.pointer(before),
                 96ULL,
                 1ULL
-            ) == shared.TICKET_BUSY
+            ) == sharedbacking.TICKET_BUSY
         )
         storage.bufferdrop(s, 0ULL)
         storage.bufferdrop(s, token + 1ULL)
@@ -118,7 +127,7 @@ export function admission(): uint64
         wrong = wrong + miss(
             storage.buffercommit(s, token, 64ULL, 16ULL, 17ULL) == storage.INVALID and s.writer == token
         )
-        native.store8(native.pointer(s.base), 64, 88ULL)
+        intrinsics.store8(intrinsics.pointer(s.base), 64, 88ULL)
         wrong = wrong + miss(storage.buffercommit(s, token, 64ULL, 16ULL, 1ULL) == storage.OK and s.len == 65ULL)
         wrong = wrong + miss(storage.bufferstart(s, 96ULL, 0ULL, stats, MAXIMUM) == storage.OK)
         storage.bufferdrop(s, token)
@@ -129,10 +138,14 @@ export function admission(): uint64
             s.block == 0ULL and s.base == 0ULL and s.cap == 128ULL and s.len == 0ULL and s.read == 0ULL
         )
         wrong = wrong + miss(storage.bufferstart(s, 0ULL, 1ULL, stats, MAXIMUM) == storage.OK and s.block ~= before)
-        native.store8(native.pointer(s.base), 0, 222ULL)
+        intrinsics.store8(intrinsics.pointer(s.base), 0, 222ULL)
         wrong = wrong + miss(storage.buffercommit(s, s.writer, 0ULL, 1ULL, 1ULL) == storage.OK)
-        wrong = wrong + miss(native.word(native.load8(shared.bytes(native.pointer(before)), 0)) == 1ULL)
-        wrong = wrong + miss(shared.ticketrelease(status as pages.Scope*, held.ticket) == shared.RELEASED)
+        wrong = wrong + miss(
+            intrinsics.word(intrinsics.load8(sharedbacking.bytes(intrinsics.pointer(before)), 0)) == 1ULL
+        )
+        wrong = wrong + miss(
+            sharedbacking.ticketrelease(status as pagemappings.Scope*, held.ticket) == sharedbacking.RELEASED
+        )
         wrong = wrong + miss(storage.bufferclose(s) == storage.OK)
         return wrong
     end
@@ -141,11 +154,11 @@ end
 export function shrinkgap(): uint64
     local descriptor = storage.Storage(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
     local copies = storage.CopyStats(0ULL)
-    local ticket = shared.TicketResult(0ULL)
-    local status = pages.Scope(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
+    local ticket = sharedbacking.TicketResult(0ULL)
+    local status = pagemappings.Scope(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
     @unsafe do
         local s = descriptor as storage.Storage*
-        local held = ticket as shared.TicketResult*
+        local held = ticket as sharedbacking.TicketResult*
         local stats = copies as storage.CopyStats*
         local wrong = miss(storage.bufferinitialize(s, 1ULL, 128ULL) == storage.OK)
         if not filled(s, 100ULL, stats) then
@@ -153,29 +166,35 @@ export function shrinkgap(): uint64
         end
         local before = s.block
         wrong = wrong + miss(
-            shared.ticketacquire(
-                ticket as shared.TicketResult*,
-                native.pointer(before),
+            sharedbacking.ticketacquire(
+                ticket as sharedbacking.TicketResult*,
+                intrinsics.pointer(before),
                 80ULL,
                 20ULL
-            ) == shared.TICKET_OK
+            ) == sharedbacking.TICKET_OK
         )
         wrong = wrong + miss(storage.bufferconsume(s, 70ULL) == storage.OK)
         wrong = wrong + miss(storage.buffertruncate(s, 50ULL) == storage.OK and s.read == 50ULL and s.block == before)
         wrong = wrong + miss(storage.bufferstart(s, 70ULL, 1ULL, stats, MAXIMUM) == storage.OK and s.block == before)
-        native.store8(native.pointer(s.base), 70, 211ULL)
+        intrinsics.store8(intrinsics.pointer(s.base), 70, 211ULL)
         wrong = wrong + miss(storage.buffercommit(s, s.writer, 70ULL, 1ULL, 1ULL) == storage.OK and s.len == 71ULL)
         local i: uint64 = 50ULL
         while i < 70ULL do
-            wrong = wrong + miss(native.word(native.load8(native.pointer(s.base), native.index(i))) == 0ULL)
+            wrong = wrong + miss(
+                intrinsics.word(intrinsics.load8(intrinsics.pointer(s.base), intrinsics.index(i))) == 0ULL
+            )
             i = i + 1ULL
         end
         wrong = wrong + miss(storage.bufferstart(s, 90ULL, 1ULL, stats, MAXIMUM) == storage.OK and s.block ~= before)
         wrong = wrong + miss(stats.bytes == 71ULL)
-        native.store8(native.pointer(s.base), 90, 212ULL)
+        intrinsics.store8(intrinsics.pointer(s.base), 90, 212ULL)
         wrong = wrong + miss(storage.buffercommit(s, s.writer, 90ULL, 1ULL, 1ULL) == storage.OK and s.len == 91ULL)
-        wrong = wrong + miss(native.word(native.load8(shared.bytes(native.pointer(before)), 80)) == 81ULL)
-        wrong = wrong + miss(shared.ticketrelease(status as pages.Scope*, held.ticket) == shared.RELEASED)
+        wrong = wrong + miss(
+            intrinsics.word(intrinsics.load8(sharedbacking.bytes(intrinsics.pointer(before)), 80)) == 81ULL
+        )
+        wrong = wrong + miss(
+            sharedbacking.ticketrelease(status as pagemappings.Scope*, held.ticket) == sharedbacking.RELEASED
+        )
         wrong = wrong + miss(storage.bufferclose(s) == storage.OK)
         return wrong
     end
@@ -184,11 +203,11 @@ end
 export function growth(): uint64
     local descriptor = storage.Storage(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
     local copies = storage.CopyStats(0ULL)
-    local ticket = shared.TicketResult(0ULL)
-    local status = pages.Scope(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
+    local ticket = sharedbacking.TicketResult(0ULL)
+    local status = pagemappings.Scope(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
     @unsafe do
         local s = descriptor as storage.Storage*
-        local held = ticket as shared.TicketResult*
+        local held = ticket as sharedbacking.TicketResult*
         local stats = copies as storage.CopyStats*
         local wrong = miss(storage.bufferinitialize(s, 1ULL, 64ULL) == storage.OK)
         if not filled(s, 16ULL, stats) then
@@ -196,12 +215,12 @@ export function growth(): uint64
         end
         local before = s.block
         wrong = wrong + miss(
-            shared.ticketacquire(
-                ticket as shared.TicketResult*,
-                native.pointer(before),
+            sharedbacking.ticketacquire(
+                ticket as sharedbacking.TicketResult*,
+                intrinsics.pointer(before),
                 0ULL,
                 16ULL
-            ) == shared.TICKET_OK
+            ) == sharedbacking.TICKET_OK
         )
         wrong = wrong + miss(storage.bufferconsume(s, 8ULL) == storage.OK)
         local generation = s.generation
@@ -210,7 +229,9 @@ export function growth(): uint64
             s.block ~= before and stats.bytes == 16ULL and s.len == 16ULL and s.read == 8ULL and s.cap == 128ULL
         )
         wrong = wrong + miss(s.generation == generation + 1ULL and s.writer == 0ULL)
-        wrong = wrong + miss(shared.ticketrelease(status as pages.Scope*, held.ticket) == shared.RELEASED)
+        wrong = wrong + miss(
+            sharedbacking.ticketrelease(status as pagemappings.Scope*, held.ticket) == sharedbacking.RELEASED
+        )
         wrong = wrong + miss(storage.bufferreset(s) == storage.OK and s.block == 0ULL and s.cap == 128ULL)
         wrong = wrong + miss(
             storage.bufferreserve(s, 256ULL, stats, MAXIMUM) == storage.OK and s.block == 0ULL and s.cap == 256ULL
@@ -245,7 +266,7 @@ export function preparation(): uint64
         storage.bufferdrop(s, abandoned)
         wrong = wrong + miss(storage.bufferadmit(s, abandoned, 0ULL, 64ULL, stats, MAXIMUM) == storage.INVALID)
         wrong = wrong + miss(s.writer == active)
-        native.store8(native.pointer(s.base), 0, 17ULL)
+        intrinsics.store8(intrinsics.pointer(s.base), 0, 17ULL)
         wrong = wrong + miss(storage.buffercommit(s, active, 0ULL, 1ULL, 1ULL) == storage.OK)
         wrong = wrong + miss(storage.bufferprepare(s, 0ULL, 8ULL) == storage.OK)
         local prepared = s.generation
@@ -294,12 +315,12 @@ end
 export function preparedsnapshot(): uint64
     local descriptor = storage.Storage(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
     local copies = storage.CopyStats(0ULL)
-    local ticket = shared.TicketResult(0ULL)
-    local status = pages.Scope(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
+    local ticket = sharedbacking.TicketResult(0ULL)
+    local status = pagemappings.Scope(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
     @unsafe do
         local s = descriptor as storage.Storage*
         local stats = copies as storage.CopyStats*
-        local held = ticket as shared.TicketResult*
+        local held = ticket as sharedbacking.TicketResult*
         local wrong = miss(storage.bufferinitialize(s, 1ULL, 128ULL) == storage.OK)
         if not filled(s, 64ULL, stats) then
             error("buffer units: prepared snapshot fill")
@@ -309,13 +330,19 @@ export function preparedsnapshot(): uint64
         local token = s.generation
         -- A snapshot created during fallible lease publication is accounted
         -- for at admission, never by a stale observation made at preparation.
-        wrong = wrong + miss(shared.ticketacquire(held, native.pointer(before), 0ULL, 64ULL) == shared.TICKET_OK)
+        wrong = wrong + miss(
+            sharedbacking.ticketacquire(held, intrinsics.pointer(before), 0ULL, 64ULL) == sharedbacking.TICKET_OK
+        )
         wrong = wrong + miss(storage.bufferadmit(s, token, 0ULL, 1ULL, stats, MAXIMUM) == storage.OK)
         wrong = wrong + miss(s.block ~= before and s.writer == token and s.generation == token and stats.bytes == 64ULL)
-        native.store8(native.pointer(s.base), 0, 222ULL)
+        intrinsics.store8(intrinsics.pointer(s.base), 0, 222ULL)
         wrong = wrong + miss(storage.buffercommit(s, token, 0ULL, 1ULL, 1ULL) == storage.OK)
-        wrong = wrong + miss(native.word(native.load8(shared.bytes(native.pointer(before)), 0)) == 1ULL)
-        wrong = wrong + miss(shared.ticketrelease(status as pages.Scope*, held.ticket) == shared.RELEASED)
+        wrong = wrong + miss(
+            intrinsics.word(intrinsics.load8(sharedbacking.bytes(intrinsics.pointer(before)), 0)) == 1ULL
+        )
+        wrong = wrong + miss(
+            sharedbacking.ticketrelease(status as pagemappings.Scope*, held.ticket) == sharedbacking.RELEASED
+        )
         s.generation = MAXIMUM - 1ULL
         wrong = wrong + miss(storage.bufferprepare(s, 0ULL, 1ULL) == storage.OK and s.generation == MAXIMUM)
         wrong = wrong + miss(storage.bufferadmit(s, MAXIMUM, 0ULL, 1ULL, stats, MAXIMUM) == storage.OK)

@@ -1,4 +1,4 @@
-local cache = require("cache")
+import cache
 
 const PAGES = "home news home sport about news home blog sport home login news blog blog home about jobs news"
     .. " home sport login jobs home news terms blog home sport news about home login blog terms jobs home"

@@ -1,13 +1,14 @@
-local core = require("serde")
+import serde
 
 -- A deliberately small, versioned fixture format. Every field is framed,
 -- including unknown wire types: u16 number, u8 wire type, u32 byte count.
-export record Field is core.WireField
+export record Field is serde.WireField
     @readonly number: integer
     @readonly wire: integer
-    function diagnosticlabel(self): string
-        return "binary field"
-    end
+end
+
+function Field.diagnosticlabel(self): string
+    return "binary field"
 end
 
 export record Entry
@@ -52,38 +53,39 @@ export record Reader
     @private @readonly bytes: string
     @private position: integer
     @private count: integer
-    function next(self): Entry?
-        local bytes, position = self.bytes, self.position
-        if position > #bytes then
-            return nil
-        end
-        if #bytes - position + 1 < 7 then
-            error("truncated binary field header", 2)
-        end
-        self.count += 1
-        if self.count > 100000 then
-            error("binary field count exceeded", 2)
-        end
-        local number = bytes:byte(position) * 256 + bytes:byte(position + 1)
-        local wire = bytes:byte(position + 2)
-        local size: integer = 0
-        for index = position + 3, position + 6 do
-            size = size * 256 + bytes:byte(index)
-        end
-        if number == 0 then
-            error("binary field zero is reserved", 2)
-        end
-        if size > 16777216 then
-            error("binary field exceeds byte limit", 2)
-        end
-        position += 7
-        if position + size - 1 > #bytes then
-            error("truncated binary field value", 2)
-        end
-        self.position = position + size
+end
 
-        return Entry(field = Field(number = number, wire = wire), bytes = bytes:sub(position, position + size - 1))
+function Reader.next(self): Entry?
+    local bytes, position = self.bytes, self.position
+    if position > #bytes then
+        return nil
     end
+    if #bytes - position + 1 < 7 then
+        error("truncated binary field header", 2)
+    end
+    self.count += 1
+    if self.count > 100000 then
+        error("binary field count exceeded", 2)
+    end
+    local number = bytes:byte(position) * 256 + bytes:byte(position + 1)
+    local wire = bytes:byte(position + 2)
+    local size: integer = 0
+    for index = position + 3, position + 6 do
+        size = size * 256 + bytes:byte(index)
+    end
+    if number == 0 then
+        error("binary field zero is reserved", 2)
+    end
+    if size > 16777216 then
+        error("binary field exceeds byte limit", 2)
+    end
+    position += 7
+    if position + size - 1 > #bytes then
+        error("truncated binary field value", 2)
+    end
+    self.position = position + size
+
+    return Entry(field = Field(number = number, wire = wire), bytes = bytes:sub(position, position + size - 1))
 end
 
 export function reader(bytes: string): Reader
@@ -93,7 +95,7 @@ export function reader(bytes: string): Reader
     return Reader(bytes = bytes, position = 5, count = 0)
 end
 
-export function identity(field: core.WireField): Field
+export function identity(field: serde.WireField): Field
     if not (field is Field) then
         error("not a binary field identity", 2)
     end

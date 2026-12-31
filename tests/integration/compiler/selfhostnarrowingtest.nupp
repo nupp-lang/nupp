@@ -3,8 +3,8 @@
 -- what the CST and the token stream actually are could not be said without them.
 -- These are its narrowing: assignments, joins, booleans, type parameters and
 -- discriminants.
-local testAssert = require("assert")
-local {diagsOf} = require("tests.helpers.selfhostcheck")
+import assert
+import tests.helpers.selfhostcheck
 
 local M = {}
 
@@ -12,8 +12,10 @@ local M = {}
 -- checked. Applied first, it compared the target against the very value
 -- being written to it, and every field assignment passed.
 function M.assignmentIsCheckedBeforeItNarrows(): nil
-    testAssert.eq(
-        diagsOf(table.concat({"local record R", "    x: integer", "end", "local r = R(x = 1)", "r.x = \"no\"",}, "\n")),
+    assert.eq(
+        selfhostcheck.diagsOf(
+            table.concat({"local record R", "    x: integer", "end", "local r = R(x = 1)", "r.x = \"no\"",}, "\n")
+        ),
         "NUPP2001"
     )
 end
@@ -21,8 +23,8 @@ end
 -- Narrowing survives the join. A variable assigned in one branch and ruled
 -- out in the other is known afterwards to be neither nil nor unset.
 function M.narrowingSurvivesABranchJoin(): nil
-    testAssert.eq(
-        diagsOf(
+    assert.eq(
+        selfhostcheck.diagsOf(
             table.concat(
                 {
                     "local function f(m: {[string]: integer}, k: string): integer",
@@ -39,8 +41,8 @@ function M.narrowingSurvivesABranchJoin(): nil
         "",
         "the implicit else is a path like any other"
     )
-    testAssert.eq(
-        diagsOf(
+    assert.eq(
+        selfhostcheck.diagsOf(
             table.concat(
                 {
                     "local function g(m: {[string]: integer}, k: string): integer",
@@ -64,8 +66,8 @@ end
 -- A branch that leaves does not reach the join, which is what makes a
 -- guard clause narrow everything after it.
 function M.aBranchThatLeavesDoesNotJoin(): nil
-    testAssert.eq(
-        diagsOf(
+    assert.eq(
+        selfhostcheck.diagsOf(
             table.concat(
                 {
                     "local function f(m: {[string]: integer}, k: string): integer",
@@ -84,8 +86,8 @@ end
 -- The join only knows what every path knows. A key one arm is silent
 -- about could be anything there, so it stays at its declared type.
 function M.theJoinIsConservative(): nil
-    testAssert.eq(
-        diagsOf(
+    assert.eq(
+        selfhostcheck.diagsOf(
             table.concat(
                 {
                     "local function f(a: integer?, b: boolean): integer",
@@ -105,8 +107,8 @@ end
 -- true and false are types. A function that returns a result or false is
 -- a Lua idiom, and truth-testing one has to leave the result behind.
 function M.falseIsAType(): nil
-    testAssert.eq(
-        diagsOf(
+    assert.eq(
+        selfhostcheck.diagsOf(
             table.concat(
                 {
                     "local function find(s: string): integer | false",
@@ -132,8 +134,8 @@ end
 -- Falsy in Lua is nil or false and nothing else, so testing a boolean for
 -- truth leaves the one value it can still be.
 function M.truthNarrowsABoolean(): nil
-    testAssert.eq(
-        diagsOf(
+    assert.eq(
+        selfhostcheck.diagsOf(
             table.concat(
                 {
                     "local function f(x: boolean): true",
@@ -148,8 +150,8 @@ function M.truthNarrowsABoolean(): nil
         ),
         ""
     )
-    testAssert.eq(
-        diagsOf(
+    assert.eq(
+        selfhostcheck.diagsOf(
             table.concat(
                 {
                     "local function f(x: boolean): false",
@@ -170,8 +172,8 @@ end
 -- add() gives back what it was given, so a named CST field keeps its own
 -- type rather than widening to "node or token".
 function M.aGenericFunctionPreservesItsArgumentType(): nil
-    testAssert.eq(
-        diagsOf(
+    assert.eq(
+        selfhostcheck.diagsOf(
             table.concat(
                 {
                     "local record N",
@@ -194,8 +196,8 @@ end
 -- may quietly subtract it away: narrowing inside generic code has to leave
 -- it standing.
 function M.narrowingKeepsATypeParameter(): nil
-    testAssert.eq(
-        diagsOf(
+    assert.eq(
+        selfhostcheck.diagsOf(
             table.concat(
                 {
                     "local record N",
@@ -228,8 +230,8 @@ function M.anAliasedDiscriminantNarrowsTheOriginal(): nil
         },
         "\n"
     )
-    testAssert.eq(
-        diagsOf(
+    assert.eq(
+        selfhostcheck.diagsOf(
             decl .. "\n" .. table.concat(
                 {
                     "local function describe(n: Stat): string",
@@ -247,8 +249,8 @@ function M.anAliasedDiscriminantNarrowsTheOriginal(): nil
         "narrowed through the copy, both ways"
     )
     -- and the copy stops speaking for the value once either one moves
-    testAssert.eq(
-        diagsOf(
+    assert.eq(
+        selfhostcheck.diagsOf(
             decl .. "\n" .. table.concat(
                 {
                     "local function describe(n: Stat, other: Stat): string",
@@ -272,8 +274,8 @@ end
 -- value of a discriminated union. Numbers widen: a counter initialized to
 -- 1 is not a value of the type 1.
 function M.aNamedFieldKeepsAStringDiscriminant(): nil
-    testAssert.eq(
-        diagsOf(
+    assert.eq(
+        selfhostcheck.diagsOf(
             table.concat(
                 {
                     "local type Circle = {tag: \"circle\", r: number}",
@@ -287,8 +289,8 @@ function M.aNamedFieldKeepsAStringDiscriminant(): nil
         ),
         ""
     )
-    testAssert.eq(
-        diagsOf(
+    assert.eq(
+        selfhostcheck.diagsOf(
             table.concat(
                 {
                     "local rec: {n: integer} = {n = 1}",
@@ -308,8 +310,8 @@ end
 -- An elseif chain over a copied discriminant has to keep narrowing past
 -- the first arm: the narrowed copy still came from where it came from.
 function M.anAliasedDiscriminantNarrowsThroughAChain(): nil
-    testAssert.eq(
-        diagsOf(
+    assert.eq(
+        selfhostcheck.diagsOf(
             table.concat(
                 {
                     "local type A = {tag: \"a\", x: string}",
@@ -337,8 +339,8 @@ end
 -- knows the union of what each proves — and nothing about a reference
 -- only one side mentions.
 function M.orUnionsWhatBothSidesProve(): nil
-    testAssert.eq(
-        diagsOf(
+    assert.eq(
+        selfhostcheck.diagsOf(
             table.concat(
                 {
                     "local type A = {tag: \"a\", both: string}",

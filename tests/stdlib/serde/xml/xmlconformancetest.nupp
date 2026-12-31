@@ -6,9 +6,9 @@
 -- its reason. A case the manifest does not classify fails. The suite is
 -- data fetched by `scripts/toolchain xmlts`, pinned by digest, and found
 -- through NUPP_XMLTS.
+import tests.stdlib.serde.xml.canonical
+import serde.json
 
-local canonical = require("tests.stdlib.serde.xml.canonical")
-local json = require("serde.json")
 local test = require("assert")
 local M = {}
 

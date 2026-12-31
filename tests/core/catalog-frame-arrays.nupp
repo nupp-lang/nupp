@@ -1,4 +1,4 @@
-const hostcalls = require("nupp.runtime.hostcalls")
+import nupp.runtime.hostcalls
 
 local function read(key: any): any
     local left: any = 17

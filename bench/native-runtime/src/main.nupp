@@ -1,6 +1,7 @@
-const http = require("io.http")
-const net = require("io.net")
-const time = require("coroutine")
+import io.http
+import io.net
+
+const coroutine = require("coroutine")
 const uri = io
 
 const SAMPLES = 9
@@ -225,7 +226,7 @@ local function httpSlowReader(port: integer): nil
     local request = http.Request(url = assert(uri.URI.of(("http://127.0.0.1:%d/slow-reader"):format(port))))
     local response = assert(client:send(request))
     print("READY http-slow-reader")
-    time.sleep(30000)
+    coroutine.sleep(30000)
     response:close()
     client:close()
 end

@@ -1,14 +1,13 @@
 -- Bodies put in place of calls (nupp.compiler.backend.inline): the function
 -- answers what it did and leaves the same bytes, run by the machine form's
 -- interpreter (nupp.compiler.backend.oracle), and both allocators take it.
-
-const allocate = require("nupp.compiler.backend.allocate")
-const arm64 = require("nupp.compiler.backend.arm64.target")
-const inline = require("nupp.compiler.backend.inline")
-const ir = require("nupp.compiler.backend.ir")
-const oracle = require("nupp.compiler.backend.oracle")
-const reader = require("nupp.compiler.backend.reader")
-const x64 = require("nupp.compiler.backend.x64.select")
+import nupp.compiler.backend.allocate
+import nupp.compiler.backend.inline
+import nupp.compiler.backend.ir
+import nupp.compiler.backend.oracle
+import nupp.compiler.backend.reader
+import nupp.compiler.backend.arm64.target
+import nupp.compiler.backend.x64.select
 
 const MEMORY_BYTES = 4096
 const STACK_BYTES = 256
@@ -94,9 +93,9 @@ local function compared(source: string, given: {{integer}}): ir.Function
         assert(expected == actual, source .. "\nexpected " .. expected .. "\nactual " .. actual)
     end
     for _, systemV in ipairs({true, false}) do
-        assert(#x64.run(inline.run(f, lookupOf(program, f.name)), systemV).bytes > 0)
+        assert(#select.run(inline.run(f, lookupOf(program, f.name)), systemV).bytes > 0)
     end
-    allocate.run(inline.run(f, lookupOf(program, f.name)), arm64.allocator())
+    allocate.run(inline.run(f, lookupOf(program, f.name)), target.allocator())
 
     return out
 end

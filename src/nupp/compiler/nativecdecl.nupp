@@ -1,5 +1,4 @@
 @!internal
+import nupp.compiler.corecdecl
 
-const service = require("nupp.compiler.corecdecl")
-
-export const request = service.request
+export const request = corecdecl.request

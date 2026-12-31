@@ -1,4 +1,4 @@
-local cli = require("io.cli")
+import io.cli
 
 @derive(cli.arguments)
 local record Conflicting

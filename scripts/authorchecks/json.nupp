@@ -1,0 +1,139 @@
+-- A JSON reader for command reports: objects, arrays, strings, numbers and
+-- the three literals. Strict, so a malformed report is an error rather than a
+-- silently short answer. `\u` escapes past ASCII read as `?`; nothing here
+-- compares them.
+
+--- What a JSON `null` decodes to: one table, compared by identity.
+export const null: {[string]: boolean} = {null = true}
+
+const SIMPLE: {
+    [string]: string
+} = {["\""] = "\"", ["\\"] = "\\", ["/"] = "/", b = "\b", f = "\f", n = "\n", r = "\r", t = "\t"}
+
+--- The value JSON `text` holds: an object or an array as a table, a string,
+--- a number, a boolean, or `null`.
+---
+--- @raises string when `text` is not one JSON value, naming the byte
+export function decode(text: string): any
+    local position = 1
+
+    local function fail(what: string): never
+        error(("%s at byte %d"):format(what, position), 0)
+    end
+
+    local function skip(): nil
+        local _, last = text:find("^[ \t\r\n]*", position)
+        position = (last or position - 1) + 1
+    end
+
+    local function str(): string
+        position = position + 1
+        local out: {string} = {}
+        while true do
+            local c = text:sub(position, position)
+            if c == "" then
+                fail("unterminated string")
+            elseif c == "\"" then
+                position = position + 1
+                return table.concat(out)
+            elseif c == "\\" then
+                local e = text:sub(position + 1, position + 1)
+                local simple = SIMPLE[e]
+                if simple then
+                    out[#out + 1] = simple
+                    position = position + 2
+                elseif e == "u" then
+                    local code = tonumber(text:sub(position + 2, position + 5), 16) or fail("bad escape")
+                    out[#out + 1] = code < 128 and string.char(code) or "?"
+                    position = position + 6
+                else
+                    fail("bad escape")
+                end
+            else
+                out[#out + 1] = c
+                position = position + 1
+            end
+        end
+    end
+
+    local function value(): any
+        skip()
+        local c = text:sub(position, position)
+        if c == "{" then
+            position = position + 1
+            local out: {[string]: any} = {}
+            skip()
+            if text:sub(position, position) == "}" then
+                position = position + 1
+                return out
+            end
+            while true do
+                skip()
+                if text:sub(position, position) ~= "\"" then
+                    fail("expected a key")
+                end
+                local key = str()
+                skip()
+                if text:sub(position, position) ~= ":" then
+                    fail("expected ':'")
+                end
+                position = position + 1
+                out[key] = value()
+                skip()
+                local d = text:sub(position, position)
+                position = position + 1
+                if d == "}" then
+                    return out
+                elseif d ~= "," then
+                    fail("expected ',' or '}'")
+                end
+            end
+        elseif c == "[" then
+            position = position + 1
+            local out: {any} = {}
+            skip()
+            if text:sub(position, position) == "]" then
+                position = position + 1
+                return out
+            end
+            while true do
+                out[#out + 1] = value()
+                skip()
+                local d = text:sub(position, position)
+                position = position + 1
+                if d == "]" then
+                    return out
+                elseif d ~= "," then
+                    fail("expected ',' or ']'")
+                end
+            end
+        elseif c == "\"" then
+            return str()
+        end
+        if text:sub(position, position + 3) == "true" then
+            position = position + 4
+            return true
+        elseif text:sub(position, position + 4) == "false" then
+            position = position + 5
+            return false
+        elseif text:sub(position, position + 3) == "null" then
+            position = position + 4
+            return null
+        end
+        local number = text:match("^-?%d+%.?%d*[eE]?[-+]?%d*", position)
+        if not number or number == "" then
+            fail("unexpected input")
+        end
+        position = position + #number
+
+        return tonumber(number)
+    end
+
+    local result = value()
+    skip()
+    if position <= #text then
+        fail("trailing input")
+    end
+
+    return result
+end

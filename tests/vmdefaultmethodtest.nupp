@@ -1,6 +1,7 @@
 -- Interface defaults and record methods that read the running program's
 -- globals reclaim their closure temporaries.
-local test = require("assert")
+import assert
+
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 local parser: any = loader("nupp.compiler.syntax.parser")
@@ -14,10 +15,10 @@ local M = {}
 local function verify(kind: string, value: any): nil
     for index = 1, METHODS do
         local label, integral, fractional, marker = value["value" .. index](value)
-        test.eq(label, "after")
-        test.eq(integral, 11 + index)
-        test.eq(fractional, 2.5 + index)
-        test.eq(marker, kind .. " environment")
+        assert.eq(label, "after")
+        assert.eq(integral, 11 + index)
+        assert.eq(fractional, 2.5 + index)
+        assert.eq(marker, kind .. " environment")
     end
 end
 
@@ -49,9 +50,9 @@ local function execute(kind: string): nil
     local name = "vmdefaultmethodtest." .. kind
     local path = ROOT .. "/tests/" .. name .. ".nupp"
     local result: any = parser.parse(source(kind), path)
-    test.eq(#result.errors, 0, result.errors[1] and result.errors[1].message)
+    assert.eq(#result.errors, 0, result.errors[1] and result.errors[1].message)
     local diagnostics: any = checker.check(result, path, environment.new(ROOT), {moduleName = name, strict = false})
-    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
+    assert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     -- The core loads a fragment's chunk in the running program's globals,
     -- so the marker is one of those while its methods run.
     local globals: any = _G
@@ -61,7 +62,7 @@ local function execute(kind: string): nil
         verify(kind, program.run(result, name, path))
     end)
     legacy.rawset(globals, "marker", previous)
-    test.truthy(ok, tostring(problem))
+    assert.truthy(ok, tostring(problem))
 end
 
 function M.environmentAwareInterfaceDefaultsReclaimClosureTemporaries(): nil

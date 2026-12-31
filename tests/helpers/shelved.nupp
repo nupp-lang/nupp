@@ -13,6 +13,18 @@ export interface Shelved
     width: function(): integer
 end
 
+--- Something with a name, as a bound another module's record meets by its fields.
+export interface Named
+    --- The name.
+    @readonly name: string
+end
+
+--- Holds things with names.
+export interface Rack<T is Named>
+    --- The thing at the front.
+    first: function(self): T
+end
+
 local QUOTE = "'"
 
 @default

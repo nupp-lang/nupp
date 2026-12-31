@@ -22831,73 +22831,12 @@ function clientForUri(uri) {
   const folder = vscode.workspace.getWorkspaceFolder(uri);
   return folder && clients.get(folder.uri.toString());
 }
-function clientForDocument(document) {
-  return clientForUri(originOf(document.uri));
-}
 function originOf(uri) {
   if (uri.scheme !== GENERATED_SCHEME) {
     return uri;
   }
   const source = new URLSearchParams(uri.query).get("source");
   return source ? vscode.Uri.parse(source) : uri;
-}
-async function migrateAnnotatedLua(target) {
-  const editor = vscode.window.activeTextEditor;
-  const document = target && target.uri ? await vscode.workspace.openTextDocument(target.uri) : editor && editor.document;
-  if (!document || document.uri.scheme !== "file" || !document.uri.fsPath.endsWith(".lua")) {
-    void vscode.window.showInformationMessage("Open an annotated .lua file to migrate it to Nupp.");
-    return;
-  }
-  const running = clientForDocument(document);
-  if (!running) {
-    void vscode.window.showErrorMessage("No Nupp migration service is running for this file.");
-    return;
-  }
-  const dialect = vscode.workspace.getConfiguration("nupp", document.uri).get("luaMigrationDialect", "auto");
-  let plan;
-  try {
-    plan = await running.client.sendRequest("nupp/migrate", {
-      textDocument: { uri: document.uri.toString() },
-      text: document.getText(),
-      dialect
-    });
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    void vscode.window.showErrorMessage(`Annotated Lua migration failed: ${detail}`);
-    return;
-  }
-  if (!plan || !plan.ok) {
-    void vscode.window.showErrorMessage(
-      `Annotated Lua migration failed: ${plan?.error || "no migration plan was returned"}`
-    );
-    return;
-  }
-  const destination = vscode.Uri.parse(plan.destinationUri);
-  try {
-    await vscode.workspace.fs.stat(destination);
-    void vscode.window.showErrorMessage(`Migration destination already exists: ${destination.fsPath}`);
-    return;
-  } catch {
-  }
-  const warningCount = (plan.warnings || []).length;
-  const confirm = await vscode.window.showWarningMessage(
-    `Create ${path.basename(destination.fsPath)} and remove ${path.basename(document.uri.fsPath)}` + (warningCount ? ` (${warningCount} recoverable warning${warningCount === 1 ? "" : "s"})?` : "?"),
-    { modal: true },
-    "Migrate"
-  );
-  if (confirm !== "Migrate") {
-    return;
-  }
-  const edit = new vscode.WorkspaceEdit();
-  edit.createFile(destination, { ignoreIfExists: false, overwrite: false });
-  edit.insert(destination, new vscode.Position(0, 0), plan.text);
-  edit.deleteFile(document.uri, { ignoreIfNotExists: false, recursive: false });
-  if (!await vscode.workspace.applyEdit(edit)) {
-    void vscode.window.showErrorMessage("VS Code could not apply the annotated Lua migration.");
-    return;
-  }
-  const migrated = await vscode.workspace.openTextDocument(destination);
-  await vscode.window.showTextDocument(migrated);
 }
 var ARTIFACT_LABELS = { bytecode: "Bytecode", image: "VM image" };
 function generatedUri(sourceUri, kind) {
@@ -23544,7 +23483,6 @@ function registerCommands(context, commands) {
 async function activate(context) {
   generatedEvents = new vscode.EventEmitter();
   registerCommands(context, [
-    ["nupp.migrateAnnotatedLua", migrateAnnotatedLua],
     ["nupp.inspectCompiledFunction", inspectCompiledFunction],
     ["nupp.restartLanguageServer", async () => {
       await restartClients(context);
@@ -23592,27 +23530,6 @@ async function activate(context) {
         }
       }
     }),
-    vscode.languages.registerCodeActionsProvider(
-      { language: "lua", scheme: "file" },
-      {
-        provideCodeActions(document) {
-          if (!document.uri.fsPath.endsWith(".lua")) {
-            return [];
-          }
-          const action = new vscode.CodeAction(
-            "Migrate annotated Lua to Nupp",
-            vscode.CodeActionKind.RefactorRewrite
-          );
-          action.command = {
-            command: "nupp.migrateAnnotatedLua",
-            title: action.title,
-            arguments: [{ uri: document.uri }]
-          };
-          return [action];
-        }
-      },
-      { providedCodeActionKinds: [vscode.CodeActionKind.RefactorRewrite] }
-    ),
     vscode.workspace.onDidChangeWorkspaceFolders(async (event) => {
       await Promise.allSettled(event.removed.map(stopClient));
       await Promise.all(event.added.map((folder) => startClient(context, folder)));

@@ -1,7 +1,6 @@
 -- The W3C XML Conformance Test Suite's cases and James Clark's canonical
 -- form, for xmlconformancetest and the script that classified the manifest.
-
-local xml = require("serde.xml")
+import serde.xml
 
 export record Case
     id: string

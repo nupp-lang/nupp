@@ -4,15 +4,14 @@ from the checkout NUPP_COMPILER_ROOT names, built by Nupp's own backends
 (nupp.core.ownedruntime): the assembler text and the header scripts/core-bridge
 links it by. `--ready` answers whether this compiler has the command.
 ]]
-
-local fs = require("nupp.compiler.fs")
-local codec = require("nupp.compiler.project.nativeplaincodec")
-local ownedruntime = require("nupp.core.ownedruntime")
-local transport = require("nupp.core.transportbundle")
+import nupp.compiler.fs
+import nupp.core.ownedruntime
+import nupp.compiler.project.nativeplaincodec
+import nupp.core.transportbundle
 
 local function publishFacts(path: string, facts: any): nil
     local pending = path .. ".tmp"
-    assert(fs.writeFile(pending, codec.encode(facts, true)))
+    assert(fs.writeFile(pending, nativeplaincodec.encode(facts, true)))
     assert(os.rename(pending, path))
 end
 
@@ -45,7 +44,7 @@ export function main(argv: {string}): integer
         assert(fs.writeFile(fs.join(output, "runtime-layout.h"), header))
         if bootstrap then
             local legacy = assert(fs.readFile(bootstrap))
-            assert(fs.writeFile(fs.join(output, "compiler.catalog.bundle"), transport.promoteBootstrap(legacy)))
+            assert(fs.writeFile(fs.join(output, "compiler.catalog.bundle"), transportbundle.promoteBootstrap(legacy)))
         end
         io.stderr:write(("nupp: selected %d runtime functions\n"):format(count))
     end)

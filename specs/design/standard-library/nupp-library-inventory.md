@@ -534,7 +534,7 @@ the methods on its exported types.
 | `serde.xml.Reader` | Keep | `text` |  |
 | `serde.xml.ReaderOptions` | Keep |  | `comments`, `encoding`, `maxdepth`, `maxtokenbytes`, `namespaces`, `pis`, `strict` |
 | `serde.xml.Writer` | Keep | `attribute`, `cdata`, `closeStart`, `comment`, `element`, `finish`, `finishelement`, `flush`, `pi`, `put`, `ready`, `start`, `text` |  |
-| `serde.yaml` | Keep | `asarray`, `asobject`, `decode`, `decodeall`, `decodevalue`, `encode`, `encodevalue`, `isarray` | `DecodeOptions`, `NULL` |
+| `serde.yaml` | Keep | `decode`, `decodeall`, `decodevalue`, `encode`, `encodevalue` | `DecodeOptions` |
 | `serde.yaml.DecodeOptions` | Keep |  | `maxbytes`, `maxdepth`, `maxnodes` |
 
 ## Database
@@ -675,9 +675,8 @@ locations and stack traces, use `debug.getinfo` and `debug.traceback`.
 Use `debug.bench` to measure a Nupp workload. Trace controls have no
 Nupp equivalent.
 
-The [span trace](../../../bench/span-range-lowering/trace.lua) and
-[traversal benchmark](../../../bench/serde-spike/traversal/benchmark.lua)
-inspect LuaJIT itself and still run under that host. Compiler tools that
+The span trace and traversal benchmark that inspected LuaJIT itself are
+removed. Compiler tools that
 identify a legacy host, select library paths, key test builds or limit
 template execution probe the host privately. The toolchain still installs
 LuaJIT's own modules for external scripts.
@@ -696,13 +695,13 @@ ownership and `defer` cover errors, cancellation and abandonment.
 | --- | --- | --- |
 | `load`, `loadstring`, `loadfile`, `dofile` | The [CLI](../../../src/nupp/tools/cli/run.nupp), [manifest reader](../../../src/nupp/tools/build/manifest.nupp), [templates](../../../src/nupp/tools/template.nupp) and [test runner](../../../src/nupp/tools/cli/testrunner.nupp) evaluate code. The [project reader](../../../src/nupp/compiler/project/header.nupp) also evaluates literals. | Parse literals directly. Use checked units for source once available. Preserve manifest restrictions, the pinned seed and private loading of verified images. |
 | `_G`, `_VERSION`, mutable `package` fields | The [instance loader](../../../src/nupp/runtime/luaload.nupp) aliases `package.loaded`. [Worker startup](../../../src/nupp/runtime/provider/coreworkers.nupp) looks up modules. [Version reporting](../../../src/nupp/tools/version.nupp) and [test caching](../../../src/nupp/tools/test/cache.nupp) inspect the host. | Give each instance a private registry. Preserve cycles and initialization order. Pass host metadata and search paths explicitly. |
-| Global `unpack` | The [legacy loader](../../../src/nupp/compiler/runtime/init.nupp), [CLI](../../../src/nupp/tools/cli/run.nupp) and [browser workers](../../../src/nupp/runtime/browser/workers.nupp) can run on hosts without `table.unpack`. | Use `table.unpack` for checked calls, including tuple slices. Keep a fallback inside adapters that still need it. |
-| `require("bit")` | The project must supply this module. The [private implementation](../../../src/nupp/runtime/bitops.nupp) still serves constant evaluation and library fallbacks. The [dispatch](../../../bench/switch-dispatch.lua) and [span](../../../bench/span-range-lowering/trace.lua) benchmarks use LuaJIT's module under that interpreter. | Use [integer operators and fixed-width math](../../../docs/learn/projects/portability/libraries.md) for integer inputs. Round fractional inputs to the nearest even integer on ties before wrapping. |
-| `ffi` | [Native storage](../../../src/nupp/runtime/provider/nativestorage.nupp) allocates and copies buffers. [Packaged views](../../../tests/core/nupp/core/catalogsharedbytes.nupp) use the compiler's [scalar type witnesses](../../../src/nupp/compiler/vm/scalartypeof.nupp). | Use checked C bindings and typed views. Keep alignment and allocator selection. The external Lua host uses `metatype` in [the benchmark](../../../bench/reification.lua). The checked interface also drops unused `typeinfo` and `offsetof`. |
+| Global `unpack` | The [CLI](../../../src/nupp/tools/cli/run.nupp) and [browser workers](../../../src/nupp/runtime/browser/workers.nupp) can run on hosts without `table.unpack`. | Use `table.unpack` for checked calls, including tuple slices. Keep a fallback inside adapters that still need it. |
+| `require("bit")` | The project must supply this module. The [private implementation](../../../src/nupp/runtime/bitops.nupp) still serves constant evaluation and library fallbacks. | Use [integer operators and fixed-width math](../../../docs/learn/projects/portability/libraries.md) for integer inputs. Round fractional inputs to the nearest even integer on ties before wrapping. |
+| `ffi` | [Native storage](../../../src/nupp/runtime/provider/nativestorage.nupp) allocates and copies buffers. [Packaged views](../../../tests/core/nupp/core/catalogsharedbytes.nupp) use the compiler's [scalar type witnesses](../../../src/nupp/compiler/vm/scalartypeof.nupp). | Use checked C bindings and typed views. Keep alignment and allocator selection. The checked interface also drops unused `typeinfo` and `offsetof`. |
 | Collector controls and finalizers | [Benchmarks](../../../src/debug/bench.nupp) pause collection. [Guest tests](../../../tests/core/catalog-gc-options.nupp) cover modes and parameters. | Keep byte counts. Remove collection requests, tuning and modes. Use owned resources for cleanup. |
 
 Scripts executed by a separate Lua host, including the
-[CI coverage check](../../../.github/scripts/validate-ci-coverage.lua),
+[CI coverage check](../../../.github/scripts/validate-ci-coverage.nupp),
 can still load Lua files. The [provider test double](../../../tests/helpers/providerstate.nupp)
 can still supply an environment to its host interpreter.
 

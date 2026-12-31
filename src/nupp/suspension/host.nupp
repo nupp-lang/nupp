@@ -25,7 +25,7 @@ leaves scope or is dropped.
 
 A *driver* stands in front of a host rather than being one: a task scope opened
 in a frame installs one so the frame's own waits keep its children running.
-`installDriver` says so, `delegatedPark` and `delegatedCanPark` capture the
+`installdriver` says so, `delegatedpark` and `delegatedcanpark` capture the
 handler it displaces so what it cannot satisfy goes outward, `derive` builds the
 wait to hand there, and the turn budget bounds how long it may run before it owes
 its host a turn.
@@ -33,49 +33,48 @@ its host a turn.
 See [suspension.md](docs/learn/runtime/concurrency/suspension.md) for the handler
 contract and a worked frame handler.
 ]]
-
-local contract = require("nupp.suspension.contracts")
-local selected = require("nupp.suspension.selected")
+import nupp.suspension.selected
+import nupp.suspension.contracts
 
 local provider = selected.provider
 
 --- What a host installs to answer suspensions.
-export type Handler = contract.Handler
+export type Handler = contracts.Handler
 
 --- What a park exposes to the handler driving it.
-export type Waiting = contract.Waiting
+export type Waiting = contracts.Waiting
 
 --- An installed handler, and the obligation to put back what it displaced.
-export type Installed = contract.Installed
+export type Installed = contracts.Installed
 
-export const Handler = contract.Handler
-export const Waiting = contract.Waiting
-export const Installed = contract.Installed
+export const Handler = contracts.Handler
+export const Waiting = contracts.Waiting
+export const Installed = contracts.Installed
 
 --- Installs a handler for suspensions performed on this coroutine.
-export const install = provider.install
+export const install: contracts.Provider.["install"] = provider.install
 
 --- Installs a driver's handler, which stands in front of a host rather than being one.
-export const installDriver = provider.installdriver
+export const installdriver: contracts.Provider.["installdriver"] = provider.installdriver
 
 --- Creates a coroutine that inherits the handler installed where it was created.
 export const create = provider.create
 
 --- Captures the barrier in force here, for a driver about to displace it.
-export const delegatedCanPark = provider.delegatedcanpark
+export const delegatedcanpark: contracts.Provider.["delegatedcanpark"] = provider.delegatedcanpark
 
 --- Captures how a wait is parked here, for a driver about to displace it.
-export const delegatedPark = provider.delegatedpark
+export const delegatedpark: contracts.Provider.["delegatedpark"] = provider.delegatedpark
 
 --- Builds a wait that settles when the one a driver was handed does, or when the
 --- driver's own work becomes runnable.
-export const derive = provider.derive
+export const derive: contracts.Provider.["derive"] = provider.derive
 
 --- Whether the aggregate here may spend another activation before it owes a turn.
-export const turnAvailable = selected.turnAvailable
+export const turnavailable: selected.TurnAvailable = selected.turnAvailable
 
 --- Records one coroutine activation against the current turn.
-export const consumeTurn = selected.consumeTurn
+export const consumeturn: selected.ConsumeTurn = selected.consumeTurn
 
 --- Parks until the host has had its turn.
-export const deferTurn = selected.deferTurn
+export const deferturn: selected.DeferTurn = selected.deferTurn

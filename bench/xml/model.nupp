@@ -7,8 +7,7 @@ same elements smithy-java does. Timestamps are epoch seconds in `number`
 fields mapped as date-times, and blobs are byte strings mapped as base64.
 The upstream model is described in bench/xml/smithy/README.md.
 ]]
-
-const xml = require("serde.xml")
+import serde.xml
 
 export record MessageData
     Code: string?

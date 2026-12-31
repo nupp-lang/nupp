@@ -41,12 +41,14 @@ ok, problem = pcall(sum, 9223372036854775807LL, 0, 1)
 assert(not ok and tostring(problem):find("integer overflow", 1, true) ~= nil, "sum overflow")
 local observed = 0
 local record Alternate
-    function __mul(self, b: integer): integer
-        observed = observed + 1
-
-        return b + 22
-    end
 end
+
+function Alternate.__mul(self, b: integer): integer
+    observed = observed + 1
+
+    return b + 22
+end
+
 local alternate = Alternate()
 
 local function dynamic(opaque: function(): any): integer

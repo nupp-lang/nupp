@@ -12,10 +12,9 @@ yet put every one there, and today's interpreter puts none there, so a program t
 relied on `@nogc` now would be told something untrue. Until both do, only the
 compiler's own tests can write it (`allow`).
 ]]
-
-local state = require("nupp.compiler.check.state")
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
-local T = require("nupp.compiler.types")
+import nupp.compiler.check.state
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.types
 
 --- What the checker asks of this pass.
 export type Ops = {
@@ -42,16 +41,16 @@ end
 
 --- The same member without the promise: a declaration's own method answers for it by
 --- its body.
-export function withoutPromise(t: T.Type): T.Type
-    if t.tag == "func" and (t as T.Func).noGc then
-        return T.funcWith(t as T.Func, {noGc = false})
+export function withoutPromise(t: types.Type): types.Type
+    if t.tag == "func" and (t as types.Func).noGc then
+        return types.funcWith(t as types.Func, {noGc = false})
     elseif t.tag == "intersection" then
-        local members: {T.Type} = {}
+        local members: {types.Type} = {}
         for index, member in ipairs(t.members) do
             members[index] = withoutPromise(member)
         end
 
-        return T.intersection(members)
+        return types.intersection(members)
     end
 
     return t

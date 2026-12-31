@@ -340,9 +340,8 @@ dependencies = {
 }
 ```
 
-Each kind has its own keys: see [C dependencies](#c-dependencies),
-[rock dependencies](#rock-dependencies), and
-[type dependencies](#type-dependencies). Dependency acquisition and usage are
+Each kind has its own keys: see [C dependencies](#c-dependencies).
+Dependency acquisition and usage are
 separate: target dependencies ship with the target, `compileDependencies` are visible
 only while compiling, and a dependency selected by `generators.*.using` is a host
 tool. See [code generators](code-generators.md) for build-time generation.
@@ -390,8 +389,7 @@ nupp: build.targets.site has no key "custmCss"; did you mean "customCss"?
 
 The sets cover the top level, the build section, every target, a docs target's
 pages, `test`, `tasks`, `selfHost`, `fmt`, and each dependency. A dependency is checked against the
-keys its own kind reads, since what a C build takes and what a rock takes have
-almost nothing in common. Keys beginning with `_` are the build's own, folded
+keys its own kind reads. Keys beginning with `_` are the build's own, folded
 in from a command's options; a manifest has no reason to write one.
 
 ## Listing targets
@@ -508,7 +506,7 @@ The keys the target itself reads:
 | `pages` | Handwritten pages: a `glob` over a tree, a `directory`, or one `source` at one `path` |
 | `diagnostics` | The generated diagnostic index, and the page it is appended to |
 | `stdlib` | The combined API reference and builtin declarations |
-| `dependencies` | Rocks to install before rendering |
+| `dependencies` | Dependencies to build before rendering |
 
 The appended `customCss` overrides the documented `--nuppdoc-*` custom
 properties without changing other documentation targets. A page entry also
@@ -698,37 +696,6 @@ script is as quiet as it has always been. `--progress=always` reports anyway,
 `-q` reports nothing, and `NUPP_PROGRESS` says the same thing with `always`,
 `never` or `auto` for the builds nothing passes a flag to. `nupp build --json` carries the same
 numbers in a `timing` object rather than writing a report.
-
-## Type dependencies
-
-`kind = "types"` supplies checker-only declarations. A type dependency is
-ambient for the whole project, rather than named by a build target: Nupp reads
-it while checking, but never executes it, adds it to `package.path`, or copies
-it to the output.
-
-```lua
-host_api = {
-   kind = "types",
-   format = "luacats",
-   source = {
-      git = "https://example.com/host-api.git",
-      rev = "<full commit id>",
-   },
-   path = "library",
-}
-```
-
-The first supported format is `luacats`. Its Lua files are parsed as annotated
-declarations, so a definition of a global becomes available to Nupp source
-without a local adapter. The Git revision is mandatory and must be
-a full commit id. Nupp caches the checkout under `.nupp/deps/<name>`, and
-`nupp check`, `nupp build` and the language server all resolve the pinned
-revision before checking, so an editor and a build agree about what the project
-declares.
-
-Future type providers use the same `kind = "types"` lifecycle and choose their
-reader through `format`, so a Teal importer does not need a separate dependency
-system.
 
 ## C dependencies
 
@@ -920,108 +887,6 @@ target may consume it. See [Calling C
 safely](../runtime/c-interop/index.md#header-only-functions) for a complete header,
 bridge emission, inspection output, ownership refinements, and the
 supported boundary.
-
-## Rock dependencies
-
-`kind = "luarocks"` installs a Lua library with LuaRocks. Nothing is built and
-nothing is generated: what the provider produces is a populated tree and the
-two search-path entries that reach it.
-
-```lua
-dependencies = {
-   -- From the LuaRocks server, at the version named here.
-   penlight = {
-      kind = "luarocks",
-      version = "1.14.0-3"
-   },
-   -- From a rockspec in the project, for a library upstream does not publish.
-   mylib = {
-      kind = "luarocks",
-      rockspec = "rocks/mylib-1.0-1.rockspec"
-   },
-   -- From sources that ship with the project: `luarocks make`, no fetch.
-   tinyrock = {
-      kind = "luarocks",
-      rock = "tinyrock",
-      path = "vendor/tinyrock",
-      rockspec = "vendor/tinyrock/tinyrock-1.0-1.rockspec"
-   }
-}
-```
-
-A rock must be pinned by one of those three, a `version`, a `rockspec`, or a
-`path`, and a manifest that pins none of them is refused before any build work
-starts. Naming both a `version` and a `rockspec` that declares a different one
-is refused too. A rock does not list `dependencies` of its own: LuaRocks
-resolves what a rock needs, which is the reason to use it.
-
-A `version` pins a name, and the server decides which bytes it stands for. A
-rockspec in the project pins the bytes: when its `source` names an archive by
-URL and gives its `md5`, LuaRocks refuses an archive with another digest before
-unpacking it, and the rockspec itself is pinned by the commit that carries it.
-
-`rockDependencies = false` passes `--deps-mode=none` when an upstream rockspec's
-dependency list is deliberately unsuitable. The target must name separately
-pinned rock dependencies before that rock; Nupp does not infer or replace what
-was disabled. This is an escape hatch for taking ownership of a dependency
-boundary, not an unpinned-install mode.
-
-| Field | Meaning |
-| --- | --- |
-| `rock` | The rock's name, when it differs from the dependency's |
-| `version` | The exact version to install |
-| `rockspec` | A rockspec in the project to install from |
-| `path` | A directory to build in place with `luarocks make` |
-| `bundle` | Globs naming the modules a binary carries |
-| `tree` | Where to install, `.rocks` by default |
-| `luaVersion` | The tree's Lua version, `5.1` by default |
-| `luaDir` | Where the Lua headers and libraries live |
-| `server` | An additional rocks server to fetch from |
-| `luarocks` | The LuaRocks executable, `NUPP_LUAROCKS` or `luarocks` by default |
-| `rockDependencies` | `false` installs the rock without its declared dependencies |
-
-Rocks install into the project's `.rocks` directory. `luaVersion` configures
-LuaRocks. Use `luaDir` or `NUPP_LUA_DIR` to locate the interpreter's headers
-and libraries.
-
-What a Nupp program uses from a rock is its Lua modules, which are compiled
-with the program. The VM has no Lua C API, so a rock's C modules do not load in
-it.
-
-A pinned rock already installed at the version asked for is left alone, so a
-warm build reaches for nothing. A rock built from `path` is remade whenever its
-sources change, which is what the fingerprint is for.
-
-`nupp test` puts the tested target's trees on `LUA_PATH` and `LUA_CPATH` for
-the test command, ahead of what is already there and without replacing it, and
-`nupp task` does the same for a task that names a build target.
-
-An installed rock may also carry typed module declarations in its versioned
-`nupp/` directory, which the checker reads as it reads a project's own.
-
-### Carrying a rock into a binary
-
-The `bundle` field selects modules to include in the program. Its globs
-match paths in the installed rock tree.
-
-```lua
-penlight = {
-   kind = "luarocks",
-   version = "1.14.0-3",
-   bundle = { "pl/**.lua" }
-}
-```
-
-Each selected file is carried under the name `require` would have found it by
-in the tree, so `pl/stringx.lua` becomes `pl.stringx`, and a `foo/init.lua`
-becomes `foo`. The same `require` therefore resolves in a checkout and in a
-packaged program. A project module of the same name stays the one the program
-runs.
-
-Named rather than swept, because a rock tree also holds test scripts,
-command-line programs and documentation that nothing will ever ask for. A rock
-with no `bundle` is installed and not carried, which is the right answer for
-anything only the build itself uses.
 
 ## Self-hosting
 

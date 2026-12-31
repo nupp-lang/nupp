@@ -8,16 +8,15 @@ interpreted. `Refusals`
 counts them and holds which rule each broke, so that one refused is not taken for
 one that is slow.
 ]]
-
-const boundscheck = require("nupp.core.optimize.boundscheck")
-const construct = require("nupp.core.optimize.construct")
-const liveness = require("nupp.core.optimize.liveness")
-const passes = require("nupp.core.optimize.passes")
-const phases = require("nupp.core.optimize.phases")
-const safepoints = require("nupp.core.optimize.safepoints")
-const {type Phases} = require("nupp.core.optimize.phases")
-const {type Maps} = require("nupp.core.optimize.safepoints")
-const {type Builders, type Flow, type Inlined, type Instruction, type Result} = require("nupp.core.optimize.construct")
+import nupp.core.optimize.boundscheck
+import nupp.core.optimize.construct
+import nupp.core.optimize.liveness
+import nupp.core.optimize.passes
+import nupp.core.optimize.phases
+import nupp.core.optimize.safepoints
+import nupp.core.optimize.phases.{Phases}
+import nupp.core.optimize.safepoints.{Maps}
+import nupp.core.optimize.construct.{Builders, Flow, Inlined, Instruction, Result}
 
 --- A function that has no code: its name, the step that refused it and
 --- what that step raised.

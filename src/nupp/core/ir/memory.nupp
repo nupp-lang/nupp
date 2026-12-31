@@ -6,9 +6,9 @@ which of the two it has. A word's lowest byte is first, as on every host Nupp ha
 The bytes can't change, and `Memory` keeps what they are in for as long as anything can read
 them: every module, function and frame made of them has it.
 ]]
-local files = require("nupp.compiler.project.mappedfile")
-local metatable = require("nupp.internal.metatable")
-local storage = require("nupp.runtime.storage")
+import nupp.internal.metatable
+import nupp.runtime.storage
+import nupp.compiler.project.mappedfile
 
 export record Memory
     --- The first word of a mapped file.
@@ -23,7 +23,7 @@ export record Memory
     --- What owns them: the string, or the file.
     whole: string
 
-    file: files.MappedFile?
+    file: mappedfile.MappedFile?
 
     --- How many bytes were copied: all of a file's that couldn't be mapped, and those a
     --- digest was made of or that became a text.
@@ -99,11 +99,11 @@ export function ofFile(path: string, small: integer?): Memory?
 
         return memory
     end
-    local file = files.open(path)
+    local file = mappedfile.open(path)
     if file == nil then
         return nil
     end
-    local open = file as files.MappedFile
+    local open = file as mappedfile.MappedFile
     local mapping = open.mapping
     if mapping == nil or open.bytes == 0 then
         local memory = ofString(open:read(0, open.bytes) or "")
@@ -157,5 +157,5 @@ export function text(memory: Memory, at: integer, count: integer): string
         return memory.whole:sub(at + 1, at + count)
     end
 
-    return (file as files.MappedFile):read(at, count) as string
+    return (file as mappedfile.MappedFile):read(at, count) as string
 end

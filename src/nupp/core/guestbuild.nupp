@@ -3,6 +3,7 @@
 -- runtime (handlers, entry, frames and what they call) goes through the
 -- service catalog and the unit code cache. The core's own code is tested, not
 -- proven (runtime plan, "Direction"): nothing here issues final-frame proofs.
+const namedmodules = require("nupp.compiler.syntax.namedmodules")
 local declarations = require("nupp.build.declarations")
 local service = require("nupp.compiler.vm.nativeservice")
 local runner = require("nupp.core.unitrunner")
@@ -87,13 +88,24 @@ const NUPP_SUFFIX = ".nupp"
 -- finds it by its name.
 const PROGRAM_STAGE = "build/core-guest-programs/source"
 
--- Whether `name` is a VM host module the core does not answer.
+-- Whether `name` is a VM host module the core does not answer. A source names a
+-- module's member by a path like a module's (nupp.compiler.syntax.namedmodules), so
+-- a path under a host the core answers is one of its members.
 local function unansweredhost(name: string): boolean
+    if name:sub(1, #VM_HOST_PREFIX) ~= VM_HOST_PREFIX then
+        return false
+    end
     local graph: any = require("nupp.compiler.vm.graph")
 
-    return name:sub(1, #VM_HOST_PREFIX) == VM_HOST_PREFIX
-        and graph.coremodule(name) == name
-        and not graph.corecallmodule(name)
+    local function answered(module: string): boolean
+        return graph.coremodule(module) ~= module or graph.corecallmodule(module)
+    end
+
+    local host = assert(name:match("^(.*)%.[^.]+$")) as string
+    -- `nupp.vm` holds the hosts and is one too, so its name says nothing of theirs.
+    local member = #host > #VM_HOST_PREFIX
+
+    return not answered(name) and not (member and answered(host))
 end
 
 -- The modules the compiler CLI's image carries beside what its entry requires,
@@ -121,7 +133,7 @@ local function cliextras(): {string}
             -- A provider over a VM host the core does not answer (compression,
             -- the network, URIs, workers) is one check and build never select.
             local usable = source ~= nil
-            for required in (source or ""):gmatch("require%(%s*[\"']([%w%._]+)[\"']%s*%)") do
+            for _, required in ipairs(namedmodules.inText(source or "")) do
                 usable = usable and not unansweredhost(required)
             end
             if usable then
@@ -1305,7 +1317,7 @@ local function portable(root: string, library: string, seen: {[string]: boolean}
             end
         end
 
-        for name in source:gmatch("require%(%s*[\"']([%w%._]+)[\"']%s*%)") do
+        for _, name in ipairs(namedmodules.inText(source)) do
             local found = librarypath(root, name)
             if found ~= nil then
                 if not portable(root, found, visited, known) then
@@ -1358,7 +1370,7 @@ local function rejected(root: string, library: string): string
         if backend and (librarypath(root, backend) ~= nil or not graph.corecallmodule(backend)) then
             needed[1] = backend
         end
-        for name in source:gmatch("require%(%s*[\"']([%w%._]+)[\"']%s*%)") do
+        for _, name in ipairs(namedmodules.inText(source)) do
             needed[#needed + 1] = name
         end
         for _, name in ipairs(needed) do

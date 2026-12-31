@@ -1,6 +1,10 @@
-const geometry = require("math.geometry")
-const f32 = require("math.geometry.f32")
-const f64 = require("math.geometry.f64")
+import math.geometry
+import math.geometry.f32
+import math.geometry.f64
+import matrix
+import quaternion
+import transform
+import bounds
 
 assert(geometry.f32 == f32 and geometry.f64 == f64)
 
@@ -353,7 +357,7 @@ binary64Vec3()
 binary64Vec4()
 precisionAndExceptionalInputs()
 
-require("matrix").verify()
-require("quaternion").verify()
-require("transform").verify()
-require("bounds").verify()
+matrix.verify()
+quaternion.verify()
+transform.verify()
+bounds.verify()

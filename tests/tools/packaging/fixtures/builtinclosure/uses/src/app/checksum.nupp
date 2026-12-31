@@ -1,4 +1,4 @@
-local crcfixture = require("crcfixture")
+import crcfixture
 
 --- The CRC-32 of "hello", through the fixture builtin.
 export function ofhello(): string

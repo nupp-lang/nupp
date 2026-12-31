@@ -1,8 +1,7 @@
 -- A file read a piece at a time through the runtime's read-only mapping, and
 -- what is answered where there is nothing to read.
-
-const fs = require("nupp.compiler.fs")
-const mappedfile = require("nupp.compiler.project.mappedfile")
+import nupp.compiler.fs
+import nupp.compiler.project.mappedfile
 
 -- More than one page on every host, and no two pages alike.
 const LINES = 8000

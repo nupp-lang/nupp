@@ -1,6 +1,5 @@
 @!internal
-
-local {type Scope} = require("nupp.workers.contracts")
+import nupp.workers.contracts.{Scope}
 
 export type Packed = {
     values: {any},

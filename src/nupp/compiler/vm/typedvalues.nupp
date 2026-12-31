@@ -7,10 +7,9 @@ budget is charged and a cancelled program stops. Three take in a constant the
 instruction reads, so its own instruction is never written (`folded`): a field's
 name in `GETKEY.V` and `SETKEY.V`, and the nil `ISNIL.V` compares with.
 ]]
-
-local corelibrary = require("nupp.compiler.vm.corelibrary")
-local sections = require("nupp.compiler.vm.typedsections")
-const {type Layout} = require("nupp.compiler.vm.framearrays")
+import nupp.compiler.vm.corelibrary
+import nupp.compiler.vm.typedsections
+import nupp.compiler.vm.framearrays.{Layout}
 
 -- The library calls that read and store an element of the list an array holds.
 const LIST_ELEMENT = corelibrary.id("LIST_ELEMENT")
@@ -396,14 +395,14 @@ end
 
 -- The typed form of `instruction`, one of today's with its jump, if any, known:
 -- itself where there is none.
-local function replace(instruction: {any}, constants: {any}, pool: {sections.Entry}): {any}
+local function replace(instruction: {any}, constants: {any}, pool: {typedsections.Entry}): {any}
     local name = instruction[1] as string
     if name == "Nil" then
         return {"KV", instruction[2], PLAIN["nil"]}
     elseif name == "K" then
         local constant = constants[(instruction[3] as integer) + 1]
         if constant.kind == "str" then
-            return {"KSTR", instruction[2], sections.string(pool, constant.value as string)}
+            return {"KSTR", instruction[2], typedsections.string(pool, constant.value as string)}
         elseif PLAIN[constant.kind as string] ~= nil then
             return {"KV", instruction[2], PLAIN[constant.kind as string]}
         end
@@ -428,7 +427,7 @@ end
 --- Gives each of `instructions`, a typed function's with its jumps known, its typed
 --- form, where it has one. `constants` are the function's, by today's numbers, and
 --- `pool` its typed pool, which gains the strings named.
-export function replaceAll(instructions: {{any}}, constants: {any}, pool: {sections.Entry}): nil
+export function replaceAll(instructions: {{any}}, constants: {any}, pool: {typedsections.Entry}): nil
     for index, instruction in ipairs(instructions) do
         instructions[index] = replace(instruction, constants, pool)
     end

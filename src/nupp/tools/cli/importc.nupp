@@ -279,10 +279,10 @@ local record ImportC
     --- C header to import.
     @cli(positional = "HEADER")
     header: string
+end
 
-    function run(self): integer
-        return run(self)
-    end
+function ImportC.run(self): integer
+    return run(self)
 end
 
 function ImportC.reportSchema(): any

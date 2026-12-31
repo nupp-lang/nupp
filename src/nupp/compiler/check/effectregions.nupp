@@ -6,10 +6,9 @@ until that analysis reaches its fixed point. Calls outside the file are answered
 through an exact exported-definition sidecar observation. There is deliberately no
 function-type qualifier and no second effect inference here.
 ]]
-
-local state = require("nupp.compiler.check.state")
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
-local F = require("nupp.compiler.syntax.syntaxfields")
+import nupp.compiler.check.state
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.syntax.syntaxfields
 
 export type Ops = {
     @readonly region: function(any),
@@ -37,26 +36,31 @@ export function install(c: state.Checker): Ops
     local field, isToken = syntaxview.field, syntaxview.isToken
 
     local function isCall(node: any): boolean
-        return F.Call.is(view, node) or F.SafeCall.is(view, node) or F.MethodCall.is(view, node)
+        return syntaxfields.Call.is(view, node)
+            or syntaxfields.SafeCall.is(view, node)
+            or syntaxfields.MethodCall.is(view, node)
     end
 
     -- Whether `node` is a function of its own, which runs at another time.
     local function isFunction(node: any): boolean
-        return F.LocalFuncStmt.is(view, node)
-            or F.FuncStmt.is(view, node)
-            or F.InlineMethod.is(view, node)
-            or F.ConstructorDecl.is(view, node)
-            or F.FuncExpr.is(view, node)
-            or F.Shortfn.is(view, node)
+        return syntaxfields.LocalFuncStmt.is(view, node)
+            or syntaxfields.FuncStmt.is(view, node)
+            or syntaxfields.InlineMethod.is(view, node)
+            or syntaxfields.ConstructorDecl.is(view, node)
+            or syntaxfields.FuncExpr.is(view, node)
+            or syntaxfields.Shortfn.is(view, node)
     end
 
     -- Whether `node` builds a managed value: a table, a construction, an
     -- interpolated string or a concatenation.
     local function constructs(node: any): boolean
-        if F.TableExpr.is(view, node) or node.construction == true or F.Istring.is(view, node) then
+        if syntaxfields.TableExpr.is(view, node)
+            or node.construction == true
+            or syntaxfields.Istring.is(view, node)
+        then
             return true
         end
-        local op = F.Binop.is(view, node) and F.Binop.op(view, node) or nil
+        local op = syntaxfields.Binop.is(view, node) and syntaxfields.Binop.op(view, node) or nil
 
         return op ~= nil and op.kind == ".."
     end
@@ -78,7 +82,7 @@ export function install(c: state.Checker): Ops
         if callee.exactCallExport then
             return callee.exactCallExport
         end
-        local token = F.NameExpr.is(view, callee) and F.NameExpr.token(view, callee) or nil
+        local token = syntaxfields.NameExpr.is(view, callee) and syntaxfields.NameExpr.token(view, callee) or nil
         if token and token.definition then
             return token.definition.exactCallExport
         end

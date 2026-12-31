@@ -1,13 +1,12 @@
 --[[
 Loads a suite's file and reads its hooks and cases.
 ]]
-
-const audit = require("nupp.tools.test.audit")
-const corechunk = require("nupp.compiler.vm.corechunk")
-const environment = require("nupp.compiler.project.env")
-const fs = require("nupp.compiler.fs")
-const {SYNTHETIC_CASES} = require("nupp.tools.test.options")
-const {type Suite} = require("nupp.tools.test.suites")
+import nupp.tools.test.audit
+import nupp.compiler.vm.corechunk
+import nupp.compiler.fs
+import nupp.compiler.project.env
+import nupp.tools.test.options
+import nupp.tools.test.suites.{Suite}
 
 --- A case or a lifecycle hook.
 export type Body = function(): nil
@@ -43,7 +42,7 @@ local project: any = nil
 -- whose environment is made once for every suite. An earlier suite may have left
 -- another in use, where the next one's helpers aren't found.
 local function useProject(root: string): nil
-    project ??= environment.new(fs.dirname(fs.absolute(root)))
+    project ??= env.new(fs.dirname(fs.absolute(root)))
     if corechunk.environmentInUse() ~= project then
         corechunk.useEnvironment(project)
     end
@@ -103,7 +102,7 @@ local function parts(name: string, entries: any): (Hooks, {string}, {[string]: B
             error(("test suite %s has a case whose name is not a non-empty string"):format(name), 0)
         elseif key:find("[%c]") ~= nil then
             error(("test suite %s has a case name containing a control character"):format(name), 0)
-        elseif SYNTHETIC_CASES[key] then
+        elseif options.SYNTHETIC_CASES[key] then
             error(("test suite %s uses reserved case name %s"):format(name, key), 0)
         elseif type(body) ~= "function" then
             error(("test suite %s entry %s is not a function"):format(name, key), 0)

@@ -1,14 +1,15 @@
 -- Each program against the Benchmarks Game's reference output for its smallest
 -- input, called in process.
-local test = require("assert")
-local programs = require("bgame.programs")
+import bgame.programs
+import assert
+
 local suite = {}
 
 local EXPECTED = "../expected/"
 
 local function read(name: string): string
     local file = io.open(EXPECTED .. name, "rb")
-    test(file ~= nil, "no reference output " .. name)
+    assert(file ~= nil, "no reference output " .. name)
     if file == nil then
         return ""
     end
@@ -20,12 +21,12 @@ end
 
 local function matches(name: string, n: integer, expected: string, input: string?): nil
     local program = programs.find(name)
-    test(program ~= nil, "no program " .. name)
+    assert(program ~= nil, "no program " .. name)
     if program == nil then
         return
     end
     local output = program(n, input or "")
-    test(output == read(expected), name .. " " .. tostring(n) .. " differs from " .. expected)
+    assert(output == read(expected), name .. " " .. tostring(n) .. " differs from " .. expected)
 end
 
 function suite.binaryTrees(): nil

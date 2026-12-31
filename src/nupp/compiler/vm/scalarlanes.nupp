@@ -10,10 +10,9 @@ lane with the element's wrapping. Each is a call through `any` of its own
 callsite, the checked operands its arguments after the operation's name and
 element.
 ]]
-
-local apiidentity = require("nupp.compiler.apiidentity")
-local types = require("nupp.compiler.types")
-local metatable = require("nupp.internal.metatable")
+import nupp.compiler.apiidentity
+import nupp.compiler.types
+import nupp.internal.metatable
 
 export const MODULE = "simd"
 export const RUNTIME = "lane"

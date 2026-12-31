@@ -2,31 +2,17 @@
 Operators in the lowering to the typed IR (nupp.compiler.ir.lower): typed ones on numbers,
 Lua's on dynamic values, tests for nil and truth, and calls of the library.
 ]]
+import nupp.compiler.ir.facts
+import nupp.compiler.ir.library
+import nupp.core.ir.graph
+import nupp.compiler.ir.places
+import nupp.compiler.ir.blocks
+import nupp.core.ir.graph.{Passed, Signature}
+import nupp.compiler.ir.places.{Place}
 
-const facts = require("nupp.compiler.ir.facts")
-const graphs = require("nupp.core.ir.graph")
-const library = require("nupp.compiler.ir.library")
-const {type Passed, type Signature} = require("nupp.core.ir.graph")
-const {
-    type Place,
-    boolean,
-    borrow,
-    convert,
-    defined,
-    held,
-    integerConstant,
-    integerOf,
-    one,
-    onlyFails,
-    refuse,
-    typeOf,
-    typed
-} = require("nupp.compiler.ir.places")
-const {call, passed} = require("nupp.compiler.ir.blocks")
-
-const PLAIN = graphs.PLAIN
-const REF = graphs.REF
-const OWN = graphs.OWN
+const PLAIN = graph.PLAIN
+const REF = graph.REF
+const OWN = graph.OWN
 
 -- The operation each typed instruction on numbers is, its type, and whether it can
 -- fail.
@@ -94,32 +80,32 @@ export const DYNAMIC_UNARY: {[string]: string} = {UNM = "unm", BNOT = "bnot"}
 --- Whether a value is neither nil nor false.
 export function truth(p: Place, value: integer): integer
     local k = p.of.k
-    local there = held(p, value)
-    local number = typed(p, there)
+    local there = places.held(p, value)
+    local number = places.typed(p, there)
     local row = k.all.rows[number]
     if number == k.bool then
         return there
     elseif number == k.none then
-        return boolean(p, false)
+        return places.boolean(p, false)
     elseif row.kind == "optional" and row.of[1] ~= k.bool then
-        return one(p, "is.some", row.of[1], {there}, {}, defined(p, k.bool, PLAIN))
+        return places.one(p, "is.some", row.of[1], {there}, {}, places.defined(p, k.bool, PLAIN))
     elseif row.kind == "optional" or number == k.any then
-        return one(p, "any.truthy", 0, {borrow(p, value, k.any)}, {}, defined(p, k.bool, PLAIN))
+        return places.one(p, "any.truthy", 0, {places.borrow(p, value, k.any)}, {}, places.defined(p, k.bool, PLAIN))
     end
 
-    return boolean(p, true)
+    return places.boolean(p, true)
 end
 
 --- The count of `~>>`, which shifts by the low six bits of what the source gives. The
 --- operation shifts by all of it.
 local function lowSix(p: Place, given: integer, count: integer): integer
-    local constant = integerOf(p.of, given)
+    local constant = places.integerOf(p.of, given)
     if constant ~= nil and constant >= 0 and constant <= 63 then
         return count
     end
     local k = p.of.k
 
-    return one(p, "and", k.i64, {count, integerConstant(p, 63)}, {}, defined(p, k.i64, PLAIN))
+    return places.one(p, "and", k.i64, {count, places.integerConstant(p, 63)}, {}, places.defined(p, k.i64, PLAIN))
 end
 
 --- An operation on numbers in its typed form.
@@ -129,47 +115,49 @@ export function numeric(p: Place, form: any, args: {integer}, first: integer): i
     local row = NUMERIC[form.name]
     local on: integer = 0
     if compares ~= nil then
-        on = graphs.typeOf(k.all, (compares as any).on)
+        on = graph.typeOf(k.all, (compares as any).on)
     elseif row ~= nil then
-        on = graphs.typeOf(k.all, (row as any).on)
+        on = graph.typeOf(k.all, (row as any).on)
     end
     local operands: {integer} = {}
     for index, read in ipairs(form.reads) do
-        local value = borrow(p, args[first + index], facts.numberOf(k, read))
-        operands[index] = on > 0 and convert(p, value, on, false, false) or value
+        local value = places.borrow(p, args[first + index], facts.numberOf(k, read))
+        operands[index] = on > 0 and places.convert(p, value, on, false, false) or value
     end
     if form.name == "SAR.I64" then
         operands[2] = lowSix(p, args[first + 2], operands[2])
     end
     if compares ~= nil then
-        return one(p, "compare", on, operands, {}, defined(p, k.bool, PLAIN), {order = (compares as any).order})
+        return places.one(p, "compare", on, operands, {}, places.defined(p, k.bool, PLAIN), {
+            order = (compares as any).order
+        })
     elseif row ~= nil then
-        return one(
+        return places.one(
             p,
             (row as any).name,
             on,
             operands,
             {},
-            defined(p, on, PLAIN),
+            places.defined(p, on, PLAIN),
             nil,
-            (row as any).fails and onlyFails(p) or nil
+            (row as any).fails and places.onlyFails(p) or nil
         )
     elseif form.name == "MOV.I" or form.name == "MOV.F" then
         return operands[1]
     elseif form.name == "POPCNT.I32" then
-        local word = graphs.typeOf(k.all, "u32")
-        local low = one(p, "narrow.wrapping", word, operands, {}, defined(p, word, PLAIN))
+        local word = graph.typeOf(k.all, "u32")
+        local low = places.one(p, "narrow.wrapping", word, operands, {}, places.defined(p, word, PLAIN))
 
-        return one(p, "count.ones", word, {low}, {}, defined(p, k.i64, PLAIN))
+        return places.one(p, "count.ones", word, {low}, {}, places.defined(p, k.i64, PLAIN))
     end
 
-    return refuse(p, "has no operation for " .. form.name)
+    return places.refuse(p, "has no operation for " .. form.name)
 end
 
 --- Whether `value` can be an object that has metamethods.
 export function canHaveMethods(p: Place, value: integer): boolean
     local rows = p.of.k.all.rows
-    local row = rows[typeOf(p, value)]
+    local row = rows[places.typeOf(p, value)]
     if row.kind == "optional" then
         row = rows[row.of[1]]
     end
@@ -197,13 +185,13 @@ export function dynamic(p: Place, name: string, code: string, args: {integer}): 
     local operands: {integer}, parameters: {Passed} = {}, {}
     local objects: integer = 0
     for index, value in ipairs(args) do
-        operands[index], parameters[index] = borrow(p, value, any), passed(p, any, REF)
+        operands[index], parameters[index] = places.borrow(p, value, any), blocks.passed(p, any, REF)
         objects += canHaveMethods(p, value) and 1 or 0
     end
     local runs = objects > (code == "eq" and 1 or 0)
-    local signature = reading(parameters, {passed(p, any, OWN)}, code ~= "eq", false, runs)
+    local signature = reading(parameters, {blocks.passed(p, any, OWN)}, code ~= "eq", false, runs)
 
-    return call(p, name, {}, operands, signature, nil, code)[1]
+    return blocks.call(p, name, {}, operands, signature, nil, code)[1]
 end
 
 --- A sum, difference or product, `code`, that isn't known to be of numbers. `wraps` is
@@ -218,27 +206,27 @@ export function arithmetic(p: Place, code: string, args: {integer}, wraps: boole
     local i64 = p.of.k.i64
     local operands: {integer} = {}
     for index, value in ipairs(args) do
-        operands[index] = borrow(p, value, i64)
+        operands[index] = places.borrow(p, value, i64)
     end
 
-    return one(p, code .. ".wrapping", i64, operands, {}, defined(p, i64, PLAIN))
+    return places.one(p, code .. ".wrapping", i64, operands, {}, places.defined(p, i64, PLAIN))
 end
 
 --- Whether `value` is nil, for a comparison with one.
 export function isNil(p: Place, value: integer): integer
     local k = p.of.k
-    local there = held(p, value)
-    local row = k.all.rows[typed(p, there)]
-    if typed(p, there) == k.none then
-        return boolean(p, true)
+    local there = places.held(p, value)
+    local row = k.all.rows[places.typed(p, there)]
+    if places.typed(p, there) == k.none then
+        return places.boolean(p, true)
     elseif row.kind == "any" then
-        return one(p, "any.is", k.any, {there}, {}, defined(p, k.bool, PLAIN), {type = k.none})
+        return places.one(p, "any.is", k.any, {there}, {}, places.defined(p, k.bool, PLAIN), {type = k.none})
     elseif row.kind ~= "optional" then
-        return boolean(p, false)
+        return places.boolean(p, false)
     end
-    local some = one(p, "is.some", row.of[1], {there}, {}, defined(p, k.bool, PLAIN))
+    local some = places.one(p, "is.some", row.of[1], {there}, {}, places.defined(p, k.bool, PLAIN))
 
-    return one(p, "not.bool", 0, {some}, {}, defined(p, k.bool, PLAIN))
+    return places.one(p, "not.bool", 0, {some}, {}, places.defined(p, k.bool, PLAIN))
 end
 
 --- Calls `name` of the library with the borrows `operands`, whose types are `kinds`.
@@ -254,27 +242,27 @@ export function libraryCall(
     local row = library.rowOf(name)
     local parameters: {Passed} = {}
     for index, kind in ipairs(kinds) do
-        parameters[index] = passed(p, kind, REF)
+        parameters[index] = blocks.passed(p, kind, REF)
     end
     local runs = row.runs == "always" or row.runs == "objects" and objects
-    local signature = reading(parameters, {passed(p, gives, OWN)}, row.fails, row.frees, runs)
+    local signature = reading(parameters, {blocks.passed(p, gives, OWN)}, row.fails, row.frees, runs)
 
-    return call(p, "call.library", {}, operands, signature, name .. suffix)[1]
+    return blocks.call(p, "call.library", {}, operands, signature, name .. suffix)[1]
 end
 
 --- Whether two values are equal. Only two objects are compared by a metamethod, so
 --- where one is something else nothing of the program runs and the answer is a truth.
 export function equal(p: Place, args: {integer}): integer
     local k = p.of.k
-    local first, second = typeOf(p, args[1]), typeOf(p, args[2])
+    local first, second = places.typeOf(p, args[1]), places.typeOf(p, args[2])
     if first == second and (first == k.i64 or first == k.f64) then
-        local operands: {integer} = {held(p, args[1]), held(p, args[2])}
+        local operands: {integer} = {places.held(p, args[1]), places.held(p, args[2])}
 
-        return one(p, "compare", first, operands, {}, defined(p, k.bool, PLAIN), {order = "eq"})
+        return places.one(p, "compare", first, operands, {}, places.defined(p, k.bool, PLAIN), {order = "eq"})
     elseif canHaveMethods(p, args[1]) and canHaveMethods(p, args[2]) then
         return dynamic(p, "dynamic.binary", "eq", args)
     end
-    local operands: {integer} = {borrow(p, args[1], k.any), borrow(p, args[2], k.any)}
+    local operands: {integer} = {places.borrow(p, args[1], k.any), places.borrow(p, args[2], k.any)}
 
     return libraryCall(p, "RAWEQUAL", "", operands, {k.any, k.any}, k.bool, false)
 end
@@ -284,12 +272,21 @@ export function concatenated(p: Place, args: {integer}): integer
     local k = p.of.k
     local parts: {integer} = {}
     for index, value in ipairs(args) do
-        if typeOf(p, value) == k.string then
-            parts[index] = held(p, value)
+        if places.typeOf(p, value) == k.string then
+            parts[index] = places.held(p, value)
         else
-            parts[index] = libraryCall(p, "TOSTRING", "", {borrow(p, value, k.any)}, {k.any}, k.string, false)
+            parts[index] = libraryCall(p, "TOSTRING", "", {places.borrow(p, value, k.any)}, {k.any}, k.string, false)
         end
     end
 
-    return one(p, "string.concat", 0, parts, {}, defined(p, k.string, OWN), {owner = "shared"}, onlyFails(p))
+    return places.one(
+        p,
+        "string.concat",
+        0,
+        parts,
+        {},
+        places.defined(p, k.string, OWN),
+        {owner = "shared"},
+        places.onlyFails(p)
+    )
 end

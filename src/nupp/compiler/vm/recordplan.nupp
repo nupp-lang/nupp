@@ -1,7 +1,7 @@
-local library = require("nupp.compiler.vm.corelibrary")
-local kinds = require("nupp.compiler.vm.recordkinds")
+import nupp.compiler.vm.corelibrary
+import nupp.compiler.vm.recordkinds
 
-export const ATTACH_CLASS = library.id("SETMETATABLE")
+export const ATTACH_CLASS = corelibrary.id("SETMETATABLE")
 -- The executable reserves physical slots for a call window and copy scratch.
 export const VALUE_BUDGET = 128
 export type Field = {
@@ -28,11 +28,11 @@ export type Block = {
 }
 
 export function scalar(t: any): boolean
-    return kinds.declared(t) ~= "unknown"
+    return recordkinds.declared(t) ~= "unknown"
 end
 
 local function fieldKind(site: any, name: string): string
-    return kinds.declared(site.origin.byname[name] or site.origin.writeByname[name])
+    return recordkinds.declared(site.origin.byname[name] or site.origin.writeByname[name])
 end
 
 export function field(at: integer, op: string, operand: integer, fact: any, origin: any): Field?
@@ -149,7 +149,7 @@ export function provenStores(g: any, site: any, initial: Layout, blocks: {[integ
         return true
     end
 
-    local known = kinds.infer(g)
+    local known = recordkinds.infer(g)
     local reads: {[integer]: string} = {}
     for _, entry in pairs(blocks) do
         for _, access in ipairs(entry.fields) do
@@ -162,7 +162,7 @@ export function provenStores(g: any, site: any, initial: Layout, blocks: {[integ
         end
     end
     if next(reads) ~= nil then
-        known = kinds.infer(g, reads)
+        known = recordkinds.infer(g, reads)
     end
     for _, entry in pairs(blocks) do
         for _, access in ipairs(entry.fields) do

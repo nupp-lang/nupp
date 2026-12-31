@@ -30,12 +30,10 @@ on from the drop edge of its point to end it.
 Nothing waits in an object's drop or in the handler of a `call.handled`: a call there
 that would wait fails. So a frame never has to say that it is one of those.
 ]]
-
-const operations = require("nupp.core.ir.operations")
-const owed = require("nupp.core.ir.owed")
-const view = require("nupp.core.ir.view")
-
-const {type Immediates} = require("nupp.core.ir.graph")
+import nupp.core.ir.operations
+import nupp.core.ir.owed
+import nupp.core.ir.view
+import nupp.core.ir.graph.{Immediates}
 
 local type Graph = view.View
 

@@ -19,7 +19,7 @@ export const testAssert: any = require("assert")
 -- case listing, selection, replication, the pilot -- which only bench code changes.
 --
 -- The classifier rules that select this suite are in
--- `.github/scripts/classify-changes.lua`, and
+-- `.github/scripts/classify-changes.nupp`, and
 -- `tests/tools/repository/cichangeclassifiertest.nupp` asserts that each of its inputs
 -- reaches the `measurement` surface. Adding a case here that covers something outside
 -- those paths silently loses that cover.

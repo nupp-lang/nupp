@@ -9,10 +9,9 @@ Only what the statements of one block show counts: the value is read into a loca
 nothing assigns again, and the block then always stores that local or builds an object
 with it.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local heapfacts = require("nupp.compiler.heapfacts")
-local storeeffects = require("nupp.compiler.storeeffects")
+import nupp.compiler.syntax.cst
+import nupp.compiler.heapfacts
+import nupp.compiler.storeeffects
 
 -- Where a statement stands.
 local record Standing

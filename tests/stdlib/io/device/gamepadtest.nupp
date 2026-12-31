@@ -1,8 +1,10 @@
 -- io.gamepad on the deterministic provider: the slot table, the typed events at
 -- a slot's address, the level queries, and the handle's lifecycle. No SDL3
 -- library is needed.
-local assertions = require("assert")
+import assert
+
 local loader: any = require
+local namedmodules: any = loader("nupp.compiler.syntax.namedmodules")
 local gamepad: any = loader("io.gamepad")
 local testprovider: any = loader("io.gamepad.internal.testprovider")
 local slottable: any = loader("nupp.gamepad.table")
@@ -12,8 +14,8 @@ local M = {}
 
 local function rejects(body: any, message: any)
     local ok, problem = pcall(body)
-    assertions(not ok, "expected rejection containing " .. message)
-    assertions(tostring(problem):find(message, 1, true), tostring(problem))
+    assert(not ok, "expected rejection containing " .. message)
+    assert(tostring(problem):find(message, 1, true), tostring(problem))
 end
 
 local function opened()
@@ -24,19 +26,19 @@ end
 
 function M.aPadAddedTakesTheLowestFreeSlotAndARemovedPadFreesIt(): nil
     local controller, pads = opened()
-    assertions(#pads:slots() == 0)
-    assertions(controller:add("first") == 1)
-    assertions(controller:add("second") == 2)
-    assertions(controller:add("third") == 3)
+    assert(#pads:slots() == 0)
+    assert(controller:add("first") == 1)
+    assert(controller:add("second") == 2)
+    assert(controller:add("third") == 3)
     controller:remove(2)
     local slots = pads:slots()
-    assertions(#slots == 2 and slots[1] == 1 and slots[2] == 3, table.concat(slots, ","))
-    assertions(pads:get(2) == nil, "a removed pad leaves its slot empty")
-    assertions(controller:add("fourth") == 2, "a pad added after takes the freed slot")
-    assertions(controller:add("fifth") == 4)
+    assert(#slots == 2 and slots[1] == 1 and slots[2] == 3, table.concat(slots, ","))
+    assert(pads:get(2) == nil, "a removed pad leaves its slot empty")
+    assert(controller:add("fourth") == 2, "a pad added after takes the freed slot")
+    assert(controller:add("fifth") == 4)
     controller:remove(1)
-    assertions(controller:add("sixth") == 1, "the lowest freed slot wins")
-    assertions(pads:get(2).name == "fourth" and pads:get(2).slot == 2)
+    assert(controller:add("sixth") == 1, "the lowest freed slot wins")
+    assert(pads:get(2).name == "fourth" and pads:get(2).slot == 2)
     pads:close()
 end
 
@@ -63,10 +65,10 @@ function M.connectionsArriveAsEventsAtTheSlotsAddress(): nil
     controller:add("two")
     controller:remove(1)
     controller:add("three")
-    assertions(#seen == 3, "slot 2 is another address: " .. table.concat(seen, "; "))
-    assertions(seen[1] == "connected 1 one", seen[1])
-    assertions(seen[2] == "disconnected 1", seen[2])
-    assertions(seen[3] == "connected 1 three", seen[3])
+    assert(#seen == 3, "slot 2 is another address: " .. table.concat(seen, "; "))
+    assert(seen[1] == "connected 1 one", seen[1])
+    assert(seen[2] == "disconnected 1", seen[2])
+    assert(seen[3] == "connected 1 three", seen[3])
     pads:close()
 end
 
@@ -104,8 +106,8 @@ function M.buttonAndAxisChangesArriveAsTypedEventsAtTheSlotsAddress(): nil
     controller:release(2, "south")
     controller:press(1, "north")
     controller:move(1, "rightY", -1)
-    assertions(#seen == 3, "only the observed slot's events arrive: " .. table.concat(seen, "; "))
-    assertions(
+    assert(#seen == 3, "only the observed slot's events arrive: " .. table.concat(seen, "; "))
+    assert(
         seen[1] == "down 2 south" and seen[2] == "axis 2 leftX 0.5" and seen[3] == "up 2 south",
         table.concat(seen, "; ")
     )
@@ -117,15 +119,15 @@ function M.levelQueriesAnswerTheLastValue(): nil
     controller:add("one")
     controller:add("two")
     local pad = pads:get(1)
-    assertions(pad:axis("leftX") == 0 and not pad:button("south"), "a new pad rests")
+    assert(pad:axis("leftX") == 0 and not pad:button("south"), "a new pad rests")
     controller:move(1, "leftX", 0.25)
     controller:move(1, "leftX", -0.75)
     controller:press(1, "south")
     controller:press(1, "start")
     controller:release(1, "start")
-    assertions(pad:axis("leftX") == -0.75, "the last value, not the first")
-    assertions(pad:button("south") and not pad:button("start"))
-    assertions(pads:get(2):axis("leftX") == 0 and not pads:get(2):button("south"), "another slot is untouched")
+    assert(pad:axis("leftX") == -0.75, "the last value, not the first")
+    assert(pad:button("south") and not pad:button("start"))
+    assert(pads:get(2):axis("leftX") == 0 and not pads:get(2):button("south"), "another slot is untouched")
     pads:close()
 end
 
@@ -137,7 +139,7 @@ function M.aPadAddedInAFreedSlotStartsAtRest(): nil
     controller:remove(1)
     controller:add("again")
     local pad = pads:get(1)
-    assertions(pad.name == "again" and not pad:button("east") and pad:axis("leftTrigger") == 0)
+    assert(pad.name == "again" and not pad:button("east") and pad:axis("leftTrigger") == 0)
     pads:close()
 end
 
@@ -147,7 +149,7 @@ function M.closingTheHandleReleasesWhatTheProviderHeldOnce(): nil
         released += 1
     end)
     handle:close()
-    assertions(released == 1)
+    assert(released == 1)
 end
 
 function M.openFromAWorkerRaises(): nil
@@ -158,7 +160,7 @@ function M.openFromAWorkerRaises(): nil
     end
     local ok, problem = pcall(gamepad.open)
     lanes.inworker = inworker
-    assertions(not ok and tostring(problem):find("main thread", 1, true), tostring(problem))
+    assert(not ok and tostring(problem):find("main thread", 1, true), tostring(problem))
 end
 
 function M.theControllerRefusesToSteerBeforeAnOpen(): nil
@@ -183,8 +185,8 @@ local function readable(path: string): string?
     return text
 end
 
--- The modules a program that requires `entries` loads, read from the
--- `require("...")` calls in src/. A module is src/a/b.nupp or src/a/b/init.nupp.
+-- The modules a program that imports `entries` loads, read from the text of
+-- those in src/. A module is src/a/b.nupp or src/a/b/init.nupp.
 local function closure(entries: any)
     local seen, queue = {}, {}
     for _, name in ipairs(entries) do
@@ -197,8 +199,8 @@ local function closure(entries: any)
             local path = "src/" .. name:gsub("%.", "/")
             local text = readable(path .. ".nupp") or readable(path .. "/init.nupp")
             if text ~= nil then
-                for required in text:gmatch("require%(\"([%w%.]+)\"%)") do
-                    queue[#queue + 1] = required
+                for _, named in ipairs(namedmodules.inText(text)) do
+                    queue[#queue + 1] = named
                 end
             end
         end
@@ -209,11 +211,11 @@ end
 
 function M.aProgramThatUsesNoPadKeepsTheGamepadAndSdl3OutOfItsPackageClosure(): nil
     local without = closure({"events", "nupp.tasks", "io.window", "nupp.window.registry"})
-    assertions(without["nupp.window.types"], "the closure walk found the window modules")
+    assert(without["nupp.window.types"], "the closure walk found the window modules")
     for _, name in ipairs({"io.gamepad", "nupp.gamepad.table", "nupp.runtime.provider.sdlgamepad"}) do
-        assertions(not without[name], name .. " is in the closure of a program that uses no pad")
+        assert(not without[name], name .. " is in the closure of a program that uses no pad")
     end
-    assertions(
+    assert(
         not closure({
             "events",
             "nupp.tasks"
@@ -222,7 +224,7 @@ function M.aProgramThatUsesNoPadKeepsTheGamepadAndSdl3OutOfItsPackageClosure(): 
     )
     local with = closure({"io.gamepad"})
     for _, name in ipairs({"nupp.gamepad.table", "nupp.runtime.provider.sdlgamepad", "nupp.runtime.provider.sdl"}) do
-        assertions(with[name], name .. " is not in the closure of a program that uses io.gamepad")
+        assert(with[name], name .. " is not in the closure of a program that uses io.gamepad")
     end
 end
 

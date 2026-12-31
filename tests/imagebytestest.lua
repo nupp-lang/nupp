@@ -1,6 +1,4 @@
 local bytes = require("nupp.compiler.vm.imagebytes")
-local graphimage = require("nupp.compiler.vm.graphimage")
-local graph = require("nupp.compiler.vm.graph")
 local M = {}
 
 local function hex(value)
@@ -28,16 +26,6 @@ function M.wordsAndShiftedVarintsKeepExactBoundaries()
     }) do
         assert(hex(bytes.wordbytes(row[1])) == row[2])
         assert(hex(bytes.varint(row[1])) == row[3])
-    end
-    for _, image in ipairs({graphimage}) do
-        for _, invalid in ipairs({-1, 0.5, 4294967296, math.huge}) do
-            refuses(
-                function()
-                    image.encoder().finish({entry = invalid})
-                end,
-                "image word out of range"
-            )
-        end
     end
 end
 
@@ -97,45 +85,6 @@ function M.binary64KeepsSpecialValuesAndExactMantissas()
     }) do
         assert(hex(bytes.floatbytes(row[1])) == row[2], row[2])
     end
-end
-
-local function fixture()
-    local g = graph.new(0)
-    g.name, g.module = "bytecodec", "fixture"
-    g.constants = {
-        {kind = "num", value = -0.0},
-        {kind = "num", value = 1.5},
-        {kind = "int64", value = "-9223372036854775808"},
-        {kind = "uint64", value = "18446744073709551615"},
-        {kind = "str", value = "A\0Z"},
-    }
-    graph.block(g).term = {kind = "return", edges = {}}
-
-    return g
-end
-
-function M.independentEncodersKeepPreExtractionImageBytes()
-    local expected = "4e5550504752414606070a62797465636f646563086669787475726501152d393232333337323033363835343737353830381531383434363734343037333730393535313631350441005a01030000000000000080000000000000f83f0101010002010200010103770101010106040104020504060507060101010201010400000001020100010100000101"
-    for _, image in ipairs({graphimage}) do
-        assert(hex(image.encode({functions = {fixture()}})) == expected)
-        assert(image.MAGIC == "NUPPGRAF" and image.VERSION == 5)
-    end
-    assert(graphimage.encoder().addRegisters == nil)
-end
-
-function M.checkedFloatPayloadAdapterStaysGraphOnly()
-    local g = fixture()
-    g.constants = {{kind = "num", value = bytes.floatbytes(-0.0)}}
-    local encoded = graphimage.encode({functions = {g}})
-    g.constants[1].value = -0.0
-    assert(encoded == graphimage.encode({functions = {g}}))
-    g.constants[1].value = "short"
-    refuses(
-        function()
-            graphimage.encode({functions = {g}})
-        end,
-        "float literal payload must be eight bytes"
-    )
 end
 
 return M

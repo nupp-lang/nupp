@@ -20,9 +20,8 @@ of today's calls instead of a typed one. So an object is worth it only when what
 calls that have it save, an allocation each, is more than what the others lose, their
 boxed arguments. A call in a loop counts for more.
 ]]
-
-const constructionsites = require("nupp.compiler.vm.constructionsites")
-const typedrecords = require("nupp.compiler.vm.typedrecords")
+import nupp.compiler.vm.constructionsites
+import nupp.compiler.vm.typedrecords
 
 --- A function to consider: its graph as `typedrecords` reads it, its
 --- constructions, whether typed calls can enter it, the parameters its typed signature

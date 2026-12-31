@@ -1,7 +1,7 @@
 -- What a panic runs on its way out, read from the frame layout tables of the
 -- frames it leaves (nupp.core.bytecode.unwind): each frame's cleanup records
 -- in release order, innermost frame first, up to the task or worker boundary.
-local test = require("assert")
+import assert
 
 -- The format is internal to the `nupp` namespace, so the suite reaches it by
 -- name when it runs.
@@ -28,7 +28,7 @@ local function frameTable(kinds: {string}, cleanups: {any}): any
     local words: {integer} = {}
     layout.encode({kinds = kinds, structs = {}, safepoints = {}, cleanups = cleanups, suspends = false}, words)
     local table, after = layout.decode(words, 1)
-    test.eq(after, #words + 1)
+    assert.eq(after, #words + 1)
 
     return table
 end
@@ -74,19 +74,19 @@ end
 
 function M.cleanupsRunInReleaseOrderFromTheInnermostFrame(): nil
     local plan = unwind.plan(stack())
-    test.eq(table.concat(steps(plan), " "), "1:2:defer=closure 1:1:affine=handle 2:0:affine=file")
-    test.eq(plan.boundary, 3)
+    assert.eq(table.concat(steps(plan), " "), "1:2:defer=closure 1:1:affine=handle 2:0:affine=file")
+    assert.eq(plan.boundary, 3)
 end
 
 function M.withNoBoundaryThePanicLeavesEveryFrame(): nil
     local frames = stack()
     frames[3].boundary = nil
     local plan = unwind.plan(frames)
-    test.eq(
+    assert.eq(
         table.concat(steps(plan), " "),
         "1:2:defer=closure 1:1:affine=handle 2:0:affine=file 3:0:affine=boundary's own"
     )
-    test.eq(plan.boundary, nil)
+    assert.eq(plan.boundary, nil)
 end
 
 function M.aFailingCleanupIsKeptUnderThePanicAndTheRestRun(): nil
@@ -97,9 +97,9 @@ function M.aFailingCleanupIsKeptUnderThePanicAndTheRestRun(): nil
             error(tostring(step.value) .. " failed", 0)
         end
     end)
-    test.eq(table.concat(ran, " "), "closure handle file")
-    test.eq(outcome.error, "negative\ncleanup: closure failed\ncleanup: handle failed")
-    test.eq(outcome.plan.boundary, 3)
+    assert.eq(table.concat(ran, " "), "closure handle file")
+    assert.eq(outcome.error, "negative\ncleanup: closure failed\ncleanup: handle failed")
+    assert.eq(outcome.plan.boundary, 3)
 end
 
 function M.aPanicThatIsNoStringKeepsItsIdentity(): nil
@@ -107,12 +107,12 @@ function M.aPanicThatIsNoStringKeepsItsIdentity(): nil
     local outcome = unwind.run(stack(), raised, function(_: any): nil
         error("cleanup failed", 0)
     end)
-    test(legacy.rawequal(outcome.error, raised), "the panic's value is what the boundary is given")
+    assert(legacy.rawequal(outcome.error, raised), "the panic's value is what the boundary is given")
 end
 
 function M.aRecordMustReleaseASlotItCanRelease(): nil
     local frames = {{layout = frameTable({"raw"}, {{slot = 0, kind = "affine"}}), slots = {[0] = 1}}}
-    test(
+    assert(
         refusal(function(): any
             return unwind.plan(frames)
         end):find("frame 1's cleanup 1 releases slot 0, a raw slot, as affine", 1, true) ~= nil,

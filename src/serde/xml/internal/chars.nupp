@@ -92,7 +92,8 @@ local function classify(value: string, nametoken: boolean): boolean
     return true
 end
 
---- Whether `value` is an XML `Name`.
+--- Whether a string is an XML `Name` by the fifth edition's Unicode rules,
+--- which the strict mode holds every name to.
 export function isname(value: string): boolean
     return classify(value, false)
 end

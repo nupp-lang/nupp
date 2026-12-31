@@ -58,10 +58,12 @@ if cut(2, 3) == "bc" then
 end
 local record Pair
     base: integer
-    function sum(self, a: integer, b: integer): integer
-        return self.base + a + b
-    end
 end
+
+function Pair.sum(self, a: integer, b: integer): integer
+    return self.base + a + b
+end
+
 if Pair(base = 1):sum(span()) == 7 then
     score += 512
 end
@@ -84,10 +86,11 @@ end
 local record Box
     width: integer
     height: integer
-    constructor(self, width: integer, height: integer)
-        self.width = width
-        self.height = height
-    end
+end
+
+function Box.constructor(self, width: integer, height: integer)
+    self.width = width
+    self.height = height
 end
 
 local function make(...: integer): Box

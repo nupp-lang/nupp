@@ -10,26 +10,26 @@ export record Order
     customer: string
     lines: {number}
     options: Options
+end
 
-    --- Takes `share` off what `reason` covers. A reason counts once.
-    function discount(self, reason: string, share: number): nil
-        self.options.discounts[reason] = share
-        self.options.notes[#self.options.notes + 1] = reason
+--- Takes `share` off what `reason` covers. A reason counts once.
+function Order.discount(self, reason: string, share: number): nil
+    self.options.discounts[reason] = share
+    self.options.notes[#self.options.notes + 1] = reason
+end
+
+function Order.total(self): number
+    local sum = 0.0
+    for _, line in ipairs(self.lines) do
+        sum = sum + line
     end
-
-    function total(self): number
-        local sum = 0.0
-        for _, line in ipairs(self.lines) do
-            sum = sum + line
-        end
-        local off = 0.0
-        for _, share in pairs(self.options.discounts) do
-            off = off + share
-        end
-        assert(off < 1.0, self.customer .. "'s discounts come to more than the order")
-
-        return sum * (1.0 - off)
+    local off = 0.0
+    for _, share in pairs(self.options.discounts) do
+        off = off + share
     end
+    assert(off < 1.0, self.customer .. "'s discounts come to more than the order")
+
+    return sum * (1.0 - off)
 end
 
 const SHOP: Options = {currency = "USD", notes = {}, discounts = {}}

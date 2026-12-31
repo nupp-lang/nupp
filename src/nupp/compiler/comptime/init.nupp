@@ -14,20 +14,19 @@ Nothing here reads the file system, the clock, the environment, or a random
 source, and the library surface is an explicit allowlist rather than a
 description of one.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local apiidentity = require("nupp.compiler.apiidentity")
-local T = require("nupp.compiler.types")
-local materializeProviders = require("nupp.compiler.comptime.materialize.providers")
-local reflection = require("nupp.compiler.reflection")
-local hash = require("nupp.compiler.hash")
-local results = require("nupp.compiler.comptime.results")
-const {MAX_RESULT_BYTES, boundedString, fail} = require("nupp.compiler.comptime.execute")
-local execute = require("nupp.compiler.comptime.execute")
-local metatable = require("nupp.internal.metatable")
-local stringhelpers = require("nupp.runtime.stringhelpers")
-local editiontwo = require("nupp.internal.editiontwo")
-local renderer = require("nupp.compiler.comptime.render")
+import nupp.compiler.syntax.cst
+import nupp.compiler.apiidentity
+import nupp.compiler.reflection
+import nupp.compiler.hash
+import nupp.compiler.comptime.results
+import nupp.compiler.comptime.execute
+import nupp.internal.metatable
+import nupp.runtime.stringhelpers
+import nupp.internal.editiontwo
+import nupp.compiler.types
+import nupp.compiler.comptime.materialize.providers
+import nupp.compiler.comptime.render
+import nupp.compiler.syntax.parser
 
 ----------------------------------------------------------------------------
 -- Type functions
@@ -200,9 +199,9 @@ local function closedHelperSource(node: any, filename: string?): (string, string
             appendText(" = ")
             walk(value.exprs[1])
             return
-        elseif renderer.isEditionTwo(value) then
-            canonical[#canonical + 1] = renderer.EDITION_TWO
-            appendText(renderer.EDITION_TWO)
+        elseif render.isEditionTwo(value) then
+            canonical[#canonical + 1] = render.EDITION_TWO
+            appendText(render.EDITION_TWO)
             return
         end
         if value.kind == "name" and value.token then
@@ -375,8 +374,8 @@ export function environment(state: any): (any, any)
     env.select = select
     env.tonumber = tonumber
     env.type = function(value)
-        if materializeProviders.isOpaque(state, value) then
-            local kind = materializeProviders.opaqueKind(state, value)
+        if providers.isOpaque(state, value) then
+            local kind = providers.opaqueKind(state, value)
             if kind then
                 return kind
             end
@@ -389,7 +388,7 @@ export function environment(state: any): (any, any)
     --- Conversion that cannot leak an address: the scalars answer, and a table or a
     --- function is an error rather than a hexadecimal surprise.
     env.tostring = function(value)
-        if materializeProviders.isOpaque(state, value) then
+        if providers.isOpaque(state, value) then
             error("tostring is unavailable for an opaque comptime value", 0)
         end
         -- The scalars answer; everything else is the error below, named by what it
@@ -407,8 +406,8 @@ export function environment(state: any): (any, any)
     end
 
     env.ipairs = function(value)
-        if materializeProviders.isOpaque(state, value) then
-            local iterator, failure = materializeProviders.iterator(state, value, true)
+        if providers.isOpaque(state, value) then
+            local iterator, failure = providers.iterator(state, value, true)
             if failure then
                 error(failure.message, 0)
             end
@@ -425,8 +424,8 @@ export function environment(state: any): (any, any)
     --- Iteration in the one order the serializer also uses, so that walking a table and
     --- writing it down cannot disagree, and neither depends on the allocator.
     env.pairs = function(t)
-        if materializeProviders.isOpaque(state, t) then
-            local iterator, failure = materializeProviders.iterator(state, t, false)
+        if providers.isOpaque(state, t) then
+            local iterator, failure = providers.iterator(state, t, false)
             if failure then
                 error(failure.message, 0)
             end
@@ -460,7 +459,7 @@ export function environment(state: any): (any, any)
     for _, name in ipairs(WIDTH_FUNCTIONS) do
         counting[name] = (editiontwo as any)[name]
     end
-    env[renderer.EDITION_TWO] = counting
+    env[render.EDITION_TWO] = counting
 
     env.math = {
         abs = math.abs,
@@ -484,7 +483,7 @@ export function environment(state: any): (any, any)
             return string.byte(subject, first, last)
         end,
         char = function(...)
-            return boundedString(string.char(...), "string.char result")
+            return execute.boundedString(string.char(...), "string.char result")
         end,
         find = string.find,
         format = function(format, ...)
@@ -498,38 +497,38 @@ export function environment(state: any): (any, any)
             end
             if type(format) == "string" then
                 for width in format:gmatch("%%[^%%]-([0-9]+)") do
-                    if tonumber(width) and tonumber(width) > MAX_RESULT_BYTES then
+                    if tonumber(width) and tonumber(width) > execute.MAX_RESULT_BYTES then
                         error("string.format width exceeds the comptime value limit", 0)
                     end
                 end
             end
 
-            return boundedString(string.format(format, ...), "string.format result")
+            return execute.boundedString(string.format(format, ...), "string.format result")
         end,
         len = string.len,
         lower = function(value)
-            return boundedString(string.lower(value), "string.lower result")
+            return execute.boundedString(string.lower(value), "string.lower result")
         end,
         match = string.match,
         rep = function(value, count, separator)
             if type(value) == "string"
             and type(count) == "number"
             and count > 0
-            and (#value + (type(separator) == "string" and #separator or 0)) * count > MAX_RESULT_BYTES
+            and (#value + (type(separator) == "string" and #separator or 0)) * count > execute.MAX_RESULT_BYTES
             then
                 error("string.rep result exceeds the comptime value limit", 0)
             end
 
-            return boundedString(string.rep(value, count, separator), "string.rep result")
+            return execute.boundedString(string.rep(value, count, separator), "string.rep result")
         end,
         reverse = function(value)
-            return boundedString(string.reverse(value), "string.reverse result")
+            return execute.boundedString(string.reverse(value), "string.reverse result")
         end,
         sub = function(...)
-            return boundedString(string.sub(...), "string.sub result")
+            return execute.boundedString(string.sub(...), "string.sub result")
         end,
         upper = function(value)
-            return boundedString(string.upper(value), "string.upper result")
+            return execute.boundedString(string.upper(value), "string.upper result")
         end,
 
         --- Only the string replacement. A function or table replacement would call back
@@ -540,13 +539,13 @@ export function environment(state: any): (any, any)
                 error("gsub needs a string replacement at comptime", 0)
             end
             local replacementText = tostring(replacement)
-            if type(subject) == "string" and #subject * math.max(1, #replacementText) > MAX_RESULT_BYTES then
+            if type(subject) == "string" and #subject * math.max(1, #replacementText) > execute.MAX_RESULT_BYTES then
                 error("string.gsub result may exceed the comptime value limit", 0)
             end
 
             local value, count = string.gsub(subject, pattern, replacement, n)
 
-            return boundedString(value, "string.gsub result"), count
+            return execute.boundedString(value, "string.gsub result"), count
         end,
         gmatch = string.gmatch,
         index = stringhelpers.index,
@@ -567,7 +566,7 @@ export function environment(state: any): (any, any)
         replace = function(subject, old, replacement, n)
             if type(subject) == "string"
             and type(replacement) == "string"
-            and #subject * math.max(1, #replacement) > MAX_RESULT_BYTES
+            and #subject * math.max(1, #replacement) > execute.MAX_RESULT_BYTES
             then
                 error("string.replace result may exceed the comptime value limit", 0)
             end
@@ -575,7 +574,7 @@ export function environment(state: any): (any, any)
             return stringhelpers.replace(subject, old, replacement, n)
         end,
         fromcodes = function(...)
-            return boundedString(stringhelpers.fromcodes(...), "string.fromcodes result")
+            return execute.boundedString(stringhelpers.fromcodes(...), "string.fromcodes result")
         end,
     }
 
@@ -594,12 +593,12 @@ export function environment(state: any): (any, any)
                     return table.concat(values, separator, first, last)
                 end
                 bytes = bytes + #tostring(value)
-                if bytes > MAX_RESULT_BYTES then
+                if bytes > execute.MAX_RESULT_BYTES then
                     error("table.concat result exceeds the comptime value limit", 0)
                 end
             end
 
-            return boundedString(table.concat(values, separator, first, last), "table.concat result")
+            return execute.boundedString(table.concat(values, separator, first, last), "table.concat result")
         end,
         insert = table.insert,
         -- Called here because a pinned compiler reads `table.remove` as nil when
@@ -635,7 +634,7 @@ export function environment(state: any): (any, any)
         libraries[env.assert] = "assert"
     end
 
-    materializeProviders.installEvaluator(state, env)
+    providers.installEvaluator(state, env)
     for _, name in ipairs({"sizeof", "alignof", "offsetof"}) do
         local token = {}
         env.types[name] = token
@@ -674,7 +673,7 @@ local function unsealProgram(helper, chunkPrefix, code, loadMessage, entryMessag
     for helperName, descriptor in pairs(helper.serializedHelpers or {}) do
         local parsed = type(descriptor) == "table"
             and type(descriptor.source) == "string"
-            and require("nupp.compiler.syntax.parser").parse(descriptor.source, chunkPrefix .. helperName)
+            and parser.parse(descriptor.source, chunkPrefix .. helperName)
             or nil
         local node = parsed and #(parsed.errors or {}) == 0 and findLocalFunction(parsed.root) or nil
         if not node or not node.name or node.name.text ~= helperName then
@@ -713,7 +712,7 @@ local function closedEvaluatorHelper(node: any): any
         "closed helper has no entry"
     )
     if not prepared then
-        fail("NUPP2412", node, failure and failure.message or "cannot close comptime helper")
+        execute.fail("NUPP2412", node, failure and failure.message or "cannot close comptime helper")
     end
     evaluatorHelpers[node] = prepared
 
@@ -777,7 +776,7 @@ export function evaluate(
     reflections: any,
     layouts: any,
     helpers: any
-): string?, T.Type?, Failure?, any
+): string?, types.Type?, Failure?, any
     local state = execute.start()
     state.reflections = reflections or {}
     state.layouts = layouts or {}
@@ -800,8 +799,8 @@ export function evaluate(
             help = "every path out of the block needs a `return`",
         } as Failure
     end
-    if materializeProviders.isOpaque(state, state.result) then
-        local envelope, failure = materializeProviders.finalize(state, state.result)
+    if providers.isOpaque(state, state.result) then
+        local envelope, failure = providers.finalize(state, state.result)
         if failure then
             return nil, nil, {
                 code = failure.code,
@@ -913,10 +912,10 @@ local function finishEnvelope(
         return nil, {code = code, node = helper, message = tostring(produced)} as Failure
     end
     local value = produced[1]
-    if not materializeProviders.isOpaque(state, value) then
+    if not providers.isOpaque(state, value) then
         return nil, {code = code, node = helper, message = mustReturn} as Failure
     end
-    local envelope, finalFailure = materializeProviders.finalize(state, value)
+    local envelope, finalFailure = providers.finalize(state, value)
     if not envelope then
         return nil, {
             code = finalFailure and finalFailure.code or code,
@@ -950,7 +949,7 @@ export function evaluateTypeFunction(helper: any, arguments: {any}, helpers: any
     for position, argument in ipairs(arguments) do
         if argument.kind == "type" or argument.kind == "typepack" then
             local descriptor = argument.descriptor or reflection.describe(argument.value, nil, true)
-            local handle, importFailure = materializeProviders.importTypeDescriptor(
+            local handle, importFailure = providers.importTypeDescriptor(
                 state,
                 descriptor,
                 argument.value,
@@ -965,7 +964,7 @@ export function evaluateTypeFunction(helper: any, arguments: {any}, helpers: any
             end
             values[position] = handle
         elseif argument.kind == "function" then
-            local handle = materializeProviders.importFunctionConst(state, argument.key)
+            local handle = providers.importFunctionConst(state, argument.key)
             if not handle then
                 return nil, {
                     code = "NUPP2415",
@@ -979,7 +978,7 @@ export function evaluateTypeFunction(helper: any, arguments: {any}, helpers: any
             and argument.value.tag == "constLiteral"
             and argument.value.domain == "function"
         then
-            local handle = materializeProviders.importFunctionConst(state, argument.value.value)
+            local handle = providers.importFunctionConst(state, argument.value.value)
             if not handle then
                 return nil, {
                     code = "NUPP2415",
@@ -1035,7 +1034,7 @@ export function evaluateDeriveProvider(
             return nil
         end
         local descriptor = edge.descriptor or edge
-        local handle, why = materializeProviders.importTypeDescriptor(state, descriptor, nil, label)
+        local handle, why = providers.importTypeDescriptor(state, descriptor, nil, label)
         if not handle then
             return nil, {
                 code = why and why.code or "NUPP2810",
@@ -1103,7 +1102,7 @@ export function evaluateDeriveProvider(
         end
         info.fields[index] = transported
     end
-    local infoHandle = materializeProviders.materializeDeriveInfo(state, info)
+    local infoHandle = providers.materializeDeriveInfo(state, info)
 
     return finishEnvelope(
         call,

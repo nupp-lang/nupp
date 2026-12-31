@@ -9,10 +9,9 @@ reads, which is no more than what is still needed there.
 A constant is never carried. Each block that reads one has its own, so it holds
 no register between them.
 ]]
-
-const flat = require("nupp.compiler.vm.graphflat")
-const {type Flow} = require("nupp.core.optimize.flow")
-const {type Graph} = require("nupp.compiler.vm.graphflat")
+import nupp.compiler.vm.graphflat
+import nupp.core.optimize.flow.{Flow}
+import nupp.compiler.vm.graphflat.{Graph}
 
 -- The operations that give the same value wherever they stand, from
 -- immediates or from another such value.
@@ -30,16 +29,16 @@ export function isConstant(g: Graph, id: integer): boolean
     local name = g.operations[definition]
 
     return CONSTANTS[name] == true
-        or CONVERSIONS[name] == true and isConstant(g, flat.argument(g, definition, 1) as integer)
+        or CONVERSIONS[name] == true and isConstant(g, graphflat.argument(g, definition, 1) as integer)
 end
 
 --- Calls `change` with each value instruction `id` reads, and has it read what
 --- that answers.
 export function rewriteOperands(g: Graph, id: integer, change: function(integer): integer): nil
-    local operation = flat.operationNamed(g.operations[id])
+    local operation = graphflat.operationNamed(g.operations[id])
     for index = 1, g.argumentCounts[id] do
-        if flat.isValueClass(flat.operandClass(operation, index)) then
-            flat.setArgument(g, id, index, change(flat.argument(g, id, index) as integer))
+        if graphflat.isValueClass(graphflat.operandClass(operation, index)) then
+            graphflat.setArgument(g, id, index, change(graphflat.argument(g, id, index) as integer))
         end
     end
 end
@@ -51,9 +50,9 @@ export function rewriteEnd(g: Graph, at: integer, change: function(integer): int
         g.arguments[place] = change(g.arguments[place] as integer)
     end
     for index = 1, g.edgeCounts[at] do
-        local edge = flat.edgeOf(g, at, index)
+        local edge = graphflat.edgeOf(g, at, index)
         for place = 1, g.carriedCounts[edge] do
-            flat.setCarried(g, edge, place, change(flat.carriedOf(g, edge, place)))
+            graphflat.setCarried(g, edge, place, change(graphflat.carriedOf(g, edge, place)))
         end
     end
 end
@@ -75,10 +74,10 @@ export function replace(g: Graph, flow: Flow, known: {[integer]: integer}): nil
     end
     for _, at in ipairs(flow.order) do
         for index = g.parameterCounts[at], 1, -1 do
-            if known[flat.parameterOf(g, at, index)] ~= nil then
-                flat.dropParameter(g, at, index)
+            if known[graphflat.parameterOf(g, at, index)] ~= nil then
+                graphflat.dropParameter(g, at, index)
                 for _, edge in ipairs(flow.edges[at]) do
-                    flat.dropCarried(g, edge, index)
+                    graphflat.dropCarried(g, edge, index)
                 end
             end
         end
@@ -90,7 +89,7 @@ end
 export function dropUnreached(g: Graph, flow: Flow): nil
     for at = 1, #g.heads do
         if flow.places[at] == 0 then
-            flat.empty(g, at)
+            graphflat.empty(g, at)
         end
     end
 end
@@ -124,19 +123,19 @@ local function carriedValues(g: Graph, flow: Flow): {[integer]: integer}
         for _, at in ipairs(flow.order) do
             local edge = flow.resumed[at] and 0 or forward(flow, at)
             for index = 1, g.parameterCounts[at] do
-                local id = flat.parameterOf(g, at, index)
+                local id = graphflat.parameterOf(g, at, index)
                 if edge == 0 or itself[id] then
                     known[id] = nil
                 else
-                    known[id] = valueOf(flat.carriedOf(g, edge, index))
+                    known[id] = valueOf(graphflat.carriedOf(g, edge, index))
                 end
             end
         end
         for _, at in ipairs(flow.order) do
             for _, edge in ipairs(flow.resumed[at] and {} or flow.edges[at]) do
                 for index = 1, g.parameterCounts[at] do
-                    local id = flat.parameterOf(g, at, index)
-                    if not itself[id] and valueOf(flat.carriedOf(g, edge, index)) ~= valueOf(id) then
+                    local id = graphflat.parameterOf(g, at, index)
+                    if not itself[id] and valueOf(graphflat.carriedOf(g, edge, index)) ~= valueOf(id) then
                         itself[id], settled = true, false
                     end
                 end
@@ -190,15 +189,15 @@ local function copied(g: Graph, closing: Closing, at: integer, before: integer, 
         return held as integer
     end
     local definition = g.definitions[id]
-    local operand = flat.argument(g, definition, 1)
+    local operand = graphflat.argument(g, definition, 1)
     local name, kind, position = g.operations[definition], g.kinds[id], g.positions[definition]
     if CONVERSIONS[name] and g.homes[operand as integer] ~= at then
         operand = copied(g, closing, at, before, operand as integer)
     end
     -- Only a FunctionAddress has another, which no value is.
-    local second = g.argumentCounts[definition] > 1 and flat.argument(g, definition, 2) or nil
-    local made = before == 0 and flat.append(g, at, name, kind, position, operand, second)
-        or flat.insert(g, before, name, kind, position, operand, second)
+    local second = g.argumentCounts[definition] > 1 and graphflat.argument(g, definition, 2) or nil
+    local made = before == 0 and graphflat.append(g, at, name, kind, position, operand, second)
+        or graphflat.insert(g, before, name, kind, position, operand, second)
     closing.named[at][id] = g.results[made]
 
     return g.results[made]
@@ -228,7 +227,7 @@ export function close(g: Graph, flow: Flow): nil
     end
     for _, at in ipairs(flow.order) do
         for _, id in ipairs(closing.wanted[at]) do
-            closing.named[at][id] = flat.parameter(g, at, g.kinds[id])
+            closing.named[at][id] = graphflat.parameter(g, at, g.kinds[id])
         end
     end
     for _, at in ipairs(flow.order) do
@@ -252,9 +251,9 @@ export function close(g: Graph, flow: Flow): nil
         end
         rewriteEnd(g, at, named)
         for index = 1, g.edgeCounts[at] do
-            local edge = flat.edgeOf(g, at, index)
+            local edge = graphflat.edgeOf(g, at, index)
             for _, id in ipairs(closing.wanted[g.targets[edge]]) do
-                flat.carry(g, edge, named(id))
+                graphflat.carry(g, edge, named(id))
             end
         end
     end

@@ -1,6 +1,9 @@
-local fs = require("nupp.compiler.fs")
-local targetLayout = require("nupp.compiler.targetlayout")
-local metatable = require("nupp.internal.metatable")
+import nupp.compiler.fs
+import nupp.internal.metatable
+import serde.json
+import nupp.compiler.hash
+import nupp.compiler.targetlayout
+import nupp.compiler
 
 export type Binding = {
     name: string,
@@ -23,7 +26,7 @@ end
 
 --- Returns the shared-library filename for a target triple or the current host.
 export function filename(name: string, target: string?): string
-    local platform = (target or targetLayout.hostKey() or ""):lower()
+    local platform = (target or targetlayout.hostKey() or ""):lower()
     if platform:find("windows", 1, true) then
         return name .. ".dll"
     elseif platform:find("darwin", 1, true) or platform == "osx" then
@@ -210,7 +213,6 @@ local function completedDependencies(root: string, outDir: string): {[string]: a
     if not text then
         return {}
     end
-    local json = require("serde.json")
     local state, invalid = json.decodevalue(text, json.NULL)
     if invalid ~= nil or type(state) ~= "table" or type(state.dependencies) ~= "table" then
         return {}
@@ -259,7 +261,7 @@ end
 
 local function guestLibraries(root: string, getenv: any, options: any): any
     local openssl = getenv("NUPP_CRYPTO_LIBRARY") == nil
-        and opensslLibraries(root, options.capture or require("nupp.compiler.process").capture)
+        and opensslLibraries(root, options.capture or compiler.process.capture)
         or nil
     local opensslSearch: {string}? = openssl ~= nil and {openssl as string} or nil
 
@@ -285,7 +287,6 @@ local function deferGuest(root: string, getenv: any, options: any): string?
     then
         return nil
     end
-    local hash = require("nupp.compiler.hash")
     local inputs = {root, tostring(options.target)}
     for _, file in ipairs({
         "toolchain",
@@ -322,7 +323,7 @@ end
 export function resolve(root: string, config: any, options: any?): Plan
     options = options or {}
     local target = options.target
-    local hostTarget = targetLayout.hostKey()
+    local hostTarget = targetlayout.hostKey()
     local getenv = options.getenv or os.getenv
     local outDir = options.outDir or (config.build or {}).outDir or "build"
     local configured: {[string]: any} = {}

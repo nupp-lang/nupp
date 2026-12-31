@@ -3,11 +3,11 @@
 -- the build clock, C declarations (libclang, through nupp.compiler.corecdecl),
 -- and Markdown through the checked C provider. Each check is a bit of the
 -- score.
-local hash = require("nupp.compiler.hash")
-local nativehash = require("nupp.compiler.nativehash")
-local clock = require("nupp.runtime.provider.wallclock")
-local markdown = require("nupp.runtime.provider.markdownlibrary")
-local cdecl = require("nupp.compiler.cinterop.cdecl")
+import nupp.compiler.hash
+import nupp.compiler.nativehash
+import nupp.compiler.cinterop.cdecl
+import nupp.runtime.provider.wallclock
+import nupp.runtime.provider.markdownlibrary
 
 local score = 0
 local bit = 1
@@ -26,11 +26,11 @@ check(hash.digest(string.rep("nupp", 300)) == "4ced7f4d7e2684d2e8ef7384b88f00b9"
 check(nativehash.digest("abc") == "44bc2cf5ad7709992ed0f59d6b43ac8b")
 check(hash.portabledigest("abc") == hash.digest("abc"))
 
-local first = clock.now()
-local second = clock.now()
+local first = wallclock.now()
+local second = wallclock.now()
 check(type(first) == "number" and second >= first)
 
-local html, reason = markdown.render("# Title")
+local html, reason = markdownlibrary.render("# Title")
 check(html == "<h1>Title</h1>\n" and reason == nil)
 
 local declared, _, names = cdecl.declare("int width(int);")

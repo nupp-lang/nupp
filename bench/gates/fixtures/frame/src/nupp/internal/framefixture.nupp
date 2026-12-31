@@ -17,12 +17,11 @@ histogram rows `frame.latency` writes. The environment sets the sizes:
 `FRAME_WARMUP` (600) and `FRAME_PACE` (1; 0 runs frames back to back), and
 for `snapshot`, `FRAME_SNAPSHOT_FRAMES` (600) and `FRAME_SNAPSHOT_WARMUP` (30).
 ]]
-
-local latency = require("frame.latency")
-local world = require("frame.world")
-const vm = require("nupp.vm")
-const data = require("nupp.snapshot")
-const clock = require("nupp.vm.clock")
+import frame.latency
+import frame.world
+import nupp.vm
+import nupp.vm.clock
+import nupp
 
 local function setting(name: string, default: integer): integer
     return math.tointeger(tonumber(os.getenv(name) or "") or default) or default
@@ -94,7 +93,7 @@ local function awaitFrame(borrows running: any, generation: string, now: number)
     for _ = 1, 100000 do
         local status, payload = running:poll(generation)
         if status ~= nil then
-            assert(status == "active", payload and tostring(data.loadData(payload)) or status)
+            assert(status == "active", payload and tostring(nupp.snapshot.loadData(payload)) or status)
             return
         end
         clock.sleep(0)

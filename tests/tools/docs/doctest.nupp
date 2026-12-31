@@ -2542,6 +2542,32 @@ function M.standardTypesPageCombinesBuildersAndRuntimeExports(): nil
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
+-- What `item` says of itself, or, for a name `export a.b.{item}` publishes, what its
+-- declaration in `a.b` says: a published name is documented where it is declared.
+local function documentation(item: any): string
+    local from = item.doc.text == "" and item.publishedFrom or nil
+    if from == nil then
+        return item.doc.text
+    end
+    local stem = "src/" .. from:gsub("%.", "/")
+    for _, path in ipairs({stem .. ".nupp", stem .. "/init.nupp"}) do
+        local file = io.open(HERE .. "/../" .. path, "rb")
+        local source = file and file:read("*a") or nil
+        if file then
+            file:close()
+        end
+        if source ~= nil then
+            for _, declared in ipairs(assert(doc.extract(source, path, from, {includePrivate = true})).items) do
+                if declared.name == item.name and declared.doc.text ~= "" then
+                    return declared.doc.text
+                end
+            end
+        end
+    end
+
+    return ""
+end
+
 -- Every item of a public module, with each of its arguments and results, says what
 -- it is.
 local function assertItemsDocumented(module: any, name: any): any
@@ -2606,10 +2632,10 @@ function M.standardJsonApiHasCompleteDocumentation(): nil
         local valueMember = expected[item.name]
         expected[item.name] = nil
         if valueMember then
-            assert(item.doc.text ~= "", prefix .. " has no documentation")
+            assert(documentation(item) ~= "", prefix .. " has no documentation")
         end
         if valueMember and callable[item.name] then
-            assert(item.doc.text:find("```nupp", 1, true), prefix .. " has no source example")
+            assert(documentation(item):find("```nupp", 1, true), prefix .. " has no source example")
         end
         for _, param in ipairs(item.params or {}) do
             assert(param.text ~= "", prefix .. " parameter " .. param.name .. " has no documentation")
@@ -2706,7 +2732,7 @@ function M.standardIOApiHasCompleteDocumentation(): nil
     for _, name in ipairs({"Buffer", "BufferWriteLease", "SharedBytes"}) do
         local documented = false
         for _, item in ipairs(bytesModule.items) do
-            documented = documented or item.name == name and item.doc.text ~= ""
+            documented = documented or item.name == name and documentation(item) ~= ""
         end
         assert(documented, "bytes did not document " .. name)
     end

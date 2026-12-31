@@ -4624,7 +4624,7 @@ function M.codeActionAddsTheMissingRequire(): nil
         "use.nupp",
         source,
         {line = 3, character = 20},
-        "require(\"lib.mathutil\")"
+        "import lib.mathutil"
     )
     loader("tests.helpers.scratchdir").remove(projectDir)
 
@@ -4632,8 +4632,8 @@ function M.codeActionAddsTheMissingRequire(): nil
     assert(actions[1].diagnostics[1].code == "NUPP2120", "the fix carries the diagnostic it discharges")
     assertContains(
         rewritten,
-        "local helper = require(\"lib.mathutil\")\nlocal mathutil = require(\"lib.mathutil\")",
-        "the require joins the ones already there"
+        "import lib.mathutil\n\nlocal helper = require(\"lib.mathutil\")",
+        "the import stands above the statements already there"
     )
     assert(rewritten:match("^%-%-%- Uses the math helpers%."), "the header comment still opens the file")
     assert(diagnostics and #diagnostics == 0, "the rewritten file checks clean")
@@ -4677,7 +4677,7 @@ function M.codeActionRequiresAndQualifiesTogether(): nil
         "use.nupp",
         source,
         {line = 0, character = 10},
-        "require(\"shapes\") and use shapes.Point"
+        "import shapes and use shapes.Point"
     )
     loader("tests.helpers.scratchdir").remove(projectDir)
 
@@ -4685,7 +4685,7 @@ function M.codeActionRequiresAndQualifiesTogether(): nil
         #actions == 1 and #actions[1].edit.changes[uri] == 2,
         "one fix, two edits: either alone leaves the file broken"
     )
-    assertContains(rewritten, "local shapes = require(\"shapes\")", "the require is added")
+    assertContains(rewritten, "import shapes", "the import is added")
     assertContains(rewritten, "local p: shapes.Point", "and used")
     assert(diagnostics and #diagnostics == 0, "the rewritten file checks clean")
 end
@@ -5146,34 +5146,6 @@ do
             replayRecording(name)
         end
     end
-end
-
-function M.plansAnnotatedLuaWithoutClaimingTheLuaDocument(): nil
-    local projectDir = os.tmpname()
-    os.remove(projectDir)
-    assert(loader("nupp.compiler.fs").mkdir(projectDir))
-    local uri = fileUri(projectDir .. "/legacy.lua")
-    local source = "---@param value integer\n---@return integer\n"
-        .. "local function keep(value) return value end\nreturn keep\n"
-    local out = runSession(
-        {
-            {jsonrpc = "2.0", id = 1, method = "initialize", params = {}},
-            {
-                jsonrpc = "2.0",
-                id = 10,
-                method = "nupp/migrate",
-                params = {textDocument = {uri = uri}, text = source, dialect = "auto"}
-            },
-            {jsonrpc = "2.0", id = 2, method = "shutdown"},
-            {jsonrpc = "2.0", method = "exit"},
-        },
-        projectDir
-    )
-    loader("tests.helpers.scratchdir").remove(projectDir)
-    local result = responseWithId(out, 10).result
-    assert(result and result.ok, "migration request failed")
-    assert(result.destinationUri:match("legacy%.nupp$"))
-    assertContains(result.text, "local function keep(value: integer): integer", "unsaved Lua text was planned")
 end
 
 -- A long-bracket comment documents its declaration like a `---` run does, and

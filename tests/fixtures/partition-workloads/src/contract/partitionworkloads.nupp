@@ -1,4 +1,5 @@
-local span = require("bytes.span")
+import bytes.span
+
 const f32 = math.f32
 
 export struct Transform

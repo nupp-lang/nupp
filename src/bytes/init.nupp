@@ -71,15 +71,34 @@ raw DEFLATE has no checksum at all. Trailing bytes are rejected in every case.
 
 The `deflateraw` options key configures the `deflate-raw` format.
 ]]
+import nupp.internal.metatable
+import nupp.io.internal.bytes
+import nupp.compression
 
-const {type Buffer as StorageBuffer, type BufferWriteLease as WriteLease} = require("nupp.io.internal.bytes")
-local metatable = require("nupp.internal.metatable")
+export bytes.internal.bytestypes.{SharedBytes}
+export nupp.compression.{
+    CompressionFormat,
+    CompressionReaderOptions,
+    CompressionWriter,
+    CompressionWriterOptions,
+    DeflateRawWriterOptions,
+    GzipReaderOptions,
+    GzipWriterOptions,
+    ZlibWriterOptions,
+    compress,
+}
+export nupp.digest.checksum.{Checksum, ChecksumFormat, checksum}
+export nupp.digest.digest.{Digest, DigestFormat, digest}
+export nupp.digest.mac.{Mac, MacFormat, mac}
+export nupp.util.internal.bitset.{Bitset}
+export nupp.util.internal.encoding.{base64decode, base64encode, hexencode}
+export nupp.util.internal.hash.{fnv1a64}
 
 --- An exclusive prepared region of a buffer. Its span may be written, then the
 --- lease is committed with the number of bytes that actually landed. Dropping a
 --- lease aborts it without changing the buffer's logical length.
 --- @export
-export type BufferWriteLease = WriteLease
+export type BufferWriteLease = bytes.BufferWriteLease
 
 --- Growable byte storage.
 ---
@@ -105,7 +124,7 @@ export type BufferWriteLease = WriteLease
 --- its writer is dropped and the lease is committed.
 ---
 --- @export
-export type Buffer = StorageBuffer
+export type Buffer = bytes.Buffer
 
 --- @internal
 export const Buffer = metatable.set({}, {
@@ -114,62 +133,13 @@ export const Buffer = metatable.set({}, {
         rawset(self, key, member)
         return member
     end,
-}) as metatable<StorageBuffer>
-
-local immutable = require("bytes.internal.bytestypes")
-
---- Immutable bytes shared across workers without copying.
----
---- Slices retain the same allocation. Positions are zero-based byte offsets; `view` and
---- `viewas` borrow storage, while `tostring` copies it into a string. `copy`
---- creates bytes from a string and `readfile` reads directly into storage.
---- `Buffer:freeze()` consumes a buffer and copies its unread bytes into a region.
---- These operations require the engine host supplied by a stamped binary.
---- `SharedBytes` becomes `string` when workers can share long-string storage.
-export type SharedBytes = immutable.SharedBytes
-
-export const SharedBytes = immutable.SharedBytes
-
-local compressionapi = require("nupp.compression")
-export type CompressionFormat = compressionapi.CompressionFormat
-export type CompressionWriter = compressionapi.CompressionWriter
-export type CompressionWriterOptions = compressionapi.CompressionWriterOptions
-export type CompressionReaderOptions = compressionapi.CompressionReaderOptions
-export type GzipWriterOptions = compressionapi.GzipWriterOptions
-export type ZlibWriterOptions = compressionapi.ZlibWriterOptions
-export type DeflateRawWriterOptions = compressionapi.DeflateRawWriterOptions
-export type GzipReaderOptions = compressionapi.GzipReaderOptions
-export const CompressionFormat = compressionapi.CompressionFormat
-
---- Acquires a retained compression format descriptor or raises when unavailable.
-export const compress = compressionapi.compress
+}) as metatable<bytes.Buffer>
 
 local checksumapi = require("nupp.digest.checksum")
-export type Checksum = checksumapi.Checksum
-export const Checksum = checksumapi.Checksum
-export type ChecksumFormat = checksumapi.ChecksumFormat
-export const ChecksumFormat = checksumapi.ChecksumFormat
-
---- Acquires a retained checksum descriptor or raises when unavailable.
-export const checksum = checksumapi.checksum
 
 local digestapi = require("nupp.digest.digest")
-export type Digest = digestapi.Digest
-export const Digest = digestapi.Digest
-export type DigestFormat = digestapi.DigestFormat
-export const DigestFormat = digestapi.DigestFormat
-
---- Acquires a retained digest descriptor or raises when unavailable.
-export const digest = digestapi.digest
 
 local macapi = require("nupp.digest.mac")
-export type Mac = macapi.Mac
-export const Mac = macapi.Mac
-export type MacFormat = macapi.MacFormat
-export const MacFormat = macapi.MacFormat
-
---- Acquires a retained authentication descriptor without retaining a key.
-export const mac = macapi.mac
 
 --- Algorithm families accepted by `formats`.
 export type FormatKind = "digest" | "checksum" | "mac" | "compression"
@@ -186,29 +156,10 @@ export function formats(kind: FormatKind): {string}
     elseif kind == "mac" then
         return macapi.formats()
     elseif kind == "compression" then
-        return compressionapi.formats()
+        return compression.formats()
     end
     error("unknown bytes format kind " .. tostring(kind), 2)
 end
-
-local bitset = require("nupp.util.internal.bitset")
-
---- A growable set of bit positions counting from 0.
-export type Bitset = bitset.Bitset
-
-export const Bitset = bitset.Bitset
-
-local hash = require("nupp.util.internal.hash")
-
---- Hashes bytes with FNV-1a over 64 bits, as sixteen lowercase hexadecimal digits.
-export const fnv1a64 = hash.fnv1a64
-
---- Encodes raw bytes as lowercase hexadecimal.
----
---- ```nupp
---- assert(bytes.hexencode("Nu") == "4e75")
---- ```
-export const hexencode = require("nupp.util.internal.encoding").hexencode
 
 --- Decodes either case of hexadecimal without whitespace or a prefix.
 ---
@@ -230,28 +181,3 @@ export function hexdecode(text: string): (string?, string?)
 
     return table.concat(parts)
 end
-
-local encoding = require("nupp.util.internal.encoding")
-
---- Encodes bytes as standard base64, padded.
----
---- ```nupp
---- assert(bytes.base64encode("Nupp") == "TnVwcA==")
---- ```
---- @param value the bytes to encode
---- @return the encoded text
-export const base64encode: function(value: string): string = encoding.base64encode
-
---- Decodes canonical standard base64 with required padding.
----
---- Returns nil and a reason when the text is not canonical padded Base64.
----
---- ```nupp
---- assert(bytes.base64decode("TnVwcA==") == "Nupp")
---- local bytes, reason = bytes.base64decode("TnVwcA")
---- assert(bytes == nil and reason ~= nil)
---- ```
---- @param text the text to decode
---- @return the decoded bytes, or nil when the text is not base64
---- @return why the text is not base64, when it is not
-export const base64decode: function(text: string): (string?, string?) = encoding.base64decode

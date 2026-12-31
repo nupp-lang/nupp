@@ -1,14 +1,15 @@
 -- A coroutine saved while it requires a module that has not finished its first
 -- run. The module is loaded again only by a restore that is not refused, and a
 -- `require` after that never runs its body again.
-const hostcalls = require("nupp.runtime.hostcalls")
-const tally = require("nupp.core.catalogmodulestally")
+import nupp.runtime.hostcalls
+import nupp.core.catalogmodulestally
+import nupp.core.catalogmodulesparked
 
 const MODULE_KIND = 7
 const FIRST_FRAME = 10
 
 local function load(): any
-    return require("nupp.core.catalogmodulesparked")
+    return catalogmodulesparked
 end
 
 local function body(): any
@@ -65,14 +66,14 @@ end
 
 local copy = hostcalls.snapshotrestorethread(saved)
 local early: any = load()
-if early.answer() == 1 and tally.runs.loads == 1 then
+if early.answer() == 1 and catalogmodulestally.runs.loads == 1 then
     score = score + 32
 end
 local ended, value = coroutine.resume(copy)
 if ended and rawequal(value, early) and rawequal(load(), early) and early.answer() == 42 then
     score = score + 64
 end
-if tally.runs.loads == 1 and refusal(saved):find("already loaded", 1, true) ~= nil then
+if catalogmodulestally.runs.loads == 1 and refusal(saved):find("already loaded", 1, true) ~= nil then
     score = score + 128
 end
 

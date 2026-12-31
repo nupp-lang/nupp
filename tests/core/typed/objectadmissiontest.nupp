@@ -1,9 +1,9 @@
 -- What a loaded chunk may do with a typed object: a program for each rule
 -- nupp.core.bytecode.objectrules states that keeps it and answers, and one
 -- with a single change that breaks it, which `load` refuses before it runs.
-local test = require("assert")
-local conformance = require("tests.helpers.conformance")
-const typedchunks = require("tests.helpers.typedchunks")
+import tests.helpers.conformance
+import tests.helpers.typedchunks
+import assert
 
 -- The compiler is internal to the `nupp` namespace, so the suite reaches it
 -- by name when it runs.
@@ -26,7 +26,7 @@ local function needsTypedRuntime(): nil
     local snapshot = coretarget.capture()
     for name, id in pairs(bytecode.typedIds()) do
         if not coretarget.supports(snapshot, (name:gsub("%.", "_")), id) then
-            test.suite.skip("the runtime does not dispatch " .. name)
+            assert.suite.skip("the runtime does not dispatch " .. name)
         end
     end
 end
@@ -42,23 +42,23 @@ end)()
 -- Raises unless `code` loads and answers `expected`.
 local function accepted(name: string, code: Code, expected: any): nil
     local ok, value = pcall(conformance.runCode, code, IN_A_COROUTINE, "objects")
-    test(ok, name .. ": " .. tostring(value))
-    test.eq(value, expected, name)
+    assert(ok, name .. ": " .. tostring(value))
+    assert.eq(value, expected, name)
 end
 
 -- Raises unless `load` refuses `code`.
 local function refused(name: string, code: Code): nil
     local ok, problem = pcall(conformance.runCode, code, IN_A_COROUTINE, "objects")
-    test(not ok, name .. " is admitted")
-    test(tostring(problem):find("bad binary format", 1, true) ~= nil, name .. ": " .. tostring(problem))
+    assert(not ok, name .. " is admitted")
+    assert(tostring(problem):find("bad binary format", 1, true) ~= nil, name .. ": " .. tostring(problem))
 end
 
 -- Where errors land, `code` is refused, and it is accepted anywhere else.
 local function refusedWhereErrorsLand(name: string, code: Code, expected: any): nil
     accepted(name .. " where no error lands", code, expected)
     local ok, problem = pcall(conformance.runCode, code, nil, nil, true)
-    test(not ok, name .. " is admitted where errors land")
-    test(tostring(problem):find("bad binary format", 1, true) ~= nil, name .. ": " .. tostring(problem))
+    assert(not ok, name .. " is admitted where errors land")
+    assert(tostring(problem):find("bad binary format", 1, true) ~= nil, name .. ": " .. tostring(problem))
 end
 
 -- `code` with instruction `at` replaced by `instruction`.
@@ -252,8 +252,8 @@ end
 function M.aPanicRaisesAValue(): nil
     needsTypedRuntime()
     local ok, problem = pcall(conformance.runCode, {ENTER, {"KINT", 0, 7}, {"BOX.I", 1, 0}, {"PANIC", 1}, {"Ret", 1}})
-    test(not ok, "a panic raises")
-    test.eq(problem, 7)
+    assert(not ok, "a panic raises")
+    assert.eq(problem, 7)
 end
 
 -- A table in frame storage is read, written and measured, lent to a library call that
@@ -414,7 +414,7 @@ function M.aHandlersPackIsATable(): nil
             IN_A_COROUTINE,
             "objects"
         )
-        test(not ok and tostring(problem):find("attempt to index", 1, true) ~= nil, tostring(problem))
+        assert(not ok and tostring(problem):find("attempt to index", 1, true) ~= nil, tostring(problem))
     end
 end
 
@@ -664,7 +664,7 @@ local function answeringTwo(second: integer): (string, string)
             end
         end
     end
-    test(calls == 1 and returns == 1 and closes > 0, "no typed call in a loop's region to alter")
+    assert(calls == 1 and returns == 1 and closes > 0, "no typed call in a loop's region to alter")
 
     return chunk, name
 end
@@ -676,13 +676,13 @@ function M.aCallsIntegerResultWritesOverARegionsStart(): nil
     typedchunks.same((AROUND_A_CALL:gsub("return run\n$", "return run(4)\n")), 21)
     local kept, name = answeringTwo(2)
     local value, problem = load(kept, "@" .. name, "b")
-    test.eq(problem, nil, "a second float")
-    test.eq((value as any)(4), 21, "a second float")
+    assert.eq(problem, nil, "a second float")
+    assert.eq((value as any)(4), 21, "a second float")
     local lost, other = answeringTwo(1)
     local refusal: any = nil
     value, refusal = load(lost, "@" .. other, "b")
-    test.eq(value, nil, "an integer after a float")
-    test(tostring(refusal):find("bad binary format", 1, true) ~= nil, tostring(refusal))
+    assert.eq(value, nil, "an integer after a float")
+    assert(tostring(refusal):find("bad binary format", 1, true) ~= nil, tostring(refusal))
 end
 
 -- A long array a loaded chunk makes is a table, not a reservation on the
@@ -891,13 +891,13 @@ function M.anErrorLeavesASlotWhatItHeld(): nil
         {"Ret", 1}
     }
     accepted("a sum beside an object", code, 7)
-    test.eq(conformance.runCode(code, nil, nil, true), 7)
+    assert.eq(conformance.runCode(code, nil, nil, true), 7)
     -- A constant is as much a copy as today's Nil.
-    test.eq(conformance.runCode(changed(code, 8, {"KV", 5, 0}), nil, nil, true), 7)
+    assert.eq(conformance.runCode(changed(code, 8, {"KV", 5, 0}), nil, nil, true), 7)
     local over = changed(code, 6, {"Add", 2, 1, 1})
     refusedWhereErrorsLand("a sum over an object, read", changed(over, 11, {"Ret", 2}), 2)
     accepted("a sum over an object, not read", over, 7)
-    test.eq(conformance.runCode(over, nil, nil, true), 7)
+    assert.eq(conformance.runCode(over, nil, nil, true), 7)
     refusedWhereErrorsLand("an object a check follows", changed(code, 6, {"NEW.FRAME", 3, 0, 1, 0}), 7)
     local opened = changed(changed(code, 6, {"REGION.OPEN", 1}), 7, {"MOV.I", 0, 0})
     refusedWhereErrorsLand("a region a check follows", opened, 7)
@@ -909,14 +909,14 @@ function M.everyOpcodeHasARule(): nil
     for _, ids in ipairs({bytecode.opcodeIds(), bytecode.typedIds()}) do
         for name in pairs(ids as {[string]: integer}) do
             known[name] = true
-            test(objectrules.of(name, bytecode.describe(name).fields) ~= nil, name)
+            assert(objectrules.of(name, bytecode.describe(name).fields) ~= nil, name)
         end
     end
     for name in pairs(objectrules.rows() as {[string]: any}) do
-        test(known[name], name .. " has a rule and no opcode")
+        assert(known[name], name .. " has a rule and no opcode")
     end
     local ok, problem = pcall(objectrules.of, "NOBODY.V", {{class = "v", mode = "use", offset = 1, bytes = 1}})
-    test(not ok and tostring(problem):find("no object rule for NOBODY.V", 1, true) ~= nil, tostring(problem))
+    assert(not ok and tostring(problem):find("no object rule for NOBODY.V", 1, true) ~= nil, tostring(problem))
 end
 
 -- The opcodes no loaded chunk may hold are refused whatever they are given.

@@ -1,7 +1,7 @@
-local fs = require("nupp.compiler.fs")
-local json = require("serde.json")
-local hostpid = require("nupp.compiler.hostpid")
-local clock = require("nupp.runtime.provider.wallclock")
+import nupp.compiler.fs
+import serde.json
+import nupp.compiler.hostpid
+import nupp.runtime.provider.wallclock
 
 local directory = os.getenv("NUPP_BUILD_TRACE_DIR")
 export const enabled = directory ~= nil and directory ~= ""
@@ -16,7 +16,7 @@ export function event(kind: string, fields: any): nil
         local pid = assert(hostpid.get())
         fields.kind = kind
         fields.pid = pid
-        fields.timeMs = clock.now()
+        fields.timeMs = wallclock.now()
         fields.case = os.getenv("NUPP_BUILD_TRACE_CASE")
         local line = json.encodevalue(fields)
         local file = io.open(fs.join(directory as string, tostring(pid) .. ".jsonl"), "ab")
@@ -32,7 +32,7 @@ export function phase(name: string, began: number?, entry: string): number?
     if not enabled then
         return nil
     end
-    local now = clock.now()
+    local now = wallclock.now()
     if began ~= nil then
         event("bundle-phase", {phase = name, entry = entry, durationMs = now - began})
     end

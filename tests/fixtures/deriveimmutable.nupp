@@ -1,4 +1,4 @@
-const derive2 = require("types.derive")
+import types.derive
 
 local M = {}
 
@@ -14,10 +14,10 @@ end
 function M.derive(info: types.derive.Info): types.derive.Result<M.Contract>
     info.fields[1] = info.fields[1]
 
-    return derive2.implement({
+    return derive.implement({
         methods = {
-            value = derive2.forward({
-                helper = derive2.helper(M, "value"),
+            value = derive.forward({
+                helper = derive.helper(M, "value"),
                 arguments = {},
             }),
         },

@@ -16,12 +16,6 @@ local FIXTURES = "tests/fixtures/compression-codec/"
 local FORMATS: any = {"gzip", "zlib", "deflate-raw"}
 local MIB = 1048576
 
-local function portableProvider()
-    local portable = loader("nupp.runtime.provider.portablecompression")
-    local native = loader("nupp.runtime.provider.nativecompression")
-    return portable.withEncoders(native)
-end
-
 -- Providers held to this suite. A candidate, such as a portable or browser
 -- provider, is added here and must pass every check before it is selected.
 local PROVIDERS: any = {
@@ -31,7 +25,6 @@ local PROVIDERS: any = {
             return loader("nupp.runtime.provider.nativecompression")
         end,
     },
-    {name = "portable decoder", load = portableProvider, decodesOnly = true,},
 }
 
 -- Input and output step sizes: single bytes, primes that land inside every
@@ -525,23 +518,6 @@ function M.encodedStreamsMatchIndependentChecksAtEveryChunking(): nil
             end
         end
     end
-end
-
-function M.portableMatchesSurviveTheHistoryWindowWrap(): nil
-    local parts, bits = {}, 0x9e3779b9
-    for i = 1, 20480 do
-        bits = (bits ~ (bits << 13)) & 0xffffffff
-        bits = (bits ~ (bits >> 17)) & 0xffffffff
-        bits = (bits ~ (bits << 5)) & 0xffffffff
-        parts[i] = string.char(bits & 255)
-    end
-    local block = table.concat(parts)
-    local plain = block:rep(3)
-    local format = "deflate-raw"
-    local encoded = facadeEncode(byteapi, format, plain, #plain, 65536, 6, nil)
-    assert(#encoded < #block + 2048, "the encoder did not find the distant matches")
-    local decoded, outcome = providerDecode(portableProvider(), format, encoded, 997, 1223)
-    same("portable decoder", "repeating blocks across the history wrap", plain, nil, decoded, outcome)
 end
 
 -- Closing an unfinished stream releases it without a trailer. The facade's

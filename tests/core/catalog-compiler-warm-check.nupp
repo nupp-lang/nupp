@@ -1,4 +1,4 @@
-const project = require("nupp.tools.build.project")
+import nupp.tools.build.project
 
 @allow("unused-binding")
 const _DYNAMIC_REQUIRES = [[

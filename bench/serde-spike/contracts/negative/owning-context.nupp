@@ -1,10 +1,12 @@
-const {type Key} = require("types")
-const util = require("types")
+import serde.codec
+import types
+import types.{Key}
 
-local codec = require("serde.codec")
 local record Resource is own.Closeable
-    function close(takes self): nil
-    end
 end
-local key: Key<Resource> = util.Key()
+
+function Resource.close(takes self): nil
+end
+
+local key: Key<Resource> = types.Key()
 print(codec.contextbuilder({}, {}):freeze():get(key) == nil)

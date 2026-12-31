@@ -1,8 +1,7 @@
 -- Puts arm64 code where it runs: calls bound, and far callees through veneers.
-
-const {type Code} = require("nupp.compiler.backend.backend")
-const arm = require("nupp.compiler.backend.arm64.encode")
-const target = require("nupp.compiler.backend.arm64.target")
+import nupp.compiler.backend.arm64.target
+import nupp.compiler.backend.arm64.encode
+import nupp.compiler.backend.backend.{Code}
 
 -- `bl` reaches 128 MiB either way.
 const BL_RANGE = 1 << 27
@@ -31,15 +30,15 @@ export function place(code: Code, address: integer, symbols: {[string]: integer}
             if veneer == nil then
                 veneer = #words
                 veneers[name] = veneer
-                words[#words + 1] = arm.movz(64, target.SCRATCH, callee & 0xffff, 0)
+                words[#words + 1] = encode.movz(64, target.SCRATCH, callee & 0xffff, 0)
                 for half = 1, 3 do
-                    words[#words + 1] = arm.movk(64, target.SCRATCH, (callee >> (half * 16)) & 0xffff, half)
+                    words[#words + 1] = encode.movk(64, target.SCRATCH, (callee >> (half * 16)) & 0xffff, half)
                 end
-                words[#words + 1] = arm.br(target.SCRATCH)
+                words[#words + 1] = encode.br(target.SCRATCH)
             end
             callee = address + veneer * WORD_BYTES
         end
-        words[at] = arm.bl(callee - site)
+        words[at] = encode.bl(callee - site)
     end
 
     return words
@@ -57,7 +56,7 @@ export function join(code: Code, address: integer, symbols: {[string]: integer})
         local distance = callee - address - offset
         assert(distance >= -BL_RANGE and distance < BL_RANGE, "arm64: a callee out of reach")
         assert(offset >= cursor, "arm64: calls out of order")
-        local word = arm.bl(distance)
+        local word = encode.bl(distance)
         parts[#parts + 1] = bytes:sub(cursor + 1, offset)
         parts[#parts + 1] = string.char(word & 0xff, word >> 8 & 0xff, word >> 16 & 0xff, word >> 24 & 0xff)
         cursor = offset + WORD_BYTES

@@ -17,15 +17,15 @@ A call of a function of the module or of an import has to have its signature. A 
 was reached some other way, as by a name that only the running program knows, is admitted
 when it is asked for.
 ]]
-local layout = require("nupp.core.ir.layout")
-local modules = require("nupp.core.ir.module")
-local operations = require("nupp.core.ir.operations")
-local units = require("nupp.core.ir.unit")
-local verify = require("nupp.core.ir.verify")
-local view = require("nupp.core.ir.view")
+import nupp.core.ir.layout
+import nupp.core.ir.operations
+import nupp.core.ir.verify
+import nupp.core.ir.view
+import nupp.core.ir.module
+import nupp.core.ir.unit
 
 export record Admitted
-    module: modules.Module
+    module: module.Module
 
     --- The functions that are ready, by ID.
     views: {[integer]: view.View}
@@ -47,11 +47,11 @@ const CALLS: {[string]: boolean} = {call = true, ["call.library"] = true, ["call
 const VARIABLES: {[string]: boolean} = {["module.load"] = true, ["module.replace"] = true}
 
 --- None of the functions of `m` yet.
-export function new(m: modules.Module): Admitted
+export function new(m: module.Module): Admitted
     local drops: {[integer]: string}, members: {[string]: {string}} = {}, {}
-    for id = 0, modules.count(m, layout.METHODS) - 1 do
-        local method = modules.method(m, id)
-        if method.member == units.DROP then
+    for id = 0, module.count(m, layout.METHODS) - 1 do
+        local method = module.method(m, id)
+        if method.member == unit.DROP then
             drops[method.type] = method.calls
         end
         local named: {string} = members[method.member] or {}
@@ -59,8 +59,8 @@ export function new(m: modules.Module): Admitted
         members[method.member] = named
     end
     local imports: {[string]: integer} = {}
-    for id = 0, modules.count(m, layout.IMPORTS) - 1 do
-        imports[modules.import(m, id).name] = id
+    for id = 0, module.count(m, layout.IMPORTS) - 1 do
+        imports[module.import(m, id).name] = id
     end
 
     return Admitted(
@@ -106,7 +106,7 @@ end
 
 -- Notes that `v` needs the function `name`.
 local function needName(a: Admitted, v: view.View, needs: Needs, list: {integer}, name: string): nil
-    local id = modules.functionNamed(a.module, name)
+    local id = module.functionNamed(a.module, name)
     if id ~= nil then
         need(v, needs, list, layout.NEEDS_FUNCTION, id as integer)
     elseif a.imports[name] ~= nil then
@@ -116,7 +116,7 @@ local function needName(a: Admitted, v: view.View, needs: Needs, list: {integer}
         local next = list[needs.listed * 2 + 2]
         if needs.known["name " .. name] then
             return
-        elseif next == nil or modules.text(a.module, next as integer) ~= name then
+        elseif next == nil or module.text(a.module, next as integer) ~= name then
             refuse(v, "needs " .. name .. ", which its row doesn't say")
         end
         needs.known["name " .. name] = true
@@ -127,12 +127,12 @@ end
 
 -- Holds a call of `name` to what the module says the function is.
 local function contract(a: Admitted, v: view.View, at: integer, name: string): nil
-    local id = modules.functionNamed(a.module, name)
+    local id = module.functionNamed(a.module, name)
     local wanted: any = nil
     if id ~= nil then
-        wanted = modules.signature(a.module, modules.functionWord(a.module, id as integer, layout.FUNCTION_SIGNATURE))
+        wanted = module.signature(a.module, module.functionWord(a.module, id as integer, layout.FUNCTION_SIGNATURE))
     elseif a.imports[name] ~= nil then
-        wanted = modules.import(a.module, a.imports[name] as integer).signature
+        wanted = module.import(a.module, a.imports[name] as integer).signature
     end
     if wanted ~= nil and not rawequal(wanted, view.immediatesOf(v, at)?.signature) then
         refuse(v, ("block %d, operation %d calls %s by another signature"):format(view.blockOf(v, at), at, name))
@@ -141,7 +141,7 @@ end
 
 -- The names of the functions that `v` can reach.
 local function reached(a: Admitted, v: view.View): {string}
-    local list = modules.needs(a.module, v.id)
+    local list = module.needs(a.module, v.id)
     local needs = Needs(names = {}, known = {}, listed = 0)
     local variables = false
     for at = 0, v.operations - 1 do
@@ -153,7 +153,7 @@ local function reached(a: Admitted, v: view.View): {string}
                 local next = list[needs.listed * 2 + 2]
                 local key = "member " .. (called as string)
                 if not needs.known[key] then
-                    if next == nil or modules.text(a.module, next as integer) ~= called then
+                    if next == nil or module.text(a.module, next as integer) ~= called then
                         refuse(v, "needs the method " .. (called as string) .. ", which its row doesn't say")
                     end
                     needs.known[key] = true
@@ -200,7 +200,7 @@ export function admit(a: Admitted, id: integer): view.View
             verify.verify(v, a.budget)
             found[next], order[#order + 1] = v, v
             for _, name in ipairs(reached(a, v)) do
-                local other = modules.functionNamed(a.module, name)
+                local other = module.functionNamed(a.module, name)
                 if other ~= nil then
                     pending[#pending + 1] = other as integer
                 end
@@ -228,7 +228,7 @@ end
 
 --- The function called `name`, admitted, or nil where the module has none.
 export function named(a: Admitted, name: string): view.View?
-    local id = modules.functionNamed(a.module, name)
+    local id = module.functionNamed(a.module, name)
     if id == nil then
         return nil
     end
@@ -238,7 +238,7 @@ end
 
 --- Admits every function of the module, as a whole build is checked.
 export function all(a: Admitted): nil
-    for id = 0, modules.count(a.module, layout.FUNCTIONS) - 1 do
+    for id = 0, module.count(a.module, layout.FUNCTIONS) - 1 do
         admit(a, id)
     end
 end

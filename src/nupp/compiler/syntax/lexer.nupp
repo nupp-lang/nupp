@@ -18,12 +18,10 @@ text is `&&`.
 The lexer never throws. Malformed input becomes `error` tokens that still round
 trip, which is what lets an editor keep working in a file that is mid-edit.
 ]]
-
-const {type Arena} = require("nupp.compiler.syntax.triviaarena")
-
-local triviaarena = require("nupp.compiler.syntax.triviaarena")
-local tokenarena = require("nupp.compiler.syntax.tokenarena")
-local diagnostic = require("nupp.compiler.diagnostic")
+import nupp.compiler.syntax.triviaarena
+import nupp.compiler.syntax.tokenarena
+import nupp.compiler.diagnostic
+import nupp.compiler.syntax.triviaarena.{Arena}
 
 ----------------------------------------------------------------------------
 -- Trivia

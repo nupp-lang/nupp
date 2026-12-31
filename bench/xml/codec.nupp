@@ -15,8 +15,8 @@ read with `encoding = true`), and `chunks` (read from 16 KiB chunks); encode
 cases run in the default mode. The JSON is shaped like `bench/xml/baseline`'s, so
 `bench/xml/compare.nupp` prints the ratios.
 ]]
-local model = require("bench.xml.model")
-local json = require("serde.json")
+import bench.xml.model
+import serde.json
 
 const REPEATS = 5
 const SAMPLE_SECONDS = 0.5

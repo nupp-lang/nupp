@@ -1,6 +1,7 @@
 -- SIMD loads and stores over columnar and packed spans: packed column
 -- descriptors, arguments evaluated once, and fields named at run time.
-local testAssert = require("assert")
+import assert
+
 local loader: any = require
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
@@ -13,7 +14,7 @@ const EXECUTABLE = "vm-column-simd"
 -- Fails on any diagnostic that is not a warning.
 local function onlyWarnings(diagnostics: any): nil
     for _, diagnostic in ipairs(diagnostics) do
-        testAssert.eq(diagnostic.severity, "warning", diagnostic.code .. ": " .. diagnostic.message)
+        assert.eq(diagnostic.severity, "warning", diagnostic.code .. ": " .. diagnostic.message)
     end
 end
 
@@ -61,18 +62,18 @@ return {rows[1].x, rows[3].x, rows[1].y, rows[3].y, trace}
 ]],
         "column-simd.nupp"
     )
-    testAssert.eq(#parsed.errors, 0, "syntax errors")
+    assert.eq(#parsed.errors, 0, "syntax errors")
     onlyWarnings(check.check(parsed, "column-simd.nupp", env, {moduleName = EXECUTABLE}))
     local result: any = program.run(parsed, EXECUTABLE, "column-simd.nupp")
-    testAssert.deepeq(result, {1, 3, 11, 13, "imivmimivm"}, "column identities, tail, and operand order")
+    assert.deepeq(result, {1, 3, 11, 13, "imivmimivm"}, "column identities, tail, and operand order")
     local fields: {[string]: integer} = {}
     for _, token in ipairs(parsed.tokens) do
         if token.soaColumn then
             fields[token.soaColumn.identity] = token.soaColumn.ordinal
         end
     end
-    testAssert.eq(fields["Row.x"], 1, "loaded field identity")
-    testAssert.eq(fields["Row.y"], 2, "stored field identity")
+    assert.eq(fields["Row.x"], 1, "loaded field identity")
+    assert.eq(fields["Row.y"], 2, "stored field identity")
 end
 
 -- The frozen VM refused both forms; the core runs the library's lanes. A
@@ -116,10 +117,10 @@ Array.destroy(values)
 return {x, y}
 ]]
         local parsed: any = parser.parse(source, "field-gap.nupp")
-        testAssert.eq(#parsed.errors, 0, "syntax errors")
+        assert.eq(#parsed.errors, 0, "syntax errors")
         onlyWarnings(check.check(parsed, "field-gap.nupp", envMod.new(HERE .. "/..", {cache = false})))
         local result: any = program.run(parsed, "field-gap", "field-gap.nupp")
-        testAssert.deepeq(result, entry.expected, entry.layout .. " lanes of the field " .. entry.field .. " names")
+        assert.deepeq(result, entry.expected, entry.layout .. " lanes of the field " .. entry.field .. " names")
     end
 end
 

@@ -3,21 +3,20 @@ What the lowering to the typed IR (nupp.compiler.ir.lower) knows as it writes a 
 what stands for each value of the graph it reads, and who owns it. A value is made another
 type, borrowed, claimed and released here, always for an operation that is being lowered.
 ]]
+import nupp.compiler.vm.corelibrary
+import nupp.compiler.ir.facts
+import nupp.compiler.ir.ownedblocks
+import nupp.core.ir.graph
+import nupp.compiler.ir.facts.{Kinds, Known}
+import nupp.compiler.ir.ownedblocks.{Open, Ways, Writer}
+import nupp.core.ir.graph.{Defined}
+import nupp.compiler.ir.rings.{Rings}
+import nupp.compiler.ir.standing.{Making}
+import nupp.compiler.ir.unseen.{Stores}
 
-const corelibrary = require("nupp.compiler.vm.corelibrary")
-const facts = require("nupp.compiler.ir.facts")
-const {type Kinds, type Known} = require("nupp.compiler.ir.facts")
-const ownedblocks = require("nupp.compiler.ir.ownedblocks")
-const {type Open, type Ways, type Writer} = require("nupp.compiler.ir.ownedblocks")
-const graphs = require("nupp.core.ir.graph")
-const {type Defined} = require("nupp.core.ir.graph")
-const {type Rings} = require("nupp.compiler.ir.rings")
-const {type Making} = require("nupp.compiler.ir.standing")
-const {type Stores} = require("nupp.compiler.ir.unseen")
-
-const PLAIN = graphs.PLAIN
-const REF = graphs.REF
-const OWN = graphs.OWN
+const PLAIN = graph.PLAIN
+const REF = graph.REF
+const OWN = graph.OWN
 
 export const LANDED: integer = corelibrary.id("LANDED")
 export const RERAISE: integer = corelibrary.id("RERAISE")
@@ -292,7 +291,7 @@ export function convert(p: Place, value: integer, want: integer, owned: boolean,
 
     if want == k.any then
         -- One that may need a box owns it until the operation has read it.
-        if owned or graphs.boxed(k.all, have) then
+        if owned or graph.boxed(k.all, have) then
             local source = given()
 
             return one(p, "any.of", have, {source}, {source}, defined(p, want, OWN), {owner = "shared"})
@@ -308,7 +307,7 @@ export function convert(p: Place, value: integer, want: integer, owned: boolean,
     elseif have == k.any and (want == k.i64 or want == k.f64) then
         return one(p, "any.number", want, {value}, {}, defined(p, want, PLAIN), nil, onlyFails(p))
     elseif have == k.any then
-        if owned and not graphs.plain(k.all, want) then
+        if owned and not graph.plain(k.all, want) then
             local source = given()
 
             return one(p, "any.to", want, {source}, {source}, defined(p, want, OWN), nil, onlyFails(p))
@@ -316,7 +315,7 @@ export function convert(p: Place, value: integer, want: integer, owned: boolean,
 
         return one(p, "any.ref", want, {value}, {}, lent(), nil, onlyFails(p))
     elseif from.kind == "optional" and from.of[1] == want then
-        if owned and not graphs.plain(k.all, want) then
+        if owned and not graph.plain(k.all, want) then
             local source = given()
 
             return one(p, "unwrap", want, {source}, {source}, defined(p, want, OWN), nil, onlyFails(p))
@@ -405,7 +404,7 @@ export function holder(
     end
     local region = p.regions[ring]
     if region == nil then
-        region = one(p, "region.open", 0, {}, {}, defined(p, graphs.typeOf(p.of.k.all, "region"), OWN))
+        region = one(p, "region.open", 0, {}, {}, defined(p, graph.typeOf(p.of.k.all, "region"), OWN))
         p.regions[ring] = region as integer
     end
     immediates.owner = "region"

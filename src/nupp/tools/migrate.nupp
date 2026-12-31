@@ -1,9 +1,8 @@
 -- Shared source migration planner. The CLI and editor adapter consume these exact
--- edits so they cannot grow separate interpretations of annotated Lua.
+-- edits so they cannot grow separate interpretations of a migration.
 
 local diagnosticMod = require("nupp.compiler.diagnostic")
 local parser = require("nupp.compiler.syntax.parser")
-local annotated = require("nupp.compiler.annotatedlua")
 local cst = require("nupp.compiler.syntax.cst")
 
 export record Edit
@@ -31,86 +30,6 @@ end
 
 local function addEdit(edits: {Edit}, offset: integer, text: string)
     edits[#edits + 1] = Edit(offset = offset, length = 0, newText = text)
-end
-
-local function bodyClose(body: cst.Funcbody)
-    for _, child in ipairs(body) do
-        if cst.isToken(child) and child.kind == ")" then
-            return child
-        end
-    end
-
-    return nil
-end
-
-local function collectBody(body: cst.Funcbody, edits: {Edit})
-    for _, writtenParam in ipairs(body.params or {}) do
-        local param = writtenParam as cst.Param
-        if param.type and param.type.foreignAnnotation then
-            local anchor = param.name or cst.firstToken(param)
-            if anchor then
-                addEdit(edits, anchor.offset + #anchor.text, ": " .. typeText(param.type))
-            end
-        end
-    end
-    if body.generics and body.generics.foreignAnnotation then
-        local open = cst.firstToken(body)
-        if open then
-            addEdit(edits, open.offset, typeText(body.generics))
-        end
-    end
-    if body.returnPack and body.returnPack.foreignAnnotation then
-        local close = bodyClose(body)
-        if close then
-            local pieces = {}
-            for _, ret in ipairs(body.rets or {}) do
-                pieces[#pieces + 1] = typeText(ret)
-            end
-            addEdit(edits, assert(math.tointeger(close.offset + #close.text)), ": " .. table.concat(pieces, ", "))
-        end
-    end
-end
-
-local function collectNode(node: any, edits: {Edit})
-    if type(node) ~= "table" or cst.isToken(node) then
-        return
-    end
-    if node.kind == "localStmt" then
-        for index, name in ipairs(node.names or {}) do
-            local t = node.types and node.types[index]
-            if t and t.foreignAnnotation then
-                addEdit(edits, assert(math.tointeger(name.offset + #name.text)), ": " .. typeText(t))
-            end
-        end
-    end
-    local body = nil
-    if node.kind == "localFuncStmt" or node.kind == "funcStmt" then
-        body = node.body
-    elseif node.kind == "funcExpr" then
-        body = node.body
-    end
-    if body then
-        collectBody(body, edits)
-    end
-    for _, child in ipairs(node) do
-        collectNode(child, edits)
-    end
-end
-
-local function collectSemantic(node: any, edits: {Edit})
-    if type(node) ~= "table" or cst.isToken(node) then
-        return
-    end
-    if node.kind == "block" then
-        for _, stat in ipairs(node.stats or {}) do
-            if stat.kind == "assignStmt" and stat.foreignAnnotation and stat.foreignInsertOffset then
-                addEdit(edits, stat.foreignInsertOffset, "\n" .. cst.textOf(stat):gsub("^%s+", ""))
-            end
-        end
-    end
-    for _, child in ipairs(node) do
-        collectSemantic(child, edits)
-    end
 end
 
 --- `source` with `edits` made in it.
@@ -551,7 +470,8 @@ local function serdePlan(source: string, path: string, given: table?): (Plan?, s
     end
     local imports: {string} = {}
     if needsSerde then
-        imports[#imports + 1] = "local " .. serdeName .. " = require(\"serde\")"
+        imports[#imports + 1] = serdeName == "serde" and "import serde"
+            or "local " .. serdeName .. " = require(\"serde\")"
     end
     if needsJSON then
         imports[#imports + 1] = "local " .. jsonName .. " = require(\"serde.json\")"
@@ -609,19 +529,6 @@ local function serdePlan(source: string, path: string, given: table?): (Plan?, s
     ), nil
 end
 
--- An annotated class's operators are read as `metamethod` contracts, which only
--- Lua input has. In Nupp they are members with the methods' names. `__lt` and
--- `__le` have no such method, so they stay for the check to explain.
-local function asProtocol(declaration: string): string
-    return (declaration:gsub("metamethod (__%a+):", function(name: string): string?
-        if name == "__lt" or name == "__le" then
-            return nil
-        end
-
-        return name .. ":"
-    end))
-end
-
 --- Plans a source-family migration. Extension dispatch belongs here, not in a
 --- command, so the editor gets the same refusal for unsupported inputs.
 ---
@@ -645,44 +552,7 @@ export function plan(source: string, path: string, dialect: string?, env: table?
         end
         return serdePlan(source, path, env)
     end
-    if not path:match("%.lua$") then
-        local message = "unsupported migration source extension in " .. path
-        return nil, message, diagnosticMod.about(path, "NUPP0003", message)
-    end
-    dialect = dialect or "auto"
-    if dialect ~= "auto" and dialect ~= "luacats" and dialect ~= "emmy" and dialect ~= "luadoc" then
-        local message = "unsupported annotated Lua dialect " .. dialect
-        return nil, message, diagnosticMod.about(path, "NUPP0003", message)
-    end
-    local parsed = parser.parse(source, path)
-    if #parsed.errors > 0 then
-        return nil, parsed.errors[1].message, parsed.errors[1]
-    end
-    local warnings = annotated.decorate(parsed, path, dialect)
-    local edits: {Edit} = {}
-    local declarations = {}
-    local first = parsed.root.blocks and parsed.root.blocks[1]
-    for _, stat in ipairs(first and first.stats or {}) do
-        if stat.foreignAnnotation and (stat.kind == "typeAlias" or stat.kind == "recordDecl") then
-            local written = cst.textOf(stat):gsub("^%s+", "")
-            declarations[#declarations + 1] = asProtocol(written)
-        end
-    end
-    if #declarations > 0 then
-        local offset = source:match("^#![^\n]*\n") and (assert(source:find("\n", 1, true)) + 1) or 1
-        addEdit(edits, offset, table.concat(declarations, "\n") .. "\n")
-    end
-    collectNode(parsed.root, edits)
-    collectSemantic(parsed.root, edits)
-    local destination = path:gsub("%.lua$", ".nupp")
+    local message = "unsupported migration source extension in " .. path
 
-    return Plan(
-        source = path,
-        input = source,
-        destination = destination,
-        text = apply(source, edits),
-        edits = edits,
-        warnings = warnings,
-        dialect = dialect
-    ), nil
+    return nil, message, diagnosticMod.about(path, "NUPP0003", message)
 end

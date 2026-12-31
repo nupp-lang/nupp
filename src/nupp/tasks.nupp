@@ -262,9 +262,6 @@ record tasks.Scope is own.Closeable
     --- what callers use, and a record needs somewhere to keep this.
     _state: any
 
-    --- Copies the active descendants and admission waits in this scope.
-    inspect: function(borrows self: tasks.Scope): inspection.ScopeSnapshot
-
     --- Starts a child under this scope: `scope:spawn(arguments..., f)`, or
     --- `scope:spawn(name, f)` to name one that takes no arguments.
     ---
@@ -638,15 +635,15 @@ local record Failure
     primary: any
     suppressed: {any}
     suppressedCount: integer
+end
 
-    function __tostring(self): string
-        local text = tostring(self.primary)
-        for index = 1, self.suppressedCount do
-            text = text .. "\ncleanup: " .. tostring(self.suppressed[index])
-        end
-
-        return text
+function Failure.__tostring(self): string
+    local text = tostring(self.primary)
+    for index = 1, self.suppressedCount do
+        text = text .. "\ncleanup: " .. tostring(self.suppressed[index])
     end
+
+    return text
 end
 
 --- Keeps secondary failures beside the primary failure.
@@ -767,7 +764,7 @@ local function resumeChild(owner: ScopeState, child: Child): nil
             inspection.start(child.times)
         end
     end
-    suspensionHost.consumeTurn()
+    suspensionHost.consumeturn()
     const previousScope = taskState.scope
     const previousChild = taskState.child
     taskState.scope = owner
@@ -928,7 +925,7 @@ end
 local function pump(owner: ScopeState, operation: string, settled: function(): boolean): nil
     while not settled() do
         deadlinePassed(owner)
-        if suspensionHost.turnAvailable() then
+        if suspensionHost.turnavailable() then
             const child = takeRunnable(owner)
             if child ~= nil then
                 resumeChild(owner, child)
@@ -938,7 +935,7 @@ local function pump(owner: ScopeState, operation: string, settled: function(): b
                 suspension.suspend(parkedOperation(owner, operation), parkScope(owner))
             end
         elseif owner.ready > 0 then
-            suspensionHost.deferTurn()
+            suspensionHost.deferturn()
         elseif owner.live == 0 then
             return
         else
@@ -958,8 +955,8 @@ end
 --- cancelled, so the block learns of it where it is waiting rather than at its next
 --- task operation.
 local function frameHandler(owner: ScopeState): suspensionHost.Handler
-    const outerCanPark = suspensionHost.delegatedCanPark()
-    const parkOutward = suspensionHost.delegatedPark()
+    const outerCanPark = suspensionHost.delegatedcanpark()
+    const parkOutward = suspensionHost.delegatedpark()
 
     return suspensionHost.Handler(
         park = function(_: suspensionHost.Handler, waiting: suspensionHost.Waiting, cancel: function(): nil): nil
@@ -983,12 +980,12 @@ local function frameHandler(owner: ScopeState): suspensionHost.Handler
                 if owner.settling then
                     -- Draining: what the scope owns is raised once every child has
                     -- settled, not here.
-                    return owner.ready > 0 and suspensionHost.turnAvailable()
+                    return owner.ready > 0 and suspensionHost.turnavailable()
                 end
                 const deadline = owner.deadline
                 const expired = deadline ~= nil and timeModule.now() >= deadline
 
-                return (owner.ready > 0 and suspensionHost.turnAvailable())
+                return (owner.ready > 0 and suspensionHost.turnavailable())
                 or owner.failed
                 or expired
                 or (owner.cancellation ~= nil and not owner.deliberate)
@@ -1035,7 +1032,7 @@ local function frameHandler(owner: ScopeState): suspensionHost.Handler
                         error(cancelled as any, 0)
                     end
                 end
-                const child = suspensionHost.turnAvailable() and takeRunnable(owner) or nil
+                const child = suspensionHost.turnavailable() and takeRunnable(owner) or nil
                 if child ~= nil then
                     resumeChild(owner, child)
                 else
@@ -1163,7 +1160,7 @@ local function describeScope(owner: ScopeState, snapshot: inspection.ScopeSnapsh
     end
 end
 
-function tasks.Scope.inspect(borrows self: tasks.Scope): inspection.ScopeSnapshot
+function tasks.Scope.inspect(borrows self): inspection.ScopeSnapshot
     const owner = self._state as ScopeState
     const snapshot: inspection.ScopeSnapshot = {
         id = inspection.identify(owner),
@@ -1970,7 +1967,7 @@ local function newState(deadline: number?, limit: integer?, inspect: boolean?, o
     -- A private handler so a child's park returns to this driver rather than
     -- blocking it. Scheduling only: `canpark` delegates outward, so a host barrier
     -- stays visible however deeply scopes nest inside it.
-    const outerCanPark = suspensionHost.delegatedCanPark()
+    const outerCanPark = suspensionHost.delegatedcanpark()
     owner.handler = suspensionHost.Handler(
         park = function(_: suspensionHost.Handler, waiting: suspensionHost.Waiting, cancel: function(): nil): nil
             const current = coroutine.running()
@@ -2192,7 +2189,7 @@ local function openState(limit: integer?, timeoutMs: number?, inspect: boolean?,
     -- The block's own waits drive the children. Installed transparently: a driver in
     -- front of the host, not a host, so where nothing hosts the frame the turn stays
     -- unbounded as it is for any unhosted frame.
-    local handling = suspensionHost.installDriver(frameHandler(owner))
+    local handling = suspensionHost.installdriver(frameHandler(owner))
     owner.frame = @unsafe own.release(handling)
 
     return owner
@@ -2364,7 +2361,7 @@ local function familyScope(): ScopeState
     owner.soft = true
     registerOpen(owner)
     -- The call's own frame drives the branches, exactly as a block's does.
-    local handling = suspensionHost.installDriver(frameHandler(owner))
+    local handling = suspensionHost.installdriver(frameHandler(owner))
     owner.frame = @unsafe own.release(handling)
 
     return owner

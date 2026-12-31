@@ -25,10 +25,9 @@ They are little-endian 64-bit words:
 A reader takes no other spelling of the same claims: spare bits are 0, runs are in order
 and no set is left out or given twice.
 ]]
-
-const ownership = require("nupp.core.bytecode.ownership")
-const rules = require("nupp.core.bytecode.ownershiprules")
-const objectrules = require("nupp.core.bytecode.objectrules")
+import nupp.core.bytecode.ownership
+import nupp.core.bytecode.objectrules
+import nupp.core.bytecode.ownershiprules
 
 --- The version of what a plan says and how it is checked. Another one is refused.
 export const VERSION: integer = 1
@@ -317,7 +316,7 @@ const CELLS = 46
 const CELL_SLOTS = 64
 
 -- The effects a row gives, on the slots the instruction at `at` names.
-local function named(fn: Function, at: integer, row: {rules.Effect}): {Effect}
+local function named(fn: Function, at: integer, row: {ownershiprules.Effect}): {Effect}
     local code = fn.code
     local listed: {Effect} = {}
     for index, each in ipairs(row) do
@@ -405,7 +404,7 @@ end
 
 -- What decides the effects of an instruction besides its row: its effects, or nil for
 -- one that may not be there.
-local function deciding(maker: Maker, how: rules.How, name: string, at: integer): ({Effect}?, boolean)
+local function deciding(maker: Maker, how: ownershiprules.How, name: string, at: integer): ({Effect}?, boolean)
     local code = maker.fn.code
     local a, b, c = code:byte(at + 1) + 1, code:byte(at + 2), code:byte(at + 3)
     if how == "new" then
@@ -483,7 +482,7 @@ local function deciding(maker: Maker, how: rules.How, name: string, at: integer)
             effects[argument] = effect("reads", b + 1 + argument, 0)
         end
         lose(effects, b + 1, maker.fn.claims.slots)
-        effects[#effects + 1] = effect(rules.framesText(read(code, at + 4, 4)) and "plain" or "owned", a, 0)
+        effects[#effects + 1] = effect(ownershiprules.framesText(read(code, at + 4, 4)) and "plain" or "owned", a, 0)
 
         return effects, true
     else
@@ -528,7 +527,7 @@ export function plan(fn: Function, context: Context): (ownership.Plan?, string?,
         end
         local name = opcode.name as string
         local made = maker.steps[pc + 1]
-        local rule = rules.of(name, opcode.fields, opcode.flow)
+        local rule = ownershiprules.of(name, opcode.fields, opcode.flow)
         local target = pc + 2 + signed(fn.code, at + 4)
         local flow = opcode.flow as string
         if flow == "next" or flow == "branch" then
@@ -596,7 +595,7 @@ export function plan(fn: Function, context: Context): (ownership.Plan?, string?,
             end
             made.effects = effects
         end
-        if not rules.sure(name) then
+        if not ownershiprules.sure(name) then
             made.drops = dropsAt(fn.claims, pc)
             if fn.lands and #made.next == 1 then
                 part(maker, made, rule ~= nil and (rule.how == "boxed" or rule.how == "typed"))

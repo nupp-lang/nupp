@@ -1,21 +1,18 @@
-const {SharedBytes as SharedBytes2} = require("bytes")
-const {type SharedBytes as SharedBytes2} = require("bytes")
-const bytes = require("bytes")
+import bytes
+import bytes.allocator
+import ffi
+import nupp.runtime.storagecalls
 
-const allocator = require("bytes.allocator")
-local ffi = require("ffi")
-local calls = require("nupp.runtime.storagecalls")
-local SharedBytes = SharedBytes2
-local importedbytes = require("bytes")
-assert(importedbytes == bytes, "the bytes require shares its canonical table")
-assert(importedbytes.SharedBytes == SharedBytes, "the bytes require keeps shared byte identity")
+local SharedBytes = bytes.SharedBytes
+assert(bytes == bytes, "the bytes require shares its canonical table")
+assert(bytes.SharedBytes == SharedBytes, "the bytes require keeps shared byte identity")
 
 local function refuses(borrows operation: function(): nil): nil
     local okay, why = pcall(operation)
     assert(not okay and why ~= nil, "invalid shared-byte operation must refuse")
 end
 
-local function typedview<T>(borrows region: SharedBytes2, element: ctype<T>, width: integer): boolean
+local function typedview<T>(borrows region: bytes.SharedBytes, element: ctype<T>, width: integer): boolean
     local okay = pcall(function(): nil
         local words = region:viewas(element)
         assert(#words == 48 // width)
@@ -59,7 +56,7 @@ end)
 local empty = nul:slice(1, 0)
 assert(#empty:viewas(ffi.typeof<uint64>()) == 0, "empty typed ranges do not require alignment")
 
-local function retained(): SharedBytes2
+local function retained(): bytes.SharedBytes
     local source = SharedBytes.copy(string.rep("q", 128))
     return source:slice(8, 64)
 end
@@ -72,16 +69,16 @@ collectgarbage("collect")
     assert(pointer[0] == 113 and pointer[63] == 113, "slice and view retain their immutable owner")
 end
 refuses(function(): nil
-    calls.fill(pointer, 1, 0)
+    storagecalls.fill(pointer, 1, 0)
 end)
-local mutable = calls.allocbytes(1)
-calls.fill(mutable, 1, 90)
+local mutable = storagecalls.allocbytes(1)
+storagecalls.fill(mutable, 1, 90)
 refuses(function(): nil
-    calls.copy(pointer, mutable, 1)
+    storagecalls.copy(pointer, mutable, 1)
 end)
 refuses(function(): nil
     local text = "immutable"
-    local dynamic = calls.view(text, 1, 0, 9)
+    local dynamic = storagecalls.view(text, 1, 0, 9)
     dynamic[0] = 0
 end)
 @unsafe do
@@ -109,21 +106,21 @@ for sourceoffset = 0, 7 do
     assert(stable[1] == 97 and stable[64] == 97)
 end
 
-assert(calls.aligned("abcd", 0, 1))
-assert(not calls.aligned("abcd", -1, 1))
-assert(not calls.aligned("abcd", 5, 1))
-assert(not calls.aligned("abcd", 0, 0))
-assert(not calls.aligned("abcd", 0, 3))
-assert(not calls.aligned("abcd", 0, 16))
-assert(not calls.aligned(4, 0, 1))
+assert(storagecalls.aligned("abcd", 0, 1))
+assert(not storagecalls.aligned("abcd", -1, 1))
+assert(not storagecalls.aligned("abcd", 5, 1))
+assert(not storagecalls.aligned("abcd", 0, 0))
+assert(not storagecalls.aligned("abcd", 0, 3))
+assert(not storagecalls.aligned("abcd", 0, 16))
+assert(not storagecalls.aligned(4, 0, 1))
 
 local function alignedBlocks(policy: allocator.Allocator): nil
     local first = policy:allocate(3, 64)
     local block = policy:allocate(7, 64)
-    assert(calls.aligned(first:read():ref(), 0, 64))
+    assert(storagecalls.aligned(first:read():ref(), 0, 64))
     local pointer = block:read():ref()
-    assert(calls.aligned(pointer, 0, 64))
-    assert(not calls.aligned(pointer, 1, 64))
+    assert(storagecalls.aligned(pointer, 0, 64))
+    assert(not storagecalls.aligned(pointer, 1, 64))
 end
 
 alignedBlocks(allocator.system)

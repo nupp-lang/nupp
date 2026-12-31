@@ -4,14 +4,13 @@
 -- reaching the nonblocking `poll` and `offer` operations the implementation uses for
 -- `communicate`.  If either public surface drifts, this module stops compiling before
 -- its one runtime assertion can run.
-const {type Buffer} = require("bytes")
-
-local process = require("io")
+import io
+import bytes.{Buffer}
 
 local M = {}
 
-local function tecsCallSites(command: {string}, options: process.Process.Options, exclusive buffer: Buffer): nil
-    local child = assert(process.popen(command, options))
+local function tecsCallSites(command: {string}, options: io.Process.Options, exclusive buffer: Buffer): nil
+    local child = assert(io.popen(command, options))
 
     local pid: integer = child.pid
     assert(pid >= 0)

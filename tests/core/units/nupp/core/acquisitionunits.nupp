@@ -1,9 +1,9 @@
-const native = require("nupp.runtime.vm.intrinsics")
-const os = require("nupp.runtime.vm.os")
-const service = require("nupp.runtime.core.servicescope")
-const context = require("nupp.runtime.core.context")
-const frames = require("nupp.runtime.core.frames")
-const ops = require("nupp.runtime.core.guestops")
+import nupp.runtime.vm.os
+import nupp.runtime.core.context
+import nupp.runtime.core.frames
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.servicescope
+import nupp.runtime.core.guestops
 
 const READ: uint64 = 1ULL
 const FD_LIMIT: uint64 = 4096ULL
@@ -20,7 +20,7 @@ export function descriptors(): uint64
     local count: uint64 = 0ULL
     local fd: uint64 = 0ULL
     while fd < FD_LIMIT do
-        local flags: int64 = fcntl(native.index(fd), F_GETFD)
+        local flags: int64 = fcntl(intrinsics.index(fd), F_GETFD)
         if flags >= 0 then
             count = count + 1ULL
         end
@@ -33,28 +33,28 @@ end
 -- The observer owns this disjoint scratch until the entry closes. A pool job
 -- and an opaque poller each have a journaled Nupp owner.
 export function acquire(address: uint64, cancel: uint64): uint64
-    local scope = native.pointer(address)
-    local extra = native.offset(scope, native.index(native.sizeOf<service.ServiceScope>()))
-    local path = native.offset(extra, 64)
-    native.store64(path, 0, HEAD)
-    native.store64(path, 8, TAIL)
+    local scope = intrinsics.pointer(address)
+    local extra = intrinsics.offset(scope, intrinsics.index(intrinsics.sizeOf<servicescope.ServiceScope>()))
+    local path = intrinsics.offset(extra, 64)
+    intrinsics.store64(path, 0, HEAD)
+    intrinsics.store64(path, 8, TAIL)
     local _ = os.poolStart(1ULL)
-    native.store64(extra, 32, descriptors())
+    intrinsics.store64(extra, 32, descriptors())
     local ticket = os.poolSubmit(READ, READ, path, PATH_BYTES)
-    local poller = service.pollOpen(scope)
-    native.store64(extra, 8, native.word(ticket))
-    native.store64(extra, 16, native.word(poller))
-    native.store64(extra, 24, cancel)
+    local poller = servicescope.pollOpen(scope)
+    intrinsics.store64(extra, 8, intrinsics.word(ticket))
+    intrinsics.store64(extra, 16, intrinsics.word(poller))
+    intrinsics.store64(extra, 24, cancel)
     -- The next actual instruction charge refuses before guest publication.
     -- Its owner and PC remain unchanged through the raw fallback drain.
-    local ctx = native.offset(extra, 128)
-    local frame = native.offset(extra, 256)
-    native.store64(frame, native.fieldOffset<frames.Frame>("functionId"), ORIGINAL)
-    native.store64(frame, native.fieldOffset<frames.Frame>("code"), native.address(path))
-    native.store64(ctx, context.CANCELLED, cancel)
-    native.store64(ctx, context.REMAINING, 0ULL)
-    local charged = ops.charge(ctx, frame, path)
-    service.fail(scope, ORIGINAL, ORIGINAL, ORIGINAL)
+    local ctx = intrinsics.offset(extra, 128)
+    local frame = intrinsics.offset(extra, 256)
+    intrinsics.store64(frame, intrinsics.fieldOffset<frames.Frame>("functionId"), ORIGINAL)
+    intrinsics.store64(frame, intrinsics.fieldOffset<frames.Frame>("code"), intrinsics.address(path))
+    intrinsics.store64(ctx, context.CANCELLED, cancel)
+    intrinsics.store64(ctx, context.REMAINING, 0ULL)
+    local charged = guestops.charge(ctx, frame, path)
+    servicescope.fail(scope, ORIGINAL, ORIGINAL, ORIGINAL)
 
     return charged
 end

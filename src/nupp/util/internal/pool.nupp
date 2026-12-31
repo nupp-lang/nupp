@@ -24,8 +24,7 @@ Record instances are ordinary tables, cleared on release. Struct rows are
 zero-filled on acquisition and occupy pages that never move. Record pools
 work on every backend; struct pools require C storage.
 ]]
-
-local metatable = require("nupp.internal.metatable")
+import nupp.internal.metatable
 
 -- Struct pages are selected at their call site; record pools need no storage.
 const _DYNAMIC_REQUIRES = "@requires-dynamically nupp.util.internal.structpool"
@@ -51,11 +50,28 @@ end
 --- Reusable instances of one record or struct declaration.
 --- @export
 export record Pool<T>
+
+    @private @readonly witness: any
+    @private @readonly growth: integer
+    @private @readonly backend: any
+
+    --- How many instances the pool retains, including live leases.
+    @readonly capacity: integer
+
+    @private available: {T}
+    @private values: {T}
+    @private freecount: integer
+    @private livecount: integer
+    @private usedcount: integer
+    @private pagecount: integer
+    @private leases: table
+
     constructor(self, witness: Type<T>, size: integer?)
-        local initial = size ?? 32
-        if not iscount(initial) then
+        -- Asked of what was passed, which an untyped caller can make any number.
+        if size ~= nil and not iscount(size) then
             error("nupp: pool size must be a nonnegative integer", 2)
         end
+        local initial = size ?? 32
         local backend: any = nil
         local layout = type(witness) == "table" and rawget(witness as any, "\0nupp:structLayout") or nil
         if layout ~= nil or isstruct(witness) then
@@ -77,30 +93,6 @@ export record Pool<T>
         self.leases = {}
         self:reserve(initial)
     end
-
-    @private @readonly witness: any
-    @private @readonly growth: integer
-    @private @readonly backend: any
-
-    --- How many instances the pool retains, including live leases.
-    @readonly capacity: integer
-
-    @private available: {T}
-    @private values: {T}
-    @private freecount: integer
-    @private livecount: integer
-    @private usedcount: integer
-    @private pagecount: integer
-    @private leases: table
-
-    acquire: function(exclusive self: Pool<T>): T
-    release: function(exclusive self: Pool<T>, value: T): nil
-    reserve: function(exclusive self: Pool<T>, count: integer): nil
-    live: function(self: Pool<T>): integer
-    free: function(self: Pool<T>): integer
-    pages: function(self: Pool<T>): integer
-    used: function(self: Pool<T>): integer
-    reset: function(exclusive self: Pool<T>): nil
 end
 
 local setfield: function(exclusive destination: table, key: string, value: integer): nil = rawset as any
@@ -141,7 +133,7 @@ end
 --- @param self the pool
 --- @return the instance, live until it is released
 --- @export
-function Pool.acquire<T>(exclusive self: Pool<T>): T
+function Pool.acquire(exclusive self): T
     if self.freecount == 0 then
         addpage(self)
     end
@@ -168,7 +160,7 @@ end
 --- @param value the instance whose lease ends
 --- @raises string when value is not live in this pool
 --- @export
-function Pool.release<T>(exclusive self: Pool<T>, value: T): nil
+function Pool.release(exclusive self, value: T): nil
     if self.livecount == 0 then
         error("nupp: pool release without a live lease", 2)
     end
@@ -193,7 +185,7 @@ end
 --- @param count how many free instances to have waiting
 --- @raises string when count is not a nonnegative integer
 --- @export
-function Pool.reserve<T>(exclusive self: Pool<T>, count: integer): nil
+function Pool.reserve(exclusive self, count: integer): nil
     if not iscount(count) then
         error("nupp: pool reserve count must be a nonnegative integer", 2)
     end
@@ -206,7 +198,7 @@ end
 --- @param self the pool
 --- @return the live count
 --- @export
-function Pool.live<T>(self: Pool<T>): integer
+function Pool.live(self): integer
     return self.livecount
 end
 
@@ -214,7 +206,7 @@ end
 --- @param self the pool
 --- @return the free count
 --- @export
-function Pool.free<T>(self: Pool<T>): integer
+function Pool.free(self): integer
     return self.freecount
 end
 
@@ -222,7 +214,7 @@ end
 --- @param self the pool
 --- @return the batch count
 --- @export
-function Pool.pages<T>(self: Pool<T>): integer
+function Pool.pages(self): integer
     return self.pagecount
 end
 
@@ -230,7 +222,7 @@ end
 --- @param self the pool
 --- @return the acquisition count
 --- @export
-function Pool.used<T>(self: Pool<T>): integer
+function Pool.used(self): integer
     return self.usedcount
 end
 
@@ -238,7 +230,7 @@ end
 --- @param self the pool
 --- @raises string when any lease is live
 --- @export
-function Pool.reset<T>(exclusive self: Pool<T>): nil
+function Pool.reset(exclusive self): nil
     if self.livecount > 0 then
         error("nupp: pool reset with " .. tostring(self.livecount) .. " live leases", 2)
     end

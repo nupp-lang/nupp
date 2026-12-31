@@ -152,7 +152,9 @@ end
 -- recorder wants only what was asked. A case that only lists what a program
 -- lowers to is ended the same way.
 local function skipLong(source: string?): nil
-    if source ~= nil and source:find("require(\"nupp.", 1, true) ~= nil then
+    if source ~= nil
+        and (source:find("require(\"nupp.", 1, true) ~= nil or ("\n" .. source):find("\nimport nupp.", 1, true) ~= nil)
+    then
         error("recorded without running", 0)
     end
 end
@@ -635,6 +637,15 @@ export function refuses(accepted: string, refused: string): nil
     end
     if compile(refused, display()) ~= nil then
         error("compiles, but the contract refuses it", 0)
+    end
+end
+
+--- Raises unless `source` is refused as a program in a `.lua` file.
+export function refusesLua(source: string): nil
+    serial = serial + 1
+    local path = ("conformance%d.lua"):format(serial)
+    if compile(source, path, (path:gsub("%.lua$", ""))) ~= nil then
+        error("a .lua file compiles, but the contract retires .lua input", 0)
     end
 end
 

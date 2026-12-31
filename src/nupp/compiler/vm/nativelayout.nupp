@@ -1,12 +1,12 @@
-local targetLayout = require("nupp.compiler.targetlayout")
+import nupp.compiler.targetlayout
 
 -- Physical layout is a property of the checked Nupp type and the native target.
 local function checkedLayout(node: any, arguments: integer, explicitTarget: string?): any
     assert(node.typeArgs and #node.typeArgs == 1, "native layout requires one explicit type argument")
     assert(node.args and #(node.args.exprs or {}) == arguments, "native layout argument count")
     local subject = assert(node.typeArgs[1].resolvedType, "native layout requires a checked type")
-    local target = explicitTarget or assert(targetLayout.hostKey(), "native layout requires a supported host target")
-    local measured, reason = targetLayout.of(subject, target)
+    local target = explicitTarget or assert(targetlayout.hostKey(), "native layout requires a supported host target")
+    local measured, reason = targetlayout.of(subject, target)
     assert(measured, "native layout: " .. tostring(reason))
 
     return measured

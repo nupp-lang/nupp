@@ -1,9 +1,9 @@
-const native = require("nupp.runtime.vm.intrinsics")
-const os = require("nupp.runtime.vm.os")
-const arena = require("nupp.runtime.vm.arena")
-const heap = require("nupp.runtime.vm.heap")
-const pages = require("nupp.runtime.core.pagemappings")
-const shared = require("nupp.runtime.core.sharedbacking")
+import nupp.runtime.vm.os
+import nupp.runtime.vm.arena
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.pagemappings
+import nupp.runtime.core.sharedbacking
 
 const ARENA_BYTES: uint64 = 1048576ULL
 const SAMPLE: uint64 = 0x44332211ULL
@@ -26,65 +26,76 @@ local function bit(ok: boolean, value: uint64): uint64
 end
 
 export function basics(capacity: uint64): uint64
-    local out = os.mapPages(native.sizeOf<pages.Scope>())
+    local out = os.mapPages(intrinsics.sizeOf<pagemappings.Scope>())
     if out == nil then
         error("shared backing units: status allocation refused")
     end
     @unsafe do
-        local block = shared.create(capacity)
+        local block = sharedbacking.create(capacity)
         if block == nil then
             error("shared backing units: allocation refused")
         end
-        local answer = bit(shared.capacity(block) == capacity, 1ULL)
-        local data = shared.bytes(block)
+        local answer = bit(sharedbacking.capacity(block) == capacity, 1ULL)
+        local data = sharedbacking.bytes(block)
         local zeroed = true
         local at: uint64 = 0ULL
         while at < capacity do
-            zeroed = zeroed and native.word(native.load8(data, native.index(at))) == 0ULL
+            zeroed = zeroed and intrinsics.word(intrinsics.load8(data, intrinsics.index(at))) == 0ULL
             at = at + 1ULL
         end
         answer = answer | bit(zeroed, 2ULL)
-        answer = answer | bit(shared.retain(block), 4ULL)
-        answer = answer | bit(pages.sharedreferences(block) == 2ULL, 8ULL)
-        answer = answer | bit(shared.release(out, block) == shared.RETAINED, 16ULL)
-        answer = answer | bit(shared.release(out, block) == shared.RELEASED, 32ULL)
+        answer = answer | bit(sharedbacking.retain(block), 4ULL)
+        answer = answer | bit(pagemappings.sharedreferences(block) == 2ULL, 8ULL)
+        answer = answer | bit(sharedbacking.release(out, block) == sharedbacking.RETAINED, 16ULL)
+        answer = answer | bit(sharedbacking.release(out, block) == sharedbacking.RELEASED, 32ULL)
         -- The block is gone; only separately retained status is readable.
-        answer = answer | bit(native.load64(out, native.fieldOffset<pages.Scope>("status")) == 0ULL, 64ULL)
+        answer = answer
+            | bit(intrinsics.load64(out, intrinsics.fieldOffset<pagemappings.Scope>("status")) == 0ULL, 64ULL)
         return answer
     end
 end
 
 export function refusals(): uint64
-    local out = os.mapPages(native.sizeOf<pages.Scope>())
+    local out = os.mapPages(intrinsics.sizeOf<pagemappings.Scope>())
     if out == nil then
         error("shared backing units: status allocation refused")
     end
     @unsafe do
-        local null = native.pointer(0ULL)
-        local answer = bit(shared.create(MAXIMUM) == nil, 1ULL)
-        answer = answer | bit(not shared.retain(null), 2ULL)
-        answer = answer | bit(shared.release(out, null) == shared.INVALID, 4ULL)
-        local block = shared.create(64ULL)
+        local null = intrinsics.pointer(0ULL)
+        local answer = bit(sharedbacking.create(MAXIMUM) == nil, 1ULL)
+        answer = answer | bit(not sharedbacking.retain(null), 2ULL)
+        answer = answer | bit(sharedbacking.release(out, null) == sharedbacking.INVALID, 4ULL)
+        local block = sharedbacking.create(64ULL)
         if block == nil then
             error("shared backing units: refusal setup failed")
         end
-        answer = answer | bit(pages.releaseshared(out, block) == 0ULL and pages.sharedreferences(block) == 1ULL, 8ULL)
         answer = answer
-            | bit(shared.release(block, block) == shared.INVALID and pages.sharedreferences(block) == 1ULL, 16ULL)
-        -- White-box corruption: refusal must preserve the live allocation.
-        local saved = shared.capacity(block)
-        native.store64(block, native.fieldOffset<pages.SharedBacking>("capacity"), MAXIMUM)
-        answer = answer
-            | bit(shared.release(out, block) == shared.INVALID and pages.sharedreferences(block) == 1ULL, 32ULL)
-        native.store64(block, native.fieldOffset<pages.SharedBacking>("capacity"), saved)
-        answer = answer | bit(pages.sharedcompare(block, 1ULL, MAXIMUM) == 1ULL, 64ULL)
-        answer = answer | bit(not shared.retain(block) and pages.sharedreferences(block) == MAXIMUM, 128ULL)
-        -- The test alone owns the block; restore its injected count before cleanup.
-        answer = answer | bit(pages.sharedcompare(block, MAXIMUM, 1ULL) == MAXIMUM, 256ULL)
+            | bit(pagemappings.releaseshared(out, block) == 0ULL and pagemappings.sharedreferences(block) == 1ULL, 8ULL)
         answer = answer
             | bit(
-                shared.release(out, block) == shared.RELEASED
-                and native.load64(out, native.fieldOffset<pages.Scope>("status")) == 0ULL,
+                sharedbacking.release(block, block) == sharedbacking.INVALID
+                and pagemappings.sharedreferences(block) == 1ULL,
+                16ULL
+            )
+        -- White-box corruption: refusal must preserve the live allocation.
+        local saved = sharedbacking.capacity(block)
+        intrinsics.store64(block, intrinsics.fieldOffset<pagemappings.SharedBacking>("capacity"), MAXIMUM)
+        answer = answer
+            | bit(
+                sharedbacking.release(out, block) == sharedbacking.INVALID
+                and pagemappings.sharedreferences(block) == 1ULL,
+                32ULL
+            )
+        intrinsics.store64(block, intrinsics.fieldOffset<pagemappings.SharedBacking>("capacity"), saved)
+        answer = answer | bit(pagemappings.sharedcompare(block, 1ULL, MAXIMUM) == 1ULL, 64ULL)
+        answer = answer
+            | bit(not sharedbacking.retain(block) and pagemappings.sharedreferences(block) == MAXIMUM, 128ULL)
+        -- The test alone owns the block; restore its injected count before cleanup.
+        answer = answer | bit(pagemappings.sharedcompare(block, MAXIMUM, 1ULL) == MAXIMUM, 256ULL)
+        answer = answer
+            | bit(
+                sharedbacking.release(out, block) == sharedbacking.RELEASED
+                and intrinsics.load64(out, intrinsics.fieldOffset<pagemappings.Scope>("status")) == 0ULL,
                 512ULL
             )
         return answer
@@ -99,40 +110,41 @@ export function scopelifetime(state: voidptr): uint64
         @unsafe do
             local h = heap.create(source)
             h.automatic = false
-            local block = shared.create(64ULL)
+            local block = sharedbacking.create(64ULL)
             if block == nil then
                 error("shared backing units: lifetime setup failed")
             end
-            native.storePointer(state, 0, block)
-            native.store64(shared.bytes(block), 0, SAMPLE)
-            answer = answer | bit(shared.retain(block), 1ULL)
-            local out = native.offset(state, STATE_STATUS)
-            answer = answer | bit(shared.release(out, block) == shared.RETAINED, 2ULL)
+            intrinsics.storePointer(state, 0, block)
+            intrinsics.store64(sharedbacking.bytes(block), 0, SAMPLE)
+            answer = answer | bit(sharedbacking.retain(block), 1ULL)
+            local out = intrinsics.offset(state, STATE_STATUS)
+            answer = answer | bit(sharedbacking.release(out, block) == sharedbacking.RETAINED, 2ULL)
             heap.destroy(h)
             answer = answer | 4ULL
         end
     end
     answer = answer | 8ULL
-    native.store64(state, STATE_FLAGS, answer)
-    native.store64(state, STATE_EVENT, SCOPE_PREPARED)
+    intrinsics.store64(state, STATE_FLAGS, answer)
+    intrinsics.store64(state, STATE_EVENT, SCOPE_PREPARED)
 
     return answer
 end
 
 -- Exact nonscoped consumer: the producer's actual unitentry.finish ran first.
 export function afterscope(state: voidptr): uint64
-    local out = native.offset(state, STATE_STATUS)
+    local out = intrinsics.offset(state, STATE_STATUS)
     @unsafe do
-        local block = native.loadPointer(state, 0)
-        local answer = native.load64(state, STATE_FLAGS)
-        answer = answer | bit(native.load64(state, STATE_EVENT) == SCOPE_CLOSED, 16ULL)
-        answer = answer | bit(native.load64(shared.bytes(block), 0) == SAMPLE, 32ULL)
-        answer = answer | bit(shared.retain(block), 64ULL)
-        answer = answer | bit(pages.sharedreferences(block) == 2ULL, 128ULL)
-        answer = answer | bit(shared.release(out, block) == shared.RETAINED, 256ULL)
-        answer = answer | bit(shared.capacity(block) == 64ULL, 2048ULL)
-        answer = answer | bit(shared.release(out, block) == shared.RELEASED, 512ULL)
-        answer = answer | bit(native.load64(out, native.fieldOffset<pages.Scope>("status")) == 0ULL, 1024ULL)
+        local block = intrinsics.loadPointer(state, 0)
+        local answer = intrinsics.load64(state, STATE_FLAGS)
+        answer = answer | bit(intrinsics.load64(state, STATE_EVENT) == SCOPE_CLOSED, 16ULL)
+        answer = answer | bit(intrinsics.load64(sharedbacking.bytes(block), 0) == SAMPLE, 32ULL)
+        answer = answer | bit(sharedbacking.retain(block), 64ULL)
+        answer = answer | bit(pagemappings.sharedreferences(block) == 2ULL, 128ULL)
+        answer = answer | bit(sharedbacking.release(out, block) == sharedbacking.RETAINED, 256ULL)
+        answer = answer | bit(sharedbacking.capacity(block) == 64ULL, 2048ULL)
+        answer = answer | bit(sharedbacking.release(out, block) == sharedbacking.RELEASED, 512ULL)
+        answer = answer
+            | bit(intrinsics.load64(out, intrinsics.fieldOffset<pagemappings.Scope>("status")) == 0ULL, 1024ULL)
         return answer
     end
 end
@@ -140,7 +152,7 @@ end
 -- Executed only by the cfg(test) bridge, which faults this exact capacity's
 -- terminal unmap, then cleans retained mapping through test transport.
 export function terminalfailure(): uint64
-    local out = os.mapPages(native.sizeOf<pages.Scope>())
+    local out = os.mapPages(intrinsics.sizeOf<pagemappings.Scope>())
     if out == nil then
         error("shared backing units: status allocation refused")
     end
@@ -150,30 +162,41 @@ export function terminalfailure(): uint64
             local source = arena.open(ARENA_BYTES)
             local h = heap.create(source)
             h.automatic = false
-            local block = shared.create(FAULT_CAPACITY)
+            local block = sharedbacking.create(FAULT_CAPACITY)
             if block == nil then
                 error("shared backing units: fault setup failed")
             end
-            native.store64(shared.bytes(block), 0, SAMPLE)
-            local result = shared.release(out, block)
-            if result ~= shared.FAILED then
+            intrinsics.store64(sharedbacking.bytes(block), 0, SAMPLE)
+            local result = sharedbacking.release(out, block)
+            if result ~= sharedbacking.FAILED then
                 heap.destroy(h)
                 return 0ULL
             end
             answer = 1ULL
             -- Failure retains raw mapping, consumed and without active refs.
-            answer = answer | bit(native.load64(out, native.fieldOffset<pages.Scope>("status")) == FAULT_STATUS, 2ULL)
             answer = answer
                 | bit(
-                    native.load64(block, native.fieldOffset<pages.SharedBacking>("phase")) == pages.SHARED_FAILED,
+                    intrinsics.load64(out, intrinsics.fieldOffset<pagemappings.Scope>("status")) == FAULT_STATUS,
+                    2ULL
+                )
+            answer = answer
+                | bit(
+                    intrinsics.load64(
+                        block,
+                        intrinsics.fieldOffset<pagemappings.SharedBacking>("phase")
+                    ) == pagemappings.SHARED_FAILED,
                     4ULL
                 )
             answer = answer
-                | bit(pages.sharedreferences(block) == 0ULL and native.load64(shared.bytes(block), 0) == SAMPLE, 8ULL)
+                | bit(
+                    pagemappings.sharedreferences(block) == 0ULL
+                    and intrinsics.load64(sharedbacking.bytes(block), 0) == SAMPLE,
+                    8ULL
+                )
             answer = answer
                 | bit(
-                    pages.releaseshared(out, block) == 0ULL
-                    and native.load64(out, native.fieldOffset<pages.Scope>("status")) == FAULT_STATUS,
+                    pagemappings.releaseshared(out, block) == 0ULL
+                    and intrinsics.load64(out, intrinsics.fieldOffset<pagemappings.Scope>("status")) == FAULT_STATUS,
                     16ULL
                 )
             heap.destroy(h)
@@ -184,5 +207,5 @@ end
 
 -- Only the cfg(test) bridge refuses this constructor's exact mapping extent.
 export function constructorrefusal(): uint64
-    return bit(shared.create(os.pageSize() * REFUSAL_PAGES) == nil, 1ULL)
+    return bit(sharedbacking.create(os.pageSize() * REFUSAL_PAGES) == nil, 1ULL)
 end

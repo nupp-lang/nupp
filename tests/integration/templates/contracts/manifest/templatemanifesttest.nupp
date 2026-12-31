@@ -11,38 +11,67 @@ function M.aManifestDeclaresVariablesWithPatterns(): nil
             [[
       return {description = "d", variables = {who = {default = "world"}}}
    ]],
-            "template.lua"
+            "template.nupp"
         )
     )
     testAssert.eq(manifest.description, "d", "the description came through")
     testAssert.eq(manifest.variables.who.default, "world", "and the default")
 end
 
-function M.theSandboxRefusesEveryWayOut(): nil
+function M.aManifestThatCallsAnythingIsRefused(): nil
     local reaches: any = {
         io = [[return {description = io.open("/etc/passwd") and "x"}]],
         os = [[return {description = tostring(os.execute("true"))}]],
         require = [[require("nupp.compiler.fs") return {}]],
-        loadstring = [[loadstring("return 1") return {}]],
+        load = [[load("return 1") return {}]],
         package = [[return {description = tostring(package.path)}]],
+        method = [[return {description = ("x"):rep(3)}]],
     }
     for name, text in pairs(reaches) do
-        local manifest, err = template.manifest(text, "template.lua")
+        local manifest, err = template.manifest(text, "template.nupp")
         testAssert.eq(manifest, nil, name .. " is not reachable from a template")
         assert(err, "and the refusal says so for " .. name)
     end
+    local _, err = template.manifest(reaches.os, "template.nupp")
+    assert(err:find("template.nupp:1:23: description must be written out as data", 1, true), err)
+    assert(err:find("calls nothing", 1, true), err)
 end
 
-function M.aTemplateThatLoopsIsRefusedRatherThanWaitedFor(): nil
-    local manifest, err = template.manifest("while true do end", "template.lua")
-    testAssert.eq(manifest, nil, "a loop returns no manifest")
-    assert(err:find("too long", 1, true), err)
-    local recovered = assert(template.manifest([[return {description = "after the loop"}]], "template.lua"))
-    testAssert.eq(recovered.description, "after the loop", "the next manifest keeps running")
+function M.aManifestThatComputesIsRefusedRatherThanRun(): nil
+    for _, text in ipairs({
+        "while true do end",
+        "local n = 0 while true do n = n + 1 end return {}",
+        [[return {description = 1 + 1}]],
+        [[return {description = function() end}]],
+        [[return setmetatable({}, {})]],
+        [[return "a template"]],
+        "",
+    }) do
+        local manifest, err = template.manifest(text, "template.nupp")
+        testAssert.eq(manifest, nil, "nothing is read from: " .. text)
+        assert(err:find("template.nupp", 1, true), err)
+    end
+    local recovered = assert(template.manifest([[return {description = "after the loop"}]], "template.nupp"))
+    testAssert.eq(recovered.description, "after the loop", "the next manifest reads")
+end
+
+function M.aManifestMayNameAndJoinItsOwnStrings(): nil
+    local manifest = assert(
+        template.manifest(
+            [[
+      const WHO = "world"
+      return {description = "hello " .. WHO, variables = {who = {default = WHO}}, raw = {"assets/**"}}
+   ]],
+            "template.nupp"
+        )
+    )
+    testAssert.eq(manifest.description, "hello world", "a joined string is one string")
+    testAssert.eq(manifest.variables.who.default, "world", "and a name stands for its value")
+    testAssert.eq(manifest.raw[1], "assets/**", "a list keeps its entries")
 end
 
 function M.anUnknownFieldIsRefusedByName(): nil
-    local _, err = template.manifest([[return {hooks = {"rm -rf /"}}]], "template.lua")
+    local _, err = template.manifest([[return {hooks = {"rm -rf /"}}]], "template.nupp")
     assert(err:find("hooks", 1, true), err)
     assert(err:find("not a template field", 1, true), err)
 end
@@ -59,7 +88,7 @@ function M.manifestFieldsKeepTheirDeclaredTypes(): nil
             },
         } as any
     ) do
-        local manifest, err = template.manifest(case.text, "template.lua")
+        local manifest, err = template.manifest(case.text, "template.nupp")
         testAssert.eq(manifest, nil, case.field .. " is refused")
         assert(err:find(case.field, 1, true), err)
         assert(err:find(case.kind, 1, true), err)
@@ -68,25 +97,28 @@ end
 
 function M.manifestListsMustBeDense(): nil
     for _, field in ipairs({"raw", "after"}) do
-        local manifest, err = template.manifest("return {" .. field .. " = {[2] = 'x'}}", "template.lua")
+        local manifest, err = template.manifest("return {" .. field .. " = {[2] = \"x\"}}", "template.nupp")
         testAssert.eq(manifest, nil, field .. " with a hole is refused")
+        assert(err:find("not a string", 1, true), err)
+        manifest, err = template.manifest("return {" .. field .. " = {\"x\", second = \"y\"}}", "template.nupp")
+        testAssert.eq(manifest, nil, field .. " with a named entry is refused")
         assert(err:find("dense list", 1, true), err)
     end
 end
 
 function M.anUnknownStepIsRefusedWithTheStepsThereAre(): nil
-    local _, err = template.manifest([[return {after = {"deploy"}}]], "template.lua")
+    local _, err = template.manifest([[return {after = {"deploy"}}]], "template.nupp")
     assert(err:find("deploy", 1, true), err)
     assert(err:find("build", 1, true), "the complaint lists the steps: " .. err)
 end
 
 function M.derivedVariablesCannotBeDeclared(): nil
-    local _, err = template.manifest([[return {variables = {moduleName = {}}}]], "template.lua")
+    local _, err = template.manifest([[return {variables = {moduleName = {}}}]], "template.nupp")
     assert(err:find("derived", 1, true), err)
 end
 
 function M.nameCannotBeGivenADefault(): nil
-    local _, err = template.manifest([[return {variables = {name = {default = "x"}}}]], "template.lua")
+    local _, err = template.manifest([[return {variables = {name = {default = "x"}}}]], "template.nupp")
     assert(err:find("cannot have a default", 1, true), err)
 end
 

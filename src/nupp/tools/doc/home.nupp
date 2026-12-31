@@ -11,8 +11,7 @@ highlights and no formatter reaches.
 Two comment markers delimit the regions, because the home page has ordinary prose after
 them and a marker says where the shape stops without inventing a syntax to say it.
 ]]
-
-local pageMod = require("nupp.tools.doc.page")
+import nupp.tools.doc.page
 
 local HERO_OPEN, HERO_CLOSE = "<!-- nupp:hero -->", "<!-- /nupp:hero -->"
 local FEATURES_OPEN, FEATURES_CLOSE = "<!-- nupp:features -->", "<!-- /nupp:features -->"
@@ -22,8 +21,8 @@ local FEATURES_OPEN, FEATURES_CLOSE = "<!-- nupp:features -->", "<!-- /nupp:feat
 --- The leftover keeps the features marker where the region was, so a page still decides
 --- whether the showcase comes before or after its own prose.
 export type Sections = {
-    features: {pageMod.Feature}?,
-    heroActions: {pageMod.HeroAction}?,
+    features: {page.Feature}?,
+    heroActions: {page.HeroAction}?,
     heroContent: string?,
     heroImage: string?,
     heroImageAlt: string?,
@@ -63,11 +62,11 @@ end
 -- A hero's links are its calls to action, and the first is the one the page is for.
 -- Nothing else on a home page is a paragraph of nothing but links, so they are found by
 -- being that rather than by a marker of their own.
-local function actions(block: string): {pageMod.HeroAction}?
-    local found: {pageMod.HeroAction} = {}
+local function actions(block: string): {page.HeroAction}?
+    local found: {page.HeroAction} = {}
     local remainder = block
     for text, path in block:gmatch("%[([^%]]*)%]%(([^%)]*)%)") do
-        local action: pageMod.HeroAction = {path = path, text = text, theme = #found == 0 and "brand" or nil}
+        local action: page.HeroAction = {path = path, text = text, theme = #found == 0 and "brand" or nil}
         found[#found + 1] = action
         remainder = remainder:gsub("%[[^%]]*%]%([^%)]*%)", "", 1)
     end
@@ -83,12 +82,12 @@ end
 ---
 --- A card that fences nothing and shows an image shows that instead, which is what the
 --- showcase does with the two it is given.
-export function features(text: string): {pageMod.Feature}
+export function features(text: string): {page.Feature}
     -- Git may check Markdown out with CRLF on Windows. Normalize the region before
     -- recognizing line-oriented fences so their language never retains a trailing
     -- carriage return.
     text = text:gsub("\r\n", "\n"):gsub("\r", "\n")
-    local found: {pageMod.Feature} = {}
+    local found: {page.Feature} = {}
     -- Split on headings rather than scanning line by line, so a `##` inside a fenced
     -- sample cannot open a card. The fences are stripped first for exactly that reason.
     local fences: {string} = {}
@@ -127,7 +126,7 @@ export function features(text: string): {pageMod.Feature}
         for _, paragraph in ipairs(paragraphs((restored:gsub("\n?```[^\n]*\n.-\n```", "")))) do
             local alt, image = paragraph:match("^!%[([^%]]*)%]%(([^%)]*)%)$")
             if image then
-                local illustrated: pageMod.Feature = {title = title as string, image = image, imageAlt = alt}
+                local illustrated: page.Feature = {title = title as string, image = image, imageAlt = alt}
                 found[#found + 1] = illustrated
             else
                 details[#details + 1] = paragraph
@@ -135,7 +134,7 @@ export function features(text: string): {pageMod.Feature}
         end
         local card = found[#found]
         if not card or card.title ~= title then
-            local plain: pageMod.Feature = {title = title as string}
+            local plain: page.Feature = {title = title as string}
             card, found[#found + 1] = plain, plain
         end
         card.details = #details > 0 and table.concat(details, "\n\n") or nil

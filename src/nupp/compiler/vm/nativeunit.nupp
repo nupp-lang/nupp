@@ -1,3 +1,4 @@
+const namedmodules = require("nupp.compiler.syntax.namedmodules")
 const assert2 = require("assert")
 
 local packagemanifest = require("nupp.compiler.packagemanifest")
@@ -324,7 +325,7 @@ local function closureOf(projectRoot: string, roots: {string}, requested: any): 
     end
     local at: integer = 1
     while at <= #files do
-        for name in texts[at]:gmatch("require%(\"([%w_%.]+)\"%)") do
+        for _, name in ipairs(namedmodules.inText(texts[at])) do
             local relative = name:gsub("%.", "/")
             for _, root in ipairs(roots) do
                 local base = (root:sub(1, 1) == "/" or root:match("^%a:")) and root or projectRoot .. "/" .. root

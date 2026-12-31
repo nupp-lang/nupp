@@ -1,17 +1,16 @@
 @!internal
-
-const vectors = require("math.geometry.internal.vector32")
-const matrices = require("math.geometry.internal.matrix32")
+import math.geometry.internal.vector32
+import math.geometry.internal.matrix32
 
 --- Closed axis-aligned bounds with inclusive minimum and maximum corners.
 export struct Aabb2
-    min: vectors.Vec2
-    max: vectors.Vec2
+    min: vector32.Vec2
+    max: vector32.Vec2
 end
 
 --- The identity for expansion and merge. An empty box contains no points.
 function Aabb2.empty(): Aabb2
-    return Aabb2(vectors.Vec2(math.huge, math.huge), vectors.Vec2(-math.huge, -math.huge))
+    return Aabb2(vector32.Vec2(math.huge, math.huge), vector32.Vec2(-math.huge, -math.huge))
 end
 
 function Aabb2.isValid(borrows b: Aabb2): boolean
@@ -20,13 +19,13 @@ function Aabb2.isValid(borrows b: Aabb2): boolean
 end
 
 --- Expands an exclusive box to include a finite point.
-function Aabb2.expand(exclusive b: Aabb2, borrows point: vectors.Vec2): nil
+function Aabb2.expand(exclusive b: Aabb2, borrows point: vector32.Vec2): nil
     local low, high = b.min, b.max
     low.x, low.y = math.f32.min(low.x, point.x), math.f32.min(low.y, point.y)
     high.x, high.y = math.f32.max(high.x, point.x), math.f32.max(high.y, point.y)
 end
 
-function Aabb2.expandInto(exclusive out: Aabb2, borrows b: Aabb2, borrows point: vectors.Vec2): nil
+function Aabb2.expandInto(exclusive out: Aabb2, borrows b: Aabb2, borrows point: vector32.Vec2): nil
     const low, high = b.min, b.max
     local lower, upper = out.min, out.max
     lower.x, lower.y = math.f32.min(low.x, point.x), math.f32.min(low.y, point.y)
@@ -46,7 +45,7 @@ function Aabb2.merge(borrows a: Aabb2, borrows b: Aabb2): Aabb2
     return out
 end
 
-function Aabb2.contains(borrows b: Aabb2, borrows point: vectors.Vec2): boolean
+function Aabb2.contains(borrows b: Aabb2, borrows point: vector32.Vec2): boolean
     const low, high = b.min, b.max
     return low.x <= point.x and point.x <= high.x and low.y <= point.y and point.y <= high.y
 end
@@ -63,14 +62,14 @@ end
 
 --- Transforms the corners by an affine matrix and writes their bounds. Invalid
 --- inputs, a projective matrix, or non-finite output leave the destination unchanged.
-function Aabb2.tryTransformInto(exclusive out: Aabb2, borrows b: Aabb2, borrows transform: matrices.Mat3): boolean
+function Aabb2.tryTransformInto(exclusive out: Aabb2, borrows b: Aabb2, borrows transform: matrix32.Mat3): boolean
     const m = transform.m
     if not (m[2] == 0 and m[5] == 0 and m[8] == 1) or not Aabb2.isValid(b) then
         return false
     end
     const low, high = b.min, b.max
     local result = Aabb2.empty()
-    local point = vectors.Vec2()
+    local point = vector32.Vec2()
     for col = 0, 1 do
         const x = col == 0 and low.x or high.x
         for row = 0, 1 do
@@ -90,7 +89,7 @@ function Aabb2.tryTransformInto(exclusive out: Aabb2, borrows b: Aabb2, borrows 
     return true
 end
 
-function Aabb2.tryTransform(borrows b: Aabb2, borrows transform: matrices.Mat3): Aabb2?
+function Aabb2.tryTransform(borrows b: Aabb2, borrows transform: matrix32.Mat3): Aabb2?
     local out = Aabb2()
     if not Aabb2.tryTransformInto(out, b, transform) then
         return nil
@@ -101,13 +100,13 @@ end
 
 --- Closed axis-aligned bounds with inclusive minimum and maximum corners.
 export struct Aabb3
-    min: vectors.Vec3
-    max: vectors.Vec3
+    min: vector32.Vec3
+    max: vector32.Vec3
 end
 
 --- The identity for expansion and merge. An empty box contains no points.
 function Aabb3.empty(): Aabb3
-    return Aabb3(vectors.Vec3(math.huge, math.huge, math.huge), vectors.Vec3(-math.huge, -math.huge, -math.huge))
+    return Aabb3(vector32.Vec3(math.huge, math.huge, math.huge), vector32.Vec3(-math.huge, -math.huge, -math.huge))
 end
 
 function Aabb3.isValid(borrows b: Aabb3): boolean
@@ -116,13 +115,13 @@ function Aabb3.isValid(borrows b: Aabb3): boolean
 end
 
 --- Expands an exclusive box to include a finite point.
-function Aabb3.expand(exclusive b: Aabb3, borrows point: vectors.Vec3): nil
+function Aabb3.expand(exclusive b: Aabb3, borrows point: vector32.Vec3): nil
     local low, high = b.min, b.max
     low.x, low.y, low.z = math.f32.min(low.x, point.x), math.f32.min(low.y, point.y), math.f32.min(low.z, point.z)
     high.x, high.y, high.z = math.f32.max(high.x, point.x), math.f32.max(high.y, point.y), math.f32.max(high.z, point.z)
 end
 
-function Aabb3.expandInto(exclusive out: Aabb3, borrows b: Aabb3, borrows point: vectors.Vec3): nil
+function Aabb3.expandInto(exclusive out: Aabb3, borrows b: Aabb3, borrows point: vector32.Vec3): nil
     const low, high = b.min, b.max
     local lower, upper = out.min, out.max
     lower.x, lower.y, lower.z = math.f32.min(low.x, point.x), math.f32.min(low.y, point.y), math.f32.min(low.z, point.z)
@@ -148,7 +147,7 @@ function Aabb3.merge(borrows a: Aabb3, borrows b: Aabb3): Aabb3
     return out
 end
 
-function Aabb3.contains(borrows b: Aabb3, borrows point: vectors.Vec3): boolean
+function Aabb3.contains(borrows b: Aabb3, borrows point: vector32.Vec3): boolean
     const low, high = b.min, b.max
     return low.x <= point.x
         and point.x <= high.x
@@ -175,22 +174,22 @@ end
 
 --- Transforms the corners by an affine matrix and writes their bounds. Invalid
 --- inputs, a projective matrix, or non-finite output leave the destination unchanged.
-function Aabb3.tryTransformInto(exclusive out: Aabb3, borrows b: Aabb3, borrows transform: matrices.Mat4): boolean
+function Aabb3.tryTransformInto(exclusive out: Aabb3, borrows b: Aabb3, borrows transform: matrix32.Mat4): boolean
     const m = transform.m
     if not (m[3] == 0 and m[7] == 0 and m[11] == 0 and m[15] == 1) or not Aabb3.isValid(b) then
         return false
     end
     const low, high = b.min, b.max
     local result = Aabb3.empty()
-    local point = vectors.Vec3()
-    local corner = vectors.Vec3()
+    local point = vector32.Vec3()
+    local corner = vector32.Vec3()
     for col = 0, 1 do
         const x = col == 0 and low.x or high.x
         for row = 0, 1 do
             const y = row == 0 and low.y or high.y
             for layer = 0, 1 do
                 corner.x, corner.y, corner.z = x, y, layer == 0 and low.z or high.z
-                matrices.Mat4.transformPointInto(point, transform, corner)
+                matrix32.Mat4.transformPointInto(point, transform, corner)
                 if not (
                     math.abs(point.x) < math.huge and math.abs(point.y) < math.huge and math.abs(point.z) < math.huge
                 ) then
@@ -205,7 +204,7 @@ function Aabb3.tryTransformInto(exclusive out: Aabb3, borrows b: Aabb3, borrows 
     return true
 end
 
-function Aabb3.tryTransform(borrows b: Aabb3, borrows transform: matrices.Mat4): Aabb3?
+function Aabb3.tryTransform(borrows b: Aabb3, borrows transform: matrix32.Mat4): Aabb3?
     local out = Aabb3()
     if not Aabb3.tryTransformInto(out, b, transform) then
         return nil

@@ -3,11 +3,10 @@ The tables that nothing but the function that makes them has seen yet, as a cons
 hasn't been. Such a table has no metatable, so a store into it runs no code of a program's
 and is one operation of its own (`table.put`), which ends no block.
 ]]
-
-const facts = require("nupp.compiler.ir.facts")
-const records = require("nupp.compiler.ir.records")
-const corelibrary = require("nupp.compiler.vm.corelibrary")
-const {type Source} = require("nupp.compiler.ir.facts")
+import nupp.compiler.ir.facts
+import nupp.compiler.ir.records
+import nupp.compiler.vm.corelibrary
+import nupp.compiler.ir.facts.{Source}
 
 --- Which operations store into such a table, by block and place in it.
 export type Stores = {[integer]: {[integer]: boolean}}

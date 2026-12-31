@@ -1,6 +1,6 @@
 -- The storage class of every kind of allocation, one that stays in its function and
 -- one that escapes it (nupp.compiler.allocationsites, nupp.compiler.placement).
-local test = require("assert")
+import assert
 
 local loader: any = require
 local parser: any = loader("nupp.compiler.syntax.parser")
@@ -41,9 +41,9 @@ end
 local function analyzed(source: string): (any, any)
     shared = shared or env.new(".")
     local result = parser.parse(PRELUDE .. source, "test.nupp")
-    test.eq(#result.errors, 0, "the source parses")
+    assert.eq(#result.errors, 0, "the source parses")
     for _, diagnostic in ipairs(check.check(result, "test.nupp", shared, {})) do
-        test(diagnostic.severity ~= "error", tostring(diagnostic.message))
+        assert(diagnostic.severity ~= "error", tostring(diagnostic.message))
     end
 
     return result.root, analysis.queries(result.analysis)
@@ -68,11 +68,11 @@ end
 -- frame.
 local function expect(kind: string, source: string, class: string, reason: string?): nil
     local found = proofs(source, kind)
-    test(#found > 0, "a " .. kind .. " in " .. source)
+    assert(#found > 0, "a " .. kind .. " in " .. source)
     for _, proof in ipairs(found) do
-        test.eq(proof.class, class, source .. ": " .. tostring((proof.refused[2] or proof).reason))
+        assert.eq(proof.class, class, source .. ": " .. tostring((proof.refused[2] or proof).reason))
         if reason ~= nil then
-            test.eq(proof.refused[2].reason, reason, source)
+            assert.eq(proof.refused[2].reason, reason, source)
         end
     end
 end
@@ -218,8 +218,8 @@ end
 function M.aClosureThatCapturesNothingIsMadeOnce(): nil
     const once = "it captures nothing, so it is made once"
     local alone = proofs("local function run(): integer return apply(function(): integer return 1 end) end", "closure")
-    test.eq(alone[1].class, "unboxed")
-    test.eq(alone[1].reason, once)
+    assert.eq(alone[1].class, "unboxed")
+    assert.eq(alone[1].reason, once)
     local itself = proofs(
         [[
 local function run(): integer
@@ -231,7 +231,7 @@ end
 ]],
         "closure"
     )
-    test.eq(itself[1].class, "gc")
+    assert.eq(itself[1].class, "gc")
 
     local function plain(): any
         return function(): integer
@@ -247,10 +247,10 @@ end
         end
     end
 
-    test(plain() == plain(), "a closure that captures nothing is one value")
+    assert(plain() == plain(), "a closure that captures nothing is one value")
     local first, second = counting(), counting()
-    test(first ~= second, "a closure with a local of its own is a new one")
-    test.eq(first() + first() + second(), 4)
+    assert(first ~= second, "a closure with a local of its own is a new one")
+    assert.eq(first() + first() + second(), 4)
 end
 
 -- A closure copies a local nothing assigns again, and shares any other.
@@ -273,8 +273,8 @@ function M.aClosureSeesWhatIsAssignedAfterIt(): nil
     added += 2
     late = 4
     chosen = read
-    test.eq(read(), 1234)
-    test.eq(call(), 1234)
+    assert.eq(read(), 1234)
+    assert.eq(call(), 1234)
 
     local each: {function(): integer} = {}
     for i = 1, 3 do
@@ -285,8 +285,8 @@ function M.aClosureSeesWhatIsAssignedAfterIt(): nil
             return twice * 10 + counted
         end
     end
-    test.eq(each[1]() + each[3](), 86)
-    test.eq(each[1](), 23)
+    assert.eq(each[1]() + each[3](), 86)
+    assert.eq(each[1](), 23)
 end
 
 function M.whatNeedsNoStorageIsUnboxed(): nil
@@ -301,7 +301,7 @@ function M.aClosureOverALoopLocalIsNew(): nil
     local decided = placement.decisions(queries, root)
     for _, site in ipairs(allocationsites.of(root).sites) do
         if site.kind == "closure" and site.node.kind == "funcExpr" then
-            test.eq(placement.decisionOf(decided, site.node, "closure").class, "gc")
+            assert.eq(placement.decisionOf(decided, site.node, "closure").class, "gc")
         end
     end
 end
@@ -329,13 +329,13 @@ function M.aKindWithNoRuleIsAnError(): nil
     placement.RULES.string = nil
     local ok, message = pcall(placement.decisions, queries, root)
     placement.RULES.string = rule
-    test.eq(ok, false)
-    test(tostring(message):find("no rule places the string a binop builds", 1, true) ~= nil, tostring(message))
+    assert.eq(ok, false)
+    assert(tostring(message):find("no rule places the string a binop builds", 1, true) ~= nil, tostring(message))
 
     local decided = placement.decisions(queries, root)
     ok, message = pcall(placement.decisionOf, decided, root, "string")
-    test.eq(ok, false)
-    test(tostring(message):find("no storage class was decided for the string", 1, true) ~= nil, tostring(message))
+    assert.eq(ok, false)
+    assert(tostring(message):find("no storage class was decided for the string", 1, true) ~= nil, tostring(message))
 end
 
 return M

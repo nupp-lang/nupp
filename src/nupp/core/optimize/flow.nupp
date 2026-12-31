@@ -6,9 +6,8 @@ A dispatch may resume at a block a `leave` names from anywhere, and brings
 nothing the code before it held. Such a block is entered from outside, as the
 first block is, so nothing ahead of the `leave` dominates it.
 ]]
-
-const flat = require("nupp.compiler.vm.graphflat")
-const {type Graph} = require("nupp.compiler.vm.graphflat")
+import nupp.compiler.vm.graphflat
+import nupp.compiler.vm.graphflat.{Graph}
 
 --- A set of blocks that reach one another.
 export type Loop = {
@@ -61,7 +60,7 @@ local function ordered(g: Graph): {integer}
             stack[#stack], nexts[#nexts] = nil, nil
         else
             nexts[#nexts] = index + 1
-            local target = g.targets[flat.edgeOf(g, at, index)]
+            local target = g.targets[graphflat.edgeOf(g, at, index)]
             if not seen[target] then
                 seen[target] = true
                 stack[#stack + 1], nexts[#nexts + 1] = target, 1
@@ -146,7 +145,7 @@ local function components(g: Graph, members: {integer}, region: {integer}, mark:
         until last == at
         local again = #blocks > 1
         for index = 1, g.edgeCounts[at] do
-            again = again or g.targets[flat.edgeOf(g, at, index)] == at
+            again = again or g.targets[graphflat.edgeOf(g, at, index)] == at
         end
         if again then
             found[#found + 1] = blocks
@@ -161,7 +160,7 @@ local function components(g: Graph, members: {integer}, region: {integer}, mark:
                 local at, index = stack[#stack], nexts[#stack]
                 if index <= g.edgeCounts[at] then
                     nexts[#nexts] = index + 1
-                    local target = g.targets[flat.edgeOf(g, at, index)]
+                    local target = g.targets[graphflat.edgeOf(g, at, index)]
                     if region[target] == mark then
                         if numbers[target] == nil then
                             open(target)
@@ -271,7 +270,7 @@ export function of(g: Graph): Flow
     for place, at in ipairs(flow.order) do
         flow.places[at] = place
         for index = 1, g.edgeCounts[at] do
-            local edge = flat.edgeOf(g, at, index)
+            local edge = graphflat.edgeOf(g, at, index)
             local target = g.targets[edge]
             flow.edges[target][#flow.edges[target] + 1] = edge
             flow.sources[target][#flow.sources[target] + 1] = at

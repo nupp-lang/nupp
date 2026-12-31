@@ -1,3 +1,7 @@
+import debug.bench
+import serde
+import serde.json
+
 --- Typed `serde.json` encode and decode on smithy-shaped records.
 ---
 --- The shapes follow smithy-java's serde-benchmark model: a three-field record,
@@ -6,10 +10,6 @@
 --- same data. Every case asserts its output, so a copy that drifts fails.
 ---
 --- Run: nupp bench --file bench/json/codec.bench.nupp [--against OTHER_NUPP]
-local bench = require("debug.bench")
-
-local serde = require("serde")
-local json = require("serde.json")
 
 local record Small
     id: integer

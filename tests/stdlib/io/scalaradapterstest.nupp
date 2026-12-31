@@ -1,6 +1,7 @@
 -- Scalar readers, writers and duplexes over plain sources and targets share
 -- pending bytes, chaining, flush and failure behaviour.
-local check = require("assert")
+import assert
+
 local loader: any = require
 local adapters: any = loader("nupp.io.internal.scalars")
 local bytes: any = loader("nupp.io.internal.bytes")
@@ -24,24 +25,24 @@ function M.readersAndDuplexesSharePendingAndFailureBehavior(): nil
             end,
         }
         local scalar: any = create(source)
-        check.eq(scalar:remaining(), nil)
-        check.eq(scalar:atend(), false)
-        check.eq(scalar:readbytes(2), "ab")
-        check.eq(scalar:readbytes(1), "c")
-        check.eq(scalar:atend(), true)
+        assert.eq(scalar:remaining(), nil)
+        assert.eq(scalar:atend(), false)
+        assert.eq(scalar:readbytes(2), "ab")
+        assert.eq(scalar:readbytes(1), "c")
+        assert.eq(scalar:atend(), true)
         scalar:close()
         scalar:close()
-        check.eq(closes, 1)
+        assert.eq(closes, 1)
         local ok, problem = pcall(scalar.remaining, scalar)
-        check.eq(ok, false)
-        check.matches(problem, "io.ScalarReader is closed")
+        assert.eq(ok, false)
+        assert.matches(problem, "io.ScalarReader is closed")
     end
     local finite: any = adapters.reader(bytes.newStringReader("abc"))
-    check.eq(finite:remaining(), 3)
-    check.eq(finite:atend(), false)
-    check.eq(finite:remaining(), 3)
+    assert.eq(finite:remaining(), 3)
+    assert.eq(finite:atend(), false)
+    assert.eq(finite:remaining(), 3)
     finite:readbytes(1)
-    check.eq(finite:remaining(), 2)
+    assert.eq(finite:remaining(), 2)
     finite:close()
 end
 
@@ -61,13 +62,13 @@ function M.failedPartialReadsRetainTheirPendingBytes(): nil
             end,
         })
         local ok, problem = pcall(scalar.readbytes, scalar, 2)
-        check.eq(ok, false)
-        check.matches(problem, "source failed: read failed")
-        check.eq(scalar:readbytes(1), "a")
+        assert.eq(ok, false)
+        assert.matches(problem, "source failed: read failed")
+        assert.eq(scalar:readbytes(1), "a")
         scalar:close()
         ok, problem = pcall(scalar.readbytes, scalar, -1)
-        check.eq(ok, false)
-        check.matches(problem, "count must be a non%-negative integer")
+        assert.eq(ok, false)
+        assert.matches(problem, "count must be a non%-negative integer")
     end
 end
 
@@ -88,23 +89,23 @@ function M.writersAndDuplexesShareChainingFlushAndFailureBehavior(): nil
             end,
         }
         local scalar: any = create(target)
-        check.eq(scalar:writebytes("abc"), scalar)
-        check.eq(written, "abc")
+        assert.eq(scalar:writebytes("abc"), scalar)
+        assert.eq(written, "abc")
         local ok, problem = scalar:flush()
-        check.eq(ok, false)
-        check.eq(problem, "flush failed")
+        assert.eq(ok, false)
+        assert.eq(problem, "flush failed")
         scalar:close()
         scalar:close()
-        check.eq(closes, 1)
+        assert.eq(closes, 1)
         ok, problem = scalar:flush()
-        check.eq(ok, false)
-        check.eq(problem, "the writer is closed")
+        assert.eq(ok, false)
+        assert.eq(problem, "the writer is closed")
         ok, problem = pcall(scalar.writebytes, scalar, "later")
-        check.eq(ok, false)
-        check.matches(problem, "io.ScalarWriter is closed")
+        assert.eq(ok, false)
+        assert.matches(problem, "io.ScalarWriter is closed")
         ok, problem = pcall(scalar.writebytes, scalar, 99)
-        check.eq(ok, false)
-        check.matches(problem, "bytes must be a string")
+        assert.eq(ok, false)
+        assert.matches(problem, "bytes must be a string")
     end
 end
 

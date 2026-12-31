@@ -10,7 +10,8 @@ in-memory map and answers `{"key":KEY,"value":COUNT,"size":KEYS}`
 (`serverrequests`). The Rust side answers every request with the same bytes; `bench/gates/fixtures/server/run`
 checks that before it measures either.
 ]]
-local requests = require("serverrequests")
+import serverrequests
+
 local net = io.net
 local tasks = coroutine
 
@@ -27,7 +28,7 @@ local ACCEPTORS: integer = 64
 --- Answers requests on one connection until the peer closes it or asks to.
 local function serve(exclusive stream: net.Stream): nil
     stream:setnodelay(true)
-    local connection = requests.Connection()
+    local connection = serverrequests.Connection()
     while true do
         local reply, closes = connection:reply()
         if reply == nil then

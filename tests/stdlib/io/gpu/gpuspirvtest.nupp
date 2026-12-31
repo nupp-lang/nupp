@@ -3,9 +3,10 @@
 -- they reach it, and, where the machine has an adapter, that the modules it
 -- would panic on fail without ending the process. NUPP_REQUIRE_GPU turns a
 -- missing adapter from a skip into a failure, as in gpudevicetest.
+import tests.stdlib.io.gpu.gpusupport
+
 local loader: any = require
 local device: any = loader("nupp.runtime.provider.gpudevice")
-local {fails, open, check, computeOnly} = require("tests.stdlib.io.gpu.gpusupport")
 
 local M = {}
 
@@ -31,19 +32,19 @@ local function moduleWithLocalSize(x: any, y: any, z: any)
 end
 
 function M.spirvIngestionIsBoundedAndEndianChecked(): nil
-    fails(
+    gpusupport.fails(
         function()
             device.spirvwords("")
         end,
         "complete 32-bit words"
     )
-    fails(
+    gpusupport.fails(
         function()
             device.spirvwords("\3\2\35")
         end,
         "complete 32-bit words"
     )
-    fails(
+    gpusupport.fails(
         function()
             device.spirvwords("\7\35\2\3")
         end,
@@ -57,7 +58,7 @@ function M.aDeclaredWorkgroupSizeMustBeTheCompiledOne(): nil
     local module = moduleWithLocalSize(64, 1, 1)
     local spirv, count = device.spirvwords(words(module))
     device.checkworkgroupsize(spirv, count, "main", {64, 1, 1})
-    fails(
+    gpusupport.fails(
         function()
             device.checkworkgroupsize(spirv, count, "main", {128, 1, 1})
         end,
@@ -65,7 +66,7 @@ function M.aDeclaredWorkgroupSizeMustBeTheCompiledOne(): nil
     )
     device.checkworkgroupsize(spirv, count, "other", {128, 1, 1})
     local truncated, short = device.spirvwords(words({table.unpack(module, 1, #module - 1)}))
-    fails(
+    gpusupport.fails(
         function()
             device.checkworkgroupsize(truncated, short, "main", {64, 1, 1})
         end,
@@ -100,7 +101,7 @@ end
 
 function M.typesNagaCannotLayOutAreRefused(): nil
     local spirv, count = device.spirvwords(nagaPanicModule())
-    fails(
+    gpusupport.fails(
         function()
             device.checklayout(spirv, count)
         end,
@@ -109,13 +110,13 @@ function M.typesNagaCannotLayOutAreRefused(): nil
     for _, bits in ipairs({8, 16, 32, 64}) do
         layoutOf({0x07230203, 0x00010300, 0, 20, 0, 4 * 65536 + 21, 1, bits, 1, 3 * 65536 + 22, 2, bits})
     end
-    fails(
+    gpusupport.fails(
         function()
             layoutOf({0x07230203, 0x00010300, 0, 20, 0, 4 * 65536 + 21, 1, 0, 0})
         end,
         "SPIR-V type %1 has an unsupported 0-bit width"
     )
-    fails(
+    gpusupport.fails(
         function()
             layoutOf({0x07230203, 0x00010300, 0, 20, 0, 3 * 65536 + 22, 1, 24})
         end,
@@ -126,21 +127,21 @@ end
 function M.arraysPastTheTypeSizeLimitAreRefused(): nil
     -- %3 = OpTypeArray %1 %2: 2^28 four-byte elements are exactly 1 GiB.
     layoutOf(moduleWithArrays(0x10000000, 4 * 65536 + 28, 3, 1, 2))
-    fails(
+    gpusupport.fails(
         function()
             layoutOf(moduleWithArrays(0x10000001, 4 * 65536 + 28, 3, 1, 2))
         end,
         "SPIR-V array type %3 is larger than the 1073741824-byte type limit"
     )
     -- %4 = OpTypeArray %3 %2: an array of arrays multiplies the sizes.
-    fails(
+    gpusupport.fails(
         function()
             layoutOf(moduleWithArrays(0x8000, 4 * 65536 + 28, 3, 1, 2, 4 * 65536 + 28, 4, 3, 2))
         end,
         "SPIR-V array type %4 is larger than"
     )
     -- OpDecorate %3 ArrayStride 0x40000001 on %3 = OpTypeRuntimeArray %1.
-    fails(
+    gpusupport.fails(
         function()
             layoutOf(moduleWithArrays(1, 4 * 65536 + 71, 3, 6, 0x40000001, 3 * 65536 + 29, 3, 1))
         end,
@@ -148,7 +149,7 @@ function M.arraysPastTheTypeSizeLimitAreRefused(): nil
     )
     -- %3 = struct { %1 at offset 0x3ffffffc } spans exactly 1 GiB, so an
     -- array of two is too large.
-    fails(
+    gpusupport.fails(
         function()
             layoutOf(
                 moduleWithArrays(2, 5 * 65536 + 72, 3, 0, 35, 0x3ffffffc, 3 * 65536 + 30, 3, 1, 4 * 65536 + 28, 4, 3, 2)
@@ -157,7 +158,7 @@ function M.arraysPastTheTypeSizeLimitAreRefused(): nil
         "SPIR-V array type %4 is larger than"
     )
     -- naga reads an ArrayStride of 0 as the natural stride, here 4 bytes.
-    fails(
+    gpusupport.fails(
         function()
             layoutOf(moduleWithArrays(0x10000001, 4 * 65536 + 71, 3, 6, 0, 4 * 65536 + 28, 3, 1, 2))
         end,
@@ -467,7 +468,7 @@ end
 
 function M.idsAndResultTypesAreOnesNagaRecords(): nil
     local function refuses(body: any, message: any)
-        fails(
+        gpusupport.fails(
             function()
                 structureOf(kernel({body = body}))
             end,
@@ -484,7 +485,7 @@ end
 
 function M.instructionsSpanExactlyTheWordsNagaReads(): nil
     local function refuses(parts: any, message: any)
-        fails(
+        gpusupport.fails(
             function()
                 structureOf(kernel(parts))
             end,
@@ -520,19 +521,19 @@ function M.switchSelectorsAreNarrowIntegersDefinedBeforeThem(): nil
     end
 
     switchOn({}, 20)
-    fails(
+    gpusupport.fails(
         function()
             switchOn({op(21, 30, 64, 1), op(43, 30, 31, 1, 0)}, 31)
         end,
         "needs an integer selector"
     )
-    fails(
+    gpusupport.fails(
         function()
             switchOn(PRIVATE, 32)
         end,
         "needs an integer selector"
     )
-    fails(
+    gpusupport.fails(
         function()
             switchOn({}, 10)
         end,
@@ -546,14 +547,14 @@ function M.compositeInsertionsStayInsideTheirTypes(): nil
     end
 
     insert({}, {op(80, 7, 30, 20, 20), op(82, 7, 31, 20, 30, 1)})
-    fails(
+    gpusupport.fails(
         function()
             insert({}, {op(80, 9, 30, 20, 22), op(82, 9, 31, 20, 30, 2)})
         end,
         "selects element 2 of %9, which has 2"
     )
     -- %31 = int[65537]; naga would build an expression for every element.
-    fails(
+    gpusupport.fails(
         function()
             insert({op(43, 4, 30, 65537), op(28, 31, 3, 30), op(46, 31, 32)}, {op(82, 31, 33, 20, 32, 0)})
         end,
@@ -570,7 +571,7 @@ function M.callsNameFunctions(): nil
         end
     end
     structureOf(module)
-    fails(
+    gpusupport.fails(
         function()
             structureOf(kernel({body = {op(57, 1, 30, 20)}}))
         end,
@@ -700,13 +701,13 @@ function M.blocksAndTypesNestedPastTheBoundAreRefused(): nil
     for name, case in pairs(NESTING) do
         local ok, problem = pcall(structureOf, case[1])
         assert(ok, name .. ": " .. tostring(type(problem) == "table" and problem.message or problem))
-        fails(
+        gpusupport.fails(
             function()
                 structureOf(case[2])
             end,
             case[3]
         )
-        fails(
+        gpusupport.fails(
             function()
                 structureOf(case[2])
             end,
@@ -715,7 +716,7 @@ function M.blocksAndTypesNestedPastTheBoundAreRefused(): nil
     end
     -- naga nests a conditional branch's targets whether or not it merges.
     structureOf(nestedSelections(128, false))
-    fails(
+    gpusupport.fails(
         function()
             structureOf(nestedSelections(129, false))
         end,
@@ -742,13 +743,13 @@ function M.loopsNestedPastADx12BoundAreRefusedThere(): nil
     end
 
     structure(nestedLoops(dx12), dx12)
-    fails(
+    gpusupport.fails(
         function()
             structure(nestedLoops(dx12 + 1), dx12)
         end,
         "SPIR-V loop at word "
     )
-    fails(
+    gpusupport.fails(
         function()
             structure(nestedLoops(dx12 + 1), dx12)
         end,
@@ -760,7 +761,7 @@ function M.loopsNestedPastADx12BoundAreRefusedThere(): nil
     structure(nestedTypes(128), dx12)
     -- Without a loop bound, loops nest as deep as any block.
     structure(nestedLoops(128))
-    fails(
+    gpusupport.fails(
         function()
             structure(nestedLoops(129))
         end,
@@ -769,28 +770,28 @@ function M.loopsNestedPastADx12BoundAreRefusedThere(): nil
 end
 
 function M.invalidSpirvIsAValidationFailureWhenAvailable(): nil
-    local gpu = open()
+    local gpu = gpusupport.open()
     local module = moduleWithLocalSize(64, 1, 1)
     local _, problem = device.createkernel(gpu, words(module), "main", 0, 1, 0, {64, 1, 1})
     assert(problem and problem:find("^gpu: GPU validation: "), tostring(problem))
-    local buffer = check(device.createbuffer(gpu, 16))
-    check(device.releasebuffer(gpu, buffer))
-    check(device.close(gpu))
+    local buffer = gpusupport.check(device.createbuffer(gpu, 16))
+    gpusupport.check(device.releasebuffer(gpu, buffer))
+    gpusupport.check(device.close(gpu))
 end
 
 function M.aModuleNagaWouldPanicOnFailsWithoutEndingTheProcessWhenAvailable(): nil
-    local gpu = open()
+    local gpu = gpusupport.open()
     local _, problem = device.createkernel(gpu, nagaPanicModule(), "main", 1, 1, 16, {64, 1, 1})
     assert(problem == "gpu: SPIR-V type %3 has an unsupported 367-bit width", tostring(problem))
-    local other = check(device.open())
-    local buffer = check(device.createbuffer(other, 16))
-    check(device.releasebuffer(other, buffer))
-    check(device.close(other))
-    check(device.close(gpu))
+    local other = gpusupport.check(device.open())
+    local buffer = gpusupport.check(device.createbuffer(other, 16))
+    gpusupport.check(device.releasebuffer(other, buffer))
+    gpusupport.check(device.close(other))
+    gpusupport.check(device.close(gpu))
 end
 
 function M.modulesNagaWouldPanicOnFailWithoutEndingTheProcessWhenAvailable(): nil
-    local gpu = open()
+    local gpu = gpusupport.open()
     for name, case in pairs(PANICS) do
         local _, problem = device.createkernel(gpu, words(case[1]), "main", 0, 1, 0, {1, 1, 1})
         assert(problem == "gpu: " .. case[2], name .. ": " .. tostring(problem))
@@ -798,22 +799,22 @@ function M.modulesNagaWouldPanicOnFailWithoutEndingTheProcessWhenAvailable(): ni
     for name, module in pairs(ACCEPTED) do
         local kernel, problem = device.createkernel(gpu, words(module), "main", 0, 1, 0, {1, 1, 1})
         assert(kernel, name .. ": " .. tostring(problem))
-        check(device.releasekernel(gpu, kernel))
+        gpusupport.check(device.releasekernel(gpu, kernel))
     end
-    check(device.close(gpu))
+    gpusupport.check(device.close(gpu))
 end
 
 -- wgpu-native answers a module naga refuses with an empty one, and panics if a
 -- pipeline is created from that.
 function M.aModuleNagaRefusesFailsWithoutEndingTheProcessWhenAvailable(): nil
-    local gpu = open()
+    local gpu = gpusupport.open()
     -- An OpIAdd one operand short.
     local module = words(kernel({body = {op(128, 3, 30, 20)}}))
     local _, problem = device.createkernel(gpu, module, "main", 0, 1, 0, {1, 1, 1})
     assert(problem and problem:find("^gpu: GPU validation: "), tostring(problem))
-    local buffer = check(device.createbuffer(gpu, 16))
-    check(device.releasebuffer(gpu, buffer))
-    check(device.close(gpu))
+    local buffer = gpusupport.check(device.createbuffer(gpu, 16))
+    gpusupport.check(device.releasebuffer(gpu, buffer))
+    gpusupport.check(device.close(gpu))
 end
 
 -- naga's validator overflows the stack at about 1360 nested selections on a
@@ -821,7 +822,7 @@ end
 -- ended the process with no message. On DX12, the shader compiler takes
 -- minutes over a dozen nested loops, so loops stop at that backend's bound.
 function M.modulesAtTheNestingBoundCompileWithoutEndingTheProcessWhenAvailable(): nil
-    local gpu = open()
+    local gpu = gpusupport.open()
     local loops = device.loopnesting(device.description(gpu):match("^([^:]*)"))
     local cases: any = {}
     for name, case in pairs(NESTING) do
@@ -847,7 +848,7 @@ function M.modulesAtTheNestingBoundCompileWithoutEndingTheProcessWhenAvailable()
     for name, case in pairs(cases) do
         local kernel, problem = device.createkernel(gpu, words(case[1]), "main", 0, 1, 0, {1, 1, 1})
         assert(kernel, name .. ": " .. tostring(problem))
-        check(device.releasekernel(gpu, kernel))
+        gpusupport.check(device.releasekernel(gpu, kernel))
         local _, refused = device.createkernel(gpu, words(case[2]), "main", 0, 1, 0, {1, 1, 1})
         local past = name == "loops" and loopsRefused or PAST_THE_BOUND
         assert(
@@ -855,12 +856,12 @@ function M.modulesAtTheNestingBoundCompileWithoutEndingTheProcessWhenAvailable()
             name .. ": " .. tostring(refused)
         )
     end
-    check(device.close(gpu))
+    gpusupport.check(device.close(gpu))
 end
 
 -- A compute-only conformance run must not have loaded the render bindings.
 function M.afterAll(): nil
-    computeOnly()
+    gpusupport.computeOnly()
 end
 
 return M

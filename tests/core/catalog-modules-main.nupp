@@ -1,13 +1,14 @@
 -- Modules run when first required, in the requirer's order; a later
 -- require takes the value the first one kept.
+import nupp.core.catalogmodulescounter
+import nupp.core.catalogmodulesshapes
+
 print("main start")
-const counter = require("nupp.core.catalogmodulescounter")
-const shapes = require("nupp.core.catalogmodulesshapes")
 print("main required")
-counter.next()
-counter.next()
-local score = counter.next() * 100 + shapes.area(3, 4)
-if counter.shape == "shapes" then
+catalogmodulescounter.next()
+catalogmodulescounter.next()
+local score = catalogmodulescounter.next() * 100 + catalogmodulesshapes.area(3, 4)
+if catalogmodulescounter.shape == "shapes" then
     score = score + 1000
 end
 export const result = score

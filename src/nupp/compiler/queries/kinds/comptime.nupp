@@ -2,8 +2,7 @@
 The compiled chunk of a comptime body. Its key is the body's rendered text, which
 is all that compiling it reads. Running it belongs to the check that asked.
 ]]
-
-const {type Engine} = require("nupp.compiler.queries.engine")
+import nupp.compiler.queries.engine.{Engine}
 
 --- What compiling a body answered: its bytes, or why it has none.
 export type Chunk = {

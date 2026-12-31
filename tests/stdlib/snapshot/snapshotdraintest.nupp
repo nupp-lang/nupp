@@ -1,5 +1,6 @@
+import nupp.snapshot
+
 local test = require("assert")
-local snapshot = require("nupp.snapshot")
 local loader: any = require
 local operations: any = loader("nupp.runtime.operations")
 local scheduler: any = loader("nupp.runtime.scheduler")
@@ -341,20 +342,20 @@ local record Game is snapshot.Capturable
     left: {snapshot.PendingOperation}
     interrupts: boolean = false
     waited: number = 0
+end
 
-    function drain(borrows self, milliseconds: number, interrupt: boolean): (string?, {
-        elapsed: number,
-        pending: {snapshot.PendingOperation}
-    })
-        self.waited = milliseconds
-        self.interrupts = interrupt
-        local image: string? = nil
-        if #self.left == 0 or interrupt then
-            image = "image"
-        end
-
-        return image, {elapsed = 250, pending = self.left}
+function Game.drain(borrows self, milliseconds: number, interrupt: boolean): (string?, {
+    elapsed: number,
+    pending: {snapshot.PendingOperation}
+})
+    self.waited = milliseconds
+    self.interrupts = interrupt
+    local image: string? = nil
+    if #self.left == 0 or interrupt then
+        image = "image"
     end
+
+    return image, {elapsed = 250, pending = self.left}
 end
 
 function M.aCaptureReportsWhatItLeft(): nil

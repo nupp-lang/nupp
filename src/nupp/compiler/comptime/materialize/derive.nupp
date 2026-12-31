@@ -2,10 +2,9 @@
 -- Provider code can
 -- inspect immutable input handles and assemble forwarding blueprints, but it
 -- never receives checker objects or source nodes.
-
-local hash = require("nupp.compiler.hash")
-local recipeCodec = require("nupp.compiler.comptime.materialize.codec")
-local typeprovider = require("nupp.compiler.comptime.materialize.typeprovider")
+import nupp.compiler.hash
+import nupp.compiler.comptime.materialize.typeprovider
+import nupp.compiler.comptime.materialize.codec
 
 local MAX_NODES = 16384
 
@@ -586,7 +585,7 @@ export function finalize(state: any, root: any): any, any
             providerIdentity = state.deriveRequest and state.deriveRequest.providerIdentity,
             ownerIdentity = state.deriveRequest and state.deriveRequest.ownerIdentity,
         }
-        local canonical = assert(recipeCodec.canonical(payload))
+        local canonical = assert(codec.canonical(payload))
         return {
             kind = "materialized",
             provider = "derive",
@@ -749,7 +748,7 @@ export function finalize(state: any, root: any): any, any
             return nil, failure("NUPP2810", "derive effects must be non-empty strings")
         end
     end
-    local canonical, why = recipeCodec.canonical(payload)
+    local canonical, why = codec.canonical(payload)
     if not canonical then
         return nil, failure("NUPP2810", "derive result is not canonical: " .. tostring(why))
     end

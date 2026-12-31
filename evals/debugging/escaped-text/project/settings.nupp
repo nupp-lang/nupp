@@ -1,6 +1,5 @@
 -- Reads settings: `name = value` lines, where a value is a number or a text.
-
-const tokens = require("tokens")
+import tokens
 
 export function read(source: string): {[string]: string}
     local values: {[string]: string} = {}

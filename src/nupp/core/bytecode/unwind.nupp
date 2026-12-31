@@ -18,8 +18,7 @@ failure, and each cleanup failure is kept under it as today's landings keep
 one, the failure, `"\ncleanup: "`, then the cleanup's; a failure that is no
 string keeps its identity and drops what would follow it.
 ]]
-
-const layout = require("nupp.core.bytecode.layout")
+import nupp.core.bytecode.layout
 
 --- One frame the panic meets: its frame layout table, what each slot holds
 --- by slot number (nil for nothing), and whether it is the task or worker

@@ -10,8 +10,8 @@
 --   --vm ...                    first starts the Rust VM, as a compiler that
 --                               reached for it would, which a core stage refuses
 --   --help                      says how it is used
-const lowering = require("nupp.core.catalogfixpointlowering")
-const emitter = require("nupp.core.catalogfixpointemitter")
+import nupp.core.catalogfixpointlowering
+import nupp.core.catalogfixpointemitter
 
 local arguments: any = rawget(_G, "arg")
 local given: {string} = {}
@@ -30,11 +30,12 @@ elseif given[1] == "--check" then
     local tokens = 0
     local stable = true
     for at = 2, #given do
-        local listing, count = lowering.lower(emitter.read(given[at]), given[at])
+        local listing, count = catalogfixpointlowering.lower(catalogfixpointemitter.read(given[at]), given[at])
         if listing ~= nil then
             lowered = lowered + 1
             tokens = tokens + count
-            stable = stable and lowering.lower(emitter.read(given[at]), given[at]) == listing
+            stable = stable
+                and catalogfixpointlowering.lower(catalogfixpointemitter.read(given[at]), given[at]) == listing
         end
     end
     if #given > 1 and lowered == #given - 1 then
@@ -53,12 +54,15 @@ else
     end
     local output, compiler = given[1], given[2]
     assert(output ~= nil and compiler ~= nil, "usage: fixpoint-compiler OUTPUT COMPILER SOURCE...")
-    emitter.directory(output .. "/runtime")
-    emitter.write(output .. "/compiler.bundle", emitter.read(compiler))
+    catalogfixpointemitter.directory(output .. "/runtime")
+    catalogfixpointemitter.write(output .. "/compiler.bundle", catalogfixpointemitter.read(compiler))
     for at = 3, #given do
-        local listing = lowering.lower(emitter.read(given[at]), given[at])
+        local listing = catalogfixpointlowering.lower(catalogfixpointemitter.read(given[at]), given[at])
         assert(listing ~= nil, "cannot lower " .. given[at])
-        emitter.write(output .. "/runtime/" .. emitter.basename(given[at]) .. ".tokens", listing as string)
+        catalogfixpointemitter.write(
+            output .. "/runtime/" .. catalogfixpointemitter.basename(given[at]) .. ".tokens",
+            listing as string
+        )
     end
     score = 7
 end

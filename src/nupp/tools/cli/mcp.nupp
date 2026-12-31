@@ -25,15 +25,15 @@ local record Mcp
     --- Show `values` or `structure` alone, whoever started a run.
     @cli(value = "LEVEL")
     disclose: string?
+end
 
-    function run(self): integer
-        local host, refused = require("nupp.tools.cli.debug").hostFor(self, "mcp")
-        if host == nil then
-            return refused
-        end
-
-        return require("nupp.tools.mcp.server").serve(host)
+function Mcp.run(self): integer
+    local host, refused = require("nupp.tools.cli.debug").hostFor(self, "mcp")
+    if host == nil then
+        return refused
     end
+
+    return require("nupp.tools.mcp.server").serve(host)
 end
 
 @allow("private-export-type")

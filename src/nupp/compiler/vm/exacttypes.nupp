@@ -22,14 +22,13 @@ and it is in `converted`. Where an operation unboxes the operand it reads, its `
 says so. `verify` refuses every other place where a value holds one type and is read, or
 made, as another.
 ]]
-
-local corelibrary = require("nupp.compiler.vm.corelibrary")
-const checkedkinds = require("nupp.compiler.vm.checkedkinds")
-const checkednames = require("nupp.compiler.vm.checkednames")
-const constructionsites = require("nupp.compiler.vm.constructionsites")
-const coretyping = require("nupp.compiler.vm.coretyping")
-const provednumbers = require("nupp.compiler.vm.provednumbers")
-const slotassignment = require("nupp.compiler.vm.slotassignment")
+import nupp.compiler.vm.corelibrary
+import nupp.compiler.vm.checkedkinds
+import nupp.compiler.vm.checkednames
+import nupp.compiler.vm.constructionsites
+import nupp.compiler.vm.coretyping
+import nupp.compiler.vm.provednumbers
+import nupp.compiler.vm.slotassignment
 
 --- What an operation on numbers does: the typed instruction it is, the type it reads
 --- each value operand as, which of them it converts to that type first, raising when it

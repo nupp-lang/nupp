@@ -8,9 +8,8 @@ instruction is its flow. What an instruction reads is what its operands say, and
 one that reads a run of slots, every slot from the first on where its operands don't
 say how many. One that names no value slot and isn't known to read none reads all.
 ]]
-
-local bytecode = require("nupp.compiler.vm.corebytecode")
-const {type Instruction} = require("nupp.core.optimize.construct")
+import nupp.compiler.vm.corebytecode
+import nupp.core.optimize.construct.{Instruction}
 
 --- Whether value slot `slot` may still be read at the instruction of position
 --- `position`, by it or after it. With `entering`, what it writes itself is not
@@ -130,7 +129,7 @@ end
 -- What the instruction at `position` reads and writes, and where it goes on.
 local function describe(slots: Slots, instruction: Instruction, position: integer, count: integer): nil
     local name = instruction[1] as string
-    local ok, known = pcall(bytecode.describe, name)
+    local ok, known = pcall(corebytecode.describe, name)
     if not ok then
         addFrom(slots.reads, position, 0)
         slots.onward[position] = position < count and {position + 1} or {}

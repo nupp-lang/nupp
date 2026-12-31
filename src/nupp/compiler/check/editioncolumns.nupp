@@ -14,12 +14,11 @@ A loop counts the elements as one over an `Array` does
 
 `table.Array` itself is refused, with what replaces its layout.
 ]]
-
-local T = require("nupp.compiler.types")
-local cst = require("nupp.compiler.syntax.cst")
-local repeated = require("nupp.compiler.check.repeated")
-local state = require("nupp.compiler.check.state")
-local syntax = require("nupp.compiler.check.editionsyntax")
+import nupp.compiler.syntax.cst
+import nupp.compiler.check.repeated
+import nupp.compiler.check.state
+import nupp.compiler.types
+import nupp.compiler.check.editionsyntax
 
 const NAME = "Columns"
 const LIBRARY = "\"nupp.runtime.columns\""
@@ -29,15 +28,15 @@ const LAYOUT = "\"columnar\""
 --- The locals a rewritten assignment holds its parts in.
 const ROWS, KEY, VALUE = "__columnsRows", "__columnsKey", "__columnsValue"
 
-local tokenAt = syntax.tokenAt
-local nameNode = syntax.nameNode
+local tokenAt = editionsyntax.tokenAt
+local nameNode = editionsyntax.nameNode
 
 --- Whether `t` is a `Columns<T>`, whatever its ownership.
-export function isColumns(t: T.Type?): boolean
+export function isColumns(t: types.Type?): boolean
     if t == nil then
         return false
     end
-    local bare: any = T.unwrapOwnership(t as T.Type)
+    local bare: any = types.unwrapOwnership(t as types.Type)
     local origin = bare.tag == "nominal" and (bare.origin or bare) or nil
     local layout = bare.constArgs and bare.constArgs[1] or nil
 
@@ -51,7 +50,7 @@ end
 
 -- The view of `receiver` that its method `name` lends.
 local function lent(at: any, receiver: any, name: string): any
-    local member, args = tokenAt(at, "name", name), syntax.argsNode(at, {})
+    local member, args = tokenAt(at, "name", name), editionsyntax.argsNode(at, {})
 
     return {
         receiver,
@@ -90,7 +89,7 @@ local function becomeBlock(c: state.Checker, stat: any, at: any, stats: {any}): 
     for index, child in ipairs(stats) do
         block[index] = child
     end
-    syntax.become(c.view, stat, {
+    editionsyntax.become(c.view, stat, {
         tokenAt(at, "do", "do"),
         block,
         tokenAt(at, "end", "end"),
@@ -101,12 +100,12 @@ end
 
 --- Rewrites a read `c[i]`, whose `c` is of type `receiver`, into one of a view, and
 --- answers whether it did.
-export function read(c: state.Checker, node: any, receiver: T.Type): boolean
+export function read(c: state.Checker, node: any, receiver: types.Type): boolean
     if c.edition ~= 2 or node.kind ~= "bracketIndex" or node.writeContext or not isColumns(receiver) then
         return false
     end
-    local at = syntax.firstToken(c.view, node)
-    syntax.become(c.view, node, bracket(at, lent(at, node.obj, "read"), node.expr))
+    local at = editionsyntax.firstToken(c.view, node)
+    editionsyntax.become(c.view, node, bracket(at, lent(at, node.obj, "read"), node.expr))
 
     return true
 end
@@ -153,7 +152,7 @@ local function before(c: state.Checker, at: any, node: any, name: string, stats:
     end
     stats[#stats + 1] = localStatement(at, name, node, true)
 
-    return syntax.standIn(c.view, at, name, node)
+    return editionsyntax.standIn(c.view, at, name, node)
 end
 
 -- `target` with its element `element` found in the view the local `ROWS` holds.
@@ -179,7 +178,7 @@ local function store(
     value: any,
     made: function(place: any, value: any): any
 ): nil
-    local at = syntax.firstToken(c.view, target)
+    local at = editionsyntax.firstToken(c.view, target)
     local stats: {any} = {}
     local held = before(c, at, value, VALUE, stats)
     local key = before(c, at, element.expr, KEY, stats)
@@ -197,7 +196,7 @@ export function assign(c: state.Checker, stat: any): boolean
         return false
     end
     store(c, stat, targets[1], element, values[1], function(place: any, value: any): any
-        local equals = tokenAt(syntax.firstToken(c.view, place), "=", "=")
+        local equals = tokenAt(editionsyntax.firstToken(c.view, place), "=", "=")
 
         return {place, equals, value, kind = "assignStmt", targets = {place}, exprs = {value}}
     end)
@@ -248,7 +247,7 @@ export function call(c: state.Checker, node: any): boolean
         c.diag("NUPP2006", node, "columns are made with their struct and count, as in `Columns<Point>(count = 100)`")
         return false
     end
-    local at = syntax.firstToken(c.view, node)
+    local at = editionsyntax.firstToken(c.view, node)
     local ffi, member = nameNode(at, "ffi"), tokenAt(at, "name", "typeof")
     local witness: any = {
         ffi,
@@ -260,16 +259,16 @@ export function call(c: state.Checker, node: any): boolean
         name = member,
         ffiTypeArg = node.typeArgs[1]
     }
-    local none = syntax.argsNode(at, {})
+    local none = editionsyntax.argsNode(at, {})
     local layout = tokenAt(at, "string", LAYOUT)
-    local allocated = syntax.libraryCall(at, ("%q"):format(ARRAYS), "alloc", {
+    local allocated = editionsyntax.libraryCall(at, ("%q"):format(ARRAYS), "alloc", {
         {witness, none, kind = "call", obj = witness, args = none},
         count,
         {layout, kind = "string", token = layout}
     })
     -- What tells the checker to measure the columns, which it reads off an import.
     allocated.obj.exactCallExport = {module = ARRAYS, member = "alloc", identity = ARRAYS .. ".alloc"}
-    syntax.become(c.view, node, syntax.libraryCall(at, LIBRARY, "managed", {allocated}))
+    editionsyntax.become(c.view, node, editionsyntax.libraryCall(at, LIBRARY, "managed", {allocated}))
 
     return true
 end

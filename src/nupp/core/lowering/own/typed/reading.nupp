@@ -6,12 +6,11 @@ The lowering counts blocks, operations, values and edges from 1, as the machine 
 so that 0 can stand for none. A view counts from 0, so each number is one less there. A type
 has the number it has in the module, and a type argument that isn't there is -1.
 ]]
-
-const points = require("nupp.core.ir.points")
-const owed = require("nupp.core.ir.owed")
-const view = require("nupp.core.ir.view")
-const {type Immediates} = require("nupp.core.ir.graph")
-const {type Point} = require("nupp.core.ir.points")
+import nupp.core.ir.points
+import nupp.core.ir.owed
+import nupp.core.ir.view
+import nupp.core.ir.graph.{Immediates}
+import nupp.core.ir.points.{Point}
 
 export type Graph = view.View
 

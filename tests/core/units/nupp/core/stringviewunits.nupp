@@ -1,11 +1,11 @@
-const native = require("nupp.runtime.vm.intrinsics")
-const arena = require("nupp.runtime.vm.arena")
-const heap = require("nupp.runtime.vm.heap")
-const collector = require("nupp.runtime.vm.collector")
-const values = require("nupp.runtime.vm.values")
-const strings = require("nupp.runtime.core.corestrings")
-const storage = require("nupp.runtime.core.corestorage")
-const tables = require("nupp.runtime.core.coretables")
+import nupp.runtime.vm.arena
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.collector
+import nupp.runtime.vm.values
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.corestrings
+import nupp.runtime.core.corestorage
+import nupp.runtime.core.coretables
 
 const ARENA_BYTES: uint64 = 67108864ULL
 const WORD_BYTES: uint64 = 8ULL
@@ -37,9 +37,9 @@ export function lifetime(count: uint64, minor: uint64): uint64
             if source == nil then
                 error("string views: no source")
             end
-            local rootAddress = native.address(slot)
-            local sourceAddress = native.address(source)
-            native.store64(native.pointer(rootAddress), 0, values.NIL)
+            local rootAddress = intrinsics.address(slot)
+            local sourceAddress = intrinsics.address(source)
+            intrinsics.store64(intrinsics.pointer(rootAddress), 0, values.NIL)
             collector.register(h, rootAddress, 1ULL)
             local i: uint64 = 0ULL
             while i < count do
@@ -47,22 +47,22 @@ export function lifetime(count: uint64, minor: uint64): uint64
                 if i == 1ULL then
                     byte = 0ULL
                 end
-                native.store8(native.pointer(sourceAddress), native.index(i), byte)
+                intrinsics.store8(intrinsics.pointer(sourceAddress), intrinsics.index(i), byte)
                 i = i + 1ULL
             end
-            local owner = strings.make(h, sourceAddress, count)
-            native.store64(native.pointer(rootAddress), 0, values.TAG_OBJ | owner)
-            local base = (native.pointer(owner) as heap.Header*).auxPtr
-            local view = storage.newview(h, owner, storage.UINT8, 0ULL, count)
-            native.store64(native.pointer(rootAddress), 0, values.TAG_OBJ | view)
-            answer = answer | bit(view ~= 0ULL and storage.storagebase(view) == base, 1ULL)
-            answer = answer | bit(storage.elementcount(view) == count and not storage.iswritable(view), 2ULL)
+            local owner = corestrings.make(h, sourceAddress, count)
+            intrinsics.store64(intrinsics.pointer(rootAddress), 0, values.TAG_OBJ | owner)
+            local base = (intrinsics.pointer(owner) as heap.Header*).auxPtr
+            local view = corestorage.newview(h, owner, corestorage.UINT8, 0ULL, count)
+            intrinsics.store64(intrinsics.pointer(rootAddress), 0, values.TAG_OBJ | view)
+            answer = answer | bit(view ~= 0ULL and corestorage.storagebase(view) == base, 1ULL)
+            answer = answer | bit(corestorage.elementcount(view) == count and not corestorage.iswritable(view), 2ULL)
             local offset: uint64 = 0ULL
             if count > 1ULL then
                 offset = 1ULL
             end
-            local nested = storage.newview(h, view, storage.UINT8, offset, count - offset)
-            native.store64(native.pointer(rootAddress), 0, values.TAG_OBJ | nested)
+            local nested = corestorage.newview(h, view, corestorage.UINT8, offset, count - offset)
+            intrinsics.store64(intrinsics.pointer(rootAddress), 0, values.TAG_OBJ | nested)
             local wrong: uint64 = 0ULL
             if minor == 0ULL then
                 collector.fullCycle(h)
@@ -74,32 +74,46 @@ export function lifetime(count: uint64, minor: uint64): uint64
             answer = answer | bit(wrong == 0ULL and heap.isLiveSlot(h, owner) and heap.isLiveSlot(h, nested), 4ULL)
             answer = answer
                 | bit(
-                    storage.storagebase(nested) == base + offset and storage.elementcount(nested) == count - offset,
+                    corestorage.storagebase(nested) == base + offset
+                    and corestorage.elementcount(nested) == count - offset,
                     8ULL
                 )
             answer = answer
-                | bit(not storage.iswritable(nested) and storage.writeelement(nested, 0ULL, 1ULL) == 1ULL, 16ULL)
+                | bit(
+                    not corestorage.iswritable(nested) and corestorage.writeelement(nested, 0ULL, 1ULL) == 1ULL,
+                    16ULL
+                )
             if count > 1ULL then
-                answer = answer | bit(native.word(native.load8(native.pointer(base), 1)) == 0ULL, 32ULL)
+                answer = answer | bit(intrinsics.word(intrinsics.load8(intrinsics.pointer(base), 1)) == 0ULL, 32ULL)
             else
                 answer = answer | 32ULL
             end
-            local cast = storage.newview(h, nested, storage.UINT16, 0ULL, (count - offset) // 2ULL)
-            native.store64(native.pointer(rootAddress), 0, values.TAG_OBJ | cast)
+            local cast = corestorage.newview(h, nested, corestorage.UINT16, 0ULL, (count - offset) // 2ULL)
+            intrinsics.store64(intrinsics.pointer(rootAddress), 0, values.TAG_OBJ | cast)
             answer = answer
                 | bit(
-                    cast ~= 0ULL and storage.storagebase(cast) == base + offset and not storage.iswritable(cast),
+                    cast ~= 0ULL
+                    and corestorage.storagebase(cast) == base + offset
+                    and not corestorage.iswritable(cast),
                     64ULL
                 )
-            answer = answer | bit(storage.newview(h, owner, storage.UINT8, count + 1ULL, 0ULL) == 0ULL, 128ULL)
-            local mutable = storage.newstorage(h, storage.UINT8, 1ULL)
+            answer = answer | bit(corestorage.newview(h, owner, corestorage.UINT8, count + 1ULL, 0ULL) == 0ULL, 128ULL)
+            local mutable = corestorage.newstorage(h, corestorage.UINT8, 1ULL)
             answer = answer
-                | bit(storage.iswritable(mutable) and storage.writeelement(mutable, 0ULL, SAMPLE) == 0ULL, 256ULL)
+                | bit(
+                    corestorage.iswritable(mutable) and corestorage.writeelement(mutable, 0ULL, SAMPLE) == 0ULL,
+                    256ULL
+                )
             answer = answer
-                | bit(native.word(native.load8(native.pointer(storage.storagebase(mutable)), 0)) == SAMPLE, 512ULL)
-            native.store64(native.pointer(rootAddress), 0, values.NIL)
+                | bit(
+                    intrinsics.word(
+                        intrinsics.load8(intrinsics.pointer(corestorage.storagebase(mutable)), 0)
+                    ) == SAMPLE,
+                    512ULL
+                )
+            intrinsics.store64(intrinsics.pointer(rootAddress), 0, values.NIL)
             collector.fullCycle(h)
-            tables.drain(h)
+            coretables.drain(h)
             heap.destroy(h)
         end
     end

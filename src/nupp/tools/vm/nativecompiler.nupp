@@ -12,17 +12,17 @@ The linker takes them all.
 parts of a large one are then written from. FILE.ir.adapters names the adapter of each of
 its functions, one a line.
 ]]
-
-local fs = require("nupp.compiler.fs")
-const guestbuild = require("nupp.core.guestbuild")
-const memories = require("nupp.core.ir.memory")
-const modules = require("nupp.core.ir.module")
-const nativeprogram = require("nupp.core.nativeprogram")
-const programparts = require("nupp.core.programparts")
-const sharedcache = require("nupp.core.sharedcache")
-const typedbuild = require("nupp.core.typedbuild")
-const {type Native} = require("nupp.core.typedbuild")
-const {type Source} = require("nupp.core.nativeprogram")
+import nupp.compiler.fs
+import nupp.core.guestbuild
+import nupp.core.nativeprogram
+import nupp.core.programparts
+import nupp.core.sharedcache
+import nupp.core.typedbuild
+import nupp.build.declarations
+import nupp.core.ir.memory
+import nupp.core.ir.module
+import nupp.core.typedbuild.{Native}
+import nupp.core.nativeprogram.{Source}
 
 -- The compiler's own sources still have stores that close a cycle, so those of a
 -- program fail only where this is set as it is built.
@@ -75,7 +75,6 @@ end
 
 -- The case `name`, where the sources a build reads are there first.
 local function build(root: string, name: string): Native
-    local declarations = require("nupp.build.declarations")
     declarations.write(root, {declarations.STEP_PATH, declarations.BUILDERS_PATH})
     stage(root)
 
@@ -115,7 +114,7 @@ local function emit(
     parts: integer
 ): nil
     local source: Source = {
-        module = modules.open(memories.ofString(program.bytes), {}),
+        module = module.open(memory.ofString(program.bytes), {}),
         adapters = program.adapters,
         start = program.start,
         modules = {},

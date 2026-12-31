@@ -34,11 +34,11 @@ local record View is Set<string>
     member: string
 end
 
-function View:__contains(key: string): boolean
+function View.__contains(self, key: string): boolean
     return key == self.member
 end
 
-function View:__len(): integer
+function View.__len(self): integer
     return 1
 end
 
@@ -50,7 +50,7 @@ local function memberStep(name: any, previous: any): ((string, true) | (nil))
     return name as string, true
 end
 
-function View:__pairs(): (function(any, any): ((string, true) | (nil)), string, nil)
+function View.__pairs(self): (function(any, any): ((string, true) | (nil)), string, nil)
     return memberStep, self.member, nil
 end
 
@@ -59,19 +59,19 @@ local record Specialized is Set<string>
     metamethod __bor: function(self, right: Specialized): Specialized
 end
 
-function Specialized:__contains(key: string): boolean
+function Specialized.__contains(self, key: string): boolean
     return key == self.member
 end
 
-function Specialized:__len(): integer
+function Specialized.__len(self): integer
     return 1
 end
 
-function Specialized:__pairs(): (function(any, any): ((string, true) | (nil)), string, nil)
+function Specialized.__pairs(self): (function(any, any): ((string, true) | (nil)), string, nil)
     return memberStep, self.member, nil
 end
 
-function Specialized:__bor(right: Specialized): Specialized
+function Specialized.__bor(self, right: Specialized): Specialized
     assert(self.member == right.member)
 
     return Specialized(member = self.member)
@@ -81,15 +81,15 @@ local record RefusingView is Set<string>
     destination: table.Set<string>
 end
 
-function RefusingView:__contains(key: string): boolean
+function RefusingView.__contains(self, key: string): boolean
     return key == "new"
 end
 
-function RefusingView:__len(): integer
+function RefusingView.__len(self): integer
     return 1
 end
 
-function RefusingView:__pairs(): (function(any, any): ((string, true) | (nil)), table.Set<string>, nil)
+function RefusingView.__pairs(self): (function(any, any): ((string, true) | (nil)), table.Set<string>, nil)
     local function step(destination: any, previous: any): ((string, true) | (nil))
         if previous == nil then
             return "new", true

@@ -1,10 +1,9 @@
 -- Loads and stores, and the vector operations.
-
-const ir = require("nupp.compiler.backend.ir")
-const encoding = require("nupp.compiler.backend.x64.encode")
-const scalar = require("nupp.compiler.backend.x64.scalar")
-const target = require("nupp.compiler.backend.x64.target")
-const state = require("nupp.compiler.backend.x64.state")
+import nupp.compiler.backend.ir
+import nupp.compiler.backend.x64.scalar
+import nupp.compiler.backend.x64.target
+import nupp.compiler.backend.x64.state
+import nupp.compiler.backend.x64.encode
 
 const RAX = target.RAX
 const FPTMP = target.FLOAT_COPY
@@ -48,26 +47,26 @@ end
 local function vectorLoad(s: state.State, dst: integer, base: integer, offset: integer, index: integer?): nil
     if offset < -SIGNED_DWORD_LIMIT or offset >= SIGNED_DWORD_LIMIT then
         assert(index == nil and base ~= RAX, "x64: large vector address uses its displacement register")
-        state.emit(s, encoding.loadImmediate(RAX, offset))
-        state.emit(s, encoding.loadVector(dst, base, 0, RAX))
+        state.emit(s, encode.loadImmediate(RAX, offset))
+        state.emit(s, encode.loadVector(dst, base, 0, RAX))
     else
-        state.emit(s, encoding.loadVector(dst, base, offset, index))
+        state.emit(s, encode.loadVector(dst, base, offset, index))
     end
 end
 
 local function vectorStore(s: state.State, src: integer, base: integer, offset: integer): nil
     if offset < -SIGNED_DWORD_LIMIT or offset >= SIGNED_DWORD_LIMIT then
         assert(base ~= RAX, "x64: large vector address uses its displacement register")
-        state.emit(s, encoding.loadImmediate(RAX, offset))
-        state.emit(s, encoding.storeVector(src, base, 0, RAX))
+        state.emit(s, encode.loadImmediate(RAX, offset))
+        state.emit(s, encode.storeVector(src, base, 0, RAX))
     else
-        state.emit(s, encoding.storeVector(src, base, offset))
+        state.emit(s, encode.storeVector(src, base, offset))
     end
 end
 
 local function copyVector(s: state.State, dst: integer, src: integer): nil
     if dst ~= src then
-        state.emit(s, encoding.copyVector(dst, src))
+        state.emit(s, encode.copyVector(dst, src))
     end
 end
 
@@ -79,7 +78,7 @@ local function combine(s: state.State, opcode: string, dst: integer, x: integer,
         y = FPTMP2
     end
     copyVector(s, dst, x)
-    state.emit(s, encoding.combineVector(opcode, dst, y))
+    state.emit(s, encode.combineVector(opcode, dst, y))
 end
 
 -- Makes `dst` of scalars `low` and `high`, in registers of the bank `shape`'s
@@ -99,7 +98,7 @@ local function pair(s: state.State, shape: integer, dst: integer, low: integer, 
         end
         copyVector(s, dst, low)
     end
-    state.emit(s, encoding.joinLanes(dst, upper))
+    state.emit(s, encode.joinLanes(dst, upper))
 end
 
 --- Selects a scalar load or store.
@@ -141,7 +140,7 @@ export function vector(s: state.State, i: state.Instruction): nil
         case OP_VSPLAT -> do
             assert(imm == 0, "x64: vector splat needs a zero literal")
             dst = vectorDestination(s, result)
-            state.emit(s, encoding.zeroVector(dst))
+            state.emit(s, encode.zeroVector(dst))
             yield true
         end
         case OP_VBIN -> do
@@ -154,7 +153,7 @@ export function vector(s: state.State, i: state.Instruction): nil
             yield true
         end
         case OP_VREDUCE -> do
-            state.emit(s, encoding.sumI64x2(dst, x, FPTMP2))
+            state.emit(s, encode.sumI64x2(dst, x, FPTMP2))
             yield true
         end
         case OP_VSTORE -> do

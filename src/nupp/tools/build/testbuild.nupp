@@ -1,8 +1,11 @@
-local fs = require("nupp.compiler.fs")
-local deps = require("nupp.tools.build.deps")
-local stable = require("nupp.compiler.stable")
-local buildLibraries = require("nupp.tools.build.libraries")
-local metatable = require("nupp.internal.metatable")
+import nupp.compiler.fs
+import nupp.tools.build.deps
+import nupp.compiler.stable
+import nupp.internal.metatable
+import nupp.compiler.bundled
+import nupp.tools.build.native
+import nupp.tools.build.libraries
+import nupp.compiler.bundledlist
 
 --- Prefixes of variables a CI service sets for its own bookkeeping, which it
 --- changes from one step or job to the next: GitHub Actions names each step's
@@ -210,7 +213,7 @@ export function input(
         stable(settings),
         stable(state.dependencies),
         stable(state.generators),
-        buildLibraries.input(config._nativeLibraryBindings or {}, state.nativeLibraries or {}, digest, normalizeText),
+        libraries.input(config._nativeLibraryBindings or {}, state.nativeLibraries or {}, digest, normalizeText),
         environmentKey,
         tostring(host and host.os),
         tostring(host and host.arch)
@@ -279,7 +282,7 @@ export function input(
         end
     end
     for _, dependency in pairs(state.dependencies or {}) do
-        for _, field in ipairs({"tree", "typeRoot", "typesRoot", "output", "binding", "staticOutput"}) do
+        for _, field in ipairs({"tree", "typeRoot", "output", "binding", "staticOutput"}) do
             if dependency[field] then
                 tree(dependency[field])
             end
@@ -292,8 +295,7 @@ export function input(
     end
     -- Carried sources include public modules as well as the compiler's private
     -- runtime. Their bytes are not all covered by the compiler-code digest.
-    local bundled = require("nupp.compiler.bundled")
-    for _, path in ipairs(require("nupp.compiler.bundledlist").list("/")) do
+    for _, path in ipairs(bundledlist.list("/")) do
         parts[#parts + 1] = "<carried>" .. path .. "\0" .. digest(bundled.source(path) or "missing")
     end
     parts[#parts + 1] = "core"
@@ -343,7 +345,6 @@ export function refresh(record: any, available: {[string]: boolean}): string?, s
         end
         return host
     end
-    local native = require("nupp.tools.build.native")
     if record.vector then
         if type(record.payload) ~= "string" then
             return nil, "the vector test build has no retained native image"

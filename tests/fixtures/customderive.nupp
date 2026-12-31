@@ -1,6 +1,7 @@
 -- A derive is an ordinary exported comptime function. It inspects the record
 -- being declared and returns checked recipes for the members it wants to add.
-const derive2 = require("types.derive")
+import types.derive
+
 const types2 = require("types")
 
 local labels = {}
@@ -14,21 +15,21 @@ end
 @comptime
 function labels.derive(info: types.derive.Info): types.derive.Result<any>
     if info.kind ~= "record" then
-        return derive2.error("Label can be derived only for records", info.reference)
+        return derive.error("Label can be derived only for records", info.reference)
     end
 
-    return derive2.implement({
+    return derive.implement({
         methods = {
-            label = derive2.member({
+            label = derive.member({
                 signature = types2.functiontype(
                     types2.pack({
                         info.ownertype
                     }),
                     types2.pack({types2.string})
                 ),
-                forward = derive2.forward({
-                    helper = derive2.helper(labels, "render"),
-                    arguments = {derive2.constant(info.name)},
+                forward = derive.forward({
+                    helper = derive.helper(labels, "render"),
+                    arguments = {derive.constant(info.name)},
                 }),
             }),
         },

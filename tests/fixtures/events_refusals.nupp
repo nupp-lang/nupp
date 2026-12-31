@@ -4,12 +4,14 @@ local events = require("events")
 @derive(events.event)
 local record Overloaded
     x: integer
-    constructor(self, x: integer)
-        self.x = x
-    end
-    constructor(self, x: integer, y: integer)
-        self.x = x + y
-    end
+end
+
+function Overloaded.constructor(self, x: integer)
+    self.x = x
+end
+
+function Overloaded.constructor(self, x: integer, y: integer)
+    self.x = x + y
 end
 
 -- self escapes the constructor
@@ -17,25 +19,29 @@ local kept: {any} = {}
 @derive(events.event)
 local record Escaping
     x: integer
-    constructor(self, x: integer)
-        self.x = x
-        kept[#kept + 1] = self
-    end
+end
+
+function Escaping.constructor(self, x: integer)
+    self.x = x
+    kept[#kept + 1] = self
 end
 
 -- an owner moves into the instance
 local record Token
     closed: boolean
-    function drop(takes self): nil
-        self.closed = true
-    end
 end
+
+function Token.drop(takes self): nil
+    self.closed = true
+end
+
 @derive(events.event)
 local record Moving
     token: Token
-    constructor(self, takes token: Token)
-        self.token = token
-    end
+end
+
+function Moving.constructor(self, takes token: Token)
+    self.token = token
 end
 
 -- generic owners share one runtime identity

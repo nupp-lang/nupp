@@ -1,9 +1,8 @@
-const assert2 = require("assert")
+import serde.native
+import assert
+import serde.json
+import serde
 
-local __serdeJson = require("serde.json")
-local core = require("serde")
-local native = require("serde.native")
-local documents = require("serde.document")
 local record Counts
     created: integer = 0
     closed: integer = 0
@@ -11,53 +10,56 @@ end
 local record Resource is own.Closeable
     @readonly counts: Counts
     text: string
-    function close(takes self): nil
-        self.counts.closed += 1
-    end
 end
-local record Member is core.Member
+
+function Resource.close(takes self): nil
+    self.counts.closed += 1
+end
+
+local record Member is serde.Member
     @readonly name: string
     @readonly index: integer?
 end
-local record Description is core.Description<Member>
+local record Description is serde.Description<Member>
     @readonly member: Member
-    @readonly kind: core.Kind = "string"
+    @readonly kind: serde.Kind = "string"
     @readonly nullable: boolean = false
     @readonly width: integer?
     @readonly signed: boolean?
     @readonly canread: boolean = true
-    @readonly children: {core.Child<Member>} = {}
+    @readonly children: {serde.Child<Member>} = {}
 end
-local record Adapter is core.Adapter<Resource, Member>
+local record Adapter is serde.Adapter<Resource, Member>
     @readonly counts: Counts
     @readonly description: Description
     @readonly fail: boolean
     @readonly consume: boolean = true
-    function describe(self, direction: core.Direction): core.Description<Member>
-        return self.description
-    end
+end
 
-    function write(self, borrows value: Resource, exclusive writer: core.Writer<Member>): nil
-        writer:writestring(self.description.member, value.text)
-    end
+function Adapter.describe(self, direction: serde.Direction): serde.Description<Member>
+    return self.description
+end
 
-    function read(self, exclusive reader: core.Reader<Member>): Resource
-        self.counts.created += 1
-        local result = Resource(counts = self.counts, text = "")
-        if self.consume then
-            result.text = reader:readstring(self.description.member)
-        end
-        assert2(not self.fail, "model rejected the value")
+function Adapter.write(self, borrows value: Resource, exclusive writer: serde.Writer<Member>): nil
+    writer:writestring(self.description.member, value.text)
+end
 
-        return result
+function Adapter.read(self, exclusive reader: serde.Reader<Member>): Resource
+    self.counts.created += 1
+    local result = Resource(counts = self.counts, text = "")
+    if self.consume then
+        result.text = reader:readstring(self.description.member)
     end
+    assert(not self.fail, "model rejected the value")
+
+    return result
 end
 
 local counts = Counts()
 local member = Member(name = "resource")
 
-local function binding(fail: boolean): core.Binding<Resource>
-    return core.OwnedBound<Resource, Member>(
+local function binding(fail: boolean): serde.Binding<Resource>
+    return serde.OwnedBound<Resource, Member>(
         drop = function(takes value: Resource): nil
             value:close()
         end,
@@ -67,54 +69,56 @@ end
 
 local selected = binding(false)
 local codec = native.codec()
-local bytes = native.encodedocument(documents.adapter(), documents.string("retained"))
+local bytes = native.encodedocument(serde.document.adapter(), serde.document.string("retained"))
 for index = 1, 3 do
     local resource = codec:decode(selected, bytes)
-    assert2(resource.text == "retained")
-    assert2(codec:encode(selected, resource) == bytes)
+    assert(resource.text == "retained")
+    assert(codec:encode(selected, resource) == bytes)
 end
-assert2(counts.created == 3 and counts.closed == 3)
+assert(counts.created == 3 and counts.closed == 3)
 
-local function rejected(target: core.Binding<Resource>): nil
+local function rejected(target: serde.Binding<Resource>): nil
     local resource = codec:decode(target, bytes)
     resource:close()
 end
 
-assert2(not pcall(rejected, binding(true)))
-assert2(counts.created == 4 and counts.closed == 4)
+assert(not pcall(rejected, binding(true)))
+assert(counts.created == 4 and counts.closed == 4)
 codec:clear()
-assert2(counts.closed == 4, "codec cache owned decoded resources")
+assert(counts.closed == 4, "codec cache owned decoded resources")
 print("native reconstruction transfers owned results and closes aborted construction exactly once")
 
-local unconsumed: core.Binding<Resource> = core.OwnedBound<Resource, Member>(
+local unconsumed: serde.Binding<Resource> = serde.OwnedBound<Resource, Member>(
     drop = function(takes value: Resource): nil
         value:close()
     end,
     adapter = Adapter(counts = counts, description = Description(member = member), fail = false, consume = false)
 )
-assert2(not pcall(rejected, unconsumed))
-assert2(counts.created == 5 and counts.closed == 5, "underconsumption leaked an owned decode result")
+assert(not pcall(rejected, unconsumed))
+assert(counts.created == 5 and counts.closed == 5, "underconsumption leaked an owned decode result")
 
-local record ResourceDocument is core.DocumentAdapter<Resource>
+local record ResourceDocument is serde.DocumentAdapter<Resource>
     @readonly counts: Counts
-    @readonly binding: core.Binding<Resource>
-    function context(self, borrows value: Resource): core.Context?
-        return nil
-    end
-
-    function contents(self): core.Binding<Resource>
-        return self.binding
-    end
-
-    function readcontents(self, exclusive reader: core.DocumentReader): Resource
-        self.counts.created += 1
-        return Resource(counts = self.counts, text = "unconsumed document")
-    end
-
-    function discard(self, takes value: Resource): nil
-        value:close()
-    end
+    @readonly binding: serde.Binding<Resource>
 end
+
+function ResourceDocument.context(self, borrows value: Resource): serde.Context?
+    return nil
+end
+
+function ResourceDocument.contents(self): serde.Binding<Resource>
+    return self.binding
+end
+
+function ResourceDocument.readcontents(self, exclusive reader: serde.DocumentReader): Resource
+    self.counts.created += 1
+    return Resource(counts = self.counts, text = "unconsumed document")
+end
+
+function ResourceDocument.discard(self, takes value: Resource): nil
+    value:close()
+end
+
 local document = ResourceDocument(counts = counts, binding = selected)
 
 local function rejectedDocument(): nil
@@ -122,5 +126,5 @@ local function rejectedDocument(): nil
     resource:close()
 end
 
-assert2(not pcall(rejectedDocument))
-assert2(counts.created == 6 and counts.closed == 6, "document publication leaked an owned result")
+assert(not pcall(rejectedDocument))
+assert(counts.created == 6 and counts.closed == 6, "document publication leaked an owned result")

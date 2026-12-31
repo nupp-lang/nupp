@@ -4,12 +4,11 @@ Reads the family files under `nupp/runtime/typed/handlers/`: each
 it is written as, and each exported handler with the text of its body. Nothing
 here runs a family module; the generator only reads its syntax.
 ]]
-
-const {lineAndColumn} = require("nupp.compiler.diagnosticsource")
-local parser = require("nupp.compiler.syntax.parser")
-local bindingtimes = require("nupp.build.declarations.bindingtimes")
-local lexer = require("nupp.compiler.syntax.lexer")
-local cst = require("nupp.compiler.syntax.cst")
+import nupp.compiler.syntax.parser
+import nupp.build.declarations.bindingtimes
+import nupp.compiler.syntax.lexer
+import nupp.compiler.syntax.cst
+import nupp.compiler.diagnosticsource
 
 --- The parameters every handler takes, in order: the handler ABI of the
 --- typed step function.
@@ -49,7 +48,7 @@ export type Family = {
     declarations: {Declaration},
     handlers: {[string]: Handler},
 
-    --- Each `const x = require("m")` at the top, by local name.
+    --- Each module the file names at the top, by the last part of its path.
     requires: {[string]: string},
 
     --- The text of each module-level local function and constant that is
@@ -202,6 +201,45 @@ local function single(stat: any): (string?, any)
     return names[1].text, exprs[1]
 end
 
+-- `source` as the step module will hold it, whose imports bind the last part of each
+-- module's path: a name the file gives a module becomes that one, and a function read
+-- through another file of the directory is bare, since the step holds it itself.
+-- Nothing changes lines.
+local function normalized(source: string, parsed: any): string
+    local renamed: {[string]: string} = {}
+    for _, block in ipairs(parsed.root.blocks or {}) do
+        for _, stat in ipairs(block.stats or {}) do
+            if stat.kind == "localStmt" and stat.pattern == nil and #(stat.exprs or {}) == 1 then
+                local module = requiredName(stat.exprs[1])
+                if module ~= nil then
+                    local sibling = module:sub(1, #HANDLERS_PREFIX) == HANDLERS_PREFIX
+                    renamed[stat.names[1].text] = sibling and "" or module:match("[^.]+$") or module
+                end
+            end
+        end
+    end
+    local out: {string} = {}
+    local from: integer = 1
+    local tokens: {any} = parsed.tokens
+    for index, token in ipairs(tokens) do
+        local name = token.kind == "name" and not token.missing and renamed[token.text] or nil
+        local before = index > 1 and tokens[index - 1].kind or ""
+        local after = tokens[index + 1]
+        if name ~= nil and name ~= token.text and before ~= "." and after ~= nil then
+            if name ~= "" then
+                out[#out + 1] = source:sub(from, token.offset - 1) .. name
+                from = (token.offset + #token.text) as integer
+            elseif after.kind == "." then
+                out[#out + 1] = source:sub(from, token.offset - 1)
+                from = (after.offset + 1) as integer
+            end
+        end
+    end
+    out[#out + 1] = source:sub(from)
+
+    return table.concat(out)
+end
+
 --- Reads the family file `path` holding `source`, named `name`.
 --- @raises string when the file does not parse or declares something the
 --- generator cannot read
@@ -209,7 +247,12 @@ export function read(name: string, path: string, source: string): Family
     local parsed = parser.parse(source, path)
     if #parsed.errors > 0 then
         local problem = parsed.errors[1]
-        fail(path, (lineAndColumn(source, problem.span.offset)), problem.message)
+        fail(path, (diagnosticsource.lineAndColumn(source, problem.span.offset)), problem.message)
+    end
+    local text = normalized(source, parsed)
+    if text ~= source then
+        source = text
+        parsed = parser.parse(source, path)
     end
     local family: Family = {
         name = name,

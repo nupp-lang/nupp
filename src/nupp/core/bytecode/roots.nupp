@@ -19,8 +19,7 @@ it. What a live slot's kind makes of it:
 A slot that is not live at the safepoint is no root, whatever it still holds:
 its value is never read again, so what it refers to may be collected.
 ]]
-
-const layout = require("nupp.core.bytecode.layout")
+import nupp.core.bytecode.layout
 
 --- A collected object or a box, marked with what it refers to.
 export const TRACE = "trace"

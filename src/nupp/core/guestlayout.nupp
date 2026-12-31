@@ -1,6 +1,7 @@
-local targetLayout = require("nupp.compiler.targetlayout")
-local context = require("nupp.runtime.core.context")
-local WORKER_ENTRY = require("nupp.compiler.vm.graphcalls").WORKER_ENTRY
+import nupp.runtime.core.context
+import nupp.compiler.targetlayout
+import nupp.compiler.vm.graphcalls
+import nupp.compiler.vm.corebytecode
 
 local function align(value: integer): integer
     return (value + 15) & -16
@@ -68,7 +69,7 @@ export function plan(source: any, scratchBytes: integer, target: string): Plan
         {"Services", "guestscope"}
     }) do
         local scope = source.scopes["nupp.runtime.core." .. request[2]]
-        layouts[request[1]] = assert(targetLayout.of(assert(scope.checkedExports.types[request[1]]), target))
+        layouts[request[1]] = assert(targetlayout.of(assert(scope.checkedExports.types[request[1]]), target))
     end
     local binding = layouts.Binding
     local stride = binding.offsets.context - binding.offsets.data
@@ -93,7 +94,7 @@ export function plan(source: any, scratchBytes: integer, target: string): Plan
     local workerOrdinal: integer? = nil
     if lazy then
         for index, module in ipairs(executable.semantic.modules) do
-            if module.name == WORKER_ENTRY then
+            if module.name == graphcalls.WORKER_ENTRY then
                 workerOrdinal = index - 1
             end
         end
@@ -188,7 +189,7 @@ export function dispatchNames(handlers: {[string]: boolean}, typed: {[string]: i
     for index = 1, 256 do
         dispatch[index] = "Invalid"
     end
-    for id, name in pairs(require("nupp.compiler.vm.corebytecode").dispatchNames()) do
+    for id, name in pairs(corebytecode.dispatchNames()) do
         if handlers[name] then
             dispatch[id + 1] = name
         end
@@ -232,7 +233,7 @@ export function dispatch(byName: {[string]: integer}, typed: {[string]: integer}
     for index = 1, 256 do
         dispatch[index] = assert(byName.Invalid)
     end
-    for id, name in pairs(require("nupp.compiler.vm.corebytecode").dispatchNames()) do
+    for id, name in pairs(corebytecode.dispatchNames()) do
         if byName[name] then
             dispatch[id + 1] = byName[name]
         end

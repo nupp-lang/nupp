@@ -2,19 +2,19 @@
 -- heap in its own arena and answers a count the driver computes on its own.
 -- Written in heap entry's idiom: errors raise, results return after the
 -- arena's lexical scope closes.
-const native = require("nupp.runtime.vm.intrinsics")
-const arena = require("nupp.runtime.vm.arena")
-const heap = require("nupp.runtime.vm.heap")
-const heappages = require("nupp.runtime.vm.heappages")
-const collector = require("nupp.runtime.vm.collector")
-const objects = require("nupp.runtime.vm.objectconstruct")
-const values = require("nupp.runtime.vm.values")
+import nupp.runtime.vm.arena
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.heappages
+import nupp.runtime.vm.collector
+import nupp.runtime.vm.values
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.vm.objectconstruct
 
 -- A cell holding `value`; the header is published only once initialized.
 local function cell(h: heap.Heap*, value: uint64): uint64
     @unsafe do
-        local o = collector.allocate(h, heap.KIND_CELL, native.sizeOf<heap.CellBody>())
-        if objects.cellInitialize(o as voidptr, value) ~= 0ULL then
+        local o = collector.allocate(h, heap.KIND_CELL, intrinsics.sizeOf<heap.CellBody>())
+        if objectconstruct.cellInitialize(o as voidptr, value) ~= 0ULL then
             error("heap units: cell initialization refused")
         end
         collector.initialized(h, o)
@@ -32,7 +32,7 @@ local function chainSurvivors(h: heap.Heap*, slots: voidptr, count: uint64, root
         while i < count do
             previous = cell(h, previous)
             if rooted == 1ULL then
-                native.store64(slots, 0, previous)
+                intrinsics.store64(slots, 0, previous)
             end
             i = i + 1ULL
         end
@@ -55,10 +55,10 @@ export function chain(count: uint64, stress: uint64): uint64
             if slots == nil then
                 error("heap units: root slots")
             end
-            native.store64(slots, 0, values.NIL)
-            collector.register(h, native.address(slots), 1ULL)
+            intrinsics.store64(slots, 0, values.NIL)
+            collector.register(h, intrinsics.address(slots), 1ULL)
             local survivors = chainSurvivors(h, slots, count, 1ULL)
-            native.store64(slots, 0, values.NIL)
+            intrinsics.store64(slots, 0, values.NIL)
             collector.fullCycle(h)
             answer = survivors * 1000000ULL + h.liveCount
             heap.destroy(h)
@@ -80,8 +80,8 @@ export function garbage(count: uint64, stress: uint64): uint64
             if slots == nil then
                 error("heap units: root slots")
             end
-            native.store64(slots, 0, values.NIL)
-            collector.register(h, native.address(slots), 1ULL)
+            intrinsics.store64(slots, 0, values.NIL)
+            collector.register(h, intrinsics.address(slots), 1ULL)
             answer = chainSurvivors(h, slots, count, 0ULL)
             heap.destroy(h)
         end
@@ -104,10 +104,10 @@ export function alternate(count: uint64, stress: uint64): uint64
                 error("heap units: root slots")
             end
             -- A raw address keeps the loop free of the nullable pointer.
-            local first = native.address(slots)
+            local first = intrinsics.address(slots)
             local i: uint64 = 0ULL
             while i < count do
-                native.store64(native.pointer(first + i * 8ULL), 0, values.NIL)
+                intrinsics.store64(intrinsics.pointer(first + i * 8ULL), 0, values.NIL)
                 i = i + 1ULL
             end
             collector.register(h, first, count)
@@ -115,7 +115,7 @@ export function alternate(count: uint64, stress: uint64): uint64
             while i < count do
                 local value = cell(h, values.NIL)
                 if i % 2ULL == 0ULL then
-                    native.store64(native.pointer(first + i * 8ULL), 0, value)
+                    intrinsics.store64(intrinsics.pointer(first + i * 8ULL), 0, value)
                 end
                 i = i + 1ULL
             end

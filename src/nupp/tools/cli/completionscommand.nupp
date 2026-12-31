@@ -15,12 +15,12 @@ local record Completions
     --- Shell whose completion script to print.
     @cli(positional = "SHELL")
     shell: "bash" | "zsh" | "fish"
+end
 
-    function run(self): integer
-        local compilerCLI = require("nupp.tools.cli") as {completion: function(string): string}
-        io.write(compilerCLI.completion(self.shell))
-        return 0
-    end
+function Completions.run(self): integer
+    local compilerCLI = require("nupp.tools.cli") as {completion: function(string): string}
+    io.write(compilerCLI.completion(self.shell))
+    return 0
 end
 
 @allow("private-export-type")

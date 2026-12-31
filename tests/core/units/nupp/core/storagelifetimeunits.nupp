@@ -1,13 +1,13 @@
-const native = require("nupp.runtime.vm.intrinsics")
-const arena = require("nupp.runtime.vm.arena")
-const heap = require("nupp.runtime.vm.heap")
-const collector = require("nupp.runtime.vm.collector")
-const backing = require("nupp.runtime.vm.backing")
-const values = require("nupp.runtime.vm.values")
-const corestorage = require("nupp.runtime.core.corestorage")
-const storage = require("nupp.runtime.core.storage")
-const tables = require("nupp.runtime.core.coretables")
-const ints = require("nupp.runtime.core.coreintegers")
+import nupp.runtime.vm.arena
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.collector
+import nupp.runtime.vm.backing
+import nupp.runtime.vm.values
+import nupp.runtime.core.corestorage
+import nupp.runtime.core.storage
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.coretables
+import nupp.runtime.core.coreintegers
 
 const ARENA_BYTES: uint64 = 67108864ULL
 const WORD_BYTES: uint64 = 8ULL
@@ -30,10 +30,10 @@ local function root(borrows a: arena.Arena*, h: heap.Heap*): uint64
         if raw == nil then
             error("storage lifetime: no root slot")
         end
-        native.store64(raw, 0, values.NIL)
-        collector.register(h, native.address(raw), 1ULL)
+        intrinsics.store64(raw, 0, values.NIL)
+        collector.register(h, intrinsics.address(raw), 1ULL)
 
-        return native.address(raw)
+        return intrinsics.address(raw)
     end
 end
 
@@ -52,7 +52,7 @@ local function collect(h: heap.Heap*, minor: uint64): uint64
 end
 
 local function descriptorwords(): uint64
-    return (native.sizeOf<storage.Storage>() + WORD_BYTES - 1ULL) // WORD_BYTES
+    return (intrinsics.sizeOf<storage.Storage>() + WORD_BYTES - 1ULL) // WORD_BYTES
 end
 
 -- Both empty and nonempty owners survive through a rooted view. Unrooting
@@ -75,13 +75,13 @@ export function reclamation(empty: uint64, minor: uint64): uint64
             if owner == 0ULL then
                 error("storage lifetime: no owner")
             end
-            native.store64(native.pointer(roots), 0, values.TAG_OBJ | owner)
-            local o = native.pointer(owner) as heap.Header*
+            intrinsics.store64(intrinsics.pointer(roots), 0, values.TAG_OBJ | owner)
+            local o = intrinsics.pointer(owner) as heap.Header*
             local d = corestorage.descriptor(owner)
-            local address = native.address(d as voidptr)
+            local address = intrinsics.address(d as voidptr)
             local data = d.base
             local view = corestorage.newview(h, owner, corestorage.UINT8, 0ULL, count)
-            native.store64(native.pointer(roots), 0, values.TAG_OBJ | view)
+            intrinsics.store64(intrinsics.pointer(roots), 0, values.TAG_OBJ | view)
             local wrong = collect(h, minor)
             if not live(h, owner) or not live(h, view) then
                 error("storage lifetime: rooted view lost owner")
@@ -97,7 +97,7 @@ export function reclamation(empty: uint64, minor: uint64): uint64
                     1ULL
                 )
             local freed = h.stats.freed
-            native.store64(native.pointer(roots), 0, values.NIL)
+            intrinsics.store64(intrinsics.pointer(roots), 0, values.NIL)
             wrong = wrong + collect(h, minor)
             answer = answer
                 | bit(
@@ -126,7 +126,7 @@ export function reclamation(empty: uint64, minor: uint64): uint64
                     or (empty == 0ULL and firstData == data and secondData ~= 0ULL and secondData ~= firstData),
                     16ULL
                 )
-            tables.drain(h)
+            coretables.drain(h)
             local third = backing.wordBackingTake(h, descriptorwords())
             answer = answer | bit(third ~= 0ULL and third ~= first and third ~= second, 32ULL)
             local thirdData: uint64 = 0ULL
@@ -171,20 +171,23 @@ export function relocation(minor: uint64): uint64
             if owner == 0ULL then
                 error("storage lifetime: no moving owner")
             end
-            native.store64(native.pointer(roots), 0, values.TAG_OBJ | owner)
+            intrinsics.store64(intrinsics.pointer(roots), 0, values.TAG_OBJ | owner)
             local d = corestorage.descriptor(owner)
-            local address = native.address(d as voidptr)
+            local address = intrinsics.address(d as voidptr)
             local before = d.base
-            native.store8(native.pointer(before), 6, 42ULL)
-            native.store8(native.pointer(before), 7, 99ULL)
+            intrinsics.store8(intrinsics.pointer(before), 6, 42ULL)
+            intrinsics.store8(intrinsics.pointer(before), 7, 99ULL)
             local view = corestorage.newview(h, owner, corestorage.UINT8, 4ULL, 8ULL)
-            native.store64(native.pointer(roots), 0, values.TAG_OBJ | view)
+            intrinsics.store64(intrinsics.pointer(roots), 0, values.TAG_OBJ | view)
             local nested = corestorage.newview(h, view, corestorage.UINT8, 2ULL, 3ULL)
-            native.store64(native.pointer(roots), 0, values.TAG_OBJ | nested)
+            intrinsics.store64(intrinsics.pointer(roots), 0, values.TAG_OBJ | nested)
             answer = answer
                 | bit(
-                    native.load64(native.pointer(nested + heap.HEADER_BYTES), 0) == values.TAG_OBJ | owner
-                    and native.load64(native.pointer(nested + heap.HEADER_BYTES), native.index(WORD_BYTES)) == 6ULL,
+                    intrinsics.load64(intrinsics.pointer(nested + heap.HEADER_BYTES), 0) == values.TAG_OBJ | owner
+                    and intrinsics.load64(
+                        intrinsics.pointer(nested + heap.HEADER_BYTES),
+                        intrinsics.index(WORD_BYTES)
+                    ) == 6ULL,
                     1ULL
                 )
             local wrong = collect(h, minor)
@@ -203,8 +206,8 @@ export function relocation(minor: uint64): uint64
             if poisoned == 0ULL then
                 error("storage lifetime: no poison block")
             end
-            native.store64(native.pointer(poisoned), 0, MAXIMUM)
-            native.store64(native.pointer(poisoned), native.index(WORD_BYTES), MAXIMUM)
+            intrinsics.store64(intrinsics.pointer(poisoned), 0, MAXIMUM)
+            intrinsics.store64(intrinsics.pointer(poisoned), intrinsics.index(WORD_BYTES), MAXIMUM)
             answer = answer | bit(poisoned == before, 8ULL)
             answer = answer
                 | bit(
@@ -222,10 +225,10 @@ export function relocation(minor: uint64): uint64
                     32ULL
                 )
             wrong = wrong + collect(h, 1ULL) + collect(h, 1ULL)
-            local o = native.pointer(owner) as heap.Header*
+            local o = intrinsics.pointer(owner) as heap.Header*
             answer = answer
                 | bit(heap.ageAt(h, owner) & heap.F_OLD ~= 0ULL and heap.ageAt(h, nested) & heap.F_OLD ~= 0ULL, 64ULL)
-            native.store64(native.pointer(roots), 0, values.NIL)
+            intrinsics.store64(intrinsics.pointer(roots), 0, values.NIL)
             wrong = wrong + collect(h, 1ULL)
             answer = answer | bit(live(h, owner) and live(h, nested), 128ULL)
             wrong = wrong + collect(h, 0ULL)
@@ -237,7 +240,7 @@ export function relocation(minor: uint64): uint64
                     and o.aux as uint64 == heap.KIND_CORE_STORAGE,
                     256ULL
                 )
-            tables.drain(h)
+            coretables.drain(h)
             local returned = backing.wordBackingTake(h, words)
             local returnedDescriptor = backing.wordBackingTake(h, descriptorwords())
             local held = backing.wordBackingTake(h, 2ULL)
@@ -296,7 +299,11 @@ export function typed(kind: uint64): uint64
             answer = answer
                 | bit(
                     (floating and readFirst == first and readSecond == second)
-                    or (not floating and ints.bitsOf(readFirst) == first and ints.bitsOf(readSecond) == expected),
+                    or (
+                        not floating
+                        and coreintegers.bitsOf(readFirst) == first
+                        and coreintegers.bitsOf(readSecond) == expected
+                    ),
                     4ULL
                 )
             local view = corestorage.newview(h, owner, kind, width, 1ULL)

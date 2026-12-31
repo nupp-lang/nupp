@@ -1,5 +1,5 @@
-local fixture = require("nupp.graphics.transport.fixture")
-local packet = require("nupp.graphics.transport.packet")
+import nupp.graphics.transport.fixture
+import nupp.graphics.transport.packet
 
 local function refuses(source: string, expected: string): nil
     local ok, reason = pcall(packet.decode, source)

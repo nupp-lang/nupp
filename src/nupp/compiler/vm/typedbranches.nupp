@@ -7,8 +7,7 @@ product with minus one, which is how the graph spells a negation.
 A fused jump only ever goes forward. A loop's back edge stays today's `Jmp`,
 which charges the budget and sees a cancellation.
 ]]
-
-local coretyping = require("nupp.compiler.vm.coretyping")
+import nupp.compiler.vm.coretyping
 
 --- A jump taken when a test holds: the opcode and its operands' values.
 export type Jump = {

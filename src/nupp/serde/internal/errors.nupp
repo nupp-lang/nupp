@@ -1,14 +1,27 @@
---- What kind of failure an `Error` is.
----
---- `syntax` is malformed input, `limit` an exceeded limit, `unsupported` a
---- value the codec cannot represent, `model` a model's own failure, and
---- `contract` a broken adapter contract.
-export type Code = "syntax" | "limit" | "unsupported" | "model" | "contract"
+--- What kind of failure an [](Error) is: malformed input, an exceeded limit, a
+--- value the codec cannot represent, a model's own failure, or a broken
+--- adapter contract.
+export type ErrorCode = "syntax" | "limit" | "unsupported" | "model" | "contract"
 
 --- A serialization failure.
+---
+--- `path` is the logical path to the value, such as `$["users"][2]["name"]`; `byte` is
+--- the input offset when a decoder knows it. `cause` is the original problem,
+--- and `suppressed` collects failures raised while cleaning up after it.
+---
+--- ```nupp
+--- local json = serde.json
+--- local record User
+---     id: integer
+--- end
+--- local ok, problem = pcall(json.decode, serde.binding(User), [[{"id":"seven"}]])
+--- assert(not ok)
+--- local failure = problem as serde.Error
+--- assert(failure.path == "$[\"id\"]")
+--- ```
 export record Error
     --- The kind of failure.
-    @readonly code: Code
+    @readonly code: ErrorCode
 
     --- A description of the failure.
     @readonly message: string
@@ -51,17 +64,16 @@ Error.__tostring = function(self: Error): string
     return self.code .. " " .. self.path .. position .. ": " .. self.message
 end
 
---- Converts a raised value into an `Error`.
+--- Wraps any failure as a [](serde.Error) at a path.
 ---
---- An `Error` is returned unchanged, keeping its own path and offset. Any other
---- value becomes a `model` error whose `cause` is the value and whose message
---- is its `tostring`, or a fixed message when `tostring` raises.
+--- An existing error is returned unchanged, so wrapping at each level keeps the
+--- innermost path.
 ---
---- @param problem the raised value
---- @param path the logical path to record on a new error
---- @param byte the input offset to record on a new error, or nil
+--- @param problem the failure
+--- @param path the logical path, such as `$["items"][3]`
+--- @param byte the input offset, or nil
 --- @return the error
-export function wrap(problem: unknown, path: string, byte: integer?): Error
+export function wraperror(problem: unknown, path: string, byte: integer?): Error
     if problem is Error then
         return problem as Error
     end
@@ -86,8 +98,8 @@ end
 --- @param problem the raised value
 --- @param parent the path of the enclosing value
 --- @return the error, carrying the combined path
-export function prefix(problem: unknown, parent: string): Error
-    local inner = wrap(problem, "$", nil)
+export function prefixerror(problem: unknown, parent: string): Error
+    local inner = wraperror(problem, "$", nil)
     if parent == "$" then
         return inner
     end

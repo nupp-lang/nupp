@@ -26,11 +26,10 @@ There are five families:
   limits, tested in chains and changed across loops and returns
   (`tests.compiler.checks.random.numbers`).
 ]]
-
-const calls = require("tests.compiler.checks.random.calls")
-const numberdraws = require("tests.compiler.checks.random.numberdraws")
-const numbers = require("tests.compiler.checks.random.numbers")
-const words = require("tests.compiler.checks.random.words")
+import tests.compiler.checks.random.calls
+import tests.compiler.checks.random.numberdraws
+import tests.compiler.checks.random.numbers
+import tests.compiler.checks.random.words
 
 export type Draw = function(integer): integer
 

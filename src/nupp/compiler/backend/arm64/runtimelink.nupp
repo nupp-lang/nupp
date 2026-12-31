@@ -1,9 +1,8 @@
 -- Links the runtime's selected functions: every call, import and foreign cell
 -- bound, behind the words of the entry that runs them.
-
-local arm = require("nupp.compiler.backend.arm64.encode")
-local selector = require("nupp.compiler.backend.arm64.select")
-local nativeos = require("nupp.compiler.vm.nativeos")
+import nupp.compiler.vm.nativeos
+import nupp.compiler.backend.arm64.encode
+import nupp.compiler.backend.arm64.select
 
 -- Where an unsigned-offset load or store keeps its scaled offset.
 const SCALED_OFFSET: integer = 10
@@ -53,22 +52,22 @@ local function measure(
         local extent = standing
         assert(standing <= available, spillError)
         for at, kind in ipairs(code.fixupKind) do
-            if kind == selector.IMPORT_LOAD then
+            if kind == select.IMPORT_LOAD then
                 assert(
                     imports and imports[code] and imports[code][code.fixupName[at]] ~= nil,
                     "core link unissued OS import"
                 )
-            elseif kind == selector.FOREIGN_CELL then
+            elseif kind == select.FOREIGN_CELL then
                 cells[code.fixupName[at]] = true
             else
-                assert(kind == selector.B26 or kind == selector.BL26, "core link non-Nupp fixup")
+                assert(kind == select.B26 or kind == select.BL26, "core link non-Nupp fixup")
                 local target = functions[code.fixupName[at]]
                 assert(target, "core link unresolved function")
-                if visiting[target] and (target.depth or target == code and kind == selector.B26) then
+                if visiting[target] and (target.depth or target == code and kind == select.B26) then
                     continue
                 end
                 local child = height(target)
-                local held = kind == selector.BL26 and standing or standing - frame
+                local held = kind == select.BL26 and standing or standing - frame
                 assert(child <= available - held, spillError)
                 local needed = child + held
                 if needed > extent then
@@ -168,15 +167,15 @@ local function emit(
                 word >= 1 and word <= #code.words and word % 1 == 0 and code.fixupAddend[at] == 0,
                 "core link fixup placement"
             )
-            if code.fixupKind[at] == selector.IMPORT_LOAD then
+            if code.fixupKind[at] == select.IMPORT_LOAD then
                 local index = assert(imports and imports[code])[code.fixupName[at]]
                 assert(
                     index ~= nil and index >= 0 and index < nativeos.importCount() and index % 1 == 0,
                     "core link OS import index"
                 )
                 local base, slot, importIndex = offset as integer, word as integer, index as integer
-                words[base // 4 + slot] = arm.ldr(8, 16, 22, importIndex * 8)
-            elseif code.fixupKind[at] == selector.FOREIGN_CELL then
+                words[base // 4 + slot] = encode.ldr(8, 16, 22, importIndex * 8)
+            elseif code.fixupKind[at] == select.FOREIGN_CELL then
                 local base, slot = offset as integer, word as integer
                 local cell = assert(cellSlots[code.fixupName[at]], "core link foreign cell")
                 words[base // 4 + slot] = words[base // 4 + slot] + ((cell as integer) << SCALED_OFFSET)
@@ -185,7 +184,7 @@ local function emit(
                 local base, slot = offset as integer, word as integer
                 local delta = (locations[target] as integer) - (base + (slot - 1) * 4)
                 assert(delta % 4 == 0 and delta >= -134217728 and delta < 134217728, "core link branch range")
-                words[base // 4 + slot] = code.fixupKind[at] == selector.B26 and arm.b(delta) or arm.bl(delta)
+                words[base // 4 + slot] = code.fixupKind[at] == select.B26 and encode.b(delta) or encode.bl(delta)
             end
         end
     end
@@ -219,7 +218,7 @@ export function prepareTrusted(
         end
         local slots = {}
         for at, kind in ipairs(code.fixupKind) do
-            if kind == selector.IMPORT_LOAD then
+            if kind == select.IMPORT_LOAD then
                 local name = code.fixupName[at]
                 slots[name] = tonumber((assert(name:match("^core_os_(%d+)$"), "core link import name")))
             end

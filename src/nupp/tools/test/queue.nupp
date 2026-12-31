@@ -9,9 +9,8 @@ has finished the last, so a wrong estimate costs its difference and no more.
 A piece is a suite's name, or `name#index/count` for one slice of a suite too
 heavy to be left whole.
 ]]
-
-const fs = require("nupp.compiler.fs")
-const host = require("nupp.tools.test.host")
+import nupp.compiler.fs
+import nupp.tools.test.host
 
 --- Which slice of a suite to run, counted from 0.
 export type Slice = {

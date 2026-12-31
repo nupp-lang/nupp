@@ -1,9 +1,8 @@
 -- Static package metadata for build-time generators.
 -- Discovery never loads provider code. The capability entry point is required
 -- only after the build has selected and validated one descriptor entry.
-
-local fs = require("nupp.compiler.fs")
-local json = require("serde.json")
+import nupp.compiler.fs
+import serde.json
 
 export type Entry = {
     kind: string,

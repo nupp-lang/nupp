@@ -27,31 +27,22 @@ its host a turn.
 See [suspension.md](docs/learn/runtime/concurrency/suspension.md) for the handler
 contract and a worked frame handler.
 ]]
+import nupp.suspension.selected
+import nupp.suspension.contracts
 
-local selected = require("nupp.suspension.selected")
-local contract = require("nupp.suspension.contracts")
-local source1 = require("nupp.suspension.host")
-export type Handler = source1.Handler
-export type Installed = source1.Installed
-export type Waiting = source1.Waiting
-export const Handler = source1.Handler
-export const Installed = source1.Installed
-export const Waiting = source1.Waiting
-
---- Records one coroutine activation against the current turn.
-export const consumeturn: selected.ConsumeTurn = source1.consumeTurn
+export nupp.suspension.host.{
+    Handler,
+    Installed,
+    Waiting,
+    consumeturn,
+    deferturn,
+    delegatedcanpark,
+    delegatedpark,
+    derive,
+    install,
+    installdriver,
+    turnavailable,
+}
 
 --- Drives every registered readiness source once.
-export const poll: contract.Provider.["poll"] = selected.provider.poll
-
---- Parks until the host has had its turn.
-export const deferturn: selected.DeferTurn = source1.deferTurn
-
-export const delegatedcanpark: contract.Provider.["delegatedcanpark"] = source1.delegatedCanPark
-export const delegatedpark: contract.Provider.["delegatedpark"] = source1.delegatedPark
-export const derive: contract.Provider.["derive"] = source1.derive
-export const install: contract.Provider.["install"] = source1.install
-export const installdriver: contract.Provider.["installdriver"] = source1.installDriver
-
---- Reports whether the current aggregate may run another activation this turn.
-export const turnavailable: selected.TurnAvailable = source1.turnAvailable
+export const poll: contracts.Provider.["poll"] = selected.provider.poll

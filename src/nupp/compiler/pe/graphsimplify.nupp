@@ -3,11 +3,10 @@ The simplifications of a native graph (nupp.compiler.pe.graphstage): the passes
 that feed each other to a fixed point. Each makes a graph that computes
 what it did with fewer blocks, parameters, instructions or branches.
 ]]
-
-local graph = require("nupp.compiler.vm.graph")
-local graphsignatures = require("nupp.compiler.vm.graphsignatures")
-local graphcommon = require("nupp.compiler.pe.graphcommon")
-local graphrules = require("nupp.compiler.pe.graphrules")
+import nupp.compiler.vm.graph
+import nupp.compiler.vm.graphsignatures
+import nupp.compiler.pe.graphcommon
+import nupp.compiler.pe.graphrules
 
 local PURE: {[string]: boolean} = graphcommon.PURE
 local READS: {[string]: boolean} = graphcommon.READS
@@ -476,12 +475,6 @@ export function prune(g: any, analyses: any): integer
 
     return changes
 end
-
--- The most copies one run of `split` makes.
-const SPLIT_LIMIT = 48
-
--- The most operations `choose` runs ahead of a branch, literals aside.
-const CHOOSE_LIMIT = 3
 
 -- Makes a jump of each branch on a value an earlier branch decided: one
 -- whose block is reached only by way of one edge of a branch on an equal

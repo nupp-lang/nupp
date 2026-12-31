@@ -1,5 +1,6 @@
+import assert
+
 local loader: any = require
-local testAssert = require("assert")
 -- Reified positions, and the erased-projection lint.
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
@@ -11,7 +12,7 @@ local env = envMod.new(HERE .. "/..")
 local function codes(source: any): any
     env.loaded = {}
     local parsed = parser.parse(source, "test.nupp")
-    testAssert.eq(#parsed.errors, 0, "syntax: " .. (parsed.errors[1] and parsed.errors[1].message or ""))
+    assert.eq(#parsed.errors, 0, "syntax: " .. (parsed.errors[1] and parsed.errors[1].message or ""))
     local out = {}
     for j, d in ipairs(check.check(parsed, "test.nupp", env)) do
         out[j] = d.code
@@ -25,11 +26,11 @@ local function src(...): any
 end
 
 local function clean(source: any): any
-    testAssert.eq(codes(source), "", "expected clean check for:\n" .. source)
+    assert.eq(codes(source), "", "expected clean check for:\n" .. source)
 end
 
 local function reports(source: any, want: any): any
-    testAssert.eq(codes(source), want, "for:\n" .. source)
+    assert.eq(codes(source), want, "for:\n" .. source)
 end
 
 local HOLDS = src(

@@ -11,13 +11,12 @@ The kinds are `kinds/source.nupp`, `kinds/checkcache.nupp` and
 The previous session is restored from the check cache's own records, each
 require cycle among them as one recursive group.
 ]]
-
-const engine = require("nupp.compiler.queries.engine")
-const dispatch = require("nupp.compiler.queries.dispatch")
-const numbers = require("nupp.compiler.queries.kindnumbers")
-const {HELD, RECHECKED} = require("nupp.compiler.queries.kinds.checkcache")
-const {type Engine, type KindCount, type Request} = require("nupp.compiler.queries.engine")
-const {type ModuleState} = require("nupp.compiler.queries.kinds.module")
+import nupp.compiler.queries.engine
+import nupp.compiler.queries.dispatch
+import nupp.compiler.queries.kindnumbers
+import nupp.compiler.queries.kinds.checkcache
+import nupp.compiler.queries.engine.{Engine, KindCount, Request}
+import nupp.compiler.queries.kinds.module.{ModuleState}
 
 --- One run, in the engine's terms.
 export record Account
@@ -109,23 +108,23 @@ local function restore(e: Engine, previous: {[string]: ModuleState}): nil
     const names = sortedNames(previous)
     for _, name in ipairs(names) do
         const state = assert(previous[name])
-        engine.restore(e, numbers.SOURCE, name, state.sourceHash or "", {})
-        engine.restore(e, numbers.CHECKCACHE, name, HELD, {})
+        engine.restore(e, kindnumbers.SOURCE, name, state.sourceHash or "", {})
+        engine.restore(e, kindnumbers.CHECKCACHE, name, checkcache.HELD, {})
     end
     for _, name in ipairs(names) do
         const state = assert(previous[name])
-        const reads: {Request} = {request(numbers.SOURCE, name), request(numbers.CHECKCACHE, name)}
+        const reads: {Request} = {request(kindnumbers.SOURCE, name), request(kindnumbers.CHECKCACHE, name)}
         for _, dep in ipairs(state.dependencies or {}) do
             if previous[dep] ~= nil then
-                reads[#reads + 1] = request(numbers.MODULE, dep)
+                reads[#reads + 1] = request(kindnumbers.MODULE, dep)
             end
         end
-        engine.restore(e, numbers.MODULE, name, state.interfaceHash or "", reads)
+        engine.restore(e, kindnumbers.MODULE, name, state.interfaceHash or "", reads)
     end
     for _, members in ipairs(cycles(previous, names)) do
         const group: {Request} = {}
         for _, name in ipairs(members) do
-            group[#group + 1] = request(numbers.MODULE, name)
+            group[#group + 1] = request(kindnumbers.MODULE, name)
         end
         engine.restoreGroup(e, group)
     end
@@ -149,16 +148,16 @@ export function account(
     const since = engine.revision(e)
     for _, name in ipairs(order) do
         const state = current[name]
-        engine.setInput(e, numbers.SOURCE, name, state and state.sourceHash or "")
-        engine.setInput(e, numbers.CHECKCACHE, name, rechecked[name] and RECHECKED or HELD)
+        engine.setInput(e, kindnumbers.SOURCE, name, state and state.sourceHash or "")
+        engine.setInput(e, kindnumbers.CHECKCACHE, name, rechecked[name] and checkcache.RECHECKED or checkcache.HELD)
     end
     for _, name in ipairs(order) do
-        engine.get(e, numbers.MODULE, name)
+        engine.get(e, kindnumbers.MODULE, name)
     end
     const reran: {[string]: boolean} = {}
     local compiled: integer, reused: integer = 0, 0
     for _, name in ipairs(order) do
-        if engine.reran(e, numbers.MODULE, name, since) then
+        if engine.reran(e, kindnumbers.MODULE, name, since) then
             reran[name] = true
             compiled = compiled + 1
         else

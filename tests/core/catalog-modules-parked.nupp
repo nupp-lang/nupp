@@ -1,8 +1,8 @@
 -- A module that stops in its first run, after its exports are published. It
 -- fails when it is resumed with "fail".
-const tally = require("nupp.core.catalogmodulestally")
+import nupp.core.catalogmodulestally
 
-tally.runs.loads = tally.runs.loads + 1
+catalogmodulestally.runs.loads = catalogmodulestally.runs.loads + 1
 local ready: integer = 1
 
 export function answer(): integer

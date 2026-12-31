@@ -2,32 +2,32 @@
 -- `new` builds -- its named fields over the declaration's defaults, or its
 -- declared constructor run on it -- and so does a typed reference to the
 -- declaration, or one another module exports.
-const shapes = require("nupp.core.catalogmodulesboxes")
+import nupp.core.catalogmodulesboxes
 
 local made: integer = 0
 
 local record Point
     x: integer
     y: integer = 4
+end
 
-    function total(self): integer
-        return self.x + self.y
-    end
+function Point.total(self): integer
+    return self.x + self.y
 end
 
 local record Counter
     count: integer
     step: integer = 2
+end
 
-    constructor(self, start: integer)
-        self.count = start
-        made = made + 1
-    end
+function Counter.constructor(self, start: integer)
+    self.count = start
+    made = made + 1
+end
 
-    function bump(self): integer
-        self.count = self.count + self.step
-        return self.count
-    end
+function Counter.bump(self): integer
+    self.count = self.count + self.step
+    return self.count
 end
 
 local Make: Type<Point> = Point
@@ -37,8 +37,8 @@ local c = Point(x = 1)
 local d = Counter(5)
 d:bump()
 local e = Counter(1)
-local box = shapes.Box(3, 4)
-local same = getmetatable(box) == getmetatable(shapes.square(2)) and 1 or 0
+local box = catalogmodulesboxes.Box(3, 4)
+local same = getmetatable(box) == getmetatable(catalogmodulesboxes.square(2)) and 1 or 0
 export const result = made
     * 10000000
     + box:area()

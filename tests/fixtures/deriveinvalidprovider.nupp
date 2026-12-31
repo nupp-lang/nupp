@@ -1,4 +1,4 @@
-const derive2 = require("types.derive")
+import types.derive
 
 local M = {}
 
@@ -8,7 +8,7 @@ end
 
 @comptime
 function M.bad(info: string): types.derive.Result<M.Contract>
-    return derive2.implement({methods = {}})
+    return derive.implement({methods = {}})
 end
 
 function M.runtime(): string

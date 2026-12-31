@@ -1,8 +1,8 @@
-local graph = require("nupp.compiler.vm.graph")
-local cleanup = require("nupp.compiler.vm.functioncleanup")
-local service = require("nupp.compiler.vm.nativeservice")
-local physical = require("nupp.compiler.vm.nativephysical")
-local metatable = require("nupp.internal.metatable")
+import nupp.compiler.vm.graph
+import nupp.internal.metatable
+import nupp.compiler.vm.functioncleanup
+import nupp.compiler.vm.nativeservice
+import nupp.compiler.vm.nativephysical
 
 local primitive = {["nil"] = true, boolean = true, int64 = true, uint64 = true, float32 = true, float64 = true}
 local scalarPlans = metatable.weak("k")
@@ -16,11 +16,11 @@ local function need(ok: any, message: string): any
 end
 
 local function scoped(ctx: any): nil
-    service.verify(ctx.g)
+    nativeservice.verify(ctx.g)
     need(
         ctx.g.nativeService
-        and service.owner(ctx.g.nativeService) == ctx.fn
-        and service.needsCleanup(ctx.g.nativeService),
+        and nativeservice.owner(ctx.g.nativeService) == ctx.fn
+        and nativeservice.needsCleanup(ctx.g.nativeService),
         "cleanup requires a privately issued scoped service graph"
     )
 end
@@ -50,9 +50,9 @@ local function scalarResult(ctx: any, stage: any?): any
     )
     -- Even uint64 may contain a tagged value or an address. Machine/source
     -- kind alone cannot establish the absence of a managed root obligation.
-    need(type(service.unmanagedReturn) == "function", "unmanaged return issuer is not available")
+    need(type(nativeservice.unmanagedReturn) == "function", "unmanaged return issuer is not available")
 
-    return need(service.unmanagedReturn(ctx, stage), "return lacks exact unmanaged source and effect evidence")
+    return need(nativeservice.unmanagedReturn(ctx, stage), "return lacks exact unmanaged source and effect evidence")
 end
 
 -- Only the closed service producer chooses this derived profile. Merely
@@ -65,13 +65,15 @@ export function profile(base: any): any
         profile[key] = value
     end
     profile.kind = function(t: any): string
-        return physical.pointerType(t) and "voidptr" or base.kind(t)
+        return nativephysical.pointerType(t) and "voidptr" or base.kind(t)
     end
     profile.initialize = function(owner: any, options: any): any
         local g = base.initialize(owner, options)
-        service.verify(g)
+        nativeservice.verify(g)
         need(
-            g.nativeService and service.owner(g.nativeService) == owner and service.needsCleanup(g.nativeService),
+            g.nativeService
+            and nativeservice.owner(g.nativeService) == owner
+            and nativeservice.needsCleanup(g.nativeService),
             "cleanup profile requires an issued scoped owner"
         )
 
@@ -79,7 +81,7 @@ export function profile(base: any): any
     end
     profile.cleanupPlan = function(ctx: any, node: any, t: any, chain: any, owner: any): any
         scoped(ctx)
-        need(cleanup.affine(t) == t and chain == t.cleanups, "checked affine cleanup chain required")
+        need(functioncleanup.affine(t) == t and chain == t.cleanups, "checked affine cleanup chain required")
         for _, item in ipairs(chain) do
             need(item.kind == "function" and item.functionType, "only checked free-function cleanup is supported")
         end
@@ -89,7 +91,7 @@ export function profile(base: any): any
         )
         local declarations = {}
         for index, item in ipairs(chain) do
-            local target = service.cleanupTarget(ctx, node, t, item)
+            local target = nativeservice.cleanupTarget(ctx, node, t, item)
             -- The ordinary declaration builder still refuses takes/affine
             -- until its separate private service capability is composed.
             -- Do not erase qualifiers to get a pointer-shaped declaration.
@@ -98,13 +100,13 @@ export function profile(base: any): any
                 ctx.g.nativePhysical and ctx.g.nativePhysical.context,
                 nil,
                 nil,
-                service.cleanupSignature(ctx, node, t, item)
+                nativeservice.cleanupSignature(ctx, node, t, item)
             )
             need(
-                declaration.service == service.cleanupSignature(ctx, node, t, item),
+                declaration.service == nativeservice.cleanupSignature(ctx, node, t, item),
                 "cleanup declaration lacks the exact service ABI"
             )
-            declarations[index] = service.cleanupDeclaration(ctx, node, t, item, declaration, owner)
+            declarations[index] = nativeservice.cleanupDeclaration(ctx, node, t, item, declaration, owner)
         end
 
         return {graph = ctx.g, declarations = declarations}
@@ -112,7 +114,7 @@ export function profile(base: any): any
     profile.cleanupAllowed = function(ctx: any, node: any, plan: any): integer
         scoped(ctx)
         need(plan.graph == ctx.g, "foreign cleanup plan")
-        local layout = service.layout(ctx)
+        local layout = nativeservice.layout(ctx)
         local offset = ctx.emit(
             node,
             "NativeConstant",
@@ -123,7 +125,7 @@ export function profile(base: any): any
             node,
             "NativeLoad",
             {
-                service.scope(ctx),
+                nativeservice.scope(ctx),
                 offset,
                 {
                     source = ctx.g.native.abi == "leaf" and "borrowed" or "live",
@@ -144,7 +146,7 @@ export function profile(base: any): any
         need(plan.graph == ctx.g, "foreign cleanup plan")
         for index = #plan.declarations, 1, -1 do
             local declaration = plan.declarations[index]
-            local operands = service.operands(ctx, declaration, {value})
+            local operands = nativeservice.operands(ctx, declaration, {value})
             table.insert(operands, 1, declaration)
             ctx.emit(node, "NativeLeafCall", operands, nil)
         end
@@ -153,13 +155,13 @@ export function profile(base: any): any
     end
     profile.cleanupStatus = function(ctx: any, node: any): integer
         scoped(ctx)
-        local layout = service.layout(ctx)
+        local layout = nativeservice.layout(ctx)
         local offset = ctx.emit(node, "NativeConstant", {tostring(layout.offsets.error)}, "int64")
         local status = ctx.emit(
             node,
             "NativeLoad",
             {
-                service.scope(ctx),
+                nativeservice.scope(ctx),
                 offset,
                 {
                     source = ctx.g.native.abi == "leaf" and "borrowed" or "live",
@@ -177,14 +179,14 @@ export function profile(base: any): any
     end
     profile.beforeFailure = function(ctx: any, node: any): nil
         scoped(ctx)
-        service.retainConstructRoots(ctx, node)
+        nativeservice.retainConstructRoots(ctx, node)
     end
     profile.failure = function(ctx: any, node: any): nil
         scoped(ctx)
         -- A private error terminal has no source success value. In particular,
         -- it must not manufacture a null result for a nonnullable pointer.
-        need(type(service.failure) == "function", "private service failure terminal is not available")
-        service.failure(ctx, node)
+        need(type(nativeservice.failure) == "function", "private service failure terminal is not available")
+        nativeservice.failure(ctx, node)
     end
     profile.stageReturn = function(ctx: any, node: any, falling: boolean): any
         scoped(ctx)
@@ -210,7 +212,7 @@ export function profile(base: any): any
     profile.rootReturn = function(ctx: any, node: any, stage: any, held: any): any
         scoped(ctx)
         local proof = stage.proof
-        service.returnTail(ctx, proof)
+        nativeservice.returnTail(ctx, proof)
         local plan = {}
         scalarPlans[plan] = {graph = ctx.g, proof = proof}
 
@@ -219,9 +221,9 @@ export function profile(base: any): any
     profile.finishReturn = function(ctx: any, node: any, stage: any, values: any, plan: any): nil
         scoped(ctx)
         need(scalarPlans[plan] and scalarPlans[plan].graph == ctx.g and #values <= 1, "foreign staged scalar return")
-        service.returnTail(ctx, scalarPlans[plan].proof)
+        nativeservice.returnTail(ctx, scalarPlans[plan].proof)
         ctx.block.term = {kind = "return", value = values[1], edges = {}, pos = ctx.position(node)}
-        service.returnTail(ctx, scalarPlans[plan].proof, ctx.block.term)
+        nativeservice.returnTail(ctx, scalarPlans[plan].proof, ctx.block.term)
         ctx.block = nil
     end
 
