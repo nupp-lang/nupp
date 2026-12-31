@@ -434,5 +434,9 @@ rather than leaving that to be inferred from how long it took, and
 
 The first full test run in a helper-created worktree also starts with the
 originating checkout's suite timings, so its parallel shards are balanced from
-the outset. Run `fixpoint` near completion when compiler sources changed; it is
-a self-hosting verification, not part of the inner edit/check loop.
+the outset. Run `fixpoint` once per pull request that changes compiler sources: on the
+final commit, on one machine. For the commits in between, a normal build and
+the affected suites are enough, since nothing in between ships. Building a
+pinned compiler (`--package-seed`) already includes a fixpoint, so do not run
+another beside it. It is a self-hosting verification, not part of the inner
+edit/check loop.
