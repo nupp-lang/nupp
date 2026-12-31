@@ -10,7 +10,6 @@ See `docs/learn/runtime/ownership/borrowing.md`.
 ]]
 import nupp.compiler.apiidentity
 import nupp.compiler.types.relations
-import nupp.compiler.check
 import nupp.compiler.syntax.syntaxview
 import nupp.compiler.builtinextensions
 import nupp.compiler.types

@@ -15,7 +15,6 @@ import nupp.runtime.provider.corechannels
 import nupp.runtime.rawcoroutine
 import nupp.vm
 import nupp.runtime.luastreams
-import nupp.runtime.luaio
 
 -- The worker entry resolves the private command handler through this name.
 @allow("unused-binding")
@@ -750,6 +749,7 @@ export function _serve(inbound: any, outbound: any, checkpoint: string, mode: re
     -- runs without the normal one-shot job's worker cancellation counter.
     hostcalls.workercancellation(nil)
     operations.track(true)
+    local _ = require("nupp.runtime.luaio")
     luastreams.enableCheckpointFiles()
     vm.files.carryWholeTable(true)
     local report: RestoreReport? = nil

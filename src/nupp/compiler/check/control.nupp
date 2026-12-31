@@ -13,7 +13,6 @@ import nupp.compiler.types.generics
 import nupp.compiler.syntax.cst
 import nupp.compiler.syntax.syntaxview
 import nupp.compiler.syntax.lexer
-import nupp.compiler.check
 import nupp.compiler.check.editionindex
 import nupp.compiler.check.protocolrewrite
 import nupp.compiler.check.editionlists

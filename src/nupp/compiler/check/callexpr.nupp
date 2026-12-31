@@ -26,7 +26,6 @@ import nupp.compiler.native
 import nupp.compiler.reflection
 import nupp.compiler.types.narrowing
 import nupp.compiler.types.predicate
-import nupp.compiler.check
 import nupp.compiler.check.protocolrewrite
 import nupp.compiler.check.editionlists
 import nupp.compiler.check.repeated

@@ -11,7 +11,6 @@ import nupp.compiler.types.relations
 import nupp.compiler.syntax.cst
 import nupp.compiler.syntax.syntaxview
 import nupp.compiler.apiidentity
-import nupp.compiler.check
 import nupp.compiler.check.membersoutside
 import nupp.compiler.types.generics
 import nupp.compiler.types

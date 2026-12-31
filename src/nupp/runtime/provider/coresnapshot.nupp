@@ -17,8 +17,6 @@ import nupp.runtime.rawcoroutine
 import nupp.runtime.libraryvalues
 import nupp.runtime.luastreams
 import nupp.runtime.luaio
-import nupp.runtime.luaos
-import nupp.runtime.luacoroutine
 import nupp.runtime.provider.corechannels
 import nupp.runtime.provider.coreworkers
 import nupp.runtime.provider.checkpointencoder
@@ -26,6 +24,10 @@ import nupp.runtime.snapshotchain
 import nupp.runtime.provider.corecovered
 import nupp.runtime.provider.corelayouts
 import nupp.runtime.luaload
+
+-- Loaded for what they install.
+local _os = require("nupp.runtime.luaos")
+local _coroutine = require("nupp.runtime.luacoroutine")
 
 -- Loaded with this module. A game that reached one first would load it inside
 -- its own coroutine, and a checkpoint could then find it half made; and a

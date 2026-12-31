@@ -17,7 +17,6 @@ import nupp.compiler.types.narrowing
 import nupp.compiler.syntax.cst
 import nupp.compiler.check.mutation
 import nupp.compiler.types.settypes
-import nupp.compiler.check
 import nupp.compiler.check.protocolrewrite
 import nupp.compiler.check.editionlists
 import nupp.compiler.check.repeated

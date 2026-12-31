@@ -25,12 +25,14 @@ it depends on where the sweep stands (4.3).
 import nupp.runtime.vm.wordset
 import nupp.runtime.vm.arena
 import nupp.runtime.vm.values
-import nupp.runtime.vm.objecthash
 import nupp.runtime.vm.regionpages
 import nupp.runtime.vm.chunkmap
 import nupp.runtime.vm.intrinsics
 import nupp.runtime.vm.allocationsites
 import nupp.runtime.vm.heappages
+
+-- Loaded for what it installs.
+local _ = require("nupp.runtime.vm.objecthash")
 
 -- Object kinds, as the header byte compiled code reads.
 export const KIND_FREED: uint64 = 0
