@@ -1,0 +1,39 @@
+local loader: any = require
+local testAssert = require("assert")
+-- The build steps that collect a module's numeric constants read every constant
+-- declaration. An import is one too, and an import of types has no expression.
+local parser: any = loader("nupp.compiler.syntax.parser")
+local nativeunit: any = loader("nupp.compiler.vm.nativeunit")
+
+local M = {}
+
+const SOURCE = [[
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.heap.{Header}
+import nupp.runtime.vm.intrinsics.{Word, Slot}
+
+export const LIMIT = 16
+export const WIDE = 4096ULL
+const HIDDEN = 3
+]]
+
+function M.aModuleWithImportsYieldsItsNumericConstants(): nil
+    local parsed = parser.parse(SOURCE, "constants.nupp")
+    testAssert.eq(#parsed.errors, 0, "the fixture parses")
+    local exported = nativeunit.constantsFrom(parsed)
+    testAssert.eq(exported.LIMIT, "16", "an exported constant is read")
+    testAssert.eq(exported.WIDE, "4096", "a suffix is dropped")
+    testAssert.eq(exported.HIDDEN, nil, "a constant that is not exported is not listed")
+    testAssert.eq(exported.Header, nil, "an imported type is not a constant")
+
+    local scope: any = {}
+    nativeunit.constants(parsed, scope)
+    local count = 0
+    for _ in pairs(scope.constants) do
+        count += 1
+    end
+    testAssert.eq(count, 3, "every numeric constant of the module, and no import")
+    testAssert.eq(scope.exportedConstants.LIMIT, "16", "the exported ones are kept by name")
+end
+
+return M

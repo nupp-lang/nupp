@@ -111,6 +111,7 @@ channelcontracttest           | keep        | -                     | the checke
 cheadertest                   | keep        | -                     | C interop: anonymous typedef keeps its fields and identity; signatures come from lua ji ts own parse; keeps the process starts that ask the C compiler
 checktest                     | keep        | -                     | the checker: interning identity; union
 checkpointencodertest         | port        | -                     | integration: the native checkpoint walk writes the bytes the codec writes
+importconstantstest           | keep        | -                     | the build steps: a module's numeric constants are read past its imports, an import of types among them
 snapshotchaintest             | keep        | -                     | recorded captures put together are the checkpoint they were taken from byte for byte
 snapshotrecordingtest         | keep        | -                     | captures of what random changes, collections and refusals left are together an ordinary checkpoint
 cichangeclassifiertest        | keep        | -                     | the tools: The classifier decides which correctness obligations a change has, so a mistake in it is a defect reaching `main` with a green tick beside it; keeps the process starts that run the CI scripts' own tests

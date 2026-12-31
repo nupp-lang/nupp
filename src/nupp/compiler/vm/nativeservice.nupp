@@ -1788,7 +1788,7 @@ local function arenaInitializer(holder: any, expression: any): any
         if node.kind == "localStmt" then
             for index, name in ipairs(node.names) do
                 if name.definition == expression.token.definition then
-                    need(found == nil and #node.names == #node.exprs, "Arena initializer differs")
+                    need(found == nil and node.exprs and #node.names == #node.exprs, "Arena initializer differs")
                     found = node.exprs[index]
                 end
             end
