@@ -188,6 +188,7 @@ function M.aNameFindsWhatNuppGrepFinds(): nil
     assert.deepeq(symbolNames("--file pool.nupp"), {
         Closeable = "interface",
         File = "class",
+        ["File.close"] = "method",
         Hidden = "class",
         drain = "function"
     })
