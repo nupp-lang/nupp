@@ -138,6 +138,7 @@ end
 
 local record Impl is Labeled
     text: string
+    label: function(self: any): string
 end
 
 function Impl.label(self: any): string

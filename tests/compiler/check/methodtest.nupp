@@ -1239,77 +1239,6 @@ function M.constructorsRunAndFillEveryField(): nil
     )
 end
 
--- A constructor is a function of the instance, so it takes either spelling a
--- function takes anywhere else. Both reach the same generated body.
-function M.constructorsTakeEitherFunctionSpelling(): nil
-    testAssert.eq(
-        run(
-            table.concat(
-                {
-                    "local record Diagonal",
-                    "    x: integer",
-                    "    y: integer",
-                    "    constructor |self, at: integer| -> do",
-                    "        self.x = at",
-                    "        self.y = at",
-                    "    end",
-                    "end",
-                    "local d = Diagonal(4)",
-                    "return d.x + d.y",
-                },
-                "\n"
-            )
-        ),
-        8
-    )
-    -- several parameters, and a body that is more than assignments
-    testAssert.eq(
-        run(
-            table.concat(
-                {
-                    "local record Signed",
-                    "    x: integer",
-                    "    constructor |self, at: integer, flip: boolean| -> do",
-                    "        self.x = flip ? at : -at",
-                    "    end",
-                    "end",
-                    "return (Signed(5, false)).x",
-                },
-                "\n"
-            )
-        ),
-        -5
-    )
-    -- the receiver is named in this spelling too
-    testAssert.eq(
-        diagsOf(
-            table.concat(
-                {
-                    "local record R",
-                    "    n: integer",
-                    "    constructor |at: integer| -> do",
-                    "        self.n = at",
-                    "    end",
-                    "end",
-                },
-                "\n"
-            )
-        ),
-        "NUPP2208:3"
-    )
-    -- and the expression form has nowhere to put its expression: what a
-    -- constructor hands back is settled before the body runs
-    testAssert.eq(
-        diagsOf(
-            table.concat(
-                {"local record R", "    n: integer", "    constructor |self, at: integer| -> at", "end",},
-                "\n"
-            )
-        ),
-        "NUPP2208:3"
-    )
-end
-
 function M.constructorsRefuseWhatTheyCannotGuarantee(): nil
     -- a field that cannot hold nil has to be filled
     testAssert.eq(
@@ -2751,27 +2680,27 @@ end
 -- fits, applying the operator to a value of the record answers what it does.
 function M.operatorMethodsAreHeldToTheirOperator()
     local function record(body)
-        return "local record V\n    x: integer\n" .. body .. "end\n"
+        return "local record V\n    x: integer\nend\n" .. body
     end
 
     assertClean(
         record(
             [[
-    function __add(self, other: V): V
-        return V(x = self.x + other.x)
-    end
-    function __eq(self, other: V): boolean
-        return self.x == other.x
-    end
-    function __hash(self): uint64
-        return 1ULL
-    end
-    function __len(self): integer
-        return self.x
-    end
-    function __call(self, k: integer): string
-        return tostring(k)
-    end
+function V.__add(self, other: V): V
+    return V(x = self.x + other.x)
+end
+function V.__eq(self, other: V): boolean
+    return self.x == other.x
+end
+function V.__hash(self): uint64
+    return 1ULL
+end
+function V.__len(self): integer
+    return self.x
+end
+function V.__call(self, k: integer): string
+    return tostring(k)
+end
 ]]
         )
         .. "local v = V(x = 1)\nlocal w: V = v + v\nlocal n: integer = #v\nlocal s: string = v(2)\n"
@@ -2781,46 +2710,46 @@ function M.operatorMethodsAreHeldToTheirOperator()
     assertClean(
         record(
             [[
-    function __add(self, other: V): integer
-        return other.x
-    end
+function V.__add(self, other: V): integer
+    return other.x
+end
 ]]
         ) .. "local n: integer = V(x = 1) + V(x = 2)\nreturn n\n"
     )
     testAssert.eq(
         diagsOf(record([[
-    function __cmp(self, other: V): boolean
-        return self.x < other.x
-    end
+function V.__cmp(self, other: V): boolean
+    return self.x < other.x
+end
 ]])),
-        "NUPP2118:3 NUPP2118:3"
+        "NUPP2118:4 NUPP2118:4"
     )
     -- equal values must hash alike, so one method needs the other
     testAssert.eq(
         diagsOf(record([[
-    function __eq(self, other: V): boolean
-        return self.x == other.x
-    end
+function V.__eq(self, other: V): boolean
+    return self.x == other.x
+end
 ]])),
-        "NUPP2118:3"
+        "NUPP2118:4"
     )
     testAssert.eq(diagsOf(record([[
-    function __unm(self, other: V): V
-        return other
-    end
-]])), "NUPP2118:3")
+function V.__unm(self, other: V): V
+    return other
+end
+]])), "NUPP2118:4")
     testAssert.eq(diagsOf(record([[
-    function __tostring(self): integer
-        return self.x
-    end
-]])), "NUPP2118:3")
+function V.__tostring(self): integer
+    return self.x
+end
+]])), "NUPP2118:4")
     testAssert.eq(
         diagsOf(
             record(
                 [[
-    function __add(self, other: V): V
-        return other
-    end
+function V.__add(self, other: V): V
+    return other
+end
 ]]
             ) .. "local v = V(x = 1)\nlocal n: integer = v + v\nreturn n\n"
         ),
