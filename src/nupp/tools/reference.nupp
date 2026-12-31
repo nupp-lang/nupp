@@ -630,7 +630,7 @@ return decimal, hexadecimal, text, number
 
     Section(
         title = "Records",
-        codes = {"NUPP2004", "NUPP2118", "NUPP2202", "NUPP2207", "NUPP2208"},
+        codes = {"NUPP2004", "NUPP2102", "NUPP2118", "NUPP2202", "NUPP2207", "NUPP2208"},
         body = [=[
 A record is a table with declared fields. An inline function is an instance
 method when its first parameter is named `self`, and a static function on the

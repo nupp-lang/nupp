@@ -2048,6 +2048,32 @@ export function install(
             -- entry of it is. Only its body waits, for the statement it is written in.
             local statEntries = outsidemembers.members(stat)
             local statGenerics = F.RecordDecl.generics(view, stat)
+            -- A block lists what a type has. A function's body stands after it, so
+            -- one search for `function Name.` finds every function of every type.
+            for _, entry in ipairs(stat.entries or {}) do
+                if entry.kind == "inlineMethod" or entry.kind == "constructorDecl" then
+                    local comptime = false
+                    for _, application in ipairs(entry.annotations or {}) do
+                        comptime = comptime or application.name ~= nil and application.name.text == "comptime"
+                    end
+                    if not comptime then
+                        local entryName = entry.kind == "constructorDecl" and "constructor"
+                            or entry.name and entry.name.text
+                            or "name"
+                        c.diag(
+                            "NUPP2102",
+                            entry.name or entry,
+                            "a function is written after the block of its type, not inside it",
+                            nil,
+                            {
+                                help = (
+                                    "write `function %s.%s(...)` below the block; `nupp migrate --methods` moves it"
+                                ):format(statName and statName.text or "Type", entryName)
+                            }
+                        )
+                    end
+                end
+            end
             -- Handed by the block for its statement alone: a nested declaration
             -- checked below is its owner's, and settles inside it.
             local deferred = c.deferredBodies
