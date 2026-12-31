@@ -989,8 +989,8 @@ end
 -- built) leaves the first program's construction callsites naming it.
 function M.constructionCallsitesKeepTheirConstructorAcrossDescriptions()
     local input = checked(
-        "local record Box\n    value: integer\n"
-        .. "    constructor(self, value: integer)\n        self.value = value\n    end\nend\n"
+        "local record Box\n    value: integer\nend\n"
+        .. "function Box.constructor(self, value: integer)\n    self.value = value\nend\n"
         .. "return Box(4).value"
     )
     local first = recordfactory.describe({input}, input.name)

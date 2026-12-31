@@ -6496,8 +6496,8 @@ end
 -- A short function borrows what it captures, as a full one does, so it can't outlive
 -- it.
 function M.shortFunctionsBorrowTheOwnersTheyCapture(): nil
-    local resource = "local record Resource is own.Closeable\n   id: integer = 1\n"
-        .. "   function close(takes self): nil end\nend\nlocal resource = Resource()\n"
+    local resource = "local record Resource is own.Closeable\n   id: integer = 1\nend\n"
+        .. "function Resource.close(takes self): nil end\nlocal resource = Resource()\n"
     assert.eq(
         codes(resource .. "do local scope = coroutine.scope() ;\n   scope:spawn(|| -> resource.id)\nend"),
         "NUPP2602"
@@ -6778,7 +6778,8 @@ end
 function M.aFieldMovesOutOfAnOptionalOwnerOnceItIsNarrowed(): nil
     local source = table.concat(
         {
-            "local record W is own.Closeable function close(takes self): nil end end",
+            "local record W is own.Closeable end",
+            "function W.close(takes self): nil end",
             "local record P is own.Closeable",
             "    w: W?",
             "end",
@@ -6894,7 +6895,7 @@ end
 function M.aRequiredFieldCannotLeaveASelfClosingRecord(): nil
     local source = table.concat(
         {
-            "local record W is own.Closeable function close(takes self): nil end end",
+            "local record W is own.Closeable end function W.close(takes self): nil end",
             "local record P is own.Closeable",
             "    w: W",
             "end",
@@ -6976,7 +6977,7 @@ end
 function M.aFieldCannotMoveOutOfAnOwnerThatMayBeNil(): nil
     local source = table.concat(
         {
-            "local record W is own.Closeable function close(takes self): nil end end",
+            "local record W is own.Closeable end function W.close(takes self): nil end",
             "local record P is own.Closeable",
             "    w: W?",
             "end",
@@ -7662,7 +7663,7 @@ function M.aLeakThroughAnImplicitGlobalIsReportedAtTheAssignment(): nil
     )
     assert.eq(#diags, 1, diags[1] and diags[1].message or "one leak")
     assert.eq(diags[1].code, "NUPP2603")
-    assert.eq(places.line(diags[1], result.source), 9, "reported at the assignment")
+    assert.eq(places.line(diags[1], result.source), 13, "reported at the assignment")
 end
 
 -- A local function that reads a captured owner borrows it, as a function
