@@ -7,7 +7,7 @@ local legacy: any = require("tests.helpers.legacymetatables")
 -- verified, and an unverifiable peer is refused. Two narrow fake-provider cases
 -- check the facade's bounds without pretending to implement TLS.
 local net: any = loader("io.net")
-local tls: any = loader("io.net")
+local tls: any = loader("io.net.tls")
 
 local function slurp(path: any)
     local f = assert(io.open(path, "rb"), "cannot open " .. path)

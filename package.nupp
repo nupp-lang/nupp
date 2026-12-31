@@ -498,6 +498,7 @@ const RESOURCES = {
     {source = "src/nupp/runtime/standardmath.nupp", output = "nupp/compiler/nupp/runtime/standardmath.nupp"},
     {source = "src/nupp/io/net/init.nupp", output = "nupp/compiler/nupp/io/net/init.nupp"},
     {source = "src/io/net/internal/tls.nupp", output = "nupp/compiler/io/net/internal/tls.nupp"},
+    {source = "src/io/net/tls.nupp", output = "nupp/compiler/io/net/tls.nupp"},
     {source = "src/io/internal/process/init.nupp", output = "nupp/compiler/io/internal/process/init.nupp"},
     {source = "src/nupp/workers/init.nupp", output = "nupp/compiler/nupp/workers/init.nupp"},
     {source = "src/nupp/tasks.nupp", output = "nupp/compiler/nupp/tasks.nupp"},

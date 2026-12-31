@@ -420,7 +420,7 @@ function M.optionBagsArePlainTables(): nil
         table.concat(
             {
                 "const net = require(\"io.net\")",
-                "const tls = require(\"io.net\")",
+                "const tls = require(\"io.net.tls\")",
                 "local stream = assert(net.connect({host = \"example.com\", port = 443}))",
                 "local session = tls.tlsclient(stream)",
                 "print(session)",

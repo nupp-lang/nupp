@@ -32,6 +32,7 @@ export const implementations: {
     ["io.net"] = "/io/net/init.nupp",
     ["io.net.internal.contracts"] = "/io/net/internal/contracts.nupp",
     ["io.net.internal.tls"] = "/io/net/internal/tls.nupp",
+    ["io.net.tls"] = "/io/net/tls.nupp",
     ["nupp.runtime.standardcoroutine"] = "/nupp/runtime/standardcoroutine.nupp",
     ["region"] = "/region.nupp",
     ["warn"] = "/warn.nupp",

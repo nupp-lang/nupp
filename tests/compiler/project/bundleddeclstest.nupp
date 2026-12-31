@@ -287,7 +287,6 @@ function M.retiredNamespacesAreNotBundled(): nil
         "io.uri.spi",
         "io.path",
         "io.path.spi",
-        "io.net.tls",
         "io.net.tls.spi",
         "bytes.hash",
         "bytes.hash.digest",
@@ -587,6 +586,7 @@ function M.movedFacadesKeepTheirTypesOutsideTheCompilerCheckout(): nil
         ["io.net.internal.contracts"] = "/io/net/internal/contracts.nupp",
         ["io.cli"] = "/io/cli.nupp",
         ["io.net.internal.tls"] = "/io/net/internal/tls.nupp",
+        ["io.net.tls"] = "/io/net/tls.nupp",
         ["nupp.runtime.standardcoroutine"] = "/nupp/runtime/standardcoroutine.nupp",
     }
     for name, path in pairs(sources) do
@@ -701,9 +701,9 @@ function M.finalNamespaceHomesKeepCheckedTypesOutsideTheCheckout(): nil
     local env = envMod.new("/private/tmp/nupp-bundled-layout-consumer", {config = {include = {"src"}}, cache = false})
     local source = [[
 local bytes = require("bytes")
-local client: io.net.TlsClientOptions = {hostname = "example.com"}
-local server: io.net.TlsServerOptions = {certificate = "certificate", privatekey = "key"}
-local function ready(borrows session: io.net.TlsSession): boolean
+local client: io.net.tls.TlsClientOptions = {hostname = "example.com"}
+local server: io.net.tls.TlsServerOptions = {certificate = "certificate", privatekey = "key"}
+local function ready(borrows session: io.net.tls.TlsSession): boolean
     return session:isready()
 end
 local {type Pool} = require("table")
