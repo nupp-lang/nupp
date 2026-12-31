@@ -88,16 +88,22 @@ const NUPP_SUFFIX = ".nupp"
 -- finds it by its name.
 const PROGRAM_STAGE = "build/core-guest-programs/source"
 
--- Whether `name` is a VM host module the core does not answer.
+-- Whether `name` is a VM host module the core does not answer. A source names a
+-- module's member by a path like a module's (nupp.compiler.syntax.namedmodules), so
+-- a path under a host the core answers is one of its members.
 local function unansweredhost(name: string): boolean
+    if name:sub(1, #VM_HOST_PREFIX) ~= VM_HOST_PREFIX then
+        return false
+    end
     local graph: any = require("nupp.compiler.vm.graph")
-    -- A source names a module's member by a path like one of its modules.
+
+    local function answered(module: string): boolean
+        return graph.coremodule(module) ~= module or graph.corecallmodule(module)
+    end
+
     local host = name:match("^(.*)%.[^.]+$")
 
-    return name:sub(1, #VM_HOST_PREFIX) == VM_HOST_PREFIX
-        and graph.coremodule(name) == name
-        and not graph.corecallmodule(name)
-        and not (host ~= nil and graph.corecallmodule(host))
+    return not answered(name) and not (host ~= nil and answered(host))
 end
 
 -- The modules the compiler CLI's image carries beside what its entry requires,
