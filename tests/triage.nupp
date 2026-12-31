@@ -112,6 +112,7 @@ cheadertest                   | keep        | -                     | C interop:
 checktest                     | keep        | -                     | the checker: interning identity; union
 checkpointencodertest         | port        | -                     | integration: the native checkpoint walk writes the bytes the codec writes
 importconstantstest           | keep        | -                     | the build steps: a module's numeric constants are read past its imports, an import of types among them
+membermoduletest              | keep        | -                     | the build steps: the module a dot read takes its member from, by an imported name or through an imported parent
 snapshotchaintest             | keep        | -                     | recorded captures put together are the checkpoint they were taken from byte for byte
 snapshotrecordingtest         | keep        | -                     | captures of what random changes, collections and refusals left are together an ordinary checkpoint
 cichangeclassifiertest        | keep        | -                     | the tools: The classifier decides which correctness obligations a change has, so a mistake in it is a defect reaching `main` with a green tick beside it; keeps the process starts that run the CI scripts' own tests
