@@ -1,0 +1,298 @@
+-- Check source bounds facts against both the original graph and an
+-- independent certificate checker.
+import compiler.edit.bounds
+import compiler.edit.control
+import compiler.edit.flow
+import compiler.edit.loopexamples
+import compiler.edit.modules
+import compiler.edit.session
+import compiler.edit.source
+import compiler.edit.sourcegraph
+import compiler.edit.store
+import compiler.edit.workspace
+import tests.compiler.ir.boundscheck
+
+local M = {}
+
+local function analyze(text: string): (control.Graph, bounds.Facts, {integer})
+    local declarations = source.parse(text)
+    local graph = sourcegraph.lower(declarations[#declarations])
+    local facts = bounds.analyze(graph, 8192)
+    assert(not facts.exhausted)
+    boundscheck.check(graph, facts)
+    local checks: {integer} = {}
+    for i, op in ipairs(graph.body.operations) do
+        if op.kind == flow.BOUNDS then
+            checks[#checks + 1] = i
+        end
+    end
+
+    return graph, facts, checks
+end
+
+local function identity(_: string, x: integer): integer
+    return x
+end
+
+local function expect(
+    graph: control.Graph,
+    facts: bounds.Facts,
+    argument: integer,
+    expected: integer,
+    site: integer
+): nil
+    local original, originalSite = control.evaluate(graph, argument, 0, identity)
+    local reduced, reducedSite = control.evaluate(bounds.reduce(graph, facts), argument, 0, identity)
+    assert(original == expected and originalSite == site)
+    assert(reduced == original and reducedSite == originalSite)
+end
+
+const LOOP = [[export function run(value: i64): i64
+    local xs: Array<i64> = {10, 20}
+    local alias = xs
+    local i: i64 = 0
+    local last = 0
+    while i < #alias do
+        xs[i] = value
+        last = alias[i]
+        i += 1
+    end
+    return last
+end]]
+
+function M.loops(): nil
+    local graph, facts, checks = analyze(LOOP)
+    assert(#checks == 2 and facts.removed[checks[1]] and facts.removed[checks[2]])
+    assert(bounds.failure(graph, facts) == nil)
+    expect(graph, facts, math.maxinteger, math.maxinteger, 0)
+    local reduced = bounds.reduce(graph, facts)
+    for _, op in ipairs(reduced.body.operations) do
+        assert(op.kind ~= flow.BOUNDS)
+    end
+
+    local text = [[export function run(i: i64): i64
+        local xs: Array<i64> = {19, 42}
+        local alias: Array<i64> = xs
+        return alias[#xs - 1]
+    end]]
+    graph, facts, checks = analyze(text)
+    assert(#checks == 1 and facts.removed[checks[1]])
+    expect(graph, facts, 0, 42, 0)
+end
+
+function M.invalidations(): nil
+    local shrinking = LOOP:gsub("xs%[i%] = value", "alias:clear()")
+    local g, proof, guards = analyze(shrinking)
+    assert(#guards == 1 and not proof.removed[guards[1]])
+    expect(g, proof, 7, 0, (assert(shrinking:find("[i]", 1, true))))
+
+    local past = LOOP:gsub("i < #alias", "i < 3")
+    g, proof, guards = analyze(past)
+    assert(#guards == 2 and not proof.removed[guards[1]])
+    expect(g, proof, 7, 0, (assert(past:find("[i]", 1, true))))
+
+    local text = [[export function run(i: i64): i64
+        local xs: Array<i64> = {10, 20}
+        local alias = xs
+        local output = 0
+        if i >= 0 then
+            if i < #xs then
+                RESIZE
+                output = xs[i]
+            end
+        end
+        return output
+    end]]
+    for _, mutation in ipairs({"xs:clear()", "alias:clear()", "identity(i)"}) do
+        local variant = text:gsub("RESIZE", mutation)
+        local graph, facts, checks = analyze(variant)
+        assert(#checks == 1 and not facts.removed[checks[1]])
+        local site = assert(variant:find("[i]", 1, true))
+        if mutation == "identity(i)" then
+            expect(graph, facts, 1, 20, 0)
+        else
+            expect(graph, facts, 1, 0, site)
+        end
+        expect(graph, facts, 2, 0, 0)
+    end
+
+    local stale = [[export function run(i: i64): i64
+        local xs: Array<i64> = {10, 20}
+        local earlier = #xs
+        xs:clear()
+        assert(i >= 0)
+        assert(i < earlier)
+        return xs[i]
+    end]]
+    g, proof, guards = analyze(stale)
+    assert(#guards == 1 and not proof.removed[guards[1]])
+    expect(g, proof, 1, 0, (assert(stale:find("[i]", 1, true))))
+
+    local mixed = [[export function run(i: i64): i64
+        local xs: Array<i64> = {10, 20}
+        local ys: Array<i64> = {33}
+        local out = 0
+        if i >= 0 then
+            if i < #xs then
+                out = ys[i]
+            end
+        end
+        return out
+    end]]
+    local graph, facts, checks = analyze(mixed)
+    assert(#checks == 1 and not facts.removed[checks[1]])
+    expect(graph, facts, 0, 33, 0)
+    expect(graph, facts, 1, 0, (assert(mixed:find("[i]", 1, true))))
+end
+
+function M.guards(): nil
+    local text = [[export function run(i: i64): i64
+        local xs: Array<i64> = {15, 24}
+        assert(i >= 0)
+        assert(i < #xs)
+        xs[i] = i
+        return xs[i]
+    end]]
+    local graph, facts, checks = analyze(text)
+    assert(#checks == 2 and facts.removed[checks[1]] and facts.removed[checks[2]])
+    expect(graph, facts, 1, 1, 0)
+    expect(graph, facts, math.mininteger, 0, (assert(text:find("assert(i >= 0)", 1, true))))
+    expect(graph, facts, math.maxinteger, 0, (assert(text:find("assert(i < #xs)", 1, true))))
+
+    local repeats = [[export function run(i: i64): i64
+        local xs: Array<i64> = {15, 24}
+        local before = xs[i]
+        xs[i] = before
+        return xs[i]
+    end]]
+    graph, facts, checks = analyze(repeats)
+    assert(#checks == 3 and not facts.removed[checks[1]] and facts.removed[checks[2]] and facts.removed[checks[3]])
+    expect(graph, facts, 1, 24, 0)
+    expect(graph, facts, math.maxinteger, 0, (assert(repeats:find("[i]", 1, true))))
+
+    local join = [[export function run(i: i64): i64
+        local xs: Array<i64> = {42}
+        local j = i
+        if i < 0 then
+            j = 0
+        end
+        return xs[j]
+    end]]
+    graph, facts, checks = analyze(join)
+    assert(#checks == 1 and not facts.removed[checks[1]])
+    expect(graph, facts, math.mininteger, 42, 0)
+    expect(graph, facts, math.maxinteger, 0, (assert(join:find("[j]", 1, true))))
+
+    local empty = [[export function run(i: i64): i64
+        local xs: Array<i64> = {}
+        return xs[i]
+    end]]
+    graph, facts, checks = analyze(empty)
+    assert(#checks == 1 and not facts.removed[checks[1]])
+    expect(graph, facts, 0, 0, (assert(empty:find("[i]", 1, true))))
+
+    local signed = [[export function run(i: i64): i64
+        local xs: Array<i64> = {42}
+        local nextValue: i64 = i + 1
+        xs[-1] = nextValue
+        return xs[0]
+    end]]
+    graph, facts, checks = analyze(signed)
+    assert(#checks == 2 and not facts.removed[checks[1]])
+    expect(graph, facts, 0, 0, (assert(signed:find("[-1]", 1, true))))
+    expect(graph, facts, math.maxinteger, 0, (assert(signed:find("+", 1, true))))
+end
+
+function M.certificates(): nil
+    local suspended = loopexamples.suspended()
+    local disabled = bounds.analyze(suspended, 8192)
+    assert(disabled.exhausted and bounds.reduce(suspended, disabled) == suspended)
+    local loop, facts, checks = analyze(LOOP)
+    local exhausted = bounds.analyze(loop, 0)
+    assert(exhausted.exhausted and next(exhausted.removed) == nil)
+    assert(bounds.reduce(loop, exhausted) == loop)
+    boundscheck.check(loop, exhausted)
+
+    local proved = assert(facts.removed[checks[1]])
+    local reduced = bounds.reduce(loop, facts)
+    control.verify(reduced, {})
+    proved.owner += 1
+    assert(not pcall(control.verify, reduced, {}))
+    assert(not pcall(boundscheck.check, loop, facts))
+    proved.owner -= 1
+    boundscheck.check(loop, facts)
+
+    local text = [[export function run(i: i64): i64
+        local xs: Array<i64> = {42}
+        return xs[i]
+    end]]
+    local graph, unproved, unknownChecks = analyze(text)
+    local at = unknownChecks[1]
+    unproved.removed[
+        at
+    ] = {
+        op = at,
+        index = graph.body.operations[at].x,
+        owner = 1,
+        length = graph.body.operations[at].y,
+        minimumLength = 1,
+        lower = 0,
+        upper = 0,
+        relational = false
+    }
+    assert(not pcall(boundscheck.check, graph, unproved))
+    unproved.removed[at] = nil
+    unproved.entries[1].lo[0] = 0
+    assert(not pcall(boundscheck.check, graph, unproved))
+end
+
+function M.effects(): nil
+    local cache = store.new()
+    local quiet = "@noraise\n" .. LOOP
+    local cold = session.compile(quiet, "arm64", cache, nil, true)
+    assert(assert(cold.effects.run) & session.FAILS == 0)
+    local certificate = assert(cold.proofs.run)
+    assert(next(certificate.removed) ~= nil)
+    local graph = sourcegraph.lower(source.parse(quiet)[1])
+    boundscheck.check(graph, certificate)
+    local same = session.compile(quiet, "arm64", cache, cold, true)
+    assert(#same.checked == 0 and #same.changed == 0)
+    assert(same.proofs.run == certificate)
+    local edited = quiet:gsub("last = alias%[i%]", "last = alias[i - 1]")
+    local ok, diagnostic = pcall(session.compile, edited, "arm64", cache, same, true)
+    assert(not ok and tostring(diagnostic):find("noraise", 1, true))
+
+    local unchecked = edited:gsub("@noraise\n", "")
+    local changed = session.compile(unchecked, "arm64", cache, same, true)
+    assert(assert(changed.effects.run) & session.FAILS ~= 0 and #changed.checked == 1)
+    assert(changed.proofs.run ~= certificate)
+    boundscheck.check(sourcegraph.lower(source.parse(unchecked)[1]), assert(changed.proofs.run))
+    local hot = session.compile(unchecked, "arm64", cache, changed, true)
+    assert(#hot.checked == 0 and hot.effects.run == changed.effects.run)
+end
+
+function M.dependencies(): nil
+    local w = workspace.open("app", "arm64", 1)
+    local files: modules.Sources = {
+        config = "export const INDEX: i64 = 1",
+        app = [[import config
+export function run(x: i64): i64
+    local xs: Array<i64> = {x, 10}
+    return xs[config.INDEX]
+end]]
+    }
+    local cold = assert(workspace.refresh(w, files))
+    assert(cold.effects["app.run"] == session.FRAMED)
+    local proof = assert(cold.proofs["app.run"])
+    boundscheck.check(sourcegraph.lower(modules.resolve("app", files)[1]), proof)
+    local changed = assert(workspace.refresh(w, {app = assert(files.app), config = "export const INDEX: i64 = 2"}))
+    assert(#changed.checked == 1 and changed.effects["app.run"] == session.FRAMED | session.FAILS)
+    assert(next(assert(changed.proofs["app.run"]).removed) == nil)
+    local text = assert(files.app)
+    local site = assert(text:find("[config", 1, true)) - assert(text:find("export", 1, true)) + 1
+    assert(session.failure(changed, "app.run", site):find("array index out of bounds", 1, true))
+    local restored = assert(workspace.refresh(w, files))
+    assert(#restored.checked == 0 and restored.proofs["app.run"] == proof)
+end
+
+return M

@@ -1,4 +1,5 @@
 compiler.edit.allocation home
+compiler.edit.bounds failure
 compiler.edit.cons charge grows 1
 compiler.edit.cons triple
 compiler.edit.encoding minimum
@@ -8,6 +9,7 @@ compiler.edit.ir evaluate
 compiler.edit.limits budget
 compiler.edit.limits workers
 compiler.edit.recovery read
+compiler.edit.refinement inRange
 compiler.edit.task compute
 debug.bench FrameSession:more
 debug.log callback

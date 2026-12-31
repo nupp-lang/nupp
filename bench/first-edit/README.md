@@ -44,6 +44,24 @@ For edits confined to the rewrite, `scripts/test-changed` selects
 `firstedittest`. It adds `nogclibrarytest` when the heap inventory changes
 with the rewrite. Changes outside these paths keep the usual selection.
 
+## Variable indexing
+
+The [indexing driver](indexing.nupp) compiles eight functions with and
+without proof removal. It links both versions for ARM64 and x64 and checks
+the value, exit status and source position of each call. One loop clears
+the array through an alias before reading the first element.
+
+```sh
+./bin/nupp run bench/first-edit/indexing.nupp
+INDEX_TIMINGS=1 ./bin/nupp run bench/first-edit/indexing.nupp
+```
+
+The second command also measures a fresh compile, changing one initializer
+and reverting the edit. It prints milliseconds for each step and each
+executable launch. Both modes analyze the same source for effects. Only
+the optimized version removes checks. The timed executable calls the
+eight-element loop two million times. Keep it out of routine tests.
+
 ## Declaration reuse
 
 Changing the negative result in `sign` from -7 to -18 leaves the parameter
@@ -160,12 +178,13 @@ and brace-delimited array types. The pinned seed still builds the driver
 in the bootstrap dialect. The driver reads the target fixtures as source
 data and never asks the seed to execute them.
 
-The array subset has a fixed, known length. A literal index or the length
-of a live array can be resolved during lowering. A valid index becomes a
-direct field access. A bad access traps at the bracket, after earlier
-operations. Tests cover a negative read during construction, a write at
-`#a`, an empty array, prior overflow and cancellation before the access.
-Variable indices and resizing remain open.
+The array subset has fixed capacity. Lowering emits a guard for every
+access. A separate pass checks literal widths in ownership frames and
+uses the current length for [variable indexing](#variable-indexing) in
+source loops. A failed check traps at the bracket after earlier effects.
+Tests cover an invalid read during construction, a write at `#a`, an
+empty array, prior overflow and cancellation before the access. A local
+array can shrink to zero through `clear()`. Growing arrays remains open.
 
 The leaf ABI passes plain signed 64-bit values in `x0` and `x1` on ARM64
 and in `rdi` and `rsi` on x64. Results use `x0` and `rax` respectively.

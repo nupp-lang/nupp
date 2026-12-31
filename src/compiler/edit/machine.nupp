@@ -1,4 +1,4 @@
--- The scalar machine contract reserves two caller-saved registers. A
+-- The machine contract reserves two caller-saved registers. A
 -- checked add or subtract reads A and B (or an immediate), defines A and may exit.
 -- x64 ties the first input to the result. Calls clobber both registers.
 import compiler.edit.control
@@ -15,6 +15,7 @@ export type Instruction = {
     result: integer,
     immediate: integer?,
     name: string,
+    owner: integer,
     site: integer,
     edge: integer,
     after: integer
@@ -37,13 +38,15 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
         for i = block.first + block.count, block.first + 1, -1 do
             local op = b.operations[i]
             local k = op.kind
-            if k ~= ir.CONSTANT and k ~= ir.COMPARE then
+            local deadLength = k == flow.LENGTH and live & (1 << op.result) == 0
+            if k ~= ir.CONSTANT and k ~= ir.COMPARE and not deadLength then
                 local ins: Instruction = {
                     kind = k,
                     x = -1,
                     y = -1,
                     result = -1,
                     name = "",
+                    owner = 0,
                     site = 0,
                     edge = 0,
                     after = live
@@ -54,7 +57,19 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     ins.edge = op.y + 1
                 elseif k == flow.ADD or k == flow.SUB then
                     ins.x, ins.y, ins.result = op.x, op.y, op.result
+                    local safe = g.safe
+                    ins.site = safe and safe[i] and 0 or flow.site(b, i)
+                elseif k == flow.BOUNDS or k == flow.ASSERT then
+                    ins.x, ins.y = op.x, op.y
+                    ins.name = k == flow.BOUNDS and "uge" or b.names[i]
                     ins.site = flow.site(b, i)
+                elseif k == flow.LIST or k == flow.CLEAR or k == flow.LENGTH then
+                    ins.owner, ins.result = b.numbers[i], op.result
+                elseif k == flow.LOAD or k == flow.INIT or k == flow.STORE then
+                    ins.owner, ins.x, ins.result = b.numbers[i], op.x, op.result
+                    if k ~= flow.LOAD then
+                        ins.y = op.y
+                    end
                 elseif k == ir.CALL then
                     ins.name, ins.x, ins.result = b.names[i], op.x, op.result
                 elseif k == ir.RETURN then
@@ -64,7 +79,8 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     ins.edge = op.y + 1
                 end
                 local n = facts.literals[ins.y]
-                if n ~= nil
+                if ins.owner == 0
+                    and n ~= nil
                     and ((target == "arm64" and n >= 0 and n < 4096) or (target == "x86_64" and n >= -128 and n <= 127))
                 then
                     ins.immediate = n
@@ -106,9 +122,29 @@ export function listing(f: Function): string
             if ins.kind == ir.BRANCH then
                 s = ins.name .. " " .. x .. ", " .. y
             elseif ins.kind == flow.ADD or ins.kind == flow.SUB then
-                s ..= (
-                    ins.kind == flow.ADD and "checked.add " or "checked.sub "
-                ) .. x .. ", " .. y .. " overflow@" .. tostring(ins.site)
+                local operation = ins.kind == flow.ADD and "add " or "sub "
+                s ..= (ins.site > 0 and "checked." or "") .. operation .. x .. ", " .. y
+                if ins.site > 0 then
+                    s ..= " overflow@" .. tostring(ins.site)
+                end
+            elseif ins.kind == flow.BOUNDS then
+                s = "bounds " .. x .. ", " .. y .. " @" .. tostring(ins.site)
+            elseif ins.kind == flow.ASSERT then
+                s = "assert." .. ins.name .. " " .. x .. ", " .. y .. " @" .. tostring(ins.site)
+            elseif ins.owner > 0 then
+                local name = ins.kind == flow.LIST and "list"
+                    or ins.kind == flow.CLEAR and "clear"
+                    or ins.kind == flow.LENGTH and "length"
+                    or ins.kind == flow.LOAD and "load"
+                    or ins.kind == flow.INIT and "init"
+                    or "store"
+                s = (ins.result >= 0 and s or "") .. name .. " array" .. tostring(ins.owner)
+                if ins.x >= 0 then
+                    s ..= ", " .. x
+                end
+                if ins.y >= 0 then
+                    s ..= ", " .. y
+                end
             elseif ins.kind == ir.CALL then
                 s ..= "call " .. ins.name .. "(" .. x .. ")"
             elseif ins.kind == ir.RETURN then

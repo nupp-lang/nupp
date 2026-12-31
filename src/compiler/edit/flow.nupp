@@ -1,5 +1,6 @@
 -- Straight-line ownership and failure edges in the same typed IR. Struct
 -- fields are scalar SSA values. Records and lists own frame storage.
+import compiler.edit.refinement
 import compiler.edit.rows
 import compiler.edit.source
 
@@ -13,6 +14,9 @@ export const SEAL = 69
 export const LOAD = 72
 export const STORE = 73
 export const BOUNDS = 74
+export const LENGTH = 75
+export const CLEAR = 76
+export const ASSERT = 77
 export const RELEASE = 84
 export const YIELD = 99
 export const MAX_VALUES = 32
@@ -135,13 +139,15 @@ export function lower(d: source.Declaration): rows.Body
         return binding, part
     end
 
-    -- Lengths and indices are constants in this slice. In-range accesses
-    -- need no guard. A known bad access still traps at its execution point,
-    -- after prior checked work and only if the task reaches it.
-    local function bounds(t: source.Token, binding: Binding, part: string): integer
+    -- A failing access still supplies a value to the unreachable suffix
+    -- of the straight-line body. A guard followed by an access has no result.
+    local function guard(t: source.Token, binding: Binding, part: string): (integer, integer?)
         local bracket = assert(t.bracket)
         local index = source.integerValue(d.source, {text = part:sub(2, -2), at = bracket + 1})
-        return emit({text = "[", at = bracket}, BOUNDS, binding.id, index, 0)
+        local field = binding.fields["[" .. tostring(index) .. "]"]
+        local result = emit({text = "[", at = bracket}, BOUNDS, binding.id, index, field == nil and 0 or -1)
+
+        return result, field
     end
 
     local function read(t: source.Token): integer
@@ -160,9 +166,12 @@ export function lower(d: source.Declaration): rows.Body
             return assert(binding.fields[part])
         end
 
-        local index = binding.fields[part]
+        if binding.kind ~= "list" then
+            return emit(t, LOAD, binding.id, assert(binding.fields[part]), 0)
+        end
+        local result, index = guard(t, binding, part)
         if index == nil then
-            return bounds(t, binding, part)
+            return result
         end
 
         return emit(t, LOAD, binding.id, index, 0)
@@ -213,11 +222,16 @@ export function lower(d: source.Declaration): rows.Body
                 names[t.text] = scalar(value)
             elseif binding.kind == "struct" then
                 binding.fields[part] = value
-            elseif binding.fields[part] == nil then
-                bounds(t, binding, part)
             else
-                b.numbers[#b.operations + 1] = assert(binding.fields[part])
-                emit(t, STORE, binding.id, value, -1)
+                local index = binding.fields[part]
+                if binding.kind == "list" then
+                    local _, field = guard(t, binding, part)
+                    index = field
+                end
+                if index ~= nil then
+                    b.numbers[#b.operations + 1] = index
+                    emit(t, STORE, binding.id, value, -1)
+                end
             end
         elseif names[t.text] then
             source.reject(d.source, t.at, "duplicate local " .. t.text)
@@ -282,13 +296,13 @@ end
 -- relative to its declaration, independent of the selected instruction.
 export function site(b: rows.Body, i: integer): integer
     local at = b.positions[i] - assert(b.first) + 1
-    assert(at > 0 and (b.operations[i].kind == BOUNDS or arithmetic(b.names[i]) ~= 0))
+    assert(at > 0 and (b.operations[i].kind == BOUNDS or b.operations[i].kind == ASSERT or arithmetic(b.names[i]) ~= 0))
     return at
 end
 
 -- The exit list is checked independently of the producer. A negative
 -- value discards the initialized prefix of the object still being built.
-export function verify(b: rows.Body): nil
+export function verify(b: rows.Body, raw: boolean?): nil
     local widths, cleanup = assert(b.widths), assert(b.cleanup)
     local live: {integer}, filled: {[integer]: integer}, ready: {[integer]: boolean} = {}, {}, {}
     local nextValue, fields, pending, points = b.arity, 0, -1, 0
@@ -341,12 +355,26 @@ export function verify(b: rows.Body): nil
             assert(x == pending and x >= 0 and filled[x] == widths[x] and y == 0)
             pending, ready[x] = -1, true
         elseif k == BOUNDS then
-            assert(ready[x] and b.types[x + 1] == 3 and (y < 0 or y >= widths[x]))
+            assert(ready[x] and b.types[x + 1] == 3)
             site(b, i)
-            ty = 0
+            if y < 0 or y >= widths[x] then
+                ty = 0
+            else
+                assert(raw and i < #b.operations, "unrefined bounds guard")
+                local access = b.operations[i + 1]
+                assert(
+                    access.x == x
+                    and (access.kind == LOAD and access.y == y or access.kind == STORE and b.numbers[i + 1] == y)
+                )
+            end
         elseif k == LOAD or k == STORE then
             local index = k == LOAD and y or b.numbers[i]
             assert(ready[x] and index >= 0 and index < widths[x])
+            if raw and b.types[x + 1] == 3 then
+                assert(i > 1)
+                local guard = b.operations[i - 1]
+                assert(guard.kind == BOUNDS and guard.x == x and guard.y == index)
+            end
             if k == LOAD then
                 ty = 0
             else
@@ -375,6 +403,56 @@ export function verify(b: rows.Body): nil
         end
     end
     assert(nextValue == #b.types)
+end
+
+-- Deleting successful literal guards changes operation numbers, never SSA
+-- numbers. Copy every per-operation column together, including exit lists.
+export function refine(b: rows.Body): rows.Body
+    local widths = assert(b.widths)
+    local proofs: {[integer]: rows.LiteralProof} = {}
+    for i, op in ipairs(b.operations) do
+        if op.kind == BOUNDS then
+            local width = assert(widths[op.x])
+            if refinement.inRange(op.y, op.y, width, false) then
+                proofs[i] = {op = i, owner = op.x, index = op.y, minimumLength = width}
+            end
+        end
+    end
+    if next(proofs) == nil then
+        return b
+    end
+    verify(b, true)
+    local out: rows.Body = {
+        arity = b.arity,
+        blocks = {},
+        types = b.types,
+        operations = {},
+        positions = {},
+        numbers = {},
+        names = {},
+        edges = b.edges,
+        framed = b.framed,
+        first = b.first,
+        widths = widths,
+        cleanup = {},
+        literalProofs = proofs
+    }
+    local drops, keptDrops = assert(b.cleanup), assert(out.cleanup)
+    for i, op in ipairs(b.operations) do
+        if not proofs[i] then
+            local j = #out.operations + 1
+            out.operations[j] = op
+            out.positions[j] = b.positions[i]
+            out.numbers[j] = b.numbers[i]
+            out.names[j] = b.names[i]
+            if list = drops[i] then
+                keptDrops[j] = list
+            end
+        end
+    end
+    out.blocks[1] = {first = 0, count = #out.operations}
+
+    return out
 end
 
 -- Only scalar uses after a yield whose definitions precede it escape
