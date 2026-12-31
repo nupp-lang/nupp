@@ -245,6 +245,48 @@ graph TD
 ```
 <!-- /task-graph -->
 
+### What the flip left on `require`
+
+The flip converted every file the tool could convert and the pinned compiler could
+build. These stay on `require` until the work named with each is done. None needs a
+new pinned compiler.
+
+- **Load cycles.** An import loads its module when the importing file loads, where a
+  `require` inside a function loaded it at the call. Lifting such a call closes a
+  cycle, and a module in it that copies a value out of another at its top level reads
+  nil. The pairs, with the top-level read: `compiler.cemit.statements` and
+  `compiler.cemit.expressions` (`expressions.expression`); `compiler.vm.graphcalls`
+  and `compiler.vm.graphnative` (`graphnative.nativeContract`); `tools.lsp` with
+  `tools.lsp.semantic` and `tools.lsp.complete`; `tools.lsp.navigate` with
+  `tools.lsp.complete`; `nupp.vm` and `runtime.provider.coregames`
+  (`coregames.spawn`); `compiler.types.relations`, whose late load of
+  `compiler.types.generics` keeps `compiler.types.narrowing` from copying `isA`
+  early. Break each by moving the shared declarations into a module of their own, or
+  by reading through the module where the value is used.
+- **A module named by a keyword.** `compiler/check/init.nupp` loads
+  `nupp.compiler.check.cdef`, and `import` refuses a path segment that is a keyword
+  (NUPP1003). Rename the module, or decide that a path segment may be a keyword.
+- **Loads made for their effect, or only when wanted.** `runtime/provider/corereflection.nupp`
+  loads three compiler modules inside functions because a runtime image may not carry
+  them. `luaio`, `luaos`, `luacoroutine`, `objecthash` and `guestscope` are loaded
+  only to run. Each needs the internal loader the retire phase names, not an import.
+- **Lua files.** `nupp/array/internal/storage.lua` and `nupp/serde/internal/identity.lua`
+  are reached by `require`; the checker follows a folder path only to a Nupp module.
+  They go with `imports-lua-files`.
+- **Generated files.** `runtime/core/scalarkinds.nupp`, `runtime/core/librarytexts.nupp`
+  and `runtime/corecallvalues.nupp` are written by generators in `src/nupp/core` that
+  still write `require`.
+- **Text the compiler copies.** `runtime/provider/corerecord.nupp` is copied into the
+  opening of a loaded module, which accepts function statements only.
+- **A name already taken.** Where a file uses both a module's last name and its
+  parent's for something else, the tool leaves the call. Rename the local.
+- **`@derive` through a required module.** About twenty files under `tools/cli` name
+  their provider through `const terminal = require("io.cli")`; the tool does not
+  rename an annotation's argument.
+- **Tests.** Test files that load an internal module of another package (NUPP2144),
+  the `tests/core` catalog files that use `setmetatable` or `rawget`, and the tests
+  of `require` itself.
+
 ## Tasks
 
 - [ ] `imports-checker` Teach the checker imports (**PHASE**)
