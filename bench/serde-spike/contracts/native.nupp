@@ -72,10 +72,12 @@ assert(dynamic:at(9).kind == "union" and not assert(dynamic:at(9):get("choice"))
 assert(dynamic:at(10):entry(1).key:integer().decimal == "7" and dynamic:at(10):entry(1).value.kind == "null")
 local record Atom is serde.Atom
     @readonly family: table = {}
-    function snapshot(borrows self): serde.Atom
-        return Atom(family = self.family)
-    end
 end
+
+function Atom.snapshot(borrows self): serde.Atom
+    return Atom(family = self.family)
+end
+
 assert(not pcall(native.encodedocument, adapter, serde.document.atom(Atom())))
 
 local key: types.Key<Save> = types.Key()
@@ -110,17 +112,19 @@ assert(
     )
 )
 local record Upgrade is serde.document.Migration
-    function apply(self, version: integer, value: serde.document.Document): serde.document.Document
-        assert(version == 1)
-        return serde.document.object({
-            serde.document.Entry(name = "score", value = assert(value:get("score"))),
-            serde.document.Entry(
-                name = "name",
-                value = serde.document.string(assert(value:get("name")):string() .. " upgraded")
-            )
-        })
-    end
 end
+
+function Upgrade.apply(self, version: integer, value: serde.document.Document): serde.document.Document
+    assert(version == 1)
+    return serde.document.object({
+        serde.document.Entry(name = "score", value = assert(value:get("score"))),
+        serde.document.Entry(
+            name = "name",
+            value = serde.document.string(assert(value:get("name")):string() .. " upgraded")
+        )
+    })
+end
+
 local versionTwo = serde.document.storeregistry()
 versionTwo:register("game", key, binding, 2, Upgrade())
 assert(assert(versionTwo:load(snapshot, "reject"):get(key)).name == "game upgraded")

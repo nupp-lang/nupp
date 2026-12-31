@@ -19,11 +19,13 @@ local interface Assign<S is own.Closeable>
 end
 local record Set<S is own.Closeable, V is own.Copyable> is Assign<S>
     @readonly set: structures.Set<S, V>
-    function apply(self, exclusive state: S, value: unknown): nil
-        -- The paired native recipe validates and constructs precisely V.
-        self.set(state, value as V)
-    end
 end
+
+function Set.apply(self, exclusive state: S, value: unknown): nil
+    -- The paired native recipe validates and constructs precisely V.
+    self.set(state, value as V)
+end
+
 local record Field<T, S is own.Closeable, M is core.Member> is structures.FieldConsumer<T, S, M, boolean>
     @readonly resolver: lowering.Resolver<M>
     @readonly plan: plans.Plan<M>
@@ -31,138 +33,145 @@ local record Field<T, S is own.Closeable, M is core.Member> is structures.FieldC
     @readonly syntax: {any}
     @readonly setters: {Assign<S>}
     @readonly required: boolean
-    function apply<V is own.Copyable>(
-        self,
-        member: M,
-        has: structures.Has<T>,
-        get: structures.Get<T, V>,
-        set: structures.Set<S, V>,
-        adapter: core.Adapter<V, M>,
-        fallback: (function(): V)?
-    ): boolean
-        if self.plan:action(member) ~= "traverse" then
-            return false
-        end
-        local child = self.plan:child(member)
-        if child == nil then
-            return false
-        end
-        local recipe = self.resolver:resolve(adapter, child, self.path .. "[" .. json.encodevalue(member.name) .. "]")
-        if recipe == nil then
-            return false
-        end
-        self.syntax[
-            #self.syntax + 1
-        ] = {
-            name = member.name,
-            wire = assert2(self.plan:wireName(member)),
-            target = recipe.syntax,
-            required = self.required,
-            hasDefault = false
-        }
-        self.setters[#self.setters + 1] = Set<S, V>(set = set)
-
-        return true
-    end
 end
+
+function Field.apply<V is own.Copyable>(
+    self,
+    member: M,
+    has: structures.Has<T>,
+    get: structures.Get<T, V>,
+    set: structures.Set<S, V>,
+    adapter: core.Adapter<V, M>,
+    fallback: (function(): V)?
+): boolean
+    if self.plan:action(member) ~= "traverse" then
+        return false
+    end
+    local child = self.plan:child(member)
+    if child == nil then
+        return false
+    end
+    local recipe = self.resolver:resolve(adapter, child, self.path .. "[" .. json.encodevalue(member.name) .. "]")
+    if recipe == nil then
+        return false
+    end
+    self.syntax[
+        #self.syntax + 1
+    ] = {
+        name = member.name,
+        wire = assert2(self.plan:wireName(member)),
+        target = recipe.syntax,
+        required = self.required,
+        hasDefault = false
+    }
+    self.setters[#self.setters + 1] = Set<S, V>(set = set)
+
+    return true
+end
+
 local record Construct<T, S is own.Closeable>
     @readonly construction: structures.Construction<T, S>
     @readonly setters: {Assign<S>}
-    function apply(self, values: {unknown}): T
-        local state = self.construction:begin()
-        for index, setter in ipairs(self.setters) do
-            local value = values[index]
-            if value ~= nil then
-                setter:apply(state, value)
-            end
-        end
-
-        return self.construction:finish(state)
-    end
 end
+
+function Construct.apply(self, values: {unknown}): T
+    local state = self.construction:begin()
+    for index, setter in ipairs(self.setters) do
+        local value = values[index]
+        if value ~= nil then
+            setter:apply(state, value)
+        end
+    end
+
+    return self.construction:finish(state)
+end
+
 local record Structure<T, M is core.Member> is structures.StructureConsumer<T, M, lowering.Recipe<T>?>
     @readonly resolver: lowering.Resolver<M>
     @readonly plan: plans.Plan<M>
     @readonly path: string
-    function apply<S is own.Closeable>(
-        self,
-        member: M,
-        fields: const{structures.Field<T, S, M>},
-        construction: structures.Construction<T, S>,
-        unknown: core.UnknownConsumer<S>,
-        additional: core.Members<M, T>?
-    ): lowering.Recipe<T>?
-        if additional ~= nil or not structures.rejectsUnknown(unknown) or #fields > 64 then
+end
+
+function Structure.apply<S is own.Closeable>(
+    self,
+    member: M,
+    fields: const{structures.Field<T, S, M>},
+    construction: structures.Construction<T, S>,
+    unknown: core.UnknownConsumer<S>,
+    additional: core.Members<M, T>?
+): lowering.Recipe<T>?
+    if additional ~= nil or not structures.rejectsUnknown(unknown) or #fields > 64 then
+        return nil
+    end
+    local syntax: {any} = {}
+    local setters: {Assign<S>} = {}
+    for _, field in ipairs(fields) do
+        if not field:accept(
+            Field<T, S, M>(
+                resolver = self.resolver,
+                plan = self.plan,
+                path = self.path,
+                syntax = syntax,
+                setters = setters,
+                required = field.required
+            )
+        ) then
             return nil
         end
-        local syntax: {any} = {}
-        local setters: {Assign<S>} = {}
-        for _, field in ipairs(fields) do
-            if not field:accept(
-                Field<T, S, M>(
-                    resolver = self.resolver,
-                    plan = self.plan,
-                    path = self.path,
-                    syntax = syntax,
-                    setters = setters,
-                    required = field.required
-                )
-            ) then
-                return nil
-            end
-        end
-        local constructor = Construct<T, S>(construction = construction, setters = setters)
-        local invoke: function(values: {unknown}): T = function(values: {unknown}): T
-            return constructor:apply(values)
-        end
-
-        return lowering.Recipe<T>(syntax = {
-            kind = "structure",
-            access = "dynamic",
-            fields = syntax,
-            factory = function(values: {unknown}): T
-                local ok, result = pcall(invoke, values)
-                if not ok then
-                    error(errors.wraperror(result, self.path, nil), 0)
-                end
-
-                return result as T
-            end
-        })
     end
+    local constructor = Construct<T, S>(construction = construction, setters = setters)
+    local invoke: function(values: {unknown}): T = function(values: {unknown}): T
+        return constructor:apply(values)
+    end
+
+    return lowering.Recipe<T>(syntax = {
+        kind = "structure",
+        access = "dynamic",
+        fields = syntax,
+        factory = function(values: {unknown}): T
+            local ok, result = pcall(invoke, values)
+            if not ok then
+                error(errors.wraperror(result, self.path, nil), 0)
+            end
+
+            return result as T
+        end
+    })
 end
+
 local record Resolver<M is core.Member> is lowering.Resolver<M>
     @readonly active: {[unknown]: boolean} = {}
     depth: integer = 0
-    function resolve<T>(
-        self,
-        adapter: core.Adapter<T, M>,
-        plan: plans.Plan<M>,
-        path: string,
-        present: boolean?
-    ): lowering.Recipe<T>?
-        if self.active[adapter]
-            or plan.description.nullable and not present and not declarations.transparent(adapter)
-            or self.depth >= 128
-        then
-            return nil
-        end
-        self.active[adapter] = true
-        self.depth += 1
-        local recipe = declarations.nativeRecipe(adapter, plan, self, path, present)
-        if recipe == nil then
-            local scalar = scalars.nativeScalar(adapter)
-            if scalar ~= nil then
-                recipe = lowering.Recipe<T>(syntax = {kind = scalar})
-            elseif structures.canDefer(adapter) then
-                recipe = structures.inspect(adapter, Structure<T, M>(resolver = self, plan = plan, path = path))
-            end
-        end
-        self.active[adapter] = nil
-        self.depth -= 1
+end
 
-        return recipe
+function Resolver.resolve<T>(
+    self,
+    adapter: core.Adapter<T, M>,
+    plan: plans.Plan<M>,
+    path: string,
+    present: boolean?
+): lowering.Recipe<T>?
+    if self.active[adapter]
+        or plan.description.nullable and not present and not declarations.transparent(adapter)
+        or self.depth >= 128
+    then
+        return nil
     end
+    self.active[adapter] = true
+    self.depth += 1
+    local recipe = declarations.nativeRecipe(adapter, plan, self, path, present)
+    if recipe == nil then
+        local scalar = scalars.nativeScalar(adapter)
+        if scalar ~= nil then
+            recipe = lowering.Recipe<T>(syntax = {kind = scalar})
+        elseif structures.canDefer(adapter) then
+            recipe = structures.inspect(adapter, Structure<T, M>(resolver = self, plan = plan, path = path))
+        end
+    end
+    self.active[adapter] = nil
+    self.depth -= 1
+
+    return recipe
 end
 
 export interface Decoder<T>
@@ -177,37 +186,38 @@ local record Native<T> is Decoder<T>
     @readonly schema: any
     @readonly syntax: any
     @readonly invoke: function(schema: any, bytes: string): (any?, string?)
-    function accepts(self, borrows bytes: string): boolean
-        -- Below this bound, token and entry budgets cannot be exceeded. The
-        -- finite recipe's depth is bounded during selection. Larger inputs use
-        -- the visitor before any model operation runs.
-        return #bytes <= 1000000
+end
+
+function Native.accepts(self, borrows bytes: string): boolean
+    -- Below this bound, token and entry budgets cannot be exceeded. The
+    -- finite recipe's depth is bounded during selection. Larger inputs use
+    -- the visitor before any model operation runs.
+    return #bytes <= 1000000
+end
+
+function Native.decode(self, bytes: string): T
+    assert2(self:accepts(bytes), "compiled input exceeds its execution capability")
+    local ok, value, problem = pcall(self.invoke, self.schema, bytes)
+    if not ok then
+        error(diagnostic.explain(self.syntax, bytes, value), 0)
+    end
+    if problem ~= nil then
+        error(diagnostic.explain(self.syntax, bytes, problem), 0)
     end
 
-    function decode(self, bytes: string): T
-        assert2(self:accepts(bytes), "compiled input exceeds its execution capability")
-        local ok, value, problem = pcall(self.invoke, self.schema, bytes)
-        if not ok then
-            error(diagnostic.explain(self.syntax, bytes, value), 0)
-        end
-        if problem ~= nil then
-            error(diagnostic.explain(self.syntax, bytes, problem), 0)
-        end
+    return value as T
+end
 
-        return value as T
+function Native.attempt(self, bytes: string): (T?, boolean)
+    if not self.schema.fallback then
+        return self:decode(bytes), true
+    end
+    local value, problem = self.invoke(self.schema, bytes)
+    if problem ~= nil then
+        return nil, false
     end
 
-    function attempt(self, bytes: string): (T?, boolean)
-        if not self.schema.fallback then
-            return self:decode(bytes), true
-        end
-        local value, problem = self.invoke(self.schema, bytes)
-        if problem ~= nil then
-            return nil, false
-        end
-
-        return value as T, true
-    end
+    return value as T, true
 end
 
 export function select<T, M is core.Member>(

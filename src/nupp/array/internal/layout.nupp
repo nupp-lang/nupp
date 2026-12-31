@@ -69,35 +69,35 @@ export record Layout
 
     --- One entry per stored top-level field, in declaration order.
     @readonly fields: {FieldLayout}
+end
 
-    --- Computes checked segment offsets for `count` rows without allocating storage.
-    --- @raises string when count is not a nonnegative integer or the slab size
-    ---     overflows
-    function forcount(self, count: integer): InstanceLayout
-        if count < 0 or count ~= math.floor(count) then
-            error("nupp: SoA row count must be a nonnegative integer", 2)
-        end
-
-        local segments: {SegmentLayout} = {}
-        local cursor: integer = 0
-        for ordinal, field in ipairs(self.fields) do
-            if count > 0 and count > MAX_EXACT_INTEGER // field.elementsize then
-                error("nupp: SoA field byte size is too large", 2)
-            end
-            local bytecount = (field.elementsize * count) as integer
-            local remainder = cursor % field.alignment
-            if remainder ~= 0 then
-                cursor = (cursor + field.alignment - remainder) as integer
-            end
-            if cursor > MAX_EXACT_INTEGER - bytecount then
-                error("nupp: SoA slab byte size is too large", 2)
-            end
-            segments[ordinal] = SegmentLayout(field = field, offset = cursor, bytecount = bytecount)
-            cursor = (cursor + bytecount) as integer
-        end
-
-        return InstanceLayout(count = count, bytesize = cursor, segments = segments)
+--- Computes checked segment offsets for `count` rows without allocating storage.
+--- @raises string when count is not a nonnegative integer or the slab size
+---     overflows
+function Layout.forcount(self, count: integer): InstanceLayout
+    if count < 0 or count ~= math.floor(count) then
+        error("nupp: SoA row count must be a nonnegative integer", 2)
     end
+
+    local segments: {SegmentLayout} = {}
+    local cursor: integer = 0
+    for ordinal, field in ipairs(self.fields) do
+        if count > 0 and count > MAX_EXACT_INTEGER // field.elementsize then
+            error("nupp: SoA field byte size is too large", 2)
+        end
+        local bytecount = (field.elementsize * count) as integer
+        local remainder = cursor % field.alignment
+        if remainder ~= 0 then
+            cursor = (cursor + field.alignment - remainder) as integer
+        end
+        if cursor > MAX_EXACT_INTEGER - bytecount then
+            error("nupp: SoA slab byte size is too large", 2)
+        end
+        segments[ordinal] = SegmentLayout(field = field, offset = cursor, bytecount = bytecount)
+        cursor = (cursor + bytecount) as integer
+    end
+
+    return InstanceLayout(count = count, bytesize = cursor, segments = segments)
 end
 
 local layoutCache: {[table]: Layout} = metatable.weak("k") as any

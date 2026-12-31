@@ -27,10 +27,10 @@ export record Help
     --- Command path to describe.
     @cli(remainder = true, value = "COMMAND")
     command: {string} = {}
+end
 
-    function run(self): integer
-        return 0
-    end
+function Help.run(self): integer
+    return 0
 end
 
 --- Returns Nupp's top-level commands in help order.

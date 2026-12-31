@@ -287,10 +287,10 @@ local record Reference
     --- Reference chapter to print.
     @cli(positional = "CHAPTER", choices = {"language", "cli", "performance", "all"})
     chapter: string?
+end
 
-    function run(self): integer
-        return run(self)
-    end
+function Reference.run(self): integer
+    return run(self)
 end
 
 function Reference.reportSchema(): any

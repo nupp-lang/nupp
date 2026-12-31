@@ -15,31 +15,32 @@ local record Unknown is core.UnknownReader, own.Closeable
     @readonly value: documents.Document
     used: boolean = false
     expired: boolean = false
-    function close(takes self): nil
-        self.expired = true
+end
+
+function Unknown.close(takes self): nil
+    self.expired = true
+end
+
+function Unknown.live(self): nil
+    assert2(not self.expired and not self.used, "unknown document reader is no longer usable")
+end
+
+function Unknown.skipvalue(exclusive self): nil
+    self:live()
+    self.used = true
+end
+
+function Unknown.capturevalue<D>(exclusive self, adapter: core.DocumentAdapter<D>): D
+    self:live()
+    self.used = true
+    local reader = readers.reader(self.value)
+    local result = adapter:readcontents(reader)
+    local complete, problem = pcall(reader.finish, reader)
+    if not complete then
+        error(publication.discardfailed(adapter, result, problem), 0)
     end
 
-    function live(self): nil
-        assert2(not self.expired and not self.used, "unknown document reader is no longer usable")
-    end
-
-    function skipvalue(exclusive self): nil
-        self:live()
-        self.used = true
-    end
-
-    function capturevalue<D>(exclusive self, adapter: core.DocumentAdapter<D>): D
-        self:live()
-        self.used = true
-        local reader = readers.reader(self.value)
-        local result = adapter:readcontents(reader)
-        local complete, problem = pcall(reader.finish, reader)
-        if not complete then
-            error(publication.discardfailed(adapter, result, problem), 0)
-        end
-
-        return result
-    end
+    return result
 end
 
 local record Input<M is core.Member> is aggregates.Reader<M>, own.Closeable
@@ -48,209 +49,215 @@ local record Input<M is core.Member> is aggregates.Reader<M>, own.Closeable
     @readonly plan: Plan<M>
     used: boolean = false
     expired: boolean = false
-    function close(takes self): nil
-        self.expired = true
+end
+
+function Input.close(takes self): nil
+    self.expired = true
+end
+
+function Input.scoped(self, value: documents.Document, selected: Plan<M>): Input<M>
+    return Input<M>(value = value, plan = selected)
+end
+
+function Input.live(self): nil
+    assert2(not self.expired and not self.used, "document value reader is no longer usable")
+end
+
+function Input.context(self): core.Context?
+    self:live()
+    return self.value:context()
+end
+
+function Input.isnull(self): boolean
+    self:live()
+    return self.value.kind == "null"
+end
+
+function Input.consume(exclusive self, kind: core.Kind): nil
+    self:live()
+    -- Named by its member, so a caller can say which of its values it was.
+    if self.value.kind ~= kind then
+        assert2(
+            false,
+            (
+                "document kind does not match the binding: member %s is %s where %s is read"
+            ):format(self.plan.description.member.name, self.value.kind, kind)
+        )
+    end
+    self.used = true
+end
+
+function Input.readnull(exclusive self, member: M): nil
+    if not (self.plan.description.nullable or self.plan.description.kind == "null") then
+        assert2(false, "binding does not admit null: member " .. self.plan.description.member.name)
+    end
+    self:consume("null")
+end
+
+function Input.readbool(exclusive self, member: M): boolean
+    self:consume("bool")
+    return self.value:bool()
+end
+
+function Input.readinteger(exclusive self, member: M, width: 8 | 16 | 32 | 64, signed: boolean): core.Integer
+    self:consume("integer")
+    return numbers.integer(self.value:integer().decimal, width, signed)
+end
+
+function Input.readfloat(exclusive self, member: M, width: 32 | 64): number
+    self:consume("float")
+    return numbers.float(self.value:float().value, width, true)
+end
+
+function Input.readbiginteger(exclusive self, member: M): string
+    self:consume("biginteger")
+    return self.value:biginteger()
+end
+
+function Input.readdecimal(exclusive self, member: M): core.Decimal
+    self:consume("decimal")
+    return self.value:decimal()
+end
+
+function Input.readnumbertoken(exclusive self, member: M): string
+    self:consume("numbertoken")
+    return self.value:numbertoken()
+end
+
+function Input.readstring(exclusive self, member: M): string
+    self:consume("string")
+    return self.value:string()
+end
+
+function Input.readbytes(exclusive self, member: M): string
+    self:consume("bytes")
+    return self.value:bytes()
+end
+
+function Input.readtimestamp(exclusive self, member: M): core.Timestamp
+    self:consume("timestamp")
+    return self.value:timestamp()
+end
+
+function Input.readatom(exclusive self, member: M): core.Atom
+    self:consume("atom")
+    return self.value:atom()
+end
+
+function Input.readdocument<D>(exclusive self, member: M, adapter: core.DocumentAdapter<D>): D
+    self:consume("document")
+    local contents = self.value:document()
+    local context = self.value:context()
+    if contents:context() == nil and context ~= nil then
+        contents = documents.withcontext(contents, context)
+    end
+    local reader = readers.reader(contents)
+    local result = adapter:readcontents(reader)
+    local complete, problem = pcall(reader.finish, reader)
+    if not complete then
+        error(publication.discardfailed(adapter, result, problem), 0)
     end
 
-    function scoped(self, value: documents.Document, selected: Plan<M>): Input<M>
-        return Input<M>(value = value, plan = selected)
+    return result
+end
+
+function Input.size(self): integer?
+    if self.value.kind == "structure"
+        or self.value.kind == "union"
+        or self.value.kind == "map"
+        or self.value.kind == "list"
+        or self.value.kind == "tuple"
+    then
+        return self.value:size()
     end
 
-    function live(self): nil
-        assert2(not self.expired and not self.used, "document value reader is no longer usable")
+    return nil
+end
+
+function Input.containersize(self): integer?
+    self:live()
+    return self:size()
+end
+
+function Input.slot(self, index: integer): Plan<M>
+    local child = assert2(self.plan.description.children[index], "binding has no container child")
+    return assert2(self.plan.children[child.member])
+end
+
+function Input.child(self, value: documents.Document, child: Plan<M>): Input<M>
+    local context = self.value:context()
+    if value:context() == nil and context ~= nil then
+        value = documents.withcontext(value, context)
     end
 
-    function context(self): core.Context?
-        self:live()
-        return self.value:context()
-    end
+    return Input<M>(value = value, plan = child)
+end
 
-    function isnull(self): boolean
-        self:live()
-        return self.value.kind == "null"
+function Input.object<S>(
+    exclusive self,
+    kind: core.Kind,
+    exclusive state: S,
+    consume: core.MemberConsumer<M, S>,
+    unknown: core.UnknownConsumer<S>
+): nil
+    self:consume(kind)
+    if kind == "union" then
+        assert2(self.value:size() == 1, "union requires exactly one alternative")
     end
-
-    function consume(exclusive self, kind: core.Kind): nil
-        self:live()
-        -- Named by its member, so a caller can say which of its values it was.
-        if self.value.kind ~= kind then
-            assert2(
-                false,
-                (
-                    "document kind does not match the binding: member %s is %s where %s is read"
-                ):format(self.plan.description.member.name, self.value.kind, kind)
-            )
+    for index = 1, self.value:size() do
+        local entry = self.value:field(index)
+        local member = self.plan.names[entry.name]
+        if member ~= nil then
+            local child = self:child(entry.value, assert2(self.plan.children[member]))
+            consume:apply(state, member, child)
+            assert2(child.used, "member callback did not consume its value")
+        else
+            local child = Unknown(value = entry.value)
+            unknown:apply(state, documents.Name(name = entry.name), child)
+            assert2(child.used, "unknown callback did not consume its value")
         end
-        self.used = true
     end
+end
 
-    function readnull(exclusive self, member: M): nil
-        if not (self.plan.description.nullable or self.plan.description.kind == "null") then
-            assert2(false, "binding does not admit null: member " .. self.plan.description.member.name)
-        end
-        self:consume("null")
+function Input.array<S>(
+    exclusive self,
+    kind: core.Kind,
+    size: integer?,
+    exclusive state: S,
+    consume: core.ElementConsumer<M, S>
+): nil
+    self:consume(kind)
+    assert2(size == nil or self.value:size() == size, "wrong tuple size")
+    for index = 1, self.value:size() do
+        local child = self:child(self.value:at(index), self:slot(kind == "tuple" and index or 1))
+        consume:apply(state, index, child)
+        assert2(child.used, "element callback did not consume its value")
     end
+end
 
-    function readbool(exclusive self, member: M): boolean
-        self:consume("bool")
-        return self.value:bool()
-    end
-
-    function readinteger(exclusive self, member: M, width: 8 | 16 | 32 | 64, signed: boolean): core.Integer
-        self:consume("integer")
-        return numbers.integer(self.value:integer().decimal, width, signed)
-    end
-
-    function readfloat(exclusive self, member: M, width: 32 | 64): number
-        self:consume("float")
-        return numbers.float(self.value:float().value, width, true)
-    end
-
-    function readbiginteger(exclusive self, member: M): string
-        self:consume("biginteger")
-        return self.value:biginteger()
-    end
-
-    function readdecimal(exclusive self, member: M): core.Decimal
-        self:consume("decimal")
-        return self.value:decimal()
-    end
-
-    function readnumbertoken(exclusive self, member: M): string
-        self:consume("numbertoken")
-        return self.value:numbertoken()
-    end
-
-    function readstring(exclusive self, member: M): string
-        self:consume("string")
-        return self.value:string()
-    end
-
-    function readbytes(exclusive self, member: M): string
-        self:consume("bytes")
-        return self.value:bytes()
-    end
-
-    function readtimestamp(exclusive self, member: M): core.Timestamp
-        self:consume("timestamp")
-        return self.value:timestamp()
-    end
-
-    function readatom(exclusive self, member: M): core.Atom
-        self:consume("atom")
-        return self.value:atom()
-    end
-
-    function readdocument<D>(exclusive self, member: M, adapter: core.DocumentAdapter<D>): D
-        self:consume("document")
-        local contents = self.value:document()
+function Input.readmap<S>(
+    exclusive self,
+    member: M,
+    exclusive state: S,
+    consume: core.EntryConsumer<M, S>
+): nil
+    self:consume("map")
+    for index = 1, self.value:size() do
+        local entry = self.value:entry(index)
+        local keyDocument, valueDocument = entry.key, entry.value
         local context = self.value:context()
-        if contents:context() == nil and context ~= nil then
-            contents = documents.withcontext(contents, context)
-        end
-        local reader = readers.reader(contents)
-        local result = adapter:readcontents(reader)
-        local complete, problem = pcall(reader.finish, reader)
-        if not complete then
-            error(publication.discardfailed(adapter, result, problem), 0)
-        end
-
-        return result
-    end
-
-    function size(self): integer?
-        if self.value.kind == "structure"
-            or self.value.kind == "union"
-            or self.value.kind == "map"
-            or self.value.kind == "list"
-            or self.value.kind == "tuple"
-        then
-            return self.value:size()
-        end
-
-        return nil
-    end
-
-    function containersize(self): integer?
-        self:live()
-        return self:size()
-    end
-
-    function slot(self, index: integer): Plan<M>
-        local child = assert2(self.plan.description.children[index], "binding has no container child")
-        return assert2(self.plan.children[child.member])
-    end
-
-    function child(self, value: documents.Document, child: Plan<M>): Input<M>
-        local context = self.value:context()
-        if value:context() == nil and context ~= nil then
-            value = documents.withcontext(value, context)
-        end
-
-        return Input<M>(value = value, plan = child)
-    end
-
-    function object<S>(
-        exclusive self,
-        kind: core.Kind,
-        exclusive state: S,
-        consume: core.MemberConsumer<M, S>,
-        unknown: core.UnknownConsumer<S>
-    ): nil
-        self:consume(kind)
-        if kind == "union" then
-            assert2(self.value:size() == 1, "union requires exactly one alternative")
-        end
-        for index = 1, self.value:size() do
-            local entry = self.value:field(index)
-            local member = self.plan.names[entry.name]
-            if member ~= nil then
-                local child = self:child(entry.value, assert2(self.plan.children[member]))
-                consume:apply(state, member, child)
-                assert2(child.used, "member callback did not consume its value")
-            else
-                local child = Unknown(value = entry.value)
-                unknown:apply(state, documents.Name(name = entry.name), child)
-                assert2(child.used, "unknown callback did not consume its value")
+        if context ~= nil then
+            if keyDocument:context() == nil then
+                keyDocument = documents.withcontext(keyDocument, context)
+            end
+            if valueDocument:context() == nil then
+                valueDocument = documents.withcontext(valueDocument, context)
             end
         end
-    end
-
-    function array<S>(
-        exclusive self,
-        kind: core.Kind,
-        size: integer?,
-        exclusive state: S,
-        consume: core.ElementConsumer<M, S>
-    ): nil
-        self:consume(kind)
-        assert2(size == nil or self.value:size() == size, "wrong tuple size")
-        for index = 1, self.value:size() do
-            local child = self:child(self.value:at(index), self:slot(kind == "tuple" and index or 1))
-            consume:apply(state, index, child)
-            assert2(child.used, "element callback did not consume its value")
-        end
-    end
-
-    function readmap<S>(exclusive self, member: M, exclusive state: S, consume: core.EntryConsumer<M, S>): nil
-        self:consume("map")
-        for index = 1, self.value:size() do
-            local entry = self.value:entry(index)
-            local keyDocument, valueDocument = entry.key, entry.value
-            local context = self.value:context()
-            if context ~= nil then
-                if keyDocument:context() == nil then
-                    keyDocument = documents.withcontext(keyDocument, context)
-                end
-                if valueDocument:context() == nil then
-                    valueDocument = documents.withcontext(valueDocument, context)
-                end
-            end
-            local key = self:scoped(keyDocument, self:slot(1))
-            local value = self:scoped(valueDocument, self:slot(2))
-            consume:apply(state, key, value)
-            assert2(key.used and value.used, "entry callback did not consume key and value")
-        end
+        local key = self:scoped(keyDocument, self:slot(1))
+        local value = self:scoped(valueDocument, self:slot(2))
+        consume:apply(state, key, value)
+        assert2(key.used and value.used, "entry callback did not consume key and value")
     end
 end
 
@@ -281,16 +288,18 @@ local record Reconstruction<T, M is core.Member> is Decoder<T>
     @readonly adapter: core.Adapter<T, M>
     @readonly selected: Plan<M>
     @readonly discard: core.Discard<T>
-    function read(self, value: documents.Document): T
-        local reader = input(value, self.selected)
-        local result = self.adapter:read(reader)
-        if not reader.used then
-            error(publication.discardfailed(self.discard, result, "binding did not consume its value"), 0)
-        end
-
-        return result
-    end
 end
+
+function Reconstruction.read(self, value: documents.Document): T
+    local reader = input(value, self.selected)
+    local result = self.adapter:read(reader)
+    if not reader.used then
+        error(publication.discardfailed(self.discard, result, "binding did not consume its value"), 0)
+    end
+
+    return result
+end
+
 export function decoderFor<T, M is core.Member>(
     adapter: core.Adapter<T, M>,
     description: core.Description<M>,
@@ -302,10 +311,12 @@ end
 local record Resolve<T> is core.Consumer<T, nil, nil>
     @readonly binding: core.Binding<T>
     result: Decoder<T>?
-    function apply<M is core.Member>(self, adapter: core.Adapter<T, M>, borrows state: nil): nil
-        self.result = decoderFor(adapter, adapter:describe("read"), self.binding)
-    end
 end
+
+function Resolve.apply<M is core.Member>(self, adapter: core.Adapter<T, M>, borrows state: nil): nil
+    self.result = decoderFor(adapter, adapter:describe("read"), self.binding)
+end
+
 local memo = memos.new("document reconstruction", 256)
 
 --- Empties the [](decoder) cache. Decoders already handed out keep working.

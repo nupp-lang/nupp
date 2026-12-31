@@ -181,18 +181,6 @@ end
 
 -- Private observer registrations and reusable storage for one bus.
 local record State<A>
-    constructor(self)
-        self.byAddress = {} as {[A]: {[integer]: any}}
-        self.count = 0
-        self.depth = 0
-        self.pending = false
-        self.dirty = {}
-        self.detached = {}
-        self.freeLists = {}
-        self.freeMaps = {}
-        self.allocators = {}
-        self.ownedArenas = {}
-    end
 
     @private byAddress: {[A]: {[integer]: any}}
 
@@ -208,16 +196,24 @@ local record State<A>
     @private ownedArenas: {any}
 end
 
+function State.constructor(self)
+    self.byAddress = {} as {[A]: {[integer]: any}}
+    self.count = 0
+    self.depth = 0
+    self.pending = false
+    self.dirty = {}
+    self.detached = {}
+    self.freeLists = {}
+    self.freeMaps = {}
+    self.allocators = {}
+    self.ownedArenas = {}
+end
+
 --- Synchronous event delivery with its own registrations and reusable storage.
 --- @export
 export record MessageBus<A>
-    constructor(self)
-        self.state = State<A>()
-    end
 
     @private state: State<A>
-
-    count: function(borrows self: MessageBus<A>): integer
 
     observe: function<E is Emittable>(
         exclusive self: MessageBus<A>,
@@ -258,17 +254,17 @@ export record MessageBus<A>
         instance: E
     ): nil
 
-    clear: function(exclusive self: MessageBus<A>, borrows address: A): nil
-
-    reset: function(exclusive self: MessageBus<A>): nil
-
     setallocator: function<E is Emittable>(exclusive self: MessageBus<A>, event: Type<E>, allocator: Allocator<E>): nil
+end
+
+function MessageBus.constructor(self)
+    self.state = State<A>()
 end
 
 --- Returns the number of live registrations across every address.
 --- @param self the bus
 --- @return the registration count
-function MessageBus.count<A>(borrows self: MessageBus<A>): integer
+function MessageBus.count(borrows self): integer
     return self.state.count
 end
 
@@ -625,7 +621,7 @@ end
 --- untouched.
 --- @param self the bus
 --- @param address the address to clear
-function MessageBus.clear<A>(exclusive self: MessageBus<A>, borrows address: A): nil
+function MessageBus.clear(exclusive self, borrows address: A): nil
     local observers = self.state as any
     local map = observers.byAddress[address]
     if map == nil then
@@ -644,7 +640,7 @@ end
 --- Allocators are left alone: an arena the caller installed is still theirs,
 --- and the bus's own storage is reused by the next emission.
 --- @param self the bus
-function MessageBus.reset<A>(exclusive self: MessageBus<A>): nil
+function MessageBus.reset(exclusive self): nil
     local observers = self.state as any
     local addresses: {any} = {}
     for address in pairs(observers.byAddress) do

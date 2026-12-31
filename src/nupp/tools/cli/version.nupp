@@ -66,10 +66,10 @@ local record Version
 
     --- Print the JSON Schema of JSON output and exit.
     schema: boolean = false
+end
 
-    function run(self): integer
-        return run(self)
-    end
+function Version.run(self): integer
+    return run(self)
 end
 
 function Version.reportSchema(): any

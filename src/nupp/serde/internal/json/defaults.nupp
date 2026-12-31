@@ -5,14 +5,15 @@ import nupp.serde.internal.document
 
 local declarationPolicy = declaration.policy()
 local record Factory is plan.PolicyFactory
-    function policy<M is value.Member>(self, member: M): plan.Policy<M>
-        local documentPolicy = document.policy(member, false)
-        if documentPolicy ~= nil then
-            return documentPolicy
-        end
+end
 
-        return declarationPolicy:policy<M>(member)
+function Factory.policy<M is value.Member>(self, member: M): plan.Policy<M>
+    local documentPolicy = document.policy(member, false)
+    if documentPolicy ~= nil then
+        return documentPolicy
     end
+
+    return declarationPolicy:policy<M>(member)
 end
 
 --- The policy for declaration bindings and documents, which the module-level

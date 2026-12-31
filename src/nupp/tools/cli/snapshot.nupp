@@ -124,10 +124,10 @@ local record Inspect
     --- Save to read.
     @cli(positional = "FILE")
     file: string
+end
 
-    function run(self): integer
-        return inspect(self.file, self.format == "json")
-    end
+function Inspect.run(self): integer
+    return inspect(self.file, self.format == "json")
 end
 
 function Snapshot.subcommands(): {cli.CommandType}

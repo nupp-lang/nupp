@@ -10,26 +10,59 @@ export interface Writer<M is value.Member> is value.Writer<M>
         emit: value.Members<M, S>
     ): nil
 
-    function writestruct<S>(exclusive self, member: M, borrows source: S, emit: value.Members<M, S>): nil
-        self:aggregate(member, "structure", nil, source, emit)
-    end
+    writestruct: function<S>(exclusive self, member: M, borrows source: S, emit: value.Members<M, S>): nil
 
-    function writeunion<S>(exclusive self, member: M, borrows source: S, emit: value.Members<M, S>): nil
-        self:aggregate(member, "union", 1, source, emit)
-    end
+    writeunion: function<S>(exclusive self, member: M, borrows source: S, emit: value.Members<M, S>): nil
 
-    function writelist<S>(exclusive self, member: M, size: integer?, borrows source: S, emit: value.Members<M, S>): nil
-        self:aggregate(member, "list", size, source, emit)
-    end
+    writelist: function<S>(exclusive self, member: M, size: integer?, borrows source: S, emit: value.Members<M, S>): nil
 
-    function writetuple<S>(exclusive self, member: M, size: integer, borrows source: S, emit: value.Members<M, S>): nil
-        self:aggregate(member, "tuple", size, source, emit)
-    end
+    writetuple: function<S>(exclusive self, member: M, size: integer, borrows source: S, emit: value.Members<M, S>): nil
 
-    function writemap<S>(exclusive self, member: M, size: integer?, borrows source: S, emit: value.Members<M, S>): nil
-        self:aggregate(member, "map", size, source, emit)
-    end
+    writemap: function<S>(exclusive self, member: M, size: integer?, borrows source: S, emit: value.Members<M, S>): nil
 
+end
+
+@default
+function Writer.writestruct<S>(exclusive self, member: M, borrows source: S, emit: value.Members<M, S>): nil
+    self:aggregate(member, "structure", nil, source, emit)
+end
+
+@default
+function Writer.writeunion<S>(exclusive self, member: M, borrows source: S, emit: value.Members<M, S>): nil
+    self:aggregate(member, "union", 1, source, emit)
+end
+
+@default
+function Writer.writelist<S>(
+    exclusive self,
+    member: M,
+    size: integer?,
+    borrows source: S,
+    emit: value.Members<M, S>
+): nil
+    self:aggregate(member, "list", size, source, emit)
+end
+
+@default
+function Writer.writetuple<S>(
+    exclusive self,
+    member: M,
+    size: integer,
+    borrows source: S,
+    emit: value.Members<M, S>
+): nil
+    self:aggregate(member, "tuple", size, source, emit)
+end
+
+@default
+function Writer.writemap<S>(
+    exclusive self,
+    member: M,
+    size: integer?,
+    borrows source: S,
+    emit: value.Members<M, S>
+): nil
+    self:aggregate(member, "map", size, source, emit)
 end
 
 export interface Reader<M is value.Member> is value.Reader<M>
@@ -48,38 +81,68 @@ export interface Reader<M is value.Member> is value.Reader<M>
         consume: value.ElementConsumer<M, S>
     ): nil
 
-    function readstruct<S>(
+    readstruct: function<S>(
         exclusive self,
         member: M,
         exclusive state: S,
         consume: value.MemberConsumer<M, S>,
         unknown: value.UnknownConsumer<S>
     ): nil
-        self:object("structure", state, consume, unknown)
-    end
 
-    function readunion<S>(
+    readunion: function<S>(
         exclusive self,
         member: M,
         exclusive state: S,
         consume: value.MemberConsumer<M, S>,
         unknown: value.UnknownConsumer<S>
     ): nil
-        self:object("union", state, consume, unknown)
-    end
 
-    function readlist<S>(exclusive self, member: M, exclusive state: S, consume: value.ElementConsumer<M, S>): nil
-        self:array("list", nil, state, consume)
-    end
+    readlist: function<S>(exclusive self, member: M, exclusive state: S, consume: value.ElementConsumer<M, S>): nil
 
-    function readtuple<S>(
+    readtuple: function<S>(
         exclusive self,
         member: M,
         size: integer,
         exclusive state: S,
         consume: value.ElementConsumer<M, S>
     ): nil
-        self:array("tuple", size, state, consume)
-    end
 
+end
+
+@default
+function Reader.readstruct<S>(
+    exclusive self,
+    member: M,
+    exclusive state: S,
+    consume: value.MemberConsumer<M, S>,
+    unknown: value.UnknownConsumer<S>
+): nil
+    self:object("structure", state, consume, unknown)
+end
+
+@default
+function Reader.readunion<S>(
+    exclusive self,
+    member: M,
+    exclusive state: S,
+    consume: value.MemberConsumer<M, S>,
+    unknown: value.UnknownConsumer<S>
+): nil
+    self:object("union", state, consume, unknown)
+end
+
+@default
+function Reader.readlist<S>(exclusive self, member: M, exclusive state: S, consume: value.ElementConsumer<M, S>): nil
+    self:array("list", nil, state, consume)
+end
+
+@default
+function Reader.readtuple<S>(
+    exclusive self,
+    member: M,
+    size: integer,
+    exclusive state: S,
+    consume: value.ElementConsumer<M, S>
+): nil
+    self:array("tuple", size, state, consume)
 end

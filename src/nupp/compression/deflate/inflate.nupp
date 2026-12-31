@@ -75,49 +75,38 @@ export record Stream
     @private remaining: integer = 0
     @private distance: integer = 0
     @private extra: integer = 0
-
-    @private take: function(self: Stream, borrows input: span.Span<uint8>, count: integer): integer
-    @private symbol: function(self: Stream, borrows input: span.Span<uint8>, tree: huffman.Tree): integer
-    @private setup: function(self: Stream, borrows input: span.Span<uint8>): integer
-    @private payload: function(
-        self: Stream,
-        borrows input: span.Span<uint8>,
-        exclusive output: span.ByteWriteSpan
-    ): integer
-    @private endBlock: function(self: Stream): nil
-    @private emit: function(self: Stream, exclusive output: span.ByteWriteSpan, byte: integer): nil
-
-    function read(
-        self,
-        borrows input: span.Span<uint8>,
-        first: integer,
-        exclusive output: span.ByteWriteSpan,
-        target: integer
-    ): (integer, integer, integer, string?)
-        self.inputAt, self.outputAt = first, target
-        while self.phase ~= "done" and self.outputAt <= #output do
-            local status = switch self.phase do
-                case "block", "storedHeader", "dynamicHeader", "codeLengths", "lengths", "repeat" -> self:setup(input)
-                else -> self:payload(input, output)
-            end
-            if status == INVALID_CODE then
-                return self.inputAt, self.outputAt, 0, CORRUPT
-            elseif status == NEED_INPUT then
-                break
-            end
-        end
-        local status: integer = contracts.needinput
-        if self.phase == "done" then
-            status = contracts.finished
-        elseif self.outputAt > #output then
-            status = contracts.needoutput
-        end
-
-        return self.inputAt, self.outputAt, status
-    end
 end
 
-function Stream.take(self: Stream, borrows input: span.Span<uint8>, count: integer): integer
+function Stream.read(
+    self,
+    borrows input: span.Span<uint8>,
+    first: integer,
+    exclusive output: span.ByteWriteSpan,
+    target: integer
+): (integer, integer, integer, string?)
+    self.inputAt, self.outputAt = first, target
+    while self.phase ~= "done" and self.outputAt <= #output do
+        local status = switch self.phase do
+            case "block", "storedHeader", "dynamicHeader", "codeLengths", "lengths", "repeat" -> self:setup(input)
+            else -> self:payload(input, output)
+        end
+        if status == INVALID_CODE then
+            return self.inputAt, self.outputAt, 0, CORRUPT
+        elseif status == NEED_INPUT then
+            break
+        end
+    end
+    local status: integer = contracts.needinput
+    if self.phase == "done" then
+        status = contracts.finished
+    elseif self.outputAt > #output then
+        status = contracts.needoutput
+    end
+
+    return self.inputAt, self.outputAt, status
+end
+
+function Stream.take(self, borrows input: span.Span<uint8>, count: integer): integer
     while self.bits < count do
         if self.inputAt > #input then
             return NEED_INPUT
@@ -133,7 +122,7 @@ function Stream.take(self: Stream, borrows input: span.Span<uint8>, count: integ
     return value
 end
 
-function Stream.symbol(self: Stream, borrows input: span.Span<uint8>, tree: huffman.Tree): integer
+function Stream.symbol(self, borrows input: span.Span<uint8>, tree: huffman.Tree): integer
     while self.depth < tree.width do
         local bit = self:take(input, 1)
         if bit == NEED_INPUT then
@@ -151,11 +140,11 @@ function Stream.symbol(self: Stream, borrows input: span.Span<uint8>, tree: huff
     return INVALID_CODE
 end
 
-function Stream.endBlock(self: Stream): nil
+function Stream.endBlock(self): nil
     self.phase = self.final and "done" or "block"
 end
 
-function Stream.emit(self: Stream, exclusive output: span.ByteWriteSpan, byte: integer): nil
+function Stream.emit(self, exclusive output: span.ByteWriteSpan, byte: integer): nil
     output[self.outputAt] = byte
     self.outputAt = self.outputAt + 1
     self.history[self.position + 1] = byte
@@ -165,7 +154,7 @@ function Stream.emit(self: Stream, exclusive output: span.ByteWriteSpan, byte: i
     end
 end
 
-function Stream.setup(self: Stream, borrows input: span.Span<uint8>): integer
+function Stream.setup(self, borrows input: span.Span<uint8>): integer
     return switch self.phase do
         case "block" -> do
             local header = self:take(input, 3)
@@ -294,7 +283,7 @@ function Stream.setup(self: Stream, borrows input: span.Span<uint8>): integer
     end
 end
 
-function Stream.payload(self: Stream, borrows input: span.Span<uint8>, exclusive output: span.ByteWriteSpan): integer
+function Stream.payload(self, borrows input: span.Span<uint8>, exclusive output: span.ByteWriteSpan): integer
     return switch self.phase do
         case "stored" -> do
             while self.remaining > 0 and self.outputAt <= #output do

@@ -174,64 +174,65 @@ local record Write<T, M is core.Member> is WriteOperation<T>
     @readonly factory: plans.PolicyFactory
     @readonly operation: extensions.Operation<T, M>
     @readonly cache: extensions.Scope
-    -- The value's bytes from its selected encoding in one pass, or nil when it
-    -- has none or the pass fails. A failure is reported by the checked path.
-    function bytes(self, borrows value: T): string?
-        local encoding = self.operation.encoding
-        if encoding == nil then
-            return nil
-        end
-        local out = lowering.out()
-        if not pcall(encoding.emit, encoding, value, out, encoding.dynamic and lowering.Budget() or nil) then
-            return nil
-        end
+end
 
-        return out:text()
+-- The value's bytes from its selected encoding in one pass, or nil when it
+-- has none or the pass fails. A failure is reported by the checked path.
+function Write.bytes(self, borrows value: T): string?
+    local encoding = self.operation.encoding
+    if encoding == nil then
+        return nil
+    end
+    local out = lowering.out()
+    if not pcall(encoding.emit, encoding, value, out, encoding.dynamic and lowering.Budget() or nil) then
+        return nil
     end
 
-    function writeValue(self, borrows value: T, exclusive sink: json.Writer): nil
-        local operation = self.operation
-        local encoding = operation.encoding
-        local bytes = self:bytes(value)
-        if bytes ~= nil then
-            sink:write(json.fragment(bytes))
-            return
-        end
-        if encoding ~= nil then
-            local ok, problem = pcall(
-                encoding.write,
-                encoding,
-                value,
-                sink,
-                encoding.dynamic and lowering.Budget() or nil
-            )
-            if not ok then
-                sink:abort()
-                error(errors.wraperror(problem, "$", nil), 0)
-            end
-            return
-        end
-        local writer = writers.output(sink, self.factory, operation.policy, operation.plan, self.cache)
-        writer:emit(self.adapter, value)
-        writer:close()
-    end
+    return out:text()
+end
 
-    function append(self, borrows value: T, exclusive buffer: Buffer): nil
-        local sink = json.newWriter(buffer)
-        self:writeValue(value, sink)
-        sink:close()
+function Write.writeValue(self, borrows value: T, exclusive sink: json.Writer): nil
+    local operation = self.operation
+    local encoding = operation.encoding
+    local bytes = self:bytes(value)
+    if bytes ~= nil then
+        sink:write(json.fragment(bytes))
+        return
     end
-
-    function encode(self, borrows value: T): string
-        local bytes = self:bytes(value)
-        if bytes ~= nil then
-            return bytes
+    if encoding ~= nil then
+        local ok, problem = pcall(
+            encoding.write,
+            encoding,
+            value,
+            sink,
+            encoding.dynamic and lowering.Budget() or nil
+        )
+        if not ok then
+            sink:abort()
+            error(errors.wraperror(problem, "$", nil), 0)
         end
-        local buffer = require("nupp.io.internal.bytes").newBuffer()
-        self:append(value, buffer)
-
-        return buffer:tostring()
+        return
     end
+    local writer = writers.output(sink, self.factory, operation.policy, operation.plan, self.cache)
+    writer:emit(self.adapter, value)
+    writer:close()
+end
+
+function Write.append(self, borrows value: T, exclusive buffer: Buffer): nil
+    local sink = json.newWriter(buffer)
+    self:writeValue(value, sink)
+    sink:close()
+end
+
+function Write.encode(self, borrows value: T): string
+    local bytes = self:bytes(value)
+    if bytes ~= nil then
+        return bytes
+    end
+    local buffer = require("nupp.io.internal.bytes").newBuffer()
+    self:append(value, buffer)
+
+    return buffer:tostring()
 end
 
 -- Writes a value straight into a caller's byte buffer in the writer's batches.
@@ -245,14 +246,15 @@ local record SelectWrite<T> is core.Consumer<T, nil, nil>
     @readonly factory: plans.PolicyFactory
     @readonly cache: extensions.Scope
     result: WriteOperation<T>?
-    function apply<M is core.Member>(self, adapter: core.Adapter<T, M>, borrows state: nil): nil
-        self.result = Write<T, M>(
-            adapter = adapter,
-            factory = self.factory,
-            operation = self.cache:resolve(adapter, "write"),
-            cache = self.cache
-        )
-    end
+end
+
+function SelectWrite.apply<M is core.Member>(self, adapter: core.Adapter<T, M>, borrows state: nil): nil
+    self.result = Write<T, M>(
+        adapter = adapter,
+        factory = self.factory,
+        operation = self.cache:resolve(adapter, "write"),
+        cache = self.cache
+    )
 end
 
 local interface ReadOperation<T>
@@ -264,46 +266,49 @@ local record Read<T, M is core.Member> is ReadOperation<T>
     @readonly adapter: core.Adapter<T, M>
     @readonly factory: plans.PolicyFactory
     @readonly operation: extensions.Operation<T, M>
-    function read(self, bytes: string, context: core.Context?): T
-        local operation = self.operation
-        local native = self.native
-        if native ~= nil and native:accepts(bytes) then
-            local value, decoded = native:attempt(bytes)
-            if decoded then
-                return value as T
-            end
-        end
-        local cursor = syntax.reader(bytes:sub(1))
-        local source = contexts.contextbuilder(identity, self.factory as table, context):freeze()
-        local reader = readers.input(cursor, operation.policy, operation.plan, source)
-        local ok, result = pcall(self.adapter.read, self.adapter, reader)
-        reader:expire()
-        if not ok then
-            error(errors.wraperror(result, cursor:path(), cursor:offset()), 0)
-        end
-        local complete, problem = pcall(cursor.finish, cursor)
-        if not complete then
-            error(publication.discardfailed(self.binding, result as T, problem), 0)
-        end
-
-        return result as T
-    end
 end
+
+function Read.read(self, bytes: string, context: core.Context?): T
+    local operation = self.operation
+    local native = self.native
+    if native ~= nil and native:accepts(bytes) then
+        local value, decoded = native:attempt(bytes)
+        if decoded then
+            return value as T
+        end
+    end
+    local cursor = syntax.reader(bytes:sub(1))
+    local source = contexts.contextbuilder(identity, self.factory as table, context):freeze()
+    local reader = readers.input(cursor, operation.policy, operation.plan, source)
+    local ok, result = pcall(self.adapter.read, self.adapter, reader)
+    reader:expire()
+    if not ok then
+        error(errors.wraperror(result, cursor:path(), cursor:offset()), 0)
+    end
+    local complete, problem = pcall(cursor.finish, cursor)
+    if not complete then
+        error(publication.discardfailed(self.binding, result as T, problem), 0)
+    end
+
+    return result as T
+end
+
 local record SelectRead<T> is core.Consumer<T, nil, nil>
     @readonly binding: core.Binding<T>
     @readonly factory: plans.PolicyFactory
     @readonly cache: extensions.Scope
     result: ReadOperation<T>?
-    function apply<M is core.Member>(self, adapter: core.Adapter<T, M>, borrows state: nil): nil
-        local operation = self.cache:resolve(adapter, "read")
-        self.result = Read<T, M>(
-            binding = self.binding,
-            native = self.binding is core.Bound<any, any> and operation.native or nil,
-            adapter = adapter,
-            factory = self.factory,
-            operation = operation
-        )
-    end
+end
+
+function SelectRead.apply<M is core.Member>(self, adapter: core.Adapter<T, M>, borrows state: nil): nil
+    local operation = self.cache:resolve(adapter, "read")
+    self.result = Read<T, M>(
+        binding = self.binding,
+        native = self.binding is core.Bound<any, any> and operation.native or nil,
+        adapter = adapter,
+        factory = self.factory,
+        operation = operation
+    )
 end
 
 local function decodeContents<D>(
@@ -374,83 +379,83 @@ local record Cached is Codec
     lastReadBinding: unknown = nil
     lastRead: unknown = nil
     lastWrite: unknown = nil
+end
 
-    function observeBinding(self, binding: unknown): nil
-        if self.lastReadBinding ~= binding then
-            self.lastReadBinding, self.lastRead, self.lastWrite = binding, nil, nil
-        end
+function Cached.observeBinding(self, binding: unknown): nil
+    if self.lastReadBinding ~= binding then
+        self.lastReadBinding, self.lastRead, self.lastWrite = binding, nil, nil
+    end
+end
+
+function Cached.reading<T>(self, binding: core.Binding<T>): ReadOperation<T>
+    self:observeBinding(binding)
+    local selected: ReadOperation<T>
+    if self.lastRead ~= nil then
+        -- Binding identity fixes T; execution captures neither input nor
+        -- call context. A different binding drops this one-entry cache.
+        selected = self.lastRead as ReadOperation<T>
+    else
+        local consumer = SelectRead<T>(binding = binding, factory = self.factory, cache = self.cache)
+        binding:accept(consumer, nil)
+        selected = assert(consumer.result, "binding did not supply its adapter")
+        self.lastReadBinding, self.lastRead = binding, selected
     end
 
-    function reading<T>(self, binding: core.Binding<T>): ReadOperation<T>
-        self:observeBinding(binding)
-        local selected: ReadOperation<T>
-        if self.lastRead ~= nil then
-            -- Binding identity fixes T; execution captures neither input nor
-            -- call context. A different binding drops this one-entry cache.
-            selected = self.lastRead as ReadOperation<T>
-        else
-            local consumer = SelectRead<T>(binding = binding, factory = self.factory, cache = self.cache)
-            binding:accept(consumer, nil)
-            selected = assert(consumer.result, "binding did not supply its adapter")
-            self.lastReadBinding, self.lastRead = binding, selected
-        end
+    return selected
+end
 
-        return selected
+function Cached.writing<T>(self, binding: core.Binding<T>): WriteOperation<T>
+    self:observeBinding(binding)
+    if self.lastWrite == nil then
+        local consumer = SelectWrite<T>(factory = self.factory, cache = self.cache)
+        binding:accept(consumer, nil)
+        self.lastWrite = assert(consumer.result, "binding did not supply its adapter")
     end
 
-    function writing<T>(self, binding: core.Binding<T>): WriteOperation<T>
-        self:observeBinding(binding)
-        if self.lastWrite == nil then
-            local consumer = SelectWrite<T>(factory = self.factory, cache = self.cache)
-            binding:accept(consumer, nil)
-            self.lastWrite = assert(consumer.result, "binding did not supply its adapter")
-        end
+    return self.lastWrite as WriteOperation<T>
+end
 
-        return self.lastWrite as WriteOperation<T>
-    end
+function Cached.encodedocument<D>(self, adapter: core.DocumentAdapter<D>, borrows value: D): string
+    return self:encode(adapter:contents(), value)
+end
 
-    function encodedocument<D>(self, adapter: core.DocumentAdapter<D>, borrows value: D): string
-        return self:encode(adapter:contents(), value)
-    end
+function Cached.decodedocument<D>(self, adapter: core.DocumentAdapter<D>, bytes: string, context: core.Context?): D
+    return decodeContents(adapter, bytes, self.factory, context)
+end
 
-    function decodedocument<D>(self, adapter: core.DocumentAdapter<D>, bytes: string, context: core.Context?): D
-        return decodeContents(adapter, bytes, self.factory, context)
-    end
+function Cached.writevalue<T>(self, binding: core.Binding<T>, borrows value: T, exclusive sink: json.Writer): nil
+    self:writing(binding):writeValue(value, sink)
+end
 
-    function writevalue<T>(self, binding: core.Binding<T>, borrows value: T, exclusive sink: json.Writer): nil
-        self:writing(binding):writeValue(value, sink)
-    end
+function Cached.encode<T>(self, binding: core.Binding<T>, borrows value: T): string
+    return self:writing(binding):encode(value)
+end
 
-    function encode<T>(self, binding: core.Binding<T>, borrows value: T): string
-        return self:writing(binding):encode(value)
+function Cached.encodeinto<T>(self, binding: core.Binding<T>, borrows value: T, exclusive buffer: byteapi.Buffer): nil
+    const mark = buffer:len()
+    const ok, problem = pcall(appendTo, self:writing(binding), value, buffer)
+    if not ok then
+        -- Batches may already have landed; cut back to what the buffer held.
+        buffer:resize(mark)
+        error(problem, 0)
     end
+end
 
-    function encodeinto<T>(self, binding: core.Binding<T>, borrows value: T, exclusive buffer: byteapi.Buffer): nil
-        const mark = buffer:len()
-        const ok, problem = pcall(appendTo, self:writing(binding), value, buffer)
-        if not ok then
-            -- Batches may already have landed; cut back to what the buffer held.
-            buffer:resize(mark)
-            error(problem, 0)
-        end
-    end
+function Cached.decode<T>(self, binding: core.Binding<T>, bytes: string, context: core.Context?): T
+    return self:reading(binding):read(bytes, context)
+end
 
-    function decode<T>(self, binding: core.Binding<T>, bytes: string, context: core.Context?): T
-        return self:reading(binding):read(bytes, context)
-    end
+function Cached.decodebuffer<T>(self, binding: core.Binding<T>, exclusive input: byteapi.Buffer, context: core.Context?): T
+    return self:reading(binding):read(input:tostring(), context)
+end
 
-    function decodebuffer<T>(self, binding: core.Binding<T>, exclusive input: byteapi.Buffer, context: core.Context?): T
-        return self:reading(binding):read(input:tostring(), context)
-    end
+function Cached.clear(self): nil
+    self.cache:clear()
+    self.lastReadBinding, self.lastRead, self.lastWrite = nil, nil, nil
+end
 
-    function clear(self): nil
-        self.cache:clear()
-        self.lastReadBinding, self.lastRead, self.lastWrite = nil, nil, nil
-    end
-
-    function cachedbindings(self): integer
-        return self.cache:size()
-    end
+function Cached.cachedbindings(self): integer
+    return self.cache:size()
 end
 
 --- Returns the policy JSON applies inside a document-valued member, or nil when
@@ -626,7 +631,10 @@ export interface Writer is json.Writer
     --- @param out the output storage borrowed until the writer closes
     --- @param nullvalue the value to encode as JSON null
     --- @return the incremental JSON writer
-    function of(exclusive out: byteapi.Buffer, nullvalue: any?): affine(Writer) borrows (out)
-        return json.newBufferWriter(out, nullvalue)
-    end
+    of: function(exclusive out: internal.bytes.Buffer, nullvalue: any?): affine(Writer) borrows (out)
+end
+
+@default
+function Writer.of(exclusive out: byteapi.Buffer, nullvalue: any?): affine(Writer) borrows (out)
+    return json.newBufferWriter(out, nullvalue)
 end

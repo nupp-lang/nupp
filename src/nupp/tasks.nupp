@@ -262,9 +262,6 @@ record tasks.Scope is own.Closeable
     --- what callers use, and a record needs somewhere to keep this.
     _state: any
 
-    --- Copies the active descendants and admission waits in this scope.
-    inspect: function(borrows self: tasks.Scope): inspection.ScopeSnapshot
-
     --- Starts a child under this scope: `scope:spawn(arguments..., f)`, or
     --- `scope:spawn(name, f)` to name one that takes no arguments.
     ---
@@ -638,15 +635,15 @@ local record Failure
     primary: any
     suppressed: {any}
     suppressedCount: integer
+end
 
-    function __tostring(self): string
-        local text = tostring(self.primary)
-        for index = 1, self.suppressedCount do
-            text = text .. "\ncleanup: " .. tostring(self.suppressed[index])
-        end
-
-        return text
+function Failure.__tostring(self): string
+    local text = tostring(self.primary)
+    for index = 1, self.suppressedCount do
+        text = text .. "\ncleanup: " .. tostring(self.suppressed[index])
     end
+
+    return text
 end
 
 --- Keeps secondary failures beside the primary failure.
@@ -1163,7 +1160,7 @@ local function describeScope(owner: ScopeState, snapshot: inspection.ScopeSnapsh
     end
 end
 
-function tasks.Scope.inspect(borrows self: tasks.Scope): inspection.ScopeSnapshot
+function tasks.Scope.inspect(borrows self): inspection.ScopeSnapshot
     const owner = self._state as ScopeState
     const snapshot: inspection.ScopeSnapshot = {
         id = inspection.identify(owner),

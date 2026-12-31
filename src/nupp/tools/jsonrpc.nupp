@@ -54,19 +54,19 @@ end
 --- The requests a client has called off.
 export record Cancellations
     ids: {[any]: boolean} = {}
+end
 
-    --- Notes that request `id` is called off. An id that names none is ignored.
-    function cancel(self, id: any): nil
-        if id ~= nil and id ~= json.NULL then
-            self.ids[id] = true
-        end
+--- Notes that request `id` is called off. An id that names none is ignored.
+function Cancellations.cancel(self, id: any): nil
+    if id ~= nil and id ~= json.NULL then
+        self.ids[id] = true
     end
+end
 
-    function isCancelled(self, id: any): boolean
-        return self.ids[id] == true
-    end
+function Cancellations.isCancelled(self, id: any): boolean
+    return self.ids[id] == true
+end
 
-    function clear(self, id: any): nil
-        self.ids[id] = nil
-    end
+function Cancellations.clear(self, id: any): nil
+    self.ids[id] = nil
 end

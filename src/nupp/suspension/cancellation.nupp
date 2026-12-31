@@ -20,14 +20,14 @@ identity is transferred between states.
 local record TaskCancellation
     @readonly operation: string
     @readonly reason: string?
+end
 
-    function __tostring(self): string
-        if self.reason ~= nil then
-            return ("nupp: %s was cancelled: %s"):format(self.operation, self.reason)
-        end
-
-        return ("nupp: %s was cancelled"):format(self.operation)
+function TaskCancellation.__tostring(self): string
+    if self.reason ~= nil then
+        return ("nupp: %s was cancelled: %s"):format(self.operation, self.reason)
     end
+
+    return ("nupp: %s was cancelled"):format(self.operation)
 end
 
 local function taskCancellation(operation: string, reason: string?): any

@@ -371,10 +371,10 @@ local record Bench
 
     --- Print the JSON Schema of JSON output and exit.
     schema: boolean = false
+end
 
-    function run(self): integer
-        return run(self)
-    end
+function Bench.run(self): integer
+    return run(self)
 end
 
 function Bench.reportSchema(): any

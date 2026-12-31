@@ -35,10 +35,12 @@ local customFamily: table = {}
 local record CustomText is core.Atom
     @readonly family: table
     @readonly text: string
-    function snapshot(borrows self: CustomText): core.Atom
-        return CustomText(family = customFamily, text = self.text:sub(1))
-    end
 end
+
+function CustomText.snapshot(borrows self): core.Atom
+    return CustomText(family = customFamily, text = self.text:sub(1))
+end
+
 local record CustomDescription<M is core.Member> is core.Description<M>
     @readonly kind: core.Kind = "atom"
     @readonly member: M
@@ -50,19 +52,20 @@ local record CustomDescription<M is core.Member> is core.Description<M>
 end
 local record Custom<M is core.Member> is core.Adapter<unknown, M>
     @readonly description: CustomDescription<M>
-    function describe(self, direction: core.Direction): core.Description<M>
-        assert2(direction == "write", "a Debug view cannot decode values")
-        return self.description
-    end
+end
 
-    function write(self, borrows value: unknown, exclusive writer: core.Writer<M>): nil
-        local printable = value as types.Debug
-        writer:writeatom(self.description.member, CustomText(family = customFamily, text = printable:debug()))
-    end
+function Custom.describe(self, direction: core.Direction): core.Description<M>
+    assert2(direction == "write", "a Debug view cannot decode values")
+    return self.description
+end
 
-    function read(self, exclusive reader: core.Reader<M>): unknown
-        error("a Debug view cannot decode values", 2)
-    end
+function Custom.write(self, borrows value: unknown, exclusive writer: core.Writer<M>): nil
+    local printable = value as types.Debug
+    writer:writeatom(self.description.member, CustomText(family = customFamily, text = printable:debug()))
+end
+
+function Custom.read(self, exclusive reader: core.Reader<M>): unknown
+    error("a Debug view cannot decode values", 2)
 end
 
 local function customDebug(info: types.reflect.Info, index: integer, seen: {[integer]: boolean}): boolean
@@ -105,18 +108,20 @@ local function customDebug(info: types.reflect.Info, index: integer, seen: {[int
 end
 
 local record View is declarations.FieldView
-    function resolve<M is core.Member>(
-        self,
-        info: types.reflect.Info,
-        index: integer,
-        member: M
-    ): core.Adapter<unknown, M>?
-        if customDebug(info, index, {}) then
-            return Custom<M>(description = CustomDescription<M>(member = member))
-        end
-        return nil
-    end
 end
+
+function View.resolve<M is core.Member>(
+    self,
+    info: types.reflect.Info,
+    index: integer,
+    member: M
+): core.Adapter<unknown, M>?
+    if customDebug(info, index, {}) then
+        return Custom<M>(description = CustomDescription<M>(member = member))
+    end
+    return nil
+end
+
 local bindingKey: table = {}
 
 --- Builds the binding Debug renders a declaration through.
@@ -191,21 +196,23 @@ end
 
 local record Cache
     @readonly memo: memos.Memo
-    function clear(self): nil
-        self.memo:clear()
-    end
-
-    function resolve<T, M is core.Member>(self, adapter: core.Adapter<T, M>): Plan<M>
-        local found, cached = self.memo:find(adapter, "write")
-        if found then
-            return cached as Plan<M>
-        end
-        local slot = self.memo:start(adapter, "write")
-        local ok, result = pcall(planFor, adapter)
-
-        return self.memo:finish(slot, ok, result) as Plan<M>
-    end
 end
+
+function Cache.clear(self): nil
+    self.memo:clear()
+end
+
+function Cache.resolve<T, M is core.Member>(self, adapter: core.Adapter<T, M>): Plan<M>
+    local found, cached = self.memo:find(adapter, "write")
+    if found then
+        return cached as Plan<M>
+    end
+    local slot = self.memo:start(adapter, "write")
+    local ok, result = pcall(planFor, adapter)
+
+    return self.memo:finish(slot, ok, result) as Plan<M>
+end
+
 local record State
     @readonly cache: Cache
     @readonly parts: {string} = {}
@@ -235,217 +242,218 @@ local record Output<M is core.Member> is core.Writer<M>
     @readonly frames: {Frame<M>} = {}
     rootWritten: boolean = false
     closed: boolean = false
-    function live(self): nil
-        assert2(not self.closed, "debug writer has expired")
+end
+
+function Output.live(self): nil
+    assert2(not self.closed, "debug writer has expired")
+end
+
+function Output.add(self, value: string): nil
+    self.state.parts[#self.state.parts + 1] = value
+end
+
+function Output.selected(self, member: M): Plan<M>
+    self:live()
+    local frame = self.frames[#self.frames]
+    if frame == nil then
+        return self.root
     end
 
-    function add(self, value: string): nil
-        self.state.parts[#self.state.parts + 1] = value
-    end
+    return frame.plan.children[member] or frame.plan
+end
 
-    function selected(self, member: M): Plan<M>
-        self:live()
-        local frame = self.frames[#self.frames]
-        if frame == nil then
-            return self.root
-        end
-
-        return frame.plan.children[member] or frame.plan
-    end
-
-    function position(exclusive self, member: M): nil
-        self:live()
-        local frame = self.frames[#self.frames]
-        if frame == nil then
-            assert2(not self.rootWritten, "debug root was written twice")
-            self.rootWritten = true
-        elseif frame.kind == "map" then
-            assert2(frame.entry, "debug map value outside entry")
-        else
-            if frame.count > 0 then
-                self:add(", ")
-            end
-            frame.count += 1
-            if frame.kind == "structure" or frame.kind == "union" then
-                self:add(member.name .. " = ")
-            end
-        end
-    end
-
-    function token(exclusive self, member: M, value: string): nil
-        self:position(member)
-        self:add(value)
-    end
-
-    function include(exclusive self, member: M): boolean
-        self:live()
-        local frame = self.frames[#self.frames]
-        local selected = frame ~= nil and frame.plan.actions[member] or "traverse"
-        if selected == "skip" then
-            return false
-        elseif selected == "redact" then
-            self:token(member, "<redacted>");
-            return false
-        else
-            return true
-        end
-    end
-
-    function writenull(exclusive self, member: M): nil
-        self:token(member, "nil")
-    end
-
-    function writebool(exclusive self, member: M, value: boolean): nil
-        self:token(member, value and "true" or "false")
-    end
-
-    function writeinteger(exclusive self, member: M, borrows value: core.Integer): nil
-        self:token(member, value.decimal .. (value.width == 64 and (value.signed and "LL" or "ULL") or ""))
-    end
-
-    function writefloat(exclusive self, member: M, value: number, width: 32 | 64): nil
-        self:token(member, tostring(value))
-    end
-
-    function writenumbertoken(exclusive self, member: M, value: string): nil
-        self:token(member, value)
-    end
-
-    function writestring(exclusive self, member: M, value: string): nil
-        self:token(member, ("%q"):format(value))
-    end
-
-    function writebytes(exclusive self, member: M, value: string): nil
-        self:token(member, "bytes(" .. #value .. ")")
-    end
-
-    function writebiginteger(exclusive self, member: M, value: string): nil
-        self:token(member, value)
-    end
-
-    function writedecimal(exclusive self, member: M, borrows value: core.Decimal): nil
-        self:token(member, value.coefficient .. "e" .. value.exponent)
-    end
-
-    function writetimestamp(exclusive self, member: M, borrows value: core.Timestamp): nil
-        self:token(member, "timestamp(" .. value.seconds .. ", " .. value.nanos .. ")")
-    end
-
-    function writeatom<A is core.Atom>(exclusive self, member: M, borrows value: A): nil
-        if value.family == customFamily then
-            self:token(member, (value as CustomText).text:sub(1))
-        else
-            self:token(member, "<atom>")
-        end
-    end
-
-    function writedocument<D>(exclusive self, member: M, borrows value: D, adapter: core.DocumentAdapter<D>): nil
-        self:position(member)
-        contents(adapter, value, self.state, self.depth + #self.frames + 1)
-    end
-
-    function aggregate<S>(exclusive self, member: M, kind: core.Kind, borrows source: S, emit: core.Members<M, S>): nil
-        self:live()
-        assert2(self.depth + #self.frames < 128, "debug nesting limit exceeded")
-        self:position(member)
-        local id = identity(source)
-        if id ~= nil and self.state.active[id] then
-            self:add("<cycle>");
-            return
-        end
-        if id ~= nil then
-            self.state.active[id] = true
-        end
-        local label = kind == "structure" and declarations.label(member) or nil
-        self:add(label ~= nil and label .. " { " or "{")
-        local frame = Frame<M>(plan = self:selected(member), kind = kind)
-        self.frames[#self.frames + 1] = frame
-        emit:apply(source, self)
-        if kind == "map" then
-            table.sort(frame.entries, compareEntries)
-            for index, entry in ipairs(frame.entries) do
-                if index > 1 then
-                    self:add(", ")
-                end
-                for _, part in ipairs(entry.parts) do
-                    self:add(part)
-                end
-            end
-        end
-        self.frames[#self.frames] = nil
-        self:add(label ~= nil and " }" or "}")
-        if id ~= nil then
-            self.state.active[id] = nil
-        end
-    end
-
-    function writestruct<S>(exclusive self, member: M, borrows source: S, emit: core.Members<M, S>): nil
-        self:aggregate(member, "structure", source, emit)
-    end
-
-    function writeunion<S>(exclusive self, member: M, borrows source: S, emit: core.Members<M, S>): nil
-        self:aggregate(member, "union", source, emit)
-    end
-
-    function writelist<S>(exclusive self, member: M, size: integer?, borrows source: S, emit: core.Members<M, S>): nil
-        self:aggregate(member, "list", source, emit)
-    end
-
-    function writetuple<S>(exclusive self, member: M, size: integer, borrows source: S, emit: core.Members<M, S>): nil
-        self:aggregate(member, "tuple", source, emit)
-    end
-
-    function writemap<S>(exclusive self, member: M, size: integer?, borrows source: S, emit: core.Members<M, S>): nil
-        self:aggregate(member, "map", source, emit)
-    end
-
-    function writeentry<K, V>(
-        exclusive self,
-        borrows key: K,
-        keyemit: core.Members<M, K>,
-        borrows value: V,
-        valueemit: core.Members<M, V>
-    ): nil
-        self:live()
-        local frame = assert2(self.frames[#self.frames], "debug entry outside map")
-        assert2(frame.kind == "map" and not frame.entry, "debug entry outside map")
-        local start = #self.state.parts + 1
-        frame.count += 1
-        frame.entry = true
-        self:add("[")
-        keyemit:apply(key, self)
-        self:add("] = ")
-        valueemit:apply(value, self)
-        frame.entry = false
-        local parts: {string} = {}
-        for index = start, #self.state.parts do
-            parts[#parts + 1] = self.state.parts[index]
-        end
-        for index = #self.state.parts, start, -1 do
-            self.state.parts[index] = nil
-        end
-        frame.entries[#frame.entries + 1] = MapEntry(key = tostring(key), parts = parts)
-    end
-
-    function writeunknown<F is core.WireField, D>(
-        exclusive self,
-        field: F,
-        borrows value: D,
-        adapter: core.DocumentAdapter<D>
-    ): nil
-        self:live()
-        local frame = assert2(self.frames[#self.frames], "unknown debug field outside structure")
+function Output.position(exclusive self, member: M): nil
+    self:live()
+    local frame = self.frames[#self.frames]
+    if frame == nil then
+        assert2(not self.rootWritten, "debug root was written twice")
+        self.rootWritten = true
+    elseif frame.kind == "map" then
+        assert2(frame.entry, "debug map value outside entry")
+    else
         if frame.count > 0 then
             self:add(", ")
         end
         frame.count += 1
-        self:add("unknown(" .. field:diagnosticlabel() .. ") = ")
-        contents(adapter, value, self.state, self.depth + #self.frames)
+        if frame.kind == "structure" or frame.kind == "union" then
+            self:add(member.name .. " = ")
+        end
     end
+end
 
-    function close(takes self): nil
-        self.closed = true
+function Output.token(exclusive self, member: M, value: string): nil
+    self:position(member)
+    self:add(value)
+end
+
+function Output.include(exclusive self, member: M): boolean
+    self:live()
+    local frame = self.frames[#self.frames]
+    local selected = frame ~= nil and frame.plan.actions[member] or "traverse"
+    if selected == "skip" then
+        return false
+    elseif selected == "redact" then
+        self:token(member, "<redacted>");
+        return false
+    else
+        return true
     end
+end
+
+function Output.writenull(exclusive self, member: M): nil
+    self:token(member, "nil")
+end
+
+function Output.writebool(exclusive self, member: M, value: boolean): nil
+    self:token(member, value and "true" or "false")
+end
+
+function Output.writeinteger(exclusive self, member: M, borrows value: core.Integer): nil
+    self:token(member, value.decimal .. (value.width == 64 and (value.signed and "LL" or "ULL") or ""))
+end
+
+function Output.writefloat(exclusive self, member: M, value: number, width: 32 | 64): nil
+    self:token(member, tostring(value))
+end
+
+function Output.writenumbertoken(exclusive self, member: M, value: string): nil
+    self:token(member, value)
+end
+
+function Output.writestring(exclusive self, member: M, value: string): nil
+    self:token(member, ("%q"):format(value))
+end
+
+function Output.writebytes(exclusive self, member: M, value: string): nil
+    self:token(member, "bytes(" .. #value .. ")")
+end
+
+function Output.writebiginteger(exclusive self, member: M, value: string): nil
+    self:token(member, value)
+end
+
+function Output.writedecimal(exclusive self, member: M, borrows value: core.Decimal): nil
+    self:token(member, value.coefficient .. "e" .. value.exponent)
+end
+
+function Output.writetimestamp(exclusive self, member: M, borrows value: core.Timestamp): nil
+    self:token(member, "timestamp(" .. value.seconds .. ", " .. value.nanos .. ")")
+end
+
+function Output.writeatom<A is core.Atom>(exclusive self, member: M, borrows value: A): nil
+    if value.family == customFamily then
+        self:token(member, (value as CustomText).text:sub(1))
+    else
+        self:token(member, "<atom>")
+    end
+end
+
+function Output.writedocument<D>(exclusive self, member: M, borrows value: D, adapter: core.DocumentAdapter<D>): nil
+    self:position(member)
+    contents(adapter, value, self.state, self.depth + #self.frames + 1)
+end
+
+function Output.aggregate<S>(exclusive self, member: M, kind: core.Kind, borrows source: S, emit: core.Members<M, S>): nil
+    self:live()
+    assert2(self.depth + #self.frames < 128, "debug nesting limit exceeded")
+    self:position(member)
+    local id = identity(source)
+    if id ~= nil and self.state.active[id] then
+        self:add("<cycle>");
+        return
+    end
+    if id ~= nil then
+        self.state.active[id] = true
+    end
+    local label = kind == "structure" and declarations.label(member) or nil
+    self:add(label ~= nil and label .. " { " or "{")
+    local frame = Frame<M>(plan = self:selected(member), kind = kind)
+    self.frames[#self.frames + 1] = frame
+    emit:apply(source, self)
+    if kind == "map" then
+        table.sort(frame.entries, compareEntries)
+        for index, entry in ipairs(frame.entries) do
+            if index > 1 then
+                self:add(", ")
+            end
+            for _, part in ipairs(entry.parts) do
+                self:add(part)
+            end
+        end
+    end
+    self.frames[#self.frames] = nil
+    self:add(label ~= nil and " }" or "}")
+    if id ~= nil then
+        self.state.active[id] = nil
+    end
+end
+
+function Output.writestruct<S>(exclusive self, member: M, borrows source: S, emit: core.Members<M, S>): nil
+    self:aggregate(member, "structure", source, emit)
+end
+
+function Output.writeunion<S>(exclusive self, member: M, borrows source: S, emit: core.Members<M, S>): nil
+    self:aggregate(member, "union", source, emit)
+end
+
+function Output.writelist<S>(exclusive self, member: M, size: integer?, borrows source: S, emit: core.Members<M, S>): nil
+    self:aggregate(member, "list", source, emit)
+end
+
+function Output.writetuple<S>(exclusive self, member: M, size: integer, borrows source: S, emit: core.Members<M, S>): nil
+    self:aggregate(member, "tuple", source, emit)
+end
+
+function Output.writemap<S>(exclusive self, member: M, size: integer?, borrows source: S, emit: core.Members<M, S>): nil
+    self:aggregate(member, "map", source, emit)
+end
+
+function Output.writeentry<K, V>(
+    exclusive self,
+    borrows key: K,
+    keyemit: core.Members<M, K>,
+    borrows value: V,
+    valueemit: core.Members<M, V>
+): nil
+    self:live()
+    local frame = assert2(self.frames[#self.frames], "debug entry outside map")
+    assert2(frame.kind == "map" and not frame.entry, "debug entry outside map")
+    local start = #self.state.parts + 1
+    frame.count += 1
+    frame.entry = true
+    self:add("[")
+    keyemit:apply(key, self)
+    self:add("] = ")
+    valueemit:apply(value, self)
+    frame.entry = false
+    local parts: {string} = {}
+    for index = start, #self.state.parts do
+        parts[#parts + 1] = self.state.parts[index]
+    end
+    for index = #self.state.parts, start, -1 do
+        self.state.parts[index] = nil
+    end
+    frame.entries[#frame.entries + 1] = MapEntry(key = tostring(key), parts = parts)
+end
+
+function Output.writeunknown<F is core.WireField, D>(
+    exclusive self,
+    field: F,
+    borrows value: D,
+    adapter: core.DocumentAdapter<D>
+): nil
+    self:live()
+    local frame = assert2(self.frames[#self.frames], "unknown debug field outside structure")
+    if frame.count > 0 then
+        self:add(", ")
+    end
+    frame.count += 1
+    self:add("unknown(" .. field:diagnosticlabel() .. ") = ")
+    contents(adapter, value, self.state, self.depth + #self.frames)
+end
+
+function Output.close(takes self): nil
+    self.closed = true
 end
 
 local function output<M is core.Member>(selected: Plan<M>, state: State, depth: integer): affine(Output<M>)
@@ -455,13 +463,15 @@ end
 local record Render<T> is core.Consumer<T, T, nil>
     @readonly state: State
     @readonly depth: integer = 0
-    function apply<M is core.Member>(self, adapter: core.Adapter<T, M>, borrows value: T): nil
-        local selected = self.state.cache:resolve(adapter)
-        local writer = output(selected, self.state, self.depth)
-        adapter:write(value, writer)
-        assert2(writer.rootWritten, "debug binding did not emit a value")
-    end
 end
+
+function Render.apply<M is core.Member>(self, adapter: core.Adapter<T, M>, borrows value: T): nil
+    local selected = self.state.cache:resolve(adapter)
+    local writer = output(selected, self.state, self.depth)
+    adapter:write(value, writer)
+    assert2(writer.rootWritten, "debug binding did not emit a value")
+end
+
 contents = function<D>(adapter: core.DocumentAdapter<D>, borrows value: D, state: State, depth: integer): nil
     assert2(depth <= 128, "debug nesting limit exceeded")
     adapter:contents():accept(Render<D>(state = state, depth = depth), value)
@@ -487,25 +497,26 @@ end
 
 local record Implementation is Renderer
     @readonly cache: Cache
-    function render<T>(self, selectedbinding: core.Binding<T>, borrows value: T): string
-        local state = State(cache = self.cache)
-        selectedbinding:accept(Render<T>(state = state), value)
-        return table.concat(state.parts)
-    end
+end
 
-    function write<T>(self, selectedbinding: core.Binding<T>, borrows value: T, exclusive buffer: byteapi.Buffer): nil
-        local state = State(cache = self.cache)
-        selectedbinding:accept(Render<T>(state = state), value)
-        buffer:put(table.concat(state.parts))
-    end
+function Implementation.render<T>(self, selectedbinding: core.Binding<T>, borrows value: T): string
+    local state = State(cache = self.cache)
+    selectedbinding:accept(Render<T>(state = state), value)
+    return table.concat(state.parts)
+end
 
-    function clear(self): nil
-        self.cache:clear()
-    end
+function Implementation.write<T>(self, selectedbinding: core.Binding<T>, borrows value: T, exclusive buffer: byteapi.Buffer): nil
+    local state = State(cache = self.cache)
+    selectedbinding:accept(Render<T>(state = state), value)
+    buffer:put(table.concat(state.parts))
+end
 
-    function cachedbindings(self): integer
-        return self.cache.memo:size()
-    end
+function Implementation.clear(self): nil
+    self.cache:clear()
+end
+
+function Implementation.cachedbindings(self): integer
+    return self.cache.memo:size()
 end
 
 --- Makes a [](Renderer).

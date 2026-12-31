@@ -218,14 +218,14 @@ end)
 -- A struct whose declaration says when two are equal.
 local struct Point
     x: int64
+end
 
-    function __eq(self, other: Point): boolean
-        return self.x == other.x
-    end
+function Point.__eq(self, other: Point): boolean
+    return self.x == other.x
+end
 
-    function __hash(self): uint64
-        return self.x as uint64
-    end
+function Point.__hash(self): uint64
+    return self.x as uint64
 end
 
 conformance.case("typed-bytecode#typed-opcodes", "EQ.V and Eq compare values and call an __eq", function(): nil

@@ -174,24 +174,22 @@ export record Prepared is own.Closeable
     @private _staged: {any}
     @private _resources: {Resource}?
     @private _open: boolean
-
-    --- The unpublished candidate, for inspection before publication.
-    function value(borrows self): any
-        return self._value
-    end
-
-    --- Publishes the candidate and returns it; its resources stay live.
-    function publish(takes self): any
-        local state = @unsafe own.release(self)
-        state._open = false
-
-        return state._value
-    end
-
-    close: @nosuspend function(takes self: Prepared): nil
 end
 
-function Prepared.close(takes self: Prepared): nil
+--- The unpublished candidate, for inspection before publication.
+function Prepared.value(borrows self): any
+    return self._value
+end
+
+--- Publishes the candidate and returns it; its resources stay live.
+function Prepared.publish(takes self): any
+    local state = @unsafe own.release(self)
+    state._open = false
+
+    return state._value
+end
+
+function Prepared.close(takes self): nil
     local state = @unsafe own.release(self)
     if not state._open then
         return
@@ -566,25 +564,25 @@ export record DrainReport
     @readonly elapsed: number
     @readonly captured: boolean
     @readonly pending: {PendingOperation}
+end
 
-    function __tostring(self): string
-        local lines = {
-            (
-                "%d %s in flight after %.3f s%s"
-            ):format(
-                #self.pending,
-                #self.pending == 1 and "operation was" or "operations were",
-                self.elapsed,
-                self.captured and "; a restore fails each one" or "; nothing was captured"
-            )
-        }
-        for _, operation in ipairs(self.pending) do
-            local where = operation.where ~= "" and operation.where or "an unknown place"
-            lines[#lines + 1] = ("  %s, started at %s"):format(operation.operation, where)
-        end
-
-        return table.concat(lines, "\n")
+function DrainReport.__tostring(self): string
+    local lines = {
+        (
+            "%d %s in flight after %.3f s%s"
+        ):format(
+            #self.pending,
+            #self.pending == 1 and "operation was" or "operations were",
+            self.elapsed,
+            self.captured and "; a restore fails each one" or "; nothing was captured"
+        )
+    }
+    for _, operation in ipairs(self.pending) do
+        local where = operation.where ~= "" and operation.where or "an unknown place"
+        lines[#lines + 1] = ("  %s, started at %s"):format(operation.operation, where)
     end
+
+    return table.concat(lines, "\n")
 end
 
 --- How `capture` waits for what is in flight.

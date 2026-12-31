@@ -146,10 +146,10 @@ local record Ast
     --- Source file to parse.
     @cli(positional = "FILE")
     file: string
+end
 
-    function run(self): integer
-        return run(self)
-    end
+function Ast.run(self): integer
+    return run(self)
 end
 
 function Ast.reportSchema(): any

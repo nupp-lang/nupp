@@ -79,11 +79,11 @@ export record Result
 
     --- Captured standard error.
     erroroutput: string
+end
 
-    --- Whether the child exited normally with status zero.
-    function succeeded(self): boolean
-        return not self.exit.killed and not self.exit.timedout and self.exit.exitcode == 0
-    end
+--- Whether the child exited normally with status zero.
+function Result.succeeded(self): boolean
+    return not self.exit.killed and not self.exit.timedout and self.exit.exitcode == 0
 end
 
 export record Interest

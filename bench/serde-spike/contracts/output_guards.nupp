@@ -19,10 +19,12 @@ value.next = nil
 
 local record Custom is serde.Atom
     @readonly family: table
-    function snapshot(borrows self): serde.Atom
-        return Custom(family = self.family)
-    end
 end
+
+function Custom.snapshot(borrows self): serde.Atom
+    return Custom(family = self.family)
+end
+
 value.document = document.list({document.atom(Custom(family = {}))})
 local accepted, unsupported = pcall(codec.encode, codec, binding, value)
 assert(not accepted and unsupported is serde.Error)

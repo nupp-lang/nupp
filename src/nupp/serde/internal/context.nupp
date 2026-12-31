@@ -10,17 +10,18 @@ local record Context is core.Context
     @readonly profile: table
     @readonly parent: core.Context?
     @private @readonly values: {[unknown]: Entry}
-    function get<V is own.Copyable>(self, key: store.Key<V>): V?
-        local value = self.values[key]
-        if value ~= nil then
-            return value.value as V
-        end
-        if self.parent ~= nil then
-            return self.parent:get(key)
-        end
+end
 
-        return nil
+function Context.get<V is own.Copyable>(self, key: store.Key<V>): V?
+    local value = self.values[key]
+    if value ~= nil then
+        return value.value as V
     end
+    if self.parent ~= nil then
+        return self.parent:get(key)
+    end
+
+    return nil
 end
 
 --- Collects the values of a [](serde.Context) before it is frozen.
@@ -30,35 +31,35 @@ export record ContextBuilder
     @private @readonly parent: core.Context?
     @private @readonly values: {[unknown]: Entry}
     @private frozen: boolean
+end
 
-    --- Stores a value under a key, replacing any value set before.
-    ---
-    --- @param key the key to store under
-    --- @param value the value
-    --- @raises string when the builder is frozen
-    function set<V is own.Copyable>(self, key: store.Key<V>, value: V): nil
-        if self.frozen then
-            error("context builder is frozen", 2)
-        end
-        self.values[key] = Entry(value = value)
+--- Stores a value under a key, replacing any value set before.
+---
+--- @param key the key to store under
+--- @param value the value
+--- @raises string when the builder is frozen
+function ContextBuilder.set<V is own.Copyable>(self, key: store.Key<V>, value: V): nil
+    if self.frozen then
+        error("context builder is frozen", 2)
     end
+    self.values[key] = Entry(value = value)
+end
 
-    --- Returns the context holding the values set so far.
-    ---
-    --- The builder can then no longer change, so the context it returned
-    --- cannot either. A key the context does not hold is looked up in its
-    --- parent.
-    ---
-    --- @return the context
-    --- @raises string when the builder is already frozen
-    function freeze(self): core.Context
-        if self.frozen then
-            error("context builder is frozen", 2)
-        end
-        self.frozen = true
-
-        return Context(codec = self.codec, profile = self.profile, parent = self.parent, values = self.values)
+--- Returns the context holding the values set so far.
+---
+--- The builder can then no longer change, so the context it returned
+--- cannot either. A key the context does not hold is looked up in its
+--- parent.
+---
+--- @return the context
+--- @raises string when the builder is already frozen
+function ContextBuilder.freeze(self): core.Context
+    if self.frozen then
+        error("context builder is frozen", 2)
     end
+    self.frozen = true
+
+    return Context(codec = self.codec, profile = self.profile, parent = self.parent, values = self.values)
 end
 
 --- Starts a context for what a codec reads.

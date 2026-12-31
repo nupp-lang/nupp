@@ -8,22 +8,22 @@ local M = {}
 local record Version
     major: integer
     minor: integer
+end
 
-    function __eq(self, other: Version): boolean
-        return self.major == other.major and self.minor == other.minor
+function Version.__eq(self, other: Version): boolean
+    return self.major == other.major and self.minor == other.minor
+end
+
+function Version.__hash(self): uint64
+    return protocol.combine(protocol.hash(self.major), protocol.hash(self.minor))
+end
+
+function Version.__cmp(self, other: Version): int32
+    if self.major ~= other.major then
+        return self.major < other.major and -1 or 1
     end
 
-    function __hash(self): uint64
-        return protocol.combine(protocol.hash(self.major), protocol.hash(self.minor))
-    end
-
-    function __cmp(self, other: Version): int32
-        if self.major ~= other.major then
-            return self.major < other.major and -1 or 1
-        end
-
-        return self.minor < other.minor and -1 or self.minor > other.minor and 1 or 0
-    end
+    return self.minor < other.minor and -1 or self.minor > other.minor and 1 or 0
 end
 
 local record Plain
@@ -38,14 +38,14 @@ end
 local struct Tagged
     id: int32
     note: int32
+end
 
-    function __eq(self, other: Tagged): boolean
-        return self.id == other.id
-    end
+function Tagged.__eq(self, other: Tagged): boolean
+    return self.id == other.id
+end
 
-    function __hash(self): uint64
-        return protocol.hash(self.id)
-    end
+function Tagged.__hash(self): uint64
+    return protocol.hash(self.id)
 end
 
 local function version(major: integer, minor: integer): Version
@@ -139,14 +139,14 @@ end
 
 local record Scale
     by: float64
+end
 
-    function __mul(self, other: float64): Scale
-        return Scale(by = self.by * other)
-    end
+function Scale.__mul(self, other: float64): Scale
+    return Scale(by = self.by * other)
+end
 
-    function __sub(self, other: float64): Scale
-        return Scale(by = self.by - other)
-    end
+function Scale.__sub(self, other: float64): Scale
+    return Scale(by = self.by - other)
 end
 
 function M.aCommutativeOperatorAsksTheRightOperand(): nil
@@ -176,64 +176,64 @@ end
 local record Entries<K is Hash, V>
     map: HashMap<K, V>
     at: integer
+end
 
-    function __next(self): (K?, V?)
-        self.at = self.at + 1
+function Entries.__next(self): (K?, V?)
+    self.at = self.at + 1
 
-        return self.map.names[self.at], self.map.items[self.at]
-    end
+    return self.map.names[self.at], self.map.items[self.at]
 end
 
 local record HashMap<K is Hash, V>
     buckets: {[integer]: {integer}}
     names: {K}
     items: {V}
+end
 
-    function __literal(count: integer): HashMap<K, V>
-        return HashMap(buckets = {}, names = {}, items = {})
-    end
+function HashMap.__literal(count: integer): HashMap<K, V>
+    return HashMap(buckets = {}, names = {}, items = {})
+end
 
-    function place(self, key: K): integer?
-        for _, at in ipairs(self.buckets[(protocol.hash(key) & 7ULL) as integer] or {}) do
-            if self.names[at] == key then
-                return at
-            end
+function HashMap.place(self, key: K): integer?
+    for _, at in ipairs(self.buckets[(protocol.hash(key) & 7ULL) as integer] or {}) do
+        if self.names[at] == key then
+            return at
         end
-
-        return nil
     end
 
-    function __index(self, key: K): V?
-        local at = self:place(key)
+    return nil
+end
 
-        return at and self.items[at] or nil
-    end
+function HashMap.__index(self, key: K): V?
+    local at = self:place(key)
 
-    function __newindex(self, key: K, value: V): nil
-        local at = self:place(key)
-        if at then
-            self.items[at] = value
-            return
-        end
-        local slot = (protocol.hash(key) & 7ULL) as integer
-        local bucket = self.buckets[slot] or {}
-        self.buckets[slot] = bucket
-        self.names[#self.names + 1] = key
-        self.items[#self.items + 1] = value
-        bucket[#bucket + 1] = #self.names
-    end
+    return at and self.items[at] or nil
+end
 
-    function __len(self): integer
-        return #self.names
+function HashMap.__newindex(self, key: K, value: V): nil
+    local at = self:place(key)
+    if at then
+        self.items[at] = value
+        return
     end
+    local slot = (protocol.hash(key) & 7ULL) as integer
+    local bucket = self.buckets[slot] or {}
+    self.buckets[slot] = bucket
+    self.names[#self.names + 1] = key
+    self.items[#self.items + 1] = value
+    bucket[#bucket + 1] = #self.names
+end
 
-    function get(self, key: K): V?
-        return self[key]
-    end
+function HashMap.__len(self): integer
+    return #self.names
+end
 
-    function __iter(self): Entries<K, V>
-        return Entries(map = self, at = 0)
-    end
+function HashMap.get(self, key: K): V?
+    return self[key]
+end
+
+function HashMap.__iter(self): Entries<K, V>
+    return Entries(map = self, at = 0)
 end
 
 function M.aMapIsBuiltFromTheProtocol(): nil
@@ -275,26 +275,26 @@ end
 local record List<T>
     held: {T}
     reserved: integer
+end
 
-    function __literal(count: integer): List<T>
-        return List(held = {}, reserved = count)
-    end
+function List.__literal(count: integer): List<T>
+    return List(held = {}, reserved = count)
+end
 
-    function __push(self, value: T): nil
-        self.held[#self.held + 1] = value
-    end
+function List.__push(self, value: T): nil
+    self.held[#self.held + 1] = value
+end
 
-    function __index(self, at: integer): T
-        return self.held[at]
-    end
+function List.__index(self, at: integer): T
+    return self.held[at]
+end
 
-    function __newindex(self, at: integer, value: T): nil
-        self.held[at] = value
-    end
+function List.__newindex(self, at: integer, value: T): nil
+    self.held[at] = value
+end
 
-    function __len(self): integer
-        return #self.held
-    end
+function List.__len(self): integer
+    return #self.held
 end
 
 local function three(): (integer, integer, integer)
@@ -332,18 +332,18 @@ local closed: {string} = {}
 
 local record Handle
     name: string
+end
 
-    function __close(takes self): nil
-        closed[#closed + 1] = self.name
-    end
+function Handle.__close(takes self): nil
+    closed[#closed + 1] = self.name
 end
 
 local record Lease
     name: string
+end
 
-    function __drop(takes self): nil
-        closed[#closed + 1] = self.name
-    end
+function Lease.__drop(takes self): nil
+    closed[#closed + 1] = self.name
 end
 
 function M.anOwnerClosesOrDropsItsValueOnce(): nil

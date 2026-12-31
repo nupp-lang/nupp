@@ -115,11 +115,11 @@ end
 --- A small deterministic generator, so a failure reproduces.
 local record Random
     state: integer
+end
 
-    function nextint(self, limit: integer): integer
-        self.state = (self.state * 1103515245 + 12345) % 2147483648
-        return self.state % limit + 1
-    end
+function Random.nextint(self, limit: integer): integer
+    self.state = (self.state * 1103515245 + 12345) % 2147483648
+    return self.state % limit + 1
 end
 
 const ALPHABET = "abc xyz<>&\"'\t\n]]>é€"

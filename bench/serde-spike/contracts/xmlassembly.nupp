@@ -35,19 +35,20 @@ local record State
     calls: integer = 0
 end
 local record Consumer is xmlassembly.Consumer<Member, State>
-    function apply(self, exclusive state: State, member: Member, values: const{xmlassembly.Node}): nil
-        assert(state.values[member] == nil, "a logical member was assigned twice")
-        local strings: {string} = {}
-        for _, value in ipairs(values) do
-            strings[#strings + 1] = xmlassembly.text(value)
-        end
-        state.values[member] = strings
-        state.calls += 1
-    end
+end
 
-    function unknown(self, exclusive state: State, value: xmlassembly.Node): nil
-        state.unknown[#state.unknown + 1] = value
+function Consumer.apply(self, exclusive state: State, member: Member, values: const{xmlassembly.Node}): nil
+    assert(state.values[member] == nil, "a logical member was assigned twice")
+    local strings: {string} = {}
+    for _, value in ipairs(values) do
+        strings[#strings + 1] = xmlassembly.text(value)
     end
+    state.values[member] = strings
+    state.calls += 1
+end
+
+function Consumer.unknown(self, exclusive state: State, value: xmlassembly.Node): nil
+    state.unknown[#state.unknown + 1] = value
 end
 
 local function decode(bytes: string): State

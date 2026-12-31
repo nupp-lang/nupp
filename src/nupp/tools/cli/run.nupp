@@ -307,10 +307,10 @@ local record Run
     --- Arguments passed to the program.
     @cli(remainder = true, value = "ARG")
     arguments: {string} = {}
+end
 
-    function run(self): integer
-        return run(self)
-    end
+function Run.run(self): integer
+    return run(self)
 end
 
 @allow("private-export-type")

@@ -152,14 +152,15 @@ local record Greet
 end
 
 local record Names is cli.Completer
-    function complete(self, request: cli.CompletionRequest): {cli.CompletionCandidate}
-        assert(request.field == "name" and request.commandpath[1] == "hello")
-        assert((request as any)["wordIndex"] == nil)
-        assert((request as any)["commandPath"] == nil)
-        assert(request.cwd == "." and request.environment.mode == "test")
+end
 
-        return {cli.CompletionCandidate(value = request.prefix .. "Ada")}
-    end
+function Names.complete(self, request: cli.CompletionRequest): {cli.CompletionCandidate}
+    assert(request.field == "name" and request.commandpath[1] == "hello")
+    assert((request as any)["wordIndex"] == nil)
+    assert((request as any)["commandPath"] == nil)
+    assert(request.cwd == "." and request.environment.mode == "test")
+
+    return {cli.CompletionCandidate(value = request.prefix .. "Ada")}
 end
 
 --- Print one greeting.
@@ -174,10 +175,10 @@ local record Hello
     --- Person to greet.
     @cli(positional = "NAME", complete = Names)
     name: string
+end
 
-    function run(self): integer
-        return self.name == "Ada" and 7 or 1
-    end
+function Hello.run(self): integer
+    return self.name == "Ada" and 7 or 1
 end
 
 assert(Hello.cliname() == "hello")

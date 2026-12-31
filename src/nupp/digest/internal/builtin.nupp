@@ -18,44 +18,44 @@ import nupp.digest.internal.digestprovider
 
 local record State is digestprovider.State
     @private value: streaming.Hasher
+end
 
-    function updatestring(exclusive self, bytes: string): nil
-        if #bytes > 0 then
-            self.value:update(bytes)
-        end
+function State.updatestring(exclusive self, bytes: string): nil
+    if #bytes > 0 then
+        self.value:update(bytes)
     end
+end
 
-    function update(exclusive self, borrows bytes: span.Span<uint8>): nil
-        -- Bound temporary copies for span-backed portable implementations.
-        local offset: integer = 1
-        while offset <= #bytes do
-            local last: integer = math.min(offset + 4095, #bytes)
-            local part = bytes:slice(offset, last)
-            local pointer, count = part:ref()
-            self.value:update(storage.string(pointer, count))
-            offset = last + 1
-        end
+function State.update(exclusive self, borrows bytes: span.Span<uint8>): nil
+    -- Bound temporary copies for span-backed portable implementations.
+    local offset: integer = 1
+    while offset <= #bytes do
+        local last: integer = math.min(offset + 4095, #bytes)
+        local part = bytes:slice(offset, last)
+        local pointer, count = part:ref()
+        self.value:update(storage.string(pointer, count))
+        offset = last + 1
     end
+end
 
-    function finish(exclusive self, exclusive destination: span.ByteWriteSpan): nil
-        self.value:writeDigest(destination)
-    end
+function State.finish(exclusive self, exclusive destination: span.ByteWriteSpan): nil
+    self.value:writeDigest(destination)
+end
 
-    function close(takes self): nil
-        -- Portable state owns no external resource.
-    end
+function State.close(takes self): nil
+    -- Portable state owns no external resource.
 end
 
 local record Algorithm is digestprovider.Algorithm
     @readonly name: string
     @readonly digestsize: integer
+end
 
-    function create(self): digestprovider.State
-        if self.name == "sha256" then
-            return State(value = streaming.sha256())
-        end
-        return State(value = words.create(self.name))
+function Algorithm.create(self): digestprovider.State
+    if self.name == "sha256" then
+        return State(value = streaming.sha256())
     end
+    return State(value = words.create(self.name))
 end
 
 const ALGORITHMS: {

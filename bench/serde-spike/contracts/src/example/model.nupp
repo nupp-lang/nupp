@@ -12,10 +12,10 @@ end
 
 local record TextAdapter is dispatch.Adapter<string, Named>
     @readonly member: Named
+end
 
-    function write(self, borrows value: string, writer: dispatch.Writer<Named>): nil
-        writer:string(self.member, value)
-    end
+function TextAdapter.write(self, borrows value: string, writer: dispatch.Writer<Named>): nil
+    writer:string(self.member, value)
 end
 
 --- Returns the public binding without exposing the model's member type.

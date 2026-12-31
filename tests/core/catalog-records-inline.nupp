@@ -4,19 +4,19 @@
 local record Counter
     count: integer
     step: integer
+end
 
-    function bump(self, by: integer): integer
-        self.count = self.count + by * self.step
-        return self.count
-    end
+function Counter.bump(self, by: integer): integer
+    self.count = self.count + by * self.step
+    return self.count
+end
 
-    function twice(self): (integer, integer)
-        return self.count, self.count * 2
-    end
+function Counter.twice(self): (integer, integer)
+    return self.count, self.count * 2
+end
 
-    function make(step: integer): Counter
-        return Counter(count = 0, step = step)
-    end
+function Counter.make(step: integer): Counter
+    return Counter(count = 0, step = step)
 end
 
 local c = Counter.make(3)

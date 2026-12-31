@@ -1236,10 +1236,10 @@ local record Serve
     --- Project root.
     @cli(positional = "ROOT")
     root: string?
+end
 
-    function run(self): integer
-        return require("nupp.tools.lsp").run(self.root or ".")
-    end
+function Serve.run(self): integer
+    return require("nupp.tools.lsp").run(self.root or ".")
 end
 
 --- Describe the symbol at a position.
@@ -1273,10 +1273,10 @@ local record Inspect
     --- One-based byte column.
     @cli(positional = "COLUMN")
     column: string
+end
 
-    function run(self): integer
-        return typedOperation("inspect", self, {self.file, self.line, self.column})
-    end
+function Inspect.run(self): integer
+    return typedOperation("inspect", self, {self.file, self.line, self.column})
 end
 
 --- Find where the symbol at a position is defined.
@@ -1310,10 +1310,10 @@ local record Definition
     --- One-based byte column.
     @cli(positional = "COLUMN")
     column: string
+end
 
-    function run(self): integer
-        return typedOperation("definition", self, {self.file, self.line, self.column})
-    end
+function Definition.run(self): integer
+    return typedOperation("definition", self, {self.file, self.line, self.column})
 end
 
 --- Find semantic references to the symbol at a position, or to a name.
@@ -1357,17 +1357,17 @@ local record References
     --- One-based byte column.
     @cli(positional = "COLUMN")
     column: string?
+end
 
-    function run(self): integer
-        local positional: {string} = {}
-        for _, argument in ipairs({self.file or "", self.line or "", self.column or ""}) do
-            if argument ~= "" then
-                positional[#positional + 1] = argument
-            end
+function References.run(self): integer
+    local positional: {string} = {}
+    for _, argument in ipairs({self.file or "", self.line or "", self.column or ""}) do
+        if argument ~= "" then
+            positional[#positional + 1] = argument
         end
-
-        return typedOperation("references", self, positional)
     end
+
+    return typedOperation("references", self, positional)
 end
 
 --- Search workspace or document symbols.
@@ -1398,10 +1398,10 @@ local record Symbols
     --- Optional name fragment.
     @cli(positional = "PATTERN")
     pattern: string?
+end
 
-    function run(self): integer
-        return typedOperation("symbols", self, self.pattern and {self.pattern} or {})
-    end
+function Symbols.run(self): integer
+    return typedOperation("symbols", self, self.pattern and {self.pattern} or {})
 end
 
 --- Rename a symbol and every semantic reference to it.
@@ -1443,10 +1443,10 @@ local record Rename
     --- Replacement identifier.
     @cli(positional = "NEW-NAME")
     newName: string
+end
 
-    function run(self): integer
-        return typedOperation("rename", self, {self.file, self.line, self.column, self.newName})
-    end
+function Rename.run(self): integer
+    return typedOperation("rename", self, {self.file, self.line, self.column, self.newName})
 end
 
 --- List code actions available at a position.
@@ -1484,10 +1484,10 @@ local record Actions
     --- One-based byte column.
     @cli(positional = "COLUMN")
     column: string
+end
 
-    function run(self): integer
-        return typedOperation("actions", self, {self.file, self.line, self.column})
-    end
+function Actions.run(self): integer
+    return typedOperation("actions", self, {self.file, self.line, self.column})
 end
 
 --- List the compiled artifacts available at a position.
@@ -1521,10 +1521,10 @@ local record Artifacts
     --- One-based byte column.
     @cli(positional = "COLUMN")
     column: string
+end
 
-    function run(self): integer
-        return typedOperation("artifacts", self, {self.file, self.line, self.column})
-    end
+function Artifacts.run(self): integer
+    return typedOperation("artifacts", self, {self.file, self.line, self.column})
 end
 
 --- Print what a file compiles to.
@@ -1554,10 +1554,10 @@ local record Artifact
     --- Source file.
     @cli(positional = "FILE")
     file: string
+end
 
-    function run(self): integer
-        return typedOperation("artifact", self, {self.file})
-    end
+function Artifact.run(self): integer
+    return typedOperation("artifact", self, {self.file})
 end
 
 function Lsp.subcommands(): {cliModule.CommandType}

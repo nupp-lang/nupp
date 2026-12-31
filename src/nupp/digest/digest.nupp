@@ -35,41 +35,41 @@ export record DigestFormat
     @readonly digestsize: integer
 
     @private implementation: digestprovider.Algorithm
+end
 
-    --- Creates independent owned state for this algorithm.
-    --- @return the unfinished incremental context
-    function create(self): Digest
-        local state = self.implementation:create()
-        return context.wrap(state, self.name, self.digestsize)
+--- Creates independent owned state for this algorithm.
+--- @return the unfinished incremental context
+function DigestFormat.create(self): Digest
+    local state = self.implementation:create()
+    return context.wrap(state, self.name, self.digestsize)
+end
+
+--- Computes a complete value and closes its context.
+--- @param bytes raw message bytes
+--- @return raw digest bytes
+function DigestFormat.compute(self, borrows bytes: string | Span<uint8>): string
+    local value: Digest = self:create()
+    if type(bytes) == "string" then
+        value:write(tostring(bytes))
+    else
+        value:writespan(bytes as Span<uint8>)
     end
 
-    --- Computes a complete value and closes its context.
-    --- @param bytes raw message bytes
-    --- @return raw digest bytes
-    function compute(self, borrows bytes: string | Span<uint8>): string
-        local value: Digest = self:create()
-        if type(bytes) == "string" then
-            value:write(tostring(bytes))
-        else
-            value:writespan(bytes as Span<uint8>)
-        end
+    return value:digest()
+end
 
-        return value:digest()
+--- Computes lowercase hexadecimal and closes its context.
+--- @param bytes raw message bytes
+--- @return lowercase hexadecimal digest text
+function DigestFormat.computehex(self, borrows bytes: string | Span<uint8>): string
+    local value: Digest = self:create()
+    if type(bytes) == "string" then
+        value:write(tostring(bytes))
+    else
+        value:writespan(bytes as Span<uint8>)
     end
 
-    --- Computes lowercase hexadecimal and closes its context.
-    --- @param bytes raw message bytes
-    --- @return lowercase hexadecimal digest text
-    function computehex(self, borrows bytes: string | Span<uint8>): string
-        local value: Digest = self:create()
-        if type(bytes) == "string" then
-            value:write(tostring(bytes))
-        else
-            value:writespan(bytes as Span<uint8>)
-        end
-
-        return value:hexdigest()
-    end
+    return value:hexdigest()
 end
 
 local EXPECTED: {[string]: integer} = {md5 = 16, sha1 = 20, sha256 = 32, sha512 = 64}

@@ -151,146 +151,149 @@ end
 local record Scalar is core.Adapter<unknown, Member>
     @readonly description: Description
     @readonly integer: boolean = false
+end
 
-    function describe(self, direction: core.Direction): core.Description<Member>
-        if self.description.kind == "integer" and self.description.width == 64 then
-            carrier.require64()
-        end
-        return self.description
+function Scalar.describe(self, direction: core.Direction): core.Description<Member>
+    if self.description.kind == "integer" and self.description.width == 64 then
+        carrier.require64()
     end
+    return self.description
+end
 
-    function write(self, borrows value: unknown, exclusive writer: core.Writer<Member>): nil
-        local member = self.description.member
-        local kind = self.description.kind
-        if kind == "string" then
-            writer:writestring(member, (value as string):sub(1))
-        elseif kind == "bool" then
-            writer:writebool(member, value == true)
-        elseif kind == "float" then
-            writer:writefloat(member, (value as number) * 1, self.description.width as(32 | 64))
-        elseif kind == "numbertoken" then
-            local number = (value as number) + 0
-            assert2(
-                number == number and number ~= math.huge and number ~= -math.huge and number % 1 == 0,
-                "expected a finite integer"
-            )
-            writer:writenumbertoken(member, ("%.17g"):format(number))
-        elseif kind == "integer" then
-            local decimal: string
-            if self.description.width == 64 then
-                decimal = carrier.format(value, self.description.signed == true)
-            else
-                decimal = ("%.0f"):format((value as number) + 0)
-            end
-            writer:writeinteger(
-                member,
-                core.Integer(
-                    decimal = decimal,
-                    width = self.description.width as(8 | 16 | 32 | 64),
-                    signed = self.description.signed == true
-                )
-            )
-        elseif kind == "null" then
-            writer:writenull(member)
+function Scalar.write(self, borrows value: unknown, exclusive writer: core.Writer<Member>): nil
+    local member = self.description.member
+    local kind = self.description.kind
+    if kind == "string" then
+        writer:writestring(member, (value as string):sub(1))
+    elseif kind == "bool" then
+        writer:writebool(member, value == true)
+    elseif kind == "float" then
+        writer:writefloat(member, (value as number) * 1, self.description.width as(32 | 64))
+    elseif kind == "numbertoken" then
+        local number = (value as number) + 0
+        assert2(
+            number == number and number ~= math.huge and number ~= -math.huge and number % 1 == 0,
+            "expected a finite integer"
+        )
+        writer:writenumbertoken(member, ("%.17g"):format(number))
+    elseif kind == "integer" then
+        local decimal: string
+        if self.description.width == 64 then
+            decimal = carrier.format(value, self.description.signed == true)
         else
-            error("declaration field requires an explicit value adapter", 2)
+            decimal = ("%.0f"):format((value as number) + 0)
         end
+        writer:writeinteger(
+            member,
+            core.Integer(
+                decimal = decimal,
+                width = self.description.width as(8 | 16 | 32 | 64),
+                signed = self.description.signed == true
+            )
+        )
+    elseif kind == "null" then
+        writer:writenull(member)
+    else
+        error("declaration field requires an explicit value adapter", 2)
     end
+end
 
-    function read(self, exclusive reader: core.Reader<Member>): unknown
-        local member = self.description.member
-        local kind = self.description.kind
-        if kind == "string" then
-            return reader:readstring(member)
-        elseif kind == "bool" then
-            return reader:readbool(member)
-        elseif kind == "float" then
-            return reader:readfloat(member, self.description.width as(32 | 64))
-        elseif kind == "numbertoken" then
-            local number = tonumber(reader:readnumbertoken(member))
-            assert2(
-                number ~= nil and number == number and number ~= math.huge and number ~= -math.huge and number % 1 == 0,
-                "expected a finite integer"
-            )
-            return number
-        elseif kind == "integer" then
-            local decimal = reader:readinteger(
-                member,
-                self.description.width as(8 | 16 | 32 | 64),
-                self.description.signed == true
-            ).decimal
-            if self.description.width == 64 then
-                return carrier.parse(decimal, self.description.signed == true)
-            end
-            return tonumber(decimal)
-        elseif kind == "null" then
-            reader:readnull(member)
-            return nil
-        else
-            error("declaration field requires an explicit value adapter", 2)
+function Scalar.read(self, exclusive reader: core.Reader<Member>): unknown
+    local member = self.description.member
+    local kind = self.description.kind
+    if kind == "string" then
+        return reader:readstring(member)
+    elseif kind == "bool" then
+        return reader:readbool(member)
+    elseif kind == "float" then
+        return reader:readfloat(member, self.description.width as(32 | 64))
+    elseif kind == "numbertoken" then
+        local number = tonumber(reader:readnumbertoken(member))
+        assert2(
+            number ~= nil and number == number and number ~= math.huge and number ~= -math.huge and number % 1 == 0,
+            "expected a finite integer"
+        )
+        return number
+    elseif kind == "integer" then
+        local decimal = reader:readinteger(
+            member,
+            self.description.width as(8 | 16 | 32 | 64),
+            self.description.signed == true
+        ).decimal
+        if self.description.width == 64 then
+            return carrier.parse(decimal, self.description.signed == true)
         end
+        return tonumber(decimal)
+    elseif kind == "null" then
+        reader:readnull(member)
+        return nil
+    else
+        error("declaration field requires an explicit value adapter", 2)
     end
 end
 
 local record EpochSeconds is core.Adapter<unknown, Member>
     @readonly description: Description
-    function describe(self, direction: core.Direction): core.Description<Member>
-        return self.description
-    end
+end
 
-    function write(self, borrows value: unknown, exclusive writer: core.Writer<Member>): nil
-        local seconds = (value as number) + 0
-        assert2(
-            seconds == seconds and seconds % 1 == 0 and math.abs(seconds) <= 9007199254740991,
-            "expected exact integer epoch seconds"
-        )
-        writer:writetimestamp(self.description.member, core.Timestamp(seconds = ("%.0f"):format(seconds), nanos = 0))
-    end
+function EpochSeconds.describe(self, direction: core.Direction): core.Description<Member>
+    return self.description
+end
 
-    function read(self, exclusive reader: core.Reader<Member>): unknown
-        local timestamp = reader:readtimestamp(self.description.member)
-        local seconds = tonumber(timestamp.seconds)
-        assert2(
-            timestamp.nanos == 0 and seconds ~= nil and math.abs(seconds) <= 9007199254740991,
-            "timestamp does not fit integer epoch seconds"
-        )
+function EpochSeconds.write(self, borrows value: unknown, exclusive writer: core.Writer<Member>): nil
+    local seconds = (value as number) + 0
+    assert2(
+        seconds == seconds and seconds % 1 == 0 and math.abs(seconds) <= 9007199254740991,
+        "expected exact integer epoch seconds"
+    )
+    writer:writetimestamp(self.description.member, core.Timestamp(seconds = ("%.0f"):format(seconds), nanos = 0))
+end
 
-        return seconds
-    end
+function EpochSeconds.read(self, exclusive reader: core.Reader<Member>): unknown
+    local timestamp = reader:readtimestamp(self.description.member)
+    local seconds = tonumber(timestamp.seconds)
+    assert2(
+        timestamp.nanos == 0 and seconds ~= nil and math.abs(seconds) <= 9007199254740991,
+        "timestamp does not fit integer epoch seconds"
+    )
+
+    return seconds
 end
 
 local record Link is core.Adapter<unknown, Member>
     target: core.Adapter<unknown, Member>?
-    function describe(self, direction: core.Direction): core.Description<Member>
-        return assert2(self.target, "incomplete declaration graph"):describe(direction)
-    end
+end
 
-    function write(self, borrows value: unknown, exclusive writer: core.Writer<Member>): nil
-        assert2(self.target, "incomplete declaration graph"):write(value, writer)
-    end
+function Link.describe(self, direction: core.Direction): core.Description<Member>
+    return assert2(self.target, "incomplete declaration graph"):describe(direction)
+end
 
-    function read(self, exclusive reader: core.Reader<Member>): unknown
-        return assert2(self.target, "incomplete declaration graph"):read(reader)
-    end
+function Link.write(self, borrows value: unknown, exclusive writer: core.Writer<Member>): nil
+    assert2(self.target, "incomplete declaration graph"):write(value, writer)
+end
+
+function Link.read(self, exclusive reader: core.Reader<Member>): unknown
+    return assert2(self.target, "incomplete declaration graph"):read(reader)
 end
 
 local record LiteralSet is core.Adapter<unknown, Member>
     @readonly target: core.Adapter<unknown, Member>
     @readonly values: {[unknown]: boolean}
-    function describe(self, direction: core.Direction): core.Description<Member>
-        return self.target:describe(direction)
-    end
+end
 
-    function write(self, borrows value: unknown, exclusive writer: core.Writer<Member>): nil
-        assert2(self.values[value], "value is outside the declaration's literals")
-        self.target:write(value, writer)
-    end
+function LiteralSet.describe(self, direction: core.Direction): core.Description<Member>
+    return self.target:describe(direction)
+end
 
-    function read(self, exclusive reader: core.Reader<Member>): unknown
-        local value = self.target:read(reader)
-        assert2(self.values[value], "value is outside the declaration's literals")
-        return value
-    end
+function LiteralSet.write(self, borrows value: unknown, exclusive writer: core.Writer<Member>): nil
+    assert2(self.values[value], "value is outside the declaration's literals")
+    self.target:write(value, writer)
+end
+
+function LiteralSet.read(self, exclusive reader: core.Reader<Member>): unknown
+    local value = self.target:read(reader)
+    assert2(self.values[value], "value is outside the declaration's literals")
+    return value
 end
 
 local record Nullable is core.Adapter<unknown, Member>
@@ -298,83 +301,86 @@ local record Nullable is core.Adapter<unknown, Member>
     @readonly target: core.Adapter<unknown, Member>
     writeDescription: Description?
     readDescription: Description?
-    function describe(self, direction: core.Direction): core.Description<Member>
-        local prior: Description?
-        if direction == "write" then
-            prior = self.writeDescription
-        else
-            prior = self.readDescription
-        end
-        if prior ~= nil then
-            return prior
-        end
-        local target = self.target:describe(direction)
-        local result = Description(
-            member = self.member,
-            kind = target.kind,
-            nullable = true,
-            width = target.width,
-            signed = target.signed,
-            canread = target.canread,
-            children = target.children
-        )
-        if direction == "write" then
-            self.writeDescription = result
-        else
-            self.readDescription = result
-        end
+end
 
-        return result
+function Nullable.describe(self, direction: core.Direction): core.Description<Member>
+    local prior: Description?
+    if direction == "write" then
+        prior = self.writeDescription
+    else
+        prior = self.readDescription
+    end
+    if prior ~= nil then
+        return prior
+    end
+    local target = self.target:describe(direction)
+    local result = Description(
+        member = self.member,
+        kind = target.kind,
+        nullable = true,
+        width = target.width,
+        signed = target.signed,
+        canread = target.canread,
+        children = target.children
+    )
+    if direction == "write" then
+        self.writeDescription = result
+    else
+        self.readDescription = result
     end
 
-    function write(self, borrows value: unknown, exclusive writer: core.Writer<Member>): nil
-        if value == nil then
-            writer:writenull(self.member)
-        else
-            self.target:write(value, writer)
-        end
+    return result
+end
+
+function Nullable.write(self, borrows value: unknown, exclusive writer: core.Writer<Member>): nil
+    if value == nil then
+        writer:writenull(self.member)
+    else
+        self.target:write(value, writer)
+    end
+end
+
+function Nullable.read(self, exclusive reader: core.Reader<Member>): unknown
+    if reader:isnull() then
+        reader:readnull(self.member)
+        return nil
     end
 
-    function read(self, exclusive reader: core.Reader<Member>): unknown
-        if reader:isnull() then
-            reader:readnull(self.member)
-            return nil
-        end
-
-        return self.target:read(reader)
-    end
+    return self.target:read(reader)
 end
 
 local record Construction is structure.Construction<unknown, access.Builder<unknown>>
     @readonly selected: access.Access<unknown>
-    function begin(self): access.Builder<unknown>
-        return self.selected:begin()
-    end
+end
 
-    function finish(self, takes state: access.Builder<unknown>): unknown
-        return self.selected:finish(state)
-    end
+function Construction.begin(self): access.Builder<unknown>
+    return self.selected:begin()
+end
+
+function Construction.finish(self, takes state: access.Builder<unknown>): unknown
+    return self.selected:finish(state)
 end
 
 local record Checked is core.Adapter<unknown, Member>
     @readonly declarationAccess: access.Access<unknown>?
     @readonly target: core.Adapter<unknown, Member>
     @readonly problem: string?
-    function describe(self, direction: core.Direction): core.Description<Member>
-        if direction == "read" and self.problem ~= nil then
-            error(self.problem, 2)
-        end
-        return self.target:describe(direction)
-    end
+end
 
-    function write(self, borrows value: unknown, exclusive writer: core.Writer<Member>): nil
-        self.target:write(value, writer)
+function Checked.describe(self, direction: core.Direction): core.Description<Member>
+    if direction == "read" and self.problem ~= nil then
+        error(self.problem, 2)
     end
+    return self.target:describe(direction)
+end
 
-    function read(self, exclusive reader: core.Reader<Member>): unknown
-        assert2(self.problem == nil, self.problem)
-        return self.target:read(reader)
-    end
+function Checked.write(self, borrows value: unknown, exclusive writer: core.Writer<Member>): nil
+    self.target:write(value, writer)
+end
+
+function Checked.read(self, exclusive reader: core.Reader<Member>): unknown
+    assert2(self.problem == nil, self.problem)
+    return self.target:read(reader)
 end
 
 local record Child is core.Child<Member>
@@ -382,9 +388,10 @@ local record Child is core.Child<Member>
     @readonly required: boolean = true
     @readonly hasdefault: boolean = false
     @readonly adapter: core.Adapter<unknown, Member>
-    function describe(self, direction: core.Direction): core.Description<Member>
-        return self.adapter:describe(direction)
-    end
+end
+
+function Child.describe(self, direction: core.Direction): core.Description<Member>
+    return self.adapter:describe(direction)
 end
 
 local record SequenceState
@@ -395,62 +402,63 @@ end
 local record EmitElements is core.Members<Member, unknown>
     @readonly adapters: {core.Adapter<unknown, Member>}
     @readonly tuple: boolean
-    function apply(self, borrows source: unknown, exclusive writer: core.Writer<Member>): nil
-        local count = self.tuple and #self.adapters or #(source as {unknown})
-        for index = 1, count do
-            self.adapters[self.tuple and index or 1]:write((source as {unknown})[index], writer)
-        end
+end
+
+function EmitElements.apply(self, borrows source: unknown, exclusive writer: core.Writer<Member>): nil
+    local count = self.tuple and #self.adapters or #(source as {unknown})
+    for index = 1, count do
+        self.adapters[self.tuple and index or 1]:write((source as {unknown})[index], writer)
     end
 end
 
 local record ReadElements is core.ElementConsumer<Member, SequenceState>
     @readonly adapters: {core.Adapter<unknown, Member>}
     @readonly tuple: boolean
-    function apply(self, exclusive state: SequenceState, index: integer, exclusive reader: core.Reader<Member>): nil
-        assert2(index == state.count + 1, "nonsequential element")
-        local value = self.adapters[self.tuple and index or 1]:read(reader)
-        assert2(
-            self.tuple or value ~= nil,
-            "a Nupp array cannot retain a null element; use a document or explicit mapping"
-        )
-        state.values[index] = value
-        state.count = index
-    end
+end
+
+function ReadElements.apply(self, exclusive state: SequenceState, index: integer, exclusive reader: core.Reader<Member>): nil
+    assert2(index == state.count + 1, "nonsequential element")
+    local value = self.adapters[self.tuple and index or 1]:read(reader)
+    assert2(self.tuple or value ~= nil, "a Nupp array cannot retain a null element; use a document or explicit mapping")
+    state.values[index] = value
+    state.count = index
 end
 
 local record Sequence is core.Adapter<unknown, Member>
     @readonly description: Description
     @readonly elements: EmitElements
     @readonly consume: ReadElements
-    function describe(self, direction: core.Direction): core.Description<Member>
-        return self.description
+end
+
+function Sequence.describe(self, direction: core.Direction): core.Description<Member>
+    return self.description
+end
+
+function Sequence.write(self, borrows value: unknown, exclusive writer: core.Writer<Member>): nil
+    if self.elements.tuple then
+        writer:writetuple(self.description.member, #self.elements.adapters, value, self.elements)
+    else
+        writer:writelist(self.description.member, #(value as {unknown}), value, self.elements)
+    end
+end
+
+function Sequence.read(self, exclusive reader: core.Reader<Member>): unknown
+    local state = SequenceState()
+    if self.elements.tuple then
+        reader:readtuple(self.description.member, #self.elements.adapters, state, self.consume)
+    else
+        reader:readlist(self.description.member, state, self.consume)
     end
 
-    function write(self, borrows value: unknown, exclusive writer: core.Writer<Member>): nil
-        if self.elements.tuple then
-            writer:writetuple(self.description.member, #self.elements.adapters, value, self.elements)
-        else
-            writer:writelist(self.description.member, #(value as {unknown}), value, self.elements)
-        end
-    end
-
-    function read(self, exclusive reader: core.Reader<Member>): unknown
-        local state = SequenceState()
-        if self.elements.tuple then
-            reader:readtuple(self.description.member, #self.elements.adapters, state, self.consume)
-        else
-            reader:readlist(self.description.member, state, self.consume)
-        end
-
-        return state.values
-    end
+    return state.values
 end
 
 local record One is core.Members<Member, unknown>
     @readonly adapter: core.Adapter<unknown, Member>
-    function apply(self, borrows source: unknown, exclusive writer: core.Writer<Member>): nil
-        self.adapter:write(source, writer)
-    end
+end
+
+function One.apply(self, borrows source: unknown, exclusive writer: core.Writer<Member>): nil
+    self.adapter:write(source, writer)
 end
 
 local record MapState
@@ -461,49 +469,52 @@ end
 local record EmitEntries is core.Members<Member, unknown>
     @readonly key: One
     @readonly value: One
-    function apply(self, borrows source: unknown, exclusive writer: core.Writer<Member>): nil
-        for key, value in pairs(source as {[unknown]: unknown}) do
-            writer:writeentry(key, self.key, value, self.value)
-        end
+end
+
+function EmitEntries.apply(self, borrows source: unknown, exclusive writer: core.Writer<Member>): nil
+    for key, value in pairs(source as {[unknown]: unknown}) do
+        writer:writeentry(key, self.key, value, self.value)
     end
 end
 
 local record ReadEntries is core.EntryConsumer<Member, MapState>
     @readonly key: One
     @readonly value: One
-    function apply(
-        self,
-        exclusive state: MapState,
-        exclusive key: core.Reader<Member>,
-        exclusive value: core.Reader<Member>
-    ): nil
-        local name = self.key.adapter:read(key)
-        assert2(name ~= nil and name == name, "invalid map key")
-        assert2(not state.seen[name], "duplicate map key")
-        local item = self.value.adapter:read(value)
-        assert2(item ~= nil, "a Nupp map cannot retain a null value; use a document or explicit mapping")
-        state.seen[name] = true
-        state.values[name] = item
-    end
+end
+
+function ReadEntries.apply(
+    self,
+    exclusive state: MapState,
+    exclusive key: core.Reader<Member>,
+    exclusive value: core.Reader<Member>
+): nil
+    local name = self.key.adapter:read(key)
+    assert2(name ~= nil and name == name, "invalid map key")
+    assert2(not state.seen[name], "duplicate map key")
+    local item = self.value.adapter:read(value)
+    assert2(item ~= nil, "a Nupp map cannot retain a null value; use a document or explicit mapping")
+    state.seen[name] = true
+    state.values[name] = item
 end
 
 local record Map is core.Adapter<unknown, Member>
     @readonly description: Description
     @readonly entries: EmitEntries
     @readonly consume: ReadEntries
-    function describe(self, direction: core.Direction): core.Description<Member>
-        return self.description
-    end
+end
 
-    function write(self, borrows value: unknown, exclusive writer: core.Writer<Member>): nil
-        writer:writemap(self.description.member, nil, value, self.entries)
-    end
+function Map.describe(self, direction: core.Direction): core.Description<Member>
+    return self.description
+end
 
-    function read(self, exclusive reader: core.Reader<Member>): unknown
-        local state = MapState()
-        reader:readmap(self.description.member, state, self.consume)
-        return state.values
-    end
+function Map.write(self, borrows value: unknown, exclusive writer: core.Writer<Member>): nil
+    writer:writemap(self.description.member, nil, value, self.entries)
+end
+
+function Map.read(self, exclusive reader: core.Reader<Member>): unknown
+    local state = MapState()
+    reader:readmap(self.description.member, state, self.consume)
+    return state.values
 end
 
 local record Graph
@@ -555,9 +566,15 @@ local function wireName(name: string, naming: "identity" | "snakecase" | "camelc
 end
 
 local record Ignore<S> is core.UnknownConsumer<S>
-    function apply<F is core.WireField>(self, exclusive state: S, field: F, exclusive reader: core.UnknownReader): nil
-        reader:skipvalue()
-    end
+end
+
+function Ignore.apply<F is core.WireField>(
+    self,
+    exclusive state: S,
+    field: F,
+    exclusive reader: core.UnknownReader
+): nil
+    reader:skipvalue()
 end
 
 local function recordAdapter(graph: Graph, index: integer, member: Member): core.Adapter<unknown, Member>
@@ -670,28 +687,30 @@ local record ShapeState is own.Closeable
     values: {[string]: unknown} = {}
     present: {[string]: boolean} = {}
     closed: boolean = false
-    function close(takes self): nil
-        self.closed = true
-        self.values, self.present = {}, {}
-    end
+end
+
+function ShapeState.close(takes self): nil
+    self.closed = true
+    self.values, self.present = {}, {}
 end
 
 local record ShapeConstruction is structure.Construction<unknown, ShapeState>
     @readonly required: {string}
-    function begin(self): ShapeState
-        return ShapeState()
-    end
+end
 
-    function finish(self, takes state: ShapeState): unknown
-        assert2(not state.closed, "shape construction is closed")
-        for _, name in ipairs(self.required) do
-            assert2(state.present[name], "missing construction field: " .. name)
-        end
-        local result = state.values
-        state:close()
+function ShapeConstruction.begin(self): ShapeState
+    return ShapeState()
+end
 
-        return result
+function ShapeConstruction.finish(self, takes state: ShapeState): unknown
+    assert2(not state.closed, "shape construction is closed")
+    for _, name in ipairs(self.required) do
+        assert2(state.present[name], "missing construction field: " .. name)
     end
+    local result = state.values
+    state:close()
+
+    return result
 end
 
 local function nullable(info: types.reflect.Info, index: integer): boolean
@@ -933,17 +952,18 @@ end
 
 local record Root<T is own.Copyable> is core.Adapter<T, Member>
     @readonly target: core.Adapter<unknown, Member>
-    function describe(self, direction: core.Direction): core.Description<Member>
-        return self.target:describe(direction)
-    end
+end
 
-    function write(self, borrows value: T, exclusive writer: core.Writer<Member>): nil
-        self.target:write(value as unknown, writer)
-    end
+function Root.describe(self, direction: core.Direction): core.Description<Member>
+    return self.target:describe(direction)
+end
 
-    function read(self, exclusive reader: core.Reader<Member>): T
-        return self.target:read(reader) as T
-    end
+function Root.write(self, borrows value: T, exclusive writer: core.Writer<Member>): nil
+    self.target:write(value as unknown, writer)
+end
+
+function Root.read(self, exclusive reader: core.Reader<Member>): T
+    return self.target:read(reader) as T
 end
 
 --- Builds a binding from a record or struct declaration.
@@ -1023,41 +1043,43 @@ export function source(bound: any): (any, Options?)
 end
 
 local record Policy<M is core.Member> is plans.Policy<M>
-    function name(self, member: M): string
-        assert2(member is Member, "declaration policy requires declaration members")
-        return (member as Member).wireName or member.name
-    end
+end
 
-    function select(self, member: M, direction: core.Direction): plans.Selection
-        assert2(member is Member, "declaration policy requires declaration members")
-        return "traverse"
-    end
+function Policy.name(self, member: M): string
+    assert2(member is Member, "declaration policy requires declaration members")
+    return (member as Member).wireName or member.name
+end
 
-    function timestamp(self, member: M, borrows value: core.Timestamp): json.EncodedValue
-        assert2(
-            member is Member and (member as Member).representation == "iso8601seconds",
-            "a timestamp requires an explicit declaration mapping"
-        )
+function Policy.select(self, member: M, direction: core.Direction): plans.Selection
+    assert2(member is Member, "declaration policy requires declaration members")
+    return "traverse"
+end
 
-        return json.encoded(timestamps.formatdatetime(value))
-    end
+function Policy.timestamp(self, member: M, borrows value: core.Timestamp): json.EncodedValue
+    assert2(
+        member is Member and (member as Member).representation == "iso8601seconds",
+        "a timestamp requires an explicit declaration mapping"
+    )
 
-    function parsetimestamp(self, member: M, text: string, kind: "string" | "number"): core.Timestamp
-        assert2(
-            member is Member and (member as Member).representation == "iso8601seconds",
-            "a timestamp requires an explicit declaration mapping"
-        )
-        assert2(kind == "string", "ISO timestamp requires a JSON string")
+    return json.encoded(timestamps.formatdatetime(value))
+end
 
-        return timestamps.parsedatetime(text)
-    end
+function Policy.parsetimestamp(self, member: M, text: string, kind: "string" | "number"): core.Timestamp
+    assert2(
+        member is Member and (member as Member).representation == "iso8601seconds",
+        "a timestamp requires an explicit declaration mapping"
+    )
+    assert2(kind == "string", "ISO timestamp requires a JSON string")
+
+    return timestamps.parsedatetime(text)
 end
 
 local record Factory is plans.PolicyFactory
-    function policy<M is core.Member>(self, member: M): plans.Policy<M>
-        assert2(member is Member, "declaration policy requires a declaration binding")
-        return Policy<M>()
-    end
+end
+
+function Factory.policy<M is core.Member>(self, member: M): plans.Policy<M>
+    assert2(member is Member, "declaration policy requires a declaration binding")
+    return Policy<M>()
 end
 
 export function policy(): plans.PolicyFactory
@@ -1396,87 +1418,97 @@ local record ScalarEncoding is lowering.Encoding<unknown>
     @readonly dynamic: boolean = false
     @readonly path: string
     @readonly description: Description
+end
 
-    function decimal(self, borrows value: unknown): string
-        local exact = exactInteger(value, self.description)
-        if exact ~= nil then
-            return exact
-        end
-        local width = self.description.width as(8 | 16 | 32 | 64)
-        local signed = self.description.signed == true
-        local decimal: string
-        if width == 64 then
-            decimal = carrier.format(value, signed)
-        else
-            decimal = ("%.0f"):format((value as number) + 0)
-        end
-        numbers.integer(decimal, width, signed)
+function ScalarEncoding.decimal(self, borrows value: unknown): string
+    local exact = exactInteger(value, self.description)
+    if exact ~= nil then
+        return exact
+    end
+    local width = self.description.width as(8 | 16 | 32 | 64)
+    local signed = self.description.signed == true
+    local decimal: string
+    if width == 64 then
+        decimal = carrier.format(value, signed)
+    else
+        decimal = ("%.0f"):format((value as number) + 0)
+    end
+    numbers.integer(decimal, width, signed)
 
-        return decimal
+    return decimal
+end
+
+function ScalarEncoding.token(self, borrows value: unknown): string
+    local kind = self.description.kind
+    if kind == "string" then
+        return json.quote(value as string)
+    elseif kind == "bool" then
+        return value == true and "true" or "false"
+    elseif kind == "float" then
+        return json.number(numbers.float((value as number) * 1, self.description.width as(32 | 64)))
+    elseif kind == "numbertoken" then
+        local number = (value as number) + 0
+        assert2(
+            number == number and number ~= math.huge and number ~= -math.huge and number % 1 == 0,
+            "expected a finite integer"
+        )
+        return ("%.17g"):format(number)
     end
 
-    function token(self, borrows value: unknown): string
-        local kind = self.description.kind
-        if kind == "string" then
-            return json.quote(value as string)
-        elseif kind == "bool" then
-            return value == true and "true" or "false"
-        elseif kind == "float" then
-            return json.number(numbers.float((value as number) * 1, self.description.width as(32 | 64)))
-        elseif kind == "numbertoken" then
-            local number = (value as number) + 0
-            assert2(
-                number == number and number ~= math.huge and number ~= -math.huge and number % 1 == 0,
-                "expected a finite integer"
-            )
-            return ("%.17g"):format(number)
-        end
+    return self:decimal(value)
+end
 
-        return self:decimal(value)
+function ScalarEncoding.write(
+    self,
+    borrows value: unknown,
+    exclusive sink: json.Writer,
+    budget: lowering.Budget?
+): nil
+    if budget ~= nil then
+        budget:step(self.path)
     end
+    local kind = self.description.kind
+    if kind == "string" then
+        sink:write((value as string):sub(1))
+    elseif kind == "bool" then
+        sink:write(value == true)
+    elseif kind == "float" then
+        sink:write(numbers.float((value as number) * 1, self.description.width as(32 | 64)))
+    else
+        sink:write(json.numbertoken(self:token(value)))
+    end
+end
 
-    function write(self, borrows value: unknown, exclusive sink: json.Writer, budget: lowering.Budget?): nil
-        if budget ~= nil then
-            budget:step(self.path)
-        end
-        local kind = self.description.kind
-        if kind == "string" then
-            sink:write((value as string):sub(1))
-        elseif kind == "bool" then
-            sink:write(value == true)
-        elseif kind == "float" then
-            sink:write(numbers.float((value as number) * 1, self.description.width as(32 | 64)))
-        else
-            sink:write(json.numbertoken(self:token(value)))
-        end
+function ScalarEncoding.emit(self, borrows value: unknown, out: lowering.Out, budget: lowering.Budget?): nil
+    if budget ~= nil then
+        budget:step(self.path)
     end
-
-    function emit(self, borrows value: unknown, out: lowering.Out, budget: lowering.Budget?): nil
-        if budget ~= nil then
-            budget:step(self.path)
-        end
-        out:put(self:token(value))
-    end
+    out:put(self:token(value))
 end
 
 local record NullableEncoding is lowering.Encoding<unknown>
     @readonly dynamic: boolean
     @readonly target: lowering.Encoding<unknown>
+end
 
-    function write(self, borrows value: unknown, exclusive sink: json.Writer, budget: lowering.Budget?): nil
-        if value == nil then
-            sink:null()
-        else
-            self.target:write(value, sink, budget)
-        end
+function NullableEncoding.write(
+    self,
+    borrows value: unknown,
+    exclusive sink: json.Writer,
+    budget: lowering.Budget?
+): nil
+    if value == nil then
+        sink:null()
+    else
+        self.target:write(value, sink, budget)
     end
+end
 
-    function emit(self, borrows value: unknown, out: lowering.Out, budget: lowering.Budget?): nil
-        if value == nil then
-            out:put("null")
-        else
-            self.target:emit(value, out, budget)
-        end
+function NullableEncoding.emit(self, borrows value: unknown, out: lowering.Out, budget: lowering.Budget?): nil
+    if value == nil then
+        out:put("null")
+    else
+        self.target:emit(value, out, budget)
     end
 end
 
@@ -1484,16 +1516,21 @@ local record LiteralEncoding is lowering.Encoding<unknown>
     @readonly dynamic: boolean
     @readonly target: lowering.Encoding<unknown>
     @readonly values: {[unknown]: boolean}
+end
 
-    function write(self, borrows value: unknown, exclusive sink: json.Writer, budget: lowering.Budget?): nil
-        assert2(self.values[value], "value is outside the declaration's literals")
-        self.target:write(value, sink, budget)
-    end
+function LiteralEncoding.write(
+    self,
+    borrows value: unknown,
+    exclusive sink: json.Writer,
+    budget: lowering.Budget?
+): nil
+    assert2(self.values[value], "value is outside the declaration's literals")
+    self.target:write(value, sink, budget)
+end
 
-    function emit(self, borrows value: unknown, out: lowering.Out, budget: lowering.Budget?): nil
-        assert2(self.values[value], "value is outside the declaration's literals")
-        self.target:emit(value, out, budget)
-    end
+function LiteralEncoding.emit(self, borrows value: unknown, out: lowering.Out, budget: lowering.Budget?): nil
+    assert2(self.values[value], "value is outside the declaration's literals")
+    self.target:emit(value, out, budget)
 end
 
 local errors = require("nupp.serde.internal.errors")
@@ -1502,68 +1539,76 @@ local record SequenceEncoding is lowering.Encoding<unknown>
     @readonly path: string
     @readonly items: {lowering.Encoding<unknown>}
     @readonly tuple: boolean
-    function write(self, borrows value: unknown, exclusive sink: json.Writer, budget: lowering.Budget?): nil
-        assert2(budget):step(self.path)
-        local values = value as {unknown}
-        local count = self.tuple and #self.items or #values
-        sink:startarray()
-        for index = 1, count do
-            local child = self.items[self.tuple and index or 1]
-            local ok, problem = pcall(child.write, child, values[index], sink, budget)
-            if not ok then
-                error(errors.prefixerror(problem, self.path .. "[" .. tostring(index) .. "]"), 0)
-            end
-        end
-        sink:endarray()
-    end
-
-    function emit(self, borrows value: unknown, out: lowering.Out, budget: lowering.Budget?): nil
-        assert2(budget):step(self.path)
-        local values = value as {unknown}
-        local count = self.tuple and #self.items or #values
-        out:put("[")
-        for index = 1, count do
-            if index > 1 then
-                out:put(",")
-            end
-            self.items[self.tuple and index or 1]:emit(values[index], out, budget)
-        end
-        out:put("]")
-    end
 end
+
+function SequenceEncoding.write(
+    self,
+    borrows value: unknown,
+    exclusive sink: json.Writer,
+    budget: lowering.Budget?
+): nil
+    assert2(budget):step(self.path)
+    local values = value as {unknown}
+    local count = self.tuple and #self.items or #values
+    sink:startarray()
+    for index = 1, count do
+        local child = self.items[self.tuple and index or 1]
+        local ok, problem = pcall(child.write, child, values[index], sink, budget)
+        if not ok then
+            error(errors.prefixerror(problem, self.path .. "[" .. tostring(index) .. "]"), 0)
+        end
+    end
+    sink:endarray()
+end
+
+function SequenceEncoding.emit(self, borrows value: unknown, out: lowering.Out, budget: lowering.Budget?): nil
+    assert2(budget):step(self.path)
+    local values = value as {unknown}
+    local count = self.tuple and #self.items or #values
+    out:put("[")
+    for index = 1, count do
+        if index > 1 then
+            out:put(",")
+        end
+        self.items[self.tuple and index or 1]:emit(values[index], out, budget)
+    end
+    out:put("]")
+end
+
 local record MapEncoding is lowering.Encoding<unknown>
     @readonly dynamic: boolean = true
     @readonly path: string
     @readonly item: lowering.Encoding<unknown>
-    function write(self, borrows value: unknown, exclusive sink: json.Writer, budget: lowering.Budget?): nil
-        assert2(budget):step(self.path)
-        sink:startobject()
-        for key, item in pairs(value as {[string]: unknown}) do
-            sink:key(key)
-            local ok, problem = pcall(self.item.write, self.item, item, sink, budget)
-            if not ok then
-                error(errors.prefixerror(problem, self.path .. "[" .. json.encodevalue(key) .. "]"), 0)
-            end
-        end
-        sink:endobject()
-    end
+end
 
-    function emit(self, borrows value: unknown, out: lowering.Out, budget: lowering.Budget?): nil
-        assert2(budget):step(self.path)
-        out:put("{")
-        local empty = true
-        for key, item in pairs(value as {[string]: unknown}) do
-            if type(key) ~= "string" then
-                error("JSON object keys must be strings", 0)
-            end
-            out:put(empty and "" or ",")
-            out:put(json.quote(key))
-            out:put(":")
-            empty = false
-            self.item:emit(item, out, budget)
+function MapEncoding.write(self, borrows value: unknown, exclusive sink: json.Writer, budget: lowering.Budget?): nil
+    assert2(budget):step(self.path)
+    sink:startobject()
+    for key, item in pairs(value as {[string]: unknown}) do
+        sink:key(key)
+        local ok, problem = pcall(self.item.write, self.item, item, sink, budget)
+        if not ok then
+            error(errors.prefixerror(problem, self.path .. "[" .. json.encodevalue(key) .. "]"), 0)
         end
-        out:put("}")
     end
+    sink:endobject()
+end
+
+function MapEncoding.emit(self, borrows value: unknown, out: lowering.Out, budget: lowering.Budget?): nil
+    assert2(budget):step(self.path)
+    out:put("{")
+    local empty = true
+    for key, item in pairs(value as {[string]: unknown}) do
+        if type(key) ~= "string" then
+            error("JSON object keys must be strings", 0)
+        end
+        out:put(empty and "" or ",")
+        out:put(json.quote(key))
+        out:put(":")
+        empty = false
+        self.item:emit(item, out, budget)
+    end
+    out:put("}")
 end
 
 local function stringKey(adapter: core.Adapter<unknown, Member>): boolean

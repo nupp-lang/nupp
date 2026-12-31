@@ -24,10 +24,10 @@ own.drop(level)
 export record Region<T> is own.Closeable
     --- The value `build` answered. Reading it borrows the region.
     @readonly root: T
+end
 
-    --- Frees the root and what it reaches.
-    function close(takes self): nil
-    end
+--- Frees the root and what it reaches.
+function Region.close(takes self): nil
 end
 
 --- Builds a value in a region of its own.

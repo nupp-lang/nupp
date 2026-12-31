@@ -171,39 +171,39 @@ export record Hider
     values: {string}
 
     waiting: string = ""
+end
 
-    --- What can be shown now that `chunk` has come. `last` says nothing more will.
-    function feed(self, chunk: string, last: boolean): string
-        local text = self.waiting .. chunk
-        local longest = self.values[1] ~= nil and #self.values[1] or 0
-        -- A secret that starts here or before is all in `text`.
-        local limit = last and #text or #text - longest + 1
-        local shown: {string} = {}
-        local at = 1
-        while at <= limit do
-            local first, size = 0, 0
-            for _, value in ipairs(self.values) do
-                local found = text:find(value, at, true)
-                if found ~= nil and found <= limit and (first == 0 or found < first) then
-                    first = found
-                    size = #value
-                end
+--- What can be shown now that `chunk` has come. `last` says nothing more will.
+function Hider.feed(self, chunk: string, last: boolean): string
+    local text = self.waiting .. chunk
+    local longest = self.values[1] ~= nil and #self.values[1] or 0
+    -- A secret that starts here or before is all in `text`.
+    local limit = last and #text or #text - longest + 1
+    local shown: {string} = {}
+    local at = 1
+    while at <= limit do
+        local first, size = 0, 0
+        for _, value in ipairs(self.values) do
+            local found = text:find(value, at, true)
+            if found ~= nil and found <= limit and (first == 0 or found < first) then
+                first = found
+                size = #value
             end
-            if first == 0 then
-                break
-            end
-            shown[#shown + 1] = text:sub(at, first - 1)
-            shown[#shown + 1] = HIDDEN
-            at = first + size
         end
-        if at <= limit then
-            shown[#shown + 1] = text:sub(at, limit)
-            at = limit + 1
+        if first == 0 then
+            break
         end
-        self.waiting = text:sub(at)
-
-        return table.concat(shown)
+        shown[#shown + 1] = text:sub(at, first - 1)
+        shown[#shown + 1] = HIDDEN
+        at = first + size
     end
+    if at <= limit then
+        shown[#shown + 1] = text:sub(at, limit)
+        at = limit + 1
+    end
+    self.waiting = text:sub(at)
+
+    return table.concat(shown)
 end
 
 --- What hides `values`, as `secrets` answers them.

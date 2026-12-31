@@ -14,64 +14,64 @@ export record Cache
     entries: {[string]: Entry}
     newest: Entry?
     oldest: Entry?
+end
 
-    function unlink(self, entry: Entry): nil
-        local newer, older = entry.newer, entry.older
-        if newer ~= nil then
-            newer.older = older
-        else
-            self.newest = older
-        end
-        if older ~= nil then
-            older.newer = newer
-        end
-        entry.newer, entry.older = nil, nil
+function Cache.unlink(self, entry: Entry): nil
+    local newer, older = entry.newer, entry.older
+    if newer ~= nil then
+        newer.older = older
+    else
+        self.newest = older
     end
-
-    function lead(self, entry: Entry): nil
-        local before = self.newest
-        entry.older = before
-        if before ~= nil then
-            before.newer = entry
-        else
-            self.oldest = entry
-        end
-        self.newest = entry
+    if older ~= nil then
+        older.newer = newer
     end
+    entry.newer, entry.older = nil, nil
+end
 
-    function get(self, key: string): string?
-        local entry = self.entries[key]
-        if entry == nil then
-            return nil
-        end
-        if entry ~= self.newest then
-            self:unlink(entry)
-            self:lead(entry)
-        end
-
-        return entry.value
+function Cache.lead(self, entry: Entry): nil
+    local before = self.newest
+    entry.older = before
+    if before ~= nil then
+        before.newer = entry
+    else
+        self.oldest = entry
     end
+    self.newest = entry
+end
 
-    function put(self, key: string, value: string): nil
-        local known = self.entries[key]
-        if known ~= nil then
-            known.value = value
-            self:get(key)
-
-            return
-        end
-        if self.size == self.room then
-            local dropped = self.oldest as Entry
-            assert(self.entries[dropped.key] == dropped, "the oldest entry, " .. dropped.key .. ", is not in the cache")
-            self:unlink(dropped)
-            self.entries[dropped.key] = nil
-            self.size = self.size - 1
-        end
-        local entry = Entry(key = key, value = value, newer = nil, older = nil)
-        self.entries[key] = entry
+function Cache.get(self, key: string): string?
+    local entry = self.entries[key]
+    if entry == nil then
+        return nil
+    end
+    if entry ~= self.newest then
+        self:unlink(entry)
         self:lead(entry)
-        self.size = self.size + 1
     end
+
+    return entry.value
+end
+
+function Cache.put(self, key: string, value: string): nil
+    local known = self.entries[key]
+    if known ~= nil then
+        known.value = value
+        self:get(key)
+
+        return
+    end
+    if self.size == self.room then
+        local dropped = self.oldest as Entry
+        assert(self.entries[dropped.key] == dropped, "the oldest entry, " .. dropped.key .. ", is not in the cache")
+        self:unlink(dropped)
+        self.entries[dropped.key] = nil
+        self.size = self.size - 1
+    end
+    local entry = Entry(key = key, value = value, newer = nil, older = nil)
+    self.entries[key] = entry
+    self:lead(entry)
+    self.size = self.size + 1
 end
 
 export function create(room: integer): Cache

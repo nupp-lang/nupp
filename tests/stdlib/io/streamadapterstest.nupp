@@ -10,112 +10,112 @@ local M = {}
 
 local record ProbeReader is Reader
     state: any
+end
 
-    function read(exclusive self, count: integer): (string?, string?)
-        if self.state.bytes ~= nil then
-            self.state.maxRead = math.max(self.state.maxRead or 0, count)
-            if self.state.overread then
-                local all = self.state.bytes
-                self.state.bytes = ""
-                return all
-            end
-            local out = self.state.bytes:sub(1, count)
-            self.state.bytes = self.state.bytes:sub(#out + 1)
-            if #out > 0 then
-                return out
-            end
+function ProbeReader.read(exclusive self, count: integer): (string?, string?)
+    if self.state.bytes ~= nil then
+        self.state.maxRead = math.max(self.state.maxRead or 0, count)
+        if self.state.overread then
+            local all = self.state.bytes
+            self.state.bytes = ""
+            return all
         end
-        if self.state.failure ~= nil then
-            local failure = self.state.failure
-            self.state.failure = nil
-            return nil, failure
+        local out = self.state.bytes:sub(1, count)
+        self.state.bytes = self.state.bytes:sub(#out + 1)
+        if #out > 0 then
+            return out
         end
-
-        return ""
+    end
+    if self.state.failure ~= nil then
+        local failure = self.state.failure
+        self.state.failure = nil
+        return nil, failure
     end
 
-    function readspan(exclusive self, exclusive destination: span.ByteWriteSpan): (integer?, string?)
-        return 0
-    end
+    return ""
+end
 
-    function readinto(
-        exclusive self,
-        exclusive destination: Buffer,
-        offset: integer?,
-        count: integer?
-    ): (integer?, string?)
-        return 0
-    end
+function ProbeReader.readspan(exclusive self, exclusive destination: span.ByteWriteSpan): (integer?, string?)
+    return 0
+end
 
-    function transferto(exclusive self, exclusive destination: Writer): (integer?, string?)
-        return 0
-    end
+function ProbeReader.readinto(
+    exclusive self,
+    exclusive destination: Buffer,
+    offset: integer?,
+    count: integer?
+): (integer?, string?)
+    return 0
+end
 
-    function close(takes self): nil
-        self.state.closes = self.state.closes + 1
-    end
+function ProbeReader.transferto(exclusive self, exclusive destination: Writer): (integer?, string?)
+    return 0
+end
+
+function ProbeReader.close(takes self): nil
+    self.state.closes = self.state.closes + 1
 end
 
 -- A reader that supplies only what the contract cannot default, and counts how
 -- many bytes anyone took from it.
 local record PlainReader is Reader
     state: any
+end
 
-    function read(exclusive self, count: integer): (string?, string?)
-        if self.state.failure ~= nil then
-            return nil, self.state.failure
-        end
-        local out = self.state.bytes:sub(1, count)
-        self.state.bytes = self.state.bytes:sub(#out + 1)
-        self.state.taken = self.state.taken + #out
+function PlainReader.read(exclusive self, count: integer): (string?, string?)
+    if self.state.failure ~= nil then
+        return nil, self.state.failure
+    end
+    local out = self.state.bytes:sub(1, count)
+    self.state.bytes = self.state.bytes:sub(#out + 1)
+    self.state.taken = self.state.taken + #out
 
-        return out
+    return out
+end
+
+function PlainReader.readspan(exclusive self, exclusive destination: span.ByteWriteSpan): (integer?, string?)
+    local chunk, why = self:read(#destination)
+    if chunk == nil then
+        return nil, why
+    end
+    const bytes = span.fromstring(chunk)
+    for index = 1, #bytes do
+        destination[index] = bytes[index]
     end
 
-    function readspan(exclusive self, exclusive destination: span.ByteWriteSpan): (integer?, string?)
-        local chunk, why = self:read(#destination)
-        if chunk == nil then
-            return nil, why
-        end
-        const bytes = span.fromstring(chunk)
-        for index = 1, #bytes do
-            destination[index] = bytes[index]
-        end
+    return #chunk
+end
 
-        return #chunk
-    end
-
-    function close(takes self): nil
-        self.state.closes = self.state.closes + 1
-    end
+function PlainReader.close(takes self): nil
+    self.state.closes = self.state.closes + 1
 end
 
 local record ProbeWriter is Writer
     state: any
+end
 
-    function write(exclusive self, bytes: string): (boolean, string?)
-        if self.state.failure ~= nil then
-            return false, self.state.failure
-        end
-
-        return true
+function ProbeWriter.write(exclusive self, bytes: string): (boolean, string?)
+    if self.state.failure ~= nil then
+        return false, self.state.failure
     end
 
-    function writespan(exclusive self, borrows source: span.Span<uint8>): (integer?, string?)
-        return #source
+    return true
+end
+
+function ProbeWriter.writespan(exclusive self, borrows source: span.Span<uint8>): (integer?, string?)
+    return #source
+end
+
+function ProbeWriter.flush(self): (boolean, string?)
+    if self.state.flushFailure ~= nil then
+        return false, self.state.flushFailure
     end
 
-    function flush(self): (boolean, string?)
-        if self.state.flushFailure ~= nil then
-            return false, self.state.flushFailure
-        end
+    return true
+end
 
-        return true
-    end
-
-    function close(takes self): nil
-        self.state.closes = self.state.closes + 1
-    end
+function ProbeWriter.close(takes self): nil
+    self.state.closes = self.state.closes + 1
 end
 
 function M.roundTripsEveryCScalar(): nil
@@ -453,28 +453,28 @@ end
 
 local record LeaseReader is Reader
     state: any
+end
 
-    function read(exclusive self, count: integer): (string?, string?)
-        error("lease reads must use readspan")
+function LeaseReader.read(exclusive self, count: integer): (string?, string?)
+    error("lease reads must use readspan")
+end
+
+function LeaseReader.readspan(exclusive self, exclusive destination: span.ByteWriteSpan): (integer?, string?)
+    self.state.calls = self.state.calls + 1
+    self.state.available = #destination
+    destination[1] = 65
+    if self.state.throws then
+        error("lease read failed")
+    end
+    if self.state.failure ~= nil then
+        return nil, self.state.failure
     end
 
-    function readspan(exclusive self, exclusive destination: span.ByteWriteSpan): (integer?, string?)
-        self.state.calls = self.state.calls + 1
-        self.state.available = #destination
-        destination[1] = 65
-        if self.state.throws then
-            error("lease read failed")
-        end
-        if self.state.failure ~= nil then
-            return nil, self.state.failure
-        end
+    return self.state.count, nil
+end
 
-        return self.state.count, nil
-    end
-
-    function close(takes self): nil
-        self.state.closes = self.state.closes + 1
-    end
+function LeaseReader.close(takes self): nil
+    self.state.closes = self.state.closes + 1
 end
 
 function M.readintoConsumesAnAppendLeaseAndCommitsAShortRead(): nil

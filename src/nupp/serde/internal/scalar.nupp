@@ -15,32 +15,34 @@ end
 
 local record Text<M is core.Member> is core.Adapter<string, M>
     @readonly description: Description<M>
-    function describe(self, direction: core.Direction): core.Description<M>
-        return self.description
-    end
+end
 
-    function write(self, borrows value: string, exclusive writer: core.Writer<M>): nil
-        writer:writestring(self.description.member, value:sub(1))
-    end
+function Text.describe(self, direction: core.Direction): core.Description<M>
+    return self.description
+end
 
-    function read(self, exclusive reader: core.Reader<M>): string
-        return reader:readstring(self.description.member)
-    end
+function Text.write(self, borrows value: string, exclusive writer: core.Writer<M>): nil
+    writer:writestring(self.description.member, value:sub(1))
+end
+
+function Text.read(self, exclusive reader: core.Reader<M>): string
+    return reader:readstring(self.description.member)
 end
 
 local record Time<M is core.Member> is core.Adapter<core.Timestamp, M>
     @readonly description: Description<M>
-    function describe(self, direction: core.Direction): core.Description<M>
-        return self.description
-    end
+end
 
-    function write(self, borrows value: core.Timestamp, exclusive writer: core.Writer<M>): nil
-        writer:writetimestamp(self.description.member, value)
-    end
+function Time.describe(self, direction: core.Direction): core.Description<M>
+    return self.description
+end
 
-    function read(self, exclusive reader: core.Reader<M>): core.Timestamp
-        return reader:readtimestamp(self.description.member)
-    end
+function Time.write(self, borrows value: core.Timestamp, exclusive writer: core.Writer<M>): nil
+    writer:writetimestamp(self.description.member, value)
+end
+
+function Time.read(self, exclusive reader: core.Reader<M>): core.Timestamp
+    return reader:readtimestamp(self.description.member)
 end
 
 --- A UTF-8 string.
@@ -79,18 +81,19 @@ end
 local record Converted<T, V is own.Copyable, M is core.Member> is core.Adapter<T, M>
     @readonly base: core.Adapter<V, M>
     @readonly conversion: Conversion<T, V>
-    function describe(self, direction: core.Direction): core.Description<M>
-        return self.base:describe(direction)
-    end
+end
 
-    function write(self, borrows value: T, exclusive writer: core.Writer<M>): nil
-        local projected = self.conversion:project(value)
-        self.base:write(projected, writer)
-    end
+function Converted.describe(self, direction: core.Direction): core.Description<M>
+    return self.base:describe(direction)
+end
 
-    function read(self, exclusive reader: core.Reader<M>): T
-        return self.conversion:restore(self.base:read(reader))
-    end
+function Converted.write(self, borrows value: T, exclusive writer: core.Writer<M>): nil
+    local projected = self.conversion:project(value)
+    self.base:write(projected, writer)
+end
+
+function Converted.read(self, exclusive reader: core.Reader<M>): T
+    return self.conversion:restore(self.base:read(reader))
 end
 
 --- Converts between an application value and one an adapter already handles.
@@ -133,17 +136,18 @@ end
 
 local record Boolean<M is core.Member> is core.Adapter<boolean, M>
     @readonly description: Description<M>
-    function describe(self, direction: core.Direction): core.Description<M>
-        return self.description
-    end
+end
 
-    function write(self, borrows value: boolean, exclusive writer: core.Writer<M>): nil
-        writer:writebool(self.description.member, value == true)
-    end
+function Boolean.describe(self, direction: core.Direction): core.Description<M>
+    return self.description
+end
 
-    function read(self, exclusive reader: core.Reader<M>): boolean
-        return reader:readbool(self.description.member)
-    end
+function Boolean.write(self, borrows value: boolean, exclusive writer: core.Writer<M>): nil
+    writer:writebool(self.description.member, value == true)
+end
+
+function Boolean.read(self, exclusive reader: core.Reader<M>): boolean
+    return reader:readbool(self.description.member)
 end
 
 --- A boolean.
@@ -156,17 +160,18 @@ end
 
 local record Bytes<M is core.Member> is core.Adapter<string, M>
     @readonly description: Description<M>
-    function describe(self, direction: core.Direction): core.Description<M>
-        return self.description
-    end
+end
 
-    function write(self, borrows value: string, exclusive writer: core.Writer<M>): nil
-        writer:writebytes(self.description.member, value:sub(1))
-    end
+function Bytes.describe(self, direction: core.Direction): core.Description<M>
+    return self.description
+end
 
-    function read(self, exclusive reader: core.Reader<M>): string
-        return reader:readbytes(self.description.member)
-    end
+function Bytes.write(self, borrows value: string, exclusive writer: core.Writer<M>): nil
+    writer:writebytes(self.description.member, value:sub(1))
+end
+
+function Bytes.read(self, exclusive reader: core.Reader<M>): string
+    return reader:readbytes(self.description.member)
 end
 
 --- Binary data. JSON writes it as base64.
@@ -179,18 +184,19 @@ end
 
 local record BigInteger<M is core.Member> is core.Adapter<string, M>
     @readonly description: Description<M>
-    function describe(self, direction: core.Direction): core.Description<M>
-        return self.description
-    end
+end
 
-    function write(self, borrows value: string, exclusive writer: core.Writer<M>): nil
-        assert2(value:match("^%-?%d+$"), "invalid big integer")
-        writer:writebiginteger(self.description.member, value:sub(1))
-    end
+function BigInteger.describe(self, direction: core.Direction): core.Description<M>
+    return self.description
+end
 
-    function read(self, exclusive reader: core.Reader<M>): string
-        return reader:readbiginteger(self.description.member)
-    end
+function BigInteger.write(self, borrows value: string, exclusive writer: core.Writer<M>): nil
+    assert2(value:match("^%-?%d+$"), "invalid big integer")
+    writer:writebiginteger(self.description.member, value:sub(1))
+end
+
+function BigInteger.read(self, exclusive reader: core.Reader<M>): string
+    return reader:readbiginteger(self.description.member)
 end
 
 --- An integer of unbounded size, carried as its decimal text.
@@ -203,17 +209,18 @@ end
 
 local record Decimal<M is core.Member> is core.Adapter<core.Decimal, M>
     @readonly description: Description<M>
-    function describe(self, direction: core.Direction): core.Description<M>
-        return self.description
-    end
+end
 
-    function write(self, borrows value: core.Decimal, exclusive writer: core.Writer<M>): nil
-        writer:writedecimal(self.description.member, value)
-    end
+function Decimal.describe(self, direction: core.Direction): core.Description<M>
+    return self.description
+end
 
-    function read(self, exclusive reader: core.Reader<M>): core.Decimal
-        return reader:readdecimal(self.description.member)
-    end
+function Decimal.write(self, borrows value: core.Decimal, exclusive writer: core.Writer<M>): nil
+    writer:writedecimal(self.description.member, value)
+end
+
+function Decimal.read(self, exclusive reader: core.Reader<M>): core.Decimal
+    return reader:readdecimal(self.description.member)
 end
 
 --- An exact decimal, as a [](serde.Decimal).
@@ -226,17 +233,18 @@ end
 
 local record Atom<M is core.Member> is core.Adapter<core.Atom, M>
     @readonly description: Description<M>
-    function describe(self, direction: core.Direction): core.Description<M>
-        return self.description
-    end
+end
 
-    function write(self, borrows value: core.Atom, exclusive writer: core.Writer<M>): nil
-        writer:writeatom(self.description.member, value)
-    end
+function Atom.describe(self, direction: core.Direction): core.Description<M>
+    return self.description
+end
 
-    function read(self, exclusive reader: core.Reader<M>): core.Atom
-        return reader:readatom(self.description.member)
-    end
+function Atom.write(self, borrows value: core.Atom, exclusive writer: core.Writer<M>): nil
+    writer:writeatom(self.description.member, value)
+end
+
+function Atom.read(self, exclusive reader: core.Reader<M>): core.Atom
+    return reader:readatom(self.description.member)
 end
 
 --- A model-defined [](serde.Atom), passed through uninterpreted.
@@ -251,18 +259,19 @@ local record Integer<M is core.Member> is core.Adapter<core.Integer, M>
     @readonly description: Description<M>
     @readonly width: 8 | 16 | 32 | 64
     @readonly signed: boolean
-    function describe(self, direction: core.Direction): core.Description<M>
-        return self.description
-    end
+end
 
-    function write(self, borrows value: core.Integer, exclusive writer: core.Writer<M>): nil
-        local numbers = require("nupp.serde.internal.numbers")
-        writer:writeinteger(self.description.member, numbers.integer(value.decimal, self.width, self.signed))
-    end
+function Integer.describe(self, direction: core.Direction): core.Description<M>
+    return self.description
+end
 
-    function read(self, exclusive reader: core.Reader<M>): core.Integer
-        return reader:readinteger(self.description.member, self.width, self.signed)
-    end
+function Integer.write(self, borrows value: core.Integer, exclusive writer: core.Writer<M>): nil
+    local numbers = require("nupp.serde.internal.numbers")
+    writer:writeinteger(self.description.member, numbers.integer(value.decimal, self.width, self.signed))
+end
+
+function Integer.read(self, exclusive reader: core.Reader<M>): core.Integer
+    return reader:readinteger(self.description.member, self.width, self.signed)
 end
 
 --- An integer of a fixed width and signedness, as a [](serde.Integer).
@@ -289,17 +298,18 @@ end
 local record Float<M is core.Member> is core.Adapter<number, M>
     @readonly description: Description<M>
     @readonly width: 32 | 64
-    function describe(self, direction: core.Direction): core.Description<M>
-        return self.description
-    end
+end
 
-    function write(self, borrows value: number, exclusive writer: core.Writer<M>): nil
-        writer:writefloat(self.description.member, value * 1, self.width)
-    end
+function Float.describe(self, direction: core.Direction): core.Description<M>
+    return self.description
+end
 
-    function read(self, exclusive reader: core.Reader<M>): number
-        return reader:readfloat(self.description.member, self.width)
-    end
+function Float.write(self, borrows value: number, exclusive writer: core.Writer<M>): nil
+    writer:writefloat(self.description.member, value * 1, self.width)
+end
+
+function Float.read(self, exclusive reader: core.Reader<M>): number
+    return reader:readfloat(self.description.member, self.width)
 end
 
 --- A floating-point number written at a fixed width.
@@ -317,17 +327,18 @@ end
 local record Document<D, M is core.Member> is core.Adapter<D, M>
     @readonly description: Description<M>
     @readonly document: core.DocumentAdapter<D>
-    function describe(self, direction: core.Direction): core.Description<M>
-        return self.description
-    end
+end
 
-    function write(self, borrows value: D, exclusive writer: core.Writer<M>): nil
-        writer:writedocument(self.description.member, value, self.document)
-    end
+function Document.describe(self, direction: core.Direction): core.Description<M>
+    return self.description
+end
 
-    function read(self, exclusive reader: core.Reader<M>): D
-        return reader:readdocument(self.description.member, self.document)
-    end
+function Document.write(self, borrows value: D, exclusive writer: core.Writer<M>): nil
+    writer:writedocument(self.description.member, value, self.document)
+end
+
+function Document.read(self, exclusive reader: core.Reader<M>): D
+    return reader:readdocument(self.description.member, self.document)
 end
 
 --- A document-valued member: a value with no schema of its own, read and

@@ -10,10 +10,12 @@ end
 local record Resource is own.Closeable
     @readonly counts: Counts
     text: string
-    function close(takes self): nil
-        self.counts.closed += 1
-    end
 end
+
+function Resource.close(takes self): nil
+    self.counts.closed += 1
+end
+
 local record Member is serde.Member
     @readonly name: string
     @readonly index: integer?
@@ -32,24 +34,25 @@ local record Adapter is serde.Adapter<Resource, Member>
     @readonly description: Description
     @readonly fail: boolean
     @readonly consume: boolean = true
-    function describe(self, direction: serde.Direction): serde.Description<Member>
-        return self.description
-    end
+end
 
-    function write(self, borrows value: Resource, exclusive writer: serde.Writer<Member>): nil
-        writer:writestring(self.description.member, value.text)
-    end
+function Adapter.describe(self, direction: serde.Direction): serde.Description<Member>
+    return self.description
+end
 
-    function read(self, exclusive reader: serde.Reader<Member>): Resource
-        self.counts.created += 1
-        local result = Resource(counts = self.counts, text = "")
-        if self.consume then
-            result.text = reader:readstring(self.description.member)
-        end
-        assert(not self.fail, "model rejected the value")
+function Adapter.write(self, borrows value: Resource, exclusive writer: serde.Writer<Member>): nil
+    writer:writestring(self.description.member, value.text)
+end
 
-        return result
+function Adapter.read(self, exclusive reader: serde.Reader<Member>): Resource
+    self.counts.created += 1
+    local result = Resource(counts = self.counts, text = "")
+    if self.consume then
+        result.text = reader:readstring(self.description.member)
     end
+    assert(not self.fail, "model rejected the value")
+
+    return result
 end
 
 local counts = Counts()
@@ -97,23 +100,25 @@ assert(counts.created == 5 and counts.closed == 5, "underconsumption leaked an o
 local record ResourceDocument is serde.DocumentAdapter<Resource>
     @readonly counts: Counts
     @readonly binding: serde.Binding<Resource>
-    function context(self, borrows value: Resource): serde.Context?
-        return nil
-    end
-
-    function contents(self): serde.Binding<Resource>
-        return self.binding
-    end
-
-    function readcontents(self, exclusive reader: serde.DocumentReader): Resource
-        self.counts.created += 1
-        return Resource(counts = self.counts, text = "unconsumed document")
-    end
-
-    function discard(self, takes value: Resource): nil
-        value:close()
-    end
 end
+
+function ResourceDocument.context(self, borrows value: Resource): serde.Context?
+    return nil
+end
+
+function ResourceDocument.contents(self): serde.Binding<Resource>
+    return self.binding
+end
+
+function ResourceDocument.readcontents(self, exclusive reader: serde.DocumentReader): Resource
+    self.counts.created += 1
+    return Resource(counts = self.counts, text = "unconsumed document")
+end
+
+function ResourceDocument.discard(self, takes value: Resource): nil
+    value:close()
+end
+
 local document = ResourceDocument(counts = counts, binding = selected)
 
 local function rejectedDocument(): nil

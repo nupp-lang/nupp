@@ -130,48 +130,55 @@ end
 
 local record Scope
     @readonly memo: memos.Memo
-    function resolve<T, M is core.Member>(
-        self,
-        adapter: core.Adapter<T, M>,
-        binding: core.Binding<T>,
-        direction: core.Direction
-    ): bridge.Decoder<T>?
-        local found, cached = self.memo:find(binding, direction)
-        if found then
-            return cached as bridge.Decoder<T>?
-        end
-        local slot = self.memo:start(binding, direction)
-        local ok, result = pcall(selectDecoder, adapter, binding, direction)
-
-        return self.memo:finish(slot, ok, result) as bridge.Decoder<T>?
-    end
-
-    function clear(self): nil
-        self.memo:clear()
-    end
 end
+
+function Scope.resolve<T, M is core.Member>(
+    self,
+    adapter: core.Adapter<T, M>,
+    binding: core.Binding<T>,
+    direction: core.Direction
+): bridge.Decoder<T>?
+    local found, cached = self.memo:find(binding, direction)
+    if found then
+        return cached as bridge.Decoder<T>?
+    end
+    local slot = self.memo:start(binding, direction)
+    local ok, result = pcall(selectDecoder, adapter, binding, direction)
+
+    return self.memo:finish(slot, ok, result) as bridge.Decoder<T>?
+end
+
+function Scope.clear(self): nil
+    self.memo:clear()
+end
+
 local record Check<T> is core.Consumer<T, nil, nil>
     @readonly binding: core.Binding<T>
     @readonly direction: core.Direction
     @readonly scope: Scope
-    function apply<M is core.Member>(self, adapter: core.Adapter<T, M>, borrows state: nil): nil
-        self.scope:resolve(adapter, self.binding, self.direction)
-    end
 end
+
+function Check.apply<M is core.Member>(self, adapter: core.Adapter<T, M>, borrows state: nil): nil
+    self.scope:resolve(adapter, self.binding, self.direction)
+end
+
 local record Read<T> is core.Consumer<T, nil, bridge.Decoder<T>>
     @readonly binding: core.Binding<T>
     @readonly scope: Scope
-    function apply<M is core.Member>(self, adapter: core.Adapter<T, M>, borrows state: nil): bridge.Decoder<T>
-        local selected = assert(self.scope:resolve(adapter, self.binding, "read"), "missing native decoder")
-        return selected
-    end
 end
+
+function Read.apply<M is core.Member>(self, adapter: core.Adapter<T, M>, borrows state: nil): bridge.Decoder<T>
+    local selected = assert(self.scope:resolve(adapter, self.binding, "read"), "missing native decoder")
+    return selected
+end
+
 local record Budget
     nodes: integer = 0
-    function take(self, depth: integer): nil
-        self.nodes += 1
-        assert(self.nodes <= maxNodes and depth <= maxDepth, "native persistence tree limit exceeded")
-    end
+end
+
+function Budget.take(self, depth: integer): nil
+    self.nodes += 1
+    assert(self.nodes <= maxNodes and depth <= maxDepth, "native persistence tree limit exceeded")
 end
 
 local function text(value: unknown): string
@@ -413,29 +420,30 @@ end
 
 local record Cached is Codec
     @readonly scope: Scope
-    function encode<T>(self, binding: core.Binding<T>, borrows value: T): string
-        return encodeValue(binding, value, self.scope)
-    end
+end
 
-    function decode<T>(self, binding: core.Binding<T>, bytes: string): T
-        return decodeValue(binding, bytes, self.scope)
-    end
+function Cached.encode<T>(self, binding: core.Binding<T>, borrows value: T): string
+    return encodeValue(binding, value, self.scope)
+end
 
-    function encodedocument<D>(self, adapter: core.DocumentAdapter<D>, borrows value: D): string
-        return encodeValue(adapter:contents(), value, self.scope)
-    end
+function Cached.decode<T>(self, binding: core.Binding<T>, bytes: string): T
+    return decodeValue(binding, bytes, self.scope)
+end
 
-    function decodedocument<D>(self, adapter: core.DocumentAdapter<D>, bytes: string): D
-        return decodeContents(adapter, bytes)
-    end
+function Cached.encodedocument<D>(self, adapter: core.DocumentAdapter<D>, borrows value: D): string
+    return encodeValue(adapter:contents(), value, self.scope)
+end
 
-    function clear(self): nil
-        self.scope:clear()
-    end
+function Cached.decodedocument<D>(self, adapter: core.DocumentAdapter<D>, bytes: string): D
+    return decodeContents(adapter, bytes)
+end
 
-    function cachedbindings(self): integer
-        return self.scope.memo:size()
-    end
+function Cached.clear(self): nil
+    self.scope:clear()
+end
+
+function Cached.cachedbindings(self): integer
+    return self.scope.memo:size()
 end
 
 --- Makes a [](Codec).

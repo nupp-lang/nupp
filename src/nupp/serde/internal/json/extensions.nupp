@@ -43,35 +43,35 @@ end
 local record Cache is Scope
     @readonly factory: plans.PolicyFactory
     @readonly memo: memos.Memo
+end
 
-    function profile(self): plans.PolicyFactory
-        return self.factory
+function Cache.profile(self): plans.PolicyFactory
+    return self.factory
+end
+
+function Cache.size(self): integer
+    return self.memo:size()
+end
+
+function Cache.clear(self): nil
+    self.memo:clear()
+end
+
+function Cache.resolve<T, M is core.Member>(self, adapter: core.Adapter<T, M>, direction: core.Direction): Operation<T, M>
+    local found, cached = self.memo:find(adapter, direction)
+    if found then
+        -- The adapter identity fixes its private member type. Scope identity
+        -- fixes the backend and immutable profile; direction selects a
+        -- separate slot. No value is retained in this cache.
+        return cached as Operation<T, M>
+    end
+    local slot = self.memo:start(adapter, direction)
+    local ok, result = pcall(initialize, adapter, self.factory, direction)
+    if not ok then
+        result = errors.wraperror(result, "$", nil)
     end
 
-    function size(self): integer
-        return self.memo:size()
-    end
-
-    function clear(self): nil
-        self.memo:clear()
-    end
-
-    function resolve<T, M is core.Member>(self, adapter: core.Adapter<T, M>, direction: core.Direction): Operation<T, M>
-        local found, cached = self.memo:find(adapter, direction)
-        if found then
-            -- The adapter identity fixes its private member type. Scope identity
-            -- fixes the backend and immutable profile; direction selects a
-            -- separate slot. No value is retained in this cache.
-            return cached as Operation<T, M>
-        end
-        local slot = self.memo:start(adapter, direction)
-        local ok, result = pcall(initialize, adapter, self.factory, direction)
-        if not ok then
-            result = errors.wraperror(result, "$", nil)
-        end
-
-        return self.memo:finish(slot, ok, result) as Operation<T, M>
-    end
+    return self.memo:finish(slot, ok, result) as Operation<T, M>
 end
 
 export function scope(factory: plans.PolicyFactory, capacity: integer?): Scope

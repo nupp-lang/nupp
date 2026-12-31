@@ -393,10 +393,10 @@ local record Init
     --- Destination directory.
     @cli(positional = "DIRECTORY")
     directory: string?
+end
 
-    function run(self): integer
-        return run(self)
-    end
+function Init.run(self): integer
+    return run(self)
 end
 
 function Init.reportSchema(): any

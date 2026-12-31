@@ -103,187 +103,187 @@ const CHUNK_BYTES = 65536
 --- none.
 export record Reader
     @private @readonly cursor: Cursor
+end
 
-    --- Advances to the next token.
-    ---
-    --- @return whether there is one; false once the document has ended
-    --- @raises serde.Error when the document is malformed
-    function next(self): boolean
-        return self.cursor:next()
+--- Advances to the next token.
+---
+--- @return whether there is one; false once the document has ended
+--- @raises serde.Error when the document is malformed
+function Reader.next(self): boolean
+    return self.cursor:next()
+end
+
+--- The current token's kind: [](START), [](END), [](TEXT), [](COMMENT),
+--- [](PI) or [](DOCTYPE).
+function Reader.kind(self): integer
+    return self.cursor.kind
+end
+
+--- How deep the reader is: inside the root element is 1. A start tag
+--- counts itself; an end tag no longer does.
+function Reader.depth(self): integer
+    return self.cursor.depth
+end
+
+--- The byte offset where the current token starts.
+function Reader.offset(self): integer
+    local cursor = self.cursor
+    if cursor.kind == cursors.TEXT then
+        return cursor.ts
     end
 
-    --- The current token's kind: [](START), [](END), [](TEXT), [](COMMENT),
-    --- [](PI) or [](DOCTYPE).
-    function kind(self): integer
-        return self.cursor.kind
+    return cursor.tstart
+end
+
+--- The qualified name of the current start or end tag, as written, or the
+--- target of a processing instruction.
+function Reader.name(self): string
+    return self.cursor.tname
+end
+
+--- The prefix of the current tag's name, or nil when it has none.
+function Reader.prefix(self): string?
+    local name = self.cursor.tname
+    local colon = string.find(name, ":", 1, true)
+    return colon ~= nil and string.sub(name, 1, colon - 1) or nil
+end
+
+--- The current tag's name after any prefix.
+function Reader.localname(self): string
+    if self.cursor.namespaces then
+        return self.cursor.tlocal
+    end
+    local name = self.cursor.tname
+    local colon = string.find(name, ":", 1, true)
+
+    return colon ~= nil and string.sub(name, colon + 1) or name
+end
+
+--- Whether the current tag's qualified name is `name`, compared as bytes.
+function Reader.nameis(self, name: string): boolean
+    return self.cursor.tname == name
+end
+
+--- Whether the current tag is `localname` in the namespace `space`.
+---
+--- @raises string when the reader was opened without `namespaces`
+function Reader.nameis(self, localname: string, space: string): boolean
+    local cursor = self.cursor
+    if not cursor.namespaces then
+        error("serde.xml: matching a namespace needs a reader opened with namespaces = true", 2)
     end
 
-    --- How deep the reader is: inside the root element is 1. A start tag
-    --- counts itself; an end tag no longer does.
-    function depth(self): integer
-        return self.cursor.depth
+    return cursor.tlocal == localname and cursor.tspace == space
+end
+
+--- The namespace URI of the current tag, or nil when it has none.
+---
+--- @raises string when the reader was opened without `namespaces`
+function Reader.space(self): string?
+    local cursor = self.cursor
+    if not cursor.namespaces then
+        error("serde.xml: a namespace needs a reader opened with namespaces = true", 2)
     end
 
-    --- The byte offset where the current token starts.
-    function offset(self): integer
-        local cursor = self.cursor
-        if cursor.kind == cursors.TEXT then
-            return cursor.ts
+    return cursor.tspace
+end
+
+--- The current text token's characters, with references replaced and
+--- CDATA merged; or a comment's or processing instruction's contents.
+function Reader.text(self): string
+    local cursor = self.cursor
+    if cursor.kind == cursors.TEXT then
+        return cursor:text()
+    end
+
+    return string.sub(cursor.src, cursor.ts, cursor.te)
+end
+
+--- The value of an attribute of the current start tag, or nil.
+---
+--- @param name the attribute's qualified name, as written
+function Reader.attr(self, name: string): string?
+    return self.cursor:attr(name)
+end
+
+--- The value of the attribute `localname` in the namespace `space`, or nil.
+---
+--- @raises string when the reader was opened without `namespaces`
+function Reader.attr(self, localname: string, space: string): string?
+    local cursor = self.cursor
+    if not cursor.namespaces then
+        error("serde.xml: matching a namespace needs a reader opened with namespaces = true", 2)
+    end
+    for index = 1, cursor.acount do
+        if cursor.alocals[index] == localname and cursor.aspaces[index] == space then
+            return cursor:attrvalue(index)
         end
-
-        return cursor.tstart
     end
 
-    --- The qualified name of the current start or end tag, as written, or the
-    --- target of a processing instruction.
-    function name(self): string
-        return self.cursor.tname
+    return nil
+end
+
+--- The current start tag's attributes, by qualified name.
+function Reader.attributes(self): {[string]: string}
+    local cursor = self.cursor
+    local result: {[string]: string} = {}
+    for index = 1, cursor.acount do
+        result[cursor.anames[index]] = cursor:attrvalue(index)
     end
 
-    --- The prefix of the current tag's name, or nil when it has none.
-    function prefix(self): string?
-        local name = self.cursor.tname
-        local colon = string.find(name, ":", 1, true)
-        return colon ~= nil and string.sub(name, 1, colon - 1) or nil
-    end
+    return result
+end
 
-    --- The current tag's name after any prefix.
-    function localname(self): string
-        if self.cursor.namespaces then
-            return self.cursor.tlocal
+--- Skips the rest of the current element, leaving the reader at its end
+--- tag. Inside, only balance is checked.
+function Reader.skip(self): nil
+    self.cursor:skip()
+end
+
+--- From a start tag, reads the element's text content and returns it,
+--- leaving the reader at its end tag.
+---
+--- @raises serde.Error when the element has child elements
+function Reader.elementtext(self): string
+    local cursor = self.cursor
+    local parts: {string} = {}
+    while cursor:next() do
+        local kind = cursor.kind
+        if kind == cursors.TEXT then
+            parts[#parts + 1] = cursor:text()
+        elseif kind == cursors.END then
+            break
+        elseif kind == cursors.START then
+            cursor:fail(cursor.tstart, "unexpected-element", "expected text, found <" .. cursor.tname .. ">")
         end
-        local name = self.cursor.tname
-        local colon = string.find(name, ":", 1, true)
-
-        return colon ~= nil and string.sub(name, colon + 1) or name
     end
 
-    --- Whether the current tag's qualified name is `name`, compared as bytes.
-    function nameis(self, name: string): boolean
-        return self.cursor.tname == name
-    end
+    return table.concat(parts)
+end
 
-    --- Whether the current tag is `localname` in the namespace `space`.
-    ---
-    --- @raises string when the reader was opened without `namespaces`
-    function nameis(self, localname: string, space: string): boolean
-        local cursor = self.cursor
-        if not cursor.namespaces then
-            error("serde.xml: matching a namespace needs a reader opened with namespaces = true", 2)
-        end
-
-        return cursor.tlocal == localname and cursor.tspace == space
-    end
-
-    --- The namespace URI of the current tag, or nil when it has none.
-    ---
-    --- @raises string when the reader was opened without `namespaces`
-    function space(self): string?
-        local cursor = self.cursor
-        if not cursor.namespaces then
-            error("serde.xml: a namespace needs a reader opened with namespaces = true", 2)
-        end
-
-        return cursor.tspace
-    end
-
-    --- The current text token's characters, with references replaced and
-    --- CDATA merged; or a comment's or processing instruction's contents.
-    function text(self): string
-        local cursor = self.cursor
-        if cursor.kind == cursors.TEXT then
-            return cursor:text()
-        end
-
-        return string.sub(cursor.src, cursor.ts, cursor.te)
-    end
-
-    --- The value of an attribute of the current start tag, or nil.
-    ---
-    --- @param name the attribute's qualified name, as written
-    function attr(self, name: string): string?
-        return self.cursor:attr(name)
-    end
-
-    --- The value of the attribute `localname` in the namespace `space`, or nil.
-    ---
-    --- @raises string when the reader was opened without `namespaces`
-    function attr(self, localname: string, space: string): string?
-        local cursor = self.cursor
-        if not cursor.namespaces then
-            error("serde.xml: matching a namespace needs a reader opened with namespaces = true", 2)
-        end
-        for index = 1, cursor.acount do
-            if cursor.alocals[index] == localname and cursor.aspaces[index] == space then
-                return cursor:attrvalue(index)
+--- From a start tag, reads to the first child element named `name` and
+--- returns its text, leaving the reader at that child's end tag.
+---
+--- Children before it are skipped. Nil means the element ended without
+--- one, and the reader is then at the element's end tag.
+---
+--- @param name the child's qualified name
+--- @return the child's text, or nil
+function Reader.childtext(self, name: string): string?
+    local cursor = self.cursor
+    local level = cursor.depth
+    while cursor:next() do
+        if cursor.kind == cursors.START then
+            if cursor.tname == name then
+                return self:elementtext()
             end
+            cursor:skip()
+        elseif cursor.kind == cursors.END and cursor.depth < level then
+            return nil
         end
-
-        return nil
     end
 
-    --- The current start tag's attributes, by qualified name.
-    function attributes(self): {[string]: string}
-        local cursor = self.cursor
-        local result: {[string]: string} = {}
-        for index = 1, cursor.acount do
-            result[cursor.anames[index]] = cursor:attrvalue(index)
-        end
-
-        return result
-    end
-
-    --- Skips the rest of the current element, leaving the reader at its end
-    --- tag. Inside, only balance is checked.
-    function skip(self): nil
-        self.cursor:skip()
-    end
-
-    --- From a start tag, reads the element's text content and returns it,
-    --- leaving the reader at its end tag.
-    ---
-    --- @raises serde.Error when the element has child elements
-    function elementtext(self): string
-        local cursor = self.cursor
-        local parts: {string} = {}
-        while cursor:next() do
-            local kind = cursor.kind
-            if kind == cursors.TEXT then
-                parts[#parts + 1] = cursor:text()
-            elseif kind == cursors.END then
-                break
-            elseif kind == cursors.START then
-                cursor:fail(cursor.tstart, "unexpected-element", "expected text, found <" .. cursor.tname .. ">")
-            end
-        end
-
-        return table.concat(parts)
-    end
-
-    --- From a start tag, reads to the first child element named `name` and
-    --- returns its text, leaving the reader at that child's end tag.
-    ---
-    --- Children before it are skipped. Nil means the element ended without
-    --- one, and the reader is then at the element's end tag.
-    ---
-    --- @param name the child's qualified name
-    --- @return the child's text, or nil
-    function childtext(self, name: string): string?
-        local cursor = self.cursor
-        local level = cursor.depth
-        while cursor:next() do
-            if cursor.kind == cursors.START then
-                if cursor.tname == name then
-                    return self:elementtext()
-                end
-                cursor:skip()
-            elseif cursor.kind == cursors.END and cursor.depth < level then
-                return nil
-            end
-        end
-
-        return nil
-    end
+    return nil
 end
 
 --- Opens a pull reader.
@@ -400,52 +400,52 @@ export record Codec<T is own.Copyable>
     @private @readonly anyroot: boolean
     @private @readonly settings: cursors.Options
     @private @readonly _type: (function(value: T): T)?
+end
 
-    --- Decodes a document.
-    ---
-    --- @param source the document, or its chunks
-    --- @return the record
-    --- @raises serde.Error when the document is malformed or does not fit
-    function decode(self, source: string | Chunks): T
-        return plans.decode(self.plan, source, self.anyroot, self.settings) as T
-    end
+--- Decodes a document.
+---
+--- @param source the document, or its chunks
+--- @return the record
+--- @raises serde.Error when the document is malformed or does not fit
+function Codec.decode(self, source: string | Chunks): T
+    return plans.decode(self.plan, source, self.anyroot, self.settings) as T
+end
 
-    --- Decodes a document read from an [](io.Reader), in chunks, and closes
-    --- the reader.
-    ---
-    --- @param source the reader, read to the end of the document
-    --- @return the record
-    --- @raises serde.Error when the document is malformed or does not fit
-    function decodefrom(self, takes source: io.Reader): T
-        -- The reader is closed here once the document is read, so its
-        -- obligation is taken over rather than borrowed into the window.
-        local stream: any = @unsafe own.release(source)
+--- Decodes a document read from an [](io.Reader), in chunks, and closes
+--- the reader.
+---
+--- @param source the reader, read to the end of the document
+--- @return the record
+--- @raises serde.Error when the document is malformed or does not fit
+function Codec.decodefrom(self, takes source: io.Reader): T
+    -- The reader is closed here once the document is read, so its
+    -- obligation is taken over rather than borrowed into the window.
+    local stream: any = @unsafe own.release(source)
 
-        local function pull(): string?
-            local data, why = stream:read(CHUNK_BYTES)
-            if data == nil and why ~= nil then
-                error("serde.xml: reading the document failed: " .. tostring(why), 0)
-            end
-
-            return data
+    local function pull(): string?
+        local data, why = stream:read(CHUNK_BYTES)
+        if data == nil and why ~= nil then
+            error("serde.xml: reading the document failed: " .. tostring(why), 0)
         end
 
-        local ok, result = pcall(plans.decode, self.plan, pull, self.anyroot, self.settings)
-        stream:close()
-        if not ok then
-            error(result, 0)
-        end
-
-        return result as T
+        return data
     end
 
-    --- Encodes a record as a document.
-    ---
-    --- @param value the record
-    --- @return the document, without an XML declaration
-    function encode(self, value: T): string
-        return plans.encode(self.plan, value)
+    local ok, result = pcall(plans.decode, self.plan, pull, self.anyroot, self.settings)
+    stream:close()
+    if not ok then
+        error(result, 0)
     end
+
+    return result as T
+end
+
+--- Encodes a record as a document.
+---
+--- @param value the record
+--- @return the document, without an XML declaration
+function Codec.encode(self, value: T): string
+    return plans.encode(self.plan, value)
 end
 
 local function planOptions(options: CodecOptions?): any

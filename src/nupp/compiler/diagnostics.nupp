@@ -67,12 +67,12 @@ end
 export record Steps
     held: {diagnostic.Diagnostic}
     at: integer
+end
 
-    function __next(self): diagnostic.Diagnostic?
-        self.at += 1
+function Steps.__next(self): diagnostic.Diagnostic?
+    self.at += 1
 
-        return self.held[self.at]
-    end
+    return self.held[self.at]
 end
 
 -- What reads the files a list's diagnostics are in, made when it is first asked.
@@ -93,41 +93,41 @@ export record Diagnostics
     texts: {[string]: string}
 
     read: (function(string?): Source?)?
+end
 
-    function __len(self): integer
-        return #self.held
+function Diagnostics.__len(self): integer
+    return #self.held
+end
+
+function Diagnostics.__index(self, index: integer): diagnostic.Diagnostic?
+    return self.held[index]
+end
+
+function Diagnostics.__iter(self): Steps
+    return Steps(held = self.held, at = 0)
+end
+
+--- The text report.
+function Diagnostics.__tostring(self): string
+    return diagnosticreport.text(self.held, textOf(self))
+end
+
+--- The 1-based line and byte column a span starts at, or two zeros for one
+--- with no place in source.
+function Diagnostics.position(self, span: diagnostic.Span): (integer, integer)
+    local at = diagnosticsource.placeIn(textOf(self)(span.file), span.file, span.offset)
+
+    return at.line, at.column
+end
+
+--- The source a span covers.
+function Diagnostics.text(self, span: diagnostic.Span): string
+    local source = textOf(self)(span.file)
+    if source == nil or span.offset < 1 then
+        return ""
     end
 
-    function __index(self, index: integer): diagnostic.Diagnostic?
-        return self.held[index]
-    end
-
-    function __iter(self): Steps
-        return Steps(held = self.held, at = 0)
-    end
-
-    --- The text report.
-    function __tostring(self): string
-        return diagnosticreport.text(self.held, textOf(self))
-    end
-
-    --- The 1-based line and byte column a span starts at, or two zeros for one
-    --- with no place in source.
-    function position(self, span: diagnostic.Span): (integer, integer)
-        local at = diagnosticsource.placeIn(textOf(self)(span.file), span.file, span.offset)
-
-        return at.line, at.column
-    end
-
-    --- The source a span covers.
-    function text(self, span: diagnostic.Span): string
-        local source = textOf(self)(span.file)
-        if source == nil or span.offset < 1 then
-            return ""
-        end
-
-        return source.text:sub(span.offset, span.offset + span.length - 1)
-    end
+    return source.text:sub(span.offset, span.offset + span.length - 1)
 end
 
 --- `values` as a list that can place and print itself.

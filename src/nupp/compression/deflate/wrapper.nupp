@@ -41,54 +41,50 @@ export record Frame
     @private word: integer = 0
     @private frameBytes: integer = 0
     @private firstHeaderByte: integer = 0
+end
 
-    @private nextExtension: function(self: Frame): nil
-    @private gzipHeader: function(self: Frame, byte: integer): boolean
-    @private zlibHeader: function(self: Frame, byte: integer): boolean
-
-    function header(self, byte: integer): boolean
-        if self.format == "gzip" then
-            return self:gzipHeader(byte)
-        end
-        return self:zlibHeader(byte)
+function Frame.header(self, byte: integer): boolean
+    if self.format == "gzip" then
+        return self:gzipHeader(byte)
     end
+    return self:zlibHeader(byte)
+end
 
-    function output(self, byte: integer): nil
-        if self.format == "gzip" then
-            self.crc = crcByte(self.crc, byte)
-            self.total = (self.total + 1) & CRC_MASK
-        elseif self.format == "zlib" then
-            self.low = (self.low + byte) % MOD_ADLER
-            self.high = (self.high + self.low) % MOD_ADLER
-        end
-    end
-
-    function trailer(self, byte: integer): boolean
-        if self.format == "zlib" then
-            self.word = (self.word << 8) | byte
-        else
-            self.word = self.word | (byte << (self.frameBytes * 8))
-        end
-        self.frameBytes = self.frameBytes + 1
-        if self.frameBytes ~= 4 then
-            return true
-        end
-        if self.format == "zlib" then
-            self.trailerDone = self.word == ((self.high << 16) | self.low)
-            return self.trailerDone
-        elseif self.phase == "size" then
-            self.trailerDone = self.word == self.total
-            return self.trailerDone
-        elseif self.word ~= (self.crc ~ CRC_MASK) then
-            return false
-        end
-        self.word, self.frameBytes, self.phase = 0, 0, "size"
-
-        return true
+function Frame.output(self, byte: integer): nil
+    if self.format == "gzip" then
+        self.crc = crcByte(self.crc, byte)
+        self.total = (self.total + 1) & CRC_MASK
+    elseif self.format == "zlib" then
+        self.low = (self.low + byte) % MOD_ADLER
+        self.high = (self.high + self.low) % MOD_ADLER
     end
 end
 
-function Frame.nextExtension(self: Frame): nil
+function Frame.trailer(self, byte: integer): boolean
+    if self.format == "zlib" then
+        self.word = (self.word << 8) | byte
+    else
+        self.word = self.word | (byte << (self.frameBytes * 8))
+    end
+    self.frameBytes = self.frameBytes + 1
+    if self.frameBytes ~= 4 then
+        return true
+    end
+    if self.format == "zlib" then
+        self.trailerDone = self.word == ((self.high << 16) | self.low)
+        return self.trailerDone
+    elseif self.phase == "size" then
+        self.trailerDone = self.word == self.total
+        return self.trailerDone
+    elseif self.word ~= (self.crc ~ CRC_MASK) then
+        return false
+    end
+    self.word, self.frameBytes, self.phase = 0, 0, "size"
+
+    return true
+end
+
+function Frame.nextExtension(self): nil
     if self.flags & EXTRA ~= 0 then
         self.phase = "extraLow"
         self.flags = self.flags & ~EXTRA
@@ -107,7 +103,7 @@ function Frame.nextExtension(self: Frame): nil
     end
 end
 
-function Frame.gzipHeader(self: Frame, byte: integer): boolean
+function Frame.gzipHeader(self, byte: integer): boolean
     local phase = self.phase
     if phase ~= "crcLow" and phase ~= "crcHigh" then
         self.headerCrc = crcByte(self.headerCrc, byte)
@@ -175,7 +171,7 @@ function Frame.gzipHeader(self: Frame, byte: integer): boolean
     end
 end
 
-function Frame.zlibHeader(self: Frame, byte: integer): boolean
+function Frame.zlibHeader(self, byte: integer): boolean
     if self.position == 0 then
         self.position, self.firstHeaderByte = 1, byte
         return true

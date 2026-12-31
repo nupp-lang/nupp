@@ -6,8 +6,9 @@ end
 export record Sized
     width: integer
     height: integer
-    constructor(self, width: integer, height: integer)
-        self.width = width
-        self.height = height
-    end
+end
+
+function Sized.constructor(self, width: integer, height: integer)
+    self.width = width
+    self.height = height
 end

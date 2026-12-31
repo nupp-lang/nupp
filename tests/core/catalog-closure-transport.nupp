@@ -11,12 +11,12 @@ local closed: {integer} = {}
 
 local record Resource is own.Closeable
     value: integer
+end
 
-    function close(takes self): nil
-        local value = self.value
-        @unsafe own.release(self)
-        closed[#closed + 1] = value
-    end
+function Resource.close(takes self): nil
+    local value = self.value
+    @unsafe own.release(self)
+    closed[#closed + 1] = value
 end
 
 -- Times `value` was released.

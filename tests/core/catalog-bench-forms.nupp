@@ -63,7 +63,7 @@ record shapes.Point
     y: number
 end
 
-function shapes.Point:sum(): number
+function shapes.Point.sum(self): number
     return self.x + self.y
 end
 

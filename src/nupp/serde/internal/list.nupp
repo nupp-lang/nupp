@@ -6,10 +6,12 @@ local record Child<V is own.Copyable, M is core.Member> is core.Child<M>
     @readonly required: boolean = true
     @readonly hasdefault: boolean = false
     @readonly adapter: core.Adapter<V, M>
-    function describe(self, direction: core.Direction): core.Description<M>
-        return self.adapter:describe(direction)
-    end
 end
+
+function Child.describe(self, direction: core.Direction): core.Description<M>
+    return self.adapter:describe(direction)
+end
+
 local record Description<M is core.Member> is core.Description<M>
     @readonly member: M
     @readonly kind: core.Kind = "list"
@@ -21,40 +23,45 @@ local record Description<M is core.Member> is core.Description<M>
 end
 local record Elements<V is own.Copyable, M is core.Member> is core.Members<M, {V}>
     @readonly adapter: core.Adapter<V, M>
-    function apply(self, borrows source: {V}, exclusive writer: core.Writer<M>): nil
-        for _, value in ipairs(source) do
-            self.adapter:write(value, writer)
-        end
+end
+
+function Elements.apply(self, borrows source: {V}, exclusive writer: core.Writer<M>): nil
+    for _, value in ipairs(source) do
+        self.adapter:write(value, writer)
     end
 end
+
 local record Read<V is own.Copyable, M is core.Member> is core.ElementConsumer<M, {V}>
     @readonly adapter: core.Adapter<V, M>
-    function apply(self, exclusive state: {V}, index: integer, exclusive reader: core.Reader<M>): nil
-        assert2(index == #state + 1, "nonsequential list element")
-        local value = self.adapter:read(reader)
-        assert2(value ~= nil, "dense list elements cannot be nil")
-        state[index] = value
-    end
 end
+
+function Read.apply(self, exclusive state: {V}, index: integer, exclusive reader: core.Reader<M>): nil
+    assert2(index == #state + 1, "nonsequential list element")
+    local value = self.adapter:read(reader)
+    assert2(value ~= nil, "dense list elements cannot be nil")
+    state[index] = value
+end
+
 local record Adapter<V is own.Copyable, M is core.Member> is core.Adapter<{V}, M>
     @readonly member: M
     @readonly child: Child<V, M>
     @readonly emit: Elements<V, M>
     @readonly consume: Read<V, M>
-    function describe(self, direction: core.Direction): core.Description<M>
-        local selected = self.child:describe(direction)
-        return Description<M>(member = self.member, children = {self.child}, canread = selected.canread)
-    end
+end
 
-    function write(self, borrows value: {V}, exclusive writer: core.Writer<M>): nil
-        writer:writelist(self.member, #value, value, self.emit)
-    end
+function Adapter.describe(self, direction: core.Direction): core.Description<M>
+    local selected = self.child:describe(direction)
+    return Description<M>(member = self.member, children = {self.child}, canread = selected.canread)
+end
 
-    function read(self, exclusive reader: core.Reader<M>): {V}
-        local values: {V} = {}
-        reader:readlist(self.member, values, self.consume)
-        return values
-    end
+function Adapter.write(self, borrows value: {V}, exclusive writer: core.Writer<M>): nil
+    writer:writelist(self.member, #value, value, self.emit)
+end
+
+function Adapter.read(self, exclusive reader: core.Reader<M>): {V}
+    local values: {V} = {}
+    reader:readlist(self.member, values, self.consume)
+    return values
 end
 
 --- A list of values that share one element adapter.

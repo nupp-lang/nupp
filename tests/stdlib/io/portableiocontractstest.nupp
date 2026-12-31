@@ -66,26 +66,26 @@ end
 
 local record CustomReader is io.Reader
     state: any
+end
 
-    function read(exclusive self, count: integer): (string?, string?)
-        local out = self.state.bytes:sub(1, count)
-        self.state.bytes = self.state.bytes:sub(#out + 1)
-        return out, nil
+function CustomReader.read(exclusive self, count: integer): (string?, string?)
+    local out = self.state.bytes:sub(1, count)
+    self.state.bytes = self.state.bytes:sub(#out + 1)
+    return out, nil
+end
+
+function CustomReader.readspan(exclusive self, exclusive destination: span.ByteWriteSpan): (integer?, string?)
+    local chunk = assert(self:read(#destination))
+    const bytes = span.fromstring(chunk)
+    for index = 1, #bytes do
+        destination[index] = bytes[index]
     end
 
-    function readspan(exclusive self, exclusive destination: span.ByteWriteSpan): (integer?, string?)
-        local chunk = assert(self:read(#destination))
-        const bytes = span.fromstring(chunk)
-        for index = 1, #bytes do
-            destination[index] = bytes[index]
-        end
+    return #chunk, nil
+end
 
-        return #chunk, nil
-    end
-
-    function close(takes self): nil
-        self.state.closes = self.state.closes + 1
-    end
+function CustomReader.close(takes self): nil
+    self.state.closes = self.state.closes + 1
 end
 
 function tests.customSourcesImplementReader(): nil

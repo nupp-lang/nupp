@@ -4,27 +4,27 @@ export type Listener = function(string): nil
 
 export record Signal
     listeners: {Listener}
+end
 
-    function connect(self, listener: Listener): nil
-        self.listeners[#self.listeners + 1] = listener
-    end
+function Signal.connect(self, listener: Listener): nil
+    self.listeners[#self.listeners + 1] = listener
+end
 
-    function disconnect(self, listener: Listener): nil
-        for index, known in ipairs(self.listeners) do
-            if known == listener then
-                table.remove(self.listeners, index)
+function Signal.disconnect(self, listener: Listener): nil
+    for index, known in ipairs(self.listeners) do
+        if known == listener then
+            table.remove(self.listeners, index)
 
-                return
-            end
+            return
         end
     end
+end
 
-    --- Calls every listener that was connected when this started, in the order
-    --- they were connected.
-    function emit(self, value: string): nil
-        for _, listener in ipairs(self.listeners) do
-            listener(value)
-        end
+--- Calls every listener that was connected when this started, in the order
+--- they were connected.
+function Signal.emit(self, value: string): nil
+    for _, listener in ipairs(self.listeners) do
+        listener(value)
     end
 end
 

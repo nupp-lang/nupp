@@ -14,35 +14,40 @@ local type Handler = function(): string
 local record Value
     text: string
     callback: Handler
-    constructor(self, text: string)
-        assert(text ~= "invalid", "constructor validation")
-        self.text = text
-        self.callback = function(): string
-            return "default"
-        end
+end
+
+function Value.constructor(self, text: string)
+    assert(text ~= "invalid", "constructor validation")
+    self.text = text
+    self.callback = function(): string
+        return "default"
     end
 end
 local record Builder is own.Closeable
     text: string?
-    function close(takes self): nil
-        counts.closed += 1
-    end
 end
+
+function Builder.close(takes self): nil
+    counts.closed += 1
+end
+
 local record Construction is adapters.Construction<Value, Builder>
-    function begin(self): Builder
-        counts.opened += 1
-        return Builder()
-    end
-
-    function finish(self, takes state: Builder): Value
-        local owned: Builder = state
-        local value = Value(text = assert(owned.text, "required text"))
-        counts.finished += 1
-        owned:close()
-
-        return value
-    end
 end
+
+function Construction.begin(self): Builder
+    counts.opened += 1
+    return Builder()
+end
+
+function Construction.finish(self, takes state: Builder): Value
+    local owned: Builder = state
+    local value = Value(text = assert(owned.text, "required text"))
+    counts.finished += 1
+    owned:close()
+
+    return value
+end
+
 local record Member is serde.Member
     @readonly name: string
     @readonly index: integer?
@@ -58,54 +63,62 @@ local record Description is serde.Description<Member>
 end
 local record Text is serde.Adapter<string, Member>
     @readonly member: Member
-    function describe(self, direction: serde.Direction): serde.Description<Member>
-        return Description(member = self.member, kind = "string")
-    end
-
-    function write(self, borrows value: string, exclusive writer: serde.Writer<Member>): nil
-        writer:writestring(self.member, tostring(value))
-    end
-
-    function read(self, exclusive reader: serde.Reader<Member>): string
-        return reader:readstring(self.member)
-    end
 end
+
+function Text.describe(self, direction: serde.Direction): serde.Description<Member>
+    return Description(member = self.member, kind = "string")
+end
+
+function Text.write(self, borrows value: string, exclusive writer: serde.Writer<Member>): nil
+    writer:writestring(self.member, tostring(value))
+end
+
+function Text.read(self, exclusive reader: serde.Reader<Member>): string
+    return reader:readstring(self.member)
+end
+
 local record Callback is serde.Adapter<Handler, Member>
     @readonly member: Member
-    function describe(self, direction: serde.Direction): serde.Description<Member>
-        error("excluded adapter must not be described")
-    end
-
-    function write(self, borrows value: Handler, exclusive writer: serde.Writer<Member>): nil
-        error("excluded adapter must not write")
-    end
-
-    function read(self, exclusive reader: serde.Reader<Member>): Handler
-        error("excluded adapter must not read")
-    end
 end
+
+function Callback.describe(self, direction: serde.Direction): serde.Description<Member>
+    error("excluded adapter must not be described")
+end
+
+function Callback.write(self, borrows value: Handler, exclusive writer: serde.Writer<Member>): nil
+    error("excluded adapter must not write")
+end
+
+function Callback.read(self, exclusive reader: serde.Reader<Member>): Handler
+    error("excluded adapter must not read")
+end
+
 local record Policy<M is serde.Member> is json.Policy<M>
-    function name(self, member: M): string
-        return member.name
-    end
-
-    function select(self, member: M, direction: serde.Direction): json.Selection
-        return member.name == "callback" and "redact" or "traverse"
-    end
-
-    function timestamp(self, member: M, borrows value: serde.Timestamp): json.EncodedValue
-        error("no timestamp mapping")
-    end
-
-    function parsetimestamp(self, member: M, text: string, kind: "string" | "number"): serde.Timestamp
-        error("no timestamp mapping")
-    end
 end
+
+function Policy.name(self, member: M): string
+    return member.name
+end
+
+function Policy.select(self, member: M, direction: serde.Direction): json.Selection
+    return member.name == "callback" and "redact" or "traverse"
+end
+
+function Policy.timestamp(self, member: M, borrows value: serde.Timestamp): json.EncodedValue
+    error("no timestamp mapping")
+end
+
+function Policy.parsetimestamp(self, member: M, text: string, kind: "string" | "number"): serde.Timestamp
+    error("no timestamp mapping")
+end
+
 local record Factory is json.PolicyFactory
-    function policy<M is serde.Member>(self, member: M): json.Policy<M>
-        return Policy<M>()
-    end
 end
+
+function Factory.policy<M is serde.Member>(self, member: M): json.Policy<M>
+    return Policy<M>()
+end
+
 local root = Member(name = "Value")
 local textMember = Member(name = "text", index = 1)
 local callbackMember = Member(name = "callback", index = 2)
@@ -155,17 +168,19 @@ for _, input in ipairs({
     assert(counts.finished == 1)
 end
 local record Inspect is adapters.StructureConsumer<Value, Member, integer>
-    function apply<S is own.Closeable>(
-        self,
-        member: Member,
-        described: const{adapters.Field<Value, S, Member>},
-        construction: adapters.Construction<Value, S>,
-        unknown: serde.UnknownConsumer<S>,
-        additional: serde.Members<Member, Value>?
-    ): integer
-        assert(member == root and described[1].member == textMember and described[2].hasdefault)
-        return #described
-    end
 end
+
+function Inspect.apply<S is own.Closeable>(
+    self,
+    member: Member,
+    described: const{adapters.Field<Value, S, Member>},
+    construction: adapters.Construction<Value, S>,
+    unknown: serde.UnknownConsumer<S>,
+    additional: serde.Members<Member, Value>?
+): integer
+    assert(member == root and described[1].member == textMember and described[2].hasdefault)
+    return #described
+end
+
 assert(adapters.inspect(selected, Inspect()) == 2)
 print("typed structure operations preserve selection, checked construction, and abort cleanup")
