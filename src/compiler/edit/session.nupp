@@ -21,6 +21,7 @@ export type Entry = {
     code: string
 }
 local type Origin = {
+    borrowed: string?,
     name: string,
     source: string,
     first: integer
@@ -47,6 +48,10 @@ export const SUSPENDS = 4
 
 export function failure(r: Revision, entry: string, site: integer): string
     local d = assert(r.origins[entry])
+    if site >= control.BORROW_SITE then
+        d = assert(r.origins[assert(d.borrowed)])
+        site -= control.BORROW_SITE
+    end
     local at = d.first + site - 1
     local op = d.source:sub(at, at)
     if site > 0 and op == "[" then
@@ -68,12 +73,29 @@ local function summary(
     effects: {[string]: integer},
     known: ir.Signatures,
     masks: {[string]: integer}
-): (integer, boolean)
+): (integer, boolean, string?)
+    if d.generic then
+        source.reject(d.source, d.first, "expected a concrete specialization")
+    end
+    local borrowed: string? = nil
     local growth = false
     local flags = (d.structured or #d.actions > 0) and FRAMED or 0
     for _, a in ipairs(d.actions) do
         local callee = a.callee
-        if callee and (known[callee.text] ~= 1 or effects[callee.text] ~= 0) then
+        if callee and a.span then
+            local name = callee.text
+            local called = effects[name] or 0
+            if known[name] ~= control.SPAN or masks[name] ~= 1 or called & (FRAMED | SUSPENDS) ~= FRAMED then
+                source.reject(d.source, callee.at, "expected a synchronous span helper " .. name)
+            end
+            if called & FAILS ~= 0 then
+                if borrowed and borrowed ~= name then
+                    source.reject(d.source, callee.at, "only one failing span helper per caller is supported")
+                end
+                borrowed = name
+                flags = flags | FAILS
+            end
+        elseif callee and (known[callee.text] ~= 1 or effects[callee.text] ~= 0) then
             source.reject(d.source, callee.at, "expected a non-failing unary leaf " .. callee.text)
         end
         if a.kind == "push" then
@@ -110,7 +132,7 @@ local function summary(
         end
     end
 
-    return flags, growth
+    return flags, growth, borrowed
 end
 
 local function identity(
@@ -121,15 +143,17 @@ local function identity(
     base: integer,
     target: native.Target,
     share: boolean,
-    effects: integer
+    flags: integer,
+    effects: {[string]: integer},
+    masks: {[string]: integer}
 ): string
     local parts: {
         string
     } = {
-        d.structured and "edition2-loop-v5" or "edition2-i64-frame-v9",
+        d.structured and "edition2-loop-v6" or "edition2-i64-frame-v9",
         target,
         tostring(share),
-        tostring(effects),
+        tostring(flags),
         d.text
     }
     for _, input in ipairs(d.inputs) do
@@ -139,6 +163,8 @@ local function identity(
     local function dependency(name: string): nil
         parts[#parts + 1] = name
         parts[#parts + 1] = tostring(known[name])
+        parts[#parts + 1] = tostring(masks[name])
+        parts[#parts + 1] = tostring(effects[name])
         parts[#parts + 1] = tostring((slots[name] or 0) - base)
     end
 
@@ -236,7 +262,8 @@ local function prepare(
     cache: store.Cache,
     key: string,
     hit: boolean,
-    optimize: boolean
+    optimize: boolean,
+    safeCalls: {[string]: boolean}
 ): (control.Graph?, store.Checked)
     local prior = cache.prior
     local saved = cache.proofs[key] or (prior and prior[key])
@@ -246,7 +273,7 @@ local function prepare(
     local g = sourcegraph.lower(d)
     control.verify(g, known)
     local facts = bounds.analyze(g, capacity.WORK)
-    local failedAt = bounds.failure(g, facts)
+    local failedAt = bounds.failure(g, facts, safeCalls)
     if failedAt and d.noraise then
         source.reject(d.source, g.body.positions[failedAt], "possible failure in @noraise function " .. d.name)
     end
@@ -273,6 +300,7 @@ export function compileDeclarations(
     local known: ir.Signatures, slots: native.Slots, work: {Work} = {}, {}, {}
     local effects: {[string]: integer} = {}
     local masks: {[string]: integer} = {}
+    local safeCalls: {[string]: boolean} = {}
     local revision: Revision = {
         parent = previous and previous.entries,
         target = target,
@@ -292,24 +320,27 @@ export function compileDeclarations(
             checkpoint()
         end
         local base = i * macho.SLOT
-        local flags, growth = summary(d, effects, known, masks)
+        local flags, growth, borrowed = summary(d, effects, known, masks)
         masks[d.name] = d.arrayMask or 0
-        local key = identity(cache, d, known, slots, base, target, share, flags)
+        local key = identity(cache, d, known, slots, base, target, share, flags, effects, masks)
         local code = cache.entries[key] or cache.lookup(key)
         local prepared: control.Graph? = nil
         if d.structured and needsProofs(d) then
-            local graph, checked = prepare(d, known, cache, key, code ~= nil, share)
+            local graph, checked = prepare(d, known, cache, key, code ~= nil, share, safeCalls)
             prepared = graph
             revision.proofs[d.name] = checked.facts
             flags = FRAMED | (checked.fails and FAILS or 0)
         end
         effects[d.name] = flags
+        if d.span then
+            safeCalls[d.name] = flags & FAILS == 0
+        end
         if flags & FAILS ~= 0 then
             local first = d.body[1]
             if first.op == "call" then
                 revision.origins[d.name] = assert(revision.origins[first.left.text])
             else
-                revision.origins[d.name] = {name = d.name, source = d.source, first = d.first}
+                revision.origins[d.name] = {name = d.name, source = d.source, first = d.first, borrowed = borrowed}
             end
         end
         if code == nil then
@@ -350,7 +381,7 @@ export function compileDeclarations(
             revision.changed[#revision.changed + 1] = i
         end
         revision.entries[i] = {name = d.name, key = key, code = code or "", arrayMask = d.arrayMask, growth = growth}
-        known[d.name], slots[d.name] = #d.parameters, base
+        known[d.name], slots[d.name] = d.span and control.SPAN or #d.parameters, base
     end
     selectAll(revision, cache, work, limit, checkpoint)
     if previous ~= nil and not revision.layoutChanged then

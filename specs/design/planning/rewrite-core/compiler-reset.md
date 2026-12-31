@@ -104,8 +104,8 @@ the IR interpreter and both native encoders.
 | Spec area | Demonstrated subset | Next evidence |
 | --- | --- | --- |
 | Numbers and values | Checked signed 64-bit arithmetic, bitwise operations with constant shifts, named struct copies and record aliases | All widths, conversions, mixed-width diagnostics and copies across calls |
-| Collections | Local and borrowed arrays, growth, variable indexing, bounds proofs, failures and cleanup | Generic collection code, array results, spans, maps and sets |
-| Incremental compilation | Two migrated compiler modules and their imports, unchanged binding reuse, layout and suspension changes, mapped reopen | Skip unchanged declarations during dependency traversal and relinking |
+| Collections | Local and borrowed arrays, growth, bounds proofs, a generic span length helper and cleanup across calls | Element access through spans, more element types, array results, maps and sets |
+| Incremental compilation | Migrated compiler modules and their imports, unchanged binding reuse, layout and suspension changes, mapped reopen | Skip unchanged declarations during dependency traversal and relinking |
 | Execution | Native ARM64 and x64 fragments, one yield, cancellation and partial construction | Ownership across calls, managed fields, portable suspension, FFI and cross-target replay |
 | Bootstrap | The pinned host builds and tests the experimental modules | The replacement compiles itself and reproduces its own output |
 
@@ -554,17 +554,18 @@ The backend milestones build pieces of steps 2 through 4.
 [Milestone 9](unified-backend.md#milestone-9-compiler-modules) builds the
 worker limits and x64 register encoders with their actual imports. All
 four files need only their exported integer annotations migrated.
-The bootstrap host still runs the compiler and linker. The next checkpoint
-is a complete module that calls another module with owned or borrowed
-data. Include a generic collection and check cleanup on a failing call.
+[Milestone 10](unified-backend.md#milestone-10-borrowed-calls) compiles
+the [resume slot assignment](../../../../src/compiler/edit/resumeslots.nupp)
+and both imports. Forward and reverse assignment share one specialization
+of a generic span helper. A separate caller grows its own array and
+releases it once on success and on failure. The bootstrap host still
+runs the compiler and linker.
 
-Use the [resume slot assignment](../../../../src/compiler/edit/recovery.nupp)
-as the first consumer. Borrow a view of the live values, specialize a
-generic helper that checks the available space and return the next
-forward or reverse slot. For the current eight slots, check lengths
-0, 7 and 8 on both targets. At 8, preserve the callee's assertion site.
-The callee releases nothing. In a separate test, the caller grows an
-owned array and releases it once on both success and failure.
+Next, measure the work to relink one changed declaration as unrelated
+modules grow in number. Track bindings visited, declaration keys rebuilt,
+fragments checked and bytes read and written. Keep the clean build as an
+oracle. In the current implementation, reusing a fragment can still
+require walking every declaration and verifying a whole executable.
 
 Switch the default compiler after step 6 proves an independent bootstrap.
 Delete the old path at step 7 once its remaining consumers have moved.

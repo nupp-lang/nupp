@@ -132,6 +132,8 @@ local function rewriteSuites(paths: {string}): {string}?
             or path == "bench/first-edit/verify"
             or path == "tests/compiler/ir/firstedittest.nupp"
             or path == "tests/compiler/ir/bitops.nupp"
+            or path == "tests/compiler/ir/borrowcases.nupp"
+            or path == "tests/compiler/ir/spanbinding.nupp"
             or path == "tests/compiler/ir/fieldcases.nupp"
             or path == "tests/compiler/ir/moduleedits.nupp"
             or path == "tests/compiler/ir/sourceloops.nupp"

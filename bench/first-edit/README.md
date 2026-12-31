@@ -65,6 +65,25 @@ five samples per compile and seven launches per target and entry point.
 Each timed launch makes one million calls. See the
 [measurements](../../specs/design/planning/rewrite-core/unified-backend.md#milestone-9-compiler-modules).
 
+## Borrowed calls and resume slots
+
+The [borrow driver](borrow.nupp) compiles the resume slot functions and
+their imports, then checks both slot directions at lengths 0, 7 and 8.
+A separate caller grows a local array and counts explicit calls to
+`free` on success and failure. Run these on the MBP.
+
+```sh
+./bin/nupp run bench/first-edit/borrow.nupp
+BORROW_TIMINGS=1 ./bin/nupp run bench/first-edit/borrow.nupp
+ALLOCATE=1 ./bin/nupp run bench/first-edit/resume.nupp
+```
+
+The timed command adds five compile samples and seven launches per
+target. See the [results](../../specs/design/planning/rewrite-core/unified-backend.md#milestone-10-borrowed-calls).
+The [transfer driver](resume.nupp) checks both directions between ARM64
+and x64, including reversed slot order. Set `RESUME_TIMINGS=1` for the
+long timing run.
+
 ## Variable indexing
 
 The [indexing driver](indexing.nupp) compiles eight functions with and

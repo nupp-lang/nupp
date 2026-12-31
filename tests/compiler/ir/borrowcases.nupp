@@ -1,0 +1,131 @@
+import bench.realmodules
+import compiler.edit.bounds
+import compiler.edit.control
+import compiler.edit.flow
+import compiler.edit.ir
+import compiler.edit.modules
+import compiler.edit.resumeslots
+import compiler.edit.session
+import compiler.edit.sourcegraph
+import compiler.edit.store
+import compiler.edit.workspace
+import tests.compiler.ir.boundscheck
+
+local M = {}
+const ROOT = "compiler.edit.resumeslots"
+const POSITION = "compiler.edit.live.position<i64>"
+
+local function noLeaf(name: string, _: integer): integer
+    error("unexpected scalar call " .. name)
+end
+
+function M.resumeSlots(): nil
+    local files = realmodules.capture(ROOT)
+    local declarations = modules.resolve(ROOT, files)
+    assert(#declarations == 3 and declarations[1].name == POSITION)
+    local helper = sourcegraph.lower(declarations[1])
+    control.verify(helper, {})
+    local helpers: {[string]: control.Graph} = {[POSITION] = helper}
+    local contract: ir.Signatures = {[POSITION] = control.SPAN}
+    local w = workspace.open(ROOT, "arm64", 1)
+    local r = assert(workspace.refresh(w, files))
+    local at = assert(declarations[1].text:find("assert(", 1, true))
+    local xs: {integer} = {}
+    local forward = sourcegraph.lower(declarations[2])
+    local reverse = sourcegraph.lower(declarations[3])
+    for _, g in ipairs({forward, reverse}) do
+        assert(control.verify(g, contract).calls)
+        assert(not pcall(control.verify, g, {[POSITION] = 1}))
+    end
+    for count = 0, 8 do
+        local a, x = control.evaluate(forward, 0, 0, noLeaf, {xs}, helpers)
+        local b, y = control.evaluate(reverse, 0, 0, noLeaf, {xs}, helpers)
+        assert(#xs == count)
+        if count == 8 then
+            assert(a == 0 and b == 0 and x == control.BORROW_SITE + at and x == y)
+            local expected = session.failure(r, POSITION, at)
+            assert(expected:find("assertion failed in " .. POSITION, 1, true))
+            assert(session.failure(r, ROOT .. ".forward", x) == expected)
+            assert(session.failure(r, ROOT .. ".reverse", y) == expected)
+        else
+            assert(a == 12 + count and a == resumeslots.forward(xs) and x == 0)
+            assert(b == 19 - count and b == resumeslots.reverse(xs) and y == 0)
+        end
+        xs[#xs + 1] = count
+    end
+    -- An immutable view of an inline array may expose only its length.
+    local read = helper.body.operations[2]
+    assert(read.kind == flow.LENGTH)
+    read.kind = flow.CLEAR
+    read.result = -1
+    assert(not pcall(control.verify, helper, {}))
+end
+
+const LENGTH = "export function size<T>(xs: Span<T>): i64 return #xs end"
+const CHECKED = [[export function size<T>(xs: Span<T>): i64
+    assert(#xs < 8)
+    return #xs
+end]]
+const RUN = [[import sizes
+export function read(xs: Array<i64>, i: i64): i64
+    local sum = 0
+    if i >= 0 then
+        if i < #xs then
+            local alias = xs
+            local n = sizes.size(alias)
+            sum = xs[i] + n
+        end
+    end
+    return sum
+end]]
+
+function M.borrowProofs(): nil
+    local files: modules.Sources = {app = RUN, sizes = LENGTH}
+    local ds = modules.resolve("app", files)
+    local g = sourcegraph.lower(ds[2])
+    local facts = bounds.analyze(g, 8192)
+    boundscheck.check(g, facts)
+    assert(next(facts.removed) ~= nil)
+    local helpers: {[string]: control.Graph} = {["sizes.size<i64>"] = sourcegraph.lower(ds[1])}
+    for _, graph in ipairs({g, bounds.reduce(g, facts)}) do
+        local value, site = control.evaluate(graph, 0, 1, noLeaf, {{4, 9}}, helpers)
+        assert(value == 11 and site == 0)
+    end
+    local w = workspace.open("app", "arm64", 1)
+    local old = assert(workspace.refresh(w, files))
+    files.sizes = CHECKED
+    local changed = assert(workspace.refresh(w, files))
+    -- The caller can already fail on addition. The callee's effect must
+    -- still change the key and the source used to report the failure.
+    assert(#changed.checked == 2 and changed.entries[2].key ~= old.entries[2].key)
+    assert(
+        session.failure(changed, "app.read", control.BORROW_SITE + assert(CHECKED:find("assert", 1, true)))
+            :find("sizes.size<i64>", 1, true)
+    )
+    local clean = session.compileDeclarations(modules.resolve("app", files), "arm64", store.new(), nil, true)
+    assert(changed.entries[2].code == clean.entries[2].code)
+    files.sizes = LENGTH
+    assert(#assert(workspace.refresh(w, files)).checked == 0)
+end
+
+function M.noRaiseBorrow(): nil
+    local files: modules.Sources = {
+        sizes = LENGTH,
+        app = [[import sizes
+@noraise
+export function run(x: i64): i64
+    local xs: Array<i64> = {x}
+    local n = sizes.size(xs)
+    return n
+end]]
+    }
+    local w = workspace.open("app", "x86_64", 1)
+    local first = assert(workspace.refresh(w, files))
+    assert(first.effects["app.run"] == session.FRAMED)
+    files.sizes = CHECKED
+    local ok, message = pcall(workspace.refresh, w, files)
+    assert(not ok and tostring(message):find("possible failure in @noraise", 1, true))
+    assert(w.current == first)
+end
+
+return M

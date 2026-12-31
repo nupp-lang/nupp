@@ -105,8 +105,11 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): string
     for _, entry in ipairs(r.entries) do
         masks[entry.name] = entry.arrayMask or 0
     end
-    local parts: {string} = {needsGrowth(r) and "grow" or "fixed"}
+    local count = probes[1] and probes[1].countFrees == true
+    local growth = needsGrowth(r)
+    local parts: {string} = {count and "count" or growth and "grow" or "fixed"}
     for i, p in ipairs(probes) do
+        assert((p.countFrees == true) == count and (not count or growth and p.report and p.mode == "finish"))
         local mask = (p.xs and 1 or 0) | ((p.ys or p.alias) and 2 or 0)
         assert(mask == masks[p.name], "wrong array arguments for " .. p.name)
         assert(not p.alias or (p.xs and not p.ys), "invalid argument alias")

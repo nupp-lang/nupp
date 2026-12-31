@@ -1,0 +1,158 @@
+-- Run the production continuation slot calculators and a separate owned
+-- array caller on Darwin. BORROW_TIMINGS=1 adds refresh and launch samples.
+import bench.arrayprobes
+import bench.realmodules
+import compiler.edit.control
+import compiler.edit.binary
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.modules
+import compiler.edit.native
+import compiler.edit.session
+import compiler.edit.task
+import compiler.edit.workspace
+
+const ROOT = "compiler.edit.resumeslots"
+const LIVE = "compiler.edit.live"
+const POSITION = "compiler.edit.live.position<i64>"
+const SLOTS = "compiler.edit.slots"
+const ITERATIONS = 1000000
+const CLIENT = [[import compiler.edit.live
+export function append(count: i64): i64
+    local xs: Array<i64> = {0}
+    local i = 1
+    while i < count do
+        xs:push(i)
+        i += 1
+    end
+    local n = live.position(xs)
+    return n
+end
+]]
+
+local function site(files: modules.Sources): integer
+    local text = assert(files[LIVE])
+    local first = assert(text:find("export function position", 1, true))
+    local at = assert(text:find("assert(", first, true))
+
+    return control.BORROW_SITE + at - first + 1
+end
+
+local function result(r: session.Revision, caller: string, value: integer, failure: integer, frees: integer): string
+    if failure ~= 0 then
+        local message = session.failure(r, caller, failure)
+        assert(message:find("assertion failed in " .. POSITION, 1, true), message)
+    end
+    local status = failure == 0 and task.DONE or task.ASSERTION
+
+    return binary.wide(value) .. binary.wide(status) .. binary.wide(frees) .. binary.wide(0) .. binary.wide(failure)
+end
+
+local function validate(path: string, r: session.Revision, at: integer): nil
+    for _, count in ipairs({0, 7, 8}) do
+        local xs: {integer} = {}
+        for i = 1, count do
+            xs[i] = i
+        end
+        local probes: {macho.Probe} = {}
+        local expected = ""
+        for _, direction in ipairs({"forward", "reverse"}) do
+            local name = ROOT .. "." .. direction
+            probes[#probes + 1] = {name = name, x = 0, y = 0, xs = xs, mode = "finish", report = true}
+            local slot = direction == "forward" and 12 + count or 19 - count
+            expected ..= result(r, name, count == 8 and 0 or slot, count == 8 and at or 0, 0)
+        end
+        local exe = link.update(path .. "_" .. tostring(count), r, probes, nil)
+        link.verify(exe)
+        arrayprobes.launch(exe.path, expected)
+    end
+end
+
+-- Only a push beyond the one inline element acquires heap storage.
+local function owned(path: string, target: native.Target): nil
+    local files = realmodules.capture(LIVE)
+    files.client = CLIENT
+    local w = workspace.open("client", target, 1)
+    local r = assert(workspace.refresh(w, files))
+    local name = "client.append"
+    local probes: {macho.Probe} = {}
+    local expected = ""
+    for _, count in ipairs({1, 7, 8}) do
+        probes[#probes + 1] = {name = name, x = count, y = 0, mode = "finish", report = true, countFrees = true}
+        expected ..= result(r, name, count == 8 and 0 or count, count == 8 and site(files) or 0, count == 1 and 0 or 1)
+        if #probes == 2 or count == 8 then
+            local exe = link.update(path .. "_owned_" .. tostring(count), r, probes, nil)
+            link.verify(exe)
+            arrayprobes.launch(exe.path, expected)
+            probes, expected = {}, ""
+        end
+    end
+end
+
+local function refreshTimes(target: native.Target, files: modules.Sources): nil
+    local edited: modules.Sources = {}
+    for path, text in pairs(files) do
+        edited[path] = text
+    end
+    local text, count = assert(files[SLOTS]):gsub("COUNT: i64 = 8", "COUNT: i64 = 7")
+    assert(count == 1)
+    edited[SLOTS] = text
+    for round = 0, 5 do
+        local w = workspace.open(ROOT, target, 1)
+        local start = os.monotonic()
+        local cold = assert(workspace.refresh(w, files))
+        local built = os.monotonic()
+        local edit = assert(workspace.refresh(w, edited))
+        local patched = os.monotonic()
+        local undo = assert(workspace.refresh(w, files))
+        local stop = os.monotonic()
+        assert(#cold.checked == 3 and table.concat(edit.checked) == POSITION)
+        assert(#edit.changed == 1 and #undo.selected == 0)
+        for i, entry in ipairs(cold.entries) do
+            assert(entry.code == undo.entries[i].code)
+        end
+        if round > 0 then
+            print("refresh_ms", target, round, built - start, patched - built, stop - patched)
+        end
+    end
+end
+
+local function launchTimes(path: string, r: session.Revision): nil
+    local probe: macho.Probe = {
+        name = ROOT .. ".forward",
+        x = 0,
+        y = 0,
+        xs = {1, 2, 3},
+        mode = "finish",
+        report = true,
+        iterations = ITERATIONS
+    }
+    local exe = link.update(path, r, {probe}, nil)
+    link.verify(exe)
+    local expected = arrayprobes.record(15, task.DONE, 0)
+    for round = 0, 7 do
+        local elapsed = arrayprobes.launch(path, expected)
+        if round > 0 then
+            print("launch_ms", r.target, probe.name, ITERATIONS, round, elapsed)
+        end
+    end
+end
+
+local function run(target: native.Target): nil
+    local path = ".nupp/borrow_" .. target
+    local files = realmodules.capture(ROOT)
+    local w = workspace.open(ROOT, target, 1)
+    local r = assert(workspace.refresh(w, files))
+    validate(path, r, site(files))
+    owned(path, target)
+    for _, entry in ipairs(r.entries) do
+        print("bytes", target, entry.name, #entry.code)
+    end
+    if os.getenv("BORROW_TIMINGS") == "1" then
+        refreshTimes(target, files)
+        launchTimes(path .. "_repeat", r)
+    end
+end
+
+run("arm64")
+run("x86_64")

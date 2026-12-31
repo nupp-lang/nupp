@@ -9,6 +9,9 @@ import compiler.edit.rows
 import compiler.edit.task
 
 export const JUMP = 126
+-- A read-only, length-only span has a distinct ABI from a unary scalar.
+export const SPAN = -1
+export const BORROW_SITE: integer = 0x100000000
 export type Wait = {
     point: integer,
     callee: string,
@@ -17,6 +20,7 @@ export type Wait = {
     field: integer
 }
 export type Graph = {
+    span: boolean?,
     arrays: {integer}?,
     arrayParams: {[integer]: integer}?,
     growing: {[integer]: boolean}?,
@@ -89,6 +93,9 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
         assert(arg >= 1 and arg <= b.arity and not borrowed[arg - 1])
         borrowed[arg - 1] = true
     end
+    if g.span then
+        assert(b.arity == 1 and #arrays == 1 and paramsByOwner[1] == 1)
+    end
     assert(#arrays <= flow.MAX_FIELDS and (#arrays == 0 or not g.waits))
     local allocated, total = 0, 0
     local filled: {integer} = {}
@@ -124,7 +131,21 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             local last = j == block.count
             assert(last == (k == JUMP or k == ir.BRANCH or k == ir.RETURN))
             local produces = not last
+            if g.span then
+                -- A fixed local passed by address may expose only its length.
+                assert(
+                    k == flow.ARGARRAY
+                    or k == flow.LENGTH
+                    or k == flow.ASSERT
+                    or k == ir.CONSTANT
+                    or k == ir.RETURN
+                    or k == flow.ADD
+                    or k == flow.SUB
+                    or bitwise.contains(k)
+                )
+            end
             if k == flow.LIST
+                or k == flow.BORROW
                 or k == flow.ARGARRAY
                 or k == flow.PUSH
                 or k == flow.INIT
@@ -136,7 +157,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             then
                 local owner = b.numbers[cursor]
                 local width = assert(arrays[owner])
-                produces = k == flow.LOAD or k == flow.LENGTH
+                produces = k == flow.LOAD or k == flow.LENGTH or k == flow.BORROW
                 if k == flow.LIST or k == flow.ARGARRAY then
                     if k == flow.ARGARRAY then
                         assert(paramsByOwner[owner] == op.x + 1 and op.y == -1)
@@ -156,7 +177,10 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     filled[owner] += 1
                 else
                     assert(filled[owner] == width, "array not initialized")
-                    if k == flow.PUSH then
+                    if k == flow.BORROW then
+                        assert(op.x == -1 and op.y == -1 and leaves[b.names[cursor]] == SPAN)
+                        calls = true
+                    elseif k == flow.PUSH then
                         assert(op.y == -1 and flow.site(b, cursor) > 0)
                         use(op.x)
                         assert(paramsByOwner[owner] or growing[owner])
@@ -317,7 +341,8 @@ export function evaluate(
     x: integer,
     y: integer,
     leaf: function(string, integer): integer,
-    arguments: {{integer}}?
+    arguments: {{integer}}?,
+    helpers: {[string]: Graph}?
 ): (integer, integer)
     assert(not g.waits, "suspension requires a resumable evaluator")
     local b, values = g.body, {x, y}
@@ -385,6 +410,14 @@ export function evaluate(
                     return 0, flow.site(b, i)
                 end
                 values[v] = sum
+            elseif k == flow.BORROW then
+                local child = assert(assert(helpers)[b.names[i]])
+                assert(child.span)
+                local result: integer, site: integer = evaluate(child, 0, 0, leaf, {arrays[owner]})
+                if site ~= 0 then
+                    return 0, BORROW_SITE | site
+                end
+                values[v] = result
             elseif k == ir.CALL then
                 values[v] = leaf(b.names[i], values[op.x + 1])
             elseif k == ir.COMPARE then

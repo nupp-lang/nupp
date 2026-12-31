@@ -40,6 +40,7 @@ export type Region = {
     finish: integer
 }
 export type Action = {
+    span: boolean?,
     region: Region?,
     callee: Token?,
     methodAt: integer?,
@@ -55,6 +56,8 @@ local type Layout = {
 }
 local type Layouts = {[string]: Layout}
 export type Declaration = {
+    generic: string?,
+    span: boolean?,
     structured: boolean?,
     noraise: boolean?,
     name: string,
@@ -519,6 +522,33 @@ local function layout(c: Cursor, kind: string): Layout
     return {kind = kind, fields = fields}
 end
 
+-- A template must type-check before its element type is known. Only
+-- the length produces an integer without inspecting or retaining T.
+local function checkSpan(text: string, param: string, actions: {Action}, body: {Statement}): nil
+    local function scalar(t: Token): nil
+        if t.index or t.text:match("^[%a_][%w_]*") == param or t.text:sub(1, 1) == "#" and t.text ~= "#" .. param then
+            reject(text, t.at, "expected a scalar or the length of the borrowed span")
+        end
+    end
+
+    for _, a in ipairs(actions) do
+        if a.callee or a.kind ~= "bind" and a.kind ~= "assert" or a.kind == "bind" and a.key.text == param then
+            reject(text, a.key.at, "expected a scalar binding or assertion in a span function")
+        end
+        for _, e in ipairs(a.args) do
+            scalar(e.left)
+            scalar(e.right)
+        end
+    end
+    for _, item in ipairs(body) do
+        if item.op == "call" then
+            reject(text, item.left.at, "cannot forward the borrowed span")
+        end
+        scalar(item.left)
+        scalar(item.right)
+    end
+end
+
 export function parseModule(text: string): Module
     local c: Cursor = {source = text, next = 1, token = {text = "", at = 1}}
     local known: {[string]: boolean} = {}
@@ -592,6 +622,15 @@ export function parseModule(text: string): Module
             reject(text, fn.at, "duplicate function " .. fn.text)
         end
         known[fn.text] = true
+        local generic: string? = nil
+        if take(c, "<") then
+            local binder = name(c)
+            if binder.text == "i64" or binder.text == "Span" or binder.text == "Array" then
+                reject(text, binder.at, "expected a type parameter")
+            end
+            generic = binder.text
+            expect(c, ">")
+        end
         expect(c, "(")
         local params: {string} = {}
         local arrayMask: integer = 0
@@ -602,13 +641,19 @@ export function parseModule(text: string): Module
             end
             params[#params + 1] = param.text
             expect(c, ":")
-            if not take(c, "i64") then
+            if generic then
+                expect(c, "Span")
+                expect(c, "<")
+                expect(c, generic)
+                expect(c, ">")
+                break
+            elseif not take(c, "i64") then
                 arrayType(c)
                 arrayMask = arrayMask | (1 << (#params - 1))
             end
         until not take(c, ",")
         expect(c, ")")
-        if take(c, "yields") then
+        if not generic and take(c, "yields") then
             expect(c, "(")
             expect(c, ")")
             expect(c, "resumes")
@@ -626,6 +671,10 @@ export function parseModule(text: string): Module
                 or structuredOperand(s.left)
                 or structuredOperand(s.right)
         end
+        if generic then
+            checkSpan(text, params[1], actions, body)
+            structured = true
+        end
         local forwarding = #actions == 0 and #body == 1 and body[1].op == "call" and not noraise
         structured = structured or arrayMask ~= 0 and not forwarding
         if (structured or noraise or #actions > 0) and (#body ~= 1 or body[1].op == "call") then
@@ -637,6 +686,7 @@ export function parseModule(text: string): Module
             #result + 1
         ] = {
             name = fn.text,
+            generic = generic,
             public = public,
             parameters = params,
             arrayMask = arrayMask ~= 0 and arrayMask or nil,
@@ -661,6 +711,12 @@ export function parse(text: string): {Declaration}
     end
     if #unit.functions == 0 then
         reject(text, 1, "expected a function declaration")
+    end
+
+    for _, d in ipairs(unit.functions) do
+        if d.generic then
+            reject(text, d.first, "use the module resolver for generic functions")
+        end
     end
 
     return unit.functions

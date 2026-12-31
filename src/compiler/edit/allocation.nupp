@@ -160,7 +160,7 @@ local function whole(f: machine.Function, p: Plan, id: integer): {Step}
         end
         if ins.result >= 0 then
             local result = home(p, ins.result)
-            dst = (ins.kind == ir.CALL or result < coloring.FIRST) and A or result
+            dst = (machine.clobbers(ins.kind) or result < coloring.FIRST) and A or result
             if f.target == "x86_64" and machine.twoAddress(ins.kind) and left ~= dst then
                 -- Preserve the second input before establishing the tie.
                 if right == dst then

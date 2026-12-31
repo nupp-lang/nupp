@@ -1,0 +1,9 @@
+import compiler.edit.slots
+
+-- Check the next position before the caller adds the live value.
+export function position<T>(values: {T}): integer
+    local n = #values
+    assert(n < slots.COUNT)
+
+    return n
+end
