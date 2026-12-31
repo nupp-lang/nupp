@@ -104,10 +104,10 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             if k == ir.CONSTANT then
                 assert(math.type(b.numbers[cursor]) == "integer")
                 literals[v] = b.numbers[cursor]
-            elseif k == flow.ADD then
+            elseif k == flow.ADD or k == flow.SUB then
                 use(op.x)
                 use(op.y)
-                assert(b.names[cursor] == "+" and flow.site(b, cursor) > 0)
+                assert(flow.arithmetic(b.names[cursor]) == k and flow.site(b, cursor) > 0)
                 assert(not b.cleanup or #assert(assert(b.cleanup)[cursor]) == 0)
             elseif k == ir.CALL then
                 use(op.x)
@@ -212,7 +212,7 @@ export function evaluate(g: Graph, x: integer, y: integer, leaf: function(string
             local k, v = op.kind, op.result + 1
             if k == ir.CONSTANT then
                 values[v] = b.numbers[i]
-            elseif k == flow.ADD then
+            elseif k == flow.ADD or k == flow.SUB then
                 local sum = task.compute(k, values[op.x + 1], values[op.y + 1])
                 if sum == nil then
                     return 0, flow.site(b, i)

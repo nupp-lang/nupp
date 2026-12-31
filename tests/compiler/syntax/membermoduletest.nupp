@@ -1,0 +1,53 @@
+local loader: any = require
+local testAssert = require("assert")
+-- The generators of the runtime's own modules ask which module a dot read takes
+-- its member from. The short form says it by the definition of the imported name;
+-- a path through an imported parent says it by what the checker recorded on the
+-- read, and its first name has no definition.
+local membermodule: any = loader("nupp.compiler.syntax.membermodule")
+
+local M = {}
+
+local function name(text: string, definition: any): any
+    return {kind = "name", token = {text = text, definition = definition}}
+end
+
+local function dot(object: any, member: string): any
+    return {kind = "dotIndex", obj = object, name = {text = member}}
+end
+
+function M.anImportedNameHoldsItsModule(): nil
+    local definition = {requiredModule = "nupp.runtime.vm.claims"}
+    local read = dot(name("claims", definition), "queueOf")
+    local path, holder = membermodule.of(read)
+    testAssert.eq(path, "nupp.runtime.vm.claims", "the module the name holds")
+    testAssert.eq(holder, definition, "and the name's definition")
+    testAssert.eq(membermodule.through(read), false, "the short form goes through no parent")
+end
+
+function M.aPathThroughAnImportedParentReachesItsModule(): nil
+    local read = dot(dot(name("core", nil), "claims"), "queueOf")
+    read.qualifiedModule = "nupp.runtime.core.claims"
+    read.qualifiedMembers = {"queueOf"}
+    local path, holder = membermodule.of(read)
+    testAssert.eq(path, "nupp.runtime.core.claims", "the module the checker recorded")
+    testAssert.eq(holder, nil, "no name holds it")
+    testAssert.eq(membermodule.through(read), true, "it is read through its parent")
+end
+
+function M.anythingElseReadsNoModule(): nil
+    local field = dot(name("header", {}), "size")
+    testAssert.eq(membermodule.of(field), nil, "a local's field")
+    local nested = dot(dot(name("header", {}), "inner"), "size")
+    testAssert.eq(membermodule.of(nested), nil, "a field of a field")
+    testAssert.eq(membermodule.through(nested), false, "which is no path to a module")
+    local deeper = dot(dot(name("core", nil), "claims"), "Queue")
+    deeper.qualifiedModule = "nupp.runtime.core"
+    deeper.qualifiedMembers = {"claims", "Queue"}
+    testAssert.eq(membermodule.of(deeper), nil, "a member of a member is not one member of a module")
+    local called = dot({kind = "call"}, "size")
+    testAssert.eq(membermodule.of(called), nil, "a call's result")
+    testAssert.eq(membermodule.of(name("claims", {requiredModule = "nupp.runtime.vm.claims"})), nil, "a bare name")
+end
+
+return M

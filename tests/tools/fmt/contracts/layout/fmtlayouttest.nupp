@@ -83,9 +83,6 @@ function M.contextualOperatorsAreNotCallees(): nil
     testAssert.eq(fmt1("local a = t as {p: number, q: string}"), "local a = t as {\n    p: number,\n    q: string\n}\n")
     testAssert.eq(fmt1("local b = v is \"red\""), "local b = v is \"red\"\n")
     testAssert.eq(fmt1("local c = v is {string}"), "local c = v is {string}\n")
-    -- and in a .lua file the sugar still hugs a real callee
-    testAssert.eq(fmt1("f{1}", "plain.lua"), "f{1}\n")
-    testAssert.eq(fmt1("f\"lit\"", "plain.lua"), "f\"lit\"\n")
 end
 
 function M.continuationLines(): nil

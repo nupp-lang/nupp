@@ -5,6 +5,7 @@ local packagemanifest = require("nupp.compiler.packagemanifest")
 local physical = require("nupp.compiler.vm.nativephysical")
 local cst = require("nupp.compiler.syntax.cst")
 local construction = require("nupp.compiler.vm.construction")
+local membermodule = require("nupp.compiler.syntax.membermodule")
 local metatables = require("nupp.internal.metatable")
 local owners: any = metatables.weak("k")
 local options: any = metatables.weak("k")
@@ -848,10 +849,15 @@ export function callee(fn: any, call: any): any
         -- supported intrinsic); no body is guessed from their textual name.
         return state.definitions[definition]
     end
-    if call.obj.kind == "dotIndex" and call.obj.obj.kind == "name" then
-        local receiver = call.obj.obj.token.definition
-        need(receiver and not receiver.reassigned and receiver.requiredModule, "unstable imported module")
-        local scope = state.modules[receiver.requiredModule]
+    local moduleName, receiver = membermodule.of(call.obj)
+    if call.obj.kind == "dotIndex" and (call.obj.obj.kind == "name" or moduleName) then
+        -- A module reached through its imported parent (`core.claims.queueOf`)
+        -- has no name of its own to reassign: the checker read the whole path.
+        need(
+            moduleName and (membermodule.through(call.obj) or receiver and not receiver.reassigned),
+            "unstable imported module"
+        )
+        local scope = state.modules[moduleName]
         -- Non-unit modules still go through the native profile's existing
         -- checked intrinsic contracts. They never acquire a body binding here.
         if not scope then
@@ -1060,6 +1066,8 @@ local function externalDeclaration(fn: any, callsite: any, moduleName: string, f
         callsite.kind == "call" and callsite.obj.kind == "dotIndex" and callsite.obj.obj.kind == "name",
         label .. " call requires a checked imported member"
     )
+    -- The declaration table is read from the type of the name that holds the
+    -- module, so this takes the short form alone, not `vm.os.read`.
     local receiver = callsite.obj.obj.token.definition
     local definition = callsite.obj.name.definition
     local path = held.state.projectRoot .. "/src/nupp/runtime/vm/" .. file

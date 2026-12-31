@@ -9,6 +9,7 @@ import nupp.compiler.cemit.types
 import nupp.compiler.cemit.closure
 import nupp.compiler.cemit.writer
 import nupp.compiler.vm.nativeunit
+import nupp.compiler.syntax.membermodule
 
 const INTRINSICS = "nupp.runtime.vm.intrinsics"
 const PROGRAM = "nupp.runtime.vm.program"
@@ -126,12 +127,12 @@ end
 
 -- The required module a member expression reads (`values.NIL`), and its member.
 export function member(n: any): (string?, string?)
-    if n.kind ~= "dotIndex" or n.obj.kind ~= "name" then
+    local moduleName = membermodule.of(n)
+    if n.kind ~= "dotIndex" or n.obj.kind ~= "name" and not moduleName then
         return nil, nil
     end
-    local definition = n.obj.token.definition
 
-    return definition and definition.requiredModule or nil, n.name.text
+    return moduleName, n.name.text
 end
 
 local function stringValue(n: any): string

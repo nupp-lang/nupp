@@ -69,7 +69,7 @@ local function identity(g: control.Graph, child: string): string
         parts[#parts + 1] = binary.words({op.kind, op.result, op.x, op.y, #name}) .. name
         if op.kind == ir.CONSTANT then
             parts[#parts + 1] = binary.wide(b.numbers[i])
-        elseif op.kind == flow.ADD then
+        elseif op.kind == flow.ADD or op.kind == flow.SUB then
             parts[#parts + 1] = binary.wide(flow.site(b, i))
         end
     end

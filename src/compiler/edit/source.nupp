@@ -20,7 +20,16 @@ export type Expression = {
     operatorAt: integer?,
     op: string
 }
+-- Nested statements occupy half-open ranges in declaration order.
+export type Region = {
+    test: Expression,
+    alternate: integer,
+    finish: integer
+}
 export type Action = {
+    region: Region?,
+    callee: Token?,
+    scalar: boolean?,
     kind: string,
     key: Token,
     fields: {string},
@@ -32,6 +41,7 @@ local type Layout = {
 }
 local type Layouts = {[string]: Layout}
 export type Declaration = {
+    structured: boolean?,
     name: string,
     public: boolean,
     parameters: {string},
@@ -99,7 +109,7 @@ local function advance(c: Cursor): Token
     end
     local word = text:match("^[%a_][%w_]*", at)
         or text:match("^%d+", at)
-        or text:match("^[<>=~]=", at)
+        or text:match("^[<>=~+%-]=", at)
         or text:sub(at, at)
     c.token = {text = word as string, at = at}
     c.next = at + #c.token.text
@@ -236,6 +246,7 @@ end
 
 local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
     local binding = take(c, "local")
+    local scalar = false
     local key = operand(c)
     local args: {Expression} = {}
     local kind = "write"
@@ -243,7 +254,9 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
         if not key.text:match("^[%a_][%w_]*$") then
             reject(c.source, key.at, "expected a local name")
         end
-        if take(c, ":") then
+        local annotated = take(c, ":")
+        scalar = annotated and take(c, "i64")
+        if annotated and not scalar then
             expect(c, "Array")
             expect(c, "<")
             expect(c, "i64")
@@ -260,6 +273,9 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
         else
             expect(c, "=")
             local layout = layouts[c.token.text]
+            if layout and scalar then
+                reject(c.source, c.token.at, "expected an i64 initializer")
+            end
             if layout then
                 local constructor = advance(c)
                 kind = layout.kind
@@ -288,12 +304,86 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
         expect(c, "(")
         key = name(c)
         expect(c, ")")
+    elseif c.token.text == "+=" or c.token.text == "-=" then
+        local op = advance(c)
+        if not key.text:match("^[%a_][%w_]*$") then
+            reject(c.source, key.at, "expected a scalar assignment")
+        end
+        args[1] = {left = key, right = operand(c), op = op.text:sub(1, 1), operatorAt = op.at}
     else
         expect(c, "=")
         args[1] = expression(c)
     end
 
-    return {kind = kind, key = key, fields = {}, args = args}
+    local result: Action = {kind = kind, key = key, fields = {}, args = args, scalar = scalar}
+    if (kind == "bind" or kind == "write") and args[1].op == "" and take(c, "(") then
+        result.callee = args[1].left
+        local argument = operand(c)
+        args[1] = {left = argument, right = argument, op = ""}
+        expect(c, ")")
+    end
+
+    return result
+end
+
+-- A leading tree of returns still takes the decision path. An assignment
+-- or loop in the first arm requires a join and the structured path.
+local function returns(c: Cursor): boolean
+    local peek: Cursor = {source = c.source, next = c.next, token = c.token}
+    while take(peek, "if") do
+        operand(peek)
+        if not ORDERS[peek.token.text] then
+            return false
+        end
+        advance(peek)
+        operand(peek)
+        expect(peek, "then")
+    end
+
+    return peek.token.text == "return"
+end
+
+local function sequence(c: Cursor, layouts: Layouts, inputs: {string}, actions: {Action}, depth: integer): boolean
+    local structured = false
+    while true do
+        local token = c.token
+        local kind = token.text
+        if depth == 0 and (kind == "return" or (kind == "if" and #actions == 0 and returns(c))) then
+            break
+        end
+        if depth > 0 and (kind == "else" or kind == "end") then
+            break
+        end
+        if kind == "while" or kind == "if" then
+            if depth >= 16 then
+                reject(c.source, token.at, "control nesting exceeds 16")
+            end
+            advance(c)
+            local left = operand(c)
+            if not ORDERS[c.token.text] then
+                reject(c.source, c.token.at, "expected a signed comparison")
+            end
+            local op = advance(c)
+            local test: Expression = {left = left, right = operand(c), op = op.text, operatorAt = op.at}
+            expect(c, kind == "while" and "do" or "then")
+            local region: Region = {test = test, alternate = 0, finish = 0}
+            actions[#actions + 1] = {kind = kind, key = token, fields = {}, args = {}, region = region}
+            sequence(c, layouts, inputs, actions, depth + 1)
+            region.alternate = #actions + 1
+            if kind == "if" and take(c, "else") then
+                sequence(c, layouts, inputs, actions, depth + 1)
+            end
+            region.finish = #actions + 1
+            expect(c, "end")
+            structured = true
+        else
+            local a = action(c, layouts, inputs)
+            actions[#actions + 1] = a
+            structured = structured or a.callee ~= nil or a.scalar == true
+        end
+    end
+
+    return structured
 end
 
 local function layout(c: Cursor, kind: string): Layout
@@ -402,9 +492,7 @@ export function parseModule(text: string): Module
         integerType(c)
         local body: {Statement} = {}
         local actions: {Action}, inputs: {string} = {}, {}
-        while c.token.text ~= "return" and c.token.text ~= "if" do
-            actions[#actions + 1] = action(c, layouts, inputs)
-        end
+        local structured = sequence(c, layouts, inputs, actions, 0)
         statement(c, body, 1)
         if #actions > 0 and (#body ~= 1 or body[1].op == "call") then
             reject(text, body[1].left.at, "expected a scalar return after local statements")
@@ -420,6 +508,7 @@ export function parseModule(text: string): Module
             body = body,
             text = text:sub(first, last),
             source = text,
+            structured = structured,
             actions = actions,
             inputs = inputs,
             first = first

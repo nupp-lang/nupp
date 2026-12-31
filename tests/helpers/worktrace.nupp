@@ -83,17 +83,6 @@ local function render(value: any, seen: any, budget: any): ...any
     return "{" .. table.concat(parts, ",") .. "}"
 end
 
-local function readFile(path: any): ...any
-    local file = io.open(path, "rb")
-    if not file then
-        return nil
-    end
-    local text = file:read("*a")
-    file:close()
-
-    return text
-end
-
 local function emit(kind: any, key: any, label: any, began: any, cpu: any, extra: any): nil
     if not out then
         return

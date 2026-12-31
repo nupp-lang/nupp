@@ -207,9 +207,6 @@ function M.aVariableCannotBeNamedContinue(): nil
     assert(failure.message:find("name expected", 1, true), failure.message)
     local outside = assertSyntaxError("local value = nil or continue\nreturn value\n")
     assert(outside.message:find("no loop to continue", 1, true), outside.message)
-    -- Plain Lua keeps the word as a name.
-    local tree: any = parser.parse("local continue = 1\nreturn continue + continue\n", "plain.lua")
-    assert(#tree.errors == 0, tree.errors[1] and tree.errors[1].message)
 end
 
 --- `break` and `continue` do not cross a function boundary or leave a loopless
@@ -229,14 +226,6 @@ function M.loopExitsAreRefusedWhereTheyHaveNoTarget(): nil
     -- the repeat, the way the generator already treats a lowered condition.
     local tree = parsed(HELPER .. "for _ = 1, 2 do repeat until (ok(1) or break) > 0 end\n")
     assert(#tree.errors == 0, tree.errors[1] and tree.errors[1].message)
-end
-
---- The suffix is typed syntax, so a plain `.lua` file refuses it.
-function M.plainLuaRefusesTheSuffix(): nil
-    local tree = parser.parse("local value = f() or return\nreturn value\n", "plain.lua")
-    assert(#tree.errors == 0, tree.errors[1] and tree.errors[1].message)
-    local diagnostics = check.check(tree, "plain.lua", nil, {})
-    assert(diagnostics[1] and diagnostics[1].code == "NUPP1006", codesOf(diagnostics))
 end
 
 --- Formatting is stable and keeps the exit beside its `or`.

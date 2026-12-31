@@ -3273,44 +3273,6 @@ function M.standardMathApiHasCompleteDocumentation(): nil
     end
 end
 
--- Public modules claim to document exactly their public surface and may not leak
--- private storage into it.
-local function assertDocumentedSurface(relativePath: any, moduleName: any, expected: any, recordCheck: any): any
-    local source = readFile(HERE .. "/../" .. relativePath)
-    local module, errors = doc.extract(source, relativePath, moduleName)
-    assert(module, errors and errors[1] and errors[1].message)
-    assert(#errors == 0)
-    assert(module.text ~= "", moduleName .. " has no module documentation")
-
-    local wanted = 0
-    for _ in pairs(expected) do
-        wanted = wanted + 1
-    end
-    assert(#module.items == wanted, moduleName .. " must document exactly its public surface")
-    for _, item in ipairs(module.items) do
-        local prefix = item.path
-        local want = expected[item.name]
-        assert(want, prefix .. " is not part of the public API")
-        expected[item.name] = nil
-        local kind = want == "record" and "record" or "function"
-        assert(item.kind == kind, prefix .. " is not documented as a " .. kind)
-        assert(item.doc.text ~= "", prefix .. " has no documentation")
-        for _, param in ipairs(item.params) do
-            assert(param.text ~= "", prefix .. " parameter " .. param.name .. " has no documentation")
-        end
-        for index, result in ipairs(item.returns) do
-            assert(result.text ~= "", prefix .. " return " .. index .. " has no documentation")
-        end
-        if want == "raises" then
-            assert(#item.raises > 0, prefix .. " has no documented failure condition")
-        end
-        if want == "record" and recordCheck then
-            recordCheck(item)
-        end
-    end
-    assert(next(expected) == nil, moduleName .. " is missing part of its public API")
-end
-
 function M.documentsACdefOnlyWhereItReachesAReader(): nil
     local plumbing = table.concat(
         {

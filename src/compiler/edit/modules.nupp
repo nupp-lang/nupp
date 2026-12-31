@@ -38,24 +38,57 @@ local function bind(d: source.Declaration, names: Scope): nil
         return {at = t.at, text = value}
     end
 
-    for _, action in ipairs(d.actions) do
-        for _, arg in ipairs(action.args) do
-            arg.left = resolve(arg.left)
-            if arg.op ~= "" then
-                arg.right = resolve(arg.right)
+    local function call(t: source.Token): source.Token
+        local fn = names.functions[t.text]
+        local root = t.text:match("^([^.]+)") or ""
+        if fn == nil or parameter(root) or locals[root] then
+            source.reject(d.source, t.at, "unknown function " .. t.text)
+        end
+
+        return {text = fn, at = t.at}
+    end
+
+    local function bindRange(first: integer, finish: integer): nil
+        local added: {string} = {}
+        local i = first
+        while i < finish do
+            local action = d.actions[i]
+            local region = action.region
+            if region then
+                region.test.left = resolve(region.test.left)
+                region.test.right = resolve(region.test.right)
+                bindRange(i + 1, region.alternate)
+                bindRange(region.alternate, region.finish)
+                i = region.finish
+            else
+                local callee = action.callee
+                if callee then
+                    action.callee = call(callee)
+                end
+                for _, arg in ipairs(action.args) do
+                    arg.left = resolve(arg.left)
+                    if arg.op ~= "" then
+                        arg.right = resolve(arg.right)
+                    end
+                end
+                if action.kind ~= "write" and action.kind ~= "drop" and action.kind ~= "yield" then
+                    added[#added + 1] = action.key.text
+                    locals[action.key.text] = true
+                end
+                i += 1
             end
         end
-        if action.kind ~= "write" and action.kind ~= "drop" and action.kind ~= "yield" then
-            locals[action.key.text] = true
+        if first > 1 then
+            for _, key in ipairs(added) do
+                locals[key] = nil
+            end
         end
     end
+
+    bindRange(1, #d.actions + 1)
     for _, s in ipairs(d.body) do
         if s.op == "call" then
-            local fn = names.functions[s.left.text]
-            if fn == nil or parameter(s.left.text:match("^([^.]+)") or "") then
-                source.reject(d.source, s.left.at, "unknown function " .. s.left.text)
-            end
-            s.left = {text = fn, at = s.left.at}
+            s.left = call(s.left)
         else
             s.left = resolve(s.left)
             if s.op ~= "return" then

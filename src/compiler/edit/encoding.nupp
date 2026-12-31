@@ -88,7 +88,7 @@ local function arithmetic(arm: boolean, ins: machine.Instruction, step: allocati
     local left = register(arm, step.left)
     local right = n == nil and register(arm, step.right) or 0
     if arm then
-        local dst = add and register(arm, step.dst) or 31
+        local dst = ins.result >= 0 and register(arm, step.dst) or 31
         local fields = (left << 5) | dst
         if n ~= nil then
             return word((add and 0xb1000000 or 0xf1000000) | (n << 10) | fields)
@@ -96,10 +96,14 @@ local function arithmetic(arm: boolean, ins: machine.Instruction, step: allocati
         return word((add and 0xab000000 or 0xeb000000) | (right << 16) | fields)
     end
     if n ~= nil then
-        return byte(rex(0, left), 0x83, (add and 0xc0 or 0xf8) + (left & 7), n & 255)
+        return byte(rex(0, left), 0x83, (add and 0xc0 or ins.kind == flow.SUB and 0xe8 or 0xf8) + (left & 7), n & 255)
     end
 
-    return byte(rex(right, left), add and 0x01 or 0x39, 0xc0 + (right & 7) * 8 + (left & 7))
+    return byte(
+        rex(right, left),
+        add and 0x01 or ins.kind == flow.SUB and 0x29 or 0x39,
+        0xc0 + (right & 7) * 8 + (left & 7)
+    )
 end
 
 -- Intern edge programs by destination and exact ordered moves. The
@@ -145,7 +149,7 @@ export function minimum(f: machine.Function, p: allocation.Plan): integer
             size += transferFloor(p.blocks[i][j].moves, arm)
             if ins.kind == control.JUMP then
                 size += transferFloor(p.edges[ins.edge], arm)
-            elseif ins.kind == flow.ADD then
+            elseif ins.kind == flow.ADD or ins.kind == flow.SUB then
                 -- Arithmetic, overflow branch and a distinct cold site.
                 size += arm and 12 or 10
             elseif ins.kind == ir.CALL then
@@ -240,7 +244,7 @@ export function encode(f: machine.Function, p: allocation.Plan, base: integer, s
         for j, ins in ipairs(block) do
             local step = p.blocks[id][j]
             put(moves(f, step.moves))
-            if ins.kind == flow.ADD then
+            if ins.kind == flow.ADD or ins.kind == flow.SUB then
                 sites[#sites + 1] = ins.site
                 put(arithmetic(arm, ins, step))
                 patch(FINISH - #sites, "overflow", false, "")

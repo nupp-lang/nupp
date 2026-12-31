@@ -11,6 +11,7 @@ local framecontract = require("nupp.compiler.vm.framecontract")
 
 local nativeos = require("nupp.compiler.vm.nativeos")
 local service = require("nupp.compiler.vm.nativeservice")
+local membermodule = require("nupp.compiler.syntax.membermodule")
 
 local exactKinds = {voidptr = true, int64 = true, uint64 = true, boolean = true, float32 = true, float64 = true}
 local projectedKinds = {int32 = true, uint32 = true}
@@ -138,12 +139,12 @@ local function signature(n: any, params: {string}, result: string): nil
 end
 
 local function member(n: any): (string?, string?)
-    if n.kind ~= "dotIndex" or n.obj.kind ~= "name" then
+    local moduleName = membermodule.of(n)
+    if n.kind ~= "dotIndex" or n.obj.kind ~= "name" and not moduleName then
         return nil, nil
     end
-    local definition = n.obj.token.definition
 
-    return definition and definition.requiredModule or nil, n.name.text
+    return moduleName, n.name.text
 end
 
 local function integerText(n: any): string

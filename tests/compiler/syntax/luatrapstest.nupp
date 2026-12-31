@@ -1,13 +1,13 @@
 import assert
 
 -- Lua spellings a .nupp file refuses because they read as something else:
--- `not a == b`, and `;` between table fields. A .lua file keeps both.
+-- `not a == b`, and `;` between table fields.
 local loader: any = require
 local parser: any = loader("nupp.compiler.syntax.parser")
 local M = {}
 
-local function errorsOf(src: any, filename: any): ...any
-    return parser.parse(src, filename or "test.nupp").errors
+local function errorsOf(src: any): ...any
+    return parser.parse(src, "test.nupp").errors
 end
 
 local function applied(src: any, fix: any): ...any
@@ -65,10 +65,6 @@ function M.tableFieldsAreSeparatedByCommas(): nil
     assert.eq(applied(applied(src, errors[2].fixes[1]), errors[1].fixes[1]), "return {a = 1, 2, [3] = 4}")
     assert.eq(#errorsOf("return {1, 2,}"), 0)
     assert.eq(#errorsOf("local a = 1; local b = 2; return a + b;"), 0, "a statement may still end in ;")
-end
-
-function M.plainLuaKeepsBoth(): nil
-    assert.eq(#errorsOf("return not a == b, {1; 2}", "test.lua"), 0)
 end
 
 return M

@@ -1,0 +1,79 @@
+local loader: any = require
+local test = require("assert")
+-- Two modules of one last name cannot both be imported by name, so one is written
+-- through its folder: `import nupp.internal`, then `internal.metatable.set(t, mt)`.
+-- Every pass that treats a module's functions by name has to see that call go where
+-- `metatable.set(t, mt)` goes under `import nupp.internal.metatable`.
+local parser: any = loader("nupp.compiler.syntax.parser")
+local cst: any = loader("nupp.compiler.syntax.cst")
+local checker: any = loader("tests.helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
+local membermodule: any = loader("nupp.compiler.syntax.membermodule")
+local HERE: any = loader("tests.helpers.paths").tests
+
+local M = {}
+
+local sharedEnv: any
+
+const DIRECT = [[
+@!internal
+import nupp.internal.metatable
+
+export function attach(t: table, mt: table?): table
+    return metatable.set(t, mt)
+end
+]]
+
+const THROUGH_PARENT = [[
+@!internal
+import nupp.internal
+
+export function attach(t: table, mt: table?): table
+    return internal.metatable.set(t, mt)
+end
+]]
+
+-- The one call of the checked `source`.
+local function onlyCall(source: string, filename: string): any
+    sharedEnv = sharedEnv or envMod.new(HERE .. "/..", {config = {include = {"src"}}})
+    local parsed = parser.parse(source, filename)
+    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
+    checker.check(parsed, filename, sharedEnv)
+    local found: any = nil
+
+    local function walk(node: any): nil
+        if type(node) ~= "table" or cst.isToken(node) then
+            return
+        end
+        -- An import holds the load it stands for as a call, which is not the fixture's.
+        if node.importTok then
+            return
+        end
+        if node.kind == "call" then
+            test.eq(found, nil, "the fixture has one call")
+            found = node
+        end
+        for _, child in ipairs(node) do
+            walk(child)
+        end
+    end
+
+    walk(parsed.root)
+    test.truthy(found, "the fixture's call was found")
+
+    return found
+end
+
+function M.aCallThroughAnImportedFolderGoesToTheSameModule(): nil
+    local direct = onlyCall(DIRECT, "parent-import-direct.nupp")
+    local through = onlyCall(THROUGH_PARENT, "parent-import-through.nupp")
+    local directModule = membermodule.of(direct.obj)
+    test.eq(directModule, "nupp.internal.metatable", "the imported name holds its module")
+    test.eq(membermodule.through(direct.obj), false, "the short form goes through no parent")
+    test.eq(membermodule.of(through.obj), directModule, "the path through the folder reaches the same module")
+    test.eq(membermodule.through(through.obj), true, "and is read through its parent")
+    test.truthy(direct.obj.name.definition, "the member names its declaration")
+    test.eq(through.obj.name.definition, direct.obj.name.definition, "both forms name the one declaration")
+end
+
+return M
