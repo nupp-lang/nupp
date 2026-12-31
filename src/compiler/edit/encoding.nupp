@@ -128,6 +128,30 @@ local function encodeArithmetic(arm: boolean, ins: machine.Instruction, step: al
     )
 end
 
+local function multiply(arm: boolean, ins: machine.Instruction, step: allocation.Step): string
+    local dst = register(arm, step.dst)
+    local left = register(arm, step.left)
+    assert(ins.site > 0 and (arm or dst == left))
+    local n = ins.immediate
+    if n ~= nil then
+        assert(not arm and n >= -128 and n <= 127)
+        return byte(rex(dst, left), 0x6b, 0xc0 | modrm(dst, left), n & 255)
+    end
+    local right = register(arm, step.right)
+    if not arm then
+        return byte(rex(dst, right), 0x0f, 0xaf, 0xc0 | modrm(dst, right))
+    end
+    local operands = (right << 16) | (left << 5)
+    local low = word(0x9b007c00 | operands | dst)
+    -- x9 is outside the color set. Compute the high half first because
+    -- the low product may overwrite either input. A signed product fits
+    -- exactly when the high half equals the low half's sign extension.
+    local high = word(0x9b407c09 | operands)
+    local compare = word(0xeb80fd3f | (dst << 16))
+
+    return high .. low .. compare
+end
+
 local function encodeBits(arm: boolean, ins: machine.Instruction, step: allocation.Step): string
     local left = register(arm, step.left)
     local dst = register(arm, step.dst)
@@ -165,6 +189,13 @@ local function array(f: machine.Function, p: allocation.Plan, ins: machine.Instr
     local owns = growing ~= nil and growing[ins.owner] == true
     if ins.kind == flow.ARGARRAY then
         return stack(arm, slot, register(arm, step.left), false)
+    elseif f.graph.byteSpan and ins.owner == 1 then
+        local input, dst = register(arm, step.left), register(arm, step.dst)
+        if ins.kind == flow.LENGTH then
+            return moveRegister(arm, input, dst)
+        end
+        assert(ins.kind == flow.LOAD)
+        return arraycode.loadByte(arm, slot, input, dst)
     elseif ins.kind == flow.LENGTH then
         return arraycode.length(arm, slot, fromArgument, register(arm, step.dst))
     elseif ins.kind == flow.LIST then
@@ -228,6 +259,9 @@ export function minimum(f: machine.Function, p: allocation.Plan): integer
                 size += 4
             elseif ins.kind >= bitwise.BAND and ins.kind <= bitwise.BXOR then
                 size += arm and 4 or 3
+            elseif ins.kind == arithmetic.MUL then
+                -- ARM64 needs two extra instructions to detect overflow.
+                size += arm and 20 or 11
             elseif ins.kind == arithmetic.ADD or ins.kind == arithmetic.SUB then
                 -- Arithmetic, overflow branch and a distinct cold site.
                 size += ins.site > 0 and (arm and 12 or 10) or (arm and 4 or 3)
@@ -237,7 +271,10 @@ export function minimum(f: machine.Function, p: allocation.Plan): integer
                 -- Descriptor, call, frame reload, status test and branch.
                 size += arm and 24 or 22
             elseif ins.owner > 0 then
-                size += arm and 4 or 5
+                -- A span length can already be in the destination register.
+                if not (ins.kind == flow.LENGTH and ins.x >= 0) then
+                    size += arm and 4 or 5
+                end
             elseif ins.kind == ir.CALL then
                 size += arm and 8 or 10
             elseif ins.kind == ir.RETURN then
@@ -341,10 +378,11 @@ export function encode(f: machine.Function, p: allocation.Plan, base: integer, s
             put(moves(f, step.moves))
             if bitwise.contains(ins.kind) then
                 put(encodeBits(arm, ins, step))
-            elseif ins.kind == arithmetic.ADD or ins.kind == arithmetic.SUB then
-                put(encodeArithmetic(arm, ins, step))
+            elseif ins.kind == arithmetic.ADD or ins.kind == arithmetic.SUB or ins.kind == arithmetic.MUL then
+                local product = ins.kind == arithmetic.MUL
+                put(product and multiply(arm, ins, step) or encodeArithmetic(arm, ins, step))
                 if ins.site > 0 then
-                    guard(ins, task.OVERFLOW, "overflow", false)
+                    guard(ins, task.OVERFLOW, arm and product and "ne" or "overflow", false)
                 end
             elseif ins.kind == flow.BOUNDS or ins.kind == flow.ASSERT then
                 tests += 1

@@ -1,4 +1,7 @@
+import compiler.edit.arithmetic
+import compiler.edit.bounds
 import compiler.edit.control
+import compiler.edit.flow
 import compiler.edit.link
 import compiler.edit.modules
 import compiler.edit.native
@@ -7,6 +10,7 @@ import compiler.edit.source
 import compiler.edit.sourcegraph
 import compiler.edit.store
 import compiler.edit.workspace
+import tests.compiler.ir.boundscheck
 
 local function files(): modules.Sources
     return {
@@ -50,6 +54,125 @@ local function graph(text: string): control.Graph
     return g
 end
 
+export function multiply(): nil
+    local text = [[export function product(x: i64, factor: i64): i64
+    local result = x
+    local remaining = 2
+    while remaining > 0 do
+        result = result * factor
+        remaining -= 1
+    end
+    return result
+end]]
+    local g = graph(text)
+    local at = assert(text:find("*", 1, true))
+    local facts = bounds.analyze(g, 8192)
+    boundscheck.check(g, facts)
+    local op = assert(bounds.failure(g, facts))
+    assert(g.body.operations[op].kind == arithmetic.MUL and g.body.positions[op] == at)
+    assert(not facts.safe[op] and not facts.removed[op])
+    local reduced = bounds.reduce(g, facts)
+    for _, lowered in ipairs({g, reduced}) do
+        local value, site = control.evaluate(lowered, -7, -3, weight)
+        assert(value == -63 and site == 0)
+        value, site = control.evaluate(lowered, math.mininteger, 0, weight)
+        assert(value == 0 and site == 0)
+        value, site = control.evaluate(lowered, math.mininteger, -1, weight)
+        assert(site == at)
+        value, site = control.evaluate(lowered, math.maxinteger, 2, weight)
+        assert(site == at)
+    end
+    facts.safe[op] = true
+    local admitted, problem = pcall(boundscheck.check, g, facts)
+    assert(not admitted and tostring(problem):find("overflow proof", 1, true), tostring(problem))
+
+    local targets: {native.Target} = {"arm64", "x86_64"}
+    for _, target in ipairs(targets) do
+        local revision = session.compile(text, target, store.new(), nil, true, 1)
+        assert(#revision.entries[1].code > 0 and revision.effects.product == session.FRAMED | session.FAILS)
+        local diagnostic = session.failure(revision, "product", at)
+        assert(diagnostic:find("integer overflow in product at '*'", 1, true), diagnostic)
+        local accepted, reason = pcall(session.compile, "@noraise\n" .. text, target, store.new(), nil, true, 1)
+        assert(not accepted and tostring(reason):find("possible failure in @noraise", 1, true), tostring(reason))
+    end
+end
+
+export function byteSpan(): nil
+    local sum = [[export function sum(xs: Span<u8>): i64
+    local i = 0
+    local total = 0
+    while i < #xs do
+        total += i64(xs[i])
+        i += 1
+    end
+    return total
+end]]
+    local declaration = source.parse(sum)[1]
+    assert(declaration.byteSpan and declaration.arrayMask == 1 and #declaration.parameters == 1)
+    local original = graph(sum)
+    assert(original.byteSpan and original.body.arity == 2)
+    local facts = bounds.analyze(original, 8192)
+    boundscheck.check(original, facts)
+    local checks = 0
+    for i, op in ipairs(original.body.operations) do
+        if op.kind == flow.BOUNDS then
+            checks += 1
+            assert(facts.removed[i], "expected a proof for the loop's byte load")
+        end
+    end
+    assert(checks == 1)
+    local reduced = bounds.reduce(original, facts)
+    assert(reduced.byteSpan)
+    control.verify(reduced, {})
+    for _, op in ipairs(reduced.body.operations) do
+        assert(op.kind ~= flow.BOUNDS)
+    end
+    for _, lowered in ipairs({original, reduced}) do
+        local value, site = control.evaluate(lowered, 0, 0, weight, {{0, 255, 128, 1}})
+        assert(value == 384 and site == 0)
+        value, site = control.evaluate(lowered, 0, 0, weight, {{}})
+        assert(value == 0 and site == 0)
+    end
+
+    local length = graph([[export function size(xs: Span<u8>): i64 return #xs end]])
+    assert(control.evaluate(length, 0, 0, weight, {{0, 255}}) == 2)
+    local first = [[export function first(xs: Span<u8>): i64
+    local head = i64(xs[0])
+    return head + i64(xs[1])
+end]]
+    local access = graph(first)
+    local _, emptySite = control.evaluate(access, 0, 0, weight, {{}})
+    assert(emptySite == first:find("[0]", 1, true))
+    local _, shortSite = control.evaluate(access, 0, 0, weight, {{255}})
+    assert(shortSite == first:find("[1]", 1, true))
+    local byte, site = control.evaluate(access, 0, 0, weight, {{255, 0}})
+    assert(byte == 255 and site == 0)
+
+    local targets: {native.Target} = {"arm64", "x86_64"}
+    for _, target in ipairs(targets) do
+        local revision = session.compile(sum, target, store.new(), nil, true, 1)
+        local entry = revision.entries[1]
+        assert(entry.byteSpan and #entry.code > 0)
+    end
+
+    for _, bad in ipairs({
+        [[export function bad(xs: Span<u8>): i64 return xs[0] end]],
+        [[export function bad(xs: Span<u8>): i64 xs[0] = 1 return 0 end]],
+        [[export function bad(xs: Span<u8>): i64 xs:push(1) return 0 end]],
+        [[export function bad(xs: Span<u8>): i64 xs:clear() return 0 end]],
+        [[local function scalar(x: i64): i64 return x end
+export function bad(xs: Span<u8>): i64 return scalar(xs) end]],
+        [[local function array(xs: Array<i64>): i64 return #xs end
+export function bad(xs: Span<u8>): i64 return array(xs) end]],
+        sum .. [[
+export function bad(x: i64): i64 return sum(x) end]],
+        sum .. [[
+export function bad(xs: Array<i64>): i64 return sum(xs) end]]
+    }) do
+        assert(not pcall(session.compile, bad, "arm64", store.new(), nil, true, 1), bad)
+    end
+end
+
 export function joins(): nil
     local g = graph(
         [[export function pair(x: i64, y: i64): i64
@@ -91,7 +214,7 @@ export function joins(): nil
     assert(not pcall(session.compile, wrong, "arm64", cache, nil, true))
     assert(#session.compile(nested, "arm64", cache, nil, true).checked == 1)
     assert(#session.compile(nested, "x86_64", cache, nil, true).checked == 1)
-    for _, bad in ipairs({"return j", "return unknown", "return total * 2"}) do
+    for _, bad in ipairs({"return j", "return unknown"}) do
         local text = nested:gsub("return total", bad)
         assert(not pcall(session.compile, text, "arm64", cache, nil, true))
     end

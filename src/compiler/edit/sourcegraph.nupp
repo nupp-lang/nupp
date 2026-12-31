@@ -36,7 +36,7 @@ export function lower(d: source.Declaration): control.Graph
         tokens.reject(d.source, d.actions[257].key.at, "too many scalar statements")
     end
     local b: rows.Body = {
-        arity = #d.parameters,
+        arity = d.byteSpan and 2 or #d.parameters,
         types = {},
         blocks = {},
         operations = {},
@@ -47,7 +47,7 @@ export function lower(d: source.Declaration): control.Graph
         framed = true,
         first = d.first
     }
-    local g: control.Graph = {span = d.span, body = b, parameters = {}, arguments = {}}
+    local g: control.Graph = {byteSpan = d.byteSpan, span = d.span, body = b, parameters = {}, arguments = {}}
     local scope: Scope = {order = {}, values = {}, arrays = {}}
     local arrays: {integer} = {}
     local borrowed: {[integer]: integer} = {}
@@ -107,6 +107,14 @@ export function lower(d: source.Declaration): control.Graph
     end
 
     local function arrayOp(kind: integer, owner: integer, x: integer, y: integer, at: integer): integer
+        if d.byteSpan and owner == 1 then
+            if kind == flow.LENGTH then
+                -- The length is the second entry word, not a descriptor field.
+                x = 1
+            elseif kind ~= flow.ARGARRAY and kind ~= flow.LOAD and kind ~= flow.BOUNDS then
+                tokens.reject(d.source, at, "cannot mutate a read-only byte span")
+            end
+        end
         local ty = (kind == flow.LENGTH or kind == flow.LOAD) and ir.I64 or -1
         local result = emit(kind, x, y, "", at, ty)
         b.numbers[#b.operations] = owner
@@ -159,6 +167,9 @@ export function lower(d: source.Declaration): control.Graph
         local bracket = t.bracket
         if bracket ~= nil then
             local owner, index = subscript(s, t)
+            if (d.byteSpan == true and owner == 1) ~= (t.widenByte == true) then
+                tokens.reject(d.source, t.at, "expected i64 conversion of a byte span element")
+            end
             bounds(owner, index, bracket)
 
             return arrayOp(flow.LOAD, owner, index, -1, bracket)
@@ -182,11 +193,12 @@ export function lower(d: source.Declaration): control.Graph
             end
             return emit(bit, x, read(s, e.right), e.op, assert(e.operatorAt))
         end
-        if e.op ~= "+" and e.op ~= "-" then
-            tokens.reject(d.source, assert(e.operatorAt), "expected checked addition or subtraction in scalar graph")
+        local arithmeticOp = arithmetic.classify(e.op)
+        if not arithmeticOp then
+            tokens.reject(d.source, assert(e.operatorAt), "expected a checked scalar operation")
         end
 
-        return emit(assert(arithmetic.classify(e.op)), x, read(s, e.right), e.op, assert(e.operatorAt))
+        return emit(arithmeticOp, x, read(s, e.right), e.op, assert(e.operatorAt))
     end
 
     local function edge(): integer
@@ -273,11 +285,17 @@ export function lower(d: source.Declaration): control.Graph
                     tokens.reject(d.source, target.at, "expected a borrowed array argument")
                 end
                 local owner = array(s, e.left.text, e.left.at)
+                if d.byteSpan and owner == 1 then
+                    tokens.reject(d.source, e.left.at, "cannot pass a byte span as an i64 array")
+                end
                 local result = emit(flow.BORROW, -1, -1, target.text, target.at)
                 b.numbers[#b.operations] = owner
                 s.order[#s.order + 1] = key
                 s.values[key] = result
             elseif alias ~= nil and not a.scalar then
+                if d.byteSpan and alias == 1 and kind == "alias" then
+                    tokens.reject(d.source, e.left.at, "cannot assign a byte span to an i64 array")
+                end
                 s.arrays[key] = alias
             elseif kind == "alias" then
                 tokens.reject(d.source, e.left.at, "expected an array alias")
@@ -387,7 +405,7 @@ export function lower(d: source.Declaration): control.Graph
     end
 
     local args: {integer} = {}
-    for i = 1, #d.parameters do
+    for i = 1, b.arity do
         args[i] = value(ir.I64)
     end
     open(args)

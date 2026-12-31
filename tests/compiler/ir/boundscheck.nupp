@@ -77,6 +77,9 @@ local function invalidate(s: State, owner: integer, monotone: boolean, grows: bo
 end
 
 local function maxLength(g: control.Graph, owner: integer): integer
+    if g.byteSpan and owner == 1 then
+        return math.maxinteger
+    end
     local params = g.arrayParams or {}
     local growing = g.growing or {}
     if params[owner] or growing[owner] then
@@ -232,11 +235,13 @@ local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: inte
         local owner = b.numbers[at]
         invalidate(s, owner, false, false)
         if k == flow.ARGARRAY then
-            setRange(s, -owner, 0, flow.MAX_LENGTH)
+            setRange(s, -owner, 0, maxLength(g, owner))
         else
             local n = assert(g.arrays)[owner]
             setRange(s, -owner, n, n)
         end
+    elseif k == flow.LOAD and g.byteSpan and b.numbers[at] == 1 then
+        setRange(s, v, 0, 255)
     elseif k == flow.CLEAR or k == flow.PUSH then
         checkMutation(g, s, b.numbers[at], k == flow.PUSH)
     elseif k == flow.LENGTH then

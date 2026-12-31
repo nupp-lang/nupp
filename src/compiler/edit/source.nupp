@@ -51,6 +51,7 @@ export type Layout = {
 }
 local type Layouts = {[string]: Layout}
 export type Declaration = {
+    byteSpan: boolean?,
     optionalResult: boolean?,
     textInput: boolean?,
     parameterTypes: {[integer]: tokens.Token}?,
@@ -217,6 +218,9 @@ local function statement(
         item.op = advance(c).text
         item.right = operand(c)
     elseif take(c, "(") then
+        if value.widenByte then
+            reject(c.source, value.at, "cannot call a converted byte")
+        end
         item.op = "call"
         if not take(c, ")") then
             repeat
@@ -259,7 +263,7 @@ end
 -- A qualified call with named initializers can be parsed before we
 -- know the imported layout. Binding validates its field order and types.
 local function construct(c: Cursor, layouts: Layouts, inputs: {string}): Action?
-    if not c.token.text:match("^[%a_]") then
+    if c.token.text == "i64" or not c.token.text:match("^[%a_]") then
         return nil
     end
     local peek: Cursor = {source = c.source, next = c.next, token = c.token}
@@ -310,6 +314,9 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
     local binding = take(c, "local")
     local scalar = false
     local key = operand(c)
+    if key.widenByte then
+        reject(c.source, key.at, "cannot assign to a converted byte")
+    end
     local args: {Expression} = {}
     local kind = "write"
     local methodAt: integer? = nil
@@ -352,6 +359,9 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
             args[1] = expression(c)
         end
     elseif key.text == "coroutine.yield" then
+        if c.byteSpan then
+            reject(c.source, key.at, "Span<u8> functions must be synchronous")
+        end
         kind = "yield"
         expect(c, "(")
         expect(c, ")")
@@ -402,6 +412,9 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
 
     local result: Action = {kind = kind, key = key, fields = {}, args = args, scalar = scalar, methodAt = methodAt}
     if (kind == "bind" or kind == "write") and args[1].op == "" and take(c, "(") then
+        if args[1].left.widenByte then
+            reject(c.source, args[1].left.at, "cannot call a converted byte")
+        end
         result.callee = args[1].left
         local argument = operand(c)
         args[1] = {left = argument, right = argument, op = ""}
@@ -414,7 +427,7 @@ end
 -- A leading tree of returns still takes the decision path. An assignment
 -- or loop in the first arm requires a join and the structured path.
 local function returns(c: Cursor): boolean
-    local peek: Cursor = {source = c.source, next = c.next, token = c.token}
+    local peek: Cursor = {source = c.source, next = c.next, token = c.token, byteSpan = c.byteSpan}
     while take(peek, "if") do
         operand(peek)
         if not ORDERS[peek.token.text] then
@@ -790,6 +803,7 @@ export function parseModule(text: string): Module
         local parameterTypes: {[integer]: tokens.Token}? = nil
         local arrayMask: integer, boolMask: integer = 0, 0
         local textInput: string? = nil
+        local byteSpan: string? = nil
         local seen: {[string]: boolean} = {}
         repeat
             local param = name(c)
@@ -805,6 +819,11 @@ export function parseModule(text: string): Module
                 expect(c, generic)
                 expect(c, ">")
                 break
+            elseif take(c, "Span") then
+                expect(c, "<")
+                expect(c, "u8")
+                expect(c, ">")
+                byteSpan = param.text
             elseif take(c, "string") then
                 textInput = param.text
             elseif take(c, "boolean") then
@@ -833,6 +852,12 @@ export function parseModule(text: string): Module
             resultType = namedType(c)
         end
         local optionalResult = not booleanResult and take(c, "?")
+        if byteSpan then
+            if #params ~= 1 or suspended or booleanResult or resultType or optionalResult then
+                reject(text, fn.at, "expected a synchronous function with one Span<u8> parameter and an i64 result")
+            end
+            arrayMask = 1
+        end
         if textInput and (#params ~= 1 or booleanResult) then
             reject(text, fn.at, "expected a single string parameter and an i64 result")
         end
@@ -842,6 +867,7 @@ export function parseModule(text: string): Module
         local body: {tokens.Statement} = {}
         local actions: {Action}, inputs: {string} = {}, {}
         local structured = false
+        c.byteSpan = byteSpan
         if booleanResult then
             body = predicates.parse(c, params, boolMask)
         else
@@ -850,6 +876,7 @@ export function parseModule(text: string): Module
             end
             statement(c, body, 1, textInput)
         end
+        c.byteSpan = nil
         for _, s in ipairs(body) do
             if s.op == "return" and s.left.text == "nil" and not optionalResult and not resultType then
                 reject(text, s.left.at, "nil requires an optional result")
@@ -864,7 +891,7 @@ export function parseModule(text: string): Module
             structured = true
         end
         local forwarding = #actions == 0 and #body == 1 and body[1].op == "call" and not noraise
-        structured = structured or arrayMask ~= 0 and not forwarding
+        structured = structured or byteSpan ~= nil or arrayMask ~= 0 and not forwarding
         if (structured or noraise or #actions > 0) and (#body ~= 1 or body[1].op == "call") then
             reject(text, body[1].left.at, "expected a scalar return after local statements")
         end
@@ -878,6 +905,7 @@ export function parseModule(text: string): Module
             public = public,
             parameters = params,
             textInput = textInput and true or nil,
+            byteSpan = byteSpan and true or nil,
             optionalResult = optionalResult or nil,
             parameterTypes = parameterTypes,
             resultType = resultType,

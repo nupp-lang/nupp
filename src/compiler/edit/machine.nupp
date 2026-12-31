@@ -1,6 +1,6 @@
--- The machine contract reserves two caller-saved registers. A
--- checked add or subtract reads A and B (or an immediate), defines A and may exit.
--- x64 ties the first input to the result. Calls and push clobber both registers.
+-- The reference plan reserves two caller-saved registers. Checked
+-- arithmetic reads A and B (or an immediate), defines A and may exit.
+-- Calls and push clobber both registers.
 import compiler.edit.control
 import compiler.edit.bitwise
 import compiler.edit.arithmetic
@@ -33,9 +33,9 @@ export function clobbers(kind: integer): boolean
     return kind == ir.CALL or kind == flow.BORROW or kind == flow.PUSH
 end
 
--- x64 overwrites the left operand of these operations.
+-- Tie the x64 result to the left operand for both forms of IMUL.
 export function twoAddress(kind: integer): boolean
-    return kind == arithmetic.ADD or kind == arithmetic.SUB or bitwise.contains(kind)
+    return kind == arithmetic.ADD or kind == arithmetic.SUB or kind == arithmetic.MUL or bitwise.contains(kind)
 end
 
 -- The comparison's only user is the adjacent terminator. Select them
@@ -73,10 +73,10 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                         assert(count >= 0 and count < 64)
                         ins.immediate = count
                     end
-                elseif k == arithmetic.ADD or k == arithmetic.SUB then
+                elseif k == arithmetic.ADD or k == arithmetic.SUB or k == arithmetic.MUL then
                     ins.x, ins.y, ins.result = op.x, op.y, op.result
                     local safe = g.safe
-                    ins.site = safe and safe[i] and 0 or flow.site(b, i)
+                    ins.site = k ~= arithmetic.MUL and safe and safe[i] and 0 or flow.site(b, i)
                 elseif k == flow.BOUNDS or k == flow.ASSERT then
                     ins.x, ins.y = op.x, op.y
                     ins.name = k == flow.BOUNDS and "uge" or b.names[i]
@@ -88,6 +88,11 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     end
                 elseif k == flow.LIST or k == flow.CLEAR or k == flow.LENGTH then
                     ins.owner, ins.result = b.numbers[i], op.result
+                    if k == flow.LENGTH then
+                        -- Byte spans carry the length as a live argument. Arrays use
+                        -- -1.
+                        ins.x = op.x
+                    end
                 elseif k == flow.LOAD or k == flow.INIT or k == flow.STORE then
                     ins.owner, ins.x, ins.result = b.numbers[i], op.x, op.result
                     if k ~= flow.LOAD then
@@ -107,7 +112,10 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                 if ins.owner == 0
                     and not bitwise.contains(k)
                     and n ~= nil
-                    and ((target == "arm64" and n >= 0 and n < 4096) or (target == "x86_64" and n >= -128 and n <= 127))
+                    and (
+                        (target == "arm64" and k ~= arithmetic.MUL and n >= 0 and n < 4096)
+                        or (target == "x86_64" and n >= -128 and n <= 127)
+                    )
                 then
                     ins.immediate = n
                 end
@@ -147,8 +155,10 @@ export function listing(f: Function): string
             local s = "v" .. tostring(ins.result) .. " = "
             if ins.kind == ir.BRANCH then
                 s = ins.name .. " " .. x .. ", " .. y
-            elseif ins.kind == arithmetic.ADD or ins.kind == arithmetic.SUB then
-                local operation = ins.kind == arithmetic.ADD and "add " or "sub "
+            elseif ins.kind == arithmetic.ADD or ins.kind == arithmetic.SUB or ins.kind == arithmetic.MUL then
+                local operation = ins.kind == arithmetic.ADD and "add "
+                    or ins.kind == arithmetic.SUB and "sub "
+                    or "mul "
                 s ..= (ins.site > 0 and "checked." or "") .. operation .. x .. ", " .. y
                 if ins.site > 0 then
                     s ..= " overflow@" .. tostring(ins.site)

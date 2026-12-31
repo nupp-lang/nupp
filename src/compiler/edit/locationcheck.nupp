@@ -1,6 +1,7 @@
 -- Interpret moves symbolically, separately from the allocator. Each block
 -- assumes only its live-in homes. Prove that assumption on every incoming
 -- edge, including back edges, without following runtime loop iterations.
+import compiler.edit.arithmetic
 import compiler.edit.arrayabi
 import compiler.edit.coloring
 import compiler.edit.allocation
@@ -127,6 +128,11 @@ export function check(f: machine.Function, p: allocation.Plan): nil
             transfer(f, p, state, s.moves, false)
             if ins.x >= 0 then
                 assert(register(p, s.left) and state[s.left] == ins.x, "wrong left operand")
+            end
+            if ins.kind == arithmetic.MUL then
+                assert(ins.x >= 0 and ins.y >= 0 and ins.result >= 0 and ins.site > 0)
+                local n = ins.immediate
+                assert(n == nil or f.target == "x86_64" and n >= -128 and n <= 127, "illegal multiply immediate")
             end
             if ins.immediate ~= nil then
                 assert(s.right == 0 and f.facts.literals[ins.y] == ins.immediate)

@@ -1062,6 +1062,8 @@ M.boundsDependencies = boundstestcases.dependencies
 M.literalBoundsProofs = literalbounds.certificates
 M.literalBoundsCleanup = literalbounds.cleanup
 M.sourceLoopValues = sourceloops.values
+M.sourceLoopMultiply = sourceloops.multiply
+M.sourceByteSpan = sourceloops.byteSpan
 M.sourceLoopJoins = sourceloops.joins
 M.sourceLoopReuse = sourceloops.reuse
 

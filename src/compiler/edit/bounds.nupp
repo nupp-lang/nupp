@@ -101,7 +101,11 @@ local function resize(s: State, owner: integer, low: integer, high: integer, mon
 end
 
 local function maxLength(g: control.Graph, owner: integer): integer
+    if g.byteSpan and owner == 1 then
+        return MAX
+    end
     local params, growing = g.arrayParams, g.growing
+
     return ((params and params[owner]) or (growing and growing[owner])) and flow.MAX_LENGTH or assert(g.arrays)[owner]
 end
 
@@ -186,7 +190,9 @@ local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
         local size = assert(g.arrays)[owner]
         resize(s, owner, size, size)
     elseif k == flow.ARGARRAY then
-        resize(s, owner, 0, flow.MAX_LENGTH)
+        resize(s, owner, 0, maxLength(g, owner))
+    elseif k == flow.LOAD and g.byteSpan and owner == 1 then
+        s.lo[v], s.hi[v] = 0, 255
     elseif k == flow.CLEAR or k == flow.PUSH then
         mutate(g, s, owner, k == flow.PUSH)
         -- BORROW can only observe length. Ordinary calls may resize an alias.
@@ -332,6 +338,7 @@ export function failure(g: control.Graph, facts: Facts, safeCalls: {[string]: bo
             or k == flow.ASSERT
             or k == flow.BORROW and not (safeCalls and safeCalls[g.body.names[i]])
             or k == flow.PUSH
+            or k == arithmetic.MUL
             or (k == arithmetic.ADD or k == arithmetic.SUB) and not facts.safe[i]
         then
             return i
@@ -391,6 +398,7 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
     return {
         body = out,
         span = g.span,
+        byteSpan = g.byteSpan,
         parameters = g.parameters,
         arguments = g.arguments,
         arrays = g.arrays,
