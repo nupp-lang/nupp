@@ -731,9 +731,9 @@ function M.aConstructorStoresAnOwnerOnce()
         return "local record D\n    a: affine(H, close)" .. (
             field or ""
         )
-            .. "\n    n: integer = 0\n    constructor(self): affine(D, D.fin)\n        "
+            .. "\n    n: integer = 0\nend\nfunction D.constructor(self): affine(D, D.fin)\n    "
             .. body
-            .. "\n    end\n    function fin(takes self): nil if self.a ~= nil then close(self.a) end end\nend\n"
+            .. "\nend\nfunction D.fin(takes self): nil if self.a ~= nil then close(self.a) end end\n"
     end
 
     local refused = {

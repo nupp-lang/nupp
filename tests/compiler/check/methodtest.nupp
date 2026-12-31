@@ -1224,9 +1224,10 @@ function M.constructorsRunAndFillEveryField(): nil
                 {
                     "local record R",
                     "    n: integer",
-                    "    constructor(self, v: integer)",
-                    "        self.n = v",
-                    "    end",
+                    "end",
+                    "",
+                    "function R.constructor(self, v: integer)",
+                    "    self.n = v",
                     "end",
                     "local r = R(7)",
                     "return (r is R) and r.n or 0",
@@ -1318,15 +1319,16 @@ function M.constructorsRefuseWhatTheyCannotGuarantee(): nil
                     "local record A",
                     "    name: string",
                     "    balance: number",
-                    "    constructor(self, n: string)",
-                    "        self.name = n",
-                    "    end",
+                    "end",
+                    "",
+                    "function A.constructor(self, n: string)",
+                    "    self.name = n",
                     "end",
                 },
                 "\n"
             )
         ),
-        "NUPP2208:4"
+        "NUPP2208:6"
     )
     -- an optional one need not be
     assertClean(
@@ -1335,9 +1337,10 @@ function M.constructorsRefuseWhatTheyCannotGuarantee(): nil
                 "local record B",
                 "    name: string",
                 "    note: string?",
-                "    constructor(self, n: string)",
-                "        self.name = n",
-                "    end",
+                "end",
+                "",
+                "function B.constructor(self, n: string)",
+                "    self.name = n",
                 "end",
             },
             "\n"
@@ -1353,14 +1356,15 @@ function M.constructorsRefuseWhatTheyCannotGuarantee(): nil
                     "   name: string",
                     "end",
                     "local record Person is Named",
-                    "   constructor(self)",
-                    "   end",
+                    "end",
+                    "",
+                    "function Person.constructor(self)",
                     "end",
                 },
                 "\n"
             )
         ),
-        "NUPP2208:5"
+        "NUPP2208:7"
     )
     assertClean(
         table.concat(
@@ -1369,9 +1373,10 @@ function M.constructorsRefuseWhatTheyCannotGuarantee(): nil
                 "   name: string",
                 "end",
                 "local record Person is Named",
-                "   constructor(self, n: string)",
-                "      self.name = n",
-                "   end",
+                "end",
+                "",
+                "function Person.constructor(self, n: string)",
+                "    self.name = n",
                 "end",
             },
             "\n"
@@ -1384,15 +1389,16 @@ function M.constructorsRefuseWhatTheyCannotGuarantee(): nil
                 {
                     "local interface I",
                     "    n: integer",
-                    "    constructor(self, v: integer)",
-                    "        self.n = v",
-                    "    end",
+                    "end",
+                    "",
+                    "function I.constructor(self, v: integer)",
+                    "    self.n = v",
                     "end",
                 },
                 "\n"
             )
         ),
-        "NUPP2208:3"
+        "NUPP2208:5"
     )
 end
 
@@ -1405,18 +1411,20 @@ function M.overloadedConstructorsRejectADuplicatePack(): nil
                 {
                     "local record Duplicate",
                     "    value: integer",
-                    "    constructor(self, value: integer)",
-                    "        self.value = value",
-                    "    end",
-                    "    constructor(self, other: integer)",
-                    "        self.value = other",
-                    "    end",
+                    "end",
+                    "",
+                    "function Duplicate.constructor(self, value: integer)",
+                    "    self.value = value",
+                    "end",
+                    "",
+                    "function Duplicate.constructor(self, other: integer)",
+                    "    self.value = other",
                     "end",
                 },
                 "\n"
             )
         ),
-        "NUPP2208:6"
+        "NUPP2208:9"
     )
 end
 
@@ -1430,12 +1438,14 @@ function M.genericConstructorsRemainOverloadedAfterInstantiation(): nil
                 {
                     "local record Box<T>",
                     "    value: T",
-                    "    constructor(self, kind: \"value\", value: T)",
-                    "        self.value = value",
-                    "    end",
-                    "    constructor(self, kind: \"converted\", value: T, convert: boolean)",
-                    "        self.value = (convert and tostring(value) or value) as T",
-                    "    end",
+                    "end",
+                    "",
+                    "function Box.constructor(self, kind: \"value\", value: T)",
+                    "    self.value = value",
+                    "end",
+                    "",
+                    "function Box.constructor(self, kind: \"converted\", value: T, convert: boolean)",
+                    "    self.value = (convert and tostring(value) or value) as T",
                     "end",
                     "local text = Box(\"value\", \"ready\")",
                     "local number = Box(\"converted\", \"42\", true)",
@@ -1550,15 +1560,15 @@ function M.constructorResultsKeepTheConstructedRepresentation(): nil
     testAssert.eq(
         diagsOf(
             table.concat(
-                {"local record Other end", "local record File", "    constructor(self): Other end", "end",},
+                {"local record Other end", "local record File", "end", "function File.constructor(self): Other end",},
                 "\n"
             )
         ),
-        "NUPP2208:3"
+        "NUPP2208:4"
     )
     testAssert.eq(
-        diagsOf(table.concat({"local record File", "    constructor(self): File, string end", "end",}, "\n")),
-        "NUPP2208:2"
+        diagsOf(table.concat({"local record File", "end", "function File.constructor(self): File, string end",}, "\n")),
+        "NUPP2208:3"
     )
 end
 
@@ -1606,14 +1616,15 @@ function M.aConstructorClosesTheLiteralForm(): nil
         {
             "local record A",
             "    n: integer",
-            "    constructor(self, v: integer)",
-            "        self.n = v",
-            "    end",
+            "end",
+            "",
+            "function A.constructor(self, v: integer)",
+            "    self.n = v",
             "end",
         },
         "\n"
     )
-    testAssert.eq(diagsOf(decl .. "\nlocal a = A({n = 1})"), "NUPP2208:7")
+    testAssert.eq(diagsOf(decl .. "\nlocal a = A({n = 1})"), "NUPP2208:8")
     assertClean(decl .. "\nlocal a = A(1)")
     -- The name is the constructor's alone.
     testAssert.eq(diagsOf(table.concat({"local record C", "    constructor: string", "end"}, "\n")), "NUPP2118:2")
@@ -1631,9 +1642,10 @@ function M.fieldDefaultsSeedDirectConstructionAndConstructors(): nil
                 "local record Settings",
                 "    port: integer = 8080",
                 "    tags: {string} = {}",
-                "    constructor(self, offset: integer)",
-                "        self.port = self.port + offset",
-                "    end",
+                "end",
+                "",
+                "function Settings.constructor(self, offset: integer)",
+                "    self.port = self.port + offset",
                 "end",
                 "local left = Settings(1)",
                 "local right = Settings(2)",
@@ -2416,15 +2428,16 @@ function M.aConstructorMustFillARecordTypedField(): nil
                     "local record Body",
                     "    position: Vec",
                     "    mass: integer",
-                    "    constructor(self, mass: integer)",
-                    "        self.mass = mass",
-                    "    end",
+                    "end",
+                    "",
+                    "function Body.constructor(self, mass: integer)",
+                    "    self.mass = mass",
                     "end",
                 },
                 "\n"
             )
         ),
-        "NUPP2208:7"
+        "NUPP2208:9"
     )
     assertClean(
         table.concat(
@@ -2434,9 +2447,10 @@ function M.aConstructorMustFillARecordTypedField(): nil
                 "        x: integer",
                 "    end",
                 "    mass: integer",
-                "    constructor(self, mass: integer)",
-                "        self.mass = mass",
-                "    end",
+                "end",
+                "",
+                "function Body.constructor(self, mass: integer)",
+                "    self.mass = mass",
                 "end",
             },
             "\n"
@@ -2446,7 +2460,7 @@ end
 
 function M.constructorsInitializeFieldsOnEveryReturningPath(): nil
     local function source(body: any): any
-        return "local record R\n    x: integer\n    constructor(self, flag: boolean)\n" .. body .. "\n    end\nend"
+        return "local record R\n    x: integer\nend\nfunction R.constructor(self, flag: boolean)\n" .. body .. "\nend"
     end
 
     for _, body in ipairs({
@@ -2463,7 +2477,7 @@ function M.constructorsInitializeFieldsOnEveryReturningPath(): nil
         "goto done; self.x = 1; ::done::",
         "if flag then return end; while true do end",
     }) do
-        testAssert.eq(diagsOf(source(body)), "NUPP2208:3", body)
+        testAssert.eq(diagsOf(source(body)), "NUPP2208:4", body)
     end
     for _, body in ipairs({
         "if flag then self.x = 1 else self.x = 2 end",

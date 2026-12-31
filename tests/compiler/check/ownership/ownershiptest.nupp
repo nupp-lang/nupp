@@ -6314,12 +6314,17 @@ function M.constructorsMayInitializeCloseableFields(): nil
                 "function Resource.close(takes self): nil",
                 "end",
                 "local record Pair",
-                "   first: Resource?",
-                "   second: Resource?",
-                "   constructor(self, first: boolean, second: boolean)",
-                "      if first then self.first = Resource() end",
-                "      if second then self.second = Resource() end",
-                "   end",
+                "    first: Resource?",
+                "    second: Resource?",
+                "end",
+                "",
+                "function Pair.constructor(self, first: boolean, second: boolean)",
+                "    if first then",
+                "        self.first = Resource()",
+                "    end",
+                "    if second then",
+                "        self.second = Resource()",
+                "    end",
                 "end",
                 "local pair = Pair(true, true)",
             },
@@ -9255,9 +9260,9 @@ function M.selfContainedReceiversKeepTheirCallBoundary(): nil
     local prefix = [[
 local record Holder
     sink: debug.log.Sink
-    function install(takes self: own.SelfContained<Holder>): nil
-        local _ = debug.log.setsink(self.sink)
-    end
+end
+function Holder.install(takes self: own.SelfContained<Holder>): nil
+    local _ = debug.log.setsink(self.sink)
 end
 ]]
     assertClean(
@@ -9368,8 +9373,8 @@ function M.copiedReferenceFieldsKeepTheirTakingOwnerDependencies(): nil
                 [[
 local record Holder is own.Closeable
     value: %s
-    function close(takes self): nil end
 end
+function Holder.close(takes self): nil end
 local function clone(takes old: Holder): nil
     local value = old.value
     local fresh = Holder(value = value)

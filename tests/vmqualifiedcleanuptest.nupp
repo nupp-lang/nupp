@@ -35,14 +35,14 @@ end
 type resources.Owned<T> = affine(Value<T>, resources.release)
 local record Factory<T>
     value: T
-    function acquire(self: Factory<T>): resources.Owned<T>
-        return Value<T>(id = 1)
-    end
-    function use(self: Factory<T>): nil
+end
+function Factory.acquire(self): resources.Owned<T>
+    return Value<T>(id = 1)
+end
+function Factory.use(self): nil
 ]]
         .. body
         .. [[
-    end
 end
 function resources.run(): nil
     Factory(value = 7):use()

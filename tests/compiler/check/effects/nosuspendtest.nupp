@@ -171,15 +171,15 @@ function M.constructsARecordWithoutSuspending(): nil
         0,
         "a helper that constructs one is answered by its summary"
     )
-    local quiet = "local record Q\n    x: integer\n    constructor(self, x: integer)\n"
-        .. "        self.x = x\n    end\nend\n"
+    local quiet = "local record Q\n    x: integer\nend\nfunction Q.constructor(self, x: integer)\n"
+        .. "    self.x = x\nend\n"
     assert.eq(
         #diagnose(quiet .. "@nosuspend do\n    local q = Q(1)\nend"),
         0,
         "a constructor that cannot suspend is silent"
     )
-    local noisy = "local record R\n    x: integer\n    constructor(self, x: integer)\n"
-        .. "        coroutine.yield()\n        self.x = x\n    end\nend\n"
+    local noisy = "local record R\n    x: integer\nend\nfunction R.constructor(self, x: integer)\n"
+        .. "    coroutine.yield()\n    self.x = x\nend\n"
     local refusals = diagnose(noisy .. "@nosuspend do\n    local r = R(1)\nend")
     assert.eq(#refusals, 1, "a constructor that suspends is refused")
     assert(refusals[1].message:find("R", 1, true) ~= nil, "it names the record: " .. refusals[1].message)
@@ -266,8 +266,8 @@ function M.judgesADispatchedMetamethod(): nil
             {
                 "local record V",
                 "    x: integer",
-                "    function __add(self, other: V): V " .. body .. " return other end",
                 "end",
+                "function V.__add(self, other: V): V " .. body .. " return other end",
                 "local a: V, b: V = V(x = 1), V(x = 2)",
                 "@nosuspend do",
                 "    local c = a + b",

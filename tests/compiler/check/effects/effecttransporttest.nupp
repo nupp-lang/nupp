@@ -642,8 +642,7 @@ function M.aBodyCannotAddAYieldToAPublishedSignature(): nil
     assert.eq(codes("local M = {}\nfunction M.f(): nil\n    coroutine.yield(\"x\")\nend\nreturn M\n"), "NUPP2163")
     assert.eq(
         codes(
-            "export record R\n    x: integer\n    function f(self): nil\n"
-            .. "        coroutine.yield(self.x)\n    end\nend\n"
+            "export record R\n    x: integer\nend\nfunction R.f(self): nil\n" .. "    coroutine.yield(self.x)\nend\n"
         ),
         "NUPP2163"
     )
@@ -661,8 +660,8 @@ end
 function M.aMethodOfAnUnexportedRecordHasItsYieldInferred(): nil
     assert.eq(
         codes(
-            "local record R\n    x: integer\n    function f(self): nil\n"
-            .. "        coroutine.yield(self.x)\n    end\nend\nlocal _ = R(x = 1)\n"
+            "local record R\n    x: integer\nend\nfunction R.f(self): nil\n"
+            .. "    coroutine.yield(self.x)\nend\nlocal _ = R(x = 1)\n"
         ),
         ""
     )
