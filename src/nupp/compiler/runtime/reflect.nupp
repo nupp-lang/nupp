@@ -5,7 +5,6 @@
 import nupp.compiler.runtime.extensions
 import nupp.runtime.reflectionshape
 import nupp.internal.metatable
-import nupp.compiler.runtime.typewitness
 
 @allow("unused-binding")
 const _DYNAMIC_REQUIRES = "@requires-dynamically nothing"
@@ -100,7 +99,8 @@ end
 --- Installs the reflection registry and the descriptor protocol.
 --- @export
 export function install(namespace: any): any
-    typewitness.install(namespace)
+    -- Checking `typewitness` leads back here, so an import would be read half checked.
+    require("nupp.compiler.runtime.typewitness").install(namespace)
     local api = claim(namespace, "__reflectionApi", {})
     api.extensionKey = extensions.key
     local reflect = claim(namespace, "__reflect", {})

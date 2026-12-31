@@ -190,7 +190,7 @@ local record HashMap<K is Hash, V>
     items: {V}
 end
 
-function HashMap.__literal(count: integer): HashMap<K, V>
+function HashMap.__literal<K is Hash, V>(count: integer): HashMap<K, V>
     return HashMap(buckets = {}, names = {}, items = {})
 end
 
@@ -277,7 +277,7 @@ local record List<T>
     reserved: integer
 end
 
-function List.__literal(count: integer): List<T>
+function List.__literal<T>(count: integer): List<T>
     return List(held = {}, reserved = count)
 end
 
