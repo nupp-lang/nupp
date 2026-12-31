@@ -83,7 +83,6 @@ export function rejections(): nil
         "export function f(x: i64): boolean return x and true end",
         "export function f(x: boolean, y: i64): boolean return x == y end",
         "export function f(a: i64, b: i64, c: i64, d: i64, e: i64): i64 return e end",
-        "export function f(a: i64, b: i64, c: i64): i64 return a + b end",
         "local function f(x: i64): boolean return x < 0 end export function g(x: i64): i64 return f(x) end",
         "local function f(x: i64): i64 return x end export function g(a: i64, b: i64, c: i64): i64 return f(a) end"
     }) do

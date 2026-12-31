@@ -1334,6 +1334,45 @@ variants occupy 3,468 ARM64 bytes and 3,364 x64 bytes. The remaining
 decoder needs mixed parameters, construction of byte buffers, multiple
 results and conversion to validated strings.
 
+### Borrowed records and wider scalar arguments
+
+A flat record of one to 24 `i64` fields arrives as a pointer to the
+first field. A function can take one or two records or a record and
+an integer. The caller owns the storage for the duration of a
+synchronous call. The signature includes the nominal layout, even if
+two records have equal widths. Field offsets are checked against that
+layout before encoding. A record pointer cannot escape as an integer.
+
+Reads and writes stay in source order. An earlier read keeps its value
+when a later store changes the same field. A new read through an alias
+sees that store. Tests pass the same storage twice and also pass
+two distinct records. An overflow after a successful store preserves
+the first write. The [work budget](../../../../src/compiler/edit/workbudget.nupp)
+uses this path to decrement the remaining work.
+
+Synchronous graphs with three or four integer arguments keep the frame
+pointer in x2 or rdx. Extra inputs arrive in x3 and x4 on ARM64 and
+rcx and r9 on x64. The prologue saves the fourth argument first because
+the allocator may reuse r9. Pure leaves keep their existing convention.
+A tail transfer that would confuse these conventions is rejected.
+
+The [hash-consing key](../../../../src/compiler/edit/nodekey.nupp)
+packs three checked 20-bit fields. A collision in the bucket index
+still requires equality of all 60 key bits. The independent evaluator
+compares packed keys with a radix calculation and verifies that each
+out-of-domain input fails at its own assertion.
+
+The signed programs executed both production helpers on ARM64 and
+Rosetta x64. The budget update occupied 80 and 84 bytes respectively.
+The key occupied 168 and 146 bytes. These measurements exclude slot
+padding. The compiler still needs dynamic collections for the index.
+
+The workspace and linker reach 419 definitions in 60 modules. After
+capture migration 20 roots compile, seven without bodies. Their 25
+distinct variants occupy 3,716 ARM64 bytes and 3,594 x64 bytes. The two
+new roots factor out code previously in the index. The number of blocked
+roots remains 40. Neither driver compiles.
+
 ## Evidence from the loop
 
 ### What the original listings establish

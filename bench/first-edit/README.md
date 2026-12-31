@@ -170,6 +170,14 @@ reports the median of three warm launches with 25,000 calls on each of
 four inputs. The total includes launching the program, resetting the
 task frame and writing the final results. Other groups run once.
 
+Run the [record and scalar argument driver](records.nupp) with
+`./bin/nupp run bench/first-edit/records.nupp`. It compares aliased
+and disjoint record storage, checks visible mutation and a failed
+addition, then edits an executable. It also runs the compiler's
+work budget and three-part hash-consing key on both targets. The
+four-argument case keeps all inputs live across checked arithmetic.
+The driver checks assertion positions relative to the declaration.
+
 The [bootstrap census](bootstrap.nupp) tries every replacement module
 as a root, first verbatim and then after capture-time migration. The
 `annotations` label includes declaration migration and conversion of

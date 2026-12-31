@@ -129,9 +129,14 @@ local function bind(
         return d
     end
     local parameters: {[string]: integer} = {}
+    local records: {[string]: boolean} = {}
+    local recordWidths, recordFields = d.recordWidths, d.recordFields
     local mask = d.arrayMask or 0
     for i, p in ipairs(d.parameters) do
         parameters[p] = 1 << (i - 1)
+        if recordWidths and recordWidths[i] then
+            records[p] = true
+        end
     end
 
     local locals: {[string]: string} = {}
@@ -160,7 +165,14 @@ local function bind(
 
             return t.text
         end
-        if locals[t.text:match("^[%a_][%w_]*") or ""] or parameters[t.text] or t.text:match("^%-?%d+$") then
+        local root = t.text:match("^[%a_][%w_]*") or ""
+        if records[root] then
+            if not recordFields or not recordFields[t.text] then
+                tokens.reject(d.source, t.at, "expected a declared record field, got " .. t.text)
+            end
+            return t.text
+        end
+        if locals[root] or parameters[t.text] or t.text:match("^%-?%d+$") then
             return t.text
         end
         if aggregates and aggregates[t.text:match("^[^.]+") or ""] then
@@ -206,6 +218,9 @@ local function bind(
         local root = t.text:match("^([^.]+)") or ""
         local generic = names.generics[t.text]
         if generic and not parameters[root] and not locals[root] then
+            if d.structured and #d.parameters > 2 then
+                tokens.reject(d.source, t.at, "a wide scalar graph cannot forward a frame to a span helper")
+            end
             if not action or action.kind ~= "bind" then
                 tokens.reject(d.source, t.at, "expected a borrowed span call in a local binding")
             end
@@ -241,6 +256,11 @@ local function bind(
                 bindRange(region.alternate, region.finish)
                 i = region.finish
             else
+                if recordWidths and action.kind == "yield" then
+                    tokens.reject(d.source, action.key.at, "borrowed record parameters require a synchronous function")
+                elseif action.kind == "assert" and records[action.key.text] then
+                    tokens.reject(d.source, action.key.at, "cannot call a borrowed record parameter")
+                end
                 local ctor = action.constructor
                 if ctor then
                     local ref = names.types[ctor.text]
@@ -270,7 +290,8 @@ local function bind(
                 if callee then
                     action.callee = call(callee, action)
                 end
-                if action.key.index then
+                local target = action.key.text:match("^[%a_][%w_]*") or ""
+                if action.key.index or (action.kind == "write" and records[target]) then
                     action.key = resolve(action.key)
                 end
                 action.args = {}
@@ -284,6 +305,9 @@ local function bind(
                 end
                 local kind = action.kind
                 if kind == "bind" or kind == "alias" or kind == "list" or kind == "struct" or kind == "record" then
+                    if records[action.key.text] then
+                        tokens.reject(d.source, action.key.at, "cannot shadow a borrowed record parameter")
+                    end
                     added[#added + 1] = action.key.text
                     local alias = (kind == "bind" or kind == "alias")
                         and not callee

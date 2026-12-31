@@ -2,6 +2,7 @@
 -- escape through a call, store or return, and there are no user destructors.
 -- A load snapshots the field's current SSA value even through an alias.
 import compiler.edit.cons
+import compiler.edit.workbudget
 import compiler.edit.arithmetic
 import compiler.edit.flow
 import compiler.edit.limits
@@ -24,7 +25,7 @@ export type Plan = {
 }
 
 local function build(b: rows.Body, collide: boolean, limit: integer): Plan
-    local budget: cons.Budget = {left = limits.budget(limit)}
+    local budget: workbudget.Budget = {left = limits.budget(limit)}
     local tails, records = cons.new(budget, collide), cons.new(budget, collide)
     local plan: Plan = {values = {}, owners = 0, tails = {}, heads = {}, exits = {}, data = {}}
     local fields: {[integer]: {[integer]: integer}} = {}

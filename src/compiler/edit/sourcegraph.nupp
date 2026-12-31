@@ -32,6 +32,9 @@ end
 
 export function lower(d: source.Declaration): control.Graph
     assert(d.structured)
+    if #d.parameters > 2 then
+        source.requireWideGraph(d)
+    end
     if #d.actions > 256 then
         tokens.reject(d.source, d.actions[257].key.at, "too many scalar statements")
     end
@@ -47,7 +50,9 @@ export function lower(d: source.Declaration): control.Graph
         framed = true,
         first = d.first
     }
+    local recordWidths, recordFields = d.recordWidths, d.recordFields
     local g: control.Graph = {
+        recordWidths = recordWidths,
         byteSpan = d.byteSpan,
         optionalResult = d.optionalResult,
         span = d.span,
@@ -129,7 +134,18 @@ export function lower(d: source.Declaration): control.Graph
         return result
     end
 
+    local function recordOp(kind: integer, field: source.RecordField, operand: integer, position: integer): integer
+        local result = emit(kind, field.parameter - 1, operand, "", position, kind == flow.GETFIELD and ir.I64 or -1)
+        b.numbers[#b.operations] = field.offset
+
+        return result
+    end
+
     local function readScalar(s: Scope, t: tokens.Token): integer
+        local field = recordFields and recordFields[t.text]
+        if field then
+            return recordOp(flow.GETFIELD, field, -1, t.at)
+        end
         if t.text:sub(1, 1) == "#" then
             return arrayOp(flow.LENGTH, array(s, t.text:sub(2), t.at), -1, -1, t.at)
         end
@@ -319,7 +335,12 @@ export function lower(d: source.Declaration): control.Graph
             end
         elseif kind == "write" then
             local bracket, callee = a.key.bracket, a.callee
-            if bracket ~= nil then
+            local field = recordFields and recordFields[key]
+            if field then
+                local x = evaluate(s, a.args[1])
+                local item = callee and call(s, callee, x) or x
+                recordOp(flow.SETFIELD, field, item, a.key.at)
+            elseif bracket ~= nil then
                 local owner, index = subscript(s, a.key)
                 local x = evaluate(s, a.args[1])
                 local item = callee and call(s, callee, x) or x
@@ -453,7 +474,7 @@ export function lower(d: source.Declaration): control.Graph
 
     local args: {integer} = {}
     for i = 1, b.arity do
-        args[i] = value(ir.I64)
+        args[i] = value(recordWidths and recordWidths[i] and ir.RECORD or ir.I64)
     end
     open(args)
     local mask = d.arrayMask or 0
@@ -462,7 +483,7 @@ export function lower(d: source.Declaration): control.Graph
             local owner = #arrays + 1
             arrays[owner], scope.arrays[key], borrowed[owner] = 0, owner, i
             arrayOp(flow.ARGARRAY, owner, args[i], -1, d.first)
-        else
+        elseif not recordWidths or not recordWidths[i] then
             scope.order[#scope.order + 1], scope.values[key] = key, args[i]
         end
     end
@@ -476,18 +497,36 @@ export function lower(d: source.Declaration): control.Graph
     if next(growing) ~= nil then
         g.growing = growing
     end
-    local ret = d.body[1]
-    at = ret.left.at
-    if ret.op == "return" and ret.left.text == "nil" then
-        finishWith(scope, nil)
-    else
-        finishWith(scope, {
-            left = ret.left,
-            right = ret.right,
-            operatorAt = ret.operatorAt,
-            op = ret.op == "return" and "" or ret.op
-        })
+
+    local function finishBody(id: integer): nil
+        local ret = d.body[id]
+        at = ret.left.at
+        if ret.yes ~= 0 then
+            local yes, no = branch(scope, {
+                left = ret.left,
+                right = ret.right,
+                operatorAt = ret.operatorAt,
+                op = ret.op
+            })
+            b.edges[yes] = #b.blocks
+            open({})
+            finishBody(ret.yes)
+            b.edges[no] = #b.blocks
+            open({})
+            finishBody(ret.no)
+        elseif ret.op == "return" and ret.left.text == "nil" then
+            finishWith(scope, nil)
+        else
+            finishWith(scope, {
+                left = ret.left,
+                right = ret.right,
+                operatorAt = ret.operatorAt,
+                op = ret.op == "return" and "" or ret.op
+            })
+        end
     end
+
+    finishBody(1)
 
     -- Define each exact integer once in the entry block. It dominates
     -- every use, even when the first mention was in a conditional arm.

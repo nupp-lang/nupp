@@ -3,6 +3,7 @@
 -- below[v] relates an immutable value to that owner's *current* length.
 import compiler.edit.capacity
 import compiler.edit.cons
+import compiler.edit.workbudget
 import compiler.edit.control
 import compiler.edit.arithmetic
 import compiler.edit.flow
@@ -264,7 +265,7 @@ local function outgoing(g: control.Graph, input: State, last: integer, n: intege
     return dest, s
 end
 
-local function solve(g: control.Graph, entry: State, budget: cons.Budget): Facts
+local function solve(g: control.Graph, entry: State, budget: workbudget.Budget): Facts
     local entries: {State} = {entry}
     local pending: integer = 1
     local b = g.body
@@ -315,7 +316,7 @@ export function analyze(g: control.Graph, limit: integer): Facts
         return {entries = {}, removed = {}, safe = {}, work = 0, exhausted = true}
     end
     local units = math.min(capacity.WORK, math.max(0, limit))
-    local budget: cons.Budget = {left = units}
+    local budget: workbudget.Budget = {left = units}
     local ok, result = pcall(solve, g, state(), budget)
     if not ok then
         if result ~= "sharing budget" then
@@ -399,6 +400,7 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
         body = out,
         span = g.span,
         byteSpan = g.byteSpan,
+        recordWidths = g.recordWidths,
         optionalResult = g.optionalResult,
         parameters = g.parameters,
         arguments = g.arguments,

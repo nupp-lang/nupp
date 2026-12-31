@@ -20,6 +20,8 @@ export type Entry = {
     textInput: boolean?,
     textResult: boolean?,
     byteSpan: boolean?,
+    recordWidths: {[integer]: integer}?,
+    recordKeys: {[integer]: string}?,
     optionalResult: boolean?,
     arrayMask: integer?,
     growth: boolean?,
@@ -108,6 +110,7 @@ local function summary(
     local borrowed: string? = nil
     local growth = false
     local flags = (d.structured or #d.actions > 0) and FRAMED or 0
+    local wide = #d.parameters > 2
     for _, a in ipairs(d.actions) do
         local callee = a.callee
         if callee and a.span then
@@ -127,7 +130,7 @@ local function summary(
             and (
                 known[callee.text] ~= 1
                 or (masks[callee.text] or 0) ~= 0
-                or effects[callee.text] ~= 0 and not (d.structured and effects[callee.text] == FRAMED)
+                or effects[callee.text] ~= 0 and not (d.structured and not wide and effects[callee.text] == FRAMED)
             )
         then
             tokens.reject(d.source, callee.at, "expected a non-failing unary leaf " .. callee.text)
@@ -159,6 +162,9 @@ local function summary(
                 tokens.reject(d.source, s.left.at, "array parameter mismatch in call to " .. s.left.text)
             end
             local called = effects[s.left.text] or 0
+            if called & FRAMED ~= 0 and (wide or (known[s.left.text] or 0) > 2) then
+                tokens.reject(d.source, s.left.at, "cannot tail transfer across the wide frame ABI")
+            end
             if called ~= 0 and #d.body ~= 1 then
                 tokens.reject(d.source, s.left.at, "a framed call requires an unconditional tail transfer")
             end
@@ -194,6 +200,9 @@ local function identity(
         parts[#parts + 1] = d.optionalResult and "optional-utf8-v1" or "static-utf8-v1"
     elseif d.optionalResult then
         parts[#parts + 1] = "optional-i64-v1"
+    end
+    if d.recordWidths then
+        parts[#parts + 1] = "borrowed-record-v1"
     end
     if d.byteSpan then
         parts[#parts + 1] = "borrowed-u8-v1"
@@ -330,7 +339,7 @@ local function selectAll(
 end
 
 local function needsProofs(d: source.Declaration): boolean
-    if d.noraise or d.arrayMask or #d.parameters == 1 and not d.suspended then
+    if d.noraise or d.arrayMask or d.recordWidths or #d.parameters == 1 and not d.suspended then
         return true
     end
     for _, a in ipairs(d.actions) do
@@ -497,7 +506,7 @@ local function compileBodies(
             and (
                 index.nonIntegerResults[d.name] ~= (d.boolResult or d.optionalResult or d.textResult)
                 or revision.entries[i].optionalResult ~= d.optionalResult
-                or index.aggregates[d.name] ~= (d.structInputs or d.textInput or d.byteSpan)
+                or index.aggregates[d.name] ~= (d.structInputs or d.textInput or d.byteSpan or d.recordWidths and true)
                 or revision.entries[i].textInput ~= d.textInput
                 or revision.entries[i].textResult ~= d.textResult
                 or revision.entries[i].byteSpan ~= d.byteSpan
@@ -520,7 +529,7 @@ local function compileBodies(
         local flags, growth, borrowed = summary(d, effects, known, masks)
         if not reuse then
             masks[d.name] = d.arrayMask or 0
-            if d.structInputs or d.textInput or d.byteSpan then
+            if d.structInputs or d.textInput or d.byteSpan or d.recordWidths then
                 index.aggregates[d.name] = true
             end
             if d.boolResult or d.optionalResult or d.textResult then
@@ -602,6 +611,8 @@ local function compileBodies(
             textInput = d.textInput,
             textResult = d.textResult,
             byteSpan = d.byteSpan,
+            recordWidths = d.recordWidths,
+            recordKeys = d.recordKeys,
             optionalResult = d.optionalResult,
             boolMask = d.boolMask
         }

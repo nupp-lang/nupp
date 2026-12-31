@@ -2,6 +2,7 @@
 -- failing operation stays at its original position, including operations
 -- whose result is unused. A prior successful check may supply its value.
 import compiler.edit.cons
+import compiler.edit.workbudget
 import compiler.edit.egraph
 import compiler.edit.arithmetic
 import compiler.edit.flow
@@ -43,7 +44,13 @@ local function best(g: egraph.Graph, id: integer, available: Values): egraph.Nod
     return assert(chosen)
 end
 
-local function region(b: rows.Body, first: integer, budget: cons.Budget, collide: boolean, choices: Choices): integer
+local function region(
+    b: rows.Body,
+    first: integer,
+    budget: workbudget.Budget,
+    collide: boolean,
+    choices: Choices
+): integer
     local g = egraph.new(budget, collide)
     local classes: Values, available: Values = {}, {}
 
@@ -177,7 +184,7 @@ local function compact(b: rows.Body, choices: Choices): rows.Body
 end
 
 local function optimize(b: rows.Body, collide: boolean, limit: integer): rows.Body
-    local budget: cons.Budget = {left = limits.budget(limit)}
+    local budget: workbudget.Budget = {left = limits.budget(limit)}
     local choices: Choices = {}
     local i: integer = 1
     while i <= #b.operations do

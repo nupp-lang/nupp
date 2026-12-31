@@ -1,0 +1,192 @@
+-- Signed development probes for flat borrowed record arguments.
+import bench.realmodules
+import bench.arrayprobes
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.task
+import compiler.edit.workspace
+
+const PROGRAM = [[local record Row
+    stamp: i64
+    value: i64
+end
+local record Other
+    stamp: i64
+    value: i64
+end
+
+export function update(left: Row, right: Row): i64
+    left.value = left.value + 5
+    return right.value
+end
+
+export function readBias(x: i64, row: Row): i64
+    return x + row.stamp
+end
+
+export function writeBias(row: Row, x: i64): i64
+    row.value = x
+    return row.value
+end
+
+export function unlike(left: Row, right: Other): i64
+    return left.value + right.value
+end]]
+
+const record = arrayprobes.record
+
+local function run(exe: link.Executable, expected: string): nil
+    link.verify(exe)
+    arrayprobes.launch(exe.path, expected)
+end
+
+local function validate(target: native.Target): nil
+    local path = ".nupp/records_" .. target
+    local root = "records"
+    local work = workspace.open(root, target, 1)
+    local cold = assert(workspace.refresh(work, {records = PROGRAM}))
+    local marker = assert(PROGRAM:find("+ 5", 1, true))
+    local start = assert(PROGRAM:find("export function update", 1, true))
+    local failure = record(0, task.OVERFLOW, marker - start + 1)
+    local probes: {
+        macho.Probe
+    } = {
+        {name = "records.update", x = 0, y = 0, recordX = {91, 7}, alias = true, mode = "finish", report = true},
+        {name = "records.update", x = 0, y = 0, recordX = {91, 7}, recordY = {10, 45}, mode = "finish", report = true},
+        {
+            name = "records.update",
+            x = 0,
+            y = 0,
+            recordX = {91, math.maxinteger},
+            alias = true,
+            mode = "finish",
+            report = true
+        },
+        {name = "records.readBias", x = -9, y = 0, recordY = {91, 4}, mode = "finish", report = true},
+        {name = "records.writeBias", x = 0, y = -19, recordX = {91, 4}, mode = "finish", report = true}
+    }
+    local suffix = record(45, task.DONE, 0) .. failure .. record(82, task.DONE, 0) .. record(-19, task.DONE, 0)
+    local initial = link.update(path, cold, probes, nil)
+    run(initial, record(12, task.DONE, 0) .. suffix)
+
+    local edited = PROGRAM:gsub("%+ 5", "+ 6")
+    local changed = assert(workspace.edit(work, root, edited))
+    assert(#changed.changed == 1 and changed.changed[1] == 1 and table.concat(changed.selected) == "records.update")
+    local patch = link.update(path, changed, probes, initial)
+    assert(patch.probes == initial.probes and patch.start == initial.start and patch.written > 0)
+    run(patch, record(13, task.DONE, 0) .. suffix)
+
+    local invalid: {
+        macho.Probe
+    } = {
+        {name = "records.unlike", x = 0, y = 0, recordX = {0, 0}, alias = true, mode = "finish"},
+        {name = "records.update", x = 0, y = 0, recordX = {0}, alias = true, mode = "finish"},
+        {name = "records.update", x = 0, y = 0, recordX = {0, 0}, mode = "finish"},
+        {name = "records.update", x = 0, y = 0, recordX = {0, 0}, ys = {0, 0}, mode = "finish"}
+    }
+    for _, probe in ipairs(invalid) do
+        assert(not pcall(link.update, path .. "_invalid", changed, {probe}, nil))
+    end
+    link.verify(patch)
+    workspace.close(work)
+end
+
+local function production(target: native.Target): nil
+    local root = "compiler.edit.workbudget"
+    local work = workspace.open(root, target, 1)
+    local sources = realmodules.capture(root)
+    local start = os.monotonic()
+    local revision = assert(workspace.refresh(work, sources))
+    local elapsed = os.monotonic() - start
+    local probes: {macho.Probe} = {}
+    for i, value in ipairs({1, 0}) do
+        probes[i] = {name = root .. ".consume", x = 0, y = 0, recordX = {value}, mode = "finish", report = true}
+    end
+    local exe = link.update(".nupp/workbudget_" .. target, revision, probes, nil)
+    run(exe, record(0, task.DONE, 0) .. record(-1, task.DONE, 0))
+    print("workbudget", target, "refresh ms", elapsed, "bytes", #revision.entries[1].code)
+    workspace.close(work)
+end
+
+local function wide(target: native.Target): nil
+    local program = [[export function combine(x: i64, y: i64, z: i64, w: i64): i64
+    assert(w >= 0)
+    local first = x * 1000
+    local second = y * 100
+    local third = z * 10
+    local total = first + second
+    total += third
+    return total + w
+end]]
+    local work = workspace.open("wide", target, 1)
+    local revision = assert(workspace.refresh(work, {wide = program}))
+    local site = assert(program:find("assert", 1, true))
+    local probes: {
+        macho.Probe
+    } = {
+        {name = "wide.combine", x = 1, y = 2, z = 3, w = 4, mode = "finish", report = true},
+        {name = "wide.combine", x = -4, y = 7, z = -2, w = 9, mode = "finish", report = true},
+        {name = "wide.combine", x = 0, y = 0, z = 0, w = 21, mode = "finish", report = true},
+        {name = "wide.combine", x = 0, y = 0, z = 0, w = -1, mode = "finish", report = true}
+    }
+    local exe = link.update(".nupp/wide_" .. target, revision, probes, nil)
+    run(
+        exe,
+        record(
+            1234,
+            task.DONE,
+            0
+        ) .. record(-3311, task.DONE, 0) .. record(21, task.DONE, 0) .. record(0, task.ASSERTION, site)
+    )
+    workspace.close(work)
+end
+
+local function nodekey(target: native.Target): nil
+    local root = "compiler.edit.nodekey"
+    local sources = realmodules.capture(root)
+    local program = assert(sources[root])
+    local start = assert(program:find("export function triple", 1, true))
+    local work = workspace.open(root, target, 1)
+    local revision = assert(workspace.refresh(work, sources))
+    local path = ".nupp/nodekey_" .. target
+    local name = root .. ".triple"
+    local maximum: integer = 0xfffff
+    local valid: {
+        macho.Probe
+    } = {
+        {name = name, x = 0, y = 0, z = 0, mode = "finish", report = true},
+        {name = name, x = 0xabcde, y = 0x54321, z = 0x10001, mode = "finish", report = true},
+        {name = name, x = maximum, y = maximum, z = maximum, mode = "finish", report = true}
+    }
+    local exe = link.update(path, revision, valid, nil)
+    run(
+        exe,
+        record(0, task.DONE, 0) .. record(0xabcde5432110001, task.DONE, 0) .. record(0xfffffffffffffff, task.DONE, 0)
+    )
+
+    local invalid: {
+        macho.Probe
+    } = {
+        {name = name, x = -1, y = 0, z = 0, mode = "finish", report = true},
+        {name = name, x = 0, y = 1048576, z = 0, mode = "finish", report = true},
+        {name = name, x = 0, y = 0, z = 1048576, mode = "finish", report = true}
+    }
+    local reference = ""
+    for _, condition in ipairs({"tag >= 0", "x < 1048576", "y < 1048576"}) do
+        local at = assert(program:find("assert(" .. condition .. ")", start, true))
+        reference ..= record(0, task.ASSERTION, at - start + 1)
+    end
+    local rejected = link.update(path .. "_invalid", revision, invalid, nil)
+    run(rejected, reference)
+    workspace.close(work)
+end
+
+validate("arm64")
+validate("x86_64")
+production("arm64")
+production("x86_64")
+wide("arm64")
+wide("x86_64")
+nodekey("arm64")
+nodekey("x86_64")

@@ -17,6 +17,7 @@ export type Instruction = {
     result: integer,
     immediate: integer?,
     returnTag: integer?,
+    field: integer?,
     name: string,
     owner: integer,
     site: integer,
@@ -82,6 +83,11 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     ins.x, ins.y = op.x, op.y
                     ins.name = k == flow.BOUNDS and "uge" or b.names[i]
                     ins.site = flow.site(b, i)
+                elseif k == flow.GETFIELD or k == flow.SETFIELD then
+                    -- Keep memory operations in source order even if two
+                    -- different parameter IDs refer to the same record.
+                    ins.x, ins.y, ins.result = op.x, op.y, op.result
+                    ins.field = b.numbers[i]
                 elseif k == flow.PUSH or k == flow.ARGARRAY then
                     ins.owner, ins.x = b.numbers[i], op.x
                     if k == flow.PUSH then
@@ -111,6 +117,7 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                 end
                 local n = facts.literals[ins.y]
                 if ins.owner == 0
+                    and ins.field == nil
                     and not bitwise.contains(k)
                     and n ~= nil
                     and (
@@ -175,6 +182,10 @@ export function listing(f: Function): string
                 s = "bounds " .. x .. ", " .. y .. " @" .. tostring(ins.site)
             elseif ins.kind == flow.ASSERT then
                 s = "assert." .. ins.name .. " " .. x .. ", " .. y .. " @" .. tostring(ins.site)
+            elseif ins.kind == flow.GETFIELD then
+                s ..= "getfield " .. x .. ", #" .. tostring(ins.field)
+            elseif ins.kind == flow.SETFIELD then
+                s = "setfield " .. x .. ", #" .. tostring(ins.field) .. ", " .. y
             elseif ins.kind == flow.BORROW then
                 s ..= "borrow " .. ins.name .. "(array" .. tostring(ins.owner) .. ")"
             elseif ins.owner > 0 then

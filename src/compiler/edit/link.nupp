@@ -198,7 +198,10 @@ local function scalarKey(p: macho.Probe, entry: session.Entry): string
     end
     assert(text == nil, "unexpected text argument for " .. p.name)
     assert((z ~= nil) == (arity >= 3) and (w ~= nil) == (arity == 4), "wrong scalar arity for " .. p.name)
-    assert(not p.mode or (z == nil and bools == 0), "expected an integer frame ABI for " .. p.name)
+    assert(
+        not p.mode or (bools == 0 and (z == nil or (p.mode == "finish" and not p.transfer))),
+        "expected an integer frame ABI for " .. p.name
+    )
     if bools ~= 0 then
         local values: {integer} = {p.x, p.y, z or 0, w or 0}
         for i = 1, arity do
@@ -216,6 +219,59 @@ local function scalarKey(p: macho.Probe, entry: session.Entry): string
     return "4" .. binary.wide(z) .. binary.wide(w)
 end
 
+local function recordKey(p: macho.Probe, entry: session.Entry): string
+    local widths, keys = entry.recordWidths, entry.recordKeys
+    if not widths then
+        assert(not keys and not p.recordX and not p.recordY, "unexpected record argument for " .. p.name)
+        return ""
+    end
+    local arity = assert(entry.arity)
+    assert(keys and (arity == 1 or arity == 2) and (widths[1] or widths[2]))
+    assert(
+        p.mode == "finish"
+        and not p.transfer
+        and not p.countFrees
+        and p.z == nil
+        and p.w == nil
+        and p.text == nil
+        and p.byteSpan == nil
+        and not p.xs
+        and not p.ys
+        and not p.textResult
+        and (entry.arrayMask or 0) == 0
+        and (entry.boolMask or 0) == 0
+        and (arity == 2 or (not p.recordY and p.y == 0)),
+        "wrong record arguments for " .. p.name
+    )
+    if p.alias then
+        assert(
+            arity == 2 and widths[1] and widths[1] == widths[2] and keys[1] == keys[2] and p.recordX and not p.recordY,
+            "incompatible record alias for " .. p.name
+        )
+    end
+    local parts: {string} = {"record"}
+    for position = 1, arity do
+        local width, key = widths[position], keys[position]
+        local value = position == 1 and p.x or p.y
+        local items = p.recordX
+        if position == 2 and not p.alias then
+            items = p.recordY
+        end
+        if width then
+            assert(key and width > 0 and items and #items == width and value == 0, "wrong record width for " .. p.name)
+            for i = 1, width do
+                assert(items[i] ~= nil, "missing record word for " .. p.name)
+            end
+            parts[#parts + 1] = binary.word(#key) .. key .. argumentKey(items)
+        else
+            assert(not key and not items, "unexpected record argument for " .. p.name)
+            parts[#parts + 1] = binary.word(-1)
+        end
+    end
+
+    return table.concat(parts)
+end
+
 local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, boolean)
     local byName, growth = probeIndex(r)
     local count = probes[1] and probes[1].countFrees == true
@@ -223,12 +279,12 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
     local extended = false
     for i, p in ipairs(probes) do
         assert((p.countFrees == true) == count and (not count or growth and p.report and p.mode == "finish"))
-        local mask = ((p.xs or p.byteSpan) and 1 or 0) | ((p.ys or p.alias) and 2 or 0)
+        local mask = ((p.xs or p.byteSpan) and 1 or 0) | ((p.ys or (p.alias and not p.recordX)) and 2 or 0)
         local entry = r.entries[assert(byName[p.name], "unknown entry point")]
         assert((p.textResult == true) == (entry.textResult == true), "wrong text result ABI for " .. p.name)
         assert((p.optionalResult == true) == (entry.optionalResult == true), "wrong optional result ABI for " .. p.name)
         assert(entry.name == p.name and mask == (entry.arrayMask or 0), "wrong array arguments for " .. p.name)
-        assert(not p.alias or (p.xs and not p.ys), "invalid argument alias")
+        assert(not p.alias or p.recordX or (p.xs and not p.ys), "invalid argument alias")
         assert(mask == 0 or (p.mode == "finish" and not p.transfer))
         local flags = assert(r.effects[p.name], "unknown entry point")
         assert((p.mode ~= nil) == (flags & session.FRAMED ~= 0), "wrong frame ABI for " .. p.name)
@@ -236,7 +292,10 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
         if p.mode then
             assert(p.mode ~= "finish" or flags & session.SUSPENDS == 0, "expected a synchronous call")
         end
-        local extra = scalarKey(p, entry)
+        local extra = recordKey(p, entry)
+        if extra == "" then
+            extra = scalarKey(p, entry)
+        end
         assert(extra == "" or ((mask == 0 or entry.byteSpan) and not p.transfer), "invalid extra arguments")
         if p.optionalResult then
             assert(

@@ -1,6 +1,7 @@
 -- Emit the checked block plan. A and B are x0/x1 or rax/rsi. The
 -- incoming frame pointer is x2 or rdx and is private to the encoder.
 import compiler.edit.allocation
+import compiler.edit.armfields
 import compiler.edit.arrayabi
 import compiler.edit.arraycode
 import compiler.edit.binary
@@ -177,6 +178,29 @@ local function encodeBits(arm: boolean, ins: machine.Instruction, step: allocati
     return byte(rex(right, dst), op, 0xc0 | modrm(right, dst))
 end
 
+local function recordField(arm: boolean, ins: machine.Instruction, step: allocation.Step): string
+    local read = ins.kind == flow.GETFIELD
+    local base = register(arm, step.left)
+    local value = register(arm, read and step.dst or step.right)
+    local field = assert(ins.field)
+    if arm then
+        return word((read and 0xf9400000 or 0xf9000000) | (base << 5) | armfields.scaled(field, value))
+    end
+
+    -- r12 requires a SIB and r13 needs a displacement even at offset zero.
+    local offset = field * 8
+    local mode = offset == 0 and base & 7 ~= 5 and 0 or offset < 128 and 0x40 or 0x80
+    local code = byte(rex(value, base), read and 0x8b or 0x89, mode | modrm(value, base))
+    if base & 7 == 4 then
+        code ..= byte(0x24)
+    end
+    if mode ~= 0 then
+        code ..= mode == 0x40 and byte(offset) or word(offset)
+    end
+
+    return code
+end
+
 local function borrowed(f: machine.Function, owner: integer): boolean
     local params = f.graph.arrayParams
     return params ~= nil and params[owner] ~= nil
@@ -258,6 +282,8 @@ export function minimum(f: machine.Function, p: allocation.Plan): integer
             elseif ins.kind == bitwise.SHL or ins.kind == bitwise.SHR then
                 -- x64 includes an immediate byte even for a zero shift.
                 size += 4
+            elseif ins.kind == flow.GETFIELD or ins.kind == flow.SETFIELD then
+                size += arm and 4 or 3
             elseif ins.kind >= bitwise.BAND and ins.kind <= bitwise.BXOR then
                 size += arm and 4 or 3
             elseif ins.kind == arithmetic.MUL then
@@ -307,6 +333,13 @@ export function encode(f: machine.Function, p: allocation.Plan, base: integer, s
             leave = stack(arm, slot, reg, true) .. leave
             saved += 1
         end
+    end
+    -- x2/rdx holds the frame. Consume the fourth argument first because
+    -- r9 can also be a home for any of the other three arguments.
+    for k = f.graph.body.arity, 3, -1 do
+        local src = arm and k or (k == 4 and 9 or 1)
+        local dst = allocation.home(p, k - 1)
+        enter ..= dst < coloring.FIRST and stack(arm, dst, src, false) or moveRegister(arm, src, register(arm, dst))
     end
     local parts: {string}, patches: {native.Patch}, labels: {[integer]: integer} = {enter}, {}, {}
     local failures: {Failure}, split: {integer}, shared: {[integer]: integer} = {}, {}, {}
@@ -405,6 +438,8 @@ export function encode(f: machine.Function, p: allocation.Plan, base: integer, s
                 put(encodeArithmetic(arm, ins, step))
                 local bounds = ins.kind == flow.BOUNDS
                 guard(ins, bounds and task.BOUNDS or task.ASSERTION, ins.name, not bounds)
+            elseif ins.kind == flow.GETFIELD or ins.kind == flow.SETFIELD then
+                put(recordField(arm, ins, step))
             elseif ins.kind == flow.PUSH then
                 runtime = true
                 tests += 1
