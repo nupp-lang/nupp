@@ -10,11 +10,13 @@ an argument no caller writes.
 import nupp.runtime.files
 import nupp.runtime.luaload
 import nupp.compiler.diagnostic
-import nupp.compiler
 import nupp.runtime.coderecipe
 
+-- `diagnostics` is what this file calls the lists it is handed.
+const diagnosticsMod = require("nupp.compiler.diagnostics")
+
 local type Diagnostic = diagnostic.Diagnostic
-local type Diagnostics = compiler.diagnostics.Diagnostics
+local type Diagnostics = diagnosticsMod.Diagnostics
 
 --- The checked type of the imports a unit takes. Made by `compiler.imports`.
 export record Interfaces<I>
@@ -100,7 +102,7 @@ local function compilerService(): any
 end
 
 local function failure(diagnostics: {Diagnostic}, texts: {[string]: string}): CompileError
-    return CompileError(diagnostics = compiler.diagnostics.list(diagnostics, texts))
+    return CompileError(diagnostics = diagnosticsMod.list(diagnostics, texts))
 end
 
 local function compiled<T, I>(
@@ -136,7 +138,7 @@ local function compiled<T, I>(
         installed[key] = {start = luaload.unitStarter(made.chunk, name, made.builtins), refuse = made.refuse}
     end
 
-    return Unit<T, I>(diagnostics = compiler.diagnostics.list(made.diagnostics, texts), key = key), nil
+    return Unit<T, I>(diagnostics = diagnosticsMod.list(made.diagnostics, texts), key = key), nil
 end
 
 --- Names the types of a unit's imports.
