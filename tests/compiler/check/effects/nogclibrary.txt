@@ -1,6 +1,7 @@
 compiler.edit.allocation home
 compiler.edit.cons charge grows 1
 compiler.edit.cons triple
+compiler.edit.encoding minimum
 compiler.edit.flow arithmetic
 compiler.edit.ir evaluate
 compiler.edit.limits budget

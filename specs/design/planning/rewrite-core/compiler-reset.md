@@ -220,8 +220,11 @@ cover all three loops on ARM64 and x64 under Rosetta. The worked loop
 took about 0.23 ms to compile for either target. On a matched checked
 increment, the smaller fragment ran faster and the time from edit to
 execution stayed within 5% of the frame path. The [suspension measurements](unified-backend.md#milestone-2-measurements)
-cover both file transfer directions and reversed frame slots. Use these
-results as the baseline for whole-function allocation.
+cover both file transfer directions and reversed frame slots. The [allocator comparison](unified-backend.md#milestone-3-measurements)
+reduced the ordinary loop path from 24 instructions to nine on both
+targets. Keep the block allocator as a size reference and the common
+checker on every selected plan. The next step is broader typed source
+coverage, including the bounds work below.
 
 ### Reducing native code size
 
