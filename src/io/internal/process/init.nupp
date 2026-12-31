@@ -147,6 +147,9 @@ export record Reader is byteio.Reader
     @private closed: boolean
     @private eof: boolean
     @private pending: string
+    @private unread: function(self: Reader, bytes: string): nil
+    @private takeNow: function(self: Reader, wanted: integer): (string?, boolean)
+    @private pollUntil: function(borrows self: Reader, wanted: integer, timeoutms: integer): (string?, boolean)
 end
 
 --- Whether the far end has finished and every byte it sent has been taken,
@@ -751,6 +754,10 @@ export record Process is io.File, own.Affine<self._drop>
 
     --- Its standard error, when it was piped.
     stderr: Reader?
+
+    @private teardown: function(borrows self: Process): nil
+    @private closeFile: function(borrows self: Process): (boolean?, string?, integer?)
+    @private _drop: function(takes self: Process): nil
 end
 
 --- Borrows stdout through the shared byte-reader contract.

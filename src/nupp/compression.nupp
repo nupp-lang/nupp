@@ -231,6 +231,8 @@ local record Writer is CompressionWriter
     @private output: uint8[?]
     @private capacity: integer
 
+    @private drain: function(exclusive self: Writer, count: integer): (boolean, string?)
+    @private abort: @nosuspend function(takes self: Writer): nil
 end
 
 function Writer.write(exclusive self, bytes: string): (boolean, string?)
@@ -404,6 +406,8 @@ local record Reader is io.Reader
     @private maxExpansionRatio: number?
     @private streamFinished: boolean
     @private ended: boolean
+    @private refill: function(self: Reader): (boolean?, string?)
+    @private account: function(self: Reader, consumed: integer, written: integer): string?
 end
 
 function Reader.close(takes self): nil
@@ -445,11 +449,7 @@ function Reader.readspan(exclusive self, exclusive destination: span.ByteWriteSp
                     return nil, reason
                 end
                 if not validProgress(written, destinationLength)
-                    or (
-                        status ~= provider.needinput
-                        and status ~= provider.needoutput
-                        and status ~= provider.finished
-                    )
+                    or (status ~= provider.needinput and status ~= provider.needoutput and status ~= provider.finished)
                     or not needsOutput(status, written, destinationLength)
                 then
                     return nil, "compression provider reported invalid progress"

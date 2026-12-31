@@ -120,7 +120,7 @@ export const newClient = provider.newclient
 
 --- Reports the selected provider's observable HTTP guarantees.
 --- @return the provider capabilities
-export const capabilities = provider.capabilities
+export const capabilities: function(): Capabilities = provider.capabilities
 
 --- Builds a request body that streams from a reader.
 ---

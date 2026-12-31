@@ -188,6 +188,10 @@ export type Module = {
     --- name the file happened to choose.
     importedMembers: {[string]: string}?,
 
+    --- The names of the declarations marked `@internal`, which a module that
+    --- publishes them keeps off its page.
+    internalNames: {[string]: boolean}?,
+
     --- Set on a name that only holds other modules. There is no file behind one and
     --- nothing to require by that name, so it has no source and no declarations.
     namespace: boolean?
@@ -2275,6 +2279,7 @@ local function publishedItems(stat: any, publisher: string, items: {any}): nil
             kind = "variable",
             signature = "const " .. name.text .. " = " .. value,
             aliasSource = value,
+            publishedFrom = source,
             doc = parseDoc({}),
             path = publisher .. "." .. name.text,
             line = name.line,
@@ -2312,6 +2317,7 @@ export function extract(source: string, path: string?, name: string, opts: Optio
         imports = {},
         moduleLocal = cst.exportedLocal(parsed.root) or cst.returnedLocal(parsed.root),
         importedMembers = {},
+        internalNames = {},
     }
     for _, block in ipairs(parsed.root.blocks or {}) do
         for _, stat in ipairs(block.stats or {}) do
@@ -2392,6 +2398,16 @@ export function extract(source: string, path: string?, name: string, opts: Optio
                 publishedItems(stat, name, result.items)
             end
             local info = parseDoc(docLines(stat))
+            if info.tags.internal then
+                local declaration: any = stat
+                while declaration.kind == "pragmaStmt" or declaration.kind == "exportStmt" do
+                    declaration = declaration.stat
+                end
+                local declared = declaration and (declaration.name or declaration.names and declaration.names[1])
+                if declared and declared.text then
+                    result.internalNames[declared.text] = true
+                end
+            end
             if info.tags.module then
                 result.text = type(info.tags.module) == "string" and info.tags.module or info.text
             end
