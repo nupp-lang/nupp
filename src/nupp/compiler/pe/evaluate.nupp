@@ -46,8 +46,10 @@ import nupp.compiler
 import nupp.compiler.vm.debugsource
 import nupp.compiler.vm.variablerows
 import nupp.internal.metatable
-import nupp.compiler.comptime
 import nupp.compiler.pe.coreform.{Module}
+
+-- Named by its whole path: the folder's own module is not loaded for it.
+const comptimeFold = require("nupp.compiler.comptime.fold")
 
 local INITIALIZER: integer = require("nupp.compiler.pe.coreform").INITIALIZER
 local ANNOTATIONS: {[string]: boolean} = require("nupp.compiler.pe.coreform").ANNOTATIONS
@@ -2066,7 +2068,7 @@ local function runTimeOnly(ev: any, x: any): boolean
         local v = ev.m.vars[x.var]
         return v ~= nil and (v.owner == nil or v.owner == INITIALIZER) and ev.facts.functionOf[x.var] == nil
     elseif kind == "global" then
-        return not comptime.fold.reads(x.name)
+        return not comptimeFold.reads(x.name)
     end
 
     return kind == "module"
@@ -2155,7 +2157,7 @@ runNow = function(ev: any, fn: any, args: any): (boolean, any)
     if unrunnable(ev)[fn.index] then
         return false, nil
     end
-    local ok, results = pcall(comptime.fold.call, ev.m, callables(ev), fn, args, ev.spend, #ev.frames)
+    local ok, results = pcall(comptimeFold.call, ev.m, callables(ev), fn, args, ev.spend, #ev.frames)
     if ok then
         return true, results
     elseif policy.diagnostic(results) ~= nil then

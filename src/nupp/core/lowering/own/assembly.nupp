@@ -11,8 +11,10 @@ for (native/corec/nativelinked.h).
 ]]
 import nupp.core.native.section
 import nupp.core.lowering.own.stubs
-import nupp.core.lowering.own
 import nupp.core.lowering.own.piece.{Piece}
+
+-- Named by its whole path: the folder's own module is not loaded for it.
+const ownPiece = require("nupp.core.lowering.own.piece")
 
 const WORD: integer = 8
 
@@ -50,7 +52,7 @@ export function text(piece: Piece, platform: string): string
         "\n",
         symbol,
         ":\n  .quad ",
-        tostring(own.piece.identity(piece)),
+        tostring(ownPiece.identity(piece)),
         ",0\n",
         data(piece.code:sub(1, piece.stubs[1] or piece.slots))
     }

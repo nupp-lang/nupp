@@ -72,9 +72,11 @@ import nupp.runtime.systeminfo
 import nupp.runtime.entropy
 import nupp.runtime.timeprovider
 import io.internal.files.messages
-import io.internal.files
 import io.internal.files.contracts
 import bytes.span.{Span}
+
+-- Named by its whole path: the folder's own module is not loaded for it.
+const filesPath = require("io.internal.files.path")
 
 -- Lua's own os table: the host's, or on the native core the library that
 -- publishes it as it initializes, which nothing may have required before this.
@@ -109,7 +111,7 @@ const _FILES_REQUIRES = "@requires-dynamically nupp.runtime.bindings.files"
 const _FILESYSTEM_REQUIRES = "@requires-dynamically io.internal.files"
 
 --- A native path string or [](io.Path), or an app path from `appdir`.
-export type Path = files.path.Path
+export type Path = filesPath.Path
 
 --- The kind of filesystem object a path names.
 export type FileKind = messages.FileKind

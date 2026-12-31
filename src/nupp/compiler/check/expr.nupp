@@ -16,7 +16,6 @@ import nupp.compiler.types.narrowing
 import nupp.compiler.syntax.cst
 import nupp.compiler.syntax.lexer
 import nupp.compiler.check.operators
-import nupp.compiler.check
 import nupp.compiler.syntax.syntaxview
 import nupp.compiler.stable
 import nupp.compiler.types.predicate
@@ -29,7 +28,13 @@ import nupp.compiler
 import nupp.compiler.comptime.materialize.providers
 import nupp.compiler.comptime.materialize.ir
 
-local callexpr = check.callexpr as {install: function(check.state.Checker): check.state.ExprHandlers}
+-- Named by its whole path: the folder's own module is not loaded for it.
+const checkState = require("nupp.compiler.check.state")
+const checkMutation = require("nupp.compiler.check.mutation")
+const checkIndex = require("nupp.compiler.check.index")
+const checkCallexpr = require("nupp.compiler.check.callexpr")
+
+local callexpr = checkCallexpr as {install: function(checkState.Checker): checkState.ExprHandlers}
 local comptime = compiler.comptime as {
     evaluate: function(any, any, any, any, any, any?, any?): (string?, any, any, any)
 }
@@ -67,7 +72,7 @@ export const EXPANDS: {[string]: boolean} = {call = true, methodCall = true, saf
 --- every other pass already asks, so there is nothing for it to hand back.
 ---
 --- @param c the run's state
-export function install(c: check.state.Checker): nil
+export function install(c: checkState.Checker): nil
     local function retainInputs(node: any, inputs: {any}, result: integer?): nil
         if #inputs == 0 then
             return
@@ -208,8 +213,8 @@ export function install(c: check.state.Checker): nil
         if node.sendableCaptures then
             return types.withSendable(infer())
         end
-        local entries: {[any]: check.state.Binding} = {}
-        local watch = check.state.CaptureWatch(depth = (c.scope.depth or 0) + 1, captured = false, entries = entries)
+        local entries: {[any]: checkState.Binding} = {}
+        local watch = checkState.CaptureWatch(depth = (c.scope.depth or 0) + 1, captured = false, entries = entries)
         c.captureWatches[#c.captureWatches + 1] = watch
         local inferred = infer()
         for index = #c.captureWatches, 1, -1 do
@@ -500,7 +505,7 @@ export function install(c: check.state.Checker): nil
     -- table. What is left in this file is the syntax whose type is the syntax itself:
     -- the literals, a name, and the forms built directly out of other expressions.
     local handlers = {}
-    for _, installed in ipairs({operators.install(c), check.index.install(c), callexpr.install(c),}) do
+    for _, installed in ipairs({operators.install(c), checkIndex.install(c), callexpr.install(c),}) do
         for kind, handle in pairs(installed) do
             handlers[kind] = handle
         end
@@ -2260,10 +2265,10 @@ export function install(c: check.state.Checker): nil
             and syntaxfields.DotIndex.name(c.view, callee).definition
             or nil
         local summaries = c.facts.summaries()
-        local syntactic, calleeKnown = check.mutation.callEffects(c.view, summaries, node)
+        local syntactic, calleeKnown = checkMutation.callEffects(c.view, summaries, node)
         local mutation: any = definition or entry and (entry.definition or entry) or {}
         local checked = entry and entry.mutationSummaryKnown or mutation.mutationSummaryKnown or false
-        local key = not isMethod and check.mutation.keyOf(c.view, callee) or nil
+        local key = not isMethod and checkMutation.keyOf(c.view, callee) or nil
         -- A declaration from elsewhere: a builtin, or a function another file
         -- checked. A field holding a function value is not that; whatever was
         -- stored there is unknown here.
@@ -2365,7 +2370,7 @@ export function install(c: check.state.Checker): nil
         end
         -- What the syntactic pass says the call writes, as paths from the bindings
         -- at this call site.
-        check.mutation.eachWrite(
+        checkMutation.eachWrite(
             c.view,
             summaries,
             node,
@@ -2388,7 +2393,7 @@ export function install(c: check.state.Checker): nil
                         return
                     end
                 end
-                sets[#sets + 1] = check.mutation.WriteSet(root = root, index = index)
+                sets[#sets + 1] = checkMutation.WriteSet(root = root, index = index)
             end
         )
         if suspends or (unknown or syntactic and syntactic.unknown) and CONSERVATIVE_UNKNOWN then
