@@ -1,0 +1,48 @@
+import compiler.edit.utf8encode
+
+export function append(xs: Array<u8>, code: i64): i64
+    local packed, size = utf8encode.pack(code)
+    local i = 0
+    while i < size do
+        xs:push(u8(packed & 255))
+        packed = packed >> 8
+        i += 1
+    end
+
+    return #xs
+end
+
+export function tail(xs: Array<u8>, code: i64): i64
+    local size = append(xs, code)
+    return i64(xs[size - 1])
+end
+
+export function through(xs: Array<u8>, ys: Array<u8>): i64
+    local size = append(xs, 127757)
+    return i64(ys[size - 1])
+end
+
+export function mixed(xs: Array<u8>, ys: Array<i64>): i64
+    local size = append(xs, 65)
+    return i64(xs[size - 1]) + ys[0]
+end
+
+export function cleared(xs: Array<u8>, code: i64): i64
+    local size = append(xs, code)
+    if size > 0 then
+        xs:clear()
+    end
+
+    return #xs
+end
+
+export function localBuffer(code: i64): i64
+    local xs: Array<u8> = {255}
+    local size = append(xs, code)
+    return i64(xs[size - 1])
+end
+
+export function second(code: i64, xs: Array<u8>): i64
+    xs[0] = u8(code)
+    return i64(xs[0])
+end

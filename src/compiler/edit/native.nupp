@@ -1,7 +1,9 @@
--- Leaf ABI: x0/x1 -> x0 or rdi/rsi -> rax. Literals use caller-saved
--- x9/x10 or rax/rcx. A direct tail transfer preserves the incoming ABI.
+-- Leaf arguments use x0 through x3 or rdi, rsi, rdx, rcx. Results use
+-- x0 or rax. Literals use x9/x10 or rax/r8 to preserve incoming arguments.
 import compiler.edit.binary
+import compiler.edit.branches
 import compiler.edit.decisions
+import compiler.edit.x64fields
 
 export type Target = "arm64" | "x86_64"
 export type Slots = {[string]: integer}
@@ -15,6 +17,12 @@ export type Fragment = {
 }
 const word = binary.word
 const byte = string.char
+const X64_PARAMETERS: {integer} = {7, 6, 2, 1}
+
+export function parameterRegister(target: Target, position: integer): integer
+    assert(position >= 1 and position <= #X64_PARAMETERS)
+    return target == "arm64" and position - 1 or X64_PARAMETERS[position]
+end
 
 export function load(target: Target, reg: integer, n: integer): string
     if target == "x86_64" then
@@ -47,9 +55,9 @@ end
 
 local function input(target: Target, v: decisions.Input, temp: integer): (string, integer)
     if v.parameter >= 0 then
-        return "", target == "arm64" and v.parameter or 7 - v.parameter
+        return "", parameterRegister(target, v.parameter + 1)
     end
-    local reg = target == "arm64" and 9 + temp or temp
+    local reg = target == "arm64" and 9 + temp or (temp == 0 and 0 or 8)
 
     return load(target, reg, v.literal), reg
 end
@@ -71,34 +79,77 @@ local function compare(target: Target, n: decisions.Node): string
     if target == "arm64" then
         return a .. b .. word(0xeb00001f | (right << 16) | (left << 5))
     else
-        return a .. b .. byte(0x48, 0x39, 0xc0 + right * 8 + left)
+        return a .. b .. byte(x64fields.rex(right, left), 0x39, 0xc0 | x64fields.modrm(right, left))
     end
 end
 
-local function give(target: Target, value: decisions.Input): string
-    local code, reg = input(target, value, 0)
+local function textByte(target: Target, offset: integer, value: integer): string
     if target == "arm64" then
+        return word(0x39400009 | (offset << 10)) .. word(0x7100013f | (value << 10))
+    elseif offset == 0 then
+        return byte(0x80, 0x3f, value)
+    elseif offset < 128 then
+        return byte(0x80, 0x7f, offset, value)
+    end
+
+    return byte(0x80, 0xbf) .. word(offset) .. byte(value)
+end
+
+-- Keep each literal immediately after its RET so branch relaxation moves
+-- code and bytes together. Even an empty value has an address in the slot.
+local function giveText(target: Target, text: string, presence: string): string
+    local arm = target == "arm64"
+    local length = load(target, arm and 1 or 2, #text)
+    local tail = length .. (arm and word(0xd65f03c0) or byte(0xc3))
+    if presence == "absent" then
+        assert(#text == 0)
+        return load(target, 0, 0) .. tail
+    end
+    assert(presence == "" or presence == "present")
+    if arm then
+        -- ADR x0 addresses from the current PC. Its displacement is aligned.
+        local distance = 4 + #tail
+        local size = math.max(4, ((#text + 3) // 4) * 4)
+        return word(0x10000000 | ((distance >> 2) << 5)) .. tail .. binary.pad(text, size)
+    end
+
+    -- LEA rax addresses from the end of the instruction.
+
+    return byte(0x48, 0x8d, 0x05) .. word(#tail) .. tail .. (text == "" and byte(0) or text)
+end
+
+local function give(target: Target, value: decisions.Input, presence: string): string
+    local text = value.text
+    if text ~= nil then
+        return giveText(target, text, presence)
+    end
+    local arm = target == "arm64"
+    local code, reg = input(target, value, 0)
+    if arm then
         if value.parameter < 0 then
             code = load(target, 0, value.literal)
         elseif reg ~= 0 then
-            code = word(0xaa0103e0)
+            code = word(0xaa0003e0 | (reg << 16))
         end
-        return code .. word(0xd65f03c0)
-    else
-        if reg ~= 0 then
-            code = byte(0x48, 0x89, 0xc0 + reg * 8)
-        end
-        return code .. byte(0xc3)
+    elseif reg ~= 0 then
+        code = byte(0x48, 0x89, 0xc0 + reg * 8)
     end
+    -- The tag register may still hold the payload argument until the move above.
+    if presence ~= "" then
+        assert(presence == "present" or presence == "absent", "unknown optional result tag")
+        code ..= load(target, arm and 1 or 2, presence == "present" and 1 or 0)
+    end
+
+    return code .. (arm and word(0xd65f03c0) or byte(0xc3))
 end
 
 export function jump(target: Target, distance: integer, call: boolean): string
+    local link = call and 1 or 0
     if target == "arm64" then
-        assert(distance % 4 == 0 and distance >= -134217728 and distance < 134217728)
-        return word((call and 0x94000000 or 0x14000000) | ((distance // 4) & 0x3ffffff))
+        return word(branches.armTransfer(distance, link))
     else
-        assert(distance - 5 >= -2147483648 and distance - 5 < 2147483648)
-        return byte(call and 0xe8 or 0xe9) .. word(distance - 5)
+        local instruction = branches.x64Transfer(distance, link)
+        return byte(instruction & 255) .. word(instruction >> 8)
     end
 end
 
@@ -123,12 +174,11 @@ local function branch(target: Target, distance: integer, order: string, invert: 
     local arm = target == "arm64"
     local cc = condition(arm, order) ~ (invert and 1 or 0)
     if arm then
-        assert(distance % 4 == 0 and distance >= -1048576 and distance < 1048576)
-        return word(0x54000000 | (((distance // 4) & 0x7ffff) << 5) | cc)
-    else
-        assert(distance - 6 >= -2147483648 and distance - 6 < 2147483648)
-        return byte(0x0f, 0x80 + cc) .. word(distance - 6)
+        return word(branches.armConditional(distance, cc))
     end
+    local instruction = branches.x64Conditional(distance, cc)
+
+    return byte(instruction & 255, (instruction >> 8) & 255) .. word(instruction >> 16)
 end
 
 export type Patch = {
@@ -140,11 +190,12 @@ export type Patch = {
     call: boolean?
 }
 
-local function shortBranch(p: Patch, displacement: integer): string
-    assert(displacement >= -128 and displacement <= 127)
+local function shortBranch(p: Patch, distance: integer): string
     local op = p.order == "" and 0xeb or (0x70 + (condition(false, p.order) ~ (p.invert and 1 or 0)))
 
-    return byte(op, displacement & 255)
+    local instruction = branches.x64Short(distance, op)
+
+    return byte(instruction & 255, instruction >> 8)
 end
 
 -- Start local x64 edges short. Widening one can move another out of
@@ -174,7 +225,7 @@ export function resolve(
                 local distance = positions[assert(labels[p.to])] - at
                 local short = #parts[p.index] == 2
                 if short and round < 5 and distance - 2 >= -128 and distance - 2 <= 127 then
-                    parts[p.index] = shortBranch(p, distance - 2)
+                    parts[p.index] = shortBranch(p, distance)
                 else
                     changed = changed or short
                     parts[p.index] = p.order == "" and jump(target, distance, false)
@@ -194,13 +245,13 @@ end
 export function encode(target: Target, plan: decisions.Plan, base: integer, slots: Slots): Fragment
     local labels: {[integer]: integer} = {}
     local parts: {string}, patches: {Patch} = {}, {}
-    local count: integer, tests: integer, branches: integer = 0, 0, 0
+    local count: integer, tests: integer, branchCount: integer = 0, 0, 0
 
     local function patch(to: integer, order: string, invert: boolean, callee: string): nil
         local index = #parts + 1
         patches[#patches + 1] = {index = index, to = to, order = order, invert = invert, callee = callee}
         if callee == "" then
-            branches += 1
+            branchCount += 1
         end
         parts[index] = string.rep("\0", target == "arm64" and 4 or (callee == "" and 2 or 5))
     end
@@ -219,8 +270,11 @@ export function encode(target: Target, plan: decisions.Plan, base: integer, slot
     local instructions: {string} = {}
     for id, node in ipairs(plan.nodes) do
         if node.yes ~= 0 then
-            local instruction = compare(target, node)
-            instructions[id] = instruction
+            local instruction = ""
+            if node.order ~= "text" then
+                instruction = compare(target, node)
+                instructions[id] = instruction
+            end
             arrive(node.yes, instruction)
             arrive(node.no, instruction)
         end
@@ -235,9 +289,32 @@ export function encode(target: Target, plan: decisions.Plan, base: integer, slot
         count += 1
         local n = plan.nodes[id]
         if n.order == "return" then
-            parts[#parts + 1] = give(target, n.left)
+            parts[#parts + 1] = give(target, n.left, n.target)
         elseif n.order == "call" then
             patch(0, "", false, n.target)
+        elseif n.order == "text" then
+            assert(n.left.parameter == 0 and n.right.parameter == 1)
+            local length = #n.target
+            assert(length <= 4096, "text comparison exceeds native byte displacement")
+            tests += 1
+            comparisons += length + 1
+            parts[#parts + 1] = compare(target, {
+                order = "eq",
+                left = n.right,
+                right = {parameter = -1, literal = length},
+                target = "",
+                yes = n.yes,
+                no = n.no
+            })
+            patch(n.no, "ne", false, "")
+            for offset = 0, length - 1 do
+                parts[#parts + 1] = textByte(target, offset, assert(n.target:byte(offset + 1)))
+                patch(n.no, "ne", false, "")
+            end
+            place(n.yes)
+            if labels[n.no] == nil then
+                place(n.no)
+            end
         else
             tests += 1
             if id == plan.root or flags[id] ~= instructions[id] then
@@ -261,7 +338,7 @@ export function encode(target: Target, plan: decisions.Plan, base: integer, slot
         nodes = count,
         tests = tests,
         comparisons = comparisons,
-        branches = branches,
+        branches = branchCount,
         exhausted = plan.exhausted
     }
 end

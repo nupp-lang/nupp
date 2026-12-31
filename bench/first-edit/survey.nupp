@@ -1,6 +1,6 @@
 -- The bootstrap parser enumerates real source ranges only. Every accepted
 -- body must independently pass the replacement parser, checker and verifier.
-import compiler.edit.flow
+import compiler.edit.arithmetic
 import compiler.edit.ir
 import compiler.edit.link
 import compiler.edit.native
@@ -96,7 +96,7 @@ local function visit(node: Child, path: string, text: string): nil
             for _, op in ipairs(body.operations) do
                 if op.kind == ir.COMPARE then
                     group = "bdd"
-                elseif op.kind >= flow.ADD and op.kind <= flow.MUL then
+                elseif op.kind >= arithmetic.ADD and op.kind <= arithmetic.MUL then
                     group = "egraph"
                 end
             end

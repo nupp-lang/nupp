@@ -2,20 +2,21 @@
 -- logical payload go on disk. Each frame has room for eight live i64s.
 import compiler.edit.binary
 import compiler.edit.control
+import compiler.edit.arithmetic
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.resumeslots
 import compiler.edit.slots
 import compiler.edit.task
 
-export const WORDS = slots.WORDS
-export const POINT = 5
-export const COMMITS = 6
-export const MASK = 7
-export const FIELD = 8
-export const OWNER = 9
-export const TRACE = 10
-export const FIRST = slots.FIRST
+export const WORDS: integer = slots.WORDS
+export const POINT: integer = 5
+export const COMMITS: integer = 6
+export const MASK: integer = 7
+export const FIELD: integer = 8
+export const OWNER: integer = 9
+export const TRACE: integer = 10
+export const FIRST: integer = slots.FIRST
 export type Point = {
     id: integer,
     dest: integer,
@@ -71,7 +72,7 @@ local function identity(g: control.Graph, child: string): string
         parts[#parts + 1] = binary.words({op.kind, op.result, op.x, op.y, #name}) .. name
         if op.kind == ir.CONSTANT then
             parts[#parts + 1] = binary.wide(b.numbers[i])
-        elseif op.kind == flow.ADD or op.kind == flow.SUB then
+        elseif op.kind >= arithmetic.ADD and op.kind <= arithmetic.MUL then
             parts[#parts + 1] = binary.wide(flow.site(b, i))
         end
     end

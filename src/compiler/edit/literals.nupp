@@ -1,0 +1,214 @@
+-- Outside both alphabets, return a value invalid in either radix.
+local function digit(byte: integer): integer
+    local result: integer = 16
+    if byte >= 48 then
+        if byte <= 57 then
+            result = byte - 48
+        end
+    end
+    local folded = byte | 32
+    if folded >= 97 then
+        if folded <= 102 then
+            result = folded - 87
+        end
+    end
+
+    return result
+end
+
+export function integer(text: string): integer?
+    local size = #text
+    if size == 0 then
+        return nil
+    end
+    local negative: integer = 0
+    if assert(text:byte(1)) == 45 then
+        negative = 1
+    end
+    local at: integer = negative
+    local radix: integer = 10
+    if at == size then
+        return nil
+    end
+    local nextAt = at + 1
+    if nextAt < size then
+        if assert(text:byte(at + 1)) == 48 then
+            local marker = assert(text:byte(nextAt + 1)) | 32
+            if marker == 120 then
+                radix = 16
+            end
+        end
+    end
+
+    -- Accumulate negatively. These are the quotient toward zero and
+    -- the magnitude of the remainder of the minimum i64 in each radix.
+    local cutoff: integer = -922337203685477580
+    local last: integer = 8
+    if radix == 16 then
+        at = nextAt + 1
+        if at == size then
+            return nil
+        end
+        cutoff = -576460752303423488
+        last = 0
+    end
+    local value: integer = 0
+    while at < size do
+        local part = digit(assert(text:byte(at + 1)))
+        if part >= radix then
+            return nil
+        end
+        if value < cutoff then
+            return nil
+        end
+        if value == cutoff then
+            if part > last then
+                return nil
+            end
+        end
+        value = value * radix
+        value -= part
+        at += 1
+    end
+    if negative == 1 then
+        return value
+    end
+    if value < -9223372036854775807 then
+        return nil
+    end
+
+    return 0 - value
+end
+
+-- Byte positions used by the text literal decoder are zero based.
+export function hex(text: string, at: integer): integer?
+    if at < 0 then
+        return nil
+    end
+    if at >= #text then
+        return nil
+    end
+    local part = digit(assert(text:byte(at + 1)))
+    if part == 16 then
+        return nil
+    end
+
+    return part
+end
+
+-- Keep the offending digit in the source range on incomplete escapes.
+export function hexByte(text: string, at: integer): (integer?, integer)
+    local high = hex(text, at)
+    if high == nil then
+        return nil, at
+    end
+    local nextAt = at + 1
+    local low = hex(text, nextAt)
+    if low == nil then
+        return nil, nextAt
+    end
+    local scaled = high * 16
+    local after = nextAt + 1
+
+    return scaled + low, after
+end
+
+-- Return the exclusive end of a bounded run of decimal digits.
+export function decimalEnd(text: string, at: integer, limit: integer): integer
+    assert(at >= 0)
+    while at < #text do
+        if limit <= 0 then
+            return at
+        end
+        local byte = assert(text:byte(at + 1))
+        if byte < 48 then
+            return at
+        end
+        if byte > 57 then
+            return at
+        end
+        at += 1
+        limit -= 1
+    end
+
+    return at
+end
+
+export function skipSpace(text: string, at: integer): integer
+    assert(at >= 0)
+    while at < #text do
+        local byte = assert(text:byte(at + 1))
+        if byte ~= 32 then
+            if byte < 9 then
+                return at
+            end
+            if byte > 13 then
+                return at
+            end
+        end
+        at += 1
+    end
+
+    return at
+end
+
+export function chunkEnd(text: string, at: integer): integer
+    assert(at >= 0)
+    while at < #text do
+        local byte = assert(text:byte(at + 1))
+        if byte == 34 then
+            return at
+        elseif byte == 92 then
+            return at
+        elseif byte == 10 then
+            return at
+        end
+        at += 1
+    end
+
+    return at
+end
+
+-- Scan a braced Unicode escape. Never lose the failing byte when
+-- reporting an incomplete scalar or a digit beyond the Unicode range.
+export function unicode(text: string, at: integer): (integer?, integer)
+    if at < 0 then
+        return nil, at
+    end
+    if at >= #text then
+        return nil, at
+    end
+    if assert(text:byte(at + 1)) ~= 123 then
+        return nil, at
+    end
+    at += 1
+    local first: integer = at
+    local code: integer = 0
+    while at < #text do
+        local byte = assert(text:byte(at + 1))
+        if byte == 125 then
+            if at == first then
+                return nil, at
+            end
+            if code >= 55296 then
+                if code <= 57343 then
+                    return nil, at
+                end
+            end
+            local nextAt = at + 1
+            return code, nextAt
+        end
+        local part = digit(byte)
+        if part == 16 then
+            return nil, at
+        end
+        code = code * 16
+        code += part
+        if code > 1114111 then
+            return nil, at
+        end
+        at += 1
+    end
+
+    return nil, at
+end

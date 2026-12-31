@@ -1,0 +1,292 @@
+-- Inventory direct imports even when a later declaration is unsupported.
+-- Compare seed source with the capture migration of annotations and simple types.
+-- Count only named definitions on their own lines in the formatted sources.
+import bench.realmodules
+import compiler.edit.link
+import compiler.edit.modules
+import compiler.edit.native
+import compiler.edit.session
+import compiler.edit.source
+import compiler.edit.store
+
+local type File = {
+    imports: {string},
+    bodies: integer
+}
+
+local function inspect(text: string): File
+    local file: File = {imports = {}, bodies = 0}
+    for _, item in ipairs(source.dependencies(text)) do
+        file.imports[#file.imports + 1] = item.path
+    end
+    for line in text:gmatch("[^\n]+") do
+        if line:match("^%s*local function [%a_]") or line:match("^%s*export function [%a_]") then
+            file.bodies += 1
+        end
+    end
+
+    return file
+end
+
+local names: {string} = {}
+local inventory: {[string]: File} = {}
+local original: modules.Sources, migrated: modules.Sources = {}, {}
+local paths = assert(os.glob("src/compiler/edit/*.nupp"))
+for _, path in ipairs(paths) do
+    local filename = tostring(path)
+    local name = "compiler.edit." .. assert(filename:match("/([%a_][%w_]*)%.nupp$"))
+    local text = link.read(filename)
+    assert(not inventory[name], filename)
+    inventory[name] = inspect(text)
+    names[#names + 1] = name
+    original[name], migrated[name] = text, realmodules.read(name)
+end
+table.sort(names)
+
+local function closure(roots: {string}): {string}
+    local paths: {string} = {}
+    local seen: {[string]: boolean} = {}
+
+    local function visit(name: string): nil
+        if seen[name] then
+            return
+        end
+        seen[name] = true
+        paths[#paths + 1] = name
+        for _, child in ipairs(assert(inventory[name], name).imports) do
+            visit(child)
+        end
+    end
+
+    for _, root in ipairs(roots) do
+        visit(root)
+    end
+
+    return paths
+end
+
+const EDITOR = "compiler.edit.workspace"
+const LINKER = "compiler.edit.link"
+local compiler = closure({EDITOR, LINKER})
+assert(#compiler > 2)
+
+local function measure(label: string, paths: {string}): nil
+    local functions, bytes_, changed = 0, 0, 0
+    for _, name in ipairs(paths) do
+        functions += assert(inventory[name]).bodies
+        bytes_ += #assert(original[name])
+        if migrated[name] ~= original[name] then
+            changed += 1
+        end
+    end
+    print("inventory", label, #paths, functions, bytes_, changed, table.concat(paths, ","))
+end
+
+local function signatureBlocker(message: string, statement: string, column: integer): string?
+    local header = statement:match("^%s*%a+ function [%a_][%w_]*")
+    local open = header and statement:find("(", #header + 1, true) or nil
+    if not open then
+        return nil
+    end
+    if message:find("expected a boolean result", 1, true) then
+        return "boolean-result-signature"
+    end
+    local close = statement:find(")", open + 1, true)
+    local result: integer? = nil
+    if close then
+        local _, finish = statement:find("^%s*:%s*", close + 1)
+        result = finish and finish + 1 or nil
+    end
+    local inResult = column == result
+    local expected, got = message:match("expected '([^']+)', got '([^']+)'")
+    local unsupported = message:match("unsupported signature type ([%w_]+)$")
+    if unsupported then
+        expected, got = "i64", unsupported
+    end
+    if not got or (expected ~= "Array" and expected ~= "Span" and expected ~= "i64") then
+        return nil
+    end
+    if not inResult and (column <= open or (close and column >= close)) then
+        return nil
+    end
+    local suffix = inResult and "-result-signature" or "-signature"
+    if got == "(" and inResult then
+        return "tuple-result-signature"
+    elseif got == "Array" or got == "Span" or got == "Map" then
+        return "collection" .. suffix
+    elseif got == "string" then
+        return "string" .. suffix
+    elseif got:match("^[%a_][%w_]*$") then
+        return "named" .. suffix
+    end
+
+    return nil
+end
+
+-- Categorize the first diagnostic without assuming later constructs work.
+local function category(message: string, text: string): string
+    local row, col = message:match("^(%d+):(%d+):")
+    local line = assert(tonumber(assert(row)))
+    local column = assert(math.tointeger(tonumber(assert(col))))
+    local at = 1
+    for i = 2, line do
+        at = assert(text:find("\n", at, true)) + 1
+    end
+    local statement = text:sub(at):match("^[^\n]*") or ""
+    if message:find("got 'integer'", 1, true)
+        or message:find("got 'number'", 1, true)
+        or message:match("unsupported signature type integer$")
+        or message:match("unsupported signature type number$")
+    then
+        return "retired-number"
+    elseif message:find("got '{'", 1, true) and statement:find(": {", 1, true) then
+        return "collection-annotation"
+    elseif statement:match("^%s*%a+ type ") then
+        return "type-declaration"
+    elseif statement:match("^%s*cdef ") then
+        return "foreign-declaration"
+    elseif statement:match("^%s*export const ") then
+        return "exported-constant"
+    elseif statement:match("^%s*const ") then
+        return "constant-initializer"
+    end
+
+    return signatureBlocker(message, statement, column) or "other-syntax"
+end
+
+local function diagnostic(value: unknown): string
+    local message = tostring(value)
+    assert(message:match("^%d+:%d+: "), message)
+    return message
+end
+
+local type Result = {
+    stage: string,
+    detail: string,
+    entries: {session.Entry}?
+}
+
+local function parseFailures(files: modules.Sources): {[string]: Result}
+    local failures: {[string]: Result} = {}
+    for _, name in ipairs(names) do
+        local text = assert(files[name])
+        local parsed, reason = pcall(source.parseModule, text)
+        if not parsed then
+            local message = diagnostic(reason)
+            failures[name] = {stage = category(message, text), detail = message}
+        end
+    end
+
+    return failures
+end
+
+local function attempt(
+    root: string,
+    files: modules.Sources,
+    target: native.Target,
+    failures: {[string]: Result}
+): Result
+    local ok, declarations = pcall(modules.resolve, root, files)
+    if not ok then
+        local message = diagnostic(declarations)
+        for _, name in ipairs(closure({root})) do
+            local failure = failures[name]
+            if failure then
+                if failure.detail == message then
+                    local stage = name == root and failure.stage or "dependency"
+                    return {stage = stage, detail = name .. " " .. message}
+                end
+                break
+            end
+        end
+        return {stage = "binding", detail = message}
+    end
+    local compiled, revision = pcall(session.compileDeclarations, declarations, target, store.new(), nil, true, 1)
+    if not compiled then
+        return {stage = "compilation", detail = diagnostic(revision)}
+    end
+    assert(#revision.entries == #declarations and #revision.selected == #declarations)
+    local bytes_ = 0
+    for _, entry in ipairs(revision.entries) do
+        bytes_ += #entry.code
+    end
+
+    return {stage = "accepted", detail = ("%d\t%d"):format(#declarations, bytes_), entries = revision.entries}
+end
+
+local function summarize(label: string, paths: {string}, results: {[string]: Result}): nil
+    local categories: {string} = {}
+    local counts: {[string]: integer} = {}
+    local examples: {[string]: string} = {}
+    local variants: {[string]: boolean} = {}
+    local functions, bytes_, empty = 0, 0, 0
+    for _, name in ipairs(paths) do
+        local result = assert(results[name])
+        local kind = result.stage
+        if not counts[kind] then
+            categories[#categories + 1] = kind
+            examples[kind] = result.detail
+        end
+        counts[kind] = (counts[kind] or 0) + 1
+        local entries = result.entries
+        if entries then
+            if #entries == 0 then
+                empty += 1
+            end
+            for _, entry in ipairs(entries) do
+                local key = entry.name .. "\0" .. entry.key
+                if not variants[key] then
+                    variants[key] = true
+                    functions += 1
+                    bytes_ += #entry.code
+                end
+            end
+        end
+    end
+    table.sort(categories)
+    for _, kind in ipairs(categories) do
+        if kind ~= "accepted" then
+            print("blocker", label, kind, counts[kind], examples[kind])
+        end
+    end
+    print("summary", label, #paths, counts.accepted or 0, empty, functions, bytes_)
+end
+
+local function census(mode: string, files: modules.Sources, target: native.Target): nil
+    local failures = parseFailures(files)
+    local results: {[string]: Result} = {}
+    local label = mode .. "/" .. target
+    for _, name in ipairs(names) do
+        local result = attempt(name, files, target, failures)
+        results[name] = result
+        print("root", label, name, result.stage, result.detail)
+    end
+    summarize(label .. "/all", names, results)
+    summarize(label .. "/workspace+link", compiler, results)
+    -- Traverse the inventoried closure even when an importer fails first.
+    for _, name in ipairs(compiler) do
+        local result = failures[name] or assert(results[name])
+        if result.stage ~= "accepted" and result.stage ~= "dependency" then
+            print("frontier", label .. "/workspace+link", name, result.stage, result.detail)
+        end
+    end
+end
+
+print("inventory columns", "group", "modules", "named-definitions", "source-bytes", "migrated-files", "paths")
+measure("all", names)
+measure("workspace", closure({EDITOR}))
+measure("link", closure({LINKER}))
+measure("workspace+link", compiler)
+print(
+    "root columns",
+    "mode/target",
+    "root",
+    "first-blocker or accepted",
+    "diagnostic or closure-functions and code-bytes"
+)
+print("summary columns", "group", "roots", "accepted", "zero-code", "distinct-body-variants", "code-bytes")
+print("frontier columns", "group", "module", "first blocker", "diagnostic")
+census("unmodified", original, "arm64")
+census("unmodified", original, "x86_64")
+census("annotations", migrated, "arm64")
+census("annotations", migrated, "x86_64")

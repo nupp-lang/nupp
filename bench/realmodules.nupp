@@ -1,15 +1,411 @@
--- Migrate the seed's single-line exported signatures at capture time.
+-- Migrate the seed's function signatures and simple type declarations at capture time.
 -- Only the read-only generic helper borrows a span.
 import compiler.edit.link
 import compiler.edit.modules
 import compiler.edit.source
 
+local type Token = {
+    text: string,
+    first: integer,
+    last: integer
+}
+local type Rewrites = {[integer]: string}
+
+local function stringEnd(text: string, at: integer, quote: string): integer
+    local close = text:find("[\\\"']", at + 1)
+    while close do
+        local found = text:sub(close, close)
+        if found == quote then
+            return close
+        end
+        close = text:find("[\\\"']", close + (found == "\\" and 2 or 1))
+    end
+
+    return #text
+end
+
+-- Keep the trivia between tokens verbatim, including comments in a type.
+local function tokens(text: string): {Token}
+    local result: {Token} = {}
+    local at: integer = 1
+    while at <= #text do
+        local start: integer = text:find("%S", at) or #text + 1
+        if start > #text then
+            break
+        end
+        local ch = text:sub(start, start)
+        local comment = text:sub(start, start + 1) == "--"
+        local open: integer = comment and start + 2 or start
+        local equals = text:match("^%[(=*)%[", open)
+        local last: integer
+        if equals then
+            local _, close = text:find("]" .. equals .. "]", open + #equals + 2, true)
+            last = close or #text
+        elseif comment then
+            last = (text:find("\n", start, true) or #text + 1) - 1
+        elseif ch == "'" or ch == "\"" then
+            last = stringEnd(text, start, ch)
+        else
+            local word = text:match("^[%w_]+", start)
+            last = word and start + #word - 1 or start
+        end
+        if not comment then
+            result[#result + 1] = {text = text:sub(start, last), first = start, last = last}
+        end
+        at = last + 1
+    end
+
+    return result
+end
+
+local function tokenText(items: {Token}, at: integer): string
+    local item = items[at]
+    return item and item.text or ""
+end
+
+local function identifier(word: string): boolean
+    return word:match("^[%a_][%w_]*$") ~= nil
+end
+
+-- Each accepted annotation rewrites only its punctuation and integer name.
+local function annotation(items: {Token}, at: integer, edits: Rewrites, depth: integer): integer?
+    if depth >= 32 then
+        return nil
+    end
+    local word = tokenText(items, at)
+    if word == "{" then
+        local open = at
+        at += 1
+        if tokenText(items, at) == "[" then
+            edits[open], edits[at] = "Map<", ""
+            local key = annotation(items, at + 1, edits, depth + 1)
+            if not key or tokenText(items, key) ~= "]" or tokenText(items, key + 1) ~= ":" then
+                return nil
+            end
+            edits[key], edits[key + 1] = ",", ""
+            at = key + 2
+        else
+            edits[open] = "Array<"
+        end
+        local value = annotation(items, at, edits, depth + 1)
+        if not value or tokenText(items, value) ~= "}" then
+            return nil
+        end
+        edits[value] = ">"
+        at = value + 1
+    elseif word == "function" then
+        if tokenText(items, at + 1) ~= "(" then
+            return nil
+        end
+        at += 2
+        if tokenText(items, at) ~= ")" then
+            while true do
+                local parameter = annotation(items, at, edits, depth + 1)
+                if not parameter then
+                    return nil
+                end
+                at = parameter
+                if tokenText(items, at) ~= "," then
+                    break
+                end
+                at += 1
+            end
+        end
+        if tokenText(items, at) ~= ")" or tokenText(items, at + 1) ~= ":" then
+            return nil
+        end
+
+        return annotation(items, at + 2, edits, depth + 1)
+    elseif identifier(word) then
+        if word == "integer" and tokenText(items, at + 1) ~= "." then
+            edits[at] = "i64"
+        end
+        at += 1
+        while tokenText(items, at) == "." and identifier(tokenText(items, at + 1)) do
+            at += 2
+        end
+    else
+        return nil
+    end
+
+    return tokenText(items, at) == "?" and at + 1 or at
+end
+
+local function endsDeclaration(text: string, items: {Token}, at: integer): boolean
+    local following = items[at + 1]
+    if not following then
+        return true
+    end
+    local newline = text:find("\n", items[at].last + 1, true)
+
+    return newline ~= nil and following.first > newline and not following.text:match("^[|&?%.%[(<]$")
+end
+
+local function typeDeclaration(text: string, items: {Token}, first: integer): (integer?, Rewrites)
+    local edits: Rewrites = {}
+    if tokenText(items, first + 1) ~= "type"
+        or not identifier(tokenText(items, first + 2))
+        or tokenText(items, first + 3) ~= "="
+    then
+        return nil, edits
+    end
+    if tokenText(items, first + 4) ~= "{"
+        or not identifier(tokenText(items, first + 5))
+        or tokenText(items, first + 6) ~= ":"
+    then
+        local after = annotation(items, first + 4, edits, 0)
+        if after and endsDeclaration(text, items, after - 1) then
+            return after - 1, edits
+        end
+
+        return nil, edits
+    end
+    edits[first + 1], edits[first + 3], edits[first + 4] = "record", "", " "
+    local at: integer = first + 5
+    repeat
+        if not identifier(tokenText(items, at)) or tokenText(items, at + 1) ~= ":" then
+            return nil, edits
+        end
+        local after = annotation(items, at + 2, edits, 0)
+        if not after then
+            return nil, edits
+        end
+        at = after
+        if tokenText(items, at) ~= "," then
+            break
+        end
+        edits[at] = " "
+        at += 1
+    until tokenText(items, at) == "}"
+    if tokenText(items, at) ~= "}" or not endsDeclaration(text, items, at) then
+        return nil, edits
+    end
+    local close = items[at]
+    local previous = text:sub(close.first - 1, close.first - 1)
+    edits[at] = previous:match("%s") and "end" or " end"
+
+    return at, edits
+end
+
+local function plainAssert(items: {Token}): boolean
+    for i, item in ipairs(items) do
+        if item.text == "assert" then
+            local previous = tokenText(items, i - 1)
+            if previous == "function" or previous == "." or previous == ":" or tokenText(items, i + 1) ~= "(" then
+                return false
+            end
+        end
+    end
+
+    return true
+end
+
+-- A reader must have a unique ordinary binding. Reject any other identifier
+-- use so a local, parameter, import or reassignment cannot shadow the callee.
+local function plainReader(items: {Token}, name: string, declaration: integer): boolean
+    for i, item in ipairs(items) do
+        if item.text == name and i ~= declaration then
+            local previous = tokenText(items, i - 1)
+            if previous == "function" or previous == "." or previous == ":" or tokenText(items, i + 1) ~= "(" then
+                return false
+            end
+        end
+    end
+
+    return true
+end
+
+local function forwarded(items: {Token}, at: integer, readers: {[string]: integer}): integer?
+    local arity = readers[tokenText(items, at - 2)]
+    if arity == nil
+        or tokenText(items, at - 1) ~= "("
+        or tokenText(items, at - 3) ~= "="
+        or not identifier(tokenText(items, at - 4))
+        or tokenText(items, at - 5) ~= "local"
+    then
+        return nil
+    end
+    local nextAt: integer = at + 1
+    for _ = 1, arity do
+        local operand = tokenText(items, nextAt + 1)
+        if tokenText(items, nextAt) ~= ","
+            or operand == items[at].text
+            or not (identifier(operand) or operand:match("^[0-9]+$"))
+        then
+            return nil
+        end
+        nextAt += 2
+    end
+
+    return tokenText(items, nextAt) == ")" and nextAt or nil
+end
+
+-- Keep the byte view borrowed only when every use of the argument is known.
+local function byteDeclaration(
+    text: string,
+    items: {Token},
+    first: integer,
+    readers: {[string]: integer}
+): (integer?, Rewrites)
+    local edits: Rewrites = {}
+    local param = tokenText(items, first + 4)
+    if tokenText(items, first + 1) ~= "function"
+        or not identifier(tokenText(items, first + 2))
+        or tokenText(items, first + 3) ~= "("
+        or not identifier(param)
+        or param == "assert"
+        or tokenText(items, first + 5) ~= ":"
+        or tokenText(items, first + 6) ~= "string"
+    then
+        return nil, edits
+    end
+    local seen: {[string]: boolean} = {[param] = true}
+    local close = first + 7
+    for _ = 1, 2 do
+        if tokenText(items, close) ~= "," then
+            break
+        end
+        local scalar = tokenText(items, close + 1)
+        if not identifier(scalar)
+            or scalar == "assert"
+            or seen[scalar]
+            or tokenText(items, close + 2) ~= ":"
+            or tokenText(items, close + 3) ~= "integer"
+        then
+            return nil, edits
+        end
+        seen[scalar], edits[close + 3] = true, "i64"
+        close += 4
+    end
+    if tokenText(items, close) ~= ")" or tokenText(items, close + 1) ~= ":" then
+        return nil, edits
+    end
+    local result = close + 2
+    local paired = tokenText(items, result) == "("
+    result += paired and 1 or 0
+    if tokenText(items, result) ~= "integer" then
+        return nil, edits
+    end
+    local last = tokenText(items, result + 1) == "?" and result + 1 or result
+    if paired then
+        if tokenText(items, last + 1) ~= ","
+            or tokenText(items, last + 2) ~= "integer"
+            or tokenText(items, last + 3) ~= ")"
+        then
+            return nil, edits
+        end
+        edits[last + 2] = "i64"
+        last += 3
+    end
+    local header = items[last]
+    if text:sub(items[first].first, header.last):find("\n", 1, true) or not endsDeclaration(text, items, last) then
+        return nil, edits
+    end
+
+    local depth: integer = 1
+    local read = false
+    local at = last + 1
+    while at <= #items do
+        local word = items[at].text
+        if word == "integer" and tokenText(items, at - 1) == ":" and tokenText(items, at - 3) == "local" then
+            edits[at] = "i64"
+        elseif word == "function" or word == "struct" or word == "record" then
+            return nil, edits
+        elseif word == "if" or word == "do" or word == "switch" then
+            depth += 1
+        elseif word == "end" then
+            depth -= 1
+            if depth == 0 then
+                if read then
+                    edits[first + 6], edits[result] = "Span<u8>", "i64"
+                    local name = tokenText(items, first + 2)
+                    if not paired and plainReader(items, name, first + 2) then
+                        readers[name] = (close - first - 7) // 4
+                    end
+                    return at, edits
+                end
+                break
+            end
+        elseif word == param then
+            local previous = tokenText(items, at - 1)
+            local following = tokenText(items, at + 1)
+            if previous == "#" and following ~= "." and following ~= ":" and following ~= "[" and following ~= "(" then
+                at += 1
+                continue
+            end
+            local callEnd = forwarded(items, at, readers)
+            if callEnd then
+                read = true
+                at = callEnd + 1
+                continue
+            end
+            local wrapper = at - 2
+            if tokenText(items, wrapper) ~= "assert"
+                or previous ~= "("
+                or following ~= ":"
+                or tokenText(items, at + 2) ~= "byte"
+                or tokenText(items, at + 3) ~= "("
+            then
+                return nil, edits
+            end
+            local index = at + 4
+            local term = tokenText(items, index)
+            local close = index + 1
+            if identifier(term)
+                and term ~= param
+                and tokenText(items, index + 1) == "+"
+                and tokenText(items, index + 2) == "1"
+            then
+                edits[index + 1], edits[index + 2] = "", ""
+                close = index + 3
+            elseif term == "1" then
+                edits[index] = "0"
+            else
+                return nil, edits
+            end
+            if tokenText(items, close) ~= ")" or tokenText(items, close + 1) ~= ")" then
+                return nil, edits
+            end
+            edits[wrapper], edits[at + 1], edits[at + 2], edits[at + 3] = "i64", "[", "", ""
+            edits[close] = "]"
+            read = true
+            at = close + 1
+        end
+        at += 1
+    end
+
+    return nil, edits
+end
+
+local function constantType(items: {Token}, first: integer): (integer?, Rewrites)
+    local edits: Rewrites = {}
+    local at = items[first].text == "export" and first + 1 or first
+    if tokenText(items, at) == "const" and identifier(tokenText(items, at + 1)) and tokenText(items, at + 2) == ":" then
+        local after = annotation(items, at + 3, edits, 0)
+        if after and tokenText(items, after) == "=" then
+            return after - 1, edits
+        end
+    end
+
+    return nil, edits
+end
+
 local function signature(line: string): string
-    if line:match("^export function [%a_][%w_]*<T>%(values: {T}%): integer%s*$") then
+    local params = line:match("^%a+ function [%a_][%w_]*%(([^()]*)%): %(integer(%s*,%s*)integer%)%s*$")
+    if params then
+        local integerParameter = "[%a_][%w_]*%s*:%s*integer"
+        if params:match("^%s*" .. integerParameter .. "%s*$")
+            or params:match("^%s*" .. integerParameter .. "%s*,%s*" .. integerParameter .. "%s*$")
+        then
+            line = line:gsub("(:%s*)integer%f[^%w_]", "%1i64")
+            return (line:gsub("%(integer(%s*,%s*)integer%)", "(i64%1i64)"))
+        end
+    end
+    if line:match("^%a+ function [%a_][%w_]*<T>%(values: {T}%): integer%s*$") then
         line = line:gsub(": {T}", ": Span<T>")
-    elseif line:match("^export function [%a_][%w_]*%([^)]*%): integer%s*$") then
+    elseif line:match("^%a+ function [%a_][%w_]*%([^)]*%): [%a_][%w_%.]*%??%s*$") then
         line = line:gsub(": {integer}", ": Array<i64>")
-    elseif not line:match("^export const [%a_][%w_]*: integer = %-?%d+%s*$") then
+    else
         return line
     end
     line = line:gsub(": integer%f[^%w_]", ": i64")
@@ -17,29 +413,66 @@ local function signature(line: string): string
     return line
 end
 
-local function read(path: string): string
-    assert(path:match("^compiler%.edit%.[%a_][%w_]*$"), path)
-    local stem = path:gsub("%.", "/")
-    local text = link.read("src/" .. stem .. ".nupp")
-    local lines: {string} = {}
-    local block = false
-    for raw in text:gmatch("[^\n]*\n?") do
-        local line = raw
-        if block then
-            block = line:find("]]", 1, true) == nil
-        else
-            local comment = line:find("--", 1, true)
-            if comment then
-                block = line:sub(comment, comment + 3) == "--[[" and not line:find("]]", comment + 4, true)
-                line = signature(line:sub(1, comment - 1)) .. line:sub(comment)
+export function migrate(text: string): string
+    local items = tokens(text)
+    local canBorrow = plainAssert(items)
+    local readers: {[string]: integer} = {}
+    local result: {string} = {}
+    local at: integer, copied: integer = 1, 1
+    while at <= #items do
+        local item = items[at]
+        if item.text == "integer" and tokenText(items, at - 1) == ":" and tokenText(items, at - 3) == "local" then
+            result[#result + 1] = text:sub(copied, item.first - 1) .. "i64"
+            copied = item.last + 1
+        elseif (item.first == 1 or text:sub(item.first - 1, item.first - 1) == "\n")
+            and (item.text == "export" or item.text == "local" or item.text == "const")
+        then
+            local close, edits = typeDeclaration(text, items, at)
+            if not close then
+                close, edits = constantType(items, at)
+            end
+            local borrowed = false
+            if not close and canBorrow then
+                close, edits = byteDeclaration(text, items, at, readers)
+                borrowed = close ~= nil
+            end
+            if close then
+                for index = at, close do
+                    local replacement = edits[index]
+                    if replacement then
+                        local token = items[index]
+                        local before = text:sub(copied, token.first - 1)
+                        if borrowed and replacement == "" then
+                            before = before:gsub("[ \t]+$", "")
+                        end
+                        result[#result + 1] = before .. replacement
+                        copied = token.last + 1
+                    end
+                end
+                at = close
             else
-                line = signature(line)
+                local finish: integer = (text:find("\n", item.first, true) or #text + 1) - 1
+                local line = text:sub(item.first, finish)
+                local comment = line:find("--", 1, true)
+                local prefix = comment and line:sub(1, comment - 1) or line
+                local migrated = signature(prefix)
+                if migrated ~= prefix then
+                    result[#result + 1] = text:sub(copied, item.first - 1) .. migrated
+                    copied = item.first + #prefix
+                end
             end
         end
-        lines[#lines + 1] = line
+        at += 1
     end
+    result[#result + 1] = text:sub(copied)
 
-    return table.concat(lines)
+    return table.concat(result)
+end
+
+export function read(path: string): string
+    assert(path:match("^compiler%.edit%.[%a_][%w_]*$"), path)
+    local stem = path:gsub("%.", "/")
+    return migrate(link.read("src/" .. stem .. ".nupp"))
 end
 
 export function capture(root: string): modules.Sources
@@ -60,3 +493,36 @@ export function capture(root: string): modules.Sources
 
     return files
 end
+
+-- Both the portable evaluator and the signed probes use this caller.
+export const PAIR_CLIENT: string = [[import compiler.edit.utf8encode
+const encode = utf8encode.pack
+
+export function sum(code: i64): i64
+    local packed, size = utf8encode.pack(code)
+    return packed + size
+end
+
+export function twice(code: i64, other: i64): i64
+    local first, size = utf8encode.pack(code)
+    local saved = size
+    local second, length = encode(other)
+    local combined = first + second
+    combined += saved
+    return combined + length
+end
+
+export function discard(code: i64): i64
+    local packed, length = encode(code)
+    return 42
+end
+
+local function relay(code: i64): (i64, i64)
+    local packed, size = encode(code)
+    return size, packed
+end
+
+export function width(code: i64): i64
+    local size, ignored = relay(code)
+    return size
+end]]

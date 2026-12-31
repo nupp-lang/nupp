@@ -1,0 +1,334 @@
+-- Syntax for the first executable subset. All locations are byte offsets
+-- into the revision, including the minus sign on a signed literal.
+import compiler.edit.literals
+import compiler.edit.textliteral
+
+export type IndexOperand = {
+    text: string,
+    at: integer
+}
+export type Index = {
+    left: IndexOperand,
+    right: IndexOperand?,
+    op: string?,
+    operatorAt: integer?
+}
+export type Token = {
+    widenByte: boolean?,
+    literal: string?,
+    text: string,
+    at: integer,
+    bracket: integer?,
+    index: Index?
+}
+export type Import = {
+    path: string,
+    alias: Token
+}
+export type Statement = {
+    second: Token?,
+    left: Token,
+    op: string,
+    operatorAt: integer?,
+    right: Token,
+    yes: integer,
+    no: integer,
+    arguments: {Token}
+}
+export type Cursor = {
+    pairResult: boolean?,
+    byteSpan: string?,
+    source: string,
+    next: integer,
+    token: Token
+}
+
+export function diagnostic(source: string, at: integer, message: string): string
+    local line, first = 1, 1
+    for index = 1, at - 1 do
+        if source:byte(index) == 10 then
+            line, first = line + 1, index + 1
+        end
+    end
+
+    return ("%d:%d: %s"):format(line, at - first + 1, message)
+end
+
+export function reject(source: string, at: integer, message: string): never
+    error(diagnostic(source, at, message), 0)
+end
+
+export function advance(c: Cursor): Token
+    local old = c.token
+    local text = c.source
+    local at = c.next
+    while at <= #text do
+        if text:sub(at, at):match("%s") then
+            at += 1
+        elseif text:sub(at, at + 3) == "--[[" then
+            local last = text:find("]]", at + 4, true)
+            if last == nil then
+                reject(text, at, "unterminated block comment")
+            end
+            at = last + 2
+        elseif text:sub(at, at + 1) == "--" then
+            at = text:find("\n", at + 2, true) or #text + 1
+        else
+            break
+        end
+    end
+    if text:sub(at, at) == "\"" then
+        local value, nextAt = textliteral.scan(text, at)
+        if value == nil then
+            reject(text, nextAt, "invalid string literal")
+        end
+        c.token = {text = text:sub(at, nextAt - 1), at = at, literal = value}
+        c.next = nextAt
+        return old
+    end
+    local word = text:match("^[%a_][%w_]*", at)
+        or text:match("^0[xX][%w_]*", at)
+        or text:match("^%d+", at)
+        or text:match("^<<", at)
+        or text:match("^>>", at)
+        or text:match("^[<>=~+%-]=", at)
+        or text:sub(at, at)
+    c.token = {text = word as string, at = at}
+    c.next = at + #c.token.text
+
+    return old
+end
+
+export function take(c: Cursor, text: string): boolean
+    if c.token.text ~= text then
+        return false
+    end
+    advance(c)
+
+    return true
+end
+
+export function expect(c: Cursor, text: string): nil
+    if not take(c, text) then
+        reject(c.source, c.token.at, "expected '" .. text .. "', got '" .. c.token.text .. "'")
+    end
+end
+
+-- A nil return means that no result pair begins at the cursor.
+export function resultPair(c: Cursor): boolean?
+    if not take(c, "(") then
+        return nil
+    end
+    expect(c, "i64")
+    local optional = take(c, "?")
+    expect(c, ",")
+    expect(c, "i64")
+    expect(c, ")")
+
+    return optional
+end
+
+const RESERVED = " and break do else elseif end false for function goto if in local nil not or repeat return then true until while export const global continue "
+
+export function name(c: Cursor): Token
+    local t = c.token
+    if not t.text:match("^[%a_]") or RESERVED:find(" " .. t.text .. " ", 1, true) then
+        reject(c.source, t.at, "expected an identifier")
+    end
+
+    return advance(c)
+end
+
+export function arrayType(c: Cursor): boolean
+    expect(c, "Array")
+    expect(c, "<")
+    local bytes = take(c, "u8")
+    if not bytes then
+        expect(c, "i64")
+    end
+    expect(c, ">")
+
+    return bytes
+end
+
+export function readImports(c: Cursor, known: {[string]: boolean}): {Import}
+    local imports: {Import} = {}
+    advance(c)
+    while take(c, "import") do
+        local alias = name(c)
+        local path = alias.text
+        while take(c, ".") do
+            alias = name(c)
+            path ..= "." .. alias.text
+        end
+        if known[alias.text] then
+            reject(c.source, alias.at, "duplicate import name " .. alias.text)
+        end
+        known[alias.text] = true
+        imports[#imports + 1] = {path = path, alias = alias}
+    end
+
+    return imports
+end
+
+local function scalarOperand(c: Cursor): Token
+    local t = c.token
+    if take(c, "#") then
+        local key = name(c).text
+        if take(c, ".") then
+            key ..= "." .. name(c).text
+        end
+        return {text = "#" .. key, at = t.at}
+    end
+    local negative = take(c, "-")
+    if c.token.text:match("^%d") then
+        local digits = advance(c).text
+        local value = (negative and "-" or "") .. digits
+        if digits:match("^0[xX]") then
+            local n = literals.integer(value)
+            if n == nil then
+                reject(c.source, t.at, "invalid hexadecimal integer or outside signed 64-bit range")
+            end
+            value = tostring(n)
+        end
+        return {text = value, at = t.at}
+    elseif negative then
+        reject(c.source, c.token.at, "expected an integer")
+    end
+
+    return name(c)
+end
+
+local function indexOperand(c: Cursor): IndexOperand
+    local index = scalarOperand(c)
+    if index.text:match("^[%a_]") and take(c, ".") then
+        index.text ..= "." .. name(c).text
+    end
+    local sign, digits = index.text:match("^(%-?)(%d+)$")
+    if sign and digits then
+        local value = digits:gsub("^0+", "")
+        index.text = value == "" and "0" or sign .. value
+    end
+
+    return {text = index.text, at = index.at}
+end
+
+local function access(c: Cursor, first: Token): Token
+    if not first.text:match("^[%a_]") then
+        return first
+    end
+    if take(c, ".") then
+        return {text = first.text .. "." .. name(c).text, at = first.at}
+    end
+    if c.token.text == "[" then
+        local bracket = advance(c)
+        local left = indexOperand(c)
+        local index: Index = {left = left}
+        local display = left.text
+        if c.token.text == "+" or c.token.text == "-" then
+            local op = advance(c)
+            local right = indexOperand(c)
+            index.op, index.operatorAt, index.right = op.text, op.at, right
+            display ..= op.text .. right.text
+        end
+        expect(c, "]")
+
+        return {text = first.text .. "[" .. display .. "]", at = first.at, bracket = bracket.at, index = index}
+    end
+
+    return first
+end
+
+export function takeNarrowing(c: Cursor): Token?
+    if c.token.text ~= "u8" then
+        return nil
+    end
+    local peek: Cursor = {source = c.source, next = c.next, token = c.token}
+    local keyword = advance(peek)
+    if not take(peek, "(") then
+        return nil
+    end
+    c.next, c.token = peek.next, peek.token
+
+    return keyword
+end
+
+export function operand(c: Cursor): Token
+    local first = scalarOperand(c)
+    if first.text == "u8" and c.token.text == "(" then
+        reject(c.source, first.at, "u8 conversion requires a byte array element")
+    end
+    if first.text ~= "i64" or not take(c, "(") then
+        return access(c, first)
+    end
+    local root = name(c)
+    local item = access(c, root)
+    if not item.index then
+        reject(c.source, root.at, "expected an indexed byte")
+    end
+    expect(c, ")")
+    item.widenByte = true
+
+    return item
+end
+
+-- A leading tree of returns still takes the decision path. An assignment
+-- or loop in the first arm requires a join and the structured path.
+export function startsDecision(c: Cursor, orders: {[string]: boolean}): boolean
+    local peek: Cursor = {source = c.source, next = c.next, token = c.token, byteSpan = c.byteSpan}
+    while take(peek, "if") do
+        operand(peek)
+        if not orders[peek.token.text] then
+            return false
+        end
+        advance(peek)
+        operand(peek)
+        expect(peek, "then")
+    end
+
+    return peek.token.text == "return"
+end
+
+-- The string leaf has one runtime operand. Put it on the left before
+-- binding the literal or constant on the other side.
+export function textComparison(c: Cursor, item: Statement, parameter: string): nil
+    if item.op ~= "==" and item.op ~= "~=" then
+        reject(c.source, item.left.at, "expected string equality or inequality")
+    end
+    if item.right.text == parameter then
+        item.left, item.right = item.right, item.left
+    end
+    if item.left.text ~= parameter then
+        reject(c.source, item.left.at, "expected the string parameter " .. parameter)
+    end
+    local other = item.right
+    if other.literal == nil
+        and (other.index or not other.text:match("^[%a_]") or other.text:match("^[^.]+") == parameter)
+    then
+        reject(c.source, other.at, "expected a string literal or constant")
+    end
+end
+
+export function scanGuard(c: Cursor, key: string): integer
+    expect(c, "if")
+    expect(c, key)
+    expect(c, "==")
+    expect(c, "nil")
+    expect(c, "then")
+    local at = c.token.at
+    expect(c, "return")
+
+    return at
+end
+
+local function root(text: string): string?
+    return text:match("^#?([%a_][%w_]*)")
+end
+
+export function references(t: Token, key: string): boolean
+    local index = t.index
+    local right = index and index.right
+    return root(t.text) == key
+        or index ~= nil and root(index.left.text) == key
+        or right ~= nil and root(right.text) == key
+end

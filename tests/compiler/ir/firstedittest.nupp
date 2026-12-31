@@ -1,11 +1,22 @@
 -- The existing reader is an independent wire oracle only. No production
 -- compiler.edit module loads it or asks it to compile a rejected program.
+import tests.compiler.ir.predicatecases
+import tests.compiler.ir.layoutcases
+import tests.compiler.ir.literalcases
+import tests.compiler.ir.rowlayouts
+import tests.compiler.ir.textcases
+import tests.compiler.ir.stringabi
+import tests.compiler.ir.optionalcases
 import tests.compiler.ir.borrowcases
+import tests.compiler.ir.localedits
 import tests.compiler.ir.spanbinding
 import tests.compiler.ir.fieldcases
 import tests.compiler.ir.bitops
 import tests.compiler.ir.moduleedits
 import tests.compiler.ir.sourceloops
+import tests.compiler.ir.unpackcases
+import tests.compiler.ir.bytearrays
+import tests.compiler.ir.byteparameters
 import tests.compiler.ir.boundstestcases
 import tests.compiler.ir.growthcases
 import tests.compiler.ir.growthproofs
@@ -24,6 +35,7 @@ import compiler.edit.decisions
 import compiler.edit.encoding
 import compiler.edit.egraph
 import compiler.edit.expressions
+import compiler.edit.arithmetic
 import compiler.edit.flow
 import compiler.edit.frame
 import compiler.edit.image
@@ -327,7 +339,7 @@ function M.internsCleanupAfterForwardingFields(): nil
             assert(head == collision.heads[i])
             local row = plan.data[assert(plan.exits[i])]
             local status = op.kind == flow.YIELD and task.CANCELLED or task.OVERFLOW
-            assert(row == string.char(status, 2, op.kind == flow.ADD and 1 or 0))
+            assert(row == string.char(status, 2, op.kind == arithmetic.ADD and 1 or 0))
         end
     end
     assert(#heads == 4 and heads[2] == heads[3] and heads[2] == heads[4])
@@ -367,7 +379,7 @@ function M.promotionKeepsPreviousLoadsAndExplicitEnds(): nil
     assert(live[0] and live[1])
     assert(plan.data[assert(plan.exits[0])] == string.char(task.WAITING, 1, 0))
     for i, op in ipairs(b.operations) do
-        if op.kind == flow.YIELD or op.kind == flow.SUB then
+        if op.kind == flow.YIELD or op.kind == arithmetic.SUB then
             local row = plan.data[assert(plan.exits[i])]
             assert(row == string.char(op.kind == flow.YIELD and task.CANCELLED or task.OVERFLOW, 2, 0))
         end
@@ -378,6 +390,35 @@ function M.promotionKeepsPreviousLoadsAndExplicitEnds(): nil
         return a[0] + x end]]).f
     )
     assert(frame.selectFrame("arm64", tiny, true).code == frame.promoted("arm64", tiny, false, false).code)
+end
+
+function M.weakFrameObjects(): nil
+    local body = assert(checked(link.read("bench/first-edit/owned.nupp")).sum)
+    local first, second = task.start(body, 11, 3), task.start(body, 11, 3)
+    task.step(first, false)
+    task.step(second, false)
+    local id = assert(next(first.objects))
+    local weak = task.observe(first, id)
+    assert(task.readWeak(first, weak, 0) == assert(first.objects[id])[1])
+    assert(task.readWeak(second, weak, 0) == nil)
+    task.destroy(first)
+    task.destroy(first)
+    assert(first.status == task.CANCELLED and first.drops == 2 and task.readWeak(first, weak, 0) == nil)
+    local other = task.observe(second, id)
+    task.step(second, false)
+    assert(task.readWeak(second, other, 0) == nil)
+    task.destroy(second)
+    assert(second.drops == 2 and second.status == task.DONE)
+    local unopened = task.start(body, 11, 3)
+    task.destroy(unopened)
+    assert(unopened.drops == 0 and not pcall(task.step, unopened, false))
+end
+
+function M.digestMatchesPortable(): nil
+    for _, length in ipairs({0, 1, 55, 56, 64, 4096, 16384}) do
+        local data = string.rep("a\0c", length // 3) .. string.rep("x", length % 3)
+        assert(binary.digest(data) == bytes.digest("sha256"):compute(data))
+    end
 end
 
 function M.ownedValuesEndOnEveryExit(): nil
@@ -617,13 +658,13 @@ end
 function M.equalitySaturationRebuildsParentClasses(): nil
     local g = egraph.new({left = 8192}, true)
     local x, y = egraph.input(g, 0), egraph.input(g, 1)
-    local twice = egraph.apply(g, flow.MUL, x, egraph.literal(g, 2))
-    local sum = egraph.apply(g, flow.ADD, x, x)
-    local left = egraph.apply(g, flow.ADD, twice, y)
-    local right = egraph.apply(g, flow.ADD, sum, y)
-    local reverse = egraph.apply(g, flow.ADD, y, sum)
-    local other = egraph.apply(g, flow.SUB, x, y)
-    local opposite = egraph.apply(g, flow.SUB, y, x)
+    local twice = egraph.apply(g, arithmetic.MUL, x, egraph.literal(g, 2))
+    local sum = egraph.apply(g, arithmetic.ADD, x, x)
+    local left = egraph.apply(g, arithmetic.ADD, twice, y)
+    local right = egraph.apply(g, arithmetic.ADD, sum, y)
+    local reverse = egraph.apply(g, arithmetic.ADD, y, sum)
+    local other = egraph.apply(g, arithmetic.SUB, x, y)
+    local opposite = egraph.apply(g, arithmetic.SUB, y, x)
     assert(egraph.root(g, twice) ~= egraph.root(g, sum))
     assert(left ~= right and right ~= reverse)
     egraph.saturate(g)
@@ -631,7 +672,7 @@ function M.equalitySaturationRebuildsParentClasses(): nil
     assert(egraph.root(g, left) == egraph.root(g, right))
     assert(egraph.root(g, left) == egraph.root(g, reverse))
     assert(egraph.root(g, other) ~= egraph.root(g, opposite))
-    assert(g.nodes[twice].kind == flow.MUL and g.nodes[sum].kind == flow.ADD)
+    assert(g.nodes[twice].kind == arithmetic.MUL and g.nodes[sum].kind == arithmetic.ADD)
 end
 
 local function equivalent(b: rows.Body, reduced: rows.Body, x: integer, y: integer, cancel: boolean): integer
@@ -658,7 +699,7 @@ function M.extractCheapValuesWithoutDroppingOverflow(): nil
     local b = assert(checked(text).difference)
     local reduced = expressions.reduce(b, false, 8192)
     assert(#reduced.operations == 4 and #b.operations == 7)
-    assert(reduced.operations[1].kind == flow.ADD and reduced.operations[2].kind == flow.ADD)
+    assert(reduced.operations[1].kind == arithmetic.ADD and reduced.operations[2].kind == arithmetic.ADD)
     assert(reduced.operations[3].kind == ir.CONSTANT and reduced.numbers[3] == 0)
     assert(expressions.reduce(b, false, 0) == b)
     local collision = expressions.reduce(b, true, 8192)
@@ -735,7 +776,7 @@ function M.overflowReportsTheOriginalOperatorAfterAnEdit(): nil
         "bench/first-edit/values.nupp"
     ) .. "\nexport function run(x: i64, y: i64): i64 return difference(x, y) end"
     local reduced = expressions.reduce(assert(checked(text).difference), false, 8192)
-    assert(reduced.operations[1].kind == flow.ADD and reduced.names[1] == "*")
+    assert(reduced.operations[1].kind == arithmetic.ADD and reduced.names[1] == "*")
     local t = task.start(reduced, math.maxinteger, 0)
     task.step(t, false)
     assert(t.status == task.OVERFLOW)
@@ -755,7 +796,7 @@ end
 -- Independent signed four-bit machine. nil means the first overflowing
 -- instruction terminated the computation, even when its result is dead.
 local function four(kind: integer, a: integer, b: integer): integer?
-    local value = kind == flow.ADD and a + b or (kind == flow.SUB and a - b or a * b)
+    local value = kind == arithmetic.ADD and a + b or (kind == arithmetic.SUB and a - b or a * b)
     if value >= -8 and value <= 7 then
         return value
     end
@@ -814,7 +855,7 @@ function M.fourBitRewriteDomains(): nil
             end
         end
     end
-    for _, kind in ipairs({flow.ADD, flow.SUB, flow.MUL}) do
+    for _, kind in ipairs({arithmetic.ADD, arithmetic.SUB, arithmetic.MUL}) do
         for x = -8, 7 do
             for y = -8, 7 do
                 local g = egraph.new({left = 8192}, false)
@@ -1024,19 +1065,72 @@ M.boundsDependencies = boundstestcases.dependencies
 M.literalBoundsProofs = literalbounds.certificates
 M.literalBoundsCleanup = literalbounds.cleanup
 M.sourceLoopValues = sourceloops.values
+M.sourceLoopMultiply = sourceloops.multiply
+M.sourceByteSpan = sourceloops.byteSpan
 M.sourceLoopJoins = sourceloops.joins
 M.sourceLoopReuse = sourceloops.reuse
 
 M.boundedIdentities = moduleedits.boundedIdentities
+M.constantBindings = moduleedits.constantBindings
 M.moduleReuse = moduleedits.reuseAndEviction
 M.transactionalRebinding = moduleedits.transactionalRebinding
+M.editEquivalence = localedits.editEquivalence
+M.selectionBatches = localedits.selectionBatches
+M.singleBuffer = localedits.singleBuffer
+M.proofSnapshot = localedits.proofSnapshot
+M.shiftedFailure = localedits.shiftedFailure
+M.transactionAndFallback = localedits.transactionAndFallback
 M.inferredInstances = spanbinding.inferredInstances
 M.resumeSlots = borrowcases.resumeSlots
 M.borrowProofs = borrowcases.borrowProofs
 M.noRaiseBorrow = borrowcases.noRaiseBorrow
+M.operatorMap = predicatecases.operatorMap
+M.compiledPredicates = predicatecases.predicates
+M.sharedPredicates = predicatecases.sharing
+M.predicateRejections = predicatecases.rejections
+M.utf8Validation = textcases.validation
+M.stringLiterals = textcases.scan
+M.stringConstants = textcases.bindings
+M.constantArithmetic = literalcases.arithmetic
+M.integerLiterals = literalcases.conversion
+M.byteCapture = literalcases.byteCapture
+M.literalInputs = literalcases.nativeInputs
+M.byteOffsets = literalcases.byteOffsets
+M.hexBytePairs = literalcases.hexBytePairs
+M.scanGuards = literalcases.scanGuards
+M.unicodePairs = literalcases.unicodePairs
+M.resultPairs = literalcases.resultPairs
+M.scalarPairs = literalcases.scalarPairs
+M.utf8Packing = literalcases.utf8Packing
+M.importedPairs = unpackcases.importedPair
+M.localBytes = bytearrays.localBytes
+M.byteTypes = bytearrays.byteTypes
+M.borrowedBytes = byteparameters.borrowedBytes
+M.byteWidthEdits = bytearrays.widthEdits
+M.byteLengthAcrossCall = bytearrays.lengthAcrossCall
+M.hexadecimalSource = literalcases.moduleResolution
+M.realRowLayouts = rowlayouts.realRowLayouts
+M.optionalMapLookup = optionalcases.mapLookup
+M.optionalDecisions = optionalcases.decisions
+M.optionalDependencies = optionalcases.dependencies
+M.stringResults = stringabi.results
+M.stringResultDependencies = stringabi.resultDependencies
+M.stringEscapes = stringabi.simpleEscapes
+M.stringDependencies = stringabi.dependencies
+M.stringDecisions = stringabi.comparisons
+M.stringRefusals = stringabi.rejections
+M.structArguments = layoutcases.structArguments
+M.recordArguments = layoutcases.recordArguments
+M.recordArgumentEdits = layoutcases.recordArgumentEdits
+M.layoutAliases = layoutcases.aliases
+M.layoutEdits = layoutcases.edits
+M.layoutResolution = layoutcases.resolution
+M.layoutInvalidation = layoutcases.invalidation
+M.layoutDiagnostics = layoutcases.diagnostics
 M.registerPairs = fieldcases.registerPairs
 M.scalarBits = bitops.scalarValues
 M.shiftChecks = bitops.invalidShiftsAndMetadata
 M.bitSelection = bitops.nativeSelection
+M.wideScalarInputs = bitops.wideInputs
 
 return M

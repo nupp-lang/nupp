@@ -1,0 +1,319 @@
+-- Resolve nominal field types after imports are bound. Offsets count
+-- logical words from zero. A record's words describe its payload.
+import compiler.edit.binary
+import compiler.edit.typesyntax
+import compiler.edit.tokens
+
+-- Compound aliases carry nominal dependencies across the import
+-- boundary, even when the underlying declaration is private.
+local type Reference = {
+    name: string,
+    kind: string,
+    key: string,
+    words: integer
+}
+
+export type Layout = {
+    references: {Reference}?,
+    generic: boolean?,
+    name: string,
+    kind: string,
+    key: string,
+    fields: {string},
+    types: {string},
+    offsets: {integer},
+    words: integer
+}
+export type Scope = {[string]: Layout}
+
+local type Field = {
+    name: string,
+    references: {Reference},
+    inline: Reference?,
+    words: integer
+}
+local type Definition = {
+    raw: typesyntax.Layout,
+    layout: Layout,
+    members: {Field},
+    signature: string
+}
+local type Definitions = {[string]: Definition}
+
+export function equal(a: Scope, b: Scope): boolean
+    for name, layout in pairs(a) do
+        local other = b[name]
+        if not other or layout.key ~= other.key then
+            return false
+        end
+    end
+    for name in pairs(b) do
+        if not a[name] then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- The parser has checked delimiters and arity. Qualify every leaf,
+-- including those behind references, even though only an outer struct
+-- contributes its payload to the containing layout.
+local function field(text: string, at: integer, raw: string, names: Scope): Field
+    local result: Field = {name = "", references = {}, words = 1}
+    local size: integer = #raw
+    result.name = raw:gsub("([%a_][%w_.]*)()", function(word: string, after: integer): string
+        if word == "i64"
+            or word == "boolean"
+            or word == "string"
+            or word == "Array"
+            or word == "Map"
+            or word == "function"
+            or word == "nil"
+            or word == "bytes"
+        then
+            return word
+        end
+        local target = names[word]
+        if not target then
+            tokens.reject(text, at, "unknown type " .. word)
+        end
+        if target.generic then
+            tokens.reject(text, at, "expected type arguments for " .. word)
+        end
+        -- A short chain of Map<T,T> aliases can grow exponentially.
+        size += #target.name - #word
+        if size > 65536 then
+            tokens.reject(text, at, "expanded field type too large")
+        end
+        local dependencies = target.references
+        if dependencies then
+            for _, ref in ipairs(dependencies) do
+                result.references[#result.references + 1] = ref
+            end
+        else
+            result.references[#result.references + 1] = target
+        end
+
+        -- Parentheses distinguish an optional callback alias from a
+        -- callback returning an optional, also inside collections.
+        if target.name:sub(1, 9) == "function(" and raw:sub(after, after) == "?" then
+            return "(" .. target.name .. ")"
+        end
+
+        return target.name
+    end)
+    -- An optional alias used as T? still has just one nil alternative.
+    result.name = result.name:gsub("%?%?", "?")
+    local first = result.references[1]
+    if first and first.kind == "struct" and (result.name == first.name or result.name == first.name .. "?") then
+        result.inline = first
+        result.words = result.name == first.name and 0 or 1
+    elseif result.name == "i64?" then
+        -- References have a null handle and a boolean has a third bit
+        -- pattern, while every i64 bit pattern represents a value.
+        result.words = 2
+    end
+
+    return result
+end
+
+-- Resolve aliases before binding nominal fields. Only another alias
+-- delays expansion. A nominal name ends the chain, even on a cycle
+-- through a record reference or a collection.
+local function expand(text: string, names: Scope, aliases: {typesyntax.Layout}): {Layout}
+    local users: {[string]: {typesyntax.Layout}} = {}
+    local waiting: {[string]: integer} = {}
+    local ready: {typesyntax.Layout} = {}
+    local compounds: {Layout} = {}
+    for _, raw in ipairs(aliases) do
+        users[raw.name.text] = {}
+    end
+    for _, raw in ipairs(aliases) do
+        local count: integer = 0
+        local target = assert(raw.alias)
+        for word in target:gmatch("[%a_][%w_.]*") do
+            local dependents = users[word]
+            if dependents then
+                dependents[#dependents + 1] = raw
+                count += 1
+            end
+        end
+        waiting[raw.name.text] = count
+        if count == 0 then
+            ready[#ready + 1] = raw
+        end
+    end
+    while #ready > 0 do
+        local raw = ready[#ready]
+        table.remove(ready)
+        local name, target = raw.name.text, assert(raw.alias)
+        local direct = names[target]
+        if direct and not direct.generic then
+            names[name] = direct
+        else
+            local member = field(text, raw.positions[1], target, names)
+            local layout: Layout = {
+                name = member.name,
+                kind = "alias",
+                key = "",
+                fields = {},
+                types = {},
+                offsets = {},
+                references = member.references,
+                words = member.words
+            }
+            names[name] = layout
+            compounds[#compounds + 1] = layout
+        end
+        for _, user in ipairs(assert(users[name])) do
+            local key = user.name.text
+            local count = assert(waiting[key]) - 1
+            waiting[key] = count
+            if count == 0 then
+                ready[#ready + 1] = user
+            end
+        end
+    end
+    for _, raw in ipairs(aliases) do
+        if not names[raw.name.text] then
+            tokens.reject(text, raw.positions[1], "cyclic type alias " .. raw.name.text)
+        end
+    end
+
+    return compounds
+end
+
+local function bind(text: string, names: Scope, definitions: Definitions, declarations: {typesyntax.Layout}): nil
+    local shared: {[string]: Field} = {}
+    for _, raw in ipairs(declarations) do
+        local layout = assert(names[raw.name.text])
+        local definition = assert(definitions[layout.name])
+        local parts: {string} = {layout.name, layout.kind, raw.generic and "<i64>" or ""}
+        for i, declared in ipairs(raw.types) do
+            local name = declared == raw.generic and "i64" or declared
+            local member = shared[name]
+            if not member then
+                member = field(text, raw.positions[i], name, names)
+                shared[name] = member
+            end
+            definition.members[i] = member
+            layout.types[i] = member.name
+            parts[#parts + 1] = raw.fields[i] .. ":" .. member.name
+        end
+        definition.signature = table.concat(parts, "|")
+    end
+end
+
+-- Traverse only inline edges. Keep the work stack explicit so long
+-- forward chains and cyclic input never consume the host call stack.
+local function measure(text: string, root: Definition, definitions: Definitions): nil
+    local stack: {Definition} = {root}
+    local active: {[string]: boolean} = {[root.layout.name] = true}
+    while #stack > 0 do
+        local current = stack[#stack]
+        local layout = current.layout
+        local i = #layout.offsets + 1
+        local member = current.members[i]
+        if not member then
+            active[layout.name] = nil
+            table.remove(stack)
+            continue
+        end
+        local nested = member.inline
+        local dependency = nested and definitions[nested.name]
+        if dependency and #dependency.layout.offsets < #dependency.layout.fields then
+            if active[dependency.layout.name] then
+                tokens.reject(text, current.raw.positions[i], "recursive inline struct " .. dependency.layout.name)
+            end
+            active[dependency.layout.name] = true
+            stack[#stack + 1] = dependency
+            continue
+        end
+        local width = member.words + (nested and nested.words or 0)
+        if width > math.maxinteger // 8 - layout.words then
+            tokens.reject(text, current.raw.positions[i], "layout too large for " .. layout.name)
+        end
+        layout.offsets[i] = layout.words
+        layout.words += width
+    end
+end
+
+-- Visit each reachable declaration once in field order, including
+-- reference cycles. Imported keys already cover their private dependencies.
+local function identity(root: Layout, definitions: Definitions): string
+    local queue: {Reference} = {root}
+    local seen: {[string]: boolean} = {[root.name] = true}
+    local parts: {string} = {}
+    local i: integer = 1
+    while i <= #queue do
+        local layout = queue[i]
+        local definition = definitions[layout.name]
+        if definition then
+            parts[i] = definition.signature
+            for _, member in ipairs(definition.members) do
+                for _, target in ipairs(member.references) do
+                    if not seen[target.name] then
+                        seen[target.name] = true
+                        queue[#queue + 1] = target
+                    end
+                end
+            end
+        else
+            parts[i] = "@" .. layout.key
+        end
+        i += 1
+    end
+
+    return binary.digest(table.concat(parts, ";"))
+end
+
+export function resolve(path: string, text: string, declarations: {typesyntax.Layout}, names: Scope, public: Scope): nil
+    if #declarations == 0 then
+        return
+    end
+    local definitions: Definitions = {}
+    local aliases: {typesyntax.Layout}, nominal: {typesyntax.Layout} = {}, {}
+    for _, raw in ipairs(declarations) do
+        if raw.alias then
+            aliases[#aliases + 1] = raw
+            continue
+        end
+        nominal[#nominal + 1] = raw
+        local name = raw.name.text
+        local layout: Layout = {
+            name = path .. "." .. name,
+            kind = raw.kind,
+            generic = raw.generic ~= nil,
+            fields = raw.fields,
+            types = {},
+            offsets = {},
+            words = 0,
+            key = ""
+        }
+        names[name] = layout
+        definitions[layout.name] = {layout = layout, raw = raw, members = {}, signature = ""}
+    end
+    local compounds = expand(text, names, aliases)
+    bind(text, names, definitions, nominal)
+    for _, raw in ipairs(nominal) do
+        local layout = assert(names[raw.name.text])
+        measure(text, assert(definitions[layout.name]), definitions)
+        layout.key = identity(layout, definitions)
+    end
+    for _, layout in ipairs(compounds) do
+        local parts = {"alias", layout.name}
+        for _, ref in ipairs(assert(layout.references)) do
+            parts[#parts + 1] = ref.key
+            if ref.kind == "struct" and layout.name == ref.name .. "?" then
+                layout.words += ref.words
+            end
+        end
+        layout.key = binary.digest(table.concat(parts, ";"))
+    end
+    for _, raw in ipairs(declarations) do
+        if raw.public then
+            public[raw.name.text] = assert(names[raw.name.text])
+        end
+    end
+end

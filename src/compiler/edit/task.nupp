@@ -1,17 +1,26 @@
 -- A task owns a single caller-allocated frame. Only one suspension point
 -- is admitted, so the saved state uniquely identifies the continuation.
 import compiler.edit.rows
+import compiler.edit.arithmetic
 import compiler.edit.flow
 
-export const INITIAL = 0
-export const WAITING = 1
-export const DONE = 2
-export const OVERFLOW = 3
-export const CANCELLED = 4
-export const BOUNDS = 5
-export const ASSERTION = 6
-export const ALLOCATION = 7
+export const INITIAL: integer = 0
+export const WAITING: integer = 1
+export const DONE: integer = 2
+export const OVERFLOW: integer = 3
+export const CANCELLED: integer = 4
+export const BOUNDS: integer = 5
+export const ASSERTION: integer = 6
+export const ALLOCATION: integer = 7
+-- A weak handle contains only an identity token and a frame-local ID.
+-- It cannot keep the task, the frame or its fields alive.
+local type Identity = {closed: boolean}
+export type Weak = {
+    owner: Identity,
+    id: integer
+}
 export type Task = {
+    lifetime: Identity,
     body: rows.Body,
     status: integer,
     site: integer,
@@ -26,6 +35,7 @@ export type Task = {
 export function start(b: rows.Body, x: integer, y: integer): Task
     flow.verify(b)
     return {
+        lifetime = {closed = false},
         body = b,
         status = INITIAL,
         site = 0,
@@ -36,6 +46,22 @@ export function start(b: rows.Body, x: integer, y: integer): Task
         values = {x, y},
         objects = {}
     }
+end
+
+-- The verifier gives every allocation a unique result ID. An ID is
+-- never recycled in this straight-line frame, even after a release.
+export function observe(t: Task, id: integer): Weak
+    assert(not t.lifetime.closed and t.objects[id], "expected a live task object")
+    return {owner = t.lifetime, id = id}
+end
+
+export function readWeak(t: Task, ref: Weak, field: integer): integer?
+    if ref.owner ~= t.lifetime or ref.owner.closed then
+        return nil
+    end
+    local fields = t.objects[ref.id]
+
+    return fields and fields[field + 1] or nil
 end
 
 local function drop(t: Task, id: integer): nil
@@ -57,12 +83,12 @@ end
 
 export function compute(kind: integer, a: integer, b: integer): integer?
     local low, high = math.mininteger, math.maxinteger
-    if kind == flow.ADD then
+    if kind == arithmetic.ADD then
         if b > 0 and a > high - b or b < 0 and a < low - b then
             return nil
         end
         return a + b
-    elseif kind == flow.SUB then
+    elseif kind == arithmetic.SUB then
         if b > 0 and a < low + b or b < 0 and a > high + b then
             return nil
         end
@@ -92,7 +118,7 @@ export function step(t: Task, cancel: boolean): nil
         local k, x, y, out = op.kind, op.x, op.y, op.result + 1
         if k == 1 then
             values[out] = b.numbers[i]
-        elseif k >= flow.ADD and k <= flow.MUL then
+        elseif k >= arithmetic.ADD and k <= arithmetic.MUL then
             local value = compute(k, values[x + 1], values[y + 1])
             if value == nil then
                 t.site = flow.site(b, i)
@@ -128,4 +154,20 @@ export function step(t: Task, cancel: boolean): nil
             assert(k == flow.SEAL)
         end
     end
+end
+
+-- Dropping a suspended task runs the same cleanup as cancellation.
+-- Closing a completed or previously destroyed frame is idempotent.
+export function destroy(t: Task): nil
+    if t.lifetime.closed then
+        return
+    end
+    if t.status == WAITING then
+        step(t, true)
+    elseif t.status == INITIAL then
+        t.status = CANCELLED
+    end
+    assert(next(t.objects) == nil)
+    t.lifetime.closed = true
+    t.values = {}
 end

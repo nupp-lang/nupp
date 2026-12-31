@@ -1,0 +1,16 @@
+-- Checked arithmetic operation IDs shared by lowering and execution.
+export const ADD: integer = 7
+export const SUB: integer = 8
+export const MUL: integer = 9
+
+export function classify(op: string): integer?
+    if op == "+" then
+        return ADD
+    elseif op == "-" then
+        return SUB
+    elseif op == "*" then
+        return MUL
+    end
+
+    return nil
+end

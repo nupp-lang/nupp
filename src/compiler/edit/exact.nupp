@@ -1,0 +1,102 @@
+-- Exact fallback for constant expressions. The binding table holds
+-- canonical signed decimal strings. Work on little-endian digits only
+-- when an operand or intermediate escapes the checked i64 fast path.
+import compiler.edit.tokens
+
+const LIMIT = 256
+const ZERO = 48
+
+local function check(text: string, at: integer, size: integer): nil
+    if size > LIMIT then
+        tokens.reject(text, at, "constant exceeds 256 decimal digits")
+    end
+end
+
+local function format(text: string, at: integer, digits: {integer}, negative: boolean): string
+    local size = #digits
+    while size > 0 and digits[size] == 0 do
+        size -= 1
+    end
+    if size == 0 then
+        return "0"
+    end
+    check(text, at, size)
+    local parts: {string} = {}
+    for i = size, 1, -1 do
+        parts[#parts + 1] = string.char(ZERO + digits[i])
+    end
+
+    return (negative and "-" or "") .. table.concat(parts)
+end
+
+export function decimal(text: string, token: tokens.Token): string
+    local negative = token.text:sub(1, 1) == "-"
+    local value = token.text:gsub("^%-?0*", "")
+    check(text, token.at, #value)
+
+    return value == "" and "0" or (negative and "-" or "") .. value
+end
+
+export function hex(text: string, token: tokens.Token): string
+    local raw = token.text:sub(3):upper()
+    if not raw:match("^%x+$") then
+        tokens.reject(text, token.at, "invalid hexadecimal integer")
+    end
+    local digits: {integer} = {}
+    for i = 1, #raw do
+        local byte = raw:byte(i)
+        local carry: integer = byte <= 57 and byte - ZERO or byte - 55
+        for j = 1, #digits do
+            local n = digits[j] * 16 + carry
+            digits[j], carry = n % 10, n // 10
+        end
+        while carry > 0 do
+            digits[#digits + 1], carry = carry % 10, carry // 10
+        end
+        check(text, token.at, #digits)
+    end
+
+    return format(text, token.at, digits, false)
+end
+
+local function digit(value: string, i: integer): integer
+    return i > #value and 0 or value:byte(#value - i + 1) - ZERO
+end
+
+export function compute(text: string, op: tokens.Token, left: string, right: string): string
+    local a, b = left:gsub("^%-", ""), right:gsub("^%-", "")
+    local negative = left ~= a
+    local other = (right ~= b) ~= (op.text == "-")
+    local digits: {integer} = {}
+    if op.text == "*" then
+        -- At most 256 products of two decimal digits meet in one column.
+        for i = 1, #a do
+            local x = digit(a, i)
+            for j = 1, #b do
+                local k = i + j - 1
+                digits[k] = (digits[k] or 0) + x * digit(b, j)
+            end
+        end
+        negative = negative ~= other
+    else
+        if #a < #b or #a == #b and a < b then
+            a, b = b, a
+            negative, other = other, negative
+        end
+        local sign = negative == other and 1 or -1
+        for i = 1, #a do
+            digits[i] = digit(a, i) + sign * digit(b, i)
+        end
+    end
+    -- The greater magnitude comes first, so a borrow always clears.
+    local carry: integer = 0
+    for i = 1, #digits do
+        local n = digits[i] + carry
+        digits[i], carry = n % 10, n // 10
+    end
+    if carry > 0 then
+        digits[#digits + 1] = carry
+    end
+
+    return format(text, op.at, digits, negative)
+end

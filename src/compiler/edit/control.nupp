@@ -2,15 +2,23 @@
 -- Suspendable transfers are explicit on a jump. A child takes a single
 -- bound argument and replaces that parameter with its result on success.
 import compiler.edit.bitwise
+import compiler.edit.arithmetic
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.refinement
 import compiler.edit.rows
 import compiler.edit.task
 
-export const JUMP = 126
+-- One signed mask for definitions and liveness, plus a spare stack slot
+-- for parallel copies below the allocator's first register location.
+export const VALUES: integer = 62
+export const JUMP: integer = 126
 -- A read-only, length-only span has a distinct ABI from a unary scalar.
-export const SPAN = -1
+export const SPAN: integer = -1
+-- A unary scalar call that writes a second i64 into the frame.
+export const PAIR: integer = -2
+export const BYTE_CALL: integer = -3
+export const SCAN: integer = -4
 export const BORROW_SITE: integer = 0x100000000
 export type Wait = {
     point: integer,
@@ -20,6 +28,12 @@ export type Wait = {
     field: integer
 }
 export type Graph = {
+    byteMask: integer?,
+    byteArrays: {[integer]: boolean}?,
+    byteSpan: boolean?,
+    recordWidths: {[integer]: integer}?,
+    optionalResult: boolean?,
+    pairResult: boolean?,
     span: boolean?,
     arrays: {integer}?,
     arrayParams: {[integer]: integer}?,
@@ -70,13 +84,35 @@ local function requireReachable(b: rows.Body): nil
     end
 end
 
+-- Scalar pairs have two result words, no presence tag and no hidden
+-- input words or borrowed storage.
+export function scalarPair(g: Graph): boolean
+    return g.pairResult == true
+        and not g.byteSpan
+        and not g.optionalResult
+        and g.body.arity >= 1
+        and g.body.arity <= 2
+        and not g.span
+        and not g.arrays
+        and not g.arrayParams
+        and not g.recordWidths
+        and not g.waits
+end
+
 -- A use propagates backward on every predecessor until it meets its
 -- definition. With unique definitions and reachable blocks, a use that
 -- reaches entry unsatisfied witnesses a path bypassing its definition.
 export function verify(g: Graph, leaves: ir.Signatures): Facts
     local b = g.body
-    assert(b.framed and b.arity >= 1 and b.arity <= 2 and #g.parameters[1] == b.arity)
-    assert(#b.types <= 32 and #b.blocks >= 1 and #b.blocks <= 32 and #b.operations <= 128)
+    assert(b.framed and b.arity >= 1 and b.arity <= 4 and #g.parameters[1] == b.arity)
+    if g.pairResult then
+        assert(g.byteSpan and not g.waits or scalarPair(g), "expected a synchronous byte span or scalar pair")
+    end
+    if b.arity > 2 then
+        assert(not g.waits and not g.span and not g.recordWidths)
+        assert(g.byteSpan or not g.arrays and not g.optionalResult)
+    end
+    assert(#b.types <= VALUES and #b.blocks >= 1 and #b.blocks <= 62 and #b.operations <= 128)
     assert(#g.parameters == #b.blocks and #g.arguments == #b.edges)
     local incoming: {
         integer
@@ -91,7 +127,29 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     for owner, arg in pairs(paramsByOwner) do
         assert(owner >= 1 and owner <= #arrays and arrays[owner] == 0)
         assert(arg >= 1 and arg <= b.arity and not borrowed[arg - 1])
+        assert(not g.byteSpan or owner == 1)
         borrowed[arg - 1] = true
+    end
+    local byteArrays = g.byteArrays or {}
+    local byteMask: integer = 0
+    for owner, packed in pairs(byteArrays) do
+        assert(packed and arrays[owner] ~= nil)
+        local arg = paramsByOwner[owner]
+        if arg then
+            assert(not g.span and not g.byteSpan and arg <= 2)
+            byteMask = byteMask | (1 << (arg - 1))
+        end
+    end
+    assert(byteMask == (g.byteMask or 0), "byte array parameter mismatch")
+    local widths = g.recordWidths or {}
+    for arg, width in pairs(widths) do
+        assert(arg >= 1 and arg <= b.arity and width > 0 and width <= flow.MAX_FIELDS)
+        assert(not g.waits and not g.byteSpan and not g.span and next(paramsByOwner) == nil)
+    end
+    if g.byteSpan then
+        -- The span occupies the first two words. Any remaining arguments
+        -- are scalar i64 values, never additional descriptor pointers.
+        assert(b.arity >= 2 and paramsByOwner[1] == 1 and not g.span)
     end
     if g.span then
         assert(b.arity == 1 and #arrays == 1 and paramsByOwner[1] == 1)
@@ -107,6 +165,10 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     for i, block in ipairs(b.blocks) do
         local need: integer, made: integer, bound: integer = 0, 0, 0
 
+        -- Only the two explicit conversion guards in this block can
+        -- authorize a dynamic byte write. Track their exact SSA inputs.
+        local lower: integer, upper: integer = 0, 0
+
         local function use(v: integer, descriptor: boolean?): nil
             assert((borrowed[v] == true) == (descriptor == true), "array argument used as a scalar")
             assert(v >= 0 and v < #b.types and b.types[v + 1] == ir.I64)
@@ -120,7 +182,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
 
         for j, v in ipairs(g.parameters[i]) do
             assert(i ~= 1 or v == j - 1)
-            define(v, ir.I64)
+            define(v, i == 1 and widths[j] and ir.RECORD or ir.I64)
             bound = bound | (1 << v)
         end
         assert(block.first == cursor and block.count > 0)
@@ -139,13 +201,13 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     or k == flow.ASSERT
                     or k == ir.CONSTANT
                     or k == ir.RETURN
-                    or k == flow.ADD
-                    or k == flow.SUB
+                    or k >= arithmetic.ADD and k <= arithmetic.MUL
                     or bitwise.contains(k)
                 )
             end
             if k == flow.LIST
                 or k == flow.BORROW
+                or k == flow.BYTE_CALL
                 or k == flow.ARGARRAY
                 or k == flow.PUSH
                 or k == flow.INIT
@@ -157,7 +219,25 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             then
                 local owner = b.numbers[cursor]
                 local width = assert(arrays[owner])
-                produces = k == flow.LOAD or k == flow.LENGTH or k == flow.BORROW
+                if byteArrays[owner] and (k == flow.INIT or k == flow.STORE or k == flow.PUSH) then
+                    local value = k == flow.PUSH and op.x or op.y
+                    local constant = literals[value]
+                    assert(
+                        constant and constant >= 0 and constant < 256 or (lower & upper & (1 << value)) ~= 0,
+                        "byte write without checked conversion"
+                    )
+                end
+                if g.byteSpan and owner == 1 then
+                    if k == flow.LENGTH then
+                        assert(op.x == 1 and op.y == -1)
+                        use(op.x)
+                    else
+                        assert(k == flow.LOAD or k == flow.ARGARRAY or k == flow.BOUNDS)
+                    end
+                elseif k == flow.LENGTH then
+                    assert(op.x == -1 and op.y == -1)
+                end
+                produces = k == flow.LOAD or k == flow.LENGTH or k == flow.BORROW or k == flow.BYTE_CALL
                 if k == flow.LIST or k == flow.ARGARRAY then
                     if k == flow.ARGARRAY then
                         assert(paramsByOwner[owner] == op.x + 1 and op.y == -1)
@@ -177,8 +257,13 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     filled[owner] += 1
                 else
                     assert(filled[owner] == width, "array not initialized")
-                    if k == flow.BORROW then
-                        assert(op.x == -1 and op.y == -1 and leaves[b.names[cursor]] == SPAN)
+                    if k == flow.BYTE_CALL then
+                        assert(byteArrays[owner] and not g.waits and leaves[b.names[cursor]] == BYTE_CALL)
+                        assert(op.y == -1 and (paramsByOwner[owner] or growing[owner]))
+                        use(op.x)
+                        pushed[owner], calls = true, true
+                    elseif k == flow.BORROW then
+                        assert(not byteArrays[owner] and op.x == -1 and op.y == -1 and leaves[b.names[cursor]] == SPAN)
                         calls = true
                     elseif k == flow.PUSH then
                         assert(op.y == -1 and flow.site(b, cursor) > 0)
@@ -215,11 +300,31 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     end
                 end
                 assert(produces or v == -1)
+            elseif k == flow.GETFIELD or k == flow.SETFIELD then
+                local width = assert(widths[op.x + 1], "invalid record argument")
+                local offset = b.numbers[cursor]
+                assert(math.type(offset) == "integer" and offset >= 0 and offset < width)
+                assert(b.types[op.x + 1] == ir.RECORD)
+                need = need | (1 << op.x)
+                if k == flow.SETFIELD then
+                    assert(v == -1)
+                    use(op.y)
+                    produces = false
+                else
+                    assert(op.y == -1)
+                end
             elseif k == flow.ASSERT then
                 use(op.x)
                 use(op.y)
                 local name = b.names[cursor]
                 assert(name == "lt" or name == "ge" or name == "eq" or name == "ne")
+                if g.byteArrays then
+                    if name == "ge" and literals[op.y] == 0 then
+                        lower = lower | (1 << op.x)
+                    elseif name == "lt" and literals[op.y] == 256 then
+                        upper = upper | (1 << op.x)
+                    end
+                end
                 assert(flow.site(b, cursor) > 0 and v == -1)
                 produces = false
             elseif k == ir.CONSTANT then
@@ -228,16 +333,34 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             elseif bitwise.contains(k) then
                 use(op.x)
                 use(op.y)
-                assert(bitwise.operators[b.names[cursor]] == k)
+                assert(bitwise.classify(b.names[cursor]) == k)
                 if k == bitwise.SHL or k == bitwise.SHR then
                     local amount = assert(literals[op.y])
                     assert(amount >= 0 and amount < 64)
                 end
-            elseif k == flow.ADD or k == flow.SUB then
+            elseif k >= arithmetic.ADD and k <= arithmetic.MUL then
                 use(op.x)
                 use(op.y)
-                assert(flow.arithmetic(b.names[cursor]) == k and flow.site(b, cursor) > 0)
+                assert(arithmetic.classify(b.names[cursor]) == k and flow.site(b, cursor) > 0)
                 assert(not b.cleanup or #assert(assert(b.cleanup)[cursor]) == 0)
+            elseif k == flow.SCAN then
+                use(op.x)
+                use(op.y)
+                assert(g.byteSpan and op.y == 1 and b.numbers[cursor] == 1 and leaves[b.names[cursor]] == SCAN)
+                assert(j + 3 == block.count)
+                local flag, test = b.operations[cursor + 1], b.operations[cursor + 2]
+                assert(flag.kind == flow.PRESENCE and test.kind == ir.COMPARE and b.names[cursor + 2] == "eq")
+                assert(test.x == flag.result and literals[test.y] == 0)
+                calls = true
+            elseif k == flow.PRESENCE then
+                assert(j > 1 and b.operations[cursor - 1].kind == flow.SCAN and op.x == -1 and op.y == -1)
+            elseif k == flow.PAIR_CALL then
+                use(op.x)
+                assert(not g.waits and op.y == 1 and leaves[b.names[cursor]] == PAIR)
+                assert(j < block.count and b.operations[cursor + 1].kind == flow.UNPACK)
+                calls = true
+            elseif k == flow.UNPACK then
+                assert(op.x == -1 and op.y == -1 and j > 1 and b.operations[cursor - 1].kind == flow.PAIR_CALL)
             elseif k == ir.CALL then
                 use(op.x)
                 assert(op.y == 1 and leaves[b.names[cursor]] == 1, "expected a unary leaf")
@@ -247,8 +370,19 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 use(op.y)
                 assert(b.names[cursor] == "eq" or b.names[cursor] == "lt")
                 assert(j + 1 == block.count and b.operations[cursor + 1].kind == ir.BRANCH)
-            elseif k == ir.RETURN then
+            elseif k == flow.SECOND then
+                assert(g.pairResult and j + 1 == block.count and b.operations[cursor + 1].kind == ir.RETURN)
+                assert(op.y == 0 and v == -1)
                 use(op.x)
+                produces = false
+            elseif k == ir.RETURN then
+                assert(not g.pairResult or (j >= 2 and b.operations[cursor - 1].kind == flow.SECOND))
+                use(op.x)
+                if g.optionalResult then
+                    assert(op.y == ir.PRESENT or op.y == ir.ABSENT and literals[op.x] == 0)
+                else
+                    assert(op.y == 0)
+                end
             else
                 assert(last and op.y == edge)
                 if k == ir.BRANCH then
@@ -331,23 +465,67 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
         end
     end
     assert(incoming[1] & ~params[1] == 0, "definition does not dominate use")
+    -- An optional payload must never be observed along its absent edge.
+    -- Include forwarded block arguments as well as direct uses.
+    if g.byteSpan and calls then
+        for i, op in ipairs(b.operations) do
+            if op.kind == flow.SCAN then
+                local miss = b.operations[i + 3].y + 1
+                local target = b.edges[miss] + 1
+                local block = b.blocks[target]
+                assert(b.operations[block.first + block.count].kind == ir.RETURN)
+                assert(incoming[target] & (1 << op.result) == 0, "absent scan payload used")
+                for _, value in ipairs(g.arguments[miss]) do
+                    assert(value ~= op.result, "absent scan payload forwarded")
+                end
+            end
+        end
+    end
 
     return {incoming = incoming, outgoing = outgoing, literals = literals, calls = calls}
 end
 
 -- Test oracle over portable operations, independent of selection and layout.
-export function evaluate(
+local function interpret(
     g: Graph,
     x: integer,
     y: integer,
     leaf: function(string, integer): integer,
     arguments: {{integer}}?,
-    helpers: {[string]: Graph}?
-): (integer, integer)
+    helpers: {[string]: Graph}?,
+    z: integer?,
+    w: integer?
+): (integer, integer, boolean, integer)
     assert(not g.waits, "suspension requires a resumable evaluator")
     local b, values = g.body, {x, y}
+    assert((z ~= nil) == (b.arity >= 3) and (w ~= nil) == (b.arity == 4), "wrong scalar arity")
+    if g.byteSpan then
+        values[2] = #assert(arguments)[1]
+    end
+    if z ~= nil then
+        values[3] = z
+    end
+    if w ~= nil then
+        values[4] = w
+    end
+    for arg, width in pairs(g.recordWidths or {}) do
+        assert(#assert(arguments)[arg] == width, "record argument has the wrong width")
+    end
+    if g.byteMask then
+        local data = assert(arguments)
+        for _, arg in pairs(g.arrayParams or {}) do
+            if g.byteMask & (1 << (arg - 1)) ~= 0 then
+                for _, item in ipairs(data[arg]) do
+                    assert(math.type(item) == "integer" and item >= 0 and item < 256, "invalid u8 argument")
+                end
+            end
+        end
+        if #data == 2 and data[1] == data[2] then
+            assert(g.byteMask == 3, "incompatible array aliases")
+        end
+    end
     local arrays: {{integer}} = {}
-    local safe = g.safe or {}
+    local second: integer, pending: integer = 0, 0
     local id: integer = 1
     for step = 1, 100000 do
         local block = b.blocks[id]
@@ -356,7 +534,11 @@ export function evaluate(
             local op = b.operations[i]
             local k, v = op.kind, op.result + 1
             local owner = b.numbers[i]
-            if k == flow.LIST then
+            if k == flow.GETFIELD then
+                values[v] = assert(arguments)[op.x + 1][owner + 1]
+            elseif k == flow.SETFIELD then
+                assert(arguments)[op.x + 1][owner + 1] = values[op.y + 1]
+            elseif k == flow.LIST then
                 arrays[owner] = {}
             elseif k == flow.ARGARRAY then
                 arrays[owner] = assert(assert(arguments)[op.x + 1])
@@ -370,13 +552,13 @@ export function evaluate(
             elseif k == flow.PUSH then
                 local cells = arrays[owner]
                 if #cells >= flow.MAX_LENGTH then
-                    return 0, flow.site(b, i)
+                    return 0, flow.site(b, i), false, 0
                 end
                 cells[#cells + 1] = values[op.x + 1]
             elseif k == flow.BOUNDS then
                 local index = values[op.x + 1]
                 if index < 0 or index >= values[op.y + 1] then
-                    return 0, flow.site(b, i)
+                    return 0, flow.site(b, i), false, 0
                 end
             elseif k == flow.INIT or k == flow.STORE then
                 arrays[owner][values[op.x + 1] + 1] = values[op.y + 1]
@@ -389,7 +571,7 @@ export function evaluate(
                     or name == "eq" and a ~= c
                     or name == "ne" and a == c
                 then
-                    return 0, flow.site(b, i)
+                    return 0, flow.site(b, i), false, 0
                 end
             elseif k == ir.CONSTANT then
                 values[v] = b.numbers[i]
@@ -403,28 +585,51 @@ export function evaluate(
                     case ">>" -> a >> c
                     else -> error("invalid bit operation")
                 end
-            elseif k == flow.ADD or k == flow.SUB then
+            elseif k >= arithmetic.ADD and k <= arithmetic.MUL then
                 local a, c = values[op.x + 1], values[op.y + 1]
-                local sum = safe[i] and (k == flow.ADD and a + c or a - c) or task.compute(k, a, c)
-                if sum == nil then
-                    return 0, flow.site(b, i)
-                end
-                values[v] = sum
-            elseif k == flow.BORROW then
-                local child = assert(assert(helpers)[b.names[i]])
-                assert(child.span)
-                local result: integer, site: integer = evaluate(child, 0, 0, leaf, {arrays[owner]})
-                if site ~= 0 then
-                    return 0, BORROW_SITE | site
+                -- Keep the evaluator independent of the selector's overflow proofs.
+                local result = task.compute(k, a, c)
+                if result == nil then
+                    return 0, flow.site(b, i), false, 0
                 end
                 values[v] = result
+            elseif k == flow.SCAN then
+                local child = assert(assert(helpers)[b.names[i]])
+                assert(child.byteSpan and child.optionalResult and not child.pairResult and child.body.arity == 3)
+                local result, site, present = interpret(child, 0, 0, leaf, {arrays[1]}, helpers, values[op.x + 1])
+                if site ~= 0 then
+                    return 0, BORROW_SITE + site, false, 0
+                end
+                values[v], pending = result, present and 1 or 0
+            elseif k == flow.BORROW or k == flow.PAIR_CALL or k == flow.BYTE_CALL then
+                local child = assert(assert(helpers)[b.names[i]])
+                local pair = k == flow.PAIR_CALL
+                if pair then
+                    assert(scalarPair(child) and child.body.arity == 1)
+                elseif k == flow.BYTE_CALL then
+                    assert(child.byteMask == 1 and child.body.arity == 2 and not assert(child.arrayParams)[2])
+                else
+                    assert(child.span)
+                end
+                local a = pair and values[op.x + 1] or 0
+                local c = k == flow.BYTE_CALL and values[op.x + 1] or 0
+                local data = not pair and {arrays[owner]} or nil
+                local result, site, _, extra = interpret(child, a, c, leaf, data, helpers)
+                if site ~= 0 then
+                    return 0, BORROW_SITE + site, false, 0
+                end
+                values[v], pending = result, extra
+            elseif k == flow.UNPACK or k == flow.PRESENCE then
+                values[v] = pending
             elseif k == ir.CALL then
                 values[v] = leaf(b.names[i], values[op.x + 1])
             elseif k == ir.COMPARE then
                 local a, c = values[op.x + 1], values[op.y + 1]
                 take = (b.names[i] == "lt" and a < c) or (b.names[i] == "eq" and a == c)
+            elseif k == flow.SECOND then
+                second = values[op.x + 1]
             elseif k == ir.RETURN then
-                return values[op.x + 1], 0
+                return values[op.x + 1], 0, op.y ~= ir.ABSENT, second
             else
                 local e = op.y + ((k == JUMP or take) and 1 or 2)
                 id = b.edges[e] + 1
@@ -439,4 +644,58 @@ export function evaluate(
         end
     end
     error("IR evaluation limit")
+end
+
+export function evaluate(
+    g: Graph,
+    x: integer,
+    y: integer,
+    leaf: function(string, integer): integer,
+    arguments: {{integer}}?,
+    helpers: {[string]: Graph}?,
+    z: integer?,
+    w: integer?
+): (integer, integer)
+    assert(not g.optionalResult and not g.pairResult)
+    local value, site = interpret(g, x, y, leaf, arguments, helpers, z, w)
+    return value, site
+end
+
+export function evaluateOptional(
+    g: Graph,
+    data: {integer},
+    leaf: function(string, integer): integer,
+    z: integer?,
+    w: integer?,
+    helpers: {[string]: Graph}?
+): (integer?, integer)
+    assert(g.optionalResult and g.byteSpan and not g.pairResult)
+    local value, site, present = interpret(g, 0, 0, leaf, {data}, helpers, z, w)
+    return present and value or nil, site
+end
+
+export function evaluatePair(
+    g: Graph,
+    data: {integer},
+    leaf: function(string, integer): integer,
+    z: integer?,
+    w: integer?,
+    helpers: {[string]: Graph}?
+): (integer?, integer, integer)
+    assert(g.pairResult and g.byteSpan)
+    local value, site, present, second = interpret(g, 0, 0, leaf, {data}, helpers, z, w)
+    return present and value or nil, second, site
+end
+
+export function evaluateScalarPair(
+    g: Graph,
+    x: integer,
+    y: integer?,
+    leaf: function(string, integer): integer,
+    helpers: {[string]: Graph}?
+): (integer, integer, integer)
+    assert(scalarPair(g) and (y ~= nil) == (g.body.arity == 2), "wrong scalar pair signature")
+    local value, site, _, second = interpret(g, x, y or 0, leaf, nil, helpers)
+
+    return value, second, site
 end

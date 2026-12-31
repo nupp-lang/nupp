@@ -1,20 +1,23 @@
--- The machine contract reserves two caller-saved registers. A
--- checked add or subtract reads A and B (or an immediate), defines A and may exit.
--- x64 ties the first input to the result. Calls and push clobber both registers.
+-- The reference plan reserves two caller-saved registers. Checked
+-- arithmetic reads A and B (or an immediate), defines A and may exit.
+-- Calls and push clobber both registers.
 import compiler.edit.control
 import compiler.edit.bitwise
+import compiler.edit.arithmetic
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.native
 
-export const A = -1
-export const B = -2
+export const A: integer = -1
+export const B: integer = -2
 export type Instruction = {
     kind: integer,
     x: integer,
     y: integer,
     result: integer,
     immediate: integer?,
+    returnTag: integer?,
+    field: integer?,
     name: string,
     owner: integer,
     site: integer,
@@ -28,13 +31,25 @@ export type Function = {
     blocks: {{Instruction}}
 }
 
-export function clobbers(kind: integer): boolean
-    return kind == ir.CALL or kind == flow.BORROW or kind == flow.PUSH
+export function scalarCall(kind: integer): boolean
+    return kind == ir.CALL or kind == flow.PAIR_CALL
 end
 
--- x64 overwrites the left operand of these operations.
+export function arrayCall(kind: integer): boolean
+    return kind == flow.BORROW or kind == flow.BYTE_CALL or kind == flow.SCAN
+end
+
+export function frameRead(kind: integer): boolean
+    return kind == flow.UNPACK or kind == flow.PRESENCE
+end
+
+export function clobbers(kind: integer): boolean
+    return scalarCall(kind) or arrayCall(kind) or kind == flow.PUSH
+end
+
+-- Tie the x64 result to the left operand for both forms of IMUL.
 export function twoAddress(kind: integer): boolean
-    return kind == flow.ADD or kind == flow.SUB or bitwise.contains(kind)
+    return kind == arithmetic.ADD or kind == arithmetic.SUB or kind == arithmetic.MUL or bitwise.contains(kind)
 end
 
 -- The comparison's only user is the adjacent terminator. Select them
@@ -48,8 +63,10 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
         for i = block.first + block.count, block.first + 1, -1 do
             local op = b.operations[i]
             local k = op.kind
-            local deadLength = k == flow.LENGTH and live & (1 << op.result) == 0
-            if k ~= ir.CONSTANT and k ~= ir.COMPARE and not deadLength then
+            -- A discarded second component needs no load. The call itself
+            -- must still run and propagate failure even when both are dead.
+            local deadLoad = (k == flow.LENGTH or frameRead(k)) and live & (1 << op.result) == 0
+            if k ~= ir.CONSTANT and k ~= ir.COMPARE and not deadLoad then
                 local ins: Instruction = {
                     kind = k,
                     x = -1,
@@ -72,14 +89,19 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                         assert(count >= 0 and count < 64)
                         ins.immediate = count
                     end
-                elseif k == flow.ADD or k == flow.SUB then
+                elseif k == arithmetic.ADD or k == arithmetic.SUB or k == arithmetic.MUL then
                     ins.x, ins.y, ins.result = op.x, op.y, op.result
                     local safe = g.safe
-                    ins.site = safe and safe[i] and 0 or flow.site(b, i)
+                    ins.site = k ~= arithmetic.MUL and safe and safe[i] and 0 or flow.site(b, i)
                 elseif k == flow.BOUNDS or k == flow.ASSERT then
                     ins.x, ins.y = op.x, op.y
                     ins.name = k == flow.BOUNDS and "uge" or b.names[i]
                     ins.site = flow.site(b, i)
+                elseif k == flow.GETFIELD or k == flow.SETFIELD then
+                    -- Keep memory operations in source order even if two
+                    -- different parameter IDs refer to the same record.
+                    ins.x, ins.y, ins.result = op.x, op.y, op.result
+                    ins.field = b.numbers[i]
                 elseif k == flow.PUSH or k == flow.ARGARRAY then
                     ins.owner, ins.x = b.numbers[i], op.x
                     if k == flow.PUSH then
@@ -87,26 +109,41 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     end
                 elseif k == flow.LIST or k == flow.CLEAR or k == flow.LENGTH then
                     ins.owner, ins.result = b.numbers[i], op.result
+                    if k == flow.LENGTH then
+                        -- Byte spans carry the length as a live argument. Arrays use
+                        -- -1.
+                        ins.x = op.x
+                    end
                 elseif k == flow.LOAD or k == flow.INIT or k == flow.STORE then
                     ins.owner, ins.x, ins.result = b.numbers[i], op.x, op.result
                     if k ~= flow.LOAD then
                         ins.y = op.y
                     end
-                elseif k == flow.BORROW then
-                    ins.name, ins.owner, ins.result = b.names[i], b.numbers[i], op.result
-                elseif k == ir.CALL then
+                elseif arrayCall(k) then
+                    ins.name, ins.owner, ins.x, ins.y, ins.result = b.names[i], b.numbers[i], op.x, op.y, op.result
+                elseif scalarCall(k) then
                     ins.name, ins.x, ins.result = b.names[i], op.x, op.result
-                elseif k == ir.RETURN then
+                elseif frameRead(k) then
+                    ins.result = op.result
+                elseif k == flow.SECOND then
+                    -- Only x is a use. The following return's payload
+                    -- remains live across this store.
                     ins.x = op.x
+                elseif k == ir.RETURN then
+                    ins.x, ins.returnTag = op.x, op.y
                 else
                     assert(k == control.JUMP)
                     ins.edge = op.y + 1
                 end
                 local n = facts.literals[ins.y]
                 if ins.owner == 0
+                    and ins.field == nil
                     and not bitwise.contains(k)
                     and n ~= nil
-                    and ((target == "arm64" and n >= 0 and n < 4096) or (target == "x86_64" and n >= -128 and n <= 127))
+                    and (
+                        (target == "arm64" and k ~= arithmetic.MUL and n >= 0 and n < 4096)
+                        or (target == "x86_64" and n >= -128 and n <= 127)
+                    )
                 then
                     ins.immediate = n
                 end
@@ -146,8 +183,10 @@ export function listing(f: Function): string
             local s = "v" .. tostring(ins.result) .. " = "
             if ins.kind == ir.BRANCH then
                 s = ins.name .. " " .. x .. ", " .. y
-            elseif ins.kind == flow.ADD or ins.kind == flow.SUB then
-                local operation = ins.kind == flow.ADD and "add " or "sub "
+            elseif ins.kind == arithmetic.ADD or ins.kind == arithmetic.SUB or ins.kind == arithmetic.MUL then
+                local operation = ins.kind == arithmetic.ADD and "add "
+                    or ins.kind == arithmetic.SUB and "sub "
+                    or "mul "
                 s ..= (ins.site > 0 and "checked." or "") .. operation .. x .. ", " .. y
                 if ins.site > 0 then
                     s ..= " overflow@" .. tostring(ins.site)
@@ -163,8 +202,16 @@ export function listing(f: Function): string
                 s = "bounds " .. x .. ", " .. y .. " @" .. tostring(ins.site)
             elseif ins.kind == flow.ASSERT then
                 s = "assert." .. ins.name .. " " .. x .. ", " .. y .. " @" .. tostring(ins.site)
-            elseif ins.kind == flow.BORROW then
-                s ..= "borrow " .. ins.name .. "(array" .. tostring(ins.owner) .. ")"
+            elseif ins.kind == flow.GETFIELD then
+                s ..= "getfield " .. x .. ", #" .. tostring(ins.field)
+            elseif ins.kind == flow.SETFIELD then
+                s = "setfield " .. x .. ", #" .. tostring(ins.field) .. ", " .. y
+            elseif ins.kind == flow.SCAN then
+                s ..= "scan " .. ins.name .. "(span" .. tostring(ins.owner) .. ", " .. y .. ", " .. x .. ")"
+            elseif arrayCall(ins.kind) then
+                local action = ins.kind == flow.BORROW and "borrow " or "call.bytes "
+                local extra = ins.x >= 0 and ", " .. x or ""
+                s ..= action .. ins.name .. "(array" .. tostring(ins.owner) .. extra .. ")"
             elseif ins.owner > 0 then
                 local name = ins.kind == flow.LIST and "list"
                     or ins.kind == flow.CLEAR and "clear"
@@ -181,10 +228,15 @@ export function listing(f: Function): string
                 if ins.y >= 0 then
                     s ..= ", " .. y
                 end
-            elseif ins.kind == ir.CALL then
-                s ..= "call " .. ins.name .. "(" .. x .. ")"
+            elseif scalarCall(ins.kind) then
+                s ..= (ins.kind == flow.PAIR_CALL and "call.pair " or "call ") .. ins.name .. "(" .. x .. ")"
+            elseif frameRead(ins.kind) then
+                s ..= ins.kind == flow.UNPACK and "unpack" or "presence"
+            elseif ins.kind == flow.SECOND then
+                s = "second " .. x
             elseif ins.kind == ir.RETURN then
-                s = "return " .. x
+                local tag = ins.returnTag
+                s = tag == ir.ABSENT and "return nil" or (tag == ir.PRESENT and "return present " or "return ") .. x
             else
                 local waits = f.graph.waits
                 local w = waits and waits[i]

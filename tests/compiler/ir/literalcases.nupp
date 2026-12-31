@@ -1,0 +1,664 @@
+import bench.realmodules
+import compiler.edit.bounds
+import compiler.edit.control
+import compiler.edit.flow
+import compiler.edit.ir
+import compiler.edit.literals
+import compiler.edit.modules
+import compiler.edit.sourcegraph
+import compiler.edit.task
+import compiler.edit.utf8encode
+import compiler.edit.workspace
+import tests.compiler.ir.boundscheck
+
+export function conversion(): nil
+    local expected: {
+        [string]: integer
+    } = {
+        ["0"] = 0,
+        ["-0x0"] = 0,
+        ["0x100000000"] = 4294967296,
+        ["0xfffffffffffffff"] = 1152921504606846975,
+        ["0XAbCdEf"] = 11259375,
+        ["-0x2a"] = -42,
+        ["9223372036854775807"] = math.maxinteger,
+        ["0x7fffffffffffffff"] = math.maxinteger,
+        ["-9223372036854775808"] = math.mininteger,
+        ["-0X8000000000000000"] = math.mininteger
+    }
+    for text, value in pairs(expected) do
+        assert(literals.integer(text) == value, text)
+    end
+    for _, text in ipairs({
+        "",
+        "-",
+        "0x",
+        "-0X",
+        "0x-1",
+        "0x1g",
+        "0xfp0",
+        "1a",
+        "1.0",
+        " 1",
+        "9223372036854775808",
+        "-9223372036854775809",
+        "0x8000000000000000",
+        "0xffffffffffffffff",
+        "-0x8000000000000001",
+        "-0x10000000000000000"
+    }) do
+        assert(literals.integer(text) == nil, text)
+    end
+end
+
+local function unreachable(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+local function digitCall(digit: control.Graph, digitName: string): function(string, integer): integer
+    return function(name: string, value: integer): integer
+        assert(name == digitName, name)
+        local parsed, site = control.evaluate(digit, value, 0, unreachable)
+        assert(site == 0)
+        return parsed
+    end
+end
+
+local function bytes(input: string): {integer}
+    local data: {integer} = {}
+    for i = 1, #input do
+        data[i] = assert(input:byte(i))
+    end
+
+    return data
+end
+
+export function nativeInputs(): nil
+    local root = "compiler.edit.literals"
+    local declarations = modules.resolve(root, realmodules.capture(root))
+    local digitName = root .. ".digit"
+    assert(declarations[1].name == digitName and declarations[2].name == root .. ".integer")
+    local digit = sourcegraph.lower(declarations[1])
+    local parser = sourcegraph.lower(declarations[2])
+    local leaves: ir.Signatures = {[digitName] = 1}
+    control.verify(digit, {})
+    control.verify(parser, leaves)
+    boundscheck.check(digit, bounds.analyze(digit, 8192))
+    local facts = bounds.analyze(parser, 8192)
+    assert(not facts.exhausted)
+    boundscheck.check(parser, facts)
+
+    local explicit, removed = 0, 0
+    for i, op in ipairs(parser.body.operations) do
+        if op.kind == flow.BOUNDS then
+            explicit += 1
+            if facts.removed[i] then
+                removed += 1
+            end
+        end
+    end
+    assert(explicit > 0 and removed > 0)
+    local reduced = bounds.reduce(parser, facts)
+    control.verify(reduced, leaves)
+    local remaining = 0
+    for _, op in ipairs(reduced.body.operations) do
+        if op.kind == flow.BOUNDS then
+            remaining += 1
+        end
+    end
+    assert(remaining == explicit - removed)
+
+    local leaf = digitCall(digit, digitName)
+
+    local function check(input: string, expected: integer?): nil
+        local label = ("literal %q"):format(input)
+        assert(literals.integer(input) == expected, label)
+        local data = bytes(input)
+        for _, g in ipairs({parser, reduced}) do
+            local parsed, site = control.evaluateOptional(g, data, leaf)
+            assert(site == 0, label .. " trapped at " .. tostring(site))
+            assert(parsed == expected, label)
+        end
+    end
+
+    for input, expected in pairs({
+        ["0"] = 0,
+        ["-0"] = 0,
+        ["29"] = 29,
+        ["-92"] = -92,
+        ["0XfF"] = 255,
+        ["-0x2A"] = -42,
+        ["9223372036854775806"] = math.maxinteger - 1,
+        ["9223372036854775807"] = math.maxinteger,
+        ["-9223372036854775807"] = math.mininteger + 1,
+        ["-9223372036854775808"] = math.mininteger,
+        ["0x7fffffffffffffff"] = math.maxinteger,
+        ["-0X8000000000000000"] = math.mininteger
+    }) do
+        check(input, expected)
+    end
+    check(string.rep("0", 128) .. "9", 9)
+    for _, input in ipairs({
+        "",
+        "-",
+        "+1",
+        "--1",
+        "0x",
+        "-0X",
+        "0y1",
+        "0x-1",
+        "0x1g",
+        "1a",
+        "1\0",
+        string.char(255),
+        "9223372036854775808",
+        "-9223372036854775809",
+        "0x8000000000000000",
+        "-0x8000000000000001"
+    }) do
+        check(input, nil)
+    end
+
+    local trap = [[export function head(xs: Span<u8>): i64? return i64(xs[0]) end]]
+    local checked = sourcegraph.lower(modules.resolve("head", {head = trap})[1])
+    control.verify(checked, {})
+    local value, site = control.evaluateOptional(checked, {}, unreachable)
+    assert(value == nil and site == trap:find("[0]", 1, true))
+end
+
+export function moduleResolution(): nil
+    local files: modules.Sources = {
+        settings = "export const VALUE: i64 = 0xfffffffffffffff",
+        app = [[import settings
+export function read(x: i64): i64
+    local items: Array<i64> = {0x100000000, settings.VALUE}
+    items[0x0] = -0x2a
+    return items[0x1] + items[0x0]
+end
+export function invalid(x: i64): i64
+    local items: Array<i64> = {0x100000000}
+    return items[-0x1]
+end]]
+    }
+    local declarations = modules.resolve("app", files)
+    local read = task.start(ir.check(declarations[1].source, declarations[1], {}), 0, 0)
+    task.step(read, false)
+    assert(read.status == task.DONE and read.result == 1152921504606846933)
+    local invalid = task.start(ir.check(declarations[2].source, declarations[2], {}), 0, 0)
+    task.step(invalid, false)
+    assert(invalid.status == task.BOUNDS)
+end
+
+export function arithmetic(): nil
+    local files: modules.Sources = {
+        flow = "export const MAX_VALUES: i64 = 32 export const MAX_FIELDS: i64 = 24",
+        frame = [[import flow
+const HEADER = 6
+export const BYTES: i64 = 8 * (HEADER + flow.MAX_VALUES + flow.MAX_FIELDS)
+export const INDEX: i64 = 0x20 - 2 * 3 - 4
+export const OFFSET: i64 = -(HEADER + 1) * -2
+export const MIN: i64 = -0x4000000000000000 * 2
+export const MAX: i64 = -1 - MIN]],
+        app = "import frame export function size(x: i64): i64 return frame.BYTES end"
+    }
+    local initial = modules.stage("app", files, {})
+    local constants = assert(initial.units.frame).public.constants
+    assert(constants.BYTES == "496" and constants.INDEX == "22" and constants.OFFSET == "14")
+    assert(constants.MIN == tostring(math.mininteger) and constants.MAX == tostring(math.maxinteger))
+    files.flow = "export const MAX_VALUES: i64 = 40 export const MAX_FIELDS: i64 = 24"
+    local changed = modules.stage("app", files, initial.units)
+    assert(table.concat(changed.parsed) == "flow")
+    assert(initial.declarations[1].body[1].left.text == "496" and changed.declarations[1].body[1].left.text == "560")
+
+    local wide = [[
+const HALF = 9223372036854775808
+const WHOLE = HALF * 2
+const COPY = WHOLE
+const SQUARE = COPY * WHOLE
+const NEG = -SQUARE
+export const ZERO: i64 = NEG + 340282366920938463463374607431768211456
+export const ONE: i64 = WHOLE - 0xffffffffffffffff
+export const LOW: i64 = HALF - WHOLE
+export const HIGH: i64 = 9223372036854775807 + 1 - 1
+export const SMALL: i64 = 6 - (SQUARE + NEG)
+export const SIGN: i64 = NEG * -2 - SQUARE * 2 - 3
+export const RADIX: i64 = 0x10000000000000000 - WHOLE
+export const DENIED_WRAP: i64 = 3037000500 * 3037000500 - HALF
+]]
+    local resolved = modules.stage("app", {app = wide}, {})
+    local exact = assert(resolved.units.app).public.constants
+    assert(exact.ZERO == "0" and exact.ONE == "1" and exact.SMALL == "6" and exact.SIGN == "-3")
+    assert(exact.LOW == tostring(math.mininteger) and exact.HIGH == tostring(math.maxinteger))
+    assert(exact.RADIX == "0" and exact.DENIED_WRAP == "145474192")
+    for _, use in ipairs({
+        "const X: i64 = HALF",
+        [[const M: Map<string, i64> = {["x"] = HALF}]],
+        "export function bad(x: i64): i64 return HALF end"
+    }) do
+        assert(not pcall(modules.resolve, "bad", {bad = wide .. use}), use)
+    end
+    local limit = "const N = " .. string.rep("9", 256)
+    assert(modules.resolve("app", {app = limit .. "\nconst ZERO: i64 = N - N"}))
+    local fits, diagnostic = pcall(modules.resolve, "bad", {bad = limit .. "\nconst BIG = N + 1"})
+    assert(not fits and tostring(diagnostic):find("exceeds 256 decimal digits", 1, true))
+    for _, invalid in ipairs({
+        "9223372036854775807 + 1",
+        "-9223372036854775808 - 1",
+        "0x4000000000000000 * 2",
+        "-9223372036854775808 * -1",
+        "3037000500 * 3037000500",
+        "-(-9223372036854775808)",
+        "1 + missing",
+        "1 + f",
+        "(1 + 2",
+        "2 *",
+        "1 / 2",
+        string.rep("(", 33) .. "1" .. string.rep(")", 33),
+        string.rep("1 + ", 150) .. "1"
+    }) do
+        local text = "local function f(x: i64): i64 return x end\nconst X: i64 = " .. invalid
+        local ok, reason = pcall(modules.resolve, "bad", {bad = text})
+        assert(not ok and tostring(reason):match("^2:%d+: "), invalid)
+    end
+    local ok, reason = pcall(modules.resolve, "bad", {bad = "const X: i64 = 1 + 9223372036854775807"})
+    assert(not ok and tostring(reason):find("1:18: integer outside signed 64-bit range", 1, true), tostring(reason))
+end
+
+export function byteCapture(): nil
+    local fixture = [==[local function read(value: string): integer? -- signature
+    local ignored = "assert(value:byte(1))"
+    -- value:sub(1) is a comment, including the word end
+    local index = 0
+    local first = assert(value:byte(1))
+    while index < #value do
+        first = assert(value:byte(index + 1))
+        index += 1
+    end
+    return first
+end
+export function length(value: string): integer?
+    return #value
+end
+export function other(value: string, start: integer): integer?
+    return assert(value:byte(start + 1))
+end
+]==]
+    local migrated = realmodules.migrate(fixture)
+    assert(migrated:find("local function read(value: Span<u8>): i64? -- signature", 1, true))
+    assert(migrated:find([[local ignored = "assert(value:byte(1))"]], 1, true))
+    assert(migrated:find("-- value:sub(1) is a comment, including the word end", 1, true))
+    assert(migrated:find("local first = i64(value[0])", 1, true))
+    assert(migrated:find("first = i64(value[index])", 1, true))
+    assert(migrated:find("export function length(value: string): i64?", 1, true))
+    assert(migrated:find("export function other(value: Span<u8>, start: i64): i64?", 1, true))
+    assert(select(2, fixture:gsub("\n", "")) == select(2, migrated:gsub("\n", "")))
+
+    for _, body in ipairs({
+        "local alias = value",
+        [[local value = "shadow"]],
+        "local first = value:byte(1)",
+        "local first = assert(value:byte(2))",
+        "local first = assert(value:byte(value + 1))",
+        "local first = assert(value:byte(index + 2))",
+        "local first = helper.assert(value:byte(1))",
+        "local first = #value.field",
+        "local function nested(value: string): integer? return assert(value:byte(1)) end",
+        "local assert = replacement"
+    }) do
+        local text = "export function reject(value: string): integer?\n"
+            .. "    local first = assert(value:byte(1))\n    "
+            .. body
+            .. "\n    return first\nend\n"
+        local refusal = realmodules.migrate(text)
+        assert(not refusal:find("Span<u8>", 1, true) and refusal:find("assert(value:byte(1))", 1, true), body)
+    end
+    local shadowed = "local assert = replacement\n" .. fixture
+    assert(not realmodules.migrate(shadowed):find("Span<u8>", 1, true))
+end
+
+const ROOT = "compiler.edit.literals"
+const DIGIT = ROOT .. ".digit"
+
+local function captureGraphs(): {[string]: control.Graph}
+    local graphs: {[string]: control.Graph} = {}
+    for _, d in ipairs(modules.resolve(ROOT, realmodules.capture(ROOT))) do
+        graphs[d.name] = sourcegraph.lower(d)
+    end
+    control.verify(assert(graphs[DIGIT]), {})
+
+    return graphs
+end
+
+local function checked(g: control.Graph, arity: integer): {control.Graph}
+    assert((g.byteSpan or control.scalarPair(g)) and g.body.arity == arity)
+    local facts = bounds.analyze(g, 8192)
+    assert(not facts.exhausted)
+    boundscheck.check(g, facts)
+    local reduced = bounds.reduce(g, facts)
+    control.verify(reduced, {[DIGIT] = 1, [ROOT .. ".hex"] = control.SCAN})
+
+    return {g, reduced}
+end
+
+export function byteOffsets(): nil
+    local graphs = captureGraphs()
+    local leaf = digitCall(assert(graphs[DIGIT]), DIGIT)
+    local hex = checked(assert(graphs[ROOT .. ".hex"]), 3)
+    local decimal = checked(assert(graphs[ROOT .. ".decimalEnd"]), 4)
+    local space = checked(assert(graphs[ROOT .. ".skipSpace"]), 3)
+    local chunk = checked(assert(graphs[ROOT .. ".chunkEnd"]), 3)
+    local alphabet = "0123456789abcdef0123456789ABCDEF"
+    for byte = 0, 255 do
+        local input = "!" .. string.char(byte)
+        local index = alphabet:find(string.char(byte), 1, true)
+        local expected = index and (index - 1) % 16 or nil
+        assert(literals.hex(input, 1) == expected)
+        local data = bytes(input)
+        for _, g in ipairs(hex) do
+            local value, site = control.evaluateOptional(g, data, leaf, 1)
+            assert(value == expected and site == 0, tostring(byte))
+        end
+    end
+    for _, g in ipairs(hex) do
+        for _, at in ipairs({math.mininteger, -1, 1, math.maxinteger}) do
+            local value, site = control.evaluateOptional(g, {48}, leaf, at)
+            assert(value == nil and site == 0)
+        end
+        assert(not pcall(control.evaluateOptional, g, {48}, leaf))
+        assert(not pcall(control.evaluateOptional, g, {48}, leaf, 0, 1))
+    end
+
+    local function scan(plans: {control.Graph}, input: string, at: integer, expected: integer, limit: integer?): nil
+        local data = bytes(input)
+        for _, g in ipairs(plans) do
+            local result, site = control.evaluate(g, 0, 0, unreachable, {data}, nil, at, limit)
+            assert(site == 0 and result == expected)
+        end
+    end
+
+    local raw = string.char(255, 128, 0)
+    for _, delimiter in ipairs({"\n", "\\", "\""}) do
+        scan(chunk, "." .. raw .. delimiter .. "tail", 1, 4)
+    end
+    scan(chunk, raw .. "\r", 0, 4)
+    scan(space, ". \t\n\v\f\r" .. raw, 1, 7)
+    scan(space, "", 0, 0)
+    scan(decimal, "x0123", 1, 1, 0)
+    scan(decimal, "x0123", 1, 1, -1)
+    scan(decimal, "x0123", 1, 3, 2)
+    scan(decimal, "x0123" .. raw, 1, 5, math.maxinteger)
+    scan(decimal, "x0123", 5, 5, 3)
+    for _, g in ipairs(decimal) do
+        assert(not pcall(control.evaluate, g, 0, 0, unreachable, {{48}}, nil, 0))
+        local _, site = control.evaluate(g, 0, 0, unreachable, {{48}}, nil, -1, 0)
+        assert(site > 0)
+    end
+
+    local code = [[export function read(xs: Span<u8>, at: i64, add: i64): i64?
+    local part = i64(xs[at])
+    return part + add
+end]]
+    local read = sourcegraph.lower(modules.resolve("app", {app = code})[1])
+    for _, g in ipairs(checked(read, 4)) do
+        local value, site = control.evaluateOptional(g, {255}, unreachable, 0, -255)
+        assert(value == 0 and site == 0)
+        for _, at in ipairs({-1, 1}) do
+            value, site = control.evaluateOptional(g, {255}, unreachable, at, 0)
+            assert(value == nil and site == code:find("[at]", 1, true))
+        end
+        value, site = control.evaluateOptional(g, {255}, unreachable, 0, math.maxinteger)
+        assert(value == nil and site == code:find("+ add", 1, true))
+    end
+end
+
+export function hexBytePairs(): nil
+    local graphs = captureGraphs()
+    local leaf = digitCall(assert(graphs[DIGIT]), DIGIT)
+    local plans = checked(assert(graphs[ROOT .. ".hexByte"]), 3)
+
+    local function check(input: string, at: integer, expected: integer?, nextAt: integer): nil
+        local value, offset = literals.hexByte(input, at)
+        assert(value == expected and offset == nextAt)
+        local data = bytes(input)
+        for _, g in ipairs(plans) do
+            local byte, position, site = control.evaluatePair(g, data, leaf, at, nil, graphs)
+            assert(byte == expected and position == nextAt and site == 0, input)
+        end
+    end
+
+    for n = 0, 255 do
+        check(string.format("!%02x?", n), 1, n, 3)
+    end
+    check("Aa", 0, 170, 2)
+    check("x", 0, nil, 0)
+    check("1", 0, nil, 1)
+    check("!Fx", 1, nil, 2)
+    check("12", math.mininteger, nil, math.mininteger)
+    check("", math.maxinteger, nil, math.maxinteger)
+
+    local g = plans[1]
+    local b = g.body
+    local signatures = {[ROOT .. ".hex"] = control.SCAN}
+    control.verify(g, signatures)
+    local found = 0
+    for i, op in ipairs(b.operations) do
+        if op.kind == flow.SCAN then
+            found += 1
+            b.names[i + 2] = "lt"
+            assert(not pcall(control.verify, g, signatures))
+            b.names[i + 2] = "eq"
+            local miss = b.operations[i + 3].y + 1
+            local block = b.blocks[b.edges[miss] + 1]
+            local ret = b.operations[block.first + block.count]
+            local x, y = ret.x, ret.y
+            ret.x, ret.y = op.result, ir.PRESENT
+            assert(not pcall(control.verify, g, signatures))
+            ret.x, ret.y = x, y
+        end
+    end
+    assert(found == 2)
+    control.verify(g, signatures)
+end
+
+export function scanGuards(): nil
+    local prefix = [[export function read(xs: Span<u8>, i: i64): i64? return i64(xs[i]) end
+export function use(xs: Span<u8>, i: i64): i64?
+    local x = read(xs, i)
+]]
+    local suffix = " return x end"
+    assert(modules.resolve("app", {app = prefix .. "if x == nil then return nil end" .. suffix}))
+    local annotated = prefix:gsub("local x =", "local x: i64 =")
+    assert(not pcall(modules.resolve, "app", {app = annotated .. "if x == nil then return nil end" .. suffix}))
+    for _, guard in ipairs({
+        "",
+        "if x ~= nil then return nil end",
+        "if i == nil then return nil end",
+        "if x == nil then return x end",
+        "if x == nil then return i + x end",
+        "if x == nil then return i64(xs[x]) end",
+        "if x == nil then return nil else return x end"
+    }) do
+        assert(not pcall(modules.resolve, "app", {app = prefix .. guard .. suffix}), guard)
+    end
+    local reader = [[export function read(s: string, i: integer): integer?
+    return assert(s:byte(i + 1))
+end
+]]
+    local caller = [[export function use(s: string, i: integer): integer?
+    local x = read(s, i)
+    if x == nil then return nil end
+    return x
+end]]
+    assert(realmodules.migrate(reader .. caller):find("use(s: Span<u8>", 1, true))
+    assert(realmodules.migrate(caller):find("use(s: string", 1, true))
+    assert(realmodules.migrate(reader .. "local read = other " .. caller):find("use(s: string", 1, true))
+end
+
+export function unicodePairs(): nil
+    local graphs = captureGraphs()
+    local leaf = digitCall(assert(graphs[DIGIT]), DIGIT)
+    local plans = checked(assert(graphs[ROOT .. ".unicode"]), 3)
+    for _, g in ipairs(plans) do
+        assert(g.optionalResult and g.pairResult)
+        assert(not pcall(control.evaluateOptional, g, {}, leaf, 0))
+        assert(not pcall(control.evaluatePair, g, {}, leaf))
+        assert(not pcall(control.evaluatePair, g, {}, leaf, 0, 0))
+    end
+
+    local function check(text: string, at: integer, expected: integer?, offset: integer): nil
+        local value, nextAt = literals.unicode(text, at)
+        assert(value == expected and nextAt == offset, text)
+        local data = bytes(text)
+        for _, g in ipairs(plans) do
+            local code, position, site = control.evaluatePair(g, data, leaf, at)
+            assert(site == 0 and code == expected and position == offset, text)
+        end
+    end
+
+    check("{0}", 0, 0, 3)
+    check("x{1F30d}!", 1, 0x1f30d, 8)
+    check("{D7FF}", 0, 0xd7ff, 6)
+    check("{e000}", 0, 0xe000, 6)
+    check("{10ffff}", 0, 0x10ffff, 8)
+    check("{1}", -1, nil, -1)
+    check("", math.maxinteger, nil, math.maxinteger)
+    check("xx", 1, nil, 1)
+    check("{}", 0, nil, 1)
+    check("{12", 0, nil, 3)
+    check("{0x}", 0, nil, 2)
+    check("{" .. string.char(255) .. "}", 0, nil, 1)
+    check("{D800}", 0, nil, 5)
+    check("{dFFF}", 0, nil, 5)
+    check("{110000}", 0, nil, 6)
+end
+
+export function resultPairs(): nil
+    local text = [[export function read(xs: Span<u8>, at: i64, delta: i64): (i64, i64)
+    return at + delta, i64(xs[at])
+end]]
+    local graph = sourcegraph.lower(modules.resolve("app", {app = text})[1])
+    for _, g in ipairs(checked(graph, 4)) do
+        assert(g.pairResult and not g.optionalResult)
+        local first, second, site = control.evaluatePair(g, {12, 255}, unreachable, 1, -3)
+        assert(first == -2 and second == 255 and site == 0)
+        first, second, site = control.evaluatePair(g, {12, 255}, unreachable, 1, math.maxinteger)
+        assert(first == nil and second == 0 and site == text:find("+ delta", 1, true))
+        first, second, site = control.evaluatePair(g, {}, unreachable, 1, 0)
+        assert(first == nil and second == 0 and site == text:find("[at]", 1, true))
+        assert(not pcall(control.evaluate, g, 0, 0, unreachable, {{12}}, nil, 0, 1))
+    end
+
+    for _, bad in ipairs({
+        "export function bad(xs: Span<u8>): (i64, i64) return 0 end",
+        "export function bad(xs: Span<u8>): (i64, i64) return 0, 1, 2 end",
+        "export function bad(xs: Span<u8>): (i64, i64?) return 0, nil end",
+        "export function bad(x: i64): (i64?, i64) return x, x end"
+    }) do
+        assert(not pcall(modules.resolve, "bad", {bad = bad}), bad)
+    end
+
+    local ops = graph.body.operations
+    local at = #ops - 1
+    local second = ops[at]
+    assert(second.kind == flow.SECOND and ops[at + 1].kind == ir.RETURN)
+    graph.pairResult = nil
+    assert(not pcall(control.verify, graph, {}))
+    graph.pairResult = true
+    local saved = second.x
+    second.x = 0
+    assert(not pcall(control.verify, graph, {}))
+    second.x, second.y = saved, 1
+    assert(not pcall(control.verify, graph, {}))
+    second.y, second.result = 0, saved
+    assert(not pcall(control.verify, graph, {}))
+    second.result = -1
+    ops[at], ops[at - 1] = ops[at - 1], ops[at]
+    assert(not pcall(control.verify, graph, {}))
+    ops[at], ops[at - 1] = ops[at - 1], ops[at]
+    control.verify(graph, {})
+end
+
+export function scalarPairs(): nil
+    local text = [[export function order(x: i64, y: i64): (i64, i64)
+    if x < y then return x, y end
+    return y, x
+end]]
+    local graph = sourcegraph.lower(modules.resolve("app", {app = text})[1])
+    for _, g in ipairs(checked(graph, 2)) do
+        for _, x in ipairs({math.mininteger, 0, math.maxinteger}) do
+            local low, high, site = control.evaluateScalarPair(g, x, 0, unreachable)
+            assert(site == 0 and low == math.min(x, 0) and high == math.max(x, 0))
+        end
+        assert(not pcall(control.evaluateScalarPair, g, 0, nil, unreachable))
+        assert(not pcall(control.evaluatePair, g, {}, unreachable))
+        assert(not pcall(control.evaluate, g, 0, 0, unreachable))
+    end
+    graph.optionalResult = true
+    assert(not pcall(control.verify, graph, {}))
+    graph.optionalResult = nil
+    control.verify(graph, {})
+
+    local w = workspace.open("app", "arm64", 1)
+    local baseline = assert(workspace.refresh(w, {app = text}))
+    for _, bad in ipairs({
+        "export function f(x: i64, y: i64, z: i64): (i64, i64) return x, z end",
+        "export function f(x: Array<i64>): (i64, i64) return #x, 0 end",
+        "local record R x: i64 end export function f(r: R): (i64, i64) return r.x, 0 end",
+        "local struct S x: i64 end export function f(s: S): (i64, i64) return s.x, 0 end",
+        "local type N = i64 export function f(x: N): (i64, i64) return x, 0 end",
+        "export function f(x: i64) yields () resumes (): (i64, i64) return x, x end",
+        "export function f(x: i64): (i64, i64) coroutine.yield() return x, x end",
+        text .. "\nexport function f(x: i64, y: i64): i64 return order(x, y) end"
+    }) do
+        assert(not pcall(workspace.edit, w, "app", bad), bad)
+        assert(w.current == baseline)
+    end
+    workspace.close(w)
+end
+
+export function utf8Packing(): nil
+    local root = "compiler.edit.utf8encode"
+    local d = modules.resolve(root, realmodules.capture(root))[1]
+    assert(d.name == root .. ".pack" and d.pairResult and not d.optionalResult)
+    local plans = checked(sourcegraph.lower(d), 1)
+    for _, code in ipairs({
+        0,
+        0x41,
+        0x7f,
+        0x80,
+        0xe9,
+        0x555,
+        0x7ff,
+        0x800,
+        0x20ac,
+        0xaaaa,
+        0xd7ff,
+        0xe000,
+        0xffff,
+        0x10000,
+        0x1f30d,
+        0x55555,
+        0xaaaaa,
+        0x10ffff
+    }) do
+        local encoded = string.fromcodes(code)
+        local expected: integer = 0
+        for i = 1, #encoded do
+            expected = expected | (assert(encoded:byte(i)) << ((i - 1) * 8))
+        end
+        local packed, length = utf8encode.pack(code)
+        assert(packed == expected and length == #encoded)
+        for _, g in ipairs(plans) do
+            local word, size, site = control.evaluateScalarPair(g, code, nil, unreachable)
+            assert(site == 0 and word == expected and size == #encoded, tostring(code))
+        end
+    end
+    for _, code in ipairs({math.mininteger, -1, 0xd800, 0xdabc, 0xdfff, 0x110000, math.maxinteger}) do
+        assert(not pcall(utf8encode.pack, code))
+        for _, g in ipairs(plans) do
+            local word, size, site = control.evaluateScalarPair(g, code, nil, unreachable)
+            assert(word == 0 and size == 0 and site > 0 and d.text:sub(site, site + 5) == "assert")
+        end
+    end
+    assert(not pcall(control.evaluateScalarPair, plans[1], 0, 0, unreachable))
+end

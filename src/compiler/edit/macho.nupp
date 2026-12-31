@@ -8,18 +8,30 @@ import compiler.edit.binary
 import compiler.edit.native
 import compiler.edit.frame
 import compiler.edit.recovery
+import compiler.edit.task
+import compiler.edit.utf8scan
 
 const words = binary.words
 const word = binary.word
 const pad = binary.pad
 const byte = string.char
-export const SLOT = 1024
+export const SLOT: integer = 1024
 export type Probe = {
     name: string,
     x: integer,
     y: integer,
+    z: integer?,
+    w: integer?,
+    text: string?,
+    byteSpan: string?,
+    textResult: boolean?,
+    optionalResult: boolean?,
+    pairResult: boolean?,
     xs: {integer}?,
     ys: {integer}?,
+    byteMask: integer?,
+    recordX: {integer}?,
+    recordY: {integer}?,
     alias: boolean?,
     transfer: string?,
     report: boolean?,
@@ -79,23 +91,241 @@ local function checkpoint(target: native.Target, dest: integer, p: Probe): (stri
     return pad(code, SLOT), fix
 end
 
-local function space(items: {integer}?): integer
-    return items and arrayabi.WORDS + #items or 0
+local function space(items: {integer}?, packed: boolean): integer
+    return items and arrayabi.WORDS + (packed and (#items + 7) // 8 or #items) or 0
 end
 
-local function argument(target: native.Target, items: {integer}, slot: integer, reg: integer): string
+local function argument(target: native.Target, items: {integer}, slot: integer, reg: integer, packed: boolean): string
     local arm = target == "arm64"
     local code = arraycode.init(target, slot, #items, true) .. arraycode.zeroHeap(target, {slot}, {1})
     local scratch = arm and 9 or 1
-    for i, n in ipairs(items) do
-        code ..= native.load(target, scratch, n)
-        code ..= resumecode.stack(arm, slot + arrayabi.WORDS + i - 1, scratch, false)
+    if packed then
+        for first = 1, #items, 8 do
+            local bits: integer = 0
+            for offset = 0, 7 do
+                local value = items[first + offset]
+                if value == nil then
+                    break
+                end
+                assert(value >= 0 and value <= 255, "expected a u8 argument element")
+                bits = bits | (value << (offset * 8))
+            end
+            code ..= native.load(target, scratch, bits)
+            code ..= resumecode.stack(arm, slot + arrayabi.WORDS + (first - 1) // 8, scratch, false)
+        end
+    else
+        for i, n in ipairs(items) do
+            code ..= native.load(target, scratch, n)
+            code ..= resumecode.stack(arm, slot + arrayabi.WORDS + i - 1, scratch, false)
+        end
     end
 
     return code .. arraycode.descriptor(arm, slot, false, reg)
 end
 
+local function stackStore(arm: boolean, at: integer, reg: integer): string
+    if arm then
+        return word(0xf90003e0 | ((at // 8) << 10) | reg)
+    end
+
+    return byte(reg >= 8 and 0x4c or 0x48, 0x89, 0x84 | ((reg & 7) << 3), 0x24) .. word(at)
+end
+
+local function recordAddress(arm: boolean, at: integer, reg: integer): string
+    if arm then
+        return word(0x910003e0 | (at << 10) | reg)
+    end
+
+    return byte(0x48, 0x8d, 0x84 | (reg << 3), 0x24) .. word(at)
+end
+
+local function recordArgument(target: native.Target, items: {integer}, at: integer, reg: integer): string
+    local arm = target == "arm64"
+    local scratch = arm and 9 or 0
+    local code = ""
+    for i, value in ipairs(items) do
+        code ..= native.load(target, scratch, value) .. stackStore(arm, at + (i - 1) * 8, scratch)
+    end
+
+    return code .. recordAddress(arm, at, reg)
+end
+
+-- Three words: presence (2 means malformed), byte length, padded prefix.
+-- Validate the entire returned range against the callee slot before reading it.
+local function captureText(target: native.Target, slot: integer, pc: integer, at: integer, optional: boolean): string
+    local arm = target == "arm64"
+    local base = arm and word(0x10000009) .. native.load(target, 10, slot - pc) .. word(0x8b0a0129)
+        or byte(0x4c, 0x8d, 0x05) .. word(slot - pc - 7)
+    local parts: {string} = {base}
+    local patches: {native.Patch} = {}
+    local labels: {[integer]: integer} = {}
+    local done: integer, missing: integer, copy: integer = 1, 2, 3
+    local temporary: integer = 11
+    local length = arm and 1 or 2
+
+    local function put(code: string): nil
+        parts[#parts + 1] = code
+    end
+
+    local function mark(label: integer): nil
+        labels[label] = #parts + 1
+    end
+
+    local function branch(label: integer, order: string, invert: boolean): nil
+        patches[#patches + 1] = {index = #parts + 1, to = label, order = order, invert = invert, callee = ""}
+        put(string.rep("\0", arm and 4 or 2))
+    end
+
+    put(native.load(target, temporary, 2) .. stackStore(arm, at, temporary))
+    put(native.load(target, temporary, 0) .. stackStore(arm, at + 8, temporary) .. stackStore(arm, at + 16, temporary))
+    put(arm and word(0xf100001f) or byte(0x48, 0x85, 0xc0)) -- pointer == null
+    branch(optional and missing or done, "eq", false)
+
+    -- Unsigned subtraction rejects pointers below the slot or past its end.
+    put(arm and word(0xcb090009) or byte(0x49, 0x89, 0xc1, 0x4d, 0x29, 0xc1))
+    put(native.load(target, 10, SLOT))
+    put(arm and word(0xeb09014a) or byte(0x4d, 0x29, 0xca))
+    branch(done, "uge", true)
+    put(arm and word(0xeb01015f) or byte(0x49, 0x39, 0xd2)) -- remaining >= length
+    branch(done, "uge", true)
+    put(native.load(target, temporary, 1) .. stackStore(arm, at, temporary) .. stackStore(arm, at + 8, length))
+
+    if arm then
+        put(word(0x910003ea | ((at + 16) << 10)) .. native.load(target, 11, 0))
+    else
+        put(byte(0x31, 0xc9))
+    end
+    mark(copy)
+    put(arm and word(0xeb01017f) or byte(0x48, 0x39, 0xd1)) -- index >= length
+    branch(done, "uge", false)
+    put(arm and word(0xf100217f) or byte(0x48, 0x83, 0xf9, 8))
+    branch(done, "uge", false)
+    if arm then
+        put(words({0x386b680c, 0x382b694c, 0x9100056b}))
+    else
+        put(byte(0x44, 0x8a, 0x04, 0x08, 0x44, 0x88, 0x84, 0x0c) .. word(at + 16) .. byte(0x48, 0xff, 0xc1))
+    end
+    branch(copy, "", false)
+
+    if optional then
+        mark(missing)
+        put(arm and word(0xf100003f) or byte(0x48, 0x85, 0xd2)) -- nil also requires zero length
+        branch(done, "ne", false)
+        put(native.load(target, temporary, 0) .. stackStore(arm, at, temporary))
+    end
+    mark(done)
+    put("")
+
+    return native.resolve(target, parts, labels, patches, pc, {})
+end
+
 local function entry(target: native.Target, slots: native.Slots, probes: {Probe}, growth: boolean): (string, integer)
+    local buffers: {string} = {}
+    for _, probe in ipairs(probes) do
+        local mask = probe.byteMask or 0
+        if mask ~= 0 then
+            local arrays = (probe.xs and 1 or 0) | ((probe.ys or probe.alias) and 2 or 0)
+            assert(mask & arrays == mask and (not probe.alias or mask == 3), "invalid byte array probe")
+        end
+        if probe.pairResult then
+            assert(
+                probe.mode == "finish"
+                and not probe.transfer
+                and not probe.textResult
+                and not probe.text
+                and not probe.xs
+                and not probe.ys
+                and not probe.alias
+                and not probe.recordX
+                and not probe.recordY
+                and not probe.countFrees
+                and (probe.byteSpan ~= nil or (probe.z == nil and probe.w == nil)),
+                "result pairs require synchronous scalar or byte span arguments"
+            )
+        end
+        if probe.recordX or probe.recordY then
+            assert(
+                probe.mode == "finish"
+                and not probe.transfer
+                and not probe.countFrees
+                and probe.z == nil
+                and probe.w == nil
+                and probe.text == nil
+                and probe.byteSpan == nil
+                and not probe.xs
+                and not probe.ys
+                and not probe.textResult
+                and (not probe.recordX or (#probe.recordX > 0 and probe.x == 0))
+                and (not probe.recordY or (#probe.recordY > 0 and probe.y == 0))
+                and (not probe.alias or (probe.recordX and not probe.recordY and probe.y == 0)),
+                "invalid record probe"
+            )
+        end
+        if probe.textResult then
+            assert(
+                not probe.mode
+                and not probe.report
+                and not probe.transfer
+                and not probe.byteSpan
+                and not probe.xs
+                and not probe.ys
+                and not probe.alias
+                and not probe.countFrees,
+                "text results require a pure decision entry"
+            )
+        end
+        if probe.optionalResult and probe.mode then
+            assert(probe.mode == "finish" and not probe.transfer, "optional frame requires synchronous completion")
+        elseif probe.optionalResult then
+            assert(
+                not probe.transfer
+                and not probe.xs
+                and not probe.ys
+                and not probe.alias
+                and not probe.report
+                and not probe.countFrees,
+                "optional results require a pure decision entry"
+            )
+        end
+        local payload = probe.text or probe.byteSpan
+        if payload ~= nil then
+            assert(probe.x == 0 and probe.y == 0)
+            assert(not probe.xs and not probe.ys and not probe.alias and not probe.transfer and not probe.countFrees)
+            if probe.byteSpan ~= nil then
+                assert(probe.text == nil and probe.mode == "finish", "invalid byte span probe")
+            else
+                assert(
+                    not probe.mode
+                    and not probe.report
+                    and probe.z == nil
+                    and probe.w == nil
+                    and utf8scan.invalidOffset(payload) == #payload,
+                    "invalid text probe"
+                )
+            end
+            buffers[#buffers + 1] = payload
+        end
+        assert(probe.w == nil or probe.z ~= nil, "the fourth argument requires a third")
+        assert(
+            probe.z == nil
+            or (
+                (not probe.mode or probe.mode == "finish")
+                and not probe.transfer
+                and not probe.xs
+                and not probe.ys
+                and not probe.alias
+                and not probe.recordX
+                and not probe.recordY
+            ),
+            "extra arguments require a synchronous scalar entry"
+        )
+    end
+    -- The borrowed bytes live at the back of the entry slot. The addresses
+    -- are relative to the current instruction and survive Mach-O placement.
+    local data = table.concat(buffers)
+    local dataAt: integer = SLOT - #data
+    assert(dataAt >= 0, "borrowed bytes exceed the development entry slot")
+    local nextBuffer: integer = dataAt
     if probes[1] and probes[1].transfer then
         assert(#probes == 1)
         return checkpoint(target, assert(slots[probes[1].name]), probes[1])
@@ -111,8 +341,20 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
         if probe.iterations then
             repeated = true
         end
-        storage = math.max(storage, space(probe.xs) + space(probe.ys))
-        size += probe.report and 40 or (probe.mode and 32 or 8)
+        local records = (probe.recordX and #probe.recordX or 0) + (probe.recordY and #probe.recordY or 0)
+        local bytes_ = probe.byteMask or 0
+        storage = math.max(storage, space(probe.xs, bytes_ & 1 ~= 0) + space(probe.ys, bytes_ & 2 ~= 0) + records)
+        if probe.textResult then
+            size += 24
+        else
+            size += probe.report and 40 or (probe.mode and 32 or 8)
+            if probe.optionalResult then
+                size += 8
+            end
+            if probe.pairResult then
+                size += 8
+            end
+        end
     end
     local scratch = ((size + 15) // 16) * 16
     local counter = scratch + (framed and frame.BYTES or 0)
@@ -126,8 +368,8 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
     }) or byte(0x55, 0x48, 0x89, 0xe5, 0x48, 0x81, 0xec) .. word(room)
     local at: integer = 0
 
-    local function save(): nil
-        code ..= arm and word(0xf90003e0 | ((at // 8) << 10)) or byte(0x48, 0x89, 0x84, 0x24) .. word(at)
+    local function save(register: integer?): nil
+        code ..= stackStore(arm, at, register or 0)
         at += 8
     end
 
@@ -169,14 +411,47 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
             end
         end
         local xs, ys = probe.xs, probe.ys
-        local second = first + space(xs)
-        local a, b = arm and 0 or 7, arm and 1 or 6
-        code ..= xs and argument(target, xs, first, a) or native.load(target, a, probe.x)
-        if probe.alias then
-            assert(xs and not ys)
-            code ..= arraycode.descriptor(arm, first, false, b)
+        local bytes_ = probe.byteMask or 0
+        local leftBytes, rightBytes = bytes_ & 1 ~= 0, bytes_ & 2 ~= 0
+        local second = first + space(xs, leftBytes)
+        local a, b = native.parameterRegister(target, 1), native.parameterRegister(target, 2)
+        local payload = probe.text or probe.byteSpan
+        local recordX, recordY = probe.recordX, probe.recordY
+        if payload ~= nil then
+            local displacement = nextBuffer - #code
+            if arm then
+                code ..= word(0x10000000 | ((displacement & 3) << 29) | (((displacement >> 2) & 0x7ffff) << 5))
+            else
+                code ..= byte(0x48, 0x8d, 0x3d) .. word(displacement - 7)
+            end
+            code ..= native.load(target, b, #payload)
+            nextBuffer += #payload
+        elseif recordX or recordY then
+            local firstByte = first * 8
+            code ..= recordX and recordArgument(target, recordX, firstByte, a) or native.load(target, a, probe.x)
+            if probe.alias then
+                code ..= recordAddress(arm, firstByte, b)
+            else
+                local secondByte = firstByte + (recordX and #recordX * 8 or 0)
+                code ..= recordY and recordArgument(target, recordY, secondByte, b) or native.load(target, b, probe.y)
+            end
         else
-            code ..= ys and argument(target, ys, second, b) or native.load(target, b, probe.y)
+            code ..= xs and argument(target, xs, first, a, leftBytes) or native.load(target, a, probe.x)
+            if probe.alias then
+                assert(xs and not ys)
+                code ..= arraycode.descriptor(arm, first, false, b)
+            else
+                code ..= ys and argument(target, ys, second, b, rightBytes) or native.load(target, b, probe.y)
+            end
+        end
+        local z, w = probe.z, probe.w
+        if z ~= nil then
+            local reg = probe.mode and (arm and 3 or 1) or native.parameterRegister(target, 3)
+            code ..= native.load(target, reg, z)
+        end
+        if w ~= nil then
+            local reg = probe.mode and (arm and 4 or 9) or native.parameterRegister(target, 4)
+            code ..= native.load(target, reg, w)
         end
         local dest = assert(slots[probe.name])
         code ..= native.jump(target, dest - #code, true)
@@ -184,8 +459,25 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
         if probe.mode == "resume" or probe.mode == "cancel" then
             resume(dest, probe.mode == "cancel")
         end
-        save()
-        if probe.mode then
+        if probe.textResult then
+            code ..= captureText(target, dest, #code, at, probe.optionalResult == true)
+            at += 24
+        else
+            save()
+        end
+        -- The probe owns its input descriptors. Save the payload first, then
+        -- include caller-side releases in the frame report when requested.
+        if growth and (xs or ys) then
+            for arg = 1, 2 do
+                if arg == 1 and xs or arg == 2 and ys then
+                    code ..= arraycode.descriptor(arm, arg == 1 and first or second, false, a)
+                    code ..= native.jump(target, arrayabi.FREE - #code, true)
+                end
+            end
+        end
+        if not probe.textResult and probe.optionalResult and not probe.mode then
+            save(arm and 1 or 2)
+        elseif probe.mode then
             for i = 0, 2 do
                 code ..= arm and word(0xf9400040 | (i << 10)) or byte(0x48, 0x8b, 0x42, i * 8)
                 save()
@@ -194,19 +486,28 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
                 code ..= arm and word(0xf9401040) or byte(0x48, 0x8b, 0x42, 32)
                 save()
             end
+            if probe.optionalResult then
+                code ..= arm and word(0xf9400040 | (frame.PRESENCE << 10)) or byte(0x48, 0x8b, 0x42, frame.PRESENCE * 8)
+                save()
+            end
+            if probe.pairResult then
+                -- A failure may leave the previous call's value in this slot.
+                code ..= native.load(target, 0, 0)
+                if arm then
+                    code ..= words({
+                        0xf9400049,
+                        0xf100013f | (task.DONE << 10),
+                        0x54000041,
+                        0xf9400040 | (frame.SECOND << 10)
+                    })
+                else
+                    code ..= byte(0x48, 0x83, 0x3a, task.DONE, 0x75, 4, 0x48, 0x8b, 0x42, frame.SECOND * 8)
+                end
+                save()
+            end
             if probe.mode == "pause" then
                 -- Record the suspended state before destroying the task.
                 resume(dest, true)
-            end
-        end
-        -- Arguments are owned by the caller. Drop each distinct descriptor
-        -- after capturing the result, including a failed call.
-        if growth and (xs or ys) then
-            for arg = 1, 2 do
-                if arg == 1 and xs or arg == 2 and ys then
-                    code ..= arraycode.descriptor(arm, arg == 1 and first or second, false, a)
-                    code ..= native.jump(target, arrayabi.FREE - #code, true)
-                end
             end
         end
         if iterations then
@@ -232,7 +533,7 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
         0xd65f03c0
     }) or byte(0xe8, 0, 0, 0, 0, 0x31, 0xc0, 0xc9, 0xc3)
 
-    return pad(code, SLOT), relocation
+    return pad(code, dataAt) .. data, relocation
 end
 
 export function object(

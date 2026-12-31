@@ -1,9 +1,10 @@
 -- Native array descriptor word offsets and shared text entry points.
-export const LENGTH = 0
-export const CAPACITY = 1
-export const DATA = 2
-export const HEAP = 3
-export const WORDS = 4
+export const LENGTH: integer = 0
+export const CAPACITY: integer = 1
+export const DATA: integer = 2
+export const HEAP: integer = 3
+export const WORDS: integer = 4
 
-export const PUSH = -1024
-export const FREE = -512
+export const PUSH: integer = -1024
+export const PUSH_BYTE: integer = -768
+export const FREE: integer = -512

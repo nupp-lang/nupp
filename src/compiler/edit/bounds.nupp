@@ -3,7 +3,9 @@
 -- below[v] relates an immutable value to that owner's *current* length.
 import compiler.edit.capacity
 import compiler.edit.cons
+import compiler.edit.workbudget
 import compiler.edit.control
+import compiler.edit.arithmetic
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.refinement
@@ -100,7 +102,11 @@ local function resize(s: State, owner: integer, low: integer, high: integer, mon
 end
 
 local function maxLength(g: control.Graph, owner: integer): integer
+    if g.byteSpan and owner == 1 then
+        return MAX
+    end
     local params, growing = g.arrayParams, g.growing
+
     return ((params and params[owner]) or (growing and growing[owner])) and flow.MAX_LENGTH or assert(g.arrays)[owner]
 end
 
@@ -156,8 +162,8 @@ end
 
 -- The successful results lie between the saturated endpoints. The
 -- overflow exit itself disappears only if neither endpoint overflowed.
-local function arithmetic(s: State, op: rows.Operation): boolean
-    local add = op.kind == flow.ADD
+local function arithmeticFact(s: State, op: rows.Operation): boolean
+    local add = op.kind == arithmetic.ADD
     local low, high = s.lo[op.y] or MIN, s.hi[op.y] or MAX
     local a, b = add and low or high, add and high or low
     local left = task.compute(op.kind, s.lo[op.x] or MIN, a)
@@ -185,11 +191,13 @@ local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
         local size = assert(g.arrays)[owner]
         resize(s, owner, size, size)
     elseif k == flow.ARGARRAY then
-        resize(s, owner, 0, flow.MAX_LENGTH)
+        resize(s, owner, 0, maxLength(g, owner))
+    elseif k == flow.LOAD and (g.byteSpan and owner == 1 or g.byteArrays and g.byteArrays[owner]) then
+        s.lo[v], s.hi[v] = 0, 255
     elseif k == flow.CLEAR or k == flow.PUSH then
         mutate(g, s, owner, k == flow.PUSH)
         -- BORROW can only observe length. Ordinary calls may resize an alias.
-    elseif k == ir.CALL then
+    elseif k == ir.CALL or k == flow.PAIR_CALL or k == flow.BYTE_CALL then
         for id in ipairs(g.arrays or {}) do
             resize(s, id, 0, maxLength(g, id))
         end
@@ -197,11 +205,11 @@ local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
         s.lo[v] = math.max(0, s.lo[-owner] or MIN)
         s.hi[v] = math.min(maxLength(g, owner), s.hi[-owner] or MAX)
         s.length[v] = owner
-    elseif k == flow.ADD or k == flow.SUB then
-        if arithmetic(s, op) and facts then
+    elseif k == arithmetic.ADD or k == arithmetic.SUB then
+        if arithmeticFact(s, op) and facts then
             facts.safe[i] = true
         end
-        if k == flow.SUB and (s.lo[y] or MIN) > 0 then
+        if k == arithmetic.SUB and (s.lo[y] or MIN) > 0 then
             local current = s.length[x]
             if current then
                 s.below[v] = 1 << (current - 1)
@@ -257,7 +265,7 @@ local function outgoing(g: control.Graph, input: State, last: integer, n: intege
     return dest, s
 end
 
-local function solve(g: control.Graph, entry: State, budget: cons.Budget): Facts
+local function solve(g: control.Graph, entry: State, budget: workbudget.Budget): Facts
     local entries: {State} = {entry}
     local pending: integer = 1
     local b = g.body
@@ -308,7 +316,7 @@ export function analyze(g: control.Graph, limit: integer): Facts
         return {entries = {}, removed = {}, safe = {}, work = 0, exhausted = true}
     end
     local units = math.min(capacity.WORK, math.max(0, limit))
-    local budget: cons.Budget = {left = units}
+    local budget: workbudget.Budget = {left = units}
     local ok, result = pcall(solve, g, state(), budget)
     if not ok then
         if result ~= "sharing budget" then
@@ -329,9 +337,11 @@ export function failure(g: control.Graph, facts: Facts, safeCalls: {[string]: bo
         local k = op.kind
         if k == flow.BOUNDS and not facts.removed[i]
             or k == flow.ASSERT
-            or k == flow.BORROW and not (safeCalls and safeCalls[g.body.names[i]])
+            or (k == flow.BORROW or k == flow.PAIR_CALL or k == flow.BYTE_CALL or k == flow.SCAN)
+            and not (safeCalls and safeCalls[g.body.names[i]])
             or k == flow.PUSH
-            or (k == flow.ADD or k == flow.SUB) and not facts.safe[i]
+            or k == arithmetic.MUL
+            or (k == arithmetic.ADD or k == arithmetic.SUB) and not facts.safe[i]
         then
             return i
         end
@@ -379,7 +389,7 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
                     j
                 ], out.numbers[j], out.positions[j], out.names[j] = op, b.numbers[i], b.positions[i], b.names[i]
                 if facts.safe[i] then
-                    assert(op.kind == flow.ADD or op.kind == flow.SUB)
+                    assert(op.kind == arithmetic.ADD or op.kind == arithmetic.SUB)
                     safe[j] = true
                 end
             end
@@ -390,6 +400,12 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
     return {
         body = out,
         span = g.span,
+        byteSpan = g.byteSpan,
+        byteArrays = g.byteArrays,
+        byteMask = g.byteMask,
+        recordWidths = g.recordWidths,
+        optionalResult = g.optionalResult,
+        pairResult = g.pairResult,
         parameters = g.parameters,
         arguments = g.arguments,
         arrays = g.arrays,

@@ -1,0 +1,46 @@
+-- Parse frozen string-keyed map literals. Binding resolves their values.
+import compiler.edit.tokens
+
+const take = tokens.take
+const expect = tokens.expect
+const advance = tokens.advance
+const reject = tokens.reject
+const operand = tokens.operand
+
+export type Pair = {
+    key: tokens.Token,
+    value: tokens.Token
+}
+export function parse(c: tokens.Cursor): ({Pair}, boolean)
+    expect(c, "Map")
+    expect(c, "<")
+    expect(c, "string")
+    expect(c, ",")
+    local stringValues = take(c, "string")
+    if not stringValues then
+        expect(c, "i64")
+    end
+    expect(c, ">")
+    expect(c, "=")
+    expect(c, "{")
+    local entries: {Pair} = {}
+    local seen: {[string]: boolean} = {}
+    if not take(c, "}") then
+        repeat
+            expect(c, "[")
+            local key = advance(c)
+            local decoded = key.literal
+            if decoded == nil or seen[decoded] then
+                reject(c.source, key.at, "expected a distinct string key")
+            end
+            seen[decoded] = true
+            expect(c, "]")
+            expect(c, "=")
+            local value = stringValues and c.token.literal ~= nil and advance(c) or operand(c)
+            entries[#entries + 1] = {key = key, value = value}
+        until not take(c, ",")
+        expect(c, "}")
+    end
+
+    return entries, stringValues
+end

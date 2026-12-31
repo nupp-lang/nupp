@@ -1,34 +1,30 @@
 -- Function-local hash-consing of ordered triples. A bucket only narrows
 -- the search. The packed key contains all three IDs, including polarity.
-export type Budget = {left: integer}
+import compiler.edit.nodekey
+import compiler.edit.workbudget
+
 export type Index = {
     buckets: {[integer]: {integer}},
     keys: {[integer]: integer},
     collide: boolean,
-    budget: Budget
+    budget: workbudget.Budget
 }
 
-export function new(budget: Budget, collide: boolean): Index
+export function new(budget: workbudget.Budget, collide: boolean): Index
     return {buckets = {}, keys = {}, collide = collide, budget = budget}
 end
 
-export function charge(b: Budget): nil
-    b.left -= 1
-    if b.left < 0 then
+export function charge(b: workbudget.Budget): nil
+    if workbudget.consume(b) < 0 then
         error("sharing budget", 0)
     end
-end
-
-export function triple(tag: integer, x: integer, y: integer): integer
-    assert(tag >= 0 and x >= 0 and y >= 0 and tag < 0x100000 and x < 0x100000 and y < 0x100000)
-    return (tag << 40) | (x << 20) | y
 end
 
 -- The caller owns the nodes. Return the first ID for this exact key or
 -- register the proposed ID. Rebuilding an index can leave holes in keys.
 export function intern(index: Index, tag: integer, x: integer, y: integer, id: integer): integer
     charge(index.budget)
-    local key = triple(tag, x, y)
+    local key = nodekey.triple(tag, x, y)
     local hash = index.collide and 0 or ((tag * 65599 + x * 257 + y) & 0xffff)
     local bucket: {integer} = index.buckets[hash] or {}
     for _, prior in ipairs(bucket) do

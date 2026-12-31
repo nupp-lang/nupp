@@ -1,0 +1,130 @@
+import bench.realmodules
+import compiler.edit.bounds
+import compiler.edit.control
+import compiler.edit.modules
+import compiler.edit.sourcegraph
+import compiler.edit.utf8scan
+import compiler.edit.workspace
+import compiler.edit.textliteral
+import tests.compiler.ir.boundscheck
+
+local function accepts(literal: string, expected: string): nil
+    local value, nextAt = textliteral.scan("prefix " .. literal .. ";", 8)
+    assert(value == expected and nextAt == #literal + 8)
+end
+
+local function rejects(literal: string, offset: integer): nil
+    local value, at = textliteral.scan(literal, 1)
+    assert(value == nil and at == offset, tostring(at))
+end
+
+export function scan(): nil
+    accepts([[""]], "")
+    accepts([["café 🌍"]], "café 🌍")
+    accepts([["\a\b\f\n\r\t\v\\\"\'"]], "\a\b\f\n\r\t\v\\\"'")
+    accepts([["\065\0\x00\xC3\169\u{1F30D}"]], "A\0\0é🌍")
+    accepts([["\u{10FFFF}"]], string.char(0xf4, 0x8f, 0xbf, 0xbf))
+    accepts("\"raw\rCR\"", "raw\rCR")
+    accepts("\"\\\r\n\\\n\r\"", "\n\n")
+    accepts("\"a\\z \r\n\t\vb\"", "ab")
+
+    rejects("'x'", 1)
+    rejects("\"abc", 5)
+    rejects("\"a\nb\"", 3)
+    rejects([["\q"]], 3)
+    rejects([["\x1g"]], 5)
+    rejects([["\x"]], 4)
+    rejects([["\256"]], 5)
+    rejects([["\u{}"]], 5)
+    rejects([["\u{110000}"]], 10)
+    rejects([["\u{D800}"]], 9)
+    rejects([["x\xC0\xAF"]], 3)
+    rejects([["x\xED\xA0\x80"]], 3)
+    rejects([["x\xF4\x90\x80\x80"]], 3)
+    rejects([["x\xC3"]], 3)
+    rejects("\"x" .. string.char(0x80) .. "\"", 3)
+    rejects("\"x" .. string.char(0xc3) .. "\\q\"", 3)
+end
+
+export function bindings(): nil
+    local app = [[import settings
+const label = settings.NAME
+export function size(x: i64): i64 return #label end
+export function imported(x: i64): i64 return #settings.NAME end]]
+    local files: modules.Sources = {settings = [=[export const NAME: string = "a\0é"]=], app = app}
+    local w = workspace.open("app", "arm64", 1)
+    local cold = assert(workspace.refresh(w, files))
+    local d = modules.resolve("app", files)
+    assert(d[1].body[1].left.text == "4" and d[2].body[1].left.text == "4")
+    local unchanged = assert(workspace.edit(w, "settings", [[export const NAME: string = "abcd"]]))
+    assert(#unchanged.selected == 0 and unchanged.entries[1].code == cold.entries[1].code)
+    local change = assert(workspace.edit(w, "settings", [[export const NAME: string = "é"]]))
+    assert(#change.selected == 2 and change.entries[1].key ~= cold.entries[1].key)
+    for _, value in ipairs({[["\xff"]], "7", "unknown", [["\u{dfff}"]]}) do
+        assert(not pcall(workspace.edit, w, "settings", "export const NAME: string = " .. value), value)
+        assert(w.current == change)
+    end
+    assert(not pcall(workspace.edit, w, "app", (app:gsub("#label", "label"))))
+    workspace.close(w)
+    local invalid = [=[const T: Map<string, i64> = {["&"] = 1, ["\x26"] = 2}]=]
+    assert(not pcall(modules.resolve, "app", {app = invalid}))
+end
+
+export function validation(): nil
+    local root = "compiler.edit.utf8scan"
+    local declarations = modules.resolve(root, realmodules.capture(root))
+    local d = declarations[1]
+    assert(d.name == root .. ".invalidOffset" and d.byteSpan and not d.optionalResult)
+    local graph = sourcegraph.lower(d)
+    control.verify(graph, {})
+    local facts = bounds.analyze(graph, 8192)
+    assert(not facts.exhausted)
+    boundscheck.check(graph, facts)
+    local reduced = bounds.reduce(graph, facts)
+    control.verify(reduced, {})
+
+    local function unreachable(name: string, _: integer): integer
+        error("unexpected call to " .. name)
+    end
+
+    local function check(input: string, offset: integer): nil
+        local label = ("UTF-8 input %q"):format(input)
+        assert(utf8scan.invalidOffset(input) == offset, label .. " seed offset")
+        local data: {integer} = {}
+        for i = 1, #input do
+            data[i] = assert(input:byte(i))
+        end
+        for _, g in ipairs({graph, reduced}) do
+            local value, site = control.evaluate(g, 0, 0, unreachable, {data})
+            assert(site == 0 and value == offset, label .. " offset " .. tostring(value) .. " site " .. tostring(site))
+        end
+    end
+
+    check("", 0)
+    check("a\0é🌍", 8)
+    check(string.char(0xc2, 0x80, 0xdf, 0xbf, 0xe0, 0xa0, 0x80, 0xed, 0x9f, 0xbf), 10)
+    check(string.char(0xf0, 0x90, 0x80, 0x80, 0xf4, 0x8f, 0xbf, 0xbf), 8)
+
+    local prefix = "a\0é"
+    for _, invalid in ipairs({
+        string.char(0x80),
+        string.char(0xc0, 0x80),
+        string.char(0xc1, 0xbf),
+        string.char(0xc2),
+        string.char(0xc2, 0x7f),
+        string.char(0xe0, 0x9f, 0xbf),
+        string.char(0xe1, 0x80),
+        string.char(0xe1, 0x80, 0x41),
+        string.char(0xed, 0xa0, 0x80),
+        string.char(0xf0, 0x8f, 0xbf, 0xbf),
+        string.char(0xf1, 0x80, 0x80),
+        string.char(0xf1, 0x80, 0x80, 0xc0),
+        string.char(0xf4, 0x90, 0x80, 0x80),
+        string.char(0xf5, 0x80, 0x80, 0x80),
+        string.char(0xff)
+    }) do
+        check(invalid, 0)
+        check(prefix .. invalid, 4)
+    end
+    check("é" .. string.char(0xc2, 0x00) .. "🌍", 2)
+end

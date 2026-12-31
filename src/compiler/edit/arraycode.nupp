@@ -1,4 +1,5 @@
 -- Native array storage. Scratch x9/rcx is excluded from the allocator.
+import compiler.edit.armfields
 import compiler.edit.arrayabi
 import compiler.edit.binary
 import compiler.edit.native
@@ -17,7 +18,7 @@ end
 local function address(arm: boolean, slot: integer, reg: integer): string
     local offset = slot * 8
     if arm then
-        return word(0x910003e0 | (offset << 10) | reg)
+        return word(0x910003e0 | armfields.scaled(offset, reg))
     end
     if offset < 128 then
         return byte(0x48, 0x8d, 0x40 | modrm(reg, 4), 0x24, offset)
@@ -90,6 +91,27 @@ export function clear(target: native.Target, slot: integer, borrowed: boolean): 
     return pointer .. byte(0x48, 0xc7, 0x01) .. word(0)
 end
 
+-- x9/rcx points to the first byte. A load zero-extends into an i64.
+local function byteCell(arm: boolean, index: integer, value: integer, load: boolean): string
+    local temp = scratch(arm)
+    if arm then
+        return word((load and 0x38606800 or 0x38206800) | (temp << 5) | armfields.indexed(index, value))
+    end
+    local prefix = x64fields.indexedRex(value, index)
+    local field, sib = modrm(value, 4), modrm(index, temp)
+    if load then
+        return byte(prefix, 0x0f, 0xb6, field, sib)
+    end
+
+    -- A REX prefix selects sil when the value is in rsi.
+
+    return byte(prefix & ~8, 0x88, field, sib)
+end
+
+export function loadByte(arm: boolean, slot: integer, index: integer, dst: integer): string
+    return stack(arm, slot, scratch(arm), true) .. byteCell(arm, index, dst, true)
+end
+
 export function cell(
     arm: boolean,
     slot: integer,
@@ -97,7 +119,8 @@ export function cell(
     growing: boolean,
     index: integer,
     value: integer,
-    load: boolean
+    load: boolean,
+    packed: boolean?
 ): string
     local temp = scratch(arm)
     local code = ""
@@ -111,11 +134,14 @@ export function cell(
         code = stack(arm, slot + arrayabi.DATA, temp, true)
         base, offset = temp, 0
     end
+    if (packed or arm) and base ~= temp then
+        code = address(arm, slot + 1, temp)
+    end
+    if packed then
+        return code .. byteCell(arm, index, value, load)
+    end
     if arm then
-        if base ~= temp then
-            code ..= address(true, slot + 1, temp)
-        end
-        return code .. word((load and 0xf8607800 or 0xf8207800) | (index << 16) | (temp << 5) | value)
+        return code .. word((load and 0xf8607800 or 0xf8207800) | (temp << 5) | armfields.indexed(index, value))
     end
     local prefix = x64fields.indexedRex(value, index)
     local sib = 0xc0 | modrm(index, base)
