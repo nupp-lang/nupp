@@ -280,8 +280,8 @@ on `PATH` or uses the executable named by `CBMC`. See
   code is changed for it.
 - `./bin/nupp fixpoint` verifies that the compiler image rebuilds itself
   byte-identically, starting from the pinned stage-zero image. CI runs it
-  only in the nightly run, so run it locally before pushing a change to
-  compiler sources.
+  only in the nightly run, so run it locally once before a pull request
+  that changes compiler sources lands, on its final commit.
 - A pull request and the merge queue run only `.github/workflows/checks.yml`:
   the author checks, the CI coverage map and C formatting. It takes seconds,
   builds nothing, and is the `required-ci` status. The local run is what shows
