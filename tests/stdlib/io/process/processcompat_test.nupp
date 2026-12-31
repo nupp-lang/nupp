@@ -4,7 +4,6 @@
 -- reaching the nonblocking `poll` and `offer` operations the implementation uses for
 -- `communicate`.  If either public surface drifts, this module stops compiling before
 -- its one runtime assertion can run.
-import io
 import bytes.{Buffer}
 
 local M = {}
