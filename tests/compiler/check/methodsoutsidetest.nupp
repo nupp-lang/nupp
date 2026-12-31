@@ -369,6 +369,27 @@ return Pool
     )
 end
 
+-- Inside a type, the type's own parameter is nearer than a type of the same name the
+-- file selects from a module, in a signature written outside the block too.
+function M.aTypeParameterIsNearerThanASelectedTypeOfItsName(): nil
+    local found = problems(
+        [[
+const {type Shelved} = require("tests.helpers.shelved")
+local record View<T, const Shelved: string = "packed">
+    count: integer
+end
+local record Chunks<T, const Shelved: string = "packed">
+    rows: View<T, Shelved>
+end
+function Chunks.pick(self, index: integer): View<T, Shelved>
+    return self.rows
+end
+return Chunks
+]]
+    )
+    assert.eq(#found, 0, found[1] and found[1].code .. ": " .. found[1].message or "")
+end
+
 function M.constructorIsNoOrdinaryName(): nil
     assert.truthy(
         #problems(
