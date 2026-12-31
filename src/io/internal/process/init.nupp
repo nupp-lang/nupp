@@ -147,6 +147,7 @@ export record Reader is nupp.io.Reader
     @private closed: boolean
     @private eof: boolean
     @private pending: string
+    @private unread: function(self: Reader, bytes: string): nil
 end
 
 --- Whether the far end has finished and every byte it sent has been taken,
@@ -544,7 +545,7 @@ end
 
 internal.bytes.readercompat(Reader as table)
 
-function Reader.unread(self, bytes: string): nil
+function Reader.unread(self: Reader, bytes: string): nil
     self.pending = bytes .. self.pending
     self.eof = false
 end

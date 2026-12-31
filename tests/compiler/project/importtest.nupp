@@ -301,7 +301,7 @@ function M.aModuleThatImportsItselfIsRefused(): nil
             ["src/app/inner.nupp"] = "export const SIZE = 1\n",
             ["src/app/init.nupp"] = "import app\n\nexport const SIZE = 1\n"
         },
-        "app",
+        "app.init",
         "NUPP2167",
         "import the module below it that is meant"
     )
@@ -310,7 +310,7 @@ function M.aModuleThatImportsItselfIsRefused(): nil
             ["src/app/inner.nupp"] = "export const SIZE = 1\n",
             ["src/app/init.nupp"] = "import app.inner\n\nexport const SIZE = inner.SIZE\n"
         },
-        "app"
+        "app.init"
     )
 end
 

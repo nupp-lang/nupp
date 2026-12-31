@@ -273,6 +273,17 @@ new pinned compiler.
   `nupp.digest.internal.context` inside the functions that use it, so that loading
   `digest` does not load an algorithm family. Each needs the internal loader the
   retire phase names, not an import.
+- **A folder path the program graph cannot follow.** `runtime/libraryvalues.nupp` loads
+  `nupp.compiler.runtime.math` by `require`: as `import nupp.compiler.runtime` and
+  `runtime.math.install(...)` the checker accepts it, and a program built from the
+  graph reports "unresolved executable reference runtime".
+- **A fixture loaded as a fragment.** `tests/fixtures/native_foundations.nupp` keeps
+  `require`: loaded through the fragment helper and `program.run`, its first-line
+  import is refused as not at the top.
+- **Outside this work, found on the way.** The seed package leaves `catalog-facts`
+  out, so a packaged compiler falls back to untyped code and accepts calls a normal
+  build refuses. The guest `threadsclose` expects function records at byte 160; they
+  start at 168, on main too.
 - **Lua files.** `nupp/array/internal/storage.lua` and `nupp/serde/internal/identity.lua`
   are reached by `require`; the checker follows a folder path only to a Nupp module.
   They go with `imports-lua-files`.

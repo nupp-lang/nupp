@@ -1426,11 +1426,7 @@ export type T = string
 export function convert(value: Widget | Box<Widget> | nil): Widget?
 end
 
-export function shape(value: {
-    Widget: number,
-    item: Widget,
-    label: "Widget"
-}): Missing
+export function shape(value: {Widget: number, item: Widget, label: "Widget"}): Missing
 end
 
 export function callback(value: function<Widget>(Widget: Widget): Widget): nil
@@ -7029,6 +7025,7 @@ function M.gpuPublicPageExpandsItsExplicitAliases(): nil
     local files = {}
     for _, path in ipairs({
         "init.nupp",
+        "device.nupp",
         "api.nupp",
         "types.nupp",
         "operations.nupp",
@@ -7036,7 +7033,7 @@ function M.gpuPublicPageExpandsItsExplicitAliases(): nil
         "layout.nupp",
         "layoutfacts.nupp"
     }) do
-        local base = path == "init.nupp" and "src/io/gpu/" or "src/nupp/gpu/"
+        local base = (path == "init.nupp" or path == "device.nupp") and "src/io/gpu/" or "src/nupp/gpu/"
         files[base .. path] = readFile(HERE .. "/../" .. base .. path)
     end
     local dir = tempProject(files)
@@ -7725,7 +7722,7 @@ end
         assert(not member.type:find("source1", 1, true), member.type)
         assert(not member.type:find("internal", 1, true), member.type)
     end
-    assert(members.create.type == "function create(options: Options?): Client", members.create.type)
+    assert(members.create.type == "function(options: Options?): Client", members.create.type)
     assert(members.send.type == "function(self: Client, options: Options): string", members.send.type)
     assert(members.send.text == "Sends a request.", members.send.text)
     assert(members.pump.type == "function(exclusive self: Client): nil", members.pump.type)

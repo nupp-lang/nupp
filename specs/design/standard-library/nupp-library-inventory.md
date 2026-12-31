@@ -374,7 +374,8 @@ the methods on its exported types.
 | `io.gamepad.Disconnected` | Keep |  | `slot` |
 | `io.gamepad.Pad` | Keep | `axis`, `button` | `name`, `slot` |
 | `io.gamepad.Pads` | Keep | `close`, `get`, `slots` | `events` |
-| `io.gpu` | Keep | `available`, `open`, `workgroups` | `Buffer`, `Context`, `Layout`, `Phases`, `portablescratchbytes`, `portableworkgroupthreads`, `Shared` |
+| `io.gpu` | Keep | `workgroups` | `Buffer`, `Context`, `Layout`, `Phases`, `portablescratchbytes`, `portableworkgroupthreads`, `Shared` |
+| `io.gpu.device` | Keep | `available`, `open` |  |
 | `io.gpu.Buffer` | Keep | `close`, `dimensions`, `isdense`, `isinjective`, `layout`, `strides`, `subview`, `view` | `count` |
 | `io.gpu.Context` | Keep | `buffer`, `close`, `download`, `driver`, `enqueuedownload`, `readdownloaded`, `synchronize`, `tensor`, `upload` |  |
 | `io.gpu.Layout` | Keep | `asstrided`, `broadcast`, `constructor`, `dimensions`, `extent`, `isdense`, `isinjective`, `offset`, `strides`, `subview`, `transpose` | `count` |
@@ -390,7 +391,8 @@ the methods on its exported types.
 | `io.http.Request` | Keep | `close` | `body`, `headers`, `maxbytes`, `method`, `stalltimeoutms`, `timeoutms`, `url` |
 | `io.http.Response` | Keep | `header`, `headers`, `headervalues`, `ok` | `body`, `status`, `url`, `version` |
 | `io.Lines` | Keep | `close`, `isreleased`, `read` |  |
-| `io.net` | Keep | `bind`, `connect`, `listen`, `pump`, `tlsclient`, `tlsserver` | `Address`, `ConnectOptions`, `Datagram`, `DatagramOptions`, `DirectionView`, `Listener`, `ListenOptions`, `Message`, `Stream`, `TlsClientOptions`, `TlsServerOptions`, `TlsSession` |
+| `io.net` | Keep | `bind`, `connect`, `listen`, `pump` | `Address`, `ConnectOptions`, `Datagram`, `DatagramOptions`, `DirectionView`, `Listener`, `ListenOptions`, `Message`, `Stream` |
+| `io.net.tls` | Keep | `tlsclient`, `tlsserver` | `TlsClientOptions`, `TlsServerOptions`, `TlsSession` |
 | `io.net.Address` | Keep |  | `host`, `port` |
 | `io.net.ConnectOptions` | Keep |  | `host`, `path`, `port`, `sendhighwater`, `timeoutms` |
 | `io.net.Datagram` | Keep | `close`, `isreleased`, `joinmulticast`, `leavemulticast`, `port`, `receivefrom`, `sendto`, `setbroadcast`, `setmulticastloop`, `setmulticastttl` |  |

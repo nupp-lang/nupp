@@ -13,8 +13,9 @@ import nupp.runtime.stringhelpers
 import nupp.runtime.debugcalls
 import nupp.runtime.tableprotocol
 import nupp.runtime.setoperators
-import nupp.internal
-import nupp.compiler.runtime
+
+-- `metatable` is a local name below.
+const metatables = require("nupp.internal.metatable")
 
 -- The ambient `package` table: its `loaded` and `preload` as Lua's, and
 -- fields a program sets on it. `loaded` holds the standard libraries, as
@@ -329,12 +330,12 @@ export const functions: {[string]: any} = {
         end
         local metatable: any = ...
 
-        return internal.metatable.set(t, metatable as table?)
+        return metatables.set(t, metatable as table?)
     end,
     getmetatable = function(...: any): any
         present(select("#", ...), 1, "getmetatable")
         local value: any = ...
-        return internal.metatable.get(value)
+        return metatables.get(value)
     end,
     ["math.floor"] = function(x: number): number
         return math.floor(x)
@@ -875,7 +876,7 @@ functions._G = globals
 -- `math.lerp`, `math.vec2` and the rest of the surface the stdlib.math
 -- bootstrap installs elsewhere, and each family's members the core lacks.
 local portable: {[string]: any} = {}
-runtime.math.install(portable)
+require("nupp.compiler.runtime.math").install(portable)
 for name, implementation in pairs(portable) do
     local members = mathmembers[name]
     if members == nil then
