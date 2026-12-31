@@ -8,15 +8,19 @@ through on the first field that turns out to be the wrong shape, and every
 message names the path to what was wrong -- `build.targets.nupp.compiler.entries[2]`
 -- because that is what the author has to go and edit.
 ]]
-
-local aotTargets = require("nupp.compiler.aot.target")
-local check = require("nupp.compiler.check")
-local diagnosticMod = require("nupp.compiler.diagnostic")
-local fs = require("nupp.compiler.fs")
-local native = require("nupp.compiler.native")
-local packagemanifest = require("nupp.compiler.packagemanifest")
-local projectgraph = require("nupp.tools.build.projectgraph")
-local metatable = require("nupp.internal.metatable")
+import nupp.compiler.check
+import nupp.compiler.fs
+import nupp.compiler.native
+import nupp.compiler.packagemanifest
+import nupp.tools.build.projectgraph
+import nupp.internal.metatable
+import nupp.compiler.aot
+import nupp.compiler.diagnostic
+import nupp.tools.build.platform
+import nupp.compiler.targetlayout
+import nupp.compiler.check.fixits
+import nupp.core.builtinclosure
+import nupp.compiler.edition
 
 local join = fs.join
 
@@ -510,7 +514,7 @@ local function validateKeys(value, known, label)
     if not key then
         return true
     end
-    local suggestion = require("nupp.compiler.check.fixits").nearest(key, known)
+    local suggestion = fixits.nearest(key, known)
     if suggestion then
         return nil, ("%s has no key %q; did you mean %q?"):format(label, key, suggestion)
     end
@@ -640,7 +644,7 @@ local function validateTarget(target, label, dependencies)
         if not valid then
             return nil, err
         end
-        local problems = require("nupp.core.builtinclosure").unknown(target.without)
+        local problems = builtinclosure.unknown(target.without)
         if #problems > 0 then
             return nil, label .. ".without: " .. problems[1]
         end
@@ -669,25 +673,23 @@ local function validateTarget(target, label, dependencies)
         if not valid then
             return nil, err
         end
-        local distribution = require("nupp.tools.build.platform")
-        local layouts = require("nupp.compiler.targetlayout")
         local seen = {}
         for index, name in ipairs(target.platforms) do
             if seen[name] then
                 return nil, label .. ".platforms[" .. index .. "] duplicates " .. name
             end
             seen[name] = true
-            if not distribution.has(name) then
+            if not platform.has(name) then
                 return nil, label
                     .. ".platforms names unsupported binary platform "
                     .. name
                     .. "; supported platforms: "
                     .. table.concat(
-                        distribution.keys(),
+                        platform.keys(),
                         ", "
                     )
             end
-            if not layouts.has(name) then
+            if not targetlayout.has(name) then
                 return nil, label .. ".platforms names a platform with no C layout model " .. name
             end
         end
@@ -732,14 +734,13 @@ local function validateTarget(target, label, dependencies)
         if not valid then
             return nil, err
         end
-        local layouts = require("nupp.compiler.targetlayout")
-        if not layouts.has(target.layoutTarget) then
+        if not targetlayout.has(target.layoutTarget) then
             return nil, label
                 .. ".layoutTarget names unsupported target "
                 .. target.layoutTarget
                 .. "; supported targets: "
                 .. table.concat(
-                    layouts.keys(),
+                    targetlayout.keys(),
                     ", "
                 )
         end
@@ -791,7 +792,7 @@ local function validateTarget(target, label, dependencies)
         if not valid then
             return nil, err
         end
-        local _, targetErr = aotTargets.select(target.aotTarget as string, nil)
+        local _, targetErr = aot.target.select(target.aotTarget as string, nil)
         if targetErr ~= nil then
             return nil, label .. ".aotTarget: " .. tostring(targetErr)
         end
@@ -825,7 +826,7 @@ local function validateTarget(target, label, dependencies)
                 return nil, err
             end
         end
-        local _, tierErr = aotTargets.buildTiers(target.aotTarget as string?, target.aotFeatures)
+        local _, tierErr = aot.target.buildTiers(target.aotTarget as string?, target.aotFeatures)
         if tierErr ~= nil then
             return nil, label .. ".aotFeatures: " .. tostring(tierErr)
         end
@@ -989,7 +990,7 @@ local function validateManifest(config: Config, filename: string): boolean?, str
     if not valid then
         return nil, err
     end
-    if config.edition ~= nil and not require("nupp.compiler.edition").valid(config.edition) then
+    if config.edition ~= nil and not edition.valid(config.edition) then
         return nil, "edition must be 1 or 2, not " .. tostring(config.edition)
     end
 
@@ -1217,10 +1218,9 @@ local function validateManifest(config: Config, filename: string): boolean?, str
             if type(dep.artifacts) ~= "table" then
                 return nil, artifactLabel .. " must be a table keyed by target triple"
             end
-            local layouts = require("nupp.compiler.targetlayout")
             for triple, artifactSet in pairs(dep.artifacts) do
                 local setLabel = artifactLabel .. "." .. tostring(triple)
-                if type(triple) ~= "string" or not layouts.has(triple) then
+                if type(triple) ~= "string" or not targetlayout.has(triple) then
                     return nil, artifactLabel .. " names unknown target " .. tostring(triple)
                 end
                 if type(artifactSet) ~= "table" then
@@ -1546,7 +1546,7 @@ end
 
 --- What is wrong with a `package.nupp`'s text, as diagnostics at the keys it
 --- concerns: what an editor shows in the file, and a check of it reports.
-export function diagnose(source: string, path: string): {diagnosticMod.Diagnostic}
+export function diagnose(source: string, path: string): {diagnostic.Diagnostic}
     local loaded, refused = packagemanifest.parse(source, path)
     local message, at = refused and refused.message, refused and refused.at
     if loaded ~= nil then
@@ -1558,7 +1558,7 @@ export function diagnose(source: string, path: string): {diagnosticMod.Diagnosti
         message, at = tostring(err), writtenAt(tostring(err), filename, loaded.positions)
     end
 
-    return {diagnosticMod.at(path, at and at.offset or 1, at and at.length or 0, "NUPP0002", message or "")}
+    return {diagnostic.at(path, at and at.offset or 1, at and at.length or 0, "NUPP0002", message or "")}
 end
 
 --- Reads the manifest in `root` and validates the whole of it.

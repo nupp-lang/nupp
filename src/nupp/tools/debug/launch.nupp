@@ -5,12 +5,11 @@ The program runs as `nupp run --debug` or `nupp test --debug` in a process of it
 told by its environment which run to report to. This reads what it prints as it comes,
 so a caller with other work to do, as the MCP server has, looks in on it with `poll`.
 ]]
-
-local fs = require("nupp.compiler.fs")
-local process = require("nupp.compiler.process")
-local reporting = require("nupp.tools.debug.reporting")
-local reports = require("nupp.tools.debug.report")
-local runs = require("nupp.tools.debug.runs")
+import nupp.compiler.fs
+import nupp.compiler.process
+import nupp.tools.debug.reporting
+import nupp.tools.debug.runs
+import nupp.tools.debug
 
 --- What to run: a program and its arguments, or one test.
 export type Subject = {
@@ -66,7 +65,7 @@ export function keepSources(store: runs.Store, run: runs.Run): nil
     local kept: {[string]: string} = {}
     local count = 0
     for _, path in ipairs(store:reports(run.name)) do
-        local report = reports.decode(fs.readFile(path) or "")
+        local report = debug.report.decode(fs.readFile(path) or "")
         for _, frame in ipairs(report ~= nil and report.frames or {}) do
             local named = frame.path:gsub("^@", "")
             if kept[named] == nil and not reporting.isBoundary(named) then

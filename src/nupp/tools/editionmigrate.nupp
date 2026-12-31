@@ -31,19 +31,23 @@ constant the type cannot hold -- is flagged with its rule and its reason as a
 takes `edition = 2`, so the tool run again on its own output finds an edition 2
 package and changes nothing. See specs/todo/language/editions-and-migration.md.
 ]]
-local diagnosticMod = require("nupp.compiler.diagnostic")
-local diagnosticsource = require("nupp.compiler.diagnosticsource")
-local packagemanifest = require("nupp.compiler.packagemanifest")
-local parser = require("nupp.compiler.syntax.parser")
-local cst = require("nupp.compiler.syntax.cst")
-local lexer = require("nupp.compiler.syntax.lexer")
-local T = require("nupp.compiler.types")
-local relations = require("nupp.compiler.types.relations")
-local editionindex = require("nupp.compiler.check.editionindex")
-local editiontypes = require("nupp.compiler.check.editiontypes")
-local editiongroups = require("nupp.tools.editiongroups")
-local editionstructs = require("nupp.tools.editionstructs")
-local migrate = require("nupp.tools.migrate")
+import nupp.compiler.diagnosticsource
+import nupp.compiler.packagemanifest
+import nupp.compiler.syntax.parser
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.lexer
+import nupp.compiler.types.relations
+import nupp.compiler.check.editionindex
+import nupp.compiler.check.editiontypes
+import nupp.tools.editiongroups
+import nupp.tools.editionstructs
+import nupp.tools.migrate
+import nupp.compiler.check
+import nupp.compiler.fs
+import nupp.compiler.edition
+import nupp.compiler
+import nupp.compiler.types
+import nupp.compiler.project
 
 --- The code every flagged site is reported under.
 export const FLAGGED = "NUPP2157"
@@ -65,7 +69,7 @@ export record Flag
     col: integer
 
     --- What `nupp migrate` reports for it.
-    diagnostic: diagnosticMod.Diagnostic
+    diagnostic: compiler.diagnostic.Diagnostic
 end
 
 --- One file's plan: the text it becomes, the edits that make it, and what the
@@ -227,7 +231,7 @@ local function planner(path: string, source: string, flags: {Flag}, rewrites: {R
             rule = rule,
             line = first and first.line or 1,
             col = first and first.col or 1,
-            diagnostic = diagnosticMod.at(
+            diagnostic = compiler.diagnostic.at(
                 path,
                 first and first.offset or 0,
                 first and last and last.offset + #last.text - first.offset or 0,
@@ -324,13 +328,13 @@ end
 --- `{}` takes from its uses: walking it by `#t` or appending to it makes it an
 --- array.
 local function open(t: any): boolean
-    return t ~= nil and T.unwrapOwnership(t).tag == "table"
+    return t ~= nil and types.unwrapOwnership(t).tag == "table"
 end
 
 --- Whether a key of type `t` is a number, which indexes an open table's array
 --- part or its map part alike.
 local function numeric(t: any): boolean
-    return t ~= nil and relations.isA(T.unwrapOwnership(t), T.number)
+    return t ~= nil and relations.isA(types.unwrapOwnership(t), types.number)
 end
 
 --- Whether a name expression `node` is the global `name`, unshadowed.
@@ -358,7 +362,7 @@ local function libraryCall(env: any, node: any): (string?, string?, integer)
         end
     elseif node.kind == "methodCall" and node.name and node.obj then
         local receiver = node.obj.inferredType
-        if receiver and relations.isA(T.unwrapOwnership(receiver), T.string) then
+        if receiver and relations.isA(types.unwrapOwnership(receiver), types.string) then
             return "string", node.name.text, 2
         end
     end
@@ -1085,7 +1089,7 @@ local function flagAt(
         rule = rule,
         line = line,
         col = col,
-        diagnostic = diagnosticMod.at(path, offset or 0, offset and length or 0, FLAGGED, reason, {
+        diagnostic = compiler.diagnostic.at(path, offset or 0, offset and length or 0, FLAGGED, reason, {
             severity = "warning",
             notes = notes
         })
@@ -1114,7 +1118,7 @@ local function migratedEnv(env: any): any
         config[key] = value
     end
     config.edition = TARGET
-    local made = require("nupp.compiler.project.env").new(env.rootDir or ".", {cache = false, config = config})
+    local made = project.env.new(env.rootDir or ".", {cache = false, config = config})
     lastEnv, lastMigrated = env, made
 
     return made
@@ -1147,7 +1151,6 @@ end
 --- @param env the environment the file's package is checked in
 --- @return the plan, or nil and why there is none, as a line and a diagnostic
 export function planSource(source: string, path: string, env: any): (FilePlan?, string?, any)
-    local check = require("nupp.compiler.check")
     local parsed = parser.parse(source, path)
     if #parsed.errors > 0 then
         return nil, parsed.errors[1].message, parsed.errors[1]
@@ -1339,16 +1342,13 @@ end
 --- include roots, its test groups, and its manifest. Only the test groups are left
 --- to move in a package that is edition 2 already.
 export function planPackage(root: string): (PackagePlan?, string?, any)
-    local envMod = require("nupp.compiler.project.env")
-    local fs = require("nupp.compiler.fs")
-    local edition = require("nupp.compiler.edition")
     local manifestPath = packagemanifest.located(root) or fs.join(root, packagemanifest.FILE)
     local manifestSource = fs.readFile(manifestPath)
     if not manifestSource then
         local message = manifestPath .. " is not a package manifest"
-        return nil, message, diagnosticMod.about(manifestPath, "NUPP0001", message)
+        return nil, message, compiler.diagnostic.about(manifestPath, "NUPP0001", message)
     end
-    local env: any = envMod.new(root, {cache = false})
+    local env: any = project.env.new(root, {cache = false})
     local current = edition.of(env.config)
     local flags: {Flag} = {}
     local groups = editiongroups.plan(root, env, function(source: string, path: string): (string?, integer?)
@@ -1369,11 +1369,13 @@ export function planPackage(root: string): (PackagePlan?, string?, any)
         ), nil
     end
     local files: {FilePlan} = {}
-    for _, path in ipairs(envMod.listSourceFiles(env)) do
+    for _, path in ipairs(project.env.listSourceFiles(env)) do
         if path:match("%.nupp$") and not path:match("%.d%.nupp$") then
             local source, readErr = fs.readFile(path)
             if not source then
-                return nil, path .. ": " .. tostring(readErr), diagnosticMod.about(path, "NUPP0001", tostring(readErr))
+                return nil, path .. ": " .. tostring(
+                    readErr
+                ), compiler.diagnostic.about(path, "NUPP0001", tostring(readErr))
             end
             local plan, why, diagnostic = planSource(source as string, path, env)
             if not plan then
@@ -1393,7 +1395,7 @@ export function planPackage(root: string): (PackagePlan?, string?, any)
             rule = "manifest",
             line = 1,
             col = 1,
-            diagnostic = diagnosticMod.about(
+            diagnostic = compiler.diagnostic.about(
                 manifestPath,
                 FLAGGED,
                 "the manifest returns no table literal to add `edition = 2` to",
@@ -1418,7 +1420,6 @@ end
 ---
 --- @return nil, or the path that could not be written and why
 export function write(plan: PackagePlan): (string?, string?)
-    local fs = require("nupp.compiler.fs")
     for _, file in ipairs(plan.files) do
         if file.text ~= file.source then
             local wrote, err = fs.writeFile(file.path, file.text)

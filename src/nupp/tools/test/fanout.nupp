@@ -5,20 +5,19 @@ The suites of each lane are one phase: a queue every worker of the phase takes
 from. Isolated suites go first. Shared and shell suites may then run beside each
 other when both fit in the workers there are.
 ]]
-
-const clock = require("nupp.vm.clock")
-const console = require("nupp.tools.test.console")
-const lanes = require("nupp.tools.test.lanes")
-const queue = require("nupp.tools.test.queue")
-const shell = require("nupp.tools.test.shell")
-const suites = require("nupp.tools.test.suites")
-const tallies = require("nupp.tools.test.tally")
-const timings = require("nupp.tools.test.timings")
-const workers = require("nupp.tools.test.workers")
-const {type Lane, type Options} = require("nupp.tools.test.options")
-const {type Prediction, type Timings} = require("nupp.tools.test.timings")
-const {type Suite} = require("nupp.tools.test.suites")
-const {type Tally} = require("nupp.tools.test.tally")
+import nupp.vm.clock
+import nupp.tools.test.console
+import nupp.tools.test.lanes
+import nupp.tools.test.queue
+import nupp.tools.test.shell
+import nupp.tools.test.suites
+import nupp.tools.test.timings
+import nupp.tools.test.workers
+import nupp.tools.test
+import nupp.tools.test.options.{Lane, Options}
+import nupp.tools.test.timings.{Prediction, Timings}
+import nupp.tools.test.suites.{Suite}
+import nupp.tools.test.tally.{Tally}
 
 -- What a phase's workers are told of how to run what they take.
 const LANE_SETTINGS: {
@@ -221,7 +220,7 @@ local function absorb(request: Request, phase: Phase, child: Running, report: an
     for _, row in ipairs(report.suites as {any}) do
         row.shard, row.alone, row.executionLane = child.index, alone, phase.lane
     end
-    tallies.addReport(tally, report)
+    test.tally.addReport(tally, report)
     -- A worker's output is captured, so what --verbose shows of a passing case is
     -- shown here. A failure's is with the failure already.
     if request.options.verbose then
@@ -253,7 +252,7 @@ local function collect(request: Request, phase: Phase, running: {Running}): nil
     for _, child in ipairs(running) do
         local report, problem = workers.collect(child.worker)
         if problem ~= nil then
-            console.reportFailure(tallies.addFailure(request.tally, child.label, "<shard>", problem))
+            console.reportFailure(test.tally.addFailure(request.tally, child.label, "<shard>", problem))
             continue
         end
         absorb(request, phase, child, report)
@@ -266,7 +265,7 @@ local function collect(request: Request, phase: Phase, running: {Running}): nil
         if not ran[spec] then
             local suite = queue.read(spec)
             console.reportFailure(
-                tallies.addFailure(request.tally, suite, "<unrun>", "no worker reported running " .. spec)
+                test.tally.addFailure(request.tally, suite, "<unrun>", "no worker reported running " .. spec)
             )
         end
     end

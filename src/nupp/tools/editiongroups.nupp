@@ -6,9 +6,9 @@ only its name changes. It moves when it checks as Nupp and means the same in
 either edition. Otherwise it stays, and each thing in the way is flagged at its
 position in `groups.lua`.
 ]]
-
-local fs = require("nupp.compiler.fs")
-local parser = require("nupp.compiler.syntax.parser")
+import nupp.compiler.fs
+import nupp.compiler.syntax.parser
+import nupp.compiler.check
 
 --- The name `nupp test` reads groups under.
 const FILE = "tests/groups.nupp"
@@ -73,7 +73,7 @@ export function plan(
 
         return planned
     end
-    refused((require("nupp.compiler.check").check(parsed, destination, env, {edition = 1})))
+    refused((check.check(parsed, destination, env, {edition = 1})))
     if #planned.problems == 0 then
         local rule, offset = readDifferently(text as string, destination)
         if rule ~= nil then

@@ -1,25 +1,24 @@
 --[[
 Runs suites in this process and records what each case came to.
 ]]
-
-const assertions = require("assert")
-const audit = require("nupp.tools.test.audit")
-const casetrace = require("nupp.tools.test.casetrace")
-const clock = require("nupp.vm.clock")
-const console = require("nupp.tools.test.console")
-const fixtures = require("nupp.tools.test.fixtures")
-const host = require("nupp.tools.test.host")
-const json = require("nupp.tools.test.json")
-const metatable = require("nupp.internal.metatable")
-const suiteload = require("nupp.tools.test.suiteload")
-const suites = require("nupp.tools.test.suites")
-const tallies = require("nupp.tools.test.tally")
-const timings = require("nupp.tools.test.timings")
-const {type Body, type Hooks, type Loaded} = require("nupp.tools.test.suiteload")
-const {type Options} = require("nupp.tools.test.options")
-const {type Slice} = require("nupp.tools.test.queue")
-const {type Suite} = require("nupp.tools.test.suites")
-const {type Tally} = require("nupp.tools.test.tally")
+import nupp.tools.test.audit
+import nupp.tools.test.casetrace
+import nupp.vm.clock
+import nupp.tools.test.console
+import nupp.tools.test.fixtures
+import nupp.tools.test.host
+import nupp.tools.test.json
+import nupp.internal.metatable
+import nupp.tools.test.suiteload
+import nupp.tools.test.suites
+import nupp.tools.test.timings
+import assert
+import nupp.tools.test
+import nupp.tools.test.suiteload.{Body, Hooks, Loaded}
+import nupp.tools.test.options.{Options}
+import nupp.tools.test.queue.{Slice}
+import nupp.tools.test.suites.{Suite}
+import nupp.tools.test.tally.{Tally}
 
 const CONTEXT = "__NUPP_TEST_CASE_CONTEXT"
 const DEFINITIONS = "__NUPP_TEST_CASE_DEFINITIONS"
@@ -157,7 +156,7 @@ end
 
 -- Settles a row's status from how its case ended.
 local function settle(record: any, outcome: Outcome): nil
-    local library = assertions.suite
+    local library = assert.suite
     if outcome.ok then
         record.status = "passed"
     elseif library.isskip(outcome.problem) then
@@ -208,7 +207,7 @@ local function recordResult(
     if record.status == "failed" and session.announces.failures then
         console.trace("failure", console.indentContinuation(console.failureText(record), "    "))
     end
-    tallies.add(session.tally, record)
+    test.tally.add(session.tally, record)
     if session.marksCases then
         console.mark(MARKS[record.status] or "E")
     end
@@ -222,7 +221,7 @@ end
 --- what fails.
 export function recordUnavailable(session: Session, suite: string, reason: string): nil
     local _, problem = inContext(newContext(), function(): any
-        assertions.suite.notexecuted(reason)
+        assert.suite.notexecuted(reason)
     end)
     recordResult(session, suite, "<runtime>", nil, {ok = false, problem = problem, stdout = "", stderr = "", ms = 0})
 end
@@ -275,7 +274,7 @@ local function runAndRecord(session: Session, suite: Suite, loaded: Loaded, name
         -- Nothing of it runs, its hooks included.
         hooks = {}
         body = function(): nil
-            assertions.suite.notexecuted(reason as string)
+            assert.suite.notexecuted(reason as string)
         end
     end
     if session.announces.cases then
