@@ -3,20 +3,19 @@ Calls of a value the program holds, protected or not, for the handlers of
 `nupp.runtime.typed.handlers.calls`. Each answers `guestindex.CALLED` once what it called
 is the frame that is active.
 ]]
-
-const native = require("nupp.runtime.vm.intrinsics")
-const values = require("nupp.runtime.vm.values")
-const context = require("nupp.runtime.core.context")
-const wide = require("nupp.runtime.core.coreintegers")
-const tables = require("nupp.runtime.core.coretables")
-const frames = require("nupp.runtime.core.frames")
-const guesterrors = require("nupp.runtime.core.guesterrors")
-const guestindex = require("nupp.runtime.core.guestindex")
-const landing = require("nupp.runtime.core.guestlanding")
-const guestmeta = require("nupp.runtime.core.guestmeta")
-const ops = require("nupp.runtime.core.guestops")
-const guestscope = require("nupp.runtime.core.guestscope")
-const threads = require("nupp.runtime.core.threads")
+import nupp.runtime.vm.values
+import nupp.runtime.core.context
+import nupp.runtime.core.frames
+import nupp.runtime.core.guesterrors
+import nupp.runtime.core.guestindex
+import nupp.runtime.core.guestmeta
+import nupp.runtime.core.guestscope
+import nupp.runtime.core.threads
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.coreintegers
+import nupp.runtime.core.coretables
+import nupp.runtime.core.guestlanding
+import nupp.runtime.core.guestops
 
 --- What a protected call answers in place of `guestindex.FAILED` and
 --- `guestindex.CALLED` when what it called failed at once: its results are in its slots
@@ -34,30 +33,30 @@ const PROTECTED: uint64 = 0x100000000ULL
 
 -- Value slot `index` of `frame`.
 local function slotOf(frame: voidptr, index: uint64): uint64
-    return native.load64(
-        native.loadPointer(frame, native.fieldOffset<frames.Frame>("values")),
-        native.index(index) * WORD
+    return intrinsics.load64(
+        intrinsics.loadPointer(frame, intrinsics.fieldOffset<frames.Frame>("values")),
+        intrinsics.index(index) * WORD
     )
 end
 
 local function setSlot(frame: voidptr, index: uint64, value: uint64): nil
-    native.store64(
-        native.loadPointer(frame, native.fieldOffset<frames.Frame>("values")),
-        native.index(index) * WORD,
+    intrinsics.store64(
+        intrinsics.loadPointer(frame, intrinsics.fieldOffset<frames.Frame>("values")),
+        intrinsics.index(index) * WORD,
         value
     )
 end
 
 -- Records that `frame` failed with `status` at `pc` and answers `FAILED`.
 local function failed(ctx: voidptr, frame: voidptr, pc: voidptr, status: uint64): uint64
-    ops.fail(ctx, frame, pc, status)
+    guestops.fail(ctx, frame, pc, status)
 
     return guestindex.FAILED
 end
 
 -- As `failed`, once the frame's own state no longer names the instruction.
 local function broken(ctx: voidptr): uint64
-    ops.failure(ctx, ops.INVALID)
+    guestops.failure(ctx, guestops.INVALID)
 
     return guestindex.FAILED
 end
@@ -73,16 +72,16 @@ local function append(
     total: uint64
 ): uint64
     if overflow ~= 0ULL
-        and ops.appendSpread(
+        and guestops.appendSpread(
             ctx,
             frame,
-            slotOf(frame, base + ops.SPREAD_ROOT) & values.PAYLOAD,
+            slotOf(frame, base + guestops.SPREAD_ROOT) & values.PAYLOAD,
             staged,
             overflow,
             total
         ) ~= 1ULL
     then
-        return failed(ctx, frame, pc, ops.RESOURCE)
+        return failed(ctx, frame, pc, guestops.RESOURCE)
     end
 
     return guestindex.CALLED
@@ -100,8 +99,13 @@ local function resumed(
     counts: uint64
 ): uint64
     local wanted, protected = counts >> WANTED & BYTE, counts >= PROTECTED
-    local window = native.loadPointer(frame, native.fieldOffset<frames.Frame>("values"))
-    local args = guestscope.packValues(ctx, native.offset(window, native.index(base + 1ULL) * WORD), total, 0ULL)
+    local window = intrinsics.loadPointer(frame, intrinsics.fieldOffset<frames.Frame>("values"))
+    local args = guestscope.packValues(
+        ctx,
+        intrinsics.offset(window, intrinsics.index(base + 1ULL) * WORD),
+        total,
+        0ULL
+    )
     -- The frame roots the pack until the thread has it.
     setSlot(frame, base + 1ULL, args)
     local mode = threads.MODE_CALL
@@ -117,7 +121,7 @@ local function resumed(
         return failed(ctx, frame, pc, context.GUEST_ERROR_STATUS)
     end
 
-    return failed(ctx, frame, pc, ops.INVALID)
+    return failed(ctx, frame, pc, guestops.INVALID)
 end
 
 --- Calls the value in slot `base` as `counts` says: with as many arguments after it as
@@ -129,9 +133,9 @@ end
 export function enter(ctx: voidptr, frame: voidptr, pc: voidptr, base: uint64, counts: uint64, hint: uint64): uint64
     local nargs, wanted = counts & BYTE, counts >> WANTED & BYTE
     local spread, protected = counts >> SPREAD & SPREADS, counts >= PROTECTED
-    local slots = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
-    if base >= slots or nargs > ops.CALL_ARGUMENTS or wanted > frames.MAX_RESULTS then
-        return failed(ctx, frame, pc, ops.INVALID)
+    local slots = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("valueCount"))
+    if base >= slots or nargs > guestops.CALL_ARGUMENTS or wanted > frames.MAX_RESULTS then
+        return failed(ctx, frame, pc, guestops.INVALID)
     end
     local extra: uint64 = 0ULL
     -- A spread past what a call stages stages its first values, and its callee's `...`
@@ -139,8 +143,8 @@ export function enter(ctx: voidptr, frame: voidptr, pc: voidptr, base: uint64, c
     -- (guestops.appendSpread). A protected call takes no more than it stages.
     local overflow: uint64 = 0ULL
     if spread ~= 0ULL then
-        if base + ops.CALL_ARGUMENTS + 1ULL > slots or spread > slots then
-            return failed(ctx, frame, pc, ops.INVALID)
+        if base + guestops.CALL_ARGUMENTS + 1ULL > slots or spread > slots then
+            return failed(ctx, frame, pc, guestops.INVALID)
         end
         local given = slotOf(frame, spread - 1ULL)
         local pack = guestmeta.tableof(given)
@@ -149,18 +153,18 @@ export function enter(ctx: voidptr, frame: voidptr, pc: voidptr, base: uint64, c
 
             return failed(ctx, frame, pc, context.GUEST_ERROR_STATUS)
         end
-        extra = wide.bitsOf(tables.get(pack, values.TAG_INTEGER))
-        if nargs + extra > ops.CALL_ARGUMENTS then
-            if protected or nargs >= ops.SPREAD_STAGED then
-                return failed(ctx, frame, pc, ops.RESOURCE)
+        extra = coreintegers.bitsOf(coretables.get(pack, values.TAG_INTEGER))
+        if nargs + extra > guestops.CALL_ARGUMENTS then
+            if protected or nargs >= guestops.SPREAD_STAGED then
+                return failed(ctx, frame, pc, guestops.RESOURCE)
             end
-            overflow = nargs + extra - ops.SPREAD_STAGED
+            overflow = nargs + extra - guestops.SPREAD_STAGED
             extra = extra - overflow
-            setSlot(frame, base + ops.SPREAD_ROOT, values.TAG_OBJ | pack)
+            setSlot(frame, base + guestops.SPREAD_ROOT, values.TAG_OBJ | pack)
         end
         local k: uint64 = 0ULL
         while k < extra do
-            setSlot(frame, base + nargs + 1ULL + k, tables.get(pack, values.TAG_INTEGER | (k + 1ULL)))
+            setSlot(frame, base + nargs + 1ULL + k, coretables.get(pack, values.TAG_INTEGER | (k + 1ULL)))
             k = k + 1ULL
         end
     end
@@ -169,7 +173,7 @@ export function enter(ctx: voidptr, frame: voidptr, pc: voidptr, base: uint64, c
     local thread = threads.wrapped(callee)
     if thread ~= 0ULL then
         if overflow ~= 0ULL then
-            return failed(ctx, frame, pc, ops.RESOURCE)
+            return failed(ctx, frame, pc, guestops.RESOURCE)
         end
 
         return resumed(ctx, frame, pc, thread, base, total, counts)
@@ -178,34 +182,34 @@ export function enter(ctx: voidptr, frame: voidptr, pc: voidptr, base: uint64, c
     if protected then
         guard = 1ULL
     end
-    if ops.uncallable(ctx, callee) == 1ULL then
+    if guestops.uncallable(ctx, callee) == 1ULL then
         -- A table with __call is called through it, the table first. A protected call
         -- answers false and the error for what cannot be called, as Lua's does.
-        local answer = ops.callTable(ctx, frame, pc, base, total, wanted, guard)
-        if answer == ops.CALL_ANSWERED and protected then
+        local answer = guestops.callTable(ctx, frame, pc, base, total, wanted, guard)
+        if answer == guestops.CALL_ANSWERED and protected then
             return ANSWERED
-        elseif answer ~= ops.CALL_STARTED then
+        elseif answer ~= guestops.CALL_STARTED then
             return guestindex.FAILED
         end
 
         return append(ctx, frame, pc, base, extra, overflow, total)
     end
-    local s = native.pointer(ops.state(ctx))
-    local resumePC = ops.resume(ctx, frame, pc)
-    ops.checkpoint(ctx, frame, pc)
-    local results = native.chooseWord(wanted == 0ULL, 1ULL, wanted)
-    local child = ops.prepare(ctx, frame, pc, callee, base, total | results << 32ULL, hint)
+    local s = intrinsics.pointer(guestops.state(ctx))
+    local resumePC = guestops.resume(ctx, frame, pc)
+    guestops.checkpoint(ctx, frame, pc)
+    local results = intrinsics.chooseWord(wanted == 0ULL, 1ULL, wanted)
+    local child = guestops.prepare(ctx, frame, pc, callee, base, total | results << 32ULL, hint)
     if child == 0ULL then
-        local answer = ops.prepareRefused(ctx, frame, pc, base, wanted, guard)
-        if answer == ops.CALL_ANSWERED and protected then
+        local answer = guestops.prepareRefused(ctx, frame, pc, base, wanted, guard)
+        if answer == guestops.CALL_ANSWERED and protected then
             return ANSWERED
-        elseif answer ~= ops.CALL_FAILED and not protected then
-            ops.fail(ctx, frame, pc, ops.INVALID)
+        elseif answer ~= guestops.CALL_FAILED and not protected then
+            guestops.fail(ctx, frame, pc, guestops.INVALID)
         end
 
         return guestindex.FAILED
     end
-    local entered = native.pointer(child)
+    local entered = intrinsics.pointer(child)
     if wanted > 1ULL and frames.wantResults(s, entered, wanted) ~= 1ULL then
         return broken(ctx)
     end
@@ -220,7 +224,7 @@ export function enter(ctx: voidptr, frame: voidptr, pc: voidptr, base: uint64, c
     -- A prepared child is retained on failure. The closed entry always calls complete,
     -- which aborts preparation before deepest-first unwind.
     if kept ~= 1ULL
-        or ops.packVarargs(ctx, frame, pc, entered, base, total) ~= 1ULL
+        or guestops.packVarargs(ctx, frame, pc, entered, base, total) ~= 1ULL
         or frames.publish(s, frame, entered, resumePC) ~= 1ULL
     then
         return broken(ctx)
@@ -239,41 +243,41 @@ export function handle(
     handlerSlot: int64,
     wanted: int64
 ): uint64
-    local count = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
-    if native.word(status) + 1ULL >= count or native.word(handlerSlot) >= count or count < 5ULL then
-        ops.fail(ctx, frame, pc, ops.INVALID)
+    local count = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("valueCount"))
+    if intrinsics.word(status) + 1ULL >= count or intrinsics.word(handlerSlot) >= count or count < 5ULL then
+        guestops.fail(ctx, frame, pc, guestops.INVALID)
         return guestindex.FAILED
     end
-    local result = slotOf(frame, native.word(status))
+    local result = slotOf(frame, intrinsics.word(status))
     local raised = result == values.FALSE
-    local problem = slotOf(frame, native.word(status) + 1ULL)
+    local problem = slotOf(frame, intrinsics.word(status) + 1ULL)
     if wanted == 0 then
         local pack = guestmeta.tableof(result)
         if pack == 0ULL then
             guesterrors.fault(ctx, guestscope.FAULT_INDEX, result, values.NIL)
-            ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+            guestops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
             return guestindex.FAILED
         end
-        raised = tables.get(pack, values.TAG_INTEGER | 1ULL) == values.FALSE
-        problem = tables.get(pack, values.TAG_INTEGER | 2ULL)
+        raised = coretables.get(pack, values.TAG_INTEGER | 1ULL) == values.FALSE
+        problem = coretables.get(pack, values.TAG_INTEGER | 2ULL)
     end
     -- The handler already answered, on the failing stack: its answer is
     -- where the error was, and where the code after takes it from.
-    if landing.takehandled(ctx) then
+    if guestlanding.takehandled(ctx) then
         if wanted == 0 then
-            setSlot(frame, native.word(status) + 1ULL, problem)
+            setSlot(frame, intrinsics.word(status) + 1ULL, problem)
         end
         raised = false
     end
     if raised then
         local top = count - 4ULL
-        setSlot(frame, top, slotOf(frame, native.word(handlerSlot)))
+        setSlot(frame, top, slotOf(frame, intrinsics.word(handlerSlot)))
         setSlot(frame, top + 1ULL, problem)
         local resultSlot = count - 1ULL
         if wanted == 0 or wanted >= 2 then
-            resultSlot = native.word(status) + 1ULL
+            resultSlot = intrinsics.word(status) + 1ULL
         end
-        if ops.metaCall(ctx, frame, pc, 1ULL, resultSlot, 0ULL) ~= 1ULL then
+        if guestops.metaCall(ctx, frame, pc, 1ULL, resultSlot, 0ULL) ~= 1ULL then
             return guestindex.FAILED
         end
         return guestindex.CALLED

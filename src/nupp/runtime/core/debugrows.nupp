@@ -3,8 +3,8 @@
 -- its instructions and describes its records. nupp.compiler.vm.debugsections
 -- writes it and says what each word is. Every offset counts from the block's
 -- start, so a failure's report (nupp.runtime.core.failurereport) copies it whole.
-const native = require("nupp.runtime.vm.intrinsics")
-const opcodes = require("nupp.runtime.core.chunkopcodes")
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.chunkopcodes
 
 -- A compiler whose blocks have no layouts, the pinned seed included, holds the runtime
 -- it builds to these two by name (nupp.core.guestartifact). Nothing else reads them.
@@ -93,7 +93,7 @@ const OBJECT_WORDS: uint64 = 255ULL
 const COUNT_BOUND: uint64 = 16777216ULL
 
 local function word(at: uint64, index: uint64): uint64
-    return native.load64(native.pointer(at), native.index(index * 8ULL))
+    return intrinsics.load64(intrinsics.pointer(at), intrinsics.index(index * 8ULL))
 end
 
 -- Whether `count` rows of `words` words at offset `at` lie in a block of `bytes`.
@@ -117,11 +117,11 @@ end
 local function placed(block: uint64, bytes: uint64, row: uint64): boolean
     local place, at = word(row, RANGE_PLACE), word(row, RANGE_AT)
     if place == IN_VALUE or place == IN_INTEGER or place == IN_FLOAT then
-        return at < opcodes.REGISTER_CAPACITY
+        return at < chunkopcodes.REGISTER_CAPACITY
     elseif place == IN_CAPTURE then
         return at < CAPTURES
     elseif place == IN_OBJECT then
-        return at < opcodes.REGISTER_CAPACITY and word(row, RANGE_VALUE) < word(block, LAYOUTS)
+        return at < chunkopcodes.REGISTER_CAPACITY and word(row, RANGE_VALUE) < word(block, LAYOUTS)
     elseif place == IS_CONSTANT then
         return at >= CONSTANT_NIL
             and at <= CONSTANT_STRING
@@ -291,9 +291,9 @@ export function withheld(block: uint64, into: uint64, room: uint64): uint64
             if word(field, FIELD_FLAGS) == WITHHELD and word(field, FIELD_NAME) ~= 0ULL then
                 if found < room then
                     @unsafe do
-                        native.store64(
-                            native.pointer(into),
-                            native.index(found * 8ULL),
+                        intrinsics.store64(
+                            intrinsics.pointer(into),
+                            intrinsics.index(found * 8ULL),
                             block + word(field, FIELD_NAME)
                         )
                     end

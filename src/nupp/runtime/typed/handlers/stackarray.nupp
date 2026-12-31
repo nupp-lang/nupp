@@ -10,15 +10,14 @@ frame, so in a loaded chunk `DATANEW` makes a table.
 | `DATAGET` | `a` defined as the element slot `c` names of the array of `d` & 255 elements in slot `b`, which is dropped where `d`'s next byte isn't zero |
 | `FRAMEGET` | `a` defined as the element slot `b` names of the `d` & 255 value slots from `c`, which are cleared where `d`'s next byte isn't zero |
 ]]
-
-const declare = require("nupp.runtime.typed.declare")
-const native = require("nupp.runtime.vm.intrinsics")
-const slots = require("nupp.runtime.vm.slots")
-const values = require("nupp.runtime.vm.values")
-const ops = require("nupp.runtime.core.guestops")
-const guestindex = require("nupp.runtime.core.guestindex")
-const stackarrays = require("nupp.runtime.core.stackarrays")
-local {fieldA, fieldB, fieldC, fieldD, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
+import nupp.runtime.typed.declare
+import nupp.runtime.vm.slots
+import nupp.runtime.vm.values
+import nupp.runtime.core.guestindex
+import nupp.runtime.core.stackarrays
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.guestops
+import nupp.runtime.typed.handlers.fields
 
 -- What `DATAGET`'s `d` is at least where this is the array's last read.
 const LAST_READ: int64 = 256
@@ -65,12 +64,12 @@ export function datanew(
     frame: voidptr
 ): uint64
     -- guestops.charge records why.
-    if ops.charge(ctx, frame, pc) ~= 1ULL then
-        return native.fail()
+    if guestops.charge(ctx, frame, pc) ~= 1ULL then
+        return intrinsics.fail()
     end
-    slots.writeValue(frame, regs, fieldA(pc), stackarrays.create(ctx, frame, native.word(fieldB(pc))))
+    slots.writeValue(frame, regs, fields.fieldA(pc), stackarrays.create(ctx, frame, intrinsics.word(fields.fieldB(pc))))
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function dataput(
@@ -85,15 +84,15 @@ export function dataput(
         ctx,
         frame,
         pc,
-        slots.readValue(frame, regs, fieldA(pc)),
-        native.word(fieldC(pc)),
-        slots.readValue(frame, regs, fieldB(pc))
+        slots.readValue(frame, regs, fields.fieldA(pc)),
+        intrinsics.word(fields.fieldC(pc)),
+        slots.readValue(frame, regs, fields.fieldB(pc))
     )
     if not stored then
-        return native.fail()
+        return intrinsics.fail()
     end
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function dataget(
@@ -105,27 +104,27 @@ export function dataget(
     frame: voidptr
 ): uint64
     -- guestops.charge records why.
-    if ops.charge(ctx, frame, pc) ~= 1ULL then
-        return native.fail()
+    if guestops.charge(ctx, frame, pc) ~= 1ULL then
+        return intrinsics.fail()
     end
     local result = stackarrays.get(
         ctx,
         frame,
         pc,
-        slots.readValue(frame, regs, fieldB(pc)),
-        slots.readValue(frame, regs, fieldC(pc)),
-        native.word(fieldD(pc))
+        slots.readValue(frame, regs, fields.fieldB(pc)),
+        slots.readValue(frame, regs, fields.fieldC(pc)),
+        intrinsics.word(fields.fieldD(pc))
     )
     if result == guestindex.FAILED then
-        return native.fail()
+        return intrinsics.fail()
     end
-    if fieldD(pc) >= LAST_READ then
+    if fields.fieldD(pc) >= LAST_READ then
         -- No frame word may name storage past the stack's cursor.
-        slots.writeValue(frame, regs, fieldB(pc), values.NIL)
+        slots.writeValue(frame, regs, fields.fieldB(pc), values.NIL)
     end
-    slots.writeValue(frame, regs, fieldA(pc), result)
+    slots.writeValue(frame, regs, fields.fieldA(pc), result)
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function frameget(
@@ -137,22 +136,22 @@ export function frameget(
     frame: voidptr
 ): uint64
     -- guestops.charge records why.
-    if ops.charge(ctx, frame, pc) ~= 1ULL then
-        return native.fail()
+    if guestops.charge(ctx, frame, pc) ~= 1ULL then
+        return intrinsics.fail()
     end
     local result = stackarrays.slot(
         ctx,
         frame,
         pc,
-        native.word(fieldA(pc)),
-        native.word(fieldB(pc)),
-        native.word(fieldC(pc)),
-        native.word(fieldD(pc))
+        intrinsics.word(fields.fieldA(pc)),
+        intrinsics.word(fields.fieldB(pc)),
+        intrinsics.word(fields.fieldC(pc)),
+        intrinsics.word(fields.fieldD(pc))
     )
     if result == guestindex.FAILED then
-        return native.fail()
+        return intrinsics.fail()
     end
-    slots.writeValue(frame, regs, fieldA(pc), result)
+    slots.writeValue(frame, regs, fields.fieldA(pc), result)
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end

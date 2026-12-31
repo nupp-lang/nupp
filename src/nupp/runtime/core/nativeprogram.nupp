@@ -9,21 +9,20 @@ source are, where the groups of its types are and whether a store that may close
 owners is only counted, how many things there are to make, and four words for each: what it is, the
 place in the run it goes to, and two more that depend on what it is.
 ]]
-
-const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
-const nativeobjects = require("nupp.runtime.vm.nativeobjects")
-const values = require("nupp.runtime.vm.values")
-const data = require("nupp.runtime.core.programdata")
-const nativeclaims = require("nupp.runtime.core.claims")
-const context = require("nupp.runtime.core.context")
-const guestentry = require("nupp.runtime.core.guestentry")
-const guestscope = require("nupp.runtime.core.guestscope")
-const instances = require("nupp.runtime.core.instances")
-const nativestate = require("nupp.runtime.core.nativestate")
-const objects = require("nupp.runtime.core.objects")
-const ownershipcheck = require("nupp.runtime.core.ownershipcheck")
-const strings = require("nupp.runtime.core.corestrings")
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.nativeobjects
+import nupp.runtime.vm.values
+import nupp.runtime.core.context
+import nupp.runtime.core.guestentry
+import nupp.runtime.core.guestscope
+import nupp.runtime.core.instances
+import nupp.runtime.core.nativestate
+import nupp.runtime.core.objects
+import nupp.runtime.core.ownershipcheck
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.programdata
+import nupp.runtime.core.claims
+import nupp.runtime.core.corestrings
 
 const WORD_BYTES: uint64 = 8ULL
 const ENTRY_WORDS: uint64 = 4ULL
@@ -33,7 +32,7 @@ const FIRST_ENTRY: uint64 = 72ULL
 const WORLD: uint64 = 4096ULL
 
 local function wordAt(address: uint64, index: uint64): uint64
-    return native.load64(native.pointer(address + index * WORD_BYTES), 0)
+    return intrinsics.load64(intrinsics.pointer(address + index * WORD_BYTES), 0)
 end
 
 --- Readies the heap and the constants of the program that `description` tells of. All
@@ -41,12 +40,12 @@ end
 --- @raises string where there is no memory for them
 local function start(ctx: voidptr, description: uint64): nil
     objects.start(ctx, wordAt(description, 0ULL))
-    ownershipcheck.start(ctx, wordAt(description, 6ULL), wordAt(description, 7ULL) == data.COUNTING)
+    ownershipcheck.start(ctx, wordAt(description, 6ULL), wordAt(description, 7ULL) == programdata.COUNTING)
     nativestate.start(ctx, wordAt(description, 2ULL), wordAt(description, 3ULL))
     nativestate.locate(ctx, wordAt(description, 5ULL))
     objects.describe(ctx, wordAt(description, 4ULL))
     local run = wordAt(description, 1ULL)
-    native.store64(ctx, nativestate.CONSTANTS, run)
+    intrinsics.store64(ctx, nativestate.CONSTANTS, run)
     local count = wordAt(description, 8ULL)
     local index: uint64 = 0ULL
     while index < count do
@@ -54,18 +53,18 @@ local function start(ctx: voidptr, description: uint64): nil
         local kind = wordAt(entry, 0ULL)
         local place = run + wordAt(entry, 1ULL) * WORD_BYTES
         local a, b = wordAt(entry, 2ULL), wordAt(entry, 3ULL)
-        if kind == data.SAME then
-            native.store64(native.pointer(place), 0, wordAt(run, a))
-        elseif kind == data.WORD then
-            native.store64(native.pointer(wordAt(place, 0ULL) + a), 0, b)
+        if kind == programdata.SAME then
+            intrinsics.store64(intrinsics.pointer(place), 0, wordAt(run, a))
+        elseif kind == programdata.WORD then
+            intrinsics.store64(intrinsics.pointer(wordAt(place, 0ULL) + a), 0, b)
         else
             local made: uint64 = 0ULL
-            if kind == data.STRING or kind == data.NAME then
+            if kind == programdata.STRING or kind == programdata.NAME then
                 @unsafe do
-                    local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
-                    made = strings.make(h, a, b) & values.PAYLOAD
+                    local h = intrinsics.pointer(claims.heapOf(ctx)) as heap.Heap*
+                    made = corestrings.make(h, a, b) & values.PAYLOAD
                 end
-            elseif kind == data.FUNCTION then
+            elseif kind == programdata.FUNCTION then
                 made = objects.makeClosure(ctx, a)
             else
                 made = objects.make(ctx, a)
@@ -74,13 +73,13 @@ local function start(ctx: voidptr, description: uint64): nil
                 error("native program: no memory for its constants")
             end
             @unsafe do
-                local o = native.pointer(made) as heap.Header*
+                local o = intrinsics.pointer(made) as heap.Header*
                 o.epoch = nativeobjects.IMMORTAL
             end
-            if kind == data.NAME then
+            if kind == programdata.NAME then
                 made = values.TAG_OBJ | made
             end
-            native.store64(native.pointer(place), 0, made)
+            intrinsics.store64(intrinsics.pointer(place), 0, made)
         end
         index = index + 1ULL
     end
@@ -91,18 +90,18 @@ end
 --- zeroed ones at `room`, or 0 where that isn't enough. `close` ends a program that
 --- this failed to open too.
 export function open(services: voidptr, room: voidptr, bytes: uint64, description: uint64): uint64
-    if bytes < WORLD + native.sizeOf<instances.World>() then
+    if bytes < WORLD + intrinsics.sizeOf<instances.World>() then
         return 0ULL
     end
-    local stride: uint64 = native.sizeOf<guestentry.Storage>()
-    if guestscope.open(services, 0ULL, stride, 1ULL, 0ULL, native.address(room) + WORLD, 0ULL) ~= 1ULL then
+    local stride: uint64 = intrinsics.sizeOf<guestentry.Storage>()
+    if guestscope.open(services, 0ULL, stride, 1ULL, 0ULL, intrinsics.address(room) + WORLD, 0ULL) ~= 1ULL then
         return 0ULL
     end
-    native.store64(room, context.REMAINING, context.UNLIMITED)
-    native.store64(room, context.SERVICE_SCOPE, native.address(services))
+    intrinsics.store64(room, context.REMAINING, context.UNLIMITED)
+    intrinsics.store64(room, context.SERVICE_SCOPE, intrinsics.address(services))
     start(room, description)
 
-    return native.address(room)
+    return intrinsics.address(room)
 end
 
 --- How many stores the check of cycles settled by `outcome`, one of the answers of

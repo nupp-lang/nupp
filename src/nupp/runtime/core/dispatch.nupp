@@ -8,9 +8,8 @@ A unit's `method` constant is the address of a table of the types that have the 
 
 in the order of their numbers.
 ]]
-
-const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.intrinsics
 
 const FIRST: uint64 = 8ULL
 const ENTRY: uint64 = 16ULL
@@ -18,15 +17,15 @@ const CODE: int64 = 8
 
 --- The code that the object at `object` has for the method of `methods`.
 export function method(_: voidptr, object: uint64, methods: uint64): uint64
-    local number = @unsafe(native.pointer(object) as heap.Header*).aux as uint64
+    local number = @unsafe(intrinsics.pointer(object) as heap.Header*).aux as uint64
     local low: uint64 = 0ULL
-    local high = native.load64(native.pointer(methods), 0)
+    local high = intrinsics.load64(intrinsics.pointer(methods), 0)
     while low < high do
         local middle = (low + high) >> 1ULL
-        local entry = native.pointer(methods + FIRST + middle * ENTRY)
-        local found = native.load64(entry, 0)
+        local entry = intrinsics.pointer(methods + FIRST + middle * ENTRY)
+        local found = intrinsics.load64(entry, 0)
         if found == number then
-            return native.load64(entry, CODE)
+            return intrinsics.load64(entry, CODE)
         elseif found < number then
             low = middle + 1ULL
         else

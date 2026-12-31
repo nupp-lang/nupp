@@ -2,37 +2,36 @@
 The packs of native code (nupp.core.lowering.own.typed.dynamic): a run of dynamic values,
 laid out as a list's elements are, each with a claim.
 ]]
-
-const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
-const values = require("nupp.runtime.vm.values")
-const nativeclaims = require("nupp.runtime.core.claims")
-const wide = require("nupp.runtime.core.coreintegers")
-const tables = require("nupp.runtime.core.coretables")
-const guestscope = require("nupp.runtime.core.guestscope")
-const guestvalues = require("nupp.runtime.core.guestvalues")
-const nativestate = require("nupp.runtime.core.nativestate")
-const objects = require("nupp.runtime.core.objects")
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.values
+import nupp.runtime.core.guestscope
+import nupp.runtime.core.guestvalues
+import nupp.runtime.core.nativestate
+import nupp.runtime.core.objects
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.claims
+import nupp.runtime.core.coreintegers
+import nupp.runtime.core.coretables
 
 const WORD: uint64 = 8ULL
 
 --- How many values `pack` has.
 export function countOf(pack: uint64): uint64
-    return @unsafe(native.pointer(pack) as heap.Header*).auxLen
+    return @unsafe(intrinsics.pointer(pack) as heap.Header*).auxLen
 end
 
 --- Where value `index` of `pack` is, from 0.
 export function placeOf(pack: uint64, index: uint64): voidptr
-    return @unsafe native.pointer((native.pointer(pack) as heap.Header*).auxPtr + index * WORD)
+    return @unsafe intrinsics.pointer((intrinsics.pointer(pack) as heap.Header*).auxPtr + index * WORD)
 end
 
 --- Makes a pack of `count` nils, with one claim.
 export function make(ctx: voidptr, count: uint64): uint64
     local pack = objects.makeList(ctx, @unsafe nativestate.of(ctx).packs, count)
     local index: uint64 = 0ULL
-    @unsafe (native.pointer(pack) as heap.Header*).auxLen = count
+    @unsafe (intrinsics.pointer(pack) as heap.Header*).auxLen = count
     while index < count do
-        native.store64(placeOf(pack, index), 0, values.NIL)
+        intrinsics.store64(placeOf(pack, index), 0, values.NIL)
         index = index + 1ULL
     end
 
@@ -42,11 +41,11 @@ end
 --- A pack of the first `count` of two values, which are borrowed.
 export function pair(ctx: voidptr, first: uint64, second: uint64, count: uint64): uint64
     local pack = make(ctx, count)
-    nativeclaims.claimAny(ctx, first)
-    native.store64(placeOf(pack, 0ULL), 0, first)
+    claims.claimAny(ctx, first)
+    intrinsics.store64(placeOf(pack, 0ULL), 0, first)
     if count > 1ULL then
-        nativeclaims.claimAny(ctx, second)
-        native.store64(placeOf(pack, 1ULL), 0, second)
+        claims.claimAny(ctx, second)
+        intrinsics.store64(placeOf(pack, 1ULL), 0, second)
     end
 
     return pack
@@ -55,17 +54,17 @@ end
 -- Gives `to` at `at` the `count` values of `from` that start at `first`. They move out
 -- of a pack the caller's claim is the only one on, and any other keeps its own.
 local function move(ctx: voidptr, from: uint64, first: uint64, to: uint64, at: uint64, count: uint64): nil
-    local alone = @unsafe(native.pointer(from) as heap.Header*).epoch as uint64 == 1ULL
+    local alone = @unsafe(intrinsics.pointer(from) as heap.Header*).epoch as uint64 == 1ULL
     local index: uint64 = 0ULL
     while index < count do
         local place = placeOf(from, first + index)
-        local value = native.load64(place, 0)
+        local value = intrinsics.load64(place, 0)
         if alone then
-            native.store64(place, 0, values.NIL)
+            intrinsics.store64(place, 0, values.NIL)
         else
-            nativeclaims.claimAny(ctx, value)
+            claims.claimAny(ctx, value)
         end
-        native.store64(placeOf(to, at + index), 0, value)
+        intrinsics.store64(placeOf(to, at + index), 0, value)
         index = index + 1ULL
     end
 end
@@ -75,10 +74,10 @@ end
 export function first(ctx: voidptr, pack: uint64): uint64
     local value = values.NIL
     if countOf(pack) ~= 0ULL then
-        value = native.load64(placeOf(pack, 0ULL), 0)
-        nativeclaims.claimAny(ctx, value)
+        value = intrinsics.load64(placeOf(pack, 0ULL), 0)
+        claims.claimAny(ctx, value)
     end
-    nativeclaims.release(ctx, pack)
+    claims.release(ctx, pack)
 
     return value
 end
@@ -89,8 +88,8 @@ export function join(ctx: voidptr, one: uint64, other: uint64): uint64
     local made = make(ctx, before + after)
     move(ctx, one, 0ULL, made, 0ULL, before)
     move(ctx, other, 0ULL, made, before, after)
-    nativeclaims.release(ctx, one)
-    nativeclaims.release(ctx, other)
+    claims.release(ctx, one)
+    claims.release(ctx, other)
 
     return made
 end
@@ -104,7 +103,7 @@ export function rest(ctx: voidptr, pack: uint64, from: uint64): uint64
     end
     local made = make(ctx, count)
     move(ctx, pack, from, made, 0ULL, count)
-    nativeclaims.release(ctx, pack)
+    claims.release(ctx, pack)
 
     return made
 end
@@ -113,13 +112,13 @@ end
 export function ahead(ctx: voidptr, lead: uint64, pack: uint64): uint64
     local count = countOf(pack)
     local made = make(ctx, count + 1ULL)
-    nativeclaims.claimAny(ctx, lead)
-    native.store64(placeOf(made, 0ULL), 0, lead)
+    claims.claimAny(ctx, lead)
+    intrinsics.store64(placeOf(made, 0ULL), 0, lead)
     local index: uint64 = 0ULL
     while index < count do
-        local value = native.load64(placeOf(pack, index), 0)
-        nativeclaims.claimAny(ctx, value)
-        native.store64(placeOf(made, index + 1ULL), 0, value)
+        local value = intrinsics.load64(placeOf(pack, index), 0)
+        claims.claimAny(ctx, value)
+        intrinsics.store64(placeOf(made, index + 1ULL), 0, value)
         index = index + 1ULL
     end
 
@@ -133,7 +132,7 @@ export function isPack(ctx: voidptr, value: uint64): boolean
     end
 
     @unsafe do
-        local number = (native.pointer(value & values.PAYLOAD) as heap.Header*).aux as uint64
+        local number = (intrinsics.pointer(value & values.PAYLOAD) as heap.Header*).aux as uint64
 
         return number == nativestate.of(ctx).packs
     end
@@ -147,7 +146,7 @@ export function tabled(ctx: voidptr, pack: uint64): uint64
         local count = countOf(pack)
         local index: uint64 = 0ULL
         while index < count do
-            guestvalues.packput(h, made, index + 1ULL, native.load64(placeOf(pack, index), 0))
+            guestvalues.packput(h, made, index + 1ULL, intrinsics.load64(placeOf(pack, index), 0))
             index = index + 1ULL
         end
         guestvalues.packput(h, made, 0ULL, values.TAG_INTEGER | count)
@@ -160,17 +159,17 @@ end
 --- was made outside a call of the library, only to give the values, and is let go of.
 export function untabled(ctx: voidptr, value: uint64): uint64
     local from = value & values.PAYLOAD
-    local made = @unsafe(native.pointer(from) as heap.Header*).epoch as uint64 == 0ULL
-    local count = wide.bitsOf(tables.get(from, values.TAG_INTEGER))
+    local made = @unsafe(intrinsics.pointer(from) as heap.Header*).epoch as uint64 == 0ULL
+    local count = coreintegers.bitsOf(coretables.get(from, values.TAG_INTEGER))
     local pack = make(ctx, count)
     local index: uint64 = 0ULL
     while index < count do
-        local held = tables.get(from, values.TAG_INTEGER | (index + 1ULL))
-        native.store64(placeOf(pack, index), 0, nativestate.taken(ctx, held))
+        local held = coretables.get(from, values.TAG_INTEGER | (index + 1ULL))
+        intrinsics.store64(placeOf(pack, index), 0, nativestate.taken(ctx, held))
         index = index + 1ULL
     end
     if made then
-        nativeclaims.releaseAny(ctx, nativestate.taken(ctx, value))
+        claims.releaseAny(ctx, nativestate.taken(ctx, value))
     end
 
     return pack
@@ -182,7 +181,7 @@ export function given(ctx: voidptr, value: uint64): uint64
     if value == values.NIL then
         return make(ctx, 0ULL)
     elseif isPack(ctx, value) then
-        nativeclaims.claimAny(ctx, value)
+        claims.claimAny(ctx, value)
 
         return value & values.PAYLOAD
     end

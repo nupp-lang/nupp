@@ -3,19 +3,19 @@
 -- poller's (pollcalls.nupp) and the blocking-work pool's
 -- (poolcalls.nupp), each answering what the bridge's call did. The one
 -- table (nupp.compiler.vm.corelibrary) numbers them.
-const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
-const values = require("nupp.runtime.vm.values")
-const os = require("nupp.runtime.vm.os")
-const context = require("nupp.runtime.core.context")
-const strings = require("nupp.runtime.core.corestrings")
-const ints = require("nupp.runtime.core.coreintegers")
-const guestscope = require("nupp.runtime.core.guestscope")
-const librarylayouts = require("nupp.runtime.core.librarylayouts")
-const hostpoll = require("nupp.runtime.core.hostpoll")
-const hostuv = require("nupp.runtime.core.hostuv")
-const hostfiles = require("nupp.runtime.core.hostfiles")
-const servicescope = require("nupp.runtime.core.servicescope")
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.values
+import nupp.runtime.vm.os
+import nupp.runtime.core.context
+import nupp.runtime.core.guestscope
+import nupp.runtime.core.librarylayouts
+import nupp.runtime.core.hostpoll
+import nupp.runtime.core.hostuv
+import nupp.runtime.core.hostfiles
+import nupp.runtime.core.servicescope
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.corestrings
+import nupp.runtime.core.coreintegers
 
 -- What a pool job is, as the bridge numbers them.
 const JOB_OPEN: uint64 = 1ULL
@@ -25,24 +25,26 @@ const INVALID: int64 = 22
 
 local function heapOf(ctx: voidptr): heap.Heap*
     @unsafe do
-        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-        return native.pointer(native.load64(services, native.fieldOffset<guestscope.Services>("heap"))) as heap.Heap*
+        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+        return intrinsics.pointer(
+            intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("heap"))
+        ) as heap.Heap*
     end
 end
 
 -- The int64 bits of an integer argument. The reactor passes checked
 -- integers; anything else is its mistake.
 local function integerOf(value: uint64): uint64
-    if not ints.isInteger(value) then
+    if not coreintegers.isInteger(value) then
         error("reactor calls: an integer argument was expected")
     end
 
-    return ints.bitsOf(value)
+    return coreintegers.bitsOf(value)
 end
 
 -- The header of a string argument.
 local function stringOf(value: uint64): uint64
-    local s = strings.header(value)
+    local s = corestrings.header(value)
     if s == 0ULL then
         error("reactor calls: a string argument was expected")
     end
@@ -53,28 +55,28 @@ end
 -- Collects the taken pool job `ticket`: the bytes its read read as a new
 -- string, at most `room` of them, or the negated error number it answered.
 local function finishText(ctx: voidptr, ticket: uint64, room: uint64): uint64
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = heapOf(ctx)
-        local builderLifetime = strings.open(h, state as strings.Builder*)
-        local builder = state as strings.Builder*
+        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
         local wanted = room
         if wanted == 0ULL then
             wanted = 1ULL
         end
-        if strings.reserve(h, builder, wanted) ~= 0ULL then
+        if corestrings.reserve(h, builder, wanted) ~= 0ULL then
             error("not enough memory")
         end
-        local count = os.poolFinish(ticket, native.pointer(strings.descriptor(builderLifetime).base), room)
+        local count = os.poolFinish(ticket, intrinsics.pointer(corestrings.descriptor(builderLifetime).base), room)
         if count < 0 then
-            strings.release(builder)
-            return ints.make(h, native.word(count))
+            corestrings.release(builder)
+            return coreintegers.make(h, intrinsics.word(count))
         end
-        if strings.commit(builder, native.word(count)) ~= 0ULL then
-            strings.release(builder)
+        if corestrings.commit(builder, intrinsics.word(count)) ~= 0ULL then
+            corestrings.release(builder)
             error("not enough memory")
         end
-        return values.TAG_OBJ | strings.finish(h, builder)
+        return values.TAG_OBJ | corestrings.finish(h, builder)
     end
 end
 
@@ -83,10 +85,10 @@ export function waitOwner(ctx: voidptr, a: uint64, b: uint64): uint64
     @unsafe do
         local h = heapOf(ctx)
         local poller = integerOf(a)
-        if not servicescope.ownsPoller(native.loadPointer(ctx, context.SERVICE_SCOPE), poller) then
-            return ints.make(h, native.word(0 - INVALID))
+        if not servicescope.ownsPoller(intrinsics.loadPointer(ctx, context.SERVICE_SCOPE), poller) then
+            return coreintegers.make(h, intrinsics.word(0 - INVALID))
         end
-        return ints.make(h, native.word(hostpoll.waitOwner(h, poller, integerOf(b))))
+        return coreintegers.make(h, intrinsics.word(hostpoll.waitOwner(h, poller, integerOf(b))))
     end
 end
 
@@ -104,54 +106,73 @@ export function call(ctx: voidptr, operation: uint64, a: uint64, b: uint64, c: u
     @unsafe do
         local h = heapOf(ctx)
         if operation == librarylayouts.POLL_OPEN then
-            return ints.make(h, native.word(servicescope.pollOpen(native.loadPointer(ctx, context.SERVICE_SCOPE))))
-        elseif operation == librarylayouts.POLL_CLOSE then
-            return ints.make(
+            return coreintegers.make(
                 h,
-                native.word(servicescope.pollClose(native.loadPointer(ctx, context.SERVICE_SCOPE), integerOf(a)))
+                intrinsics.word(servicescope.pollOpen(intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)))
+            )
+        elseif operation == librarylayouts.POLL_CLOSE then
+            return coreintegers.make(
+                h,
+                intrinsics.word(
+                    servicescope.pollClose(intrinsics.loadPointer(ctx, context.SERVICE_SCOPE), integerOf(a))
+                )
             )
         elseif operation == librarylayouts.POLL_ARM then
-            return ints.make(h, native.word(hostpoll.arm(h, integerOf(a), integerOf(b), integerOf(c))))
+            return coreintegers.make(h, intrinsics.word(hostpoll.arm(h, integerOf(a), integerOf(b), integerOf(c))))
         elseif operation == librarylayouts.POLL_WAIT then
-            return ints.make(h, native.word(hostpoll.wait(h, integerOf(a), integerOf(b))))
+            return coreintegers.make(h, intrinsics.word(hostpoll.wait(h, integerOf(a), integerOf(b))))
         elseif operation == librarylayouts.POLL_PIPE then
-            return ints.make(h, native.word(hostpoll.pipeWith(h, true, true)))
+            return coreintegers.make(h, intrinsics.word(hostpoll.pipeWith(h, true, true)))
         elseif operation == librarylayouts.POOL_START then
-            return ints.make(h, native.word(os.poolStart(integerOf(a))))
+            return coreintegers.make(h, intrinsics.word(os.poolStart(integerOf(a))))
         elseif operation == librarylayouts.POOL_OPEN then
             local s = stringOf(a)
             local word = hostfiles.poolFlags(integerOf(b))
             if word < 0 then
-                return ints.make(h, native.word(0 - INVALID))
+                return coreintegers.make(h, intrinsics.word(0 - INVALID))
             end
-            return ints.make(
+            return coreintegers.make(
                 h,
-                native.word(
-                    os.poolSubmit(JOB_OPEN, native.word(word), native.pointer(strings.bytes(s)), strings.length(s))
+                intrinsics.word(
+                    os.poolSubmit(
+                        JOB_OPEN,
+                        intrinsics.word(word),
+                        intrinsics.pointer(corestrings.bytes(s)),
+                        corestrings.length(s)
+                    )
                 )
             )
         elseif operation == librarylayouts.POOL_READ then
-            return ints.make(h, native.word(os.poolSubmit(JOB_READ, integerOf(a), native.pointer(0ULL), integerOf(b))))
+            return coreintegers.make(
+                h,
+                intrinsics.word(os.poolSubmit(JOB_READ, integerOf(a), intrinsics.pointer(0ULL), integerOf(b)))
+            )
         elseif operation == librarylayouts.POOL_WRITE then
             local s = stringOf(b)
             local first = integerOf(c)
-            local length = strings.length(s)
+            local length = corestrings.length(s)
             if first < 1ULL or first > length + 1ULL then
                 error("reactor calls: a write starts past its text")
             end
-            local base = native.pointer(strings.bytes(s) + first - 1ULL)
-            return ints.make(h, native.word(os.poolSubmit(JOB_WRITE, integerOf(a), base, length - (first - 1ULL))))
+            local base = intrinsics.pointer(corestrings.bytes(s) + first - 1ULL)
+            return coreintegers.make(
+                h,
+                intrinsics.word(os.poolSubmit(JOB_WRITE, integerOf(a), base, length - (first - 1ULL)))
+            )
         elseif operation == librarylayouts.POOL_TAKE then
-            return ints.make(h, native.word(os.poolTake()))
+            return coreintegers.make(h, intrinsics.word(os.poolTake()))
         elseif operation == librarylayouts.POOL_FINISH then
             -- A negative room collects a job that read nothing: its answer.
             local room = integerOf(b)
             if room >> 63ULL ~= 0ULL then
-                return ints.make(h, native.word(os.poolFinish(integerOf(a), native.pointer(0ULL), 0ULL)))
+                return coreintegers.make(
+                    h,
+                    intrinsics.word(os.poolFinish(integerOf(a), intrinsics.pointer(0ULL), 0ULL))
+                )
             end
             return finishText(ctx, integerOf(a), room)
         elseif operation == librarylayouts.POOL_CANCEL then
-            return ints.make(h, native.word(os.poolCancel(integerOf(a))))
+            return coreintegers.make(h, intrinsics.word(os.poolCancel(integerOf(a))))
         end
     end
     error("reactor calls: no such operation")

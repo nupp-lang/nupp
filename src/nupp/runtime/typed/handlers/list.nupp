@@ -26,36 +26,14 @@ instructions that run next where `a` shares a slot with the index or the list.
 instruction of its own. Bit 32 of `LISTSET`'s says that the element must be there, where
 the element after the last is otherwise added.
 ]]
-
-const declare = require("nupp.runtime.typed.declare")
-const native = require("nupp.runtime.vm.intrinsics")
-const slots = require("nupp.runtime.vm.slots")
-const values = require("nupp.runtime.vm.values")
-const corestorage = require("nupp.runtime.core.corestorage")
-const guestindex = require("nupp.runtime.core.guestindex")
-local {
-    fieldA,
-    fieldB,
-    fieldC,
-    fieldD,
-    fieldWInteger,
-    nextInstruction,
-    jumpTarget
-} = require("nupp.runtime.typed.handlers.fields")
-local {
-    LIST_ELEMENTS,
-    LIST_LENGTH,
-    LIST_PACKED,
-    PACKED_BYTES,
-    PACKED_ELEMENTS,
-    detail,
-    isTable,
-    listBefore,
-    listForm,
-    listOffset,
-    objectAt,
-    placed
-} = require("nupp.runtime.typed.handlers.objects")
+import nupp.runtime.typed.declare
+import nupp.runtime.vm.slots
+import nupp.runtime.vm.values
+import nupp.runtime.core.corestorage
+import nupp.runtime.core.guestindex
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.typed.handlers.fields
+import nupp.runtime.typed.handlers.objects
 
 -- Eight-byte elements in some bytes. A shift, since compiled code divides as it is told
 -- to.
@@ -102,15 +80,15 @@ export function listlen(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local length = guestindex.count(slots.readValue(frame, regs, fieldB(pc)))
+    local length = guestindex.count(slots.readValue(frame, regs, fields.fieldB(pc)))
     if length ~= guestindex.MISSING then
-        slots.writeIntegerBits(frame, ints, fieldA(pc), length)
+        slots.writeIntegerBits(frame, ints, fields.fieldA(pc), length)
 
-        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+        return intrinsics.dispatch(fields.jumpTarget(pc, fields.fieldD(pc)), regs, ints, floats, ctx, frame)
     end
-    slots.writeIntegerBits(frame, ints, fieldA(pc), 0ULL)
+    slots.writeIntegerBits(frame, ints, fields.fieldA(pc), 0ULL)
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function listgetI64(
@@ -121,26 +99,31 @@ export function listgetI64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local list = slots.readValue(frame, regs, fieldB(pc))
-    local index = slots.readInteger(frame, ints, fieldC(pc))
-    local before = listBefore(placed(index, fieldWInteger(pc)))
+    local list = slots.readValue(frame, regs, fields.fieldB(pc))
+    local index = slots.readInteger(frame, ints, fields.fieldC(pc))
+    local before = objects.listBefore(objects.placed(index, fields.fieldWInteger(pc)))
     if list & values.TAG_MASK == values.TAG_OBJ then
-        local object = objectAt(list)
-        if native.both(isTable(object), listForm(object) == corestorage.INT64) then
-            local packed = native.loadPointer(object, LIST_PACKED)
-            if before < native.load64(packed, PACKED_BYTES) >> ELEMENT_SHIFT then
-                local elements = native.loadPointer(packed, PACKED_ELEMENTS)
-                slots.writeIntegerBits(frame, ints, fieldA(pc), native.load64(elements, listOffset(before)))
+        local object = objects.objectAt(list)
+        if intrinsics.both(objects.isTable(object), objects.listForm(object) == corestorage.INT64) then
+            local packed = intrinsics.loadPointer(object, objects.LIST_PACKED)
+            if before < intrinsics.load64(packed, objects.PACKED_BYTES) >> ELEMENT_SHIFT then
+                local elements = intrinsics.loadPointer(packed, objects.PACKED_ELEMENTS)
+                slots.writeIntegerBits(
+                    frame,
+                    ints,
+                    fields.fieldA(pc),
+                    intrinsics.load64(elements, objects.listOffset(before))
+                )
 
-                return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+                return intrinsics.dispatch(fields.jumpTarget(pc, fields.fieldD(pc)), regs, ints, floats, ctx, frame)
             end
         end
     end
     -- The index, which the instructions after this one still read where `a` is its
     -- slot.
-    slots.writeIntegerBits(frame, ints, fieldA(pc), native.word(index))
+    slots.writeIntegerBits(frame, ints, fields.fieldA(pc), intrinsics.word(index))
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function listgetF64(
@@ -151,29 +134,29 @@ export function listgetF64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local list = slots.readValue(frame, regs, fieldB(pc))
-    local index = slots.readInteger(frame, ints, fieldC(pc))
-    local before = listBefore(placed(index, fieldWInteger(pc)))
+    local list = slots.readValue(frame, regs, fields.fieldB(pc))
+    local index = slots.readInteger(frame, ints, fields.fieldC(pc))
+    local before = objects.listBefore(objects.placed(index, fields.fieldWInteger(pc)))
     if list & values.TAG_MASK == values.TAG_OBJ then
-        local object = objectAt(list)
-        if native.both(isTable(object), listForm(object) == corestorage.FLOAT64) then
-            local packed = native.loadPointer(object, LIST_PACKED)
-            if before < native.load64(packed, PACKED_BYTES) >> ELEMENT_SHIFT then
-                local elements = native.loadPointer(packed, PACKED_ELEMENTS)
+        local object = objects.objectAt(list)
+        if intrinsics.both(objects.isTable(object), objects.listForm(object) == corestorage.FLOAT64) then
+            local packed = intrinsics.loadPointer(object, objects.LIST_PACKED)
+            if before < intrinsics.load64(packed, objects.PACKED_BYTES) >> ELEMENT_SHIFT then
+                local elements = intrinsics.loadPointer(packed, objects.PACKED_ELEMENTS)
                 slots.writeFloat(
                     frame,
                     floats,
-                    fieldA(pc),
-                    native.fromBits(native.load64(elements, listOffset(before)))
+                    fields.fieldA(pc),
+                    intrinsics.fromBits(intrinsics.load64(elements, objects.listOffset(before)))
                 )
 
-                return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+                return intrinsics.dispatch(fields.jumpTarget(pc, fields.fieldD(pc)), regs, ints, floats, ctx, frame)
             end
         end
     end
-    slots.writeFloat(frame, floats, fieldA(pc), native.fromBits(0ULL))
+    slots.writeFloat(frame, floats, fields.fieldA(pc), intrinsics.fromBits(0ULL))
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function listgetV(
@@ -184,37 +167,43 @@ export function listgetV(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local list = slots.readValue(frame, regs, fieldB(pc))
-    local index = slots.readInteger(frame, ints, fieldC(pc))
-    local before = listBefore(placed(index, fieldWInteger(pc)))
+    local list = slots.readValue(frame, regs, fields.fieldB(pc))
+    local index = slots.readInteger(frame, ints, fields.fieldC(pc))
+    local before = objects.listBefore(objects.placed(index, fields.fieldWInteger(pc)))
     if list & values.TAG_MASK == values.TAG_OBJ then
-        local object = objectAt(list)
-        if native.both(isTable(object), listForm(object) == 0ULL) then
-            if before < native.load64(object, LIST_LENGTH) then
-                local value = native.load64(native.loadPointer(object, LIST_ELEMENTS), listOffset(before))
+        local object = objects.objectAt(list)
+        if intrinsics.both(objects.isTable(object), objects.listForm(object) == 0ULL) then
+            if before < intrinsics.load64(object, objects.LIST_LENGTH) then
+                local value = intrinsics.load64(
+                    intrinsics.loadPointer(object, objects.LIST_ELEMENTS),
+                    objects.listOffset(before)
+                )
                 if value ~= values.NIL then
-                    slots.writeValue(frame, regs, fieldA(pc), value)
+                    slots.writeValue(frame, regs, fields.fieldA(pc), value)
 
-                    return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+                    return intrinsics.dispatch(fields.jumpTarget(pc, fields.fieldD(pc)), regs, ints, floats, ctx, frame)
                 end
             end
-        elseif native.both(isTable(object), listForm(object) == corestorage.INT64) then
-            local packed = native.loadPointer(object, LIST_PACKED)
-            if before < native.load64(packed, PACKED_BYTES) >> ELEMENT_SHIFT then
-                local integer = native.load64(native.loadPointer(packed, PACKED_ELEMENTS), listOffset(before))
+        elseif intrinsics.both(objects.isTable(object), objects.listForm(object) == corestorage.INT64) then
+            local packed = intrinsics.loadPointer(object, objects.LIST_PACKED)
+            if before < intrinsics.load64(packed, objects.PACKED_BYTES) >> ELEMENT_SHIFT then
+                local integer = intrinsics.load64(
+                    intrinsics.loadPointer(packed, objects.PACKED_ELEMENTS),
+                    objects.listOffset(before)
+                )
                 -- One out of the immediates' range needs an object made.
                 if integer + IMMEDIATE_HALF < IMMEDIATES then
-                    slots.writeValue(frame, regs, fieldA(pc), values.TAG_INTEGER | (integer & values.PAYLOAD))
+                    slots.writeValue(frame, regs, fields.fieldA(pc), values.TAG_INTEGER | (integer & values.PAYLOAD))
 
-                    return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+                    return intrinsics.dispatch(fields.jumpTarget(pc, fields.fieldD(pc)), regs, ints, floats, ctx, frame)
                 end
             end
         end
     end
     -- The list, which the instructions after this one still read where `a` is its slot.
-    slots.writeValue(frame, regs, fieldA(pc), list)
+    slots.writeValue(frame, regs, fields.fieldA(pc), list)
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function listsetI64(
@@ -227,15 +216,15 @@ export function listsetI64(
 ): uint64
     if guestindex.storeWord(
         ctx,
-        slots.readValue(frame, regs, fieldA(pc)),
-        corestorage.INT64 | (detail(fieldWInteger(pc)) << guestindex.FORM_SHIFT),
-        native.word(placed(slots.readInteger(frame, ints, fieldB(pc)), fieldWInteger(pc))),
-        slots.readIntegerBits(frame, ints, fieldC(pc))
+        slots.readValue(frame, regs, fields.fieldA(pc)),
+        corestorage.INT64 | (objects.detail(fields.fieldWInteger(pc)) << guestindex.FORM_SHIFT),
+        intrinsics.word(objects.placed(slots.readInteger(frame, ints, fields.fieldB(pc)), fields.fieldWInteger(pc))),
+        slots.readIntegerBits(frame, ints, fields.fieldC(pc))
     ) then
-        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+        return intrinsics.dispatch(fields.jumpTarget(pc, fields.fieldD(pc)), regs, ints, floats, ctx, frame)
     end
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function listsetF64(
@@ -246,22 +235,22 @@ export function listsetF64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local bits = native.bits(slots.readFloat(frame, floats, fieldC(pc)))
+    local bits = intrinsics.bits(slots.readFloat(frame, floats, fields.fieldC(pc)))
     -- Every NaN is the one NaN value, as in a value slot.
     if bits & values.QNAN == values.QNAN then
         bits = values.QNAN
     end
     if guestindex.storeWord(
         ctx,
-        slots.readValue(frame, regs, fieldA(pc)),
-        corestorage.FLOAT64 | (detail(fieldWInteger(pc)) << guestindex.FORM_SHIFT),
-        native.word(placed(slots.readInteger(frame, ints, fieldB(pc)), fieldWInteger(pc))),
+        slots.readValue(frame, regs, fields.fieldA(pc)),
+        corestorage.FLOAT64 | (objects.detail(fields.fieldWInteger(pc)) << guestindex.FORM_SHIFT),
+        intrinsics.word(objects.placed(slots.readInteger(frame, ints, fields.fieldB(pc)), fields.fieldWInteger(pc))),
         bits
     ) then
-        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+        return intrinsics.dispatch(fields.jumpTarget(pc, fields.fieldD(pc)), regs, ints, floats, ctx, frame)
     end
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function listsetV(
@@ -274,12 +263,12 @@ export function listsetV(
 ): uint64
     if guestindex.storeElement(
         ctx,
-        slots.readValue(frame, regs, fieldA(pc)),
-        native.word(placed(slots.readInteger(frame, ints, fieldB(pc)), fieldWInteger(pc))),
-        slots.readValue(frame, regs, fieldC(pc))
+        slots.readValue(frame, regs, fields.fieldA(pc)),
+        intrinsics.word(objects.placed(slots.readInteger(frame, ints, fields.fieldB(pc)), fields.fieldWInteger(pc))),
+        slots.readValue(frame, regs, fields.fieldC(pc))
     ) then
-        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+        return intrinsics.dispatch(fields.jumpTarget(pc, fields.fieldD(pc)), regs, ints, floats, ctx, frame)
     end
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end

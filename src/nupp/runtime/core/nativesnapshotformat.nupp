@@ -71,12 +71,11 @@ What a place or a word holds has its form in the lowest 8 bits. With `FILLED` it
 nil. Above bit 32 is what it may lead to: 0 for anything, the number of a type, or one of
 the kinds here with `OF_KIND`.
 ]]
-
-const native = require("nupp.runtime.vm.intrinsics")
-const os = require("nupp.runtime.vm.os")
-const values = require("nupp.runtime.vm.values")
-const nativestate = require("nupp.runtime.core.nativestate")
-const scratch = require("nupp.runtime.core.snapshotscratch")
+import nupp.runtime.vm.os
+import nupp.runtime.vm.values
+import nupp.runtime.core.nativestate
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.snapshotscratch
 
 export const MAGIC: uint64 = 0x504145485050554eULL
 export const VERSION: uint64 = 1ULL
@@ -226,71 +225,71 @@ export struct Work
     status: uint64
 
     --- What is known of each object.
-    known: scratch.Run
+    known: snapshotscratch.Run
 
     --- The number each type of the snapshot has here.
-    numbers: scratch.Run
+    numbers: snapshotscratch.Run
 
     --- Objects whose claims are to be followed, and pairs `once` was asked about.
-    queue: scratch.Run
+    queue: snapshotscratch.Run
 
-    pairs: scratch.Run
+    pairs: snapshotscratch.Run
 
     --- Types, constants and points by identity, texts by hash, and `pairs` by theirs.
-    identities: scratch.WordMap
+    identities: snapshotscratch.WordMap
 
-    constants: scratch.WordMap
+    constants: snapshotscratch.WordMap
 
-    points: scratch.WordMap
-    texts: scratch.WordMap
-    seen: scratch.WordMap
+    points: snapshotscratch.WordMap
+    texts: snapshotscratch.WordMap
+    seen: snapshotscratch.WordMap
 
     --- For saving: the objects met, by place and by address; the place of each type,
     --- from 1; and the parts of the snapshot. `removed` has where a removed key is to
     --- go, its address, its table's entries and its place in them.
-    met: scratch.Run
+    met: snapshotscratch.Run
 
-    places: scratch.WordMap
-    typesMet: scratch.Run
-    typesOut: scratch.Run
-    objectsOut: scratch.Run
-    rootsOut: scratch.Run
-    removed: scratch.Run
+    places: snapshotscratch.WordMap
+    typesMet: snapshotscratch.Run
+    typesOut: snapshotscratch.Run
+    objectsOut: snapshotscratch.Run
+    rootsOut: snapshotscratch.Run
+    removed: snapshotscratch.Run
 end
 
 local function knownOf(w: voidptr): voidptr
-    return native.offset(w, native.fieldOffset<Work>("known"))
+    return intrinsics.offset(w, intrinsics.fieldOffset<Work>("known"))
 end
 
 export function numbersOf(w: voidptr): voidptr
-    return native.offset(w, native.fieldOffset<Work>("numbers"))
+    return intrinsics.offset(w, intrinsics.fieldOffset<Work>("numbers"))
 end
 
 export function queueOf(w: voidptr): voidptr
-    return native.offset(w, native.fieldOffset<Work>("queue"))
+    return intrinsics.offset(w, intrinsics.fieldOffset<Work>("queue"))
 end
 
 export function identitiesOf(w: voidptr): voidptr
-    return native.offset(w, native.fieldOffset<Work>("identities"))
+    return intrinsics.offset(w, intrinsics.fieldOffset<Work>("identities"))
 end
 
 export function constantsOf(w: voidptr): voidptr
-    return native.offset(w, native.fieldOffset<Work>("constants"))
+    return intrinsics.offset(w, intrinsics.fieldOffset<Work>("constants"))
 end
 
 export function pointsOf(w: voidptr): voidptr
-    return native.offset(w, native.fieldOffset<Work>("points"))
+    return intrinsics.offset(w, intrinsics.fieldOffset<Work>("points"))
 end
 
 export function textsOf(w: voidptr): voidptr
-    return native.offset(w, native.fieldOffset<Work>("texts"))
+    return intrinsics.offset(w, intrinsics.fieldOffset<Work>("texts"))
 end
 
 -- The bytes of a `Work` in whole pages.
 local function workBytes(): uint64
     local page = os.pageSize()
 
-    return (native.sizeOf<Work>() + page - 1ULL) // page * page
+    return (intrinsics.sizeOf<Work>() + page - 1ULL) // page * page
 end
 
 --- An empty `Work`, by its address.
@@ -301,45 +300,45 @@ export function begin(ctx: voidptr, layouts: uint64, description: uint64): uint6
     end
     @unsafe do
         local w = mapped as Work*
-        w.ctx = native.address(ctx)
+        w.ctx = intrinsics.address(ctx)
         w.layouts = layouts
         w.description = description
     end
-    scratch.clear(identitiesOf(mapped))
-    scratch.clear(constantsOf(mapped))
-    scratch.clear(pointsOf(mapped))
-    scratch.clear(textsOf(mapped))
-    scratch.clear(native.offset(mapped, native.fieldOffset<Work>("seen")))
-    scratch.clear(native.offset(mapped, native.fieldOffset<Work>("places")))
+    snapshotscratch.clear(identitiesOf(mapped))
+    snapshotscratch.clear(constantsOf(mapped))
+    snapshotscratch.clear(pointsOf(mapped))
+    snapshotscratch.clear(textsOf(mapped))
+    snapshotscratch.clear(intrinsics.offset(mapped, intrinsics.fieldOffset<Work>("seen")))
+    snapshotscratch.clear(intrinsics.offset(mapped, intrinsics.fieldOffset<Work>("places")))
 
-    return native.address(mapped)
+    return intrinsics.address(mapped)
 end
 
 --- Lets go of a `Work`.
 export function finish(w: voidptr): nil
-    scratch.releaseRun(knownOf(w))
-    scratch.releaseRun(numbersOf(w))
-    scratch.releaseRun(queueOf(w))
-    scratch.releaseRun(native.offset(w, native.fieldOffset<Work>("pairs")))
-    scratch.releaseMap(identitiesOf(w))
-    scratch.releaseMap(constantsOf(w))
-    scratch.releaseMap(pointsOf(w))
-    scratch.releaseMap(textsOf(w))
-    scratch.releaseMap(native.offset(w, native.fieldOffset<Work>("seen")))
-    scratch.releaseRun(native.offset(w, native.fieldOffset<Work>("met")))
-    scratch.releaseMap(native.offset(w, native.fieldOffset<Work>("places")))
-    scratch.releaseRun(native.offset(w, native.fieldOffset<Work>("typesMet")))
-    scratch.releaseRun(native.offset(w, native.fieldOffset<Work>("typesOut")))
-    scratch.releaseRun(native.offset(w, native.fieldOffset<Work>("objectsOut")))
-    scratch.releaseRun(native.offset(w, native.fieldOffset<Work>("rootsOut")))
-    scratch.releaseRun(native.offset(w, native.fieldOffset<Work>("removed")))
+    snapshotscratch.releaseRun(knownOf(w))
+    snapshotscratch.releaseRun(numbersOf(w))
+    snapshotscratch.releaseRun(queueOf(w))
+    snapshotscratch.releaseRun(intrinsics.offset(w, intrinsics.fieldOffset<Work>("pairs")))
+    snapshotscratch.releaseMap(identitiesOf(w))
+    snapshotscratch.releaseMap(constantsOf(w))
+    snapshotscratch.releaseMap(pointsOf(w))
+    snapshotscratch.releaseMap(textsOf(w))
+    snapshotscratch.releaseMap(intrinsics.offset(w, intrinsics.fieldOffset<Work>("seen")))
+    snapshotscratch.releaseRun(intrinsics.offset(w, intrinsics.fieldOffset<Work>("met")))
+    snapshotscratch.releaseMap(intrinsics.offset(w, intrinsics.fieldOffset<Work>("places")))
+    snapshotscratch.releaseRun(intrinsics.offset(w, intrinsics.fieldOffset<Work>("typesMet")))
+    snapshotscratch.releaseRun(intrinsics.offset(w, intrinsics.fieldOffset<Work>("typesOut")))
+    snapshotscratch.releaseRun(intrinsics.offset(w, intrinsics.fieldOffset<Work>("objectsOut")))
+    snapshotscratch.releaseRun(intrinsics.offset(w, intrinsics.fieldOffset<Work>("rootsOut")))
+    snapshotscratch.releaseRun(intrinsics.offset(w, intrinsics.fieldOffset<Work>("removed")))
     os.unmapPages(w, workBytes())
 end
 
 --- Says why the work can't go on, unless something already did. Answers false.
 export function refuse(w: voidptr, status: uint64): boolean
     @unsafe do
-        local work = native.pointer(native.address(w)) as Work*
+        local work = intrinsics.pointer(intrinsics.address(w)) as Work*
         if work.status == OK then
             work.status = status
         end
@@ -350,43 +349,46 @@ end
 
 --- The word at `at` of the snapshot that is read.
 export function wordAt(w: voidptr, at: uint64): uint64
-    return @unsafe native.load64(native.pointer((native.pointer(native.address(w)) as Work*).bytes + at), 0)
+    return @unsafe intrinsics.load64(
+        intrinsics.pointer((intrinsics.pointer(intrinsics.address(w)) as Work*).bytes + at),
+        0
+    )
 end
 
 --- Makes room to know `count` objects.
 export function know(w: voidptr, count: uint64): nil
     local run = knownOf(w)
-    scratch.reserve(run, count * KNOWN_BYTES, KNOWN_BYTES)
-    scratch.setRunLength(run, count * KNOWN_BYTES)
+    snapshotscratch.reserve(run, count * KNOWN_BYTES, KNOWN_BYTES)
+    snapshotscratch.setRunLength(run, count * KNOWN_BYTES)
 end
 
 --- What is known of object `index`, from 0.
 export function known(w: voidptr, index: uint64, what: uint64): uint64
-    return native.load64(native.pointer(scratch.runBase(knownOf(w)) + index * KNOWN_BYTES + what), 0)
+    return intrinsics.load64(intrinsics.pointer(snapshotscratch.runBase(knownOf(w)) + index * KNOWN_BYTES + what), 0)
 end
 
 export function setKnown(w: voidptr, index: uint64, what: uint64, word: uint64): nil
-    native.store64(native.pointer(scratch.runBase(knownOf(w)) + index * KNOWN_BYTES + what), 0, word)
+    intrinsics.store64(intrinsics.pointer(snapshotscratch.runBase(knownOf(w)) + index * KNOWN_BYTES + what), 0, word)
 end
 
 --- Whether this is the first time that `key` comes up in `space`.
 export function once(w: voidptr, space: uint64, key: uint64): boolean
-    local pairs = native.offset(w, native.fieldOffset<Work>("pairs"))
-    local map = native.offset(w, native.fieldOffset<Work>("seen"))
+    local pairs = intrinsics.offset(w, intrinsics.fieldOffset<Work>("pairs"))
+    local map = intrinsics.offset(w, intrinsics.fieldOffset<Work>("seen"))
     local mixed = (key ~ (key >> 29ULL)) * 0x9e3779b97f4a7c15ULL + space
     mixed = (mixed ~ (mixed >> 32ULL)) * 0xbf58476d1ce4e5b9ULL
     while true do
         mixed = (mixed ~ (mixed >> 31ULL)) + 1ULL
         if mixed ~= 0ULL then
-            local slot = scratch.probe(map, mixed)
-            if native.load64(slot, 0) == 0ULL then
-                local place = scratch.push(pairs, space)
-                scratch.push(pairs, key)
-                scratch.fill(map, slot, mixed, place)
+            local slot = snapshotscratch.probe(map, mixed)
+            if intrinsics.load64(slot, 0) == 0ULL then
+                local place = snapshotscratch.push(pairs, space)
+                snapshotscratch.push(pairs, key)
+                snapshotscratch.fill(map, slot, mixed, place)
                 return true
             end
-            local place = native.load64(slot, 8)
-            if scratch.wordAt(pairs, place) == space and scratch.wordAt(pairs, place + 1ULL) == key then
+            local place = intrinsics.load64(slot, 8)
+            if snapshotscratch.wordAt(pairs, place) == space and snapshotscratch.wordAt(pairs, place + 1ULL) == key then
                 return false
             end
         end
@@ -401,7 +403,7 @@ export function hashOf(bytes: uint64, length: uint64): uint64
     local hash: uint64 = 0xcbf29ce484222325ULL
     local at = HASH_AT + WORD
     while at < length do
-        hash = (hash ~ native.load64(native.pointer(bytes + at), 0)) * 0x9e3779b97f4a7c15ULL
+        hash = (hash ~ intrinsics.load64(intrinsics.pointer(bytes + at), 0)) * 0x9e3779b97f4a7c15ULL
         hash = hash ~ (hash >> 32ULL)
         at = at + WORD
     end
@@ -440,7 +442,10 @@ end
 
 -- The word at `at` of the program's description.
 local function described(w: voidptr, at: uint64): uint64
-    return @unsafe native.load64(native.pointer((native.pointer(native.address(w)) as Work*).description + at), 0)
+    return @unsafe intrinsics.load64(
+        intrinsics.pointer((intrinsics.pointer(intrinsics.address(w)) as Work*).description + at),
+        0
+    )
 end
 
 --- How many types the program has.
@@ -490,12 +495,12 @@ end
 
 --- The address of that constant.
 export function constantAddress(w: voidptr, index: uint64): uint64
-    local constants = @unsafe native.load64(
-        native.pointer((native.pointer(native.address(w)) as Work*).ctx),
+    local constants = @unsafe intrinsics.load64(
+        intrinsics.pointer((intrinsics.pointer(intrinsics.address(w)) as Work*).ctx),
         nativestate.CONSTANTS
     )
 
-    return native.load64(native.pointer(constants + constantWord(w, index, 1ULL) * WORD), 0)
+    return intrinsics.load64(intrinsics.pointer(constants + constantWord(w, index, 1ULL) * WORD), 0)
 end
 
 --- The type of the module's storage that constant is, or 0.
@@ -534,11 +539,11 @@ end
 
 --- Puts `value` under `key` in a map that lacks it, and answers whether it did.
 export function enter(map: voidptr, key: uint64, value: uint64): boolean
-    local slot = scratch.probe(map, key)
-    if native.load64(slot, 0) ~= 0ULL then
+    local slot = snapshotscratch.probe(map, key)
+    if intrinsics.load64(slot, 0) ~= 0ULL then
         return false
     end
-    scratch.fill(map, slot, key, value)
+    snapshotscratch.fill(map, slot, key, value)
 
     return true
 end
@@ -548,10 +553,10 @@ export function find(map: voidptr, key: uint64): uint64
     if key == 0ULL then
         return 0ULL
     end
-    local slot = scratch.probe(map, key)
-    if native.load64(slot, 0) == 0ULL then
+    local slot = snapshotscratch.probe(map, key)
+    if intrinsics.load64(slot, 0) == 0ULL then
         return 0ULL
     end
 
-    return native.load64(slot, 8)
+    return intrinsics.load64(slot, 8)
 end

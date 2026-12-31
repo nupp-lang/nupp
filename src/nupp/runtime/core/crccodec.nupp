@@ -9,8 +9,7 @@ Algorithm ids: 1 CRC-32/ISO-HDLC, 2 CRC-32/iSCSI, 3 CRC-64/ECMA-182 and
 4 CRC-64/NVME. A state is the raw register, and every update also answers the
 checksum of everything so far without consuming the register.
 ]]
-
-const span = require("bytes.span")
+import bytes.span
 
 -- The adapter's two words: the raw register and its finalized checksum.
 cdef struct Words

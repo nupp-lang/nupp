@@ -4,9 +4,9 @@
 -- choice points for ?, *, + and -, and undo records that restore capture
 -- state as backtracking passes them. Subjects and patterns are the bytes of
 -- NUL-terminated strings, as lstrlib relies on for %f at the end.
-const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
-const backing = require("nupp.runtime.vm.backing")
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.backing
+import nupp.runtime.vm.intrinsics
 
 export const MAX_CAPTURES: uint64 = 32ULL
 export const UNFINISHED: uint64 = 0xffffffffffffffffULL
@@ -33,25 +33,25 @@ export struct MatchState
 end
 
 local function byte(address: uint64): uint64
-    return native.word(native.load8(native.pointer(address), 0))
+    return intrinsics.word(intrinsics.load8(intrinsics.pointer(address), 0))
 end
 
 local function captureInit(ms: MatchState*, l: uint64): uint64
     @unsafe do
-        return native.load64(native.pointer(ms.captures), native.index(l * 16ULL))
+        return intrinsics.load64(intrinsics.pointer(ms.captures), intrinsics.index(l * 16ULL))
     end
 end
 
 local function captureLength(ms: MatchState*, l: uint64): uint64
     @unsafe do
-        return native.load64(native.pointer(ms.captures), native.index(l * 16ULL + 8ULL))
+        return intrinsics.load64(intrinsics.pointer(ms.captures), intrinsics.index(l * 16ULL + 8ULL))
     end
 end
 
 local function setCapture(ms: MatchState*, l: uint64, init: uint64, length: uint64): nil
     @unsafe do
-        native.store64(native.pointer(ms.captures), native.index(l * 16ULL), init)
-        native.store64(native.pointer(ms.captures), native.index(l * 16ULL + 8ULL), length)
+        intrinsics.store64(intrinsics.pointer(ms.captures), intrinsics.index(l * 16ULL), init)
+        intrinsics.store64(intrinsics.pointer(ms.captures), intrinsics.index(l * 16ULL + 8ULL), length)
     end
 end
 
@@ -99,10 +99,10 @@ local function push(h: heap.Heap*, ms: MatchState*, kind: uint64, a: uint64, b: 
             end
             local i: uint64 = 0ULL
             while i < ms.frames * 4ULL do
-                native.store64(
-                    native.pointer(fresh),
-                    native.index(i * 8ULL),
-                    native.load64(native.pointer(ms.stack), native.index(i * 8ULL))
+                intrinsics.store64(
+                    intrinsics.pointer(fresh),
+                    intrinsics.index(i * 8ULL),
+                    intrinsics.load64(intrinsics.pointer(ms.stack), intrinsics.index(i * 8ULL))
                 )
                 i = i + 1ULL
             end
@@ -111,17 +111,17 @@ local function push(h: heap.Heap*, ms: MatchState*, kind: uint64, a: uint64, b: 
             ms.capacity = ms.capacity * 2ULL
         end
         local at = ms.frames * 32ULL
-        native.store64(native.pointer(ms.stack), native.index(at), kind)
-        native.store64(native.pointer(ms.stack), native.index(at + 8ULL), a)
-        native.store64(native.pointer(ms.stack), native.index(at + 16ULL), b)
-        native.store64(native.pointer(ms.stack), native.index(at + 24ULL), c)
+        intrinsics.store64(intrinsics.pointer(ms.stack), intrinsics.index(at), kind)
+        intrinsics.store64(intrinsics.pointer(ms.stack), intrinsics.index(at + 8ULL), a)
+        intrinsics.store64(intrinsics.pointer(ms.stack), intrinsics.index(at + 16ULL), b)
+        intrinsics.store64(intrinsics.pointer(ms.stack), intrinsics.index(at + 24ULL), c)
         ms.frames = ms.frames + 1ULL
     end
 end
 
 local function frameWord(ms: MatchState*, frame: uint64, word: uint64): uint64
     @unsafe do
-        return native.load64(native.pointer(ms.stack), native.index(frame * 32ULL + word * 8ULL))
+        return intrinsics.load64(intrinsics.pointer(ms.stack), intrinsics.index(frame * 32ULL + word * 8ULL))
     end
 end
 

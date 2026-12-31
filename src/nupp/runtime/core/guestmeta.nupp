@@ -2,22 +2,22 @@
 -- __index and __newindex chains a table read or write follows, a record
 -- instance's fields by name, and setmetatable, getmetatable, rawget and
 -- rawset.
-const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
-const context = require("nupp.runtime.core.context")
-const values = require("nupp.runtime.vm.values")
-const tables = require("nupp.runtime.core.coretables")
-const strings = require("nupp.runtime.core.corestrings")
-const guestscope = require("nupp.runtime.core.guestscope")
-const librarytexts = require("nupp.runtime.core.librarytexts")
-const gcweak = require("nupp.runtime.vm.gcweak")
-const gcfinal = require("nupp.runtime.vm.gcfinal")
-const coreuserdata = require("nupp.runtime.core.coreuserdata")
-const corestorage = require("nupp.runtime.core.corestorage")
-const ints = require("nupp.runtime.core.coreintegers")
-const classes = require("nupp.runtime.core.classes")
-const claims = require("nupp.runtime.vm.claims")
-const nativeclaims = require("nupp.runtime.core.claims")
+import nupp.runtime.vm.heap
+import nupp.runtime.core.context
+import nupp.runtime.vm.values
+import nupp.runtime.core.guestscope
+import nupp.runtime.core.librarytexts
+import nupp.runtime.vm.gcweak
+import nupp.runtime.vm.gcfinal
+import nupp.runtime.core.coreuserdata
+import nupp.runtime.core.corestorage
+import nupp.runtime.core.classes
+import nupp.runtime.vm.claims
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.coretables
+import nupp.runtime.core.corestrings
+import nupp.runtime.core.coreintegers
+import nupp.runtime.core
 
 -- tableSet's answer when a __newindex function is to be called instead.
 export const META_PENDING: uint64 = 100ULL
@@ -80,85 +80,85 @@ const SHORT_STRING: uint64 = 40ULL
 -- The interned name of a metatable field: "__index", "__newindex" or
 -- "__metatable".
 local function makeMetaKey(ctx: voidptr, which: uint64): uint64
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
-        local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
-        local builderLifetime = strings.open(h, state as strings.Builder*)
-        local builder = state as strings.Builder*
+        local h = intrinsics.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
+        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
         local refused: uint64 = 0ULL
         if which == META_INDEX then
-            refused = strings.appendWord(h, builder, 0x7865646e695f5fULL, 7ULL)
+            refused = corestrings.appendWord(h, builder, 0x7865646e695f5fULL, 7ULL)
         elseif which == META_NEWINDEX then
-            refused = strings.appendWord(h, builder, 0x646e6977656e5f5fULL, 8ULL)
-                | strings.appendWord(h, builder, 0x7865ULL, 2ULL)
+            refused = corestrings.appendWord(h, builder, 0x646e6977656e5f5fULL, 8ULL)
+                | corestrings.appendWord(h, builder, 0x7865ULL, 2ULL)
         elseif which == META_ADD then
-            refused = strings.appendWord(h, builder, 0x6464615f5fULL, 5ULL)
+            refused = corestrings.appendWord(h, builder, 0x6464615f5fULL, 5ULL)
         elseif which == META_SUB then
-            refused = strings.appendWord(h, builder, 0x6275735f5fULL, 5ULL)
+            refused = corestrings.appendWord(h, builder, 0x6275735f5fULL, 5ULL)
         elseif which == META_MUL then
-            refused = strings.appendWord(h, builder, 0x6c756d5f5fULL, 5ULL)
+            refused = corestrings.appendWord(h, builder, 0x6c756d5f5fULL, 5ULL)
         elseif which == META_MOD then
-            refused = strings.appendWord(h, builder, 0x646f6d5f5fULL, 5ULL)
+            refused = corestrings.appendWord(h, builder, 0x646f6d5f5fULL, 5ULL)
         elseif which == META_LEN then
-            refused = strings.appendWord(h, builder, 0x6e656c5f5fULL, 5ULL)
+            refused = corestrings.appendWord(h, builder, 0x6e656c5f5fULL, 5ULL)
         elseif which == META_LT then
-            refused = strings.appendWord(h, builder, 0x746c5f5fULL, 4ULL)
+            refused = corestrings.appendWord(h, builder, 0x746c5f5fULL, 4ULL)
         elseif which == META_LE then
-            refused = strings.appendWord(h, builder, 0x656c5f5fULL, 4ULL)
+            refused = corestrings.appendWord(h, builder, 0x656c5f5fULL, 4ULL)
         elseif which == META_EQ then
-            refused = strings.appendWord(h, builder, 0x71655f5fULL, 4ULL)
+            refused = corestrings.appendWord(h, builder, 0x71655f5fULL, 4ULL)
         elseif which == META_CONCAT then
-            refused = strings.appendWord(h, builder, 0x7461636e6f635f5fULL, 8ULL)
+            refused = corestrings.appendWord(h, builder, 0x7461636e6f635f5fULL, 8ULL)
         elseif which == META_DIV then
-            refused = strings.appendWord(h, builder, 0x7669645f5fULL, 5ULL)
+            refused = corestrings.appendWord(h, builder, 0x7669645f5fULL, 5ULL)
         elseif which == META_IDIV then
-            refused = strings.appendWord(h, builder, 0x766964695f5fULL, 6ULL)
+            refused = corestrings.appendWord(h, builder, 0x766964695f5fULL, 6ULL)
         elseif which == META_TOSTRING then
-            refused = strings.appendWord(h, builder, 0x697274736f745f5fULL, 8ULL)
-                | strings.appendWord(h, builder, 0x676eULL, 2ULL)
+            refused = corestrings.appendWord(h, builder, 0x697274736f745f5fULL, 8ULL)
+                | corestrings.appendWord(h, builder, 0x676eULL, 2ULL)
         elseif which == META_UNM then
-            refused = strings.appendWord(h, builder, 0x6d6e755f5fULL, 5ULL)
+            refused = corestrings.appendWord(h, builder, 0x6d6e755f5fULL, 5ULL)
         elseif which == META_CALL then
-            refused = strings.appendWord(h, builder, 0x6c6c61635f5fULL, 6ULL)
+            refused = corestrings.appendWord(h, builder, 0x6c6c61635f5fULL, 6ULL)
         elseif which == META_POW then
-            refused = strings.appendWord(h, builder, 0x776f705f5fULL, 5ULL)
+            refused = corestrings.appendWord(h, builder, 0x776f705f5fULL, 5ULL)
         elseif which == META_GC then
             refused = librarytexts.append(h, builder, librarytexts.TEXT_FIELD_GC)
         elseif which == META_MODE then
             refused = librarytexts.append(h, builder, librarytexts.TEXT_FIELD_MODE)
         elseif which == META_DECLARATION then
-            refused = strings.appendWord(h, builder, 0x65647070756e5f5fULL, 8ULL)
-                | strings.appendWord(h, builder, 0x6c63ULL, 2ULL)
+            refused = corestrings.appendWord(h, builder, 0x65647070756e5f5fULL, 8ULL)
+                | corestrings.appendWord(h, builder, 0x6c63ULL, 2ULL)
         elseif which == META_FIELDS then
-            refused = strings.appendWord(h, builder, 0x69667070756e5f5fULL, 8ULL)
-                | strings.appendWord(h, builder, 0x646c65ULL, 3ULL)
+            refused = corestrings.appendWord(h, builder, 0x69667070756e5f5fULL, 8ULL)
+                | corestrings.appendWord(h, builder, 0x646c65ULL, 3ULL)
         elseif which == META_CONTAINS then
-            refused = strings.appendWord(h, builder, 0x6961746e6f635f5fULL, 8ULL)
-                | strings.appendWord(h, builder, 0x736eULL, 2ULL)
+            refused = corestrings.appendWord(h, builder, 0x6961746e6f635f5fULL, 8ULL)
+                | corestrings.appendWord(h, builder, 0x736eULL, 2ULL)
         elseif which == META_BAND then
-            refused = strings.appendWord(h, builder, 0x646e61625f5fULL, 6ULL)
+            refused = corestrings.appendWord(h, builder, 0x646e61625f5fULL, 6ULL)
         elseif which == META_BOR then
-            refused = strings.appendWord(h, builder, 0x726f625f5fULL, 5ULL)
+            refused = corestrings.appendWord(h, builder, 0x726f625f5fULL, 5ULL)
         elseif which == META_BXOR then
-            refused = strings.appendWord(h, builder, 0x726f78625f5fULL, 6ULL)
+            refused = corestrings.appendWord(h, builder, 0x726f78625f5fULL, 6ULL)
         elseif which == META_SHL then
-            refused = strings.appendWord(h, builder, 0x6c68735f5fULL, 5ULL)
+            refused = corestrings.appendWord(h, builder, 0x6c68735f5fULL, 5ULL)
         elseif which == META_SHR then
-            refused = strings.appendWord(h, builder, 0x7268735f5fULL, 5ULL)
+            refused = corestrings.appendWord(h, builder, 0x7268735f5fULL, 5ULL)
         elseif which == META_BNOT then
-            refused = strings.appendWord(h, builder, 0x746f6e625f5fULL, 6ULL)
+            refused = corestrings.appendWord(h, builder, 0x746f6e625f5fULL, 6ULL)
         elseif which == META_SET_OPERATION then
-            refused = strings.appendWord(h, builder, 0x706f74657300ULL, 6ULL)
+            refused = corestrings.appendWord(h, builder, 0x706f74657300ULL, 6ULL)
         else
-            refused = strings.appendWord(h, builder, 0x61746174656d5f5fULL, 8ULL)
-                | strings.appendWord(h, builder, 0x656c62ULL, 3ULL)
+            refused = corestrings.appendWord(h, builder, 0x61746174656d5f5fULL, 8ULL)
+                | corestrings.appendWord(h, builder, 0x656c62ULL, 3ULL)
         end
         if refused ~= 0ULL then
-            strings.release(builder)
+            corestrings.release(builder)
             error("not enough memory")
         end
-        local s = strings.finish(h, builder)
-        tables.drain(h)
+        local s = corestrings.finish(h, builder)
+        coretables.drain(h)
         return values.TAG_OBJ | s
     end
 end
@@ -168,20 +168,20 @@ end
 -- so nothing collects it between its making and its keeping.
 export function metaKey(ctx: voidptr, which: uint64): uint64
     @unsafe do
-        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-        local names = native.load64(services, native.fieldOffset<guestscope.Services>("metanames"))
+        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+        local names = intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("metanames"))
         if names == 0ULL then
             names = values.TAG_OBJ | guestscope.newTable(ctx)
-            guestscope.keep(ctx, native.fieldOffset<guestscope.Services>("metanames"), names)
+            guestscope.keep(ctx, intrinsics.fieldOffset<guestscope.Services>("metanames"), names)
         end
         local key = values.TAG_INTEGER | which
-        local known = tables.get(names & values.PAYLOAD, key)
+        local known = coretables.get(names & values.PAYLOAD, key)
         if known ~= values.NIL then
             return known
         end
         local made = makeMetaKey(ctx, which)
-        local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
-        if tables.set(h, names & values.PAYLOAD, key, made) == tables.NO_MEMORY then
+        local h = intrinsics.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
+        if coretables.set(h, names & values.PAYLOAD, key, made) == coretables.NO_MEMORY then
             error("not enough memory")
         end
 
@@ -195,8 +195,10 @@ local function tableOf(value: uint64): uint64
         return 0ULL
     end
     @unsafe do
-        local header = native.pointer(value & values.PAYLOAD)
-        if native.word(native.load8(header, native.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_TABLE then
+        local header = intrinsics.pointer(value & values.PAYLOAD)
+        if intrinsics.word(
+            intrinsics.load8(header, intrinsics.fieldOffset<heap.Header>("kind"))
+        ) ~= heap.KIND_TABLE then
             return 0ULL
         end
     end
@@ -206,20 +208,20 @@ end
 
 -- The `which` field of a table's metatable, nil when it has none.
 export function metaField(ctx: voidptr, table: uint64, which: uint64): uint64
-    local mt = tableOf(tables.meta(table))
+    local mt = tableOf(coretables.meta(table))
     if mt == 0ULL then
         return values.NIL
     end
 
-    return tables.get(mt, metaKey(ctx, which))
+    return coretables.get(mt, metaKey(ctx, which))
 end
 
 -- Notes the metamethod function a table access is to call.
 export function pend(ctx: voidptr, callee: uint64, table: uint64): nil
     @unsafe do
-        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-        native.store64(services, native.fieldOffset<guestscope.Services>("metaCallee"), callee)
-        native.store64(services, native.fieldOffset<guestscope.Services>("metaSelf"), values.TAG_OBJ | table)
+        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("metaCallee"), callee)
+        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("metaSelf"), values.TAG_OBJ | table)
     end
 end
 
@@ -227,18 +229,18 @@ end
 -- clears it. `metaSelf` is the table it is called for.
 export function takeMeta(ctx: voidptr): uint64
     @unsafe do
-        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-        local callee = native.load64(services, native.fieldOffset<guestscope.Services>("metaCallee"))
-        native.store64(services, native.fieldOffset<guestscope.Services>("metaCallee"), 0ULL)
+        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+        local callee = intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("metaCallee"))
+        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("metaCallee"), 0ULL)
         return callee
     end
 end
 
 export function metaSelf(ctx: voidptr): uint64
     @unsafe do
-        return native.load64(
-            native.loadPointer(ctx, context.SERVICE_SCOPE),
-            native.fieldOffset<guestscope.Services>("metaSelf")
+        return intrinsics.load64(
+            intrinsics.loadPointer(ctx, context.SERVICE_SCOPE),
+            intrinsics.fieldOffset<guestscope.Services>("metaSelf")
         )
     end
 end
@@ -253,7 +255,7 @@ local function classMeta(ctx: voidptr, value: uint64): uint64
         if heap.objectHeader(value).kind as uint64 ~= heap.KIND_NATIVE then
             return values.NIL
         end
-        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+        local q = intrinsics.pointer(core.claims.queueOf(ctx)) as claims.Queue*
         local class = classes.classOf(q, value & values.PAYLOAD)
         if class == 0ULL then
             return values.NIL
@@ -267,7 +269,7 @@ end
 local function metaOf(ctx: voidptr, value: uint64): uint64
     local t = tableOf(value)
     if t ~= 0ULL then
-        return tableOf(tables.meta(t))
+        return tableOf(coretables.meta(t))
     end
     local class = classMeta(ctx, value)
     if class ~= values.NIL then
@@ -283,14 +285,14 @@ end
 export function binaryMeta(ctx: voidptr, which: uint64, a: uint64, b: uint64): uint64
     local first = metaOf(ctx, a)
     if first ~= 0ULL then
-        local found = tables.get(first, metaKey(ctx, which))
+        local found = coretables.get(first, metaKey(ctx, which))
         if found ~= values.NIL then
             return found
         end
     end
     local second = metaOf(ctx, b)
     if second ~= 0ULL then
-        local found = tables.get(second, metaKey(ctx, which))
+        local found = coretables.get(second, metaKey(ctx, which))
         if found ~= values.NIL then
             return found
         end
@@ -304,12 +306,12 @@ end
 -- to call, and nil answered meanwhile.
 export function tableGet(ctx: voidptr, table: uint64, key: uint64): uint64
     @unsafe do
-        local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
+        local h = intrinsics.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
         local t = table
         local depth: uint64 = 0ULL
         while true do
-            local value = tables.lookup(h, t, key)
-            if value ~= values.NIL or tables.meta(t) == values.NIL then
+            local value = coretables.lookup(h, t, key)
+            if value ~= values.NIL or coretables.meta(t) == values.NIL then
                 return value
             end
             local index = metaField(ctx, t, META_INDEX)
@@ -336,11 +338,11 @@ end
 -- FIELD_STRING); any other kind admits every value.
 local function admits(kind: uint64, value: uint64): boolean
     if kind == values.TAG_INTEGER | FIELD_NUMBER then
-        return ints.isInteger(value) or value & values.QNAN ~= values.QNAN or value == values.QNAN
+        return coreintegers.isInteger(value) or value & values.QNAN ~= values.QNAN or value == values.QNAN
     elseif kind == values.TAG_INTEGER | FIELD_BOOLEAN then
         return value == values.TRUE or value == values.FALSE
     elseif kind == values.TAG_INTEGER | FIELD_STRING then
-        return strings.header(value) ~= 0ULL
+        return corestrings.header(value) ~= 0ULL
     end
 
     return true
@@ -355,12 +357,12 @@ local function mistyped(ctx: voidptr, t: uint64, key: uint64, value: uint64): ui
     if fields == 0ULL then
         return 0ULL
     end
-    local kind = tables.get(fields, key)
+    local kind = coretables.get(fields, key)
     if kind == values.NIL or admits(kind, value) then
         return 0ULL
     end
 
-    return tables.get(fields, values.TAG_INTEGER)
+    return coretables.get(fields, values.TAG_INTEGER)
 end
 
 -- Lua's t[k] = v: a key the table holds, or one its metatable has no
@@ -371,10 +373,10 @@ end
 -- table's __newindex is still followed for a key it lacks.
 export function tableSet(ctx: voidptr, table: uint64, key: uint64, value: uint64): uint64
     @unsafe do
-        local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
+        local h = intrinsics.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
         local t = table
         local depth: uint64 = 0ULL
-        while tables.meta(t) ~= values.NIL and tables.lookup(h, t, key) == values.NIL do
+        while coretables.meta(t) ~= values.NIL and coretables.lookup(h, t, key) == values.NIL do
             local newindex = metaField(ctx, t, META_NEWINDEX)
             if newindex == values.NIL then
                 break
@@ -390,18 +392,18 @@ export function tableSet(ctx: voidptr, table: uint64, key: uint64, value: uint64
                 error("'__newindex' chain too long; possible loop")
             end
         end
-        if tables.frozen(t) then
+        if coretables.frozen(t) then
             return READONLY
         end
-        if tables.meta(t) ~= values.NIL then
+        if coretables.meta(t) ~= values.NIL then
             local refusal = mistyped(ctx, t, key, value)
             if refusal ~= 0ULL and refusal ~= values.NIL then
                 pend(ctx, refusal, t)
                 return META_PENDING
             end
         end
-        local status = tables.set(h, t, key, value)
-        tables.drain(h)
+        local status = coretables.set(h, t, key, value)
+        coretables.drain(h)
 
         return status
     end
@@ -413,10 +415,10 @@ end
 -- as raiseFault does; this one is called from before raiseFault.
 export function readonly(ctx: voidptr): nil
     local services = guestscope.scopeof(ctx)
-    native.store64(services, native.fieldOffset<guestscope.Services>("fault"), guestscope.FAULT_READONLY)
-    native.store64(services, native.fieldOffset<guestscope.Services>("culprit"), values.NIL)
-    native.store64(services, native.fieldOffset<guestscope.Services>("other"), values.NIL)
-    native.store64(services, native.fieldOffset<guestscope.Services>("libraryRaised"), 1ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("fault"), guestscope.FAULT_READONLY)
+    intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("culprit"), values.NIL)
+    intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("other"), values.NIL)
+    intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("libraryRaised"), 1ULL)
     error("library error")
 end
 
@@ -424,7 +426,7 @@ end
 export function metatabled(value: uint64): boolean
     local t = tableOf(value)
 
-    return t ~= 0ULL and tables.meta(t) ~= values.NIL
+    return t ~= 0ULL and coretables.meta(t) ~= values.NIL
 end
 
 -- `value`'s table, or 0 when it is not one.
@@ -435,16 +437,16 @@ end
 -- The weak mode metatable `mt` gives a table: gcweak's WEAK_KEYS for a "k"
 -- in its __mode and WEAK_VALUES for a "v", when that is a short string.
 local function weakMode(ctx: voidptr, mt: uint64): uint64
-    local s = strings.header(tables.get(mt, metaKey(ctx, META_MODE)))
-    if s == 0ULL or strings.length(s) > SHORT_STRING then
+    local s = corestrings.header(coretables.get(mt, metaKey(ctx, META_MODE)))
+    if s == 0ULL or corestrings.length(s) > SHORT_STRING then
         return 0ULL
     end
     @unsafe do
-        local text = native.pointer(strings.bytes(s))
+        local text = intrinsics.pointer(corestrings.bytes(s))
         local mode: uint64 = 0ULL
         local i: uint64 = 0ULL
-        while i < strings.length(s) do
-            local letter = native.word(native.load8(text, native.index(i)))
+        while i < corestrings.length(s) do
+            local letter = intrinsics.word(intrinsics.load8(text, intrinsics.index(i)))
             if letter == LETTER_KEYS then
                 mode = mode | gcweak.WEAK_KEYS
             elseif letter == LETTER_VALUES then
@@ -457,9 +459,12 @@ local function weakMode(ctx: voidptr, mt: uint64): uint64
 end
 
 export function snapshotGuarded(ctx: voidptr, value: uint64): boolean
-    local targets = native.load64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("snapshotTargets"))
+    local targets = intrinsics.load64(
+        guestscope.scopeof(ctx),
+        intrinsics.fieldOffset<guestscope.Services>("snapshotTargets")
+    )
 
-    return targets ~= 0ULL and tables.get(targets & values.PAYLOAD, value) ~= values.NIL
+    return targets ~= 0ULL and coretables.get(targets & values.PAYLOAD, value) ~= values.NIL
 end
 
 export function snapshotGuard(ctx: voidptr, value: uint64, active: uint64): uint64
@@ -468,13 +473,13 @@ export function snapshotGuard(ctx: voidptr, value: uint64, active: uint64): uint
         error("snapshot: invalid in-place target guard")
     end
     local services = guestscope.scopeof(ctx)
-    local field = native.fieldOffset<guestscope.Services>("snapshotTargets")
-    local targets = native.load64(services, field)
+    local field = intrinsics.fieldOffset<guestscope.Services>("snapshotTargets")
+    local targets = intrinsics.load64(services, field)
     if active == values.TRUE then
-        if targets ~= 0ULL and tables.get(targets & values.PAYLOAD, value) ~= values.NIL then
+        if targets ~= 0ULL and coretables.get(targets & values.PAYLOAD, value) ~= values.NIL then
             error("snapshot: the target is already being restored")
         end
-        if tables.frozen(target) then
+        if coretables.frozen(target) then
             error("snapshot: cannot restore into a frozen record")
         end
         if targets == 0ULL then
@@ -484,12 +489,12 @@ export function snapshotGuard(ctx: voidptr, value: uint64, active: uint64): uint
     end
     if targets ~= 0ULL then
         @unsafe do
-            local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
+            local h = intrinsics.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
             local mark = values.NIL
             if active == values.TRUE then
                 mark = values.TRUE
             end
-            if tables.set(h, targets & values.PAYLOAD, value, mark) == tables.NO_MEMORY then
+            if coretables.set(h, targets & values.PAYLOAD, value, mark) == coretables.NO_MEMORY then
                 error("not enough memory")
             end
         end
@@ -518,35 +523,35 @@ export function setMetatable(ctx: voidptr, value: uint64, mt: uint64): uint64
     if metaField(ctx, t, META_METATABLE) ~= values.NIL then
         error("cannot change a protected metatable")
     end
-    if tables.frozen(t) then
+    if coretables.frozen(t) then
         readonly(ctx)
     end
     @unsafe do
-        local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
-        local before = tables.meta(t)
-        if not tables.setMeta(h, t, mt) then
+        local h = intrinsics.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
+        local before = coretables.meta(t)
+        if not coretables.setMeta(h, t, mt) then
             -- The end of the call reports it.
             return value
         end
-        local o = native.pointer(t) as heap.Header*
+        local o = intrinsics.pointer(t) as heap.Header*
         local mode: uint64 = 0ULL
         if mt ~= values.NIL then
-            tables.freeze(h, mt & values.PAYLOAD)
+            coretables.freeze(h, mt & values.PAYLOAD)
             mode = weakMode(ctx, mt & values.PAYLOAD)
-            local closing = native.load64(
+            local closing = intrinsics.load64(
                 guestscope.scopeof(ctx),
-                native.fieldOffset<guestscope.Services>("finalclose")
+                intrinsics.fieldOffset<guestscope.Services>("finalclose")
             )
             -- A heap that counts frees a table at once and runs no finalizer for it.
             if h.claims == 0ULL
                 and closing == guestscope.CLOSE_IDLE
-                and tables.get(mt & values.PAYLOAD, metaKey(ctx, META_GC)) ~= values.NIL
+                and coretables.get(mt & values.PAYLOAD, metaKey(ctx, META_GC)) ~= values.NIL
             then
                 gcfinal.mark(h, o)
             end
         end
-        if not tables.setMode(h, t, mode) then
-            local _ = tables.setMeta(h, t, before)
+        if not coretables.setMode(h, t, mode) then
+            local _ = coretables.setMeta(h, t, before)
         end
     end
 
@@ -560,11 +565,16 @@ export function threadMeta(ctx: voidptr, value: uint64): uint64
         return values.NIL
     end
     @unsafe do
-        local header = native.pointer(value & values.PAYLOAD)
-        if native.word(native.load8(header, native.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_THREAD then
+        local header = intrinsics.pointer(value & values.PAYLOAD)
+        if intrinsics.word(
+            intrinsics.load8(header, intrinsics.fieldOffset<heap.Header>("kind"))
+        ) ~= heap.KIND_THREAD then
             return values.NIL
         end
-        local meta = native.load64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("threadmeta"))
+        local meta = intrinsics.load64(
+            guestscope.scopeof(ctx),
+            intrinsics.fieldOffset<guestscope.Services>("threadmeta")
+        )
         if meta == 0ULL then
             return values.NIL
         end
@@ -572,18 +582,18 @@ export function threadMeta(ctx: voidptr, value: uint64): uint64
         if installed == 0ULL then
             return meta
         end
-        local task = tables.get(installed, values.TAG_INTEGER | 1ULL)
+        local task = coretables.get(installed, values.TAG_INTEGER | 1ULL)
         if task == values.NIL then
             return meta
         end
         -- The scheduler installs the record before publishing a task handle.
-        local body = native.offset(header, native.index(heap.HEADER_BYTES))
-        local taskRecord = native.load64(body, native.fieldOffset<heap.ThreadBody>("data"))
+        local body = intrinsics.offset(header, intrinsics.index(heap.HEADER_BYTES))
+        local taskRecord = intrinsics.load64(body, intrinsics.fieldOffset<heap.ThreadBody>("data"))
         if taskRecord ~= values.NIL then
             return task
         end
 
-        local raw = tables.get(installed, values.TAG_INTEGER | 2ULL)
+        local raw = coretables.get(installed, values.TAG_INTEGER | 2ULL)
         if raw == values.NIL then
             return task
         end
@@ -604,12 +614,15 @@ export function structmeta(ctx: voidptr, value: uint64): uint64
         return values.NIL
     end
     @unsafe do
-        local registry = native.load64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("structtypes"))
+        local registry = intrinsics.load64(
+            guestscope.scopeof(ctx),
+            intrinsics.fieldOffset<guestscope.Services>("structtypes")
+        )
         if registry == 0ULL then
             return values.NIL
         end
 
-        return tables.get(registry & values.PAYLOAD, values.TAG_INTEGER | id)
+        return coretables.get(registry & values.PAYLOAD, values.TAG_INTEGER | id)
     end
 end
 
@@ -621,7 +634,7 @@ export function structset(ctx: voidptr, value: uint64): boolean
     if meta == 0ULL then
         return false
     end
-    local newindex = tables.get(meta, metaKey(ctx, META_NEWINDEX))
+    local newindex = coretables.get(meta, metaKey(ctx, META_NEWINDEX))
     if newindex == values.NIL or tableOf(newindex) ~= 0ULL then
         return false
     end
@@ -637,7 +650,7 @@ export function structequality(ctx: voidptr, left: uint64, right: uint64): uint6
     if meta == 0ULL or meta ~= tableOf(structmeta(ctx, right)) then
         return 0ULL
     end
-    local found = tables.get(meta, metaKey(ctx, META_EQ))
+    local found = coretables.get(meta, metaKey(ctx, META_EQ))
     if found == values.NIL then
         return 0ULL
     end
@@ -650,9 +663,12 @@ local function objectmeta(ctx: voidptr, value: uint64): uint64
     if class ~= values.NIL then
         return class
     end
-    if strings.header(value) ~= 0ULL then
+    if corestrings.header(value) ~= 0ULL then
         @unsafe do
-            local meta = native.load64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("stringmeta"))
+            local meta = intrinsics.load64(
+                guestscope.scopeof(ctx),
+                intrinsics.fieldOffset<guestscope.Services>("stringmeta")
+            )
             if meta == 0ULL then
                 return values.NIL
             end
@@ -678,7 +694,7 @@ export function objectIndex(ctx: voidptr, value: uint64): uint64
         return 0ULL
     end
 
-    return tableOf(tables.get(meta, metaKey(ctx, META_INDEX)))
+    return tableOf(coretables.get(meta, metaKey(ctx, META_INDEX)))
 end
 
 -- A builtin object's non-table __index value, or 0.
@@ -687,7 +703,7 @@ export function objectIndexer(ctx: voidptr, value: uint64): uint64
     if meta == 0ULL then
         return 0ULL
     end
-    local index = tables.get(meta, metaKey(ctx, META_INDEX))
+    local index = coretables.get(meta, metaKey(ctx, META_INDEX))
     if index == values.NIL or tableOf(index) ~= 0ULL then
         return 0ULL
     end
@@ -701,7 +717,7 @@ export function stringmeta(ctx: voidptr, meta: uint64): uint64
     if tableOf(meta) == 0ULL then
         error("string metatable must be a table")
     end
-    guestscope.keep(ctx, native.fieldOffset<guestscope.Services>("stringmeta"), meta)
+    guestscope.keep(ctx, intrinsics.fieldOffset<guestscope.Services>("stringmeta"), meta)
 
     return values.NIL
 end
@@ -715,7 +731,7 @@ export function recordIs(ctx: voidptr, value: uint64, class: uint64): uint64
     end
     local meta = values.NIL
     if t ~= 0ULL then
-        meta = tables.meta(t)
+        meta = coretables.meta(t)
     else
         meta = classMeta(ctx, value)
     end
@@ -724,8 +740,8 @@ export function recordIs(ctx: voidptr, value: uint64, class: uint64): uint64
     end
     local own = tableOf(meta)
     if own ~= 0ULL then
-        local declared = tables.get(own, metaKey(ctx, META_DECLARATION))
-        if declared ~= values.NIL and declared == tables.get(wanted, metaKey(ctx, META_DECLARATION)) then
+        local declared = coretables.get(own, metaKey(ctx, META_DECLARATION))
+        if declared ~= values.NIL and declared == coretables.get(wanted, metaKey(ctx, META_DECLARATION)) then
             return values.TRUE
         end
     end
@@ -743,7 +759,7 @@ export function getMetatable(ctx: voidptr, value: uint64): uint64
         if own == 0ULL then
             return values.NIL
         end
-        local shown = tables.get(own, metaKey(ctx, META_METATABLE))
+        local shown = coretables.get(own, metaKey(ctx, META_METATABLE))
         if shown ~= values.NIL then
             return shown
         end
@@ -754,7 +770,7 @@ export function getMetatable(ctx: voidptr, value: uint64): uint64
         return protected
     end
 
-    return tables.meta(t)
+    return coretables.meta(t)
 end
 
 -- The actual metatable of a table in a value graph, including protected
@@ -765,7 +781,7 @@ export function snapshotMetatable(value: uint64): uint64
         return values.NIL
     end
 
-    return tables.meta(t)
+    return coretables.meta(t)
 end
 
 -- rawset(t, k, v): stores past any metatable; answers t.
@@ -774,15 +790,15 @@ export function rawSet(ctx: voidptr, value: uint64, key: uint64, item: uint64): 
     if t == 0ULL then
         error("bad argument #1 to 'rawset' (table expected)")
     end
-    if tables.frozen(t) then
+    if coretables.frozen(t) then
         readonly(ctx)
     end
     @unsafe do
-        local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
-        if tables.set(h, t, key, item) ~= tables.OK then
+        local h = intrinsics.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
+        if coretables.set(h, t, key, item) ~= coretables.OK then
             error("invalid key to 'rawset'")
         end
-        tables.drain(h)
+        coretables.drain(h)
     end
 
     return value
@@ -795,6 +811,6 @@ export function rawGet(ctx: voidptr, value: uint64, key: uint64): uint64
         error("bad argument #1 to 'rawget' (table expected)")
     end
     @unsafe do
-        return tables.lookup(native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*, t, key)
+        return coretables.lookup(intrinsics.pointer(guestscope.guestHeap(ctx)) as heap.Heap*, t, key)
     end
 end

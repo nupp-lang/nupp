@@ -12,13 +12,13 @@
 -- stack grows again. A finished coroutine's chunks go back as it finishes.
 --
 -- Beside its frame stack a task has data stacks (nupp.runtime.core.datastacks).
-const native = require("nupp.runtime.vm.intrinsics")
-const os = require("nupp.runtime.vm.os")
-const heap = require("nupp.runtime.vm.heap")
-const collector = require("nupp.runtime.vm.collector")
-const arena = require("nupp.runtime.core.arena")
-const frames = require("nupp.runtime.core.frames")
-const datastacks = require("nupp.runtime.core.datastacks")
+import nupp.runtime.vm.os
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.collector
+import nupp.runtime.core.arena
+import nupp.runtime.core.frames
+import nupp.runtime.core.datastacks
+import nupp.runtime.vm.intrinsics
 
 -- The bytes a coroutine's first chunk maps at least.
 export const FIRST: uint64 = 16384ULL
@@ -35,7 +35,7 @@ end
 
 -- Where a chunk's frames start, past its descriptor.
 local function header(): uint64
-    return roundUp(native.sizeOf<frames.Chunk>(), 16ULL)
+    return roundUp(intrinsics.sizeOf<frames.Chunk>(), 16ULL)
 end
 
 -- The bytes a first chunk maps: FIRST, in whole pages.
@@ -46,17 +46,17 @@ end
 -- Makes the `mapped` bytes at `chunk` a chunk with nothing below or above
 -- it and its frames past its descriptor. Answers 1, or 0 when they cannot.
 local function fresh(chunk: uint64, mapped: uint64): uint64
-    local descriptor = native.pointer(chunk)
+    local descriptor = intrinsics.pointer(chunk)
     local at: uint64 = 0ULL
     while at < header() do
-        native.store64(descriptor, native.index(at), 0ULL)
+        intrinsics.store64(descriptor, intrinsics.index(at), 0ULL)
         at = at + 8ULL
     end
     if arena.initialize(descriptor, chunk + header(), mapped - header()) == 0ULL then
         return 0ULL
     end
-    native.store64(descriptor, native.fieldOffset<frames.Chunk>("tag"), frames.CHUNK)
-    native.store64(descriptor, native.fieldOffset<frames.Chunk>("bytes"), mapped)
+    intrinsics.store64(descriptor, intrinsics.fieldOffset<frames.Chunk>("tag"), frames.CHUNK)
+    intrinsics.store64(descriptor, intrinsics.fieldOffset<frames.Chunk>("bytes"), mapped)
 
     return 1ULL
 end
@@ -71,7 +71,7 @@ local function map(bytes: uint64): uint64
     if base == nil then
         return 0ULL
     end
-    local chunk = native.address(base as voidptr)
+    local chunk = intrinsics.address(base as voidptr)
     if fresh(chunk, mapped) == 0ULL then
         os.unmapPages(base as voidptr, mapped)
         return 0ULL
@@ -85,7 +85,7 @@ export function mapped(chunk: uint64): uint64
     local total: uint64 = 0ULL
     local at = chunk
     while at ~= 0ULL do
-        total = total + native.load64(native.pointer(at), native.fieldOffset<frames.Chunk>("bytes"))
+        total = total + intrinsics.load64(intrinsics.pointer(at), intrinsics.fieldOffset<frames.Chunk>("bytes"))
         at = datastacks.chunkAbove(at)
     end
 
@@ -118,22 +118,22 @@ local function refill(cache: voidptr, h: uint64): uint64
     if base == nil then
         return 0ULL
     end
-    local slab = native.address(base as voidptr)
-    native.store64(native.pointer(slab), SLAB_NEXT, native.load64(cache, 16))
-    native.store64(native.pointer(slab), SLAB_BYTES, size)
-    native.store64(cache, 16, slab)
+    local slab = intrinsics.address(base as voidptr)
+    intrinsics.store64(intrinsics.pointer(slab), SLAB_NEXT, intrinsics.load64(cache, 16))
+    intrinsics.store64(intrinsics.pointer(slab), SLAB_BYTES, size)
+    intrinsics.store64(cache, 16, slab)
     local index: uint64 = 0ULL
     while index < SLAB do
-        local chunk = native.pointer(slab + page + index * firstBytes())
-        native.store64(chunk, native.fieldOffset<frames.Chunk>("tag"), frames.CHUNK)
-        native.store64(chunk, native.fieldOffset<frames.Chunk>("bytes"), 0ULL)
-        native.store64(chunk, native.fieldOffset<frames.Chunk>("pool"), native.address(cache))
-        native.store64(chunk, native.fieldOffset<frames.Chunk>("above"), native.load64(cache, 0))
-        native.store64(cache, 0, native.address(chunk))
+        local chunk = intrinsics.pointer(slab + page + index * firstBytes())
+        intrinsics.store64(chunk, intrinsics.fieldOffset<frames.Chunk>("tag"), frames.CHUNK)
+        intrinsics.store64(chunk, intrinsics.fieldOffset<frames.Chunk>("bytes"), 0ULL)
+        intrinsics.store64(chunk, intrinsics.fieldOffset<frames.Chunk>("pool"), intrinsics.address(cache))
+        intrinsics.store64(chunk, intrinsics.fieldOffset<frames.Chunk>("above"), intrinsics.load64(cache, 0))
+        intrinsics.store64(cache, 0, intrinsics.address(chunk))
         index = index + 1ULL
     end
     @unsafe do
-        local owner = native.pointer(h) as heap.Heap*
+        local owner = intrinsics.pointer(h) as heap.Heap*
         owner.debt = owner.debt + size
     end
 
@@ -150,24 +150,35 @@ end
 export function first(cache: voidptr, bytes: uint64, h: uint64): uint64
     local need = header() + roundUp(bytes, 16ULL)
     if need <= firstBytes() then
-        if native.load64(cache, 0) == 0ULL and refill(cache, h) == 0ULL then
+        if intrinsics.load64(cache, 0) == 0ULL and refill(cache, h) == 0ULL then
             return 0ULL
         end
-        local chunk = native.load64(cache, 0)
-        native.store64(cache, 0, native.load64(native.pointer(chunk), native.fieldOffset<frames.Chunk>("above")))
+        local chunk = intrinsics.load64(cache, 0)
+        intrinsics.store64(
+            cache,
+            0,
+            intrinsics.load64(intrinsics.pointer(chunk), intrinsics.fieldOffset<frames.Chunk>("above"))
+        )
         if fresh(chunk, firstBytes()) == 0ULL then
             return 0ULL
         end
         -- A slab's: its bytes go with the slab, and it comes back here.
-        native.store64(native.pointer(chunk), native.fieldOffset<frames.Chunk>("bytes"), 0ULL)
-        native.store64(native.pointer(chunk), native.fieldOffset<frames.Chunk>("pool"), native.address(cache))
+        intrinsics.store64(intrinsics.pointer(chunk), intrinsics.fieldOffset<frames.Chunk>("bytes"), 0ULL)
+        intrinsics.store64(
+            intrinsics.pointer(chunk),
+            intrinsics.fieldOffset<frames.Chunk>("pool"),
+            intrinsics.address(cache)
+        )
         return chunk
     end
     local chunk = map(need)
     if chunk ~= 0ULL then
         @unsafe do
-            local owner = native.pointer(h) as heap.Heap*
-            owner.debt = owner.debt + native.load64(native.pointer(chunk), native.fieldOffset<frames.Chunk>("bytes"))
+            local owner = intrinsics.pointer(h) as heap.Heap*
+            owner.debt = owner.debt + intrinsics.load64(
+                intrinsics.pointer(chunk),
+                intrinsics.fieldOffset<frames.Chunk>("bytes")
+            )
         end
     end
 
@@ -183,27 +194,27 @@ end
 
 -- Unmaps the slabs `cache`'s chunks were carved from.
 export function drain(cache: voidptr): nil
-    local slab = native.load64(cache, 16)
+    local slab = intrinsics.load64(cache, 16)
     while slab ~= 0ULL do
-        local following = native.load64(native.pointer(slab), SLAB_NEXT)
-        os.unmapPages(native.pointer(slab), native.load64(native.pointer(slab), SLAB_BYTES))
+        local following = intrinsics.load64(intrinsics.pointer(slab), SLAB_NEXT)
+        os.unmapPages(intrinsics.pointer(slab), intrinsics.load64(intrinsics.pointer(slab), SLAB_BYTES))
         slab = following
     end
-    native.store64(cache, 0, 0ULL)
-    native.store64(cache, 8, 0ULL)
-    native.store64(cache, 16, 0ULL)
+    intrinsics.store64(cache, 0, 0ULL)
+    intrinsics.store64(cache, 8, 0ULL)
+    intrinsics.store64(cache, 16, 0ULL)
 end
 
 -- Unmaps the chunks of the stack `state` runs past the one above the chunk
 -- holding its top frame.
 export function trim(state: voidptr): nil
-    local spare = datastacks.chunkAbove(native.load64(state, native.fieldOffset<frames.State>("segment")))
+    local spare = datastacks.chunkAbove(intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("segment")))
     if spare == 0ULL then
         return
     end
     local past = datastacks.chunkAbove(spare)
     if past ~= 0ULL then
-        native.store64(native.pointer(spare), native.fieldOffset<frames.Chunk>("above"), 0ULL)
+        intrinsics.store64(intrinsics.pointer(spare), intrinsics.fieldOffset<frames.Chunk>("above"), 0ULL)
         datastacks.releaseChunks(past)
     end
 end
@@ -215,8 +226,8 @@ end
 -- `unroot` ends them, the last three registered: the threads running nest.
 export function root(h: heap.Heap*, chain: uint64, data: uint64): nil
     collector.registerChain(h, chain)
-    collector.registerSegment(h, data + native.word(native.fieldOffset<frames.DataStacks>("values")))
-    collector.registerSegment(h, data + native.word(native.fieldOffset<frames.DataStacks>("other")))
+    collector.registerSegment(h, data + intrinsics.word(intrinsics.fieldOffset<frames.DataStacks>("values")))
+    collector.registerSegment(h, data + intrinsics.word(intrinsics.fieldOffset<frames.DataStacks>("other")))
 end
 
 export function unroot(h: heap.Heap*): nil
@@ -236,33 +247,33 @@ end
 -- when the stack is as deep as it may be, has room, is not in chunks, or
 -- the mapping is refused.
 export function grow(state: voidptr, bytes: uint64): uint64
-    if native.load64(
+    if intrinsics.load64(
         state,
-        native.fieldOffset<frames.State>("depth")
-    ) >= native.load64(state, native.fieldOffset<frames.State>("limit")) then
+        intrinsics.fieldOffset<frames.State>("depth")
+    ) >= intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("limit")) then
         return 0ULL
     end
-    local segment = native.loadPointer(state, native.fieldOffset<frames.State>("segment"))
-    if native.load64(segment, native.fieldOffset<frames.Chunk>("tag")) ~= frames.CHUNK then
+    local segment = intrinsics.loadPointer(state, intrinsics.fieldOffset<frames.State>("segment"))
+    if intrinsics.load64(segment, intrinsics.fieldOffset<frames.Chunk>("tag")) ~= frames.CHUNK then
         return 0ULL
     end
-    local base = native.load64(segment, native.fieldOffset<arena.Segment>("base"))
-    local limit = native.load64(segment, native.fieldOffset<arena.Segment>("limit"))
-    local cursor = native.load64(segment, native.fieldOffset<arena.Segment>("cursor"))
+    local base = intrinsics.load64(segment, intrinsics.fieldOffset<arena.Segment>("base"))
+    local limit = intrinsics.load64(segment, intrinsics.fieldOffset<arena.Segment>("limit"))
+    local cursor = intrinsics.load64(segment, intrinsics.fieldOffset<arena.Segment>("cursor"))
     local need = roundUp(bytes, 16ULL)
     if limit - roundUp(cursor, 16ULL) >= need then
         return 0ULL
     end
-    local above = native.load64(segment, native.fieldOffset<frames.Chunk>("above"))
+    local above = intrinsics.load64(segment, intrinsics.fieldOffset<frames.Chunk>("above"))
     if above ~= 0ULL
-        and native.load64(
-            native.pointer(above),
-            native.fieldOffset<arena.Segment>("limit")
-        ) - native.load64(native.pointer(above), native.fieldOffset<arena.Segment>("base")) >= need
+        and intrinsics.load64(
+            intrinsics.pointer(above),
+            intrinsics.fieldOffset<arena.Segment>("limit")
+        ) - intrinsics.load64(intrinsics.pointer(above), intrinsics.fieldOffset<arena.Segment>("base")) >= need
     then
         return 0ULL
     end
-    local size = native.load64(segment, native.fieldOffset<frames.Chunk>("bytes"))
+    local size = intrinsics.load64(segment, intrinsics.fieldOffset<frames.Chunk>("bytes"))
     if size == 0ULL then
         size = limit - base
     end
@@ -280,8 +291,12 @@ export function grow(state: voidptr, bytes: uint64): uint64
     if above ~= 0ULL then
         datastacks.releaseChunks(above)
     end
-    native.store64(native.pointer(chunk), native.fieldOffset<frames.Chunk>("below"), native.address(segment))
-    native.store64(segment, native.fieldOffset<frames.Chunk>("above"), chunk)
+    intrinsics.store64(
+        intrinsics.pointer(chunk),
+        intrinsics.fieldOffset<frames.Chunk>("below"),
+        intrinsics.address(segment)
+    )
+    intrinsics.store64(segment, intrinsics.fieldOffset<frames.Chunk>("above"), chunk)
 
     return 1ULL
 end

@@ -10,15 +10,14 @@ forward is `JMP`, `JT.V` or `JF.V`.
 | `LOOPT.V` | does where slot `a` is neither false nor nil |
 | `LOOPF.V` | does where slot `a` is false or nil |
 ]]
-
-const declare = require("nupp.runtime.typed.declare")
-const native = require("nupp.runtime.vm.intrinsics")
-const slots = require("nupp.runtime.vm.slots")
-const values = require("nupp.runtime.vm.values")
-const ops = require("nupp.runtime.core.guestops")
-const access = require("nupp.runtime.core.frameaccess")
-const finalizers = require("nupp.runtime.core.guestfinalizers")
-local {fieldA, fieldD, jumpTarget, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
+import nupp.runtime.typed.declare
+import nupp.runtime.vm.slots
+import nupp.runtime.vm.values
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.guestops
+import nupp.runtime.core.frameaccess
+import nupp.runtime.core.guestfinalizers
+import nupp.runtime.typed.handlers.fields
 
 --- A jump of `d` instructions, which may go back.
 export const LOOP = declare.family({
@@ -57,32 +56,32 @@ export function loop(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    if fieldD(pc) >= 0 then
-        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    if fields.fieldD(pc) >= 0 then
+        return intrinsics.dispatch(fields.jumpTarget(pc, fields.fieldD(pc)), regs, ints, floats, ctx, frame)
     end
     -- guestops.charge records why.
-    if ops.charge(ctx, frame, pc) ~= 1ULL then
-        return native.fail()
+    if guestops.charge(ctx, frame, pc) ~= 1ULL then
+        return intrinsics.fail()
     end
-    local started = finalizers.NONE
-    if not finalizers.idle(ctx) and finalizers.due(ctx, frame, pc) then
-        started = finalizers.step(ctx, frame, pc)
+    local started = guestfinalizers.NONE
+    if not guestfinalizers.idle(ctx) and guestfinalizers.due(ctx, frame, pc) then
+        started = guestfinalizers.step(ctx, frame, pc)
     end
-    if started == finalizers.FAILED then
-        return native.fail()
-    elseif started ~= finalizers.NONE then
-        local s = native.pointer(ops.state(ctx))
-        local current = native.pointer(access.active(s))
-        local currentValues = native.pointer(access.values(s, current))
-        local currentIntegers = native.pointer(access.integers(s, current))
-        local currentFloats = native.pointer(access.floats(s, current))
-        local currentPC = native.pointer(access.pc(s, current))
-        access.refresh(s, current, ctx)
+    if started == guestfinalizers.FAILED then
+        return intrinsics.fail()
+    elseif started ~= guestfinalizers.NONE then
+        local s = intrinsics.pointer(guestops.state(ctx))
+        local current = intrinsics.pointer(frameaccess.active(s))
+        local currentValues = intrinsics.pointer(frameaccess.values(s, current))
+        local currentIntegers = intrinsics.pointer(frameaccess.integers(s, current))
+        local currentFloats = intrinsics.pointer(frameaccess.floats(s, current))
+        local currentPC = intrinsics.pointer(frameaccess.pc(s, current))
+        frameaccess.refresh(s, current, ctx)
 
-        return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+        return intrinsics.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
     end
 
-    return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.jumpTarget(pc, fields.fieldD(pc)), regs, ints, floats, ctx, frame)
 end
 
 export function looptV(
@@ -93,19 +92,19 @@ export function looptV(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local value = slots.readValue(frame, regs, fieldA(pc))
+    local value = slots.readValue(frame, regs, fields.fieldA(pc))
     if value == values.FALSE or value == values.NIL then
-        return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+        return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
     end
-    if fieldD(pc) >= 0 then
-        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    if fields.fieldD(pc) >= 0 then
+        return intrinsics.dispatch(fields.jumpTarget(pc, fields.fieldD(pc)), regs, ints, floats, ctx, frame)
     end
     -- guestops.charge records why.
-    if ops.charge(ctx, frame, pc) ~= 1ULL then
-        return native.fail()
+    if guestops.charge(ctx, frame, pc) ~= 1ULL then
+        return intrinsics.fail()
     end
 
-    return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.jumpTarget(pc, fields.fieldD(pc)), regs, ints, floats, ctx, frame)
 end
 
 export function loopfV(
@@ -116,17 +115,17 @@ export function loopfV(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local value = slots.readValue(frame, regs, fieldA(pc))
+    local value = slots.readValue(frame, regs, fields.fieldA(pc))
     if value ~= values.FALSE and value ~= values.NIL then
-        return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+        return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
     end
-    if fieldD(pc) >= 0 then
-        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    if fields.fieldD(pc) >= 0 then
+        return intrinsics.dispatch(fields.jumpTarget(pc, fields.fieldD(pc)), regs, ints, floats, ctx, frame)
     end
     -- guestops.charge records why.
-    if ops.charge(ctx, frame, pc) ~= 1ULL then
-        return native.fail()
+    if guestops.charge(ctx, frame, pc) ~= 1ULL then
+        return intrinsics.fail()
     end
 
-    return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.jumpTarget(pc, fields.fieldD(pc)), regs, ints, floats, ctx, frame)
 end

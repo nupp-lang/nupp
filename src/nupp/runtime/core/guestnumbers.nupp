@@ -3,48 +3,48 @@
 -- metamethod, Lua's bitwise operators on 64-bit integers, and the
 -- fixed-width math the prelude adds to Lua's: binary32 rounding
 -- (`math.f32`) and 32-bit integer wrapping (`math.u32`, `math.i32`).
-const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
-const values = require("nupp.runtime.vm.values")
-const context = require("nupp.runtime.core.context")
-const ints = require("nupp.runtime.core.coreintegers")
-const strings = require("nupp.runtime.core.corestrings")
-const guestscope = require("nupp.runtime.core.guestscope")
-const texts = require("nupp.runtime.core.guesttexts")
-const librarytexts = require("nupp.runtime.core.librarytexts")
-const tables = require("nupp.runtime.core.coretables")
-const clock = require("nupp.runtime.core.hostclock")
-const numbers = require("nupp.runtime.core.hostnumbers")
-const guestarith = require("nupp.runtime.core.guestarith")
-const guestvalues = require("nupp.runtime.core.guestvalues")
-const librarycalls = require("nupp.runtime.core.librarycalls")
-const bitlibrary = require("nupp.runtime.core.bitlibrary")
-const scalarkinds = require("nupp.runtime.core.scalarkinds")
-const recipe = require("nupp.runtime.core.integerrecipe")
-const corestorage = require("nupp.runtime.core.corestorage")
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.values
+import nupp.runtime.core.context
+import nupp.runtime.core.guestscope
+import nupp.runtime.core.librarytexts
+import nupp.runtime.core.guestarith
+import nupp.runtime.core.guestvalues
+import nupp.runtime.core.librarycalls
+import nupp.runtime.core.bitlibrary
+import nupp.runtime.core.scalarkinds
+import nupp.runtime.core.corestorage
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.coreintegers
+import nupp.runtime.core.corestrings
+import nupp.runtime.core.guesttexts
+import nupp.runtime.core.coretables
+import nupp.runtime.core.hostclock
+import nupp.runtime.core.hostnumbers
+import nupp.runtime.core.integerrecipe
 
 -- Lua's unary minus of a number: integers wrap, floats change sign.
 export function negate(ctx: voidptr, a: uint64): uint64
-    if ints.isInteger(a) then
-        return guestscope.integer(ctx, 0ULL - ints.bitsOf(a))
+    if coreintegers.isInteger(a) then
+        return guestscope.integer(ctx, 0ULL - coreintegers.bitsOf(a))
     end
     local x = guestvalues.floatof(a)
     if x == values.NIL then
-        texts.faultError(ctx, guestscope.FAULT_ARITH, a, a)
+        guesttexts.faultError(ctx, guestscope.FAULT_ARITH, a, a)
     end
 
     -- Times -1.0 (its bits, since a leaf has no unary minus), as Lua negates.
 
-    return guestvalues.floatvalue(native.bits(native.fromBits(x) * native.fromBits(0xbff0000000000000ULL)))
+    return guestvalues.floatvalue(intrinsics.bits(intrinsics.fromBits(x) * intrinsics.fromBits(0xbff0000000000000ULL)))
 end
 
 -- An integral float as the integer it equals when one does, else nil.
 export function integral(ctx: voidptr, value: uint64): uint64
-    if ints.isInteger(value) then
+    if coreintegers.isInteger(value) then
         return value
     end
-    if guestvalues.isfloat(value) and ints.integralFloat(value) then
-        return guestscope.integer(ctx, ints.floatToBits(value))
+    if guestvalues.isfloat(value) and coreintegers.integralFloat(value) then
+        return guestscope.integer(ctx, coreintegers.floatToBits(value))
     end
 
     return values.NIL
@@ -53,8 +53,8 @@ end
 -- math.abs: integers wrap at the minimum, as Lua's do.
 export function mathAbs(ctx: voidptr, a: uint64): uint64
     guestvalues.numarg(ctx, a, 1ULL)
-    if ints.isInteger(a) then
-        local bits = ints.bitsOf(a)
+    if coreintegers.isInteger(a) then
+        local bits = coreintegers.bitsOf(a)
         if bits >> 63ULL == 1ULL then
             return guestscope.integer(ctx, 0ULL - bits)
         end
@@ -67,10 +67,10 @@ end
 -- math.floor: an integer when the result fits one, else the float.
 export function mathFloor(ctx: voidptr, a: uint64): uint64
     guestvalues.numarg(ctx, a, 1ULL)
-    if ints.isInteger(a) then
+    if coreintegers.isInteger(a) then
         return a
     end
-    local floored = guestvalues.floatvalue(native.bits(native.floor(native.fromBits(a))))
+    local floored = guestvalues.floatvalue(intrinsics.bits(intrinsics.floor(intrinsics.fromBits(a))))
     local exact = integral(ctx, floored)
     if exact ~= values.NIL then
         return exact
@@ -82,11 +82,13 @@ end
 -- math.ceil: an integer when the result fits one, else the float.
 export function mathCeil(ctx: voidptr, a: uint64): uint64
     guestvalues.numarg(ctx, a, 1ULL)
-    if ints.isInteger(a) then
+    if coreintegers.isInteger(a) then
         return a
     end
-    local minusOne = native.fromBits(0xbff0000000000000ULL)
-    local ceiled = guestvalues.floatvalue(native.bits(native.floor(native.fromBits(a) * minusOne) * minusOne))
+    local minusOne = intrinsics.fromBits(0xbff0000000000000ULL)
+    local ceiled = guestvalues.floatvalue(
+        intrinsics.bits(intrinsics.floor(intrinsics.fromBits(a) * minusOne) * minusOne)
+    )
     local exact = integral(ctx, ceiled)
     if exact ~= values.NIL then
         return exact
@@ -99,7 +101,7 @@ end
 -- whenever an integer could lose precision on conversion to binary64.
 local function numberLess(a: uint64, b: uint64): boolean
     if guestvalues.isfloat(a) and guestvalues.isfloat(b) then
-        return native.fromBits(a) < native.fromBits(b)
+        return intrinsics.fromBits(a) < intrinsics.fromBits(b)
     end
 
     return guestarith.wideorder(false, a, b) == 1ULL
@@ -117,7 +119,7 @@ export function mathExtreme(
     largest: boolean
 ): uint64
     if count == 0ULL then
-        texts.argumentError(ctx, 1ULL, librarytexts.TEXT_NUMBER, 0ULL, values.NIL)
+        guesttexts.argumentError(ctx, 1ULL, librarytexts.TEXT_NUMBER, 0ULL, values.NIL)
     end
     local best = guestvalues.numarg(ctx, a, 1ULL)
     local i: uint64 = 2ULL
@@ -140,26 +142,26 @@ end
 
 -- math.type: "integer", "float", or nil for anything else.
 export function mathType(ctx: voidptr, a: uint64): uint64
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
-        if not ints.isInteger(a) and not guestvalues.isfloat(a) then
+        if not coreintegers.isInteger(a) and not guestvalues.isfloat(a) then
             return values.NIL
         end
         local h = guestvalues.guestheap(ctx)
-        local builderLifetime = strings.open(h, state as strings.Builder*)
-        local builder = state as strings.Builder*
+        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
         local refused: uint64 = 0ULL
-        if ints.isInteger(a) then
-            refused = strings.appendWord(h, builder, 0x72656765746e69ULL, 7ULL)
+        if coreintegers.isInteger(a) then
+            refused = corestrings.appendWord(h, builder, 0x72656765746e69ULL, 7ULL)
         else
-            refused = strings.appendWord(h, builder, 0x74616f6c66ULL, 5ULL)
+            refused = corestrings.appendWord(h, builder, 0x74616f6c66ULL, 5ULL)
         end
         if refused ~= 0ULL then
-            strings.release(builder)
+            corestrings.release(builder)
             error("not enough memory")
         end
-        local s = strings.finish(h, builder)
-        tables.drain(h)
+        local s = corestrings.finish(h, builder)
+        coretables.drain(h)
         return values.TAG_OBJ | s
     end
 end
@@ -169,33 +171,33 @@ export function divide(ctx: voidptr, a: uint64, b: uint64): uint64
     local x = guestvalues.floatof(a)
     local y = guestvalues.floatof(b)
     if x == values.NIL or y == values.NIL then
-        texts.faultError(ctx, guestscope.FAULT_ARITH, a, b)
+        guesttexts.faultError(ctx, guestscope.FAULT_ARITH, a, b)
     end
 
-    return guestvalues.floatvalue(native.bits(native.fromBits(x) / native.fromBits(y)))
+    return guestvalues.floatvalue(intrinsics.bits(intrinsics.fromBits(x) / intrinsics.fromBits(y)))
 end
 
 -- Lua's //: floor division, integer for integers (raising for zero) and
 -- float otherwise.
 export function floorDivide(ctx: voidptr, a: uint64, b: uint64): uint64
-    if ints.isInteger(a) and ints.isInteger(b) then
-        local x = native.index(ints.bitsOf(a))
-        local y = native.index(ints.bitsOf(b))
+    if coreintegers.isInteger(a) and coreintegers.isInteger(b) then
+        local x = intrinsics.index(coreintegers.bitsOf(a))
+        local y = intrinsics.index(coreintegers.bitsOf(b))
         if y == 0 then
-            texts.libraryError(ctx, librarytexts.TEXT_IDIV_ZERO)
+            guesttexts.libraryError(ctx, librarytexts.TEXT_IDIV_ZERO)
         end
         if y == -1 then
-            return guestscope.integer(ctx, 0ULL - native.word(x))
+            return guestscope.integer(ctx, 0ULL - intrinsics.word(x))
         end
-        return guestscope.integer(ctx, native.word(x // y))
+        return guestscope.integer(ctx, intrinsics.word(x // y))
     end
     local x = guestvalues.floatof(a)
     local y = guestvalues.floatof(b)
     if x == values.NIL or y == values.NIL then
-        texts.faultError(ctx, guestscope.FAULT_ARITH, a, b)
+        guesttexts.faultError(ctx, guestscope.FAULT_ARITH, a, b)
     end
 
-    return guestvalues.floatvalue(native.bits(native.floor(native.fromBits(x) / native.fromBits(y))))
+    return guestvalues.floatvalue(intrinsics.bits(intrinsics.floor(intrinsics.fromBits(x) / intrinsics.fromBits(y))))
 end
 
 local function space(c: uint64): boolean
@@ -222,24 +224,24 @@ end
 -- refuses, never arrives here: a call passing no argument calls the library
 -- function's value, which counts them (graphcalls.spreadsLibrary).
 export function tonumber(ctx: voidptr, value: uint64): uint64
-    local cell = strings.Builder(0ULL, 0ULL)
-    if ints.isInteger(value) or guestvalues.floatof(value) ~= values.NIL then
+    local cell = corestrings.Builder(0ULL, 0ULL)
+    if coreintegers.isInteger(value) or guestvalues.floatof(value) ~= values.NIL then
         return value
     end
-    local s = strings.header(value)
+    local s = corestrings.header(value)
     if s == 0ULL then
         return values.NIL
     end
     @unsafe do
         local h = guestvalues.guestheap(ctx)
-        local slotLifetime = strings.open(h, cell as strings.Builder*)
-        local p = strings.bytes(s)
-        local finish = p + strings.length(s)
-        while p < finish and space(native.word(native.load8(native.pointer(p), 0))) do
+        local slotLifetime = corestrings.open(h, cell as corestrings.Builder*)
+        local p = corestrings.bytes(s)
+        local finish = p + corestrings.length(s)
+        while p < finish and space(intrinsics.word(intrinsics.load8(intrinsics.pointer(p), 0))) do
             p = p + 1ULL
         end
         local negative = false
-        if p < finish and native.word(native.load8(native.pointer(p), 0)) == 45ULL then
+        if p < finish and intrinsics.word(intrinsics.load8(intrinsics.pointer(p), 0)) == 45ULL then
             negative = true
             p = p + 1ULL
         end
@@ -247,18 +249,18 @@ export function tonumber(ctx: voidptr, value: uint64): uint64
         local digits: uint64 = 0ULL
         local overflow = false
         local hex = p + 1ULL < finish
-            and native.word(native.load8(native.pointer(p), 0)) == 48ULL
-            and (native.word(native.load8(native.pointer(p), 1)) | 32ULL) == 120ULL
+            and intrinsics.word(intrinsics.load8(intrinsics.pointer(p), 0)) == 48ULL
+            and (intrinsics.word(intrinsics.load8(intrinsics.pointer(p), 1)) | 32ULL) == 120ULL
         if hex then
             p = p + 2ULL
-            while p < finish and hexDigit(native.word(native.load8(native.pointer(p), 0))) < 16ULL do
-                bits = bits * 16ULL + hexDigit(native.word(native.load8(native.pointer(p), 0)))
+            while p < finish and hexDigit(intrinsics.word(intrinsics.load8(intrinsics.pointer(p), 0))) < 16ULL do
+                bits = bits * 16ULL + hexDigit(intrinsics.word(intrinsics.load8(intrinsics.pointer(p), 0)))
                 digits = digits + 1ULL
                 p = p + 1ULL
             end
         else
             while p < finish do
-                local c = native.word(native.load8(native.pointer(p), 0))
+                local c = intrinsics.word(intrinsics.load8(intrinsics.pointer(p), 0))
                 if c < 48ULL or c > 57ULL then
                     break
                 end
@@ -277,36 +279,36 @@ export function tonumber(ctx: voidptr, value: uint64): uint64
             end
         end
         local numeral = digits > 0ULL and not overflow
-        while p < finish and space(native.word(native.load8(native.pointer(p), 0))) do
+        while p < finish and space(intrinsics.word(intrinsics.load8(intrinsics.pointer(p), 0))) do
             p = p + 1ULL
         end
         if numeral and p == finish then
             if negative then
                 bits = 0ULL - bits
             end
-            return ints.make(guestvalues.guestheap(ctx), bits)
+            return coreintegers.make(guestvalues.guestheap(ctx), bits)
         end
         -- Otherwise a float numeral by C's strtod, as Lua's l_str2d reads one;
         -- like it, text holding an n or N (inf, nan) is refused first.
-        local q = strings.bytes(s)
+        local q = corestrings.bytes(s)
         while q < finish do
-            if native.word(native.load8(native.pointer(q), 0)) | 32ULL == 110ULL then
+            if intrinsics.word(intrinsics.load8(intrinsics.pointer(q), 0)) | 32ULL == 110ULL then
                 return values.NIL
             end
             q = q + 1ULL
         end
         -- The bits land in a builder's word backing.
-        local slot = cell as strings.Builder*
-        if strings.reserve(guestvalues.guestheap(ctx), slot, 8ULL) ~= 0ULL then
+        local slot = cell as corestrings.Builder*
+        if corestrings.reserve(guestvalues.guestheap(ctx), slot, 8ULL) ~= 0ULL then
             error("not enough memory")
         end
-        local parsed = numbers.parseNumber(
-            native.pointer(strings.bytes(s)),
-            strings.length(s),
-            native.pointer(strings.descriptor(slotLifetime).base)
+        local parsed = hostnumbers.parseNumber(
+            intrinsics.pointer(corestrings.bytes(s)),
+            corestrings.length(s),
+            intrinsics.pointer(corestrings.descriptor(slotLifetime).base)
         )
-        local floatBits = native.load64(native.pointer(strings.descriptor(slotLifetime).base), 0)
-        strings.release(slot)
+        local floatBits = intrinsics.load64(intrinsics.pointer(corestrings.descriptor(slotLifetime).base), 0)
+        corestrings.release(slot)
         if parsed ~= 1 then
             return values.NIL
         end
@@ -347,32 +349,32 @@ cdef function fmod(x: float64, y: float64): float64
 -- C's math function `op` of the binary64 bits `x` (and `y` for the
 -- two-operand ones), as binary64 bits.
 local function cmath(op: uint64, x: uint64, y: uint64): uint64
-    local a = native.fromBits(x)
-    local b = native.fromBits(y)
+    local a = intrinsics.fromBits(x)
+    local b = intrinsics.fromBits(y)
     if op == C_POW then
-        return native.bits(pow(a, b))
+        return intrinsics.bits(pow(a, b))
     elseif op == C_EXP then
-        return native.bits(exp(a))
+        return intrinsics.bits(exp(a))
     elseif op == C_LOG then
-        return native.bits(log(a))
+        return intrinsics.bits(log(a))
     elseif op == C_LOG2 then
-        return native.bits(log2(a))
+        return intrinsics.bits(log2(a))
     elseif op == C_LOG10 then
-        return native.bits(log10(a))
+        return intrinsics.bits(log10(a))
     elseif op == C_SIN then
-        return native.bits(sin(a))
+        return intrinsics.bits(sin(a))
     elseif op == C_COS then
-        return native.bits(cos(a))
+        return intrinsics.bits(cos(a))
     elseif op == C_TAN then
-        return native.bits(tan(a))
+        return intrinsics.bits(tan(a))
     elseif op == C_ASIN then
-        return native.bits(asin(a))
+        return intrinsics.bits(asin(a))
     elseif op == C_ACOS then
-        return native.bits(acos(a))
+        return intrinsics.bits(acos(a))
     elseif op == C_ATAN2 then
-        return native.bits(atan2(a, b))
+        return intrinsics.bits(atan2(a, b))
     elseif op == C_FMOD then
-        return native.bits(fmod(a, b))
+        return intrinsics.bits(fmod(a, b))
     end
 
     return UNKNOWN
@@ -386,7 +388,7 @@ end
 -- a ^ b: always a float, by C's pow.
 export function power(ctx: voidptr, a: uint64, b: uint64): uint64
     if guestvalues.floatof(a) == values.NIL or guestvalues.floatof(b) == values.NIL then
-        texts.faultError(ctx, guestscope.FAULT_ARITH, a, b)
+        guesttexts.faultError(ctx, guestscope.FAULT_ARITH, a, b)
     end
 
     return hostMath(C_POW, a, b)
@@ -406,10 +408,10 @@ export function mathLog(ctx: voidptr, count: uint64, x: uint64, base: uint64): u
     elseif b == 0x4024000000000000ULL then
         return hostMath(C_LOG10, value, value)
     end
-    local numerator = native.fromBits(cmath(C_LOG, guestvalues.floatof(value), 0ULL))
-    local denominator = native.fromBits(cmath(C_LOG, guestvalues.floatof(base), 0ULL))
+    local numerator = intrinsics.fromBits(cmath(C_LOG, guestvalues.floatof(value), 0ULL))
+    local denominator = intrinsics.fromBits(cmath(C_LOG, guestvalues.floatof(base), 0ULL))
 
-    return guestvalues.floatvalue(native.bits(numerator / denominator))
+    return guestvalues.floatvalue(intrinsics.bits(numerator / denominator))
 end
 
 -- math.fmod(a, b): for integers, the remainder of truncated division (an
@@ -417,19 +419,19 @@ end
 export function mathFmod(ctx: voidptr, a: uint64, b: uint64): uint64
     local x = guestvalues.numarg(ctx, a, 1ULL)
     local y = guestvalues.numarg(ctx, b, 2ULL)
-    if ints.isInteger(x) and ints.isInteger(y) then
-        local n = ints.bitsOf(x)
-        local d = ints.bitsOf(y)
+    if coreintegers.isInteger(x) and coreintegers.isInteger(y) then
+        local n = coreintegers.bitsOf(x)
+        local d = coreintegers.bitsOf(y)
         if d == 0ULL then
-            texts.argumentError(ctx, 2ULL, 0ULL, librarytexts.TEXT_ZERO, b)
+            guesttexts.argumentError(ctx, 2ULL, 0ULL, librarytexts.TEXT_ZERO, b)
         end
-        local negative = native.index(n) < 0
+        local negative = intrinsics.index(n) < 0
         local magnitude = n
         if negative then
             magnitude = 0ULL - n
         end
         local divisor = d
-        if native.index(d) < 0 then
+        if intrinsics.index(d) < 0 then
             divisor = 0ULL - d
         end
         local r = magnitude % divisor
@@ -445,10 +447,10 @@ end
 -- math.random's four words of state, in the services.
 local function randomBase(ctx: voidptr): uint64
     @unsafe do
-        return native.address(
-            native.offset(
-                native.loadPointer(ctx, context.SERVICE_SCOPE),
-                native.fieldOffset<guestscope.Services>("random0")
+        return intrinsics.address(
+            intrinsics.offset(
+                intrinsics.loadPointer(ctx, context.SERVICE_SCOPE),
+                intrinsics.fieldOffset<guestscope.Services>("random0")
             )
         )
     end
@@ -461,16 +463,16 @@ end
 -- xoshiro256**, as Lua 5.5 draws: the next value, advancing the state.
 local function nextRandom(state: uint64): uint64
     @unsafe do
-        local s = native.pointer(state)
-        local s0 = native.load64(s, 0)
-        local s1 = native.load64(s, 8)
-        local s2 = native.load64(s, 16) ~ s0
-        local s3 = native.load64(s, 24) ~ s1
+        local s = intrinsics.pointer(state)
+        local s0 = intrinsics.load64(s, 0)
+        local s1 = intrinsics.load64(s, 8)
+        local s2 = intrinsics.load64(s, 16) ~ s0
+        local s3 = intrinsics.load64(s, 24) ~ s1
         local result = rotateLeft(s1 * 5ULL, 7ULL) * 9ULL
-        native.store64(s, 0, s0 ~ s3)
-        native.store64(s, 8, s1 ~ s2)
-        native.store64(s, 16, s2 ~ (s1 << 17ULL))
-        native.store64(s, 24, rotateLeft(s3, 45ULL))
+        intrinsics.store64(s, 0, s0 ~ s3)
+        intrinsics.store64(s, 8, s1 ~ s2)
+        intrinsics.store64(s, 16, s2 ~ (s1 << 17ULL))
+        intrinsics.store64(s, 24, rotateLeft(s3, 45ULL))
         return result
     end
 end
@@ -479,11 +481,11 @@ end
 -- sixteen draws discarded to spread them.
 local function seedRandom(state: uint64, n1: uint64, n2: uint64): nil
     @unsafe do
-        local s = native.pointer(state)
-        native.store64(s, 0, n1)
-        native.store64(s, 8, 0xffULL)
-        native.store64(s, 16, n2)
-        native.store64(s, 24, 0ULL)
+        local s = intrinsics.pointer(state)
+        intrinsics.store64(s, 0, n1)
+        intrinsics.store64(s, 8, 0xffULL)
+        intrinsics.store64(s, 16, n2)
+        intrinsics.store64(s, 24, 0ULL)
         local i: int64 = 0
         while i < 16 do
             nextRandom(state)
@@ -496,9 +498,13 @@ end
 local function randomState(ctx: voidptr): uint64
     @unsafe do
         local state = randomBase(ctx)
-        local s = native.pointer(state)
-        if native.load64(s, 0) | native.load64(s, 8) | native.load64(s, 16) | native.load64(s, 24) == 0ULL then
-            seedRandom(state, clock.randomSeed(), 0ULL)
+        local s = intrinsics.pointer(state)
+        if intrinsics.load64(s, 0)
+            | intrinsics.load64(s, 8)
+            | intrinsics.load64(s, 16)
+            | intrinsics.load64(s, 24) == 0ULL
+        then
+            seedRandom(state, hostclock.randomSeed(), 0ULL)
         end
         return state
     end
@@ -527,8 +533,10 @@ export function mathRandom(ctx: voidptr, count: uint64, a: uint64, b: uint64): u
     local s = randomState(ctx)
     local rv = nextRandom(s)
     if count == 0ULL then
-        local scaled = native.fromBits(ints.toFloatBits(rv >> 11ULL)) * native.fromBits(0x3ca0000000000000ULL)
-        return guestvalues.floatvalue(native.bits(scaled))
+        local scaled = intrinsics.fromBits(
+            coreintegers.toFloatBits(rv >> 11ULL)
+        ) * intrinsics.fromBits(0x3ca0000000000000ULL)
+        return guestvalues.floatvalue(intrinsics.bits(scaled))
     end
     local low: int64 = 1
     local up: int64 = 0
@@ -542,10 +550,10 @@ export function mathRandom(ctx: voidptr, count: uint64, a: uint64, b: uint64): u
         up = guestvalues.intarg(ctx, b, 0, 2ULL)
     end
     if low > up then
-        texts.argumentError(ctx, 1ULL, 0ULL, librarytexts.TEXT_EMPTY_INTERVAL, a)
+        guesttexts.argumentError(ctx, 1ULL, 0ULL, librarytexts.TEXT_EMPTY_INTERVAL, a)
     end
 
-    return guestscope.integer(ctx, project(s, rv, native.word(up) - native.word(low)) + native.word(low))
+    return guestscope.integer(ctx, project(s, rv, intrinsics.word(up) - intrinsics.word(low)) + intrinsics.word(low))
 end
 
 -- math.randomseed([n1 [, n2]]): seeds the state, from the host and a draw
@@ -554,11 +562,11 @@ export function mathRandomseed(ctx: voidptr, count: uint64, a: uint64, b: uint64
     local n1: uint64 = 0ULL
     local n2: uint64 = 0ULL
     if count == 0ULL then
-        n1 = clock.randomSeed()
+        n1 = hostclock.randomSeed()
         n2 = nextRandom(randomState(ctx))
     else
-        n1 = native.word(guestvalues.intarg(ctx, a, 0, 1ULL))
-        n2 = native.word(guestvalues.intarg(ctx, b, 0, 2ULL))
+        n1 = intrinsics.word(guestvalues.intarg(ctx, a, 0, 1ULL))
+        n2 = intrinsics.word(guestvalues.intarg(ctx, b, 0, 2ULL))
     end
     seedRandom(randomBase(ctx), n1, n2)
 
@@ -581,17 +589,17 @@ export function randomSequence(ctx: voidptr, value: uint64): uint64
 
         return values.TAG_OBJ | made
     end
-    local source = strings.header(value)
-    if source == 0ULL or strings.length(source) ~= SEQUENCE_BYTES then
+    local source = corestrings.header(value)
+    if source == 0ULL or corestrings.length(source) ~= SEQUENCE_BYTES then
         error("snapshot: invalid random sequence")
     end
     @unsafe do
-        local from = native.pointer(strings.bytes(source))
-        local to = native.pointer(state)
-        native.store64(to, 0, native.load64(from, 0))
-        native.store64(to, 8, native.load64(from, 8))
-        native.store64(to, 16, native.load64(from, 16))
-        native.store64(to, 24, native.load64(from, 24))
+        local from = intrinsics.pointer(corestrings.bytes(source))
+        local to = intrinsics.pointer(state)
+        intrinsics.store64(to, 0, intrinsics.load64(from, 0))
+        intrinsics.store64(to, 8, intrinsics.load64(from, 8))
+        intrinsics.store64(to, 16, intrinsics.load64(from, 16))
+        intrinsics.store64(to, 24, intrinsics.load64(from, 24))
     end
 
     return values.NIL
@@ -605,7 +613,7 @@ export function forlimit(ctx: voidptr, value: uint64): uint64
         number = tonumber(ctx, value)
     end
     if number == values.NIL then
-        texts.forLimitError(ctx, value)
+        guesttexts.forLimitError(ctx, value)
     end
 
     return number
@@ -637,31 +645,31 @@ export function tonumberbase(ctx: voidptr, value: uint64, base: uint64): uint64
         return tonumber(ctx, value)
     end
     guestscope.nameLibrary(ctx, librarytexts.NAME_TONUMBER)
-    local radix = native.word(guestvalues.intarg(ctx, base, 0, 2ULL))
-    local s = strings.header(value)
+    local radix = intrinsics.word(guestvalues.intarg(ctx, base, 0, 2ULL))
+    local s = corestrings.header(value)
     if s == 0ULL then
-        texts.argumentError(ctx, 1ULL, librarytexts.TEXT_STRING, 0ULL, value)
+        guesttexts.argumentError(ctx, 1ULL, librarytexts.TEXT_STRING, 0ULL, value)
     end
     if radix < 2ULL or radix > 36ULL then
-        texts.argumentError(ctx, 2ULL, 0ULL, librarytexts.TEXT_BASE_RANGE, base)
+        guesttexts.argumentError(ctx, 2ULL, 0ULL, librarytexts.TEXT_BASE_RANGE, base)
     end
     @unsafe do
-        local p = strings.bytes(s)
-        local finish = p + strings.length(s)
-        while p < finish and numeralspace(native.word(native.load8(native.pointer(p), 0))) do
+        local p = corestrings.bytes(s)
+        local finish = p + corestrings.length(s)
+        while p < finish and numeralspace(intrinsics.word(intrinsics.load8(intrinsics.pointer(p), 0))) do
             p = p + 1ULL
         end
         local negative = false
-        if p < finish and native.word(native.load8(native.pointer(p), 0)) == 45ULL then
+        if p < finish and intrinsics.word(intrinsics.load8(intrinsics.pointer(p), 0)) == 45ULL then
             negative = true
             p = p + 1ULL
-        elseif p < finish and native.word(native.load8(native.pointer(p), 0)) == 43ULL then
+        elseif p < finish and intrinsics.word(intrinsics.load8(intrinsics.pointer(p), 0)) == 43ULL then
             p = p + 1ULL
         end
         local bits: uint64 = 0ULL
         local digits: uint64 = 0ULL
         while p < finish do
-            local c = native.word(native.load8(native.pointer(p), 0))
+            local c = intrinsics.word(intrinsics.load8(intrinsics.pointer(p), 0))
             local d = numeraldigit(c)
             if d == 36ULL then
                 break
@@ -676,7 +684,7 @@ export function tonumberbase(ctx: voidptr, value: uint64, base: uint64): uint64
         if digits == 0ULL then
             return values.NIL
         end
-        while p < finish and numeralspace(native.word(native.load8(native.pointer(p), 0))) do
+        while p < finish and numeralspace(intrinsics.word(intrinsics.load8(intrinsics.pointer(p), 0))) do
             p = p + 1ULL
         end
         if p ~= finish then
@@ -685,9 +693,11 @@ export function tonumberbase(ctx: voidptr, value: uint64, base: uint64): uint64
         if negative then
             bits = 0ULL - bits
         end
-        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-        local h = native.pointer(native.load64(services, native.fieldOffset<guestscope.Services>("heap"))) as heap.Heap*
-        return ints.make(h, bits)
+        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+        local h = intrinsics.pointer(
+            intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("heap"))
+        ) as heap.Heap*
+        return coreintegers.make(h, bits)
     end
 end
 
@@ -695,20 +705,20 @@ end
 -- unary `~`. A float operand with an exact integer value takes part as that
 -- integer; any other float, and any value that is not a number, is an error.
 local function bitnumber(value: uint64): boolean
-    return ints.isInteger(value) or value & values.QNAN ~= values.QNAN or value == values.QNAN
+    return coreintegers.isInteger(value) or value & values.QNAN ~= values.QNAN or value == values.QNAN
 end
 
 local function bitconvertible(value: uint64): boolean
-    return ints.isInteger(value) or value & values.QNAN ~= values.QNAN and ints.integralFloat(value)
+    return coreintegers.isInteger(value) or value & values.QNAN ~= values.QNAN and coreintegers.integralFloat(value)
 end
 
 -- A convertible value's integer bits.
 local function bitsof(value: uint64): uint64
-    if ints.isInteger(value) then
-        return ints.bitsOf(value)
+    if coreintegers.isInteger(value) then
+        return coreintegers.bitsOf(value)
     end
 
-    return ints.floatToBits(value)
+    return coreintegers.floatToBits(value)
 end
 
 const SIGN_BIT: uint64 = 0x8000000000000000ULL
@@ -720,10 +730,10 @@ local function shiftleft(x: uint64, n: int64): uint64
     if n <= -64 or n >= 64 then
         return 0ULL
     elseif n >= 0 then
-        return x << native.word(n)
+        return x << intrinsics.word(n)
     end
 
-    return x >> native.word(0 - n)
+    return x >> intrinsics.word(0 - n)
 end
 
 local function shiftRightArithmetic(x: uint64, amount: uint64): uint64
@@ -739,31 +749,33 @@ end
 -- Two admitted operators share raw temporaries. Returning nil sends the
 -- caller to the ordinary path, including the original fault or metamethod.
 local function exactOperand(op: uint64, b: uint64): boolean
-    return op >= recipe.ADD and op <= recipe.SAR and (b ~= 0ULL or op < recipe.MOD or op > recipe.UDIV)
+    return op >= integerrecipe.ADD
+        and op <= integerrecipe.SAR
+        and (b ~= 0ULL or op < integerrecipe.MOD or op > integerrecipe.UDIV)
 end
 
 local function exactOperation(op: uint64, a: uint64, b: uint64): uint64
-    if op <= recipe.MOD then
-        return ints.arithmetic(op - recipe.ADD, a, b)
-    elseif op == recipe.UMOD then
+    if op <= integerrecipe.MOD then
+        return coreintegers.arithmetic(op - integerrecipe.ADD, a, b)
+    elseif op == integerrecipe.UMOD then
         return a % b
-    elseif op == recipe.UDIV then
+    elseif op == integerrecipe.UDIV then
         return a // b
-    elseif op == recipe.DIV then
+    elseif op == integerrecipe.DIV then
         if b == 0xffffffffffffffffULL then
             return 0ULL - a
         end
-        return native.word(native.index(a) // native.index(b))
-    elseif op == recipe.BAND then
+        return intrinsics.word(intrinsics.index(a) // intrinsics.index(b))
+    elseif op == integerrecipe.BAND then
         return a & b
-    elseif op == recipe.BOR then
+    elseif op == integerrecipe.BOR then
         return a | b
-    elseif op == recipe.BXOR then
+    elseif op == integerrecipe.BXOR then
         return a ~ b
-    elseif op == recipe.SHL then
-        return shiftleft(a, native.index(b))
-    elseif op == recipe.SHR then
-        return shiftleft(a, 0 - native.index(b))
+    elseif op == integerrecipe.SHL then
+        return shiftleft(a, intrinsics.index(b))
+    elseif op == integerrecipe.SHR then
+        return shiftleft(a, 0 - intrinsics.index(b))
     end
 
     return shiftRightArithmetic(a, b)
@@ -783,47 +795,51 @@ local function overflows(op: uint64, a: uint64, b: uint64, result: uint64): bool
         return b == SIGN_BIT
     end
 
-    return native.index(result) // native.index(a) ~= native.index(b)
+    return intrinsics.index(result) // intrinsics.index(a) ~= intrinsics.index(b)
 end
 
 -- Edition 2's `+`, `-` and `*` of two int64s, by their order, which raise where
 -- the result leaves the width. A float under a wrong type computes as one.
 export function checkedArithmetic(ctx: voidptr, op: uint64, a: uint64, b: uint64): uint64
-    if ints.isInteger(a) and ints.isInteger(b) then
-        local x, y = ints.bitsOf(a), ints.bitsOf(b)
-        local result = ints.arithmetic(op, x, y)
+    if coreintegers.isInteger(a) and coreintegers.isInteger(b) then
+        local x, y = coreintegers.bitsOf(a), coreintegers.bitsOf(b)
+        local result = coreintegers.arithmetic(op, x, y)
         if overflows(op, x, y, result) then
-            texts.faultError(ctx, guestscope.FAULT_OVERFLOW, a, b)
+            guesttexts.faultError(ctx, guestscope.FAULT_OVERFLOW, a, b)
         end
 
         return guestscope.integer(ctx, result)
     end
     local left, right = guestvalues.floatof(a), guestvalues.floatof(b)
     if left == values.NIL or right == values.NIL then
-        texts.faultError(ctx, guestscope.FAULT_ARITH, a, b)
+        guesttexts.faultError(ctx, guestscope.FAULT_ARITH, a, b)
     end
-    local x, y = native.fromBits(left), native.fromBits(right)
+    local x, y = intrinsics.fromBits(left), intrinsics.fromBits(right)
     if op == 0ULL then
-        return guestvalues.floatvalue(native.bits(x + y))
+        return guestvalues.floatvalue(intrinsics.bits(x + y))
     elseif op == 1ULL then
-        return guestvalues.floatvalue(native.bits(x - y))
+        return guestvalues.floatvalue(intrinsics.bits(x - y))
     end
 
-    return guestvalues.floatvalue(native.bits(x * y))
+    return guestvalues.floatvalue(intrinsics.bits(x * y))
 end
 
 export function exactIntegerChain(ctx: voidptr, code: uint64, a: uint64, b: uint64, c: uint64): uint64
-    if not ints.isInteger(code) or not ints.isInteger(a) or not ints.isInteger(b) or not ints.isInteger(c) then
+    if not coreintegers.isInteger(code)
+        or not coreintegers.isInteger(a)
+        or not coreintegers.isInteger(b)
+        or not coreintegers.isInteger(c)
+    then
         return values.NIL
     end
-    local encoded = ints.bitsOf(code)
-    if encoded >= recipe.RIGHT * 2ULL then
+    local encoded = coreintegers.bitsOf(code)
+    if encoded >= integerrecipe.RIGHT * 2ULL then
         return values.NIL
     end
-    local inner = encoded & recipe.OP_MASK
-    local outer = encoded >> recipe.OP_SHIFT & recipe.OP_MASK
-    local x, y, z = ints.bitsOf(a), ints.bitsOf(b), ints.bitsOf(c)
-    if encoded & recipe.RIGHT ~= 0ULL then
+    local inner = encoded & integerrecipe.OP_MASK
+    local outer = encoded >> integerrecipe.OP_SHIFT & integerrecipe.OP_MASK
+    local x, y, z = coreintegers.bitsOf(a), coreintegers.bitsOf(b), coreintegers.bitsOf(c)
+    if encoded & integerrecipe.RIGHT ~= 0ULL then
         if not exactOperand(inner, z) then
             return values.NIL
         end
@@ -852,9 +868,9 @@ export function bitcall(ctx: voidptr, id: uint64, a: uint64, b: uint64): uint64
     -- operand that is not a number is named.
     if not bitconvertible(a) or not bitconvertible(right) then
         if bitnumber(a) and bitnumber(right) then
-            texts.faultError(ctx, guestscope.FAULT_NOINT, a, right)
+            guesttexts.faultError(ctx, guestscope.FAULT_NOINT, a, right)
         end
-        texts.faultError(ctx, guestscope.FAULT_BITWISE, a, right)
+        guesttexts.faultError(ctx, guestscope.FAULT_BITWISE, a, right)
     end
     local x = bitsof(a)
     local y = bitsof(right)
@@ -866,18 +882,20 @@ export function bitcall(ctx: voidptr, id: uint64, a: uint64, b: uint64): uint64
     elseif id == bitlibrary.BXOR then
         result = x ~ y
     elseif id == bitlibrary.SHL then
-        result = shiftleft(x, native.index(y))
+        result = shiftleft(x, intrinsics.index(y))
     elseif id == bitlibrary.SHR then
-        result = shiftleft(x, 0 - native.index(y))
+        result = shiftleft(x, 0 - intrinsics.index(y))
     elseif id == librarycalls.SAR then
         result = shiftRightArithmetic(x, y)
     else
         result = x ~ 0xffffffffffffffffULL
     end
     @unsafe do
-        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-        local h = native.pointer(native.load64(services, native.fieldOffset<guestscope.Services>("heap"))) as heap.Heap*
-        return ints.make(h, result)
+        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+        local h = intrinsics.pointer(
+            intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("heap"))
+        ) as heap.Heap*
+        return coreintegers.make(h, result)
     end
 end
 
@@ -894,7 +912,7 @@ const U64_HIGH_BIT: uint64 = 0x8000000000000000ULL
 -- computes on exact low32 bit patterns, never through binary64 arithmetic.
 local function signed32(bits: uint64): uint64
     local low = bits & U32_MASK
-    return native.chooseWord(low >= I32_SIGN_BIT, low | I32_SIGN_EXTENSION, low)
+    return intrinsics.chooseWord(low >= I32_SIGN_BIT, low | I32_SIGN_EXTENSION, low)
 end
 
 -- How far from one end of `word` its first set bit is, 64 when none is set.
@@ -904,7 +922,7 @@ local function zerobits(word: uint64, leading: boolean): uint64
         return U64_BITS
     end
     local count: uint64 = 0ULL
-    local probe = native.chooseWord(leading, U64_HIGH_BIT, 1ULL)
+    local probe = intrinsics.chooseWord(leading, U64_HIGH_BIT, 1ULL)
     while word & probe == 0ULL do
         count = count + 1ULL
         if leading then
@@ -1002,9 +1020,9 @@ export function scalarbits(selector: uint64, left: uint64, right: uint64): uint6
     elseif operation == scalarkinds.LESSTHAN or operation == scalarkinds.LESSOREQUAL then
         local less = a < b
         if family == scalarkinds.I32 then
-            less = native.index(signed32(a)) < native.index(signed32(b))
+            less = intrinsics.index(signed32(a)) < intrinsics.index(signed32(b))
         end
-        return native.chooseWord(less or operation == scalarkinds.LESSOREQUAL and a == b, values.TRUE, values.FALSE)
+        return intrinsics.chooseWord(less or operation == scalarkinds.LESSOREQUAL and a == b, values.TRUE, values.FALSE)
     elseif operation == scalarkinds.DIV or operation == scalarkinds.MOD then
         if b == 0ULL then
             result = 0ULL
@@ -1024,7 +1042,7 @@ export function scalarbits(selector: uint64, left: uint64, right: uint64): uint6
         result = U32_BITS
         if a ~= 0ULL then
             result = 0ULL
-            local probe = native.chooseWord(operation == scalarkinds.LEADINGZEROS, I32_SIGN_BIT, 1ULL)
+            local probe = intrinsics.chooseWord(operation == scalarkinds.LEADINGZEROS, I32_SIGN_BIT, 1ULL)
             while a & probe == 0ULL do
                 result = result + 1ULL
                 if operation == scalarkinds.LEADINGZEROS then
@@ -1049,14 +1067,14 @@ export function scalarbits(selector: uint64, left: uint64, right: uint64): uint6
         signed = true
     end
 
-    return native.chooseWord(signed, signed32(result), result & U32_MASK)
+    return intrinsics.chooseWord(signed, signed32(result), result & U32_MASK)
 end
 
 local function scalarword(ctx: voidptr, value: uint64, position: uint64): uint64
     if value == values.NIL then
-        texts.argumentError(ctx, position, librarytexts.TEXT_NUMBER, 0ULL, value)
+        guesttexts.argumentError(ctx, position, librarytexts.TEXT_NUMBER, 0ULL, value)
     end
-    return native.word(guestvalues.intarg(ctx, value, 0, position))
+    return intrinsics.word(guestvalues.intarg(ctx, value, 0, position))
 end
 
 export function scalarcall(ctx: voidptr, id: uint64, a: uint64, b: uint64): uint64
