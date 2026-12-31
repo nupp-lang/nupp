@@ -60,6 +60,7 @@ local returnCases = {
 local sharedPaths = {
     {"nupp.runtime.core.arena", "src/nupp/runtime/core/arena.nupp"},
     {"nupp.runtime.core.frames", "src/nupp/runtime/core/frames.nupp"},
+    {"nupp.runtime.core.framedestinations", "src/nupp/runtime/core/framedestinations.nupp"},
     {"nupp.runtime.core.context", "src/nupp/runtime/core/context.nupp"},
     {"nupp.runtime.core.frameaccess", "src/nupp/runtime/core/frameaccess.nupp"},
     {"nupp.runtime.vm.values", "src/nupp/runtime/vm/values.nupp"}

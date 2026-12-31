@@ -21,6 +21,7 @@ import nupp.runtime.vm.values
 import nupp.runtime.vm.gcfinal
 import nupp.runtime.core.context
 import nupp.runtime.core.frames
+import nupp.runtime.core.framedestinations
 import nupp.runtime.core.guestscope
 import nupp.runtime.core.guestvalues
 import nupp.runtime.core.guestmeta
@@ -202,8 +203,8 @@ local function start(ctx: voidptr, frame: voidptr, pc: voidptr, table: uint64): 
     end
     local s = intrinsics.loadPointer(ctx, context.STATE)
     -- The site runs again when it returns: its own pc is where it resumes.
-    if frames.wantResults(s, intrinsics.pointer(child), RESULTS) ~= 1ULL
-        or frames.protect(s, intrinsics.pointer(child)) ~= 1ULL
+    if framedestinations.wantResults(s, intrinsics.pointer(child), RESULTS) ~= 1ULL
+        or framedestinations.protect(s, intrinsics.pointer(child)) ~= 1ULL
         or frames.publish(s, frame, intrinsics.pointer(child), guestops.resume(ctx, frame, pc) - 1ULL) ~= 1ULL
     then
         frames.abortPrepared(s, frame, intrinsics.pointer(child))
@@ -252,7 +253,7 @@ export function aftererror(ctx: voidptr): uint64
             if child == 0ULL then
                 return NONE
             end
-            if frames.reportresult(s, intrinsics.pointer(child)) ~= 1ULL
+            if framedestinations.reportresult(s, intrinsics.pointer(child)) ~= 1ULL
                 or frames.publish(s, frame, intrinsics.pointer(child), NEVER_RESUMED) ~= 1ULL
             then
                 frames.abortPrepared(s, frame, intrinsics.pointer(child))

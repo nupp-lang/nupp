@@ -1,4 +1,5 @@
 import nupp.runtime.core.frames
+import nupp.runtime.core.framedestinations
 import nupp.runtime.core.instances
 import nupp.runtime.core.context
 import nupp.runtime.vm.values
@@ -1318,7 +1319,7 @@ export function libraryCall(ctx: voidptr, frame: voidptr, pc: voidptr, nargs: ui
         return 0ULL
     end
     local s = intrinsics.loadPointer(ctx, context.STATE)
-    if frames.libraryresult(s, intrinsics.pointer(child)) ~= 1ULL
+    if framedestinations.libraryresult(s, intrinsics.pointer(child)) ~= 1ULL
         or frames.publish(s, frame, intrinsics.pointer(child), resume(ctx, frame, pc) - 1ULL) ~= 1ULL
     then
         failure(ctx, INVALID)
@@ -1385,7 +1386,7 @@ export function metaCall(
         return 0ULL
     end
     local s = intrinsics.loadPointer(ctx, context.STATE)
-    if truth == 1ULL and frames.truth(s, intrinsics.pointer(child)) ~= 1ULL then
+    if truth == 1ULL and framedestinations.truth(s, intrinsics.pointer(child)) ~= 1ULL then
         failure(ctx, INVALID)
         return 0ULL
     end
@@ -1556,14 +1557,14 @@ export function callTable(
     local s = intrinsics.loadPointer(ctx, context.STATE)
     local marked: uint64 = 1ULL
     if wanted > 1ULL then
-        marked = frames.wantResults(s, intrinsics.pointer(child), wanted)
+        marked = framedestinations.wantResults(s, intrinsics.pointer(child), wanted)
     end
     if marked == 1ULL and protected == 1ULL and wanted == 0ULL then
-        marked = frames.protectpack(s, intrinsics.pointer(child))
+        marked = framedestinations.protectpack(s, intrinsics.pointer(child))
     elseif marked == 1ULL and protected == 1ULL then
-        marked = frames.protect(s, intrinsics.pointer(child))
+        marked = framedestinations.protect(s, intrinsics.pointer(child))
     elseif marked == 1ULL and wanted == 0ULL then
-        marked = frames.packResults(s, intrinsics.pointer(child))
+        marked = framedestinations.packResults(s, intrinsics.pointer(child))
     end
     if marked ~= 1ULL or frames.publish(s, frame, intrinsics.pointer(child), resume(ctx, frame, pc)) ~= 1ULL then
         failure(ctx, INVALID)
@@ -1602,7 +1603,7 @@ export function callValue(
         return CALL_FAILED
     end
     local s = intrinsics.loadPointer(ctx, context.STATE)
-    if wanted > 1ULL and frames.wantResults(s, intrinsics.pointer(child), wanted) ~= 1ULL
+    if wanted > 1ULL and framedestinations.wantResults(s, intrinsics.pointer(child), wanted) ~= 1ULL
         or packVarargs(ctx, frame, pc, intrinsics.pointer(child), base, nargs) ~= 1ULL
         or frames.publish(s, frame, intrinsics.pointer(child), resume(ctx, frame, pc)) ~= 1ULL
     then

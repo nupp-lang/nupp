@@ -11,6 +11,7 @@ import nupp.runtime.vm.heap
 import nupp.runtime.vm.collector
 import nupp.runtime.vm.values
 import nupp.runtime.core.frames
+import nupp.runtime.core.framedestinations
 import nupp.runtime.core.datamarks
 import nupp.runtime.core.datastacks
 import nupp.runtime.core.stacks
@@ -273,7 +274,7 @@ local function call(state: voidptr, metadata: voidptr, plan: voidptr, protected:
     if child == 0ULL then
         return 0ULL
     end
-    if protected and frames.protect(state, intrinsics.pointer(child)) ~= 1ULL then
+    if protected and framedestinations.protect(state, intrinsics.pointer(child)) ~= 1ULL then
         return 0ULL
     end
     if frames.publish(state, caller, intrinsics.pointer(child), 0ULL) ~= 1ULL
@@ -314,7 +315,7 @@ export function unwind(how: uint64): uint64
         if frames.planFixed(metadata, plan) ~= 1ULL then
             error("data stack units: no plan")
         end
-        local bottom = frames.beginthread(state, bottomMark, metadata, plan, values.NIL, 0ULL)
+        local bottom = framedestinations.beginthread(state, bottomMark, metadata, plan, values.NIL, 0ULL)
         answer = answer | bit(bottom == 0ULL or datastacks.reserveData(state, datastacks.VALUES, 32ULL) == 0ULL, 1ULL)
         local outer = frames.dataMark(state)
         local protected = call(state, metadata, plan, true)
@@ -332,13 +333,13 @@ export function unwind(how: uint64): uint64
             answer = answer | bit(frames.returnScalar(state, intrinsics.pointer(protected), values.NIL) ~= 1ULL, 32ULL)
             answer = answer | bit(frames.dataMark(state) ~= outer, 64ULL)
         elseif how == 1ULL then
-            answer = answer | bit(frames.recover(state, values.NIL) ~= bottom, 8ULL)
+            answer = answer | bit(framedestinations.recover(state, values.NIL) ~= bottom, 8ULL)
             answer = answer | bit(frames.dataMark(state) ~= outer, 64ULL)
         elseif how == 2ULL then
             answer = answer | bit(frames.land(state, bottom) ~= bottom, 8ULL)
             answer = answer | bit(frames.dataMark(state) ~= outer, 64ULL)
         else
-            answer = answer | bit(frames.endthread(state, bottomMark) ~= 1ULL, 8ULL)
+            answer = answer | bit(framedestinations.endthread(state, bottomMark) ~= 1ULL, 8ULL)
             answer = answer | bit(frames.dataMark(state) ~= 0ULL, 64ULL)
         end
         datastacks.releaseDataStacks(intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("data")))
@@ -550,7 +551,7 @@ local function began(borrows a: arena.Arena*, state: voidptr): uint64
     if frames.planFixed(metadata, plan) ~= 1ULL then
         error("data stack units: no plan")
     end
-    if frames.beginthread(state, bottomMark, metadata, plan, values.NIL, 0ULL) == 0ULL then
+    if framedestinations.beginthread(state, bottomMark, metadata, plan, values.NIL, 0ULL) == 0ULL then
         error("data stack units: no bottom frame")
     end
     intrinsics.store64(thread, CALL_FUNCTION, intrinsics.address(metadata))
@@ -974,7 +975,7 @@ export function destinations(how: uint64): uint64
         answer = answer | bit(field(first, 1ULL) ~= 7ULL or not on(state, datastacks.VALUES, second), 256ULL)
         answer = answer
             | bit(
-                frames.endthread(state, intrinsics.loadPointer(thread, CALL_MARK)) ~= 1ULL
+                framedestinations.endthread(state, intrinsics.loadPointer(thread, CALL_MARK)) ~= 1ULL
                 or not frames.dataEmpty(state),
                 512ULL
             )

@@ -3,6 +3,7 @@ import nupp.runtime.vm.values
 import nupp.runtime.vm.collector
 import nupp.runtime.core.arena
 import nupp.runtime.core.frames
+import nupp.runtime.core.framedestinations
 import nupp.runtime.core.context
 import nupp.runtime.core.guestscope
 import nupp.runtime.core.stacks
@@ -691,7 +692,7 @@ local function beginStack(ctx: voidptr, thread: uint64, t: voidptr, c: voidptr, 
     )
     local mark = intrinsics.offset(t, intrinsics.fieldOffset<Thread>("mark"))
 
-    return frames.beginthread(state, mark, info, plan, fn, thread & values.PAYLOAD)
+    return framedestinations.beginthread(state, mark, info, plan, fn, thread & values.PAYLOAD)
 end
 
 -- The signature of function `id`.
@@ -1679,12 +1680,12 @@ local function restoreStack(ctx: voidptr, c: voidptr, pack: uint64, thread: uint
         local kind = wordAt(image, SAVED_RESULT_KIND)
         if index > 1ULL
             and (
-                frames.wantResults(state, child, wordAt(image, SAVED_RESULT_COUNT)) ~= 1ULL
-                or (kind == frames.PROTECTED_DESTINATION and frames.protect(state, child) ~= 1ULL)
-                or (kind == frames.PROTECTED_PACK_DESTINATION and frames.protectpack(state, child) ~= 1ULL)
-                or (kind == frames.TYPED_DESTINATION and frames.typedresult(state, child) ~= 1ULL)
-                or (kind == frames.MODULE_DESTINATION and frames.moduleresult(state, child) ~= 1ULL)
-                or (kind == frames.PACK_DESTINATION and frames.packResults(state, child) ~= 1ULL)
+                framedestinations.wantResults(state, child, wordAt(image, SAVED_RESULT_COUNT)) ~= 1ULL
+                or (kind == frames.PROTECTED_DESTINATION and framedestinations.protect(state, child) ~= 1ULL)
+                or (kind == frames.PROTECTED_PACK_DESTINATION and framedestinations.protectpack(state, child) ~= 1ULL)
+                or (kind == frames.TYPED_DESTINATION and framedestinations.typedresult(state, child) ~= 1ULL)
+                or (kind == frames.MODULE_DESTINATION and framedestinations.moduleresult(state, child) ~= 1ULL)
+                or (kind == frames.PACK_DESTINATION and framedestinations.packResults(state, child) ~= 1ULL)
                 or frames.publish(state, parent, child, parentResume) ~= 1ULL
             )
         then
@@ -2243,7 +2244,7 @@ end
 
 -- Retires a finished thread's frames and gives its pages back.
 local function retire(ctx: voidptr, thread: uint64, t: voidptr): uint64
-    if frames.endthread(
+    if framedestinations.endthread(
         intrinsics.offset(t, intrinsics.fieldOffset<Thread>("state")),
         intrinsics.offset(t, intrinsics.fieldOffset<Thread>("mark"))
     ) ~= 1ULL then
@@ -2495,7 +2496,7 @@ export function close(ctx: voidptr, frame: voidptr, pc: voidptr, value: uint64, 
         end
         if suspended then
             intrinsics.store64(body, intrinsics.fieldOffset<Thread>("inner"), 0ULL)
-            if frames.endthread(
+            if framedestinations.endthread(
                 threadstate,
                 intrinsics.offset(body, intrinsics.fieldOffset<Thread>("mark"))
             ) ~= 1ULL then

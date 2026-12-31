@@ -1,0 +1,287 @@
+import nupp.runtime.vm.values
+import nupp.runtime.core.arena
+import nupp.runtime.core.frames
+import nupp.runtime.vm.intrinsics
+
+-- What a frame of nupp.runtime.core.frames answers to, and the frames that begin and
+-- end outside a call: how many results a prepared child's caller wants, the bottom
+-- frame of a coroutine, the destination a prepared child's results go to, and the
+-- unwinding of an error to the nearest protected frame. Every pointer argument
+-- borrows mapped storage as that module's do.
+
+-- How many results a prepared child's caller wants; one unless set.
+export function wantResults(state: voidptr, child: voidptr, count: uint64): uint64
+    if frames.prepared(state, child) == 0ULL then
+        return 0ULL
+    end
+    local parent = intrinsics.loadPointer(child, intrinsics.fieldOffset<frames.Frame>("previous"))
+    if count == 0ULL
+        or count > frames.MAX_RESULTS
+        or intrinsics.load64(
+            child,
+            intrinsics.fieldOffset<frames.Frame>("resultSlot")
+        ) + count > intrinsics.load64(parent, intrinsics.fieldOffset<frames.Frame>("valueCount"))
+    then
+        return 0ULL
+    end
+    intrinsics.store64(child, intrinsics.fieldOffset<frames.Frame>("resultCount"), count)
+
+    return 1ULL
+end
+
+-- The bottom frame of a coroutine's empty `state`, reserved under `mark`,
+-- which the thread keeps outside the segment: it calls `closure` and answers
+-- to `owner`, the thread. Its parameters are nil until the caller fills
+-- them. Answers the frame, active, or 0 on refusal.
+export function beginthread(
+    state: voidptr,
+    mark: voidptr,
+    info: voidptr,
+    plan: voidptr,
+    closure: uint64,
+    owner: uint64
+): uint64
+    if frames.validStorage(state) == 0ULL
+        or frames.describe(info, plan, 0ULL) == 0ULL
+        or frames.stableMetadata(state, info, plan) == 0ULL
+        or intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("active")) ~= 0ULL
+        or intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("depth")) ~= 0ULL
+        or intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("limit")) == 0ULL
+    then
+        return 0ULL
+    end
+    local segment = intrinsics.loadPointer(state, intrinsics.fieldOffset<frames.State>("segment"))
+    local bytes = intrinsics.load64(plan, intrinsics.fieldOffset<frames.WindowPlan>("bytes"))
+    if arena.reserve(segment, bytes, 16ULL, mark) == 0ULL then
+        return 0ULL
+    end
+    local payload = frames.initializeFrame(intrinsics.pointer(0ULL), info, plan, mark, closure, 0ULL)
+    local frame = intrinsics.pointer(payload)
+    intrinsics.store64(frame, intrinsics.fieldOffset<frames.Frame>("resultKind"), frames.THREAD_DESTINATION)
+    intrinsics.store64(frame, intrinsics.fieldOffset<frames.Frame>("resultOwner"), owner)
+    intrinsics.store64(frame, intrinsics.fieldOffset<frames.Frame>("dataMark"), frames.dataMark(state))
+    intrinsics.store64(
+        frame,
+        intrinsics.fieldOffset<frames.Frame>("liveValues"),
+        intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("valueCount"))
+    )
+    intrinsics.store64(frame, intrinsics.fieldOffset<frames.Frame>("phase"), frames.ACTIVE)
+    intrinsics.store64(state, intrinsics.fieldOffset<frames.State>("lastResultCount"), 0ULL)
+    intrinsics.store64(state, intrinsics.fieldOffset<frames.State>("depth"), 1ULL)
+    intrinsics.store64(state, intrinsics.fieldOffset<frames.State>("active"), payload)
+
+    return payload
+end
+
+-- Retires a coroutine's frames, deepest first, its bottom frame last: the
+-- thread is done, by returning or by an error nothing in it caught.
+-- Answers 1, or 0 when the frames are not as expected.
+export function endthread(state: voidptr, mark: voidptr): uint64
+    if frames.validState(state) == 0ULL then
+        return 0ULL
+    end
+    local active = intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("active"))
+    local child = intrinsics.load64(intrinsics.pointer(active), intrinsics.fieldOffset<frames.Frame>("child"))
+    if child ~= 0ULL
+        and intrinsics.load64(
+            intrinsics.pointer(child),
+            intrinsics.fieldOffset<frames.Frame>("phase")
+        ) == frames.PREPARED
+    then
+        if frames.abortPrepared(state, intrinsics.pointer(active), intrinsics.pointer(child)) ~= 1ULL then
+            return 0ULL
+        end
+    end
+    while intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("depth")) > 1ULL do
+        if frames.abortActive(
+            state,
+            intrinsics.pointer(intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("active")))
+        ) ~= 1ULL then
+            return 0ULL
+        end
+    end
+    local bottom = intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("active"))
+    if intrinsics.load64(
+        intrinsics.pointer(bottom),
+        intrinsics.fieldOffset<frames.Frame>("resultKind")
+    ) ~= frames.THREAD_DESTINATION
+        or intrinsics.load64(
+            intrinsics.pointer(bottom),
+            intrinsics.fieldOffset<frames.Frame>("frameMark")
+        ) ~= intrinsics.address(mark)
+    then
+        return 0ULL
+    end
+    local segment = intrinsics.loadPointer(state, intrinsics.fieldOffset<frames.State>("segment"))
+    local data = intrinsics.load64(intrinsics.pointer(bottom), intrinsics.fieldOffset<frames.Frame>("dataMark"))
+    if arena.release(segment, mark) == 0ULL then
+        return 0ULL
+    end
+    local _ = frames.restoreData(state, data)
+    intrinsics.store64(state, intrinsics.fieldOffset<frames.State>("depth"), 0ULL)
+    intrinsics.store64(state, intrinsics.fieldOffset<frames.State>("active"), 0ULL)
+
+    return 1ULL
+end
+
+-- Marks a prepared child as a protected call's (pcall).
+-- Marks a prepared child as a comparison metamethod's (frames.TRUTH_DESTINATION).
+export function truth(state: voidptr, child: voidptr): uint64
+    if frames.prepared(state, child) == 0ULL then
+        return 0ULL
+    end
+    intrinsics.store64(child, intrinsics.fieldOffset<frames.Frame>("resultKind"), frames.TRUTH_DESTINATION)
+
+    return 1ULL
+end
+
+-- Marks a prepared child as a required module's chunk.
+export function moduleresult(state: voidptr, child: voidptr): uint64
+    if frames.prepared(state, child) == 0ULL then
+        return 0ULL
+    end
+    intrinsics.store64(child, intrinsics.fieldOffset<frames.Frame>("resultKind"), frames.MODULE_DESTINATION)
+
+    return 1ULL
+end
+
+-- Marks a prepared child as a metamethod a library call waits on.
+export function libraryresult(state: voidptr, child: voidptr): uint64
+    if frames.prepared(state, child) == 0ULL then
+        return 0ULL
+    end
+    intrinsics.store64(child, intrinsics.fieldOffset<frames.Frame>("resultKind"), frames.LIBRARY_DESTINATION)
+
+    return 1ULL
+end
+
+-- Marks a prepared child as the __tostring an error's report waits on.
+export function reportresult(state: voidptr, child: voidptr): uint64
+    if frames.prepared(state, child) == 0ULL then
+        return 0ULL
+    end
+    intrinsics.store64(child, intrinsics.fieldOffset<frames.Frame>("resultKind"), frames.REPORT_DESTINATION)
+
+    return 1ULL
+end
+
+-- Marks a prepared child as an xpcall message handler's.
+export function handlerresult(state: voidptr, child: voidptr): uint64
+    if frames.prepared(state, child) == 0ULL then
+        return 0ULL
+    end
+    intrinsics.store64(child, intrinsics.fieldOffset<frames.Frame>("resultKind"), frames.HANDLER_DESTINATION)
+
+    return 1ULL
+end
+
+-- Marks a prepared child as one whose caller takes all its results as a pack.
+export function packResults(state: voidptr, child: voidptr): uint64
+    if frames.prepared(state, child) == 0ULL then
+        return 0ULL
+    end
+    intrinsics.store64(child, intrinsics.fieldOffset<frames.Frame>("resultKind"), frames.PACK_DESTINATION)
+
+    return 1ULL
+end
+
+-- Marks a prepared child as a typed call's, as its checkpoint kept it.
+export function typedresult(state: voidptr, child: voidptr): uint64
+    if frames.prepared(state, child) == 0ULL then
+        return 0ULL
+    end
+    intrinsics.store64(child, intrinsics.fieldOffset<frames.Frame>("resultKind"), frames.TYPED_DESTINATION)
+
+    return 1ULL
+end
+
+export function protect(state: voidptr, child: voidptr): uint64
+    if frames.prepared(state, child) == 0ULL then
+        return 0ULL
+    end
+    intrinsics.store64(child, intrinsics.fieldOffset<frames.Frame>("resultKind"), frames.PROTECTED_DESTINATION)
+
+    return 1ULL
+end
+
+export function protectpack(state: voidptr, child: voidptr): uint64
+    if frames.prepared(state, child) == 0ULL then
+        return 0ULL
+    end
+    intrinsics.store64(child, intrinsics.fieldOffset<frames.Frame>("resultKind"), frames.PROTECTED_PACK_DESTINATION)
+
+    return 1ULL
+end
+
+-- Unwinds an error to the nearest protected frame: every frame above it is
+-- retired (an unpublished child of the active frame first), then the
+-- protected frame itself, and its caller gets false and `value` in the
+-- slots it wanted, nil-filled. Answers the caller now active, or 0 when no
+-- protected frame is on the stack or the frames are not as expected; then
+-- nothing has been retired.
+export function recover(state: voidptr, value: uint64): uint64
+    if frames.validState(state) == 0ULL then
+        return 0ULL
+    end
+    local active = intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("active"))
+    local protected: uint64 = 0ULL
+    local at = active
+    while at ~= 0ULL and protected == 0ULL do
+        if frames.isprotected(intrinsics.pointer(at)) then
+            protected = at
+        else
+            at = intrinsics.load64(intrinsics.pointer(at), intrinsics.fieldOffset<frames.Frame>("previous"))
+        end
+    end
+    if protected == 0ULL then
+        return 0ULL
+    end
+    local child = intrinsics.load64(intrinsics.pointer(active), intrinsics.fieldOffset<frames.Frame>("child"))
+    if child ~= 0ULL
+        and intrinsics.load64(
+            intrinsics.pointer(child),
+            intrinsics.fieldOffset<frames.Frame>("phase")
+        ) == frames.PREPARED
+    then
+        if frames.abortPrepared(state, intrinsics.pointer(active), intrinsics.pointer(child)) ~= 1ULL then
+            return 0ULL
+        end
+    end
+    while intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("active")) ~= protected do
+        if frames.abortActive(
+            state,
+            intrinsics.pointer(intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("active")))
+        ) ~= 1ULL then
+            return 0ULL
+        end
+    end
+    local frame = intrinsics.pointer(protected)
+    local parent = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("previous"))
+    local slot = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("resultSlot"))
+    local wanted = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("resultCount"))
+    local packed = intrinsics.load64(
+        frame,
+        intrinsics.fieldOffset<frames.Frame>("resultKind")
+    ) == frames.PROTECTED_PACK_DESTINATION
+    if frames.abortActive(state, frame) ~= 1ULL then
+        return 0ULL
+    end
+    local slots = intrinsics.loadPointer(intrinsics.pointer(parent), intrinsics.fieldOffset<frames.Frame>("values"))
+    if packed then
+        intrinsics.store64(slots, intrinsics.index(slot * 8ULL), value)
+    else
+        intrinsics.store64(slots, intrinsics.index(slot * 8ULL), values.FALSE)
+        local i: uint64 = 1ULL
+        while i < wanted do
+            local result = values.NIL
+            if i == 1ULL then
+                result = value
+            end
+            intrinsics.store64(slots, intrinsics.index((slot + i) * 8ULL), result)
+            i = i + 1ULL
+        end
+    end
+    intrinsics.store64(state, intrinsics.fieldOffset<frames.State>("lastResultCount"), 2ULL)
+
+    return parent
+end

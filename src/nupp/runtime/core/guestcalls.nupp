@@ -6,6 +6,7 @@ is the frame that is active.
 import nupp.runtime.vm.values
 import nupp.runtime.core.context
 import nupp.runtime.core.frames
+import nupp.runtime.core.framedestinations
 import nupp.runtime.core.guesterrors
 import nupp.runtime.core.guestindex
 import nupp.runtime.core.guestmeta
@@ -210,16 +211,16 @@ export function enter(ctx: voidptr, frame: voidptr, pc: voidptr, base: uint64, c
         return guestindex.FAILED
     end
     local entered = intrinsics.pointer(child)
-    if wanted > 1ULL and frames.wantResults(s, entered, wanted) ~= 1ULL then
+    if wanted > 1ULL and framedestinations.wantResults(s, entered, wanted) ~= 1ULL then
         return broken(ctx)
     end
     local kept: uint64 = 1ULL
     if protected and wanted == 0ULL then
-        kept = frames.protectpack(s, entered)
+        kept = framedestinations.protectpack(s, entered)
     elseif protected then
-        kept = frames.protect(s, entered)
+        kept = framedestinations.protect(s, entered)
     elseif wanted == 0ULL then
-        kept = frames.packResults(s, entered)
+        kept = framedestinations.packResults(s, entered)
     end
     -- A prepared child is retained on failure. The closed entry always calls complete,
     -- which aborts preparation before deepest-first unwind.

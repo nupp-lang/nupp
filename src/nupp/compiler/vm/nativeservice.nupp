@@ -3801,6 +3801,7 @@ local provedPaths = {
     {"nupp.runtime.core.frameroots", "src/nupp/runtime/core/frameroots.nupp"},
     {"nupp.runtime.core.datamarks", "src/nupp/runtime/core/datamarks.nupp"},
     {"nupp.runtime.core.frames", "src/nupp/runtime/core/frames.nupp"},
+    {"nupp.runtime.core.framedestinations", "src/nupp/runtime/core/framedestinations.nupp"},
     {"nupp.runtime.core.arena", "src/nupp/runtime/core/arena.nupp"}
 }
 -- The rest of the closure: the host, string and storage modules the ones
@@ -4042,6 +4043,7 @@ local function buildX64Startup(systemV: boolean): any
         "nupp.runtime.core.librarylayouts",
         "nupp.runtime.core.datamarks",
         "nupp.runtime.core.frames",
+        "nupp.runtime.core.framedestinations",
         "nupp.runtime.core.arena",
         "nupp.runtime.core.guestentry",
         "nupp.runtime.core.instances",
