@@ -379,4 +379,22 @@ end
     assert.truthy(plan.left[3].reason:find("another scope", 1, true), plan.left[3].reason)
 end
 
+function M.aMarkedSignatureInTheBlockStaysWithItsFunction(): nil
+    -- The mark is the field's: the function outside the block has no way to say it.
+    local source = [[
+local record File
+    n: integer
+    close: @nosuspend function(takes self: File): nil
+end
+
+function File.close(takes self: File): nil
+end
+]]
+    local text, plan = moved(source)
+    assert.eq(text, source)
+    assert.eq(#plan.left, 1)
+    assert.eq(plan.left[1].name, "File.close")
+    assert.truthy(plan.left[1].reason:find("mark", 1, true), plan.left[1].reason)
+end
+
 return M
