@@ -269,7 +269,10 @@ new pinned compiler.
 - **Loads made for their effect, or only when wanted.** `runtime/provider/corereflection.nupp`
   loads three compiler modules inside functions because a runtime image may not carry
   them. `luaio`, `luaos`, `luacoroutine`, `objecthash` and `guestscope` are loaded
-  only to run. Each needs the internal loader the retire phase names, not an import.
+  only to run. `digest/digest.nupp` and `digest/mac.nupp` load
+  `nupp.digest.internal.context` inside the functions that use it, so that loading
+  `digest` does not load an algorithm family. Each needs the internal loader the
+  retire phase names, not an import.
 - **Lua files.** `nupp/array/internal/storage.lua` and `nupp/serde/internal/identity.lua`
   are reached by `require`; the checker follows a folder path only to a Nupp module.
   They go with `imports-lua-files`.
