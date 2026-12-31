@@ -11,21 +11,20 @@ What is added goes in as pieces of text with no line break before the source's
 own last line. Lines keep their numbers, and a place is moved back over the
 pieces before it is reported.
 ]]
-import nupp.compiler.bundled
-import nupp.compiler.vm.corechunk
-import nupp.compiler.syntax.cst
-import nupp.compiler.hash
-import nupp.compiler.types.members
-import nupp.compiler.syntax.parser
-import nupp.compiler.vm.recordcallables
-import nupp.compiler.types.relations
-import nupp.compiler.vm.unitcontracts
-import nupp.compiler.diagnostic
-import nupp.compiler
-import nupp.internal.metatable
-import nupp.runtime.provider.corereflection
 
-local type Diagnostic = diagnostic.Diagnostic
+local bundled = require("nupp.compiler.bundled")
+local corechunk = require("nupp.compiler.vm.corechunk")
+local contracts = require("nupp.compiler.vm.unitcontracts")
+local cst = require("nupp.compiler.syntax.cst")
+local diagnosticMod = require("nupp.compiler.diagnostic")
+local hash = require("nupp.compiler.hash")
+local members = require("nupp.compiler.types.members")
+local parser = require("nupp.compiler.syntax.parser")
+local recordcallables = require("nupp.compiler.vm.recordcallables")
+local relations = require("nupp.compiler.types.relations")
+local T = require("nupp.compiler.types")
+
+local type Diagnostic = diagnosticMod.Diagnostic
 
 -- The module a source with no module statement is compiled as.
 const MODULE = "nupp.unit"
@@ -86,19 +85,19 @@ local type Origin = {
 }
 
 -- `span` in the source, and whether all of it was put there.
-local function moved(origin: Origin, span: diagnostic.Span): (diagnostic.Span, boolean)
+local function moved(origin: Origin, span: diagnosticMod.Span): (diagnosticMod.Span, boolean)
     if span.file ~= origin.checked then
         return span, false
     end
     if span.offset < 1 then
-        return diagnostic.Span(file = origin.named, offset = 0, length = 0), false
+        return diagnosticMod.Span(file = origin.named, offset = 0, length = 0), false
     end
     local spliced = origin.spliced
     local first, startAdded = original(spliced, span.offset)
     local last, endAdded = original(spliced, span.offset + math.max(span.length - 1, 0))
     local length: integer = span.length > 0 and math.max(last - first + 1, 0) or 0
 
-    return diagnostic.Span(file = origin.named, offset = first, length = length), startAdded and endAdded
+    return diagnosticMod.Span(file = origin.named, offset = first, length = length), startAdded and endAdded
 end
 
 -- `found` in terms of the source, or nil for a remark about nothing but what was
@@ -108,28 +107,28 @@ local function restored(found: Diagnostic, origin: Origin): Diagnostic?
     if added and found.severity ~= "error" then
         return nil
     end
-    local related: {diagnostic.Related} = {}
+    local related: {diagnosticMod.Related} = {}
     for _, item in ipairs(found.related or {}) do
         local place, invented = moved(origin, item.span)
         if not invented then
-            related[#related + 1] = diagnostic.Related(span = place, message = item.message)
+            related[#related + 1] = diagnosticMod.Related(span = place, message = item.message)
         end
     end
-    local fixes: {diagnostic.Fix} = {}
+    local fixes: {diagnosticMod.Fix} = {}
     for _, fix in ipairs(found.fixes or {}) do
-        local edits: {diagnostic.Edit} = {}
+        local edits: {diagnosticMod.Edit} = {}
         local whole = true
         for _, edit in ipairs(fix.edits) do
             local place, invented = moved(origin, edit.span)
             whole = whole and not invented
-            edits[#edits + 1] = diagnostic.Edit(span = place, newText = edit.newText)
+            edits[#edits + 1] = diagnosticMod.Edit(span = place, newText = edit.newText)
         end
         if whole then
-            fixes[#fixes + 1] = diagnostic.Fix(title = fix.title, edits = edits)
+            fixes[#fixes + 1] = diagnosticMod.Fix(title = fix.title, edits = edits)
         end
     end
 
-    return diagnostic.Diagnostic(
+    return diagnosticMod.Diagnostic(
         severity = found.severity,
         code = found.code,
         message = found.message,
@@ -224,9 +223,9 @@ end
 
 -- What the program keeps of the record a value is an instance of.
 local function shapeOf(value: any): any
-    local class: any = metatable.get(value)
+    local class: any = require("nupp.internal.metatable").get(value)
 
-    return class ~= nil and corereflection.snapshotShapes()[class] or nil
+    return class ~= nil and require("nupp.runtime.provider.corereflection").snapshotShapes()[class] or nil
 end
 
 const INTEGERS: {
@@ -278,11 +277,11 @@ end
 --- A function's signature is not looked at, since a value does not show it.
 export function mismatch(value: any, expected: any, where: string, seen: Seen?): string?
     local visited: Seen = seen or {types = {}, order = {}}
-    local t: any = compiler.types.unwrapOwnership(expected)
+    local t: any = T.unwrapOwnership(expected)
     local tag = t.tag
 
     local function wrong(): string
-        return ("%s must be %s, but it is %s"):format(where, compiler.types.tostring(t), described(value))
+        return ("%s must be %s, but it is %s"):format(where, T.tostring(t), described(value))
     end
 
     if tag == "any" or tag == "unknown" then
@@ -358,7 +357,7 @@ export function mismatch(value: any, expected: any, where: string, seen: Seen?):
         end
     else
         if tag == "nominal" and t.declKind == "record" then
-            local shape, key = shapeOf(value), compiler.types.snapshotKey(t)
+            local shape, key = shapeOf(value), T.snapshotKey(t)
             if shape ~= nil and shape.key ~= nil and key ~= nil and shape.key ~= key then
                 return wrong()
             elseif shape ~= nil and shape.key ~= nil and shape.key == key and #(t.typeArgs or {}) == 0 then
@@ -406,14 +405,14 @@ export function compile(source: Source): Compiled
     local filename = path:sub(-#SUFFIX) == SUFFIX and path or path .. SUFFIX
 
     local function refused(code: string, message: string, help: string?): Compiled
-        return failed({diagnostic.about(path, code, message, {help = help})})
+        return failed({diagnosticMod.about(path, code, message, {help = help})})
     end
 
     local env = corechunk.unitEnvironment()
     env.unitNominals = env.unitNominals or {}
-    local result: any = compiler.types.unknown
+    local result: any = T.unknown
     if source.result ~= nil then
-        local t, problem = unitcontracts.read(source.result, env)
+        local t, problem = contracts.read(source.result, env)
         if t == nil then
             return refused("NUPP6002", "the result type cannot be read: " .. tostring(problem))
         end
@@ -421,7 +420,7 @@ export function compile(source: Source): Compiled
     end
     local importType: any = nil
     if source.imports ~= nil then
-        local t, problem = unitcontracts.read(source.imports, env)
+        local t, problem = contracts.read(source.imports, env)
         if t == nil then
             return refused("NUPP6002", "the import types cannot be read: " .. tostring(problem))
         end
@@ -500,16 +499,16 @@ export function compile(source: Source): Compiled
         end
     end
     if not fatal and not bound and source.result ~= nil then
-        local fits, why = relations.isA(value or compiler.types.nil_, result)
+        local fits, why = relations.isA(value or T.nil_, result)
         if not fits then
             local place = statement and cst.firstToken(statement)
             local message = (
                 "this gives %s, not the %s asked for"
-            ):format(value and compiler.types.tostring(value) or "no value", compiler.types.tostring(result))
+            ):format(value and T.tostring(value) or "no value", T.tostring(result))
             fatal = true
             diagnostics[
                 #diagnostics + 1
-            ] = diagnostic.at(path, place and place.offset or 1, place and #place.text or 0, "NUPP6003", message, {
+            ] = diagnosticMod.at(path, place and place.offset or 1, place and #place.text or 0, "NUPP6003", message, {
                 help = why
             })
         end
@@ -529,7 +528,7 @@ export function compile(source: Source): Compiled
         factoryAt = factory and splices[1].at + #opening - #factory
     })
     if chunk == nil then
-        diagnostics[#diagnostics + 1] = diagnostic.about(path, "NUPP6004", tostring(problem))
+        diagnostics[#diagnostics + 1] = diagnosticMod.about(path, "NUPP6004", tostring(problem))
         return failed(diagnostics)
     end
     local builtins: {string} = {}

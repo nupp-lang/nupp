@@ -11,15 +11,11 @@ The root and every operation are derived command records in one tree. An option
 is therefore unknown to operations that do not take it, rather than known
 everywhere and rejected afterwards.
 ]]
-import nupp.compiler.packagemanifest
-import serde.json
-import nupp.compiler.fs
-import nupp.tools.lsp
-import nupp.tools.search.report
-import io.cli
-import nupp.compiler.syntax.lexer
-import nupp.tools.cli.error
-import nupp.tools.build.manifest
+
+local packagemanifest = require("nupp.compiler.packagemanifest")
+local json = require("serde.json")
+local fs = require("nupp.compiler.fs")
+local cliModule = require("io.cli")
 
 local type CodeActionContext = {
     diagnostics: {any},
@@ -94,10 +90,11 @@ end
 
 -- One conversion for the server and the command line, so a URI means the same path
 -- to both. The module carries no lexer, which keeps this one loading without it.
-local pathToUri, utf8Char = lsp.text.pathToUri, lsp.text.utf8Char
+local text = require("nupp.tools.lsp.text")
+local pathToUri, utf8Char = text.pathToUri, text.utf8Char
 
 local function uriToPath(uri)
-    local path = lsp.text.uriToPath(uri)
+    local path = text.uriToPath(uri)
     -- A UNC share keeps the double slash normalizing would fold into one.
     local share = path:match("^//[^/]") and "/" or ""
 
@@ -389,7 +386,7 @@ end
 local function newClient(root)
     local emitted = {}
     local sources = {}
-    local session = lsp.newSession(root, function(message)
+    local session = require("nupp.tools.lsp").newSession(root, function(message)
         emitted[#emitted + 1] = message
     end)
     local nextId = 0
@@ -706,10 +703,11 @@ local function runSymbolReferences(client, opts): (any, any)
     if requestErr then
         return nil, usage(requestErr)
     end
+    local report = require("nupp.tools.search.report")
     if opts.format == "json" then
         reportMod.write(found)
     elseif not found.ok then
-        io.stderr:write(error.message(report.missing(found)) .. "\n")
+        io.stderr:write(require("nupp.tools.cli.error").message(report.missing(found)) .. "\n")
     else
         report.writeText(found, {}, function(text: string): nil
             io.write(text)
@@ -943,7 +941,8 @@ local function runRename(client, opts)
     local newName = opts.positional[4]
     -- Decidable from the argument alone, so a usage error rather than a refusal from
     -- the server.
-    if not newName:match("^[A-Za-z_][A-Za-z0-9_]*$") or lexer.KEYWORDS[newName] then
+    local keywords = require("nupp.compiler.syntax.lexer").KEYWORDS
+    if not newName:match("^[A-Za-z_][A-Za-z0-9_]*$") or keywords[newName] then
         return nil, usage(("NEW_NAME must be an identifier that is not a keyword, not %q"):format(newName))
     end
     local targetOpts = {positional = {opts.positional[1], opts.positional[2], opts.positional[3]}, root = opts.root}
@@ -1164,7 +1163,7 @@ local function typedOperation(name: string, self: any, positional: {string}): in
         if opts.format == "json" then
             return reportMod.failure(OPERATION_SCHEMAS[name], {reportMod.runDiagnostic(code, message, nil, file)})
         end
-        io.stderr:write(error.message(message) .. "\n")
+        io.stderr:write(require("nupp.tools.cli.error").message(message) .. "\n")
 
         return 1
     end
@@ -1174,7 +1173,7 @@ local function typedOperation(name: string, self: any, positional: {string}): in
     -- project had none.
     local manifestPath = packagemanifest.located(opts.root)
     if manifestPath ~= nil then
-        local loaded, loadErr = manifest.load(opts.root)
+        local loaded, loadErr = require("nupp.tools.build.manifest").load(opts.root)
         if not loaded then
             return fail(
                 {code = reportMod.MANIFEST, message = tostring(loadErr), file = manifestPath},
@@ -1189,7 +1188,7 @@ local function typedOperation(name: string, self: any, positional: {string}): in
     local run = assert(OPERATIONS[name])
     local ok, runErr = run(client, opts)
     if not ok and type(runErr) == "table" and runErr.usage then
-        return error.forCommand("lsp " .. name)(runErr.usage)
+        return require("nupp.tools.cli.error").forCommand("lsp " .. name)(runErr.usage)
     elseif not ok then
         return fail(runErr, reportMod.TOOL_FAILED)
     end
@@ -1221,7 +1220,7 @@ end
 ---     nupp lsp references --include-declaration src/main.nupp 12 8
 ---     nupp lsp artifact --kind bytecode src/main.nupp
 @cli(name = "lsp", group = true)
-@derive(cli.command)
+@derive(cliModule.command)
 local record Lsp
 end
 
@@ -1232,14 +1231,14 @@ end
 ---     nupp lsp serve
 ---     nupp lsp serve ./examples/greeter
 @cli("serve")
-@derive(cli.command)
+@derive(cliModule.command)
 local record Serve
     --- Project root.
     @cli(positional = "ROOT")
     root: string?
 
     function run(self): integer
-        return lsp.run(self.root or ".")
+        return require("nupp.tools.lsp").run(self.root or ".")
     end
 end
 
@@ -1250,7 +1249,7 @@ end
 ---     nupp lsp inspect src/main.nupp 12 8
 ---     nupp lsp inspect --json src/main.nupp 12 8
 @cli("inspect")
-@derive(cli.command)
+@derive(cliModule.command)
 local record Inspect
     --- Project root.
     @cli(value = "DIR")
@@ -1287,7 +1286,7 @@ end
 ---     nupp lsp definition src/main.nupp 12 8
 ---     nupp lsp definition --json src/main.nupp 12 8
 @cli("definition")
-@derive(cli.command)
+@derive(cliModule.command)
 local record Definition
     --- Project root.
     @cli(value = "DIR")
@@ -1327,7 +1326,7 @@ end
 ---     nupp lsp references --symbol File.close
 ---     nupp lsp references --include-declaration src/main.nupp 12 8
 @cli("references")
-@derive(cli.command)
+@derive(cliModule.command)
 local record References
     --- Project root.
     @cli(value = "DIR")
@@ -1379,7 +1378,7 @@ end
 ---     nupp lsp symbols --file src/main.nupp parse
 ---     nupp lsp symbols --json
 @cli("symbols")
-@derive(cli.command)
+@derive(cliModule.command)
 local record Symbols
     --- Project root.
     @cli(value = "DIR")
@@ -1412,7 +1411,7 @@ end
 ---     nupp lsp rename src/main.nupp 12 8 newName
 ---     nupp lsp rename --write src/main.nupp 12 8 newName
 @cli("rename")
-@derive(cli.command)
+@derive(cliModule.command)
 local record Rename
     --- Project root.
     @cli(value = "DIR")
@@ -1457,7 +1456,7 @@ end
 ---     nupp lsp actions src/main.nupp 12 8
 ---     nupp lsp actions --only quickfix src/main.nupp 12 8
 @cli("actions")
-@derive(cli.command)
+@derive(cliModule.command)
 local record Actions
     --- Project root.
     @cli(value = "DIR")
@@ -1498,7 +1497,7 @@ end
 ---     nupp lsp artifacts src/main.nupp 12 8
 ---     nupp lsp artifacts --json src/main.nupp 12 8
 @cli("artifacts")
-@derive(cli.command)
+@derive(cliModule.command)
 local record Artifacts
     --- Project root.
     @cli(value = "DIR")
@@ -1535,7 +1534,7 @@ end
 ---     nupp lsp artifact --kind bytecode src/main.nupp
 ---     nupp lsp artifact --kind image --json src/main.nupp
 @cli("artifact")
-@derive(cli.command)
+@derive(cliModule.command)
 local record Artifact
     --- Project root.
     @cli(value = "DIR")
@@ -1561,7 +1560,7 @@ local record Artifact
     end
 end
 
-function Lsp.subcommands(): {cli.CommandType}
+function Lsp.subcommands(): {cliModule.CommandType}
     return {Serve, Inspect, Definition, References, Symbols, Rename, Actions, Artifacts, Artifact,}
 end
 
@@ -1574,7 +1573,7 @@ function Definition.reportSchema(): any
 end
 
 function References.reportSchema(): any
-    return {oneOf = {OPERATION_SCHEMAS.references, report.SCHEMA}}
+    return {oneOf = {OPERATION_SCHEMAS.references, require("nupp.tools.search.report").SCHEMA}}
 end
 
 function Symbols.reportSchema(): any

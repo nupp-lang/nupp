@@ -5,32 +5,26 @@ A binary is a core program: a launcher beside the bundle its entry and the
 resources it carries compile to, the core runtime that runs the bundle, and
 the libraries the program binds (`coreBinary`).
 ]]
-import nupp.compiler.hash
-import nupp.compiler.process
-import nupp.compiler.fs
-import nupp.compiler.bundled
-import nupp.compiler.project.builtins
-import nupp.tools.build.deps
-import nupp.compiler.coverage
-import nupp.tools.build.workspaceinterfaces
-import nupp.compiler.gpu.kernels
-import nupp.tools.build
-import nupp.compiler.vm.coregraphschema
-import nupp.core.builtinclosure
-import nupp.tools.build.platform
-import nupp.compiler.bundledlist
-import nupp.compiler.project
-import nupp.core.guestbuild
-import nupp.compiler.project.incremental
-import nupp.core.guestprogramproducer
-import nupp.tools.build.cache.{ModuleRecord}
-import nupp.tools.build.manifest.{Config, Resource, Target}
+
+const {type ModuleRecord as ModuleRecord2} = require("nupp.tools.build.cache")
+const {type Resource} = require("nupp.tools.build.manifest")
+
+local hash = require("nupp.compiler.hash")
+local process = require("nupp.compiler.process")
+local fs = require("nupp.compiler.fs")
+local bundled = require("nupp.compiler.bundled")
+local builtins = require("nupp.compiler.project.builtins")
+local deps = require("nupp.tools.build.deps")
+local modulesMod = require("nupp.tools.build.modules")
+local coreSchema = require("nupp.compiler.vm.coregraphschema")
+local coverage = require("nupp.compiler.coverage")
+local workspaceinterfaces = require("nupp.tools.build.workspaceinterfaces")
 
 local normalize, join = fs.normalize, fs.join
 local dirname, basename = fs.dirname, fs.basename
 local readFile = fs.readFile
 local expandGlob = deps.expandGlob
-local resourceOutput = build.modules.resourceOutput
+local resourceOutput = modulesMod.resourceOutput
 
 -- Payload assembly deliberately uses a runtime format string. The arguments are
 -- compiler metadata rather than a user-facing typed format, so routing these
@@ -43,6 +37,9 @@ end
 --- compatibility remains `PAYLOAD_VERSION`; target C layout has its own ABI.
 
 -- Named by module path rather than required: nothing of these is wanted at run time.
+const {type Config} = require("nupp.tools.build.manifest")
+const {type Target} = require("nupp.tools.build.manifest")
+const {type ModuleRecord} = require("nupp.tools.build.cache")
 
 --- The Lua module name a target's entry compiles to, and where its `.lua` lands.
 local function entryModule(root: string, outDir: string, target: Target): string, string
@@ -140,7 +137,7 @@ export function binaryOutput(
     outDirOverridden: boolean?
 ): string
     if selectedPlatform then
-        local suffix = platform.executableSuffix(selectedPlatform)
+        local suffix = require("nupp.tools.build.platform").executableSuffix(selectedPlatform)
         if outDirOverridden then
             return join(root, join(outDir, join(name, join(selectedPlatform, name .. suffix))))
         end
@@ -148,7 +145,7 @@ export function binaryOutput(
         return join(root, configured or join(outDir, join(name, join(selectedPlatform, name .. suffix))))
     end
 
-    local hostSuffix = platform.hostExecutableSuffix()
+    local hostSuffix = require("nupp.tools.build.platform").hostExecutableSuffix()
 
     -- A build for this machine gets this machine's suffix. Only the explicitly
     -- selected platform above used to, so building a binary on Windows wrote
@@ -448,8 +445,8 @@ local function addDeclarations(resources: {{
     name: string,
     text: string
 }}): nil
-    local paths = bundledlist.list("/prelude")
-    for _, path in ipairs(project.carried.files()) do
+    local paths = require("nupp.compiler.bundledlist").list("/prelude")
+    for _, path in ipairs(require("nupp.compiler.project.carried").files()) do
         paths[#paths + 1] = path
     end
     for _, path in ipairs(paths) do
@@ -472,7 +469,7 @@ local function embed(root: string, outDir: string, carried: {{
     local fields = {"return {\n"}
     for _, resource in ipairs(carried) do
         local text = resource.text
-        local limit = coregraphschema.STRING_CONSTANT_BYTES
+        local limit = coreSchema.STRING_CONSTANT_BYTES
         if #text <= limit then
             fields[#fields + 1] = interpolate("[%q] = %q,\n", resource.name, text)
         else
@@ -528,12 +525,13 @@ export function coreBinary(root: string, config: Config, target: Target, outDir:
     if embedded ~= nil and embeddedSource ~= nil then
         inc.stageCarriedDocument("nupp.embedded", embedded, embeddedSource)
     end
+    local closure = require("nupp.core.builtinclosure")
     local carriedFindings: {any} = {}
 
     -- A builtin the target goes without, or its host cannot provide, that
     -- the program reaches stops the build here, before it is compiled.
     local function inspect(modules: {any}, entryModule: string): nil
-        local found, refusals = builtinclosure.inspect(modules, entryModule, {
+        local found, refusals = closure.inspect(modules, entryModule, {
             without = options and options.without or {},
             host = target.host or "native",
             target = options and options.targetName or target.name or "default",
@@ -554,7 +552,7 @@ export function coreBinary(root: string, config: Config, target: Target, outDir:
     -- the bundle too, as `@lib/FILE`, as its own modules do: a builtin's
     -- library is then staged from the bindings below, and the package names
     -- no path of the machine that built it.
-    guestbuild.packageLibraries()
+    require("nupp.core.guestbuild").packageLibraries()
     -- The rock modules the target names ride along, as a bundle's do.
     local rocks: {[string]: string} = {}
     for _, rock in ipairs(deps.rockModules(root, config, target)) do
@@ -574,7 +572,7 @@ export function coreBinary(root: string, config: Config, target: Target, outDir:
     local gpuAot = target.aot == "require"
     local guestRoot = fs.canonical(root)
     local guestPath = fs.canonical(path)
-    local guestInc = incremental.new(guestRoot, {
+    local guestInc = require("nupp.compiler.project.incremental").new(guestRoot, {
         config = inc.env.config,
         nativeCompilerServices = true,
         typeRoots = inc.env.typeRoots,
@@ -596,6 +594,7 @@ export function coreBinary(root: string, config: Config, target: Target, outDir:
     local covered: any = nil
     const recorded: {[string]: any} = options and options.modules or {}
     if gpuAot then
+        local kernels = require("nupp.compiler.gpu.kernels")
         for _, record in pairs(recorded) do
             if record.gpuKernels ~= nil and #record.gpuKernels > 0 then
                 local sourcePath = fs.canonical(join(guestRoot, record.sourcePath))
@@ -631,7 +630,7 @@ export function coreBinary(root: string, config: Config, target: Target, outDir:
 
     local function bundleProgram(): (boolean, any)
         return pcall(
-            guestprogramproducer.projectBundle,
+            require("nupp.core.guestprogramproducer").projectBundle,
             name,
             guestPath,
             guestInc,
@@ -664,7 +663,7 @@ export function coreBinary(root: string, config: Config, target: Target, outDir:
     if workspace ~= nil and workspace.producers ~= nil then
         bindings = workspaceinterfaces.bindings(bindings, workspace.producers, bytes)
     end
-    local libraries, notices = guestbuild.packagedLibraryFiles(bytes, bindings)
+    local libraries, notices = require("nupp.core.guestbuild").packagedLibraryFiles(bytes, bindings)
     local staged: {[string]: string} = {}
     for relative, source in pairs(libraries) do
         staged[relative] = source

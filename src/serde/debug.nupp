@@ -19,45 +19,48 @@ format may change. [](binding) honours the `Debug` derive's field annotations
 and a declaration's own `debug` method; any other binding renders through its
 adapter as written, so a model library's values render without a derive.
 ]]
-import types.reflect
-import nupp.io.internal.bytes
-import assert
-import nupp.serde.internal
-import nupp.serde.internal.declaration
-import nupp.serde.internal.memo
 
-local identity = internal.identity as function(borrows value: unknown): integer?
+local byteapi = require("nupp.io.internal.bytes")
+
+const assert2 = require("assert")
+
+const reflect = require("types.reflect")
+
+local core = require("nupp.serde.internal.value")
+local declarations = require("nupp.serde.internal.declaration")
+local memos = require("nupp.serde.internal.memo")
+local identity = require("nupp.serde.internal.identity") as function(borrows value: unknown): integer?
 
 local customFamily: table = {}
-local record CustomText is internal.value.Atom
+local record CustomText is core.Atom
     @readonly family: table
     @readonly text: string
-    function snapshot(borrows self: CustomText): internal.value.Atom
+    function snapshot(borrows self: CustomText): core.Atom
         return CustomText(family = customFamily, text = self.text:sub(1))
     end
 end
-local record CustomDescription<M is internal.value.Member> is internal.value.Description<M>
-    @readonly kind: internal.value.Kind = "atom"
+local record CustomDescription<M is core.Member> is core.Description<M>
+    @readonly kind: core.Kind = "atom"
     @readonly member: M
     @readonly nullable: boolean = false
     @readonly width: integer?
     @readonly signed: boolean?
     @readonly canread: boolean = false
-    @readonly children: const{internal.value.Child<M>} = {}
+    @readonly children: const{core.Child<M>} = {}
 end
-local record Custom<M is internal.value.Member> is internal.value.Adapter<unknown, M>
+local record Custom<M is core.Member> is core.Adapter<unknown, M>
     @readonly description: CustomDescription<M>
-    function describe(self, direction: internal.value.Direction): internal.value.Description<M>
-        assert(direction == "write", "a Debug view cannot decode values")
+    function describe(self, direction: core.Direction): core.Description<M>
+        assert2(direction == "write", "a Debug view cannot decode values")
         return self.description
     end
 
-    function write(self, borrows value: unknown, exclusive writer: internal.value.Writer<M>): nil
+    function write(self, borrows value: unknown, exclusive writer: core.Writer<M>): nil
         local printable = value as types.Debug
         writer:writeatom(self.description.member, CustomText(family = customFamily, text = printable:debug()))
     end
 
-    function read(self, exclusive reader: internal.value.Reader<M>): unknown
+    function read(self, exclusive reader: core.Reader<M>): unknown
         error("a Debug view cannot decode values", 2)
     end
 end
@@ -101,13 +104,13 @@ local function customDebug(info: types.reflect.Info, index: integer, seen: {[int
     return false
 end
 
-local record View is declaration.FieldView
-    function resolve<M is internal.value.Member>(
+local record View is declarations.FieldView
+    function resolve<M is core.Member>(
         self,
         info: types.reflect.Info,
         index: integer,
         member: M
-    ): internal.value.Adapter<unknown, M>?
+    ): core.Adapter<unknown, M>?
         if customDebug(info, index, {}) then
             return Custom<M>(description = CustomDescription<M>(member = member))
         end
@@ -124,13 +127,13 @@ local bindingKey: table = {}
 ---
 --- @param target the record or struct declaration
 --- @return the binding, cached on the declaration
-export function binding<T is own.Copyable>(target: Type<T>): internal.value.Binding<T>
+export function binding<T is own.Copyable>(target: Type<T>): core.Binding<T>
     local info = reflect.runtime(target)
     local prior = rawget(info, bindingKey)
     if prior ~= nil then
-        return prior as internal.value.Binding<T>
+        return prior as core.Binding<T>
     end
-    local result = declaration.binding(target, declaration.Options(view = View()))
+    local result = declarations.binding(target, declarations.Options(view = View()))
     rawset(info, bindingKey, result)
 
     return result
@@ -138,8 +141,8 @@ end
 
 local type Action = "traverse" | "skip" | "redact"
 
-local function action<M is internal.value.Member>(member: M): Action
-    local annotations: const{types.reflect.Annotation} = declaration.annotations(member) or {}
+local function action<M is core.Member>(member: M): Action
+    local annotations: const{types.reflect.Annotation} = declarations.annotations(member) or {}
     local skip, redact = false, false
     for _, annotation in ipairs(annotations) do
         if annotation.name == "debug" then
@@ -152,26 +155,23 @@ local function action<M is internal.value.Member>(member: M): Action
             end
         end
     end
-    assert(not (skip and redact), "a debug field cannot be both skipped and redacted")
+    assert2(not (skip and redact), "a debug field cannot be both skipped and redacted")
 
     return skip and "skip" or redact and "redact" or "traverse"
 end
 
-local record Plan<M is internal.value.Member>
-    @readonly description: internal.value.Description<M>
+local record Plan<M is core.Member>
+    @readonly description: core.Description<M>
     @readonly actions: {[M]: Action} = {}
     @readonly children: {[M]: Plan<M>} = {}
 end
 
-local function plan<M is internal.value.Member>(
-    description: internal.value.Description<M>,
-    seen: {[internal.value.Description<M>]: Plan<M>}
-): Plan<M>
+local function plan<M is core.Member>(description: core.Description<M>, seen: {[core.Description<M>]: Plan<M>}): Plan<M>
     local previous = seen[description]
     if previous ~= nil then
         return previous
     end
-    assert(description.kind ~= "opaque", "debug field requires an explicit binding")
+    assert2(description.kind ~= "opaque", "debug field requires an explicit binding")
     local result = Plan<M>(description = description)
     seen[description] = result
     for _, child in ipairs(description.children) do
@@ -185,17 +185,17 @@ local function plan<M is internal.value.Member>(
     return result
 end
 
-local function planFor<T, M is internal.value.Member>(adapter: internal.value.Adapter<T, M>): Plan<M>
+local function planFor<T, M is core.Member>(adapter: core.Adapter<T, M>): Plan<M>
     return plan(adapter:describe("write"), {})
 end
 
 local record Cache
-    @readonly memo: memo.Memo
+    @readonly memo: memos.Memo
     function clear(self): nil
         self.memo:clear()
     end
 
-    function resolve<T, M is internal.value.Member>(self, adapter: internal.value.Adapter<T, M>): Plan<M>
+    function resolve<T, M is core.Member>(self, adapter: core.Adapter<T, M>): Plan<M>
         local found, cached = self.memo:find(adapter, "write")
         if found then
             return cached as Plan<M>
@@ -220,20 +220,15 @@ local function compareEntries(left: MapEntry, right: MapEntry): boolean
     return left.key < right.key
 end
 
-local record Frame<M is internal.value.Member>
+local record Frame<M is core.Member>
     @readonly plan: Plan<M>
-    @readonly kind: internal.value.Kind
+    @readonly kind: core.Kind
     count: integer = 0
     entry: boolean = false
     @readonly entries: {MapEntry} = {}
 end
-local contents: function<D>(
-    adapter: internal.value.DocumentAdapter<D>,
-    borrows value: D,
-    state: State,
-    depth: integer
-): nil
-local record Output<M is internal.value.Member> is internal.value.Writer<M>
+local contents: function<D>(adapter: core.DocumentAdapter<D>, borrows value: D, state: State, depth: integer): nil
+local record Output<M is core.Member> is core.Writer<M>
     @readonly root: Plan<M>
     @readonly state: State
     @readonly depth: integer
@@ -241,7 +236,7 @@ local record Output<M is internal.value.Member> is internal.value.Writer<M>
     rootWritten: boolean = false
     closed: boolean = false
     function live(self): nil
-        assert(not self.closed, "debug writer has expired")
+        assert2(not self.closed, "debug writer has expired")
     end
 
     function add(self, value: string): nil
@@ -262,10 +257,10 @@ local record Output<M is internal.value.Member> is internal.value.Writer<M>
         self:live()
         local frame = self.frames[#self.frames]
         if frame == nil then
-            assert(not self.rootWritten, "debug root was written twice")
+            assert2(not self.rootWritten, "debug root was written twice")
             self.rootWritten = true
         elseif frame.kind == "map" then
-            assert(frame.entry, "debug map value outside entry")
+            assert2(frame.entry, "debug map value outside entry")
         else
             if frame.count > 0 then
                 self:add(", ")
@@ -304,7 +299,7 @@ local record Output<M is internal.value.Member> is internal.value.Writer<M>
         self:token(member, value and "true" or "false")
     end
 
-    function writeinteger(exclusive self, member: M, borrows value: internal.value.Integer): nil
+    function writeinteger(exclusive self, member: M, borrows value: core.Integer): nil
         self:token(member, value.decimal .. (value.width == 64 and (value.signed and "LL" or "ULL") or ""))
     end
 
@@ -328,15 +323,15 @@ local record Output<M is internal.value.Member> is internal.value.Writer<M>
         self:token(member, value)
     end
 
-    function writedecimal(exclusive self, member: M, borrows value: internal.value.Decimal): nil
+    function writedecimal(exclusive self, member: M, borrows value: core.Decimal): nil
         self:token(member, value.coefficient .. "e" .. value.exponent)
     end
 
-    function writetimestamp(exclusive self, member: M, borrows value: internal.value.Timestamp): nil
+    function writetimestamp(exclusive self, member: M, borrows value: core.Timestamp): nil
         self:token(member, "timestamp(" .. value.seconds .. ", " .. value.nanos .. ")")
     end
 
-    function writeatom<A is internal.value.Atom>(exclusive self, member: M, borrows value: A): nil
+    function writeatom<A is core.Atom>(exclusive self, member: M, borrows value: A): nil
         if value.family == customFamily then
             self:token(member, (value as CustomText).text:sub(1))
         else
@@ -344,25 +339,14 @@ local record Output<M is internal.value.Member> is internal.value.Writer<M>
         end
     end
 
-    function writedocument<D>(
-        exclusive self,
-        member: M,
-        borrows value: D,
-        adapter: internal.value.DocumentAdapter<D>
-    ): nil
+    function writedocument<D>(exclusive self, member: M, borrows value: D, adapter: core.DocumentAdapter<D>): nil
         self:position(member)
         contents(adapter, value, self.state, self.depth + #self.frames + 1)
     end
 
-    function aggregate<S>(
-        exclusive self,
-        member: M,
-        kind: internal.value.Kind,
-        borrows source: S,
-        emit: internal.value.Members<M, S>
-    ): nil
+    function aggregate<S>(exclusive self, member: M, kind: core.Kind, borrows source: S, emit: core.Members<M, S>): nil
         self:live()
-        assert(self.depth + #self.frames < 128, "debug nesting limit exceeded")
+        assert2(self.depth + #self.frames < 128, "debug nesting limit exceeded")
         self:position(member)
         local id = identity(source)
         if id ~= nil and self.state.active[id] then
@@ -372,7 +356,7 @@ local record Output<M is internal.value.Member> is internal.value.Writer<M>
         if id ~= nil then
             self.state.active[id] = true
         end
-        local label = kind == "structure" and declaration.label(member) or nil
+        local label = kind == "structure" and declarations.label(member) or nil
         self:add(label ~= nil and label .. " { " or "{")
         local frame = Frame<M>(plan = self:selected(member), kind = kind)
         self.frames[#self.frames + 1] = frame
@@ -395,54 +379,36 @@ local record Output<M is internal.value.Member> is internal.value.Writer<M>
         end
     end
 
-    function writestruct<S>(exclusive self, member: M, borrows source: S, emit: internal.value.Members<M, S>): nil
+    function writestruct<S>(exclusive self, member: M, borrows source: S, emit: core.Members<M, S>): nil
         self:aggregate(member, "structure", source, emit)
     end
 
-    function writeunion<S>(exclusive self, member: M, borrows source: S, emit: internal.value.Members<M, S>): nil
+    function writeunion<S>(exclusive self, member: M, borrows source: S, emit: core.Members<M, S>): nil
         self:aggregate(member, "union", source, emit)
     end
 
-    function writelist<S>(
-        exclusive self,
-        member: M,
-        size: integer?,
-        borrows source: S,
-        emit: internal.value.Members<M, S>
-    ): nil
+    function writelist<S>(exclusive self, member: M, size: integer?, borrows source: S, emit: core.Members<M, S>): nil
         self:aggregate(member, "list", source, emit)
     end
 
-    function writetuple<S>(
-        exclusive self,
-        member: M,
-        size: integer,
-        borrows source: S,
-        emit: internal.value.Members<M, S>
-    ): nil
+    function writetuple<S>(exclusive self, member: M, size: integer, borrows source: S, emit: core.Members<M, S>): nil
         self:aggregate(member, "tuple", source, emit)
     end
 
-    function writemap<S>(
-        exclusive self,
-        member: M,
-        size: integer?,
-        borrows source: S,
-        emit: internal.value.Members<M, S>
-    ): nil
+    function writemap<S>(exclusive self, member: M, size: integer?, borrows source: S, emit: core.Members<M, S>): nil
         self:aggregate(member, "map", source, emit)
     end
 
     function writeentry<K, V>(
         exclusive self,
         borrows key: K,
-        keyemit: internal.value.Members<M, K>,
+        keyemit: core.Members<M, K>,
         borrows value: V,
-        valueemit: internal.value.Members<M, V>
+        valueemit: core.Members<M, V>
     ): nil
         self:live()
-        local frame = assert(self.frames[#self.frames], "debug entry outside map")
-        assert(frame.kind == "map" and not frame.entry, "debug entry outside map")
+        local frame = assert2(self.frames[#self.frames], "debug entry outside map")
+        assert2(frame.kind == "map" and not frame.entry, "debug entry outside map")
         local start = #self.state.parts + 1
         frame.count += 1
         frame.entry = true
@@ -461,14 +427,14 @@ local record Output<M is internal.value.Member> is internal.value.Writer<M>
         frame.entries[#frame.entries + 1] = MapEntry(key = tostring(key), parts = parts)
     end
 
-    function writeunknown<F is internal.value.WireField, D>(
+    function writeunknown<F is core.WireField, D>(
         exclusive self,
         field: F,
         borrows value: D,
-        adapter: internal.value.DocumentAdapter<D>
+        adapter: core.DocumentAdapter<D>
     ): nil
         self:live()
-        local frame = assert(self.frames[#self.frames], "unknown debug field outside structure")
+        local frame = assert2(self.frames[#self.frames], "unknown debug field outside structure")
         if frame.count > 0 then
             self:add(", ")
         end
@@ -482,22 +448,22 @@ local record Output<M is internal.value.Member> is internal.value.Writer<M>
     end
 end
 
-local function output<M is internal.value.Member>(selected: Plan<M>, state: State, depth: integer): affine(Output<M>)
+local function output<M is core.Member>(selected: Plan<M>, state: State, depth: integer): affine(Output<M>)
     return Output<M>(root = selected, state = state, depth = depth)
 end
 
-local record Render<T> is internal.value.Consumer<T, T, nil>
+local record Render<T> is core.Consumer<T, T, nil>
     @readonly state: State
     @readonly depth: integer = 0
-    function apply<M is internal.value.Member>(self, adapter: internal.value.Adapter<T, M>, borrows value: T): nil
+    function apply<M is core.Member>(self, adapter: core.Adapter<T, M>, borrows value: T): nil
         local selected = self.state.cache:resolve(adapter)
         local writer = output(selected, self.state, self.depth)
         adapter:write(value, writer)
-        assert(writer.rootWritten, "debug binding did not emit a value")
+        assert2(writer.rootWritten, "debug binding did not emit a value")
     end
 end
-contents = function<D>(adapter: internal.value.DocumentAdapter<D>, borrows value: D, state: State, depth: integer): nil
-    assert(depth <= 128, "debug nesting limit exceeded")
+contents = function<D>(adapter: core.DocumentAdapter<D>, borrows value: D, state: State, depth: integer): nil
+    assert2(depth <= 128, "debug nesting limit exceeded")
     adapter:contents():accept(Render<D>(state = state, depth = depth), value)
 end
 
@@ -507,15 +473,10 @@ end
 --- or clear what it retains.
 export interface Renderer
     --- Renders a value. See [](render).
-    render: function<T>(self, selectedbinding: internal.value.Binding<T>, borrows value: T): string
+    render: function<T>(self, selectedbinding: core.Binding<T>, borrows value: T): string
 
     --- Appends a rendered value. See [](write).
-    write: function<T>(
-        self,
-        selectedbinding: internal.value.Binding<T>,
-        borrows value: T,
-        exclusive buffer: bytes.Buffer
-    ): nil
+    write: function<T>(self, selectedbinding: core.Binding<T>, borrows value: T, exclusive buffer: byteapi.Buffer): nil
 
     --- Forgets every binding's selections.
     clear: function(self): nil
@@ -526,18 +487,13 @@ end
 
 local record Implementation is Renderer
     @readonly cache: Cache
-    function render<T>(self, selectedbinding: internal.value.Binding<T>, borrows value: T): string
+    function render<T>(self, selectedbinding: core.Binding<T>, borrows value: T): string
         local state = State(cache = self.cache)
         selectedbinding:accept(Render<T>(state = state), value)
         return table.concat(state.parts)
     end
 
-    function write<T>(
-        self,
-        selectedbinding: internal.value.Binding<T>,
-        borrows value: T,
-        exclusive buffer: bytes.Buffer
-    ): nil
+    function write<T>(self, selectedbinding: core.Binding<T>, borrows value: T, exclusive buffer: byteapi.Buffer): nil
         local state = State(cache = self.cache)
         selectedbinding:accept(Render<T>(state = state), value)
         buffer:put(table.concat(state.parts))
@@ -558,7 +514,7 @@ end
 --- @return the renderer
 --- @raises string when capacity is not positive
 export function renderer(capacity: integer?): Renderer
-    return Implementation(cache = Cache(memo = memo.new("Debug extension", capacity)))
+    return Implementation(cache = Cache(memo = memos.new("Debug extension", capacity)))
 end
 
 local defaultRenderer = renderer()
@@ -568,7 +524,7 @@ local defaultRenderer = renderer()
 --- @param selectedbinding the value's binding
 --- @param value the value
 --- @return the text
-export function render<T>(selectedbinding: internal.value.Binding<T>, borrows value: T): string
+export function render<T>(selectedbinding: core.Binding<T>, borrows value: T): string
     return defaultRenderer:render(selectedbinding, value)
 end
 
@@ -588,11 +544,7 @@ end
 --- @param selectedbinding the value's binding
 --- @param value the value
 --- @param buffer the buffer to append to
-export function write<T>(
-    selectedbinding: internal.value.Binding<T>,
-    borrows value: T,
-    exclusive buffer: bytes.Buffer
-): nil
+export function write<T>(selectedbinding: core.Binding<T>, borrows value: T, exclusive buffer: byteapi.Buffer): nil
     defaultRenderer:write(selectedbinding, value, buffer)
 end
 

@@ -11,14 +11,21 @@ calls into calls of functions it adds to the unit:
   it requires that require it.
 - `require` finds a module by a name that is computed.
 ]]
-import nupp.core.ir.operations
-import nupp.core.ir.graph
-import nupp.compiler.ir.ownedblocks
-import nupp.core.ir
-import nupp.core.ir.graph.{Defined, Edge, Graph, Immediates, Passed, Signature}
-import nupp.compiler.ir.ownedblocks.{Open, Ways, Writer}
+const graphs = require("nupp.core.ir.graph")
+const operations = require("nupp.core.ir.operations")
+const owned = require("nupp.compiler.ir.ownedblocks")
+const units = require("nupp.core.ir.unit")
+const {
+    type Defined,
+    type Edge,
+    type Graph,
+    type Immediates,
+    type Passed,
+    type Signature
+} = require("nupp.core.ir.graph")
+const {type Open, type Ways, type Writer} = require("nupp.compiler.ir.ownedblocks")
 
-const PLAIN, OWN, REF = graph.PLAIN, graph.OWN, graph.REF
+const PLAIN, OWN, REF = graphs.PLAIN, graphs.OWN, graphs.REF
 const CALL, LIBRARY = operations.numberOf("call"), operations.numberOf("call.library")
 
 --- A module, the name of the function that sets it up, and what else a computed name
@@ -63,7 +70,7 @@ local type Kinds = {
 }
 
 local type Writing = {
-    unit: ir.unit.Unit,
+    unit: units.Unit,
     w: Writer,
     s: Open,
     ways: Ways,
@@ -74,18 +81,18 @@ local function passed(type_: integer, mode: integer): Passed
     return {type = type_, mode = mode, from = 0}
 end
 
-local function kindsOf(unit: ir.unit.Unit): Kinds
+local function kindsOf(unit: units.Unit): Kinds
     local all = unit.types
 
     return {
-        any = graph.typeOf(all, "any"),
-        bool = graph.typeOf(all, "bool"),
-        closure = graph.typeOf(all, "function"),
-        i64 = graph.typeOf(all, "i64"),
-        none = graph.typeOf(all, "nil"),
-        pack = graph.typeOf(all, "pack"),
-        string = graph.typeOf(all, "string"),
-        table = graph.typeOf(all, "table")
+        any = graphs.typeOf(all, "any"),
+        bool = graphs.typeOf(all, "bool"),
+        closure = graphs.typeOf(all, "function"),
+        i64 = graphs.typeOf(all, "i64"),
+        none = graphs.typeOf(all, "nil"),
+        pack = graphs.typeOf(all, "pack"),
+        string = graphs.typeOf(all, "string"),
+        table = graphs.typeOf(all, "table")
     }
 end
 
@@ -100,18 +107,18 @@ local function one(
     immediates: Immediates?,
     ways: Ways?
 ): integer
-    local _, results = ownedblocks.operate(to.w, to.s, name, argument, operands, taken, {gives}, immediates, ways)
+    local _, results = owned.operate(to.w, to.s, name, argument, operands, taken, {gives}, immediates, ways)
 
     return results[1]
 end
 
 local function finish(to: Writing, result: integer): nil
-    ownedblocks.releaseAll(to.w, to.s, {[result] = true})
-    ownedblocks.operate(to.w, to.s, "return", 0, {result}, {result}, {})
+    owned.releaseAll(to.w, to.s, {[result] = true})
+    owned.operate(to.w, to.s, "return", 0, {result}, {result}, {})
 end
 
 local function given(to: Writing, type_: integer, mode: integer, origin: integer?): Defined
-    return ownedblocks.defined(to.w, type_, mode, origin)
+    return owned.defined(to.w, type_, mode, origin)
 end
 
 -- A module's variable, to read until something runs.
@@ -127,16 +134,16 @@ local function branchOnNil(to: Writing, value: integer, yes: integer, no: intege
     local none = one(to, "any.is", to.k.any, {value}, {}, given(to, to.k.bool, PLAIN), {type = to.k.none})
     local edges: {Edge} = {{to = yes, passes = passes}, {to = no, passes = passes}}
     for _, each in ipairs(passes) do
-        ownedblocks.gone(to.s, each)
+        owned.gone(to.s, each)
     end
-    graph.emit(to.w.g, "branch", 0, {none}, {}, nil, edges)
+    graphs.emit(to.w.g, "branch", 0, {none}, {}, nil, edges)
 end
 
 -- A claim on `held` as a dynamic value.
 local function dynamic(to: Writing, held: integer): integer
     local type_ = to.w.g.types[held]
     if to.w.g.modes[held] == REF then
-        held = ownedblocks.claim(to.w, to.s, held)
+        held = owned.claim(to.w, to.s, held)
     end
     if type_ == to.k.any then
         return held
@@ -150,48 +157,48 @@ local function firstOf(to: Writing, pack: integer): integer
     local zero = one(to, "const", to.k.i64, {}, {}, given(to, to.k.i64, PLAIN), {constant = 0})
     local held = one(to, "pack.get", 0, {pack, zero}, {}, given(to, to.k.any, REF, pack))
 
-    return ownedblocks.claim(to.w, to.s, held)
+    return owned.claim(to.w, to.s, held)
 end
 
 -- Adds the function `name` to the unit. `writes` adds its first block's operations.
 local function function_(
-    unit: ir.unit.Unit,
+    unit: units.Unit,
     k: Kinds,
     name: string,
     signature: Signature,
     writes: function(Writing, {integer}): nil
 ): nil
-    local g = graph.new(name, signature)
-    local w = ownedblocks.writer(g, unit.types)
-    ownedblocks.reserve(w, function(): nil
+    local g = graphs.new(name, signature)
+    local w = owned.writer(g, unit.types)
+    owned.reserve(w, function(): nil
         local parameters: {Defined} = {}
         for index, each in ipairs(signature.parameters) do
-            parameters[index] = ownedblocks.defined(w, each.type, each.mode, -index)
+            parameters[index] = owned.defined(w, each.type, each.mode, -index)
         end
-        local s, values = ownedblocks.open(w, parameters)
+        local s, values = owned.open(w, parameters)
         local ways: Ways = {
             fails = function(open: Open): Edge
-                return ownedblocks.failing(w, open)
+                return owned.failing(w, open)
             end,
             drops = function(open: Open): Edge
-                return ownedblocks.dropping(w, open)
+                return owned.dropping(w, open)
             end
         }
         writes({unit = unit, w = w, s = s, ways = ways, k = k}, values)
     end)
-    ownedblocks.write(w)
+    owned.write(w)
     unit.functions[#unit.functions + 1] = g
 end
 
 -- A block of the function `from` is in, with claims of the types `types`. Answers its
 -- number.
 local function block(from: Writing, types: {integer}, writes: function(Writing, {integer}): nil): integer
-    return ownedblocks.reserve(from.w, function(): nil
+    return owned.reserve(from.w, function(): nil
         local parameters: {Defined} = {}
         for index, type_ in ipairs(types) do
-            parameters[index] = ownedblocks.defined(from.w, type_, OWN)
+            parameters[index] = owned.defined(from.w, type_, OWN)
         end
-        local s, values = ownedblocks.open(from.w, parameters)
+        local s, values = owned.open(from.w, parameters)
         writes({unit = from.unit, w = from.w, s = s, ways = from.ways, k = from.k}, values)
     end)
 end
@@ -203,19 +210,19 @@ end
 
 -- Writes what a module gave, which is the claim `value`, and returns it.
 local function keep(to: Writing, field: integer, value: integer): nil
-    local kept = ownedblocks.claim(to.w, to.s, value)
-    ownedblocks.operate(to.w, to.s, "module.replace", to.k.any, {kept}, {kept}, {}, {field = field})
+    local kept = owned.claim(to.w, to.s, value)
+    owned.operate(to.w, to.s, "module.replace", to.k.any, {kept}, {kept}, {}, {field = field})
     finish(to, value)
 end
 
 -- Adds `require NAME` for the module whose value is variable `field`.
-local function addRequire(unit: ir.unit.Unit, k: Kinds, module: Module, does: Signature, field: integer): nil
+local function addRequire(unit: units.Unit, k: Kinds, module: Module, does: Signature, field: integer): nil
     function_(unit, k, REQUIRE .. module.name, runs(k, {}), function(to: Writing, _: {integer}): nil
         local ready = block(to, {}, function(at: Writing, _: {integer}): nil
-            finish(at, ownedblocks.claim(at.w, at.s, loaded(at, field)))
+            finish(at, owned.claim(at.w, at.s, loaded(at, field)))
         end)
         local nothing = block(to, {k.any}, function(at: Writing, held: {integer}): nil
-            ownedblocks.release(at.w, at.s, held[1])
+            owned.release(at.w, at.s, held[1])
             local yes = one(at, "const", k.bool, {}, {}, given(at, k.bool, PLAIN), {constant = true})
             keep(at, field, dynamic(at, yes))
         end)
@@ -227,7 +234,7 @@ local function addRequire(unit: ir.unit.Unit, k: Kinds, module: Module, does: Si
             for index, each in ipairs(does.results) do
                 gives[index] = given(at, each.type, each.mode, 0)
             end
-            local _, results = ownedblocks.operate(
+            local _, results = owned.operate(
                 at.w,
                 at.s,
                 "call",
@@ -235,8 +242,8 @@ local function addRequire(unit: ir.unit.Unit, k: Kinds, module: Module, does: Si
                 {},
                 {},
                 gives,
-                {name = module.calls, signature = does, point = does.suspends and ownedblocks.point(at.w) or nil},
-                ownedblocks.waysOf(at.w, does, at.ways)
+                {name = module.calls, signature = does, point = does.suspends and owned.point(at.w) or nil},
+                owned.waysOf(at.w, does, at.ways)
             )
             local value: integer = 0
             if results[1] == nil then
@@ -247,8 +254,8 @@ local function addRequire(unit: ir.unit.Unit, k: Kinds, module: Module, does: Si
                 value = dynamic(at, results[1])
             end
             for _, each in ipairs(results) do
-                if each ~= value and ownedblocks.owes(at.s, each) then
-                    ownedblocks.release(at.w, at.s, each)
+                if each ~= value and owned.owes(at.s, each) then
+                    owned.release(at.w, at.s, each)
                 end
             end
             branchOnNil(at, value, nothing, something, {value})
@@ -258,7 +265,7 @@ local function addRequire(unit: ir.unit.Unit, k: Kinds, module: Module, does: Si
 end
 
 -- Adds `publish NAME`, which takes a borrow of what the module gives and gives it back.
-local function addPublish(unit: ir.unit.Unit, k: Kinds, module: Module, field: integer): nil
+local function addPublish(unit: units.Unit, k: Kinds, module: Module, field: integer): nil
     local signature: Signature = {
         parameters = {passed(k.any, REF)},
         results = {passed(k.any, OWN)},
@@ -267,13 +274,13 @@ local function addPublish(unit: ir.unit.Unit, k: Kinds, module: Module, field: i
         frees = true
     }
     function_(unit, k, PUBLISH .. module.name, signature, function(to: Writing, values: {integer}): nil
-        keep(to, field, ownedblocks.claim(to.w, to.s, values[1]))
+        keep(to, field, owned.claim(to.w, to.s, values[1]))
     end)
 end
 
 -- Adds the function that takes a computed name. It keeps a table of the functions of
 -- `modules` by name in the variable `field`, which it makes when it is first called.
-local function addByName(unit: ir.unit.Unit, k: Kinds, modules: {Module}, field: integer): nil
+local function addByName(unit: units.Unit, k: Kinds, modules: {Module}, field: integer): nil
     local access: Signature = {
         parameters = {passed(k.any, REF), passed(k.any, REF)},
         results = {passed(k.any, OWN)},
@@ -313,7 +320,7 @@ local function addByName(unit: ir.unit.Unit, k: Kinds, modules: {Module}, field:
 
     function_(unit, k, BY_NAME, runs(k, {passed(k.any, REF)}), function(to: Writing, values: {integer}): nil
         -- The name goes along with a claim, as every block starts with only those.
-        local name = ownedblocks.claim(to.w, to.s, values[1])
+        local name = owned.claim(to.w, to.s, values[1])
         local missing = block(to, {k.any, k.any}, function(at: Writing, held: {integer}): nil
             local said = held[1]
             for _, part in ipairs({"module '", "' not found:\n\tno module of that name in the program"}) do
@@ -326,7 +333,7 @@ local function addByName(unit: ir.unit.Unit, k: Kinds, modules: {Module}, field:
                     first and {other, said} or {said, other},
                     {},
                     given(at, k.any, OWN),
-                    {code = "concat", signature = access, point = ownedblocks.point(at.w)},
+                    {code = "concat", signature = access, point = owned.point(at.w)},
                     at.ways
                 )
             end
@@ -337,11 +344,11 @@ local function addByName(unit: ir.unit.Unit, k: Kinds, modules: {Module}, field:
                 0,
                 {said, level},
                 {said},
-                given(at, graph.typeOf(unit.types, "error"), OWN)
+                given(at, graphs.typeOf(unit.types, "error"), OWN)
             )
-            ownedblocks.releaseAll(at.w, at.s, {[failure] = true})
+            owned.releaseAll(at.w, at.s, {[failure] = true})
             at.w.doing.fails = true
-            ownedblocks.operate(at.w, at.s, "raise", 0, {failure}, {failure}, {})
+            owned.operate(at.w, at.s, "raise", 0, {failure}, {failure}, {})
         end)
         local found = block(to, {k.any, k.any}, function(at: Writing, held: {integer}): nil
             local none = one(at, "pack.make", 0, {}, {}, given(at, k.pack, OWN), {owner = "shared"})
@@ -359,13 +366,13 @@ local function addByName(unit: ir.unit.Unit, k: Kinds, modules: {Module}, field:
                 {held[2], none},
                 {},
                 given(at, k.pack, OWN),
-                {signature = called, point = ownedblocks.point(at.w)},
+                {signature = called, point = owned.point(at.w)},
                 at.ways
             )
             finish(at, firstOf(at, gave))
         end)
         local looks = block(to, {k.any}, function(at: Writing, held: {integer}): nil
-            local all = ownedblocks.claim(at.w, at.s, loaded(at, field))
+            local all = owned.claim(at.w, at.s, loaded(at, field))
             local value = one(
                 at,
                 "table.get",
@@ -373,10 +380,10 @@ local function addByName(unit: ir.unit.Unit, k: Kinds, modules: {Module}, field:
                 {all, held[1]},
                 {},
                 given(at, k.any, OWN),
-                {signature = access, point = ownedblocks.point(at.w)},
+                {signature = access, point = owned.point(at.w)},
                 at.ways
             )
-            ownedblocks.release(at.w, at.s, all)
+            owned.release(at.w, at.s, all)
             branchOnNil(at, value, missing, found, {held[1], value})
         end)
         local makes = block(to, {k.any}, function(at: Writing, held: {integer}): nil
@@ -394,7 +401,7 @@ local function addByName(unit: ir.unit.Unit, k: Kinds, modules: {Module}, field:
                     name = REQUIRE .. (owners[name] as string)
                 })
                 local value = dynamic(at, starts)
-                ownedblocks.operate(
+                owned.operate(
                     at.w,
                     at.s,
                     "table.set",
@@ -402,13 +409,13 @@ local function addByName(unit: ir.unit.Unit, k: Kinds, modules: {Module}, field:
                     {whole, key, value},
                     {key, value},
                     {},
-                    {signature = sets, point = ownedblocks.point(at.w)},
+                    {signature = sets, point = owned.point(at.w)},
                     at.ways
                 )
             end
-            ownedblocks.operate(at.w, at.s, "module.replace", k.any, {whole}, {whole}, {}, {field = field})
-            ownedblocks.gone(at.s, held[1])
-            graph.emit(at.w.g, "jump", 0, {}, {}, nil, {{to = looks, passes = {held[1]}}})
+            owned.operate(at.w, at.s, "module.replace", k.any, {whole}, {whole}, {}, {field = field})
+            owned.gone(at.s, held[1])
+            graphs.emit(at.w.g, "jump", 0, {}, {}, nil, {{to = looks, passes = {held[1]}}})
         end)
         branchOnNil(to, loaded(to, field), makes, looks, {name})
     end)
@@ -416,7 +423,7 @@ end
 
 -- Adds the function that takes the table of names the program makes for its host, which
 -- nothing needs here.
-local function addNames(unit: ir.unit.Unit, k: Kinds): nil
+local function addNames(unit: units.Unit, k: Kinds): nil
     local signature: Signature = {
         parameters = {passed(k.any, REF)},
         results = {passed(k.any, OWN)},
@@ -451,7 +458,7 @@ end
 
 --- Adds to `unit` the functions its requires of `modules` need, and has them called.
 --- @raises string when it requires a module by a constant name that isn't one of them
-export function add(unit: ir.unit.Unit, modules: {Module}): nil
+export function add(unit: units.Unit, modules: {Module}): nil
     local k = kindsOf(unit)
     local signatures: {[string]: Signature} = {}
     for _, g in ipairs(unit.functions) do
@@ -521,7 +528,7 @@ end
 --- requires, and gives its name. It requires the module that the unit's entry sets up
 --- and lets go of what that gives. An instance that is a worker's requires the module
 --- `worker` in place of that, where the program has it.
-export function start(unit: ir.unit.Unit, worker: string): string
+export function start(unit: units.Unit, worker: string): string
     local k = kindsOf(unit)
     local has = false
     for _, g in ipairs(unit.functions) do
@@ -537,11 +544,11 @@ export function start(unit: ir.unit.Unit, worker: string): string
             {},
             {},
             given(at, k.any, OWN),
-            {name = REQUIRE .. name, signature = runs(k, {}), point = ownedblocks.point(at.w)},
+            {name = REQUIRE .. name, signature = runs(k, {}), point = owned.point(at.w)},
             at.ways
         )
-        ownedblocks.releaseAll(at.w, at.s, {})
-        ownedblocks.operate(at.w, at.s, "return", 0, {}, {}, {})
+        owned.releaseAll(at.w, at.s, {})
+        owned.operate(at.w, at.s, "return", 0, {}, {}, {})
     end
 
     local signature: Signature = {parameters = {}, results = {}, fails = true, suspends = true, frees = true}
@@ -566,10 +573,10 @@ export function start(unit: ir.unit.Unit, worker: string): string
             {asked},
             {},
             given(to, k.any, OWN),
-            {name = SYSTEM, signature = runs(k, {passed(k.any, REF)}), point = ownedblocks.point(to.w)},
+            {name = SYSTEM, signature = runs(k, {passed(k.any, REF)}), point = owned.point(to.w)},
             to.ways
         )
-        ownedblocks.release(to.w, to.s, asked)
+        owned.release(to.w, to.s, asked)
         branchOnNil(to, answer, entry, serves, {answer})
     end)
 

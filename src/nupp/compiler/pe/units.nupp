@@ -63,22 +63,23 @@ nothing else builds a unit of the runtime. Anything else the evaluator raises is
 a fault of its own, which `graph` raises as it is. `peunitstest` runs the units
 the evaluator builds and holds each to what it answers and writes.
 ]]
-import nupp.compiler.pe.builder
-import nupp.compiler.pe.cleanups
-import nupp.compiler.syntax.cst
-import nupp.compiler.pe.coreform
-import nupp.compiler.pe.evaluate
-import nupp.compiler.vm.functioncleanup
-import nupp.compiler.vm.nativeos
-import nupp.compiler.vm.nativegraph
-import nupp.internal.metatable
-import nupp.compiler.vm.construction
-import nupp.compiler.vm.nativeframecontract
-import nupp.compiler.vm
-import nupp.compiler.vm.nativephysical
-import nupp.compiler.vm.nativeservice
-import nupp.compiler.vm.nativeunit
-import nupp.compiler.pe.coreform.{Module}
+
+const {type Module} = require("nupp.compiler.pe.coreform")
+local builder = require("nupp.compiler.pe.builder")
+local cleanups = require("nupp.compiler.pe.cleanups")
+local constructions = require("nupp.compiler.vm.construction")
+local cst = require("nupp.compiler.syntax.cst")
+local coreform = require("nupp.compiler.pe.coreform")
+local evaluate = require("nupp.compiler.pe.evaluate")
+local finalframe = require("nupp.compiler.vm.nativeframecontract")
+local functioncleanup = require("nupp.compiler.vm.functioncleanup")
+local graphs = require("nupp.compiler.vm.graph")
+local nativeos = require("nupp.compiler.vm.nativeos")
+local nativegraph = require("nupp.compiler.vm.nativegraph")
+local physical = require("nupp.compiler.vm.nativephysical")
+local service = require("nupp.compiler.vm.nativeservice")
+local unit = require("nupp.compiler.vm.nativeunit")
+local metatable = require("nupp.internal.metatable")
 
 local function need(ok: any, message: string): any
     if not ok then
@@ -297,7 +298,7 @@ local function context(d: any, rules: any, owner: any, operand: any): (any, any)
         local ok, handled, target = pcall(nativegraph.resolveCallee, ctx, call)
         if not ok then
             local why = tostring(handled)
-            if why:sub(-#nativeunit.UNBOUND) == nativeunit.UNBOUND then
+            if why:sub(-#unit.UNBOUND) == unit.UNBOUND then
                 -- A member of a unit module that names no function body.
                 rules.refuse("callee with no exact function-body binding")
             end
@@ -338,7 +339,7 @@ local function context(d: any, rules: any, owner: any, operand: any): (any, any)
         end
         local held: any = {op = {}}
         ctx.block = held
-        nativeservice.failure(ctx, node)
+        service.failure(ctx, node)
         ctx.block = nil
 
         return need(held.term, "service failure made no terminator")
@@ -374,16 +375,16 @@ end
 -- graph is finished.
 local function recorded(d: any, block: any, op: string, args: any, site: any): nil
     local node = d.site
-    if node == nil and site ~= nil and pcall(nativeunit.occurrence, d.owner, site) then
+    if node == nil and site ~= nil and pcall(unit.occurrence, d.owner, site) then
         node = site
     end
     if d.records then
-        nativeservice.recordArena({g = d.g, block = block}, node or d.owner.body, op, args)
+        service.recordArena({g = d.g, block = block}, node or d.owner.body, op, args)
     end
     if d.final and node ~= nil then
         -- A closed final frame construction keeps each call by its block and
         -- place; the builder's own operations are no calls.
-        nativeframecontract.record({g = d.g, fn = d.owner, block = block}, node, op, args)
+        finalframe.record({g = d.g, fn = d.owner, block = block}, node, op, args)
     end
 end
 
@@ -471,7 +472,7 @@ local function hooks(d: any): any
         if d.g == nil or d.g.nativePhysical == nil then
             -- A parameter the unit only reads is the value it borrows.
             return t.tag == "borrowed" and nativegraph.kind(t.inner) == "voidptr" and "voidptr" or nil
-        elseif nativephysical.pointerType(t) then
+        elseif physical.pointerType(t) then
             return "voidptr"
         end
         local kind = nativegraph.kind(t)
@@ -508,7 +509,7 @@ local function hooks(d: any): any
 
         return (written.kind == "name" or written.kind == "dotIndex") and (kind == "int64" or kind == "uint64")
     end
-    made.merged = nativephysical.copyValue
+    made.merged = physical.copyValue
     if d.records or d.final then
         made.emitted = function(block: any, op: string, args: any, site: any): nil
             recorded(d, block, op, args, site)
@@ -636,7 +637,7 @@ export function lowered(d: any, rules: any, args: any, e: any): any
 
         return rules.refuse("operand outside the call")
     end)
-    local made = construction.of(n)
+    local made = constructions.of(n)
     if made ~= nil then
         -- A struct another module declares, made in the unit's frame: the
         -- native profile's local, whose address a cast of its binding takes.
@@ -876,7 +877,7 @@ end
 -- `{rolled = LOOP}` for a loop it started to run and cannot finish.
 local function attempt(owner: any, options: any, profile: any, rolled: any): any
     need(plain(profile), "unsupported native profile variant")
-    nativeunit.authorize(owner, options)
+    unit.authorize(owner, options)
     -- A unit session reads each checked module. No build of the runtime gives
     -- `options.checked`, which reads them for a function no session holds: the
     -- tests of what the native profile refuses change one checked fact of such a
@@ -897,8 +898,8 @@ local function attempt(owner: any, options: any, profile: any, rolled: any): any
         local at = token and string.format(" at %d:%d", token.line, token.col) or ""
         error("evaluate: unsupported numeric for in a native unit" .. at .. " in " .. tostring(owner.name), 0)
     end
-    local signature = nativeservice.signature(owner, options)
-    local scoped = signature ~= nil and nativeservice.needsCleanup(signature)
+    local signature = service.signature(owner, options)
+    local scoped = signature ~= nil and service.needsCleanup(signature)
     need(scoped == (profile ~= nativegraph), "unsupported profile of a scoped service unit")
     local held = moduleOf(session, owner.scope.name)
     if held.problem ~= nil then
@@ -913,9 +914,9 @@ local function attempt(owner: any, options: any, profile: any, rolled: any): any
     local g = profile.initialize(owner, options)
     -- A service that records its operations is told of each one the
     -- builder appends, and proves what it stages once the graph is closed.
-    local records = nativeservice.recordsOperations(g)
+    local records = service.recordsOperations(g)
     if records then
-        nativeservice.openGraph(g)
+        service.openGraph(g)
     end
     g.source = {path = owner.scope.path, module = owner.scope.name, name = owner.name}
     local d: any = {
@@ -923,7 +924,7 @@ local function attempt(owner: any, options: any, profile: any, rolled: any): any
         records = records,
         -- A unit of a closed final frame construction, whose calls the
         -- producer keeps (`nativeframecontract.record`).
-        final = nativeframecontract.issues(owner),
+        final = finalframe.issues(owner),
         handler = handler,
         options = options,
         owners = held.owners,
@@ -987,17 +988,17 @@ local function attempt(owner: any, options: any, profile: any, rolled: any): any
             ctx.bind = function(_: any, value: integer): nil
                 d.scope = value
             end
-            nativeservice.entryBindings(ctx, owner.node)
+            service.entryBindings(ctx, owner.node)
             carried(d, rules)
         end,
         finish = function(done: any): nil
             builder.settle(done)
             if records then
-                nativeservice.closeGraph(done)
+                service.closeGraph(done)
             end
             -- The calls a final frame construction kept, as the laid out
             -- graph holds them, before `finish` seals it.
-            nativeframecontract.settle(done)
+            finalframe.settle(done)
             nativegraph.finish({g = done, fn = owner})
         end
     })
@@ -1006,7 +1007,7 @@ local function attempt(owner: any, options: any, profile: any, rolled: any): any
     if built.nativePhysical ~= nil and next(built.nativePhysical.values) ~= nil then
         -- What was issued against a pointer's descriptor must still name it
         -- once the builder has laid the values out.
-        local ok, why = pcall(vm.graph.verify, built)
+        local ok, why = pcall(graphs.verify, built)
         if not ok then
             error("evaluate: unsupported physical graph the verifier refuses (" .. tostring(why) .. ")", 0)
         end
@@ -1032,7 +1033,7 @@ export function evaluated(owner: any, options: any, profile: any): any
         end
         local loop = (g as any).rolled
         -- The construction of a final frame issues one graph to a unit.
-        need(not nativeframecontract.issues(owner), "unsupported loop a call decides in a final frame's unit")
+        need(not finalframe.issues(owner), "unsupported loop a call decides in a final frame's unit")
         assert(not rolled[loop], "a loop built as written runs as its unit is built")
         rolled[loop] = true
     end

@@ -16,23 +16,14 @@ reuses them as it would records from an earlier run, so anything this checker ge
 wrong is caught there or rechecked serially, and any failure here returns the whole
 check to the serial checker before a partial record is published.
 ]]
-import nupp.compiler.project.fingerprint
-import nupp.compiler.fs
-import nupp.compiler.workerchannel
-import nupp.suspension
-import nupp.compiler.process
-import nupp.tools.build.moduleobject
-import nupp.compiler.vm.corepiece
-import nupp.core.piecestore
-import nupp.compiler.project.env
-import nupp.compiler.standardsurface
-import nupp.tools.build.parallelcheckprotocol
-import coroutine
-import nupp.core
-import nupp.compiler.diagnostics
-import nupp.tools.build.progress
 
 const arg2 = io.cli.args
+
+local envMod = require("nupp.compiler.project.env")
+local fingerprint = require("nupp.compiler.project.fingerprint")
+local fs = require("nupp.compiler.fs")
+local moduleTargets = require("nupp.compiler.standardsurface")
+local protocol = require("nupp.tools.build.parallelcheckprotocol")
 
 local join = fs.join
 
@@ -449,7 +440,7 @@ export function run(input: any): (any?, string?)
     local coreProgram = input.coreProgram
     local discovering = coreProgram ~= nil and coreProgram.discovery == true
     local coldLowering = discovering and input.assembleCoreProgram ~= nil
-    local keptcatalog: any = coreProgram and core.keptcatalog or nil
+    local keptcatalog: any = coreProgram and require("nupp.core.keptcatalog") or nil
     -- Queued modules a retained build checks that the program does not carry.
     local coreOutside: {[string]: boolean} = input.coreOutside or {}
     -- Queued modules a retained build checks only when a module they read,
@@ -462,7 +453,7 @@ export function run(input: any): (any?, string?)
         return nil, reason
     end
 
-    if not parallelcheckprotocol.available then
+    if not protocol.available then
         return declined("this host has no plain-data encoding for worker payloads")
     end
 
@@ -485,13 +476,13 @@ export function run(input: any): (any?, string?)
                 local source = {
                     name = item.name,
                     path = item.path,
-                    headerModule = env.moduleNameForPath(inc.env, item.path),
+                    headerModule = envMod.moduleNameForPath(inc.env, item.path),
                     bytes = bytes,
                 }
                 sources[item.path] = source
                 if not onlyHeaders then
                     declaredModules[item.name] = true
-                    supportedModules[item.name] = standardsurface.supports(item.name, target.host)
+                    supportedModules[item.name] = moduleTargets.supports(item.name, target.host)
                 end
                 ordered[#ordered + 1] = source
                 totalBytes += bytes
@@ -515,8 +506,13 @@ export function run(input: any): (any?, string?)
         return declined(plan.reason)
     end
 
+    local workerchannel = require("nupp.compiler.workerchannel")
     report:at(onlyHeaders and "parallel scan" or input.build and "parallel build" or "parallel check")
-    local compilerRoot = env.compilerRoot()
+    local tasks = require("coroutine")
+    local suspension = require("nupp.suspension")
+    local process = require("nupp.compiler.process")
+    local moduleobject = require("nupp.tools.build.moduleobject")
+    local compilerRoot = envMod.compilerRoot()
     local hosted: any = rawget(_G, "__NUPP_EXECUTABLE")
     local executable = compilerRoot and join(compilerRoot, "bin/nupp")
         or type(hosted) == "string" and hosted
@@ -555,7 +551,7 @@ export function run(input: any): (any?, string?)
         -- LuaJIT delivers SIGINT as this error at the interrupted instruction.
         -- Protected worker scopes must not turn Ctrl-C into a successful serial
         -- retry after the user asked the whole command to stop.
-        if coroutine.iscancelled(reason) or tostring(reason):match("interrupted!$") ~= nil then
+        if tasks.iscancelled(reason) or tostring(reason):match("interrupted!$") ~= nil then
             error(reason, 0)
         end
         report:parallelCounted({
@@ -589,9 +585,7 @@ export function run(input: any): (any?, string?)
             end
             error(problem or "parallel check worker has no protocol streams", 0)
         end
-        state.channels[index] = workerchannel.open(@unsafe own.release(child), {
-            maxFrame = parallelcheckprotocol.MAX_FRAME
-        })
+        state.channels[index] = workerchannel.open(@unsafe own.release(child), {maxFrame = protocol.MAX_FRAME})
         state.resident[index] = {}
         state.initialized[index] = nil
         -- A restarted lane gets a namespace no earlier process used.
@@ -608,10 +602,10 @@ export function run(input: any): (any?, string?)
         request.initializer = state.lanes[index].initializer
         local trace = tracing()
         local encodeStarted = trace and os.monotonic() or 0.0
-        local encoded, payload = pcall(parallelcheckprotocol.encode, request)
+        local encoded, payload = pcall(protocol.encode, request)
         if not encoded then
             error(
-                "parallel check request encoding failed [" .. parallelcheckprotocol.describe(
+                "parallel check request encoding failed [" .. protocol.describe(
                     request,
                     sources,
                     nil
@@ -630,7 +624,7 @@ export function run(input: any): (any?, string?)
                     index
                 ) .. " request=" .. tostring(
                     request.requestId
-                ) .. " " .. parallelcheckprotocol.describe(request, sources, #payload) .. "\n"
+                ) .. " " .. protocol.describe(request, sources, #payload) .. "\n"
             )
         end
         local text, stopped = workerchannel.request(channel, payload, requestStarted + timeoutMs)
@@ -653,7 +647,7 @@ export function run(input: any): (any?, string?)
                 or kind == "ended" and "parallel check worker stopped before answering"
                 or "parallel check worker returned an invalid frame (" .. kind .. ")"
             error(
-                reason .. " [" .. parallelcheckprotocol.describe(
+                reason .. " [" .. protocol.describe(
                     request,
                     sources,
                     #payload
@@ -662,7 +656,7 @@ export function run(input: any): (any?, string?)
             )
         end
         local decodeStarted = trace and os.monotonic() or 0.0
-        local answer, problem = parallelcheckprotocol.decode(text as string)
+        local answer, problem = protocol.decode(text as string)
         if trace then
             state.stats.responseDecodeMs = (state.stats.responseDecodeMs or 0) + os.monotonic() - decodeStarted
         end
@@ -690,7 +684,7 @@ export function run(input: any): (any?, string?)
         -- The key of a type function's result names all it depends on, so it holds
         -- whatever becomes of the check it was worked out in.
         if answer.typeFunctions ~= nil then
-            env.keepTypeFunctions(inc.env, answer.typeFunctions)
+            envMod.keepTypeFunctions(inc.env, answer.typeFunctions)
         end
 
         return answer
@@ -756,7 +750,7 @@ export function run(input: any): (any?, string?)
 
     local scanned, scanProblem = pcall(function(): nil
         do
-            local scope = coroutine.scope(jobCount)
+            local scope = tasks.scope(jobCount)
             for worker = 1, jobCount do
                 scope:spawn(worker, scanWorker)
             end
@@ -781,7 +775,7 @@ export function run(input: any): (any?, string?)
 
         return {headers = #headers, cached = cacheHits, workers = jobCount}
     end
-    local encodedHeaders, headerBytes = pcall(parallelcheckprotocol.encode, {headers = headers})
+    local encodedHeaders, headerBytes = pcall(protocol.encode, {headers = headers})
     if not encodedHeaders then
         return abandon(headerBytes)
     end
@@ -1263,9 +1257,9 @@ export function run(input: any): (any?, string?)
             local reason = tostring(answer.problem or "incomplete batch")
             local diagnostic = answer.diagnostics and answer.diagnostics[1]
             if diagnostic ~= nil then
-                reason = reason .. ": " .. diagnostics.where(
-                    diagnostic
-                ) .. " " .. diagnostic.code .. " " .. diagnostic.message
+                reason = reason .. ": " .. require(
+                    "nupp.compiler.diagnostics"
+                ).where(diagnostic) .. " " .. diagnostic.code .. " " .. diagnostic.message
             end
             error(
                 reason .. " [paths " .. table.concat(
@@ -1278,6 +1272,8 @@ export function run(input: any): (any?, string?)
     end
 
     local function acceptCorePiece(name: string, path: string, body: any): any
+        local corepiece = require("nupp.compiler.vm.corepiece")
+        local piecestore = require("nupp.core.piecestore")
         assert(type(body) == "string", "the worker did not return its module piece")
         local piece = piecestore.decodePiece(body)
         assert(
@@ -1296,6 +1292,7 @@ export function run(input: any): (any?, string?)
     -- Admits the piece and record of each module of `request` the program
     -- carries. A module it does not carry answered its facts instead.
     local function acceptCorePieces(request: any, answer: any): nil
+        local corepiece = require("nupp.compiler.vm.corepiece")
         for _, source in ipairs(request.sources) do
             local name = source.name
             if not coreOutside[name] and not unmoved[name] then
@@ -1469,7 +1466,7 @@ export function run(input: any): (any?, string?)
     -- readers imported. The cold check is abandoned to the serial compiler.
     local function acceptRecords(worker: integer, component: integer, request: any): nil
         local answered, answer = pcall(requestWorker, worker, {kind = "records"})
-        if not answered and (coroutine.iscancelled(answer) or tostring(answer):match("interrupted!$") ~= nil) then
+        if not answered and (tasks.iscancelled(answer) or tostring(answer):match("interrupted!$") ~= nil) then
             error(answer, 0)
         end
         if not answered then
@@ -1668,7 +1665,7 @@ export function run(input: any): (any?, string?)
         local began = critical ~= nil and os.monotonic() or 0.0
         local request = requestFor(worker, component)
         local answered, answer = pcall(requestWorker, worker, request)
-        if not answered and (coroutine.iscancelled(answer) or tostring(answer):match("interrupted!$") ~= nil) then
+        if not answered and (tasks.iscancelled(answer) or tostring(answer):match("interrupted!$") ~= nil) then
             error(answer, 0)
         end
         if not answered then
@@ -1729,7 +1726,7 @@ export function run(input: any): (any?, string?)
     end
 
     local function visitLanes(lanes: {[integer]: any}, visit: function(integer): nil): nil
-        local scope = coroutine.scope(jobCount)
+        local scope = tasks.scope(jobCount)
         for lane in pairs(lanes) do
             scope:spawn(lane, visit)
         end
@@ -1782,6 +1779,8 @@ export function run(input: any): (any?, string?)
     -- Each lane owns its graphs. Admit each bounded emission batch as it
     -- arrives while the other lanes keep lowering their next pieces.
     local function emitColdPieces(assigned: {[integer]: {string}}, kinds: {[string]: string}): nil
+        local corepiece = require("nupp.compiler.vm.corepiece")
+
         local function emitLane(lane: integer): nil
             local names = assert(assigned[lane])
             local at: integer = 1
@@ -1811,7 +1810,7 @@ export function run(input: any): (any?, string?)
     local checkStarted = os.monotonic()
     local ran, problem = pcall(function(): nil
         do
-            local scope = coroutine.scope(jobCount)
+            local scope = tasks.scope(jobCount)
             for worker = 1, jobCount do
                 scope:spawn(worker, runWorker)
             end
@@ -1983,10 +1982,10 @@ end
 export function scanHeaders(inc: any, root: string, jobs: number): (any?, string?)
     local queue: {any} = {}
     for _, path in ipairs(inc.projectFiles()) do
-        local name = env.moduleNameForPath(inc.env, path)
+        local name = envMod.moduleNameForPath(inc.env, path)
         queue[#queue + 1] = {name = name or path, path = path}
     end
-    local report = progress.new("never")
+    local report = require("nupp.tools.build.progress").new("never")
 
     return run({onlyHeaders = true, inc = inc, root = root, queue = queue, jobs = jobs, reporter = report})
 end

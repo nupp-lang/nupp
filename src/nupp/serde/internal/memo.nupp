@@ -9,7 +9,8 @@ used entry, never one whose build is running.
 Building is split into `start` and `finish` around the caller's own protected
 call, so a lookup that hits allocates nothing and a miss allocates no closure.
 ]]
-import nupp.serde.internal
+
+local core = require("nupp.serde.internal.value")
 
 --- One direction's build for one key.
 export record Slot
@@ -44,7 +45,7 @@ export record Memo
     --- @return what that build returned
     --- @raises unknown the failure that build raised
     --- @raises string when the build for that slot is still running
-    function find(self, key: unknown, direction: internal.value.Direction): (boolean, unknown)
+    function find(self, key: unknown, direction: core.Direction): (boolean, unknown)
         local entry = self.lastKey == key and self.lastEntry or nil
         if entry == nil then
             entry = self.entries[key]
@@ -78,7 +79,7 @@ export record Memo
     --- @param direction which of the key's two slots to fill
     --- @return the slot to hand to [](finish)
     --- @raises string when the cache is full of builds still running
-    function start(self, key: unknown, direction: internal.value.Direction): Slot
+    function start(self, key: unknown, direction: core.Direction): Slot
         local entry = self.entries[key]
         if entry == nil then
             if self.count >= self.capacity then

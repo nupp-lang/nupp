@@ -14,13 +14,14 @@ and the byte offset and 1-based line and column where it happened.
 Events arrive one at a time, and the collections still open are a stack, so
 nesting costs no recursion.
 ]]
-import serde.yaml.internal.resolve
-import nupp.serde.internal.errors
-import nupp.internal.metatable
-import nupp.runtime.core.yamlcodec
-import nupp.serde.internal.document
-import nupp.serde.internal
-import nupp.serde.internal.json
+
+const codec = require("nupp.runtime.core.yamlcodec")
+const resolve = require("serde.yaml.internal.resolve")
+const errors = require("nupp.serde.internal.errors")
+const documents = require("nupp.serde.internal.document")
+const core = require("nupp.serde.internal.value")
+const marks = require("nupp.serde.internal.json.values")
+local metatable = require("nupp.internal.metatable")
 
 --- The bounds on what one decode reads.
 export type Options = {
@@ -103,7 +104,7 @@ local record Reader
     started: Location? = nil
 end
 
-local function location(event: yamlcodec.Item): Location
+local function location(event: codec.Item): Location
     return Location(byte = event.index, line = event.line, column = event.column)
 end
 
@@ -219,7 +220,7 @@ local function remember(reader: Reader, anchor: string?, node: Node): Node
     return node
 end
 
-local function scalar(reader: Reader, event: yamlcodec.Item): nil
+local function scalar(reader: Reader, event: codec.Item): nil
     local at = location(event)
     count(reader, 1, at)
     local text = event.value or ""
@@ -229,7 +230,7 @@ local function scalar(reader: Reader, event: yamlcodec.Item): nil
     local problem: string? = nil
     if tag ~= nil then
         kind, value, problem = resolve.tagged(tag, text)
-    elseif event.style ~= yamlcodec.PLAIN then
+    elseif event.style ~= codec.PLAIN then
         kind, value = "string", text
     else
         kind, value, problem = resolve.plain(text)
@@ -246,11 +247,11 @@ local function scalar(reader: Reader, event: yamlcodec.Item): nil
         resolved = value,
         location = at
     )
-    local merge = tag == nil and event.style == yamlcodec.PLAIN and text == "<<"
+    local merge = tag == nil and event.style == codec.PLAIN and text == "<<"
     deliver(reader, remember(reader, event.anchor, node), merge)
 end
 
-local function open(reader: Reader, event: yamlcodec.Item, mapping: boolean): nil
+local function open(reader: Reader, event: codec.Item, mapping: boolean): nil
     local at = location(event)
     local tag = event.tag
     local expected = mapping and resolve.MAPPING or resolve.SEQUENCE
@@ -281,7 +282,7 @@ local function close(reader: Reader): nil
     deliver(reader, remember(reader, frame.anchor, node), false)
 end
 
-local function alias(reader: Reader, event: yamlcodec.Item): nil
+local function alias(reader: Reader, event: codec.Item): nil
     local at = location(event)
     local name = event.anchor or ""
     local anchor = reader.anchors[name]
@@ -320,7 +321,7 @@ end
 export function check(options: Options?): nil
     local selected: Options = options or {}
     bound(selected.maxbytes, MAX_BYTES, nil, "maxbytes")
-    bound(selected.maxdepth, MAX_DEPTH, yamlcodec.NEST_CEILING, "maxdepth")
+    bound(selected.maxdepth, MAX_DEPTH, codec.NEST_CEILING, "maxdepth")
     bound(selected.maxnodes, MAX_NODES, nil, "maxnodes")
 end
 
@@ -331,7 +332,7 @@ end
 export function read(text: string, builder: Builder, options: Options?, each: function(any, Location): nil): nil
     local selected: Options = options or {}
     local maxbytes = bound(selected.maxbytes, MAX_BYTES, nil, "maxbytes")
-    local maxdepth = bound(selected.maxdepth, MAX_DEPTH, yamlcodec.NEST_CEILING, "maxdepth")
+    local maxdepth = bound(selected.maxdepth, MAX_DEPTH, codec.NEST_CEILING, "maxdepth")
     local maxnodes = bound(selected.maxnodes, MAX_NODES, nil, "maxnodes")
     if #text > maxbytes then
         error(
@@ -346,22 +347,22 @@ export function read(text: string, builder: Builder, options: Options?, each: fu
         )
     end
     local reader = Reader(builder = builder, maxdepth = maxdepth, maxnodes = maxnodes)
-    local problem = yamlcodec.parse(text, function(event: yamlcodec.Item): nil
+    local problem = codec.parse(text, function(event: codec.Item): nil
         local kind = event.kind
-        if kind == yamlcodec.SCALAR then
+        if kind == codec.SCALAR then
             scalar(reader, event)
-        elseif kind == yamlcodec.SEQUENCE_START then
+        elseif kind == codec.SEQUENCE_START then
             open(reader, event, false)
-        elseif kind == yamlcodec.MAPPING_START then
+        elseif kind == codec.MAPPING_START then
             open(reader, event, true)
-        elseif kind == yamlcodec.SEQUENCE_END or kind == yamlcodec.MAPPING_END then
+        elseif kind == codec.SEQUENCE_END or kind == codec.MAPPING_END then
             close(reader)
-        elseif kind == yamlcodec.ALIAS then
+        elseif kind == codec.ALIAS then
             alias(reader, event)
-        elseif kind == yamlcodec.DOCUMENT_START then
+        elseif kind == codec.DOCUMENT_START then
             reader.anchors, reader.root = {}, nil
             reader.started = location(event)
-        elseif kind == yamlcodec.DOCUMENT_END then
+        elseif kind == codec.DOCUMENT_END then
             local root = assert(reader.root, "a YAML document holds one node")
             each(root.value, assert(reader.started))
         end
@@ -395,7 +396,7 @@ local record ValueBuilder is Builder
             end
         end
 
-        return json.values.asarray(result)
+        return marks.asarray(result)
     end
 
     function mapping(self, keys: {any}, values: {any}, count: integer): any
@@ -407,7 +408,7 @@ local record ValueBuilder is Builder
             end
         end
 
-        return json.values.asobject(result)
+        return marks.asobject(result)
     end
 
     function locate(self, value: any, at: Location): nil
@@ -425,25 +426,25 @@ local record DocumentBuilder is Builder
     locations: {[any]: Location}
     function scalar(self, kind: resolve.Kind, value: any): any
         if kind == "null" then
-            return document.null()
+            return documents.null()
         elseif kind == "boolean" then
-            return document.bool(value as boolean)
+            return documents.bool(value as boolean)
         elseif kind == "integer" then
-            return document.integer(internal.value.Integer(decimal = tostring(value), width = 64, signed = true))
+            return documents.integer(core.Integer(decimal = tostring(value), width = 64, signed = true))
         elseif kind == "float" then
-            return document.float(internal.value.Float(value = value as number, width = 64))
+            return documents.float(core.Float(value = value as number, width = 64))
         else
-            return document.string(value as string)
+            return documents.string(value as string)
         end
     end
 
     function sequence(self, elements: {any}, count: integer): any
-        local list: {document.Document} = {}
+        local list: {documents.Document} = {}
         for index = 1, count do
-            list[index] = elements[index] as document.Document
+            list[index] = elements[index] as documents.Document
         end
 
-        return document.list(list)
+        return documents.list(list)
     end
 
     function mapping(self, keys: {any}, values: {any}, count: integer): any
@@ -455,15 +456,15 @@ local record DocumentBuilder is Builder
             end
         end
         if named then
-            local entries: {document.Entry} = {}
+            local entries: {documents.Entry} = {}
             for index = 1, count do
                 entries[
                     index
-                ] = document.Entry(name = keys[index] as string, value = values[index] as document.Document)
+                ] = documents.Entry(name = keys[index] as string, value = values[index] as documents.Document)
             end
-            return document.object(entries)
+            return documents.object(entries)
         end
-        local entries: {document.MapEntry} = {}
+        local entries: {documents.MapEntry} = {}
         for index = 1, count do
             local name = keys[index]
             local kind: resolve.Kind = math.type(name) == "integer" and "integer"
@@ -471,13 +472,13 @@ local record DocumentBuilder is Builder
                 or "string"
             entries[
                 index
-            ] = document.MapEntry(
-                key = self:scalar(kind, name) as document.Document,
-                value = values[index] as document.Document
+            ] = documents.MapEntry(
+                key = self:scalar(kind, name) as documents.Document,
+                value = values[index] as documents.Document
             )
         end
 
-        return document.map(entries)
+        return documents.map(entries)
     end
 
     function locate(self, value: any, at: Location): nil

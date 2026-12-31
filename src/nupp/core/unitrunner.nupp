@@ -3,26 +3,25 @@
 -- backend, behind a small entry that dispatches on input word 0. The core's
 -- own code is tested, not proven (runtime plan, "Direction"), so nothing here
 -- authenticates graphs, code or links.
-import nupp.compiler.backend.inline
-import nupp.compiler.backend.ir
-import nupp.compiler.pe.graphstage
-import nupp.compiler.vm.nativeunit
-import nupp.compiler.pe.units
-import nupp.core.sharedcache
-import nupp.core.kernelcompiler
-import nupp.compiler.project.fingerprint
-import serde.json
-import nupp.compiler.targetlayout
-import nupp.compiler.vm.nativeservice
-import nupp.compiler.vm.nativegraph
-import nupp.compiler.vm.nativecleanup
-import nupp.core.transportbundle
-import nupp.compiler.pe
-import nupp.compiler.syntax.namedmodules
-
+const namedmodules = require("nupp.compiler.syntax.namedmodules")
+local inline = require("nupp.compiler.backend.inline")
+local ir = require("nupp.compiler.backend.ir")
 local records = require("nupp.compiler.backend.backend")
 local backends = require("nupp.compiler.backend.list")
+local graphstage = require("nupp.compiler.pe.graphstage")
+local service = require("nupp.compiler.vm.nativeservice")
+local nativeunit = require("nupp.compiler.vm.nativeunit")
+local units = require("nupp.compiler.pe.units")
+local base = require("nupp.compiler.vm.nativegraph")
+local cleanup = require("nupp.compiler.vm.nativecleanup")
 local sink = require("nupp.compiler.backend.nativegraph")
+local transport = require("nupp.core.transportbundle")
+local sharedcache = require("nupp.core.sharedcache")
+local kernelcompiler = require("nupp.core.kernelcompiler")
+local stepHandlers = require("nupp.compiler.pe.handlers")
+local fingerprint = require("nupp.compiler.project.fingerprint")
+local json = require("serde.json")
+local targetlayout = require("nupp.compiler.targetlayout")
 
 -- Cache keys use the build's content digest, which the CLI answers natively:
 -- SHA-256 in Nupp ran at about 75 KB/s here, and hashing the lowering's 2 MB
@@ -261,8 +260,8 @@ export function select(
 ): any
     local place = where or unitPlace
     local root = assert(os.getenv("NUPP_COMPILER_ROOT"))
-    local scoped = nativecleanup.profile(nativegraph)
-    local resolved, owners = {}, nativeservice.owners(build.catalog)
+    local scoped = cleanup.profile(base)
+    local resolved, owners = {}, service.owners(build.catalog)
     local byName = {}
     local sources: {[string]: string} = {}
     -- A function that raises records its owner id (its place in the
@@ -324,8 +323,8 @@ export function select(
     local stepOwners: {[string]: any} = {}
     if dispatched and #dispatched > 0 then
         for _, handler in ipairs(dispatched) do
-            local name = pe.handlers.qualified(handler)
-            local stepModule = pe.handlers.moduleOf(handler, {catalog = build.catalog, session = build.session})
+            local name = stepHandlers.qualified(handler)
+            local stepModule = stepHandlers.moduleOf(handler, {catalog = build.catalog, session = build.session})
             local stepName = stepModule .. ".step"
             stepOwners[name] = assert(byName[stepName], "dispatched handlers without the step function")
             assert(not byName[name], "dispatched handler shadows an owner: " .. name)
@@ -356,15 +355,15 @@ export function select(
         end
         local handler = derived[name]
         if handler ~= nil then
-            local g = pe.handlers.dispatched({catalog = build.catalog, session = build.session}, handler)
+            local g = stepHandlers.dispatched({catalog = build.catalog, session = build.session}, handler)
             resolved[name] = {graph = g, owner = stepOwners[name]}
 
             return resolved[name]
         end
         local owner = assert(byName[name], "unit callee outside the catalog: " .. name)
-        local options = nativeservice.options(build.catalog, owner)
-        local signature = nativeservice.signature(owner, options)
-        local profile = nativeservice.needsCleanup(signature) and scoped or nativegraph
+        local options = service.options(build.catalog, owner)
+        local signature = service.signature(owner, options)
+        local profile = service.needsCleanup(signature) and scoped or base
         local ok, g = pcall(units.graph, owner, options, profile)
         if not ok then
             error("unit lowering: " .. name .. ": " .. tostring(g), 0)
@@ -465,7 +464,7 @@ export function select(
         end
         local bound = item.owner.nativeABI == "handler" and context or nil
         local handler = derived[name]
-        local canFold = nativeservice.isTestGraph(item.graph) and not nativeservice.recordsLayout(item.graph)
+        local canFold = service.isTestGraph(item.graph) and not service.recordsLayout(item.graph)
         if handler ~= nil and canFold then
             codes[name] = selectHandler(item, handler, resolved, bound, mode, decisions, place, inlined)
         else
@@ -542,7 +541,7 @@ export function build(
         )
         roots[#roots + 1] = {"nupp.core.sharedbackingunits", "afterscope"}
     end
-    local build = nativeservice.buildUnits(fixtures, roots)
+    local build = service.buildUnits(fixtures, roots)
 
     phase("session")
     local chosen = select(build, mode, cacheDirectory, nil, phase)
@@ -553,9 +552,7 @@ export function build(
             "shared backing consumer signature differs"
         )
         assert(
-            not nativeservice.needsCleanup(
-                nativeservice.signature(consumer, nativeservice.options(build.catalog, consumer))
-            ),
+            not service.needsCleanup(service.signature(consumer, service.options(build.catalog, consumer))),
             "shared backing consumer must not reuse the closed service scope"
         )
     end
@@ -595,9 +592,9 @@ export function build(
         landingError = landingError,
         handoff = sharedhandoff == true
     })
-    local code = transportbundle.wordBytes(linked.words)
+    local code = transport.wordBytes(linked.words)
     local data = string.rep(string.char(0), 8)
-    local bundle = transportbundle.encode("aarch64", 0, code, data, SCRATCH, 2)
+    local bundle = transport.encode("aarch64", 0, code, data, SCRATCH, 2)
 
     phase("link")
 

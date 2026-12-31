@@ -1,17 +1,17 @@
 @!internal
-import nupp.io.internal.bounds
-import nupp.runtime
-import bytes.internal.allocatorcontract
-import bytes.internal.allocatorstorage
 
+local physical = require("nupp.runtime.storage")
+local bounds = require("nupp.io.internal.bounds")
+local contract = require("bytes.internal.allocatorcontract")
+local blockStorage = require("bytes.internal.allocatorstorage")
 local SMALLEST: integer = 32
 local WRITE_TOKEN: integer = 1
-local fillBytes: function(borrows destination: any, integer, integer): nil = runtime.storage.fill as any
+local fillBytes: function(borrows destination: any, integer, integer): nil = physical.fill as any
 
 export record State
     @private _native: any
     @private _nativeBase: any
-    @private _allocator: allocatorcontract.Allocator?
+    @private _allocator: contract.Allocator?
     @private _block: any
     @private _data: uint8[?]
     @private _length: integer
@@ -31,7 +31,7 @@ local function make(
     capacity: integer,
     native: any,
     nativeBase: any,
-    allocator: allocatorcontract.Allocator?
+    allocator: contract.Allocator?
 ): State
     return State(
         _native = native,
@@ -57,17 +57,12 @@ local function idle(borrows value: State): nil
     end
 end
 
-export function create(
-    bytes: string,
-    advertisedCapacity: integer,
-    allocator: allocatorcontract.Allocator?,
-    fast: any
-): any
+export function create(bytes: string, advertisedCapacity: integer, allocator: contract.Allocator?, fast: any): any
     if allocator ~= nil then
         local block = allocator:allocate(advertisedCapacity, 1)
-        local storage = allocatorstorage.pointer(block, advertisedCapacity, 1)
+        local storage = blockStorage.pointer(block, advertisedCapacity, 1)
         if #bytes > 0 then
-            runtime.storage.copy(storage, bytes, #bytes)
+            physical.copy(storage, bytes, #bytes)
         end
         local value = make(storage, #bytes, advertisedCapacity, nil, nil, allocator)
         value._block = @unsafe own.release(block)
@@ -78,9 +73,9 @@ export function create(
         native:put(bytes)
         return make(fast.base(native), #bytes, advertisedCapacity, native, fast.base, nil)
     end
-    local storage = runtime.storage.allocateBytes(math.max(advertisedCapacity, 1))
+    local storage = physical.allocateBytes(math.max(advertisedCapacity, 1))
     if #bytes > 0 then
-        runtime.storage.copy(storage, bytes, #bytes)
+        physical.copy(storage, bytes, #bytes)
     end
 
     return make(storage, #bytes, advertisedCapacity, nil, nil, nil)
@@ -148,21 +143,21 @@ export function reserve(borrows state: any, minimum: integer): nil
     local allocator = value._allocator
     if allocator ~= nil then
         local block = allocator:allocate(grown, 1)
-        local replacement = allocatorstorage.pointer(block, grown, 1)
+        local replacement = blockStorage.pointer(block, grown, 1)
         if value._length > 0 then
-            runtime.storage.copy(replacement, value._data, value._length)
+            physical.copy(replacement, value._data, value._length)
         end
         local previous = value._block
         value._block = @unsafe own.release(block)
         value._data = replacement
         value._capacity = grown
         value._prepared = nil
-        allocatorstorage.dispose(previous)
+        blockStorage.dispose(previous)
         return
     end
-    local replacement = runtime.storage.allocateBytes(grown)
+    local replacement = physical.allocateBytes(grown)
     if value._length > 0 then
-        runtime.storage.copy(replacement, value._data, value._length)
+        physical.copy(replacement, value._data, value._length)
     end
     value._data = replacement
     value._capacity = grown
@@ -190,7 +185,7 @@ export function text(borrows state: any, offset: integer, count: integer): strin
     end
 
     @unsafe do
-        return runtime.storage.string((data(state) as uint8*) + offset, count)
+        return physical.string((data(state) as uint8*) + offset, count)
     end
 end
 
@@ -327,7 +322,7 @@ export function close(borrows state: any): nil
     if value._block ~= nil then
         local block = value._block
         value._block = nil
-        allocatorstorage.dispose(block)
+        blockStorage.dispose(block)
     end
 end
 

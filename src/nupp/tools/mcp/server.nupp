@@ -8,17 +8,16 @@ neither has any state here: a run is named in the request, and is on disk.
 `receive` takes a message and `step` moves the calls that are waiting along, so one
 that runs a program holds up no other. Neither reads or writes a stream; `serve` does.
 ]]
-import serde.json
-import nupp.tools.jsonrpc
-import nupp.tools.debug.launch
-import nupp.tools.debug.operations
-import nupp.compiler.process
-import nupp.tools.cli.report
-import nupp.tools.debug.text
-import nupp.tools.mcp.toolset
-import nupp.tools.mcp
-import nupp.tools.version
-import io.internal
+
+const json = require("serde.json")
+local commands = require("nupp.tools.mcp.command")
+local jsonrpc = require("nupp.tools.jsonrpc")
+local launch = require("nupp.tools.debug.launch")
+local operations = require("nupp.tools.debug.operations")
+local process = require("nupp.compiler.process")
+local report = require("nupp.tools.cli.report")
+local text = require("nupp.tools.debug.text")
+local toolset = require("nupp.tools.mcp.toolset")
 
 --- The protocol whose requests each say their version, and the one with a handshake.
 export const MODERN = "2026-07-28"
@@ -48,7 +47,7 @@ local type Call = {
     id: any,
     modern: boolean,
     job: launch.Job?,
-    command: mcp.command.Command?
+    command: commands.Command?
 }
 
 -- Whether a request's `_meta` says all that `MODERN` asks of one, or what is wrong.
@@ -63,7 +62,7 @@ local function modernProblem(meta: any): string?
 end
 
 local function serverInfo(): any
-    return {name = "nupp", version = version.VERSION}
+    return {name = "nupp", version = require("nupp.tools.version").VERSION}
 end
 
 --- One client's server.
@@ -162,7 +161,7 @@ export record Server
             return
         end
         if tool.command ~= nil then
-            local command, problem = mcp.command.start(
+            local command, problem = commands.start(
                 self.host.store.root,
                 toolset.commandLine(tool, request),
                 self.executable
@@ -196,7 +195,7 @@ export record Server
                 if call.job ~= nil then
                     (call.job as launch.Job):stop("cancelled")
                 else
-                    (call.command as mcp.command.Command):stop()
+                    (call.command as commands.Command):stop()
                 end
             end
         end
@@ -287,7 +286,7 @@ export record Server
 
             return true
         end
-        local command = call.command as mcp.command.Command
+        local command = call.command as commands.Command
         if not command:poll() then
             return false
         elseif call.id == nil then
@@ -314,7 +313,7 @@ export record Server
                 (call.job as launch.Job):poll(BUSY_WAIT_MS)
             elseif call ~= nil then
                 -- Nobody wants what it prints: this only waits for it to end.
-                (call.command as mcp.command.Command).child.stdout:poll(READ_BYTES, BUSY_WAIT_MS)
+                (call.command as commands.Command).child.stdout:poll(READ_BYTES, BUSY_WAIT_MS)
             end
         end
     end
@@ -345,16 +344,12 @@ export function serve(host: operations.Host): integer
         io.stderr:write("nupp mcp: cannot tell which nupp to start\n")
         return 1
     end
-    local relay, problem = internal.process.spawn(
+    local relay, problem = require("io.internal.process").spawn(
         process.isolatedArguments({
             executable as string,
             "__mcp-reader"
         }),
-        {
-            stdin = "inherit",
-            stdout = "pipe",
-            stderr = "inherit"
-        }
+        {stdin = "inherit", stdout = "pipe", stderr = "inherit"}
     )
     if relay == nil then
         io.stderr:write("nupp mcp: cannot start the input relay: " .. tostring(problem) .. "\n")

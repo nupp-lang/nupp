@@ -1,4 +1,4 @@
-import nupp.serde.internal
+local core = require("nupp.serde.internal.value")
 
 local function leap(year: integer): boolean
     return year % 4 == 0 and (year % 100 ~= 0 or year % 400 == 0)
@@ -16,7 +16,7 @@ local months: {integer} = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}
 --- @param text the date-time, such as `2026-10-10T12:00:00.5Z`
 --- @return the timestamp
 --- @raises string when the text is not a valid date-time
-export function parsedatetime(text: string): internal.value.Timestamp
+export function parsedatetime(text: string): core.Timestamp
     local y, m, d, h, minute, second, fraction = text:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)T(%d%d):(%d%d):(%d%d)(.*)Z$")
     if y == nil then
         error("expected a UTC date-time", 2)
@@ -46,14 +46,14 @@ export function parsedatetime(text: string): internal.value.Timestamp
         days += 1
     end
 
-    return internal.value.Timestamp(seconds = tostring(days * 86400 + hour * 3600 + min * 60 + sec), nanos = nanos)
+    return core.Timestamp(seconds = tostring(days * 86400 + hour * 3600 + min * 60 + sec), nanos = nanos)
 end
 
 --- Formats a timestamp as an RFC 3339 date-time in UTC.
 ---
 --- @param value the timestamp
 --- @return the date-time, with fractional seconds only when there are any
-export function formatdatetime(borrows value: internal.value.Timestamp): string
+export function formatdatetime(borrows value: core.Timestamp): string
     local seconds = math.tointeger(tonumber(value.seconds))
     if seconds == nil or seconds % 1 ~= 0 or value.nanos < 0 or value.nanos >= 1000000000 then
         error("invalid timestamp", 2)
@@ -129,7 +129,7 @@ end
 ---
 --- @param value the timestamp
 --- @return the seconds, with a fraction only when there is one
-export function formatepoch(borrows value: internal.value.Timestamp): string
+export function formatepoch(borrows value: core.Timestamp): string
     seconds(value.seconds)
     if value.nanos < 0 or value.nanos >= 1000000000 then
         error("invalid nanoseconds", 2)
@@ -152,11 +152,11 @@ end
 --- @param text the seconds, such as `1700000000.25`
 --- @return the timestamp
 --- @raises string when the text is not a number of seconds
-export function parseepoch(text: string): internal.value.Timestamp
+export function parseepoch(text: string): core.Timestamp
     local whole, fraction = text:match("^(%-?%d+)%.(%d+)$")
     if whole == nil then
         seconds(text)
-        return internal.value.Timestamp(seconds = text == "-0" and "0" or text, nanos = 0)
+        return core.Timestamp(seconds = text == "-0" and "0" or text, nanos = 0)
     end
     seconds(whole)
     if #fraction > 9 then
@@ -169,5 +169,5 @@ export function parseepoch(text: string): internal.value.Timestamp
         whole = "0"
     end
 
-    return internal.value.Timestamp(seconds = whole, nanos = nanos)
+    return core.Timestamp(seconds = whole, nanos = nanos)
 end

@@ -1,24 +1,25 @@
 --[[
 Declaration derives use one closed provider and recipe pipeline.
 ]]
-import nupp.compiler.apiidentity
-import nupp.compiler.syntax.syntaxview
-import nupp.compiler.types.relations
-import nupp.compiler.types.generics
-import nupp.compiler.hash
-import nupp.compiler.syntax.docblock
-import nupp.compiler.reflection
-import nupp.compiler.types.typeblueprint
-import nupp.compiler.check.state
-import assert
-import nupp.compiler.types
-import nupp.compiler.syntax.syntaxfields
-import nupp.compiler.comptime.materialize.codec
-import nupp.compiler.standardsurface
-import nupp.compiler
-import nupp.compiler.syntax.parser
 
-local comptime = compiler.comptime as {evaluateDeriveProvider: function(any, any, any, any, string?): (any, any)}
+const assert2 = require("assert")
+
+local apiidentity = require("nupp.compiler.apiidentity")
+local T = require("nupp.compiler.types")
+local F = require("nupp.compiler.syntax.syntaxfields")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+local relations = require("nupp.compiler.types.relations")
+local generics = require("nupp.compiler.types.generics")
+local hash = require("nupp.compiler.hash")
+local docblock = require("nupp.compiler.syntax.docblock")
+local recipeCodec = require("nupp.compiler.comptime.materialize.codec")
+local reflection = require("nupp.compiler.reflection")
+local typeblueprint = require("nupp.compiler.types.typeblueprint")
+local comptime = require(
+    "nupp.compiler.comptime"
+) as {evaluateDeriveProvider: function(any, any, any, any, string?): (any, any)}
+local standardSurface = require("nupp.compiler.standardsurface")
+local state = require("nupp.compiler.check.state")
 local hostOs: any = rawget(_G, "os")
 local clock = hostOs and hostOs.clock or function(): number
     return 0
@@ -41,9 +42,9 @@ end
 local function fieldNodes(view, stat)
     local out, documentationNodes = {}, {}
     for _, entry in ipairs(syntaxview.field(view, stat, "entries") or {}) do
-        local name = syntaxfields.FieldDecl.is(view, entry) and syntaxfields.FieldDecl.name(view, entry) or nil
+        local name = F.FieldDecl.is(view, entry) and F.FieldDecl.name(view, entry) or nil
         if name then
-            local annotations = syntaxfields.FieldDecl.annotations(view, entry)
+            local annotations = F.FieldDecl.annotations(view, entry)
             out[name.text] = entry
             documentationNodes[name.text] = annotations and annotations[1] or entry
         end
@@ -72,12 +73,12 @@ local function providerFilePaths(view, program)
         if not node or syntaxview.isToken(node) then
             return nil
         end
-        if syntaxfields.NameExpr.is(view, node) then
-            local token = syntaxfields.NameExpr.token(view, node)
+        if F.NameExpr.is(view, node) then
+            local token = F.NameExpr.token(view, node)
             return token and token.text or nil
-        elseif syntaxfields.DotIndex.is(view, node) then
-            local left = dotted(syntaxfields.DotIndex.obj(view, node))
-            local member = syntaxfields.DotIndex.name(view, node)
+        elseif F.DotIndex.is(view, node) then
+            local left = dotted(F.DotIndex.obj(view, node))
+            local member = F.DotIndex.name(view, node)
             return left and member and (left .. "." .. member.text) or nil
         end
 
@@ -90,14 +91,13 @@ local function providerFilePaths(view, program)
         if type(node) ~= "table" or syntaxview.isToken(node) then
             return
         end
-        if syntaxfields.Call.is(view, node)
-            and apiidentity.canonical(dotted(syntaxfields.Call.obj(view, node)) or "") == "types.derive.file"
+        if F.Call.is(view, node)
+            and apiidentity.canonical(dotted(F.Call.obj(view, node)) or "") == "types.derive.file"
         then
-            local callArgs = syntaxfields.Call.args(view, node)
-            local args = callArgs and syntaxfields.Args.exprs(view, callArgs) or {}
+            local callArgs = F.Call.args(view, node)
+            local args = callArgs and F.Args.exprs(view, callArgs) or {}
             local first = args[1]
-            local token = first and syntaxfields.StringLit.is(view, first) and syntaxfields.StringLit.token(view, first)
-                or nil
+            local token = first and F.StringLit.is(view, first) and F.StringLit.token(view, first) or nil
             local path = stringLiteral(token)
             if path and path ~= "" and #args == 1 then
                 if not seen[path] then
@@ -119,7 +119,9 @@ local function providerFilePaths(view, program)
     end
     for name, descriptor in pairs(program and program.serializedHelpers or {}) do
         if type(descriptor) == "table" and type(descriptor.source) == "string" then
-            local parsed = parser.parse(descriptor.source, "=provider-input-" .. tostring(name))
+            local parsed = require(
+                "nupp.compiler.syntax.parser"
+            ).parse(descriptor.source, "=provider-input-" .. tostring(name))
             if #(parsed.errors or {}) == 0 then
                 visit(parsed.root)
             end
@@ -158,8 +160,8 @@ export function install(c: state.Checker): Ops
     local configuredLimits = c.opts and c.opts.deriveLimits or {}
     local maxFields = configuredLimits.fields or MAX_FIELDS
     local maxRecipeNodes = configuredLimits.nodes or MAX_RECIPE_NODES
-    local maxCanonicalBytes = configuredLimits.canonicalBytes or codec.MAX_CANONICAL_BYTES
-    local maxOutputBytes = configuredLimits.outputBytes or codec.MAX_OUTPUT_BYTES
+    local maxCanonicalBytes = configuredLimits.canonicalBytes or recipeCodec.MAX_CANONICAL_BYTES
+    local maxOutputBytes = configuredLimits.outputBytes or recipeCodec.MAX_OUTPUT_BYTES
     local providerMemo = {}
     local addDefinition: function(any, string, any, any, string, string, boolean, any?, boolean?): boolean
     local removeProviderFix: function(any, any, string, boolean?): any
@@ -172,13 +174,13 @@ export function install(c: state.Checker): Ops
         if not expr then
             return nil
         end
-        if syntaxfields.NameExpr.is(view, expr) then
-            local token = syntaxfields.NameExpr.token(view, expr)
+        if F.NameExpr.is(view, expr) then
+            local token = F.NameExpr.token(view, expr)
             return token and token.text or nil
         end
-        if syntaxfields.DotIndex.is(view, expr) then
-            local base = expressionPath(syntaxfields.DotIndex.obj(view, expr))
-            local name = syntaxfields.DotIndex.name(view, expr)
+        if F.DotIndex.is(view, expr) then
+            local base = expressionPath(F.DotIndex.obj(view, expr))
+            local name = F.DotIndex.name(view, expr)
             local member = name and name.text or nil
             return base and member and (base .. "." .. member) or nil
         end
@@ -217,13 +219,13 @@ export function install(c: state.Checker): Ops
             -- are the case that matters: they render through `serde`,
             -- so on a portable target the answer is that the capability is absent,
             -- and the place to say so is the `@derive` naming them.
-            if not apiidentity.isOwn(c, moduleName) and not standardsurface.reachable(c, moduleName) then
+            if not apiidentity.isOwn(c, moduleName) and not standardSurface.reachable(c, moduleName) then
                 if not arg.deriveProviderUnreachable then
                     arg.deriveProviderUnreachable = true
                     local expr = argExpr(arg)
                     local at = expr and (syntaxField(view, expr, "token") or syntaxview.firstToken(view, expr) or expr)
                         or arg
-                    standardsurface.requireModule(c, moduleName, at)
+                    standardSurface.requireModule(c, moduleName, at)
                 end
 
                 return nil, moduleName, spelling or path
@@ -235,8 +237,7 @@ export function install(c: state.Checker): Ops
         local provider = exports and exports.comptimeFunctions and exports.comptimeFunctions[member] or nil
         if provider and provider.deriveProvider then
             local expr = argExpr(arg)
-            local token = syntaxfields.DotIndex.is(view, expr) and syntaxfields.DotIndex.name(view, expr)
-                or syntaxField(view, expr, "token")
+            local token = F.DotIndex.is(view, expr) and F.DotIndex.name(view, expr) or syntaxField(view, expr, "token")
             if token then
                 c.markToken(token, provider.definition, provider.signature, "function")
             end
@@ -277,10 +278,7 @@ export function install(c: state.Checker): Ops
                     -- normal check, exported interface, recipe, or generated code.
                     arg.legacySerializationMigration = true
                     if arg.deriveProviderMember == "JSON" and n.staticByname.fromJSON == nil then
-                        n.staticByname.fromJSON = types.func({types.string}, {
-                            types.optional(n),
-                            types.optional(types.string)
-                        })
+                        n.staticByname.fromJSON = T.func({T.string}, {T.optional(n), T.optional(T.string)})
                     end
                 elseif not provider then
                     if not arg.deriveProviderUnreachable then
@@ -344,7 +342,7 @@ export function install(c: state.Checker): Ops
             return nil
         end
         if t.tag == "typevar" then
-            t = t.bound or types.unknown
+            t = t.bound or T.unknown
         end
         local descriptor = reflection.describe(t, nil, true)
         descriptor.sources = nil
@@ -356,18 +354,18 @@ export function install(c: state.Checker): Ops
     local function valueType(value)
         local kind = type(value)
         if kind == "nil" then
-            return types.nil_
+            return T.nil_
         elseif kind == "boolean" or kind == "string" or kind == "number" then
-            return types.literal(value)
+            return T.literal(value)
         elseif kind == "table" then
             local members = {}
             for _, child in ipairs(value) do
                 members[#members + 1] = valueType(child)
             end
-            local element = #members == 0 and types.unknown or #members == 1 and members[1] or types.union(members)
-            return types.array(element, members)
+            local element = #members == 0 and T.unknown or #members == 1 and members[1] or T.union(members)
+            return T.array(element, members)
         else
-            return types.unknown
+            return T.unknown
         end
     end
 
@@ -686,7 +684,7 @@ export function install(c: state.Checker): Ops
                 fingerprintInput.fields[index].claims[claimIndex] = claim.descriptor.fingerprint
             end
         end
-        input.fingerprint = hash.sha256((assert(codec.canonical(fingerprintInput))))
+        input.fingerprint = hash.sha256((assert2(recipeCodec.canonical(fingerprintInput))))
         local helperKeys: {string} = {}
         local helperFingerprints = {}
         for key in pairs(provider.sealedProgram.runtimeHelpers or {}) do
@@ -698,7 +696,7 @@ export function install(c: state.Checker): Ops
             local helperType = runtimeHelperType(descriptor)
             helperFingerprints[
                 #helperFingerprints + 1
-            ] = key .. "=" .. (helperType and types.tostring(helperType) or "missing")
+            ] = key .. "=" .. (helperType and T.tostring(helperType) or "missing")
         end
         local memoKey = hash.sha256(
             table.concat(
@@ -715,7 +713,7 @@ export function install(c: state.Checker): Ops
                 and cached.schema == 1
                 and (cached.family == "Result" or cached.family == "Error")
             then
-                local canonical = codec.canonical(cached.payload)
+                local canonical = recipeCodec.canonical(cached.payload)
                 local prefix = cached.family == "Result" and "nupp.derive.result\0v3\0" or "nupp.derive.error\0v1\0"
                 if canonical
                     and cached.fingerprint == hash.sha256(prefix .. canonical)
@@ -844,7 +842,7 @@ export function install(c: state.Checker): Ops
                     if isStatic then
                         c.diag("NUPP2812", argAt(provider.site.arg), "a static recipe has no receiver")
 
-                        return types.unknown, false
+                        return T.unknown, false
                     end
 
                     return n, true
@@ -858,7 +856,7 @@ export function install(c: state.Checker): Ops
                         )
                     end
 
-                    return found or types.unknown, found ~= nil
+                    return found or T.unknown, found ~= nil
                 elseif argument.kind == "field" then
                     local found = n.byname[argument.name]
                     if not found then
@@ -869,11 +867,11 @@ export function install(c: state.Checker): Ops
                         )
                     end
 
-                    return found or types.unknown, found ~= nil
+                    return found or T.unknown, found ~= nil
                 elseif argument.kind == "constant" then
                     return valueType(argument.value), true
                 elseif argument.kind == "entry" then
-                    return types.any, true
+                    return T.any, true
                 elseif argument.kind == "witness" then
                     local subject, why = typeblueprint.validate(argument.type, permittedReferences)
                     if not subject
@@ -888,7 +886,7 @@ export function install(c: state.Checker): Ops
                             )
                         )
 
-                        return types.unknown, false
+                        return T.unknown, false
                     end
                     local origin = subject.origin or subject
                     local simple = (origin.name or ""):match("[^.]+$") or origin.name
@@ -908,7 +906,7 @@ export function install(c: state.Checker): Ops
                             "derive.witness cannot name this declaration at runtime"
                         )
 
-                        return types.unknown, false
+                        return T.unknown, false
                     end
                     argument.runtimePath = runtimePath
                     -- Preserve semantic subjects on the declaration, outside the
@@ -927,7 +925,7 @@ export function install(c: state.Checker): Ops
                     end
                     argument.witnessIndex = witnessIndex
 
-                    return types.typeObject(subject), true
+                    return T.typeObject(subject), true
                 elseif argument.kind == "array" then
                     local children, ok = {}, true
                     for _, child in ipairs(argument.values or {}) do
@@ -936,13 +934,13 @@ export function install(c: state.Checker): Ops
                         ok = ok and childOk
                     end
 
-                    return types.array(
-                        #children == 0 and types.unknown or #children == 1 and children[1] or types.union(children),
+                    return T.array(
+                        #children == 0 and T.unknown or #children == 1 and children[1] or T.union(children),
                         children
                     ), ok
                 end
 
-                return types.unknown, false
+                return T.unknown, false
             end
 
             for _, methodName in ipairs(methodNames) do
@@ -1012,7 +1010,7 @@ export function install(c: state.Checker): Ops
                         remove and {remove} or nil
                     )
                 else
-                    callable = callable or generics.specializeSelf(contract, requirement, n) as types.Func
+                    callable = callable or generics.specializeSelf(contract, requirement, n) as T.Func
                     if declared then
                         callable.paramNames = {}
                         if not isStatic then
@@ -1022,7 +1020,7 @@ export function install(c: state.Checker): Ops
                             callable.paramNames[index + (isStatic and 0 or 1)] = parameter
                         end
                     end
-                    local argumentTypes: {types.Type} = {}
+                    local argumentTypes: {T.Type} = {}
                     local valid = true
                     local parameterTypes = {}
                     for index, parameterName in ipairs(callable.paramNames or {}) do
@@ -1067,7 +1065,7 @@ export function install(c: state.Checker): Ops
                                             "forwarded argument %d does not fit helper parameter %s%s"
                                         ):format(
                                             index,
-                                            types.tostring(helperType.params[index]),
+                                            T.tostring(helperType.params[index]),
                                             why and (": " .. why) or ""
                                         )
                                     )
@@ -1121,7 +1119,7 @@ export function install(c: state.Checker): Ops
                                     or contract.name
                                 )
                                 or nil
-                            recipe.signature = types.tostring(callable)
+                            recipe.signature = T.tostring(callable)
                             recipe.paramNames = callable.paramNames
                             if recipe.helper.module == (c.result.moduleName or "<chunk>") and c.moduleLocal then
                                 recipe.helper.localPath = c.moduleLocal .. "." .. recipe.helper.member
@@ -1560,7 +1558,7 @@ export function install(c: state.Checker): Ops
             recipeLimitAt = origin(item, item.order[1])
             local nodes = item.fieldNodes
             local plan = item.plan
-            local canonical, canonicalError = codec.canonicalRoot(plan, {
+            local canonical, canonicalError = recipeCodec.canonicalRoot(plan, {
                 limit = maxCanonicalBytes,
                 probe = serializationProbe,
             })
@@ -1578,7 +1576,10 @@ export function install(c: state.Checker): Ops
             end
             item.canonicalBytes = #canonical
             plan.fingerprint = hash.sha256("nupp.derive\0v2\0" .. canonical)
-            local rendered, renderError = codec.render(plan, {limit = maxOutputBytes, probe = serializationProbe,})
+            local rendered, renderError = recipeCodec.render(plan, {
+                limit = maxOutputBytes,
+                probe = serializationProbe,
+            })
             if not rendered then
                 if renderError == "limit" then
                     c.diag(
@@ -1638,7 +1639,7 @@ export function install(c: state.Checker): Ops
                 ] = {
                     name = name,
                     namespace = "instance",
-                    signature = types.tostring(definition.type),
+                    signature = T.tostring(definition.type),
                     provider = definition.generatedBy,
                 }
             end
@@ -1648,14 +1649,14 @@ export function install(c: state.Checker): Ops
                 ] = {
                     name = name,
                     namespace = "static",
-                    signature = types.tostring(definition.type),
+                    signature = T.tostring(definition.type),
                     provider = definition.generatedBy,
                 }
             end
             table.sort(members, memberLess)
             local contracts = {}
             for _, contract in ipairs(n.supertypes or {}) do
-                contracts[#contracts + 1] = types.tostring(contract)
+                contracts[#contracts + 1] = T.tostring(contract)
             end
             table.sort(contracts)
             local dependencySet: {[string]: boolean} = {}
@@ -1682,9 +1683,9 @@ export function install(c: state.Checker): Ops
             return a.identity < b.identity
         end)
         c.result.deriveInterface = iface
-        local interfaceBytes = codec.canonical(iface)
+        local interfaceBytes = recipeCodec.canonical(iface)
         c.moduleExports.deriveInterfaceFingerprint = #iface > 0
-            and hash.sha256("nupp.derive.interface\0v1\0" .. assert(interfaceBytes))
+            and hash.sha256("nupp.derive.interface\0v1\0" .. assert2(interfaceBytes))
             or nil
 
         local observations = {}

@@ -18,12 +18,12 @@ layouts of 12 bytes have no room for a count, so it is in the pool, ahead of the
 where one is `POOLED`. One that takes a known number has only where they start, or in 12i the
 one operand itself. A word nothing uses is 0, as is the start of a run of none.
 ]]
-import nupp.core.ir.layout
-import nupp.core.ir.operations
-import nupp.core.ir.words
-import nupp.core.ir
+local layout = require("nupp.core.ir.layout")
+local memories = require("nupp.core.ir.memory")
+local operations = require("nupp.core.ir.operations")
+local words = require("nupp.core.ir.words")
 
-const word = ir.memory.word
+const word = memories.word
 
 export type Layout = {
     name: string,
@@ -151,7 +151,7 @@ end
 
 --- Where an operation's operands are: the word of the first, and how many. `record` is
 --- the record's first word, and `pool` the pool's.
-export function operands(memory: ir.memory.Memory, shape: Layout, record: integer, pool: integer): (integer, integer)
+export function operands(memory: memories.Memory, shape: Layout, record: integer, pool: integer): (integer, integer)
     local first = word(memory, record)
     if shape.control then
         return pool + word(memory, record + 3), word(memory, record + 4)

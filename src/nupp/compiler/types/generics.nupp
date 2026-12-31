@@ -10,16 +10,19 @@ decides when to ask for them.
 Applying the same arguments to the same declaration yields the identical type, so
 `Box<number>` is `Box<number>` everywhere.
 ]]
-import nupp.compiler.types
-import nupp.compiler.types.consteval
-import nupp.compiler.types.narrowing
-import nupp.compiler.types.revisions
-import nupp.internal.metatable
+
+local T = require("nupp.compiler.types")
+local members = require("nupp.compiler.types.members")
+local consteval = require("nupp.compiler.types.consteval")
+local narrowing = require("nupp.compiler.types.narrowing")
+local equalities = require("nupp.compiler.types.equalities")
+local revisions = require("nupp.compiler.types.revisions")
+local metatable = require("nupp.internal.metatable")
 
 local generics = {}
 
 --- A type, as nupp.compiler.types builds them.
-local type Type = types.Type
+local type Type = T.Type
 
 --- What a binder stands for, per instantiation.
 local type Bindings = {[any]: any}
@@ -46,16 +49,16 @@ local MATERIALIZE = "materialize"
 local refreshingInstantiations: {[string]: boolean}?
 local type Substitutions = {
     types: {[Type]: Type}?,
-    packs: {[types.Pack]: types.Pack}?
+    packs: {[T.Pack]: T.Pack}?
 }
 local substitutionMemo: {[string]: {[Bindings]: Substitutions}}?
 local concreteTypes: {[Type]: boolean}?
-local pendingInstantiations: {[types.Nominal]: boolean} = {}
+local pendingInstantiations: {[T.Nominal]: boolean} = {}
 
 --- An instantiation reached while another one's members were being filled, with the
 --- arguments it was reached with.
 local record FillDependency
-    instance: types.Nominal
+    instance: T.Nominal
     map: Bindings
 end
 
@@ -96,33 +99,33 @@ local reduceProjection: function(head: Type, name: string, memo: any, budget: an
 
 local substWith: function(t: Type, map: Bindings, unmapped: string): Type
 
-local reuseUnchangedInstantiation: function(instance: types.Nominal, declaration: types.Nominal, map: Bindings): boolean
+local reuseUnchangedInstantiation: function(instance: T.Nominal, declaration: T.Nominal, map: Bindings): boolean
 
-local function substConst(term: types.ConstTerm, map: Bindings): types.ConstTerm
+local function substConst(term: T.ConstTerm, map: Bindings): T.ConstTerm
     if term.tag == "constVar" then
         local replacement = map[term]
         if replacement and replacement.tag ~= "pack" then
-            return replacement as types.ConstTerm
+            return replacement as T.ConstTerm
         end
     elseif term.tag == "constOp" then
         local operands = {}
         for j, operand in ipairs(term.operands) do
             operands[j] = substConst(operand, map)
         end
-        return types.constOp(term.operation, operands)
+        return T.constOp(term.operation, operands)
     end
 
     return term
 end
 
-local function substCleanup(cleanup: types.Cleanup, map: Bindings, unmapped: string): types.Cleanup
+local function substCleanup(cleanup: T.Cleanup, map: Bindings, unmapped: string): T.Cleanup
     if cleanup.kind == "function" and cleanup.constTerm then
         local term = substConst(cleanup.constTerm, map)
         local cleanupName: string? = cleanup.name
         if term.tag == "constLiteral" then
             cleanupName = nil
         end
-        local specialized = types.constFunctionCleanup(
+        local specialized = T.constFunctionCleanup(
             term,
             cleanupName,
             cleanup.functionType and substWith(cleanup.functionType, map, unmapped) or nil
@@ -130,22 +133,22 @@ local function substCleanup(cleanup: types.Cleanup, map: Bindings, unmapped: str
         specialized.validated = cleanup.validated
         return specialized
     elseif cleanup.kind == "field" and cleanup.cleanup then
-        return types.fieldCleanup(cleanup.field as string, substCleanup(cleanup.cleanup, map, unmapped))
+        return T.fieldCleanup(cleanup.field as string, substCleanup(cleanup.cleanup, map, unmapped))
     end
 
     return cleanup
 end
 
 --- A pack with its binders replaced per `map`, unmapped ones per `unmapped`.
-local substPackWith: function(pack: types.Pack, map: Bindings, unmapped: string): types.Pack
+local substPackWith: function(pack: T.Pack, map: Bindings, unmapped: string): T.Pack
 
-local function substitutePack(pack: types.Pack, map: Bindings, unmapped: string): types.Pack
+local function substitutePack(pack: T.Pack, map: Bindings, unmapped: string): T.Pack
     if pack.alternatives then
         local alternatives = {}
         for j, arm in ipairs(pack.alternatives) do
             alternatives[j] = substPackWith(arm, map, unmapped)
         end
-        return types.packUnion(alternatives)
+        return T.packUnion(alternatives)
     end
     local head, modes = {}, {}
     for j, value in ipairs(pack.head) do
@@ -170,14 +173,14 @@ local function substitutePack(pack: types.Pack, map: Bindings, unmapped: string)
             -- binder is still the pack binder it was.
             tail = tail
         else
-            tail = {kind = "unknown", type = types.any}
+            tail = {kind = "unknown", type = T.any}
         end
     end
 
-    return types.pack(head, tail, modes, pack.names)
+    return T.pack(head, tail, modes, pack.names)
 end
 
-substPackWith = function(pack: types.Pack, map: Bindings, unmapped: string): types.Pack
+substPackWith = function(pack: T.Pack, map: Bindings, unmapped: string): T.Pack
     local completed = completedSubstitutions(map, unmapped)
     if completed == nil then
         return substitutePack(pack, map, unmapped)
@@ -198,7 +201,7 @@ substPackWith = function(pack: types.Pack, map: Bindings, unmapped: string): typ
 end
 
 local function substitute(t: Type, map: Bindings, unmapped: string): Type
-    if not types.hasTypevar(t) then
+    if not T.hasTypevar(t) then
         local concrete = concreteTypes
         if concrete then
             concrete[t] = true
@@ -210,7 +213,7 @@ local function substitute(t: Type, map: Bindings, unmapped: string): Type
         -- Rebuilt, never reduced. Making the head concrete is what makes a projection
         -- reducible, and running that to a fixed point belongs to the evaluator, which
         -- is the only place that can also see a neutral operation wrapped around it.
-        return types.projection(substWith(t.of, map, unmapped), t.name)
+        return T.projection(substWith(t.of, map, unmapped), t.name)
     end
     if tag == "typevar" then
         local bound = map[t]
@@ -223,7 +226,7 @@ local function substitute(t: Type, map: Bindings, unmapped: string): Type
         -- Inference never reached the binder, so its declared default fills it. The
         -- default may name an earlier binder, which the same map answers; one that
         -- reaches back to itself is left `any` rather than followed around.
-        local default = (t as types.TypeVar).default
+        local default = (t as T.TypeVar).default
         if default and not materializingDefault[t] then
             materializingDefault[t] = true
             local value = substWith(default, map, unmapped)
@@ -232,11 +235,11 @@ local function substitute(t: Type, map: Bindings, unmapped: string): Type
             return value
         end
 
-        return types.any
+        return T.any
     elseif tag == "array" then
-        return types.array(substWith(t.elem, map, unmapped))
+        return T.array(substWith(t.elem, map, unmapped))
     elseif tag == "map" then
-        return types.indexer(
+        return T.indexer(
             t.readable and substWith(t.key, map, unmapped) or nil,
             t.readable and substWith(t.value, map, unmapped) or nil,
             t.writeKey and substWith(t.writeKey, map, unmapped) or nil,
@@ -247,7 +250,7 @@ local function substitute(t: Type, map: Bindings, unmapped: string): Type
         for j, e in ipairs(t.elems) do
             elems[j] = substWith(e, map, unmapped)
         end
-        return types.tuple(elems)
+        return T.tuple(elems)
     elseif tag == "shape" then
         local fields = {}
         for j, f in ipairs(t.fields) do
@@ -259,7 +262,7 @@ local function substitute(t: Type, map: Bindings, unmapped: string): Type
                 write = f.write and substWith(f.write, map, unmapped) or nil
             }
         end
-        return types.shape(
+        return T.shape(
             fields,
             {
                 readKey = t.indexReadKey and substWith(t.indexReadKey, map, unmapped) or nil,
@@ -274,12 +277,12 @@ local function substitute(t: Type, map: Bindings, unmapped: string): Type
         for j, m in ipairs(t.members) do
             members[j] = substWith(m, map, unmapped)
         end
-        local result = types.union(members)
+        local result = T.union(members)
         if result.tag == "union" and result.hasNil and #result.members == 2 then
-            local value = result.members[1] == types.nil_ and result.members[2] or result.members[1]
+            local value = result.members[1] == T.nil_ and result.members[2] or result.members[1]
             -- Substituting an owner into T? must use the same conditional cleanup
             -- contract as writing that owner's optional annotation directly.
-            return types.optional(value)
+            return T.optional(value)
         end
         return result
     elseif tag == "intersection" then
@@ -287,33 +290,33 @@ local function substitute(t: Type, map: Bindings, unmapped: string): Type
         for j, m in ipairs(t.members) do
             members[j] = substWith(m, map, unmapped)
         end
-        return types.intersection(members)
+        return T.intersection(members)
     elseif tag == "neutral" then
         if t.op == "comptimeCall" then
-            local arguments: {types.ComptimeArgument} = {}
+            local arguments: {T.ComptimeArgument} = {}
             for position, argument in ipairs(t.comptimeArguments or {}) do
                 if argument.kind == "type" then
                     arguments[
                         position
-                    ] = {kind = "type", value = substWith(argument.value, map, unmapped),} as types.ComptimeTypeArgument
+                    ] = {kind = "type", value = substWith(argument.value, map, unmapped),} as T.ComptimeTypeArgument
                 elseif argument.kind == "typepack" then
                     arguments[
                         position
                     ] = {
                         kind = "typepack",
                         value = substPackWith(argument.value, map, unmapped),
-                    } as types.ComptimePackArgument
+                    } as T.ComptimePackArgument
                 else
                     arguments[
                         position
-                    ] = {kind = "const", value = substConst(argument.value, map),} as types.ComptimeConstArgument
+                    ] = {kind = "const", value = substConst(argument.value, map),} as T.ComptimeConstArgument
                 end
             end
-            return types.comptimeCall(
+            return T.comptimeCall(
                 t.comptimeIdentity as string,
                 t.comptimeHelper,
                 arguments,
-                t.comptimeBound and substWith(t.comptimeBound, map, unmapped) or types.unknown,
+                t.comptimeBound and substWith(t.comptimeBound, map, unmapped) or T.unknown,
                 t.comptimeResultPack
             )
         end
@@ -332,7 +335,7 @@ local function substitute(t: Type, map: Bindings, unmapped: string): Type
                 templateParts[j] = type(part) == "string" and part or substWith(part as Type, map, unmapped)
             end
         end
-        local rebound = types.neutral(
+        local rebound = T.neutral(
             t.op,
             t.subject and substWith(t.subject, map, unmapped) or nil,
             t.key and substWith(t.key, map, unmapped) or nil,
@@ -349,11 +352,11 @@ local function substitute(t: Type, map: Bindings, unmapped: string): Type
         -- before the caller's evaluation ever saw it.
         return rebound
     elseif tag == "typeHandle" then
-        return types.typeHandle(substWith(t.bound, map, unmapped))
+        return T.typeHandle(substWith(t.bound, map, unmapped))
     elseif tag == "packResult" then
-        return types.packResult(substPackWith(t.pack, map, unmapped))
+        return T.packResult(substPackWith(t.pack, map, unmapped))
     elseif tag == "ptr" then
-        return types.ptr(substWith(t.elem, map, unmapped))
+        return T.ptr(substWith(t.elem, map, unmapped))
     elseif tag == "carray" then
         local term = t.countTerm and substConst(t.countTerm, map) or nil
         local count = t.count
@@ -364,29 +367,29 @@ local function substitute(t: Type, map: Bindings, unmapped: string): Type
                 count = reduced.value as integer
             end
         end
-        return types.carray(substWith(t.elem, map, unmapped), count, term)
+        return T.carray(substWith(t.elem, map, unmapped), count, term)
     elseif tag == "const" then
-        return types.constOf(substWith(t.inner, map, unmapped))
+        return T.constOf(substWith(t.inner, map, unmapped))
     elseif tag == "selfcontained" then
-        return types.selfContained(substWith(t.inner, map, unmapped))
+        return T.selfContained(substWith(t.inner, map, unmapped))
     elseif tag == "ctype" then
-        return types.ctype(substWith(t.of, map, unmapped))
+        return T.ctype(substWith(t.of, map, unmapped))
     elseif tag == "affine" then
         local cleanups = {}
         for j, cleanup in ipairs(t.cleanups or {}) do
             cleanups[j] = substCleanup(cleanup, map, unmapped)
         end
-        return types.affine(substWith(t.inner, map, unmapped), cleanups, t.transferOnly)
+        return T.affine(substWith(t.inner, map, unmapped), cleanups, t.transferOnly)
     elseif tag == "borrowed" then
-        return types.borrowed(substWith(t.inner, map, unmapped))
+        return T.borrowed(substWith(t.inner, map, unmapped))
     elseif tag == "pinned" then
-        return types.pinned(substWith(t.inner, map, unmapped))
+        return T.pinned(substWith(t.inner, map, unmapped))
     elseif tag == "metatable" then
-        return types.metatable(substWith(t.of, map, unmapped))
+        return T.metatable(substWith(t.of, map, unmapped))
     elseif tag == "typeobject" then
-        return types.typeObject(substWith(t.of, map, unmapped))
+        return T.typeObject(substWith(t.of, map, unmapped))
     elseif tag == "protocolThread" then
-        return types.protocolThread(
+        return T.protocolThread(
             substPackWith(t.startPack, map, unmapped),
             substPackWith(t.resumePack, map, unmapped),
             substPackWith(t.yieldPack, map, unmapped),
@@ -395,11 +398,11 @@ local function substitute(t: Type, map: Bindings, unmapped: string): Type
     elseif tag == "genericAlias" then
         return substWith(t.body, map, unmapped)
     elseif tag == "nominal" and t.origin then
-        local origin = t.origin as types.Nominal
+        local origin = t.origin as T.Nominal
         local applied = {}
         local changed = false
         for j, parameter in ipairs(origin.typeParams or {}) do
-            local original = t.typeArgs and t.typeArgs[j] or types.any
+            local original = t.typeArgs and t.typeArgs[j] or T.any
             local argument = original
             -- A module summary can materialize the enclosing function binder and
             -- the binder stored in this nested nominal argument as separate tables.
@@ -416,7 +419,7 @@ local function substitute(t: Type, map: Bindings, unmapped: string): Type
             changed = changed or applied[parameter] ~= original
         end
         for j, parameter in ipairs(origin.packParams or {}) do
-            local argument = t.packArgs and t.packArgs[j] or types.pack({}, {kind = "unknown", type = types.any})
+            local argument = t.packArgs and t.packArgs[j] or T.pack({}, {kind = "unknown", type = T.any})
             applied[parameter] = substPackWith(argument, map, unmapped)
             changed = changed or applied[parameter] ~= argument
         end
@@ -446,7 +449,7 @@ local function substitute(t: Type, map: Bindings, unmapped: string): Type
                 bounds[j] = substWith(b, map, unmapped)
             end
         end
-        local equalities: {types.TypeEquality}? = nil
+        local equalities: {T.TypeEquality}? = nil
         if t.equalities ~= nil then
             equalities = {}
             for index, equality in ipairs(t.equalities) do
@@ -462,7 +465,7 @@ local function substitute(t: Type, map: Bindings, unmapped: string): Type
         -- pack binder carries the contracts of the arguments that bound it: what
         -- `pcall(f, source)` forwards to `f` is the exclusive view `source` was, and
         -- `f` is held to declaring it.
-        return types.funcWith(t, {
+        return T.funcWith(t, {
             params = params,
             rets = rets,
             paramModes = paramPack.modes,
@@ -563,10 +566,10 @@ end
 --- failure. Only an answer reduces, and reducing it recurses, which is what
 --- makes this a fixed point rather than one hop.
 reduceProjection = function(head: Type, name: string, memo: ReductionMemo, budget: ReductionBudget): Type, string?
-    if head == types.any then
+    if head == T.any then
         budget.gradual[#budget.gradual + 1] = name
 
-        return types.any
+        return T.any
     end
     if head.tag == "union" then
         -- Distributed: each alternative knows what it answers, so `(A | B).Item` is
@@ -574,46 +577,46 @@ reduceProjection = function(head: Type, name: string, memo: ReductionMemo, budge
         -- projection standing, since the union would otherwise claim to know what one
         -- of the values it holds does not say.
         local arms: {Type} = {}
-        for _, member in ipairs((head as types.Union).members) do
+        for _, member in ipairs((head as T.Union).members) do
             local reducedArm = reduceProjection(member, name, memo, budget)
             if reducedArm.tag == "projection" then
-                return types.projection(head, name)
+                return T.projection(head, name)
             end
             arms[#arms + 1] = reducedArm
         end
 
-        return types.union(arms)
+        return T.union(arms)
     end
     if head.tag == "typevar" then
         -- A binder bounded by a declaration nothing inherits from is that declaration:
         -- a record cannot be extended, so `self` inside one, and `T is SomeRecord`,
         -- have no refinement left to wait for. Bounded by an interface it stays
         -- opaque, because an implementor may answer otherwise.
-        local bound = (head as types.TypeVar).bound
-        if bound and bound.tag == "nominal" and (bound as types.Nominal).declKind ~= "interface" then
+        local bound = (head as T.TypeVar).bound
+        if bound and bound.tag == "nominal" and (bound as T.Nominal).declKind ~= "interface" then
             return reduceProjection(bound, name, memo, budget)
         end
 
-        return types.projection(head, name)
+        return T.projection(head, name)
     end
     if head.tag ~= "nominal" then
-        return types.projection(head, name)
+        return T.projection(head, name)
     end
     -- Deliberately not `nestedTypes`: a plain nested alias answers no contract, so a
     -- private alias that happens to share a name with somebody's associated type is
     -- not an answer and must not reduce one.
-    local answers = (head as types.Nominal).associatedAnswers
+    local answers = (head as T.Nominal).associatedAnswers
     local entry = answers and answers[name] or nil
     if not entry then
-        return types.projection(head, name)
+        return T.projection(head, name)
     end
-    if (head as types.Nominal).declKind == "interface" and entry.kind ~= "fixed" then
+    if (head as T.Nominal).declKind == "interface" and entry.kind ~= "fixed" then
         -- Opaque through an interface, whatever it says. What an interface answers is
         -- a fallback for its implementors, and one of them may answer otherwise, so a
         -- value known only as the interface cannot be said to answer it. This is the
         -- same rule `associated.lookup` applies, and the two have to agree: a test
         -- pins them together.
-        return types.projection(head, name)
+        return T.projection(head, name)
     end
     local answer = entry.type
     if entry.selfBinder then
@@ -640,16 +643,16 @@ reduceProjection = function(head: Type, name: string, memo: ReductionMemo, budge
             end
             for j = from or #budget.path, #budget.path do
                 local step = budget.path[j]
-                loop[#loop + 1] = types.tostring(step.head) .. "." .. step.name
+                loop[#loop + 1] = T.tostring(step.head) .. "." .. step.name
                 keys[#keys + 1] = budget.path[j].key
             end
-            loop[#loop + 1] = types.tostring(head) .. "." .. name
+            loop[#loop + 1] = T.tostring(head) .. "." .. name
             table.sort(keys)
             budget.cycle = loop
             budget.cycleKeys = keys
         end
 
-        return types.projection(head, name)
+        return T.projection(head, name)
     end
     budget.active[key] = true
     -- The label is rendered only if a cycle is found: rendering a type costs more than
@@ -702,13 +705,13 @@ end
 
 --- What normalizing a value sequence produced.
 type generics.NormalizedPack = {
-    pack: types.Pack,
+    pack: T.Pack,
     gradual: {string},
     cycle: {string}?
 }
 
 --- `generics.normalize` for a value sequence.
-function generics.normalizePack(pack: types.Pack): generics.NormalizedPack
+function generics.normalizePack(pack: T.Pack): generics.NormalizedPack
     local budget = newBudget(nil)
     local memo: ReductionMemo = {}
     local head: {Type} = {}
@@ -720,7 +723,7 @@ function generics.normalizePack(pack: types.Pack): generics.NormalizedPack
         tail = {kind = "homogeneous", type = (normalize(tail.type, memo, budget)), mode = tail.mode}
     end
 
-    return {pack = types.pack(head, tail, pack.modes, pack.names), gradual = budget.gradual, cycle = budget.cycle,}
+    return {pack = T.pack(head, tail, pack.modes, pack.names), gradual = budget.gradual, cycle = budget.cycle,}
 end
 
 --- Rebuilds `t` with the binders `map` names replaced, and every other binder left
@@ -753,21 +756,21 @@ end
 local MAX_MAPPED_FIELDS = 256
 local MAX_REDUCTION_VISITS = 4096
 
-local function literalKeys(t: Type): {types.Literal}?
-    if t == types.never then
+local function literalKeys(t: Type): {T.Literal}?
+    if t == T.never then
         return {}
     end
-    if t.tag == "literal" and (t.base == types.string or t.base == types.integer) then
+    if t.tag == "literal" and (t.base == T.string or t.base == T.integer) then
         return {t}
     end
     if t.tag ~= "union" then
         return nil
     end
-    local out: {types.Literal} = {}
+    local out: {T.Literal} = {}
     for _, member in ipairs(t.members) do
-        if member == types.never then
+        if member == T.never then
             -- A distributed match with no result contributes no mapped keys.
-        elseif member.tag ~= "literal" or (member.base ~= types.string and member.base ~= types.integer) then
+        elseif member.tag ~= "literal" or (member.base ~= T.string and member.base ~= T.integer) then
             return nil
         else
             out[#out + 1] = member
@@ -778,7 +781,7 @@ local function literalKeys(t: Type): {types.Literal}?
 end
 
 local function keyFits(key: Type, allowed: Type): boolean
-    if allowed == types.any then
+    if allowed == T.any then
         return true
     end
     if key == allowed then
@@ -807,7 +810,7 @@ local type ReductionMemoEntry = {
 local type ReductionMemo = {[Type]: ReductionMemoEntry}
 type generics.ReductionControl = {
     cancelled: (function(): boolean)?,
-    evaluateTypeFunction: (function(any, {any}): (Type | types.Pack | nil, any))?
+    evaluateTypeFunction: (function(any, {any}): (Type | T.Pack | nil, any))?
 }
 
 --- An evaluation's state.
@@ -860,35 +863,35 @@ end
 --- the operation stays neutral rather than asking a surface it has no business asking
 --- and reporting an unrelated failure.
 local function blocked(t: Type): boolean
-    return types.hasTypevar(t) or t.tag == "neutral" or t.tag == "projection"
+    return T.hasTypevar(t) or t.tag == "neutral" or t.tag == "projection"
 end
 
-local function reduceKeyof(t: types.Neutral, memo: ReductionMemo, budget: ReductionBudget): Type, string?
+local function reduceKeyof(t: T.Neutral, memo: ReductionMemo, budget: ReductionBudget): Type, string?
     local subject, err = normalize(t.subject as Type, memo, budget)
     if err then
-        return types.any, err
+        return T.any, err
     end
     local surfaceSubject = subject
     if subject.tag == "typevar" and subject.bound then
         surfaceSubject, err = normalize(subject.bound, memo, budget)
         if err then
-            return types.any, err
+            return T.any, err
         end
     elseif blocked(subject) then
-        return types.neutral("keyof", subject, nil, t.capability), nil
+        return T.neutral("keyof", subject, nil, t.capability), nil
     end
-    if surfaceSubject == types.any then
-        return types.any
-    elseif surfaceSubject == types.unknown then
-        return types.any, "unknown has no known member keys"
-    elseif surfaceSubject == types.never then
-        return types.never
+    if surfaceSubject == T.any then
+        return T.any
+    elseif surfaceSubject == T.unknown then
+        return T.any, "unknown has no known member keys"
+    elseif surfaceSubject == T.never then
+        return T.never
     end
-    local surface = types.members.view(surfaceSubject)
+    local surface = members.view(surfaceSubject)
     local keys = {}
     for _, entry in ipairs(surface.ordered) do
         if t.capability == "write" and entry.writeType or t.capability ~= "write" and entry.readType then
-            keys[#keys + 1] = types.literal(entry.name, types.string)
+            keys[#keys + 1] = T.literal(entry.name, T.string)
         end
     end
     local indexer = t.capability == "write" and surface.writeIndexer or surface.readIndexer
@@ -896,36 +899,36 @@ local function reduceKeyof(t: types.Neutral, memo: ReductionMemo, budget: Reduct
         keys[#keys + 1] = indexer.keyType
     end
 
-    return #keys > 0 and types.union(keys) or types.never
+    return #keys > 0 and T.union(keys) or T.never
 end
 
-local function reduceMember(t: types.Neutral, memo: ReductionMemo, budget: ReductionBudget): Type, string?
+local function reduceMember(t: T.Neutral, memo: ReductionMemo, budget: ReductionBudget): Type, string?
     local subject, subjectErr = normalize(t.subject as Type, memo, budget)
     if subjectErr then
-        return types.any, subjectErr
+        return T.any, subjectErr
     end
     local key, keyErr = normalize(t.key as Type, memo, budget)
     if keyErr then
-        return types.any, keyErr
+        return T.any, keyErr
     end
     if blocked(subject) or blocked(key) then
-        return types.neutral("member", subject, key, t.capability), nil
+        return T.neutral("member", subject, key, t.capability), nil
     end
-    if subject == types.any or key == types.any then
-        return types.any
-    elseif subject == types.unknown then
-        return types.any, "unknown has no known members"
-    elseif subject == types.never or key == types.never then
-        return types.never
+    if subject == T.any or key == T.any then
+        return T.any
+    elseif subject == T.unknown then
+        return T.any, "unknown has no known members"
+    elseif subject == T.never or key == T.never then
+        return T.never
     end
     local keys = literalKeys(key)
     if not keys then
-        return types.any, "indexed member key must be a finite union of literal keys"
+        return T.any, "indexed member key must be a finite union of literal keys"
     end
-    local surface = types.members.view(subject)
+    local surface = members.view(subject)
     local values = {}
     for _, literal in ipairs(keys) do
-        local entry = literal.base == types.string and surface.byname[tostring(literal.constant)] or nil
+        local entry = literal.base == T.string and surface.byname[tostring(literal.constant)] or nil
         local value = entry and (t.capability == "write" and entry.writeType or entry.readType) or nil
         if not value then
             local indexer = t.capability == "write" and surface.writeIndexer or surface.readIndexer
@@ -934,33 +937,33 @@ local function reduceMember(t: types.Neutral, memo: ReductionMemo, budget: Reduc
             end
         end
         if not value then
-            return types.any, (
+            return T.any, (
                 "member %q has no %s capability"
             ):format(tostring(literal.constant), t.capability == "write" and "write" or "read")
         end
         values[#values + 1] = value
     end
     if #values == 0 then
-        return types.never
+        return T.never
     end
 
-    return t.capability == "write" and types.intersection(values) or types.union(values)
+    return t.capability == "write" and T.intersection(values) or T.union(values)
 end
 
-local function reduceMapped(t: types.Neutral, memo: ReductionMemo, budget: ReductionBudget): Type, string?
+local function reduceMapped(t: T.Neutral, memo: ReductionMemo, budget: ReductionBudget): Type, string?
     local keysType, err = normalize(t.keys as Type, memo, budget)
     if err then
-        return types.any, err
+        return T.any, err
     end
     if blocked(keysType) then
-        return types.neutral("mapped", nil, nil, t.capability, t.binder, keysType, t.value, t.remap), nil
+        return T.neutral("mapped", nil, nil, t.capability, t.binder, keysType, t.value, t.remap), nil
     end
     local keys = literalKeys(keysType)
     if not keys then
-        return types.any, "mapped keys must be a finite union of string or integer literals"
+        return T.any, "mapped keys must be a finite union of string or integer literals"
     end
     if #keys > MAX_MAPPED_FIELDS then
-        return types.any, ("mapped shape has %d fields; limit is %d"):format(#keys, MAX_MAPPED_FIELDS)
+        return T.any, ("mapped shape has %d fields; limit is %d"):format(#keys, MAX_MAPPED_FIELDS)
     end
     local fields, seen = {}, {}
     for _, key in ipairs(keys) do
@@ -970,25 +973,25 @@ local function reduceMapped(t: types.Neutral, memo: ReductionMemo, budget: Reduc
             local remapped = substWith(t.remap, {[t.binder] = key}, PRESERVE)
             local reducedRemap, remapError = normalize(remapped, memo, budget)
             if remapError then
-                return types.any, remapError
+                return T.any, remapError
             end
-            if reducedRemap == types.never then
+            if reducedRemap == T.never then
                 dropped = true
-            elseif reducedRemap.tag ~= "literal" or reducedRemap.base ~= types.string then
-                return types.any, "mapped key remap must reduce to a string literal or never"
+            elseif reducedRemap.tag ~= "literal" or reducedRemap.base ~= T.string then
+                return T.any, "mapped key remap must reduce to a string literal or never"
             else
                 name = reducedRemap.constant as string
             end
         end
         if not dropped then
             if seen[name] then
-                return types.any, ("mapped key %q is duplicated"):format(name)
+                return T.any, ("mapped key %q is duplicated"):format(name)
             end
             seen[name] = true
             local value = substWith(t.value as Type, {[t.binder] = key}, PRESERVE)
             local reduced, valueErr = normalize(value, memo, budget)
             if valueErr then
-                return types.any, valueErr
+                return T.any, valueErr
             end
             fields[
                 #fields + 1
@@ -1000,11 +1003,11 @@ local function reduceMapped(t: types.Neutral, memo: ReductionMemo, budget: Reduc
         end
     end
 
-    return types.shape(fields)
+    return T.shape(fields)
 end
 
 local function templateAlternatives(t: Type): {string}?
-    if t.tag == "literal" and t.base == types.string then
+    if t.tag == "literal" and t.base == T.string then
         return {t.constant as string}
     end
     if t.tag ~= "union" then
@@ -1012,7 +1015,7 @@ local function templateAlternatives(t: Type): {string}?
     end
     local out = {}
     for _, member in ipairs(t.members) do
-        if member.tag ~= "literal" or member.base ~= types.string then
+        if member.tag ~= "literal" or member.base ~= T.string then
             return nil
         end
         out[#out + 1] = member.constant as string
@@ -1021,7 +1024,7 @@ local function templateAlternatives(t: Type): {string}?
     return out
 end
 
-local function reduceTemplate(t: types.Neutral, memo: ReductionMemo, budget: ReductionBudget): Type, string?
+local function reduceTemplate(t: T.Neutral, memo: ReductionMemo, budget: ReductionBudget): Type, string?
     local products = {""}
     for _, part in ipairs(t.templateParts or {}) do
         if type(part) == "string" then
@@ -1031,20 +1034,20 @@ local function reduceTemplate(t: types.Neutral, memo: ReductionMemo, budget: Red
         else
             local reduced, err = normalize(part as Type, memo, budget)
             if err then
-                return types.any, err
+                return T.any, err
             end
-            if reduced == types.any then
-                return types.string
+            if reduced == T.any then
+                return T.string
             end
-            if types.hasTypevar(reduced) or reduced.tag == "neutral" then
-                return types.neutral("template", nil, nil, nil, nil, nil, nil, nil, nil, t.templateParts), nil
+            if T.hasTypevar(reduced) or reduced.tag == "neutral" then
+                return T.neutral("template", nil, nil, nil, nil, nil, nil, nil, nil, t.templateParts), nil
             end
             local alternatives = templateAlternatives(reduced)
             if not alternatives then
-                return types.any, "template holes must reduce to finite string literals"
+                return T.any, "template holes must reduce to finite string literals"
             end
             if #products * #alternatives > MAX_MAPPED_FIELDS then
-                return types.any, ("template product exceeds %d members"):format(MAX_MAPPED_FIELDS)
+                return T.any, ("template product exceeds %d members"):format(MAX_MAPPED_FIELDS)
             end
             local expanded = {}
             for _, prefix in ipairs(products) do
@@ -1057,25 +1060,25 @@ local function reduceTemplate(t: types.Neutral, memo: ReductionMemo, budget: Red
     end
     local out = {}
     for j, value in ipairs(products) do
-        out[j] = types.literal(value, types.string)
+        out[j] = T.literal(value, T.string)
     end
 
-    return types.union(out)
+    return T.union(out)
 end
 
 --- Appends a computed tuple to a fixed prefix. `{never}` is the canonical empty
 --- sequence because an array whose element type is uninhabited can contain no values.
-local function reduceTupleConcat(t: types.Neutral, memo: ReductionMemo, budget: ReductionBudget): Type, string?
+local function reduceTupleConcat(t: T.Neutral, memo: ReductionMemo, budget: ReductionBudget): Type, string?
     local prefix, prefixError = normalize(t.subject as Type, memo, budget)
     if prefixError then
-        return types.any, prefixError
+        return T.any, prefixError
     end
     local tail, tailError = normalize(t.key as Type, memo, budget)
     if tailError then
-        return types.any, tailError
+        return T.any, tailError
     end
     if prefix.tag ~= "tuple" then
-        return types.any, "tuple unpack prefix did not reduce to a tuple"
+        return T.any, "tuple unpack prefix did not reduce to a tuple"
     end
     if tail.tag == "tuple" then
         local elems = {}
@@ -1085,19 +1088,19 @@ local function reduceTupleConcat(t: types.Neutral, memo: ReductionMemo, budget: 
         for _, elem in ipairs(tail.elems) do
             elems[#elems + 1] = elem
         end
-        return types.tuple(elems)
+        return T.tuple(elems)
     end
-    if tail.tag == "array" and tail.elem == types.never then
+    if tail.tag == "array" and tail.elem == T.never then
         return prefix
     end
-    if types.hasTypevar(tail) or tail.tag == "neutral" then
-        return types.neutral("tupleConcat", prefix, tail)
+    if T.hasTypevar(tail) or tail.tag == "neutral" then
+        return T.neutral("tupleConcat", prefix, tail)
     end
 
-    return types.any, ("tuple unpack must reduce to a tuple, got %s"):format(types.tostring(tail))
+    return T.any, ("tuple unpack must reduce to a tuple, got %s"):format(T.tostring(tail))
 end
 
-local normalizeReductionPack: function(types.Pack, ReductionMemo, ReductionBudget): (types.Pack, string?)
+local normalizeReductionPack: function(T.Pack, ReductionMemo, ReductionBudget): (T.Pack, string?)
 normalizeReductionPack = function(pack, memo, budget)
     if pack.alternatives then
         local alternatives = {}
@@ -1108,7 +1111,7 @@ normalizeReductionPack = function(pack, memo, budget)
                 return pack, err
             end
         end
-        return types.packUnion(alternatives)
+        return T.packUnion(alternatives)
     end
     local head = {}
     for j, member in ipairs(pack.head) do
@@ -1133,16 +1136,16 @@ normalizeReductionPack = function(pack, memo, budget)
         tail = {kind = "computed", type = reduced}
     end
 
-    return types.pack(head, tail, pack.modes, pack.names)
+    return T.pack(head, tail, pack.modes, pack.names)
 end
 
 normalize = function(t: Type, memo: ReductionMemo, budget: ReductionBudget): Type, string?
     budget.visits = budget.visits + 1
     if budget.control and budget.control.cancelled and budget.visits % 32 == 0 and budget.control.cancelled() then
-        return types.any, "type reduction cancelled"
+        return T.any, "type reduction cancelled"
     end
     if budget.visits > MAX_REDUCTION_VISITS then
-        return types.any, ("finite type reduction exceeded %d visited nodes"):format(MAX_REDUCTION_VISITS)
+        return T.any, ("finite type reduction exceeded %d visited nodes"):format(MAX_REDUCTION_VISITS)
     end
     local cached = memo and memo[t]
     if cached then
@@ -1154,13 +1157,13 @@ normalize = function(t: Type, memo: ReductionMemo, budget: ReductionBudget): Typ
         -- Beside the neutral operations rather than in a traversal of its own: an
         -- answer may be a match or a mapped type, and `T.Item.["name"]` is a neutral
         -- member over a projection. One evaluator sees both.
-        const assumed = types.equalities.representative(types.equalities.current(), t)
+        const assumed = equalities.representative(equalities.current(), t)
         if assumed.id ~= t.id then
             out, err = normalize(assumed, memo, budget)
         else
             const head, headErr = normalize(t.of, memo, budget)
             if headErr then
-                out, err = types.any, headErr
+                out, err = T.any, headErr
             else
                 out, err = reduceProjection(head, t.name, memo, budget)
             end
@@ -1169,13 +1172,13 @@ normalize = function(t: Type, memo: ReductionMemo, budget: ReductionBudget): Typ
         local bound
         bound, err = normalize(t.bound, memo, budget)
         if not err then
-            out = types.typeHandle(bound)
+            out = T.typeHandle(bound)
         end
     elseif t.tag == "packResult" then
         local pack
         pack, err = normalizeReductionPack(t.pack, memo, budget)
         if not err then
-            out = types.packResult(pack)
+            out = T.packResult(pack)
         end
     elseif t.tag == "neutral" then
         if t.op == "comptimeCall" then
@@ -1189,7 +1192,7 @@ normalize = function(t: Type, memo: ReductionMemo, budget: ReductionBudget): Typ
                         break
                     end
                     arguments[position] = {kind = "type", value = reduced}
-                    open = open or types.hasTypevar(reduced) or types.hasProjection(reduced) or reduced.tag == "neutral"
+                    open = open or T.hasTypevar(reduced) or T.hasProjection(reduced) or reduced.tag == "neutral"
                 elseif argument.kind == "typepack" then
                     local reduced
                     reduced, err = normalizeReductionPack(argument.value, memo, budget)
@@ -1197,8 +1200,8 @@ normalize = function(t: Type, memo: ReductionMemo, budget: ReductionBudget): Typ
                         break
                     end
                     arguments[position] = {kind = "typepack", value = reduced}
-                    local wrapped = types.packResult(reduced)
-                    open = open or types.hasTypevar(wrapped) or types.hasProjection(wrapped)
+                    local wrapped = T.packResult(reduced)
+                    open = open or T.hasTypevar(wrapped) or T.hasProjection(wrapped)
                     for _, member in ipairs(reduced.head or {}) do
                         open = open or member.tag == "neutral"
                     end
@@ -1227,7 +1230,7 @@ normalize = function(t: Type, memo: ReductionMemo, budget: ReductionBudget): Typ
                         rebound[position] = {kind = "const", value = argument.value}
                     end
                 end
-                out = types.comptimeCall(
+                out = T.comptimeCall(
                     t.comptimeIdentity as string,
                     t.comptimeHelper,
                     rebound,
@@ -1236,19 +1239,21 @@ normalize = function(t: Type, memo: ReductionMemo, budget: ReductionBudget): Typ
                 )
             elseif not err and budget.control and budget.control.evaluateTypeFunction then
                 local failure
-                local evaluated: Type | types.Pack | nil
+                local evaluated: Type | T.Pack | nil
                 evaluated, failure = budget.control.evaluateTypeFunction(t.comptimeHelper, arguments)
                 if evaluated then
-                    out = evaluated.tag == "pack" and types.packResult(evaluated) or evaluated
+                    out = evaluated.tag == "pack" and T.packResult(evaluated) or evaluated
                 else
                     err = failure and failure.message or tostring(failure or "type-function evaluation failed")
                 end
                 if not err and out and not t.comptimeResultPack and t.comptimeBound then
-                    local relations = types.relations as {isA: function(Type, Type): (boolean, string?)}
+                    local relations = require(
+                        "nupp.compiler.types.relations"
+                    ) as {isA: function(Type, Type): (boolean, string?)}
                     local fits, why = relations.isA(out, t.comptimeBound)
                     if not fits then
                         err = "generated type violates its declared result bound: " .. (why or "not satisfied")
-                        out = types.any
+                        out = T.any
                     end
                 end
             elseif not err then
@@ -1259,17 +1264,17 @@ normalize = function(t: Type, memo: ReductionMemo, budget: ReductionBudget): Typ
             body, err = normalize(t.subject as Type, memo, budget)
             if not err then
                 if body.tag == "func" then
-                    out = types.threadOf(body)
+                    out = T.threadOf(body)
                 elseif body.tag == "typevar" or body.tag == "neutral" or body.tag == "projection" then
-                    out = types.threadOf(body)
+                    out = T.threadOf(body)
                 else
-                    out, err = types.any, "thread<F> needs a function type, got " .. types.tostring(body)
+                    out, err = T.any, "thread<F> needs a function type, got " .. T.tostring(body)
                 end
             end
         elseif t.op == "singleton" then
             local term
-            term, err = consteval.reduce(t.constTerm as types.ConstTerm)
-            out = not err and consteval.singleton(term) or types.any
+            term, err = consteval.reduce(t.constTerm as T.ConstTerm)
+            out = not err and consteval.singleton(term) or T.any
         elseif t.op == "keyof" then
             out, err = reduceKeyof(t, memo, budget)
         elseif t.op == "member" then
@@ -1282,7 +1287,7 @@ normalize = function(t: Type, memo: ReductionMemo, budget: ReductionBudget): Typ
             out, err = reduceTupleConcat(t, memo, budget)
         else
             err = "unknown type reduction operation " .. string.format("%q", t.op)
-            out = types.any
+            out = T.any
         end
 
     elseif t.tag == "union" or t.tag == "intersection" then
@@ -1294,13 +1299,13 @@ normalize = function(t: Type, memo: ReductionMemo, budget: ReductionBudget): Typ
             end
         end
         if not err then
-            out = t.tag == "union" and types.union(parts) or types.intersection(parts)
+            out = t.tag == "union" and T.union(parts) or T.intersection(parts)
         end
     elseif t.tag == "array" then
         local elem
         elem, err = normalize(t.elem, memo, budget)
         if not err then
-            out = types.array(elem)
+            out = T.array(elem)
         end
     elseif t.tag == "map" then
         local readKey, readValue, writeKey, writeValue = nil, nil, nil, nil
@@ -1317,7 +1322,7 @@ normalize = function(t: Type, memo: ReductionMemo, budget: ReductionBudget): Typ
             writeValue, err = normalize(t.writeValue, memo, budget)
         end
         if not err then
-            out = types.indexer(readKey, readValue, writeKey, writeValue)
+            out = T.indexer(readKey, readValue, writeKey, writeValue)
         end
     elseif t.tag == "tuple" then
         local elems = {}
@@ -1328,13 +1333,13 @@ normalize = function(t: Type, memo: ReductionMemo, budget: ReductionBudget): Typ
             end
         end
         if not err then
-            out = types.tuple(elems)
+            out = T.tuple(elems)
         end
     elseif t.tag == "ptr" then
         local elem
         elem, err = normalize(t.elem, memo, budget)
         if not err then
-            out = types.ptr(elem)
+            out = T.ptr(elem)
         end
     elseif t.tag == "carray" then
         local elem
@@ -1351,45 +1356,45 @@ normalize = function(t: Type, memo: ReductionMemo, budget: ReductionBudget): Typ
             end
         end
         if not err then
-            out = types.carray(elem, count, term)
+            out = T.carray(elem, count, term)
         end
     elseif t.tag == "const" then
         local inner
         inner, err = normalize(t.inner, memo, budget)
         if not err then
-            out = types.constOf(inner)
+            out = T.constOf(inner)
         end
     elseif t.tag == "affine" or t.tag == "borrowed" or t.tag == "pinned" or t.tag == "selfcontained" then
         local inner
         inner, err = normalize(t.inner, memo, budget)
         if not err then
             if t.tag == "affine" then
-                out = types.affine(inner, t.cleanups, t.transferOnly)
+                out = T.affine(inner, t.cleanups, t.transferOnly)
             elseif t.tag == "borrowed" then
-                out = types.borrowed(inner)
+                out = T.borrowed(inner)
             elseif t.tag == "selfcontained" then
-                out = types.selfContained(inner)
+                out = T.selfContained(inner)
             else
-                out = types.pinned(inner)
+                out = T.pinned(inner)
             end
         end
     elseif t.tag == "ctype" then
         local inner
         inner, err = normalize(t.of, memo, budget)
         if not err then
-            out = types.ctype(inner)
+            out = T.ctype(inner)
         end
     elseif t.tag == "metatable" then
         local inner
         inner, err = normalize(t.of, memo, budget)
         if not err then
-            out = types.metatable(inner)
+            out = T.metatable(inner)
         end
     elseif t.tag == "typeobject" then
         local inner
         inner, err = normalize(t.of, memo, budget)
         if not err then
-            out = types.typeObject(inner)
+            out = T.typeObject(inner)
         end
     elseif t.tag == "func" then
         -- A signature is a place a projection or a neutral operation can sit, so the
@@ -1432,7 +1437,7 @@ normalize = function(t: Type, memo: ReductionMemo, budget: ReductionBudget): Typ
             resumePack = reduced
         end
         if changed then
-            out = types.funcWith(t, {
+            out = T.funcWith(t, {
                 params = paramPack.head,
                 rets = retPack.head,
                 typeBounds = bounds,
@@ -1472,7 +1477,7 @@ normalize = function(t: Type, memo: ReductionMemo, budget: ReductionBudget): Typ
             writeValue, err = normalize(writeValue, memo, budget)
         end
         if not err then
-            out = types.shape(
+            out = T.shape(
                 fields,
                 {readKey = readKey, readValue = readValue, writeKey = writeKey, writeValue = writeValue,},
                 t.fresh
@@ -1515,13 +1520,13 @@ type generics.Evaluated = {
 --- and its observations come back with it. Evaluating the scalar views instead and
 --- then taking the pack's heads would discard whatever the tail said.
 type generics.EvaluatedPack = {
-    pack: types.Pack,
+    pack: T.Pack,
     error: string?,
     gradual: {string},
     cycle: {string}?
 }
 
-function generics.evaluatePack(pack: types.Pack, control: generics.ReductionControl?): generics.EvaluatedPack
+function generics.evaluatePack(pack: T.Pack, control: generics.ReductionControl?): generics.EvaluatedPack
     local budget = newBudget(control)
     local reduced, err = normalizeReductionPack(pack, {}, budget)
 
@@ -1557,7 +1562,7 @@ end
 ----------------------------------------------------------------------------
 
 --- `generics.materialize` for a value sequence.
-function generics.materializePack(pack: types.Pack, map: Bindings): types.Pack
+function generics.materializePack(pack: T.Pack, map: Bindings): T.Pack
     return substitutionWalk(substPackWith, pack, map, MATERIALIZE)
 end
 
@@ -1566,7 +1571,7 @@ end
 --- contract gave it, so a call may name it the way it names a written parameter.
 --- Nil when the expansion added no names, so a signature without any keeps what
 --- it had.
-local function expandedParameterNames(t: types.Func, paramPack: types.Pack): {string}?
+local function expandedParameterNames(t: T.Func, paramPack: T.Pack): {string}?
     if not paramPack.names then
         return nil
     end
@@ -1584,7 +1589,7 @@ end
 --- type stays gradual so a signature can retain its dynamic fallback. Whether a
 --- pack, or any arm of one that returns several, still carries a computed tail
 --- to expand.
-local function packHasComputed(pack: types.Pack): boolean
+local function packHasComputed(pack: T.Pack): boolean
     if pack.tail and pack.tail.kind == "computed" then
         return true
     end
@@ -1597,7 +1602,7 @@ local function packHasComputed(pack: types.Pack): boolean
     return false
 end
 
-function generics.expandComputedPack(pack: types.Pack, control: generics.ReductionControl?): types.Pack, string?
+function generics.expandComputedPack(pack: T.Pack, control: generics.ReductionControl?): T.Pack, string?
     -- A pack answering one of several arms expands each arm: an iterator declared to
     -- yield a pattern's captures or nothing keeps its computed captures in one arm,
     -- and a reader asking what slot one holds needs the arm expanded before the
@@ -1613,7 +1618,7 @@ function generics.expandComputedPack(pack: types.Pack, control: generics.Reducti
             changed = changed or expanded ~= arm
         end
 
-        return changed and types.packUnion(arms) or pack
+        return changed and T.packUnion(arms) or pack
     end
     local tail = pack.tail
     if not tail or tail.kind ~= "computed" then
@@ -1631,13 +1636,13 @@ function generics.expandComputedPack(pack: types.Pack, control: generics.Reducti
         for _, value in ipairs(computed.elems) do
             head[#head + 1], modes[#modes + 1] = value, "plain"
         end
-        return types.pack(head, nil, modes, pack.names)
+        return T.pack(head, nil, modes, pack.names)
     end
     if computed.tag == "array" then
-        if computed.elem == types.never then
-            return types.pack(pack.head, nil, pack.modes, pack.names)
+        if computed.elem == T.never then
+            return T.pack(pack.head, nil, pack.modes, pack.names)
         end
-        return types.pack(pack.head, {kind = "homogeneous", type = computed.elem}, pack.modes, pack.names)
+        return T.pack(pack.head, {kind = "homogeneous", type = computed.elem}, pack.modes, pack.names)
     end
     if computed.tag == "packResult" then
         local head, modes, names = {}, {}, {}
@@ -1652,13 +1657,13 @@ function generics.expandComputedPack(pack: types.Pack, control: generics.Reducti
             names[#head] = computed.pack.names and computed.pack.names[position] or ""
             named = named or names[#head] ~= ""
         end
-        return types.pack(head, computed.pack.tail, modes, named and names or nil)
+        return T.pack(head, computed.pack.tail, modes, named and names or nil)
     end
-    if computed == types.any or computed == types.unknown or computed.tag == "neutral" or computed.tag == "typevar" then
-        return types.pack(pack.head, {kind = "unknown", type = types.any}, pack.modes, pack.names)
+    if computed == T.any or computed == T.unknown or computed.tag == "neutral" or computed.tag == "typevar" then
+        return T.pack(pack.head, {kind = "unknown", type = T.any}, pack.modes, pack.names)
     end
 
-    return pack, ("unpackof type must reduce to a tuple or array, got %s"):format(types.tostring(computed))
+    return pack, ("unpackof type must reduce to a tuple or array, got %s"):format(T.tostring(computed))
 end
 
 --- The parameter types a callable offers an argument list, with a computed tail
@@ -1666,7 +1671,7 @@ end
 --- from here, and `...: unpackof F(T)` names one as much as a written type does. A
 --- tail that cannot reduce yet leaves the fixed head alone, which is what a
 --- signature still holding a binder already meant.
-function generics.expectedParameters(t: types.Func, control: generics.ReductionControl?): {Type}
+function generics.expectedParameters(t: T.Func, control: generics.ReductionControl?): {Type}
     local expanded, problem = generics.expandComputedPack(t.paramPack, control)
     if problem then
         return t.params
@@ -1680,7 +1685,7 @@ end
 --- mode adopts the one here, which is how a slot typed `function(borrows event: E)`
 --- reaches a `|event| -> ...` that has nowhere to write the mode itself. A pack
 --- spells the borrowed mode differently from a parameter list, so it is mapped.
-function generics.expectedParameterModes(t: types.Func, control: generics.ReductionControl?): {string}
+function generics.expectedParameterModes(t: T.Func, control: generics.ReductionControl?): {string}
     local expanded, problem = generics.expandComputedPack(t.paramPack, control)
     local modes = problem and t.paramModes or expanded.modes
     local out = {}
@@ -1695,7 +1700,7 @@ end
 --- call will actually be made with. A signature without a computed tail comes back
 --- unchanged, and a tail that cannot reduce yet leaves the signature as it stands: the
 --- gradual fallback is the answer while a binder is still open, not a failure.
-function generics.expandFunctionPacks(t: types.Func, control: generics.ReductionControl?): types.Func, string?
+function generics.expandFunctionPacks(t: T.Func, control: generics.ReductionControl?): T.Func, string?
     if not packHasComputed(t.paramPack) and not packHasComputed(t.retPack) then
         return t
     end
@@ -1712,7 +1717,7 @@ function generics.expandFunctionPacks(t: types.Func, control: generics.Reduction
         return t
     end
 
-    return types.funcWith(t, {
+    return T.funcWith(t, {
         params = paramPack.head,
         rets = retPack.head,
         vararg = paramPack.tail ~= nil,
@@ -1720,7 +1725,7 @@ function generics.expandFunctionPacks(t: types.Func, control: generics.Reduction
         paramPack = paramPack,
         retPack = retPack,
         paramNames = expandedParameterNames(t, paramPack),
-    }) as types.Func
+    }) as T.Func
 end
 
 ----------------------------------------------------------------------------
@@ -1730,7 +1735,7 @@ end
 --- Finds the first equality not proved by the inferred arguments or current
 --- assumptions.
 function generics.typeEqualityFailure(
-    constraints: {types.TypeEquality}?,
+    constraints: {T.TypeEquality}?,
     map: Bindings?,
     control: generics.ReductionControl?
 ): string?
@@ -1742,15 +1747,10 @@ function generics.typeEqualityFailure(
         const right = map ~= nil and generics.materialize(equality.right, map) or equality.right
         const a = generics.evaluate(left, nil, control)
         const b = generics.evaluate(right, nil, control)
-        if a.error ~= nil or b.error ~= nil or a.type == types.any or b.type == types.any or a.type.id ~= b.type.id then
+        if a.error ~= nil or b.error ~= nil or a.type == T.any or b.type == T.any or a.type.id ~= b.type.id then
             return (
                 "equality %s == %s is not satisfied (got %s and %s)"
-            ):format(
-                types.tostring(equality.left),
-                types.tostring(equality.right),
-                types.tostring(a.type),
-                types.tostring(b.type)
-            )
+            ):format(T.tostring(equality.left), T.tostring(equality.right), T.tostring(a.type), T.tostring(b.type))
         end
     end
 
@@ -1760,11 +1760,7 @@ end
 --- Instantiates a generic function as a monomorphic callable. This is used when a
 --- universally generic function value is assigned to a concrete function type; the
 --- target signature supplies the arguments that an ordinary call would have supplied.
-function generics.instantiateFunction(
-    t: types.Func,
-    map: Bindings,
-    control: generics.ReductionControl?
-): types.Func, string?
+function generics.instantiateFunction(t: T.Func, map: Bindings, control: generics.ReductionControl?): T.Func, string?
     const failure = generics.typeEqualityFailure(t.equalities, map, control)
     if failure ~= nil then
         return t, failure
@@ -1791,7 +1787,7 @@ function generics.instantiateFunction(
     -- Instantiation closes the binders, so the generic parameters go; everything else,
     -- the sendable guarantee included, is what the declaration promised.
 
-    return types.funcWith(concrete, {
+    return T.funcWith(concrete, {
         params = paramPack.head,
         rets = retPack.head,
         vararg = paramPack.tail ~= nil,
@@ -1805,11 +1801,11 @@ function generics.instantiateFunction(
         constParams = false,
         paramKinds = false,
         paramNames = expandedParameterNames(concrete, paramPack),
-    }) as types.Func
+    }) as T.Func
 end
 
 --- Structurally matches an actual value sequence against a declared pack.
-function generics.unifyPack(param: types.Pack, arg: types.Pack, map: Bindings, preserveOwnership: boolean?): nil
+function generics.unifyPack(param: T.Pack, arg: T.Pack, map: Bindings, preserveOwnership: boolean?): nil
     if param.alternatives then
         for _, arm in ipairs(param.alternatives) do
             generics.unifyPack(arm, arg, map, preserveOwnership)
@@ -1817,7 +1813,7 @@ function generics.unifyPack(param: types.Pack, arg: types.Pack, map: Bindings, p
         return
     end
     for j, expected in ipairs(param.head) do
-        local actual = types.packAt(arg, j)
+        local actual = T.packAt(arg, j)
         if actual then
             -- An explicit nil is evidence for a binder; an omitted optional argument
             -- is not. The latter must leave result-only defaults free to choose their
@@ -1835,11 +1831,11 @@ function generics.unifyPack(param: types.Pack, arg: types.Pack, map: Bindings, p
             rest[#rest + 1] = arg.head[j]
             modes[#modes + 1] = arg.modes[j] or "plain"
         end
-        local remaining = types.pack(rest, arg.tail, modes)
+        local remaining = T.pack(rest, arg.tail, modes)
         local prior = map[tail.var]
         if prior then
             for j, value in ipairs(remaining.head) do
-                generics.unify(types.packAt(prior, j) or types.nil_, value, map, preserveOwnership)
+                generics.unify(T.packAt(prior, j) or T.nil_, value, map, preserveOwnership)
             end
         else
             map[tail.var] = remaining
@@ -1857,17 +1853,17 @@ end
 -- Applying type arguments to a generic declaration yields a distinct nominal whose
 -- fields are substituted. Identical arguments give the identical type, so the
 -- instantiations are kept rather than rebuilt.
-local instantiations: {[string]: types.Nominal} = {}
+local instantiations: {[string]: T.Nominal} = {}
 
 --- What one member map of an instantiation was filled from and with: the
 --- declaration's map and the entries read from it, and the instantiation's map and
 --- what was written into it.
 local record MapFill
-    source: {[string]: types.Type}?
-    read: {[string]: types.Type}
+    source: {[string]: T.Type}?
+    read: {[string]: T.Type}
     count: integer
-    target: {[string]: types.Type}
-    written: {[string]: types.Type}
+    target: {[string]: T.Type}
+    written: {[string]: T.Type}
 end
 
 --- What the last fill of an instantiation's members read and wrote.
@@ -1878,18 +1874,18 @@ end
 --- instantiation the fill reached, substituting again would intern nothing new and
 --- write back exactly what is there, so the refresh is skipped.
 local record InstantiationFill
-    declaration: types.Nominal
+    declaration: T.Nominal
     map: Bindings
     mapCount: integer
     maps: {MapFill}
-    supertypeSource: {types.Type}?
-    supertypeRead: {types.Type}
-    supertypes: {types.Type}
-    supertypeValues: {types.Type}
+    supertypeSource: {T.Type}?
+    supertypeRead: {T.Type}
+    supertypes: {T.Type}
+    supertypeValues: {T.Type}
     dependencies: {FillDependency}
 end
 
-local fills: {[types.Nominal]: InstantiationFill} = metatable.weak("k") as {[types.Nominal]: InstantiationFill}
+local fills: {[T.Nominal]: InstantiationFill} = metatable.weak("k") as {[T.Nominal]: InstantiationFill}
 
 local function copyBindings(map: Bindings): (Bindings, integer)
     local copy: Bindings = {}
@@ -1904,11 +1900,7 @@ end
 
 --- Substitution can intern new types and packs, so visit member names in a stable
 --- order. Recollect them on every refresh: declarations can still gain members.
-local function fillInstantiationMap(
-    into: {[string]: types.Type},
-    source: {[string]: types.Type}?,
-    map: Bindings
-): MapFill
+local function fillInstantiationMap(into: {[string]: T.Type}, source: {[string]: T.Type}?, map: Bindings): MapFill
     local fill = MapFill(source = source, read = {}, count = 0, target = into, written = {})
     if not source or next(source) == nil then
         return fill
@@ -1932,7 +1924,7 @@ local function fillInstantiationMap(
     return fill
 end
 
-local function defaultMetadata(inst: types.Nominal, declaration: types.Nominal): nil
+local function defaultMetadata(inst: T.Nominal, declaration: T.Nominal): nil
     inst.defaults = declaration.defaults
     inst.defaultEntries = declaration.defaultEntries
     inst.inheritedDefaults = declaration.inheritedDefaults
@@ -1941,7 +1933,7 @@ end
 --- Copies the declaration's current member surface onto an instantiation. A generic
 --- can instantiate itself while its declaration is still being populated; revisiting
 --- that cached identity must therefore pick up members declared afterward.
-local function fillInstantiationMembers(inst: types.Nominal, declaration: types.Nominal, map: Bindings)
+local function fillInstantiationMembers(inst: T.Nominal, declaration: T.Nominal, map: Bindings)
     defaultMetadata(inst, declaration)
     local outer = fillDependencies
     local dependencies: {FillDependency} = {}
@@ -1958,11 +1950,11 @@ local function fillInstantiationMembers(inst: types.Nominal, declaration: types.
     -- What the declaration includes is filled in as it is checked, the same as its
     -- members, so an instantiation made before the `is` list was read carried none of
     -- it. A declaration standing for itself is made at exactly that point.
-    local supertypes: {types.Type} = {}
+    local supertypes: {T.Type} = {}
     inst.supertypes = supertypes
     local supertypeSource = declaration.supertypes
-    local supertypeRead: {types.Type} = {}
-    local supertypeValues: {types.Type} = {}
+    local supertypeRead: {T.Type} = {}
+    local supertypeValues: {T.Type} = {}
     for j, parent in ipairs(supertypeSource or {}) do
         supertypeRead[j] = parent
         local value = substWith(parent, map, PRESERVE)
@@ -1987,7 +1979,7 @@ local function fillInstantiationMembers(inst: types.Nominal, declaration: types.
 end
 
 --- Whether a member map still holds what its last fill read and wrote.
-local function mapFillCurrent(fill: MapFill, source: {[string]: types.Type}?, target: {[string]: types.Type}): boolean
+local function mapFillCurrent(fill: MapFill, source: {[string]: T.Type}?, target: {[string]: T.Type}): boolean
     if source ~= fill.source or target ~= fill.target then
         return false
     end
@@ -2013,7 +2005,7 @@ local function mapFillCurrent(fill: MapFill, source: {[string]: types.Type}?, ta
 end
 
 --- Whether two lists hold the same values in the same order.
-local function sameList(left: {types.Type}, right: {types.Type}): boolean
+local function sameList(left: {T.Type}, right: {T.Type}): boolean
     if #left ~= #right then
         return false
     end
@@ -2029,10 +2021,10 @@ end
 --- Whether refilling `inst` from `declaration` under `map` would write exactly what
 --- its last fill did. See `InstantiationFill`.
 local function fillCurrent(
-    inst: types.Nominal,
-    declaration: types.Nominal,
+    inst: T.Nominal,
+    declaration: T.Nominal,
     map: Bindings,
-    visiting: {[types.Nominal]: boolean}?
+    visiting: {[T.Nominal]: boolean}?
 ): boolean
     local fill = fills[inst]
     if not fill or fill.declaration ~= declaration then
@@ -2069,7 +2061,7 @@ local function fillCurrent(
     if #fill.dependencies == 0 then
         return true
     end
-    local seen: {[types.Nominal]: boolean} = visiting or {}
+    local seen: {[T.Nominal]: boolean} = visiting or {}
     seen[inst] = true
     for _, dependency in ipairs(fill.dependencies) do
         local reached = dependency.instance
@@ -2100,7 +2092,7 @@ end
 
 -- Reusing an unchanged application still contributes its mutable member surface to
 -- the enclosing fill's dependency snapshot. A stale surface follows the normal refresh.
-reuseUnchangedInstantiation = function(instance: types.Nominal, declaration: types.Nominal, map: Bindings): boolean
+reuseUnchangedInstantiation = function(instance: T.Nominal, declaration: T.Nominal, map: Bindings): boolean
     if not fillCurrent(instance, declaration, map, nil) then
         return false
     end
@@ -2112,24 +2104,24 @@ reuseUnchangedInstantiation = function(instance: types.Nominal, declaration: typ
     return true
 end
 
-local function instantiationKey(n: types.Nominal, map: Bindings): string
+local function instantiationKey(n: T.Nominal, map: Bindings): string
     -- Appended in place: a declaration has a parameter or two, and a list to join
     -- them would cost more than the joining.
     local key = n.id
     if n.typeParams then
         for _, tv in ipairs(n.typeParams) do
-            key = key .. "|type:" .. (map[tv] or types.any).id
+            key = key .. "|type:" .. (map[tv] or T.any).id
         end
     end
     if n.packParams then
         for _, pv in ipairs(n.packParams) do
-            local argument = map[pv] as types.Pack?
+            local argument = map[pv] as T.Pack?
             key = key .. "|pack:" .. (argument and argument.id or "unbound")
         end
     end
     if n.constParams then
         for _, cv in ipairs(n.constParams) do
-            local value = map[cv] as types.ConstTerm?
+            local value = map[cv] as T.ConstTerm?
             key = key .. "|const:" .. (value and value.id or "unbound")
         end
     end
@@ -2140,18 +2132,18 @@ end
 --- The applications made of each declaration, each with the bindings it was
 --- made under, so one made while the declaration was still being declared can
 --- be completed once it is whole (`generics.completeDeclaration`).
-local applicationsOf: {[types.Nominal]: {any}} = metatable.weak("k")
+local applicationsOf: {[T.Nominal]: {any}} = metatable.weak("k")
 
-local function allocateInstantiation(n: types.Nominal, map: Bindings, key: string): types.Nominal
-    local inst = types.nominal(n.name, n.declKind)
+local function allocateInstantiation(n: T.Nominal, map: Bindings, key: string): T.Nominal
+    local inst = T.nominal(n.name, n.declKind)
     inst.origin = n
     inst.typeArgs = {}
     for j, tv in ipairs(n.typeParams or {}) do
-        inst.typeArgs[j] = map[tv] or types.any
+        inst.typeArgs[j] = map[tv] or T.any
     end
     inst.packArgs = {}
     for j, pv in ipairs(n.packParams or {}) do
-        inst.packArgs[j] = map[pv] as types.Pack? or types.pack({}, {kind = "unknown", type = types.any})
+        inst.packArgs[j] = map[pv] as T.Pack? or T.pack({}, {kind = "unknown", type = T.any})
     end
     inst.constArgs = {}
     for j, cv in ipairs(n.constParams or {}) do
@@ -2183,7 +2175,7 @@ end
 ---
 --- @param n the generic declaration, whose parameters are already set
 --- @param map what each binder stands for
-function generics.reserveInstantiation(n: types.Nominal, map: Bindings): types.Nominal
+function generics.reserveInstantiation(n: T.Nominal, map: Bindings): T.Nominal
     local key = instantiationKey(n, map)
     local cached = instantiations[key]
     if cached then
@@ -2196,13 +2188,13 @@ function generics.reserveInstantiation(n: types.Nominal, map: Bindings): types.N
     return inst
 end
 
-local instantiateNominal: function(n: types.Nominal, map: Bindings): types.Nominal
+local instantiateNominal: function(n: T.Nominal, map: Bindings): T.Nominal
 
 --- The nominal `n` stands for once its parameters hold `map`.
 ---
 --- @param n the generic declaration
 --- @param map what each binder stands for
-function generics.instantiate(n: types.Nominal, map: Bindings): types.Nominal
+function generics.instantiate(n: T.Nominal, map: Bindings): T.Nominal
     local inst
     if refreshingInstantiations == nil then
         inst = substitutionWalk(instantiateNominal, n, map, PRESERVE)
@@ -2218,7 +2210,7 @@ function generics.instantiate(n: types.Nominal, map: Bindings): types.Nominal
 end
 
 -- Has `inst` hold the types its members have now, in place of those they had.
-local function holdMembers(inst: types.Nominal, map: Bindings): nil
+local function holdMembers(inst: T.Nominal, map: Bindings): nil
     if not revisions.state.tracks then
         return
     end
@@ -2254,7 +2246,7 @@ local function holdMembers(inst: types.Nominal, map: Bindings): nil
     revisions.filled(inst, map, members)
 end
 
-instantiateNominal = function(n: types.Nominal, map: Bindings): types.Nominal
+instantiateNominal = function(n: T.Nominal, map: Bindings): T.Nominal
     local key = instantiationKey(n, map)
     local outermost = refreshingInstantiations == nil
     if outermost then
@@ -2308,7 +2300,7 @@ instantiateNominal = function(n: types.Nominal, map: Bindings): types.Nominal
         local term = constArgs[1]
         local named = term.tag == "constLiteral" and term.value or nil
         local method = type(named) == "string" and named:match("^self%.([%a_][%w_]*)$") or nil
-        inst.inherentCleanup = method and types.methodCleanup(method) or types.constFunctionCleanup(term)
+        inst.inherentCleanup = method and T.methodCleanup(method) or T.constFunctionCleanup(term)
     end
     inst.managedCell = n.managedCell
     inst.managedAlias = n.managedAlias
@@ -2340,12 +2332,12 @@ instantiateNominal = function(n: types.Nominal, map: Bindings): types.Nominal
     end
     for _, binder in ipairs(n.typeParams or {}) do
         if complete[binder] == nil then
-            complete[binder] = types.any
+            complete[binder] = T.any
         end
     end
     for _, binder in ipairs(n.packParams or {}) do
         if complete[binder] == nil then
-            complete[binder] = types.pack({}, {kind = "unknown", type = types.any})
+            complete[binder] = T.pack({}, {kind = "unknown", type = T.any})
         end
     end
     if n.associatedRequirements then
@@ -2356,7 +2348,7 @@ instantiateNominal = function(n: types.Nominal, map: Bindings): types.Nominal
             -- where it was stated are the declaration's, not this application's.
             inst.associatedRequirements[
                 j
-            ] = types.AssociatedRequirement(
+            ] = T.AssociatedRequirement(
                 name = requirement.name,
                 bound = requirement.bound and generics.rebind(requirement.bound, complete) or nil,
                 selfBinder = requirement.selfBinder,
@@ -2372,7 +2364,7 @@ instantiateNominal = function(n: types.Nominal, map: Bindings): types.Nominal
             -- on the arguments this instantiation supplied.
             inst.associatedAnswers[
                 name
-            ] = types.AssociatedAnswer(
+            ] = T.AssociatedAnswer(
                 type = generics.rebind(entry.type, complete),
                 selfBinder = entry.selfBinder,
                 kind = entry.kind,
@@ -2475,7 +2467,7 @@ end
 --- declared when it was made, so what it offered depended on whether anything
 --- applied the declaration again, and a declaration restored from its
 --- interface, whose applications are all made whole, differed from one checked.
-function generics.completeDeclaration(n: types.Nominal): nil
+function generics.completeDeclaration(n: T.Nominal): nil
     local made = applicationsOf[n]
     if made == nil then
         return
@@ -2499,7 +2491,7 @@ end
 --- @raises string when instantiating an application raises, after restoring the
 --- refresh walk it was part of
 function generics.completeInstantiations(applications: {{
-    origin: types.Nominal,
+    origin: T.Nominal,
     map: Bindings
 }}): nil
     substitutionWalk(
@@ -2570,11 +2562,11 @@ end
 
 local type BinderSet = {[any]: boolean}
 local collectBinders: function(Type?, BinderSet): nil
-local collectPackBinders: function(types.Pack, BinderSet): nil
+local collectPackBinders: function(T.Pack, BinderSet): nil
 
 --- Every binder `t` reaches.
 function collectBinders(t: Type?, out: {[any]: boolean}): nil
-    if not t or not types.hasTypevar(t) then
+    if not t or not T.hasTypevar(t) then
         return
     end
     local tag = t.tag
@@ -2618,7 +2610,7 @@ function collectBinders(t: Type?, out: {[any]: boolean}): nil
     end
 end
 
-function collectPackBinders(pack: types.Pack, out: {[any]: boolean}): nil
+function collectPackBinders(pack: T.Pack, out: {[any]: boolean}): nil
     for _, member in ipairs(pack.head or {}) do
         collectBinders(member, out)
     end
@@ -2634,7 +2626,7 @@ function collectPackBinders(pack: types.Pack, out: {[any]: boolean}): nil
 end
 
 --- Every binder a pack reaches, head and tail.
-function generics.bindersInPack(pack: types.Pack): {[any]: boolean}
+function generics.bindersInPack(pack: T.Pack): {[any]: boolean}
     local out: {[any]: boolean} = {}
     collectPackBinders(pack, out)
 
@@ -2703,7 +2695,7 @@ local function sequenceElement(t: Type): Type?
     elseif t.tag == "nominal" then
         return t.arrayOf
     elseif t.tag == "tuple" then
-        return types.union(t.elems)
+        return T.union(t.elems)
     elseif t.tag == "union" then
         local elements = {}
         for _, member in ipairs(t.members) do
@@ -2713,7 +2705,7 @@ local function sequenceElement(t: Type): Type?
             end
             elements[#elements + 1] = element
         end
-        return types.union(elements)
+        return T.union(elements)
     end
 
     return nil
@@ -2724,11 +2716,11 @@ end
 --- Result-directed inference reaches `Fixed<N>` through an enclosing result
 --- such as `Species<T, Fixed<N>>`; treating only the nominal's type arguments
 --- would bind `T` and silently strand `N`.
-local function unifyConst(param: types.ConstTerm, arg: types.ConstTerm, map: Bindings): nil
+local function unifyConst(param: T.ConstTerm, arg: T.ConstTerm, map: Bindings): nil
     if param.tag == "constVar" then
         local prior = map[param]
         if prior ~= nil and prior.id ~= arg.id then
-            map[param] = types.constOp("conflict", {prior as types.ConstTerm, arg})
+            map[param] = T.constOp("conflict", {prior as T.ConstTerm, arg})
         else
             map[param] = arg
         end
@@ -2758,40 +2750,40 @@ end
 
 function generics.unify(param: Type, arg: Type, map: Bindings, typeArgument: boolean?): nil
     local originalArg = arg
-    param, arg = types.unwrapOwnership(param), types.unwrapOwnership(arg)
+    param, arg = T.unwrapOwnership(param), T.unwrapOwnership(arg)
     if typeArgument and param.tag == "typevar" then
         -- Stored type arguments and callable results describe their complete
         -- contract, including cleanup, rather than a borrowed call-site value.
         arg = originalArg
     end
     if param.tag == "typevar" then
-        local bound = (param as types.TypeVar).bound
-        if bound and types.hasCopyableBound(bound) then
+        local bound = (param as T.TypeVar).bound
+        if bound and T.hasCopyableBound(bound) then
             arg = originalArg
         end
-        local nominal = bound and types.unwrapOwnership(bound) or nil
+        local nominal = bound and T.unwrapOwnership(bound) or nil
         if nominal and nominal.tag == "nominal" then
-            local origin = (nominal.origin or nominal) as types.Nominal
+            local origin = (nominal.origin or nominal) as T.Nominal
             if origin.intrinsicAffine then
                 -- These bounds inspect capability, not just representation.
                 arg = originalArg
             end
         end
     end
-    if not types.hasTypevar(param) then
+    if not T.hasTypevar(param) then
         return
     end
-    if arg.tag == "nominal" and param.tag == "nominal" and (param as types.Nominal).origin == arg then
+    if arg.tag == "nominal" and param.tag == "nominal" and (param as T.Nominal).origin == arg then
         -- A generic declaration's own `self`, whose arguments are its binders.
-        arg = generics.ownInstance(arg as types.Nominal)
+        arg = generics.ownInstance(arg as T.Nominal)
     end
-    if arg == types.any or arg == types.table_ and tableGradualToward(param) then
+    if arg == T.any or arg == T.table_ and tableGradualToward(param) then
         collectBinders(param, gradualFor(map))
         return
     end
     local tag = param.tag
     if tag == "typevar" then
-        if arg ~= types.any then
+        if arg ~= T.any then
             -- A binder in two positions holds what both arguments were. An index by a
             -- computed key has no name to narrow, so the previous binding is read into
             -- one. A callback's own parameter is the exception: it accepts, so it
@@ -2809,7 +2801,7 @@ function generics.unify(param: Type, arg: Type, map: Bindings, typeArgument: boo
                     fixed[param] = true
                 end
             elseif not fixed[param] then
-                map[param] = bound and types.union({bound, arg}) or arg
+                map[param] = bound and T.union({bound, arg}) or arg
             end
         end
     elseif tag == "neutral" and param.op == "singleton" and param.constTerm and param.constTerm.tag == "constVar" then
@@ -2818,7 +2810,7 @@ function generics.unify(param: Type, arg: Type, map: Bindings, typeArgument: boo
         if actual then
             local prior = map[variable]
             if prior and prior.id ~= actual.id then
-                map[variable] = types.constOp("conflict", {prior as types.ConstTerm, actual})
+                map[variable] = T.constOp("conflict", {prior as T.ConstTerm, actual})
             else
                 map[variable] = actual
             end
@@ -2860,7 +2852,7 @@ function generics.unify(param: Type, arg: Type, map: Bindings, typeArgument: boo
             -- is what the parameter's own `@readonly` already says.
             local key, value = nil, nil
             if arg.tag == "array" then
-                key, value = types.integer, arg.elem
+                key, value = T.integer, arg.elem
             elseif arg.tag == "shape" then
                 local members: {Type} = {}
                 for _, field in ipairs(arg.fields or {}) do
@@ -2869,7 +2861,7 @@ function generics.unify(param: Type, arg: Type, map: Bindings, typeArgument: boo
                     end
                 end
                 if #members > 0 then
-                    key, value = types.string, types.union(members)
+                    key, value = T.string, T.union(members)
                 end
             end
             if key and value then
@@ -2891,8 +2883,8 @@ function generics.unify(param: Type, arg: Type, map: Bindings, typeArgument: boo
             end
         end
         if tv then
-            local bound = (tv as types.TypeVar).bound
-            local keep = typeArgument or bound and types.hasCopyableBound(bound)
+            local bound = (tv as T.TypeVar).bound
+            local keep = typeArgument or bound and T.hasCopyableBound(bound)
             local residue = keep and originalArg or arg
             for _, r in ipairs(rest) do
                 residue = narrowing.subtract(residue, r)
@@ -2939,7 +2931,7 @@ function generics.unify(param: Type, arg: Type, map: Bindings, typeArgument: boo
         if arg.tag == "nominal" then
             local po = param.origin or param
 
-            local function view(candidate: types.Nominal, seen: {[types.Type]: boolean}): types.Nominal?
+            local function view(candidate: T.Nominal, seen: {[T.Type]: boolean}): T.Nominal?
                 if seen[candidate] then
                     return nil
                 end
@@ -3052,7 +3044,7 @@ end
 ---
 --- @param n the declaration
 --- @return what one of its own values is typed as
-function generics.ownInstance(n: types.Nominal): types.Nominal
+function generics.ownInstance(n: T.Nominal): T.Nominal
     if n.typeArgs or not (n.typeParams and #n.typeParams > 0) then
         return n
     end
@@ -3072,7 +3064,7 @@ end
 --- @param ft the member's type
 --- @param receiver what `self` stands for here, `owner` by default
 function generics.specializeSelf(owner: Type?, ft: Type, receiver: Type?): Type
-    local binder = owner and owner.tag == "nominal" and (owner as types.Nominal).selfType or nil
+    local binder = owner and owner.tag == "nominal" and (owner as T.Nominal).selfType or nil
     if not binder then
         -- No binder, nothing to rebind. An intersection took the long way here: it
         -- rebound each member to itself and handed the results back to
@@ -3092,10 +3084,10 @@ function generics.specializeSelf(owner: Type?, ft: Type, receiver: Type?): Type
     local out: Type
     if ft.tag == "intersection" then
         local members = {}
-        for j, member in ipairs((ft as types.Intersection).members) do
+        for j, member in ipairs((ft as T.Intersection).members) do
             members[j] = generics.specializeSelf(owner, member, receiver)
         end
-        out = types.intersection(members)
+        out = T.intersection(members)
     else
         -- Rebinding, not materializing: `self` is the only binder this names, and a
         -- method's own parameters have to survive it. The materializing form replaced
@@ -3116,9 +3108,9 @@ function generics.specializeReceiver(ft: Type, receiver: Type): Type
         for j, member in ipairs(ft.members) do
             members[j] = generics.specializeReceiver(member, receiver)
         end
-        return types.intersection(members)
+        return T.intersection(members)
     end
-    if ft.tag == "func" and #ft.params >= 1 and types.hasTypevar(ft) then
+    if ft.tag == "func" and #ft.params >= 1 and T.hasTypevar(ft) then
         local receiverBindings = {}
         generics.unify(ft.params[1], receiver, receiverBindings)
         if next(receiverBindings) then
@@ -3140,7 +3132,7 @@ function generics.dropSelf(ft: Type): Type
         for j, member in ipairs(ft.members) do
             members[j] = generics.dropSelf(member)
         end
-        return types.intersection(members)
+        return T.intersection(members)
     end
     if ft.tag == "func" and #ft.params >= 1 then
         local params: {Type} = {}
@@ -3153,7 +3145,7 @@ function generics.dropSelf(ft: Type): Type
             modes[#modes + 1] = ft.paramModes and ft.paramModes[j] or "plain"
             names[#names + 1] = ft.paramNames and ft.paramNames[j] or ""
         end
-        local paramPack = types.pack(params, ft.paramPack.tail, modes)
+        local paramPack = T.pack(params, ft.paramPack.tail, modes)
         local preserves = {}
         for result = 1, #ft.rets do
             local source = ft.preservesResults and ft.preservesResults[result]
@@ -3173,7 +3165,7 @@ function generics.dropSelf(ft: Type): Type
         end
         -- Adjusting the receiver rewrites a parameter list, not an effect or a
         -- guarantee; a predicate over the receiver has nothing to name any more.
-        return types.funcWith(ft, {
+        return T.funcWith(ft, {
             params = params,
             paramModes = modes,
             predicate = false,
@@ -3203,7 +3195,7 @@ function generics.addSelf(ft: Type, selfType: Type, selfMode: string?): Type
         for j, member in ipairs(ft.members) do
             members[j] = generics.addSelf(member, selfType, selfMode)
         end
-        return types.intersection(members)
+        return T.intersection(members)
     end
     if ft.tag ~= "func" then
         return ft
@@ -3220,7 +3212,7 @@ function generics.addSelf(ft: Type, selfType: Type, selfMode: string?): Type
     for _, name in ipairs(ft.paramNames or {}) do
         names[#names + 1] = name
     end
-    local paramPack = types.pack(params, ft.paramPack.tail, modes)
+    local paramPack = T.pack(params, ft.paramPack.tail, modes)
     local shifted = {}
     for result = 1, #ft.rets do
         local source = ft.preservesResults and ft.preservesResults[result]
@@ -3234,7 +3226,7 @@ function generics.addSelf(ft: Type, selfType: Type, selfMode: string?): Type
         borrowed[#borrowed + 1] = source + 1
     end
 
-    return types.funcWith(ft, {
+    return T.funcWith(ft, {
         params = params,
         paramModes = modes,
         paramPack = paramPack,

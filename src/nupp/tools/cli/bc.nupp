@@ -9,15 +9,15 @@ convincingly than a benchmark does, on any machine, with no warm-up.
 The file is lowered alone (nupp.compiler.vm.coreinspect), so a listing costs
 one module's work whatever it requires.
 ]]
-import nupp.tools.cli.report
-import nupp.compiler.vm
-import io.cli
-import nupp.tools.bytecodelisting
-import nupp.tools.terminalhighlight
-import nupp.tools.cli.error
-import nupp.compiler.fs
 
-local usageError = error.forCommand("bc")
+const terminal2 = require("io.cli")
+
+const terminal = require("io.cli")
+
+local usageError = require("nupp.tools.cli.error").forCommand("bc")
+local report = require("nupp.tools.cli.report")
+local listing = require("nupp.tools.bytecodelisting")
+local cliModule = require("io.cli")
 
 const STORAGE: {string} = {"frame", "region", "caller", "independent", "owner", "unknown"}
 
@@ -131,7 +131,7 @@ local function width(options: any): integer?
         return math.tointeger(math.floor(options.width))
     end
 
-    return cli.colorenabled(io.stdout) and cli.columns(io.stdout) or nil
+    return terminal2.colorenabled(io.stdout) and terminal.columns(io.stdout) or nil
 end
 
 --- The listing's colors, wired from the terminal highlighter.
@@ -144,19 +144,20 @@ end
 --- because it reaches the lexer and the parser, and requiring a command module
 --- is how the CLI reads its grammar -- `nupp --help` must not load a compiler to
 --- print a list of commands.
-local function palette(source: string): bytecodelisting.Palette
-    local colors = terminalhighlight.palette(cli.colorenabled(io.stdout))
-    local rows = terminalhighlight.rows(source)
+local function palette(source: string): listing.Palette
+    local paint = require("nupp.tools.terminalhighlight")
+    local colors = paint.palette(terminal2.colorenabled(io.stdout))
+    local rows = paint.rows(source)
 
     return {
         source = function(at: integer, text: string, column: integer): string
-            return terminalhighlight.paintRow(rows[at], text, colors, column, bytecodelisting.TRUNCATED)
+            return paint.paintRow(rows[at], text, colors, column, listing.TRUNCATED)
         end,
         gutter = function(text: string): string
-            return terminalhighlight.paint(colors, "comment", text)
+            return paint.paint(colors, "comment", text)
         end,
         instruction = function(text: string): string
-            return terminalhighlight.bytecode(text, colors)
+            return paint.bytecode(text, colors)
         end,
     }
 end
@@ -250,26 +251,27 @@ local function run(options: any): integer
             return report.failure(REPORT_SCHEMA, collected, {file = path})
         end
         if message ~= nil then
-            io.stderr:write(error.message(message) .. "\n")
+            io.stderr:write(require("nupp.tools.cli.error").message(message) .. "\n")
         end
 
         return 1
     end
 
-    local source, problem = fs.readFile(path)
+    local source, problem = require("nupp.compiler.fs").readFile(path)
     if not source then
         report.fileFailure(path, problem, "check that the path exists and is readable", collected)
         return fail()
     end
+    local coreinspect = require("nupp.compiler.vm.coreinspect")
     if options.fallbacks and options.ownership then
         return usageError("--fallbacks and --ownership are different reports; choose one")
     end
     local rows: {any}? = nil
     local unread: any = nil
     if options.ownership then
-        rows, unread = ownershipRows(vm.coreinspect, path, source)
+        rows, unread = ownershipRows(coreinspect, path, source)
     elseif options.fallbacks then
-        rows, unread = fallbackRows(vm.coreinspect, path, source)
+        rows, unread = fallbackRows(coreinspect, path, source)
     end
     if rows ~= nil then
         if asJson then
@@ -285,7 +287,7 @@ local function run(options: any): integer
     elseif options.fallbacks or options.ownership then
         return fail(report.TOOL_FAILED, unread and unread.message or "the file did not lower")
     end
-    local inspected, refused = vm.coreinspect.inspect(".", path, source)
+    local inspected, refused = coreinspect.inspect(".", path, source)
     if inspected == nil then
         return fail(report.TOOL_FAILED, refused and refused.message or "the file did not lower")
     end
@@ -301,7 +303,7 @@ local function run(options: any): integer
             }) .. "\n"
         )
     else
-        io.write((bytecodelisting.render(functions, source, {width = width(options), palette = palette(source)})))
+        io.write((listing.render(functions, source, {width = width(options), palette = palette(source)})))
     end
 
     return 0
@@ -318,7 +320,7 @@ end
 ---     nupp bc --fallbacks src/main.nupp
 ---     nupp bc --ownership src/main.nupp
 @cli("bc")
-@derive(cli.command)
+@derive(cliModule.command)
 local record Bytecode
     --- Select the report representation.
     @cli(value = "FORMAT", constantaliases = {json = "json", text = "text"})

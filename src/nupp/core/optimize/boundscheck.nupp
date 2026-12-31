@@ -12,9 +12,10 @@ This shares no analysis with the passes: a fault in what they work out from is
 one this has to be able to see. It reads the closed graph as it stands, and
 refuses what it cannot prove.
 ]]
-import nupp.compiler.vm.graphflat
-import nupp.compiler.backend
-import nupp.compiler.vm.graphflat.{Graph}
+
+const flat = require("nupp.compiler.vm.graphflat")
+const machine = require("nupp.compiler.backend.literal")
+const {type Graph} = require("nupp.compiler.vm.graphflat")
 
 const COUNT_AT = 32
 const ELEMENTS_AT = 40
@@ -45,7 +46,7 @@ local function alwaysOf(p: Proof, id: integer): integer
 end
 
 local function operand(p: Proof, instruction: integer, index: integer): integer
-    return alwaysOf(p, graphflat.argument(p.g, instruction, index) as integer)
+    return alwaysOf(p, flat.argument(p.g, instruction, index) as integer)
 end
 
 -- Finds what each parameter always is. Each is first taken for what the edge that led
@@ -73,7 +74,7 @@ local function settle(p: Proof): nil
         local from = order[next_]
         next_ += 1
         for index = 1, g.edgeCounts[from] do
-            local edge = graphflat.edgeOf(g, from, index)
+            local edge = flat.edgeOf(g, from, index)
             local target = g.targets[edge]
             if led[target] == nil then
                 order[#order + 1], led[target] = target, edge
@@ -85,19 +86,19 @@ local function settle(p: Proof): nil
         local changed = false
         for _, at in ipairs(order) do
             for index = 1, g.parameterCounts[at] do
-                local id = graphflat.parameterOf(g, at, index)
+                local id = flat.parameterOf(g, at, index)
                 if led[at] == 0 or itself[id] then
                     p.same[id] = id
                 else
-                    p.same[id] = alwaysOf(p, graphflat.carriedOf(g, led[at] as integer, index))
+                    p.same[id] = alwaysOf(p, flat.carriedOf(g, led[at] as integer, index))
                 end
             end
         end
         for _, at in ipairs(order) do
             for _, edge in ipairs(led[at] ~= 0 and p.into[at] or {}) do
                 for index = 1, led[p.leaves[edge] as integer] ~= nil and g.parameterCounts[at] or 0 do
-                    local id = graphflat.parameterOf(g, at, index)
-                    if not itself[id] and alwaysOf(p, graphflat.carriedOf(g, edge, index)) ~= p.same[id] then
+                    local id = flat.parameterOf(g, at, index)
+                    if not itself[id] and alwaysOf(p, flat.carriedOf(g, edge, index)) ~= p.same[id] then
                         itself[id], changed = true, true
                     end
                 end
@@ -113,7 +114,7 @@ local function open(g: Graph): Proof
     end
     for at = 1, #g.heads do
         for index = 1, g.edgeCounts[at] do
-            local edge = graphflat.edgeOf(g, at, index)
+            local edge = flat.edgeOf(g, at, index)
             local target = g.targets[edge]
             p.into[target][#p.into[target] + 1] = edge
             p.leaves[edge] = at
@@ -152,7 +153,7 @@ end
 
 local function literal(p: Proof, id: integer): integer?
     local definition = giving(p, id, "NativeConstant")
-    local value = definition ~= 0 and graphflat.argument(p.g, definition, 1) or nil
+    local value = definition ~= 0 and flat.argument(p.g, definition, 1) or nil
 
     return math.type(value) == "integer" and value as integer or nil
 end
@@ -170,7 +171,7 @@ equal = function(p: Proof, a: integer, b: integer, depth: integer): boolean
     if first == 0 or second == 0 or depth == 0 or g.operations[first] ~= g.operations[second] then
         return false
     end
-    local operation = graphflat.operationNamed(g.operations[first])
+    local operation = flat.operationNamed(g.operations[first])
     if operation.effect ~= "pure"
         or g.operations[first] == "RuntimeCall"
         or g.kinds[a] ~= g.kinds[b]
@@ -179,8 +180,8 @@ equal = function(p: Proof, a: integer, b: integer, depth: integer): boolean
         return false
     end
     for index = 1, g.argumentCounts[first] do
-        local left, right = graphflat.argument(g, first, index), graphflat.argument(g, second, index)
-        if graphflat.isValueClass(graphflat.operandClass(operation, index)) then
+        local left, right = flat.argument(g, first, index), flat.argument(g, second, index)
+        if flat.isValueClass(flat.operandClass(operation, index)) then
             if not equal(p, left as integer, right as integer, depth - 1) then
                 return false
             end
@@ -220,7 +221,7 @@ local function reached(p: Proof, edge: integer): {[integer]: boolean}
         if not seen[block] then
             seen[block] = true
             for index = 1, g.edgeCounts[block] do
-                local taken = graphflat.edgeOf(g, block, index)
+                local taken = flat.edgeOf(g, block, index)
                 if taken ~= edge then
                     work[#work + 1] = g.targets[taken]
                 end
@@ -244,8 +245,8 @@ local function ordered(
     if compare < 1 or compare > #g.operations or g.operations[compare] ~= "NativeICmp" then
         return false
     end
-    local left, right = graphflat.argument(g, compare, 1) as integer, graphflat.argument(g, compare, 2) as integer
-    local op, kind = graphflat.argument(g, compare, 3) as string, g.kinds[left]
+    local left, right = flat.argument(g, compare, 1) as integer, flat.argument(g, compare, 2) as integer
+    local op, kind = flat.argument(g, compare, 3) as string, g.kinds[left]
     if kind ~= "int64" and kind ~= "uint64" then
         return false
     end
@@ -262,7 +263,7 @@ local function ordered(
                 end
                 if less ~= 0
                     and accept(less, more, kind == "uint64")
-                    and not reached(p, graphflat.edgeOf(g, from, side))[at]
+                    and not reached(p, flat.edgeOf(g, from, side))[at]
                 then
                     return true
                 end
@@ -284,8 +285,8 @@ local function shifted(p: Proof, id: integer): (integer, integer)
         if constant == nil then
             break
         end
-        amount = name == "IAdd" and backend.literal.add(amount, constant as integer)
-            or backend.literal.subtract(amount, constant as integer)
+        amount = name == "IAdd" and machine.add(amount, constant as integer)
+            or machine.subtract(amount, constant as integer)
         id = bare(p, operand(p, definition, 1))
     end
 
@@ -300,7 +301,7 @@ local function leavesRoom(p: Proof, more: integer, amount: integer): boolean
     local load = giving(p, count, "NativeLoad")
 
     return load ~= 0
-        and graphflat.argument(p.g, load, 3) == ELEMENT
+        and flat.argument(p.g, load, 3) == ELEMENT
         and literal(p, operand(p, load, 2)) == COUNT_AT
         and less <= -amount
 end
@@ -356,9 +357,9 @@ atLeastZero = function(p: Proof, id: integer, assumed: {[integer]: boolean}): bo
     end
     assumed[id] = true
     for index = 1, g.parameterCounts[home] do
-        if graphflat.parameterOf(g, home, index) == id then
+        if flat.parameterOf(g, home, index) == id then
             for _, edge in ipairs(p.into[home]) do
-                if not givesNoLess(p, edge, graphflat.carriedOf(g, edge, index), assumed) then
+                if not givesNoLess(p, edge, flat.carriedOf(g, edge, index), assumed) then
                     return false
                 end
             end
@@ -389,13 +390,13 @@ local function proves(p: Proof, compare: integer, at: integer, span: integer, in
         local whole, over = shifted(p, more)
         local count = giving(p, whole, "NativeLoad")
         signed = not words
-        local reaches = words and further == backend.literal.add(amount, ahead) and over == 0
+        local reaches = words and further == machine.add(amount, ahead) and over == 0
             or not words and further == amount and ahead >= 0 and over <= -ahead
 
         return count ~= 0
             and reaches
             and equal(p, from, root, DEPTH)
-            and graphflat.argument(p.g, count, 3) == ELEMENT
+            and flat.argument(p.g, count, 3) == ELEMENT
             and literal(p, operand(p, count, 2)) == COUNT_AT
             and equal(p, operand(p, count, 1), span, DEPTH)
     end)
@@ -418,7 +419,7 @@ local function elementOf(p: Proof, id: integer): Element?
     local name = g.operations[id]
     local writes = name == "NativeStore" or name == "NativeVStore"
     local vector = name == "NativeVLoad" or name == "NativeVStore"
-    local width = graphflat.argument(g, id, writes and 4 or 3)
+    local width = flat.argument(g, id, writes and 4 or 3)
     if width ~= (vector and LANES * ELEMENT or ELEMENT) then
         return nil
     end

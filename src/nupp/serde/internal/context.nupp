@@ -1,14 +1,14 @@
-import nupp.util.internal.store
-import nupp.serde.internal
+local core = require("nupp.serde.internal.value")
+local store = require("nupp.util.internal.store")
 
 local record Entry
     @readonly value: unknown
 end
 
-local record Context is internal.value.Context
+local record Context is core.Context
     @readonly codec: table
     @readonly profile: table
-    @readonly parent: internal.value.Context?
+    @readonly parent: core.Context?
     @private @readonly values: {[unknown]: Entry}
     function get<V is own.Copyable>(self, key: store.Key<V>): V?
         local value = self.values[key]
@@ -27,7 +27,7 @@ end
 export record ContextBuilder
     @private @readonly codec: table
     @private @readonly profile: table
-    @private @readonly parent: internal.value.Context?
+    @private @readonly parent: core.Context?
     @private @readonly values: {[unknown]: Entry}
     @private frozen: boolean
 
@@ -51,7 +51,7 @@ export record ContextBuilder
     ---
     --- @return the context
     --- @raises string when the builder is already frozen
-    function freeze(self): internal.value.Context
+    function freeze(self): core.Context
         if self.frozen then
             error("context builder is frozen", 2)
         end
@@ -79,6 +79,6 @@ end
 --- @param profile a table that identifies the codec's settings
 --- @param parent the context to inherit values from, or nil
 --- @return the builder
-export function contextbuilder(codec: table, profile: table, parent: internal.value.Context?): ContextBuilder
+export function contextbuilder(codec: table, profile: table, parent: core.Context?): ContextBuilder
     return ContextBuilder(codec = codec, profile = profile, parent = parent, values = {}, frozen = false)
 end

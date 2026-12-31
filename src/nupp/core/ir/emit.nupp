@@ -19,15 +19,16 @@ depend on what was kept and never on what was tried.
 Each function's words are held apart until `finish`, which can't be taken back. A function
 that is named doesn't have to be there yet: `module` finds which it is.
 ]]
-import nupp.core.ir.layout
-import nupp.core.ir.operations
-import nupp.core.ir.records
-import nupp.core.ir.scalars
-import nupp.core.ir.wire
-import nupp.core.ir.words
-import nupp.core.ir.writer
-import nupp.core.ir
-import nupp.core.ir.graph
+local constants = require("nupp.core.ir.constant")
+local graphs = require("nupp.core.ir.graph")
+local layout = require("nupp.core.ir.layout")
+local operations = require("nupp.core.ir.operations")
+local records = require("nupp.core.ir.records")
+local scalars = require("nupp.core.ir.scalars")
+local units = require("nupp.core.ir.unit")
+local wire = require("nupp.core.ir.wire")
+local words = require("nupp.core.ir.words")
+local writer = require("nupp.core.ir.writer")
 
 const put = words.put
 
@@ -119,12 +120,12 @@ end
 export type Mark = {integer}
 
 --- A module of functions whose types are `types`, with no functions.
-export function new(types: graph.Types): Emitter
+export function new(types: graphs.Types): Emitter
     return withShape(types, records.CURRENT, true)
 end
 
 --- The same with the records of `shape`, and without revisions unless `revised`.
-export function withShape(types: graph.Types, shape: records.Layout, revised: boolean): Emitter
+export function withShape(types: graphs.Types, shape: records.Layout, revised: boolean): Emitter
     return Emitter(
         names = writer.new(types),
         shape = shape,
@@ -154,7 +155,7 @@ end
 const PASSED_WORDS = 3
 const SIGNATURE_WORDS = 5
 
-local function signature(e: Emitter, value: graph.Signature): integer
+local function signature(e: Emitter, value: graphs.Signature): integer
     local flags = (value.fails and layout.FAILS or 0)
         | (value.suspends and layout.SUSPENDS or 0)
         | (value.frees and layout.FREES or 0)
@@ -188,7 +189,7 @@ local function signature(e: Emitter, value: graph.Signature): integer
 end
 
 --- A function called `name`, with no blocks.
-export function begin(e: Emitter, name: string, takes: graph.Signature): Body
+export function begin(e: Emitter, name: string, takes: graphs.Signature): Body
     -- The name is in the tables ahead of what the function names.
     text(e, name)
 
@@ -224,13 +225,13 @@ const LOW_WORD: integer = 0xffffffff
 --- Says that the variable `label` is there at the last operation of `b`, a suspension
 --- point.
 --- @raises string when it is a constant no variable of the source has
-export function label(b: Body, label_: graph.Label): nil
+export function label(b: Body, label_: graphs.Label): nil
     local e, constant = b.e, label_.constant
     local what: integer, word: integer = layout.LABEL_VALUE, 0
     if constant == nil then
         word = label_.value - 1
     else
-        what, word = ir.constant.encode((constant as {value: any}).value, function(value: string): integer
+        what, word = constants.encode((constant as {value: any}).value, function(value: string): integer
             return text(e, value)
         end)
     end
@@ -258,7 +259,7 @@ local function operationCount(b: Body): integer
 end
 
 -- Adds a value, whose origin is one of the function's, and answers its number.
-local function define(b: Body, what: graph.Defined, origin: integer): integer
+local function define(b: Body, what: graphs.Defined, origin: integer): integer
     local id = #b.types + 1
     b.types[id], b.modes[id], b.origins[id] = what.type, what.mode, origin
     local flags: integer, from: integer = what.mode | (what.loaned and layout.LOANED or 0), 0
@@ -282,7 +283,7 @@ local function define(b: Body, what: graph.Defined, origin: integer): integer
 end
 
 -- Adds a block with `parameters`, whose origins count from `base`.
-local function add(b: Body, parameters: {graph.Defined}, base: integer): (integer, {integer})
+local function add(b: Body, parameters: {graphs.Defined}, base: integer): (integer, {integer})
     local first, ids: {integer} = #b.types, {}
     for index, each in ipairs(parameters) do
         ids[index] = define(b, each, each.origin > 0 and base + each.origin or each.origin)
@@ -298,12 +299,12 @@ end
 --- Adds a block with `parameters`, whose origins count from 1 among them, and answers
 --- its number and theirs. Its operations are the next ones added, and an edge can name
 --- a block that comes later.
-export function block(b: Body, parameters: {graph.Defined}): (integer, {integer})
+export function block(b: Body, parameters: {graphs.Defined}): (integer, {integer})
     return add(b, parameters, #b.types)
 end
 
 --- The same, with origins that count from 1 among all the function's values.
-export function blockOfAll(b: Body, parameters: {graph.Defined}): (integer, {integer})
+export function blockOfAll(b: Body, parameters: {graphs.Defined}): (integer, {integer})
     return add(b, parameters, 0)
 end
 
@@ -359,7 +360,7 @@ local function constant(s: Side, value: any): nil
     end
 end
 
-local function immediates(e: Emitter, value: graph.Immediates): Side
+local function immediates(e: Emitter, value: graphs.Immediates): Side
     local held = value as {[string]: any}
     local s = Side(e = e, out = {}, ids = {})
     local out = s.out
@@ -389,7 +390,7 @@ local function immediates(e: Emitter, value: graph.Immediates): Side
         elseif part.is == "type" then
             idOf(s, TYPE, typeOf(e, each as integer))
         elseif part.is == "signature" then
-            idOf(s, SIGNATURE, signature(e, each as graph.Signature))
+            idOf(s, SIGNATURE, signature(e, each as graphs.Signature))
         else
             constant(s, each)
         end
@@ -399,7 +400,7 @@ local function immediates(e: Emitter, value: graph.Immediates): Side
 end
 
 -- Where the side words of `held` start, the same for equal ones.
-local function sideOf(b: Body, held: graph.Immediates): integer
+local function sideOf(b: Body, held: graphs.Immediates): integer
     local made = immediates(b.e, held)
     local key = table.concat(made.out, " ")
     local known = b.sideStarts[key]
@@ -458,9 +459,9 @@ export function emit(
     name: string,
     argument: integer,
     operands: {integer},
-    results: {graph.Defined},
-    given: graph.Immediates?,
-    edges: {graph.Edge}?,
+    results: {graphs.Defined},
+    given: graphs.Immediates?,
+    edges: {graphs.Edge}?,
     position: integer?
 ): (integer, {integer})
     local e, defined = b.e, #b.types
@@ -469,9 +470,9 @@ export function emit(
         ids[index] = define(b, each, each.origin)
     end
     local kind = operations.numberOf(name)
-    local out: {graph.Edge} = edges or {}
+    local out: {graphs.Edge} = edges or {}
     local type_: integer = argument > 0 and typeOf(e, argument) or -1
-    local side = given ~= nil and sideOf(b, given as graph.Immediates) or 0
+    local side = given ~= nil and sideOf(b, given as graphs.Immediates) or 0
     local counted = not e.shape.control and records.GIVES[kind] ~= #ids
     local flags = (type_ >= 0 and records.ARGUMENT or 0)
         | (#out > 0 and records.EDGES or 0)
@@ -481,7 +482,7 @@ export function emit(
     put(b.column, flags ~= 0 and detail(b, type_, #out > 0 and first or 0, #out, side, counted and #ids or 0) or 0)
     records.write(e.shape, b.records, b.pool, kind, flags, #ids > 0 and defined or 0, #ids, operands)
     for _, edge in ipairs(out) do
-        local unwinds, passes = edge.to == graph.UNWIND, edge.passes
+        local unwinds, passes = edge.to == graphs.UNWIND, edge.passes
         if unwinds and #passes > 0 then
             error(b.name .. ": passes values to the standard unwind", 0)
         end
@@ -728,7 +729,7 @@ local record Index
     drops: {[integer]: string}
 end
 
-local function index(e: Emitter, unit: ir.unit.Unit): Index
+local function index(e: Emitter, unit: units.Unit): Index
     local functions: {[string]: integer}, imports: {[string]: integer}, drops: {[integer]: string} = {}, {}, {}
     for number, import in ipairs(unit.imports) do
         imports[import.name] = number - 1
@@ -740,7 +741,7 @@ local function index(e: Emitter, unit: ir.unit.Unit): Index
         functions[each.name] = number - 1
     end
     for _, method in ipairs(unit.methods) do
-        if method.member == ir.unit.DROP then
+        if method.member == units.DROP then
             drops[method.type] = method.calls
         end
     end
@@ -901,7 +902,7 @@ end
 --- The bytes of the module, whose functions are those that were finished and which is
 --- otherwise what `unit` says. Its positions are left out unless `placed`.
 --- @raises string when a name is there twice, or the entry isn't
-export function module(e: Emitter, unit: ir.unit.Unit, placed: boolean?): string
+export function module(e: Emitter, unit: units.Unit, placed: boolean?): string
     local found = index(e, unit)
     local entry = found.functions[unit.entry]
     if unit.entry ~= "" and entry == nil then

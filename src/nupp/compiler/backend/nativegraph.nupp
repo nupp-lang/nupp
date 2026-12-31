@@ -1,25 +1,22 @@
-import nupp.compiler.vm.graph
-import nupp.compiler.backend.ir
-import nupp.compiler.backend.division
-import nupp.compiler.backend
-import nupp.compiler.vm.nativeos
-import nupp.internal.metatable
-import nupp.compiler.vm.nativephysical
-import nupp.compiler.vm.machinerecipes
-import nupp.compiler.backend.nativevectors
-import nupp.compiler.vm.nativeservice
-import nupp.compiler.vm.nativeframecontract
-import nupp.compiler.backend.x64.win64stack
-import nupp.compiler.backend.x64.win64leaf
-
+local graph = require("nupp.compiler.vm.graph")
+local physical = require("nupp.compiler.vm.nativephysical")
+local recipes = require("nupp.compiler.vm.machinerecipes")
+local ir = require("nupp.compiler.backend.ir")
+local division = require("nupp.compiler.backend.division")
+local literal = require("nupp.compiler.backend.literal")
+local vectors = require("nupp.compiler.backend.nativevectors")
+local nativeos = require("nupp.compiler.vm.nativeos")
+local service = require("nupp.compiler.vm.nativeservice")
+local finalframe = require("nupp.compiler.vm.nativeframecontract")
+local metatable = require("nupp.internal.metatable")
 local issuedResults: any = metatable.weak("k")
 -- Where the context holds the dispatch table, for each bound input
 -- `sink.derivedHandler` made: only that entry lowers a derived handler.
 local derivedRequests: any = metatable.weak("k")
-local integerOps: {[string]: string} = machinerecipes.integerOps
-local floatOps: {[string]: string} = machinerecipes.floatOps
-local machineKinds: {[string]: string} = machinerecipes.machineKinds
-local comparisons: {[string]: string} = machinerecipes.comparisons
+local integerOps: {[string]: string} = recipes.integerOps
+local floatOps: {[string]: string} = recipes.floatOps
+local machineKinds: {[string]: string} = recipes.machineKinds
+local comparisons: {[string]: string} = recipes.comparisons
 
 -- Where operation `index` of `block` is the choice that sign extends the
 -- low bits of a word, as `integerBits` writes it: `p & sign ~= 0` chooses
@@ -148,7 +145,7 @@ local function contextLayout(scope: any): any
                     kind and (kind.tag == "integer" or kind.tag == "int64" or kind.tag == "uint64"),
                     "S0 graph: context constant integer kind"
                 )
-                local value = backend.literal.integer(node.token.text)
+                local value = literal.integer(node.token.text)
                 assert(value >= 0 and value < 16777216, "S0 graph: context extent range")
                 found = value as integer
             end
@@ -193,13 +190,13 @@ local function resolvedLeaf(g: any, declaration: any, resolved: any): (string, a
             and checked.physical
             and other.nativePhysical
             and other.nativePhysical.signature
-            and nativephysical.sameSignature(declaration.physical, checked.physical)
-            and nativephysical.sameSignature(declaration.physical, other.nativePhysical.signature),
+            and physical.sameSignature(declaration.physical, checked.physical)
+            and physical.sameSignature(declaration.physical, other.nativePhysical.signature),
             "S0 graph: checked pointer leaf signature mismatch"
         )
     end
     if declaration.service then
-        nativeservice.verify(other)
+        service.verify(other)
         assert(other.nativeService == declaration.service, "S0 graph: service closure differs")
     else
         assert(other.nativeService == nil, "S0 graph: missing service ABI")
@@ -362,7 +359,7 @@ local function lower(
         then
             result = fresh()
         end
-        local immediate: int64 = text and backend.literal.integer(text) or 0
+        local immediate: int64 = text and literal.integer(text) or 0
         local aux = op == "return_call_indirect" and 1
             or (
                 (op == "load" or op == "sload" or op == "icmp" or op == "fcmp" or op == "store" and loadBits ~= 64)
@@ -451,7 +448,7 @@ local function lower(
         end
         if bi == 1 then
             if handler and not unbound then
-                machinerecipes.entry(emit, 7, 3, 32)
+                recipes.entry(emit, 7, 3, 32)
             end
         else
             f.firstParam[bi], f.nparams[bi] = #f.params + 1, #block.params
@@ -698,7 +695,7 @@ local function lower(
                         "S0 graph: word literal required"
                     )
                     emit("iconst", result, nil, nil, nil, "i64", 0, args[1])
-                    constants[destination] = backend.literal.integer(args[1])
+                    constants[destination] = literal.integer(args[1])
                     yield nil
                 end
                 case "IAdd", "ISub", "NativeIMul", "NativeUDiv", "NativeURem", "NativeSDiv", "NativeSRem", "IAnd", "IOr", "IXor", "INot", "IShl", "IShrU" -> do
@@ -802,7 +799,7 @@ local function lower(
                 end
                 case "NativeLocal" -> do
                     local contract = args[1]
-                    nativephysical.validateLocal(contract)
+                    physical.validateLocal(contract)
                     assert(
                         g.nativePhysical.values[destination] == contract.descriptor and contract.owner == bound.body,
                         "S0 graph: local construction identity"
@@ -835,7 +832,7 @@ local function lower(
                     yield nil
                 end
                 case "NativeBorrowPointer" -> do
-                    nativephysical.validateCast(args[3])
+                    physical.validateCast(args[3])
                     assert(
                         g.nativePhysical.values[args[1]] == args[3].source
                         and g.nativePhysical.values[destination] == args[3].target,
@@ -846,7 +843,7 @@ local function lower(
                     yield nil
                 end
                 case "NativePointerView" -> do
-                    nativephysical.validateCast(args[2])
+                    physical.validateCast(args[2])
                     assert(
                         g.nativePhysical.values[args[1]] == args[2].source
                         and g.nativePhysical.values[destination] == args[2].target,
@@ -858,7 +855,7 @@ local function lower(
                 end
                 case "NativeFieldLoad" -> do
                     local access = args[2]
-                    nativephysical.validateField(access)
+                    physical.validateField(access)
                     assert(
                         access.width == 1 or access.width == 2 or access.width == 4 or access.width == 8,
                         "S0 graph: unsupported physical field width"
@@ -867,12 +864,12 @@ local function lower(
                         g.nativePhysical.values[args[1]] == access.receiver
                         and not access.write
                         and (
-                            access.valueType.tag == "boolean" and nativephysical.booleanField(access)
+                            access.valueType.tag == "boolean" and physical.booleanField(access)
                             or access.storage.machineKind == "voidptr"
                             and access.width == 8
                             and not access.signed
                             and g.nativePhysical.values[destination] == access.storage
-                            or nativephysical.integerField(access) == g.exactTypes[destination]
+                            or physical.integerField(access) == g.exactTypes[destination]
                         ),
                         "S0 graph: checked physical field contract"
                     )
@@ -897,10 +894,9 @@ local function lower(
                     yield nil
                 end
                 case "NativeBorrowAddress" -> do
-                    nativephysical.validateCast(args[2])
+                    physical.validateCast(args[2])
                     assert(
-                        nativephysical.viewKind(args[2]) == "address"
-                        and g.nativePhysical.values[args[1]] == args[2].source,
+                        physical.viewKind(args[2]) == "address" and g.nativePhysical.values[args[1]] == args[2].source,
                         "S0 graph: checked borrowed address"
                     )
                     local zero = emit("iconst", nil, nil, nil, nil, "i64", 0, "0")
@@ -930,7 +926,7 @@ local function lower(
                         if access.field.storage.machineKind == "voidptr" then
                             assert(
                                 access.retention
-                                and nativephysical.storeValue(
+                                and physical.storeValue(
                                     access.retention,
                                     access.field,
                                     g.nativePhysical.values[args[3]],
@@ -939,9 +935,9 @@ local function lower(
                                 "S0 graph: checked pointer store"
                             )
                         elseif access.field.storage.machineKind == "boolean" then
-                            nativephysical.booleanField(access.field)
+                            physical.booleanField(access.field)
                         else
-                            nativephysical.integerField(access.field)
+                            physical.integerField(access.field)
                         end
                         assert(
                             g.nativePhysical.values[args[1]] == access.field.receiver,
@@ -996,7 +992,7 @@ local function lower(
                 case "NativeVLoad", "NativeVStore", "NativeVSplat", "NativeVBinary", "NativeVPair", "NativeVReduceI" -> do
                     assert(unbound, "S0 graph: a vector requires compiler input")
                     placed(
-                        nativevectors.emit(f, g, block, index, result, function(base: integer, offset: integer): integer
+                        vectors.emit(f, g, block, index, result, function(base: integer, offset: integer): integer
                             return emit("iadd", nil, base, offset, nil, "i64", 0, nil)
                         end)
                     )
@@ -1011,9 +1007,11 @@ local function lower(
                         )
                         -- Test builds are tested, not proven (runtime plan,
                         -- "Direction").
-                        local tested = nativeservice.isUnitModule(g.source and g.source.module)
+                        local tested = require(
+                            "nupp.compiler.vm.nativeservice"
+                        ).isUnitModule(g.source and g.source.module)
                         if not guestSlotsChecked and not tested and derived == nil then
-                            nativeframecontract.requireGuestSlots(g)
+                            finalframe.requireGuestSlots(g)
                             guestSlotsChecked = true
                         end
                     else
@@ -1023,7 +1021,7 @@ local function lower(
                             "S0 graph: raw numeric slot required"
                         )
                     end
-                    machinerecipes.slot(
+                    recipes.slot(
                         emit,
                         result,
                         args[2] + 1,
@@ -1064,10 +1062,10 @@ local function lower(
                     local offset = emit("iconst", nil, nil, nil, nil, "i64", 0, tostring(layout.dispatchOffset))
                     local address = emit("iadd", nil, arguments[5], offset, nil, "i64", 0, nil)
                     local dispatch = emit("load", nil, address, nil, nil, "i64", 64, nil)
-                    local target = machinerecipes.dispatchTarget(emit, arguments[1], dispatch)
+                    local target = recipes.dispatchTarget(emit, arguments[1], dispatch)
                     emit("return_call_indirect", nil, target, nil, arguments, "i64", 0, nil)
                 else
-                    machinerecipes.dispatch(emit, arguments, tableValue)
+                    recipes.dispatch(emit, arguments, tableValue)
                 end
                 yield nil
             end
@@ -1092,7 +1090,7 @@ local function lower(
                 yield nil
             end
             case "nativeFail" -> do
-                local scoped = nativeservice.isFailure(g, term)
+                local scoped = service.isFailure(g, term)
                 if scoped and g.native.result == "nil" then
                     emit("return", nil, nil, nil, nil, "i64", 0, nil)
                 else
@@ -1199,10 +1197,10 @@ local function buildCompilerGraph(
     target: string?,
     specialize: any?
 ): Result
-    local authenticated = nativeframecontract.requireOriginal(g, owner)
+    local authenticated = finalframe.requireOriginal(g, owner)
     if authenticated then
-        nativeframecontract.requireContext(g, owner, context)
-    elseif specialize ~= nil and target == nil and nativeservice.isTestGraph(g) then
+        finalframe.requireContext(g, owner, context)
+    elseif specialize ~= nil and target == nil and service.isTestGraph(g) then
         graph.verify(g)
         specialize(g, function(declaration)
             local _, target = resolvedLeaf(g, declaration, resolved)
@@ -1213,7 +1211,7 @@ local function buildCompilerGraph(
     if authenticated then
         local callees = {}
         for symbol, item in pairs(result.callees) do
-            nativeframecontract.target(g, owner, item.graph, item.owner)
+            finalframe.target(g, owner, item.graph, item.owner)
             callees[symbol] = {graph = item.graph, owner = item.owner}
         end
         local machine = snapshot(result.machine)
@@ -1272,9 +1270,10 @@ end
 -- to the verified startup closure. The platform linker supplies the external
 -- imports and their relocations separately.
 local function emitX64Startup(systemV: boolean): any
-    local build = systemV and nativeframecontract.buildLinuxX64Startup() or nativeframecontract.buildWin64Startup()
+    local build = systemV and finalframe.buildLinuxX64Startup() or finalframe.buildWin64Startup()
     local target = systemV and X64_LINUX or X64_WINDOWS
     assert(build.context.target == target, "S0 graph: x64 startup target differs")
+    local selector = require("nupp.compiler.backend.x64.win64stack")
     local prefix = systemV and "nupp_linux_x64_" or "nupp_win64_"
     local symbols: {[string]: string} = {}
     local names: {string} = {}
@@ -1294,7 +1293,7 @@ local function emitX64Startup(systemV: boolean): any
     }} = {}
     for _, name in ipairs(names) do
         local item = build.resolved[name]
-        nativeframecontract.requireX64StartupService(item.graph, item.owner, build.context)
+        finalframe.requireX64StartupService(item.graph, item.owner, build.context)
         local result = buildCompilerGraph(item.graph, name, item.owner, build.resolved, build.context, target)
         local held = issuedResults[result]
         assert(unchanged(result.machine, held.machine), "S0 graph: x64 startup result changed")
@@ -1312,7 +1311,7 @@ local function emitX64Startup(systemV: boolean): any
                 imports[index] = (assert(imported[import]))
             end
         end
-        texts[#texts + 1] = win64stack.select(result.machine, (assert(symbols[name])), imports, systemV)
+        texts[#texts + 1] = selector.select(result.machine, (assert(symbols[name])), imports, systemV)
     end
     if systemV then
         texts[#texts + 1] = ".section .note.GNU-stack,\"\",@progbits\n"
@@ -1358,25 +1357,27 @@ export function x64Call(issued: any): (string, integer, string)
     local entry, callee, context = issued.entry, issued.callee, issued.context
     local target = context.target
     assert(target == X64_WINDOWS or target == X64_LINUX, "x64 call: unsupported target")
-    assert(nativeframecontract.requireOriginal(entry.graph, entry.owner), "x64 call: original entry required")
-    nativeframecontract.requireContext(entry.graph, entry.owner, context)
-    nativeframecontract.requireContext(callee.graph, callee.owner, context)
-    nativeframecontract.target(entry.graph, entry.owner, callee.graph, callee.owner)
+    assert(finalframe.requireOriginal(entry.graph, entry.owner), "x64 call: original entry required")
+    finalframe.requireContext(entry.graph, entry.owner, context)
+    finalframe.requireContext(callee.graph, callee.owner, context)
+    finalframe.target(entry.graph, entry.owner, callee.graph, callee.owner)
 
     local symbol: string = callee.owner.scope.name .. "." .. callee.owner.name
     local child = x64Graph(callee.graph, callee.owner, context, target, nil)
     local caller = x64Graph(entry.graph, entry.owner, context, target, {[symbol] = callee})
     assert(caller.callees[symbol] == callee, "x64 call: checked callee missing")
+    local selector = require("nupp.compiler.backend.x64.win64leaf")
 
-    return win64leaf.selectCall(caller.machine, symbol, child.machine, target == X64_LINUX)
+    return selector.selectCall(caller.machine, symbol, child.machine, target == X64_LINUX)
 end
 
 -- The exact startup foreign call uses the same sealed entry and OS call IR.
 export function win64PageSize(issued: any): (string, integer, string)
     local entry, context = issued.entry, issued.context
-    nativeframecontract.requireEntry(entry.graph, entry.owner)
-    nativeframecontract.requireContext(entry.graph, entry.owner, context)
+    finalframe.requireEntry(entry.graph, entry.owner)
+    finalframe.requireContext(entry.graph, entry.owner, context)
     local result = x64Graph(entry.graph, entry.owner, context, X64_WINDOWS, nil)
+    local selector = require("nupp.compiler.backend.x64.win64leaf")
 
-    return win64leaf.selectPageSize(result.machine)
+    return selector.selectPageSize(result.machine)
 end

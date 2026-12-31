@@ -1,12 +1,9 @@
 @!internal
-import nupp.codec.json.internal.writerprotocol
-import nupp.internal.metatable
-import serde.json.internal.contracts
-import nupp.codec.json.number
-import nupp.codec.json.internal.decoder.eager
-import nupp.codec.json.internal
-import nupp.codec.json.internal.decoder.serde
-import nupp.io.internal.bytes.{Buffer}
+
+local writerprotocol = require("nupp.codec.json.internal.writerprotocol")
+
+local numberSyntax = require("nupp.codec.json.number")
+local metatable = require("nupp.internal.metatable")
 
 --[[
 Native AOT implementation of the `data.json` API 2 contract.
@@ -26,8 +23,13 @@ pair and honor their unknown-member policy.
 and generic ownership signatures come from the canonical service declaration,
 and hot parser and writer calls do not select an implementation again.
 ]]
+const {type Buffer} = require("nupp.io.internal.bytes")
 
+local eagerDecoder = require("nupp.codec.json.internal.decoder.eager")
+local pullDecoder = require("nupp.codec.json.internal.decode")
+local serdeDecoder = require("nupp.codec.json.internal.decoder.serde")
 local newBuffer = require("nupp.io.internal.bytes").newBuffer
+local contracts = require("serde.json.internal.contracts")
 
 local json = {}
 local ARRAY_MARKER, OBJECT_MARKER, ARRAY_SHAPE = {}, {}, {}
@@ -94,7 +96,7 @@ end
 
 function json.decode(text: string, nullvalue: any?): any
     local ok, value, code, position = pcall(
-        eager.decode as any,
+        eagerDecoder.decode as any,
         text,
         nullvalue,
         ARRAY_MARKER,
@@ -364,7 +366,7 @@ function json.pull(text: string, shape: any, nullvalue: any?): any
         error("pull shape entries must be true, false, object shapes, or array shapes", 2)
     end
     local ok, value, code, position = pcall(
-        internal.decode.decode as any,
+        pullDecoder.decode as any,
         text,
         nullvalue,
         ARRAY_MARKER,
@@ -661,7 +663,7 @@ end
 
 function json.decodeSerde(schema: any, text: string): (any?, string?)
     local ok, value, code, position = pcall(
-        serde.decode as any,
+        serdeDecoder.decode as any,
         text,
         nil,
         ARRAY_MARKER,
@@ -692,7 +694,7 @@ function json.encoded(value: any, nullvalue: any?): any
 end
 
 function json.numberToken(text: string): any
-    if not number.valid(text) then
+    if not numberSyntax.valid(text) then
         error("a JSON number token is required", 2)
     end
     return metatable.set({bytes = text}, ENCODED_VALUE)

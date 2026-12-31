@@ -1,14 +1,14 @@
 -- Checked interfaces published by projects for the members that depend on them.
-import nupp.compiler.packagemanifest
-import nupp.compiler.project.interfaceimage
-import nupp.compiler.fs
-import nupp.tools.build.projectgraph
-import nupp.compiler.syntax.parser
-import nupp.compiler.diagnostic
-import nupp.compiler.project
-import io.internal
-import nupp.compiler.project.incremental.{Header, Inc}
-import nupp.compiler.project.store.{Value}
+
+local diagnosticMod = require("nupp.compiler.diagnostic")
+const {type Header, type Inc} = require("nupp.compiler.project.incremental")
+const {type Value, openValue} = require("nupp.compiler.project.store")
+const packagemanifest = require("nupp.compiler.packagemanifest")
+const interfaceimage = require("nupp.compiler.project.interfaceimage")
+const fs = require("nupp.compiler.fs")
+const projectgraph = require("nupp.tools.build.projectgraph")
+const pathMod = require("io.internal.path")
+const parser = require("nupp.compiler.syntax.parser")
 
 export type Module = {
     path: string,
@@ -36,7 +36,7 @@ export type Context = {
 }
 
 local function relative(root: string, target: string): string
-    local rel = internal.path.newpath(target):relativeto(root)
+    local rel = pathMod.newpath(target):relativeto(root)
     return rel and fs.normalize(rel:tostring()) or target
 end
 
@@ -84,7 +84,7 @@ local function duplicate(
     right: string,
     rightOwner: string
 ): projectgraph.Failure
-    return diagnostic.about(
+    return diagnosticMod.about(
         assert(packagemanifest.located(root)),
         "NUPP1002",
         ("module %q is defined twice in %s's project closure"):format(name, label),
@@ -193,7 +193,7 @@ export function open(root: string, outDir: string, compiler: string, configurati
         "\0"
     )
 
-    return project.store.openValue(fs.join(root, fs.join(outDir, "cache/interfaces.buf")), stamp)
+    return openValue(fs.join(root, fs.join(outDir, "cache/interfaces.buf")), stamp)
 end
 
 --- Publishes only modules in this project's checked source set. The existing

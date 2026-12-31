@@ -1,10 +1,11 @@
 -- What selection decides before it emits anything: the operations it drops, the
 -- literals it folds and the instruction pairs it fuses.
-import nupp.compiler.backend.ir
-import nupp.compiler.backend.allocate
-import nupp.compiler.backend.folding
-import nupp.compiler.backend.arm64.shape
-import nupp.compiler.backend
+
+const ir = require("nupp.compiler.backend.ir")
+const allocate = require("nupp.compiler.backend.allocate")
+const folding = require("nupp.compiler.backend.folding")
+const shape = require("nupp.compiler.backend.arm64.shape")
+const words = require("nupp.compiler.backend.literal")
 
 const ICONST: 1 = ir.OP_ICONST as 1
 const IADD: 3 = ir.OP_IADD as 3
@@ -337,7 +338,7 @@ export function prepare(f: ir.Function, a: allocate.Allocation, reached: {[integ
                                 omitted[definition] = uses[scale] == 1 or omitted[definition] == true
                             end
                         elseif amount ~= nil then
-                            local offset = backend.literal.add(amount, colImm[at])
+                            local offset = words.add(amount, colImm[at])
                             local base = immediateArgs[previous] == 1 and right or left
                             if offset >= 0 and offset % bytes == 0 and offset // bytes < 4096 then
                                 recipe = op == STORE and {producer, offset, 0, colArgs[first], base}
@@ -363,7 +364,7 @@ export function prepare(f: ir.Function, a: allocate.Allocation, reached: {[integ
                         then
                             local mask = colImm[definition] & (width == 64 and -1 or 0xffffffff)
                             local n, _, last = shape.logical(mask, width)
-                            if mask > 0 and backend.literal.lowBits(mask) and n >= 0 and last + amount < width then
+                            if mask > 0 and words.lowBits(mask) and n >= 0 and last + amount < width then
                                 recipe = {producer, amount, last + amount, left}
                                 if uses[maskValue] == 1 then
                                     omitted[definition] = true

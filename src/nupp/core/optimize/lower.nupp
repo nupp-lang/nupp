@@ -29,11 +29,12 @@ arguments and leaves its error there. One that cannot takes no notice of an
 argument it doesn't have, so every call passes the scope and is followed by a
 test of it.
 ]]
-import nupp.runtime.core.context
-import nupp.compiler.vm.graphflat
-import nupp.core.optimize
-import nupp.core.optimize.builder
-import nupp.compiler.vm.graphflat.{Graph}
+
+const flat = require("nupp.compiler.vm.graphflat")
+const flows = require("nupp.core.optimize.flow")
+const staged = require("nupp.core.optimize.builder")
+local context = require("nupp.runtime.core.context")
+const {type Graph} = require("nupp.compiler.vm.graphflat")
 
 --- Where a function's code runs.
 export type Place = {
@@ -76,7 +77,7 @@ const WORD = 8
 
 --- Where the exit record holds the address of the handler to go on in, after
 --- the arguments it takes.
-export const EXIT_HANDLER = graphflat.RESUMED * WORD
+export const EXIT_HANDLER = flat.RESUMED * WORD
 
 -- Where a `struct codeexit` (native/corec/releasecalls.h) holds each of the handler
 -- ABI's arguments. It holds no context.
@@ -131,7 +132,7 @@ local function emit(
     second: any?,
     third: any?
 ): integer
-    return l.to.results[graphflat.append(l.to, at, name, kind, 0, first, second, third)]
+    return l.to.results[flat.append(l.to, at, name, kind, 0, first, second, third)]
 end
 
 local function word(l: Lowering, at: integer, value: integer): integer
@@ -147,7 +148,7 @@ local function load(l: Lowering, at: integer, kind: string, base: integer, dista
 end
 
 local function store(l: Lowering, at: integer, base: integer, offset: integer, id: integer): nil
-    graphflat.append(l.to, at, "NativeStore", nil, 0, base, word(l, at, offset), id, WORD)
+    flat.append(l.to, at, "NativeStore", nil, 0, base, word(l, at, offset), id, WORD)
 end
 
 -- The address `byte` bytes after the one that the word `start` is.
@@ -176,7 +177,7 @@ local function codeByte(g: Graph, id: integer): integer?
         return nil
     end
 
-    return graphflat.argument(g, definition, 1) as integer
+    return flat.argument(g, definition, 1) as integer
 end
 
 -- The handler of the instruction whose address is `pc`, a value of the made
@@ -193,7 +194,7 @@ local function handlerOf(l: Lowering, at: integer, byte: integer?, pc: integer, 
     )
     local slot: integer
     if byte ~= nil then
-        slot = word(l, at, l.place.opcodes[byte // builder.INSTRUCTION_BYTES + 1] * WORD)
+        slot = word(l, at, l.place.opcodes[byte // staged.INSTRUCTION_BYTES + 1] * WORD)
     else
         local opcode = load(l, at, "int64", pc, word(l, at, 0), 1)
         slot = emit(l, at, "NativeIMul", "int64", opcode, word(l, at, WORD))
@@ -211,12 +212,12 @@ local function shared(l: Lowering, byByte: boolean): integer
     if known ~= nil then
         return known
     end
-    local at = graphflat.block(l.to)
+    local at = flat.block(l.to)
     l.ways[name] = at
     local taken: {integer} = {}
     for index, offset in ipairs(LEFT) do
         if offset >= 0 then
-            taken[index] = graphflat.parameter(l.to, at, "uint64")
+            taken[index] = flat.parameter(l.to, at, "uint64")
         end
     end
     if byByte then
@@ -228,7 +229,7 @@ local function shared(l: Lowering, byByte: boolean): integer
             store(l, at, PC, offset, taken[index])
         end
     end
-    graphflat.terminate(l.to, at, "fail", {}, {}, 0)
+    flat.terminate(l.to, at, "fail", {}, {}, 0)
 
     return at
 end
@@ -247,18 +248,18 @@ local function exit(l: Lowering, at: integer, byte: integer?, passed: {integer},
                 sent[#sent + 1] = emit(l, at, "NativeAddress", "uint64", passed[index])
             end
         end
-        graphflat.terminate(l.to, at, "jump", {}, {shared(l, byte ~= nil and code == nil)}, position)
+        flat.terminate(l.to, at, "jump", {}, {shared(l, byte ~= nil and code == nil)}, position)
         for _, value in ipairs(sent) do
-            graphflat.carry(l.to, graphflat.edgeOf(l.to, at, 1), value)
+            flat.carry(l.to, flat.edgeOf(l.to, at, 1), value)
         end
         return
     end
     local exits = address(l, at, record)
     store(l, at, exits, EXIT_HANDLER, handlerOf(l, at, byte, passed[PC], passed[CTX]))
-    for index = 1, graphflat.RESUMED do
+    for index = 1, flat.RESUMED do
         store(l, at, exits, (index - 1) * WORD, emit(l, at, "NativeAddress", "uint64", passed[index]))
     end
-    graphflat.terminate(l.to, at, "fail", {}, {}, position)
+    flat.terminate(l.to, at, "fail", {}, {}, position)
 end
 
 -- Ends block `at` where the function failed: it goes on nowhere.
@@ -266,13 +267,13 @@ local function fail(l: Lowering, at: integer, position: integer): nil
     if l.place.exits == nil then
         store(l, at, PC, LEFT[PC], emit(l, at, "NativeConstant", "uint64", 0))
     end
-    graphflat.terminate(l.to, at, "fail", {}, {}, position)
+    flat.terminate(l.to, at, "fail", {}, {}, position)
 end
 
 -- The block a runtime call that fails goes to.
 local function failure(l: Lowering): integer
     if l.failure == 0 then
-        l.failure = graphflat.block(l.to)
+        l.failure = flat.block(l.to)
         fail(l, l.failure, 0)
     end
 
@@ -285,7 +286,7 @@ local function leave(l: Lowering, from: integer, at: integer): nil
     local g = l.from
     local start = g.terminatorStarts[from]
     local passed: {integer} = {}
-    for index = 1, graphflat.RESUMED do
+    for index = 1, flat.RESUMED do
         passed[index] = l.values[g.arguments[start + index - 1] as integer]
     end
     exit(l, at, codeByte(g, g.arguments[start] as integer), passed, g.terminatorPositions[from])
@@ -295,11 +296,11 @@ end
 -- block `at`.
 local function copied(l: Lowering, at: integer, id: integer): integer
     local g = l.from
-    local operation = graphflat.operationNamed(g.operations[id])
+    local operation = flat.operationNamed(g.operations[id])
     local operands: {any} = {}
     for index = 1, g.argumentCounts[id] do
-        local operand = graphflat.argument(g, id, index)
-        if graphflat.isValueClass(graphflat.operandClass(operation, index)) then
+        local operand = flat.argument(g, id, index)
+        if flat.isValueClass(flat.operandClass(operation, index)) then
             operand = l.values[operand as integer]
         end
         operands[index] = operand
@@ -307,7 +308,7 @@ local function copied(l: Lowering, at: integer, id: integer): integer
     local result = g.results[id]
     local kind = result ~= 0 and loweredKind(g.kinds[result]) or nil
 
-    return l.to.results[graphflat.appendList(l.to, at, g.operations[id], kind, g.positions[id], operands)]
+    return l.to.results[flat.appendList(l.to, at, g.operations[id], kind, g.positions[id], operands)]
 end
 
 -- The declaration `callee` with each boxed value passed as its bits, and the
@@ -335,10 +336,10 @@ local function lastReads(g: Graph, from: integer): {[integer]: integer}
     local last: {[integer]: integer} = {}
     local id = g.heads[from]
     while id ~= 0 do
-        local operation = graphflat.operationNamed(g.operations[id])
+        local operation = flat.operationNamed(g.operations[id])
         for index = 1, g.argumentCounts[id] do
-            if graphflat.isValueClass(graphflat.operandClass(operation, index)) then
-                last[graphflat.argument(g, id, index) as integer] = id
+            if flat.isValueClass(flat.operandClass(operation, index)) then
+                last[flat.argument(g, id, index) as integer] = id
             end
         end
         id = g.nexts[id]
@@ -347,9 +348,9 @@ local function lastReads(g: Graph, from: integer): {[integer]: integer}
         last[g.arguments[g.terminatorStarts[from] + index - 1] as integer] = 0
     end
     for index = 1, g.edgeCounts[from] do
-        local edge = graphflat.edgeOf(g, from, index)
+        local edge = flat.edgeOf(g, from, index)
         for place = 1, g.carriedCounts[edge] do
-            last[graphflat.carriedOf(g, edge, place)] = 0
+            last[flat.carriedOf(g, edge, place)] = 0
         end
     end
 
@@ -369,8 +370,8 @@ local function goOn(
     last: {[integer]: integer}
 ): integer
     local g = l.from
-    local after = graphflat.block(l.to)
-    graphflat.terminate(l.to, at, "branch", {condition}, {after, otherwise}, g.positions[id])
+    local after = flat.block(l.to)
+    flat.terminate(l.to, at, "branch", {condition}, {after, otherwise}, g.positions[id])
     local kept: {integer} = {}
     for value, reader in pairs(last) do
         if value > g.parameterCount and l.made[value] and (reader == 0 or not l.read[reader]) then
@@ -378,10 +379,10 @@ local function goOn(
         end
     end
     table.sort(kept)
-    local edge = graphflat.edgeOf(l.to, at, 1)
+    local edge = flat.edgeOf(l.to, at, 1)
     for _, value in ipairs(kept) do
-        graphflat.carry(l.to, edge, l.values[value])
-        l.values[value] = graphflat.parameter(l.to, after, l.to.kinds[l.values[value]])
+        flat.carry(l.to, edge, l.values[value])
+        l.values[value] = flat.parameter(l.to, after, l.to.kinds[l.values[value]])
     end
 
     return after
@@ -391,16 +392,16 @@ end
 -- leaves with nowhere to go on. Answers the block after it.
 local function runtimeCall(l: Lowering, at: integer, id: integer, last: {[integer]: integer}): integer
     local g = l.from
-    local callee = unboxed(graphflat.argument(g, id, 1))
+    local callee = unboxed(flat.argument(g, id, 1))
     local operands: {any} = {callee}
     for index = 2, g.argumentCounts[id] do
-        operands[index] = l.values[graphflat.argument(g, id, index) as integer]
+        operands[index] = l.values[flat.argument(g, id, index) as integer]
     end
     local held = load(l, at, "uint64", CTX, word(l, at, l.place.scope), WORD)
     local scope = emit(l, at, "NativePointer", "voidptr", held)
     operands[#operands + 1] = scope
     local kind = g.results[id] ~= 0 and callee.result as string or nil
-    local made = l.to.results[graphflat.appendList(l.to, at, "RuntimeCall", kind, g.positions[id], operands)]
+    local made = l.to.results[flat.appendList(l.to, at, "RuntimeCall", kind, g.positions[id], operands)]
     local problem = load(l, at, "uint64", scope, word(l, at, l.place.layout(SCOPE_ERROR)), WORD)
     local none = emit(l, at, "NativeConstant", "uint64", 0)
     if g.results[id] ~= 0 then
@@ -414,7 +415,7 @@ end
 -- The address instruction `id` names of a function built into the read graph.
 local function functionAddress(l: Lowering, at: integer, id: integer): integer
     local codeOf = l.place.codeOf
-    local target, byte = graphflat.argument(l.from, id, 1) as integer, graphflat.argument(l.from, id, 2) as integer
+    local target, byte = flat.argument(l.from, id, 1) as integer, flat.argument(l.from, id, 2) as integer
     if codeOf ~= nil then
         return address(l, at, codeOf(target) + byte)
     end
@@ -441,7 +442,7 @@ local function instruction(l: Lowering, at: integer, id: integer, last: {[intege
     local result = g.results[id]
 
     local function operand(index: integer): integer
-        return l.values[graphflat.argument(g, id, index) as integer]
+        return l.values[flat.argument(g, id, index) as integer]
     end
 
     if g.operations[id] == "RuntimeCall" then
@@ -449,17 +450,17 @@ local function instruction(l: Lowering, at: integer, id: integer, last: {[intege
     end
     local made: integer = switch g.operations[id] do
         case "ValueOf", "ValueBits" -> operand(1)
-        case "CodeAddress" -> instructionAt(l, at, graphflat.argument(g, id, 1) as integer)
+        case "CodeAddress" -> instructionAt(l, at, flat.argument(g, id, 1) as integer)
         case "FunctionAddress" -> functionAddress(l, at, id)
-        case "NativeLayout" -> word(l, at, l.place.layout(graphflat.argument(g, id, 1) as string))
+        case "NativeLayout" -> word(l, at, l.place.layout(flat.argument(g, id, 1) as string))
         case "SlotLoad" -> do
-            local slot = (graphflat.argument(g, id, 2) as integer) % builder.SCOPE_SLOTS
+            local slot = (flat.argument(g, id, 2) as integer) % staged.SCOPE_SLOTS
             local offset = word(l, at, slot * WORD)
             yield load(l, at, loweredKind(g.kinds[result]), operand(1), offset, WORD)
         end
         case "Poll" -> load(l, at, "uint64", operand(1), operand(2), WORD)
         case "SlotStore" -> do
-            local slot = (graphflat.argument(g, id, 3) as integer) % builder.SCOPE_SLOTS
+            local slot = (flat.argument(g, id, 3) as integer) % staged.SCOPE_SLOTS
             store(l, at, operand(1), slot * WORD, operand(2))
             yield 0
         end
@@ -474,7 +475,7 @@ end
 
 local function carry(l: Lowering, edge: integer, made: integer): nil
     for place = 1, l.from.carriedCounts[edge] do
-        graphflat.carry(l.to, made, l.values[graphflat.carriedOf(l.from, edge, place)])
+        flat.carry(l.to, made, l.values[flat.carriedOf(l.from, edge, place)])
     end
 end
 
@@ -505,11 +506,11 @@ local function block(l: Lowering, from: integer): nil
     end
     local targets: {integer} = {}
     for index = 1, g.edgeCounts[from] do
-        targets[index] = l.blocks[g.targets[graphflat.edgeOf(g, from, index)]]
+        targets[index] = l.blocks[g.targets[flat.edgeOf(g, from, index)]]
     end
-    graphflat.terminate(l.to, at, g.terminators[from], values, targets, position)
+    flat.terminate(l.to, at, g.terminators[from], values, targets, position)
     for index = 1, g.edgeCounts[from] do
-        carry(l, graphflat.edgeOf(g, from, index), graphflat.edgeOf(l.to, at, index))
+        carry(l, flat.edgeOf(g, from, index), flat.edgeOf(l.to, at, index))
     end
 end
 
@@ -541,10 +542,10 @@ local function choose(l: Lowering, at: integer, entries: {integer}, first: integ
         if not starts and l.place.exits == nil then
             pc = instructionAt(l, at, byte)
         end
-        graphflat.terminate(l.to, at, "jump", {}, {starts and l.blocks[1] or target}, 0)
+        flat.terminate(l.to, at, "jump", {}, {starts and l.blocks[1] or target}, 0)
         if not starts then
-            for index = 1, graphflat.RESUMED do
-                graphflat.carry(l.to, graphflat.edgeOf(l.to, at, 1), index == PC and pc or index)
+            for index = 1, flat.RESUMED do
+                flat.carry(l.to, flat.edgeOf(l.to, at, 1), index == PC and pc or index)
             end
         end
         return
@@ -552,8 +553,8 @@ local function choose(l: Lowering, at: integer, entries: {integer}, first: integ
     local middle = (first + last) // 2
     local pc = entered(l, at)
     local bound = emit(l, at, "NativeConstant", "uint64", (l.place.code or 0) + entries[middle])
-    local low, high = graphflat.block(l.to), graphflat.block(l.to)
-    graphflat.terminate(l.to, at, "branch", {emit(l, at, "NativeICmp", "boolean", pc, bound, "<=")}, {low, high}, 0)
+    local low, high = flat.block(l.to), flat.block(l.to)
+    flat.terminate(l.to, at, "branch", {emit(l, at, "NativeICmp", "boolean", pc, bound, "<=")}, {low, high}, 0)
     choose(l, low, entries, first, middle)
     choose(l, high, entries, middle + 1, last)
 end
@@ -562,7 +563,7 @@ end
 --- something still reaches. A pass empties a block once it finds that nothing leaves
 --- for it, and the interpreter goes on by itself where there is no entry.
 export function reachedOf(g: Graph, resumes: {[integer]: integer}): {[integer]: integer}
-    local flow = optimize.flow.of(g)
+    local flow = flows.of(g)
     local reached: {[integer]: integer} = {}
     for at, byte in pairs(resumes) do
         if flow.places[at] ~= 0 then
@@ -592,7 +593,7 @@ end
 --- Graph `g`, a function's from its bytecode, as one the owned backends select,
 --- for the code at `place`. `g` is not changed.
 export function run(g: Graph, place: Place): Graph
-    local to = graphflat.new(builder.ABI, g.result)
+    local to = flat.new(staged.ABI, g.result)
     local l: Lowering = {
         from = g,
         to = to,
@@ -612,13 +613,13 @@ export function run(g: Graph, place: Place): Graph
         -- What reads it is refused as reading no value.
         l.values[PC] = 0
     end
-    local entry = graphflat.block(to)
+    local entry = flat.block(to)
     for from = 1, #g.heads do
-        local at = graphflat.block(to)
+        local at = flat.block(to)
         l.blocks[from] = at
         for index = 1, g.parameterCounts[from] do
-            local id = graphflat.parameterOf(g, from, index)
-            l.values[id] = graphflat.parameter(to, at, loweredKind(g.kinds[id]))
+            local id = flat.parameterOf(g, from, index)
+            l.values[id] = flat.parameter(to, at, loweredKind(g.kinds[id]))
             l.made[id] = true
         end
     end

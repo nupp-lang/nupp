@@ -7,26 +7,26 @@ is a string or is a mapped file. Every number is from 0.
 what it numbers. What the function means is the verifier's to say. After that an accessor
 reads one word or a few at a known place, and makes nothing.
 ]]
-import nupp.core.ir.layout
-import nupp.core.ir.operations
-import nupp.core.ir.records
-import nupp.core.ir.scalars
-import nupp.core.ir.graph
-import nupp.core.ir
-import nupp.core.ir.module
+local graphs = require("nupp.core.ir.graph")
+local layout = require("nupp.core.ir.layout")
+local memories = require("nupp.core.ir.memory")
+local modules = require("nupp.core.ir.module")
+local operations = require("nupp.core.ir.operations")
+local records = require("nupp.core.ir.records")
+local scalars = require("nupp.core.ir.scalars")
 
-const word = ir.memory.word
+const word = memories.word
 
 export record View
-    module: module.Module
-    memory: ir.memory.Memory
+    module: modules.Module
+    memory: memories.Memory
     shape: records.Layout
 
     --- The function's ID, name and signature.
     id: integer
 
     name: string
-    signature: graph.Signature
+    signature: graphs.Signature
 
     --- How many of each there are.
     values: integer
@@ -47,7 +47,7 @@ export record View
     last: integer
 
     -- The immediates that `keptImmediates` made.
-    kept: {[integer]: graph.Immediates}
+    kept: {[integer]: graphs.Immediates}
 
     -- What nupp.core.ir.owed found that operations leave.
     exits: {[integer]: any}
@@ -275,7 +275,7 @@ local function constant(c: Cursor): any
     elseif tag == layout.FLOAT then
         return scalars.floatOf("f64", next64(c))
     elseif tag == layout.TEXT then
-        return module.text(c.v.module, next(c))
+        return modules.text(c.v.module, next(c))
     elseif tag == layout.LIST then
         local out: {any} = {}
         for index = 1, next(c) do
@@ -290,7 +290,7 @@ end
 
 --- What operation `at` has besides operands, or nil. This makes a table, so who asks
 --- more than once keeps it.
-export function immediatesOf(v: View, at: integer): graph.Immediates?
+export function immediatesOf(v: View, at: integer): graphs.Immediates?
     if word(v.memory, recordOf(v, at)) & records.IMMEDIATES == 0 then
         return nil
     end
@@ -306,9 +306,9 @@ export function immediatesOf(v: View, at: integer): graph.Immediates?
                 out[part.name] = list(v, c.at, count)
                 c.at += count
             elseif part.is == "text" then
-                out[part.name] = module.text(v.module, next(c))
+                out[part.name] = modules.text(v.module, next(c))
             elseif part.is == "signature" then
-                out[part.name] = module.signature(v.module, next(c))
+                out[part.name] = modules.signature(v.module, next(c))
             else
                 out[part.name] = constant(c)
             end
@@ -318,18 +318,18 @@ export function immediatesOf(v: View, at: integer): graph.Immediates?
     return out as any
 end
 
-const NONE: graph.Immediates = {}
+const NONE: graphs.Immediates = {}
 
 --- What operation `at` has besides operands, made once however often it is asked for,
 --- as an operation that runs again asks.
-export function keptImmediates(v: View, at: integer): graph.Immediates
+export function keptImmediates(v: View, at: integer): graphs.Immediates
     local known = v.kept[at]
     if known == nil then
         known = immediatesOf(v, at) or NONE
         v.kept[at] = known
     end
 
-    return known as graph.Immediates
+    return known as graphs.Immediates
 end
 
 --- The suspension point of operation `at`, or nil.
@@ -340,7 +340,7 @@ end
 
 --- Where in the source operation `at` is from, or 0.
 export function positionOf(v: View, at: integer): integer
-    return module.position(v.module, v.id, at)
+    return modules.position(v.module, v.id, at)
 end
 
 -- The checks of `open`.
@@ -352,7 +352,7 @@ const CHOICES: {[string]: {[string]: boolean}} = {order = {eq = true, ne = true,
 
 -- Refuses the body, for what is wrong at word `at`.
 local function bad(v: View, at: integer, why: string): never
-    module.refuse(at, "function " .. v.name, why)
+    modules.refuse(at, "function " .. v.name, why)
 end
 
 local function skip(c: Cursor, count: integer): nil
@@ -381,7 +381,7 @@ local function checkConstant(c: Cursor, depth: integer): nil
     if tag == layout.INTEGER or tag == layout.FLOAT then
         skip(c, 2)
     elseif tag == layout.TEXT then
-        among(c, module.count(c.v.module, layout.STRINGS), "string")
+        among(c, modules.count(c.v.module, layout.STRINGS), "string")
     elseif tag == layout.LIST then
         if depth >= NESTED then
             bad(c.v, c.at, "has constants too deep in one another")
@@ -404,15 +404,15 @@ local function checkImmediates(c: Cursor): nil
                 skip(c, among(c, ANY, "count"))
             elseif part.is == "text" then
                 local at = c.at
-                local id = among(c, module.count(v.module, layout.STRINGS), "string")
+                local id = among(c, modules.count(v.module, layout.STRINGS), "string")
                 local choices = CHOICES[part.name]
-                if choices ~= nil and not (choices as {[string]: boolean})[module.text(v.module, id)] then
-                    bad(v, at, ("has the %s %s"):format(part.name, module.text(v.module, id)))
+                if choices ~= nil and not (choices as {[string]: boolean})[modules.text(v.module, id)] then
+                    bad(v, at, ("has the %s %s"):format(part.name, modules.text(v.module, id)))
                 end
             elseif part.is == "type" then
-                among(c, module.count(v.module, layout.TYPES), "type")
+                among(c, modules.count(v.module, layout.TYPES), "type")
             elseif part.is == "signature" then
-                among(c, module.count(v.module, layout.SIGNATURES), "signature")
+                among(c, modules.count(v.module, layout.SIGNATURES), "signature")
             else
                 checkConstant(c, 0)
             end
@@ -466,9 +466,9 @@ local function checkValues(v: View, used: Used): nil
         elseif from == layout.ORIGIN_FILLED then
             limit = ANY
         end
-        if word(memory, row) >= module.count(v.module, layout.TYPES) then
+        if word(memory, row) >= modules.count(v.module, layout.TYPES) then
             bad(v, row, ("has value %d of type %d, which there isn't"):format(value, word(memory, row)))
-        elseif flags & (layout.LOANED - 1) > graph.OWN or flags > (layout.LOANED | layout.ORIGIN | graph.OWN) then
+        elseif flags & (layout.LOANED - 1) > graphs.OWN or flags > (layout.LOANED | layout.ORIGIN | graphs.OWN) then
             bad(v, row + 1, ("has value %d in the mode %d"):format(value, flags))
         elseif origin >= limit then
             bad(v, row + 2, ("has value %d with the origin %d"):format(value, origin))
@@ -545,7 +545,7 @@ local function checkDetails(v: View, used: Used, at: integer, flags: integer): n
     used.details = math.max(used.details, number + 1) as integer
     local argument, edge, edges = word(memory, row), word(memory, row + 1), word(memory, row + 2)
     local side, results = word(memory, row + 3), word(memory, row + 4)
-    if argument >= (flags & records.ARGUMENT ~= 0 and module.count(v.module, layout.TYPES) or 1) then
+    if argument >= (flags & records.ARGUMENT ~= 0 and modules.count(v.module, layout.TYPES) or 1) then
         bad(v, row, ("has type %d, which there isn't"):format(argument))
     elseif flags & records.EDGES == 0 and (edge | edges) ~= 0
         or flags & records.IMMEDIATES == 0 and side ~= 0
@@ -657,17 +657,17 @@ end
 
 --- Function `id` of `m`.
 --- @raises string that says what is wrong with its body, and where
-export function open(m: module.Module, id: integer): View
-    local memory, name = m.memory, module.functionName(m, id)
+export function open(m: modules.Module, id: integer): View
+    local memory, name = m.memory, modules.functionName(m, id)
     local start = (
         m.starts[layout.BODIES] as integer
-    ) + module.functionWord(m, id, layout.FUNCTION_OFFSET) // layout.WORD_BYTES
-    local length = module.functionWord(m, id, layout.FUNCTION_LENGTH)
+    ) + modules.functionWord(m, id, layout.FUNCTION_OFFSET) // layout.WORD_BYTES
+    local length = modules.functionWord(m, id, layout.FUNCTION_LENGTH)
     local what = "function " .. name
     if length < layout.COUNT_WORDS * layout.WORD_BYTES then
-        module.refuse(start, what, "is cut short")
+        modules.refuse(start, what, "is cut short")
     end
-    module.holdBody(m, id, start, length, what)
+    modules.holdBody(m, id, start, length, what)
     local values, blocks = word(memory, start), word(memory, start + 1)
     local rows, edges = word(memory, start + 2), word(memory, start + 3)
     local pool, details, side = word(memory, start + 4), word(memory, start + 5), word(memory, start + 6)
@@ -681,11 +681,11 @@ export function open(m: module.Module, id: integer): View
     local poolStart = edgeRows + edges * layout.EDGE_WORDS
     local last = poolStart + pool + side
     if last ~= start + length // layout.WORD_BYTES then
-        module.refuse(start, what, "has other counts than it has room for")
+        modules.refuse(start, what, "has other counts than it has room for")
     elseif blocks == 0 then
-        module.refuse(start, what, "has no blocks")
-    elseif rows ~= module.functionWord(m, id, layout.FUNCTION_OPERATIONS) then
-        module.refuse(start, what, "has other operations than the functions say")
+        modules.refuse(start, what, "has no blocks")
+    elseif rows ~= modules.functionWord(m, id, layout.FUNCTION_OPERATIONS) then
+        modules.refuse(start, what, "has other operations than the functions say")
     end
     local v = View(
         module = m,
@@ -693,7 +693,7 @@ export function open(m: module.Module, id: integer): View
         shape = m.shape,
         id = id,
         name = name,
-        signature = module.signature(m, module.functionWord(m, id, layout.FUNCTION_SIGNATURE)),
+        signature = modules.signature(m, modules.functionWord(m, id, layout.FUNCTION_SIGNATURE)),
         values = values,
         blocks = blocks,
         operations = rows,

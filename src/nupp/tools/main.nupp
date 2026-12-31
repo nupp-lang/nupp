@@ -11,12 +11,6 @@ library cannot: read `io.cli.args`, and exit with a status.
 -- output to CRLF and, more seriously, changes the bytes and Content-Length of
 -- an LSP frame after it was measured. CLI protocols and generated artifacts
 -- are byte contracts, so put all three standard descriptors in binary mode.
-import io.cli
-import nupp.compiler.syntax.triviaarena
-import nupp.compiler.syntax.triviaarena.table
-import nupp.compiler.bundled
-import nupp.tools
-
 if package.config:sub(1, 1) == "\\" then
     cdef function _setmode(descriptor: int32, mode: int32): int32
     const BINARY = 0x8000
@@ -30,12 +24,13 @@ end
 -- nothing to answer with, so a checkout without one, or with a stale one, simply
 -- loads the way it always did.
 -- What the CLI's root sets up too: the trivia store the parser writes into.
-triviaarena.install(table)
+require("nupp.compiler.syntax.triviaarena").install(require("nupp.compiler.syntax.triviaarena.table"))
 
 local carriesResources, resources = pcall(require, "nupp.embedded")
 if carriesResources and type(resources) == "table" then
-    bundled.bind(resources as {[string]: string})
+    require("nupp.compiler.bundled").bind(resources as {[string]: string})
 end
 
-local code = tools.cli.main(cli.args)
+local arguments = require("io.cli").args
+local code = require("nupp.tools.cli").main(arguments)
 os.exit(code)

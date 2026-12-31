@@ -20,24 +20,33 @@ An operation with a `proof` can't fail. The proof is worked out again here: only
 that an `index.check` of the block holds below the length of the same list, with nothing
 written since, and a shift's count that is a constant or masked by one, are taken for one.
 ]]
-import nupp.core.ir.rows
-import nupp.core.ir.seal
-import nupp.core.ir.view
-import nupp.core.ir
-import nupp.core.ir.memory
-import nupp.core.ir.module
-import nupp.core.ir.reach
-import nupp.core.ir.reach.{Reach}
-import nupp.core.ir.graph.{Field, Holding, Immediates, Passed, Signature, Type}
+
+const graphs = require("nupp.core.ir.graph")
+const memories = require("nupp.core.ir.memory")
+const modules = require("nupp.core.ir.module")
+const savedpoints = require("nupp.core.ir.points")
+const reaches = require("nupp.core.ir.reach")
+const {type Reach} = require("nupp.core.ir.reach")
+const rows = require("nupp.core.ir.rows")
+const seal = require("nupp.core.ir.seal")
+const view = require("nupp.core.ir.view")
+const {
+    type Field,
+    type Holding,
+    type Immediates,
+    type Passed,
+    type Signature,
+    type Type
+} = require("nupp.core.ir.graph")
 
 --- A function as it is verified.
 export type Graph = view.View
 
-local type Types = module.Types
+local type Types = modules.Types
 
-const PLAIN = ir.graph.PLAIN
-const REF = ir.graph.REF
-const OWN = ir.graph.OWN
+const PLAIN = graphs.PLAIN
+const REF = graphs.REF
+const OWN = graphs.OWN
 
 local type Spelled = rows.Spelled
 local type Row = rows.Row
@@ -201,9 +210,9 @@ end
 local function entered(b: Block, at: integer, value: integer): nil
     if b.flow.reach == nil then
         spend(b.g, b.budget, b.g.operations + b.g.values)
-        b.flow.reach = reach.of(b.g)
+        b.flow.reach = reaches.of(b.g)
     end
-    if value < 0 or not reach.reaches(b.flow.reach as Reach, value, b.number) then
+    if value < 0 or not reaches.reaches(b.flow.reach as Reach, value, b.number) then
         refuse(b, at, ("reads value %s, which this block doesn't have"):format(tostring(value)))
     elseif view.loaned(b.g, value) then
         refuse(b, at, ("reads value %d, a loan of another block"):format(value))
@@ -253,7 +262,7 @@ end
 
 -- Whether `mode` fits a value of type `number`.
 local function fitting(b: Block, number: integer, mode: integer): boolean
-    return (mode == PLAIN) == ir.graph.plain(b.types, number)
+    return (mode == PLAIN) == graphs.plain(b.types, number)
 end
 
 -- The type and holding of the place `path` leads to from a base of type `number`, and
@@ -269,7 +278,7 @@ local function placeOf(b: Block, at: integer, number: integer, path: {integer}):
     local indices: integer = 0
     for _, step in ipairs(path) do
         local row = kindOf(b, current)
-        if step == ir.graph.AT then
+        if step == graphs.AT then
             if row.kind ~= "list" then
                 refuse(b, at, "indexes a " .. row.kind)
             end
@@ -671,7 +680,7 @@ local function giving(b: Block, at: integer, row: Row, argument: integer, place:
     end
     for index, item in ipairs(items as {Spelled}) do
         local value = view.resultOf(g, at) + index - 1
-        local mode = ir.graph.plain(b.types, view.typeOf(g, value)) and PLAIN or item.mode
+        local mode = graphs.plain(b.types, view.typeOf(g, value)) and PLAIN or item.mode
         matches(b, at, value, item, argument, place)
         local first = view.operandCount(g, at) > 0 and view.operand(g, at, 0) or -1
         -- An object in a region is the region's, so it is a borrow of that.
@@ -854,7 +863,7 @@ local function step(b: Block, at: integer, last: boolean, points: {[integer]: bo
     if row.name == "owner.check" and not OWNERS[kindOf(b, view.typeOf(g, view.operand(g, at, 0))).kind] then
         refuse(b, at, "asks about a holder that isn't an object")
     end
-    if row.name == "any.view" and ir.graph.boxed(b.types, argument) then
+    if row.name == "any.view" and graphs.boxed(b.types, argument) then
         refuse(b, at, "views a value whose box nothing would own")
     end
     -- Which ways out it has.
@@ -873,7 +882,7 @@ local function step(b: Block, at: integer, last: boolean, points: {[integer]: bo
         -- Only an index can be outside.
         local indexed = false
         for _, part in ipairs(immediates.path or {}) do
-            indexed = indexed or part == ir.graph.AT
+            indexed = indexed or part == graphs.AT
         end
         fails = indexed
     end
@@ -897,7 +906,7 @@ local function step(b: Block, at: integer, last: boolean, points: {[integer]: bo
     end
     for index, mode in ipairs(modes) do
         local value = view.operand(g, at, index - 1)
-        if mode == OWN and row.name ~= "return" and not ir.graph.plain(b.types, view.typeOf(g, value)) then
+        if mode == OWN and row.name ~= "return" and not graphs.plain(b.types, view.typeOf(g, value)) then
             consume(b, at, value)
         end
     end
@@ -1131,9 +1140,9 @@ end
 
 -- Refuses a point that would keep an address.
 local function addresses(g: Graph): nil
-    for _, point in ipairs(ir.points.of(g)) do
+    for _, point in ipairs(savedpoints.of(g)) do
         for _, value in ipairs(point.saved) do
-            if value ~= ir.points.CLOSURE and g.module.types.rows[view.typeOf(g, value)].kind == "ptr" then
+            if value ~= savedpoints.CLOSURE and g.module.types.rows[view.typeOf(g, value)].kind == "ptr" then
                 error(
                     (
                         "%s: point %d keeps address %d, which means nothing after a wait"
@@ -1170,8 +1179,8 @@ end
 --- will be when it is loaded: from the bytes it is sealed as, which it answers a view
 --- of.
 --- @raises string that names the function, the block, the operation and the rule
-export function graph(g: ir.graph.Graph, types: ir.graph.Types): Graph
-    local made = view.open(module.open(memory.ofString(seal.graph(g, types)), {}), 0)
+export function graph(g: graphs.Graph, types: graphs.Types): Graph
+    local made = view.open(modules.open(memories.ofString(seal.graph(g, types)), {}), 0)
     verify(made, Budget(left = WORK))
 
     return made

@@ -68,14 +68,14 @@ keeps its fields' order, so a value always writes the same text, and decoding
 what was written gives the value back. A table is a sequence by serde.json's
 rule: its array mark ([](serde.json.asarray)), or keys 1 through n.
 ]==]
-import nupp.serde.internal.errors
-import serde.yaml.internal.reader
-import serde.yaml.internal.writer
-import nupp.serde.internal
-import nupp.serde.internal.document
-import nupp.serde.internal.documentwriter
 
+const core = require("nupp.serde.internal.value")
+const errors = require("nupp.serde.internal.errors")
+const documents = require("nupp.serde.internal.document")
+const writers = require("nupp.serde.internal.documentwriter")
+const reader = require("serde.yaml.internal.reader")
 const construction = require("serde.yaml.internal.binding")
+const writer = require("serde.yaml.internal.writer")
 
 --- The bounds on one decode. An unset bound takes its default.
 export type DecodeOptions = {
@@ -135,9 +135,9 @@ end
 --- @param options the bounds on the decode, or nil for the defaults
 --- @return the value
 --- @raises serde.Error with the path, byte offset, line and column of the failure
-export function decode<T>(binding: internal.value.Binding<T>, text: string, options: DecodeOptions?): T
+export function decode<T>(binding: core.Binding<T>, text: string, options: DecodeOptions?): T
     local builder, locations = reader.treebuilder()
-    local tree = one(text, builder, options) as document.Document
+    local tree = one(text, builder, options) as documents.Document
 
     return construction.into(binding, tree, locations)
 end
@@ -190,13 +190,13 @@ end
 --- @param value the value
 --- @return the YAML text
 --- @raises serde.Error when a value has no YAML form, at its path
-export function encode<T>(binding: internal.value.Binding<T>, borrows value: T): string
-    local ok, tree = pcall(documentwriter.from, binding, value)
+export function encode<T>(binding: core.Binding<T>, borrows value: T): string
+    local ok, tree = pcall(writers.from, binding, value)
     if not ok then
         error(failure(tree), 0)
     end
 
-    return writer.document(tree as document.Document)
+    return writer.document(tree as documents.Document)
 end
 
 --- Encodes a value as one YAML document.

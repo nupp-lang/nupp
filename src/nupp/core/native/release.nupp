@@ -6,22 +6,23 @@ refuses stays bytecode, and the build says how many and why.
 A build that is asked for it by NUPP_CORE_RELEASE=1 (`requested`) keeps the code of
 each function by its bytecode, so the next compiles only what changed.
 ]]
-import nupp.core.optimize.called
-import nupp.core.lowering.own
-import nupp.core.native.compile
-import nupp.core.bytecode.opcodes
-import nupp.core.optimize.phases
-import nupp.core.optimize.encoding
-import nupp.core.optimize.publish
-import nupp.core.native.releaselane
-import nupp.runtime.system
-import nupp.compiler.project.fingerprint
-import nupp.core.optimize
-import nupp.runtime.workerlanes
-import nupp.core.lowering.{Lowering, Made, Output}
-import nupp.core.native.releaselane.{Task}
-import nupp.core.optimize.phases.{Phases}
-import nupp.core.optimize.publish.{Called, Kit}
+
+const called = require("nupp.core.optimize.called")
+const own = require("nupp.core.lowering.own")
+const compile = require("nupp.core.native.compile")
+const optimize = require("nupp.core.optimize.compile")
+const opcodes = require("nupp.core.bytecode.opcodes")
+const phases = require("nupp.core.optimize.phases")
+const encoding = require("nupp.core.optimize.encoding")
+const publish = require("nupp.core.optimize.publish")
+const releaselane = require("nupp.core.native.releaselane")
+const system = require("nupp.runtime.system")
+local fingerprint = require("nupp.compiler.project.fingerprint")
+local lanes = require("nupp.runtime.workerlanes")
+const {type Lowering, type Made, type Output} = require("nupp.core.lowering")
+const {type Task} = require("nupp.core.native.releaselane")
+const {type Phases} = require("nupp.core.optimize.phases")
+const {type Called, type Kit} = require("nupp.core.optimize.publish")
 
 --- A function of an image: its bytecode, and the names it is known by.
 export type Function = {
@@ -52,7 +53,7 @@ export type Report = {
     made: integer,
 
     --- Each typed function without any: its name, the step that refused it and why.
-    refused: {optimize.compile.Refused},
+    refused: {optimize.Refused},
 
     --- The bytes of the code, or of the text another compiler takes.
     bytes: integer,
@@ -69,7 +70,7 @@ export type Report = {
 --- The code kept from one build to the next, by the digest of a function's bytecode, of
 --- the functions that may be built into it: what was
 --- compiled, or why nothing was.
-export type Kept = {[string]: Made | optimize.compile.Refused}
+export type Kept = {[string]: Made | optimize.Refused}
 
 --- What a build compiles. `chosen` says whether function `id`, from 1, is compiled:
 --- each typed one is where it is left out.
@@ -230,7 +231,7 @@ local function compileAll(
     lowering: Lowering,
     asked: integer?,
     report: Report
-): {Made | optimize.compile.Refused}
+): {Made | optimize.Refused}
     local shares = sharesOf(tasks, lanesFor(tasks, asked))
 
     local function taken(share: {integer}): {Task}
@@ -247,7 +248,7 @@ local function compileAll(
     for lane = 2, #shares do
         -- The compiler carries what this runs, so it goes without the code a program
         -- has loaded, which would be most of the message.
-        local request = workerlanes.request(
+        local request = lanes.request(
             "nupp.core.native.releaselane",
             "serve",
             {values = {kit.machine, releaselane.share(taken(shares[lane]))}, count = 2},
@@ -256,15 +257,15 @@ local function compileAll(
             nil,
             false
         )
-        started[lane] = workerlanes.start(request)
+        started[lane] = lanes.start(request)
     end
     began = phases.lap(report.phases, SENDING, began)
-    local found: {[integer]: Made | optimize.compile.Refused} = {}
+    local found: {[integer]: Made | optimize.Refused} = {}
     for lane, share in ipairs(shares) do
         local answer: any = nil
         if lane > 1 then
             began = phases.now()
-            local outcome = workerlanes.finish(started[lane])
+            local outcome = lanes.finish(started[lane])
             phases.lap(report.phases, RECEIVING, began)
             if outcome.ok then
                 answer = outcome.values.values[1]
@@ -283,7 +284,7 @@ local function compileAll(
 
     report.lanes = #shares - #report.failed
 
-    return found as {Made | optimize.compile.Refused}
+    return found as {Made | optimize.Refused}
 end
 
 --- The native code of an image of `functions`, by id from 1, with what it compiled and
@@ -394,7 +395,7 @@ export function lines(report: Report): {string}
         out[#out + 1] = "  a thread ended, and its functions were compiled again: " .. problem
     end
     local rules: {string} = {}
-    local byRule: {[string]: {optimize.compile.Refused}} = {}
+    local byRule: {[string]: {optimize.Refused}} = {}
     for _, refused in ipairs(report.refused) do
         local others = byRule[refused.rule]
         if others == nil then

@@ -13,14 +13,15 @@ fields keep their binding order, so the same value always writes the same
 text. What has no YAML form here -- a function, a cyclic table, a float or NaN
 key, binary data -- is a [](serde.Error) naming its path.
 ]]
-import serde.yaml.internal.style
-import nupp.serde.internal.errors
-import nupp.serde.internal.timestamps
-import serde.yaml.internal.resolve
-import serde.yaml.internal.reader
-import nupp.runtime.core.yamlcodec
-import nupp.serde.internal
-import nupp.serde.internal.json
+
+const codec = require("nupp.runtime.core.yamlcodec")
+const style = require("serde.yaml.internal.style")
+const errors = require("nupp.serde.internal.errors")
+const documents = require("nupp.serde.internal.document")
+const marks = require("nupp.serde.internal.json.values")
+const timestamps = require("nupp.serde.internal.timestamps")
+const resolve = require("serde.yaml.internal.resolve")
+const reader = require("serde.yaml.internal.reader")
 
 -- How wide a line the emitter folds a long plain or quoted scalar at.
 const WIDTH = 80
@@ -28,7 +29,7 @@ const WIDTH = 80
 -- One encode's state: the emitter, the path to the value being written, and
 -- the tables open around it.
 local record Writer
-    emitter: yamlcodec.Emitter
+    emitter: codec.Emitter
     path: {string} = {}
     open: {[table]: boolean} = {}
     null: any = nil
@@ -44,15 +45,15 @@ end
 -- A string, plain when that reads back as itself and double-quoted otherwise.
 local function text(writer: Writer, value: string): nil
     if style.plain(value) then
-        writer.emitter:scalar(value, true, true, yamlcodec.PLAIN)
+        writer.emitter:scalar(value, true, true, codec.PLAIN)
     else
-        writer.emitter:scalar(value, false, true, yamlcodec.DOUBLE_QUOTED)
+        writer.emitter:scalar(value, false, true, codec.DOUBLE_QUOTED)
     end
 end
 
 -- A scalar the core schema resolves by its text: a number, Boolean or null.
 local function bare(writer: Writer, value: string): nil
-    writer.emitter:scalar(value, true, false, yamlcodec.PLAIN)
+    writer.emitter:scalar(value, true, false, codec.PLAIN)
 end
 
 local function integer(writer: Writer, digits: string): nil
@@ -112,7 +113,7 @@ local value: function(Writer, any): nil
 
 local function sequence(writer: Writer, list: table): nil
     local depth = #writer.path + 1
-    writer.emitter:sequencestart(yamlcodec.BLOCK)
+    writer.emitter:sequencestart(codec.BLOCK)
     for index = 1, #list do
         writer.path[depth] = reader.segment(index)
         value(writer, (list as {any})[index])
@@ -129,7 +130,7 @@ local function mapping(writer: Writer, map: table): nil
     end
     table.sort(keys, before)
     local depth = #writer.path + 1
-    writer.emitter:mappingstart(yamlcodec.BLOCK)
+    writer.emitter:mappingstart(codec.BLOCK)
     for _, name in ipairs(keys) do
         writer.path[depth] = reader.segment(name)
         key(writer, name)
@@ -143,13 +144,13 @@ end
 -- array mark, or keys 1 through n. A table serde.json could not write, with
 -- holes or mixed keys, is a mapping, which YAML can.
 local function listed(candidate: table): boolean
-    local ok, answer = pcall(json.values.isarray, candidate)
+    local ok, answer = pcall(marks.isarray, candidate)
 
     return ok and answer == true
 end
 
 value = function(writer: Writer, item: any): nil
-    if item == nil or item == json.values.NULL or writer.null ~= nil and item == writer.null then
+    if item == nil or item == marks.NULL or writer.null ~= nil and item == writer.null then
         bare(writer, "null")
         return
     end
@@ -183,7 +184,7 @@ end
 --- write as null.
 --- @raises serde.Error for a value with no YAML form
 export function values(item: any, null: any?): string
-    return yamlcodec.emit(WIDTH, function(emitter: yamlcodec.Emitter): nil
+    return codec.emit(WIDTH, function(emitter: codec.Emitter): nil
         local writer = Writer(emitter = emitter, null = null)
         emitter:documentstart(true)
         value(writer, item)
@@ -191,11 +192,11 @@ export function values(item: any, null: any?): string
     end)
 end
 
-local tree: function(Writer, internal.document.Document): nil
+local tree: function(Writer, documents.Document): nil
 
-local function entries(writer: Writer, document: internal.document.Document): nil
+local function entries(writer: Writer, document: documents.Document): nil
     local depth = #writer.path + 1
-    writer.emitter:mappingstart(yamlcodec.BLOCK)
+    writer.emitter:mappingstart(codec.BLOCK)
     for index = 1, document:size() do
         local field = document:field(index)
         writer.path[depth] = reader.segment(field.name)
@@ -207,7 +208,7 @@ local function entries(writer: Writer, document: internal.document.Document): ni
 end
 
 -- A map document's key as the Lua value it stands for.
-local function mapKey(writer: Writer, document: internal.document.Document): any
+local function mapKey(writer: Writer, document: documents.Document): any
     local kind = document.kind
     if kind == "string" then
         return document:string()
@@ -223,9 +224,9 @@ local function mapKey(writer: Writer, document: internal.document.Document): any
     fail(writer, "a mapping key must be a string, integer or Boolean, not a " .. kind)
 end
 
-local function map(writer: Writer, document: internal.document.Document): nil
+local function map(writer: Writer, document: documents.Document): nil
     local keys: {any} = {}
-    local byKey: {[any]: internal.document.Document} = {}
+    local byKey: {[any]: documents.Document} = {}
     for index = 1, document:size() do
         local entry = document:entry(index)
         local name = mapKey(writer, entry.key)
@@ -234,17 +235,17 @@ local function map(writer: Writer, document: internal.document.Document): nil
     end
     table.sort(keys, before)
     local depth = #writer.path + 1
-    writer.emitter:mappingstart(yamlcodec.BLOCK)
+    writer.emitter:mappingstart(codec.BLOCK)
     for _, name in ipairs(keys) do
         writer.path[depth] = reader.segment(name)
         key(writer, name)
-        tree(writer, byKey[name] as internal.document.Document)
+        tree(writer, byKey[name] as documents.Document)
     end
     writer.path[depth] = nil
     writer.emitter:mappingend()
 end
 
-tree = function(writer: Writer, document: internal.document.Document): nil
+tree = function(writer: Writer, document: documents.Document): nil
     local kind = document.kind
     if kind == "null" then
         bare(writer, "null")
@@ -276,7 +277,7 @@ tree = function(writer: Writer, document: internal.document.Document): nil
         text(writer, timestamps.formatdatetime(document:timestamp()))
     elseif kind == "list" or kind == "tuple" then
         local depth = #writer.path + 1
-        writer.emitter:sequencestart(yamlcodec.BLOCK)
+        writer.emitter:sequencestart(codec.BLOCK)
         for index = 1, document:size() do
             writer.path[depth] = reader.segment(index)
             tree(writer, document:at(index))
@@ -298,8 +299,8 @@ end
 
 --- Writes a document a binding wrote as one YAML document.
 --- @raises serde.Error for a value with no YAML form
-export function document(value: internal.document.Document): string
-    return yamlcodec.emit(WIDTH, function(emitter: yamlcodec.Emitter): nil
+export function document(value: documents.Document): string
+    return codec.emit(WIDTH, function(emitter: codec.Emitter): nil
         local writer = Writer(emitter = emitter)
         emitter:documentstart(true)
         tree(writer, value)

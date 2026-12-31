@@ -19,13 +19,10 @@ a lint added without a line here still appears. Every `example` is compiled by
 `tests/tools/docs/referencetest.lua`, and every code cited is required to resolve, so a
 construct cannot quietly stop working the way this says it does.
 ]]
-import nupp.compiler.bundled
-import nupp.compiler.lints
-import nupp.tools.explain
-import nupp.tools.doc.strings
-import nupp.tools.doc.annotationapi
-import nupp.tools.doc.internal
-import nupp.compiler.fs
+
+local bundled = require("nupp.compiler.bundled")
+local lints = require("nupp.compiler.lints")
+local explain = require("nupp.tools.explain")
 
 --- A section: a construct, what it is for, and what catches it being misused.
 export record Section
@@ -3221,6 +3218,7 @@ end
 -- page when the anchor is empty. Headings inside a fenced block are text, and an
 -- explicit `<a id>` names the heading after it.
 local function pageSection(source: string, anchor: string): (string?, string?)
+    local headingId = require("nupp.tools.doc.strings").headingId
     source = source:gsub("^%-%-%-\r?\n.-\r?\n%-%-%-\r?\n", "")
     local title: string? = nil
     local level: integer = 0
@@ -3245,7 +3243,7 @@ local function pageSection(source: string, anchor: string): (string?, string?)
                 break
             end
             body[#body + 1] = line
-        elseif hashes and text and (named or anchor == "" or strings.headingId(text) == anchor) then
+        elseif hashes and text and (named or anchor == "" or headingId(text) == anchor) then
             title, level = text:gsub("`", ""), anchor == "" and 0 or #hashes
         elseif not fence and anchor ~= "" and line:find("<a id=\"" .. anchor .. "\"", 1, true) then
             named = true
@@ -3326,10 +3324,10 @@ export function pointerSections(pointer: string, root: string?): {{
     path, anchor = path or pointer, anchor or ""
     local chapter = chapters[1]
     if path == "docs/api.md" and (anchor == "annotations" or anchor:match("^annotation%-")) then
-        local items = annotationapi.items()
+        local items = require("nupp.tools.doc.annotationapi").items()
         for _, item in ipairs(items) do
             if item.path == anchor or anchor == "annotations" then
-                local body = internal.markdown.itemBody(item)
+                local body = require("nupp.tools.doc.internal.markdown").itemBody(item)
                 local section = Section(title = item.name, body = body, codes = {}, origin = path)
                 found[#found + 1] = {section = section, chapter = chapter}
             end
@@ -3351,7 +3349,7 @@ export function pointerSections(pointer: string, root: string?): {{
         end
     end
     local safe = path:match("^docs/[%w%-%._/]+%.md$") and not path:find("%.%.")
-    local source = root and safe and fs.readFile(root .. "/" .. path) or nil
+    local source = root and safe and require("nupp.compiler.fs").readFile(root .. "/" .. path) or nil
     if source then
         local title, body = pageSection(source, anchor)
         if title and body then

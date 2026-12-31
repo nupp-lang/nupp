@@ -1,8 +1,7 @@
-import nupp.compiler.vm.opcodes
-import nupp.core.bytecode
-import nupp.compiler.vm.coregraphschema
-
-local owners = coregraphschema.limits().owners
+local opcodes = require("nupp.compiler.vm.opcodes")
+local typedtable = require("nupp.core.bytecode.opcodes")
+local schema = require("nupp.compiler.vm.coregraphschema")
+local owners = schema.limits().owners
 
 -- The most values a closure captures: its count is one byte of NewClosure,
 -- and Lua 5.5 allows a function as many upvalues.
@@ -193,7 +192,7 @@ local shared: {[integer]: boolean} = {}
 for _, id in pairs(ids) do
     shared[id] = true
 end
-for _, typed in ipairs(bytecode.opcodes.LIST) do
+for _, typed in ipairs(typedtable.LIST) do
     assert(not typed.extended, "an extended typed opcode has no 16-byte encoding")
     if shared[typed.number] then
         continue

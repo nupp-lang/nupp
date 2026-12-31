@@ -2,10 +2,10 @@
 Runs one of the compiler's commands for a tool call, a piece at a time, so the server
 has other calls to look at while it works.
 ]]
-import serde.json
-import nupp.tools.debug.launch
-import nupp.compiler.process
-import io.internal
+
+const json = require("serde.json")
+local launch = require("nupp.tools.debug.launch")
+local process = require("nupp.compiler.process")
 
 const READ_BYTES = 65536
 -- What is kept of what a command says is wrong.
@@ -67,7 +67,7 @@ export function start(root: string, arguments: {string}, executable: string?): (
         argv[#argv + 1] = argument
     end
     local ok, child, problem = pcall(function(): (any, string?)
-        local started, reason = internal.process.spawn(process.isolatedArguments(argv), {
+        local started, reason = require("io.internal.process").spawn(process.isolatedArguments(argv), {
             cwd = root,
             stdin = "null",
             stdout = "pipe",

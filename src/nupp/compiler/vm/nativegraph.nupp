@@ -1,15 +1,16 @@
-import nupp.compiler.vm.graph
-import nupp.compiler.vm.nativelayout
-import nupp.compiler.vm.programcontract
-import nupp.compiler.vm.slotcontract
-import nupp.compiler.vm.helpercontract
-import nupp.compiler.vm.framecontract
-import nupp.compiler.vm.nativeos
-import nupp.compiler.vm.nativephysical
-import nupp.compiler.vm
-import nupp.compiler.vm.nativeunit
-import nupp.compiler.vm.nativeframecontract
-import nupp.compiler.vm.nativeservice
+local graph = require("nupp.compiler.vm.graph")
+local physical = require("nupp.compiler.vm.nativephysical")
+local constructions = require("nupp.compiler.vm.construction")
+local unit = require("nupp.compiler.vm.nativeunit")
+local finalframe = require("nupp.compiler.vm.nativeframecontract")
+local nativelayout = require("nupp.compiler.vm.nativelayout")
+local programcontract = require("nupp.compiler.vm.programcontract")
+local slotcontract = require("nupp.compiler.vm.slotcontract")
+local helpercontract = require("nupp.compiler.vm.helpercontract")
+local framecontract = require("nupp.compiler.vm.framecontract")
+
+local nativeos = require("nupp.compiler.vm.nativeos")
+local service = require("nupp.compiler.vm.nativeservice")
 
 local exactKinds = {voidptr = true, int64 = true, uint64 = true, boolean = true, float32 = true, float64 = true}
 local projectedKinds = {int32 = true, uint32 = true}
@@ -159,8 +160,8 @@ end
 
 export function initialize(fn: any, options: any): any
     need(admits(fn), "checked native function required")
-    local sharedContext = nativeunit.begin(fn, options)
-    local serviceSignature = nativeservice.signature(fn, options)
+    local sharedContext = unit.begin(fn, options)
+    local serviceSignature = service.signature(fn, options)
     local abi = options.abi or fn.nativeABI
     need(abi == "handler" or abi == "leaf", "explicit native ABI required")
     need(options.physicalTarget == nil or abi == "leaf", "physical graphs require leaf ABI")
@@ -171,7 +172,7 @@ export function initialize(fn: any, options: any): any
         "native parameter count"
     )
     fn.nativeABI = abi
-    local context = options.physicalTarget and (sharedContext or nativephysical.new(options.physicalTarget)) or nil
+    local context = options.physicalTarget and (sharedContext or physical.new(options.physicalTarget)) or nil
     local declaration = abi == "leaf" and graph.nativeLeafDeclaration(fn, context, nil, nil, serviceSignature) or nil
     local result = declaration and declaration.result or fn.resultKind
     local params = declaration and declaration.params or fn.paramKinds
@@ -193,7 +194,7 @@ export function initialize(fn: any, options: any): any
     end
     local g = graph.newNative(params, result, abi)
     if serviceSignature then
-        nativeservice.attach(g, serviceSignature)
+        service.attach(g, serviceSignature)
     end
     if options.physicalTarget ~= nil then
         need(
@@ -221,11 +222,11 @@ export function initialize(fn: any, options: any): any
             end
         end
     end
-    if g.nativePhysical and nativeunit.contains(fn) then
-        nativephysical.bindGraphOwner(g, fn)
+    if g.nativePhysical and unit.contains(fn) then
+        physical.bindGraphOwner(g, fn)
     end
     fn.physicalContext = g.nativePhysical and g.nativePhysical.context or nil
-    nativeframecontract.initialize(fn, g)
+    finalframe.initialize(fn, g)
 
     return g
 end
@@ -242,21 +243,21 @@ export function initializeBinding(ctx: any, node: any, key: any, value: integer)
     if ctx.g.nativePhysical then
         local descriptor = ctx.g.nativePhysical.values[value]
         if descriptor then
-            nativephysical.validate(descriptor)
+            physical.validate(descriptor)
             if descriptor.checkedType.tag == "affine" and key.type == descriptor.checkedType then
                 if ctx.fn.body.params[value] == node then
-                    nativephysical.takesEntry(ctx.fn, ctx.g.nativePhysical.signature, descriptor, node, key, value)
+                    physical.takesEntry(ctx.fn, ctx.g.nativePhysical.signature, descriptor, node, key, value)
                 else
-                    nativephysical.bindOwner(ctx.fn, descriptor, node, key)
+                    physical.bindOwner(ctx.fn, descriptor, node, key)
                 end
             end
             if key.type ~= descriptor.checkedType then
-                local contract = nativephysical.binding(ctx.fn, descriptor, node, key)
+                local contract = physical.binding(ctx.fn, descriptor, node, key)
                 value = ctx.emit(node, "NativePointerView", {value, contract}, "voidptr")
                 descriptor = contract.target
                 ctx.g.nativePhysical.values[value] = descriptor
             end
-            local origin = nativephysical.localOrigin(descriptor)
+            local origin = physical.localOrigin(descriptor)
             if descriptor.storageType.tag == "nominal" then
                 need(
                     origin and origin.owner == ctx.fn and node.kind == "localStmt",
@@ -270,7 +271,7 @@ export function initializeBinding(ctx: any, node: any, key: any, value: integer)
                             expression = expression.expr
                         end
                         -- `S(...)` is lowered through its construction wrapper.
-                        found = expression == origin.node or vm.construction.of(expression) == origin.node
+                        found = expression == origin.node or constructions.of(expression) == origin.node
                     end
                 end
                 need(found, "physical aggregate copy is unsupported")
@@ -291,9 +292,7 @@ export function writeBinding(ctx: any, node: any, key: any, previous: integer, v
             before == nil and after == nil
             or before
             and after
-            and (
-                nativephysical.sameValue(before, after) or nativephysical.assignment(ctx.fn, node, key, before, after)
-            ),
+            and (physical.sameValue(before, after) or physical.assignment(ctx.fn, node, key, before, after)),
             "physical assignment changes checked type, roots or local origin"
         )
     end
@@ -305,12 +304,12 @@ export function readBinding(ctx: any, node: any, key: any, value: integer, expec
     need(expected == nil or valueKind(ctx.g, value) == expected, "local changes exact kind")
     local descriptor = ctx.g.nativePhysical and ctx.g.nativePhysical.values[value]
     if descriptor then
-        nativephysical.validate(descriptor)
+        physical.validate(descriptor)
         if descriptor.storageType.tag == "nominal" then
             need(node.inferredType == descriptor.checkedType, "physical local read changes checked type")
             need(ctx.localAddressNode == node, "physical aggregate is only usable through its address cast")
         elseif node.inferredType ~= descriptor.checkedType then
-            local contract = nativephysical.occurrence(ctx.fn, descriptor, node)
+            local contract = physical.occurrence(ctx.fn, descriptor, node)
             local refined = ctx.emit(node, "NativePointerView", {value, contract}, "voidptr")
             ctx.g.nativePhysical.values[refined] = contract.target
             return refined
@@ -345,8 +344,8 @@ export function cast(ctx: any, node: any, expected: string?): integer?
         return nil
     end
     local descriptor = sidecar.values[source]
-    local contract = node.expr.kind == "nilExpr" and nativephysical.nilView(ctx.fn, sidecar.context, node)
-        or nativephysical.cast(need(descriptor, "pointer cast source lacks checked physical type"), node, ctx.fn)
+    local contract = node.expr.kind == "nilExpr" and physical.nilView(ctx.fn, sidecar.context, node)
+        or physical.cast(need(descriptor, "pointer cast source lacks checked physical type"), node, ctx.fn)
     local value = ctx.emit(node, "NativePointerView", {source, contract}, "voidptr")
     sidecar.values[value] = contract.target
 
@@ -360,7 +359,7 @@ export function construction(ctx: any, node: any, expected: string?): integer?
         "physical local construction must be in the entry block"
     )
     need(expected == nil or expected == "voidptr", "physical local machine kind differs")
-    local contract = nativephysical.localConstruction(ctx.fn, sidecar.context, node)
+    local contract = physical.localConstruction(ctx.fn, sidecar.context, node)
     -- Evaluate all checked scalar initializers in their recorded source order.
     -- Storage is private until initialization completes; no address exists in
     -- source bindings during argument evaluation, including nested helper calls.
@@ -389,15 +388,15 @@ export function fieldRead(ctx: any, node: any, expected: string?): integer?
     end
     local descriptor = need(sidecar.values[receiver], "field receiver lacks checked physical type")
     if descriptor.checkedType.tag == "affine" then
-        local view = nativephysical.ownerView(ctx.fn, descriptor, node.obj, sidecar.signature)
+        local view = physical.ownerView(ctx.fn, descriptor, node.obj, sidecar.signature)
         receiver = ctx.emit(node.obj, "NativePointerView", {receiver, view}, "voidptr")
         descriptor = view.target
         sidecar.values[receiver] = descriptor
     end
-    local access = nativephysical.field(descriptor, node, false, sidecar.signature, ctx.fn)
+    local access = physical.field(descriptor, node, false, sidecar.signature, ctx.fn)
     local pointer = access.storage.machineKind == "voidptr"
     local boolean = access.valueType.tag == "boolean"
-    local vkind = pointer and "voidptr" or boolean and "boolean" or nativephysical.integerField(access)
+    local vkind = pointer and "voidptr" or boolean and "boolean" or physical.integerField(access)
     need(expected == nil or expected == vkind, "physical field changes projected result kind")
     local value = ctx.emit(node, "NativeFieldLoad", {receiver, access}, vkind)
     if pointer then
@@ -415,20 +414,20 @@ export function assignmentTarget(ctx: any, node: any, rhs: any): any
     local receiver = ctx.expression(node.obj, "voidptr")
     local descriptor = need(sidecar.values[receiver], "field receiver lacks checked physical type")
     if descriptor.checkedType.tag == "affine" then
-        local view = nativephysical.ownerView(ctx.fn, descriptor, node.obj, sidecar.signature)
+        local view = physical.ownerView(ctx.fn, descriptor, node.obj, sidecar.signature)
         receiver = ctx.emit(node.obj, "NativePointerView", {receiver, view}, "voidptr")
         descriptor = view.target
         sidecar.values[receiver] = descriptor
     end
-    local access = nativephysical.field(descriptor, node, true, sidecar.signature, ctx.fn)
+    local access = physical.field(descriptor, node, true, sidecar.signature, ctx.fn)
     local fieldKind = access.storage.machineKind
     if fieldKind == "voidptr" or fieldKind == "boolean" then
         if fieldKind == "boolean" then
-            nativephysical.booleanField(access)
+            physical.booleanField(access)
         end
         return {receiver = receiver, access = access, kind = fieldKind, rhs = rhs}
     end
-    nativephysical.integerField(access)
+    physical.integerField(access)
     local vkind = exactKind(rhs.inferredType)
     -- Unsuffixed integer literals have no raw word representation until this
     -- checked store requests one. General number/integer bindings still refuse.
@@ -453,11 +452,11 @@ export function assignTarget(ctx: any, node: any, target: any, receiver: integer
     local access = target.access
     local retention = nil
     if access.storage.machineKind == "voidptr" then
-        retention = nativephysical.store(access, ctx.fn, target.rhs, ctx.g.nativePhysical.values[value])
+        retention = physical.store(access, ctx.fn, target.rhs, ctx.g.nativePhysical.values[value])
     elseif access.storage.machineKind == "boolean" then
-        nativephysical.booleanField(access)
+        physical.booleanField(access)
     else
-        nativephysical.integerField(access)
+        physical.integerField(access)
     end
     need(ctx.g.nativePhysical.values[receiver] == access.receiver, "physical store receiver identity differs")
     local offset = ctx.emit(node, "NativeConstant", {tostring(access.offset)}, "int64")
@@ -483,18 +482,18 @@ export function assignTarget(ctx: any, node: any, target: any, receiver: integer
 end
 
 export function finish(ctx: any): nil
-    nativeservice.finish(ctx.g)
-    nativeunit.finish(ctx.fn)
-    nativeframecontract.finish(ctx)
+    service.finish(ctx.g)
+    unit.finish(ctx.fn)
+    finalframe.finish(ctx)
 end
 
 export function resolveCallee(ctx: any, call: any): (boolean, any)
-    local redirected = nativeservice.target(ctx, call)
+    local redirected = service.target(ctx, call)
     if redirected then
         return true, redirected
     end
-    if nativeunit.contains(ctx.fn) then
-        return true, nativeunit.callee(ctx.fn, call)
+    if unit.contains(ctx.fn) then
+        return true, unit.callee(ctx.fn, call)
     end
 
     return false, nil
@@ -507,7 +506,7 @@ local function bindLocalCalls(ctx: any, declaration: any, operands: any): nil
     for index in ipairs(declaration.physical.params) do
         local descriptor = ctx.g.nativePhysical.values[operands[index]]
         if not descriptor then
-            local view = nativephysical.nilArgument(declaration.physical, index)
+            local view = physical.nilArgument(declaration.physical, index)
             if view then
                 local value = ctx.emit(view.node, "NativePointerView", {operands[index], view}, "voidptr")
                 descriptor = view.target
@@ -517,55 +516,50 @@ local function bindLocalCalls(ctx: any, declaration: any, operands: any): nil
         end
         if descriptor
             and descriptor.checkedType.tag == "affine"
-            and nativephysical.borrowingParameter(declaration.physical, index)
+            and physical.borrowingParameter(declaration.physical, index)
         then
-            local view = nativephysical.ownerArgument(
-                declaration.physical,
-                index,
-                descriptor,
-                ctx.g.nativePhysical.signature
-            )
+            local view = physical.ownerArgument(declaration.physical, index, descriptor, ctx.g.nativePhysical.signature)
             local value = ctx.emit(view.node, "NativePointerView", {operands[index], view}, "voidptr")
             descriptor = view.target
             ctx.g.nativePhysical.values[value] = descriptor
             operands[index] = value
         end
         if descriptor then
-            nativephysical.bindHeapCall(declaration.physical, index, descriptor)
+            physical.bindHeapCall(declaration.physical, index, descriptor)
         end
-        if descriptor and nativephysical.localOrigin(descriptor) then
-            nativephysical.bindLocalCall(declaration.physical, index, descriptor)
+        if descriptor and physical.localOrigin(descriptor) then
+            physical.bindLocalCall(declaration.physical, index, descriptor)
         end
     end
 end
 
 local function leafDeclaration(ctx: any, call: any, target: any): any
-    local redirected = nativeservice.redirect(ctx, call) or nativeservice.raise(ctx, call) ~= nil
+    local redirected = service.redirect(ctx, call) or service.raise(ctx, call) ~= nil
     return graph.nativeLeafDeclaration(
         target,
         ctx.g.nativePhysical and ctx.g.nativePhysical.context or nil,
         not redirected and call or nil,
         not redirected and ctx.fn or nil,
-        nativeservice.calleeSignature(ctx, call, target)
+        service.calleeSignature(ctx, call, target)
     )
 end
 
 export function declaration(ctx: any, call: any, target: any): any
-    if nativeservice.redirect(ctx, call) then
+    if service.redirect(ctx, call) then
         return leafDeclaration(ctx, call, target)
     end
-    nativeunit.call(ctx.fn, call, target)
+    unit.call(ctx.fn, call, target)
     need(target and target.node and target.body and target.scope, "checked callee definition required")
     need(target.nativeABI ~= "handler", "a handler requires dispatch")
     local result = target.resultKind or "nil"
     signature(call, target.paramKinds, result)
     if ctx.g.nativePhysical
-        and nativephysical.signature(
+        and physical.signature(
             target,
             ctx.g.nativePhysical.context,
             call,
             ctx.fn,
-            nativeservice.calleeSignature(ctx, call, target)
+            service.calleeSignature(ctx, call, target)
         ) ~= nil
     then
         return leafDeclaration(ctx, call, target)
@@ -681,7 +675,7 @@ local function foreignCall(ctx: any, n: any, expected: string?, value: boolean):
 end
 
 export function call(ctx: any, n: any, expected: string?): integer?
-    if nativeservice.raise(ctx, n) then
+    if service.raise(ctx, n) then
         statementCall(ctx, n)
         return nil
     end
@@ -701,9 +695,9 @@ export function call(ctx: any, n: any, expected: string?): integer?
             return nil
         end
         local source = need(ctx.g.nativePhysical.values[operands[1]], "borrowFrom requires checked pointer view")
-        local contract = nativephysical.borrowView(ctx.fn, source, n)
+        local contract = physical.borrowView(ctx.fn, source, n)
         need(
-            nativephysical.borrowArgument(
+            physical.borrowArgument(
                 contract,
                 need(ctx.g.nativePhysical.values[operands[2]], "borrowFrom source lacks checked dependency")
             ),
@@ -717,25 +711,25 @@ export function call(ctx: any, n: any, expected: string?): integer?
     if target then
         ctx.checkedCallee(n, target)
         local decl = leafDeclaration(ctx, n, target)
-        decl = nativeservice.declaration(ctx, n, target, decl)
+        decl = service.declaration(ctx, n, target, decl)
         need(decl.abi == "leaf", "scalar call requires leaf ABI")
         need(decl.result ~= "nil", "void leaf cannot be consumed as a value")
         need(expected == nil or expected == decl.result, "leaf call changes exact result kind")
-        local operands = ctx.operands(args, nativeservice.sourceParameters(ctx, n, decl))
+        local operands = ctx.operands(args, service.sourceParameters(ctx, n, decl))
         if not operands then
             return nil
         end
-        operands = nativeservice.operands(ctx, decl, operands)
+        operands = service.operands(ctx, decl, operands)
         bindLocalCalls(ctx, decl, operands)
         table.insert(operands, 1, decl)
-        if ctx.g.nativeService and nativeservice.needsCleanup(ctx.g.nativeService) then
+        if ctx.g.nativeService and service.needsCleanup(ctx.g.nativeService) then
             ctx.beforeCall(n)
         end
         local value = put(n, "NativeLeafCall", operands, decl.result) as integer
         if decl.physical and decl.physical.result then
             ctx.g.nativePhysical.values[value] = decl.physical.result
         end
-        return nativeservice.afterCall(ctx, n, decl, value)
+        return service.afterCall(ctx, n, decl, value)
     elseif nativeos.isForeign(n) then
         return foreignCall(ctx, n, expected, true)
     elseif moduleName == "nupp.runtime.vm.frames" then
@@ -831,7 +825,7 @@ export function call(ctx: any, n: any, expected: string?): integer?
         need(size and size > 0 and size <= 4096, "stack scratch size out of range")
         local value = put(n, "NativeStackBytes", {size}, "voidptr") as integer
         if ctx.g.nativePhysical then
-            ctx.g.nativePhysical.values[value] = nativephysical.describe(ctx.g.nativePhysical.context, n.inferredType)
+            ctx.g.nativePhysical.values[value] = physical.describe(ctx.g.nativePhysical.context, n.inferredType)
         end
 
         return value
@@ -865,12 +859,12 @@ export function call(ctx: any, n: any, expected: string?): integer?
         end
         local descriptor = ctx.g.nativePhysical and ctx.g.nativePhysical.values[operand]
         if operation[1] == "NativeAddress" and descriptor and #descriptor.ownership ~= 0 then
-            local contract = nativephysical.address(ctx.fn, descriptor, n)
+            local contract = physical.address(ctx.fn, descriptor, n)
             return put(n, "NativeBorrowAddress", {operand, contract}, "uint64") as integer
         end
         local value = put(n, operation[1], {operand}, operation[3]) as integer
         if ctx.g.nativePhysical and operation[1] == "NativePointer" then
-            local descriptor = nativephysical.describe(ctx.g.nativePhysical.context, n.inferredType)
+            local descriptor = physical.describe(ctx.g.nativePhysical.context, n.inferredType)
             need(
                 descriptor.storageType.tag == "voidptr" and #descriptor.ownership == 0 and not descriptor.nullable,
                 "native pointer result requires checked plain pointer"
@@ -887,9 +881,9 @@ export function call(ctx: any, n: any, expected: string?): integer?
         end
         local base, offset = operands[1], operands[2]
         local value = put(n, "PointerOffset", {base, offset}, "voidptr") as integer
-        nativeservice.arenaOffset(ctx, n, value)
+        service.arenaOffset(ctx, n, value)
         if ctx.g.nativePhysical and not ctx.g.nativePhysical.values[value] then
-            local descriptor = nativephysical.describe(ctx.g.nativePhysical.context, n.inferredType)
+            local descriptor = physical.describe(ctx.g.nativePhysical.context, n.inferredType)
             need(
                 descriptor.storageType.tag == "voidptr" and #descriptor.ownership == 0 and not descriptor.nullable,
                 "raw pointer offset requires checked plain result"
@@ -908,34 +902,34 @@ export function statementCall(ctx: any, callsite: any): nil
     local put = ctx.emit
     local moduleName, name = member(callsite.obj)
     local args = callsite.args.exprs or {}
-    local raising = nativeservice.raise(ctx, callsite)
+    local raising = service.raise(ctx, callsite)
     if raising then
         need(type(ctx.fail) == "function", "service failure cleanup is not installed")
         local target = raising.target
         local decl = leafDeclaration(ctx, callsite, target)
-        decl = nativeservice.declaration(ctx, callsite, target, decl)
+        decl = service.declaration(ctx, callsite, target, decl)
         local code = put(callsite, "NativeConstant", {"1"}, "uint64")
         local owner = put(callsite, "NativeConstant", {tostring(raising.owner)}, "uint64")
         local site = put(callsite, "NativeConstant", {tostring(raising.site)}, "uint64")
-        put(callsite, "NativeLeafCall", {decl, nativeservice.scope(ctx), code, owner, site}, nil)
+        put(callsite, "NativeLeafCall", {decl, service.scope(ctx), code, owner, site}, nil)
         ctx.fail(callsite)
-    elseif nativeservice.redirect(ctx, callsite) then
-        local target = nativeservice.target(ctx, callsite)
+    elseif service.redirect(ctx, callsite) then
+        local target = service.target(ctx, callsite)
         local decl = leafDeclaration(ctx, callsite, target)
         need(decl.result == "nil", "OS scalar result must be bound")
-        decl = nativeservice.declaration(ctx, callsite, target, decl)
-        local operands = ctx.operands(args, nativeservice.sourceParameters(ctx, callsite, decl))
+        decl = service.declaration(ctx, callsite, target, decl)
+        local operands = ctx.operands(args, service.sourceParameters(ctx, callsite, decl))
         if not operands then
             return nil
         end
-        operands = nativeservice.operands(ctx, decl, operands)
+        operands = service.operands(ctx, decl, operands)
         bindLocalCalls(ctx, decl, operands)
         table.insert(operands, 1, decl)
-        if ctx.g.nativeService and nativeservice.needsCleanup(ctx.g.nativeService) then
+        if ctx.g.nativeService and service.needsCleanup(ctx.g.nativeService) then
             ctx.beforeCall(callsite)
         end
         put(callsite, "NativeLeafCall", operands, nil)
-        local _ = nativeservice.afterCall(ctx, callsite, decl, nil)
+        local _ = service.afterCall(ctx, callsite, decl, nil)
     elseif nativeos.isForeign(callsite) then
         local _ = foreignCall(ctx, callsite, nil, false)
     elseif moduleName == "nupp.runtime.vm.slots" then
@@ -974,20 +968,20 @@ export function statementCall(ctx: any, callsite: any): nil
         if target.resultKind == "nil" then
             ctx.checkedCallee(callsite, target)
             local decl = leafDeclaration(ctx, callsite, target)
-            decl = nativeservice.declaration(ctx, callsite, target, decl)
+            decl = service.declaration(ctx, callsite, target, decl)
             need(decl.result == "nil", "void statement requires a checked void leaf")
-            local operands = ctx.operands(args, nativeservice.sourceParameters(ctx, callsite, decl))
+            local operands = ctx.operands(args, service.sourceParameters(ctx, callsite, decl))
             if not operands then
                 return nil
             end
-            operands = nativeservice.operands(ctx, decl, operands)
+            operands = service.operands(ctx, decl, operands)
             bindLocalCalls(ctx, decl, operands)
             table.insert(operands, 1, decl)
-            if ctx.g.nativeService and nativeservice.needsCleanup(ctx.g.nativeService) then
+            if ctx.g.nativeService and service.needsCleanup(ctx.g.nativeService) then
                 ctx.beforeCall(callsite)
             end
             put(callsite, "NativeLeafCall", operands, nil)
-            local _ = nativeservice.afterCall(ctx, callsite, decl, nil)
+            local _ = service.afterCall(ctx, callsite, decl, nil)
         else
             expression(callsite, nil)
         end
@@ -1017,7 +1011,7 @@ export function returnStatement(ctx: any, stat: any): nil
             local descriptor = ctx.g.nativePhysical.values[value]
             local expected = signature and signature.result
             if expected and expected.nullable and stat.exprs[1].kind == "nilExpr" then
-                local view = nativephysical.nilReturn(signature, fn, stat)
+                local view = physical.nilReturn(signature, fn, stat)
                 value = ctx.emit(stat.exprs[1], "NativePointerView", {value, view}, "voidptr")
                 descriptor = view.target
                 ctx.g.nativePhysical.values[value] = descriptor
@@ -1026,9 +1020,9 @@ export function returnStatement(ctx: any, stat: any): nil
                 expected == nil
                 and (
                     descriptor == nil
-                    or fn.resultType and fn.resultType.tag == "voidptr" and nativephysical.rawReturn(descriptor)
+                    or fn.resultType and fn.resultType.tag == "voidptr" and physical.rawReturn(descriptor)
                 )
-                or expected and descriptor and nativephysical.returnValue(signature, descriptor),
+                or expected and descriptor and physical.returnValue(signature, descriptor),
                 "return changes checked physical pointer type"
             )
         end

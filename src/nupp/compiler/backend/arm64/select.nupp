@@ -4,20 +4,22 @@ of one function. Each family of operations has a selection function of its own
 (scalar, compare, convert, memory and calls), which selects through the
 operations of nupp.compiler.backend.arm64.state.
 ]]
-import nupp.compiler.backend.ir
-import nupp.compiler.backend.allocate
-import nupp.compiler.backend.arm64.shape
-import nupp.compiler.backend.arm64.state
-import nupp.compiler.backend.arm64.memory
-import nupp.compiler.backend.arm64.calls
-import nupp.compiler.backend.arm64.compare
-import nupp.compiler.backend.arm64.convert
-import nupp.compiler.backend.arm64.scalar
-import nupp.compiler.backend.family
-import nupp.compiler.backend.saves
-import nupp.compiler.backend.arm64.encode
-import nupp.compiler.backend.arm64
-import nupp.compiler.backend.backend.{Family}
+
+const {type Family} = require("nupp.compiler.backend.backend")
+const ir = require("nupp.compiler.backend.ir")
+const allocate = require("nupp.compiler.backend.allocate")
+const arm = require("nupp.compiler.backend.arm64.encode")
+const shape = require("nupp.compiler.backend.arm64.shape")
+const state = require("nupp.compiler.backend.arm64.state")
+const memory = require("nupp.compiler.backend.arm64.memory")
+const calls = require("nupp.compiler.backend.arm64.calls")
+const compare = require("nupp.compiler.backend.arm64.compare")
+const convert = require("nupp.compiler.backend.arm64.convert")
+const scalar = require("nupp.compiler.backend.arm64.scalar")
+const planning = require("nupp.compiler.backend.arm64.plan")
+const family = require("nupp.compiler.backend.family")
+const saves = require("nupp.compiler.backend.saves")
+const arm64 = require("nupp.compiler.backend.arm64.target")
 
 const FAMILY_INTEGER: 1 = family.INTEGER as 1
 const FAMILY_FLOAT: 2 = family.FLOAT as 2
@@ -84,7 +86,7 @@ local function flagReaders(s: state.State, at: integer, last: integer): integer
             and f.args[f.firstArg[next] + 2] ~= result
         then
             readers = readers + 1
-        elseif not arm64.plan.keepsFlags(f, plan.omitted, plan.recipes, next) then
+        elseif not planning.keepsFlags(f, plan.omitted, plan.recipes, next) then
             reading = false
         end
         next = next + 1
@@ -210,7 +212,7 @@ const BRANCH_REACH = 262144
 
 -- A branch by `offset` bytes, taken on `condition` or always where that is below 0.
 local function branch(condition: integer, offset: integer): integer
-    return condition < 0 and encode.b(offset) or encode.b_cond(condition, offset)
+    return condition < 0 and arm.b(offset) or arm.b_cond(condition, offset)
 end
 
 -- Selects the edges put off until after every block.
@@ -289,7 +291,7 @@ export const IMPORT_LOAD = state.IMPORT_LOAD
 
 export const FOREIGN_CELL = state.FOREIGN_CELL
 
-export const target = arm64.target.allocator
+export const target = arm64.allocator
 
 -- Selects `f` with branches on a condition that reach `reach` words, or anywhere where
 -- that is nil. Answers nil where the function is larger.
@@ -297,7 +299,7 @@ local function attempt(
     f: ir.Function,
     a: allocate.Allocation,
     eagerCallSaves: boolean,
-    rules: arm64.target.StackRules,
+    rules: arm64.StackRules,
     reach: integer?
 ): state.Code?
     local s = state.new(f, a, eagerCallSaves, rules)
@@ -326,10 +328,10 @@ export function run(
     f: ir.Function,
     a: allocate.Allocation,
     eagerCallSaves: boolean?,
-    rules: arm64.target.StackRules?,
+    rules: arm64.StackRules?,
     reach: integer?
 ): state.Code
-    local eager, stack = eagerCallSaves == true, rules or arm64.target.appleRules
+    local eager, stack = eagerCallSaves == true, rules or arm64.appleRules
 
     return attempt(f, a, eager, stack, reach or BRANCH_REACH) or attempt(f, a, eager, stack, nil) as state.Code
 end

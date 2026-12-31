@@ -12,19 +12,19 @@ same-named siblings. What it prepares is the changed chunks with their
 manifests, which the host installs and routes the running functions to, so
 every closure, method and direct call takes the new body on its next call.
 ]]
-import nupp.compiler.project.incremental
-import nupp.compiler.diagnostics
-import nupp.compiler.hash
-import nupp.compiler.escapeeffects
-import nupp.compiler.storeeffects
-import nupp.compiler.syntax.cst
-import nupp.compiler.fs
-import nupp.compiler.cinterop.cheader
-import nupp.internal.metatable
-import nupp.compiler
-import nupp.tools.build.modules
-import nupp.compiler.project.env
-import nupp.compiler.targetlayout
+
+local diagnosticMod = require("nupp.compiler.diagnostic")
+local incremental = require("nupp.compiler.project.incremental")
+local diagnostics = require("nupp.compiler.diagnostics")
+local buildModules = require("nupp.tools.build.modules")
+local hash = require("nupp.compiler.hash")
+local escapeeffects = require("nupp.compiler.escapeeffects")
+local storeeffects = require("nupp.compiler.storeeffects")
+local cst = require("nupp.compiler.syntax.cst")
+local envMod = require("nupp.compiler.project.env")
+local fs = require("nupp.compiler.fs")
+local cheader = require("nupp.compiler.cinterop.cheader")
+local metatable = require("nupp.internal.metatable")
 
 local SessionMethods = {}
 SessionMethods.__index = SessionMethods
@@ -231,7 +231,7 @@ local function restart(path, message, reason)
     return Restart(
         kind = "restart-required",
         reason = reason,
-        diagnostics = {compiler.diagnostic.at(path, 1, 0, "NUPP5001", message, {help = help})}
+        diagnostics = {diagnosticMod.at(path, 1, 0, "NUPP5001", message, {help = help})}
     )
 end
 
@@ -341,7 +341,7 @@ end
 -- The build's own interface digest, so a change the build would recompile a
 -- reader for is one the session restarts for, and nothing less.
 local function interfaceFingerprint(moduleType, exports, moduleName: string)
-    return modules.interfaceHash(moduleType, exports, nil, nil, moduleName)
+    return buildModules.interfaceHash(moduleType, exports, nil, nil, moduleName)
 end
 
 --- The C declarations a module's code refers to, keyed the way `cDeclarations`
@@ -830,7 +830,7 @@ function SessionMethods:semanticSnapshot(path, checked, module)
                                     configuredPath,
                                     mapped,
                                     resolved,
-                                    tostring(targetlayout.hostKey()),
+                                    tostring(require("nupp.compiler.targetlayout").hostKey()),
                                     bytes and ("present\0" .. bytes) or "missing",
                                 },
                                 "\0"
@@ -967,7 +967,7 @@ function SessionMethods:compile(path, module)
     -- session has to answer anyway, and a host driving it has only what it answers.
     if not checked.result then
         return nil, diagnosticsFailure({
-            compiler.diagnostic.at(path, 1, 0, "NUPP0001", "cannot read " .. path, {
+            diagnosticMod.at(path, 1, 0, "NUPP0001", "cannot read " .. path, {
                 help = "check the path, and that the file is readable from the project root"
             })
         })
@@ -985,7 +985,7 @@ function SessionMethods:compile(path, module)
     end
     local built, problem = self.lowerChunk(path, module, pin)
     if built == nil then
-        return nil, diagnosticsFailure({compiler.diagnostic.at(path, 1, 0, "NUPP0001", tostring(problem))})
+        return nil, diagnosticsFailure({diagnosticMod.at(path, 1, 0, "NUPP0001", tostring(problem))})
     end
     built.manifest.schema = 2
     built.manifest.module = module
@@ -1001,7 +1001,7 @@ function SessionMethods:initial(entries)
     if not path then
         error("hot reload initial build needs one entry", 2)
     end
-    local module = env.moduleNameForPath(self.inc.env, path) or path
+    local module = envMod.moduleNameForPath(self.inc.env, path) or path
     local built, failure = self:compile(path, module)
     if not built then
         return failure
@@ -1043,7 +1043,7 @@ end
 
 function SessionMethods:watchedInputs()
     local byPath: {[string]: WatchedInput} = {}
-    for _, path in ipairs(env.listProjectFiles(self.inc.env)) do
+    for _, path in ipairs(envMod.listProjectFiles(self.inc.env)) do
         byPath[path] = {path = path, kind = "source"}
     end
     for _, manifest in pairs(self.running) do
@@ -1149,7 +1149,7 @@ function SessionMethods:prepare(paths)
     end
     local changedCount = 0
     for _, path in ipairs(paths or {}) do
-        local module = env.moduleNameForPath(self.inc.env, path) or path
+        local module = envMod.moduleNameForPath(self.inc.env, path) or path
         local live = self.running[module]
         if live then
             local compiled, failure = self:compile(path, module)

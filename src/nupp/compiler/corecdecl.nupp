@@ -15,11 +15,12 @@ it. A walk over a cursor's children hands each child to the core's
 collector (nupp.runtime.hostcalls), a libffi closure with a fixed core
 handler, which keeps them in memory this module allocates.
 ]]
-import nupp.runtime.hostcalls
-import nupp.runtime.system
-import nupp.internal.metatable
-import nupp.serde.internal.json
-import io.internal
+
+const json = require("nupp.serde.internal.json.values")
+const paths = require("io.internal.path")
+const hostcalls = require("nupp.runtime.hostcalls")
+const system = require("nupp.runtime.system")
+local metatable = require("nupp.internal.metatable")
 
 -- libclang's structs, which its API passes and answers by value.
 cdef struct Cursor
@@ -349,9 +350,9 @@ local function parseMode(source: string, probe: string, identity: integer, diagn
     if probe:find("\0", 1, true) then
         return nil, "C type contains a NUL byte"
     end
-    local cwd = internal.path.cwd()
+    local cwd = paths.cwd()
     local directory = cwd and cwd:tostring() or "."
-    local separator = internal.path.sep()
+    local separator = paths.sep()
     local spelled = {"-x", "c", "-std=gnu11", "-fno-builtin", "-Wno-everything"}
     if separator == "\\" then
         directory = (directory:gsub("/", separator))
@@ -781,7 +782,7 @@ local function record(
 ): nil
     local kind = cursor.kind as integer == CURSOR_UNION and "union" or "struct"
     local name = spelling(cursor)
-    local placeholder: {[string]: any} = {kind = kind, id = id, name = name, fields = json.values.asarray({})}
+    local placeholder: {[string]: any} = {kind = kind, id = id, name = name, fields = json.asarray({})}
     measured(placeholder, size, -1)
     model.structs[id] = placeholder
     local fields: {any} = {}
@@ -830,14 +831,7 @@ local function record(
     end
     local declaration: {
         [string]: any
-    } = {
-        kind = kind,
-        id = id,
-        name = name,
-        fields = json.values.asarray(fields),
-        anonymous = anonymous,
-        unnamed = unnamed
-    }
+    } = {kind = kind, id = id, name = name, fields = json.asarray(fields), anonymous = anonymous, unnamed = unnamed}
     measured(declaration, size, align)
     model.structs[id] = declaration
 end
@@ -891,7 +885,7 @@ typeModel = function(model: Model, given: Type, depth: integer): any
         -- An anonymous enum has no name of its own, even under a typedef. Its
         -- USR marks it anonymous where the spelling borrows a typedef's.
         local key = usr(cursor)
-        local name: any = json.values.NULL
+        local name: any = json.NULL
         if not (
             clang_Cursor_isAnonymous(cursor) ~= 0
             or key:find("@EA@", 1, true) ~= nil
@@ -914,7 +908,7 @@ typeModel = function(model: Model, given: Type, depth: integer): any
         end
         value = object({
             kind = "function",
-            params = json.values.asarray(params),
+            params = json.asarray(params),
             returns = typeModel(model, clang_getResultType(t), depth + 1),
             vararg = clang_isFunctionTypeVariadic(t) ~= 0
         })
@@ -1343,7 +1337,7 @@ local function declare(state: Registry, chunk: string): (Claims?, string?)
                             ] = {name = spelling(child), value = clang_getEnumConstantDeclValue(child)}
                         end
                     end
-                    value.values = json.values.asarray(values)
+                    value.values = json.asarray(values)
                     model.enums[value.id] = value
                 end
             end
@@ -1528,10 +1522,10 @@ local function inspect(state: Registry, input: any): (any, string?)
     order(functions, "name")
 
     return {
-        structs = json.values.asarray(structures),
-        functions = json.values.asarray(functions),
-        enums = json.values.asarray(enums),
-        rejected = json.values.asarray(rejected),
+        structs = json.asarray(structures),
+        functions = json.asarray(functions),
+        enums = json.asarray(enums),
+        rejected = json.asarray(rejected),
         declared = #texts
     }, nil
 end
@@ -1541,7 +1535,7 @@ local function float32(spelled: string): (any, string?)
     -- Rust's float parser's spellings of the values JSON cannot hold.
     local word = spelled:lower():gsub("^[+-]", "")
     if word == "inf" or word == "infinity" or word == "nan" then
-        return json.values.NULL, nil
+        return json.NULL, nil
     end
     local number = tonumber(spelled)
     if number == nil then
@@ -1550,7 +1544,7 @@ local function float32(spelled: string): (any, string?)
     local rounded = math.f32.narrow(number as number) as number
     -- JSON has no infinity or NaN: the VM's service answers null.
     if rounded ~= rounded or rounded == math.huge or rounded == -math.huge then
-        return json.values.NULL, nil
+        return json.NULL, nil
     end
 
     return rounded, nil
@@ -1561,18 +1555,18 @@ local function execute(state: Registry, input: any): (any, string?)
     local operation = input.operation
     if operation == "declare" then
         local claims, problem = declare(state, spelled)
-        return claims and json.values.asobject(shallow(claims.functions)), problem
+        return claims and json.asobject(shallow(claims.functions)), problem
     elseif operation == "type" then
         return typeFromString(state, spelled)
     elseif operation == "struct" then
         local id = math.tointeger(input.id) or 0
-        return state.model.structs[id] or json.values.NULL, nil
+        return state.model.structs[id] or json.NULL, nil
     elseif operation == "functions" then
-        return json.values.asobject(state.functions), nil
+        return json.asobject(state.functions), nil
     elseif operation == "float32" then
         return float32(spelled)
     elseif operation == "inspect" then
-        local decoded, problem = json.values.decodevalue(spelled)
+        local decoded, problem = json.decodevalue(spelled)
         if decoded == nil then
             return nil, problem
         end
@@ -1587,9 +1581,9 @@ end
 --- Answers one JSON request as the VM's service does: {"ok":true,"value":…}
 --- or {"ok":false,"error":…}.
 export function request(spelled: string): string
-    local input, problem = json.values.decodevalue(spelled)
+    local input, problem = json.decodevalue(spelled)
     if input == nil then
-        return json.values.encodevalue({ok = false, error = problem or "invalid request"})
+        return json.encodevalue({ok = false, error = problem or "invalid request"})
     end
     local ok, value, failure = pcall(function(): (any, string?)
         if registry == nil then
@@ -1599,13 +1593,13 @@ export function request(spelled: string): string
     end)
     if not ok then
         local reason = type(value) == "table" and (value as any).cdecl or tostring(value)
-        return json.values.encodevalue({ok = false, error = reason})
+        return json.encodevalue({ok = false, error = reason})
     end
     if failure ~= nil then
-        return json.values.encodevalue({ok = false, error = failure})
+        return json.encodevalue({ok = false, error = failure})
     end
 
-    return json.values.encodevalue({ok = true, value = value}, json.values.NULL)
+    return json.encodevalue({ok = true, value = value}, json.NULL)
 end
 
 --- Forgets every declaration, as a new process's service starts.

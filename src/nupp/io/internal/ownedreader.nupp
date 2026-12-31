@@ -1,16 +1,19 @@
 @!internal
-import nupp.io.internal
-import bytes.span
-import nupp.io.internal.bufferstate
-import assert
-import nupp.runtime.storage
 
-local type Reader = internal.bytes.Reader
-local Reader = internal.bytes.readerdefaults
-local type Writer = internal.bytes.Writer
-local type Buffer = internal.bytes.Buffer
-local positive = internal.bytes.validatePositive
-local integer_ = internal.bytes.validateInteger
+local byteapi = require("nupp.io.internal.bytes")
+
+const assert2 = require("assert")
+
+local bytes = require("nupp.io.internal.bytes")
+local span = require("bytes.span")
+local physical = require("nupp.runtime.storage")
+local bufferstate = require("nupp.io.internal.bufferstate")
+local type Reader = bytes.Reader
+local Reader = bytes.readerdefaults
+local type Writer = bytes.Writer
+local type Buffer = byteapi.Buffer
+local positive = bytes.validatePositive
+local integer_ = bytes.validateInteger
 local DEFAULT_READ = 65536
 
 -- A completed host transfer can give its allocation to a reader directly.
@@ -33,7 +36,7 @@ local record MemoryReader is Reader
         local bytes: string
         @unsafe do
             local root = borrowFrom(self._data as voidptr, self)
-            bytes = storage.string((root as uint8*) + self._at, taking)
+            bytes = physical.string((root as uint8*) + self._at, taking)
         end
         self._at = self._at + taking
 
@@ -53,7 +56,7 @@ local record MemoryReader is Reader
         local pointer = destination:ref()
         @unsafe do
             local root = borrowFrom(self._data as voidptr, self)
-            storage.copy(pointer, (root as uint8*) + self._at, taking)
+            physical.copy(pointer, (root as uint8*) + self._at, taking)
         end
         self._at = self._at + taking
 
@@ -75,7 +78,7 @@ local record MemoryReader is Reader
         if taking == 0 then
             return 0, nil
         end
-        local lease = internal.bytes.reserveAt(destination, from, wanted)
+        local lease = require("nupp.io.internal.bytes").reserveAt(destination, from, wanted)
         do
             local output = lease:span()
             local _read, _reason = self:readspan(output)
@@ -120,12 +123,12 @@ local record MemoryReader is Reader
     end
 end
 
-internal.bytes.readercompat(MemoryReader as table)
+bytes.readercompat(MemoryReader as table)
 
-export function newOwnedReader(takes buffer: internal.bytes.OwnedBuffer): Reader
+export function newOwnedReader(takes buffer: bytes.OwnedBuffer): Reader
     local raw: any = @unsafe own.release(buffer)
     local state: any = raw._state
-    assert(not bufferstate.closed(state), "nupp: bytes.Buffer is closed")
+    assert2(not bufferstate.closed(state), "nupp: bytes.Buffer is closed")
     return MemoryReader(
         _owner = state,
         _data = bufferstate.data(state),

@@ -3,13 +3,14 @@ A thread that compiles its share of a release's functions
 (nupp.core.native.release). It is a module of its own because a worker's entry is
 named by the module that exports it.
 ]]
-import nupp.core.lowering.own
-import nupp.core.native.compile
-import nupp.core.optimize.publish
-import nupp.core.optimize
-import nupp.core.lowering.{Lowering, Made}
-import nupp.core.optimize.phases.{Phases}
-import nupp.core.optimize.publish.{Called, Kit}
+
+const own = require("nupp.core.lowering.own")
+const compile = require("nupp.core.native.compile")
+const optimize = require("nupp.core.optimize.compile")
+const publish = require("nupp.core.optimize.publish")
+const {type Lowering, type Made} = require("nupp.core.lowering")
+const {type Phases} = require("nupp.core.optimize.phases")
+const {type Called, type Kit} = require("nupp.core.optimize.publish")
 
 --- A function to compile: its id, its name, the words of its bytecode and what its
 --- calls run, as nupp.core.native.compile's `run` takes them.
@@ -38,20 +39,20 @@ export type Share = {
 --- What came of some tasks: the code of each, or why it has none, in their order, and
 --- the seconds each step took.
 export type Answer = {
-    found: {Made | optimize.compile.Refused},
+    found: {Made | optimize.Refused},
     phases: Phases
 }
 
 --- Compiles `tasks` with `kit` and `lowering`.
 export function run(kit: Kit, tasks: {Task}, lowering: Lowering): Answer
-    local refusals = optimize.compile.none()
-    local found: {Made | optimize.compile.Refused} = {}
+    local refusals = optimize.none()
+    local found: {Made | optimize.Refused} = {}
     for index, task in ipairs(tasks) do
         local made = compile.run(refusals, kit, task.id, task.name, task.words, task.inside, lowering)
         if made ~= nil then
             found[index] = made as Made
         else
-            found[index] = refusals.functions[task.id] as optimize.compile.Refused
+            found[index] = refusals.functions[task.id] as optimize.Refused
         end
     end
 

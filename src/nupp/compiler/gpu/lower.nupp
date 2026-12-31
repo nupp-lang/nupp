@@ -1,9 +1,10 @@
 -- Evaluates one checked map lane with WGSL's types and storage operations.
-import nupp.compiler.pe.evaluate
-import nupp.compiler.vm.graph
-import nupp.compiler.gpu.profile
-import nupp.compiler.types
-import nupp.compiler.gpu
+
+local T = require("nupp.compiler.types")
+local evaluate = require("nupp.compiler.pe.evaluate")
+local graph = require("nupp.compiler.vm.graph")
+local maps = require("nupp.compiler.gpu.map")
+local profile = require("nupp.compiler.gpu.profile")
 
 local RELATIONS: {
     [string]: boolean
@@ -26,7 +27,7 @@ local function kindOf(t: any): string?
     if item ~= nil then
         return item.buffer and "gpuSpan" or item.element.kind
     end
-    if types.unwrapOwnership(t).tag == "integer" then
+    if T.unwrapOwnership(t).tag == "integer" then
         return "int32"
     end
 
@@ -98,7 +99,7 @@ local function expression(rules: any, e: any, read: any): any
         end
         return rules.emit("GpuUnary", {operand(rules, x, kind), e.op}, kind)
     elseif e.kind == "const" and type(e.value) == "number" then
-        local raw = e.type and types.unwrapOwnership(e.type) or nil
+        local raw = e.type and T.unwrapOwnership(e.type) or nil
         if raw ~= nil and (raw.tag == "int64" or raw.tag == "uint64" or raw.tag == "float64") then
             return rules.refuse("GPU literal of type " .. raw.tag)
         end
@@ -164,12 +165,12 @@ end
 
 --- Lowers the checked map's per-invocation body through the partial evaluator.
 export function compile(module: any, name: string): any
-    local map = gpu.map.analyze(module, name)
+    local map = maps.analyze(module, name)
     local fn = copy(map.functionBody)
     local core = copy(module)
     core.vars, core.functions, core.byName = copy(module.vars), copy(module.functions), copy(module.byName)
     core.vars[map.cursor] = copy(core.vars[map.cursor])
-    core.vars[map.cursor].type = types.uint32
+    core.vars[map.cursor].type = T.uint32
     fn.body, fn.params = map.body, copy(fn.params)
     fn.params[#fn.params + 1] = map.cursor
     core.functions[fn.index], core.byName[name] = fn, fn

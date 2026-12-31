@@ -1,44 +1,44 @@
-import nupp.internal.metatable
-import nupp.serde.internal.numbers
-import assert
-import nupp.serde.internal
+const assert2 = require("assert")
 
-local record Description<M is internal.value.Member> is internal.value.Description<M>
+local core = require("nupp.serde.internal.value")
+local metatable = require("nupp.internal.metatable")
+
+local record Description<M is core.Member> is core.Description<M>
     @readonly member: M
-    @readonly kind: internal.value.Kind
+    @readonly kind: core.Kind
     @readonly nullable: boolean = false
     @readonly width: integer?
     @readonly signed: boolean?
     @readonly canread: boolean = true
-    @readonly children: {internal.value.Child<M>} = {}
+    @readonly children: {core.Child<M>} = {}
 end
 
-local record Text<M is internal.value.Member> is internal.value.Adapter<string, M>
+local record Text<M is core.Member> is core.Adapter<string, M>
     @readonly description: Description<M>
-    function describe(self, direction: internal.value.Direction): internal.value.Description<M>
+    function describe(self, direction: core.Direction): core.Description<M>
         return self.description
     end
 
-    function write(self, borrows value: string, exclusive writer: internal.value.Writer<M>): nil
+    function write(self, borrows value: string, exclusive writer: core.Writer<M>): nil
         writer:writestring(self.description.member, value:sub(1))
     end
 
-    function read(self, exclusive reader: internal.value.Reader<M>): string
+    function read(self, exclusive reader: core.Reader<M>): string
         return reader:readstring(self.description.member)
     end
 end
 
-local record Time<M is internal.value.Member> is internal.value.Adapter<internal.value.Timestamp, M>
+local record Time<M is core.Member> is core.Adapter<core.Timestamp, M>
     @readonly description: Description<M>
-    function describe(self, direction: internal.value.Direction): internal.value.Description<M>
+    function describe(self, direction: core.Direction): core.Description<M>
         return self.description
     end
 
-    function write(self, borrows value: internal.value.Timestamp, exclusive writer: internal.value.Writer<M>): nil
+    function write(self, borrows value: core.Timestamp, exclusive writer: core.Writer<M>): nil
         writer:writetimestamp(self.description.member, value)
     end
 
-    function read(self, exclusive reader: internal.value.Reader<M>): internal.value.Timestamp
+    function read(self, exclusive reader: core.Reader<M>): core.Timestamp
         return reader:readtimestamp(self.description.member)
     end
 end
@@ -47,7 +47,7 @@ end
 ---
 --- @param member the member the value sits at
 --- @return the adapter
-export function text<M is internal.value.Member>(member: M): internal.value.Adapter<string, M>
+export function text<M is core.Member>(member: M): core.Adapter<string, M>
     return Text<M>(description = Description<M>(member = member, kind = "string"))
 end
 
@@ -56,7 +56,7 @@ end
 ---
 --- @param member the member the value sits at
 --- @return the adapter
-export function timestamp<M is internal.value.Member>(member: M): internal.value.Adapter<internal.value.Timestamp, M>
+export function timestamp<M is core.Member>(member: M): core.Adapter<core.Timestamp, M>
     return Time<M>(description = Description<M>(member = member, kind = "timestamp"))
 end
 
@@ -76,19 +76,19 @@ export interface Conversion<T, V is own.Copyable>
     restore: function(self, value: V): T
 end
 
-local record Converted<T, V is own.Copyable, M is internal.value.Member> is internal.value.Adapter<T, M>
-    @readonly base: internal.value.Adapter<V, M>
+local record Converted<T, V is own.Copyable, M is core.Member> is core.Adapter<T, M>
+    @readonly base: core.Adapter<V, M>
     @readonly conversion: Conversion<T, V>
-    function describe(self, direction: internal.value.Direction): internal.value.Description<M>
+    function describe(self, direction: core.Direction): core.Description<M>
         return self.base:describe(direction)
     end
 
-    function write(self, borrows value: T, exclusive writer: internal.value.Writer<M>): nil
+    function write(self, borrows value: T, exclusive writer: core.Writer<M>): nil
         local projected = self.conversion:project(value)
         self.base:write(projected, writer)
     end
 
-    function read(self, exclusive reader: internal.value.Reader<M>): T
+    function read(self, exclusive reader: core.Reader<M>): T
         return self.conversion:restore(self.base:read(reader))
     end
 end
@@ -124,24 +124,24 @@ end
 --- @param base the adapter for the projected value
 --- @param conversion the projection and its inverse
 --- @return the adapter
-export function convert<T, V is own.Copyable, M is internal.value.Member>(
-    base: internal.value.Adapter<V, M>,
+export function convert<T, V is own.Copyable, M is core.Member>(
+    base: core.Adapter<V, M>,
     conversion: Conversion<T, V>
-): internal.value.Adapter<T, M>
+): core.Adapter<T, M>
     return Converted<T, V, M>(base = base, conversion = conversion)
 end
 
-local record Boolean<M is internal.value.Member> is internal.value.Adapter<boolean, M>
+local record Boolean<M is core.Member> is core.Adapter<boolean, M>
     @readonly description: Description<M>
-    function describe(self, direction: internal.value.Direction): internal.value.Description<M>
+    function describe(self, direction: core.Direction): core.Description<M>
         return self.description
     end
 
-    function write(self, borrows value: boolean, exclusive writer: internal.value.Writer<M>): nil
+    function write(self, borrows value: boolean, exclusive writer: core.Writer<M>): nil
         writer:writebool(self.description.member, value == true)
     end
 
-    function read(self, exclusive reader: internal.value.Reader<M>): boolean
+    function read(self, exclusive reader: core.Reader<M>): boolean
         return reader:readbool(self.description.member)
     end
 end
@@ -150,21 +150,21 @@ end
 ---
 --- @param member the member the value sits at
 --- @return the adapter
-export function bool<M is internal.value.Member>(member: M): internal.value.Adapter<boolean, M>
+export function bool<M is core.Member>(member: M): core.Adapter<boolean, M>
     return Boolean<M>(description = Description<M>(member = member, kind = "bool"))
 end
 
-local record Bytes<M is internal.value.Member> is internal.value.Adapter<string, M>
+local record Bytes<M is core.Member> is core.Adapter<string, M>
     @readonly description: Description<M>
-    function describe(self, direction: internal.value.Direction): internal.value.Description<M>
+    function describe(self, direction: core.Direction): core.Description<M>
         return self.description
     end
 
-    function write(self, borrows value: string, exclusive writer: internal.value.Writer<M>): nil
+    function write(self, borrows value: string, exclusive writer: core.Writer<M>): nil
         writer:writebytes(self.description.member, value:sub(1))
     end
 
-    function read(self, exclusive reader: internal.value.Reader<M>): string
+    function read(self, exclusive reader: core.Reader<M>): string
         return reader:readbytes(self.description.member)
     end
 end
@@ -173,22 +173,22 @@ end
 ---
 --- @param member the member the value sits at
 --- @return the adapter
-export function bytes<M is internal.value.Member>(member: M): internal.value.Adapter<string, M>
+export function bytes<M is core.Member>(member: M): core.Adapter<string, M>
     return Bytes<M>(description = Description<M>(member = member, kind = "bytes"))
 end
 
-local record BigInteger<M is internal.value.Member> is internal.value.Adapter<string, M>
+local record BigInteger<M is core.Member> is core.Adapter<string, M>
     @readonly description: Description<M>
-    function describe(self, direction: internal.value.Direction): internal.value.Description<M>
+    function describe(self, direction: core.Direction): core.Description<M>
         return self.description
     end
 
-    function write(self, borrows value: string, exclusive writer: internal.value.Writer<M>): nil
-        assert(value:match("^%-?%d+$"), "invalid big integer")
+    function write(self, borrows value: string, exclusive writer: core.Writer<M>): nil
+        assert2(value:match("^%-?%d+$"), "invalid big integer")
         writer:writebiginteger(self.description.member, value:sub(1))
     end
 
-    function read(self, exclusive reader: internal.value.Reader<M>): string
+    function read(self, exclusive reader: core.Reader<M>): string
         return reader:readbiginteger(self.description.member)
     end
 end
@@ -197,21 +197,21 @@ end
 ---
 --- @param member the member the value sits at
 --- @return the adapter
-export function biginteger<M is internal.value.Member>(member: M): internal.value.Adapter<string, M>
+export function biginteger<M is core.Member>(member: M): core.Adapter<string, M>
     return BigInteger<M>(description = Description<M>(member = member, kind = "biginteger"))
 end
 
-local record Decimal<M is internal.value.Member> is internal.value.Adapter<internal.value.Decimal, M>
+local record Decimal<M is core.Member> is core.Adapter<core.Decimal, M>
     @readonly description: Description<M>
-    function describe(self, direction: internal.value.Direction): internal.value.Description<M>
+    function describe(self, direction: core.Direction): core.Description<M>
         return self.description
     end
 
-    function write(self, borrows value: internal.value.Decimal, exclusive writer: internal.value.Writer<M>): nil
+    function write(self, borrows value: core.Decimal, exclusive writer: core.Writer<M>): nil
         writer:writedecimal(self.description.member, value)
     end
 
-    function read(self, exclusive reader: internal.value.Reader<M>): internal.value.Decimal
+    function read(self, exclusive reader: core.Reader<M>): core.Decimal
         return reader:readdecimal(self.description.member)
     end
 end
@@ -220,21 +220,21 @@ end
 ---
 --- @param member the member the value sits at
 --- @return the adapter
-export function decimal<M is internal.value.Member>(member: M): internal.value.Adapter<internal.value.Decimal, M>
+export function decimal<M is core.Member>(member: M): core.Adapter<core.Decimal, M>
     return Decimal<M>(description = Description<M>(member = member, kind = "decimal"))
 end
 
-local record Atom<M is internal.value.Member> is internal.value.Adapter<internal.value.Atom, M>
+local record Atom<M is core.Member> is core.Adapter<core.Atom, M>
     @readonly description: Description<M>
-    function describe(self, direction: internal.value.Direction): internal.value.Description<M>
+    function describe(self, direction: core.Direction): core.Description<M>
         return self.description
     end
 
-    function write(self, borrows value: internal.value.Atom, exclusive writer: internal.value.Writer<M>): nil
+    function write(self, borrows value: core.Atom, exclusive writer: core.Writer<M>): nil
         writer:writeatom(self.description.member, value)
     end
 
-    function read(self, exclusive reader: internal.value.Reader<M>): internal.value.Atom
+    function read(self, exclusive reader: core.Reader<M>): core.Atom
         return reader:readatom(self.description.member)
     end
 end
@@ -243,23 +243,24 @@ end
 ---
 --- @param member the member the value sits at
 --- @return the adapter
-export function atom<M is internal.value.Member>(member: M): internal.value.Adapter<internal.value.Atom, M>
+export function atom<M is core.Member>(member: M): core.Adapter<core.Atom, M>
     return Atom<M>(description = Description<M>(member = member, kind = "atom"))
 end
 
-local record Integer<M is internal.value.Member> is internal.value.Adapter<internal.value.Integer, M>
+local record Integer<M is core.Member> is core.Adapter<core.Integer, M>
     @readonly description: Description<M>
     @readonly width: 8 | 16 | 32 | 64
     @readonly signed: boolean
-    function describe(self, direction: internal.value.Direction): internal.value.Description<M>
+    function describe(self, direction: core.Direction): core.Description<M>
         return self.description
     end
 
-    function write(self, borrows value: internal.value.Integer, exclusive writer: internal.value.Writer<M>): nil
+    function write(self, borrows value: core.Integer, exclusive writer: core.Writer<M>): nil
+        local numbers = require("nupp.serde.internal.numbers")
         writer:writeinteger(self.description.member, numbers.integer(value.decimal, self.width, self.signed))
     end
 
-    function read(self, exclusive reader: internal.value.Reader<M>): internal.value.Integer
+    function read(self, exclusive reader: core.Reader<M>): core.Integer
         return reader:readinteger(self.description.member, self.width, self.signed)
     end
 end
@@ -273,11 +274,11 @@ end
 --- @param width 8, 16, 32, or 64 bits
 --- @param signed whether the value may be negative
 --- @return the adapter
-export function integer<M is internal.value.Member>(
+export function integer<M is core.Member>(
     member: M,
     width: 8 | 16 | 32 | 64,
     signed: boolean
-): internal.value.Adapter<internal.value.Integer, M>
+): core.Adapter<core.Integer, M>
     return Integer<M>(
         description = Description<M>(member = member, kind = "integer", width = width, signed = signed),
         width = width,
@@ -285,18 +286,18 @@ export function integer<M is internal.value.Member>(
     )
 end
 
-local record Float<M is internal.value.Member> is internal.value.Adapter<number, M>
+local record Float<M is core.Member> is core.Adapter<number, M>
     @readonly description: Description<M>
     @readonly width: 32 | 64
-    function describe(self, direction: internal.value.Direction): internal.value.Description<M>
+    function describe(self, direction: core.Direction): core.Description<M>
         return self.description
     end
 
-    function write(self, borrows value: number, exclusive writer: internal.value.Writer<M>): nil
+    function write(self, borrows value: number, exclusive writer: core.Writer<M>): nil
         writer:writefloat(self.description.member, value * 1, self.width)
     end
 
-    function read(self, exclusive reader: internal.value.Reader<M>): number
+    function read(self, exclusive reader: core.Reader<M>): number
         return reader:readfloat(self.description.member, self.width)
     end
 end
@@ -309,22 +310,22 @@ end
 --- @param member the member the value sits at
 --- @param width 32 or 64 bits
 --- @return the adapter
-export function float<M is internal.value.Member>(member: M, width: 32 | 64): internal.value.Adapter<number, M>
+export function float<M is core.Member>(member: M, width: 32 | 64): core.Adapter<number, M>
     return Float<M>(description = Description<M>(member = member, kind = "float", width = width), width = width)
 end
 
-local record Document<D, M is internal.value.Member> is internal.value.Adapter<D, M>
+local record Document<D, M is core.Member> is core.Adapter<D, M>
     @readonly description: Description<M>
-    @readonly document: internal.value.DocumentAdapter<D>
-    function describe(self, direction: internal.value.Direction): internal.value.Description<M>
+    @readonly document: core.DocumentAdapter<D>
+    function describe(self, direction: core.Direction): core.Description<M>
         return self.description
     end
 
-    function write(self, borrows value: D, exclusive writer: internal.value.Writer<M>): nil
+    function write(self, borrows value: D, exclusive writer: core.Writer<M>): nil
         writer:writedocument(self.description.member, value, self.document)
     end
 
-    function read(self, exclusive reader: internal.value.Reader<M>): D
+    function read(self, exclusive reader: core.Reader<M>): D
         return reader:readdocument(self.description.member, self.document)
     end
 end
@@ -351,15 +352,12 @@ end
 --- @param member the member the value sits at
 --- @param adapter the document adapter that reads and writes the value
 --- @return the adapter
-export function document<D, M is internal.value.Member>(
-    member: M,
-    adapter: internal.value.DocumentAdapter<D>
-): internal.value.Adapter<D, M>
+export function document<D, M is core.Member>(member: M, adapter: core.DocumentAdapter<D>): core.Adapter<D, M>
     return Document<D, M>(description = Description<M>(member = member, kind = "document"), document = adapter)
 end
 
 -- Only these adapters return the native parser's scalar carrier unchanged.
-export function nativeScalar<T, M is internal.value.Member>(adapter: internal.value.Adapter<T, M>): string?
+export function nativeScalar<T, M is core.Member>(adapter: core.Adapter<T, M>): string?
     local identity = metatable.get(adapter)
     if identity == Text then
         return "string"

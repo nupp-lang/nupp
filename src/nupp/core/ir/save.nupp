@@ -1,18 +1,19 @@
-import nupp.core.ir.layout
-import nupp.core.ir.objects
-import nupp.core.ir.points
-import nupp.core.ir.saveframes
-import nupp.core.ir.scalars
-import nupp.core.ir.view
-import nupp.core.ir.writer
-import nupp.core.ir.saveformat
-import nupp.core.ir.graph
-import nupp.core.ir.module
-import nupp.core.ir
-
 --- Writes the tasks of a program that wait, and all they reach, as bytes that any
 --- machine with the same program can go on from. nupp.core.ir.saveformat describes
 --- them.
+
+local format = require("nupp.core.ir.saveformat")
+
+local graphs = require("nupp.core.ir.graph")
+local layout = require("nupp.core.ir.layout")
+local modules = require("nupp.core.ir.module")
+local objects = require("nupp.core.ir.objects")
+local points = require("nupp.core.ir.points")
+local saveframes = require("nupp.core.ir.saveframes")
+local scalars = require("nupp.core.ir.scalars")
+local tasks = require("nupp.core.ir.task")
+local view = require("nupp.core.ir.view")
+local writer = require("nupp.core.ir.writer")
 
 const put, putWord, text, typeOf = writer.put, writer.putWord, writer.text, writer.typeOf
 
@@ -24,8 +25,8 @@ local record Boxed
 end
 
 local record Saver
-    program: ir.task.Program
-    all: graph.Types
+    program: tasks.Program
+    all: graphs.Types
     names: writer.Writer
     functions: saveframes.Functions
 
@@ -95,19 +96,19 @@ words = function(s: Saver, out: Out, number: integer, value: any): nil
     local row = s.all.rows[number]
     if value == nil then
         refuse("a " .. row.kind .. " that has no value can't be saved")
-    elseif saveformat.isReference(s.all, number) then
+    elseif format.isReference(s.all, number) then
         if value is objects.Place then
             s.places[value] = number
         end
         putWord(out, reference(s, value))
     elseif row.kind == "optional" then
-        if saveformat.isReference(s.all, row.of[1]) then
+        if format.isReference(s.all, row.of[1]) then
             putWord(out, reference(s, value))
         elseif value is objects.Some then
             putWord(out, 1)
             words(s, out, row.of[1], value.value)
         else
-            for _ = 1, saveformat.width(s.all, number) do
+            for _ = 1, format.width(s.all, number) do
                 putWord(out, 0)
             end
         end
@@ -139,7 +140,7 @@ words = function(s: Saver, out: Out, number: integer, value: any): nil
 end
 
 -- The words of what a place that holds its values as `holds` has.
-local function held(s: Saver, out: Out, number: integer, holds: graph.Holding, value: any): nil
+local function held(s: Saver, out: Out, number: integer, holds: graphs.Holding, value: any): nil
     if holds ~= "weak" then
         words(s, out, number, value)
     else
@@ -224,17 +225,17 @@ end
 -- Writes object `value`: what makes it to `shells`, and what it holds to `bodies`.
 local function object(s: Saver, shells: Out, bodies: Out, value: any): nil
     if type(value) == "string" then
-        put(shells, saveformat.TEXT)
+        put(shells, format.TEXT)
         put(shells, text(s.names, value as string))
     elseif value is Boxed then
-        put(shells, saveformat.BOX)
+        put(shells, format.BOX)
         put(shells, typeOf(s.names, value.type))
         bodies[#bodies + 1] = value.bytes
     elseif value is objects.Code then
-        put(shells, saveformat.CODE)
+        put(shells, format.CODE)
         code(s, shells, value.name)
     elseif value is objects.Raised then
-        put(shells, saveformat.ERROR)
+        put(shells, format.ERROR)
         put(shells, text(s.names, value.place))
         putWord(bodies, reference(s, value.value))
         put(bodies, value.handled and 1 or 0)
@@ -246,7 +247,7 @@ local function object(s: Saver, shells: Out, bodies: Out, value: any): nil
         if value.owner == nil then
             refuse("a place in a struct that nothing holds can't be saved")
         end
-        put(shells, saveformat.PLACE)
+        put(shells, format.PLACE)
         put(shells, typeOf(s.names, s.places[value] as integer))
         putWord(bodies, reference(s, value.owner))
         put(bodies, #value.steps)
@@ -254,7 +255,7 @@ local function object(s: Saver, shells: Out, bodies: Out, value: any): nil
             putWord(bodies, step)
         end
     elseif value is objects.Object then
-        put(shells, saveformat.OBJECT)
+        put(shells, format.OBJECT)
         put(shells, typeOf(s.names, value.shape.type))
         objectBody(s, bodies, value)
     else
@@ -262,7 +263,7 @@ local function object(s: Saver, shells: Out, bodies: Out, value: any): nil
     end
 end
 
-local function frame(s: Saver, out: Out, f: ir.task.Frame, started: boolean): nil
+local function frame(s: Saver, out: Out, f: tasks.Frame, started: boolean): nil
     local g = f.graph
     if f.drops ~= nil or f.handles ~= nil then
         refuse(g.name .. " waits while an object ends or an error is handled")
@@ -276,7 +277,7 @@ local function frame(s: Saver, out: Out, f: ir.task.Frame, started: boolean): ni
         end
         put(out, point as integer)
         saveframes.waits(s.functions, saveframes.numberOf(s.functions, g.name), point as integer)
-        values = saveformat.saved(saveformat.pointOf(g, point as integer) as points.Point)
+        values = format.saved(format.pointOf(g, point as integer) as points.Point)
     else
         -- It has only what it was passed.
         put(out, 0)
@@ -295,7 +296,7 @@ end
 
 const WAITS: {[string]: boolean} = {yielded = true, waiting = true, paused = true, ready = true}
 
-local function task(s: Saver, out: Out, t: ir.task.Task): nil
+local function task(s: Saver, out: Out, t: tasks.Task): nil
     local first = t.frames[1]
     local started = t.status ~= "ready"
     if not WAITS[t.status] or not started and (#t.frames ~= 1 or first.at ~= 0) then
@@ -322,7 +323,7 @@ end
 --- module's variables and all of them reach. What a task yielded is the one's who took
 --- it.
 --- @raises string where something can't be saved
-export function save(p: ir.task.Program, waiting: {ir.task.Task}, beside: {any}): string
+export function save(p: tasks.Program, waiting: {tasks.Task}, beside: {any}): string
     local names = writer.new(p.types)
     local s = Saver(
         program = p,
@@ -341,10 +342,10 @@ export function save(p: ir.task.Program, waiting: {ir.task.Task}, beside: {any})
     local program: Out = {}
     put(program, text(s.names, p.module.name))
     local state: Out = {}
-    local variables = module.count(p.module, layout.VARIABLES)
+    local variables = modules.count(p.module, layout.VARIABLES)
     put(state, variables)
     for field = 1, variables do
-        local number = module.variable(p.module, field)
+        local number = modules.variable(p.module, field)
         local value = p.variables[field]
         put(state, value == nil and 0 or 1)
         if value ~= nil then
@@ -376,18 +377,10 @@ export function save(p: ir.task.Program, waiting: {ir.task.Task}, beside: {any})
     local types = writer.typeBytes(s.names)
 
     return writer.whole(
-        saveformat.MAGIC,
-        saveformat.MAJOR,
-        saveformat.MINOR,
-        {
-            saveformat.STRINGS,
-            saveformat.TYPES,
-            saveformat.PROGRAM,
-            saveformat.FUNCTIONS,
-            saveformat.SHELLS,
-            saveformat.BODIES,
-            saveformat.STATE
-        },
+        format.MAGIC,
+        format.MAJOR,
+        format.MINOR,
+        {format.STRINGS, format.TYPES, format.PROGRAM, format.FUNCTIONS, format.SHELLS, format.BODIES, format.STATE},
         {
             writer.stringBytes(s.names),
             types,

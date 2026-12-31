@@ -7,17 +7,17 @@ here is what it finds that by.
 The types of a saved frame are written by number, and their text is made from those of the
 program that reads it, so what a save says of a value is what its words are read as.
 ]]
-import nupp.core.ir.layout
-import nupp.core.ir.operations
-import nupp.core.ir.points
-import nupp.core.ir.reader
-import nupp.core.ir.schema
-import nupp.core.ir.view
-import nupp.core.ir.writer
-import nupp.core.ir
-import nupp.core.ir.graph
-import nupp.core.ir.module
-import nupp.core.ir.task
+local constants = require("nupp.core.ir.constant")
+local graphs = require("nupp.core.ir.graph")
+local layout = require("nupp.core.ir.layout")
+local modules = require("nupp.core.ir.module")
+local operations = require("nupp.core.ir.operations")
+local points = require("nupp.core.ir.points")
+local reader = require("nupp.core.ir.reader")
+local schema = require("nupp.core.ir.schema")
+local tasks = require("nupp.core.ir.task")
+local view = require("nupp.core.ir.view")
+local writer = require("nupp.core.ir.writer")
 
 const put, putWord = writer.put, writer.putWord
 const refuse, count, among = reader.refuse, reader.count, reader.among
@@ -35,7 +35,7 @@ end
 
 --- The functions a save names.
 export record Functions
-    program: task.Program
+    program: tasks.Program
     names: writer.Writer
     list: {Named}
     numbers: {[string]: integer}
@@ -63,20 +63,20 @@ export type Going = {
 const CAPTURE = operations.numberOf("capture")
 
 --- The revision of the function `name` of `p`, or "" for one of the host's.
-local function revision(p: task.Program, name: string): string
-    local id = module.functionNamed(p.module, name)
+local function revision(p: tasks.Program, name: string): string
+    local id = modules.functionNamed(p.module, name)
 
-    return id ~= nil and module.revision(p.module, id as integer) or ""
+    return id ~= nil and modules.revision(p.module, id as integer) or ""
 end
 
 -- What the function `name` of `p` takes and gives, or "" for one of the host's.
-local function signature(p: task.Program, name: string): string
-    local g = task.functionNamed(p, name)
+local function signature(p: tasks.Program, name: string): string
+    local g = tasks.functionNamed(p, name)
 
     return g ~= nil and schema.signatureText(g as view.View) or ""
 end
 
-export function new(p: task.Program, names: writer.Writer): Functions
+export function new(p: tasks.Program, names: writer.Writer): Functions
     return Functions(program = p, names = names, list = {}, numbers = {})
 end
 
@@ -129,7 +129,7 @@ local function putFrame(all: Functions, out: Out, g: view.View, point: points.Po
     put(out, #frame.constants)
     for _, constant in ipairs(frame.constants) do
         putName(all, out, constant.name)
-        local what, held = ir.constant.encode(constant.value, function(value: string): integer
+        local what, held = constants.encode(constant.value, function(value: string): integer
             return writer.text(all.names, value)
         end)
         put(out, what)
@@ -138,11 +138,11 @@ local function putFrame(all: Functions, out: Out, g: view.View, point: points.Po
 end
 
 -- The points of the function `name` of `p` and what a frame at each is.
-local function framesOf(p: task.Program, name: string): (view.View, {points.Point}, {schema.Frame})
-    local g = task.functionNamed(p, name) as view.View
-    local id = module.functionNamed(p.module, name) as integer
+local function framesOf(p: tasks.Program, name: string): (view.View, {points.Point}, {schema.Frame})
+    local g = tasks.functionNamed(p, name) as view.View
+    local id = modules.functionNamed(p.module, name) as integer
 
-    return g, points.of(g), schema.of(g, module.labels(p.module, id))
+    return g, points.of(g), schema.of(g, modules.labels(p.module, id))
 end
 
 --- The section of the functions, once all are named.
@@ -172,7 +172,7 @@ local function nameOf(r: Reader): schema.Name
     return {name = text(r), which = reader.number(r), among = reader.number(r)}
 end
 
-local function frameOf(r: Reader, p: task.Program, types: {integer}, name: string): Point
+local function frameOf(r: Reader, p: tasks.Program, types: {integer}, name: string): Point
     local known: {[string]: string} = {}
     local frame: schema.Frame = {
         calls = name,
@@ -222,7 +222,7 @@ local function frameOf(r: Reader, p: task.Program, types: {integer}, name: strin
         local what = among(r, layout.LABEL_NIL, layout.LABEL_STRING, "constant")
         frame.constants[index] = {
             name = called,
-            value = ir.constant.decode(what, word(r), function(number: integer): string
+            value = constants.decode(what, word(r), function(number: integer): string
                 if number < 1 or number > #r.strings then
                     refuse(r, "has a constant that is no string")
                 end
@@ -238,7 +238,7 @@ end
 --- Whether `g` reads what it captured, besides itself.
 local function captures(g: view.View): boolean
     for at = 0, g.operations - 1 do
-        if view.kindOf(g, at) == CAPTURE and (view.immediatesOf(g, at) as graph.Immediates).field ~= 0 then
+        if view.kindOf(g, at) == CAPTURE and (view.immediatesOf(g, at) as graphs.Immediates).field ~= 0 then
             return true
         end
     end
@@ -249,15 +249,15 @@ end
 --- Reads the section of the functions, whose types are `types` in `p`. It refuses a
 --- function that takes or gives something else now, and an edited one that reads
 --- captures: those are found by their order, which an edit can change.
-export function read(r: Reader, p: task.Program, types: {integer}): {Saved}
+export function read(r: Reader, p: tasks.Program, types: {integer}): {Saved}
     local out: {Saved} = {}
     for index = 1, count(r, 4) do
         local name = text(r)
         local edited = text(r) ~= revision(p, name)
         local takes = text(r)
         if edited then
-            local g = task.functionNamed(p, name)
-            if g == nil or module.functionNamed(p.module, name) == nil then
+            local g = tasks.functionNamed(p, name)
+            if g == nil or modules.functionNamed(p.module, name) == nil then
                 refuse(r, "calls " .. name .. ", which there isn't")
             elseif takes ~= signature(p, name) then
                 refuse(r, "calls " .. name .. ", which takes or gives something else now")
@@ -277,7 +277,7 @@ export function read(r: Reader, p: task.Program, types: {integer}): {Saved}
 end
 
 --- How the frame `old` goes on in the function `name` of `p` as it is now.
-export function going(r: Reader, p: task.Program, name: string, old: Point): Going
+export function going(r: Reader, p: tasks.Program, name: string, old: Point): Going
     local _, listed, frames = framesOf(p, name)
     local why = "waits at a point of " .. name .. " that isn't there now"
     for index, frame in ipairs(frames) do

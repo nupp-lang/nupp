@@ -8,7 +8,9 @@ signature and type-id tables (nupp.runtime.core.guestcatalog's `DescriptorV5`).
 A function's pool names its types by their declarations, not by ids, so a
 function means the same in every program; the block numbers them.
 ]]
-import nupp.core.bytecode
+
+local layouts = require("nupp.core.bytecode.layout")
+local pools = require("nupp.core.bytecode.pool")
 
 --- A type a pool entry names: the module digest and the symbol of a record's
 --- identity.
@@ -34,7 +36,7 @@ export type Entry = {
 export type Sections = {
     pool: {Entry},
     claims: string?,
-    layout: bytecode.layout.Layout
+    layout: layouts.Layout
 }
 
 --- A string a word of a block names: the word's position and its text.
@@ -127,7 +129,7 @@ end
 --- `integers` integer and `floats` float slots. A value slot is a tagged value
 --- of any kind, as today's instructions share them, and no safepoint's live
 --- slots are known, so it lists none.
-export function layout(values: integer, integers: integer, floats: integer): bytecode.layout.Layout
+export function layout(values: integer, integers: integer, floats: integer): layouts.Layout
     local kinds: {string} = {}
     for slot = 1, values + integers + floats do
         kinds[slot] = slot <= values and "box" or "raw"
@@ -150,7 +152,7 @@ end
 
 -- The code of pool entry kind `kind`.
 local function poolCode(kind: string): integer
-    for code, name in ipairs(bytecode.pool.KINDS) do
+    for code, name in ipairs(pools.KINDS) do
         if name == kind then
             return code
         end
@@ -270,7 +272,7 @@ export function block(functions: {any}): Block?
             words[row + 3] = #words * WORD_BYTES
             out.offsets[#out.offsets + 1] = row + 3
             local packed: {integer} = {}
-            bytecode.layout.encode(held.layout, packed)
+            layouts.encode(held.layout, packed)
             for _, word in ipairs(packed) do
                 words[#words + 1] = word
             end

@@ -1,12 +1,11 @@
 -- Versioned, target-independent semantic type descriptors for comptime and derive.
-import nupp.compiler.hash
-import nupp.compiler.stable
-import nupp.compiler.types.members
-import nupp.compiler.types.relations
-import nupp.compiler.syntax.cst
-import nupp.compiler
-import nupp.compiler.bundled
-import nupp.compiler.fs
+
+local hash = require("nupp.compiler.hash")
+local stable = require("nupp.compiler.stable")
+local members = require("nupp.compiler.types.members")
+local T = require("nupp.compiler.types")
+local relations = require("nupp.compiler.types.relations")
+local cst = require("nupp.compiler.syntax.cst")
 
 local compilerPrefix: string? = nil
 
@@ -22,8 +21,8 @@ export function portableKey(key: string?): string?
         return nil
     end
     if compilerPrefix == nil then
-        local root = bundled.compilerRoot()
-        compilerPrefix = root and (fs.normalize(root) .. "/") or ""
+        local root = require("nupp.compiler.bundled").compilerRoot()
+        compilerPrefix = root and (require("nupp.compiler.fs").normalize(root) .. "/") or ""
     end
     local prefix = compilerPrefix as string
     if prefix ~= "" and (key as string):sub(1, #prefix) == prefix then
@@ -81,12 +80,12 @@ end
 
 --- Whether a stored field may be left out of a construction: nil fits its type.
 local function admitsNil(t: any): boolean
-    if t == compiler.types.nil_ or t == compiler.types.any or t == compiler.types.unknown then
+    if t == T.nil_ or t == T.any or t == T.unknown then
         return true
     end
     if t.tag == "union" then
         for _, member in ipairs(t.members or {}) do
-            if member == compiler.types.nil_ then
+            if member == T.nil_ then
                 return true
             end
         end
@@ -525,7 +524,7 @@ export function describe(root: any, qualifiedName: string?, includeSources: bool
         for ordinal, name in ipairs(root.fieldOrder or {}) do
             local fieldType = root.byname and root.byname[name] or nil
             local definition = root.fieldDefs and root.fieldDefs[name] or nil
-            local ctype = fieldType and compiler.types.cName(fieldType) or nil
+            local ctype = fieldType and T.cName(fieldType) or nil
             local eligible = ctype ~= nil and not (definition and definition.bitWidth)
             if not eligible and descriptor.soa.eligible then
                 descriptor.soa.eligible = false

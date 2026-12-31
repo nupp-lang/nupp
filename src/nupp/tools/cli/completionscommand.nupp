@@ -1,6 +1,6 @@
 -- `nupp completions`: print shell completion generated from the CLI schema.
-import io.cli
-import nupp.tools
+
+local cliModule = require("io.cli")
 
 --- Print a shell completion script.
 ---
@@ -10,14 +10,14 @@ import nupp.tools
 ---     nupp completions zsh
 ---     nupp completions fish
 @cli("completions")
-@derive(cli.command)
+@derive(cliModule.command)
 local record Completions
     --- Shell whose completion script to print.
     @cli(positional = "SHELL")
     shell: "bash" | "zsh" | "fish"
 
     function run(self): integer
-        local compilerCLI = tools.cli as {completion: function(string): string}
+        local compilerCLI = require("nupp.tools.cli") as {completion: function(string): string}
         io.write(compilerCLI.completion(self.shell))
         return 0
     end

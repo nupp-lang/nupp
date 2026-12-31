@@ -13,13 +13,9 @@ Reading and digesting a whole compiler tree costs about five milliseconds
 and no need for one. A shortcut would only be able to make this cheaper by
 making it wrong.
 ]]
-import nupp.compiler.hash
-import nupp.compiler.fs
-import nupp.compiler.syntax.lexer
-import nupp.compiler.project
-import nupp.compiler.bundledlist
-import nupp.compiler
-import nupp.compiler.project.carried
+
+local hash = require("nupp.compiler.hash")
+local fs = require("nupp.compiler.fs")
 
 local join = fs.join
 local dirname = fs.dirname
@@ -461,6 +457,7 @@ end
 --- these markers in a const string so they survive generation; ordinary comments
 --- are removed before this graph reads the compiled Lua.
 local function requiredBy(text: string, path: string): {string}, boolean, {string}
+    local lexer = require("nupp.compiler.syntax.lexer")
     -- This generated startup guard initializes a service; it is not an import
     -- from the compiler subsystem being fingerprinted. Authored imports remain.
     local guard = "if not package.loaded[\"debug.log\"] then require(\"debug.log\") end;"
@@ -763,10 +760,9 @@ local function moduleGraph(cacheDir: string?, digest: function(string): string, 
         if not readOnly then
             graphStoredIn[cacheDir] = true
         end
-        store = project.store.openValue(
-            join(cacheDir, "modulegraph.buf"),
-            GRAPH_STAMP .. "\0" .. privateGraphFingerprint(digest)
-        )
+        store = require(
+            "nupp.compiler.project.store"
+        ).openValue(join(cacheDir, "modulegraph.buf"), GRAPH_STAMP .. "\0" .. privateGraphFingerprint(digest))
         local stored = store.value
         if validGraph(stored) and currentGraph(stored as ModuleGraph, root, digest) then
             graphMemo = stored as ModuleGraph
@@ -928,10 +924,10 @@ export function declarationFingerprint(
         return declarationMemo as string
     end
     local digest = contentDigest or hash.digest
-    local list = listDeclarations or bundledlist.list
-    local read = readDeclaration or compiler.bundled.source
+    local list = listDeclarations or require("nupp.compiler.bundledlist").list
+    local read = readDeclaration or require("nupp.compiler.bundled").source
     local checked: {[string]: boolean} = {}
-    for _, file in ipairs(carried.files()) do
+    for _, file in ipairs(require("nupp.compiler.project.carried").files()) do
         checked[file] = true
     end
     local parts = {}
@@ -969,8 +965,8 @@ export function preludeFingerprint(
     listDeclarations: (function(string): {string})?,
     readDeclaration: (function(string): string?)?
 ): string
-    local list = listDeclarations or bundledlist.list
-    local read = readDeclaration or compiler.bundled.source
+    local list = listDeclarations or require("nupp.compiler.bundledlist").list
+    local read = readDeclaration or require("nupp.compiler.bundled").source
     local parts: {string} = {}
     for _, relative in ipairs(list("/prelude")) do
         if relative:match("^/prelude/.*%.nupp$") then
@@ -981,7 +977,7 @@ export function preludeFingerprint(
     for _, relative in ipairs(list("")) do
         present[relative] = true
     end
-    for _, file in ipairs(carried.files()) do
+    for _, file in ipairs(require("nupp.compiler.project.carried").files()) do
         local other = file:match("/init%.nupp$") and file:gsub("/init%.nupp$", ".nupp")
             or file:gsub("%.nupp$", "/init.nupp")
         parts[#parts + 1] = file .. "\0" .. (present[file] and "here" or present[other] and "moved" or "missing")

@@ -1,15 +1,15 @@
-import nupp.serde.internal.numbers
-import nupp.serde.internal
-import nupp.serde.internal.aggregate
-import nupp.serde.internal.document
-import nupp.serde.internal.json.values
+local core = require("nupp.serde.internal.value")
+local aggregates = require("nupp.serde.internal.aggregate")
+local documents = require("nupp.serde.internal.document")
+local numbers = require("nupp.serde.internal.numbers")
+local json = require("nupp.serde.internal.json.values")
 
 export type Value = {unknown}
 local record Budget
     nodes: integer = 0
 end
 local record Frame
-    @readonly kind: internal.value.Kind
+    @readonly kind: core.Kind
     @readonly value: Value
     @readonly names: {[string]: boolean} = {}
     count: integer = 0
@@ -18,12 +18,12 @@ local record Frame
     key: Value?
 end
 local fromContents: function<D>(
-    adapter: internal.value.DocumentAdapter<D>,
+    adapter: core.DocumentAdapter<D>,
     borrows value: D,
     depth: integer,
     budget: Budget
 ): Value
-local record Output<M is internal.value.Member> is aggregate.Writer<M>
+local record Output<M is core.Member> is aggregates.Writer<M>
     @readonly frames: {Frame} = {}
     @readonly depth: integer
     @readonly budget: Budget
@@ -90,16 +90,16 @@ local record Output<M is internal.value.Member> is aggregate.Writer<M>
     end
 
     function writenumbertoken(exclusive self, member: M, value: string): nil
-        values.numbertoken(value)
+        json.numbertoken(value)
         self:put(member, {"numberToken", value})
     end
 
     function writebiginteger(exclusive self, member: M, value: string): nil
-        document.biginteger(value)
+        documents.biginteger(value)
         self:put(member, {"bigInteger", value})
     end
 
-    function writeinteger(exclusive self, member: M, borrows value: internal.value.Integer): nil
+    function writeinteger(exclusive self, member: M, borrows value: core.Integer): nil
         numbers.integer(value.decimal, value.width, value.signed)
         self:put(member, {"integer", value.decimal, value.width, value.signed})
     end
@@ -108,38 +108,33 @@ local record Output<M is internal.value.Member> is aggregate.Writer<M>
         self:put(member, {"float", numbers.float(value, width, true), width})
     end
 
-    function writedecimal(exclusive self, member: M, borrows value: internal.value.Decimal): nil
-        document.biginteger(value.coefficient)
+    function writedecimal(exclusive self, member: M, borrows value: core.Decimal): nil
+        documents.biginteger(value.coefficient)
         assert(value.exponent % 1 == 0 and math.abs(value.exponent) <= 9007199254740991, "invalid decimal exponent")
         self:put(member, {"decimal", value.coefficient, value.exponent})
     end
 
-    function writetimestamp(exclusive self, member: M, borrows value: internal.value.Timestamp): nil
+    function writetimestamp(exclusive self, member: M, borrows value: core.Timestamp): nil
         numbers.integer(value.seconds, 64, true)
         assert(value.nanos % 1 == 0 and value.nanos >= 0 and value.nanos < 1000000000, "invalid timestamp nanos")
         self:put(member, {"timestamp", value.seconds, value.nanos})
     end
 
-    function writeatom<A is internal.value.Atom>(exclusive self, member: M, borrows value: A): nil
+    function writeatom<A is core.Atom>(exclusive self, member: M, borrows value: A): nil
         error("native persistence refuses atoms without an explicit adapter", 2)
     end
 
-    function writedocument<D>(
-        exclusive self,
-        member: M,
-        borrows value: D,
-        adapter: internal.value.DocumentAdapter<D>
-    ): nil
+    function writedocument<D>(exclusive self, member: M, borrows value: D, adapter: core.DocumentAdapter<D>): nil
         self:put(member, {"document", fromContents(adapter, value, self.depth + #self.frames + 1, self.budget)})
     end
 
     function aggregate<S>(
         exclusive self,
         member: M,
-        kind: internal.value.Kind,
+        kind: core.Kind,
         size: integer?,
         borrows source: S,
-        emit: internal.value.Members<M, S>
+        emit: core.Members<M, S>
     ): nil
         self:live()
         assert(self.depth + #self.frames < 128, "native persistence nesting limit exceeded")
@@ -154,9 +149,9 @@ local record Output<M is internal.value.Member> is aggregate.Writer<M>
     function writeentry<K, V>(
         exclusive self,
         borrows key: K,
-        keyemit: internal.value.Members<M, K>,
+        keyemit: core.Members<M, K>,
         borrows value: V,
-        valueemit: internal.value.Members<M, V>
+        valueemit: core.Members<M, V>
     ): nil
         self:live()
         local frame = assert(self.frames[#self.frames], "entry outside map")
@@ -171,17 +166,17 @@ local record Output<M is internal.value.Member> is aggregate.Writer<M>
         frame.inEntry = false
     end
 
-    function writeunknown<F is internal.value.WireField, D>(
+    function writeunknown<F is core.WireField, D>(
         exclusive self,
         field: F,
         borrows value: D,
-        adapter: internal.value.DocumentAdapter<D>
+        adapter: core.DocumentAdapter<D>
     ): nil
         self:live()
-        assert(field is document.Name, "wire field needs an explicit logical identity mapping")
+        assert(field is documents.Name, "wire field needs an explicit logical identity mapping")
         local frame = assert(self.frames[#self.frames], "unknown field outside structure")
         assert(frame.kind == "structure" or frame.kind == "union", "unknown field outside structure")
-        local name = (field as document.Name).name
+        local name = (field as documents.Name).name
         assert(not frame.names[name], "unknown field collides with a logical member")
         frame.names[name] = true
         frame.value[#frame.value + 1] = name
@@ -189,16 +184,16 @@ local record Output<M is internal.value.Member> is aggregate.Writer<M>
         frame.count += 1
     end
 end
-Output.writestruct = aggregate.Writer.writestruct
-Output.writeunion = aggregate.Writer.writeunion
-Output.writelist = aggregate.Writer.writelist
-Output.writetuple = aggregate.Writer.writetuple
-Output.writemap = aggregate.Writer.writemap
+Output.writestruct = aggregates.Writer.writestruct
+Output.writeunion = aggregates.Writer.writeunion
+Output.writelist = aggregates.Writer.writelist
+Output.writetuple = aggregates.Writer.writetuple
+Output.writemap = aggregates.Writer.writemap
 
-local record Capture<T> is internal.value.Consumer<T, T, Value>
+local record Capture<T> is core.Consumer<T, T, Value>
     @readonly depth: integer
     @readonly budget: Budget
-    function apply<M is internal.value.Member>(self, adapter: internal.value.Adapter<T, M>, borrows value: T): Value
+    function apply<M is core.Member>(self, adapter: core.Adapter<T, M>, borrows value: T): Value
         local writer = Output<M>(depth = self.depth, budget = self.budget)
         adapter:write(value, writer)
         assert(#writer.frames == 0, "unfinished native aggregate")
@@ -207,15 +202,10 @@ local record Capture<T> is internal.value.Consumer<T, T, Value>
         return result
     end
 end
-fromContents = function<D>(
-    adapter: internal.value.DocumentAdapter<D>,
-    borrows value: D,
-    depth: integer,
-    budget: Budget
-): Value
+fromContents = function<D>(adapter: core.DocumentAdapter<D>, borrows value: D, depth: integer, budget: Budget): Value
     assert(depth <= 128, "native persistence nesting limit exceeded")
     return adapter:contents():accept(Capture<D>(depth = depth, budget = budget), value)
 end
-export function value<T>(binding: internal.value.Binding<T>, borrows value: T): Value
+export function value<T>(binding: core.Binding<T>, borrows value: T): Value
     return binding:accept(Capture<T>(depth = 0, budget = Budget()), value)
 end

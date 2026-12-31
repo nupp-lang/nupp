@@ -1,17 +1,16 @@
 @!internal
-import nupp.array.internal
-import bytes.internal.allocatorcontract
-import bytes.internal.allocatorstorage
-import nupp.runtime
-import nupp.mem.span
-import nupp.mem.span.{Span, Writable, WriteSpan}
 
+local {type Span, type Writable, type WriteSpan} = require("nupp.mem.span")
+local {type Layout as ColumnLayout} = require("nupp.array.internal.layout")
+local layoutFacts = require("nupp.array.internal.layout")
+local contract = require("bytes.internal.allocatorcontract")
+local blockStorage = require("bytes.internal.allocatorstorage")
 const _STORAGE_REQUIRES = "@requires-dynamically nupp.array.internal.storage"
 local nativeStorage: any = nil
 
 local function storage(): any
     if nativeStorage == nil then
-        nativeStorage = internal.storage
+        nativeStorage = require("nupp.array.internal.storage")
     end
     return nativeStorage
 end
@@ -20,7 +19,7 @@ local spanModule: any = nil
 
 local function views(): any
     if spanModule == nil then
-        spanModule = span
+        spanModule = require("nupp.mem.span")
     end
     return spanModule
 end
@@ -87,7 +86,7 @@ end
 local record ArrayImpl<T, const Kind: string> is Array<T, Kind>
     @private pointer: T[?]
     @private @readonly element: any
-    @private @readonly descriptor: internal.layout.Layout?
+    @private @readonly descriptor: ColumnLayout?
     @private columns: {any}
     @private allocation: any
     @private @readonly dispose: any
@@ -104,14 +103,14 @@ local record ArrayImpl<T, const Kind: string> is Array<T, Kind>
             local create: function(
                 borrows anchor: any,
                 element: any,
-                descriptor: internal.layout.Layout,
+                descriptor: ColumnLayout,
                 columns: {any},
                 count: integer
             ): Span<T, "columnar"> borrows (anchor) = views().__columnRead as any
             return create(
                 self,
                 self.element,
-                self.descriptor as internal.layout.Layout,
+                self.descriptor as ColumnLayout,
                 self.columns,
                 self.count
             ) as Span<T, Kind>
@@ -133,14 +132,14 @@ local record ArrayImpl<T, const Kind: string> is Array<T, Kind>
             local create: function(
                 borrows anchor: any,
                 element: any,
-                descriptor: internal.layout.Layout,
+                descriptor: ColumnLayout,
                 columns: {any},
                 count: integer
             ): Writable<T, "columnar"> borrows (anchor) = views().__columnWrite as any
             return create(
                 self,
                 self.element,
-                self.descriptor as internal.layout.Layout,
+                self.descriptor as ColumnLayout,
                 self.columns,
                 self.count
             ) as WriteSpan<T, Kind>
@@ -156,10 +155,11 @@ local record ArrayImpl<T, const Kind: string> is Array<T, Kind>
 end
 
 export function newarray<T>(takes witness: T, count: integer): Array<T>
+    local physical = require("nupp.runtime.storage")
     local raw = @unsafe own.release(witness)
-    local element = runtime.storage.descriptor(raw)
+    local element = physical.descriptor(raw)
     return ArrayImpl(
-        pointer = runtime.storage.allocateArray(element, count) as T[?],
+        pointer = physical.allocateArray(element, count) as T[?],
         element = nil,
         descriptor = nil,
         columns = {},
@@ -173,8 +173,9 @@ export function newarray<T>(takes witness: T, count: integer): Array<T>
 end
 
 export function scalar<T>(borrows witness: Scalar<T>, count: integer): Array<T>
+    local physical = require("nupp.runtime.storage")
     return ArrayImpl(
-        pointer = runtime.storage.allocateArray(runtime.storage.scalar(witness.physical), count) as T[?],
+        pointer = physical.allocateArray(physical.scalar(witness.physical), count) as T[?],
         element = nil,
         descriptor = nil,
         columns = {},
@@ -221,7 +222,7 @@ local function allocPacked<T>(
     element: ctype<T>,
     count: integer,
     layout: string?,
-    allocator: allocatorcontract.Allocator?
+    allocator: contract.Allocator?
 ): affine(Array<T>, destroyarray)
     if layout ~= nil and layout ~= "packed" then
         error("nupp: columnar allocation requires compiler lowering", 2)
@@ -230,8 +231,8 @@ local function allocPacked<T>(
     if allocator ~= nil then
         local extent, alignment = provider.packedExtent(element, count)
         local block = allocator:allocate(extent, alignment)
-        local pointer = provider.packedPointer(element, allocatorstorage.pointer(block, extent, alignment))
-        local array = packedArray(element, count, pointer, nil, allocatorstorage.dispose)
+        local pointer = provider.packedPointer(element, blockStorage.pointer(block, extent, alignment))
+        local array = packedArray(element, count, pointer, nil, blockStorage.dispose)
         array.allocation = @unsafe own.release(block)
         return array as Array<T>
     end
@@ -244,20 +245,20 @@ export const alloc: function<T>(
     element: ctype<T>,
     count: integer,
     layout: "packed"?,
-    allocator: allocatorcontract.Allocator?
+    allocator: contract.Allocator?
 ): affine(Array<T>, destroyarray)
     & function<T>(
         element: ctype<T>,
         count: integer,
         layout: "columnar",
-        allocator: allocatorcontract.Allocator?
+        allocator: contract.Allocator?
     ): affine(Array<T, "columnar">, destroyarray) = allocPacked as any
 
 --- Compiler lowering target for the columnar layout option.
 local function columnarArray<T>(
     element: ctype<T>,
     count: integer,
-    descriptor: internal.layout.Layout,
+    descriptor: ColumnLayout,
     columns: {any},
     allocation: any,
     dispose: any
@@ -280,16 +281,16 @@ export function _allocateColumns<T>(
     element: ctype<T>,
     count: integer,
     rawLayout: table,
-    allocator: allocatorcontract.Allocator?
+    allocator: contract.Allocator?
 ): affine(Array<T, "columnar">, destroyarray)
-    local descriptor = internal.layout._layout(rawLayout)
+    local descriptor = layoutFacts._layout(rawLayout)
     local provider = storage()
     if allocator ~= nil then
         local instance = descriptor:forcount(count)
         local block = allocator:allocate(instance.bytesize, descriptor.alignment)
-        local pointer = allocatorstorage.pointer(block, instance.bytesize, descriptor.alignment)
+        local pointer = blockStorage.pointer(block, instance.bytesize, descriptor.alignment)
         local columns = provider.columnPointers(element, instance, pointer) as {any}
-        local array = columnarArray(element, count, descriptor, columns, nil, allocatorstorage.dispose)
+        local array = columnarArray(element, count, descriptor, columns, nil, blockStorage.dispose)
         array.allocation = @unsafe own.release(block)
         return array as Array<T, "columnar">
     end
@@ -305,11 +306,11 @@ export function _allocateColumns<T>(
     ) as Array<T, "columnar">
 end
 
-export function layoutof<T>(element: ctype<T>): internal.layout.Layout
+export function layoutof<T>(element: ctype<T>): ColumnLayout
     error("nupp: Array.layoutof requires compiler lowering", 2)
 end
 
-export const _layout = internal.layout._layout
+export const _layout = layoutFacts._layout
 export const __arrayMetatable: any = ArrayImpl
 
 -- Private worker hooks initialize the native pointer vocabulary only on demand.

@@ -14,10 +14,10 @@ The recursion discipline follows from the keying: a structural type cannot be
 recursive, and recursion must pass through a nominal declaration, so building a
 key bottom-up never cycles.
 ]]
-import nupp.compiler.numbertext
-import nupp.compiler.types.revisions
-import nupp.internal
-import nupp.compiler.targetlayout
+
+local numbertext = require("nupp.compiler.numbertext")
+local metatables = require("nupp.internal.metatable")
+local revisions = require("nupp.compiler.types.revisions")
 
 -- These constructors refer to one another before their definitions.
 local constructors = {}
@@ -1125,7 +1125,7 @@ local arena: {[string]: Type} = {}
 local packArena: {[string]: Pack} = {}
 local packVarArena: {[string]: PackVar} = {}
 local capabilityArena: {[string]: Capability} = {}
-local capabilityIdentity = internal.metatable.weak("k")
+local capabilityIdentity = metatables.weak("k")
 local nextCapabilityIdentity: integer = 0
 local identityNamespace = ""
 local constArena: {[string]: ConstTerm} = {}
@@ -2054,7 +2054,7 @@ end
 --- and over. What a union of two is depends only on their identities, ids and names,
 --- none of which change once a type exists, and on the arena, so the same two give the
 --- same union for as long as something holds it.
-local unionPairs: {[Type]: {[Type]: Type}} = internal.metatable.weak("k") as {[Type]: {[Type]: Type}}
+local unionPairs: {[Type]: {[Type]: Type}} = metatables.weak("k") as {[Type]: {[Type]: Type}}
 
 function constructors.union(members: {Type}): Type
     if #members ~= 2 then
@@ -2076,7 +2076,7 @@ function constructors.union(members: {Type}): Type
     if not known then
         -- A union leads to its members, and can be one, so it is weak here too. What
         -- holds it is the arena.
-        known = internal.metatable.weak("kv") as {[Type]: Type}
+        known = metatables.weak("kv") as {[Type]: Type}
         unionPairs[first] = known
     end
     known[second] = made
@@ -4994,11 +4994,12 @@ export function cName(t: Type): string?
         -- A stored `Fixed<N>` vector is its element's C array, aligned as the
         -- target layout model lays it out, which is more than the array's own
         -- alignment and what makes the spelling measure the field it names.
-        local element, lanes = targetlayout.storageVector(t)
+        local targetLayout = require("nupp.compiler.targetlayout")
+        local element, lanes = targetLayout.storageVector(t)
         if element ~= nil and C_NAME[element as string] ~= nil then
-            local bytes = targetlayout.VECTOR_ELEMENT_BYTES[element as string] as integer
+            local bytes = targetLayout.VECTOR_ELEMENT_BYTES[element as string] as integer
             local count = lanes as integer
-            local alignment = targetlayout.luaVectorAlignment(bytes, count)
+            local alignment = targetLayout.luaVectorAlignment(bytes, count)
 
             return ("__attribute__((aligned(%d))) %s[%d]"):format(alignment, C_NAME[element as string], count)
         end

@@ -2,12 +2,13 @@
 The backends this build includes. Code that generates machine code finds a
 processor's record here.
 ]]
-import nupp.compiler.backend.arm64
-import nupp.compiler.backend.x64
-import nupp.compiler.backend.backend.{Backend}
+
+const {type Backend} = require("nupp.compiler.backend.backend")
+const arm64 = require("nupp.compiler.backend.arm64.backend")
+const x64 = require("nupp.compiler.backend.x64.backend")
 
 --- Every backend, in the order tests visit them.
-export const backends: {Backend} = {arm64.backend.backend, x64.backend.backend}
+export const backends: {Backend} = {arm64.backend, x64.backend}
 
 --- The backend of the processor `name`, or nil when the build has none.
 export function find(name: string): Backend?

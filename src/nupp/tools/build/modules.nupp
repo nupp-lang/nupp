@@ -7,46 +7,46 @@ that is not already current, and copies the resources the target declared. What
 own text, the interfaces it imported, the compiler that would compile it -- so a
 change anywhere in that set rebuilds it and a change anywhere else does not.
 ]]
-import nupp.tools.build.requires
-import nupp.compiler.project.incremental
-import nupp.compiler.syntax.lexer
-import nupp.compiler.lints
-import nupp.compiler.fs
-import nupp.tools.build.cache
-import nupp.compiler.project.fingerprint
-import nupp.tools.build.deps
-import nupp.tools.build.progress
-import nupp.compiler.constspecialize
-import nupp.compiler.native
-import nupp.tools.build.workspaceinterfaces
-import nupp.compiler.analysis
-import nupp.compiler.ownershipcycles
-import nupp.tools.build.cyclereport
-import nupp.compiler.stable
-import nupp.compiler.project.interfacehash
-import nupp.tools.build.sources
-import nupp.tools.build.parallelcheck
-import nupp.compiler.bundled
-import nupp.compiler
-import nupp.runtime.standardos
-import nupp.tools.build.manifest
-import nupp.compiler.project.env
-import nupp.compiler.comptime.materialize.observe
-import nupp.compiler.standardsurface
-import nupp.compiler.queries.modules
-import nupp.compiler.gpu.kernels
-import nupp.compiler.project.incremental.{Inc, Observer}
-import nupp.tools.build.manifest.{Config, Resource}
-import nupp.tools.build.cache.{DependencyRecord, State}
-import nupp.tools.build.progress.{Reporter}
-import nupp.tools.build.checkstate.{CheckState}
 
+local diagnosticMod = require("nupp.compiler.diagnostic")
 const assert2 = require("assert")
+
+local fileops = require("nupp.runtime.standardos")
+const {type Target as Target2} = require("nupp.tools.build.manifest")
+const {type Inc, type Observer} = require("nupp.compiler.project.incremental")
+const {type Resource} = require("nupp.tools.build.manifest")
+const {type DependencyRecord} = require("nupp.tools.build.cache")
+const {type Reporter} = require("nupp.tools.build.progress")
+const {type CheckState} = require("nupp.tools.build.checkstate")
+
+local envMod = require("nupp.compiler.project.env")
+local requires = require("nupp.tools.build.requires")
+local incremental = require("nupp.compiler.project.incremental")
+local diagnosticsMod = require("nupp.compiler.diagnostics")
+local lexer = require("nupp.compiler.syntax.lexer")
+local lints = require("nupp.compiler.lints")
+local fs = require("nupp.compiler.fs")
+local cache = require("nupp.tools.build.cache")
+local fingerprint = require("nupp.compiler.project.fingerprint")
+local deps = require("nupp.tools.build.deps")
+local materializeObserve = require("nupp.compiler.comptime.materialize.observe")
+local progress = require("nupp.tools.build.progress")
+local constspecialize = require("nupp.compiler.constspecialize")
+local native = require("nupp.compiler.native")
+local moduleTargets = require("nupp.compiler.standardsurface")
+local workspaceinterfaces = require("nupp.tools.build.workspaceinterfaces")
+local modulequeries = require("nupp.compiler.queries.modules")
+local analysis = require("nupp.compiler.analysis")
+local ownershipcycles = require("nupp.compiler.ownershipcycles")
+local cyclereport = require("nupp.tools.build.cyclereport")
 
 local normalize, join = fs.normalize, fs.join
 local readFile, writeFile = fs.readFile, fs.writeFile
+local stable = require("nupp.compiler.stable")
+local interfacehash = require("nupp.compiler.project.interfacehash")
 local hashFile, jsonArray = fingerprint.hashFile, cache.jsonArray
-local isFatal, printErrors = compiler.diagnostics.isFatal, compiler.diagnostics.report
+local sources = require("nupp.tools.build.sources")
+local isFatal, printErrors = diagnosticsMod.isFatal, diagnosticsMod.report
 
 -- What a module's readers depend on. Asked here by the build's module records
 -- and the hot session, and by the incremental query graph, which cannot
@@ -71,8 +71,8 @@ export function linkPackagedRuntime(name: string, context: RuntimeSourceLink): n
     if not context.selfContained
         or (
             existing ~= nil
-            and not env.isDependencyTypePath(context.inc.env, existing)
-            and not env.isRuntimeSourcePath(context.inc.env, existing)
+            and not envMod.isDependencyTypePath(context.inc.env, existing)
+            and not envMod.isRuntimeSourcePath(context.inc.env, existing)
             and not context.checked[name]
         )
     then
@@ -109,7 +109,9 @@ end
 
 -- Named by module path rather than required: what these say is wanted at compile time
 -- and nothing of them is at run time.
-local type Target = manifest.Target
+const {type Config} = require("nupp.tools.build.manifest")
+local type Target = Target2
+const {type State} = require("nupp.tools.build.cache")
 
 --- What a build did, for a caller that would otherwise only be able to observe that
 --- something got faster.
@@ -249,7 +251,7 @@ local function treeFacts(target: Target, path: string, checked: any): TreeFacts
             end
         end
         if root then
-            shaders, problems = kernels.checked(root, path)
+            shaders, problems = require("nupp.compiler.gpu.kernels").checked(root, path)
         end
     end
 
@@ -259,7 +261,7 @@ local function treeFacts(target: Target, path: string, checked: any): TreeFacts
     end
 
     return {
-        materializations = observe.collect(checked.result and checked.result.root, path),
+        materializations = materializeObserve.collect(checked.result and checked.result.root, path),
         shaders = shaders,
         shaderProblems = problems,
         ownership = ownership,
@@ -366,9 +368,10 @@ local function openSession(root: string, outDir: string, config: Config, target:
     local stageBundled: function(string, boolean?): string?
     stageBundled = function(name: string, replaceTypeOnly: boolean?): string?
         local existing = inc.modulePath(name)
-        if existing ~= nil and not (replaceTypeOnly and env.isDependencyTypePath(inc.env, existing)) then
+        if existing ~= nil and not (replaceTypeOnly and envMod.isDependencyTypePath(inc.env, existing)) then
             return existing
         end
+        local carried = require("nupp.compiler.bundled")
         local source: string? = nil
         local resource = ""
         -- `.lua` last and included at all because a checked provider may be the layer
@@ -377,7 +380,7 @@ local function openSession(root: string, outDir: string, config: Config, target:
         -- path: linked like any dependency, carried into the artifact like any module.
         for _, suffix in ipairs({".nupp", "/init.nupp", ".lua"}) do
             resource = "/" .. name:gsub("%.", "/") .. suffix
-            source = bundled.source(resource)
+            source = carried.source(resource)
             if source ~= nil then
                 break
             end
@@ -387,7 +390,7 @@ local function openSession(root: string, outDir: string, config: Config, target:
         end
         if not stagedReady then
             if not isolated then
-                standardos.remove(stagedRoot, true)
+                fileops.remove(stagedRoot, true)
                 assert2(fs.mkdir(stagedRoot), "cannot create runtime source staging tree")
             end
             inc.env.roots[#inc.env.roots + 1] = stagedRoot
@@ -449,7 +452,7 @@ local function runtimeImports(name: string, code: string, config: Config, target
     end
     local unique, seen = {}, {}
     for _, dependency in ipairs(required) do
-        if not seen[dependency] and standardsurface.supports(dependency, target.host) then
+        if not seen[dependency] and moduleTargets.supports(dependency, target.host) then
             seen[dependency] = true
             unique[#unique + 1] = dependency
         end
@@ -554,7 +557,7 @@ export function compileChecked(job: CompileJob): Compiled
     -- lost, and it is not answered twice.
     -- A library source staged for the link is the compiler's, so what it warns of is
     -- nothing the project can act on. An error still stops the build.
-    local carried = env.isRuntimeSourcePath(inc.env, path)
+    local carried = envMod.isRuntimeSourcePath(inc.env, path)
     for _, diag in ipairs(result.diags or {}) do
         if not (job.rewritten and diag.code == "NUPP2507") and not (carried and not isFatal(diag)) then
             checkedDiags[#checkedDiags + 1] = diag
@@ -744,7 +747,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
     -- reader can see what was skipped; the API the rest of the tree declares is
     -- checked either way.
     for _, problem in ipairs(inc.env.ambientTypeProblems or {}) do
-        local diagnostic = compiler.diagnostic.at(
+        local diagnostic = diagnosticMod.at(
             problem.path,
             problem.offset,
             1,
@@ -759,7 +762,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
         if diagnostics ~= nil then
             diagnostics[#diagnostics + 1] = diagnostic
         else
-            compiler.diagnostics.report({diagnostic})
+            require("nupp.compiler.diagnostics").report({diagnostic})
         end
     end
 
@@ -847,7 +850,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
     local enqueueLinked: function(string): nil
 
     local function compatibleModule(name: string): boolean
-        return standardsurface.supports(name, target.host)
+        return moduleTargets.supports(name, target.host)
     end
 
     local linkRuntimeSource: function(name: string): nil
@@ -884,8 +887,8 @@ local function buildModules(root: string, outDir: string, config: Config, target
         end
         local existing = inc.modulePath(name)
         if existing ~= nil
-            and not env.isDependencyTypePath(inc.env, existing)
-            and not env.isRuntimeSourcePath(inc.env, existing)
+            and not envMod.isDependencyTypePath(inc.env, existing)
+            and not envMod.isRuntimeSourcePath(inc.env, existing)
         then
             return nil
         end
@@ -1016,7 +1019,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
             if retired(file) then
                 return nil, "project has errors"
             end
-            local name = env.moduleNameForPath(inc.env, file)
+            local name = envMod.moduleNameForPath(inc.env, file)
             if name then
                 asked[name] = true
                 seed(name, file)
@@ -1032,7 +1035,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
                 if retired(path) then
                     return nil, "project has errors"
                 end
-                name = env.moduleNameForPath(inc.env, path)
+                name = envMod.moduleNameForPath(inc.env, path)
             else
                 name = entry
                 path = inc.modulePath(entry)
@@ -1057,11 +1060,11 @@ local function buildModules(root: string, outDir: string, config: Config, target
         if sourceSetErr then
             return nil, sourceSetErr
         end
-        for _, path in ipairs(sourceSet or env.listSourceFiles(inc.env)) do
+        for _, path in ipairs(sourceSet or envMod.listSourceFiles(inc.env)) do
             if retired(path) then
                 return nil, "project has errors"
             end
-            local name = env.moduleNameForPath(inc.env, path)
+            local name = envMod.moduleNameForPath(inc.env, path)
             if name then
                 seed(name, path)
             elseif sourceSet then
@@ -1089,6 +1092,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
     local nothingKept = next(oldState.modules or {}) == nil
         and (checkState == nil or checkState.state ~= oldState or #checkState.names == 0)
     if workspace == nil and narrow == nil and nothingKept and next(overlays or {}) == nil then
+        local parallelcheck = require("nupp.tools.build.parallelcheck")
         local linked: {string} = {}
         for name in pairs(linkedModules) do
             linked[#linked + 1] = name
@@ -1161,6 +1165,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
 
     local function currentCarriedSource(name: string): string?
         if carriedSourceText[name] == nil then
+            local bundled = require("nupp.compiler.bundled")
             local source: string? = nil
             for _, suffix in ipairs({".nupp", "/init.nupp", ".lua"}) do
                 source = bundled.source("/" .. name:gsub("%.", "/") .. suffix)
@@ -1189,11 +1194,12 @@ local function buildModules(root: string, outDir: string, config: Config, target
         end
         local existing = inc.modulePath(name)
         if existing ~= nil
-            and not env.isDependencyTypePath(inc.env, existing)
+            and not envMod.isDependencyTypePath(inc.env, existing)
             and existing:sub(1, #runtimeSourceRoot + 1) ~= runtimeSourceRoot .. "/"
         then
             return false
         end
+        local bundled = require("nupp.compiler.bundled")
         local modulePath = name:gsub("%.", "/") .. ".lua"
         if compilerGeneration == nil then
             compilerGeneration = cache.loadState(join(bundled.moduleDir(), "../../.nupp-state.json"))
@@ -1316,7 +1322,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
     local linkCompiled: function(name: string, record: any): nil
 
     local function compile(name, path, sourceHash)
-        local external = env.isDependencyTypePath(inc.env, path) and not linkedModules[name]
+        local external = envMod.isDependencyTypePath(inc.env, path) and not linkedModules[name]
         local result = inc.checkFile(path)
         stats.checkedModules = stats.checkedModules + 1
         local compiled = compileChecked({
@@ -1395,7 +1401,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
                 report:step(item.name)
                 local sourceHash = sourceContentHash(path)
                 local previous = oldState.modules[item.name]
-                local external = env.isDependencyTypePath(inc.env, path) and not linkedModules[item.name]
+                local external = envMod.isDependencyTypePath(inc.env, path) and not linkedModules[item.name]
                 local output: string? = nil
                 if not external then
                     output = join(root, join(outDir, item.name:gsub("%.", "/") .. ".lua"))
@@ -1703,7 +1709,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
     for _, name in ipairs(accounted) do
         before[name] = oldState.modules[name]
     end
-    local queryAccount = modules.account(before, records, accounted, checkedAgain)
+    local queryAccount = modulequeries.account(before, records, accounted, checkedAgain)
     local compiledModules = queryAccount.compiled
     stats.reusedModules = stats.reusedModules + queryAccount.reused
     local queryCounts: {progress.QueryCount} = {}

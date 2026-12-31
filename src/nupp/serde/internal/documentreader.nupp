@@ -1,11 +1,12 @@
-import nupp.serde.internal.publication
-import assert
-import nupp.serde.internal
-import nupp.serde.internal.document
+const assert2 = require("assert")
 
-export record Reader is internal.value.DocumentReader, own.Closeable
-    @private @readonly value: document.Document
-    @private @readonly source: internal.value.Context?
+local core = require("nupp.serde.internal.value")
+local publication = require("nupp.serde.internal.publication")
+local documents = require("nupp.serde.internal.document")
+
+export record Reader is core.DocumentReader, own.Closeable
+    @private @readonly value: documents.Document
+    @private @readonly source: core.Context?
     @private used: boolean
     @private expired: boolean
 
@@ -17,28 +18,28 @@ export record Reader is internal.value.DocumentReader, own.Closeable
     --- Checks that the reader's value was consumed.
     --- @raises string when the reader is closed or its value was not consumed
     function finish(borrows self): nil
-        assert(not self.expired and self.used, "document adapter did not consume its value")
+        assert2(not self.expired and self.used, "document adapter did not consume its value")
     end
 
     --- Checks that the reader can still be read.
     --- @raises string when the reader is closed
     --- @raises string when its value is already consumed
     function live(self): nil
-        assert(not self.expired, "document reader scope has expired")
-        assert(not self.used, "document value has already been consumed")
+        assert2(not self.expired, "document reader scope has expired")
+        assert2(not self.used, "document value has already been consumed")
     end
 
     --- Returns the context of the value being read.
     --- @return the value's own context, else the enclosing reader's, or nil
     --- @raises string when the reader is closed or its value is consumed
-    function context(self): internal.value.Context?
+    function context(self): core.Context?
         self:live()
         return self.source
     end
 
     --- Returns the kind of the value being read.
     --- @raises string when the reader is closed or its value is consumed
-    function kind(self): internal.value.Kind
+    function kind(self): core.Kind
         self:live()
         return self.value.kind
     end
@@ -47,9 +48,9 @@ export record Reader is internal.value.DocumentReader, own.Closeable
     --- @param kind the kind the value must have
     --- @raises string when the reader is closed or its value is consumed
     --- @raises string when the value is not of `kind`
-    function consume(exclusive self, kind: internal.value.Kind): nil
+    function consume(exclusive self, kind: core.Kind): nil
         self:live()
-        assert(self.value.kind == kind, "document kind mismatch")
+        assert2(self.value.kind == kind, "document kind mismatch")
         self.used = true
     end
 
@@ -95,7 +96,7 @@ export record Reader is internal.value.DocumentReader, own.Closeable
     --- Consumes a `timestamp` value and returns it.
     --- @raises string when the reader is closed or its value is consumed
     --- @raises string when the value is not of kind `timestamp`
-    function readtimestamp(exclusive self): internal.value.Timestamp
+    function readtimestamp(exclusive self): core.Timestamp
         self:consume("timestamp")
         return self.value:timestamp()
     end
@@ -103,7 +104,7 @@ export record Reader is internal.value.DocumentReader, own.Closeable
     --- Consumes an `integer` value and returns it.
     --- @raises string when the reader is closed or its value is consumed
     --- @raises string when the value is not of kind `integer`
-    function readinteger(exclusive self): internal.value.Integer
+    function readinteger(exclusive self): core.Integer
         self:consume("integer")
         return self.value:integer()
     end
@@ -111,7 +112,7 @@ export record Reader is internal.value.DocumentReader, own.Closeable
     --- Consumes a `decimal` value and returns it.
     --- @raises string when the reader is closed or its value is consumed
     --- @raises string when the value is not of kind `decimal`
-    function readdecimal(exclusive self): internal.value.Decimal
+    function readdecimal(exclusive self): core.Decimal
         self:consume("decimal")
         return self.value:decimal()
     end
@@ -119,7 +120,7 @@ export record Reader is internal.value.DocumentReader, own.Closeable
     --- Consumes a `float` value and returns it.
     --- @raises string when the reader is closed or its value is consumed
     --- @raises string when the value is not of kind `float`
-    function readfloat(exclusive self): internal.value.Float
+    function readfloat(exclusive self): core.Float
         self:consume("float")
         return self.value:float()
     end
@@ -135,7 +136,7 @@ export record Reader is internal.value.DocumentReader, own.Closeable
     --- Consumes an `atom` value and returns a snapshot of it.
     --- @raises string when the reader is closed or its value is consumed
     --- @raises string when the value is not of kind `atom`
-    function readatom(exclusive self): internal.value.Atom
+    function readatom(exclusive self): core.Atom
         self:consume("atom")
         return self.value:atom()
     end
@@ -146,7 +147,7 @@ export record Reader is internal.value.DocumentReader, own.Closeable
     --- @raises string when the reader is closed or its value is consumed
     --- @raises string when the value is not a boundary
     --- @raises string when the adapter does not consume the contents
-    function readdocument<D>(exclusive self, adapter: internal.value.DocumentAdapter<D>): D
+    function readdocument<D>(exclusive self, adapter: core.DocumentAdapter<D>): D
         self:consume("document")
         local value = self.value:document()
         local child = Reader(value = value, source = value:context() or self.source, used = false, expired = false)
@@ -167,18 +168,13 @@ export record Reader is internal.value.DocumentReader, own.Closeable
     --- @raises string when the reader is closed or its value is consumed
     --- @raises string when the value is not of `kind`
     --- @raises string when the consumer does not consume an element
-    function elements<S>(
-        exclusive self,
-        kind: internal.value.Kind,
-        exclusive state: S,
-        consumer: internal.value.DocumentElement<S>
-    ): nil
+    function elements<S>(exclusive self, kind: core.Kind, exclusive state: S, consumer: core.DocumentElement<S>): nil
         self:consume(kind)
         for index = 1, self.value:size() do
             local value = self.value:at(index)
             local child = Reader(value = value, source = value:context() or self.source, used = false, expired = false)
             consumer:apply(state, index, child)
-            assert(child.used, "document callback did not consume its value")
+            assert2(child.used, "document callback did not consume its value")
         end
     end
 
@@ -188,7 +184,7 @@ export record Reader is internal.value.DocumentReader, own.Closeable
     --- @raises string when the reader is closed or its value is consumed
     --- @raises string when the value is not of kind `list`
     --- @raises string when the consumer does not consume an element
-    function readlist<S>(exclusive self, exclusive state: S, consumer: internal.value.DocumentElement<S>): nil
+    function readlist<S>(exclusive self, exclusive state: S, consumer: core.DocumentElement<S>): nil
         self:elements("list", state, consumer)
     end
 
@@ -198,7 +194,7 @@ export record Reader is internal.value.DocumentReader, own.Closeable
     --- @raises string when the reader is closed or its value is consumed
     --- @raises string when the value is not of kind `tuple`
     --- @raises string when the consumer does not consume an element
-    function readtuple<S>(exclusive self, exclusive state: S, consumer: internal.value.DocumentElement<S>): nil
+    function readtuple<S>(exclusive self, exclusive state: S, consumer: core.DocumentElement<S>): nil
         self:elements("tuple", state, consumer)
     end
 
@@ -211,19 +207,14 @@ export record Reader is internal.value.DocumentReader, own.Closeable
     --- @raises string when the reader is closed or its value is consumed
     --- @raises string when the value is not of `kind`
     --- @raises string when the consumer does not consume a member
-    function members<S>(
-        exclusive self,
-        kind: internal.value.Kind,
-        exclusive state: S,
-        consumer: internal.value.DocumentMember<S>
-    ): nil
+    function members<S>(exclusive self, kind: core.Kind, exclusive state: S, consumer: core.DocumentMember<S>): nil
         self:consume(kind)
         for index = 1, self.value:size() do
             local field = self.value:field(index)
             local value = field.value
             local child = Reader(value = value, source = value:context() or self.source, used = false, expired = false)
             consumer:apply(state, field.name, child)
-            assert(child.used, "document callback did not consume its value")
+            assert2(child.used, "document callback did not consume its value")
         end
     end
 
@@ -233,7 +224,7 @@ export record Reader is internal.value.DocumentReader, own.Closeable
     --- @raises string when the reader is closed or its value is consumed
     --- @raises string when the value is not of kind `structure`
     --- @raises string when the consumer does not consume a member
-    function readstruct<S>(exclusive self, exclusive state: S, consumer: internal.value.DocumentMember<S>): nil
+    function readstruct<S>(exclusive self, exclusive state: S, consumer: core.DocumentMember<S>): nil
         self:members("structure", state, consumer)
     end
 
@@ -243,7 +234,7 @@ export record Reader is internal.value.DocumentReader, own.Closeable
     --- @raises string when the reader is closed or its value is consumed
     --- @raises string when the value is not of kind `union`
     --- @raises string when the consumer does not consume a member
-    function readunion<S>(exclusive self, exclusive state: S, consumer: internal.value.DocumentMember<S>): nil
+    function readunion<S>(exclusive self, exclusive state: S, consumer: core.DocumentMember<S>): nil
         self:members("union", state, consumer)
     end
 
@@ -255,7 +246,7 @@ export record Reader is internal.value.DocumentReader, own.Closeable
     --- @raises string when the value is not of kind `map`
     --- @raises string when the consumer does not consume both the key and the
     ---     value
-    function readmap<S>(exclusive self, exclusive state: S, consumer: internal.value.DocumentEntry<S>): nil
+    function readmap<S>(exclusive self, exclusive state: S, consumer: core.DocumentEntry<S>): nil
         self:consume("map")
         for index = 1, self.value:size() do
             local entry = self.value:entry(index)
@@ -272,21 +263,21 @@ export record Reader is internal.value.DocumentReader, own.Closeable
                 expired = false
             )
             consumer:apply(state, key, value)
-            assert(key.used and value.used, "document callback must consume both key and value")
+            assert2(key.used and value.used, "document callback must consume both key and value")
         end
     end
 end
 
 --- Reads a document through the [](serde.DocumentReader) contract, as a
 --- codec's own reader would.
-export function reader(value: document.Document): Reader
+export function reader(value: documents.Document): Reader
     return Reader(value = value, source = value:context(), used = false, expired = false)
 end
 
 --- Copies a document into one that owns all of its values.
-export function snapshot(value: document.Document): document.Document
+export function snapshot(value: documents.Document): documents.Document
     local input = reader(value)
-    local result = document.adapter():readcontents(input)
+    local result = documents.adapter():readcontents(input)
     input:finish()
     return result
 end

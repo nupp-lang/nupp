@@ -1,16 +1,18 @@
-import nupp.serde.internal.publication
-import nupp.serde.internal.numbers
-import assert
-import nupp.serde.internal
-import nupp.serde.internal.aggregate
-import nupp.serde.internal.readplan
-import nupp.serde.internal.document
-import nupp.serde.internal.documentreader
-import nupp.serde.internal.documentwriter
-import nupp.serde.internal.readplan.{Plan}
+const assert2 = require("assert")
 
-local record Unknown is internal.value.UnknownReader, own.Closeable
-    @readonly value: document.Document
+local core = require("nupp.serde.internal.value")
+local aggregates = require("nupp.serde.internal.aggregate")
+local readplans = require("nupp.serde.internal.readplan")
+local {type Plan} = require("nupp.serde.internal.readplan")
+local publication = require("nupp.serde.internal.publication")
+local memos = require("nupp.serde.internal.memo")
+local documents = require("nupp.serde.internal.document")
+local readers = require("nupp.serde.internal.documentreader")
+local numbers = require("nupp.serde.internal.numbers")
+local writers = require("nupp.serde.internal.documentwriter")
+
+local record Unknown is core.UnknownReader, own.Closeable
+    @readonly value: documents.Document
     used: boolean = false
     expired: boolean = false
     function close(takes self): nil
@@ -18,7 +20,7 @@ local record Unknown is internal.value.UnknownReader, own.Closeable
     end
 
     function live(self): nil
-        assert(not self.expired and not self.used, "unknown document reader is no longer usable")
+        assert2(not self.expired and not self.used, "unknown document reader is no longer usable")
     end
 
     function skipvalue(exclusive self): nil
@@ -26,10 +28,10 @@ local record Unknown is internal.value.UnknownReader, own.Closeable
         self.used = true
     end
 
-    function capturevalue<D>(exclusive self, adapter: internal.value.DocumentAdapter<D>): D
+    function capturevalue<D>(exclusive self, adapter: core.DocumentAdapter<D>): D
         self:live()
         self.used = true
-        local reader = documentreader.reader(self.value)
+        local reader = readers.reader(self.value)
         local result = adapter:readcontents(reader)
         local complete, problem = pcall(reader.finish, reader)
         if not complete then
@@ -40,9 +42,9 @@ local record Unknown is internal.value.UnknownReader, own.Closeable
     end
 end
 
-local record Input<M is internal.value.Member> is aggregate.Reader<M>, own.Closeable
+local record Input<M is core.Member> is aggregates.Reader<M>, own.Closeable
 
-    @readonly value: document.Document
+    @readonly value: documents.Document
     @readonly plan: Plan<M>
     used: boolean = false
     expired: boolean = false
@@ -50,15 +52,15 @@ local record Input<M is internal.value.Member> is aggregate.Reader<M>, own.Close
         self.expired = true
     end
 
-    function scoped(self, value: document.Document, selected: Plan<M>): Input<M>
+    function scoped(self, value: documents.Document, selected: Plan<M>): Input<M>
         return Input<M>(value = value, plan = selected)
     end
 
     function live(self): nil
-        assert(not self.expired and not self.used, "document value reader is no longer usable")
+        assert2(not self.expired and not self.used, "document value reader is no longer usable")
     end
 
-    function context(self): internal.value.Context?
+    function context(self): core.Context?
         self:live()
         return self.value:context()
     end
@@ -68,11 +70,11 @@ local record Input<M is internal.value.Member> is aggregate.Reader<M>, own.Close
         return self.value.kind == "null"
     end
 
-    function consume(exclusive self, kind: internal.value.Kind): nil
+    function consume(exclusive self, kind: core.Kind): nil
         self:live()
         -- Named by its member, so a caller can say which of its values it was.
         if self.value.kind ~= kind then
-            assert(
+            assert2(
                 false,
                 (
                     "document kind does not match the binding: member %s is %s where %s is read"
@@ -84,7 +86,7 @@ local record Input<M is internal.value.Member> is aggregate.Reader<M>, own.Close
 
     function readnull(exclusive self, member: M): nil
         if not (self.plan.description.nullable or self.plan.description.kind == "null") then
-            assert(false, "binding does not admit null: member " .. self.plan.description.member.name)
+            assert2(false, "binding does not admit null: member " .. self.plan.description.member.name)
         end
         self:consume("null")
     end
@@ -94,7 +96,7 @@ local record Input<M is internal.value.Member> is aggregate.Reader<M>, own.Close
         return self.value:bool()
     end
 
-    function readinteger(exclusive self, member: M, width: 8 | 16 | 32 | 64, signed: boolean): internal.value.Integer
+    function readinteger(exclusive self, member: M, width: 8 | 16 | 32 | 64, signed: boolean): core.Integer
         self:consume("integer")
         return numbers.integer(self.value:integer().decimal, width, signed)
     end
@@ -109,7 +111,7 @@ local record Input<M is internal.value.Member> is aggregate.Reader<M>, own.Close
         return self.value:biginteger()
     end
 
-    function readdecimal(exclusive self, member: M): internal.value.Decimal
+    function readdecimal(exclusive self, member: M): core.Decimal
         self:consume("decimal")
         return self.value:decimal()
     end
@@ -129,24 +131,24 @@ local record Input<M is internal.value.Member> is aggregate.Reader<M>, own.Close
         return self.value:bytes()
     end
 
-    function readtimestamp(exclusive self, member: M): internal.value.Timestamp
+    function readtimestamp(exclusive self, member: M): core.Timestamp
         self:consume("timestamp")
         return self.value:timestamp()
     end
 
-    function readatom(exclusive self, member: M): internal.value.Atom
+    function readatom(exclusive self, member: M): core.Atom
         self:consume("atom")
         return self.value:atom()
     end
 
-    function readdocument<D>(exclusive self, member: M, adapter: internal.value.DocumentAdapter<D>): D
+    function readdocument<D>(exclusive self, member: M, adapter: core.DocumentAdapter<D>): D
         self:consume("document")
         local contents = self.value:document()
         local context = self.value:context()
         if contents:context() == nil and context ~= nil then
-            contents = document.withcontext(contents, context)
+            contents = documents.withcontext(contents, context)
         end
-        local reader = documentreader.reader(contents)
+        local reader = readers.reader(contents)
         local result = adapter:readcontents(reader)
         local complete, problem = pcall(reader.finish, reader)
         if not complete then
@@ -175,14 +177,14 @@ local record Input<M is internal.value.Member> is aggregate.Reader<M>, own.Close
     end
 
     function slot(self, index: integer): Plan<M>
-        local child = assert(self.plan.description.children[index], "binding has no container child")
-        return assert(self.plan.children[child.member])
+        local child = assert2(self.plan.description.children[index], "binding has no container child")
+        return assert2(self.plan.children[child.member])
     end
 
-    function child(self, value: document.Document, child: Plan<M>): Input<M>
+    function child(self, value: documents.Document, child: Plan<M>): Input<M>
         local context = self.value:context()
         if value:context() == nil and context ~= nil then
-            value = document.withcontext(value, context)
+            value = documents.withcontext(value, context)
         end
 
         return Input<M>(value = value, plan = child)
@@ -190,47 +192,47 @@ local record Input<M is internal.value.Member> is aggregate.Reader<M>, own.Close
 
     function object<S>(
         exclusive self,
-        kind: internal.value.Kind,
+        kind: core.Kind,
         exclusive state: S,
-        consume: internal.value.MemberConsumer<M, S>,
-        unknown: internal.value.UnknownConsumer<S>
+        consume: core.MemberConsumer<M, S>,
+        unknown: core.UnknownConsumer<S>
     ): nil
         self:consume(kind)
         if kind == "union" then
-            assert(self.value:size() == 1, "union requires exactly one alternative")
+            assert2(self.value:size() == 1, "union requires exactly one alternative")
         end
         for index = 1, self.value:size() do
             local entry = self.value:field(index)
             local member = self.plan.names[entry.name]
             if member ~= nil then
-                local child = self:child(entry.value, assert(self.plan.children[member]))
+                local child = self:child(entry.value, assert2(self.plan.children[member]))
                 consume:apply(state, member, child)
-                assert(child.used, "member callback did not consume its value")
+                assert2(child.used, "member callback did not consume its value")
             else
                 local child = Unknown(value = entry.value)
-                unknown:apply(state, document.Name(name = entry.name), child)
-                assert(child.used, "unknown callback did not consume its value")
+                unknown:apply(state, documents.Name(name = entry.name), child)
+                assert2(child.used, "unknown callback did not consume its value")
             end
         end
     end
 
     function array<S>(
         exclusive self,
-        kind: internal.value.Kind,
+        kind: core.Kind,
         size: integer?,
         exclusive state: S,
-        consume: internal.value.ElementConsumer<M, S>
+        consume: core.ElementConsumer<M, S>
     ): nil
         self:consume(kind)
-        assert(size == nil or self.value:size() == size, "wrong tuple size")
+        assert2(size == nil or self.value:size() == size, "wrong tuple size")
         for index = 1, self.value:size() do
             local child = self:child(self.value:at(index), self:slot(kind == "tuple" and index or 1))
             consume:apply(state, index, child)
-            assert(child.used, "element callback did not consume its value")
+            assert2(child.used, "element callback did not consume its value")
         end
     end
 
-    function readmap<S>(exclusive self, member: M, exclusive state: S, consume: internal.value.EntryConsumer<M, S>): nil
+    function readmap<S>(exclusive self, member: M, exclusive state: S, consume: core.EntryConsumer<M, S>): nil
         self:consume("map")
         for index = 1, self.value:size() do
             local entry = self.value:entry(index)
@@ -238,26 +240,26 @@ local record Input<M is internal.value.Member> is aggregate.Reader<M>, own.Close
             local context = self.value:context()
             if context ~= nil then
                 if keyDocument:context() == nil then
-                    keyDocument = document.withcontext(keyDocument, context)
+                    keyDocument = documents.withcontext(keyDocument, context)
                 end
                 if valueDocument:context() == nil then
-                    valueDocument = document.withcontext(valueDocument, context)
+                    valueDocument = documents.withcontext(valueDocument, context)
                 end
             end
             local key = self:scoped(keyDocument, self:slot(1))
             local value = self:scoped(valueDocument, self:slot(2))
             consume:apply(state, key, value)
-            assert(key.used and value.used, "entry callback did not consume key and value")
+            assert2(key.used and value.used, "entry callback did not consume key and value")
         end
     end
 end
 
-Input.readstruct = aggregate.Reader.readstruct
-Input.readunion = aggregate.Reader.readunion
-Input.readlist = aggregate.Reader.readlist
-Input.readtuple = aggregate.Reader.readtuple
+Input.readstruct = aggregates.Reader.readstruct
+Input.readunion = aggregates.Reader.readunion
+Input.readlist = aggregates.Reader.readlist
+Input.readtuple = aggregates.Reader.readtuple
 
-local function input<M is internal.value.Member>(value: document.Document, selected: Plan<M>): Input<M>
+local function input<M is core.Member>(value: documents.Document, selected: Plan<M>): Input<M>
     return Input<M>(value = value, plan = selected)
 end
 
@@ -272,14 +274,14 @@ export interface Decoder<T>
     --- @return the value
     --- @raises serde.Error when the document does not fit the binding
     --- @raises string when the binding does not consume the document
-    read: function(self, value: document.Document): T
+    read: function(self, value: documents.Document): T
 end
 
-local record Reconstruction<T, M is internal.value.Member> is Decoder<T>
-    @readonly adapter: internal.value.Adapter<T, M>
+local record Reconstruction<T, M is core.Member> is Decoder<T>
+    @readonly adapter: core.Adapter<T, M>
     @readonly selected: Plan<M>
-    @readonly discard: internal.value.Discard<T>
-    function read(self, value: document.Document): T
+    @readonly discard: core.Discard<T>
+    function read(self, value: documents.Document): T
         local reader = input(value, self.selected)
         local result = self.adapter:read(reader)
         if not reader.used then
@@ -289,22 +291,22 @@ local record Reconstruction<T, M is internal.value.Member> is Decoder<T>
         return result
     end
 end
-export function decoderFor<T, M is internal.value.Member>(
-    adapter: internal.value.Adapter<T, M>,
-    description: internal.value.Description<M>,
-    discard: internal.value.Discard<T>
+export function decoderFor<T, M is core.Member>(
+    adapter: core.Adapter<T, M>,
+    description: core.Description<M>,
+    discard: core.Discard<T>
 ): Decoder<T>
-    return Reconstruction<T, M>(adapter = adapter, selected = readplan.plan(description, {}), discard = discard)
+    return Reconstruction<T, M>(adapter = adapter, selected = readplans.plan(description, {}), discard = discard)
 end
 
-local record Resolve<T> is internal.value.Consumer<T, nil, nil>
-    @readonly binding: internal.value.Binding<T>
+local record Resolve<T> is core.Consumer<T, nil, nil>
+    @readonly binding: core.Binding<T>
     result: Decoder<T>?
-    function apply<M is internal.value.Member>(self, adapter: internal.value.Adapter<T, M>, borrows state: nil): nil
+    function apply<M is core.Member>(self, adapter: core.Adapter<T, M>, borrows state: nil): nil
         self.result = decoderFor(adapter, adapter:describe("read"), self.binding)
     end
 end
-local memo = internal.memo.new("document reconstruction", 256)
+local memo = memos.new("document reconstruction", 256)
 
 --- Empties the [](decoder) cache. Decoders already handed out keep working.
 --- @raises string when called while a decoder is being built
@@ -322,7 +324,7 @@ end
 --- The cache keeps at most 256 bindings and evicts the least recently used.
 --- @param binding the binding
 --- @return the decoder
-export function decoder<T>(binding: internal.value.Binding<T>): Decoder<T>
+export function decoder<T>(binding: core.Binding<T>): Decoder<T>
     local found, cached = memo:find(binding, "read")
     if found then
         -- Invariant binding identity fixes T. Operations retain only the model
@@ -339,12 +341,8 @@ export function decoder<T>(binding: internal.value.Binding<T>): Decoder<T>
     return memo:finish(slot, ok, ok and resolve.result or problem) as Decoder<T>
 end
 
-export function fromBinding<T>(
-    binding: internal.value.Binding<T>,
-    borrows value: T,
-    context: internal.value.Context?
-): document.Document
-    return documentwriter.from(binding, value, context)
+export function fromBinding<T>(binding: core.Binding<T>, borrows value: T, context: core.Context?): documents.Document
+    return writers.from(binding, value, context)
 end
 
 --- Constructs a bound value from a document.
@@ -356,6 +354,6 @@ end
 --- @param value the document
 --- @return the value
 --- @raises serde.Error when the document does not fit the binding
-export function into<T>(binding: internal.value.Binding<T>, value: document.Document): T
+export function into<T>(binding: core.Binding<T>, value: documents.Document): T
     return decoder(binding):read(value)
 end

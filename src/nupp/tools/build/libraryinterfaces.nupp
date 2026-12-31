@@ -7,13 +7,13 @@ A packaged compiler carries the file (see `nupp.compiler.project.libraryimages`)
 written by the compiler it is for: a compiler's own answers are the only ones that
 compiler may be given back.
 ]]
-import nupp.compiler.project.carried
-import nupp.compiler.project.fingerprint
-import nupp.compiler.fs
-import nupp.compiler.hash
-import nupp.compiler.project.libraryimages
-import nupp.compiler.project
-import nupp.compiler.project.incremental
+
+local carried = require("nupp.compiler.project.carried")
+local envMod = require("nupp.compiler.project.env")
+local fingerprint = require("nupp.compiler.project.fingerprint")
+local fs = require("nupp.compiler.fs")
+local hash = require("nupp.compiler.hash")
+local libraryimages = require("nupp.compiler.project.libraryimages")
 
 -- The queries whose key is a module the reader depends on.
 const MODULE_READS: {[string]: boolean} = {bundledModule = true, moduleInterface = true, moduleExports = true}
@@ -69,7 +69,7 @@ end
 --- Checks `wanted`, or the whole library, from source and answers the file's bytes, or
 --- nil and why.
 export function bytes(root: string, wanted: {string}?): (string?, string?)
-    local inc: any = (incremental as any).new(root, {cache = false})
+    local inc: any = (require("nupp.compiler.project.incremental") as any).new(root, {cache = false})
     local env = inc.env
     local names: {string} = {}
     for _, name in ipairs(wanted or {}) do
@@ -124,7 +124,7 @@ export function bytes(root: string, wanted: {string}?): (string?, string?)
     end
     table.sort(checked)
 
-    return libraryimages.encode(project.env.libraryIdentity(env), grouped(checked, needs), semantics, needs)
+    return libraryimages.encode(envMod.libraryIdentity(env), grouped(checked, needs), semantics, needs)
 end
 
 --- Writes the whole library's file at `path`, or beside the running compiler, where it
@@ -138,7 +138,7 @@ export function write(root: string, path: string?): (boolean, string?)
     if made == nil then
         return false, problem
     end
-    local destination = path ?? fs.join(fs.dirname(compiler), project.env.LIBRARY_FILE)
+    local destination = path ?? fs.join(fs.dirname(compiler), envMod.LIBRARY_FILE)
     local written, why = fs.writeFile(destination, made)
 
     return written == true, why
