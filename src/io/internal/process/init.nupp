@@ -120,6 +120,10 @@ local await: function(
 local awaitTick: function(self: any, operation: string, scoped interest: function(): shared.Interest): nil
 local validateOptions: function(options: shared.SpawnOptions): nil
 local releaseStream: function(borrows stream: Reader | Writer | nil): nil
+local takeNow: function(borrows self: Reader, wanted: integer): (string?, boolean)
+local pollUntil: function(borrows self: Reader, wanted: integer, timeoutms: integer): (string?, boolean)
+local teardown: function(borrows self: Process): nil
+local closeFile: function(borrows self: Process): (boolean?, string?, integer?)
 
 --- One of a child's readable streams.
 ---
@@ -148,8 +152,6 @@ export record Reader is byteio.Reader
     @private eof: boolean
     @private pending: string
     @private unread: function(self: Reader, bytes: string): nil
-    @private takeNow: function(self: Reader, wanted: integer): (string?, boolean)
-    @private pollUntil: function(borrows self: Reader, wanted: integer, timeoutms: integer): (string?, boolean)
 end
 
 --- Whether the far end has finished and every byte it sent has been taken,
@@ -191,13 +193,13 @@ function Reader.poll(self, limit: integer?, timeoutms: integer?): (string?, bool
         wanted = 1
     end
     if timeoutms == nil or timeoutms == 0 then
-        return self:takeNow(wanted)
+        return takeNow(self, wanted)
     end
     if timeoutms < 0 or timeoutms > 2147483647 or math.floor(timeoutms) ~= timeoutms then
         error("nupp: process poll timeout must be 0 through 2147483647 milliseconds", 2)
     end
 
-    return self:pollUntil(wanted, timeoutms)
+    return pollUntil(self, wanted, timeoutms)
 end
 
 --- Reads up to `count` bytes, suspending until some arrive. Returns empty
@@ -553,14 +555,14 @@ function Reader.unread(self: Reader, bytes: string): nil
 end
 
 -- Only a timed poll creates the two cells captured by the readiness callback.
-function Reader.pollUntil(borrows self: Reader, wanted: integer, timeoutms: integer): (string?, boolean)
+pollUntil = function(borrows self: Reader, wanted: integer, timeoutms: integer): (string?, boolean)
     local chunk: string? = nil
     local ended = false
     await(
         self.owner,
         "process stream read",
         function(): boolean
-            local got, over = self:takeNow(wanted)
+            local got, over = takeNow(self, wanted)
             chunk = got
             ended = over
 
@@ -576,7 +578,7 @@ function Reader.pollUntil(borrows self: Reader, wanted: integer, timeoutms: inte
     return chunk, ended
 end
 
-function Reader.takeNow(self: Reader, wanted: integer): (string?, boolean)
+takeNow = function(borrows self: Reader, wanted: integer): (string?, boolean)
     if not self.closed and #self.pending > 0 then
         local result = self.pending:sub(1, wanted)
         self.pending = self.pending:sub(#result + 1)
@@ -755,8 +757,6 @@ export record Process is io.File, own.Affine<self._drop>
     --- Its standard error, when it was piped.
     stderr: Reader?
 
-    @private teardown: function(borrows self: Process): nil
-    @private closeFile: function(borrows self: Process): (boolean?, string?, integer?)
     @private _drop: function(takes self: Process): nil
 end
 
@@ -1027,10 +1027,10 @@ end
 --- @return "exit" or "signal", or an I/O failure message
 --- @return the exit status or signal number
 function Process.close(self): (boolean?, string?, integer?)
-    return blockingFileCall(self.state, Process.closeFile, self)
+    return blockingFileCall(self.state, closeFile, self)
 end
 
-function Process.closeFile(borrows self: Process): (boolean?, string?, integer?)
+closeFile = function(borrows self: Process): (boolean?, string?, integer?)
     if self.state.reaped then
         error("attempt to use a closed file", 2)
     end
@@ -1048,7 +1048,7 @@ function Process.closeFile(borrows self: Process): (boolean?, string?, integer?)
         releaseStream(self.stderr)
     end
     local ended = self:wait()
-    self:teardown()
+    teardown(self)
     if not ok then
         return nil, reason
     end
@@ -1061,7 +1061,7 @@ function Process.closeFile(borrows self: Process): (boolean?, string?, integer?)
 end
 
 function Process._drop(takes self: Process): nil
-    self:teardown()
+    teardown(self)
     if self.stdin ~= nil then
         self.stdin:close()
     end
@@ -1073,7 +1073,7 @@ function Process._drop(takes self: Process): nil
     end
 end
 
-function Process.teardown(borrows self: Process): nil
+teardown = function(borrows self: Process): nil
     local state = self.state
     if state.reaped then
         return
