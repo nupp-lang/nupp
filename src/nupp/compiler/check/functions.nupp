@@ -26,6 +26,22 @@ local type View = syntaxview.View
 local isA = relations.isA
 local rawType = types.unwrapOwnership
 
+-- Whether a member declared as `t` is one a function may be written for: a function,
+-- several under one name, or either where nil is also allowed.
+local function holdsFunction(t: types.Type): boolean
+    local held = rawType(t)
+    if held.tag == "union" then
+        for _, member in ipairs(held.members) do
+            if holdsFunction(member) then
+                return true
+            end
+        end
+        return false
+    end
+
+    return held.tag == "func" or held.tag == "intersection" or held.tag == "any"
+end
+
 local function mutationSummary(target: any, body: any): nil
     target.mutatesParams = body.mutatesParams
     target.mutatesParamPaths = body.mutatesParamPaths
@@ -2859,6 +2875,11 @@ export function install(c: Checker): StatHandlers
                         {help = ("the declaration is %s"):format(types.tostring(declaredMember))}
                     )
                 end
+            end
+            -- A field that holds no function has nothing for this body to fill, so the
+            -- two only share a name.
+            if declaredMember and not holdsFunction(declaredMember) and not isA(ft, declaredMember) then
+                c.diag("NUPP2118", memberTok or fname, ("duplicate record member %q"):format(member))
             end
             -- A provider can implement another module's declared slot. Its
             -- body and inferred type belong here; the owner keeps its contract.
