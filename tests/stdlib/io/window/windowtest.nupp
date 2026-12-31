@@ -1,4 +1,5 @@
-local assert2 = require("assert")
+import assert
+
 local loader: any = require
 
 local window: any = loader("io.window")
@@ -13,8 +14,8 @@ local M = {}
 
 local function rejects(body: any, message: any)
     local ok, problem = pcall(body)
-    assert2(not ok, "expected rejection containing " .. message)
-    assert2(tostring(problem):find(message, 1, true), tostring(problem))
+    assert(not ok, "expected rejection containing " .. message)
+    assert(tostring(problem):find(message, 1, true), tostring(problem))
 end
 
 function M.framesRunAndEndWhenThePlatformClosesTheWindow(): nil
@@ -31,9 +32,9 @@ function M.framesRunAndEndWhenThePlatformClosesTheWindow(): nil
             display:requestClose()
         end
     end
-    assert2(#seen == 2 and seen[1] == 0 and seen[2] == 0.25, "the first frame is handed zero, the next its own delta")
-    assert2(win.closed)
-    assert2(win:nextFrame() == nil, "a closed window answers nil again")
+    assert(#seen == 2 and seen[1] == 0 and seen[2] == 0.25, "the first frame is handed zero, the next its own delta")
+    assert(win.closed)
+    assert(win:nextFrame() == nil, "a closed window answers nil again")
     installation:close()
 end
 
@@ -41,9 +42,9 @@ function M.sizeAndScaleChangesRaiseTheRevisionBetweenFrames(): nil
     local display = deterministic.create(true, 2.0)
     local installation = registry.register(display)
     local win = window.open({width = 100, height = 50})
-    assert2(win.revision == 1 and win.scale == 2.0)
-    assert2(win.width == 100 and win.height == 50)
-    assert2(win.pixelWidth == 200 and win.pixelHeight == 100)
+    assert(win.revision == 1 and win.scale == 2.0)
+    assert(win.width == 100 and win.height == 50)
+    assert(win.pixelWidth == 200 and win.pixelHeight == 100)
     display:frame(1)
     display:frame(1)
     display:frame(1)
@@ -52,19 +53,19 @@ function M.sizeAndScaleChangesRaiseTheRevisionBetweenFrames(): nil
     for _ in win:frames() do
         frame += 1
         if frame == 1 then
-            assert2(win.revision == 1)
+            assert(win.revision == 1)
             display:resize(300, 150, 3.0)
-            assert2(win.revision == 1 and win.pixelWidth == 200, "a change shows on the next frame, not this one")
+            assert(win.revision == 1 and win.pixelWidth == 200, "a change shows on the next frame, not this one")
         elseif frame == 2 then
-            assert2(win.revision == 2 and win.pixelWidth == 300 and win.pixelHeight == 150)
-            assert2(win.scale == 3.0 and win.width == 100 and win.height == 50)
+            assert(win.revision == 2 and win.pixelWidth == 300 and win.pixelHeight == 150)
+            assert(win.scale == 3.0 and win.width == 100 and win.height == 50)
             display:resize(300, 150, 3.0)
         elseif frame == 3 then
-            assert2(win.revision == 2, "the same size and scale again is no change")
+            assert(win.revision == 2, "the same size and scale again is no change")
             display:requestClose()
         end
     end
-    assert2(frame == 3)
+    assert(frame == 3)
     installation:close()
 end
 
@@ -129,8 +130,8 @@ function M.anotherTaskRunsBetweenFramesAndWhileTheFrameWaits(): nil
         end)
     end)
     installation:close()
-    assert2(#seen == 3)
-    assert2(
+    assert(#seen == 3)
+    assert(
         seen[1] < seen[2] and seen[2] < seen[3],
         "the other task ran while a frame waited: " .. table.concat(seen, ",")
     )
@@ -168,12 +169,12 @@ function M.aParkedFrameBodyKeepsItsSnapshotAndTheNextFrameIsHandedZero(): nil
         end)
     end)
     installation:close()
-    assert2(inside[1] == 1 and inside[2] == 100, "a change that arrives while the body is parked is not shown to it")
-    assert2(#deltas == 3, "frames: " .. #deltas)
-    assert2(deltas[1] == 0, "the first frame is handed zero")
-    assert2(deltas[2] == 0, "the frame after a parked body is handed zero, not the time spent parked")
-    assert2(deltas[3] > 0, "a frame that did not park is handed its delta")
-    assert2(revisions[1] == 1 and revisions[2] == 2, "the change shows on the next frame")
+    assert(inside[1] == 1 and inside[2] == 100, "a change that arrives while the body is parked is not shown to it")
+    assert(#deltas == 3, "frames: " .. #deltas)
+    assert(deltas[1] == 0, "the first frame is handed zero")
+    assert(deltas[2] == 0, "the frame after a parked body is handed zero, not the time spent parked")
+    assert(deltas[3] > 0, "a frame that did not park is handed its delta")
+    assert(revisions[1] == 1 and revisions[2] == 2, "the change shows on the next frame")
 end
 
 function M.openFromAWorkerRaises(): nil
@@ -186,7 +187,7 @@ function M.openFromAWorkerRaises(): nil
     local ok, problem = pcall(window.open, {})
     lanes.inworker = inworker
     installation:close()
-    assert2(not ok and tostring(problem):find("main thread", 1, true), tostring(problem))
+    assert(not ok and tostring(problem):find("main thread", 1, true), tostring(problem))
 end
 
 local function source(platform: any)
@@ -204,18 +205,18 @@ function M.aSourceIsRegisteredLeasedAndReleasedWithEveryRetainPaired(): nil
         end,
     })
     local lease = surfaces.acquire()
-    assert2(lease ~= nil and lease.source.platform == surfaces.XLIB and lease.source.window == 3)
-    assert2(surfaces.acquire() == nil, "a second lease is refused while the first is held")
+    assert(lease ~= nil and lease.source.platform == surfaces.XLIB and lease.source.window == 3)
+    assert(surfaces.acquire() == nil, "a second lease is refused while the first is held")
     lease:close()
     local again = surfaces.acquire()
-    assert2(again ~= nil, "a released source can be leased again")
+    assert(again ~= nil, "a released source can be leased again")
     again:close()
-    assert2(#destroyed == 0, "nothing is destroyed while the window is registered")
+    assert(#destroyed == 0, "nothing is destroyed while the window is registered")
     registration:unregister()
     local retains, releases = surfaces.counts(registration)
-    assert2(retains == 3 and releases == 3, retains .. " retains, " .. releases .. " releases")
-    assert2(destroyed[1] == "view" and destroyed[2] == "window" and #destroyed == 2)
-    assert2(surfaces.acquire() == nil, "an unregistered source is not leased")
+    assert(retains == 3 and releases == 3, retains .. " retains, " .. releases .. " releases")
+    assert(destroyed[1] == "view" and destroyed[2] == "window" and #destroyed == 2)
+    assert(surfaces.acquire() == nil, "an unregistered source is not leased")
 end
 
 function M.registrationRejectsAnUnknownPlatformAndASecondSource(): nil
@@ -244,14 +245,14 @@ function M.closingTheWindowWithTheLeaseHeldDefersDestructionUntilTheLeaseIsRelea
     local installation = registry.register(display)
     local win = window.open({})
     local lease = surfaces.acquire()
-    assert2(lease ~= nil)
+    assert(lease ~= nil)
     window.close(win)
-    assert2(win.closed)
-    assert2(surfaces.acquire() == nil, "close makes the source unavailable to new leases")
-    assert2(#display.display.destroyed == 0, "the lease still holds the handles")
+    assert(win.closed)
+    assert(surfaces.acquire() == nil, "close makes the source unavailable to new leases")
+    assert(#display.display.destroyed == 0, "the lease still holds the handles")
     lease:close()
     local destroyed = display.display.destroyed
-    assert2(#destroyed == 2 and destroyed[1] == "view" and destroyed[2] == "window", table.concat(destroyed, ","))
+    assert(#destroyed == 2 and destroyed[1] == "view" and destroyed[2] == "window", table.concat(destroyed, ","))
     installation:close()
 end
 
@@ -261,8 +262,8 @@ function M.closingTheWindowWithNoLeaseDestroysTheViewThenTheWindow(): nil
     local win = window.open({})
     window.close(win)
     local destroyed = display.display.destroyed
-    assert2(#destroyed == 2 and destroyed[1] == "view" and destroyed[2] == "window")
-    assert2(surfaces.acquire() == nil)
+    assert(#destroyed == 2 and destroyed[1] == "view" and destroyed[2] == "window")
+    assert(surfaces.acquire() == nil)
     installation:close()
 end
 

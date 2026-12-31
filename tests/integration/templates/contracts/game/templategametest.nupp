@@ -1,6 +1,7 @@
 -- A game-shaped template asks for a graphics host, a native dependency,
 -- assets and a run task in fields the build already validates.
-local test = require("assert")
+import assert
+
 local loader: any = require
 local fixture: any = loader("tests.helpers.templatefixture")
 local template: any = fixture.template
@@ -60,16 +61,16 @@ function M.aGameShapedManifestNeedsNoFieldsTheBuildDoesNotHave(): nil
     local into: string = fixture.tempDirectory()
     local plan: any = assert(template.plan({kind = "directory", path = dir}, into, {name = "mygame"}))
     local assets = carried(plan, "assets/sprite.bin")
-    test.notnil(assets, "the asset was carried")
-    test.truthy(assets.verbatim, "a raw glob keeps a binary file out of substitution")
-    test.eq(assets.text, "\0\1\2\3", "byte for byte")
+    assert.notnil(assets, "the asset was carried")
+    assert.truthy(assets.verbatim, "a raw glob keeps a binary file out of substitution")
+    assert.eq(assets.text, "\0\1\2\3", "byte for byte")
 
     assert(template.write(plan))
     local config, err = manifest.load(into)
-    test.notnil(config, "the scaffolded manifest does not validate: " .. tostring(err))
-    test.eq(config.dependencies.host.kind, "c", "the native dependency stands")
-    test.eq(config.build.targets.game.stub, "tecs", "and so does a non-default stub")
-    test.eq(config.build.targets.game.output, "build/mygame", "with the project name substituted into it")
+    assert.notnil(config, "the scaffolded manifest does not validate: " .. tostring(err))
+    assert.eq(config.dependencies.host.kind, "c", "the native dependency stands")
+    assert.eq(config.build.targets.game.stub, "tecs", "and so does a non-default stub")
+    assert.eq(config.build.targets.game.output, "build/mygame", "with the project name substituted into it")
     fixture.remove(dir)
     fixture.remove(into)
 end

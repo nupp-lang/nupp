@@ -2,9 +2,10 @@
 -- popen, and the public resources that hide their machinery.
 import tests.helpers.stdlibcheck
 
+import assert
+
 local loader: any = require
 local byteapi: any = loader("bytes")
-local testAssert = require("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
@@ -20,9 +21,9 @@ function M.uriAndSubjectTypesResolveThroughIoAndImportedAliases(): nil
     local function effectsOf(source: any)
         sharedEnv.loaded = {}
         local parsed = parser.parse(source, "uri-effects.nupp")
-        testAssert.eq(#parsed.errors, 0)
+        assert.eq(#parsed.errors, 0)
         local diagnostics = check.check(parsed, "uri-effects.nupp", sharedEnv)
-        testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message or "")
+        assert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message or "")
 
         return parsed.effects or {}
     end
@@ -125,12 +126,12 @@ end
 function M.nativeFeaturesAreResolvedEffects(): nil
     local function effectsOf(source: any)
         local result = parser.parse(source, "native-effects")
-        testAssert.eq(#result.errors, 0, "native-effects source parses")
+        assert.eq(#result.errors, 0, "native-effects source parses")
         check.check(result, "native-effects", sharedEnv)
         return result.effects or {}
     end
 
-    testAssert.eq(
+    assert.eq(
         (diagsOf("local location: NuppPath")),
         "NUPP2101:1",
         "qualified nominals do not leak into the ambient type namespace"
@@ -197,7 +198,7 @@ function M.nativeFeaturesAreResolvedEffects(): nil
         for _ in pairs(found) do
             count += 1
         end
-        testAssert.eq(count, 1, source .. " records only its own facility")
+        assert.eq(count, 1, source .. " records only its own facility")
     end
 
     assertClean(
@@ -272,7 +273,7 @@ function M.processViewsSatisfyTheSharedContracts(): nil
             "\n"
         )
     )
-    testAssert.eq(
+    assert.eq(
         (
             diagsOf(
                 table.concat(
@@ -292,7 +293,7 @@ function M.processViewsSatisfyTheSharedContracts(): nil
         "NUPP2001:6 NUPP2608:6",
         "a view cannot escape its borrowed process stream"
     )
-    testAssert.eq(
+    assert.eq(
         (
             diagsOf(
                 table.concat(
@@ -494,7 +495,7 @@ end
 
 function M.tensorLayoutAlgebraDoesNotSelectAGpu(): nil
     assertClean("local rows = io.gpu.Layout({2, 2}, {2, 1}):transpose({2, 1})\nprint(rows.count)", {host = "browser"})
-    testAssert.eq(native.forModule("nupp.gpu.layout"), "runtime.gpu_layout", "layout algebra is a portable module")
+    assert.eq(native.forModule("nupp.gpu.layout"), "runtime.gpu_layout", "layout algebra is a portable module")
     local selected = native.expand({["runtime.gpu_layout"] = true})
     assert(not selected["native.gpu"], "layout algebra must not select a device provider")
 end
@@ -561,29 +562,29 @@ function M.ioCanonicalStorageMembersHaveNoPrecedingRuntimeAliases(): nil
             {"ensurecapacity", "ensure"},
         } as any
     ) do
-        testAssert.eq(type(storage[names[2]]), "function", names[2])
-        testAssert.eq(storage[names[1]], nil, "the preceding IO storage member is absent")
+        assert.eq(type(storage[names[2]]), "function", names[2])
+        assert.eq(storage[names[1]], nil, "the preceding IO storage member is absent")
     end
     for _, removed in ipairs({"getstring", "setstring", "reservewrite", "readspan", "view", "clear"}) do
-        testAssert.eq(storage[removed], nil, removed .. " was retired")
+        assert.eq(storage[removed], nil, removed .. " was retired")
     end
     storage:ensure(64)
-    testAssert.eq(storage:len(), 4)
+    assert.eq(storage:len(), 4)
     assert(storage:capacity() >= 64)
-    testAssert.eq(storage:tostring(), "abcd")
+    assert.eq(storage:tostring(), "abcd")
     storage:close()
     local scalar = io.Reader.of(string.char(1, 0, 0, 0)):scalar()
-    testAssert.eq(type(scalar.readuint32), "function")
-    testAssert.eq((scalar as any).readUint32, nil)
-    testAssert.eq(scalar:readuint32(), 1)
+    assert.eq(type(scalar.readuint32), "function")
+    assert.eq((scalar as any).readUint32, nil)
+    assert.eq(scalar:readuint32(), 1)
     scalar:close()
     local files, path = loader("nupp.runtime.standardos"), loader("io.internal.path")
-    testAssert.eq(type(files.mkdir), "function")
-    testAssert.eq(type(files.mktemp), "function")
-    testAssert.eq(files.createdirectory, nil)
-    testAssert.eq(files.createtemporaryfile, nil)
-    testAssert.eq(type(path.cwd), "function")
-    testAssert.eq(path.currentdirectory, nil)
+    assert.eq(type(files.mkdir), "function")
+    assert.eq(type(files.mktemp), "function")
+    assert.eq(files.createdirectory, nil)
+    assert.eq(files.createtemporaryfile, nil)
+    assert.eq(type(path.cwd), "function")
+    assert.eq(path.currentdirectory, nil)
 end
 
 function M.lineAdaptersTakeTheirReaderAndRetireTheFactories(): nil
@@ -625,15 +626,15 @@ function M.scalarDuplexUsesOneCursorAndClosesOnce(): nil
         end,
     }
     local scalar = adapters.duplex(source)
-    testAssert.eq(scalar:readuint32(), 1)
-    testAssert.eq(cursor, 5)
-    testAssert.eq(scalar:writeuint8(9), scalar)
-    testAssert.eq(bytes, string.char(1, 0, 0, 0, 9))
-    testAssert.eq(scalar:flush(), true)
+    assert.eq(scalar:readuint32(), 1)
+    assert.eq(cursor, 5)
+    assert.eq(scalar:writeuint8(9), scalar)
+    assert.eq(bytes, string.char(1, 0, 0, 0, 9))
+    assert.eq(scalar:flush(), true)
     scalar:close()
     scalar:close()
-    testAssert.eq(closes, 1)
-    testAssert.eq(
+    assert.eq(closes, 1)
+    assert.eq(
         pcall(function()
             scalar:readuint8()
         end),
