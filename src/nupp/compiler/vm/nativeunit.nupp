@@ -115,7 +115,9 @@ export function constantsFrom(tree: any): any
         for _, stat in ipairs(block.stats) do
             if stat.kind == "exportStmt" and stat.stat and stat.stat.kind == "localStmt" then
                 local declared = stat.stat
-                if declared.isConst and #declared.names == 1 and declared.exprs[1].kind == "number" then
+                -- An import of types is a constant with no expressions.
+                local value = declared.exprs and declared.exprs[1]
+                if declared.isConst and #declared.names == 1 and value and value.kind == "number" then
                     constants[declared.names[1].text] = declared.exprs[1].token.text:gsub("[Uu]?[Ll][Ll]$", "")
                 end
             end
@@ -135,6 +137,8 @@ export function constants(parsed: any, scope: any): nil
                 and declared.kind == "localStmt"
                 and declared.isConst
                 and #declared.names == 1
+                and declared.exprs
+                and declared.exprs[1]
                 and declared.exprs[1].kind == "number"
             then
                 local token = declared.names[1]
