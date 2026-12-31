@@ -1,6 +1,10 @@
 -- Function-local instruction selection graph. Only total i64 comparisons
 -- enter the ordered decision diagram. A call is an opaque terminal.
+import compiler.edit.rows
+import compiler.edit.cons
 import compiler.edit.ir
+import compiler.edit.capacity
+import compiler.edit.limits
 
 export type Input = {
     parameter: integer,
@@ -21,10 +25,13 @@ export type Plan = {
 }
 local type Owner = {
     plan: Plan,
-    buckets: {[integer]: {integer}},
-    keys: {string},
-    budget: integer,
-    collide: boolean,
+    unique: cons.Index,
+    atoms: {Node},
+    atomIds: {[string]: integer},
+    ranks: {string},
+    variables: {integer},
+    computed: {[integer]: integer},
+
     share: boolean
 }
 
@@ -32,93 +39,125 @@ local function identity(value: Input): string
     return value.parameter >= 0 and "p" .. tostring(value.parameter) or "k" .. tostring(value.literal)
 end
 
-local function charge(o: Owner): nil
-    o.budget -= 1
-    if o.budget < 0 then
-        error("decision budget", 0)
+-- Intern each typed test or terminal once. IDs are local to construction.
+-- Variable order depends only on the predicate, never on discovery order.
+local function atom(o: Owner, n: Node): integer
+    local key = "i64/plain:" .. n.order .. ":" .. identity(n.left) .. ":" .. identity(n.right) .. ":" .. n.target
+    local prior = o.atomIds[key]
+    if prior then
+        return prior
     end
-end
-
-local function intern(o: Owner, node: Node): integer
-    local nodes = o.plan.nodes
-    if not o.share then
-        nodes[#nodes + 1] = node
-        return #nodes
-    end
-    charge(o)
-    if node.yes ~= 0 and node.yes == node.no then
-        return node.yes
-    end
-    local key = "i64/plain:" .. node.order .. ":" .. identity(
-        node.left
-    ) .. ":" .. identity(node.right) .. ":" .. node.target .. ":" .. tostring(node.yes) .. ":" .. tostring(node.no)
-    local hash: integer = 0
-    if not o.collide then
-        for i = 1, #key do
-            hash = (hash * 33 + key:byte(i)) & 0xffff
-        end
-    end
-    local bucket: {integer} = o.buckets[hash] or {}
-    for _, id in ipairs(bucket) do
-        charge(o)
-        if o.keys[id] == key then
-            return id
-        end
-    end
-    if #nodes >= 2048 then
-        error("decision budget", 0)
-    end
-    local id = #nodes + 1
-    nodes[id], o.keys[id] = node, key
-    bucket[#bucket + 1] = id
-    o.buckets[hash] = bucket
+    local id = #o.atoms + 1
+    o.atoms[id], o.atomIds[key] = n, id
+    o.ranks[id] = (n.order == "call" or n.order == "return") and "~"
+        or (n.order == "lt" and "0" or "1") .. ":" .. identity(n.left) .. ":" .. identity(n.right)
 
     return id
 end
 
-local function split(o: Owner, test: Node, yes: integer, no: integer): integer
-    return intern(o, {order = test.order, left = test.left, right = test.right, target = "", yes = yes, no = no})
+local function intern(o: Owner, variable: integer, yes: integer, no: integer): integer
+    local nodes = o.plan.nodes
+    local id = #nodes + 1
+    if o.share then
+        if yes ~= 0 and yes == no then
+            return yes
+        end
+        local prior = cons.intern(o.unique, variable, yes, no, id)
+        if prior ~= id then
+            return prior
+        end
+        if id > capacity.NODES then
+            error("sharing budget", 0)
+        end
+    end
+    local n = o.atoms[variable]
+    o.variables[id] = variable
+    nodes[id] = {order = n.order, left = n.left, right = n.right, target = n.target, yes = yes, no = no}
+
+    return id
 end
 
-local function rank(n: Node): string
-    return (n.order == "call" or n.order == "return") and "~"
-        or (n.order == "lt" and "0" or "1") .. ":" .. identity(n.left) .. ":" .. identity(n.right)
-end
-
-local function restrict(o: Owner, id: integer, first: string, side: boolean): integer
-    local n = o.plan.nodes[id]
-    if rank(n) ~= first then
+local function restrict(o: Owner, id: integer, first: integer, side: boolean): integer
+    if o.variables[id] ~= first then
         return id
     end
+    local n = o.plan.nodes[id]
 
     return side and n.yes or n.no
 end
 
 -- Shannon expansion on the least predicate. Repeated predicates vanish
 -- even when their two source occurrences are separated by another test.
-local function selectNode(o: Owner, test: Node, yes: integer, no: integer): integer
+local function selectNode(o: Owner, test: integer, yes: integer, no: integer): integer
     if not o.share then
-        return split(o, test, yes, no)
+        return intern(o, test, yes, no)
     end
-    charge(o)
+    cons.charge(o.unique.budget)
     if yes == no then
         return yes
     end
-    local a, b = o.plan.nodes[yes], o.plan.nodes[no]
-    local top = rank(a) < rank(b) and a or b
-    local first = rank(top)
-    if rank(test) <= first then
-        return split(o, test, restrict(o, yes, rank(test), true), restrict(o, no, rank(test), false))
+    -- The unique table shares the result. This separate computed table
+    -- avoids expanding an identical if-then-else subproblem twice.
+    local key = cons.triple(test, yes, no)
+    local cached = o.computed[key]
+    if cached then
+        return cached
     end
-    local positive = selectNode(o, test, restrict(o, yes, first, true), restrict(o, no, first, true))
-    local negative = selectNode(o, test, restrict(o, yes, first, false), restrict(o, no, first, false))
+    local a, b = o.variables[yes], o.variables[no]
+    local first = o.ranks[a] < o.ranks[b] and a or b
+    local result: integer
+    if o.ranks[test] <= o.ranks[first] then
+        result = intern(o, test, restrict(o, yes, test, true), restrict(o, no, test, false))
+    else
+        local positive = selectNode(o, test, restrict(o, yes, first, true), restrict(o, no, first, true))
+        local negative = selectNode(o, test, restrict(o, yes, first, false), restrict(o, no, first, false))
+        result = intern(o, first, positive, negative)
+    end
+    o.computed[key] = result
 
-    return split(o, top, positive, negative)
+    return result
 end
 
-local function build(b: ir.Body, share: boolean, collide: boolean, budget: integer): Plan
+-- Reduction can leave dead intermediate cofactors in the unique table.
+-- Visit only the final root, numbering children before parents in a fixed
+-- order. Dead predecessors must never enter the native flags meet.
+local function reachable(plan: Plan): Plan
+    local ids: {[integer]: integer}, nodes: {Node} = {}, {}
+
+    local function visit(old: integer): integer
+        local known = ids[old]
+        if known then
+            return known
+        end
+        local node = plan.nodes[old]
+        if node.yes ~= 0 then
+            local yes = visit(node.yes)
+            local no = visit(node.no)
+            node.yes, node.no = yes, no
+        end
+        local id = #nodes + 1
+        nodes[id], ids[old] = node, id
+
+        return id
+    end
+
+    local root = visit(plan.root)
+
+    return {nodes = nodes, root = root, exhausted = false}
+end
+
+local function build(b: rows.Body, share: boolean, collide: boolean, budget: integer): Plan
     local plan: Plan = {nodes = {}, root = 0, exhausted = false}
-    local o: Owner = {plan = plan, buckets = {}, keys = {}, budget = budget, collide = collide, share = share}
+    local o: Owner = {
+        computed = {},
+        plan = plan,
+        unique = cons.new({left = budget}, collide),
+        atoms = {},
+        atomIds = {},
+        ranks = {},
+        variables = {},
+        share = share
+    }
     local roots: {integer} = {}
     local values: {Input} = {}
     for i = 1, b.arity do
@@ -138,33 +177,39 @@ local function build(b: ir.Body, share: boolean, collide: boolean, budget: integ
                 end
                 local test: Node = {order = b.names[i], left = x, right = y, target = "", yes = 0, no = 0}
                 local edge = b.operations[i + 1].y
-                roots[id] = selectNode(o, test, roots[b.edges[edge + 1] + 1], roots[b.edges[edge + 2] + 1])
+                roots[id] = selectNode(o, atom(o, test), roots[b.edges[edge + 1] + 1], roots[b.edges[edge + 2] + 1])
                 break
             elseif op.kind == ir.CALL or op.kind == ir.RETURN then
                 local call = op.kind == ir.CALL
-                roots[id] = intern(o, {
-                    order = call and "call" or "return",
-                    left = call and zero or values[op.x + 1],
-                    right = zero,
-                    target = call and b.names[i] or "",
-                    yes = 0,
-                    no = 0
-                })
+                roots[id] = intern(
+                    o,
+                    atom(o, {
+                        order = call and "call" or "return",
+                        left = call and zero or values[op.x + 1],
+                        right = zero,
+                        target = call and b.names[i] or "",
+                        yes = 0,
+                        no = 0
+                    }),
+                    0,
+                    0
+                )
                 break
             end
         end
     end
     plan.root = roots[1]
 
-    return plan
+    return share and reachable(plan) or plan
 end
 
-export function reduce(b: ir.Body, share: boolean, collide: boolean, budget: integer): Plan
-    local ok, result = pcall(build, b, share, collide, budget)
+export function reduce(b: rows.Body, share: boolean, collide: boolean, budget: integer): Plan
+    assert(not b.framed, "a decision cannot cross an effect")
+    local ok, result = pcall(build, b, share, collide, limits.budget(budget))
     if ok then
         return result
     end
-    if result ~= "decision budget" then
+    if result ~= "sharing budget" then
         error(result, 0)
     end
     local original = build(b, false, false, 0)

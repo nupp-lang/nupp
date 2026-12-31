@@ -1,0 +1,368 @@
+-- Straight-line ownership and failure edges in the same typed IR. Struct
+-- fields are scalar SSA values. Records and lists own frame storage.
+import compiler.edit.rows
+import compiler.edit.source
+
+export const ADD = 7
+export const SUB = 8
+export const MUL = 9
+export const NEW = 66
+export const LIST = 67
+export const INIT = 68
+export const SEAL = 69
+export const LOAD = 72
+export const STORE = 73
+export const RELEASE = 84
+export const YIELD = 99
+export const MAX_VALUES = 32
+export const MAX_FIELDS = 24
+
+local type Binding = {
+    kind: string,
+    id: integer,
+    fields: {[string]: integer},
+    dead: boolean
+}
+
+export function arithmetic(op: string): integer
+    if op == "+" then
+        return ADD
+    elseif op == "-" then
+        return SUB
+    elseif op == "*" then
+        return MUL
+    end
+
+    return 0
+end
+
+local function copy(binding: Binding): Binding
+    if binding.kind ~= "struct" then
+        return binding
+    end
+    local fields: {[string]: integer} = {}
+    for key, v in pairs(binding.fields) do
+        fields[key] = v
+    end
+
+    return {kind = "struct", id = -1, fields = fields, dead = false}
+end
+
+local function path(token: source.Token): (string, string)
+    local root, part = token.text:match("^([%a_][%w_]*)(.*)$")
+    return root or token.text, part or ""
+end
+
+export function lower(d: source.Declaration): rows.Body
+    local widths: {[integer]: integer}, cleanup: {[integer]: {integer}} = {}, {}
+    local b: rows.Body = {
+        arity = #d.parameters,
+        types = {},
+        blocks = {},
+        operations = {},
+        positions = {},
+        numbers = {},
+        names = {},
+        edges = {},
+        framed = true,
+        first = d.first,
+        widths = widths,
+        cleanup = cleanup
+    }
+    local names: {[string]: Binding}, owners: {Binding} = {}, {}
+    local unfinished, fields, yielded = -1, 0, false
+
+    local function scalar(id: integer): Binding
+        return {kind = "integer", id = id, fields = {}, dead = false}
+    end
+
+    for i, name in ipairs(d.parameters) do
+        b.types[i] = 0
+        names[name] = scalar(i - 1)
+    end
+
+    local function emit(t: source.Token, kind: integer, x: integer, y: integer, ty: integer): integer
+        local i, result = #b.operations + 1, #b.types
+        if ty >= 0 then
+            if result >= MAX_VALUES then
+                source.reject(d.source, t.at, "too many frame values")
+            end
+            b.types[result + 1] = ty
+        else
+            result = 0
+        end
+        b.operations[i] = {kind = kind, result = result, x = x, y = y}
+        b.positions[i] = t.at
+        if kind == YIELD or kind >= ADD and kind <= MUL then
+            local drops: {integer} = {}
+            for j = #owners, 1, -1 do
+                local owner = owners[j]
+                if not owner.dead then
+                    drops[#drops + 1] = owner.id == unfinished and -owner.id or owner.id
+                end
+            end
+            cleanup[i] = drops
+        end
+
+        return result
+    end
+
+    local function lookup(t: source.Token): (Binding, string)
+        local root, part = path(t)
+        local binding = names[root]
+        if binding == nil then
+            source.reject(d.source, t.at, "unknown local " .. root)
+        end
+        if binding.dead then
+            source.reject(d.source, t.at, "use after drop of " .. root)
+        end
+        if part ~= "" and binding.fields[part] == nil then
+            source.reject(d.source, t.at, "invalid field or index " .. t.text)
+        end
+
+        return binding, part
+    end
+
+    local function read(t: source.Token): integer
+        if t.text:match("^%-?%d+$") then
+            b.numbers[#b.operations + 1] = source.integerValue(d.source, t)
+            return emit(t, 1, 0, 0, 0)
+        end
+        local binding, part = lookup(t)
+        if binding.kind == "integer" then
+            return binding.id
+        end
+        if part == "" then
+            source.reject(d.source, t.at, "expected an integer field")
+        end
+        if binding.kind == "struct" then
+            return assert(binding.fields[part])
+        end
+
+        return emit(t, LOAD, binding.id, assert(binding.fields[part]), 0)
+    end
+
+    local function evaluate(expr: source.Expression): integer
+        local x = read(expr.left)
+        if expr.op == "" then
+            return x
+        end
+
+        local operator: source.Token = {text = expr.op, at = assert(expr.operatorAt)}
+        local result = emit(operator, arithmetic(expr.op), x, read(expr.right), 0)
+        b.names[#b.operations] = expr.op
+
+        return result
+    end
+
+    local function release(t: source.Token, binding: Binding): nil
+        if binding.kind ~= "record" and binding.kind ~= "list" then
+            source.reject(d.source, t.at, "expected an owned record or list")
+        end
+        emit(t, RELEASE, binding.id, 0, -1)
+        binding.dead = true
+    end
+
+    for _, a in ipairs(d.actions) do
+        local t, kind = a.key, a.kind
+        if kind == "yield" then
+            if yielded then
+                source.reject(d.source, t.at, "only one suspension point per function")
+            end
+            yielded = true
+            emit(t, YIELD, 0, 0, -1)
+        elseif kind == "drop" then
+            local binding = lookup(t)
+            release(t, binding)
+        elseif kind == "write" then
+            local binding, part = lookup(t)
+            local value = evaluate(a.args[1])
+            if part == "" then
+                if binding.kind ~= "integer" then
+                    source.reject(d.source, t.at, "expected a field to update")
+                end
+                names[t.text] = scalar(value)
+            elseif binding.kind == "struct" then
+                binding.fields[part] = value
+            else
+                b.numbers[#b.operations + 1] = assert(binding.fields[part])
+                emit(t, STORE, binding.id, value, -1)
+            end
+        elseif names[t.text] then
+            source.reject(d.source, t.at, "duplicate local " .. t.text)
+        elseif kind == "bind" then
+            local expr = a.args[1]
+            if expr.op == "" and names[expr.left.text] then
+                local binding = lookup(expr.left)
+                names[t.text] = copy(binding)
+            else
+                names[t.text] = scalar(evaluate(expr))
+            end
+        else
+            local binding: Binding = {kind = kind, id = -1, fields = {}, dead = false}
+            if kind ~= "struct" then
+                fields += #a.args
+                if fields > MAX_FIELDS then
+                    source.reject(d.source, t.at, "too many frame fields")
+                end
+                local list = kind == "list"
+                binding.id = emit(t, list and LIST or NEW, 0, 0, list and 3 or 2)
+                widths[binding.id] = #a.args
+                owners[#owners + 1] = binding
+                unfinished = binding.id
+            end
+            for j, expr in ipairs(a.args) do
+                local part = kind == "list" and "[" .. tostring(j) .. "]" or "." .. a.fields[j]
+                local value = evaluate(expr)
+                if kind == "struct" then
+                    binding.fields[part] = value
+                else
+                    binding.fields[part] = j - 1
+                    b.numbers[#b.operations + 1] = j - 1
+                    emit(expr.left, INIT, binding.id, value, -1)
+                end
+            end
+            if kind ~= "struct" then
+                emit(t, SEAL, binding.id, 0, -1)
+                unfinished = -1
+            end
+            names[t.text] = binding
+        end
+    end
+    local last = d.body[1]
+    local value = evaluate({
+        left = last.left,
+        right = last.right,
+        operatorAt = last.operatorAt,
+        op = last.op == "return" and "" or last.op
+    })
+    for i = #owners, 1, -1 do
+        if not owners[i].dead then
+            release(last.left, owners[i])
+        end
+    end
+    emit(last.left, 127, value, 0, -1)
+    b.blocks[1] = {first = 0, count = #b.operations}
+
+    return b
+end
+
+-- A fragment survives edits earlier in its file. Keep the operator
+-- relative to its declaration, independent of the selected instruction.
+export function site(b: rows.Body, i: integer): integer
+    local at = b.positions[i] - assert(b.first) + 1
+    assert(at > 0 and arithmetic(b.names[i]) ~= 0)
+    return at
+end
+
+-- The exit list is checked independently of the producer. A negative
+-- value discards the initialized prefix of the object still being built.
+export function verify(b: rows.Body): nil
+    local widths, cleanup = assert(b.widths), assert(b.cleanup)
+    local live: {integer}, filled: {[integer]: integer}, ready: {[integer]: boolean} = {}, {}, {}
+    local nextValue, fields, pending, points = b.arity, 0, -1, 0
+    assert(b.arity == 1 or b.arity == 2)
+    assert(#b.blocks == 1 and #b.edges == 0 and b.blocks[1].first == 0 and b.blocks[1].count == #b.operations)
+    assert(#b.operations > 0 and #b.types <= MAX_VALUES)
+    for i = 1, b.arity do
+        assert(b.types[i] == 0)
+    end
+
+    local function scalar(id: integer): boolean
+        return id >= 0 and id < nextValue and b.types[id + 1] == 0
+    end
+
+    for i, op in ipairs(b.operations) do
+        local k, x, y = op.kind, op.x, op.y
+        assert((i == #b.operations) == (k == 127))
+        local ty = -1
+        if k == YIELD or k >= ADD and k <= MUL then
+            local drops = assert(cleanup[i])
+            assert(#drops == #live)
+            for j, id in ipairs(live) do
+                assert(drops[#live + 1 - j] == (id == pending and -id or id))
+            end
+        else
+            assert(cleanup[i] == nil)
+        end
+        if k == 1 then
+            assert(math.type(b.numbers[i]) == "integer" and x == 0 and y == 0)
+            ty = 0
+        elseif k >= ADD and k <= MUL then
+            assert(scalar(x) and scalar(y))
+            site(b, i)
+            ty = 0
+        elseif k == NEW or k == LIST then
+            assert(pending == -1 and x == 0 and y == 0)
+            pending = nextValue
+            local width = assert(widths[pending])
+            assert(width > 0)
+            fields += width
+            assert(fields <= MAX_FIELDS)
+            filled[pending] = 0
+            live[#live + 1] = pending
+            ty = k == NEW and 2 or 3
+        elseif k == INIT then
+            assert(pending == x and pending >= 0 and scalar(y))
+            assert(b.numbers[i] == filled[x] and filled[x] < widths[x])
+            filled[x] = assert(filled[x]) + 1
+        elseif k == SEAL then
+            assert(x == pending and x >= 0 and filled[x] == widths[x] and y == 0)
+            pending, ready[x] = -1, true
+        elseif k == LOAD or k == STORE then
+            local index = k == LOAD and y or b.numbers[i]
+            assert(ready[x] and index >= 0 and index < widths[x])
+            if k == LOAD then
+                ty = 0
+            else
+                assert(scalar(y))
+            end
+        elseif k == RELEASE then
+            assert(ready[x] and y == 0 and pending == -1)
+            ready[x] = false
+            for j, id in ipairs(live) do
+                if x == id then
+                    table.remove(live, j)
+                    break
+                end
+            end
+        elseif k == YIELD then
+            assert(pending == -1 and points == 0 and x == 0 and y == 0)
+            points += 1
+        else
+            assert(k == 127 and scalar(x) and y == 0 and #live == 0)
+        end
+        if ty >= 0 then
+            assert(op.result == nextValue and b.types[nextValue + 1] == ty)
+            nextValue += 1
+        else
+            assert(op.result == 0)
+        end
+    end
+    assert(nextValue == #b.types)
+end
+
+-- Only scalar uses after a yield whose definitions precede it escape
+-- the native call. After promotion a field read uses the SSA value
+-- saved by the last write, and the write itself needs no runtime slot.
+export function liveAcrossYield(b: rows.Body, forwarded: {[integer]: integer}?): {[integer]: boolean}
+    local needed: {[integer]: boolean} = {}
+    for i = #b.operations, 1, -1 do
+        local op = b.operations[i]
+        local k = op.kind
+        if k == YIELD then
+            return needed
+        end
+        if k == 1 or k == LOAD or k >= ADD and k <= MUL then
+            needed[op.result] = nil
+        end
+        if k == 127 or k >= ADD and k <= MUL then
+            needed[forwarded and forwarded[op.x] or op.x] = true
+        end
+        if not forwarded and (k == INIT or k == STORE) or k >= ADD and k <= MUL then
+            needed[forwarded and forwarded[op.y] or op.y] = true
+        end
+    end
+
+    return {}
+end

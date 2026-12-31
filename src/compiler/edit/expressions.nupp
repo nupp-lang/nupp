@@ -1,0 +1,204 @@
+-- Extract from a saturated region in source order. Every possibly
+-- failing operation stays at its original position, including operations
+-- whose result is unused. A prior successful check may supply its value.
+import compiler.edit.cons
+import compiler.edit.egraph
+import compiler.edit.flow
+import compiler.edit.ir
+import compiler.edit.limits
+import compiler.edit.rows
+
+local type Values = {[integer]: integer}
+local type Choices = {[integer]: egraph.Node}
+
+local function scalar(kind: integer): boolean
+    return kind == ir.CONSTANT or kind >= flow.ADD and kind <= flow.MUL
+end
+
+-- Children must already be available. Reuse costs nothing. A literal
+-- needs no checked operation. A checked double favors add over multiply.
+local function best(g: egraph.Graph, id: integer, available: Values): egraph.Node
+    local existing = available[id]
+    if existing ~= nil then
+        return {kind = egraph.INPUT, x = existing, y = 0}
+    end
+    local value = g.values[id]
+    if value ~= nil then
+        return {kind = egraph.LITERAL, x = value, y = 0}
+    end
+    local chosen: egraph.Node? = nil
+    local cost = 4
+    for node, n in ipairs(g.nodes) do
+        cons.charge(g.unique.budget)
+        if n.kind > egraph.LITERAL and egraph.root(g, node) == id then
+            local left, right = available[n.x], available[n.y]
+            local price = n.kind == flow.MUL and 3 or 1
+            if left ~= nil and right ~= nil and price < cost then
+                chosen, cost = {kind = n.kind, x = left, y = right}, price
+            end
+        end
+    end
+
+    return assert(chosen)
+end
+
+local function region(b: rows.Body, first: integer, budget: cons.Budget, collide: boolean, choices: Choices): integer
+    local g = egraph.new(budget, collide)
+    local classes: Values, available: Values = {}, {}
+
+    local function operand(id: integer): integer
+        local known = classes[id]
+        if known then
+            return known
+        end
+        local leaf = egraph.input(g, id)
+        classes[id] = leaf
+
+        return leaf
+    end
+
+    local last = first
+    while last <= #b.operations and scalar(b.operations[last].kind) do
+        local op = b.operations[last]
+        if op.kind == ir.CONSTANT then
+            classes[op.result] = egraph.literal(g, b.numbers[last])
+        else
+            classes[op.result] = egraph.apply(g, op.kind, operand(op.x), operand(op.y))
+        end
+        last += 1
+    end
+    egraph.saturate(g)
+    for id, n in ipairs(g.nodes) do
+        if n.kind == egraph.INPUT then
+            available[egraph.root(g, id)] = n.x
+        end
+    end
+    for i = first, last - 1 do
+        local result = b.operations[i].result
+        local id = egraph.root(g, assert(classes[result]))
+        choices[i] = best(g, id, available)
+        if available[id] == nil then
+            available[id] = result
+        end
+    end
+
+    return last
+end
+
+-- Renumber scalar and owner IDs together. Keep the original source
+-- position and cleanup history on each retained operation. Materialize
+-- literal values on first use so a redundant operand costs no slot.
+local function compact(b: rows.Body, choices: Choices): rows.Body
+    local widths: Values, cleanup: {[integer]: {integer}} = {}, {}
+    local out: rows.Body = {
+        arity = b.arity,
+        types = {},
+        operations = {},
+        positions = {},
+        numbers = {},
+        names = {},
+        edges = {},
+        blocks = {},
+        framed = true,
+        first = b.first,
+        widths = widths,
+        cleanup = cleanup
+    }
+    local ids: Values, aliases: Values, constants: Values = {}, {}, {}
+    for i = 1, b.arity do
+        ids[i - 1], out.types[i] = i - 1, ir.I64
+    end
+
+    local function emit(i: integer, kind: integer, x: integer, y: integer): nil
+        local index = #out.operations + 1
+        local old = b.operations[i].result
+        local result: integer = 0
+        if scalar(kind) or kind == flow.NEW or kind == flow.LIST or kind == flow.LOAD then
+            result = #out.types
+            ids[old], out.types[result + 1] = result, b.types[old + 1]
+            if kind == flow.NEW or kind == flow.LIST then
+                widths[result] = assert(assert(b.widths)[old])
+            end
+        end
+        out.operations[index] = {kind = kind, result = result, x = x, y = y}
+        out.positions[index] = b.positions[i]
+        if kind >= flow.ADD and kind <= flow.MUL then
+            out.names[index] = b.names[i]
+        elseif kind == ir.CONSTANT then
+            out.numbers[index] = assert(choices[i]).x
+        elseif kind == flow.INIT or kind == flow.STORE then
+            out.numbers[index] = b.numbers[i]
+        end
+        local drops = assert(b.cleanup)[i]
+        if drops and kind ~= ir.CONSTANT then
+            local mapped: {integer} = {}
+            for j, owner in ipairs(drops) do
+                mapped[j] = owner < 0 and -assert(ids[-owner]) or assert(ids[owner])
+            end
+            cleanup[index] = mapped
+        end
+    end
+
+    local function value(old: integer): integer
+        while aliases[old] ~= nil do
+            old = assert(aliases[old])
+        end
+        if ids[old] == nil then
+            emit(assert(constants[old]), ir.CONSTANT, 0, 0)
+        end
+
+        return assert(ids[old])
+    end
+
+    for i, op in ipairs(b.operations) do
+        local n = choices[i]
+        if n then
+            if n.kind == egraph.INPUT then
+                aliases[op.result] = n.x
+            elseif n.kind == egraph.LITERAL then
+                constants[op.result] = i
+            else
+                local x = value(n.x)
+                emit(i, n.kind, x, value(n.y))
+            end
+        elseif op.kind == flow.NEW or op.kind == flow.LIST or op.kind == flow.YIELD then
+            emit(i, op.kind, 0, 0)
+        elseif op.kind == flow.INIT or op.kind == flow.STORE then
+            emit(i, op.kind, value(op.x), value(op.y))
+        else
+            emit(i, op.kind, value(op.x), op.y)
+        end
+    end
+    out.blocks[1] = {first = 0, count = #out.operations}
+    flow.verify(out)
+
+    return out
+end
+
+local function optimize(b: rows.Body, collide: boolean, limit: integer): rows.Body
+    local budget: cons.Budget = {left = limits.budget(limit)}
+    local choices: Choices = {}
+    local i: integer = 1
+    while i <= #b.operations do
+        if scalar(b.operations[i].kind) then
+            i = region(b, i, budget, collide, choices)
+        else
+            i += 1
+        end
+    end
+
+    return compact(b, choices)
+end
+
+export function reduce(b: rows.Body, collide: boolean, limit: integer): rows.Body
+    flow.verify(b)
+    local ok, result = pcall(optimize, b, collide, limit)
+    if ok then
+        return result
+    end
+    if result ~= "sharing budget" then
+        error(result, 0)
+    end
+
+    return b
+end

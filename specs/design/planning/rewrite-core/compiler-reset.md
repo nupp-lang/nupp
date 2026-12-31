@@ -46,9 +46,11 @@ If the worktree already exists, inspect and resume it. Record the exact
 base and pinned seed. Check whether batch 17 has landed. Use the existing
 pinned bootstrap until the new seed passes verification.
 
-This handoff contains a plan. No replacement compiler code has landed.
-The first code change is the executable experiment below. The experiment
-uses no generated files, cache, binaries or credentials from the mini.
+The first [executable edit](../../../../bench/first-edit/README.md)
+landed in `ea79081b3`. The [module edit](../../../../bench/first-edit/closure.md)
+adds ownership and suspension. The [cleanup measurements](../../../../bench/first-edit/ownership.md)
+compare three encodings of the same verified function. The experiments
+use no generated files, cache, binaries or credentials from the mini.
 
 ## Cutover decision
 
@@ -160,13 +162,51 @@ cost for spills, saves, register moves, helper calls and branches. Minimize
 hot fall-through cost and share uncommon paths. Recheck concrete operands,
 relocations, register liveness, ABI and stack state after allocation.
 
-Give development builds a fixed work budget per changed function. Begin
-with backward interning, branch inversion and local tail merging. For an
-experiment, try three rounds, eight neighbors per block and fixed tie
-breaks. Limit expansion by both node count and work units. Keep the original
-valid graph on exhaustion. Never run an unconstrained sifting search.
-Cross-function outlining belongs to a bounded link pass. Price the bytes
-of the helper, veneers, extra moves and calls before taking it.
+Give development builds a fixed work budget per changed function. Start
+with source order, merge equal tails and remove tests the path already
+answered. Keep the canonical BDD for equivalence. Compare emitted bytes
+after branch relaxation, keeping the original on a tie or budget exhaustion.
+Skip standalone order search. Measure switch lowering and wider coverage
+of framed bodies before revisiting sifting. A call needs a proof that it
+can move, including operand availability, totality and effects.
+
+### Reducing native code size
+
+Start with work the compiler can prove unnecessary. Measure each step on
+identical inputs. Count code, descriptors, relocations, alignment, unwind
+information and executable size separately. Record execution speed and
+build latency too. The 30 MB goal is for the stripped compiler. Results on
+other languages guide experiments and cannot be added up to predict it.
+
+1. Eliminate unnecessary claims. Forward fields of local, nonescaping
+   integer records and lists through aliases. Save only live scalars at
+   suspension. Preserve checks, source locations and logical lifetimes.
+   For calls, infer borrowed parameters to a fixed point over recursive
+   groups. Require ownership for escaping stores, reuse and transfer to an
+   owning parameter. Treat unknown callees conservatively. Invalidate
+   callers when a summary they read changes.
+2. Represent remaining cleanup as data. Use the BDD and e-graph
+   hash-consing implementation with separate exact-key indexes. Intern
+   ordered tails and layout descriptors, including initialized prefixes.
+   A shared routine consumes the data. Keep observable destruction in
+   order and retain a direct path where it wins. Compare claim removal
+   alone with the combined change on success, failure and cancellation.
+   The [local experiment](../../../../bench/first-edit/ownership.md)
+   covers integer fields. Next test borrowed call arguments and layout
+   descriptors for fields with actual destructors, including failure
+   during initialization. Keep the scalar fast path independent.
+3. At a full link, measure identical function folding with compatible ABI,
+   relocations, unwind and replay data. Preserve distinct addresses where
+   observable. Then try merging bodies that differ only in constants,
+   charging for extra arguments and entry stubs.
+4. Try up to three whole-program outlining rounds. Recompute savings
+   after each round including helpers, calls, extra moves, spills, veneers
+   and metadata. Stop when net savings disappear. Check profile-hot paths
+   for regressions. Keep global searches out of a private edit.
+5. Share generic bodies only for compatible representations **and**
+   operations, including ownership and dispatch. Measure specialization
+   of hot loops against indirect calls. Profile-guided mixed execution
+   needs a measured two-way native/interpreter ABI before adoption.
 
 Compare sharing off and on over identical IR. Count unique nodes, emitted
 bytes per operation and hot versus cold machine instructions. Time the

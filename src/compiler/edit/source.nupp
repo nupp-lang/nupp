@@ -7,18 +7,53 @@ export type Token = {
 export type Statement = {
     left: Token,
     op: string,
+    operatorAt: integer?,
     right: Token,
     yes: integer,
     no: integer,
     arguments: {Token}
 }
+export type Expression = {
+    left: Token,
+    right: Token,
+    operatorAt: integer?,
+    op: string
+}
+export type Action = {
+    kind: string,
+    key: Token,
+    fields: {string},
+    args: {Expression}
+}
+local type Layout = {
+    kind: string,
+    fields: {string}
+}
+local type Layouts = {[string]: Layout}
 export type Declaration = {
     name: string,
     public: boolean,
     parameters: {string},
     body: {Statement},
     text: string,
-    first: integer
+    first: integer,
+    source: string,
+    actions: {Action},
+    inputs: {string}
+}
+export type Import = {
+    path: string,
+    alias: Token
+}
+export type Constant = {
+    name: Token,
+    public: boolean,
+    value: Token
+}
+export type Module = {
+    imports: {Import},
+    constants: {Constant},
+    functions: {Declaration}
 }
 
 local type Cursor = {
@@ -27,22 +62,39 @@ local type Cursor = {
     token: Token
 }
 
-export function reject(source: string, at: integer, message: string): never
+export function diagnostic(source: string, at: integer, message: string): string
     local line, first = 1, 1
     for index = 1, at - 1 do
         if source:byte(index) == 10 then
             line, first = line + 1, index + 1
         end
     end
-    error(("%d:%d: %s"):format(line, at - first + 1, message), 0)
+
+    return ("%d:%d: %s"):format(line, at - first + 1, message)
+end
+
+export function reject(source: string, at: integer, message: string): never
+    error(diagnostic(source, at, message), 0)
 end
 
 local function advance(c: Cursor): Token
     local old = c.token
     local text = c.source
     local at = c.next
-    while at <= #text and text:sub(at, at):match("%s") do
-        at += 1
+    while at <= #text do
+        if text:sub(at, at):match("%s") then
+            at += 1
+        elseif text:sub(at, at + 3) == "--[[" then
+            local last = text:find("]]", at + 4, true)
+            if last == nil then
+                reject(text, at, "unterminated block comment")
+            end
+            at = last + 2
+        elseif text:sub(at, at + 1) == "--" then
+            at = text:find("\n", at + 2, true) or #text + 1
+        else
+            break
+        end
     end
     local word = text:match("^[%a_][%w_]*", at)
         or text:match("^%d+", at)
@@ -92,7 +144,21 @@ local function operand(c: Cursor): Token
         return advance(c)
     end
 
-    return name(c)
+    local first = name(c)
+    if take(c, ".") then
+        return {text = first.text .. "." .. name(c).text, at = first.at}
+    end
+
+    if take(c, "[") then
+        local index = advance(c)
+        if not index.text:match("^[1-9]%d*$") then
+            reject(c.source, index.at, "expected a positive literal index")
+        end
+        expect(c, "]")
+        return {text = first.text .. "[" .. index.text .. "]", at = first.at}
+    end
+
+    return first
 end
 
 const ORDERS: {
@@ -126,6 +192,10 @@ local function statement(c: Cursor, body: {Statement}, depth: integer): integer
             expect(c, "end")
             item.no = statement(c, body, depth + 1)
         end
+    elseif depth == 1 and (c.token.text == "+" or c.token.text == "-" or c.token.text == "*") then
+        item.operatorAt = c.token.at
+        item.op = advance(c).text
+        item.right = operand(c)
     elseif take(c, "(") then
         item.op = "call"
         if not take(c, ")") then
@@ -147,16 +217,155 @@ local function integerType(c: Cursor): nil
     end
 end
 
-export function parse(text: string): {Declaration}
+local function expression(c: Cursor): Expression
+    local left = operand(c)
+    if c.token.text == "+" or c.token.text == "-" or c.token.text == "*" then
+        local op = advance(c)
+        return {left = left, op = op.text, operatorAt = op.at, right = operand(c)}
+    end
+
+    return {left = left, right = left, op = ""}
+end
+
+local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
+    local binding = take(c, "local")
+    local key = operand(c)
+    local args: {Expression} = {}
+    local kind = "write"
+    if binding then
+        if not key.text:match("^[%a_][%w_]*$") then
+            reject(c.source, key.at, "expected a local name")
+        end
+        if take(c, ":") then
+            expect(c, "{")
+            if not take(c, "integer") and not take(c, "int64") then
+                expect(c, "i64")
+            end
+            expect(c, "}")
+            expect(c, "=")
+            expect(c, "{")
+            repeat
+                args[#args + 1] = expression(c)
+            until not take(c, ",")
+            expect(c, "}")
+            kind = "list"
+        else
+            expect(c, "=")
+            local layout = layouts[c.token.text]
+            if layout then
+                local constructor = advance(c)
+                kind = layout.kind
+                inputs[#inputs + 1] = constructor.text .. ":" .. kind .. ":" .. table.concat(layout.fields, ",")
+                expect(c, "(")
+                for i, field in ipairs(layout.fields) do
+                    if i > 1 then
+                        expect(c, ",")
+                    end
+                    if kind == "record" then
+                        expect(c, field)
+                        expect(c, "=")
+                    end
+                    args[i] = expression(c)
+                end
+                expect(c, ")")
+                return {kind = kind, key = key, fields = layout.fields, args = args}
+            end
+            kind = "bind"
+            args[1] = expression(c)
+        end
+    elseif key.text == "coroutine.yield" then
+        kind = "yield"
+        expect(c, "(")
+        expect(c, ")")
+    elseif key.text == "own.drop" then
+        kind = "drop"
+        expect(c, "(")
+        key = name(c)
+        expect(c, ")")
+    else
+        expect(c, "=")
+        args[1] = expression(c)
+    end
+
+    return {kind = kind, key = key, fields = {}, args = args}
+end
+
+local function layout(c: Cursor, kind: string): Layout
+    local generic: string? = nil
+    if take(c, "<") then
+        generic = name(c).text
+        expect(c, ">")
+    end
+    local fields: {string} = {}
+    local used: {[string]: boolean} = {}
+    repeat
+        local field = name(c)
+        if used[field.text] then
+            reject(c.source, field.at, "duplicate field")
+        end
+        used[field.text] = true
+        fields[#fields + 1] = field.text
+        if generic then
+            expect(c, ":")
+            expect(c, generic)
+        else
+            integerType(c)
+        end
+    until take(c, "end")
+
+    return {kind = kind, fields = fields}
+end
+
+export function parseModule(text: string): Module
     local c: Cursor = {source = text, next = 1, token = {text = "", at = 1}}
     local known: {[string]: boolean} = {}
+    local layouts: Layouts = {}
     local result: {Declaration} = {}
+    local imports: {Import}, constants: {Constant} = {}, {}
     advance(c)
+    while take(c, "import") do
+        local alias = name(c)
+        local path = alias.text
+        while take(c, ".") do
+            alias = name(c)
+            path ..= "." .. alias.text
+        end
+        if known[alias.text] then
+            reject(text, alias.at, "duplicate import name " .. alias.text)
+        end
+        known[alias.text] = true
+        imports[#imports + 1] = {path = path, alias = alias}
+    end
     while c.token.text ~= "" do
         local first = c.token.at
         local public = take(c, "export")
+        if take(c, "const") then
+            local key = name(c)
+            if known[key.text] then
+                reject(text, key.at, "duplicate declaration " .. key.text)
+            end
+            known[key.text] = true
+            integerType(c)
+            expect(c, "=")
+            local literal = operand(c)
+            if not literal.text:match("^%-?%d+$") then
+                reject(text, literal.at, "expected an integer constant")
+            end
+            constants[#constants + 1] = {name = key, public = public, value = literal}
+            continue
+        end
         if not public then
             expect(c, "local")
+        end
+        if not public and (c.token.text == "struct" or c.token.text == "record") then
+            local kind = advance(c).text
+            local key = name(c)
+            if known[key.text] then
+                reject(text, key.at, "duplicate type " .. key.text)
+            end
+            known[key.text] = true
+            layouts[key.text] = layout(c, kind)
+            continue
         end
         expect(c, "function")
         local fn = name(c)
@@ -175,9 +384,23 @@ export function parse(text: string): {Declaration}
             integerType(c)
         until not take(c, ",")
         expect(c, ")")
+        if take(c, "yields") then
+            expect(c, "(")
+            expect(c, ")")
+            expect(c, "resumes")
+            expect(c, "(")
+            expect(c, ")")
+        end
         integerType(c)
         local body: {Statement} = {}
+        local actions: {Action}, inputs: {string} = {}, {}
+        while c.token.text ~= "return" and c.token.text ~= "if" do
+            actions[#actions + 1] = action(c, layouts, inputs)
+        end
         statement(c, body, 1)
+        if #actions > 0 and (#body ~= 1 or body[1].op == "call") then
+            reject(text, body[1].left.at, "expected a scalar return after local statements")
+        end
         local last = c.token.at + 2
         expect(c, "end")
         result[
@@ -188,12 +411,39 @@ export function parse(text: string): {Declaration}
             parameters = params,
             body = body,
             text = text:sub(first, last),
+            source = text,
+            actions = actions,
+            inputs = inputs,
             first = first
         }
     end
-    if #result == 0 then
+
+    return {imports = imports, constants = constants, functions = result}
+end
+
+export function parse(text: string): {Declaration}
+    local unit = parseModule(text)
+    if #unit.imports > 0 or #unit.constants > 0 then
+        reject(text, 1, "use the module resolver for imports and constants")
+    end
+    if #unit.functions == 0 then
         reject(text, 1, "expected a function declaration")
     end
 
-    return result
+    return unit.functions
+end
+
+export function integerValue(text: string, t: Token): integer
+    -- Accumulate negative digits so the minimum value is representable.
+    local negative = t.text:sub(1, 1) == "-"
+    local n: integer = 0
+    for i = negative and 2 or 1, #t.text do
+        local digit = t.text:byte(i) - 48
+        if n < -922337203685477580 or n == -922337203685477580 and digit > (negative and 8 or 7) then
+            reject(text, t.at, "integer outside signed 64-bit range")
+        end
+        n = n * 10 - digit
+    end
+
+    return negative and n or -n
 end

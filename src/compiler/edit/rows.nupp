@@ -1,0 +1,25 @@
+-- Shared portable IR columns. The source byte position is not a semantic operand.
+export type Operation = {
+    kind: integer,
+    result: integer,
+    x: integer,
+    y: integer
+}
+export type Block = {
+    first: integer,
+    count: integer
+}
+export type Body = {
+    arity: integer,
+    blocks: {Block},
+    types: {integer},
+    operations: {Operation},
+    positions: {integer},
+    numbers: {integer},
+    names: {string},
+    edges: {integer},
+    framed: boolean?,
+    first: integer?,
+    widths: {[integer]: integer}?,
+    cleanup: {[integer]: {integer}}?
+}

@@ -78,10 +78,24 @@ local function patch(r: session.Revision, base: Executable, path: string): integ
     return written
 end
 
-local function probeKey(probes: {macho.Probe}): string
+local function probeKey(probes: {macho.Probe}, r: session.Revision): string
     local parts: {string} = {}
     for i, p in ipairs(probes) do
-        parts[i] = binary.word(#p.name) .. p.name .. binary.wide(p.x) .. binary.wide(p.y)
+        local flags = assert(r.effects[p.name], "unknown entry point")
+        assert((p.mode ~= nil) == (flags & session.FRAMED ~= 0), "wrong frame ABI for " .. p.name)
+        assert(not p.report or p.mode, "report requires a frame")
+        if p.mode then
+            assert(p.mode ~= "finish" or flags & session.SUSPENDS == 0, "expected a synchronous call")
+        end
+        parts[
+            i
+        ] = (
+            p.report and "report" or ""
+        ) .. (
+            p.mode or ""
+        ) .. "\0" .. binary.word(
+            #p.name
+        ) .. p.name .. binary.wide(p.x) .. binary.wide(p.y) .. binary.wide(p.iterations or 0)
     end
 
     return binary.digest(table.concat(parts))
@@ -89,7 +103,7 @@ end
 
 export function update(path: string, r: session.Revision, probes: {macho.Probe}, base: Executable?): Executable
     assert(path:match("^[%w_./]+$"), "expected a simple development path")
-    local key = probeKey(probes)
+    local key = probeKey(probes, r)
     local start: integer, written: integer = 0, 0
     local began = os.monotonic()
     local pending = path .. ".next"

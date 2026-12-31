@@ -1,6 +1,8 @@
 -- Portable IR v1. Values and blocks are dense, zero-based on the wire.
 -- Within a block only entry parameters and local definitions are in scope.
 import compiler.edit.source
+import compiler.edit.rows
+import compiler.edit.flow
 
 export const CONSTANT = 1
 export const COMPARE = 38
@@ -10,26 +12,8 @@ export const RETURN = 127
 export const I64 = 0
 export const BOOL = 1
 
-export type Operation = {
-    kind: integer,
-    result: integer,
-    x: integer,
-    y: integer
-}
-export type Block = {
-    first: integer,
-    count: integer
-}
-export type Body = {
-    arity: integer,
-    blocks: {Block},
-    types: {integer},
-    operations: {Operation},
-    positions: {integer},
-    numbers: {integer},
-    names: {string},
-    edges: {integer}
-}
+local type Operation = rows.Operation
+local type Body = rows.Body
 export type Signatures = {[string]: integer}
 
 local function emit(b: Body, kind: integer, x: integer, y: integer, token: source.Token): integer
@@ -54,17 +38,7 @@ local function value(text: string, d: source.Declaration, b: Body, t: source.Tok
     if not t.text:match("^%-?%d+$") then
         source.reject(text, t.at, "unknown integer " .. t.text)
     end
-    -- Accumulate negative digits so the minimum value is representable.
-    local negative = t.text:sub(1, 1) == "-"
-    local n: integer = 0
-    for i = negative and 2 or 1, #t.text do
-        local digit = t.text:byte(i) - 48
-        if n < -922337203685477580 or n == -922337203685477580 and digit > (negative and 8 or 7) then
-            source.reject(text, t.at, "integer outside signed 64-bit range")
-        end
-        n = n * 10 - digit
-    end
-    b.numbers[#b.operations + 1] = negative and n or -n
+    b.numbers[#b.operations + 1] = source.integerValue(text, t)
 
     return emit(b, CONSTANT, 0, 0, t)
 end
@@ -93,6 +67,9 @@ local function tail(text: string, d: source.Declaration, b: Body, s: source.Stat
 end
 
 export function check(text: string, d: source.Declaration, known: Signatures): Body
+    if #d.actions > 0 or flow.arithmetic(d.body[1].op) ~= 0 then
+        return flow.lower(d)
+    end
     local b: Body = {
         arity = #d.parameters,
         blocks = {},
@@ -133,6 +110,10 @@ end
 
 -- Enforce the closed, forward-only subset before interpretation or selection.
 export function verify(b: Body, known: Signatures): nil
+    if b.framed then
+        flow.verify(b)
+        return
+    end
     assert(b.arity == 1 or b.arity == 2)
     for i = 1, b.arity do
         assert(b.types[i] == I64)
@@ -193,6 +174,7 @@ export function evaluate(program: {[string]: Body}, entry: string, x: integer, y
     local values: {integer} = {x, y}
     local block: integer, condition = 1, false
     while true do
+        assert(not b.framed, "use a task to evaluate a framed function")
         local row = b.blocks[block]
         for i = row.first + 1, row.first + row.count do
             local op = b.operations[i]

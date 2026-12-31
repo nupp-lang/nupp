@@ -112,28 +112,77 @@ local function branch(target: Target, distance: integer, order: string, invert: 
     end
 end
 
+local type Patch = {
+    index: integer,
+    to: integer,
+    order: string,
+    invert: boolean,
+    callee: string
+}
+
+local function shortBranch(p: Patch, displacement: integer): string
+    assert(displacement >= -128 and displacement <= 127)
+    local op = p.order == "" and 0xeb or ((p.order == "eq" and 0x74 or 0x7c) ~ (p.invert and 1 or 0))
+
+    return byte(op, displacement & 255)
+end
+
+-- Start local x64 edges short. Widening one can move another out of
+-- range. Bound the layout work by using long forms after four retries.
+-- Slot transfers always use their final PC and a fixed-width instruction.
+local function resolve(
+    target: Target,
+    parts: {string},
+    labels: {[integer]: integer},
+    patches: {Patch},
+    base: integer,
+    slots: Slots
+): string
+    local positions: {integer} = {}
+    for round = 1, 6 do
+        local size: integer = 0
+        for i, part in ipairs(parts) do
+            positions[i] = size
+            size += #part
+        end
+        local changed = false
+        for _, p in ipairs(patches) do
+            local at = positions[p.index]
+            if p.callee ~= "" then
+                parts[p.index] = jump(target, assert(slots[p.callee]) - base - at, false)
+            else
+                local distance = positions[assert(labels[p.to])] - at
+                local short = #parts[p.index] == 2
+                if short and round < 5 and distance - 2 >= -128 and distance - 2 <= 127 then
+                    parts[p.index] = shortBranch(p, distance - 2)
+                else
+                    changed = changed or short
+                    parts[p.index] = p.order == "" and jump(target, distance, false)
+                        or branch(target, distance, p.order, p.invert)
+                end
+            end
+        end
+        if not changed then
+            return table.concat(parts)
+        end
+    end
+    error("branch layout did not converge")
+end
+
 -- Emit reachable nodes once. Visit the false edge first and invert when
 -- that edge was placed already and the true edge can fall through.
 export function encode(target: Target, plan: decisions.Plan, base: integer, slots: Slots): Fragment
-    local offsets: {[integer]: integer} = {}
-    local parts: {string} = {}
-    local patches: {{
-        index: integer,
-        at: integer,
-        to: integer,
-        order: string,
-        invert: boolean
-    }} = {}
-    local size: integer, count: integer, tests: integer = 0, 0, 0
+    local labels: {[integer]: integer} = {}
+    local parts: {string}, patches: {Patch} = {}, {}
+    local count: integer, tests: integer, branches: integer = 0, 0, 0
 
-    local function put(code: string): nil
-        parts[#parts + 1] = code
-        size += #code
-    end
-
-    local function patch(to: integer, order: string, invert: boolean): nil
-        patches[#patches + 1] = {index = #parts + 1, at = size, to = to, order = order, invert = invert}
-        put(order == "" and jump(target, 0, false) or branch(target, 0, order, invert))
+    local function patch(to: integer, order: string, invert: boolean, callee: string): nil
+        local index = #parts + 1
+        patches[#patches + 1] = {index = index, to = to, order = order, invert = invert, callee = callee}
+        if callee == "" then
+            branches += 1
+        end
+        parts[index] = string.rep("\0", target == "arm64" and 4 or (callee == "" and 2 or 5))
     end
 
     -- Conditional and unconditional branches on both targets preserve
@@ -158,45 +207,41 @@ export function encode(target: Target, plan: decisions.Plan, base: integer, slot
     end
 
     local function place(id: integer): nil
-        if offsets[id] ~= nil then
-            patch(id, "", false)
+        if labels[id] ~= nil then
+            patch(id, "", false, "")
             return
         end
-        offsets[id] = size
+        labels[id] = #parts + 1
         count += 1
         local n = plan.nodes[id]
         if n.order == "return" then
-            put(give(target, n.left))
+            parts[#parts + 1] = give(target, n.left)
         elseif n.order == "call" then
-            put(jump(target, assert(slots[n.target]) - base - size, false))
+            patch(0, "", false, n.target)
         else
             tests += 1
             if id == plan.root or flags[id] ~= instructions[id] then
-                put(instructions[id])
+                parts[#parts + 1] = instructions[id]
                 comparisons += 1
             end
-            local invert = offsets[n.no] ~= nil and offsets[n.yes] == nil
+            local invert = labels[n.no] ~= nil and labels[n.yes] == nil
             local taken, fall = invert and n.no or n.yes, invert and n.yes or n.no
-            patch(taken, n.order, invert)
+            patch(taken, n.order, invert, "")
             place(fall)
-            if offsets[taken] == nil then
+            if labels[taken] == nil then
                 place(taken)
             end
         end
     end
 
     place(plan.root)
-    for _, p in ipairs(patches) do
-        local distance = assert(offsets[p.to]) - p.at
-        parts[p.index] = p.order == "" and jump(target, distance, false) or branch(target, distance, p.order, p.invert)
-    end
 
     return {
-        code = table.concat(parts),
+        code = resolve(target, parts, labels, patches, base, slots),
         nodes = count,
         tests = tests,
         comparisons = comparisons,
-        branches = #patches,
+        branches = branches,
         exhausted = plan.exhausted
     }
 end

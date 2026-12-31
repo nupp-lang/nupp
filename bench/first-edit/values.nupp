@@ -1,0 +1,9 @@
+-- The subtraction is zero on success. Both distinct overflow checks matter.
+export function difference(x: integer, y: integer): integer
+    local doubled = x * 2
+    local left = doubled + y
+    local repeated = x + x
+    local right = y + repeated
+
+    return left - right
+end

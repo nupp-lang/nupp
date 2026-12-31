@@ -1,11 +1,14 @@
 -- A selection job owns exactly one verified body. Its only link inputs
 -- are the locations of declarations that the body calls.
 import compiler.edit.decisions
-import compiler.edit.ir
+import compiler.edit.rows
+import compiler.edit.capacity
 import compiler.edit.native
+import compiler.edit.frame
+import compiler.edit.expressions
 
 export type Job = {
-    body: ir.Body,
+    body: rows.Body,
     target: native.Target,
     base: integer,
     slots: native.Slots,
@@ -19,9 +22,34 @@ export type Result = {
 
 export function selectBody(job: Job): Result
     local started = os.monotonic()
-    local plan = decisions.reduce(job.body, job.share, false, 8192)
+    if job.body.framed then
+        local body = job.share and expressions.reduce(job.body, false, capacity.WORK) or job.body
+        local ready = os.monotonic()
+        local code = frame.selectFrame(job.target, body, job.share)
+        if body ~= job.body then
+            local baseline = frame.selectFrame(job.target, job.body, job.share)
+            if #baseline.code <= #code.code then
+                code = baseline
+            end
+        end
+        return {fragment = code, optimizeMs = ready - started, encodeMs = os.monotonic() - ready}
+    end
+    local plan = decisions.reduce(job.body, job.share, false, capacity.WORK)
+    -- A fixed order can duplicate entire subgraphs. Price both layouts
+    -- after branch relaxation and flag reuse, before slot padding.
+    local original: decisions.Plan? = nil
+    if job.share and not plan.exhausted and plan.nodes[plan.root].yes ~= 0 then
+        original = decisions.reduce(job.body, false, false, 0)
+    end
     local selected = os.monotonic()
     local fragment = native.encode(job.target, plan, job.base, job.slots)
+
+    if original then
+        local baseline = native.encode(job.target, original, job.base, job.slots)
+        if #baseline.code <= #fragment.code then
+            fragment = baseline
+        end
+    end
 
     return {fragment = fragment, optimizeMs = selected - started, encodeMs = os.monotonic() - selected}
 end

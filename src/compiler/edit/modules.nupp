@@ -1,0 +1,124 @@
+-- Resolve a closed set of source buffers. Names in IR and native slots
+-- are package qualified. Only referenced constant values enter body keys.
+import compiler.edit.source
+
+export type Sources = {[string]: string}
+local type Scope = {
+    constants: {[string]: string},
+    functions: {[string]: string}
+}
+
+local function scope(): Scope
+    return {constants = {}, functions = {}}
+end
+
+local function bind(d: source.Declaration, names: Scope): nil
+    local function parameter(name: string): boolean
+        for _, p in ipairs(d.parameters) do
+            if p == name then
+                return true
+            end
+        end
+
+        return false
+    end
+
+    local locals: {[string]: boolean} = {}
+
+    local function resolve(t: source.Token): source.Token
+        if locals[t.text:match("^[%a_][%w_]*") or ""] or parameter(t.text) or t.text:match("^%-?%d+$") then
+            return t
+        end
+        local value = names.constants[t.text]
+        if value == nil or parameter(t.text:match("^([^.]+)") or "") then
+            source.reject(d.source, t.at, "unknown integer " .. t.text)
+        end
+        d.inputs[#d.inputs + 1] = t.text .. "=" .. value
+
+        return {at = t.at, text = value}
+    end
+
+    for _, action in ipairs(d.actions) do
+        for _, arg in ipairs(action.args) do
+            arg.left = resolve(arg.left)
+            if arg.op ~= "" then
+                arg.right = resolve(arg.right)
+            end
+        end
+        if action.kind ~= "write" and action.kind ~= "drop" and action.kind ~= "yield" then
+            locals[action.key.text] = true
+        end
+    end
+    for _, s in ipairs(d.body) do
+        if s.op == "call" then
+            local fn = names.functions[s.left.text]
+            if fn == nil or parameter(s.left.text:match("^([^.]+)") or "") then
+                source.reject(d.source, s.left.at, "unknown function " .. s.left.text)
+            end
+            s.left = {text = fn, at = s.left.at}
+        else
+            s.left = resolve(s.left)
+            if s.op ~= "return" then
+                s.right = resolve(s.right)
+            end
+        end
+    end
+end
+
+export function resolve(root: string, files: Sources): {source.Declaration}
+    local exports: {[string]: Scope} = {}
+    local loading: {[string]: boolean} = {}
+    local result: {source.Declaration} = {}
+
+    local function visit(path: string): Scope
+        local done = exports[path]
+        if done then
+            return done
+        end
+        local text = assert(files[path], "missing module " .. path)
+        loading[path] = true
+        local unit = source.parseModule(text)
+        local names, public = scope(), scope()
+        for _, item in ipairs(unit.imports) do
+            if loading[item.path] or files[item.path] == nil then
+                source.reject(
+                    text,
+                    item.alias.at,
+                    (loading[item.path] and "cyclic import " or "missing module ") .. item.path
+                )
+            end
+            local api = visit(item.path)
+            local prefix = item.alias.text .. "."
+            for name, value in pairs(api.constants) do
+                names.constants[prefix .. name] = value
+            end
+            for name, fn in pairs(api.functions) do
+                names.functions[prefix .. name] = fn
+            end
+        end
+        for _, item in ipairs(unit.constants) do
+            local value = tostring(source.integerValue(text, item.value))
+            names.constants[item.name.text] = value
+            if item.public then
+                public.constants[item.name.text] = value
+            end
+        end
+        for _, d in ipairs(unit.functions) do
+            local key = d.name
+            d.name = path .. "." .. key
+            bind(d, names)
+            names.functions[key] = d.name
+            if d.public then
+                public.functions[key] = d.name
+            end
+            result[#result + 1] = d
+        end
+        exports[path], loading[path] = public, false
+
+        return public
+    end
+
+    visit(root)
+
+    return result
+end

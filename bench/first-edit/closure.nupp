@@ -1,0 +1,231 @@
+-- Differential execution through the production import resolver, selector
+-- and development linker. The query declarations are unmodified source data.
+import compiler.edit.binary
+import compiler.edit.ir
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.modules
+import compiler.edit.native
+import compiler.edit.session
+import compiler.edit.rows
+import compiler.edit.store
+import compiler.edit.task
+import compiler.edit.workspace
+
+local capacity = link.read("src/compiler/edit/capacity.nupp")
+local owned = link.read("bench/first-edit/owned.nupp")
+local files: modules.Sources = {
+    ["compiler.edit.capacity"] = capacity,
+    ["compiler.edit.limits"] = link.read("src/compiler/edit/limits.nupp"),
+    ["query.kinds"] = link.read("src/nupp/compiler/queries/kindnumbers.nupp"),
+    ["bench.owned"] = owned,
+    driver = [[import compiler.edit.limits
+import query.kinds
+import bench.owned
+export function threads(n: integer): integer return limits.workers(n) end
+export function kind(n: integer): integer
+    if n > kinds.COUNT then return 0 end
+    return n
+end
+export function request(x: integer, y: integer): integer return owned.run(x, y) end]]
+}
+
+local probes: {
+    macho.Probe
+} = {
+    {name = "driver.threads", x = 4, y = 0},
+    {name = "driver.kind", x = 8, y = 0},
+    {name = "driver.request", x = 11, y = 3, mode = "pause"},
+    {name = "driver.request", x = 11, y = 3, mode = "resume"},
+    {name = "driver.request", x = 11, y = 3, mode = "cancel"},
+    {name = "driver.request", x = math.maxinteger, y = 1, mode = "resume"},
+    {name = "driver.request", x = 0, y = math.mininteger, mode = "resume"},
+    {name = "driver.request", x = math.mininteger, y = 2, mode = "resume"},
+    {name = "driver.request", x = -10, y = -3, mode = "resume"}
+}
+
+local function expected(cases: {macho.Probe}): string
+    local known: ir.Signatures, program: {[string]: rows.Body} = {}, {}
+    for _, d in ipairs(modules.resolve("driver", files)) do
+        local body = ir.check(d.source, d, known)
+        ir.verify(body, known)
+        known[d.name], program[d.name] = body.arity, body
+    end
+    local out = ""
+    for _, p in ipairs(cases) do
+        if p.mode then
+            local body = assert(program[p.name])
+            while not body.framed do
+                assert(body.operations[1].kind == ir.CALL)
+                body = assert(program[body.names[1]])
+            end
+            local frame = task.start(body, p.x, p.y)
+            task.step(frame, false)
+            if frame.status == task.WAITING and p.mode ~= "pause" then
+                task.step(frame, p.mode == "cancel")
+            end
+            out ..= binary.wide(
+                frame.result
+            ) .. binary.wide(frame.status) .. binary.wide(frame.drops) .. binary.wide(frame.discarded)
+            if frame.status == task.WAITING then
+                task.step(frame, true)
+            end
+            assert(next(frame.objects) == nil)
+        else
+            out ..= binary.wide(ir.evaluate(program, p.name, p.x, p.y))
+        end
+    end
+
+    return out
+end
+
+local function execute(exe: link.Executable, reference: string): nil
+    link.verify(exe)
+    assert(os.execute(exe.path .. " > " .. exe.path .. ".out") == 0)
+    local result = link.read(exe.path .. ".out")
+    assert(#result == #reference)
+    for i = 1, #result do
+        assert(result:byte(i) == reference:byte(i), "wrong result byte " .. tostring(i))
+    end
+end
+
+local function retained(target: native.Target, workers: integer): nil
+    local editor = workspace.open("driver", target, workers, nil)
+    local times: {number} = {}
+
+    local function stop(): boolean
+        return true
+    end
+
+    for cycle = 1, 2 do
+        local original = assert(workspace.refresh(editor, files))
+        assert(#original.checked == 7)
+        for i = 1, 300 do
+            files[
+                "bench.owned"
+            ] = owned:gsub("alias.value = copied.left", "alias.value = copied.left + " .. tostring(i))
+            local previous = editor.current
+            if i % 10 == 0 then
+                assert(workspace.refresh(editor, files, stop) == nil and previous == editor.current)
+            end
+            local start = os.monotonic()
+            local revision = assert(workspace.refresh(editor, files))
+            times[#times + 1] = os.monotonic() - start
+            assert(table.concat(revision.checked) == "bench.owned.sum" and #revision.changed == 1)
+            if i % 100 == 0 then
+                print("retained", target, workers, cycle, i, editor.cache.size)
+            end
+            files["bench.owned"] = owned
+            assert(#assert(workspace.refresh(editor, files)).checked == 0)
+        end
+        workspace.close(editor)
+        assert(editor.current == nil and editor.cache.size == 0 and next(editor.files) == nil)
+    end
+    table.sort(times)
+    print("editor", target, workers, #times, times[300], times[570])
+end
+
+local function exercise(target: native.Target, workers: integer): nil
+    local cache = store.new()
+    local previous: link.Executable? = nil
+    local path = ".nupp/module_" .. target .. "_" .. tostring(workers)
+    local cases = probes
+    local editor = workspace.open("driver", target, workers, cache)
+
+    local function build(label: string, count: integer): nil
+        local reference = expected(cases)
+        local start = os.monotonic()
+        local revision = assert(workspace.refresh(editor, files))
+        local exe = link.update(path, revision, cases, previous)
+        if previous then
+            assert(exe.written <= macho.SLOT, "unexpected relink")
+        end
+        local beforeRun = os.monotonic()
+        execute(exe, reference)
+        local elapsed = os.monotonic() - start
+        local clean = session.compileDeclarations(modules.resolve("driver", files), target, store.new(), nil, true)
+        execute(link.update(path .. "_clean", clean, cases, nil), reference)
+        assert(#revision.checked == count and #revision.selected == count)
+        for i, entry in ipairs(revision.entries) do
+            assert(entry.code == clean.entries[i].code)
+        end
+        print(
+            target,
+            workers,
+            label,
+            table.concat(revision.checked, ","),
+            exe.written,
+            elapsed,
+            revision.optimizeMs,
+            revision.encodeMs,
+            exe.linkMs,
+            exe.signMs,
+            elapsed - (beforeRun - start)
+        )
+        previous = exe
+    end
+
+    if os.getenv("SAMPLE") then
+        for i = 1, 20 do
+            workspace.close(editor)
+            previous = nil
+            build("cold", 7)
+            files[
+                "bench.owned"
+            ] = owned:gsub("alias.value = copied.left", "alias.value = copied.left + " .. tostring(i))
+            build("edit", 1)
+            build("unchanged", 0)
+            files["bench.owned"] = owned
+        end
+        return
+    end
+    if os.getenv("REOPEN") then
+        local reads = store.withMapped(path .. ".cache", function(restored: store.Cache): nil
+            editor = workspace.open("driver", target, workers, restored)
+            build("open", 0)
+            files["bench.owned"] = owned:gsub("numbers%[2%] %- numbers%[1%]", "numbers[2] + numbers[1]")
+            build("repeat", 0)
+            files["bench.owned"] = owned
+        end)
+        assert(reads.decoded > 0)
+        return
+    end
+    build("cold", 7)
+    files["compiler.edit.capacity"] = capacity:gsub("WORKERS: integer = 4", "WORKERS: integer = 3")
+    build("constant", 1)
+    build("unchanged", 0)
+    files["compiler.edit.capacity"] = capacity
+    build("undo", 0)
+    files["bench.owned"] = owned:gsub("numbers%[2%] %- numbers%[1%]", "numbers[2] + numbers[1]")
+    local saved = assert(previous)
+    local cancelled = workspace.refresh(editor, files, function(): boolean
+        return true
+    end)
+    assert(cancelled == nil)
+    link.verify(saved)
+    build("body", 1)
+    files["bench.owned"] = owned
+    build("undo", 0)
+    files["bench.owned"] = owned:gsub("value: T", "value: T\n    extra: T")
+        :gsub("Cell%(value = pair.left%)", "Cell(value = pair.left, extra = y)")
+    build("layout", 1)
+    files["bench.owned"] = owned
+    build("restore-layout", 0)
+    files["bench.owned"] = owned:gsub("coroutine.yield%(%)", "")
+    build("synchronous", 3)
+    files["bench.owned"] = owned:gsub("return numbers%[2%] %- numbers%[1%]", "return x + numbers[1]")
+    build("live", 1)
+    files["bench.owned"] = owned
+    build("restore", 0)
+    link.publish(path .. ".cache", store.snapshot(cache))
+end
+
+for _, workers in ipairs({1, 4}) do
+    if os.getenv("RETAIN") then
+        retained("arm64", workers)
+        retained("x86_64", workers)
+    else
+        exercise("arm64", workers)
+        exercise("x86_64", workers)
+    end
+end

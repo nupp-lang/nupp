@@ -1,0 +1,311 @@
+-- For a framed call the third argument points to caller-owned storage.
+-- The fourth is nonzero only when dropping a suspended task. A terminal
+-- call returns its result again without re-entering the cleanup path.
+import compiler.edit.binary
+import compiler.edit.cleanup
+import compiler.edit.capacity
+import compiler.edit.flow
+import compiler.edit.native
+import compiler.edit.rows
+import compiler.edit.task
+
+const word = binary.word
+const byte = string.char
+-- Result metadata, overflow site and one alignment word.
+const HEADER = 6
+export const BYTES = 8 * (HEADER + flow.MAX_VALUES + flow.MAX_FIELDS)
+local type Patch = {
+    at: integer,
+    label: string,
+    arm: integer,
+    intel: integer,
+    recordId: integer?
+}
+local type Exit = {
+    label: string,
+    status: integer,
+    drops: {integer},
+    index: integer,
+    partial: integer
+}
+
+local function emit(target: native.Target, b: rows.Body, plan: cleanup.Plan?, compact: boolean): native.Fragment
+    local arm = target == "arm64"
+    local code = ""
+    local labels: {[string]: integer}, patches: {Patch}, exits: {Exit} = {}, {}, {}
+    local widths, paths = assert(b.widths), assert(b.cleanup)
+    local bases: {[integer]: integer} = {}
+    local nextField = HEADER + flow.MAX_VALUES
+    local initialized: integer = 0
+    local values = plan and plan.values or nil
+    local live = flow.liveAcrossYield(b, values)
+    local descriptors = compact and plan or nil
+    local temporaryBytes = ((#b.types * 8 + 15) // 16) * 16
+    local restore = arm and word(0x910003ff | (temporaryBytes << 10)) or byte(0x48, 0x81, 0xc4) .. word(temporaryBytes)
+
+    local function put(bytes_: string): nil
+        code ..= bytes_
+    end
+
+    local function memory(slot: integer, reg: integer, reading: boolean): nil
+        local localSlot = slot >= HEADER and slot < HEADER + flow.MAX_VALUES and not live[slot - HEADER]
+        local index = localSlot and slot - HEADER or slot
+        if arm then
+            local base = localSlot and 31 or 2
+            put(word((reading and 0xf9400000 or 0xf9000000) | (index << 10) | (base << 5) | reg))
+        else
+            local op = reading and 0x8b or 0x89
+            local address = localSlot and byte(0x84 + reg * 8, 0x24) or byte(0x82 + reg * 8)
+            put(byte(0x48, op) .. address .. word(index * 8))
+        end
+    end
+
+    local function load(slot: integer, reg: integer): nil
+        memory(slot, reg, true)
+    end
+
+    local function store(slot: integer, reg: integer): nil
+        memory(slot, reg, false)
+    end
+
+    local function jump(label: string, a: integer, x: integer): nil
+        patches[#patches + 1] = {at = #code, label = label, arm = a, intel = x}
+        put(arm and word(0) or byte(0x0f, x) .. word(0))
+    end
+
+    local function readValue(id: integer, reg: integer): nil
+        load(HEADER + (values and values[id] or id), reg)
+    end
+
+    local function leave(): nil
+        put(restore)
+        put(arm and word(0xd65f03c0) or byte(0xc3))
+    end
+
+    local function finish(status: integer, index: integer): nil
+        if descriptors and status == task.DONE then
+            -- Keep the result in x0 / rax. Both the count and status
+            -- are constants and may even share the same register.
+            put(native.load(target, 1, descriptors.owners))
+            store(1, 1)
+            if descriptors.owners ~= status then
+                put(native.load(target, 1, status))
+            end
+            store(0, 1)
+            leave()
+            return
+        end
+        if descriptors and (status ~= task.WAITING or descriptors.exits[index]) then
+            -- adr x1, record / lea rsi, [rip + record]
+            local recordId = assert(descriptors.exits[index])
+            put(arm and word(0) or byte(0x48, 0x8d, 0x35) .. word(0))
+            patches[#patches + 1] = {at = #code, label = "decode", arm = 0, intel = 0, recordId = recordId}
+            put(native.jump(target, 0, false))
+            return
+        end
+        put(native.load(target, 0, status))
+        store(0, 0)
+        load(3, 0)
+        leave()
+    end
+
+    local function drop(id: integer, partial: integer): nil
+        if not plan then
+            local base = assert(bases[id])
+            local width = partial >= 0 and partial or assert(widths[id])
+            put(native.load(target, 0, 0))
+            for j = 1, width do
+                store(base + j - 1, 0)
+            end
+        end
+        load(1, 0)
+        put(arm and word(0x91000400) or byte(0x48, 0xff, 0xc0))
+        store(1, 0)
+        if partial >= 0 then
+            put(native.load(target, 0, partial))
+            store(2, 0)
+        end
+    end
+
+    -- Include the complete cleanup path in the identity of an uncommon
+    -- exit. Equal destinations alone cannot justify merging two drops.
+    local function edge(i: integer, status: integer): string
+        local drops = assert(paths[i])
+        local label = tostring(status) .. ":" .. tostring(initialized)
+        if descriptors then
+            label = tostring(assert(descriptors.exits[i]))
+        else
+            for _, id in ipairs(drops) do
+                label ..= ":" .. tostring(id)
+            end
+        end
+        if labels[label] == nil then
+            labels[label] = -1
+            exits[#exits + 1] = {label = label, status = status, drops = drops, index = i, partial = initialized}
+        end
+
+        return label
+    end
+
+    local function checked(i: integer, op: rows.Operation): nil
+        readValue(op.x, 0)
+        readValue(op.y, arm and 1 or 6)
+        -- x10 and rcx are scratch here. The successful path needs no
+        -- store and every failure can still use the same cleanup tail.
+        put(native.load(target, arm and 10 or 1, flow.site(b, i)))
+        local label = edge(i, task.OVERFLOW)
+        if arm and op.kind == flow.MUL then
+            -- smulh x9,x0,x1; mul x0,x0,x1; cmp x9,x0,asr #63
+            put(binary.words({0x9b417c09, 0x9b017c00, 0xeb80fd3f}))
+            jump(label, 1, 0x85)
+        else
+            if op.kind == flow.ADD then
+                put(arm and word(0xab010000) or byte(0x48, 0x01, 0xf0))
+            elseif op.kind == flow.SUB then
+                put(arm and word(0xeb010000) or byte(0x48, 0x29, 0xf0))
+            else
+                put(byte(0x48, 0x0f, 0xaf, 0xc6))
+            end
+            jump(label, 6, 0x80)
+        end
+        store(HEADER + op.result, 0)
+    end
+
+    put(arm and word(0xd10003ff | (temporaryBytes << 10)) or byte(0x48, 0x81, 0xec) .. word(temporaryBytes))
+    local suspends = false
+    for _, op in ipairs(b.operations) do
+        if op.kind == flow.YIELD then
+            suspends = true
+        end
+    end
+    if suspends then
+        -- Test the saved status without clobbering either argument.
+        if arm then
+            load(0, 9)
+            put(word(0xf100053f))
+        else
+            put(byte(0x48, 0x83, 0x3a, 1))
+        end
+        jump("resume", 0, 0x84)
+        jump("finished", 12, 0x8f)
+    end
+    store(HEADER, arm and 0 or 7)
+    if b.arity == 2 then
+        store(HEADER + 1, arm and 1 or 6)
+    end
+    for i, op in ipairs(b.operations) do
+        local k, x, y = op.kind, op.x, op.y
+        if k == 1 then
+            put(native.load(target, 0, b.numbers[i]))
+            store(HEADER + op.result, 0)
+        elseif k >= flow.ADD and k <= flow.MUL then
+            checked(i, op)
+        elseif k == flow.NEW or k == flow.LIST then
+            bases[op.result] = nextField
+            nextField += assert(widths[op.result])
+        elseif k == flow.INIT or k == flow.STORE then
+            if not plan then
+                load(HEADER + y, 0)
+                store(assert(bases[x]) + b.numbers[i], 0)
+            end
+            if k == flow.INIT then
+                initialized += 1
+            end
+        elseif k == flow.SEAL then
+            initialized = 0
+        elseif k == flow.LOAD then
+            if not plan then
+                load(assert(bases[x]) + y, 0)
+                store(HEADER + op.result, 0)
+            end
+        elseif k == flow.RELEASE then
+            if not descriptors then
+                drop(x, -1)
+            end
+        elseif k == flow.YIELD then
+            finish(task.WAITING, 0)
+            labels.resume = #code
+            put(arm and word(0xf100007f) or byte(0x48, 0x85, 0xc9))
+            jump(edge(i, task.CANCELLED), 1, 0x85)
+        else
+            assert(k == 127)
+            readValue(x, 0)
+            store(3, 0)
+            finish(task.DONE, i)
+        end
+    end
+    for _, exit in ipairs(exits) do
+        labels[exit.label] = #code
+        if exit.status == task.OVERFLOW then
+            store(4, arm and 10 or 1)
+        end
+        if not descriptors then
+            for _, id in ipairs(exit.drops) do
+                drop(id < 0 and -id or id, id < 0 and exit.partial or -1)
+            end
+        end
+        finish(exit.status, exit.index)
+    end
+    if descriptors and #descriptors.data > 0 then
+        labels.decode = #code
+        for field = 0, 2 do
+            -- Zero-extend the status, ended and discarded bytes.
+            put(arm and word(0x39400020 | (field << 10)) or byte(0x0f, 0xb6, 0x46, field))
+            store(field, 0)
+        end
+    end
+    if suspends or descriptors and #descriptors.data > 0 then
+        labels.finished = #code
+        load(3, 0)
+        leave()
+    end
+    local start = #code
+    if descriptors then
+        code ..= table.concat(descriptors.data)
+        if arm then
+            code = binary.pad(code, ((#code + 3) // 4) * 4)
+        end
+    end
+    for _, p in ipairs(patches) do
+        local offset = assert(labels[p.label]) - p.at
+        if p.recordId then
+            local record = start + 3 * (p.recordId - 1)
+            local distance = record - p.at + 4
+            local address = arm and word(0x10000001 | ((distance & 3) << 29) | ((distance >> 2) << 5))
+                or byte(0x48, 0x8d, 0x35) .. word(record - p.at)
+            code = code:sub(1, p.at - #address) .. address .. code:sub(p.at + 1)
+        end
+        local bytes_ = p.recordId and native.jump(target, offset, false)
+            or arm and word(0x54000000 | (((offset // 4) & 0x7ffff) << 5) | p.arm)
+            or byte(0x0f, p.intel) .. word(offset - 6)
+        code = code:sub(1, p.at) .. bytes_ .. code:sub(p.at + #bytes_ + 1)
+    end
+
+    return {code = code, nodes = #b.operations, tests = 0, comparisons = 0, branches = #patches, exhausted = false}
+end
+
+export function encode(target: native.Target, b: rows.Body): native.Fragment
+    flow.verify(b)
+    return emit(target, b, nil, false)
+end
+
+export function promoted(target: native.Target, b: rows.Body, compact: boolean, collide: boolean): native.Fragment
+    local plan = cleanup.analyze(b, collide, capacity.WORK)
+    return emit(target, b, plan, compact)
+end
+
+export function selectFrame(target: native.Target, b: rows.Body, share: boolean): native.Fragment
+    if not share then
+        return encode(target, b)
+    end
+    local plan = cleanup.analyze(b, false, capacity.WORK)
+    local direct = emit(target, b, plan, false)
+    if plan then
+        local packed = emit(target, b, plan, true)
+        if #packed.code < #direct.code then
+            return packed
+        end
+    end
+
+    return direct
+end

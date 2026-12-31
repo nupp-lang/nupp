@@ -1,11 +1,13 @@
 import compiler.edit.source
 import compiler.edit.native
+import compiler.edit.rows
 import compiler.edit.ir
 import compiler.edit.macho
 import compiler.edit.binary
 import compiler.edit.session
 import compiler.edit.store
 import compiler.edit.link
+import compiler.edit.task
 
 local workers: integer = os.getenv("FOUR") and 4 or 1
 local original = link.read("bench/first-edit/terminal.nupp")
@@ -18,8 +20,38 @@ for _, name in ipairs({"run", "same", "boundary"}) do
     end
 end
 
+-- Keep the timed workload stable. Check additional pairs against the
+-- bootstrap execution of the same source outside the measurement.
+local function edges(): ({macho.Probe}, string)
+    -- A host chunk has no module exports. Preserve the function bodies
+    -- and return the three entries explicitly.
+    local text = original:gsub(
+        "export function",
+        "local function"
+    ) .. "\nreturn { run = run, same = same, boundary = boundary }"
+    local chunk = assert(load(text, "@terminal.nupp"))
+    local fixture: {
+        run: function(integer): integer,
+        same: function(integer, integer): integer,
+        boundary: function(integer, integer): integer
+    } = chunk()
+    local cases: {macho.Probe} = {}
+    local bytes_ = ""
+    for _, x in ipairs({math.mininteger, -1, 0, 1, math.maxinteger}) do
+        cases[#cases + 1] = {name = "run", x = x, y = 0}
+        bytes_ ..= binary.wide(fixture.run(x))
+        for _, y in ipairs({x, ~x}) do
+            cases[#cases + 1] = {name = "same", x = x, y = y}
+            cases[#cases + 1] = {name = "boundary", x = x, y = y}
+            bytes_ ..= binary.wide(fixture.same(x, y)) .. binary.wide(fixture.boundary(x, y))
+        end
+    end
+
+    return cases, bytes_
+end
+
 local function expected(text: string): string
-    local known: ir.Signatures, program: {[string]: ir.Body} = {}, {}
+    local known: ir.Signatures, program: {[string]: rows.Body} = {}, {}
     for _, d in ipairs(source.parse(text)) do
         local body = ir.check(text, d, known)
         ir.verify(body, known)
@@ -38,6 +70,36 @@ local function run(exe: link.Executable): string
     link.verify(exe)
     assert(os.execute(exe.path .. " > " .. exe.path .. ".out") == 0)
     return link.read(exe.path .. ".out")
+end
+
+local function expressions(target: native.Target, path: string): nil
+    local text = link.read("bench/first-edit/values.nupp")
+    local cases: {macho.Probe} = {}
+    local answers = ""
+
+    local first = assert(text:find("export function", 1, true))
+    local times = assert(text:find("*", first, true)) - first + 1
+    local plus = assert(text:find("+", first, true)) - first + 1
+
+    local function probe(x: integer, y: integer, status: integer, site: integer?): nil
+        cases[#cases + 1] = {name = "difference", x = x, y = y, mode = "finish", report = true}
+        answers ..= binary.wide(0) .. binary.wide(status) .. binary.wide(0) .. binary.wide(0) .. binary.wide(site or 0)
+    end
+
+    probe(11, -5, task.DONE)
+    probe(math.mininteger // 2, 0, task.DONE)
+    probe(math.maxinteger // 2, 1, task.DONE)
+    probe(math.mininteger, 0, task.OVERFLOW, times)
+    probe(math.maxinteger, 0, task.OVERFLOW, times)
+    probe(-1, math.mininteger, task.OVERFLOW, plus)
+    probe(1, math.maxinteger, task.OVERFLOW, plus)
+    local off = session.compile(text, target, store.new(), nil, false)
+    local on = session.compile(text, target, store.new(), nil, true)
+    assert(run(link.update(path .. "_values_off", off, cases, nil)) == answers)
+    assert(run(link.update(path .. "_values_on", on, cases, nil)) == answers)
+    print("diagnostics", target, session.overflow(on, "difference", times), session.overflow(on, "difference", plus))
+    assert(#on.entries[1].code < #off.entries[1].code)
+    print("egraph", target, #cases, #off.entries[1].code, #on.entries[1].code)
 end
 
 local function exercise(target: native.Target): nil
@@ -137,6 +199,11 @@ local function exercise(target: native.Target): nil
     for i, entry in ipairs(on.entries) do
         print("bytes", target, entry.name, #off.entries[i].code, #entry.code)
     end
+    local cases, answers = edges()
+    assert(run(link.update(path .. "_edges_off", off, cases, nil)) == answers)
+    assert(run(link.update(path .. "_edges_on", on, cases, nil)) == answers)
+    print("source", target, #cases, "sharing off and on")
+    expressions(target, path)
     local restored = link.update(path, on, probes, nil)
     assert(run(restored) == expected(original))
 end

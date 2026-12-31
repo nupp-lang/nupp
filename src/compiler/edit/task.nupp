@@ -1,0 +1,124 @@
+-- A task owns a single caller-allocated frame. Only one suspension point
+-- is admitted, so the saved state uniquely identifies the continuation.
+import compiler.edit.rows
+import compiler.edit.flow
+
+export const INITIAL = 0
+export const WAITING = 1
+export const DONE = 2
+export const OVERFLOW = 3
+export const CANCELLED = 4
+export type Task = {
+    body: rows.Body,
+    status: integer,
+    site: integer,
+    next: integer,
+    result: integer,
+    drops: integer,
+    discarded: integer,
+    values: {integer},
+    objects: {[integer]: {integer}}
+}
+
+export function start(b: rows.Body, x: integer, y: integer): Task
+    flow.verify(b)
+    return {
+        body = b,
+        status = INITIAL,
+        site = 0,
+        next = 1,
+        result = 0,
+        drops = 0,
+        discarded = 0,
+        values = {x, y},
+        objects = {}
+    }
+end
+
+local function drop(t: Task, id: integer): nil
+    local key = id < 0 and -id or id
+    local fields = assert(t.objects[key])
+    if id < 0 then
+        t.discarded += #fields
+    end
+    t.objects[key] = nil
+    t.drops += 1
+end
+
+local function close(t: Task, at: integer, status: integer): nil
+    for _, id in ipairs(assert(assert(t.body.cleanup)[at])) do
+        drop(t, id)
+    end
+    t.status = status
+end
+
+export function compute(kind: integer, a: integer, b: integer): integer?
+    local low, high = math.mininteger, math.maxinteger
+    if kind == flow.ADD then
+        if b > 0 and a > high - b or b < 0 and a < low - b then
+            return nil
+        end
+        return a + b
+    elseif kind == flow.SUB then
+        if b > 0 and a < low + b or b < 0 and a > high + b then
+            return nil
+        end
+        return a - b
+    end
+    local product = ((a as uint64) * (b as uint64)) as integer
+    if b == 0 then
+        return 0
+    end
+    if b == -1 and product == low or product // b ~= a or product % b ~= 0 then
+        return nil
+    end
+
+    return product
+end
+
+export function step(t: Task, cancel: boolean): nil
+    assert(t.status == INITIAL or t.status == WAITING, "task already finished")
+    if cancel then
+        assert(t.status == WAITING, "task has not suspended")
+        close(t, t.next - 1, CANCELLED)
+        return
+    end
+    local b, values = t.body, t.values
+    for i = t.next, #b.operations do
+        local op = b.operations[i]
+        local k, x, y, out = op.kind, op.x, op.y, op.result + 1
+        if k == 1 then
+            values[out] = b.numbers[i]
+        elseif k >= flow.ADD and k <= flow.MUL then
+            local value = compute(k, values[x + 1], values[y + 1])
+            if value == nil then
+                t.site = flow.site(b, i)
+                close(t, i, OVERFLOW)
+                return
+            end
+            values[out] = value
+        elseif k == flow.NEW or k == flow.LIST then
+            t.objects[op.result] = {}
+        elseif k == flow.INIT or k == flow.STORE then
+            local object = assert(t.objects[x])
+            object[b.numbers[i] + 1] = values[y + 1]
+        elseif k == flow.LOAD then
+            values[out] = assert(t.objects[x])[y + 1]
+        elseif k == flow.RELEASE then
+            drop(t, x)
+        elseif k == flow.YIELD then
+            local saved: {integer} = {}
+            for id in pairs(flow.liveAcrossYield(b)) do
+                saved[id + 1] = values[id + 1]
+            end
+            t.values = saved
+            t.next, t.status = i + 1, WAITING
+            return
+        elseif k == 127 then
+            t.result, t.status = values[x + 1], DONE
+            return
+        else
+            assert(k == flow.SEAL)
+        end
+    end
+end

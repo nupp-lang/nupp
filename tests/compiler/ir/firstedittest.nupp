@@ -1,13 +1,24 @@
 -- The existing reader is an independent wire oracle only. No production
 -- compiler.edit module loads it or asks it to compile a rejected program.
 import compiler.edit.binary
+import compiler.edit.cleanup
 import compiler.edit.decisions
+import compiler.edit.egraph
+import compiler.edit.expressions
+import compiler.edit.flow
+import compiler.edit.frame
 import compiler.edit.image
+import compiler.edit.rows
 import compiler.edit.ir
 import compiler.edit.native
+import compiler.edit.modules
+import compiler.edit.link
+import compiler.edit.selection
 import compiler.edit.session
 import compiler.edit.source
 import compiler.edit.store
+import compiler.edit.task
+import compiler.edit.workspace
 
 local M = {}
 const PROGRAM = [[local function sign(x: integer): integer
@@ -24,8 +35,8 @@ export function same(x: integer, y: integer): integer
     return y
 end]]
 
-local function checked(text: string): {[string]: ir.Body}
-    local known: ir.Signatures, program: {[string]: ir.Body} = {}, {}
+local function checked(text: string): {[string]: rows.Body}
+    local known: ir.Signatures, program: {[string]: rows.Body} = {}, {}
     for _, d in ipairs(source.parse(text)) do
         local b = ir.check(text, d, known)
         ir.verify(b, known)
@@ -38,24 +49,24 @@ end
 function M.portableImageAndSignedBoundaries(): nil
     local program = checked(PROGRAM)
     local data = image.write(program)
-    local shuffled: {[string]: ir.Body} = {}
+    local shuffled: {[string]: rows.Body} = {}
     for _, key in ipairs({"sign", "same", "run"}) do
         shuffled[key] = assert(program[key])
     end
     assert(image.write(shuffled) == data)
     local loader: any = require
-    local modules: any = loader("nupp.core.ir.module")
+    local reader: any = loader("nupp.core.ir.module")
     local memory: any = loader("nupp.core.ir.memory")
     local admit: any = loader("nupp.core.ir.admit")
     local interpret: any = loader("nupp.core.ir.interpret")
-    local m = modules.open(memory.ofString(data), {})
+    local m = reader.open(memory.ofString(data), {})
     admit.all(admit.new(m))
     local oracle = interpret.program(m, {})
     for _, x in ipairs({math.mininteger, -1, 0, 1, math.maxinteger}) do
         local got = ir.evaluate(program, "run", x, 0)
         assert(got == (x < 0 and -7 or x))
-        local task = interpret.start(oracle, "run", {x})
-        assert(interpret.run(task) == "done" and task.gives[1] == got)
+        local execution = interpret.start(oracle, "run", {x})
+        assert(interpret.run(execution) == "done" and execution.gives[1] == got)
         assert(ir.evaluate(program, "same", x, x) == 5)
     end
     local extremes = checked(
@@ -66,7 +77,7 @@ function M.portableImageAndSignedBoundaries(): nil
     assert(ir.evaluate(extremes, "f", 0, 0) == math.maxinteger)
 end
 
-local function compare(target: native.Target, b: ir.Body, tests: integer, nodes: integer): nil
+local function compare(target: native.Target, b: rows.Body, tests: integer, nodes: integer): nil
     local function emit(share: boolean, collide: boolean, budget: integer): native.Fragment
         return native.encode(target, decisions.reduce(b, share, collide, budget), 0, {})
     end
@@ -102,7 +113,7 @@ function M.canonicalTestsAndSharedTails(): nil
         return 5 end]]
     )
 
-    local function canonical(b: ir.Body): string
+    local function canonical(b: rows.Body): string
         return native.encode("arm64", decisions.reduce(b, true, true, 8192), 0, {}).code
     end
 
@@ -129,7 +140,7 @@ function M.aSharedComparisonNeedsMatchingFlagsOnBothPaths(): nil
 end
 
 function M.rejectsUnsupportedTextAndBadGraphs(): nil
-    for _, fragment in ipairs({"missing", "12 + 3", "9223372036854775808", "-9223372036854775809", "false"}) do
+    for _, fragment in ipairs({"missing", "12 / 3", "9223372036854775808", "-9223372036854775809", "false"}) do
         local ok, reason = pcall(checked, "local function f(x: integer): integer\n  return " .. fragment .. "\nend")
         assert(not ok and tostring(reason):match("^2:%d+:"))
     end
@@ -170,6 +181,565 @@ function M.declarationKeysAndCorruption(): nil
         local clean = store.restore(bad)
         assert(#session.compile(PROGRAM, "arm64", clean, nil, true).checked == 3)
     end
+end
+
+function M.transitiveImportsAndConstantReads(): nil
+    local files: modules.Sources = {
+        ["compiler.edit.capacity"] = link.read("src/compiler/edit/capacity.nupp"),
+        ["compiler.edit.limits"] = link.read("src/compiler/edit/limits.nupp"),
+        ["query.kinds"] = link.read("src/nupp/compiler/queries/kindnumbers.nupp"),
+        driver = [[import compiler.edit.limits
+import query.kinds
+export function threads(n: integer): integer return limits.workers(n) end
+export function kind(n: integer): integer
+    if n > kinds.COUNT then return 0 end
+    return n
+end]]
+    }
+    local cache = store.new()
+
+    local function build(previous: session.Revision?): session.Revision
+        return session.compileDeclarations(modules.resolve("driver", files), "arm64", cache, previous, true)
+    end
+
+    local cold = build(nil)
+    assert(#cold.checked == 4 and #build(cold).checked == 0)
+    local original = assert(files["compiler.edit.capacity"])
+    files["compiler.edit.capacity"] = original:gsub("WORKERS: integer = 4", "WORKERS: integer = 3")
+    local edit = build(cold)
+    assert(table.concat(edit.checked) == "compiler.edit.limits.workers")
+    assert(#edit.changed == 1 and edit.entries[3].code == cold.entries[3].code)
+    files["compiler.edit.capacity"] = original
+    assert(#build(edit).checked == 0)
+    files["query.kinds"] = assert(files["query.kinds"]):gsub("COUNT: integer = 7", "COUNT: integer = 8")
+    assert(table.concat(build(cold).checked) == "driver.kind")
+    files["query.kinds"] = "const COUNT: integer = 7"
+    assert(not pcall(build, cold))
+    files["query.kinds"] = "import driver"
+    assert(not pcall(build, cold))
+    files["query.kinds"] = "import missing"
+    assert(not pcall(build, cold))
+end
+
+function M.internsCleanupAfterForwardingFields(): nil
+    local b = assert(checked(link.read("bench/first-edit/owned.nupp")).sum)
+    local plan = assert(cleanup.analyze(b, false, 8192))
+    local collision = assert(cleanup.analyze(b, true, 8192))
+    assert(cleanup.analyze(b, true, 0) == nil)
+    assert(plan.owners == 2 and #plan.tails == 3 and #plan.data == 3)
+    assert(table.concat(plan.data) == table.concat(collision.data))
+    local heads: {integer} = {}
+    for i, op in ipairs(b.operations) do
+        local head = plan.heads[i]
+        if head then
+            heads[#heads + 1] = head
+            assert(head == collision.heads[i])
+            local row = plan.data[assert(plan.exits[i])]
+            local status = op.kind == flow.YIELD and task.CANCELLED or task.OVERFLOW
+            assert(row == string.char(status, 2, op.kind == flow.ADD and 1 or 0))
+        end
+    end
+    assert(#heads == 4 and heads[2] == heads[3] and heads[2] == heads[4])
+    local partial, full = plan.tails[heads[1]], plan.tails[heads[2]]
+    assert(partial.partial == 1 and full.partial == -1)
+    assert(partial.owner == full.owner and partial.rest == full.rest and full.rest ~= 0)
+    assert(plan.exits[0] == nil)
+
+    local function verify(target: native.Target): nil
+        local direct = frame.promoted(target, b, false, false)
+        local packed = frame.promoted(target, b, true, false)
+        assert(#packed.code < #direct.code and #direct.code < #frame.encode(target, b).code)
+        assert(packed.code == frame.promoted(target, b, true, true).code)
+        assert(packed.code == frame.selectFrame(target, b, true).code)
+    end
+
+    verify("arm64")
+    verify("x86_64")
+end
+
+function M.promotionKeepsPreviousLoadsAndExplicitEnds(): nil
+    local b = assert(
+        checked(
+            [[export function f(x: integer, y: integer) yields() resumes(): integer
+        local a: {integer} = {x}
+        local alias = a
+        local saved = a[1]
+        alias[1] = y
+        local other: {integer} = {saved, alias[1]}
+        own.drop(alias)
+        coroutine.yield()
+        return other[1] - other[2] end]]
+        ).f
+    )
+    local plan = assert(cleanup.analyze(b, true, 8192))
+    local live = flow.liveAcrossYield(b, plan.values)
+    assert(live[0] and live[1])
+    assert(plan.data[assert(plan.exits[0])] == string.char(task.WAITING, 1, 0))
+    for i, op in ipairs(b.operations) do
+        if op.kind == flow.YIELD or op.kind == flow.SUB then
+            local row = plan.data[assert(plan.exits[i])]
+            assert(row == string.char(op.kind == flow.YIELD and task.CANCELLED or task.OVERFLOW, 2, 0))
+        end
+    end
+    local tiny = assert(
+        checked([[export function f(x: integer): integer
+        local a: {integer} = {x}
+        return a[1] + x end]]).f
+    )
+    assert(frame.selectFrame("arm64", tiny, true).code == frame.promoted("arm64", tiny, false, false).code)
+end
+
+function M.ownedValuesEndOnEveryExit(): nil
+    local text = link.read("bench/first-edit/owned.nupp")
+    local b = assert(checked(text).sum)
+
+    local function finish(x: integer, y: integer, cancel: boolean, status: integer, discarded: integer): integer
+        local execution = task.start(b, x, y)
+        task.step(execution, false)
+        if execution.status == task.WAITING then
+            assert(execution.drops == 0)
+            task.step(execution, cancel)
+        end
+        assert(execution.status == status and execution.drops == 2 and execution.discarded == discarded)
+        assert(next(execution.objects) == nil and not pcall(task.step, execution, false))
+
+        return execution.result
+    end
+
+    assert(finish(11, 3, false, task.DONE, 0) == 5)
+    finish(11, 3, true, task.CANCELLED, 0)
+    finish(math.maxinteger, 1, false, task.OVERFLOW, 1)
+    finish(0, math.mininteger, false, task.OVERFLOW, 0)
+    finish(math.mininteger, 2, false, task.OVERFLOW, 0)
+    local invalid = text:gsub("coroutine.yield%(%)", "own.drop(numbers)")
+    local ok, reason = pcall(checked, invalid)
+    assert(not ok and tostring(reason):find("use after drop", 1, true))
+    local invalidAlias = text:gsub("alias.value = copied.left", "own.drop(alias)")
+    assert(not pcall(checked, invalidAlias))
+    for _, drops in pairs(assert(b.cleanup)) do
+        if #drops > 0 then
+            table.remove(drops)
+            break
+        end
+    end
+    assert(not pcall(ir.verify, b, {}))
+end
+
+function M.cancelDoesNotPublishOrEvict(): nil
+    local w = workspace.open("app", "arm64", 1, nil)
+    local files: modules.Sources = {
+        app = [[import job
+export function run(x: integer): integer return job.get(x) end]],
+        job = "export function get(x: integer): integer return x end"
+    }
+    local initial = assert(workspace.refresh(w, files))
+    assert(#initial.checked == 2 and initial.effects["app.run"] == 0)
+    local snapshot = store.snapshot(w.cache)
+    files.job = "export function get(x: integer): integer coroutine.yield() return x end"
+    local polls: integer = 0
+
+    local function cancel(): boolean
+        polls += 1
+        return polls == 5
+    end
+
+    assert(workspace.refresh(w, files, cancel) == nil and polls == 5)
+    assert(w.current == initial and store.snapshot(w.cache) == snapshot)
+    local suspended = assert(workspace.refresh(w, files))
+    assert(table.concat(suspended.checked, ",") == "job.get,app.run")
+    assert(assert(suspended.effects["app.run"]) & session.SUSPENDS ~= 0)
+    assert(#suspended.changed == 1)
+    local stable = assert(workspace.refresh(w, files))
+    assert(stable.entries == suspended.entries and #stable.selected == 0)
+    files.job = "export function get(x: integer): integer return missing end"
+    assert(not pcall(workspace.refresh, w, files))
+    assert(w.current == suspended)
+    workspace.close(w)
+    assert(w.current == nil and w.cache.size == 0 and next(w.files) == nil)
+    assert(#initial.entries == 2)
+end
+
+function M.onlyLiveScalarsSurviveSuspension(): nil
+    local program = checked(
+        [[export function hold(x: integer, y: integer): integer
+        local temp = x + y
+        coroutine.yield()
+        return temp - x
+    end]]
+    )
+    local f = task.start(assert(program.hold), 12, -5)
+    task.step(f, false)
+    assert(f.values[1] == 12 and f.values[2] == nil and f.values[3] == 7)
+    task.step(f, false)
+    assert(f.status == task.DONE and f.result == -5)
+end
+
+function M.chooseSmallerNativeLayout(): nil
+    -- Moving x < 0 above equality duplicates the equality decision.
+    local program = checked(
+        [[local function f(x: integer, y: integer): integer
+        if x == y then return 1 end
+        if x < 0 then return 2 end
+        return 3 end]]
+    )
+    local b = assert(program.f)
+
+    local function verify(target: native.Target): nil
+        local raw = native.encode(target, decisions.reduce(b, false, false, 0), 0, {})
+        local ordered = native.encode(target, decisions.reduce(b, true, false, 8192), 0, {})
+        assert(ordered.tests == 3 and raw.tests == 2 and #ordered.code > #raw.code)
+        local chosen = selection.selectBody({target = target, body = b, base = 0, share = true, slots = {}})
+        assert(chosen.fragment.code == raw.code)
+    end
+
+    verify("arm64")
+    verify("x86_64")
+end
+
+function M.relaxLocalBranchesAndPreserveTailOffsets(): nil
+    local program = checked(PROGRAM)
+
+    local function emit(b: rows.Body): string
+        return native.encode("x86_64", decisions.reduce(b, true, false, 8192), 0, {}).code
+    end
+
+    local sign = emit(assert(program.sign))
+    local same = emit(assert(program.same))
+    assert(#sign == 26 and sign:byte(5) == 0x7c and sign:byte(7) == 0x74)
+    assert(#same == 21 and same:byte(5) == 0x7c and same:byte(16) == 0x74 and same:byte(17) == 245)
+
+    -- The first branch must jump over a long false arm. Widening that
+    -- branch changes the final PC of the transfer back to the first slot.
+    local cases = ""
+    for i = 1, 18 do
+        cases ..= "if x == " .. tostring(i) .. " then return " .. tostring(i) .. " end "
+    end
+    local text = "local function leaf(x: integer): integer return x end "
+        .. "local function f(x: integer): integer if x < 0 then return leaf(x) end "
+        .. cases
+        .. "return 0 end"
+    local f = assert(checked(text).f)
+    local code = native.encode("x86_64", decisions.reduce(f, false, false, 0), 1024, {leaf = 0}).code
+    assert(code:sub(5, 6) == string.char(0x0f, 0x8c))
+    assert(code:sub(7, 10) == binary.word(#code - 15))
+    assert(code:sub(-5) == native.jump("x86_64", -1024 - (#code - 5), false))
+end
+
+-- Each base-k digit selects one of k terminals for that assignment.
+-- These assignments are symbolic, including combinations that no pair
+-- of concrete integers can give the three comparisons.
+local function decisionTree(order: string): rows.Body
+    local conditions = {"x < 0", "y < 0", "x == y"}
+
+    local function tree(depth: integer, mask: integer): string
+        if depth == 4 then
+            return "return " .. tostring(mask + 8)
+        end
+        local index = order:byte(depth) - 48
+        local yes = tree(depth + 1, mask | (1 << (index - 1)))
+        local no = tree(depth + 1, mask)
+
+        return "if " .. conditions[index] .. " then " .. yes .. " else " .. no .. " end"
+    end
+
+    local text = "local function f(x: integer, y: integer): integer " .. tree(1, 0) .. " end"
+
+    return assert(checked(text).f)
+end
+
+local function shape(plan: decisions.Plan, outcomes: {integer}): string
+    assert(not plan.exhausted)
+    local labels: {string}, ranks: {integer} = {}, {}
+    local seen: {[string]: boolean} = {}
+    local used: {[integer]: boolean} = {[plan.root] = true}
+    for i, n in ipairs(plan.nodes) do
+        if n.order == "return" then
+            assert(n.left.parameter == -1 and n.yes == 0 and n.no == 0)
+            ranks[i], labels[i] = 4, tostring(n.left.literal)
+        else
+            assert(n.yes < i and n.no < i and n.yes ~= n.no)
+            if n.order == "lt" then
+                assert(n.right.parameter == -1 and n.right.literal == 0)
+                ranks[i] = n.left.parameter + 1
+            else
+                assert(n.order == "eq" and n.left.parameter == 0 and n.right.parameter == 1)
+                ranks[i] = 3
+            end
+            assert(ranks[i] < ranks[n.yes] and ranks[i] < ranks[n.no])
+            used[n.yes], used[n.no] = true, true
+            labels[i] = ("%d:%d:%d"):format(ranks[i], n.yes, n.no)
+        end
+        assert(not seen[labels[i]], "duplicate decision or terminal")
+        seen[labels[i]] = true
+    end
+    for id = 1, #plan.nodes do
+        assert(used[id], "unreachable cofactor")
+    end
+    for assignment = 0, 7 do
+        local id = plan.root
+        while ranks[id] ~= 4 do
+            local n = plan.nodes[id]
+            id = (assignment & (1 << (ranks[id] - 1))) ~= 0 and n.yes or n.no
+        end
+        assert(plan.nodes[id].left.literal == outcomes[assignment + 1])
+    end
+
+    return table.concat(labels, "|")
+end
+
+local function exhaustive(radix: integer, count: integer): nil
+    local canonical: {[integer]: string} = {}
+    for _, order in ipairs({"123", "132", "213", "231", "312", "321"}) do
+        local b = decisionTree(order)
+        local leaves: {[integer]: integer} = {}
+        for i, n in pairs(b.numbers) do
+            if n >= 8 then
+                leaves[i] = n - 8
+            end
+        end
+        for index = 0, count - 1 do
+            local outcomes: {integer} = {}
+            local remaining = index
+            for assignment = 1, 8 do
+                outcomes[assignment] = remaining % radix
+                remaining = remaining // radix
+            end
+            for i, offset in pairs(leaves) do
+                b.numbers[i] = outcomes[offset + 1]
+            end
+            local plan = decisions.reduce(b, true, order == "321", 8192)
+            local actual = shape(plan, outcomes)
+            if order == "123" then
+                canonical[index] = actual
+            end
+            assert(canonical[index] == actual, "noncanonical order " .. order .. " for " .. tostring(index))
+        end
+    end
+end
+
+function M.shannonExpansionIsCanonicalAcrossOrders(): nil
+    exhaustive(2, 256)
+    exhaustive(3, 6561)
+end
+
+function M.equalitySaturationRebuildsParentClasses(): nil
+    local g = egraph.new({left = 8192}, true)
+    local x, y = egraph.input(g, 0), egraph.input(g, 1)
+    local twice = egraph.apply(g, flow.MUL, x, egraph.literal(g, 2))
+    local sum = egraph.apply(g, flow.ADD, x, x)
+    local left = egraph.apply(g, flow.ADD, twice, y)
+    local right = egraph.apply(g, flow.ADD, sum, y)
+    local reverse = egraph.apply(g, flow.ADD, y, sum)
+    local other = egraph.apply(g, flow.SUB, x, y)
+    local opposite = egraph.apply(g, flow.SUB, y, x)
+    assert(egraph.root(g, twice) ~= egraph.root(g, sum))
+    assert(left ~= right and right ~= reverse)
+    egraph.saturate(g)
+    assert(egraph.root(g, twice) == egraph.root(g, sum))
+    assert(egraph.root(g, left) == egraph.root(g, right))
+    assert(egraph.root(g, left) == egraph.root(g, reverse))
+    assert(egraph.root(g, other) ~= egraph.root(g, opposite))
+    assert(g.nodes[twice].kind == flow.MUL and g.nodes[sum].kind == flow.ADD)
+end
+
+local function equivalent(b: rows.Body, reduced: rows.Body, x: integer, y: integer, cancel: boolean): integer
+    local original, optimized = task.start(b, x, y), task.start(reduced, x, y)
+
+    local function advance(stop: boolean): nil
+        task.step(original, stop)
+        task.step(optimized, stop)
+        assert(original.status == optimized.status and original.result == optimized.result)
+        assert(original.site == optimized.site)
+        assert(original.drops == optimized.drops and original.discarded == optimized.discarded)
+    end
+
+    advance(false)
+    if original.status == task.WAITING then
+        advance(cancel)
+    end
+
+    return optimized.status
+end
+
+function M.extractCheapValuesWithoutDroppingOverflow(): nil
+    local text = link.read("bench/first-edit/values.nupp")
+    local b = assert(checked(text).difference)
+    local reduced = expressions.reduce(b, false, 8192)
+    assert(#reduced.operations == 4 and #b.operations == 7)
+    assert(reduced.operations[1].kind == flow.ADD and reduced.operations[2].kind == flow.ADD)
+    assert(reduced.operations[3].kind == ir.CONSTANT and reduced.numbers[3] == 0)
+    assert(expressions.reduce(b, false, 0) == b)
+    local collision = expressions.reduce(b, true, 8192)
+    assert(frame.encode("arm64", collision).code == frame.encode("arm64", reduced).code)
+    assert(frame.encode("x86_64", collision).code == frame.encode("x86_64", reduced).code)
+    local values = {math.mininteger, math.mininteger // 2, -1, 0, 1, math.maxinteger // 2, math.maxinteger}
+    for _, x in ipairs(values) do
+        for _, y in ipairs(values) do
+            equivalent(b, reduced, x, y, false)
+        end
+    end
+    assert(equivalent(b, reduced, math.mininteger, 1, false) == task.OVERFLOW)
+    assert(equivalent(b, reduced, 1, math.maxinteger, false) == task.OVERFLOW)
+    assert(equivalent(b, reduced, 1, 3, false) == task.DONE)
+    local constants = checked(
+        [[local function f(x: integer): integer
+        local a = 40 + 2
+        local b = x * 1
+        local c = b + 0
+        return a + c end
+        local function overflow(x: integer): integer
+        local a = 9223372036854775807 + 1
+        return a * 0 end]]
+    )
+    local f = assert(constants.f)
+    local folded = expressions.reduce(f, false, 8192)
+    assert(#folded.operations == 3 and folded.numbers[1] == 42)
+    assert(equivalent(f, folded, 7, 0, false) == task.DONE)
+    local bad = assert(constants.overflow)
+    assert(equivalent(bad, expressions.reduce(bad, false, 8192), 0, 0, false) == task.OVERFLOW)
+end
+
+function M.egraphKeepsCleanupAndSuspensionBoundaries(): nil
+    local b = assert(
+        checked(
+            [[export function f(x: integer, y: integer) yields() resumes(): integer
+        local z = x + 0
+        local items: {integer} = {z, z + y}
+        local a = items[1] * 1
+        items[1] = y
+        coroutine.yield()
+        local b = items[1] * 1
+        return a - b end]]
+        ).f
+    )
+    local reduced = expressions.reduce(b, true, 8192)
+    assert(#reduced.operations < #b.operations)
+    assert(equivalent(b, reduced, 7, 3, false) == task.DONE)
+    assert(equivalent(b, reduced, 7, 3, true) == task.CANCELLED)
+    assert(equivalent(b, reduced, math.maxinteger, 1, false) == task.OVERFLOW)
+    assert(equivalent(b, reduced, math.mininteger, 1, false) == task.OVERFLOW)
+end
+
+function M.sizeTiesKeepSourceOrder(): nil
+    local b = assert(
+        checked(
+            [[local function f(x: integer, y: integer): integer
+        if x == y then
+            if x == y then return 1 else return x end
+        end
+        if x < 0 then return 2 end
+        return 3 end]]
+        ).f
+    )
+    local raw = native.encode("arm64", decisions.reduce(b, false, false, 0), 0, {})
+    local ordered = native.encode("arm64", decisions.reduce(b, true, false, 8192), 0, {})
+    assert(raw.code ~= ordered.code and #raw.code == #ordered.code)
+    local result = selection.selectBody({body = b, target = "arm64", slots = {}, base = 0, share = true})
+    assert(result.fragment.code == raw.code)
+end
+
+function M.overflowReportsTheOriginalOperatorAfterAnEdit(): nil
+    local text = link.read(
+        "bench/first-edit/values.nupp"
+    ) .. "\nexport function run(x: integer, y: integer): integer return difference(x, y) end"
+    local reduced = expressions.reduce(assert(checked(text).difference), false, 8192)
+    assert(reduced.operations[1].kind == flow.ADD and reduced.names[1] == "*")
+    local t = task.start(reduced, math.maxinteger, 0)
+    task.step(t, false)
+    assert(t.status == task.OVERFLOW)
+    local cache = store.new()
+    local before = session.compile(text, "arm64", cache, nil, true)
+    local after = session.compile("\n" .. text, "arm64", cache, before, true)
+    assert(#after.checked == 0 and #after.changed == 0)
+    local msg = "integer overflow in difference at '*'"
+    assert(session.overflow(before, "run", t.site) == "3:23: " .. msg)
+    assert(session.overflow(after, "run", t.site) == "4:23: " .. msg)
+    local plus = task.start(reduced, 1, math.maxinteger)
+    task.step(plus, false)
+    assert(plus.status == task.OVERFLOW and plus.site ~= t.site)
+    assert(session.overflow(before, "run", plus.site) == "4:26: integer overflow in difference at '+'")
+end
+
+-- Independent signed four-bit machine. nil means the first overflowing
+-- instruction terminated the computation, even when its result is dead.
+local function four(kind: integer, a: integer, b: integer): integer?
+    local value = kind == flow.ADD and a + b or (kind == flow.SUB and a - b or a * b)
+    if value >= -8 and value <= 7 then
+        return value
+    end
+
+    return nil
+end
+
+local function executeFour(b: rows.Body, x: integer, y: integer): integer?
+    local values: {integer} = {x, y}
+    for i, op in ipairs(b.operations) do
+        if op.kind == ir.RETURN then
+            return values[op.x + 1]
+        elseif op.kind == ir.CONSTANT then
+            values[op.result + 1] = b.numbers[i]
+        else
+            local value = four(op.kind, values[op.x + 1], values[op.y + 1])
+            if value == nil then
+                return nil
+            end
+            values[op.result + 1] = value
+        end
+    end
+    error("missing return")
+end
+
+function M.fourBitRewriteDomains(): nil
+    -- Force commuted expressions to meet, including a checked operation
+    -- whose result is killed by an annihilator.
+    local examples = {
+        "return x + 0",
+        "return 0 + x",
+        "return x - 0",
+        "return x - x",
+        "return x * 0",
+        "return 0 * x",
+        "return x * 1",
+        "return 1 * x",
+        "return x * 2",
+        "return 2 * x",
+        "local a = x + y local b = y + x return a - b",
+        "local a = x * y local b = y * x return a - b",
+        "local a = x + y return a * 0",
+        "local a = x * 2 local b = a + y local c = x + x local d = y + c return b - d"
+    }
+    for _, expr in ipairs(examples) do
+        local original = assert(checked("local function f(x: integer, y: integer): integer " .. expr .. " end").f)
+        local reduced = expressions.reduce(original, false, 8192)
+        assert(
+            #reduced.operations < #original.operations
+            or (expr == "return x - x" and reduced.operations[1].kind == ir.CONSTANT),
+            expr
+        )
+        for x = -8, 7 do
+            for y = -8, 7 do
+                assert(executeFour(original, x, y) == executeFour(reduced, x, y), expr)
+            end
+        end
+    end
+    for _, kind in ipairs({flow.ADD, flow.SUB, flow.MUL}) do
+        for x = -8, 7 do
+            for y = -8, 7 do
+                local g = egraph.new({left = 8192}, false)
+                local id = egraph.apply(g, kind, egraph.literal(g, x), egraph.literal(g, y))
+                egraph.saturate(g, 4)
+                assert(g.values[egraph.root(g, id)] == four(kind, x, y))
+            end
+        end
+    end
+
+    local function grouping(expr: string): integer?
+        local b = assert(checked("local function f(x: integer): integer " .. expr .. " end").f)
+        return executeFour(expressions.reduce(b, false, 8192), 7, 0)
+    end
+
+    assert(grouping("local a = x + 1 return a + -1") == nil)
+    assert(grouping("local a = 1 + -1 return x + a") == 7)
 end
 
 return M

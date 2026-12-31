@@ -2,6 +2,7 @@
 -- when ld places it. Only the probe's write to stdout needs a relocation.
 import compiler.edit.binary
 import compiler.edit.native
+import compiler.edit.frame
 
 const words = binary.words
 const word = binary.word
@@ -11,27 +12,115 @@ export const SLOT = 1024
 export type Probe = {
     name: string,
     x: integer,
-    y: integer
+    y: integer,
+    report: boolean?,
+    iterations: integer?,
+    mode: ("pause" | "resume" | "cancel" | "finish")?
 }
 
 local function entry(target: native.Target, slots: native.Slots, probes: {Probe}): (string, integer)
     local arm = target == "arm64"
-    local room = ((#probes * 8 + 15) // 16) * 16
+    local size: integer = 0
+    local framed, repeated = false, false
+    for _, probe in ipairs(probes) do
+        if probe.mode then
+            framed = true
+        end
+        if probe.iterations then
+            repeated = true
+        end
+        size += probe.report and 40 or (probe.mode and 32 or 8)
+    end
+    local scratch = ((size + 15) // 16) * 16
+    local counter = scratch + (framed and frame.BYTES or 0)
+    local room = counter + (repeated and 16 or 0)
     assert(#probes > 0 and room <= 1024)
     local code = arm and words({
         0xa9bf7bfd,
         0x910003fd,
         0xd10003ff | (room << 10)
     }) or byte(0x55, 0x48, 0x89, 0xe5, 0x48, 0x81, 0xec) .. word(room)
-    for i, probe in ipairs(probes) do
+    local at: integer = 0
+
+    local function save(): nil
+        code ..= arm and word(0xf90003e0 | ((at // 8) << 10)) or byte(0x48, 0x89, 0x84, 0x24) .. word(at)
+        at += 8
+    end
+
+    local function resume(dest: integer, cancel: boolean): nil
+        -- A failure can finish before the yield. A private edit can also
+        -- remove suspension completely without changing the harness.
+        local arg = native.load(target, arm and 3 or 1, cancel and 1 or 0)
+        if arm then
+            code ..= words({0xf9400049, 0xf100053f, 0x54000001 | (((#arg + 8) // 4) << 5)})
+        else
+            code ..= byte(0x48, 0x83, 0x3a, 1, 0x75, #arg + 5)
+        end
+        code ..= arg
+        code ..= native.jump(target, dest - #code, true)
+    end
+
+    for _, probe in ipairs(probes) do
+        -- The benchmark repeats a full invocation, including frame setup
+        -- and resume, inside the linked executable. Save only the last row.
+        local iterations = probe.iterations
+        if iterations then
+            assert(iterations > 0 and iterations <= 0x7fffffff)
+            code ..= native.load(target, 0, iterations)
+            code ..= arm and word(0xf90003e0 | ((counter // 8) << 10)) or byte(0x48, 0x89, 0x84, 0x24) .. word(counter)
+        end
+        local loop = #code
+        if probe.mode then
+            code ..= arm and word(0x910003e2 | (scratch << 10)) or byte(0x48, 0x8d, 0x94, 0x24) .. word(scratch)
+            if arm then
+                code ..= words({0xa9007c5f, 0xa9017c5f})
+                if probe.report then
+                    code ..= word(0xa9027c5f)
+                end
+            else
+                code ..= byte(0x31, 0xc0)
+                for i = 0, (probe.report and 4 or 3) do
+                    code ..= byte(0x48, 0x89, 0x42, i * 8)
+                end
+            end
+        end
         code ..= native.load(target, arm and 0 or 7, probe.x)
         code ..= native.load(target, arm and 1 or 6, probe.y)
-        code ..= native.jump(target, assert(slots[probe.name]) - #code, true)
-        code ..= arm and word(0xf90003e0 | ((i - 1) << 10)) or byte(0x48, 0x89, 0x84, 0x24) .. word((i - 1) * 8)
+        local dest = assert(slots[probe.name])
+        code ..= native.jump(target, dest - #code, true)
+        -- Framed callees preserve the frame pointer in x2 or rdx.
+        if probe.mode == "resume" or probe.mode == "cancel" then
+            resume(dest, probe.mode == "cancel")
+        end
+        save()
+        if probe.mode then
+            for i = 0, 2 do
+                code ..= arm and word(0xf9400040 | (i << 10)) or byte(0x48, 0x8b, 0x42, i * 8)
+                save()
+            end
+            if probe.report then
+                code ..= arm and word(0xf9401040) or byte(0x48, 0x8b, 0x42, 32)
+                save()
+            end
+            if probe.mode == "pause" then
+                -- Record the suspended state before destroying the task.
+                resume(dest, true)
+            end
+        end
+        if iterations then
+            if arm then
+                local offset = (counter // 8) << 10
+                code ..= words({0xf94003e9 | offset, 0xf1000529, 0xf90003e9 | offset})
+                code ..= word(0x54000001 | ((((loop - #code) // 4) & 0x7ffff) << 5))
+            else
+                code ..= byte(0x48, 0xff, 0x8c, 0x24) .. word(counter)
+                code ..= byte(0x0f, 0x85) .. word(loop - #code - 6)
+            end
+        end
     end
     code ..= native.load(target, arm and 0 or 7, 1)
     code ..= arm and word(0x910003e1) or byte(0x48, 0x89, 0xe6)
-    code ..= native.load(target, 2, #probes * 8)
+    code ..= native.load(target, 2, size)
     local relocation = #code + (arm and 0 or 1)
     code ..= arm and words({
         0x94000000,
