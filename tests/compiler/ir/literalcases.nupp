@@ -1,7 +1,13 @@
+import bench.realmodules
+import compiler.edit.bounds
+import compiler.edit.control
+import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.literals
 import compiler.edit.modules
+import compiler.edit.sourcegraph
 import compiler.edit.task
+import tests.compiler.ir.boundscheck
 
 export function conversion(): nil
     local expected: {
@@ -41,6 +47,111 @@ export function conversion(): nil
     }) do
         assert(literals.integer(text) == nil, text)
     end
+end
+
+export function nativeInputs(): nil
+    local root = "compiler.edit.literals"
+    local declarations = modules.resolve(root, realmodules.capture(root))
+    local digitName = root .. ".digit"
+    assert(declarations[1].name == digitName and declarations[2].name == root .. ".integer")
+    local digit = sourcegraph.lower(declarations[1])
+    local parser = sourcegraph.lower(declarations[2])
+    local leaves: ir.Signatures = {[digitName] = 1}
+    control.verify(digit, {})
+    control.verify(parser, leaves)
+    boundscheck.check(digit, bounds.analyze(digit, 8192))
+    local facts = bounds.analyze(parser, 8192)
+    assert(not facts.exhausted)
+    boundscheck.check(parser, facts)
+
+    local explicit, removed = 0, 0
+    for i, op in ipairs(parser.body.operations) do
+        if op.kind == flow.BOUNDS then
+            explicit += 1
+            if facts.removed[i] then
+                removed += 1
+            end
+        end
+    end
+    assert(explicit > 0 and removed > 0)
+    local reduced = bounds.reduce(parser, facts)
+    control.verify(reduced, leaves)
+    local remaining = 0
+    for _, op in ipairs(reduced.body.operations) do
+        if op.kind == flow.BOUNDS then
+            remaining += 1
+        end
+    end
+    assert(remaining == explicit - removed)
+
+    local function unreachable(name: string, _: integer): integer
+        error("unexpected call to " .. name)
+    end
+
+    local function leaf(name: string, value: integer): integer
+        assert(name == digitName, name)
+        local parsed, site = control.evaluate(digit, value, 0, unreachable)
+        assert(site == 0)
+        return parsed
+    end
+
+    local function check(input: string, expected: integer?): nil
+        local label = ("literal %q"):format(input)
+        assert(literals.integer(input) == expected, label)
+        local data: {integer} = {}
+        for i = 1, #input do
+            data[i] = assert(input:byte(i))
+        end
+        for _, g in ipairs({parser, reduced}) do
+            local parsed, site = control.evaluateOptional(g, data, leaf)
+            assert(site == 0, label .. " trapped at " .. tostring(site))
+            assert(parsed == expected, label)
+        end
+    end
+
+    for input, expected in pairs({
+        ["0"] = 0,
+        ["-0"] = 0,
+        ["29"] = 29,
+        ["-92"] = -92,
+        ["0XfF"] = 255,
+        ["-0x2A"] = -42,
+        ["9223372036854775806"] = math.maxinteger - 1,
+        ["9223372036854775807"] = math.maxinteger,
+        ["-9223372036854775807"] = math.mininteger + 1,
+        ["-9223372036854775808"] = math.mininteger,
+        ["0x7fffffffffffffff"] = math.maxinteger,
+        ["-0X8000000000000000"] = math.mininteger
+    }) do
+        check(input, expected)
+    end
+    check(string.rep("0", 128) .. "9", 9)
+    for _, input in ipairs({
+        "",
+        "-",
+        "+1",
+        "--1",
+        "0x",
+        "-0X",
+        "0y1",
+        "0x-1",
+        "0x1g",
+        "1a",
+        "1\0",
+        string.char(255),
+        "9223372036854775808",
+        "-9223372036854775809",
+        "0x8000000000000000",
+        "-0x8000000000000001"
+    }) do
+        check(input, nil)
+    end
+
+    local trap = [[export function head(xs: Span<u8>): i64? return i64(xs[0]) end]]
+    local checked = sourcegraph.lower(modules.resolve("head", {head = trap})[1])
+    control.verify(checked, {})
+    local value, site = control.evaluateOptional(checked, {}, unreachable)
+    assert(value == nil and site == trap:find("[0]", 1, true))
 end
 
 export function moduleResolution(): nil
@@ -139,4 +250,56 @@ export const DENIED_WRAP: i64 = 3037000500 * 3037000500 - HALF
     end
     local ok, reason = pcall(modules.resolve, "bad", {bad = "const X: i64 = 1 + 9223372036854775807"})
     assert(not ok and tostring(reason):find("1:18: integer outside signed 64-bit range", 1, true), tostring(reason))
+end
+
+export function byteCapture(): nil
+    local fixture = [==[local function read(value: string): integer? -- signature
+    local ignored = "assert(value:byte(1))"
+    -- value:sub(1) is a comment, including the word end
+    local index = 0
+    local first = assert(value:byte(1))
+    while index < #value do
+        first = assert(value:byte(index + 1))
+        index += 1
+    end
+    return first
+end
+export function length(value: string): integer?
+    return #value
+end
+export function other(value: string, start: integer): integer?
+    return assert(value:byte(start + 1))
+end
+]==]
+    local migrated = realmodules.migrate(fixture)
+    assert(migrated:find("local function read(value: Span<u8>): i64? -- signature", 1, true))
+    assert(migrated:find([[local ignored = "assert(value:byte(1))"]], 1, true))
+    assert(migrated:find("-- value:sub(1) is a comment, including the word end", 1, true))
+    assert(migrated:find("local first = i64(value[0])", 1, true))
+    assert(migrated:find("first = i64(value[index])", 1, true))
+    assert(migrated:find("export function length(value: string): i64?", 1, true))
+    assert(migrated:find("export function other(value: string, start: i64): i64?", 1, true))
+    assert(select(2, fixture:gsub("\n", "")) == select(2, migrated:gsub("\n", "")))
+
+    for _, body in ipairs({
+        "local alias = value",
+        [[local value = "shadow"]],
+        "local first = value:byte(1)",
+        "local first = assert(value:byte(2))",
+        "local first = assert(value:byte(value + 1))",
+        "local first = assert(value:byte(index + 2))",
+        "local first = helper.assert(value:byte(1))",
+        "local first = #value.field",
+        "local function nested(value: string): integer? return assert(value:byte(1)) end",
+        "local assert = replacement"
+    }) do
+        local text = "export function reject(value: string): integer?\n"
+            .. "    local first = assert(value:byte(1))\n    "
+            .. body
+            .. "\n    return first\nend\n"
+        local refusal = realmodules.migrate(text)
+        assert(not refusal:find("Span<u8>", 1, true) and refusal:find("assert(value:byte(1))", 1, true), body)
+    end
+    local shadowed = "local assert = replacement\n" .. fixture
+    assert(not realmodules.migrate(shadowed):find("Span<u8>", 1, true))
 end

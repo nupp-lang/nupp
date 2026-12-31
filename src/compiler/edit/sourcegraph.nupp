@@ -47,18 +47,26 @@ export function lower(d: source.Declaration): control.Graph
         framed = true,
         first = d.first
     }
-    local g: control.Graph = {byteSpan = d.byteSpan, span = d.span, body = b, parameters = {}, arguments = {}}
+    local g: control.Graph = {
+        byteSpan = d.byteSpan,
+        optionalResult = d.optionalResult,
+        span = d.span,
+        body = b,
+        parameters = {},
+        arguments = {}
+    }
     local scope: Scope = {order = {}, values = {}, arrays = {}}
     local arrays: {integer} = {}
     local borrowed: {[integer]: integer} = {}
     local growing: {[integer]: boolean} = {}
     local cells = 0
     local literals: {[integer]: integer} = {}
+    local constants: {integer}, offsets: {integer} = {}, {}
     local at = d.first
 
     local function value(ty: integer): integer
         local id = #b.types
-        if id >= flow.MAX_VALUES then
+        if id >= control.VALUES then
             tokens.reject(d.source, at, "too many graph values")
         end
         b.types[id + 1] = ty
@@ -67,12 +75,11 @@ export function lower(d: source.Declaration): control.Graph
     end
 
     local function open(params: {integer}): nil
-        if #b.blocks >= 32 then
+        if #b.blocks >= 62 then
             tokens.reject(d.source, at, "too many graph blocks")
         end
         b.blocks[#b.blocks + 1] = {first = #b.operations, count = 0}
         g.parameters[#b.blocks] = params
-        literals = {}
     end
 
     local function emit(
@@ -138,8 +145,14 @@ export function lower(d: source.Declaration): control.Graph
         if prior ~= nil then
             return prior
         end
-        local v = emit(ir.CONSTANT, 0, 0, "", t.at)
-        b.numbers[#b.operations], literals[n] = n, v
+        if #b.blocks == 1 then
+            local first = emit(ir.CONSTANT, 0, 0, "", t.at)
+            b.numbers[#b.operations], literals[n] = n, first
+            return first
+        end
+        local v = value(ir.I64)
+        literals[n] = v
+        constants[#constants + 1], offsets[#offsets + 1] = n, t.at
 
         return v
     end
@@ -344,13 +357,29 @@ export function lower(d: source.Declaration): control.Graph
         open(params)
     end
 
-    local function sequence(s: Scope, first: integer, finish: integer, top: boolean): nil
+    local function finishWith(s: Scope, e: source.Expression?): nil
+        if not e then
+            if not d.optionalResult then
+                tokens.reject(d.source, at, "nil requires an optional result")
+            end
+            local zero = readScalar(s, {text = "0", at = at})
+            emit(ir.RETURN, zero, ir.ABSENT, "", at)
+        else
+            emit(ir.RETURN, evaluate(s, e), d.optionalResult and ir.PRESENT or 0, "", at)
+        end
+    end
+
+    -- A terminating arm contributes no values to its enclosing join.
+    local function sequence(s: Scope, first: integer, finish: integer, top: boolean): boolean
         local i = first
         while i < finish do
             local a = d.actions[i]
             local region = a.region
             at = a.key.at
-            if not region then
+            if a.kind == "return" then
+                finishWith(s, a.args[1])
+                return true
+            elseif not region then
                 statement(s, a, top)
                 i += 1
             elseif a.kind == "while" then
@@ -378,11 +407,12 @@ export function lower(d: source.Declaration): control.Graph
                 b.edges[yes] = #b.blocks
                 open({})
                 local body = fork(s)
-                sequence(body, i + 1, region.finish, false)
-                local back = jump()
-                b.edges[back] = header
-                for j, key in ipairs(carried) do
-                    g.arguments[back][j] = assert(body.values[key])
+                if not sequence(body, i + 1, region.finish, false) then
+                    local back = jump()
+                    b.edges[back] = header
+                    for j, key in ipairs(carried) do
+                        g.arguments[back][j] = assert(body.values[key])
+                    end
                 end
                 b.edges[no] = #b.blocks
                 open({})
@@ -392,16 +422,33 @@ export function lower(d: source.Declaration): control.Graph
                 local left, right = fork(s), fork(s)
                 b.edges[yes] = #b.blocks
                 open({})
-                sequence(left, i + 1, region.alternate, false)
-                local aEdge = jump()
+                local leftDone = sequence(left, i + 1, region.alternate, false)
+                local aEdge = not leftDone and jump() or 0
                 b.edges[no] = #b.blocks
                 open({})
-                sequence(right, region.alternate, region.finish, false)
-                local bEdge = jump()
-                join(s, left, right, aEdge, bEdge)
+                local rightDone = sequence(right, region.alternate, region.finish, false)
+                if leftDone and rightDone then
+                    if region.finish < finish or top then
+                        tokens.reject(d.source, a.key.at, "unreachable statement after conditional")
+                    end
+                    return true
+                elseif leftDone or rightDone then
+                    local live = leftDone and right or left
+                    if rightDone then
+                        b.edges[aEdge] = #b.blocks
+                        open({})
+                    end
+                    for _, key in ipairs(s.order) do
+                        s.values[key] = assert(live.values[key])
+                    end
+                else
+                    join(s, left, right, aEdge, jump())
+                end
                 i = region.finish
             end
         end
+
+        return false
     end
 
     local args: {integer} = {}
@@ -431,13 +478,36 @@ export function lower(d: source.Declaration): control.Graph
     end
     local ret = d.body[1]
     at = ret.left.at
-    local x = evaluate(scope, {
-        left = ret.left,
-        right = ret.right,
-        operatorAt = ret.operatorAt,
-        op = ret.op == "return" and "" or ret.op
-    })
-    emit(ir.RETURN, x, 0, "", at)
+    if ret.op == "return" and ret.left.text == "nil" then
+        finishWith(scope, nil)
+    else
+        finishWith(scope, {
+            left = ret.left,
+            right = ret.right,
+            operatorAt = ret.operatorAt,
+            op = ret.op == "return" and "" or ret.op
+        })
+    end
+
+    -- Define each exact integer once in the entry block. It dominates
+    -- every use, even when the first mention was in a conditional arm.
+    -- The allocator rematerializes literals without reserving a home.
+    local count = #constants
+    if count == 0 then
+        return g
+    end
+    for i = #b.operations, 1, -1 do
+        b.operations[i + count] = b.operations[i]
+        b.numbers[i + count], b.positions[i + count], b.names[i + count] = b.numbers[i], b.positions[i], b.names[i]
+    end
+    for i, n in ipairs(constants) do
+        b.operations[i] = {kind = ir.CONSTANT, result = assert(literals[n]), x = 0, y = 0}
+        b.numbers[i], b.positions[i], b.names[i] = n, offsets[i], ""
+    end
+    b.blocks[1].count += count
+    for i = 2, #b.blocks do
+        b.blocks[i].first += count
+    end
 
     return g
 end

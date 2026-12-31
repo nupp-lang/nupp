@@ -187,6 +187,108 @@ local function typeDeclaration(text: string, items: {Token}, first: integer): (i
     return at, edits
 end
 
+local function plainAssert(items: {Token}): boolean
+    for i, item in ipairs(items) do
+        if item.text == "assert" then
+            local previous = tokenText(items, i - 1)
+            if previous == "function" or previous == "." or previous == ":" or tokenText(items, i + 1) ~= "(" then
+                return false
+            end
+        end
+    end
+
+    return true
+end
+
+-- Keep the byte view borrowed only when every use of the argument is known.
+local function byteDeclaration(text: string, items: {Token}, first: integer): (integer?, Rewrites)
+    local edits: Rewrites = {}
+    local param = tokenText(items, first + 4)
+    if tokenText(items, first + 1) ~= "function"
+        or not identifier(tokenText(items, first + 2))
+        or tokenText(items, first + 3) ~= "("
+        or not identifier(param)
+        or param == "assert"
+        or tokenText(items, first + 5) ~= ":"
+        or tokenText(items, first + 6) ~= "string"
+        or tokenText(items, first + 7) ~= ")"
+        or tokenText(items, first + 8) ~= ":"
+        or tokenText(items, first + 9) ~= "integer"
+        or tokenText(items, first + 10) ~= "?"
+    then
+        return nil, edits
+    end
+    local header = items[first + 10]
+    if text:sub(items[first].first, header.last):find("\n", 1, true)
+        or not endsDeclaration(text, items, first + 10) then
+        return nil, edits
+    end
+
+    local depth: integer = 1
+    local indexed = false
+    local at = first + 11
+    while at <= #items do
+        local word = items[at].text
+        if word == "integer" and tokenText(items, at - 1) == ":" and tokenText(items, at - 3) == "local" then
+            edits[at] = "i64"
+        elseif word == "function" or word == "struct" or word == "record" then
+            return nil, edits
+        elseif word == "if" or word == "do" or word == "switch" then
+            depth += 1
+        elseif word == "end" then
+            depth -= 1
+            if depth == 0 then
+                if indexed then
+                    edits[first + 6], edits[first + 9] = "Span<u8>", "i64"
+                    return at, edits
+                end
+                break
+            end
+        elseif word == param then
+            local previous = tokenText(items, at - 1)
+            local following = tokenText(items, at + 1)
+            if previous == "#" and following ~= "." and following ~= ":" and following ~= "[" and following ~= "(" then
+                at += 1
+                continue
+            end
+            local wrapper = at - 2
+            if tokenText(items, wrapper) ~= "assert"
+                or previous ~= "("
+                or following ~= ":"
+                or tokenText(items, at + 2) ~= "byte"
+                or tokenText(items, at + 3) ~= "("
+            then
+                return nil, edits
+            end
+            local index = at + 4
+            local term = tokenText(items, index)
+            local close = index + 1
+            if identifier(term)
+                and term ~= param
+                and tokenText(items, index + 1) == "+"
+                and tokenText(items, index + 2) == "1"
+            then
+                edits[index + 1], edits[index + 2] = "", ""
+                close = index + 3
+            elseif term == "1" then
+                edits[index] = "0"
+            else
+                return nil, edits
+            end
+            if tokenText(items, close) ~= ")" or tokenText(items, close + 1) ~= ")" then
+                return nil, edits
+            end
+            edits[wrapper], edits[at + 1], edits[at + 2], edits[at + 3] = "i64", "[", "", ""
+            edits[close] = "]"
+            indexed = true
+            at = close + 1
+        end
+        at += 1
+    end
+
+    return nil, edits
+end
+
 local function signature(line: string): string
     if line:match("^%a+ function [%a_][%w_]*<T>%(values: {T}%): integer%s*$") then
         line = line:gsub(": {T}", ": Span<T>")
@@ -204,20 +306,33 @@ end
 
 export function migrate(text: string): string
     local items = tokens(text)
+    local canBorrow = plainAssert(items)
     local result: {string} = {}
     local at: integer, copied: integer = 1, 1
     while at <= #items do
         local item = items[at]
-        if (item.first == 1 or text:sub(item.first - 1, item.first - 1) == "\n")
+        if item.text == "integer" and tokenText(items, at - 1) == ":" and tokenText(items, at - 3) == "local" then
+            result[#result + 1] = text:sub(copied, item.first - 1) .. "i64"
+            copied = item.last + 1
+        elseif (item.first == 1 or text:sub(item.first - 1, item.first - 1) == "\n")
             and (item.text == "export" or item.text == "local")
         then
             local close, edits = typeDeclaration(text, items, at)
+            local borrowed = false
+            if not close and canBorrow then
+                close, edits = byteDeclaration(text, items, at)
+                borrowed = close ~= nil
+            end
             if close then
                 for index = at, close do
                     local replacement = edits[index]
                     if replacement then
                         local token = items[index]
-                        result[#result + 1] = text:sub(copied, token.first - 1) .. replacement
+                        local before = text:sub(copied, token.first - 1)
+                        if borrowed and replacement == "" then
+                            before = before:gsub("[ \t]+$", "")
+                        end
+                        result[#result + 1] = before .. replacement
                         copied = token.last + 1
                     end
                 end

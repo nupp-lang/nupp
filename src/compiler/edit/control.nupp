@@ -9,6 +9,9 @@ import compiler.edit.refinement
 import compiler.edit.rows
 import compiler.edit.task
 
+-- One signed mask for definitions and liveness, plus a spare stack slot
+-- for parallel copies below the allocator's first register location.
+export const VALUES: integer = 62
 export const JUMP: integer = 126
 -- A read-only, length-only span has a distinct ABI from a unary scalar.
 export const SPAN: integer = -1
@@ -22,6 +25,7 @@ export type Wait = {
 }
 export type Graph = {
     byteSpan: boolean?,
+    optionalResult: boolean?,
     span: boolean?,
     arrays: {integer}?,
     arrayParams: {[integer]: integer}?,
@@ -78,7 +82,7 @@ end
 export function verify(g: Graph, leaves: ir.Signatures): Facts
     local b = g.body
     assert(b.framed and b.arity >= 1 and b.arity <= 2 and #g.parameters[1] == b.arity)
-    assert(#b.types <= 32 and #b.blocks >= 1 and #b.blocks <= 32 and #b.operations <= 128)
+    assert(#b.types <= VALUES and #b.blocks >= 1 and #b.blocks <= 62 and #b.operations <= 128)
     assert(#g.parameters == #b.blocks and #g.arguments == #b.edges)
     local incoming: {
         integer
@@ -263,6 +267,11 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 assert(j + 1 == block.count and b.operations[cursor + 1].kind == ir.BRANCH)
             elseif k == ir.RETURN then
                 use(op.x)
+                if g.optionalResult then
+                    assert(op.y == ir.PRESENT or op.y == ir.ABSENT and literals[op.x] == 0)
+                else
+                    assert(op.y == 0)
+                end
             else
                 assert(last and op.y == edge)
                 if k == ir.BRANCH then
@@ -350,14 +359,14 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
 end
 
 -- Test oracle over portable operations, independent of selection and layout.
-export function evaluate(
+local function interpret(
     g: Graph,
     x: integer,
     y: integer,
     leaf: function(string, integer): integer,
     arguments: {{integer}}?,
     helpers: {[string]: Graph}?
-): (integer, integer)
+): (integer, integer, boolean)
     assert(not g.waits, "suspension requires a resumable evaluator")
     local b, values = g.body, {x, y}
     local arrays: {{integer}} = {}
@@ -383,13 +392,13 @@ export function evaluate(
             elseif k == flow.PUSH then
                 local cells = arrays[owner]
                 if #cells >= flow.MAX_LENGTH then
-                    return 0, flow.site(b, i)
+                    return 0, flow.site(b, i), false
                 end
                 cells[#cells + 1] = values[op.x + 1]
             elseif k == flow.BOUNDS then
                 local index = values[op.x + 1]
                 if index < 0 or index >= values[op.y + 1] then
-                    return 0, flow.site(b, i)
+                    return 0, flow.site(b, i), false
                 end
             elseif k == flow.INIT or k == flow.STORE then
                 arrays[owner][values[op.x + 1] + 1] = values[op.y + 1]
@@ -402,7 +411,7 @@ export function evaluate(
                     or name == "eq" and a ~= c
                     or name == "ne" and a == c
                 then
-                    return 0, flow.site(b, i)
+                    return 0, flow.site(b, i), false
                 end
             elseif k == ir.CONSTANT then
                 values[v] = b.numbers[i]
@@ -421,15 +430,15 @@ export function evaluate(
                 -- Keep the evaluator independent of the selector's overflow proofs.
                 local result = task.compute(k, a, c)
                 if result == nil then
-                    return 0, flow.site(b, i)
+                    return 0, flow.site(b, i), false
                 end
                 values[v] = result
             elseif k == flow.BORROW then
                 local child = assert(assert(helpers)[b.names[i]])
                 assert(child.span)
-                local result: integer, site: integer = evaluate(child, 0, 0, leaf, {arrays[owner]})
+                local result: integer, site: integer = interpret(child, 0, 0, leaf, {arrays[owner]})
                 if site ~= 0 then
-                    return 0, BORROW_SITE | site
+                    return 0, BORROW_SITE | site, false
                 end
                 values[v] = result
             elseif k == ir.CALL then
@@ -438,7 +447,7 @@ export function evaluate(
                 local a, c = values[op.x + 1], values[op.y + 1]
                 take = (b.names[i] == "lt" and a < c) or (b.names[i] == "eq" and a == c)
             elseif k == ir.RETURN then
-                return values[op.x + 1], 0
+                return values[op.x + 1], 0, op.y ~= ir.ABSENT
             else
                 local e = op.y + ((k == JUMP or take) and 1 or 2)
                 id = b.edges[e] + 1
@@ -453,4 +462,27 @@ export function evaluate(
         end
     end
     error("IR evaluation limit")
+end
+
+export function evaluate(
+    g: Graph,
+    x: integer,
+    y: integer,
+    leaf: function(string, integer): integer,
+    arguments: {{integer}}?,
+    helpers: {[string]: Graph}?
+): (integer, integer)
+    assert(not g.optionalResult)
+    local value, site = interpret(g, x, y, leaf, arguments, helpers)
+    return value, site
+end
+
+export function evaluateOptional(
+    g: Graph,
+    data: {integer},
+    leaf: function(string, integer): integer
+): (integer?, integer)
+    assert(g.optionalResult and g.byteSpan)
+    local value, site, present = interpret(g, 0, 0, leaf, {data})
+    return present and value or nil, site
 end

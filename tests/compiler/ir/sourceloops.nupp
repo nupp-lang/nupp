@@ -86,8 +86,8 @@ end]]
     local admitted, problem = pcall(boundscheck.check, g, facts)
     assert(not admitted and tostring(problem):find("overflow proof", 1, true), tostring(problem))
 
-    local targets: {native.Target} = {"arm64", "x86_64"}
-    for _, target in ipairs(targets) do
+    for _, name in ipairs({"arm64", "x86_64"}) do
+        local target = name as native.Target
         local revision = session.compile(text, target, store.new(), nil, true, 1)
         assert(#revision.entries[1].code > 0 and revision.effects.product == session.FRAMED | session.FAILS)
         local diagnostic = session.failure(revision, "product", at)
@@ -148,8 +148,8 @@ end]]
     local byte, site = control.evaluate(access, 0, 0, weight, {{255, 0}})
     assert(byte == 255 and site == 0)
 
-    local targets: {native.Target} = {"arm64", "x86_64"}
-    for _, target in ipairs(targets) do
+    for _, name in ipairs({"arm64", "x86_64"}) do
+        local target = name as native.Target
         local revision = session.compile(sum, target, store.new(), nil, true, 1)
         local entry = revision.entries[1]
         assert(entry.byteSpan and #entry.code > 0)

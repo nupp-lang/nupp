@@ -399,6 +399,7 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
         body = out,
         span = g.span,
         byteSpan = g.byteSpan,
+        optionalResult = g.optionalResult,
         parameters = g.parameters,
         arguments = g.arguments,
         arrays = g.arrays,

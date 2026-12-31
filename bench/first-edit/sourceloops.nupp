@@ -1,7 +1,9 @@
 -- Measure the source path including module resolution, declaration keys
 -- and fragment publication. Both executables come from workspace edits.
+import bench.realmodules
 import compiler.edit.binary
 import compiler.edit.link
+import compiler.edit.literals
 import compiler.edit.macho
 import compiler.edit.modules
 import compiler.edit.native
@@ -207,11 +209,109 @@ end]]
     workspace.close(w)
 end
 
+local type LiteralCase = {
+    input: string,
+    expected: integer?
+}
+
+local function nativeLiterals(path: string, target: native.Target): nil
+    local root = "compiler.edit.literals"
+    local began = os.monotonic()
+    local captured = realmodules.capture(root)
+    local w = workspace.open(root, target, 1)
+    local constructed = os.monotonic()
+    local revision = assert(workspace.refresh(w, captured))
+    local compiled = os.monotonic()
+    print("literal-capture", target, constructed - began)
+    print("literal-compile", target, compiled - constructed)
+    for _, entry in ipairs(revision.entries) do
+        print("literal-size", target, entry.name, #entry.code)
+    end
+
+    local groups: {
+        {LiteralCase}
+    } = {
+        {
+            {input = "42", expected = 42},
+            {input = "0", expected = 0},
+            {input = "-42", expected = -42},
+            {input = "-0x0", expected = 0}
+        },
+        {
+            {input = "9223372036854775807", expected = math.maxinteger},
+            {input = "-9223372036854775808", expected = math.mininteger},
+            {input = "9223372036854775808"},
+            {input = "-9223372036854775809"}
+        },
+        {
+            {input = "0x7fffffffffffffff", expected = math.maxinteger},
+            {input = "-0X8000000000000000", expected = math.mininteger},
+            {input = "0x8000000000000000"},
+            {input = "-0x8000000000000001"}
+        },
+        {{input = "0x"}, {input = "0y42"}, {input = "letters"}, {input = ""}},
+        {{input = "0123a"}, {input = "0x1g"}, {input = "-"}, {input = string.char(255)}},
+        {
+            {input = string.rep("0", 128) .. "9223372036854775807", expected = math.maxinteger},
+            {input = "-0X" .. string.rep("0", 128) .. "aBc", expected = -2748}
+        }
+    }
+    for group, cases in ipairs(groups) do
+        local probes: {macho.Probe} = {}
+        local reference = ""
+        for i, case in ipairs(cases) do
+            local value = case.expected
+            assert(literals.integer(case.input) == value, ("seed literal mismatch for %q"):format(case.input))
+            probes[
+                i
+            ] = {
+                name = root .. ".integer",
+                x = 0,
+                y = 0,
+                byteSpan = case.input,
+                optionalResult = true,
+                mode = "finish",
+                report = true
+            }
+            reference ..= record(value or 0, 0) .. binary.wide(value == nil and 0 or 1)
+        end
+        -- Time just the decimal limits group, including both invalid neighbors.
+        -- The native loop resets the task frame before every invocation.
+        local timed = group == 2 and os.getenv("LITERAL_TIMINGS") ~= nil
+        if timed then
+            for _, probe in ipairs(probes) do
+                probe.iterations = 25000
+            end
+        end
+        local exe = link.update(path .. "_" .. tostring(group), revision, probes, nil)
+        link.verify(exe)
+        print("literal-link", target, group, #exe.contents, exe.linkMs, exe.signMs)
+        local elapsed: {number} = {}
+        if timed then
+            launch(exe.path, reference)
+        end
+        for sample = 1, (timed and 3 or 1) do
+            elapsed[sample] = launch(exe.path, reference)
+        end
+        table.sort(elapsed)
+        print(
+            "literal-launch",
+            target,
+            group,
+            #elapsed,
+            elapsed[(#elapsed + 1) // 2],
+            #cases * (probes[1].iterations or 1)
+        )
+    end
+    workspace.close(w)
+end
+
 local function measure(target: native.Target): nil
     local root = ".nupp/source_" .. target
     subtraction(root .. "_sub", target)
     multiplication(root .. "_mul", target)
     byteSpans(root .. "_span", target)
+    nativeLiterals(root .. "_literal", target)
     local w = workspace.open("loops", target, 4)
     local cold = assert(workspace.refresh(w, files))
     validate(root .. "_check", w, cold)

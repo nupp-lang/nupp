@@ -16,6 +16,7 @@ export type Instruction = {
     y: integer,
     result: integer,
     immediate: integer?,
+    returnTag: integer?,
     name: string,
     owner: integer,
     site: integer,
@@ -103,7 +104,7 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                 elseif k == ir.CALL then
                     ins.name, ins.x, ins.result = b.names[i], op.x, op.result
                 elseif k == ir.RETURN then
-                    ins.x = op.x
+                    ins.x, ins.returnTag = op.x, op.y
                 else
                     assert(k == control.JUMP)
                     ins.edge = op.y + 1
@@ -195,7 +196,8 @@ export function listing(f: Function): string
             elseif ins.kind == ir.CALL then
                 s ..= "call " .. ins.name .. "(" .. x .. ")"
             elseif ins.kind == ir.RETURN then
-                s = "return " .. x
+                local tag = ins.returnTag
+                s = tag == ir.ABSENT and "return nil" or (tag == ir.PRESENT and "return present " or "return ") .. x
             else
                 local waits = f.graph.waits
                 local w = waits and waits[i]

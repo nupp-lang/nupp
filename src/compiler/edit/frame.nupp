@@ -13,7 +13,8 @@ import compiler.edit.task
 
 const word = binary.word
 const byte = string.char
--- Result metadata, overflow site and one alignment word.
+-- Result metadata, failure site and optional payload presence.
+export const PRESENCE: integer = 5
 const HEADER = 6
 export const BYTES: integer = 8 * (HEADER + flow.MAX_VALUES + flow.MAX_FIELDS)
 local type Patch = {

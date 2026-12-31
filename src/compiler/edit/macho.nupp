@@ -104,10 +104,11 @@ end
 local function entry(target: native.Target, slots: native.Slots, probes: {Probe}, growth: boolean): (string, integer)
     local buffers: {string} = {}
     for _, probe in ipairs(probes) do
-        if probe.optionalResult then
+        if probe.optionalResult and probe.mode then
+            assert(probe.mode == "finish" and not probe.transfer, "optional frame requires synchronous completion")
+        elseif probe.optionalResult then
             assert(
-                not probe.mode
-                and not probe.transfer
+                not probe.transfer
                 and not probe.xs
                 and not probe.ys
                 and not probe.alias
@@ -156,7 +157,10 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
             repeated = true
         end
         storage = math.max(storage, space(probe.xs) + space(probe.ys))
-        size += probe.optionalResult and 16 or (probe.report and 40 or (probe.mode and 32 or 8))
+        size += probe.report and 40 or (probe.mode and 32 or 8)
+        if probe.optionalResult then
+            size += 8
+        end
     end
     local scratch = ((size + 15) // 16) * 16
     local counter = scratch + (framed and frame.BYTES or 0)
@@ -250,7 +254,7 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
             resume(dest, probe.mode == "cancel")
         end
         save()
-        if probe.optionalResult then
+        if probe.optionalResult and not probe.mode then
             save(arm and 1 or 2)
         elseif probe.mode then
             for i = 0, 2 do
@@ -259,6 +263,10 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
             end
             if probe.report then
                 code ..= arm and word(0xf9401040) or byte(0x48, 0x8b, 0x42, 32)
+                save()
+            end
+            if probe.optionalResult then
+                code ..= arm and word(0xf9400040 | (frame.PRESENCE << 10)) or byte(0x48, 0x8b, 0x42, frame.PRESENCE * 8)
                 save()
             end
             if probe.mode == "pause" then

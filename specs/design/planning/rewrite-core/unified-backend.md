@@ -1243,6 +1243,34 @@ editor and linker reach 394 definitions in 55 modules. Fifteen roots
 compile after migration, seven without function bodies. The 19 emitted
 variants total 1,856 ARM64 bytes and 1,629 x64 bytes.
 
+### Integer literal parser
+
+The [integer parser](../../../../src/compiler/edit/literals.nupp) and its
+digit helper compile together. Both the seed and the replacement run the
+same decimal and hexadecimal accumulation loop. The capture harness
+converts local integer annotations and a restricted byte reader to the
+adopted syntax. For example, `assert(text:byte(i + 1))` becomes
+`i64(text[i])` on a borrowed `Span<u8>`. The runtime passes a pointer
+and a length. The caller retains ownership.
+
+Each load starts with a length read and a bounds check. Range analysis
+can remove the check, and a separate checker verifies each removal in
+tests. Byte loads produce values from 0 through 255. The graph shares
+one dominating definition per integer literal. An early return has no
+outgoing edge and contributes no arguments to joins.
+
+The parser accumulates negative values so the minimum signed integer
+fits. It rejects an invalid digit or a value outside the signed range by
+returning `nil`. The native multiply still checks overflow. On ARM64
+the high half must match the low half's sign extension. On x64 the
+branch uses the overflow flag from signed multiplication. A trap
+identifies the original operator or bracket.
+
+A framed optional result writes its presence to word five of the
+existing task header. Both a missing value and a failed access have a
+zero payload and a clear presence flag. The task status distinguishes
+them. A valid zero has its presence flag set.
+
 ## Evidence from the loop
 
 ### What the original listings establish

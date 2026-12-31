@@ -122,7 +122,13 @@ local function summary(
                 borrowed = name
                 flags = flags | FAILS
             end
-        elseif callee and (known[callee.text] ~= 1 or effects[callee.text] ~= 0) then
+        elseif callee
+            and (
+                known[callee.text] ~= 1
+                or (masks[callee.text] or 0) ~= 0
+                or effects[callee.text] ~= 0 and not (d.structured and effects[callee.text] == FRAMED)
+            )
+        then
             tokens.reject(d.source, callee.at, "expected a non-failing unary leaf " .. callee.text)
         end
         if a.kind == "push" then
@@ -321,7 +327,7 @@ local function selectAll(
 end
 
 local function needsProofs(d: source.Declaration): boolean
-    if d.noraise or d.arrayMask then
+    if d.noraise or d.arrayMask or #d.parameters == 1 and not d.suspended then
         return true
     end
     for _, a in ipairs(d.actions) do

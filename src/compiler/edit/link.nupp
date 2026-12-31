@@ -236,12 +236,15 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
             assert(p.mode ~= "finish" or flags & session.SUSPENDS == 0, "expected a synchronous call")
         end
         local extra = scalarKey(p, entry)
+        assert(extra == "" or ((mask == 0 or entry.byteSpan) and not p.transfer), "invalid extra arguments")
         if p.optionalResult then
-            assert(mask == 0 and not p.mode and not p.transfer, "optional results require a pure decision entry")
+            assert(
+                not p.transfer and (not p.mode or p.mode == "finish"),
+                "optional result requires synchronous completion"
+            )
             extra = "optional" .. extra
         end
         if extra ~= "" then
-            assert((mask == 0 or entry.byteSpan) and not p.transfer, "extra arguments require a scalar leaf")
             extended = true
         end
         parts[
