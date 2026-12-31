@@ -147,7 +147,13 @@ local BUILT_IN: {
 -- Whether any module lies below `path`.
 local function hasChildren(c: state.Checker, path: string): boolean
     local prefix = path .. "."
-    local registry = c.env and c.env.ensureProjectIndex and c.env.ensureProjectIndex(c.env)
+    -- A session answers for the project one path at a time, so the importer depends
+    -- on this answer alone and not on every file the project holds.
+    local asked = c.env and c.env.projectModuleChildren
+    if asked ~= nil and asked(c.env, path) then
+        return true
+    end
+    local registry = asked == nil and c.env and c.env.ensureProjectIndex and c.env.ensureProjectIndex(c.env) or nil
     for _, modules in ipairs({registry and registry.modules or {}, c.env and c.env.bundled or {}}) do
         for name, known in pairs(modules as any) do
             if known and name:sub(1, #prefix) == prefix then
