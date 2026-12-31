@@ -200,8 +200,53 @@ local function plainAssert(items: {Token}): boolean
     return true
 end
 
+-- A reader must have a unique ordinary binding. Reject any other identifier
+-- use so a local, parameter, import or reassignment cannot shadow the callee.
+local function plainReader(items: {Token}, name: string, declaration: integer): boolean
+    for i, item in ipairs(items) do
+        if item.text == name and i ~= declaration then
+            local previous = tokenText(items, i - 1)
+            if previous == "function" or previous == "." or previous == ":" or tokenText(items, i + 1) ~= "(" then
+                return false
+            end
+        end
+    end
+
+    return true
+end
+
+local function forwarded(items: {Token}, at: integer, readers: {[string]: integer}): integer?
+    local arity = readers[tokenText(items, at - 2)]
+    if arity == nil
+        or tokenText(items, at - 1) ~= "("
+        or tokenText(items, at - 3) ~= "="
+        or not identifier(tokenText(items, at - 4))
+        or tokenText(items, at - 5) ~= "local"
+    then
+        return nil
+    end
+    local nextAt: integer = at + 1
+    for _ = 1, arity do
+        local operand = tokenText(items, nextAt + 1)
+        if tokenText(items, nextAt) ~= ","
+            or operand == items[at].text
+            or not (identifier(operand) or operand:match("^[0-9]+$"))
+        then
+            return nil
+        end
+        nextAt += 2
+    end
+
+    return tokenText(items, nextAt) == ")" and nextAt or nil
+end
+
 -- Keep the byte view borrowed only when every use of the argument is known.
-local function byteDeclaration(text: string, items: {Token}, first: integer): (integer?, Rewrites)
+local function byteDeclaration(
+    text: string,
+    items: {Token},
+    first: integer,
+    readers: {[string]: integer}
+): (integer?, Rewrites)
     local edits: Rewrites = {}
     local param = tokenText(items, first + 4)
     if tokenText(items, first + 1) ~= "function"
@@ -258,7 +303,7 @@ local function byteDeclaration(text: string, items: {Token}, first: integer): (i
     end
 
     local depth: integer = 1
-    local indexed = false
+    local read = false
     local at = last + 1
     while at <= #items do
         local word = items[at].text
@@ -271,8 +316,12 @@ local function byteDeclaration(text: string, items: {Token}, first: integer): (i
         elseif word == "end" then
             depth -= 1
             if depth == 0 then
-                if indexed then
+                if read then
                     edits[first + 6], edits[result] = "Span<u8>", "i64"
+                    local name = tokenText(items, first + 2)
+                    if not paired and plainReader(items, name, first + 2) then
+                        readers[name] = (close - first - 7) // 4
+                    end
                     return at, edits
                 end
                 break
@@ -282,6 +331,12 @@ local function byteDeclaration(text: string, items: {Token}, first: integer): (i
             local following = tokenText(items, at + 1)
             if previous == "#" and following ~= "." and following ~= ":" and following ~= "[" and following ~= "(" then
                 at += 1
+                continue
+            end
+            local callEnd = forwarded(items, at, readers)
+            if callEnd then
+                read = true
+                at = callEnd + 1
                 continue
             end
             local wrapper = at - 2
@@ -313,7 +368,7 @@ local function byteDeclaration(text: string, items: {Token}, first: integer): (i
             end
             edits[wrapper], edits[at + 1], edits[at + 2], edits[at + 3] = "i64", "[", "", ""
             edits[close] = "]"
-            indexed = true
+            read = true
             at = close + 1
         end
         at += 1
@@ -361,6 +416,7 @@ end
 export function migrate(text: string): string
     local items = tokens(text)
     local canBorrow = plainAssert(items)
+    local readers: {[string]: integer} = {}
     local result: {string} = {}
     local at: integer, copied: integer = 1, 1
     while at <= #items do
@@ -377,7 +433,7 @@ export function migrate(text: string): string
             end
             local borrowed = false
             if not close and canBorrow then
-                close, edits = byteDeclaration(text, items, at)
+                close, edits = byteDeclaration(text, items, at, readers)
                 borrowed = close ~= nil
             end
             if close then

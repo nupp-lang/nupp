@@ -126,14 +126,18 @@ local function summary(
     local wide = #d.parameters + (d.byteSpan and 1 or 0) > 2
     for _, a in ipairs(d.actions) do
         local callee = a.callee
-        if callee and (a.span or a.unpack or a.byteCall) then
+        if callee and (a.span or a.unpack or a.byteCall or a.scan) then
             if wide and a.span then
                 tokens.reject(d.source, callee.at, "cannot forward a wide frame to a span helper")
             end
             local name = callee.text
             local called = effects[name] or 0
             local synchronous = called & (FRAMED | SUSPENDS) == FRAMED
-            if a.byteCall then
+            if a.scan then
+                if not d.byteSpan or not synchronous or known[name] ~= control.SCAN then
+                    tokens.reject(d.source, callee.at, "expected a (Span<u8>, i64) helper returning i64?")
+                end
+            elseif a.byteCall then
                 if d.suspended or not synchronous or known[name] ~= 2 or masks[name] ~= FIRST_BYTE_ARRAY then
                     tokens.reject(d.source, callee.at, "expected a synchronous (Array<u8>, i64) helper " .. name)
                 end
@@ -534,7 +538,11 @@ local function compileBodies(
             checkpoint()
         end
         local unaryPair = d.pairResult and not d.byteSpan and #d.parameters == 1
-        local signature = d.span and control.SPAN or unaryPair and control.PAIR or #d.parameters
+        local scan = d.byteSpan and d.optionalResult and not d.pairResult and #d.parameters == 2
+        local signature = d.span and control.SPAN
+            or unaryPair and control.PAIR
+            or scan and control.SCAN
+            or #d.parameters
         local i = position
         if reuse then
             local slot = index.byName[d.name]
@@ -565,7 +573,7 @@ local function compileBodies(
         end
         for _, action in ipairs(d.actions) do
             local called = action.callee
-            if called and not action.unpack then
+            if called and not action.unpack and not action.scan then
                 scalarCall(index, d.source, called)
             end
         end
@@ -602,7 +610,7 @@ local function compileBodies(
             end
         else
             effects[d.name] = flags
-            if d.span or unaryPair or d.byteMask then
+            if d.span or unaryPair or d.byteMask or scan then
                 index.safeCalls[d.name] = flags & FAILS == 0
             end
             if growth then

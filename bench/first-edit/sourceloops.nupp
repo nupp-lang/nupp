@@ -262,11 +262,11 @@ local function nativeByteOffsets(path: string, revision: session.Revision): nil
         probes, reference = {}, ""
     end
 
-    local function unicode(input: string, at: integer, expected: integer?, after: integer): nil
+    local function pair(name: string, input: string, at: integer, expected: integer?, after: integer): nil
         probes[
             #probes + 1
         ] = {
-            name = root .. "unicode",
+            name = root .. name,
             x = 0,
             y = 0,
             z = at,
@@ -291,17 +291,27 @@ local function nativeByteOffsets(path: string, revision: session.Revision): nil
     check("skipSpace", "x \t\r\nz", 1, 5)
     run("_runs")
 
-    unicode("{0}", 0, 0, 3)
-    unicode("x{1F30D}z", 1, 0x1f30d, 8)
-    unicode("x{D800}", 1, nil, 6)
-    unicode("{110000}", 0, nil, 6)
+    pair("unicode", "{0}", 0, 0, 3)
+    pair("unicode", "x{1F30D}z", 1, 0x1f30d, 8)
+    pair("unicode", "x{D800}", 1, nil, 6)
+    pair("unicode", "{110000}", 0, nil, 6)
     run("_unicode")
 
-    unicode("x{1g}", 1, nil, 3)
-    unicode("x{1", 1, nil, 3)
-    unicode("x@", 1, nil, 1)
-    unicode("{}", 0, nil, 1)
+    pair("unicode", "x{1g}", 1, nil, 3)
+    pair("unicode", "x{1", 1, nil, 3)
+    pair("unicode", "x@", 1, nil, 1)
+    pair("unicode", "{}", 0, nil, 1)
     run("_unicode_invalid")
+
+    pair("hexByte", "FF", 0, 255, 2)
+    pair("hexByte", "x00z", 1, 0, 3)
+    pair("hexByte", "0g", 0, nil, 1)
+    pair("hexByte", "xA", 1, nil, 2)
+    run("_hex_byte")
+
+    pair("hexByte", "xg0", 1, nil, 1)
+    pair("hexByte", "", 0, nil, 0)
+    run("_hex_byte_invalid")
 
     local invalid: {
         macho.Probe

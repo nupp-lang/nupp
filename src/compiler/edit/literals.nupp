@@ -96,6 +96,23 @@ export function hex(text: string, at: integer): integer?
     return part
 end
 
+-- Keep the offending digit in the source range on incomplete escapes.
+export function hexByte(text: string, at: integer): (integer?, integer)
+    local high = hex(text, at)
+    if high == nil then
+        return nil, at
+    end
+    local nextAt = at + 1
+    local low = hex(text, nextAt)
+    if low == nil then
+        return nil, nextAt
+    end
+    local scaled = high * 16
+    local after = nextAt + 1
+
+    return scaled + low, after
+end
+
 -- Return the exclusive end of a bounded run of decimal digits.
 export function decimalEnd(text: string, at: integer, limit: integer): integer
     assert(at >= 0)

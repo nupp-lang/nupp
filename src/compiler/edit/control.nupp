@@ -18,6 +18,7 @@ export const SPAN: integer = -1
 -- A unary scalar call that writes a second i64 into the frame.
 export const PAIR: integer = -2
 export const BYTE_CALL: integer = -3
+export const SCAN: integer = -4
 export const BORROW_SITE: integer = 0x100000000
 export type Wait = {
     point: integer,
@@ -342,6 +343,17 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 use(op.y)
                 assert(arithmetic.classify(b.names[cursor]) == k and flow.site(b, cursor) > 0)
                 assert(not b.cleanup or #assert(assert(b.cleanup)[cursor]) == 0)
+            elseif k == flow.SCAN then
+                use(op.x)
+                use(op.y)
+                assert(g.byteSpan and op.y == 1 and b.numbers[cursor] == 1 and leaves[b.names[cursor]] == SCAN)
+                assert(j + 3 == block.count)
+                local flag, test = b.operations[cursor + 1], b.operations[cursor + 2]
+                assert(flag.kind == flow.PRESENCE and test.kind == ir.COMPARE and b.names[cursor + 2] == "eq")
+                assert(test.x == flag.result and literals[test.y] == 0)
+                calls = true
+            elseif k == flow.PRESENCE then
+                assert(j > 1 and b.operations[cursor - 1].kind == flow.SCAN and op.x == -1 and op.y == -1)
             elseif k == flow.PAIR_CALL then
                 use(op.x)
                 assert(not g.waits and op.y == 1 and leaves[b.names[cursor]] == PAIR)
@@ -453,6 +465,22 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
         end
     end
     assert(incoming[1] & ~params[1] == 0, "definition does not dominate use")
+    -- An optional payload must never be observed along its absent edge.
+    -- Include forwarded block arguments as well as direct uses.
+    if g.byteSpan and calls then
+        for i, op in ipairs(b.operations) do
+            if op.kind == flow.SCAN then
+                local miss = b.operations[i + 3].y + 1
+                local target = b.edges[miss] + 1
+                local block = b.blocks[target]
+                assert(b.operations[block.first + block.count].kind == ir.RETURN)
+                assert(incoming[target] & (1 << op.result) == 0, "absent scan payload used")
+                for _, value in ipairs(g.arguments[miss]) do
+                    assert(value ~= op.result, "absent scan payload forwarded")
+                end
+            end
+        end
+    end
 
     return {incoming = incoming, outgoing = outgoing, literals = literals, calls = calls}
 end
@@ -565,6 +593,14 @@ local function interpret(
                     return 0, flow.site(b, i), false, 0
                 end
                 values[v] = result
+            elseif k == flow.SCAN then
+                local child = assert(assert(helpers)[b.names[i]])
+                assert(child.byteSpan and child.optionalResult and not child.pairResult and child.body.arity == 3)
+                local result, site, present = interpret(child, 0, 0, leaf, {arrays[1]}, helpers, values[op.x + 1])
+                if site ~= 0 then
+                    return 0, BORROW_SITE + site, false, 0
+                end
+                values[v], pending = result, present and 1 or 0
             elseif k == flow.BORROW or k == flow.PAIR_CALL or k == flow.BYTE_CALL then
                 local child = assert(assert(helpers)[b.names[i]])
                 local pair = k == flow.PAIR_CALL
@@ -583,7 +619,7 @@ local function interpret(
                     return 0, BORROW_SITE + site, false, 0
                 end
                 values[v], pending = result, extra
-            elseif k == flow.UNPACK then
+            elseif k == flow.UNPACK or k == flow.PRESENCE then
                 values[v] = pending
             elseif k == ir.CALL then
                 values[v] = leaf(b.names[i], values[op.x + 1])

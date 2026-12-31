@@ -16,15 +16,11 @@ local function escape(source: string, at: integer): (string?, integer)
     elseif kind == "z" then
         return "", literals.skipSpace(source, at) + 1
     elseif kind == "x" then
-        local high = literals.hex(source, at)
-        if high == nil then
-            return nil, at + 1
+        local value, nextAt = literals.hexByte(source, at)
+        if value == nil then
+            return nil, nextAt + 1
         end
-        local low = literals.hex(source, at + 1)
-        if low == nil then
-            return nil, at + 2
-        end
-        return string.char(high * 16 + low), at + 3
+        return string.char(value), nextAt + 1
     elseif kind == "u" then
         local code, nextAt = literals.unicode(source, at)
         if code == nil then

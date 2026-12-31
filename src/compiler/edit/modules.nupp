@@ -245,7 +245,7 @@ local function bind(
             if d.structured and #d.parameters + (d.byteSpan and 1 or 0) > 2 then
                 tokens.reject(d.source, t.at, "a wide scalar graph cannot forward a frame to a span helper")
             end
-            if not action or action.kind ~= "bind" or action.unpack or action.byteCall then
+            if not action or action.kind ~= "bind" or action.unpack or action.byteCall or action.scan then
                 tokens.reject(d.source, t.at, "expected a borrowed span call in a local binding")
             end
             local argument = action.args[1].left
@@ -332,6 +332,16 @@ local function bind(
                 end
                 if action.second then
                     action.second = resolve(action.second)
+                end
+                local miss = action.scanMiss
+                if miss then
+                    local first = miss.first and table.clone(miss.first)
+                    if first then
+                        first.left = resolve(first.left)
+                        first.right = first.op == "" and first.left or resolve(first.right)
+                    end
+                    local second = miss.second
+                    action.scanMiss = {first = first, second = second and resolve(second) or nil, at = miss.at}
                 end
                 local kind = action.kind
                 if kind == "bind" or kind == "alias" or kind == "list" or kind == "struct" or kind == "record" then

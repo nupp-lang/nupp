@@ -30,7 +30,14 @@ export type Region = {
     alternate: integer,
     finish: integer
 }
+export type ScanMiss = {
+    first: Expression?,
+    second: tokens.Token?,
+    at: integer
+}
 export type Action = {
+    scan: boolean?,
+    scanMiss: ScanMiss?,
     byteCall: boolean?,
     byteArray: boolean?,
     unpack: tokens.Token?,
@@ -115,26 +122,6 @@ end
 const ORDERS: {
     [string]: boolean
 } = {["=="] = true, ["~="] = true, ["<"] = true, [">"] = true, ["<="] = true, [">="] = true}
-
--- The string leaf has one runtime operand. Put it on the left before
--- binding the literal or constant on the other side.
-local function textComparison(c: Cursor, item: tokens.Statement, parameter: string): nil
-    if item.op ~= "==" and item.op ~= "~=" then
-        reject(c.source, item.left.at, "expected string equality or inequality")
-    end
-    if item.right.text == parameter then
-        item.left, item.right = item.right, item.left
-    end
-    if item.left.text ~= parameter then
-        reject(c.source, item.left.at, "expected the string parameter " .. parameter)
-    end
-    local other = item.right
-    if other.literal == nil
-        and (other.index or not other.text:match("^[%a_]") or other.text:match("^[^.]+") == parameter)
-    then
-        reject(c.source, other.at, "expected a string literal or constant")
-    end
-end
 
 -- Only a whole return from a string leaf may index a constant map.
 -- Keep qualified map names out of the scalar array operand grammar.
@@ -244,7 +231,7 @@ local function statement(
         item.op, item.operatorAt = op.text, op.at
         item.right = parameter and c.token.literal ~= nil and advance(c) or operand(c)
         if parameter then
-            textComparison(c, item, parameter)
+            tokens.textComparison(c, item, parameter)
         end
         expect(c, "then")
         item.yes = statement(c, body, depth + 1, parameter, textResult)
@@ -487,10 +474,26 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
             if kind ~= "bind" or not argument.text:match("^[%a_][%w_]*$") then
                 reject(c.source, argument.at, "expected a byte array name as the first argument")
             end
-            result.byteCall = true
+            result.scan = argument.text == c.byteSpan or nil
+            result.byteCall = not result.scan or nil
             args[2] = expression(c)
         end
         expect(c, ")")
+        if result.scan then
+            if scalar then
+                reject(c.source, key.at, "cannot assign an optional result to i64")
+            end
+            local at = tokens.scanGuard(c, key.text)
+            local first, second = returnValues(c)
+            if tokens.references(first.left, key.text)
+                or tokens.references(first.right, key.text)
+                or second and tokens.references(second, key.text)
+            then
+                reject(c.source, at, "cannot use an absent scan result")
+            end
+            expect(c, "end")
+            result.scanMiss = {first = first.left.text ~= "nil" and first or nil, second = second, at = at}
+        end
     end
 
     return result

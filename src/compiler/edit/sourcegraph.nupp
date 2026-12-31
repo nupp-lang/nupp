@@ -469,6 +469,34 @@ export function lower(d: source.Declaration): control.Graph
         emit(ir.RETURN, first, tag, "", at)
     end
 
+    local function scan(s: Scope, a: source.Action): nil
+        local miss = assert(a.scanMiss)
+        local callee = assert(a.callee)
+        local key = a.key.text
+        if s.values[key] ~= nil or s.arrays[key] ~= nil then
+            tokens.reject(d.source, a.key.at, "duplicate local " .. key)
+        end
+        if s.values[callee.text] ~= nil or s.arrays[callee.text] ~= nil then
+            tokens.reject(d.source, callee.at, "cannot call a local value")
+        end
+        assert(d.byteSpan and a.args[1].left.text == d.parameters[1])
+        local offset = evaluate(s, a.args[2])
+        local zero = readScalar(s, {text = "0", at = miss.at})
+        local payload = emit(flow.SCAN, offset, 1, callee.text, callee.at, ir.I64)
+        b.numbers[#b.operations] = 1
+        local flag = emit(flow.PRESENCE, -1, -1, "", callee.at, ir.I64)
+        local test = emit(ir.COMPARE, flag, zero, "eq", miss.at)
+        emit(ir.BRANCH, test, #b.edges, "", miss.at)
+        local absent, present = edge(), edge()
+        b.edges[absent] = #b.blocks
+        open({})
+        at = miss.at
+        finishWith(s, miss.first, miss.second)
+        b.edges[present] = #b.blocks
+        open({})
+        s.order[#s.order + 1], s.values[key] = key, payload
+    end
+
     -- A terminating arm contributes no values to its enclosing join.
     local function sequence(s: Scope, first: integer, finish: integer, top: boolean): boolean
         local i = first
@@ -480,7 +508,11 @@ export function lower(d: source.Declaration): control.Graph
                 finishWith(s, a.args[1], a.second)
                 return true
             elseif not region then
-                statement(s, a, top)
+                if a.scan then
+                    scan(s, a)
+                else
+                    statement(s, a, top)
+                end
                 i += 1
             elseif a.kind == "while" then
                 local written: {[string]: boolean} = {}

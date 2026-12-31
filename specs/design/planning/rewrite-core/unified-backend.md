@@ -1475,9 +1475,34 @@ A store or load still starts with an explicit bounds operation.
 
 Signed ARM64 and Rosetta x64 probes cover both widths in one program,
 growth from inline storage to 140 bytes, checked mutation and a failed
-read after clearing the array. This step covers local arrays. Passing a
-byte buffer across calls and validating it into an owned string remain
-open.
+read after clearing the array.
+
+### Borrowed byte arrays and optional span calls
+
+The [byte parameter program](../../../../bench/first-edit/edition/byteparameters.nupp)
+passes a packed array and an integer to a synchronous helper. The
+caller owns the descriptor. A grow in the callee updates the descriptor
+even if the allocation moves. A call invalidates length proofs for
+possible aliases. The caller frees a local allocation once on either
+exit, including when a helper fails after growing the array. Changing
+the element width of a parameter invalidates callers.
+
+The compiler's [hex escape reader](../../../../src/compiler/edit/literals.nupp)
+calls the same single-digit reader twice. Each call passes a borrowed
+byte span and a zero-based offset and returns an optional integer. An
+immediate nil guard exits with the offset of the missing or invalid
+digit. A valid zero byte must pass both guards. The verifier checks the
+presence test and rejects use of the payload on the absent edge,
+including values passed to block parameters.
+
+The in-process tests compare all 256 bytes before and after bounds
+reduction. Signed ARM64 and Rosetta x64 probes check the two returned
+words and presence separately. After capture migration the editor and
+linker closure has 21 accepted roots out of 62, seven without code.
+The 32 emitted function variants take 5,516 ARM64 bytes and 5,362 x64
+bytes. Neither root builds yet. The full decoder still needs paired
+call results and a validated conversion from a buffer to an owned
+string.
 
 ## Evidence from the loop
 

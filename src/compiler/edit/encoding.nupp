@@ -300,7 +300,11 @@ export function minimum(f: machine.Function, p: allocation.Plan): integer
                 size += ins.site > 0 and (arm and 12 or 10) or (arm and 4 or 3)
             elseif ins.kind == flow.BOUNDS or ins.kind == flow.ASSERT then
                 size += arm and 8 or 5
-            elseif machine.arrayCall(ins.kind) or ins.kind == flow.PAIR_CALL then
+            elseif ins.kind == flow.BORROW
+                or ins.kind == flow.BYTE_CALL
+                or ins.kind == flow.SCAN
+                or ins.kind == flow.PAIR_CALL
+            then
                 -- Argument setup, call, frame reload, status test and branch.
                 size += arm and (ins.kind == flow.PAIR_CALL and 20 or 24) or 22
             elseif ins.owner > 0 then
@@ -310,7 +314,7 @@ export function minimum(f: machine.Function, p: allocation.Plan): integer
                 end
             elseif ins.kind == ir.CALL then
                 size += arm and 8 or 10
-            elseif ins.kind == flow.SECOND or ins.kind == flow.UNPACK then
+            elseif ins.kind == flow.SECOND or ins.kind == flow.PRESENCE or ins.kind == flow.UNPACK then
                 size += 4
             elseif ins.kind == ir.RETURN then
                 -- Loading DONE is mandatory. The jump can fall through.
@@ -375,9 +379,13 @@ export function encode(f: machine.Function, p: allocation.Plan, base: integer, s
     end
 
     local function arrayArguments(ins: machine.Instruction, step: allocation.Step): nil
-        -- Loading the descriptor can overwrite x0 before the call.
-        -- Move the scalar to x1/rsi while its source is still available.
-        if ins.x >= 0 then
+        -- Move the offset before the length can overwrite it. The third
+        -- argument register x3/rcx is outside the allocator's register set.
+        -- Reload the saved pointer last because x0 may hold either operand.
+        if ins.kind == flow.SCAN then
+            put(moveRegister(arm, register(arm, step.left), arm and 3 or 1))
+            put(moveRegister(arm, register(arm, step.right), arm and 1 or 6))
+        elseif ins.x >= 0 then
             put(moveRegister(arm, register(arm, step.left), arm and 1 or 6))
         end
         put(arraycode.descriptor(arm, p.arrays[ins.owner], borrowed(f, ins.owner), arm and 0 or 7))
@@ -486,12 +494,13 @@ export function encode(f: machine.Function, p: allocation.Plan, base: integer, s
                 end
             elseif ins.owner > 0 then
                 put(array(f, p, ins, step))
-            elseif ins.kind == flow.SECOND or ins.kind == flow.UNPACK then
-                local read = ins.kind == flow.UNPACK
+            elseif ins.kind == flow.SECOND or machine.frameRead(ins.kind) then
+                local read = machine.frameRead(ins.kind)
+                local slot = ins.kind == flow.PRESENCE and frame.PRESENCE or frame.SECOND
                 local reg = register(arm, read and step.dst or step.left)
                 put(
-                    arm and word((read and 0xf9400040 or 0xf9000040) | armfields.scaled(frame.SECOND, reg))
-                    or byte(rex(reg, 2), read and 0x8b or 0x89, 0x40 | modrm(reg, 2), frame.SECOND * 8)
+                    arm and word((read and 0xf9400040 or 0xf9000040) | armfields.scaled(slot, reg))
+                    or byte(rex(reg, 2), read and 0x8b or 0x89, 0x40 | modrm(reg, 2), slot * 8)
                 )
             elseif ins.kind == ir.RETURN then
                 presence(ins.returnTag == ir.PRESENT)
