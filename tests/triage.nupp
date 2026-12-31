@@ -144,8 +144,6 @@ conststrtest                  | keep        | -                     | comptime a
 contractprojecttest           | keep        | -                     | the tools: absolute and relative checks keep diagnostic ranges; captured execution restores print after success and failure
 corebuildoutputtest           | keep        | -                     | the tools: accepts the complete report with expected progress and marks; accepts the actual build reporter without running a build
 coregraphbudgettest           | retire-with | native-code           | budgets the current core's graph image, which native-code deletes
-coregraphcatalogtest          | retire-with | native-code           | checks the current core's graph catalog, which native-code deletes
-coregraphcodectest            | retire-with | native-code           | checks the current core's graph image codec, which native-code deletes
 coregraphcontractstest        | retire-with | native-code           | checks the current core's graph contracts, which native-code deletes
 coregraphexecutabletest       | retire-with | native-code           | checks the current core's executable graph, which native-code deletes
 coreinspecttest               | retire-with | native-code           | holds `nupp bc`'s listing of the untyped bytecode, which native-code deletes

@@ -5,7 +5,6 @@ local program = require('nupp.compiler.vm.programgraph')
 local route = require('nupp.compiler.pe.route')
 local executable = require('nupp.compiler.vm.coregraphexecutable')
 local contracts = require('nupp.compiler.vm.coregraphcontracts')
-local codec = require('nupp.compiler.vm.coregraphcodec')
 local M = {}
 
 local function checked(source, moduleName)
@@ -93,13 +92,6 @@ return nil
     )
     executable.validate(output)
     assert(output.diagnostics == nil and output.semantic.schema.version == 8)
-    -- The persistent graph holds one profile, and a later one would decode as it.
-    refuses(
-        function()
-            codec.encode(output.semantic)
-        end,
-        "only graphs of the wire's profile are encoded"
-    )
 end
 
 function M.copiedMissingOrMutatedDiagnosticsCannotAuthorizeExecution()
@@ -139,17 +131,6 @@ function M.copiedMissingOrMutatedDiagnosticsCannotAuthorizeExecution()
             executable.validate(fake)
         end,
         'unissued executable catalog'
-    )
-end
-
-function M.rawV2RejectsDiagnosticFields()
-    local semantic, diags = contracts.normalize(checked(), 8)
-    semantic.diagnostics = diags
-    refuses(
-        function()
-            codec.encode(semantic)
-        end,
-        'unknown semantic field'
     )
 end
 

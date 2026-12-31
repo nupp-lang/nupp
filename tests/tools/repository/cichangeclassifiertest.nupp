@@ -304,7 +304,7 @@ end
 function M.graphChangesKeepToolchainChecks(): nil
     for _, path in ipairs({
         "src/nupp/compiler/vm/graph.nupp",
-        "src/nupp/compiler/vm/graphimage.nupp",
+        "src/nupp/compiler/vm/graphcalls.nupp",
         "src/nupp/compiler/vm/taggedprofile.nupp"
     }) do
         selects(path, {"fast-checks", "fixpoint"})

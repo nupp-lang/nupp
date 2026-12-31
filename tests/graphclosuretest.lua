@@ -1,5 +1,4 @@
 local graph = require("nupp.compiler.vm.graph")
-local image = require("nupp.compiler.vm.graphimage")
 local M = {}
 
 local function refuses(action, message)
@@ -159,40 +158,12 @@ function M.functionIdentityMustBeAnExactNonnegativeIndex()
     )
 end
 
-function M.v5RefusesClosureBeforeVerificationOrEncodingAndKeepsItsState()
-    assert(image.VERSION == 5)
-    local plain = graph.new(0)
-    plain.name = "plain"
-    returned(graph.block(plain))
-    local encoder = image.encoder()
-    encoder.add(plain)
-    local g, block = closed({3})
-    block.term = nil
-    refuses(
-        function()
-            encoder.add(g)
-        end,
-        "requires a final-core image schema"
-    )
-    encoder.add(plain)
-    assert(encoder.finish({}) == image.encode({functions = {plain, plain}}))
-    returned(block, block.dst[1])
-    graph.verify(g)
-    refuses(
-        function()
-            image.encode({functions = {g}})
-        end,
-        "requires a final-core image schema"
-    )
-end
-
 function M.rawNewClosureKeepsItsExistingFixedOperandContract()
     local g = graph.new(0)
     g.name = "raw"
     local block = graph.block(g)
     returned(block, graph.emit(g, block, "NewClosure", {9, 0, 0}))
     graph.verify(g)
-    assert(type(image.encode({functions = {g}})) == "string")
 end
 
 return M
