@@ -9,17 +9,16 @@ to find it.
 A call can suspend. Whoever it was for still has something to do with the pack it will
 give, or with its error, so a frame for that is left behind it (`continuation.saveOwn`).
 ]]
-
-const native = require("nupp.runtime.vm.intrinsics")
-const values = require("nupp.runtime.vm.values")
-const nativeclaims = require("nupp.runtime.core.claims")
-const continuation = require("nupp.runtime.core.continuation")
-const strings = require("nupp.runtime.core.corestrings")
-const dynamicvalues = require("nupp.runtime.core.dynamic")
-const failure = require("nupp.runtime.core.failure")
-const guestmeta = require("nupp.runtime.core.guestmeta")
-const nativestate = require("nupp.runtime.core.nativestate")
-const packs = require("nupp.runtime.core.packs")
+import nupp.runtime.vm.values
+import nupp.runtime.core.continuation
+import nupp.runtime.core.failure
+import nupp.runtime.core.guestmeta
+import nupp.runtime.core.nativestate
+import nupp.runtime.core.packs
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.claims
+import nupp.runtime.core.corestrings
+import nupp.runtime.core
 
 -- How many objects are called in place of others before that is an error.
 const CHAIN: uint64 = 100ULL
@@ -36,16 +35,16 @@ end
 -- Calls `callee` with a pack it borrows, as `enter` does.
 local function run(ctx: voidptr, callee: uint64, pack: uint64): uint64
     @unsafe do
-        if dynamicvalues.callable(callee) then
+        if core.dynamic.callable(callee) then
             return enter(ctx, callee & values.PAYLOAD, pack)
         end
         local target, passed, own = callee, pack, 0ULL
         local depth: uint64 = 0ULL
-        while not dynamicvalues.callable(target) do
+        while not core.dynamic.callable(target) do
             local method = guestmeta.binaryMeta(ctx, guestmeta.META_CALL, target, values.NIL)
             if method == 0ULL or depth == CHAIN then
                 if own ~= 0ULL then
-                    nativeclaims.release(ctx, own)
+                    claims.release(ctx, own)
                 end
                 nativestate.setStatus(ctx, failure.raised(ctx, failure.NOT_CALLABLE, 0ULL))
 
@@ -53,7 +52,7 @@ local function run(ctx: voidptr, callee: uint64, pack: uint64): uint64
             end
             local longer = packs.ahead(ctx, target, passed)
             if own ~= 0ULL then
-                nativeclaims.release(ctx, own)
+                claims.release(ctx, own)
             end
             target, passed, own = method, longer, longer
             depth = depth + 1ULL
@@ -62,7 +61,7 @@ local function run(ctx: voidptr, callee: uint64, pack: uint64): uint64
         if nativestate.statusOf(ctx) == nativestate.SUSPENDED then
             continuation.saveOwn(ctx, continuation.KEPT, values.TAG_OBJ | own)
         else
-            nativeclaims.release(ctx, own)
+            claims.release(ctx, own)
         end
 
         return given
@@ -79,9 +78,9 @@ export function apply(ctx: voidptr, use: uint64, held: uint64, given: uint64): u
                 -- Nothing waits in a handler, and an error of its own takes the place
                 -- of the one it was given.
                 local pack = packs.make(ctx, 1ULL)
-                native.store64(packs.placeOf(pack, 0ULL), 0, failure.value(ctx, nativestate.statusOf(ctx)))
+                intrinsics.store64(packs.placeOf(pack, 0ULL), 0, failure.value(ctx, nativestate.statusOf(ctx)))
                 local answer = run(ctx, held, pack)
-                nativeclaims.release(ctx, pack)
+                claims.release(ctx, pack)
                 if nativestate.statusOf(ctx) == 0ULL then
                     nativestate.setStatus(ctx, failure.of(ctx, packs.first(ctx, answer), 0ULL, 0ULL))
                 end
@@ -94,15 +93,15 @@ export function apply(ctx: voidptr, use: uint64, held: uint64, given: uint64): u
                 if value == values.NIL or value == values.FALSE then
                     result = values.FALSE
                 end
-                nativeclaims.releaseAny(ctx, value)
-            elseif use == continuation.TEXT and strings.header(result) ~= 0ULL then
-                result = strings.header(result)
+                claims.releaseAny(ctx, value)
+            elseif use == continuation.TEXT and corestrings.header(result) ~= 0ULL then
+                result = corestrings.header(result)
             elseif use == continuation.TEXT then
-                nativeclaims.releaseAny(ctx, result)
+                claims.releaseAny(ctx, result)
                 nativestate.setStatus(ctx, failure.raised(ctx, failure.TYPE, 0ULL))
             end
         end
-        nativeclaims.releaseAny(ctx, held)
+        claims.releaseAny(ctx, held)
 
         return result
     end
@@ -118,7 +117,7 @@ local function finish(ctx: voidptr, given: uint64, use: uint64, held: uint64): u
             return nativestate.SUSPENDED
         end
         local result = apply(ctx, use, held, given)
-        native.store64(ctx, nativestate.resultAt(0ULL), result)
+        intrinsics.store64(ctx, nativestate.resultAt(0ULL), result)
 
         return nativestate.statusOf(ctx)
     end
@@ -127,7 +126,7 @@ end
 --- Calls `callee` with `pack`, which it borrows both, for a pack.
 export function dynamic(ctx: voidptr, callee: uint64, pack: uint64): uint64
     local given = run(ctx, callee, pack)
-    native.store64(ctx, nativestate.resultAt(0ULL), given)
+    intrinsics.store64(ctx, nativestate.resultAt(0ULL), given)
 
     return nativestate.statusOf(ctx)
 end
@@ -135,7 +134,7 @@ end
 --- The same, where the function `handler` makes another error of the one the call fails
 --- with. It runs once the call has unwound.
 export function handled(ctx: voidptr, callee: uint64, handler: uint64, pack: uint64): uint64
-    nativeclaims.claimAny(ctx, handler)
+    claims.claimAny(ctx, handler)
 
     return finish(ctx, run(ctx, callee, pack), continuation.HANDLED, handler)
 end
@@ -151,19 +150,19 @@ local function passing(
     use: uint64
 ): uint64
     local pack = packs.make(ctx, count)
-    native.store64(packs.placeOf(pack, 0ULL), 0, a)
+    intrinsics.store64(packs.placeOf(pack, 0ULL), 0, a)
     if count > 1ULL then
-        native.store64(packs.placeOf(pack, 1ULL), 0, b)
+        intrinsics.store64(packs.placeOf(pack, 1ULL), 0, b)
     end
     if count > 2ULL then
-        native.store64(packs.placeOf(pack, 2ULL), 0, c)
+        intrinsics.store64(packs.placeOf(pack, 2ULL), 0, c)
     end
     local given = run(ctx, callee, pack)
     if nativestate.statusOf(ctx) == nativestate.SUSPENDED then
         -- The function has only borrowed the pack, so that goes after it.
         return finish(ctx, given, use, values.TAG_OBJ | pack)
     end
-    nativeclaims.release(ctx, pack)
+    claims.release(ctx, pack)
 
     return finish(ctx, given, use, values.NIL)
 end

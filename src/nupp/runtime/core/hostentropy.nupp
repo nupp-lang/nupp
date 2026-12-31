@@ -1,8 +1,8 @@
 -- Secure random bytes, as the C library gives them: getentropy, which fills
 -- at most CHUNK bytes a call. A failure answers the negated error number,
 -- and the bytes already written are never the caller's to publish.
-const native = require("nupp.runtime.vm.intrinsics")
-const c = require("nupp.runtime.core.hostc")
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.hostc
 
 cdef function getentropy(borrows buffer: voidptr, size: uint64): int32
 
@@ -18,7 +18,7 @@ export function securefill(base: voidptr, bytes: uint64): int64
     if bytes == 0ULL then
         return 0
     end
-    local address = native.address(base)
+    local address = intrinsics.address(base)
     if address == 0ULL or bytes > MAX_BYTES then
         return 0 - INVALID
     end
@@ -29,8 +29,8 @@ export function securefill(base: voidptr, bytes: uint64): int64
             count = CHUNK
         end
         @unsafe do
-            if getentropy(native.pointer(address + done), count) ~= 0 then
-                return c.failure()
+            if getentropy(intrinsics.pointer(address + done), count) ~= 0 then
+                return hostc.failure()
             end
         end
         done = done + count

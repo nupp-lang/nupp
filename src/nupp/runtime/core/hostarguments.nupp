@@ -2,7 +2,7 @@
 -- bridge's command line is `nupp-core BUNDLE INPUT OUTPUT [ARGUMENT...]`,
 -- and the guest's `arg` is the bundle as its program, then what follows
 -- OUTPUT.
-const native = require("nupp.runtime.vm.intrinsics")
+import nupp.runtime.vm.intrinsics
 
 cdef function nupp_core_argument_at(index: uint64): voidptr
 cdef function strlen(borrows text: voidptr): uint64
@@ -33,11 +33,11 @@ export function argument(index: uint64, out: voidptr, room: uint64): int64
             return 0 - PAST
         end
         local text = nupp_core_argument_at(position(index))
-        if native.address(text) == 0ULL then
+        if intrinsics.address(text) == 0ULL then
             return 0 - PAST
         end
         local length = strlen(text)
-        if native.address(out) ~= 0ULL then
+        if intrinsics.address(out) ~= 0ULL then
             local copied = room
             if length < room then
                 copied = length
@@ -45,6 +45,6 @@ export function argument(index: uint64, out: voidptr, room: uint64): int64
             memcpy(out, text, copied)
         end
 
-        return native.index(length)
+        return intrinsics.index(length)
     end
 end

@@ -1,10 +1,10 @@
-const native = require("nupp.runtime.vm.intrinsics")
-const values = require("nupp.runtime.vm.values")
-const strings = require("nupp.runtime.core.corestrings")
-const ints = require("nupp.runtime.core.coreintegers")
-const guestvalues = require("nupp.runtime.core.guestvalues")
-const layouts = require("nupp.runtime.core.librarylayouts")
-const hostfs = require("nupp.runtime.core.hostfilesystem")
+import nupp.runtime.vm.values
+import nupp.runtime.core.guestvalues
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.corestrings
+import nupp.runtime.core.coreintegers
+import nupp.runtime.core.librarylayouts
+import nupp.runtime.core.hostfilesystem
 
 const METADATA_BYTES: uint64 = 40ULL
 const INITIAL_TEXT_BYTES: uint64 = 256ULL
@@ -14,14 +14,14 @@ const SKIP_LINKS: uint64 = 0ULL
 const FOLLOW_LINKS: uint64 = 1ULL
 
 local function integer(value: uint64): uint64
-    if not ints.isInteger(value) then
+    if not coreintegers.isInteger(value) then
         error("filesystem calls require integer arguments")
     end
-    return ints.bitsOf(value)
+    return coreintegers.bitsOf(value)
 end
 
 local function string(value: uint64): uint64
-    local s = strings.header(value)
+    local s = corestrings.header(value)
     if s == 0ULL then
         error("filesystem calls require string arguments")
     end
@@ -30,16 +30,16 @@ local function string(value: uint64): uint64
 end
 
 local function metadata(ctx: voidptr, op: uint64, a: uint64, b: uint64): uint64
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = guestvalues.guestheap(ctx)
-        local lifetime = strings.open(h, state as strings.Builder*)
-        local builder = state as strings.Builder*
-        if strings.reserve(h, builder, METADATA_BYTES) ~= 0ULL then
+        local lifetime = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
+        if corestrings.reserve(h, builder, METADATA_BYTES) ~= 0ULL then
             error("not enough memory")
         end
         local result: int64 = 0
-        if op == layouts.FS_INFO then
+        if op == librarylayouts.FS_INFO then
             local source = string(a)
             if b ~= values.TRUE and b ~= values.FALSE then
                 error("filesystem metadata requires a boolean follow argument")
@@ -48,56 +48,56 @@ local function metadata(ctx: voidptr, op: uint64, a: uint64, b: uint64): uint64
             if b == values.TRUE then
                 follow = FOLLOW_LINKS
             end
-            result = hostfs.info(h, source, follow, native.pointer(strings.descriptor(lifetime).base))
+            result = hostfilesystem.info(h, source, follow, intrinsics.pointer(corestrings.descriptor(lifetime).base))
         else
-            result = hostfs.status(h, integer(a), native.pointer(strings.descriptor(lifetime).base))
+            result = hostfilesystem.status(h, integer(a), intrinsics.pointer(corestrings.descriptor(lifetime).base))
         end
         if result < 0 then
-            return ints.make(h, native.word(result))
+            return coreintegers.make(h, intrinsics.word(result))
         end
-        if strings.commit(builder, METADATA_BYTES) ~= 0ULL then
+        if corestrings.commit(builder, METADATA_BYTES) ~= 0ULL then
             error("not enough memory")
         end
-        return values.TAG_OBJ | strings.finish(h, builder)
+        return values.TAG_OBJ | corestrings.finish(h, builder)
     end
 end
 
 local function text(ctx: voidptr, op: uint64, a: uint64, b: uint64): uint64
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = guestvalues.guestheap(ctx)
-        local lifetime = strings.open(h, state as strings.Builder*)
-        local builder = state as strings.Builder*
+        local lifetime = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
         local room = INITIAL_TEXT_BYTES
         local attempt = 0ULL
         while attempt < TEXT_ATTEMPTS do
-            if strings.reserve(h, builder, room) ~= 0ULL then
+            if corestrings.reserve(h, builder, room) ~= 0ULL then
                 error("not enough memory")
             end
             local result: int64 = 0
-            local out = native.pointer(strings.descriptor(lifetime).base)
-            local capacity = strings.descriptor(lifetime).cap
-            if op == layouts.FS_READLINK then
+            local out = intrinsics.pointer(corestrings.descriptor(lifetime).base)
+            local capacity = corestrings.descriptor(lifetime).cap
+            if op == librarylayouts.FS_READLINK then
                 local source = string(a)
-                result = hostfs.readLink(h, source, out, capacity)
+                result = hostfilesystem.readLink(h, source, out, capacity)
             else
                 local which = integer(a)
                 local source = string(b)
-                if which ~= CANONICAL_PATH and strings.length(source) ~= 0ULL then
+                if which ~= CANONICAL_PATH and corestrings.length(source) ~= 0ULL then
                     error("filesystem path query requires an empty source")
                 end
-                result = hostfs.query(h, which, source, out, capacity)
+                result = hostfilesystem.query(h, which, source, out, capacity)
             end
             if result < 0 then
-                return ints.make(h, native.word(result))
+                return coreintegers.make(h, intrinsics.word(result))
             end
-            if native.word(result) <= capacity then
-                if strings.commit(builder, native.word(result)) ~= 0ULL then
+            if intrinsics.word(result) <= capacity then
+                if corestrings.commit(builder, intrinsics.word(result)) ~= 0ULL then
                     error("not enough memory")
                 end
-                return values.TAG_OBJ | strings.finish(h, builder)
+                return values.TAG_OBJ | corestrings.finish(h, builder)
             end
-            room = native.word(result)
+            room = intrinsics.word(result)
             attempt = attempt + 1ULL
         end
     end
@@ -107,31 +107,31 @@ local function text(ctx: voidptr, op: uint64, a: uint64, b: uint64): uint64
 end
 
 export function call(ctx: voidptr, op: uint64, a: uint64, b: uint64): uint64
-    if op < layouts.FILESYSTEM_FIRST or op > layouts.FILESYSTEM_LAST then
+    if op < librarylayouts.FILESYSTEM_FIRST or op > librarylayouts.FILESYSTEM_LAST then
         error("filesystem calls: no such operation")
     end
-    if op == layouts.FS_INFO or op == layouts.FS_STATUS then
+    if op == librarylayouts.FS_INFO or op == librarylayouts.FS_STATUS then
         return metadata(ctx, op, a, b)
-    elseif op == layouts.FS_READLINK or op == layouts.FS_QUERY then
+    elseif op == librarylayouts.FS_READLINK or op == librarylayouts.FS_QUERY then
         return text(ctx, op, a, b)
     end
     @unsafe do
         local h = guestvalues.guestheap(ctx)
-        if op == layouts.FS_SYNC then
-            return ints.make(h, native.word(hostfs.sync(integer(a))))
+        if op == librarylayouts.FS_SYNC then
+            return coreintegers.make(h, intrinsics.word(hostfilesystem.sync(integer(a))))
         end
         local source = string(a)
         local result: int64 = 0
-        if op == layouts.FS_MKDIR then
-            result = hostfs.makeDirectory(h, source, integer(b))
-        elseif op == layouts.FS_SYMLINK then
+        if op == librarylayouts.FS_MKDIR then
+            result = hostfilesystem.makeDirectory(h, source, integer(b))
+        elseif op == librarylayouts.FS_SYMLINK then
             local link = string(b)
-            result = hostfs.makeSymlink(h, source, link)
-        elseif op == layouts.FS_CHMOD then
-            result = hostfs.changeMode(h, source, integer(b))
+            result = hostfilesystem.makeSymlink(h, source, link)
+        elseif op == librarylayouts.FS_CHMOD then
+            result = hostfilesystem.changeMode(h, source, integer(b))
         else
             error("filesystem calls: no such operation")
         end
-        return ints.make(h, native.word(result))
+        return coreintegers.make(h, intrinsics.word(result))
     end
 end

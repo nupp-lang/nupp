@@ -30,23 +30,14 @@ gives one value, nil for none; slot `a` is the call's to use.
 the window its type names
 (specs/todo/compiler/core-interpreter.md#typed-calls-and-returns).
 ]]
-
-const declare = require("nupp.runtime.typed.declare")
-const native = require("nupp.runtime.vm.intrinsics")
-const slots = require("nupp.runtime.vm.slots")
-const ops = require("nupp.runtime.core.guestops")
-const access = require("nupp.runtime.core.frameaccess")
-const frames = require("nupp.runtime.core.frames")
-const guestforeign = require("nupp.runtime.core.guestforeign")
-local {
-    fieldA,
-    fieldB,
-    fieldC,
-    fieldD,
-    fieldWInteger,
-    nextInstruction,
-    resultCount
-} = require("nupp.runtime.typed.handlers.fields")
+import nupp.runtime.typed.declare
+import nupp.runtime.vm.slots
+import nupp.runtime.core.frames
+import nupp.runtime.core.guestforeign
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.guestops
+import nupp.runtime.core.frameaccess
+import nupp.runtime.typed.handlers.fields
 
 --- A call of function `w`, one of the caller's module.
 export const CALL = declare.family({
@@ -116,29 +107,29 @@ export function call(
     frame: voidptr
 ): uint64
     -- guestops.charge records why.
-    if ops.charge(ctx, frame, pc) ~= 1ULL then
-        return native.fail()
+    if guestops.charge(ctx, frame, pc) ~= 1ULL then
+        return intrinsics.fail()
     end
-    if ops.callValue(
+    if guestops.callValue(
         ctx,
         frame,
         pc,
-        native.word(fieldA(pc)),
-        native.word(fieldB(pc)),
-        resultCount(fieldC(pc)),
-        native.word(fieldWInteger(pc))
-    ) ~= ops.CALL_STARTED then
-        return native.fail()
+        intrinsics.word(fields.fieldA(pc)),
+        intrinsics.word(fields.fieldB(pc)),
+        fields.resultCount(fields.fieldC(pc)),
+        intrinsics.word(fields.fieldWInteger(pc))
+    ) ~= guestops.CALL_STARTED then
+        return intrinsics.fail()
     end
-    local s = native.pointer(ops.state(ctx))
-    local current = native.pointer(access.active(s))
-    local currentValues = native.pointer(access.values(s, current))
-    local currentIntegers = native.pointer(access.integers(s, current))
-    local currentFloats = native.pointer(access.floats(s, current))
-    local currentPC = native.pointer(access.pc(s, current))
-    access.refresh(s, current, ctx)
+    local s = intrinsics.pointer(guestops.state(ctx))
+    local current = intrinsics.pointer(frameaccess.active(s))
+    local currentValues = intrinsics.pointer(frameaccess.values(s, current))
+    local currentIntegers = intrinsics.pointer(frameaccess.integers(s, current))
+    local currentFloats = intrinsics.pointer(frameaccess.floats(s, current))
+    local currentPC = intrinsics.pointer(frameaccess.pc(s, current))
+    frameaccess.refresh(s, current, ctx)
 
-    return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    return intrinsics.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
 end
 
 export function callimport(
@@ -149,29 +140,29 @@ export function callimport(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    if ops.charge(ctx, frame, pc) ~= 1ULL then
-        return native.fail()
+    if guestops.charge(ctx, frame, pc) ~= 1ULL then
+        return intrinsics.fail()
     end
-    if ops.callValue(
+    if guestops.callValue(
         ctx,
         frame,
         pc,
-        native.word(fieldA(pc)),
-        native.word(fieldB(pc)),
-        resultCount(fieldC(pc)),
-        native.word(fieldWInteger(pc))
-    ) ~= ops.CALL_STARTED then
-        return native.fail()
+        intrinsics.word(fields.fieldA(pc)),
+        intrinsics.word(fields.fieldB(pc)),
+        fields.resultCount(fields.fieldC(pc)),
+        intrinsics.word(fields.fieldWInteger(pc))
+    ) ~= guestops.CALL_STARTED then
+        return intrinsics.fail()
     end
-    local s = native.pointer(ops.state(ctx))
-    local current = native.pointer(access.active(s))
-    local currentValues = native.pointer(access.values(s, current))
-    local currentIntegers = native.pointer(access.integers(s, current))
-    local currentFloats = native.pointer(access.floats(s, current))
-    local currentPC = native.pointer(access.pc(s, current))
-    access.refresh(s, current, ctx)
+    local s = intrinsics.pointer(guestops.state(ctx))
+    local current = intrinsics.pointer(frameaccess.active(s))
+    local currentValues = intrinsics.pointer(frameaccess.values(s, current))
+    local currentIntegers = intrinsics.pointer(frameaccess.integers(s, current))
+    local currentFloats = intrinsics.pointer(frameaccess.floats(s, current))
+    local currentPC = intrinsics.pointer(frameaccess.pc(s, current))
+    frameaccess.refresh(s, current, ctx)
 
-    return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    return intrinsics.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
 end
 
 --- A table with `__call` is called through it, as today's calls do.
@@ -183,29 +174,29 @@ export function callf(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    if ops.charge(ctx, frame, pc) ~= 1ULL then
-        return native.fail()
+    if guestops.charge(ctx, frame, pc) ~= 1ULL then
+        return intrinsics.fail()
     end
-    if ops.callValue(
+    if guestops.callValue(
         ctx,
         frame,
         pc,
-        native.word(fieldA(pc)),
-        native.word(fieldB(pc)),
-        resultCount(fieldC(pc)),
-        ops.ANY_CALLEE
-    ) ~= ops.CALL_STARTED then
-        return native.fail()
+        intrinsics.word(fields.fieldA(pc)),
+        intrinsics.word(fields.fieldB(pc)),
+        fields.resultCount(fields.fieldC(pc)),
+        guestops.ANY_CALLEE
+    ) ~= guestops.CALL_STARTED then
+        return intrinsics.fail()
     end
-    local s = native.pointer(ops.state(ctx))
-    local current = native.pointer(access.active(s))
-    local currentValues = native.pointer(access.values(s, current))
-    local currentIntegers = native.pointer(access.integers(s, current))
-    local currentFloats = native.pointer(access.floats(s, current))
-    local currentPC = native.pointer(access.pc(s, current))
-    access.refresh(s, current, ctx)
+    local s = intrinsics.pointer(guestops.state(ctx))
+    local current = intrinsics.pointer(frameaccess.active(s))
+    local currentValues = intrinsics.pointer(frameaccess.values(s, current))
+    local currentIntegers = intrinsics.pointer(frameaccess.integers(s, current))
+    local currentFloats = intrinsics.pointer(frameaccess.floats(s, current))
+    local currentPC = intrinsics.pointer(frameaccess.pc(s, current))
+    frameaccess.refresh(s, current, ctx)
 
-    return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    return intrinsics.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
 end
 
 export function calli(
@@ -216,29 +207,29 @@ export function calli(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    if ops.charge(ctx, frame, pc) ~= 1ULL then
-        return native.fail()
+    if guestops.charge(ctx, frame, pc) ~= 1ULL then
+        return intrinsics.fail()
     end
-    if ops.callValue(
+    if guestops.callValue(
         ctx,
         frame,
         pc,
-        native.word(fieldA(pc)),
-        native.word(fieldB(pc)),
-        resultCount(fieldC(pc)),
-        ops.ANY_CALLEE
-    ) ~= ops.CALL_STARTED then
-        return native.fail()
+        intrinsics.word(fields.fieldA(pc)),
+        intrinsics.word(fields.fieldB(pc)),
+        fields.resultCount(fields.fieldC(pc)),
+        guestops.ANY_CALLEE
+    ) ~= guestops.CALL_STARTED then
+        return intrinsics.fail()
     end
-    local s = native.pointer(ops.state(ctx))
-    local current = native.pointer(access.active(s))
-    local currentValues = native.pointer(access.values(s, current))
-    local currentIntegers = native.pointer(access.integers(s, current))
-    local currentFloats = native.pointer(access.floats(s, current))
-    local currentPC = native.pointer(access.pc(s, current))
-    access.refresh(s, current, ctx)
+    local s = intrinsics.pointer(guestops.state(ctx))
+    local current = intrinsics.pointer(frameaccess.active(s))
+    local currentValues = intrinsics.pointer(frameaccess.values(s, current))
+    local currentIntegers = intrinsics.pointer(frameaccess.integers(s, current))
+    local currentFloats = intrinsics.pointer(frameaccess.floats(s, current))
+    local currentPC = intrinsics.pointer(frameaccess.pc(s, current))
+    frameaccess.refresh(s, current, ctx)
 
-    return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    return intrinsics.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
 end
 
 --- The arguments' slots root what C is lent until it returns, and the answer
@@ -251,20 +242,20 @@ export function callc(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    if ops.charge(ctx, frame, pc) ~= 1ULL then
-        return native.fail()
+    if guestops.charge(ctx, frame, pc) ~= 1ULL then
+        return intrinsics.fail()
     end
     local answer = guestforeign.staged(
         ctx,
         frame,
         pc,
-        native.word(fieldD(pc)),
-        native.word(fieldA(pc)),
-        native.word(fieldB(pc))
+        intrinsics.word(fields.fieldD(pc)),
+        intrinsics.word(fields.fieldA(pc)),
+        intrinsics.word(fields.fieldB(pc))
     )
-    slots.writeValue(frame, regs, fieldA(pc) + 1, answer)
+    slots.writeValue(frame, regs, fields.fieldA(pc) + 1, answer)
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function callt(
@@ -275,29 +266,29 @@ export function callt(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    if ops.charge(ctx, frame, pc) ~= 1ULL then
-        return native.fail()
+    if guestops.charge(ctx, frame, pc) ~= 1ULL then
+        return intrinsics.fail()
     end
-    local callee = slots.readValue(frame, regs, fieldA(pc))
-    ops.checkpoint(ctx, frame, pc)
-    local child = ops.prepareTyped(ctx, frame, pc, callee, native.word(fieldWInteger(pc)))
+    local callee = slots.readValue(frame, regs, fields.fieldA(pc))
+    guestops.checkpoint(ctx, frame, pc)
+    local child = guestops.prepareTyped(ctx, frame, pc, callee, intrinsics.word(fields.fieldWInteger(pc)))
     if child == 0ULL then
-        ops.typedRefused(ctx, frame, pc, callee)
+        guestops.typedRefused(ctx, frame, pc, callee)
 
-        return native.fail()
+        return intrinsics.fail()
     end
-    local s = native.pointer(ops.state(ctx))
-    if frames.publish(s, frame, native.pointer(child), ops.resume(ctx, frame, pc)) ~= 1ULL then
-        ops.failure(ctx, ops.INVALID)
+    local s = intrinsics.pointer(guestops.state(ctx))
+    if frames.publish(s, frame, intrinsics.pointer(child), guestops.resume(ctx, frame, pc)) ~= 1ULL then
+        guestops.failure(ctx, guestops.INVALID)
 
-        return native.fail()
+        return intrinsics.fail()
     end
-    local current = native.pointer(access.active(s))
-    local currentValues = native.pointer(access.values(s, current))
-    local currentIntegers = native.pointer(access.integers(s, current))
-    local currentFloats = native.pointer(access.floats(s, current))
-    local currentPC = native.pointer(access.pc(s, current))
-    access.refresh(s, current, ctx)
+    local current = intrinsics.pointer(frameaccess.active(s))
+    local currentValues = intrinsics.pointer(frameaccess.values(s, current))
+    local currentIntegers = intrinsics.pointer(frameaccess.integers(s, current))
+    local currentFloats = intrinsics.pointer(frameaccess.floats(s, current))
+    local currentPC = intrinsics.pointer(frameaccess.pc(s, current))
+    frameaccess.refresh(s, current, ctx)
 
-    return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    return intrinsics.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
 end

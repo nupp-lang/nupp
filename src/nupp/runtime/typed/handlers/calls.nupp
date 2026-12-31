@@ -18,18 +18,17 @@ What a call enters is the frame the program goes on in, and may suspend in.
 A call wants `d` & 255 results, from the slot after what it calls, and zero for all of
 them in a pack; `w` is the function the compiler knows it calls, or none.
 ]]
-
-const declare = require("nupp.runtime.typed.declare")
-const native = require("nupp.runtime.vm.intrinsics")
-const slots = require("nupp.runtime.vm.slots")
-const ops = require("nupp.runtime.core.guestops")
-const access = require("nupp.runtime.core.frameaccess")
-const guestcalls = require("nupp.runtime.core.guestcalls")
-const guestindex = require("nupp.runtime.core.guestindex")
-const guestlibcall = require("nupp.runtime.core.guestlibcall")
-const guestreturns = require("nupp.runtime.core.guestreturns")
-const guestscope = require("nupp.runtime.core.guestscope")
-local {fieldA, fieldB, fieldC, fieldD, fieldWInteger, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
+import nupp.runtime.typed.declare
+import nupp.runtime.vm.slots
+import nupp.runtime.core.guestcalls
+import nupp.runtime.core.guestindex
+import nupp.runtime.core.guestlibcall
+import nupp.runtime.core.guestreturns
+import nupp.runtime.core.guestscope
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.guestops
+import nupp.runtime.core.frameaccess
+import nupp.runtime.typed.handlers.fields
 
 const BYTE: int64 = 255
 const BYTE_BITS: int64 = 8
@@ -41,7 +40,7 @@ const PROTECTED: uint64 = 0x100000000ULL
 -- What `guestcalls.enter` takes for `arguments` values, the results the low byte of `d`
 -- wants, and the pack in slot `spread` less one, or none for 0.
 local function counted(arguments: int64, d: int64, spread: int64): uint64
-    return native.word(arguments | (d & BYTE) << BYTE_BITS | spread << SPREAD_BITS)
+    return intrinsics.word(arguments | (d & BYTE) << BYTE_BITS | spread << SPREAD_BITS)
 end
 
 --- Value slot `a` holding constant `d` of the function's untyped constants.
@@ -136,9 +135,14 @@ export function kconstV(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    slots.writeValue(frame, regs, fieldA(pc), guestscope.constantValue(ctx, frame, native.word(fieldD(pc))))
+    slots.writeValue(
+        frame,
+        regs,
+        fields.fieldA(pc),
+        guestscope.constantValue(ctx, frame, intrinsics.word(fields.fieldD(pc)))
+    )
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function callb(
@@ -150,37 +154,37 @@ export function callb(
     frame: voidptr
 ): uint64
     -- guestops.charge records why.
-    if ops.charge(ctx, frame, pc) ~= 1ULL then
-        return native.fail()
+    if guestops.charge(ctx, frame, pc) ~= 1ULL then
+        return intrinsics.fail()
     end
-    if fieldA(pc) ~= fieldB(pc) then
-        ops.fail(ctx, frame, pc, ops.INVALID)
+    if fields.fieldA(pc) ~= fields.fieldB(pc) then
+        guestops.fail(ctx, frame, pc, guestops.INVALID)
 
-        return native.fail()
+        return intrinsics.fail()
     end
     local answer = guestcalls.enter(
         ctx,
         frame,
         pc,
-        native.word(fieldA(pc)),
-        counted(fieldC(pc), fieldD(pc), 0),
-        native.word(fieldWInteger(pc))
+        intrinsics.word(fields.fieldA(pc)),
+        counted(fields.fieldC(pc), fields.fieldD(pc), 0),
+        intrinsics.word(fields.fieldWInteger(pc))
     )
     if answer == guestindex.FAILED then
-        return native.fail()
+        return intrinsics.fail()
     elseif answer == guestindex.CALLED then
-        local s = native.pointer(ops.state(ctx))
-        local current = native.pointer(access.active(s))
-        local currentValues = native.pointer(access.values(s, current))
-        local currentIntegers = native.pointer(access.integers(s, current))
-        local currentFloats = native.pointer(access.floats(s, current))
-        local currentPC = native.pointer(access.pc(s, current))
-        access.refresh(s, current, ctx)
+        local s = intrinsics.pointer(guestops.state(ctx))
+        local current = intrinsics.pointer(frameaccess.active(s))
+        local currentValues = intrinsics.pointer(frameaccess.values(s, current))
+        local currentIntegers = intrinsics.pointer(frameaccess.integers(s, current))
+        local currentFloats = intrinsics.pointer(frameaccess.floats(s, current))
+        local currentPC = intrinsics.pointer(frameaccess.pc(s, current))
+        frameaccess.refresh(s, current, ctx)
 
-        return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+        return intrinsics.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
     end
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function callbSpread(
@@ -192,37 +196,37 @@ export function callbSpread(
     frame: voidptr
 ): uint64
     -- guestops.charge records why.
-    if ops.charge(ctx, frame, pc) ~= 1ULL then
-        return native.fail()
+    if guestops.charge(ctx, frame, pc) ~= 1ULL then
+        return intrinsics.fail()
     end
-    if fieldA(pc) ~= fieldB(pc) then
-        ops.fail(ctx, frame, pc, ops.INVALID)
+    if fields.fieldA(pc) ~= fields.fieldB(pc) then
+        guestops.fail(ctx, frame, pc, guestops.INVALID)
 
-        return native.fail()
+        return intrinsics.fail()
     end
     local answer = guestcalls.enter(
         ctx,
         frame,
         pc,
-        native.word(fieldA(pc)),
-        counted(fieldC(pc), fieldD(pc), (fieldD(pc) >> BYTE_BITS & BYTE) + 1),
-        native.word(fieldWInteger(pc))
+        intrinsics.word(fields.fieldA(pc)),
+        counted(fields.fieldC(pc), fields.fieldD(pc), (fields.fieldD(pc) >> BYTE_BITS & BYTE) + 1),
+        intrinsics.word(fields.fieldWInteger(pc))
     )
     if answer == guestindex.FAILED then
-        return native.fail()
+        return intrinsics.fail()
     elseif answer == guestindex.CALLED then
-        local s = native.pointer(ops.state(ctx))
-        local current = native.pointer(access.active(s))
-        local currentValues = native.pointer(access.values(s, current))
-        local currentIntegers = native.pointer(access.integers(s, current))
-        local currentFloats = native.pointer(access.floats(s, current))
-        local currentPC = native.pointer(access.pc(s, current))
-        access.refresh(s, current, ctx)
+        local s = intrinsics.pointer(guestops.state(ctx))
+        local current = intrinsics.pointer(frameaccess.active(s))
+        local currentValues = intrinsics.pointer(frameaccess.values(s, current))
+        local currentIntegers = intrinsics.pointer(frameaccess.integers(s, current))
+        local currentFloats = intrinsics.pointer(frameaccess.floats(s, current))
+        local currentPC = intrinsics.pointer(frameaccess.pc(s, current))
+        frameaccess.refresh(s, current, ctx)
 
-        return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+        return intrinsics.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
     end
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function callbProtected(
@@ -234,37 +238,37 @@ export function callbProtected(
     frame: voidptr
 ): uint64
     -- guestops.charge records why.
-    if ops.charge(ctx, frame, pc) ~= 1ULL then
-        return native.fail()
+    if guestops.charge(ctx, frame, pc) ~= 1ULL then
+        return intrinsics.fail()
     end
-    if fieldA(pc) ~= fieldB(pc) then
-        ops.fail(ctx, frame, pc, ops.INVALID)
+    if fields.fieldA(pc) ~= fields.fieldB(pc) then
+        guestops.fail(ctx, frame, pc, guestops.INVALID)
 
-        return native.fail()
+        return intrinsics.fail()
     end
     local answer = guestcalls.enter(
         ctx,
         frame,
         pc,
-        native.word(fieldA(pc)),
-        counted(fieldC(pc), fieldD(pc), fieldD(pc) >> BYTE_BITS & BYTE) | PROTECTED,
-        native.word(fieldWInteger(pc))
+        intrinsics.word(fields.fieldA(pc)),
+        counted(fields.fieldC(pc), fields.fieldD(pc), fields.fieldD(pc) >> BYTE_BITS & BYTE) | PROTECTED,
+        intrinsics.word(fields.fieldWInteger(pc))
     )
     if answer == guestindex.FAILED then
-        return native.fail()
+        return intrinsics.fail()
     elseif answer == guestindex.CALLED then
-        local s = native.pointer(ops.state(ctx))
-        local current = native.pointer(access.active(s))
-        local currentValues = native.pointer(access.values(s, current))
-        local currentIntegers = native.pointer(access.integers(s, current))
-        local currentFloats = native.pointer(access.floats(s, current))
-        local currentPC = native.pointer(access.pc(s, current))
-        access.refresh(s, current, ctx)
+        local s = intrinsics.pointer(guestops.state(ctx))
+        local current = intrinsics.pointer(frameaccess.active(s))
+        local currentValues = intrinsics.pointer(frameaccess.values(s, current))
+        local currentIntegers = intrinsics.pointer(frameaccess.integers(s, current))
+        local currentFloats = intrinsics.pointer(frameaccess.floats(s, current))
+        local currentPC = intrinsics.pointer(frameaccess.pc(s, current))
+        frameaccess.refresh(s, current, ctx)
 
-        return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+        return intrinsics.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
     end
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function handle(
@@ -275,22 +279,22 @@ export function handle(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local answer = guestcalls.handle(ctx, frame, pc, fieldA(pc), fieldB(pc), fieldC(pc))
+    local answer = guestcalls.handle(ctx, frame, pc, fields.fieldA(pc), fields.fieldB(pc), fields.fieldC(pc))
     if answer == guestindex.FAILED then
-        return native.fail()
+        return intrinsics.fail()
     elseif answer == guestindex.CALLED then
-        local s = native.pointer(ops.state(ctx))
-        local current = native.pointer(access.active(s))
-        local currentValues = native.pointer(access.values(s, current))
-        local currentIntegers = native.pointer(access.integers(s, current))
-        local currentFloats = native.pointer(access.floats(s, current))
-        local currentPC = native.pointer(access.pc(s, current))
-        access.refresh(s, current, ctx)
+        local s = intrinsics.pointer(guestops.state(ctx))
+        local current = intrinsics.pointer(frameaccess.active(s))
+        local currentValues = intrinsics.pointer(frameaccess.values(s, current))
+        local currentIntegers = intrinsics.pointer(frameaccess.integers(s, current))
+        local currentFloats = intrinsics.pointer(frameaccess.floats(s, current))
+        local currentPC = intrinsics.pointer(frameaccess.pc(s, current))
+        frameaccess.refresh(s, current, ctx)
 
-        return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+        return intrinsics.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
     end
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function retbOne(
@@ -301,18 +305,18 @@ export function retbOne(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    if guestreturns.leave(ctx, frame, pc, native.word(fieldA(pc)), 1ULL, 0ULL) == guestindex.FAILED then
-        return native.fail()
+    if guestreturns.leave(ctx, frame, pc, intrinsics.word(fields.fieldA(pc)), 1ULL, 0ULL) == guestindex.FAILED then
+        return intrinsics.fail()
     end
-    local s = native.pointer(ops.state(ctx))
-    local current = native.pointer(access.active(s))
-    local currentValues = native.pointer(access.values(s, current))
-    local currentIntegers = native.pointer(access.integers(s, current))
-    local currentFloats = native.pointer(access.floats(s, current))
-    local currentPC = native.pointer(access.pc(s, current))
-    access.refresh(s, current, ctx)
+    local s = intrinsics.pointer(guestops.state(ctx))
+    local current = intrinsics.pointer(frameaccess.active(s))
+    local currentValues = intrinsics.pointer(frameaccess.values(s, current))
+    local currentIntegers = intrinsics.pointer(frameaccess.integers(s, current))
+    local currentFloats = intrinsics.pointer(frameaccess.floats(s, current))
+    local currentPC = intrinsics.pointer(frameaccess.pc(s, current))
+    frameaccess.refresh(s, current, ctx)
 
-    return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    return intrinsics.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
 end
 
 export function retbMany(
@@ -327,21 +331,21 @@ export function retbMany(
         ctx,
         frame,
         pc,
-        native.word(fieldA(pc)),
-        native.word(fieldB(pc)),
+        intrinsics.word(fields.fieldA(pc)),
+        intrinsics.word(fields.fieldB(pc)),
         0ULL
     ) == guestindex.FAILED then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local s = native.pointer(ops.state(ctx))
-    local current = native.pointer(access.active(s))
-    local currentValues = native.pointer(access.values(s, current))
-    local currentIntegers = native.pointer(access.integers(s, current))
-    local currentFloats = native.pointer(access.floats(s, current))
-    local currentPC = native.pointer(access.pc(s, current))
-    access.refresh(s, current, ctx)
+    local s = intrinsics.pointer(guestops.state(ctx))
+    local current = intrinsics.pointer(frameaccess.active(s))
+    local currentValues = intrinsics.pointer(frameaccess.values(s, current))
+    local currentIntegers = intrinsics.pointer(frameaccess.integers(s, current))
+    local currentFloats = intrinsics.pointer(frameaccess.floats(s, current))
+    local currentPC = intrinsics.pointer(frameaccess.pc(s, current))
+    frameaccess.refresh(s, current, ctx)
 
-    return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    return intrinsics.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
 end
 
 export function retbSpread(
@@ -356,21 +360,21 @@ export function retbSpread(
         ctx,
         frame,
         pc,
-        native.word(fieldA(pc)),
-        native.word(fieldB(pc)),
-        native.word(fieldC(pc)) + 1ULL
+        intrinsics.word(fields.fieldA(pc)),
+        intrinsics.word(fields.fieldB(pc)),
+        intrinsics.word(fields.fieldC(pc)) + 1ULL
     ) == guestindex.FAILED then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local s = native.pointer(ops.state(ctx))
-    local current = native.pointer(access.active(s))
-    local currentValues = native.pointer(access.values(s, current))
-    local currentIntegers = native.pointer(access.integers(s, current))
-    local currentFloats = native.pointer(access.floats(s, current))
-    local currentPC = native.pointer(access.pc(s, current))
-    access.refresh(s, current, ctx)
+    local s = intrinsics.pointer(guestops.state(ctx))
+    local current = intrinsics.pointer(frameaccess.active(s))
+    local currentValues = intrinsics.pointer(frameaccess.values(s, current))
+    local currentIntegers = intrinsics.pointer(frameaccess.integers(s, current))
+    local currentFloats = intrinsics.pointer(frameaccess.floats(s, current))
+    local currentPC = intrinsics.pointer(frameaccess.pc(s, current))
+    frameaccess.refresh(s, current, ctx)
 
-    return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    return intrinsics.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
 end
 
 export function calllib(
@@ -382,31 +386,31 @@ export function calllib(
     frame: voidptr
 ): uint64
     -- guestops.charge records why.
-    if ops.charge(ctx, frame, pc) ~= 1ULL then
-        return native.fail()
+    if guestops.charge(ctx, frame, pc) ~= 1ULL then
+        return intrinsics.fail()
     end
     local answer = guestlibcall.call(
         ctx,
         frame,
         pc,
-        fieldA(pc),
-        fieldB(pc),
-        native.word(fieldC(pc)),
-        native.word(fieldD(pc))
+        fields.fieldA(pc),
+        fields.fieldB(pc),
+        intrinsics.word(fields.fieldC(pc)),
+        intrinsics.word(fields.fieldD(pc))
     )
     if answer == guestindex.FAILED then
-        return native.fail()
+        return intrinsics.fail()
     elseif answer == guestindex.CALLED then
-        local s = native.pointer(ops.state(ctx))
-        local current = native.pointer(access.active(s))
-        local currentValues = native.pointer(access.values(s, current))
-        local currentIntegers = native.pointer(access.integers(s, current))
-        local currentFloats = native.pointer(access.floats(s, current))
-        local currentPC = native.pointer(access.pc(s, current))
-        access.refresh(s, current, ctx)
+        local s = intrinsics.pointer(guestops.state(ctx))
+        local current = intrinsics.pointer(frameaccess.active(s))
+        local currentValues = intrinsics.pointer(frameaccess.values(s, current))
+        local currentIntegers = intrinsics.pointer(frameaccess.integers(s, current))
+        local currentFloats = intrinsics.pointer(frameaccess.floats(s, current))
+        local currentPC = intrinsics.pointer(frameaccess.pc(s, current))
+        frameaccess.refresh(s, current, ctx)
 
-        return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+        return intrinsics.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
     end
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end

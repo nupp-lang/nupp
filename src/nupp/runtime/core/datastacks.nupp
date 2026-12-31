@@ -11,12 +11,11 @@ frame stacks need, needs that backing.
 What the collector reads of a task's stacks of both kinds, and gives back, is here
 for the same reason.
 ]]
-
-const native = require("nupp.runtime.vm.intrinsics")
-const os = require("nupp.runtime.vm.os")
-const values = require("nupp.runtime.vm.values")
-const frames = require("nupp.runtime.core.frames")
-const hostpages = require("nupp.runtime.core.hostpages")
+import nupp.runtime.vm.os
+import nupp.runtime.vm.values
+import nupp.runtime.core.frames
+import nupp.runtime.core.hostpages
+import nupp.runtime.vm.intrinsics
 
 --- A frame stack that grows in chunks (the core's `frames.Chunk`): each
 --- chunk's descriptor holds a segment's words (base, limit, cursor, issued,
@@ -37,10 +36,10 @@ const STACK_POOL: int64 = 72
 --- is not a chunk's.
 export function chunkAbove(chunk: uint64): uint64
     @unsafe do
-        if native.load64(native.pointer(chunk), STACK_TAG) ~= STACK_CHUNK then
+        if intrinsics.load64(intrinsics.pointer(chunk), STACK_TAG) ~= STACK_CHUNK then
             return 0ULL
         end
-        return native.load64(native.pointer(chunk), STACK_ABOVE)
+        return intrinsics.load64(intrinsics.pointer(chunk), STACK_ABOVE)
     end
 end
 
@@ -51,13 +50,13 @@ export function releaseChunks(chunk: uint64): nil
         local at = chunk
         while at ~= 0ULL do
             local above = chunkAbove(at)
-            local bytes = native.load64(native.pointer(at), STACK_BYTES)
-            local pool = native.load64(native.pointer(at), STACK_POOL)
+            local bytes = intrinsics.load64(intrinsics.pointer(at), STACK_BYTES)
+            local pool = intrinsics.load64(intrinsics.pointer(at), STACK_POOL)
             if bytes ~= 0ULL then
-                os.unmapPages(native.pointer(at), bytes)
+                os.unmapPages(intrinsics.pointer(at), bytes)
             elseif pool ~= 0ULL then
-                native.store64(native.pointer(at), STACK_ABOVE, native.load64(native.pointer(pool), 0))
-                native.store64(native.pointer(pool), 0, at)
+                intrinsics.store64(intrinsics.pointer(at), STACK_ABOVE, intrinsics.load64(intrinsics.pointer(pool), 0))
+                intrinsics.store64(intrinsics.pointer(pool), 0, at)
             end
             at = above
         end
@@ -91,16 +90,16 @@ export function releaseDataStacks(first: uint64): nil
         end
         local index: uint64 = 0ULL
         while index < DATA_STACKS do
-            local d = native.pointer(first + index * DATA_STACK_BYTES)
-            local base = native.load64(d, DATA_BASE)
+            local d = intrinsics.pointer(first + index * DATA_STACK_BYTES)
+            local base = intrinsics.load64(d, DATA_BASE)
             if base ~= 0ULL then
-                os.unmapPages(native.pointer(base), native.load64(d, DATA_MAPPED))
+                os.unmapPages(intrinsics.pointer(base), intrinsics.load64(d, DATA_MAPPED))
             end
-            native.store64(d, DATA_BASE, 0ULL)
-            native.store64(d, DATA_LIMIT, 0ULL)
-            native.store64(d, DATA_CURSOR, 0ULL)
-            native.store64(d, DATA_MAPPED, 0ULL)
-            native.store64(d, DATA_COMMITTED, 0ULL)
+            intrinsics.store64(d, DATA_BASE, 0ULL)
+            intrinsics.store64(d, DATA_LIMIT, 0ULL)
+            intrinsics.store64(d, DATA_CURSOR, 0ULL)
+            intrinsics.store64(d, DATA_MAPPED, 0ULL)
+            intrinsics.store64(d, DATA_COMMITTED, 0ULL)
             index = index + 1ULL
         end
     end
@@ -131,16 +130,16 @@ local function reserveStack(stack: voidptr): uint64
     if base == nil then
         return 0ULL
     end
-    local address = native.address(base as voidptr)
-    if hostpages.guardPages(native.pointer(address), total) ~= 0ULL then
+    local address = intrinsics.address(base as voidptr)
+    if hostpages.guardPages(intrinsics.pointer(address), total) ~= 0ULL then
         os.unmapPages(base as voidptr, total)
         return 0ULL
     end
-    native.store64(stack, native.fieldOffset<frames.DataStack>("base"), address)
-    native.store64(stack, native.fieldOffset<frames.DataStack>("limit"), address + usable)
-    native.store64(stack, native.fieldOffset<frames.DataStack>("cursor"), address)
-    native.store64(stack, native.fieldOffset<frames.DataStack>("mapped"), total)
-    native.store64(stack, native.fieldOffset<frames.DataStack>("committed"), address)
+    intrinsics.store64(stack, intrinsics.fieldOffset<frames.DataStack>("base"), address)
+    intrinsics.store64(stack, intrinsics.fieldOffset<frames.DataStack>("limit"), address + usable)
+    intrinsics.store64(stack, intrinsics.fieldOffset<frames.DataStack>("cursor"), address)
+    intrinsics.store64(stack, intrinsics.fieldOffset<frames.DataStack>("mapped"), total)
+    intrinsics.store64(stack, intrinsics.fieldOffset<frames.DataStack>("committed"), address)
 
     return 1ULL
 end
@@ -149,20 +148,20 @@ end
 -- past its limit. Answers 1, or 0 with nothing committed recorded when the
 -- system refuses.
 local function commitTo(stack: voidptr, finish: uint64): uint64
-    local committed = native.load64(stack, native.fieldOffset<frames.DataStack>("committed"))
+    local committed = intrinsics.load64(stack, intrinsics.fieldOffset<frames.DataStack>("committed"))
     if finish <= committed then
         return 1ULL
     end
-    local base = native.load64(stack, native.fieldOffset<frames.DataStack>("base"))
-    local limit = native.load64(stack, native.fieldOffset<frames.DataStack>("limit"))
+    local base = intrinsics.load64(stack, intrinsics.fieldOffset<frames.DataStack>("base"))
+    local limit = intrinsics.load64(stack, intrinsics.fieldOffset<frames.DataStack>("limit"))
     local target = base + roundUp(finish - base, roundUp(COMMIT_STEP, os.pageSize()))
     if target > limit then
         target = limit
     end
-    if hostpages.commitPages(native.pointer(committed), target - committed) ~= 0ULL then
+    if hostpages.commitPages(intrinsics.pointer(committed), target - committed) ~= 0ULL then
         return 0ULL
     end
-    native.store64(stack, native.fieldOffset<frames.DataStack>("committed"), target)
+    intrinsics.store64(stack, intrinsics.fieldOffset<frames.DataStack>("committed"), target)
 
     return 1ULL
 end
@@ -175,17 +174,19 @@ end
 -- or a mapping the system refuses. A frame's return pops what it reserved
 -- (`frames.dataMark`); a block pops sooner with `frames.restoreData`.
 export function reserveData(state: voidptr, which: uint64, bytes: uint64): uint64
-    local data = native.load64(state, native.fieldOffset<frames.State>("data"))
+    local data = intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("data"))
     if data == 0ULL or which > RAW or bytes == 0ULL or bytes > frames.DATA_BYTES then
         return 0ULL
     end
-    local stack = native.pointer(data + which * native.sizeOf<frames.DataStack>())
-    if native.load64(stack, native.fieldOffset<frames.DataStack>("base")) == 0ULL and reserveStack(stack) == 0ULL then
+    local stack = intrinsics.pointer(data + which * intrinsics.sizeOf<frames.DataStack>())
+    if intrinsics.load64(stack, intrinsics.fieldOffset<frames.DataStack>("base")) == 0ULL
+        and reserveStack(stack) == 0ULL
+    then
         return 0ULL
     end
-    local cursor = native.load64(stack, native.fieldOffset<frames.DataStack>("cursor"))
+    local cursor = intrinsics.load64(stack, intrinsics.fieldOffset<frames.DataStack>("cursor"))
     local need = roundUp(bytes, 16ULL)
-    if need > native.load64(stack, native.fieldOffset<frames.DataStack>("limit")) - cursor
+    if need > intrinsics.load64(stack, intrinsics.fieldOffset<frames.DataStack>("limit")) - cursor
         or commitTo(stack, cursor + need) == 0ULL
     then
         return 0ULL
@@ -193,11 +194,11 @@ export function reserveData(state: voidptr, which: uint64, bytes: uint64): uint6
     if which ~= RAW then
         local at: uint64 = 0ULL
         while at < need do
-            native.store64(native.pointer(cursor), native.index(at), values.NIL)
+            intrinsics.store64(intrinsics.pointer(cursor), intrinsics.index(at), values.NIL)
             at = at + 8ULL
         end
     end
-    native.store64(stack, native.fieldOffset<frames.DataStack>("cursor"), cursor + need)
+    intrinsics.store64(stack, intrinsics.fieldOffset<frames.DataStack>("cursor"), cursor + need)
 
     return cursor
 end

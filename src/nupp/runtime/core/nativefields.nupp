@@ -3,19 +3,18 @@ The calls of the library on a table that native code can also make on one of its
 as the bytecode has a record as a table: reading and writing without a metatable, and
 going through its fields, in the order the record declares them.
 ]]
-
-const heap = require("nupp.runtime.vm.heap")
-const values = require("nupp.runtime.vm.values")
-const nativeclaims = require("nupp.runtime.core.claims")
-const guestscope = require("nupp.runtime.core.guestscope")
-const texts = require("nupp.runtime.core.guesttexts")
-const guestvalues = require("nupp.runtime.core.guestvalues")
-const librarycalls = require("nupp.runtime.core.librarycalls")
-const librarytexts = require("nupp.runtime.core.librarytexts")
-const members = require("nupp.runtime.core.members")
-const packs = require("nupp.runtime.core.packs")
-const tablelibrary = require("nupp.runtime.core.tablelibrary")
-const dynamic = require("nupp.runtime.core.dynamic")
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.values
+import nupp.runtime.core.guestscope
+import nupp.runtime.core.guestvalues
+import nupp.runtime.core.librarycalls
+import nupp.runtime.core.librarytexts
+import nupp.runtime.core.members
+import nupp.runtime.core.packs
+import nupp.runtime.core.tablelibrary
+import nupp.runtime.core.dynamic
+import nupp.runtime.core.claims
+import nupp.runtime.core.guesttexts
 
 --- Whether call `id` is one of those and `subject` such a record.
 export function has(id: uint64, subject: uint64): boolean
@@ -34,7 +33,7 @@ end
 -- What `object` has under `key`, for as long as the call lasts.
 local function lent(ctx: voidptr, object: uint64, key: uint64): uint64
     local value = members.read(ctx, object, key)
-    nativeclaims.releaseAny(ctx, value)
+    claims.releaseAny(ctx, value)
 
     return value
 end
@@ -43,7 +42,7 @@ end
 local function following(ctx: voidptr, object: uint64, key: uint64): uint64
     local place = members.after(ctx, object, key)
     if place == members.ABSENT then
-        texts.libraryError(ctx, librarytexts.TEXT_NEXT_KEY)
+        guesttexts.libraryError(ctx, librarytexts.TEXT_NEXT_KEY)
     end
     local name = members.nameAt(ctx, object, place)
     while name ~= values.NIL and lent(ctx, object, name) == values.NIL do
@@ -60,8 +59,8 @@ export function call(ctx: voidptr, id: uint64, subject: uint64, key: uint64, val
     if id == librarycalls.RAWGET then
         return lent(ctx, object, key)
     elseif id == librarycalls.RAWSET then
-        nativeclaims.claimAny(ctx, key)
-        nativeclaims.claimAny(ctx, value)
+        claims.claimAny(ctx, key)
+        claims.claimAny(ctx, value)
         local status = members.write(ctx, object, key, value)
         if status == members.OWNER_CYCLE then
             error("rawset: the value may own the record")

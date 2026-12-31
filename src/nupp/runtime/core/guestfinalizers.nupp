@@ -16,21 +16,21 @@
 -- about to run; a value that is no function is warned of as uncallable, as
 -- calling it would raise. A table with __call or a wrapped coroutine as
 -- __gc is warned of so too: the core calls plain functions only here.
-const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
-const values = require("nupp.runtime.vm.values")
-const gcfinal = require("nupp.runtime.vm.gcfinal")
-const context = require("nupp.runtime.core.context")
-const catalog = require("nupp.runtime.core.guestcatalog")
-const frames = require("nupp.runtime.core.frames")
-const access = require("nupp.runtime.core.frameaccess")
-const tables = require("nupp.runtime.core.coretables")
-const guestscope = require("nupp.runtime.core.guestscope")
-const guestvalues = require("nupp.runtime.core.guestvalues")
-const guestmeta = require("nupp.runtime.core.guestmeta")
-const guestops = require("nupp.runtime.core.guestops")
-const guestreport = require("nupp.runtime.core.guestreport")
-const threads = require("nupp.runtime.core.threads")
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.values
+import nupp.runtime.vm.gcfinal
+import nupp.runtime.core.context
+import nupp.runtime.core.frames
+import nupp.runtime.core.guestscope
+import nupp.runtime.core.guestvalues
+import nupp.runtime.core.guestmeta
+import nupp.runtime.core.guestops
+import nupp.runtime.core.guestreport
+import nupp.runtime.core.threads
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.guestcatalog
+import nupp.runtime.core.frameaccess
+import nupp.runtime.core.coretables
 
 -- What `step` and `close` answer besides the pc a finalizer starts at: no
 -- finalizer started, or the entry failed (its failure recorded).
@@ -56,11 +56,11 @@ local function services(ctx: voidptr): voidptr
 end
 
 local function field(ctx: voidptr, name: int64): uint64
-    return native.load64(services(ctx), name)
+    return intrinsics.load64(services(ctx), name)
 end
 
 local function setfield(ctx: voidptr, name: int64, value: uint64): nil
-    native.store64(services(ctx), name, value)
+    intrinsics.store64(services(ctx), name, value)
 end
 
 local function heapof(ctx: voidptr): heap.Heap*
@@ -69,28 +69,28 @@ end
 
 -- The first staged slot of `frame`'s window.
 local function stagebase(frame: voidptr): uint64
-    return native.load64(frame, native.fieldOffset<frames.Frame>("valueCount")) - STAGED
+    return intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("valueCount")) - STAGED
 end
 
 local function windowof(frame: voidptr): voidptr
-    return native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("values")))
+    return intrinsics.pointer(intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("values")))
 end
 
 -- Whether a finalizer runs now.
 export function running(ctx: voidptr): boolean
-    return field(ctx, native.fieldOffset<guestscope.Services>("finalframe")) ~= 0ULL
+    return field(ctx, intrinsics.fieldOffset<guestscope.Services>("finalframe")) ~= 0ULL
 end
 
 -- Whether the exit has begun to finalize every marked table.
 export function closing(ctx: voidptr): boolean
-    return field(ctx, native.fieldOffset<guestscope.Services>("finalclose")) ~= guestscope.CLOSE_IDLE
+    return field(ctx, intrinsics.fieldOffset<guestscope.Services>("finalclose")) ~= guestscope.CLOSE_IDLE
 end
 
 -- Whether the finalizer the site at `pc` in `frame` started has returned
 -- there, and the site runs again to take it back.
 export function returned(ctx: voidptr, frame: voidptr, pc: voidptr): boolean
-    return field(ctx, native.fieldOffset<guestscope.Services>("finalframe")) == native.address(frame)
-        and field(ctx, native.fieldOffset<guestscope.Services>("finalpc")) == native.address(pc)
+    return field(ctx, intrinsics.fieldOffset<guestscope.Services>("finalframe")) == intrinsics.address(frame)
+        and field(ctx, intrinsics.fieldOffset<guestscope.Services>("finalpc")) == intrinsics.address(pc)
 end
 
 -- Whether the site at `pc` in `frame` has anything to do: a finalizer of
@@ -100,11 +100,13 @@ end
 -- there is something to do.
 export function idle(ctx: voidptr): boolean
     @unsafe do
-        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-        if native.load64(services, native.fieldOffset<guestscope.Services>("finalframe")) ~= 0ULL then
+        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+        if intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("finalframe")) ~= 0ULL then
             return false
         end
-        local h = native.pointer(native.load64(services, native.fieldOffset<guestscope.Services>("heap"))) as heap.Heap*
+        local h = intrinsics.pointer(
+            intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("heap"))
+        ) as heap.Heap*
 
         return h.pending.count == h.pendinghead
     end
@@ -115,9 +117,9 @@ end
 --- finalizer. Compiled loops read the same words themselves
 --- (nupp.core.optimize.construct).
 export function quiet(ctx: voidptr): uint64
-    if native.load64(ctx, context.STATUS) ~= 0ULL
-        or native.load64(ctx, context.CANCELLED) ~= 0ULL
-        or native.load64(ctx, context.REMAINING) ~= context.UNLIMITED
+    if intrinsics.load64(ctx, context.STATUS) ~= 0ULL
+        or intrinsics.load64(ctx, context.CANCELLED) ~= 0ULL
+        or intrinsics.load64(ctx, context.REMAINING) ~= context.UNLIMITED
         or not idle(ctx)
     then
         return 0ULL
@@ -139,11 +141,11 @@ end
 local function finish(ctx: voidptr, frame: voidptr): nil
     local window = windowof(frame)
     local base = stagebase(frame)
-    setfield(ctx, native.fieldOffset<guestscope.Services>("finalframe"), 0ULL)
-    setfield(ctx, native.fieldOffset<guestscope.Services>("finalpc"), 0ULL)
-    setfield(ctx, native.fieldOffset<guestscope.Services>("finalthread"), 0ULL)
-    if native.load64(window, native.index(base * VALUE_BYTES)) == values.FALSE then
-        guestreport.finalizer(ctx, native.load64(window, native.index((base + 1ULL) * VALUE_BYTES)), false)
+    setfield(ctx, intrinsics.fieldOffset<guestscope.Services>("finalframe"), 0ULL)
+    setfield(ctx, intrinsics.fieldOffset<guestscope.Services>("finalpc"), 0ULL)
+    setfield(ctx, intrinsics.fieldOffset<guestscope.Services>("finalthread"), 0ULL)
+    if intrinsics.load64(window, intrinsics.index(base * VALUE_BYTES)) == values.FALSE then
+        guestreport.finalizer(ctx, intrinsics.load64(window, intrinsics.index((base + 1ULL) * VALUE_BYTES)), false)
     end
 end
 
@@ -156,24 +158,24 @@ local function finalizer(ctx: voidptr, frame: voidptr, table: uint64): uint64
     local window = windowof(frame)
     local base = stagebase(frame)
     -- The table is staged first: nothing else roots it now.
-    native.store64(window, native.index((base + 1ULL) * VALUE_BYTES), table)
-    native.store64(window, native.index(base * VALUE_BYTES), values.NIL)
-    local callee = field(ctx, native.fieldOffset<guestscope.Services>("finalcall"))
+    intrinsics.store64(window, intrinsics.index((base + 1ULL) * VALUE_BYTES), table)
+    intrinsics.store64(window, intrinsics.index(base * VALUE_BYTES), values.NIL)
+    local callee = field(ctx, intrinsics.fieldOffset<guestscope.Services>("finalcall"))
     if callee == 0ULL then
         callee = values.NIL
-        local mt = tables.meta(table & values.PAYLOAD)
+        local mt = coretables.meta(table & values.PAYLOAD)
         if guestvalues.objkind(mt) == heap.KIND_TABLE then
-            callee = tables.get(mt & values.PAYLOAD, guestmeta.metaKey(ctx, guestmeta.META_GC))
+            callee = coretables.get(mt & values.PAYLOAD, guestmeta.metaKey(ctx, guestmeta.META_GC))
         end
         if callee ~= values.NIL
             and (guestvalues.objkind(callee) ~= heap.KIND_CLOSURE or threads.wrapped(callee) ~= 0ULL)
         then
-            native.store64(window, native.index(base * VALUE_BYTES), callee)
+            intrinsics.store64(window, intrinsics.index(base * VALUE_BYTES), callee)
             guestreport.finalizer(ctx, callee, true)
             callee = values.NIL
         end
     end
-    native.store64(window, native.index(base * VALUE_BYTES), callee)
+    intrinsics.store64(window, intrinsics.index(base * VALUE_BYTES), callee)
 
     return callee
 end
@@ -198,26 +200,26 @@ local function start(ctx: voidptr, frame: voidptr, pc: voidptr, table: uint64): 
     if child == 0ULL then
         return FAILED
     end
-    local s = native.loadPointer(ctx, context.STATE)
+    local s = intrinsics.loadPointer(ctx, context.STATE)
     -- The site runs again when it returns: its own pc is where it resumes.
-    if frames.wantResults(s, native.pointer(child), RESULTS) ~= 1ULL
-        or frames.protect(s, native.pointer(child)) ~= 1ULL
-        or frames.publish(s, frame, native.pointer(child), guestops.resume(ctx, frame, pc) - 1ULL) ~= 1ULL
+    if frames.wantResults(s, intrinsics.pointer(child), RESULTS) ~= 1ULL
+        or frames.protect(s, intrinsics.pointer(child)) ~= 1ULL
+        or frames.publish(s, frame, intrinsics.pointer(child), guestops.resume(ctx, frame, pc) - 1ULL) ~= 1ULL
     then
-        frames.abortPrepared(s, frame, native.pointer(child))
+        frames.abortPrepared(s, frame, intrinsics.pointer(child))
         guestops.failure(ctx, guestops.INVALID)
         return FAILED
     end
-    setfield(ctx, native.fieldOffset<guestscope.Services>("finalframe"), native.address(frame))
-    setfield(ctx, native.fieldOffset<guestscope.Services>("finalpc"), native.address(pc))
+    setfield(ctx, intrinsics.fieldOffset<guestscope.Services>("finalframe"), intrinsics.address(frame))
+    setfield(ctx, intrinsics.fieldOffset<guestscope.Services>("finalpc"), intrinsics.address(pc))
     setfield(
         ctx,
-        native.fieldOffset<guestscope.Services>("finalthread"),
-        field(ctx, native.fieldOffset<guestscope.Services>("running"))
+        intrinsics.fieldOffset<guestscope.Services>("finalthread"),
+        field(ctx, intrinsics.fieldOffset<guestscope.Services>("running"))
     )
-    access.refresh(s, native.pointer(child), ctx)
+    frameaccess.refresh(s, intrinsics.pointer(child), ctx)
 
-    return access.pc(s, native.pointer(child))
+    return frameaccess.pc(s, intrinsics.pointer(child))
 end
 
 -- After an error no protected call took has been reported, the next of
@@ -228,21 +230,21 @@ end
 -- it starts at, or NONE when none is left.
 export function aftererror(ctx: voidptr): uint64
     if not closing(ctx) then
-        setfield(ctx, native.fieldOffset<guestscope.Services>("finalclose"), guestscope.CLOSE_RUNNING)
+        setfield(ctx, intrinsics.fieldOffset<guestscope.Services>("finalclose"), guestscope.CLOSE_RUNNING)
         gcfinal.separateall(heapof(ctx))
     end
-    local s = native.loadPointer(ctx, context.STATE)
-    local active = access.active(s)
+    local s = intrinsics.loadPointer(ctx, context.STATE)
+    local active = frameaccess.active(s)
     if active == 0ULL then
         return NONE
     end
-    local frame = native.pointer(active)
-    local pc = native.pointer(access.code(s, frame))
+    local frame = intrinsics.pointer(active)
+    local pc = intrinsics.pointer(frameaccess.code(s, frame))
     local h = heapof(ctx)
     while true do
         local table = gcfinal.take(h)
         if table == values.NIL then
-            setfield(ctx, native.fieldOffset<guestscope.Services>("finalclose"), guestscope.CLOSE_DONE)
+            setfield(ctx, intrinsics.fieldOffset<guestscope.Services>("finalclose"), guestscope.CLOSE_DONE)
             return NONE
         end
         if finalizer(ctx, frame, table) ~= values.NIL then
@@ -250,14 +252,14 @@ export function aftererror(ctx: voidptr): uint64
             if child == 0ULL then
                 return NONE
             end
-            if frames.reportresult(s, native.pointer(child)) ~= 1ULL
-                or frames.publish(s, frame, native.pointer(child), NEVER_RESUMED) ~= 1ULL
+            if frames.reportresult(s, intrinsics.pointer(child)) ~= 1ULL
+                or frames.publish(s, frame, intrinsics.pointer(child), NEVER_RESUMED) ~= 1ULL
             then
-                frames.abortPrepared(s, frame, native.pointer(child))
+                frames.abortPrepared(s, frame, intrinsics.pointer(child))
                 return NONE
             end
-            access.refresh(s, native.pointer(child), ctx)
-            return access.pc(s, native.pointer(child))
+            frameaccess.refresh(s, intrinsics.pointer(child), ctx)
+            return frameaccess.pc(s, intrinsics.pointer(child))
         end
     end
 
@@ -294,16 +296,16 @@ end
 -- setmetatable marks no table meanwhile. Answers as `step`; NONE once all
 -- have run. The program's end and os.exit(code, true) run it.
 export function close(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
-    if field(ctx, native.fieldOffset<guestscope.Services>("finalclose")) == guestscope.CLOSE_DONE then
+    if field(ctx, intrinsics.fieldOffset<guestscope.Services>("finalclose")) == guestscope.CLOSE_DONE then
         return NONE
     end
     if not closing(ctx) then
-        setfield(ctx, native.fieldOffset<guestscope.Services>("finalclose"), guestscope.CLOSE_RUNNING)
+        setfield(ctx, intrinsics.fieldOffset<guestscope.Services>("finalclose"), guestscope.CLOSE_RUNNING)
         gcfinal.separateall(heapof(ctx))
     end
     local started = step(ctx, frame, pc)
     if started == NONE then
-        setfield(ctx, native.fieldOffset<guestscope.Services>("finalclose"), guestscope.CLOSE_DONE)
+        setfield(ctx, intrinsics.fieldOffset<guestscope.Services>("finalclose"), guestscope.CLOSE_DONE)
     end
 
     return started
@@ -312,16 +314,16 @@ end
 -- Whether the root returning ends the program: it is the last module's,
 -- or the only one's (an earlier module's initializer is a root too).
 local function last(ctx: voidptr): boolean
-    local descriptor = native.loadPointer(ctx, context.CATALOG)
-    local data = native.loadPointer(descriptor, native.fieldOffset<catalog.Catalog>("data"))
-    if native.load64(data, native.fieldOffset<catalog.DescriptorV1>("version")) ~= MODULES_VERSION then
+    local descriptor = intrinsics.loadPointer(ctx, context.CATALOG)
+    local data = intrinsics.loadPointer(descriptor, intrinsics.fieldOffset<guestcatalog.Catalog>("data"))
+    if intrinsics.load64(data, intrinsics.fieldOffset<guestcatalog.DescriptorV1>("version")) ~= MODULES_VERSION then
         return true
     end
 
-    return native.load64(
+    return intrinsics.load64(
         ctx,
         context.MODULE_ORDINAL
-    ) + 1ULL >= native.load64(data, native.fieldOffset<catalog.Descriptor>("moduleCount"))
+    ) + 1ULL >= intrinsics.load64(data, intrinsics.fieldOffset<guestcatalog.Descriptor>("moduleCount"))
 end
 
 -- The program's end, as the root returns `value` from the site at `pc` in
@@ -332,12 +334,12 @@ export function ending(ctx: voidptr, frame: voidptr, pc: voidptr, value: uint64)
     if not last(ctx) then
         return NONE
     end
-    setfield(ctx, native.fieldOffset<guestscope.Services>("finalresult"), value)
+    setfield(ctx, intrinsics.fieldOffset<guestscope.Services>("finalresult"), value)
 
     return close(ctx, frame, pc)
 end
 
 -- The root's result `ending` kept.
 export function kept(ctx: voidptr): uint64
-    return field(ctx, native.fieldOffset<guestscope.Services>("finalresult"))
+    return field(ctx, intrinsics.fieldOffset<guestscope.Services>("finalresult"))
 end

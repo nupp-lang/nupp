@@ -2,9 +2,9 @@
 -- the one table of the core's library texts: edit that table, not this file.
 -- A leaf has no data, so each text is its bytes as little-endian words,
 -- eight to a word.
-const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
-const strings = require("nupp.runtime.core.corestrings")
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.corestrings
 
 export const TEXT_BAD: uint64 = 1ULL
 export const TEXT_TO: uint64 = 2ULL
@@ -193,753 +193,768 @@ export const TEXT_FOR_VALUE: uint64 = 185ULL
 export const TEXT_OWNER_CYCLE: uint64 = 186ULL
 
 -- Appends text `id` to `b`: nonzero when the builder refused it.
-export function append(h: heap.Heap*, borrows b: strings.Builder*, id: uint64): uint64
+export function append(h: heap.Heap*, borrows b: corestrings.Builder*, id: uint64): uint64
     if id == 1ULL then
         -- "bad argument #"
-        return strings.appendWord(h, b, 0x7567726120646162ULL, 8ULL) | strings.appendWord(h, b, 0x2320746e656dULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x7567726120646162ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x2320746e656dULL, 6ULL)
     elseif id == 2ULL then
         -- " to '"
-        return strings.appendWord(h, b, 0x27206f7420ULL, 5ULL)
+        return corestrings.appendWord(h, b, 0x27206f7420ULL, 5ULL)
     elseif id == 3ULL then
         -- "' ("
-        return strings.appendWord(h, b, 0x282027ULL, 3ULL)
+        return corestrings.appendWord(h, b, 0x282027ULL, 3ULL)
     elseif id == 4ULL then
         -- ")"
-        return strings.appendWord(h, b, 0x29ULL, 1ULL)
+        return corestrings.appendWord(h, b, 0x29ULL, 1ULL)
     elseif id == 5ULL then
         -- " expected, got "
-        return strings.appendWord(h, b, 0x6574636570786520ULL, 8ULL)
-            | strings.appendWord(h, b, 0x20746f67202c64ULL, 7ULL)
+        return corestrings.appendWord(h, b, 0x6574636570786520ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x20746f67202c64ULL, 7ULL)
     elseif id == 6ULL then
         -- "no value"
-        return strings.appendWord(h, b, 0x65756c6176206f6eULL, 8ULL)
+        return corestrings.appendWord(h, b, 0x65756c6176206f6eULL, 8ULL)
     elseif id == 7ULL then
         -- "string"
-        return strings.appendWord(h, b, 0x676e69727473ULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x676e69727473ULL, 6ULL)
     elseif id == 8ULL then
         -- "number"
-        return strings.appendWord(h, b, 0x7265626d756eULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x7265626d756eULL, 6ULL)
     elseif id == 9ULL then
         -- "table"
-        return strings.appendWord(h, b, 0x656c626174ULL, 5ULL)
+        return corestrings.appendWord(h, b, 0x656c626174ULL, 5ULL)
     elseif id == 10ULL then
         -- "string/function/table"
-        return strings.appendWord(h, b, 0x662f676e69727473ULL, 8ULL)
-            | strings.appendWord(h, b, 0x2f6e6f6974636e75ULL, 8ULL)
-            | strings.appendWord(h, b, 0x656c626174ULL, 5ULL)
+        return corestrings.appendWord(h, b, 0x662f676e69727473ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x2f6e6f6974636e75ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x656c626174ULL, 5ULL)
     elseif id == 11ULL then
         -- "number has no integer representation"
-        return strings.appendWord(h, b, 0x68207265626d756eULL, 8ULL)
-            | strings.appendWord(h, b, 0x6e69206f6e207361ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6572207265676574ULL, 8ULL)
-            | strings.appendWord(h, b, 0x61746e6573657270ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6e6f6974ULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x68207265626d756eULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6e69206f6e207361ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6572207265676574ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x61746e6573657270ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6e6f6974ULL, 4ULL)
     elseif id == 12ULL then
         -- "interval is empty"
-        return strings.appendWord(h, b, 0x6c61767265746e69ULL, 8ULL)
-            | strings.appendWord(h, b, 0x74706d6520736920ULL, 8ULL)
-            | strings.appendWord(h, b, 0x79ULL, 1ULL)
+        return corestrings.appendWord(h, b, 0x6c61767265746e69ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x74706d6520736920ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x79ULL, 1ULL)
     elseif id == 13ULL then
         -- "position out of bounds"
-        return strings.appendWord(h, b, 0x6e6f697469736f70ULL, 8ULL)
-            | strings.appendWord(h, b, 0x20666f2074756f20ULL, 8ULL)
-            | strings.appendWord(h, b, 0x73646e756f62ULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x6e6f697469736f70ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x20666f2074756f20ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x73646e756f62ULL, 6ULL)
     elseif id == 14ULL then
         -- "zero"
-        return strings.appendWord(h, b, 0x6f72657aULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x6f72657aULL, 4ULL)
     elseif id == 15ULL then
         -- "value out of range"
-        return strings.appendWord(h, b, 0x756f2065756c6176ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6e617220666f2074ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6567ULL, 2ULL)
+        return corestrings.appendWord(h, b, 0x756f2065756c6176ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6e617220666f2074ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6567ULL, 2ULL)
     elseif id == 16ULL then
         -- "index out of range"
-        return strings.appendWord(h, b, 0x756f207865646e69ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6e617220666f2074ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6567ULL, 2ULL)
+        return corestrings.appendWord(h, b, 0x756f207865646e69ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6e617220666f2074ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6567ULL, 2ULL)
     elseif id == 17ULL then
         -- "too many elements to move"
-        return strings.appendWord(h, b, 0x796e616d206f6f74ULL, 8ULL)
-            | strings.appendWord(h, b, 0x746e656d656c6520ULL, 8ULL)
-            | strings.appendWord(h, b, 0x766f6d206f742073ULL, 8ULL)
-            | strings.appendWord(h, b, 0x65ULL, 1ULL)
+        return corestrings.appendWord(h, b, 0x796e616d206f6f74ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x746e656d656c6520ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x766f6d206f742073ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x65ULL, 1ULL)
     elseif id == 18ULL then
         -- "destination wrap around"
-        return strings.appendWord(h, b, 0x74616e6974736564ULL, 8ULL)
-            | strings.appendWord(h, b, 0x70617277206e6f69ULL, 8ULL)
-            | strings.appendWord(h, b, 0x646e756f726120ULL, 7ULL)
+        return corestrings.appendWord(h, b, 0x74616e6974736564ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x70617277206e6f69ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x646e756f726120ULL, 7ULL)
     elseif id == 19ULL then
         -- "value expected"
-        return strings.appendWord(h, b, 0x78652065756c6176ULL, 8ULL) | strings.appendWord(h, b, 0x646574636570ULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x78652065756c6176ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x646574636570ULL, 6ULL)
     elseif id == 20ULL then
         -- "value has no literal form"
-        return strings.appendWord(h, b, 0x61682065756c6176ULL, 8ULL)
-            | strings.appendWord(h, b, 0x74696c206f6e2073ULL, 8ULL)
-            | strings.appendWord(h, b, 0x726f66206c617265ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6dULL, 1ULL)
+        return corestrings.appendWord(h, b, 0x61682065756c6176ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x74696c206f6e2073ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x726f66206c617265ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6dULL, 1ULL)
     elseif id == 21ULL then
         -- "invalid value ("
-        return strings.appendWord(h, b, 0x2064696c61766e69ULL, 8ULL)
-            | strings.appendWord(h, b, 0x282065756c6176ULL, 7ULL)
+        return corestrings.appendWord(h, b, 0x2064696c61766e69ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x282065756c6176ULL, 7ULL)
     elseif id == 22ULL then
         -- " in table for 'concat'"
-        return strings.appendWord(h, b, 0x6c626174206e6920ULL, 8ULL)
-            | strings.appendWord(h, b, 0x632720726f662065ULL, 8ULL)
-            | strings.appendWord(h, b, 0x277461636e6fULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x6c626174206e6920ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x632720726f662065ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x277461636e6fULL, 6ULL)
     elseif id == 23ULL then
         -- "invalid replacement value (a "
-        return strings.appendWord(h, b, 0x2064696c61766e69ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6d6563616c706572ULL, 8ULL)
-            | strings.appendWord(h, b, 0x756c617620746e65ULL, 8ULL)
-            | strings.appendWord(h, b, 0x2061282065ULL, 5ULL)
+        return corestrings.appendWord(h, b, 0x2064696c61766e69ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6d6563616c706572ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x756c617620746e65ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x2061282065ULL, 5ULL)
     elseif id == 24ULL then
         -- "invalid capture index %"
-        return strings.appendWord(h, b, 0x2064696c61766e69ULL, 8ULL)
-            | strings.appendWord(h, b, 0x2065727574706163ULL, 8ULL)
-            | strings.appendWord(h, b, 0x25207865646e69ULL, 7ULL)
+        return corestrings.appendWord(h, b, 0x2064696c61766e69ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x2065727574706163ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x25207865646e69ULL, 7ULL)
     elseif id == 25ULL then
         -- ") at index "
-        return strings.appendWord(h, b, 0x646e692074612029ULL, 8ULL) | strings.appendWord(h, b, 0x207865ULL, 3ULL)
+        return corestrings.appendWord(h, b, 0x646e692074612029ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x207865ULL, 3ULL)
     elseif id == 26ULL then
         -- "invalid use of '%' in replacement string"
-        return strings.appendWord(h, b, 0x2064696c61766e69ULL, 8ULL)
-            | strings.appendWord(h, b, 0x2720666f20657375ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6572206e69202725ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6e656d6563616c70ULL, 8ULL)
-            | strings.appendWord(h, b, 0x676e697274732074ULL, 8ULL)
+        return corestrings.appendWord(h, b, 0x2064696c61766e69ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x2720666f20657375ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6572206e69202725ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6e656d6563616c70ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x676e697274732074ULL, 8ULL)
     elseif id == 27ULL then
         -- "unfinished capture"
-        return strings.appendWord(h, b, 0x6873696e69666e75ULL, 8ULL)
-            | strings.appendWord(h, b, 0x7574706163206465ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6572ULL, 2ULL)
+        return corestrings.appendWord(h, b, 0x6873696e69666e75ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x7574706163206465ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6572ULL, 2ULL)
     elseif id == 28ULL then
         -- "too many results to unpack"
-        return strings.appendWord(h, b, 0x796e616d206f6f74ULL, 8ULL)
-            | strings.appendWord(h, b, 0x73746c7573657220ULL, 8ULL)
-            | strings.appendWord(h, b, 0x61706e75206f7420ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6b63ULL, 2ULL)
+        return corestrings.appendWord(h, b, 0x796e616d206f6f74ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x73746c7573657220ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x61706e75206f7420ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6b63ULL, 2ULL)
     elseif id == 29ULL then
         -- "resulting string too large"
-        return strings.appendWord(h, b, 0x6e69746c75736572ULL, 8ULL)
-            | strings.appendWord(h, b, 0x676e697274732067ULL, 8ULL)
-            | strings.appendWord(h, b, 0x72616c206f6f7420ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6567ULL, 2ULL)
+        return corestrings.appendWord(h, b, 0x6e69746c75736572ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x676e697274732067ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x72616c206f6f7420ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6567ULL, 2ULL)
     elseif id == 30ULL then
         -- "wrong number of arguments"
-        return strings.appendWord(h, b, 0x756e20676e6f7277ULL, 8ULL)
-            | strings.appendWord(h, b, 0x20666f207265626dULL, 8ULL)
-            | strings.appendWord(h, b, 0x746e656d75677261ULL, 8ULL)
-            | strings.appendWord(h, b, 0x73ULL, 1ULL)
+        return corestrings.appendWord(h, b, 0x756e20676e6f7277ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x20666f207265626dULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x746e656d75677261ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x73ULL, 1ULL)
     elseif id == 31ULL then
         -- "invalid conversion '"
-        return strings.appendWord(h, b, 0x2064696c61766e69ULL, 8ULL)
-            | strings.appendWord(h, b, 0x69737265766e6f63ULL, 8ULL)
-            | strings.appendWord(h, b, 0x27206e6fULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x2064696c61766e69ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x69737265766e6f63ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x27206e6fULL, 4ULL)
     elseif id == 32ULL then
         -- "' to 'format'"
-        return strings.appendWord(h, b, 0x6f6627206f742027ULL, 8ULL) | strings.appendWord(h, b, 0x2774616d72ULL, 5ULL)
+        return corestrings.appendWord(h, b, 0x6f6627206f742027ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x2774616d72ULL, 5ULL)
     elseif id == 33ULL then
         -- "specifier '%q' cannot have modifiers"
-        return strings.appendWord(h, b, 0x6569666963657073ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6320277125272072ULL, 8ULL)
-            | strings.appendWord(h, b, 0x616820746f6e6e61ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6669646f6d206576ULL, 8ULL)
-            | strings.appendWord(h, b, 0x73726569ULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x6569666963657073ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6320277125272072ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x616820746f6e6e61ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6669646f6d206576ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x73726569ULL, 4ULL)
     elseif id == 34ULL then
         -- "invalid key to 'next'"
-        return strings.appendWord(h, b, 0x2064696c61766e69ULL, 8ULL)
-            | strings.appendWord(h, b, 0x27206f742079656bULL, 8ULL)
-            | strings.appendWord(h, b, 0x277478656eULL, 5ULL)
+        return corestrings.appendWord(h, b, 0x2064696c61766e69ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x27206f742079656bULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x277478656eULL, 5ULL)
     elseif id == 35ULL then
         -- "attempt to perform 'n//0'"
-        return strings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6f66726570206f74ULL, 8ULL)
-            | strings.appendWord(h, b, 0x302f2f6e27206d72ULL, 8ULL)
-            | strings.appendWord(h, b, 0x27ULL, 1ULL)
+        return corestrings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6f66726570206f74ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x302f2f6e27206d72ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x27ULL, 1ULL)
     elseif id == 36ULL then
         -- "tostring"
-        return strings.appendWord(h, b, 0x676e697274736f74ULL, 8ULL)
+        return corestrings.appendWord(h, b, 0x676e697274736f74ULL, 8ULL)
     elseif id == 37ULL then
         -- "format"
-        return strings.appendWord(h, b, 0x74616d726f66ULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x74616d726f66ULL, 6ULL)
     elseif id == 38ULL then
         -- "concat"
-        return strings.appendWord(h, b, 0x7461636e6f63ULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x7461636e6f63ULL, 6ULL)
     elseif id == 39ULL then
         -- "gmatch"
-        return strings.appendWord(h, b, 0x686374616d67ULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x686374616d67ULL, 6ULL)
     elseif id == 40ULL then
         -- "next"
-        return strings.appendWord(h, b, 0x7478656eULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x7478656eULL, 4ULL)
     elseif id == 41ULL then
         -- "tonumber"
-        return strings.appendWord(h, b, 0x7265626d756e6f74ULL, 8ULL)
+        return corestrings.appendWord(h, b, 0x7265626d756e6f74ULL, 8ULL)
     elseif id == 42ULL then
         -- "getenv"
-        return strings.appendWord(h, b, 0x766e65746567ULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x766e65746567ULL, 6ULL)
     elseif id == 43ULL then
         -- "sub"
-        return strings.appendWord(h, b, 0x627573ULL, 3ULL)
+        return corestrings.appendWord(h, b, 0x627573ULL, 3ULL)
     elseif id == 44ULL then
         -- "byte"
-        return strings.appendWord(h, b, 0x65747962ULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x65747962ULL, 4ULL)
     elseif id == 45ULL then
         -- "char"
-        return strings.appendWord(h, b, 0x72616863ULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x72616863ULL, 4ULL)
     elseif id == 46ULL then
         -- "rep"
-        return strings.appendWord(h, b, 0x706572ULL, 3ULL)
+        return corestrings.appendWord(h, b, 0x706572ULL, 3ULL)
     elseif id == 47ULL then
         -- "upper"
-        return strings.appendWord(h, b, 0x7265707075ULL, 5ULL)
+        return corestrings.appendWord(h, b, 0x7265707075ULL, 5ULL)
     elseif id == 48ULL then
         -- "lower"
-        return strings.appendWord(h, b, 0x7265776f6cULL, 5ULL)
+        return corestrings.appendWord(h, b, 0x7265776f6cULL, 5ULL)
     elseif id == 49ULL then
         -- "len"
-        return strings.appendWord(h, b, 0x6e656cULL, 3ULL)
+        return corestrings.appendWord(h, b, 0x6e656cULL, 3ULL)
     elseif id == 50ULL then
         -- "find"
-        return strings.appendWord(h, b, 0x646e6966ULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x646e6966ULL, 4ULL)
     elseif id == 51ULL then
         -- "match"
-        return strings.appendWord(h, b, 0x686374616dULL, 5ULL)
+        return corestrings.appendWord(h, b, 0x686374616dULL, 5ULL)
     elseif id == 52ULL then
         -- "select"
-        return strings.appendWord(h, b, 0x7463656c6573ULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x7463656c6573ULL, 6ULL)
     elseif id == 53ULL then
         -- "gsub"
-        return strings.appendWord(h, b, 0x62757367ULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x62757367ULL, 4ULL)
     elseif id == 54ULL then
         -- "setmetatable"
-        return strings.appendWord(h, b, 0x746174656d746573ULL, 8ULL) | strings.appendWord(h, b, 0x656c6261ULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x746174656d746573ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x656c6261ULL, 4ULL)
     elseif id == 55ULL then
         -- "getmetatable"
-        return strings.appendWord(h, b, 0x746174656d746567ULL, 8ULL) | strings.appendWord(h, b, 0x656c6261ULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x746174656d746567ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x656c6261ULL, 4ULL)
     elseif id == 56ULL then
         -- "rawget"
-        return strings.appendWord(h, b, 0x746567776172ULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x746567776172ULL, 6ULL)
     elseif id == 57ULL then
         -- "rawset"
-        return strings.appendWord(h, b, 0x746573776172ULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x746573776172ULL, 6ULL)
     elseif id == 58ULL then
         -- "type"
-        return strings.appendWord(h, b, 0x65707974ULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x65707974ULL, 4ULL)
     elseif id == 59ULL then
         -- "insert"
-        return strings.appendWord(h, b, 0x747265736e69ULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x747265736e69ULL, 6ULL)
     elseif id == 60ULL then
         -- "remove"
-        return strings.appendWord(h, b, 0x65766f6d6572ULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x65766f6d6572ULL, 6ULL)
     elseif id == 61ULL then
         -- "unpack"
-        return strings.appendWord(h, b, 0x6b6361706e75ULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x6b6361706e75ULL, 6ULL)
     elseif id == 62ULL then
         -- "abs"
-        return strings.appendWord(h, b, 0x736261ULL, 3ULL)
+        return corestrings.appendWord(h, b, 0x736261ULL, 3ULL)
     elseif id == 63ULL then
         -- "ceil"
-        return strings.appendWord(h, b, 0x6c696563ULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x6c696563ULL, 4ULL)
     elseif id == 64ULL then
         -- "max"
-        return strings.appendWord(h, b, 0x78616dULL, 3ULL)
+        return corestrings.appendWord(h, b, 0x78616dULL, 3ULL)
     elseif id == 65ULL then
         -- "min"
-        return strings.appendWord(h, b, 0x6e696dULL, 3ULL)
+        return corestrings.appendWord(h, b, 0x6e696dULL, 3ULL)
     elseif id == 66ULL then
         -- "tointeger"
-        return strings.appendWord(h, b, 0x656765746e696f74ULL, 8ULL) | strings.appendWord(h, b, 0x72ULL, 1ULL)
+        return corestrings.appendWord(h, b, 0x656765746e696f74ULL, 8ULL) | corestrings.appendWord(h, b, 0x72ULL, 1ULL)
     elseif id == 67ULL then
         -- "sqrt"
-        return strings.appendWord(h, b, 0x74727173ULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x74727173ULL, 4ULL)
     elseif id == 68ULL then
         -- "sort"
-        return strings.appendWord(h, b, 0x74726f73ULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x74726f73ULL, 4ULL)
     elseif id == 69ULL then
         -- "print"
-        return strings.appendWord(h, b, 0x746e697270ULL, 5ULL)
+        return corestrings.appendWord(h, b, 0x746e697270ULL, 5ULL)
     elseif id == 70ULL then
         -- "exp"
-        return strings.appendWord(h, b, 0x707865ULL, 3ULL)
+        return corestrings.appendWord(h, b, 0x707865ULL, 3ULL)
     elseif id == 71ULL then
         -- "log"
-        return strings.appendWord(h, b, 0x676f6cULL, 3ULL)
+        return corestrings.appendWord(h, b, 0x676f6cULL, 3ULL)
     elseif id == 72ULL then
         -- "sin"
-        return strings.appendWord(h, b, 0x6e6973ULL, 3ULL)
+        return corestrings.appendWord(h, b, 0x6e6973ULL, 3ULL)
     elseif id == 73ULL then
         -- "cos"
-        return strings.appendWord(h, b, 0x736f63ULL, 3ULL)
+        return corestrings.appendWord(h, b, 0x736f63ULL, 3ULL)
     elseif id == 74ULL then
         -- "tan"
-        return strings.appendWord(h, b, 0x6e6174ULL, 3ULL)
+        return corestrings.appendWord(h, b, 0x6e6174ULL, 3ULL)
     elseif id == 75ULL then
         -- "asin"
-        return strings.appendWord(h, b, 0x6e697361ULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x6e697361ULL, 4ULL)
     elseif id == 76ULL then
         -- "acos"
-        return strings.appendWord(h, b, 0x736f6361ULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x736f6361ULL, 4ULL)
     elseif id == 77ULL then
         -- "atan"
-        return strings.appendWord(h, b, 0x6e617461ULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x6e617461ULL, 4ULL)
     elseif id == 78ULL then
         -- "fmod"
-        return strings.appendWord(h, b, 0x646f6d66ULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x646f6d66ULL, 4ULL)
     elseif id == 79ULL then
         -- "reverse"
-        return strings.appendWord(h, b, 0x65737265766572ULL, 7ULL)
+        return corestrings.appendWord(h, b, 0x65737265766572ULL, 7ULL)
     elseif id == 80ULL then
         -- "move"
-        return strings.appendWord(h, b, 0x65766f6dULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x65766f6dULL, 4ULL)
     elseif id == 81ULL then
         -- "random"
-        return strings.appendWord(h, b, 0x6d6f646e6172ULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x6d6f646e6172ULL, 6ULL)
     elseif id == 82ULL then
         -- "randomseed"
-        return strings.appendWord(h, b, 0x65736d6f646e6172ULL, 8ULL) | strings.appendWord(h, b, 0x6465ULL, 2ULL)
+        return corestrings.appendWord(h, b, 0x65736d6f646e6172ULL, 8ULL) | corestrings.appendWord(h, b, 0x6465ULL, 2ULL)
     elseif id == 83ULL then
         -- "calling '"
-        return strings.appendWord(h, b, 0x20676e696c6c6163ULL, 8ULL) | strings.appendWord(h, b, 0x27ULL, 1ULL)
+        return corestrings.appendWord(h, b, 0x20676e696c6c6163ULL, 8ULL) | corestrings.appendWord(h, b, 0x27ULL, 1ULL)
     elseif id == 84ULL then
         -- "' on bad self ("
-        return strings.appendWord(h, b, 0x646162206e6f2027ULL, 8ULL)
-            | strings.appendWord(h, b, 0x2820666c657320ULL, 7ULL)
+        return corestrings.appendWord(h, b, 0x646162206e6f2027ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x2820666c657320ULL, 7ULL)
     elseif id == 85ULL then
         -- "suspended"
-        return strings.appendWord(h, b, 0x65646e6570737573ULL, 8ULL) | strings.appendWord(h, b, 0x64ULL, 1ULL)
+        return corestrings.appendWord(h, b, 0x65646e6570737573ULL, 8ULL) | corestrings.appendWord(h, b, 0x64ULL, 1ULL)
     elseif id == 86ULL then
         -- "running"
-        return strings.appendWord(h, b, 0x676e696e6e7572ULL, 7ULL)
+        return corestrings.appendWord(h, b, 0x676e696e6e7572ULL, 7ULL)
     elseif id == 87ULL then
         -- "normal"
-        return strings.appendWord(h, b, 0x6c616d726f6eULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x6c616d726f6eULL, 6ULL)
     elseif id == 88ULL then
         -- "dead"
-        return strings.appendWord(h, b, 0x64616564ULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x64616564ULL, 4ULL)
     elseif id == 89ULL then
         -- "cannot resume dead coroutine"
-        return strings.appendWord(h, b, 0x7220746f6e6e6163ULL, 8ULL)
-            | strings.appendWord(h, b, 0x656420656d757365ULL, 8ULL)
-            | strings.appendWord(h, b, 0x756f726f63206461ULL, 8ULL)
-            | strings.appendWord(h, b, 0x656e6974ULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x7220746f6e6e6163ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x656420656d757365ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x756f726f63206461ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x656e6974ULL, 4ULL)
     elseif id == 90ULL then
         -- "cannot resume non-suspended coroutine"
-        return strings.appendWord(h, b, 0x7220746f6e6e6163ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6f6e20656d757365ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6e65707375732d6eULL, 8ULL)
-            | strings.appendWord(h, b, 0x6f726f6320646564ULL, 8ULL)
-            | strings.appendWord(h, b, 0x656e697475ULL, 5ULL)
+        return corestrings.appendWord(h, b, 0x7220746f6e6e6163ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6f6e20656d757365ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6e65707375732d6eULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6f726f6320646564ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x656e697475ULL, 5ULL)
     elseif id == 91ULL then
         -- "attempt to yield from outside a coroutine"
-        return strings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
-            | strings.appendWord(h, b, 0x646c656979206f74ULL, 8ULL)
-            | strings.appendWord(h, b, 0x756f206d6f726620ULL, 8ULL)
-            | strings.appendWord(h, b, 0x2061206564697374ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6e6974756f726f63ULL, 8ULL)
-            | strings.appendWord(h, b, 0x65ULL, 1ULL)
+        return corestrings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x646c656979206f74ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x756f206d6f726620ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x2061206564697374ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6e6974756f726f63ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x65ULL, 1ULL)
     elseif id == 92ULL then
         -- "coroutine"
-        return strings.appendWord(h, b, 0x6e6974756f726f63ULL, 8ULL) | strings.appendWord(h, b, 0x65ULL, 1ULL)
+        return corestrings.appendWord(h, b, 0x6e6974756f726f63ULL, 8ULL) | corestrings.appendWord(h, b, 0x65ULL, 1ULL)
     elseif id == 93ULL then
         -- "create"
-        return strings.appendWord(h, b, 0x657461657263ULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x657461657263ULL, 6ULL)
     elseif id == 94ULL then
         -- "resume"
-        return strings.appendWord(h, b, 0x656d75736572ULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x656d75736572ULL, 6ULL)
     elseif id == 95ULL then
         -- "yield"
-        return strings.appendWord(h, b, 0x646c656979ULL, 5ULL)
+        return corestrings.appendWord(h, b, 0x646c656979ULL, 5ULL)
     elseif id == 96ULL then
         -- "status"
-        return strings.appendWord(h, b, 0x737574617473ULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x737574617473ULL, 6ULL)
     elseif id == 97ULL then
         -- "wrap"
-        return strings.appendWord(h, b, 0x70617277ULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x70617277ULL, 4ULL)
     elseif id == 98ULL then
         -- "isyieldable"
-        return strings.appendWord(h, b, 0x61646c6569797369ULL, 8ULL) | strings.appendWord(h, b, 0x656c62ULL, 3ULL)
+        return corestrings.appendWord(h, b, 0x61646c6569797369ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x656c62ULL, 3ULL)
     elseif id == 99ULL then
         -- "function"
-        return strings.appendWord(h, b, 0x6e6f6974636e7566ULL, 8ULL)
+        return corestrings.appendWord(h, b, 0x6e6f6974636e7566ULL, 8ULL)
     elseif id == 100ULL then
         -- "cannot close main thread"
-        return strings.appendWord(h, b, 0x6320746f6e6e6163ULL, 8ULL)
-            | strings.appendWord(h, b, 0x69616d2065736f6cULL, 8ULL)
-            | strings.appendWord(h, b, 0x646165726874206eULL, 8ULL)
+        return corestrings.appendWord(h, b, 0x6320746f6e6e6163ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x69616d2065736f6cULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x646165726874206eULL, 8ULL)
     elseif id == 101ULL then
         -- "cannot close a normal coroutine"
-        return strings.appendWord(h, b, 0x6320746f6e6e6163ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6e20612065736f6cULL, 8ULL)
-            | strings.appendWord(h, b, 0x6f63206c616d726fULL, 8ULL)
-            | strings.appendWord(h, b, 0x656e6974756f72ULL, 7ULL)
+        return corestrings.appendWord(h, b, 0x6320746f6e6e6163ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6e20612065736f6cULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6f63206c616d726fULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x656e6974756f72ULL, 7ULL)
     elseif id == 102ULL then
         -- "close"
-        return strings.appendWord(h, b, 0x65736f6c63ULL, 5ULL)
+        return corestrings.appendWord(h, b, 0x65736f6c63ULL, 5ULL)
     elseif id == 104ULL then
         -- "stack overflow"
-        return strings.appendWord(h, b, 0x766f206b63617473ULL, 8ULL) | strings.appendWord(h, b, 0x776f6c667265ULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x766f206b63617473ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x776f6c667265ULL, 6ULL)
     elseif id == 105ULL then
         -- "object length is not an integer"
-        return strings.appendWord(h, b, 0x6c207463656a626fULL, 8ULL)
-            | strings.appendWord(h, b, 0x7369206874676e65ULL, 8ULL)
-            | strings.appendWord(h, b, 0x206e6120746f6e20ULL, 8ULL)
-            | strings.appendWord(h, b, 0x72656765746e69ULL, 7ULL)
+        return corestrings.appendWord(h, b, 0x6c207463656a626fULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x7369206874676e65ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x206e6120746f6e20ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x72656765746e69ULL, 7ULL)
     elseif id == 106ULL then
         -- "attempt to yield across a C-call boundary"
-        return strings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
-            | strings.appendWord(h, b, 0x646c656979206f74ULL, 8ULL)
-            | strings.appendWord(h, b, 0x2073736f72636120ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6c6c61632d432061ULL, 8ULL)
-            | strings.appendWord(h, b, 0x7261646e756f6220ULL, 8ULL)
-            | strings.appendWord(h, b, 0x79ULL, 1ULL)
+        return corestrings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x646c656979206f74ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x2073736f72636120ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6c6c61632d432061ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x7261646e756f6220ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x79ULL, 1ULL)
     elseif id == 107ULL then
         -- "require"
-        return strings.appendWord(h, b, 0x65726975716572ULL, 7ULL)
+        return corestrings.appendWord(h, b, 0x65726975716572ULL, 7ULL)
     elseif id == 108ULL then
         -- "assertion failed!"
-        return strings.appendWord(h, b, 0x6f69747265737361ULL, 8ULL)
-            | strings.appendWord(h, b, 0x64656c696166206eULL, 8ULL)
-            | strings.appendWord(h, b, 0x21ULL, 1ULL)
+        return corestrings.appendWord(h, b, 0x6f69747265737361ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x64656c696166206eULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x21ULL, 1ULL)
     elseif id == 109ULL then
         -- "number expected"
-        return strings.appendWord(h, b, 0x65207265626d756eULL, 8ULL)
-            | strings.appendWord(h, b, 0x64657463657078ULL, 7ULL)
+        return corestrings.appendWord(h, b, 0x65207265626d756eULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x64657463657078ULL, 7ULL)
     elseif id == 110ULL then
         -- "storage"
-        return strings.appendWord(h, b, 0x656761726f7473ULL, 7ULL)
+        return corestrings.appendWord(h, b, 0x656761726f7473ULL, 7ULL)
     elseif id == 111ULL then
         -- "base out of range"
-        return strings.appendWord(h, b, 0x74756f2065736162ULL, 8ULL)
-            | strings.appendWord(h, b, 0x676e617220666f20ULL, 8ULL)
-            | strings.appendWord(h, b, 0x65ULL, 1ULL)
+        return corestrings.appendWord(h, b, 0x74756f2065736162ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x676e617220666f20ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x65ULL, 1ULL)
     elseif id == 112ULL then
         -- "bad 'for' limit (number expected, got "
-        return strings.appendWord(h, b, 0x726f662720646162ULL, 8ULL)
-            | strings.appendWord(h, b, 0x2074696d696c2027ULL, 8ULL)
-            | strings.appendWord(h, b, 0x207265626d756e28ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6465746365707865ULL, 8ULL)
-            | strings.appendWord(h, b, 0x20746f67202cULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x726f662720646162ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x2074696d696c2027ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x207265626d756e28ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6465746365707865ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x20746f67202cULL, 6ULL)
     elseif id == 113ULL then
         -- "table has a protected metatable"
-        return strings.appendWord(h, b, 0x616820656c626174ULL, 8ULL)
-            | strings.appendWord(h, b, 0x746f727020612073ULL, 8ULL)
-            | strings.appendWord(h, b, 0x656d206465746365ULL, 8ULL)
-            | strings.appendWord(h, b, 0x656c6261746174ULL, 7ULL)
+        return corestrings.appendWord(h, b, 0x616820656c626174ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x746f727020612073ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x656d206465746365ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x656c6261746174ULL, 7ULL)
     elseif id == 114ULL then
         -- "freeze"
-        return strings.appendWord(h, b, 0x657a65657266ULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x657a65657266ULL, 6ULL)
     elseif id == 115ULL then
         -- "isfrozen"
-        return strings.appendWord(h, b, 0x6e657a6f72667369ULL, 8ULL)
+        return corestrings.appendWord(h, b, 0x6e657a6f72667369ULL, 8ULL)
     elseif id == 161ULL then
         -- "new"
-        return strings.appendWord(h, b, 0x77656eULL, 3ULL)
+        return corestrings.appendWord(h, b, 0x77656eULL, 3ULL)
     elseif id == 162ULL then
         -- "clear"
-        return strings.appendWord(h, b, 0x7261656c63ULL, 5ULL)
+        return corestrings.appendWord(h, b, 0x7261656c63ULL, 5ULL)
     elseif id == 163ULL then
         -- "clone"
-        return strings.appendWord(h, b, 0x656e6f6c63ULL, 5ULL)
+        return corestrings.appendWord(h, b, 0x656e6f6c63ULL, 5ULL)
     elseif id == 164ULL then
         -- "fill"
-        return strings.appendWord(h, b, 0x6c6c6966ULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x6c6c6966ULL, 4ULL)
     elseif id == 165ULL then
         -- "reserve"
-        return strings.appendWord(h, b, 0x65767265736572ULL, 7ULL)
+        return corestrings.appendWord(h, b, 0x65767265736572ULL, 7ULL)
     elseif id == 116ULL then
         -- "table is already frozen"
-        return strings.appendWord(h, b, 0x736920656c626174ULL, 8ULL)
-            | strings.appendWord(h, b, 0x79646165726c6120ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6e657a6f726620ULL, 7ULL)
+        return corestrings.appendWord(h, b, 0x736920656c626174ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x79646165726c6120ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6e657a6f726620ULL, 7ULL)
     elseif id == 117ULL then
         -- "invalid option '"
-        return strings.appendWord(h, b, 0x2064696c61766e69ULL, 8ULL)
-            | strings.appendWord(h, b, 0x27206e6f6974706fULL, 8ULL)
+        return corestrings.appendWord(h, b, 0x2064696c61766e69ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x27206e6f6974706fULL, 8ULL)
     elseif id == 118ULL then
         -- "collectgarbage"
-        return strings.appendWord(h, b, 0x677463656c6c6f63ULL, 8ULL) | strings.appendWord(h, b, 0x656761627261ULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x677463656c6c6f63ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x656761627261ULL, 6ULL)
     elseif id == 119ULL then
         -- "parked"
-        return strings.appendWord(h, b, 0x64656b726170ULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x64656b726170ULL, 6ULL)
     elseif id == 120ULL then
         -- "cannot resume a scheduled coroutine"
-        return strings.appendWord(h, b, 0x7220746f6e6e6163ULL, 8ULL)
-            | strings.appendWord(h, b, 0x206120656d757365ULL, 8ULL)
-            | strings.appendWord(h, b, 0x656c756465686373ULL, 8ULL)
-            | strings.appendWord(h, b, 0x74756f726f632064ULL, 8ULL)
-            | strings.appendWord(h, b, 0x656e69ULL, 3ULL)
+        return corestrings.appendWord(h, b, 0x7220746f6e6e6163ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x206120656d757365ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x656c756465686373ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x74756f726f632064ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x656e69ULL, 3ULL)
     elseif id == 121ULL then
         -- "(error object is a "
-        return strings.appendWord(h, b, 0x6f20726f72726528ULL, 8ULL)
-            | strings.appendWord(h, b, 0x7369207463656a62ULL, 8ULL)
-            | strings.appendWord(h, b, 0x206120ULL, 3ULL)
+        return corestrings.appendWord(h, b, 0x6f20726f72726528ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x7369207463656a62ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x206120ULL, 3ULL)
     elseif id == 122ULL then
         -- " value"
-        return strings.appendWord(h, b, 0x65756c617620ULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x65756c617620ULL, 6ULL)
     elseif id == 123ULL then
         -- "__gc"
-        return strings.appendWord(h, b, 0x63675f5fULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x63675f5fULL, 4ULL)
     elseif id == 124ULL then
         -- "__mode"
-        return strings.appendWord(h, b, 0x65646f6d5f5fULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x65646f6d5f5fULL, 6ULL)
     elseif id == 125ULL then
         -- "warn warn: "
-        return strings.appendWord(h, b, 0x726177206e726177ULL, 8ULL) | strings.appendWord(h, b, 0x203a6eULL, 3ULL)
+        return corestrings.appendWord(h, b, 0x726177206e726177ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x203a6eULL, 3ULL)
     elseif id == 126ULL then
         -- "error in __gc ("
-        return strings.appendWord(h, b, 0x6e6920726f727265ULL, 8ULL)
-            | strings.appendWord(h, b, 0x282063675f5f20ULL, 7ULL)
+        return corestrings.appendWord(h, b, 0x6e6920726f727265ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x282063675f5f20ULL, 7ULL)
     elseif id == 127ULL then
         -- "error object is not a string"
-        return strings.appendWord(h, b, 0x626f20726f727265ULL, 8ULL)
-            | strings.appendWord(h, b, 0x207369207463656aULL, 8ULL)
-            | strings.appendWord(h, b, 0x7473206120746f6eULL, 8ULL)
-            | strings.appendWord(h, b, 0x676e6972ULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x626f20726f727265ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x207369207463656aULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x7473206120746f6eULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x676e6972ULL, 4ULL)
     elseif id == 128ULL then
         -- "attempt to call a "
-        return strings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
-            | strings.appendWord(h, b, 0x206c6c6163206f74ULL, 8ULL)
-            | strings.appendWord(h, b, 0x2061ULL, 2ULL)
+        return corestrings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x206c6c6163206f74ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x2061ULL, 2ULL)
     elseif id == 144ULL then
         -- " (metamethod '__gc')"
-        return strings.appendWord(h, b, 0x656d6174656d2820ULL, 8ULL)
-            | strings.appendWord(h, b, 0x5f5f2720646f6874ULL, 8ULL)
-            | strings.appendWord(h, b, 0x29276367ULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x656d6174656d2820ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x5f5f2720646f6874ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x29276367ULL, 4ULL)
     elseif id == 129ULL then
         -- "collect"
-        return strings.appendWord(h, b, 0x7463656c6c6f63ULL, 7ULL)
+        return corestrings.appendWord(h, b, 0x7463656c6c6f63ULL, 7ULL)
     elseif id == 130ULL then
         -- "stop"
-        return strings.appendWord(h, b, 0x706f7473ULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x706f7473ULL, 4ULL)
     elseif id == 131ULL then
         -- "restart"
-        return strings.appendWord(h, b, 0x74726174736572ULL, 7ULL)
+        return corestrings.appendWord(h, b, 0x74726174736572ULL, 7ULL)
     elseif id == 132ULL then
         -- "count"
-        return strings.appendWord(h, b, 0x746e756f63ULL, 5ULL)
+        return corestrings.appendWord(h, b, 0x746e756f63ULL, 5ULL)
     elseif id == 133ULL then
         -- "step"
-        return strings.appendWord(h, b, 0x70657473ULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x70657473ULL, 4ULL)
     elseif id == 134ULL then
         -- "isrunning"
-        return strings.appendWord(h, b, 0x6e696e6e75727369ULL, 8ULL) | strings.appendWord(h, b, 0x67ULL, 1ULL)
+        return corestrings.appendWord(h, b, 0x6e696e6e75727369ULL, 8ULL) | corestrings.appendWord(h, b, 0x67ULL, 1ULL)
     elseif id == 135ULL then
         -- "generational"
-        return strings.appendWord(h, b, 0x69746172656e6567ULL, 8ULL) | strings.appendWord(h, b, 0x6c616e6fULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x69746172656e6567ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6c616e6fULL, 4ULL)
     elseif id == 136ULL then
         -- "incremental"
-        return strings.appendWord(h, b, 0x6e656d6572636e69ULL, 8ULL) | strings.appendWord(h, b, 0x6c6174ULL, 3ULL)
+        return corestrings.appendWord(h, b, 0x6e656d6572636e69ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6c6174ULL, 3ULL)
     elseif id == 137ULL then
         -- "param"
-        return strings.appendWord(h, b, 0x6d61726170ULL, 5ULL)
+        return corestrings.appendWord(h, b, 0x6d61726170ULL, 5ULL)
     elseif id == 138ULL then
         -- "minormul"
-        return strings.appendWord(h, b, 0x6c756d726f6e696dULL, 8ULL)
+        return corestrings.appendWord(h, b, 0x6c756d726f6e696dULL, 8ULL)
     elseif id == 139ULL then
         -- "majorminor"
-        return strings.appendWord(h, b, 0x6e696d726f6a616dULL, 8ULL) | strings.appendWord(h, b, 0x726fULL, 2ULL)
+        return corestrings.appendWord(h, b, 0x6e696d726f6a616dULL, 8ULL) | corestrings.appendWord(h, b, 0x726fULL, 2ULL)
     elseif id == 140ULL then
         -- "minormajor"
-        return strings.appendWord(h, b, 0x6a616d726f6e696dULL, 8ULL) | strings.appendWord(h, b, 0x726fULL, 2ULL)
+        return corestrings.appendWord(h, b, 0x6a616d726f6e696dULL, 8ULL) | corestrings.appendWord(h, b, 0x726fULL, 2ULL)
     elseif id == 141ULL then
         -- "pause"
-        return strings.appendWord(h, b, 0x6573756170ULL, 5ULL)
+        return corestrings.appendWord(h, b, 0x6573756170ULL, 5ULL)
     elseif id == 142ULL then
         -- "stepmul"
-        return strings.appendWord(h, b, 0x6c756d70657473ULL, 7ULL)
+        return corestrings.appendWord(h, b, 0x6c756d70657473ULL, 7ULL)
     elseif id == 143ULL then
         -- "stepsize"
-        return strings.appendWord(h, b, 0x657a697370657473ULL, 8ULL)
+        return corestrings.appendWord(h, b, 0x657a697370657473ULL, 8ULL)
     elseif id == 145ULL then
         -- "writable storage"
-        return strings.appendWord(h, b, 0x656c626174697277ULL, 8ULL)
-            | strings.appendWord(h, b, 0x656761726f747320ULL, 8ULL)
+        return corestrings.appendWord(h, b, 0x656c626174697277ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x656761726f747320ULL, 8ULL)
     elseif id == 146ULL then
         -- "secure random source failed: "
-        return strings.appendWord(h, b, 0x7220657275636573ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6f73206d6f646e61ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6961662065637275ULL, 8ULL)
-            | strings.appendWord(h, b, 0x203a64656cULL, 5ULL)
+        return corestrings.appendWord(h, b, 0x7220657275636573ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6f73206d6f646e61ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6961662065637275ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x203a64656cULL, 5ULL)
     elseif id == 147ULL then
         -- "'__call' chain too long"
-        return strings.appendWord(h, b, 0x276c6c61635f5f27ULL, 8ULL)
-            | strings.appendWord(h, b, 0x74206e6961686320ULL, 8ULL)
-            | strings.appendWord(h, b, 0x676e6f6c206f6fULL, 7ULL)
+        return corestrings.appendWord(h, b, 0x276c6c61635f5f27ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x74206e6961686320ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x676e6f6c206f6fULL, 7ULL)
     elseif id == 148ULL then
         -- "main"
-        return strings.appendWord(h, b, 0x6e69616dULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x6e69616dULL, 4ULL)
     elseif id == 149ULL then
         -- "Lua"
-        return strings.appendWord(h, b, 0x61754cULL, 3ULL)
+        return corestrings.appendWord(h, b, 0x61754cULL, 3ULL)
     elseif id == 150ULL then
         -- "C"
-        return strings.appendWord(h, b, 0x43ULL, 1ULL)
+        return corestrings.appendWord(h, b, 0x43ULL, 1ULL)
     elseif id == 151ULL then
         -- "=[C]"
-        return strings.appendWord(h, b, 0x5d435b3dULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x5d435b3dULL, 4ULL)
     elseif id == 152ULL then
         -- "[C]"
-        return strings.appendWord(h, b, 0x5d435bULL, 3ULL)
+        return corestrings.appendWord(h, b, 0x5d435bULL, 3ULL)
     elseif id == 153ULL then
         -- "global"
-        return strings.appendWord(h, b, 0x6c61626f6c67ULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x6c61626f6c67ULL, 6ULL)
     elseif id == 154ULL then
         -- "local"
-        return strings.appendWord(h, b, 0x6c61636f6cULL, 5ULL)
+        return corestrings.appendWord(h, b, 0x6c61636f6cULL, 5ULL)
     elseif id == 155ULL then
         -- "method"
-        return strings.appendWord(h, b, 0x646f6874656dULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x646f6874656dULL, 6ULL)
     elseif id == 156ULL then
         -- "field"
-        return strings.appendWord(h, b, 0x646c656966ULL, 5ULL)
+        return corestrings.appendWord(h, b, 0x646c656966ULL, 5ULL)
     elseif id == 157ULL then
         -- "upvalue"
-        return strings.appendWord(h, b, 0x65756c61767075ULL, 7ULL)
+        return corestrings.appendWord(h, b, 0x65756c61767075ULL, 7ULL)
     elseif id == 158ULL then
         -- "for iterator"
-        return strings.appendWord(h, b, 0x7265746920726f66ULL, 8ULL) | strings.appendWord(h, b, 0x726f7461ULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x7265746920726f66ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x726f7461ULL, 4ULL)
     elseif id == 159ULL then
         -- "boolean"
-        return strings.appendWord(h, b, 0x6e61656c6f6f62ULL, 7ULL)
+        return corestrings.appendWord(h, b, 0x6e61656c6f6f62ULL, 7ULL)
     elseif id == 160ULL then
         -- "nil"
-        return strings.appendWord(h, b, 0x6c696eULL, 3ULL)
+        return corestrings.appendWord(h, b, 0x6c696eULL, 3ULL)
     elseif id == 166ULL then
         -- "bad result ("
-        return strings.appendWord(h, b, 0x7573657220646162ULL, 8ULL) | strings.appendWord(h, b, 0x2820746cULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x7573657220646162ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x2820746cULL, 4ULL)
     elseif id == 167ULL then
         -- "index "
-        return strings.appendWord(h, b, 0x207865646e69ULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x207865646e69ULL, 6ULL)
     elseif id == 168ULL then
         -- " is out of bounds for length "
-        return strings.appendWord(h, b, 0x2074756f20736920ULL, 8ULL)
-            | strings.appendWord(h, b, 0x646e756f6220666fULL, 8ULL)
-            | strings.appendWord(h, b, 0x656c20726f662073ULL, 8ULL)
-            | strings.appendWord(h, b, 0x206874676eULL, 5ULL)
+        return corestrings.appendWord(h, b, 0x2074756f20736920ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x646e756f6220666fULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x656c20726f662073ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x206874676eULL, 5ULL)
     elseif id == 169ULL then
         -- "integer overflow"
-        return strings.appendWord(h, b, 0x2072656765746e69ULL, 8ULL)
-            | strings.appendWord(h, b, 0x776f6c667265766fULL, 8ULL)
+        return corestrings.appendWord(h, b, 0x2072656765746e69ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x776f6c667265766fULL, 8ULL)
     elseif id == 170ULL then
         -- "attempt to divide by zero"
-        return strings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6469766964206f74ULL, 8ULL)
-            | strings.appendWord(h, b, 0x72657a2079622065ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6fULL, 1ULL)
+        return corestrings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6469766964206f74ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x72657a2079622065ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6fULL, 1ULL)
     elseif id == 171ULL then
         -- "index out of bounds"
-        return strings.appendWord(h, b, 0x756f207865646e69ULL, 8ULL)
-            | strings.appendWord(h, b, 0x756f6220666f2074ULL, 8ULL)
-            | strings.appendWord(h, b, 0x73646eULL, 3ULL)
+        return corestrings.appendWord(h, b, 0x756f207865646e69ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x756f6220666f2074ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x73646eULL, 3ULL)
     elseif id == 172ULL then
         -- "value is nil"
-        return strings.appendWord(h, b, 0x73692065756c6176ULL, 8ULL) | strings.appendWord(h, b, 0x6c696e20ULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x73692065756c6176ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6c696e20ULL, 4ULL)
     elseif id == 173ULL then
         -- "value has another type"
-        return strings.appendWord(h, b, 0x61682065756c6176ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6568746f6e612073ULL, 8ULL)
-            | strings.appendWord(h, b, 0x657079742072ULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x61682065756c6176ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6568746f6e612073ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x657079742072ULL, 6ULL)
     elseif id == 174ULL then
         -- "not enough memory"
-        return strings.appendWord(h, b, 0x756f6e6520746f6eULL, 8ULL)
-            | strings.appendWord(h, b, 0x726f6d656d206867ULL, 8ULL)
-            | strings.appendWord(h, b, 0x79ULL, 1ULL)
+        return corestrings.appendWord(h, b, 0x756f6e6520746f6eULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x726f6d656d206867ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x79ULL, 1ULL)
     elseif id == 175ULL then
         -- "task was cancelled"
-        return strings.appendWord(h, b, 0x736177206b736174ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6c6c65636e616320ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6465ULL, 2ULL)
+        return corestrings.appendWord(h, b, 0x736177206b736174ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6c6c65636e616320ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6465ULL, 2ULL)
     elseif id == 176ULL then
         -- "a drop or an error handler can't wait"
-        return strings.appendWord(h, b, 0x6f20706f72642061ULL, 8ULL)
-            | strings.appendWord(h, b, 0x727265206e612072ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6c646e616820726fULL, 8ULL)
-            | strings.appendWord(h, b, 0x74276e6163207265ULL, 8ULL)
-            | strings.appendWord(h, b, 0x7469617720ULL, 5ULL)
+        return corestrings.appendWord(h, b, 0x6f20706f72642061ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x727265206e612072ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6c646e616820726fULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x74276e6163207265ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x7469617720ULL, 5ULL)
     elseif id == 177ULL then
         -- "attempt to call a value that isn't a function"
-        return strings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
-            | strings.appendWord(h, b, 0x206c6c6163206f74ULL, 8ULL)
-            | strings.appendWord(h, b, 0x2065756c61762061ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6e73692074616874ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6e75662061207427ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6e6f697463ULL, 5ULL)
+        return corestrings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x206c6c6163206f74ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x2065756c61762061ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6e73692074616874ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6e75662061207427ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6e6f697463ULL, 5ULL)
     elseif id == 178ULL then
         -- "attempt to index a "
-        return strings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
-            | strings.appendWord(h, b, 0x7865646e69206f74ULL, 8ULL)
-            | strings.appendWord(h, b, 0x206120ULL, 3ULL)
+        return corestrings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x7865646e69206f74ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x206120ULL, 3ULL)
     elseif id == 179ULL then
         -- " value"
-        return strings.appendWord(h, b, 0x65756c617620ULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x65756c617620ULL, 6ULL)
     elseif id == 180ULL then
         -- "'__index' chain too long; possibly a loop"
-        return strings.appendWord(h, b, 0x7865646e695f5f27ULL, 8ULL)
-            | strings.appendWord(h, b, 0x206e696168632027ULL, 8ULL)
-            | strings.appendWord(h, b, 0x676e6f6c206f6f74ULL, 8ULL)
-            | strings.appendWord(h, b, 0x626973736f70203bULL, 8ULL)
-            | strings.appendWord(h, b, 0x6f6f6c206120796cULL, 8ULL)
-            | strings.appendWord(h, b, 0x70ULL, 1ULL)
+        return corestrings.appendWord(h, b, 0x7865646e695f5f27ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x206e696168632027ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x676e6f6c206f6f74ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x626973736f70203bULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6f6f6c206120796cULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x70ULL, 1ULL)
     elseif id == 181ULL then
         -- "table index is nil"
-        return strings.appendWord(h, b, 0x6e6920656c626174ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6e20736920786564ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6c69ULL, 2ULL)
+        return corestrings.appendWord(h, b, 0x6e6920656c626174ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6e20736920786564ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6c69ULL, 2ULL)
     elseif id == 182ULL then
         -- "table index is NaN"
-        return strings.appendWord(h, b, 0x6e6920656c626174ULL, 8ULL)
-            | strings.appendWord(h, b, 0x4e20736920786564ULL, 8ULL)
-            | strings.appendWord(h, b, 0x4e61ULL, 2ULL)
+        return corestrings.appendWord(h, b, 0x6e6920656c626174ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x4e20736920786564ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x4e61ULL, 2ULL)
     elseif id == 183ULL then
         -- "attempt to modify a readonly table"
-        return strings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6669646f6d206f74ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6461657220612079ULL, 8ULL)
-            | strings.appendWord(h, b, 0x62617420796c6e6fULL, 8ULL)
-            | strings.appendWord(h, b, 0x656cULL, 2ULL)
+        return corestrings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6669646f6d206f74ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6461657220612079ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x62617420796c6e6fULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x656cULL, 2ULL)
     elseif id == 184ULL then
         -- "the object has no field "
-        return strings.appendWord(h, b, 0x656a626f20656874ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6e20736168207463ULL, 8ULL)
-            | strings.appendWord(h, b, 0x20646c656966206fULL, 8ULL)
+        return corestrings.appendWord(h, b, 0x656a626f20656874ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6e20736168207463ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x20646c656966206fULL, 8ULL)
     elseif id == 185ULL then
         -- " for a value of that type"
-        return strings.appendWord(h, b, 0x76206120726f6620ULL, 8ULL)
-            | strings.appendWord(h, b, 0x20666f2065756c61ULL, 8ULL)
-            | strings.appendWord(h, b, 0x7079742074616874ULL, 8ULL)
-            | strings.appendWord(h, b, 0x65ULL, 1ULL)
+        return corestrings.appendWord(h, b, 0x76206120726f6620ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x20666f2065756c61ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x7079742074616874ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x65ULL, 1ULL)
     elseif id == 186ULL then
         -- "the value may already own the object it is stored in, and nothing would free
         -- two objects that own each other: make one of the two references weak, make
         -- both objects in one region, or keep both in an object that owns them"
-        return strings.appendWord(h, b, 0x756c617620656874ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6c612079616d2065ULL, 8ULL)
-            | strings.appendWord(h, b, 0x776f207964616572ULL, 8ULL)
-            | strings.appendWord(h, b, 0x626f20656874206eULL, 8ULL)
-            | strings.appendWord(h, b, 0x207469207463656aULL, 8ULL)
-            | strings.appendWord(h, b, 0x65726f7473207369ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6e61202c6e692064ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6e6968746f6e2064ULL, 8ULL)
-            | strings.appendWord(h, b, 0x20646c756f772067ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6f77742065657266ULL, 8ULL)
-            | strings.appendWord(h, b, 0x737463656a626f20ULL, 8ULL)
-            | strings.appendWord(h, b, 0x776f207461687420ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6f2068636165206eULL, 8ULL)
-            | strings.appendWord(h, b, 0x616d203a72656874ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6f20656e6f20656bULL, 8ULL)
-            | strings.appendWord(h, b, 0x7774206568742066ULL, 8ULL)
-            | strings.appendWord(h, b, 0x657265666572206fULL, 8ULL)
-            | strings.appendWord(h, b, 0x616577207365636eULL, 8ULL)
-            | strings.appendWord(h, b, 0x20656b616d202c6bULL, 8ULL)
-            | strings.appendWord(h, b, 0x6a626f2068746f62ULL, 8ULL)
-            | strings.appendWord(h, b, 0x206e692073746365ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6967657220656e6fULL, 8ULL)
-            | strings.appendWord(h, b, 0x6b20726f202c6e6fULL, 8ULL)
-            | strings.appendWord(h, b, 0x68746f6220706565ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6f206e61206e6920ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6874207463656a62ULL, 8ULL)
-            | strings.appendWord(h, b, 0x20736e776f207461ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6d656874ULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x756c617620656874ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6c612079616d2065ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x776f207964616572ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x626f20656874206eULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x207469207463656aULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x65726f7473207369ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6e61202c6e692064ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6e6968746f6e2064ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x20646c756f772067ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6f77742065657266ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x737463656a626f20ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x776f207461687420ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6f2068636165206eULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x616d203a72656874ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6f20656e6f20656bULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x7774206568742066ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x657265666572206fULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x616577207365636eULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x20656b616d202c6bULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6a626f2068746f62ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x206e692073746365ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6967657220656e6fULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6b20726f202c6e6fULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x68746f6220706565ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6f206e61206e6920ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6874207463656a62ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x20736e776f207461ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6d656874ULL, 4ULL)
     end
 
     return 0ULL
@@ -947,13 +962,15 @@ end
 
 -- Matching an option must not allocate or advance the collector.
 local function matchWord(s: uint64, offset: uint64, word: uint64, count: uint64): boolean
-    local bytes = strings.bytes(s) + offset
+    local bytes = corestrings.bytes(s) + offset
     if count == 8ULL then
-        return native.load64(native.pointer(bytes), 0) == word
+        return intrinsics.load64(intrinsics.pointer(bytes), 0) == word
     end
     local at: uint64 = 0ULL
     while at < count do
-        if native.word(native.load8(native.pointer(bytes), native.index(at))) ~= (word >> (at * 8ULL)) & 255ULL then
+        if intrinsics.word(intrinsics.load8(intrinsics.pointer(bytes), intrinsics.index(at))) ~= (word >> (at * 8ULL))
+            & 255ULL
+        then
             return false
         end
         at = at + 1ULL
@@ -965,298 +982,298 @@ end
 -- Whether string header `s` contains text `id`, without interning another string.
 export function matches(s: uint64, id: uint64): boolean
     if id == 1ULL then
-        return strings.length(s) == 14ULL
+        return corestrings.length(s) == 14ULL
             and matchWord(s, 0ULL, 0x7567726120646162ULL, 8ULL)
             and matchWord(s, 8ULL, 0x2320746e656dULL, 6ULL)
     elseif id == 2ULL then
-        return strings.length(s) == 5ULL and matchWord(s, 0ULL, 0x27206f7420ULL, 5ULL)
+        return corestrings.length(s) == 5ULL and matchWord(s, 0ULL, 0x27206f7420ULL, 5ULL)
     elseif id == 3ULL then
-        return strings.length(s) == 3ULL and matchWord(s, 0ULL, 0x282027ULL, 3ULL)
+        return corestrings.length(s) == 3ULL and matchWord(s, 0ULL, 0x282027ULL, 3ULL)
     elseif id == 4ULL then
-        return strings.length(s) == 1ULL and matchWord(s, 0ULL, 0x29ULL, 1ULL)
+        return corestrings.length(s) == 1ULL and matchWord(s, 0ULL, 0x29ULL, 1ULL)
     elseif id == 5ULL then
-        return strings.length(s) == 15ULL
+        return corestrings.length(s) == 15ULL
             and matchWord(s, 0ULL, 0x6574636570786520ULL, 8ULL)
             and matchWord(s, 8ULL, 0x20746f67202c64ULL, 7ULL)
     elseif id == 6ULL then
-        return strings.length(s) == 8ULL and matchWord(s, 0ULL, 0x65756c6176206f6eULL, 8ULL)
+        return corestrings.length(s) == 8ULL and matchWord(s, 0ULL, 0x65756c6176206f6eULL, 8ULL)
     elseif id == 7ULL then
-        return strings.length(s) == 6ULL and matchWord(s, 0ULL, 0x676e69727473ULL, 6ULL)
+        return corestrings.length(s) == 6ULL and matchWord(s, 0ULL, 0x676e69727473ULL, 6ULL)
     elseif id == 8ULL then
-        return strings.length(s) == 6ULL and matchWord(s, 0ULL, 0x7265626d756eULL, 6ULL)
+        return corestrings.length(s) == 6ULL and matchWord(s, 0ULL, 0x7265626d756eULL, 6ULL)
     elseif id == 9ULL then
-        return strings.length(s) == 5ULL and matchWord(s, 0ULL, 0x656c626174ULL, 5ULL)
+        return corestrings.length(s) == 5ULL and matchWord(s, 0ULL, 0x656c626174ULL, 5ULL)
     elseif id == 10ULL then
-        return strings.length(s) == 21ULL
+        return corestrings.length(s) == 21ULL
             and matchWord(s, 0ULL, 0x662f676e69727473ULL, 8ULL)
             and matchWord(s, 8ULL, 0x2f6e6f6974636e75ULL, 8ULL)
             and matchWord(s, 16ULL, 0x656c626174ULL, 5ULL)
     elseif id == 11ULL then
-        return strings.length(s) == 36ULL
+        return corestrings.length(s) == 36ULL
             and matchWord(s, 0ULL, 0x68207265626d756eULL, 8ULL)
             and matchWord(s, 8ULL, 0x6e69206f6e207361ULL, 8ULL)
             and matchWord(s, 16ULL, 0x6572207265676574ULL, 8ULL)
             and matchWord(s, 24ULL, 0x61746e6573657270ULL, 8ULL)
             and matchWord(s, 32ULL, 0x6e6f6974ULL, 4ULL)
     elseif id == 12ULL then
-        return strings.length(s) == 17ULL
+        return corestrings.length(s) == 17ULL
             and matchWord(s, 0ULL, 0x6c61767265746e69ULL, 8ULL)
             and matchWord(s, 8ULL, 0x74706d6520736920ULL, 8ULL)
             and matchWord(s, 16ULL, 0x79ULL, 1ULL)
     elseif id == 13ULL then
-        return strings.length(s) == 22ULL
+        return corestrings.length(s) == 22ULL
             and matchWord(s, 0ULL, 0x6e6f697469736f70ULL, 8ULL)
             and matchWord(s, 8ULL, 0x20666f2074756f20ULL, 8ULL)
             and matchWord(s, 16ULL, 0x73646e756f62ULL, 6ULL)
     elseif id == 14ULL then
-        return strings.length(s) == 4ULL and matchWord(s, 0ULL, 0x6f72657aULL, 4ULL)
+        return corestrings.length(s) == 4ULL and matchWord(s, 0ULL, 0x6f72657aULL, 4ULL)
     elseif id == 15ULL then
-        return strings.length(s) == 18ULL
+        return corestrings.length(s) == 18ULL
             and matchWord(s, 0ULL, 0x756f2065756c6176ULL, 8ULL)
             and matchWord(s, 8ULL, 0x6e617220666f2074ULL, 8ULL)
             and matchWord(s, 16ULL, 0x6567ULL, 2ULL)
     elseif id == 16ULL then
-        return strings.length(s) == 18ULL
+        return corestrings.length(s) == 18ULL
             and matchWord(s, 0ULL, 0x756f207865646e69ULL, 8ULL)
             and matchWord(s, 8ULL, 0x6e617220666f2074ULL, 8ULL)
             and matchWord(s, 16ULL, 0x6567ULL, 2ULL)
     elseif id == 17ULL then
-        return strings.length(s) == 25ULL
+        return corestrings.length(s) == 25ULL
             and matchWord(s, 0ULL, 0x796e616d206f6f74ULL, 8ULL)
             and matchWord(s, 8ULL, 0x746e656d656c6520ULL, 8ULL)
             and matchWord(s, 16ULL, 0x766f6d206f742073ULL, 8ULL)
             and matchWord(s, 24ULL, 0x65ULL, 1ULL)
     elseif id == 18ULL then
-        return strings.length(s) == 23ULL
+        return corestrings.length(s) == 23ULL
             and matchWord(s, 0ULL, 0x74616e6974736564ULL, 8ULL)
             and matchWord(s, 8ULL, 0x70617277206e6f69ULL, 8ULL)
             and matchWord(s, 16ULL, 0x646e756f726120ULL, 7ULL)
     elseif id == 19ULL then
-        return strings.length(s) == 14ULL
+        return corestrings.length(s) == 14ULL
             and matchWord(s, 0ULL, 0x78652065756c6176ULL, 8ULL)
             and matchWord(s, 8ULL, 0x646574636570ULL, 6ULL)
     elseif id == 20ULL then
-        return strings.length(s) == 25ULL
+        return corestrings.length(s) == 25ULL
             and matchWord(s, 0ULL, 0x61682065756c6176ULL, 8ULL)
             and matchWord(s, 8ULL, 0x74696c206f6e2073ULL, 8ULL)
             and matchWord(s, 16ULL, 0x726f66206c617265ULL, 8ULL)
             and matchWord(s, 24ULL, 0x6dULL, 1ULL)
     elseif id == 21ULL then
-        return strings.length(s) == 15ULL
+        return corestrings.length(s) == 15ULL
             and matchWord(s, 0ULL, 0x2064696c61766e69ULL, 8ULL)
             and matchWord(s, 8ULL, 0x282065756c6176ULL, 7ULL)
     elseif id == 22ULL then
-        return strings.length(s) == 22ULL
+        return corestrings.length(s) == 22ULL
             and matchWord(s, 0ULL, 0x6c626174206e6920ULL, 8ULL)
             and matchWord(s, 8ULL, 0x632720726f662065ULL, 8ULL)
             and matchWord(s, 16ULL, 0x277461636e6fULL, 6ULL)
     elseif id == 23ULL then
-        return strings.length(s) == 29ULL
+        return corestrings.length(s) == 29ULL
             and matchWord(s, 0ULL, 0x2064696c61766e69ULL, 8ULL)
             and matchWord(s, 8ULL, 0x6d6563616c706572ULL, 8ULL)
             and matchWord(s, 16ULL, 0x756c617620746e65ULL, 8ULL)
             and matchWord(s, 24ULL, 0x2061282065ULL, 5ULL)
     elseif id == 24ULL then
-        return strings.length(s) == 23ULL
+        return corestrings.length(s) == 23ULL
             and matchWord(s, 0ULL, 0x2064696c61766e69ULL, 8ULL)
             and matchWord(s, 8ULL, 0x2065727574706163ULL, 8ULL)
             and matchWord(s, 16ULL, 0x25207865646e69ULL, 7ULL)
     elseif id == 25ULL then
-        return strings.length(s) == 11ULL
+        return corestrings.length(s) == 11ULL
             and matchWord(s, 0ULL, 0x646e692074612029ULL, 8ULL)
             and matchWord(s, 8ULL, 0x207865ULL, 3ULL)
     elseif id == 26ULL then
-        return strings.length(s) == 40ULL
+        return corestrings.length(s) == 40ULL
             and matchWord(s, 0ULL, 0x2064696c61766e69ULL, 8ULL)
             and matchWord(s, 8ULL, 0x2720666f20657375ULL, 8ULL)
             and matchWord(s, 16ULL, 0x6572206e69202725ULL, 8ULL)
             and matchWord(s, 24ULL, 0x6e656d6563616c70ULL, 8ULL)
             and matchWord(s, 32ULL, 0x676e697274732074ULL, 8ULL)
     elseif id == 27ULL then
-        return strings.length(s) == 18ULL
+        return corestrings.length(s) == 18ULL
             and matchWord(s, 0ULL, 0x6873696e69666e75ULL, 8ULL)
             and matchWord(s, 8ULL, 0x7574706163206465ULL, 8ULL)
             and matchWord(s, 16ULL, 0x6572ULL, 2ULL)
     elseif id == 28ULL then
-        return strings.length(s) == 26ULL
+        return corestrings.length(s) == 26ULL
             and matchWord(s, 0ULL, 0x796e616d206f6f74ULL, 8ULL)
             and matchWord(s, 8ULL, 0x73746c7573657220ULL, 8ULL)
             and matchWord(s, 16ULL, 0x61706e75206f7420ULL, 8ULL)
             and matchWord(s, 24ULL, 0x6b63ULL, 2ULL)
     elseif id == 29ULL then
-        return strings.length(s) == 26ULL
+        return corestrings.length(s) == 26ULL
             and matchWord(s, 0ULL, 0x6e69746c75736572ULL, 8ULL)
             and matchWord(s, 8ULL, 0x676e697274732067ULL, 8ULL)
             and matchWord(s, 16ULL, 0x72616c206f6f7420ULL, 8ULL)
             and matchWord(s, 24ULL, 0x6567ULL, 2ULL)
     elseif id == 30ULL then
-        return strings.length(s) == 25ULL
+        return corestrings.length(s) == 25ULL
             and matchWord(s, 0ULL, 0x756e20676e6f7277ULL, 8ULL)
             and matchWord(s, 8ULL, 0x20666f207265626dULL, 8ULL)
             and matchWord(s, 16ULL, 0x746e656d75677261ULL, 8ULL)
             and matchWord(s, 24ULL, 0x73ULL, 1ULL)
     elseif id == 31ULL then
-        return strings.length(s) == 20ULL
+        return corestrings.length(s) == 20ULL
             and matchWord(s, 0ULL, 0x2064696c61766e69ULL, 8ULL)
             and matchWord(s, 8ULL, 0x69737265766e6f63ULL, 8ULL)
             and matchWord(s, 16ULL, 0x27206e6fULL, 4ULL)
     elseif id == 32ULL then
-        return strings.length(s) == 13ULL
+        return corestrings.length(s) == 13ULL
             and matchWord(s, 0ULL, 0x6f6627206f742027ULL, 8ULL)
             and matchWord(s, 8ULL, 0x2774616d72ULL, 5ULL)
     elseif id == 33ULL then
-        return strings.length(s) == 36ULL
+        return corestrings.length(s) == 36ULL
             and matchWord(s, 0ULL, 0x6569666963657073ULL, 8ULL)
             and matchWord(s, 8ULL, 0x6320277125272072ULL, 8ULL)
             and matchWord(s, 16ULL, 0x616820746f6e6e61ULL, 8ULL)
             and matchWord(s, 24ULL, 0x6669646f6d206576ULL, 8ULL)
             and matchWord(s, 32ULL, 0x73726569ULL, 4ULL)
     elseif id == 34ULL then
-        return strings.length(s) == 21ULL
+        return corestrings.length(s) == 21ULL
             and matchWord(s, 0ULL, 0x2064696c61766e69ULL, 8ULL)
             and matchWord(s, 8ULL, 0x27206f742079656bULL, 8ULL)
             and matchWord(s, 16ULL, 0x277478656eULL, 5ULL)
     elseif id == 35ULL then
-        return strings.length(s) == 25ULL
+        return corestrings.length(s) == 25ULL
             and matchWord(s, 0ULL, 0x2074706d65747461ULL, 8ULL)
             and matchWord(s, 8ULL, 0x6f66726570206f74ULL, 8ULL)
             and matchWord(s, 16ULL, 0x302f2f6e27206d72ULL, 8ULL)
             and matchWord(s, 24ULL, 0x27ULL, 1ULL)
     elseif id == 36ULL then
-        return strings.length(s) == 8ULL and matchWord(s, 0ULL, 0x676e697274736f74ULL, 8ULL)
+        return corestrings.length(s) == 8ULL and matchWord(s, 0ULL, 0x676e697274736f74ULL, 8ULL)
     elseif id == 37ULL then
-        return strings.length(s) == 6ULL and matchWord(s, 0ULL, 0x74616d726f66ULL, 6ULL)
+        return corestrings.length(s) == 6ULL and matchWord(s, 0ULL, 0x74616d726f66ULL, 6ULL)
     elseif id == 38ULL then
-        return strings.length(s) == 6ULL and matchWord(s, 0ULL, 0x7461636e6f63ULL, 6ULL)
+        return corestrings.length(s) == 6ULL and matchWord(s, 0ULL, 0x7461636e6f63ULL, 6ULL)
     elseif id == 39ULL then
-        return strings.length(s) == 6ULL and matchWord(s, 0ULL, 0x686374616d67ULL, 6ULL)
+        return corestrings.length(s) == 6ULL and matchWord(s, 0ULL, 0x686374616d67ULL, 6ULL)
     elseif id == 40ULL then
-        return strings.length(s) == 4ULL and matchWord(s, 0ULL, 0x7478656eULL, 4ULL)
+        return corestrings.length(s) == 4ULL and matchWord(s, 0ULL, 0x7478656eULL, 4ULL)
     elseif id == 41ULL then
-        return strings.length(s) == 8ULL and matchWord(s, 0ULL, 0x7265626d756e6f74ULL, 8ULL)
+        return corestrings.length(s) == 8ULL and matchWord(s, 0ULL, 0x7265626d756e6f74ULL, 8ULL)
     elseif id == 42ULL then
-        return strings.length(s) == 6ULL and matchWord(s, 0ULL, 0x766e65746567ULL, 6ULL)
+        return corestrings.length(s) == 6ULL and matchWord(s, 0ULL, 0x766e65746567ULL, 6ULL)
     elseif id == 43ULL then
-        return strings.length(s) == 3ULL and matchWord(s, 0ULL, 0x627573ULL, 3ULL)
+        return corestrings.length(s) == 3ULL and matchWord(s, 0ULL, 0x627573ULL, 3ULL)
     elseif id == 44ULL then
-        return strings.length(s) == 4ULL and matchWord(s, 0ULL, 0x65747962ULL, 4ULL)
+        return corestrings.length(s) == 4ULL and matchWord(s, 0ULL, 0x65747962ULL, 4ULL)
     elseif id == 45ULL then
-        return strings.length(s) == 4ULL and matchWord(s, 0ULL, 0x72616863ULL, 4ULL)
+        return corestrings.length(s) == 4ULL and matchWord(s, 0ULL, 0x72616863ULL, 4ULL)
     elseif id == 46ULL then
-        return strings.length(s) == 3ULL and matchWord(s, 0ULL, 0x706572ULL, 3ULL)
+        return corestrings.length(s) == 3ULL and matchWord(s, 0ULL, 0x706572ULL, 3ULL)
     elseif id == 47ULL then
-        return strings.length(s) == 5ULL and matchWord(s, 0ULL, 0x7265707075ULL, 5ULL)
+        return corestrings.length(s) == 5ULL and matchWord(s, 0ULL, 0x7265707075ULL, 5ULL)
     elseif id == 48ULL then
-        return strings.length(s) == 5ULL and matchWord(s, 0ULL, 0x7265776f6cULL, 5ULL)
+        return corestrings.length(s) == 5ULL and matchWord(s, 0ULL, 0x7265776f6cULL, 5ULL)
     elseif id == 49ULL then
-        return strings.length(s) == 3ULL and matchWord(s, 0ULL, 0x6e656cULL, 3ULL)
+        return corestrings.length(s) == 3ULL and matchWord(s, 0ULL, 0x6e656cULL, 3ULL)
     elseif id == 50ULL then
-        return strings.length(s) == 4ULL and matchWord(s, 0ULL, 0x646e6966ULL, 4ULL)
+        return corestrings.length(s) == 4ULL and matchWord(s, 0ULL, 0x646e6966ULL, 4ULL)
     elseif id == 51ULL then
-        return strings.length(s) == 5ULL and matchWord(s, 0ULL, 0x686374616dULL, 5ULL)
+        return corestrings.length(s) == 5ULL and matchWord(s, 0ULL, 0x686374616dULL, 5ULL)
     elseif id == 52ULL then
-        return strings.length(s) == 6ULL and matchWord(s, 0ULL, 0x7463656c6573ULL, 6ULL)
+        return corestrings.length(s) == 6ULL and matchWord(s, 0ULL, 0x7463656c6573ULL, 6ULL)
     elseif id == 53ULL then
-        return strings.length(s) == 4ULL and matchWord(s, 0ULL, 0x62757367ULL, 4ULL)
+        return corestrings.length(s) == 4ULL and matchWord(s, 0ULL, 0x62757367ULL, 4ULL)
     elseif id == 54ULL then
-        return strings.length(s) == 12ULL
+        return corestrings.length(s) == 12ULL
             and matchWord(s, 0ULL, 0x746174656d746573ULL, 8ULL)
             and matchWord(s, 8ULL, 0x656c6261ULL, 4ULL)
     elseif id == 55ULL then
-        return strings.length(s) == 12ULL
+        return corestrings.length(s) == 12ULL
             and matchWord(s, 0ULL, 0x746174656d746567ULL, 8ULL)
             and matchWord(s, 8ULL, 0x656c6261ULL, 4ULL)
     elseif id == 56ULL then
-        return strings.length(s) == 6ULL and matchWord(s, 0ULL, 0x746567776172ULL, 6ULL)
+        return corestrings.length(s) == 6ULL and matchWord(s, 0ULL, 0x746567776172ULL, 6ULL)
     elseif id == 57ULL then
-        return strings.length(s) == 6ULL and matchWord(s, 0ULL, 0x746573776172ULL, 6ULL)
+        return corestrings.length(s) == 6ULL and matchWord(s, 0ULL, 0x746573776172ULL, 6ULL)
     elseif id == 58ULL then
-        return strings.length(s) == 4ULL and matchWord(s, 0ULL, 0x65707974ULL, 4ULL)
+        return corestrings.length(s) == 4ULL and matchWord(s, 0ULL, 0x65707974ULL, 4ULL)
     elseif id == 59ULL then
-        return strings.length(s) == 6ULL and matchWord(s, 0ULL, 0x747265736e69ULL, 6ULL)
+        return corestrings.length(s) == 6ULL and matchWord(s, 0ULL, 0x747265736e69ULL, 6ULL)
     elseif id == 60ULL then
-        return strings.length(s) == 6ULL and matchWord(s, 0ULL, 0x65766f6d6572ULL, 6ULL)
+        return corestrings.length(s) == 6ULL and matchWord(s, 0ULL, 0x65766f6d6572ULL, 6ULL)
     elseif id == 61ULL then
-        return strings.length(s) == 6ULL and matchWord(s, 0ULL, 0x6b6361706e75ULL, 6ULL)
+        return corestrings.length(s) == 6ULL and matchWord(s, 0ULL, 0x6b6361706e75ULL, 6ULL)
     elseif id == 62ULL then
-        return strings.length(s) == 3ULL and matchWord(s, 0ULL, 0x736261ULL, 3ULL)
+        return corestrings.length(s) == 3ULL and matchWord(s, 0ULL, 0x736261ULL, 3ULL)
     elseif id == 63ULL then
-        return strings.length(s) == 4ULL and matchWord(s, 0ULL, 0x6c696563ULL, 4ULL)
+        return corestrings.length(s) == 4ULL and matchWord(s, 0ULL, 0x6c696563ULL, 4ULL)
     elseif id == 64ULL then
-        return strings.length(s) == 3ULL and matchWord(s, 0ULL, 0x78616dULL, 3ULL)
+        return corestrings.length(s) == 3ULL and matchWord(s, 0ULL, 0x78616dULL, 3ULL)
     elseif id == 65ULL then
-        return strings.length(s) == 3ULL and matchWord(s, 0ULL, 0x6e696dULL, 3ULL)
+        return corestrings.length(s) == 3ULL and matchWord(s, 0ULL, 0x6e696dULL, 3ULL)
     elseif id == 66ULL then
-        return strings.length(s) == 9ULL
+        return corestrings.length(s) == 9ULL
             and matchWord(s, 0ULL, 0x656765746e696f74ULL, 8ULL)
             and matchWord(s, 8ULL, 0x72ULL, 1ULL)
     elseif id == 67ULL then
-        return strings.length(s) == 4ULL and matchWord(s, 0ULL, 0x74727173ULL, 4ULL)
+        return corestrings.length(s) == 4ULL and matchWord(s, 0ULL, 0x74727173ULL, 4ULL)
     elseif id == 68ULL then
-        return strings.length(s) == 4ULL and matchWord(s, 0ULL, 0x74726f73ULL, 4ULL)
+        return corestrings.length(s) == 4ULL and matchWord(s, 0ULL, 0x74726f73ULL, 4ULL)
     elseif id == 69ULL then
-        return strings.length(s) == 5ULL and matchWord(s, 0ULL, 0x746e697270ULL, 5ULL)
+        return corestrings.length(s) == 5ULL and matchWord(s, 0ULL, 0x746e697270ULL, 5ULL)
     elseif id == 70ULL then
-        return strings.length(s) == 3ULL and matchWord(s, 0ULL, 0x707865ULL, 3ULL)
+        return corestrings.length(s) == 3ULL and matchWord(s, 0ULL, 0x707865ULL, 3ULL)
     elseif id == 71ULL then
-        return strings.length(s) == 3ULL and matchWord(s, 0ULL, 0x676f6cULL, 3ULL)
+        return corestrings.length(s) == 3ULL and matchWord(s, 0ULL, 0x676f6cULL, 3ULL)
     elseif id == 72ULL then
-        return strings.length(s) == 3ULL and matchWord(s, 0ULL, 0x6e6973ULL, 3ULL)
+        return corestrings.length(s) == 3ULL and matchWord(s, 0ULL, 0x6e6973ULL, 3ULL)
     elseif id == 73ULL then
-        return strings.length(s) == 3ULL and matchWord(s, 0ULL, 0x736f63ULL, 3ULL)
+        return corestrings.length(s) == 3ULL and matchWord(s, 0ULL, 0x736f63ULL, 3ULL)
     elseif id == 74ULL then
-        return strings.length(s) == 3ULL and matchWord(s, 0ULL, 0x6e6174ULL, 3ULL)
+        return corestrings.length(s) == 3ULL and matchWord(s, 0ULL, 0x6e6174ULL, 3ULL)
     elseif id == 75ULL then
-        return strings.length(s) == 4ULL and matchWord(s, 0ULL, 0x6e697361ULL, 4ULL)
+        return corestrings.length(s) == 4ULL and matchWord(s, 0ULL, 0x6e697361ULL, 4ULL)
     elseif id == 76ULL then
-        return strings.length(s) == 4ULL and matchWord(s, 0ULL, 0x736f6361ULL, 4ULL)
+        return corestrings.length(s) == 4ULL and matchWord(s, 0ULL, 0x736f6361ULL, 4ULL)
     elseif id == 77ULL then
-        return strings.length(s) == 4ULL and matchWord(s, 0ULL, 0x6e617461ULL, 4ULL)
+        return corestrings.length(s) == 4ULL and matchWord(s, 0ULL, 0x6e617461ULL, 4ULL)
     elseif id == 78ULL then
-        return strings.length(s) == 4ULL and matchWord(s, 0ULL, 0x646f6d66ULL, 4ULL)
+        return corestrings.length(s) == 4ULL and matchWord(s, 0ULL, 0x646f6d66ULL, 4ULL)
     elseif id == 79ULL then
-        return strings.length(s) == 7ULL and matchWord(s, 0ULL, 0x65737265766572ULL, 7ULL)
+        return corestrings.length(s) == 7ULL and matchWord(s, 0ULL, 0x65737265766572ULL, 7ULL)
     elseif id == 80ULL then
-        return strings.length(s) == 4ULL and matchWord(s, 0ULL, 0x65766f6dULL, 4ULL)
+        return corestrings.length(s) == 4ULL and matchWord(s, 0ULL, 0x65766f6dULL, 4ULL)
     elseif id == 81ULL then
-        return strings.length(s) == 6ULL and matchWord(s, 0ULL, 0x6d6f646e6172ULL, 6ULL)
+        return corestrings.length(s) == 6ULL and matchWord(s, 0ULL, 0x6d6f646e6172ULL, 6ULL)
     elseif id == 82ULL then
-        return strings.length(s) == 10ULL
+        return corestrings.length(s) == 10ULL
             and matchWord(s, 0ULL, 0x65736d6f646e6172ULL, 8ULL)
             and matchWord(s, 8ULL, 0x6465ULL, 2ULL)
     elseif id == 83ULL then
-        return strings.length(s) == 9ULL
+        return corestrings.length(s) == 9ULL
             and matchWord(s, 0ULL, 0x20676e696c6c6163ULL, 8ULL)
             and matchWord(s, 8ULL, 0x27ULL, 1ULL)
     elseif id == 84ULL then
-        return strings.length(s) == 15ULL
+        return corestrings.length(s) == 15ULL
             and matchWord(s, 0ULL, 0x646162206e6f2027ULL, 8ULL)
             and matchWord(s, 8ULL, 0x2820666c657320ULL, 7ULL)
     elseif id == 85ULL then
-        return strings.length(s) == 9ULL
+        return corestrings.length(s) == 9ULL
             and matchWord(s, 0ULL, 0x65646e6570737573ULL, 8ULL)
             and matchWord(s, 8ULL, 0x64ULL, 1ULL)
     elseif id == 86ULL then
-        return strings.length(s) == 7ULL and matchWord(s, 0ULL, 0x676e696e6e7572ULL, 7ULL)
+        return corestrings.length(s) == 7ULL and matchWord(s, 0ULL, 0x676e696e6e7572ULL, 7ULL)
     elseif id == 87ULL then
-        return strings.length(s) == 6ULL and matchWord(s, 0ULL, 0x6c616d726f6eULL, 6ULL)
+        return corestrings.length(s) == 6ULL and matchWord(s, 0ULL, 0x6c616d726f6eULL, 6ULL)
     elseif id == 88ULL then
-        return strings.length(s) == 4ULL and matchWord(s, 0ULL, 0x64616564ULL, 4ULL)
+        return corestrings.length(s) == 4ULL and matchWord(s, 0ULL, 0x64616564ULL, 4ULL)
     elseif id == 89ULL then
-        return strings.length(s) == 28ULL
+        return corestrings.length(s) == 28ULL
             and matchWord(s, 0ULL, 0x7220746f6e6e6163ULL, 8ULL)
             and matchWord(s, 8ULL, 0x656420656d757365ULL, 8ULL)
             and matchWord(s, 16ULL, 0x756f726f63206461ULL, 8ULL)
             and matchWord(s, 24ULL, 0x656e6974ULL, 4ULL)
     elseif id == 90ULL then
-        return strings.length(s) == 37ULL
+        return corestrings.length(s) == 37ULL
             and matchWord(s, 0ULL, 0x7220746f6e6e6163ULL, 8ULL)
             and matchWord(s, 8ULL, 0x6f6e20656d757365ULL, 8ULL)
             and matchWord(s, 16ULL, 0x6e65707375732d6eULL, 8ULL)
             and matchWord(s, 24ULL, 0x6f726f6320646564ULL, 8ULL)
             and matchWord(s, 32ULL, 0x656e697475ULL, 5ULL)
     elseif id == 91ULL then
-        return strings.length(s) == 41ULL
+        return corestrings.length(s) == 41ULL
             and matchWord(s, 0ULL, 0x2074706d65747461ULL, 8ULL)
             and matchWord(s, 8ULL, 0x646c656979206f74ULL, 8ULL)
             and matchWord(s, 16ULL, 0x756f206d6f726620ULL, 8ULL)
@@ -1264,50 +1281,50 @@ export function matches(s: uint64, id: uint64): boolean
             and matchWord(s, 32ULL, 0x6e6974756f726f63ULL, 8ULL)
             and matchWord(s, 40ULL, 0x65ULL, 1ULL)
     elseif id == 92ULL then
-        return strings.length(s) == 9ULL
+        return corestrings.length(s) == 9ULL
             and matchWord(s, 0ULL, 0x6e6974756f726f63ULL, 8ULL)
             and matchWord(s, 8ULL, 0x65ULL, 1ULL)
     elseif id == 93ULL then
-        return strings.length(s) == 6ULL and matchWord(s, 0ULL, 0x657461657263ULL, 6ULL)
+        return corestrings.length(s) == 6ULL and matchWord(s, 0ULL, 0x657461657263ULL, 6ULL)
     elseif id == 94ULL then
-        return strings.length(s) == 6ULL and matchWord(s, 0ULL, 0x656d75736572ULL, 6ULL)
+        return corestrings.length(s) == 6ULL and matchWord(s, 0ULL, 0x656d75736572ULL, 6ULL)
     elseif id == 95ULL then
-        return strings.length(s) == 5ULL and matchWord(s, 0ULL, 0x646c656979ULL, 5ULL)
+        return corestrings.length(s) == 5ULL and matchWord(s, 0ULL, 0x646c656979ULL, 5ULL)
     elseif id == 96ULL then
-        return strings.length(s) == 6ULL and matchWord(s, 0ULL, 0x737574617473ULL, 6ULL)
+        return corestrings.length(s) == 6ULL and matchWord(s, 0ULL, 0x737574617473ULL, 6ULL)
     elseif id == 97ULL then
-        return strings.length(s) == 4ULL and matchWord(s, 0ULL, 0x70617277ULL, 4ULL)
+        return corestrings.length(s) == 4ULL and matchWord(s, 0ULL, 0x70617277ULL, 4ULL)
     elseif id == 98ULL then
-        return strings.length(s) == 11ULL
+        return corestrings.length(s) == 11ULL
             and matchWord(s, 0ULL, 0x61646c6569797369ULL, 8ULL)
             and matchWord(s, 8ULL, 0x656c62ULL, 3ULL)
     elseif id == 99ULL then
-        return strings.length(s) == 8ULL and matchWord(s, 0ULL, 0x6e6f6974636e7566ULL, 8ULL)
+        return corestrings.length(s) == 8ULL and matchWord(s, 0ULL, 0x6e6f6974636e7566ULL, 8ULL)
     elseif id == 100ULL then
-        return strings.length(s) == 24ULL
+        return corestrings.length(s) == 24ULL
             and matchWord(s, 0ULL, 0x6320746f6e6e6163ULL, 8ULL)
             and matchWord(s, 8ULL, 0x69616d2065736f6cULL, 8ULL)
             and matchWord(s, 16ULL, 0x646165726874206eULL, 8ULL)
     elseif id == 101ULL then
-        return strings.length(s) == 31ULL
+        return corestrings.length(s) == 31ULL
             and matchWord(s, 0ULL, 0x6320746f6e6e6163ULL, 8ULL)
             and matchWord(s, 8ULL, 0x6e20612065736f6cULL, 8ULL)
             and matchWord(s, 16ULL, 0x6f63206c616d726fULL, 8ULL)
             and matchWord(s, 24ULL, 0x656e6974756f72ULL, 7ULL)
     elseif id == 102ULL then
-        return strings.length(s) == 5ULL and matchWord(s, 0ULL, 0x65736f6c63ULL, 5ULL)
+        return corestrings.length(s) == 5ULL and matchWord(s, 0ULL, 0x65736f6c63ULL, 5ULL)
     elseif id == 104ULL then
-        return strings.length(s) == 14ULL
+        return corestrings.length(s) == 14ULL
             and matchWord(s, 0ULL, 0x766f206b63617473ULL, 8ULL)
             and matchWord(s, 8ULL, 0x776f6c667265ULL, 6ULL)
     elseif id == 105ULL then
-        return strings.length(s) == 31ULL
+        return corestrings.length(s) == 31ULL
             and matchWord(s, 0ULL, 0x6c207463656a626fULL, 8ULL)
             and matchWord(s, 8ULL, 0x7369206874676e65ULL, 8ULL)
             and matchWord(s, 16ULL, 0x206e6120746f6e20ULL, 8ULL)
             and matchWord(s, 24ULL, 0x72656765746e69ULL, 7ULL)
     elseif id == 106ULL then
-        return strings.length(s) == 41ULL
+        return corestrings.length(s) == 41ULL
             and matchWord(s, 0ULL, 0x2074706d65747461ULL, 8ULL)
             and matchWord(s, 8ULL, 0x646c656979206f74ULL, 8ULL)
             and matchWord(s, 16ULL, 0x2073736f72636120ULL, 8ULL)
@@ -1315,245 +1332,245 @@ export function matches(s: uint64, id: uint64): boolean
             and matchWord(s, 32ULL, 0x7261646e756f6220ULL, 8ULL)
             and matchWord(s, 40ULL, 0x79ULL, 1ULL)
     elseif id == 107ULL then
-        return strings.length(s) == 7ULL and matchWord(s, 0ULL, 0x65726975716572ULL, 7ULL)
+        return corestrings.length(s) == 7ULL and matchWord(s, 0ULL, 0x65726975716572ULL, 7ULL)
     elseif id == 108ULL then
-        return strings.length(s) == 17ULL
+        return corestrings.length(s) == 17ULL
             and matchWord(s, 0ULL, 0x6f69747265737361ULL, 8ULL)
             and matchWord(s, 8ULL, 0x64656c696166206eULL, 8ULL)
             and matchWord(s, 16ULL, 0x21ULL, 1ULL)
     elseif id == 109ULL then
-        return strings.length(s) == 15ULL
+        return corestrings.length(s) == 15ULL
             and matchWord(s, 0ULL, 0x65207265626d756eULL, 8ULL)
             and matchWord(s, 8ULL, 0x64657463657078ULL, 7ULL)
     elseif id == 110ULL then
-        return strings.length(s) == 7ULL and matchWord(s, 0ULL, 0x656761726f7473ULL, 7ULL)
+        return corestrings.length(s) == 7ULL and matchWord(s, 0ULL, 0x656761726f7473ULL, 7ULL)
     elseif id == 111ULL then
-        return strings.length(s) == 17ULL
+        return corestrings.length(s) == 17ULL
             and matchWord(s, 0ULL, 0x74756f2065736162ULL, 8ULL)
             and matchWord(s, 8ULL, 0x676e617220666f20ULL, 8ULL)
             and matchWord(s, 16ULL, 0x65ULL, 1ULL)
     elseif id == 112ULL then
-        return strings.length(s) == 38ULL
+        return corestrings.length(s) == 38ULL
             and matchWord(s, 0ULL, 0x726f662720646162ULL, 8ULL)
             and matchWord(s, 8ULL, 0x2074696d696c2027ULL, 8ULL)
             and matchWord(s, 16ULL, 0x207265626d756e28ULL, 8ULL)
             and matchWord(s, 24ULL, 0x6465746365707865ULL, 8ULL)
             and matchWord(s, 32ULL, 0x20746f67202cULL, 6ULL)
     elseif id == 113ULL then
-        return strings.length(s) == 31ULL
+        return corestrings.length(s) == 31ULL
             and matchWord(s, 0ULL, 0x616820656c626174ULL, 8ULL)
             and matchWord(s, 8ULL, 0x746f727020612073ULL, 8ULL)
             and matchWord(s, 16ULL, 0x656d206465746365ULL, 8ULL)
             and matchWord(s, 24ULL, 0x656c6261746174ULL, 7ULL)
     elseif id == 114ULL then
-        return strings.length(s) == 6ULL and matchWord(s, 0ULL, 0x657a65657266ULL, 6ULL)
+        return corestrings.length(s) == 6ULL and matchWord(s, 0ULL, 0x657a65657266ULL, 6ULL)
     elseif id == 115ULL then
-        return strings.length(s) == 8ULL and matchWord(s, 0ULL, 0x6e657a6f72667369ULL, 8ULL)
+        return corestrings.length(s) == 8ULL and matchWord(s, 0ULL, 0x6e657a6f72667369ULL, 8ULL)
     elseif id == 161ULL then
-        return strings.length(s) == 3ULL and matchWord(s, 0ULL, 0x77656eULL, 3ULL)
+        return corestrings.length(s) == 3ULL and matchWord(s, 0ULL, 0x77656eULL, 3ULL)
     elseif id == 162ULL then
-        return strings.length(s) == 5ULL and matchWord(s, 0ULL, 0x7261656c63ULL, 5ULL)
+        return corestrings.length(s) == 5ULL and matchWord(s, 0ULL, 0x7261656c63ULL, 5ULL)
     elseif id == 163ULL then
-        return strings.length(s) == 5ULL and matchWord(s, 0ULL, 0x656e6f6c63ULL, 5ULL)
+        return corestrings.length(s) == 5ULL and matchWord(s, 0ULL, 0x656e6f6c63ULL, 5ULL)
     elseif id == 164ULL then
-        return strings.length(s) == 4ULL and matchWord(s, 0ULL, 0x6c6c6966ULL, 4ULL)
+        return corestrings.length(s) == 4ULL and matchWord(s, 0ULL, 0x6c6c6966ULL, 4ULL)
     elseif id == 165ULL then
-        return strings.length(s) == 7ULL and matchWord(s, 0ULL, 0x65767265736572ULL, 7ULL)
+        return corestrings.length(s) == 7ULL and matchWord(s, 0ULL, 0x65767265736572ULL, 7ULL)
     elseif id == 116ULL then
-        return strings.length(s) == 23ULL
+        return corestrings.length(s) == 23ULL
             and matchWord(s, 0ULL, 0x736920656c626174ULL, 8ULL)
             and matchWord(s, 8ULL, 0x79646165726c6120ULL, 8ULL)
             and matchWord(s, 16ULL, 0x6e657a6f726620ULL, 7ULL)
     elseif id == 117ULL then
-        return strings.length(s) == 16ULL
+        return corestrings.length(s) == 16ULL
             and matchWord(s, 0ULL, 0x2064696c61766e69ULL, 8ULL)
             and matchWord(s, 8ULL, 0x27206e6f6974706fULL, 8ULL)
     elseif id == 118ULL then
-        return strings.length(s) == 14ULL
+        return corestrings.length(s) == 14ULL
             and matchWord(s, 0ULL, 0x677463656c6c6f63ULL, 8ULL)
             and matchWord(s, 8ULL, 0x656761627261ULL, 6ULL)
     elseif id == 119ULL then
-        return strings.length(s) == 6ULL and matchWord(s, 0ULL, 0x64656b726170ULL, 6ULL)
+        return corestrings.length(s) == 6ULL and matchWord(s, 0ULL, 0x64656b726170ULL, 6ULL)
     elseif id == 120ULL then
-        return strings.length(s) == 35ULL
+        return corestrings.length(s) == 35ULL
             and matchWord(s, 0ULL, 0x7220746f6e6e6163ULL, 8ULL)
             and matchWord(s, 8ULL, 0x206120656d757365ULL, 8ULL)
             and matchWord(s, 16ULL, 0x656c756465686373ULL, 8ULL)
             and matchWord(s, 24ULL, 0x74756f726f632064ULL, 8ULL)
             and matchWord(s, 32ULL, 0x656e69ULL, 3ULL)
     elseif id == 121ULL then
-        return strings.length(s) == 19ULL
+        return corestrings.length(s) == 19ULL
             and matchWord(s, 0ULL, 0x6f20726f72726528ULL, 8ULL)
             and matchWord(s, 8ULL, 0x7369207463656a62ULL, 8ULL)
             and matchWord(s, 16ULL, 0x206120ULL, 3ULL)
     elseif id == 122ULL then
-        return strings.length(s) == 6ULL and matchWord(s, 0ULL, 0x65756c617620ULL, 6ULL)
+        return corestrings.length(s) == 6ULL and matchWord(s, 0ULL, 0x65756c617620ULL, 6ULL)
     elseif id == 123ULL then
-        return strings.length(s) == 4ULL and matchWord(s, 0ULL, 0x63675f5fULL, 4ULL)
+        return corestrings.length(s) == 4ULL and matchWord(s, 0ULL, 0x63675f5fULL, 4ULL)
     elseif id == 124ULL then
-        return strings.length(s) == 6ULL and matchWord(s, 0ULL, 0x65646f6d5f5fULL, 6ULL)
+        return corestrings.length(s) == 6ULL and matchWord(s, 0ULL, 0x65646f6d5f5fULL, 6ULL)
     elseif id == 125ULL then
-        return strings.length(s) == 11ULL
+        return corestrings.length(s) == 11ULL
             and matchWord(s, 0ULL, 0x726177206e726177ULL, 8ULL)
             and matchWord(s, 8ULL, 0x203a6eULL, 3ULL)
     elseif id == 126ULL then
-        return strings.length(s) == 15ULL
+        return corestrings.length(s) == 15ULL
             and matchWord(s, 0ULL, 0x6e6920726f727265ULL, 8ULL)
             and matchWord(s, 8ULL, 0x282063675f5f20ULL, 7ULL)
     elseif id == 127ULL then
-        return strings.length(s) == 28ULL
+        return corestrings.length(s) == 28ULL
             and matchWord(s, 0ULL, 0x626f20726f727265ULL, 8ULL)
             and matchWord(s, 8ULL, 0x207369207463656aULL, 8ULL)
             and matchWord(s, 16ULL, 0x7473206120746f6eULL, 8ULL)
             and matchWord(s, 24ULL, 0x676e6972ULL, 4ULL)
     elseif id == 128ULL then
-        return strings.length(s) == 18ULL
+        return corestrings.length(s) == 18ULL
             and matchWord(s, 0ULL, 0x2074706d65747461ULL, 8ULL)
             and matchWord(s, 8ULL, 0x206c6c6163206f74ULL, 8ULL)
             and matchWord(s, 16ULL, 0x2061ULL, 2ULL)
     elseif id == 144ULL then
-        return strings.length(s) == 20ULL
+        return corestrings.length(s) == 20ULL
             and matchWord(s, 0ULL, 0x656d6174656d2820ULL, 8ULL)
             and matchWord(s, 8ULL, 0x5f5f2720646f6874ULL, 8ULL)
             and matchWord(s, 16ULL, 0x29276367ULL, 4ULL)
     elseif id == 129ULL then
-        return strings.length(s) == 7ULL and matchWord(s, 0ULL, 0x7463656c6c6f63ULL, 7ULL)
+        return corestrings.length(s) == 7ULL and matchWord(s, 0ULL, 0x7463656c6c6f63ULL, 7ULL)
     elseif id == 130ULL then
-        return strings.length(s) == 4ULL and matchWord(s, 0ULL, 0x706f7473ULL, 4ULL)
+        return corestrings.length(s) == 4ULL and matchWord(s, 0ULL, 0x706f7473ULL, 4ULL)
     elseif id == 131ULL then
-        return strings.length(s) == 7ULL and matchWord(s, 0ULL, 0x74726174736572ULL, 7ULL)
+        return corestrings.length(s) == 7ULL and matchWord(s, 0ULL, 0x74726174736572ULL, 7ULL)
     elseif id == 132ULL then
-        return strings.length(s) == 5ULL and matchWord(s, 0ULL, 0x746e756f63ULL, 5ULL)
+        return corestrings.length(s) == 5ULL and matchWord(s, 0ULL, 0x746e756f63ULL, 5ULL)
     elseif id == 133ULL then
-        return strings.length(s) == 4ULL and matchWord(s, 0ULL, 0x70657473ULL, 4ULL)
+        return corestrings.length(s) == 4ULL and matchWord(s, 0ULL, 0x70657473ULL, 4ULL)
     elseif id == 134ULL then
-        return strings.length(s) == 9ULL
+        return corestrings.length(s) == 9ULL
             and matchWord(s, 0ULL, 0x6e696e6e75727369ULL, 8ULL)
             and matchWord(s, 8ULL, 0x67ULL, 1ULL)
     elseif id == 135ULL then
-        return strings.length(s) == 12ULL
+        return corestrings.length(s) == 12ULL
             and matchWord(s, 0ULL, 0x69746172656e6567ULL, 8ULL)
             and matchWord(s, 8ULL, 0x6c616e6fULL, 4ULL)
     elseif id == 136ULL then
-        return strings.length(s) == 11ULL
+        return corestrings.length(s) == 11ULL
             and matchWord(s, 0ULL, 0x6e656d6572636e69ULL, 8ULL)
             and matchWord(s, 8ULL, 0x6c6174ULL, 3ULL)
     elseif id == 137ULL then
-        return strings.length(s) == 5ULL and matchWord(s, 0ULL, 0x6d61726170ULL, 5ULL)
+        return corestrings.length(s) == 5ULL and matchWord(s, 0ULL, 0x6d61726170ULL, 5ULL)
     elseif id == 138ULL then
-        return strings.length(s) == 8ULL and matchWord(s, 0ULL, 0x6c756d726f6e696dULL, 8ULL)
+        return corestrings.length(s) == 8ULL and matchWord(s, 0ULL, 0x6c756d726f6e696dULL, 8ULL)
     elseif id == 139ULL then
-        return strings.length(s) == 10ULL
+        return corestrings.length(s) == 10ULL
             and matchWord(s, 0ULL, 0x6e696d726f6a616dULL, 8ULL)
             and matchWord(s, 8ULL, 0x726fULL, 2ULL)
     elseif id == 140ULL then
-        return strings.length(s) == 10ULL
+        return corestrings.length(s) == 10ULL
             and matchWord(s, 0ULL, 0x6a616d726f6e696dULL, 8ULL)
             and matchWord(s, 8ULL, 0x726fULL, 2ULL)
     elseif id == 141ULL then
-        return strings.length(s) == 5ULL and matchWord(s, 0ULL, 0x6573756170ULL, 5ULL)
+        return corestrings.length(s) == 5ULL and matchWord(s, 0ULL, 0x6573756170ULL, 5ULL)
     elseif id == 142ULL then
-        return strings.length(s) == 7ULL and matchWord(s, 0ULL, 0x6c756d70657473ULL, 7ULL)
+        return corestrings.length(s) == 7ULL and matchWord(s, 0ULL, 0x6c756d70657473ULL, 7ULL)
     elseif id == 143ULL then
-        return strings.length(s) == 8ULL and matchWord(s, 0ULL, 0x657a697370657473ULL, 8ULL)
+        return corestrings.length(s) == 8ULL and matchWord(s, 0ULL, 0x657a697370657473ULL, 8ULL)
     elseif id == 145ULL then
-        return strings.length(s) == 16ULL
+        return corestrings.length(s) == 16ULL
             and matchWord(s, 0ULL, 0x656c626174697277ULL, 8ULL)
             and matchWord(s, 8ULL, 0x656761726f747320ULL, 8ULL)
     elseif id == 146ULL then
-        return strings.length(s) == 29ULL
+        return corestrings.length(s) == 29ULL
             and matchWord(s, 0ULL, 0x7220657275636573ULL, 8ULL)
             and matchWord(s, 8ULL, 0x6f73206d6f646e61ULL, 8ULL)
             and matchWord(s, 16ULL, 0x6961662065637275ULL, 8ULL)
             and matchWord(s, 24ULL, 0x203a64656cULL, 5ULL)
     elseif id == 147ULL then
-        return strings.length(s) == 23ULL
+        return corestrings.length(s) == 23ULL
             and matchWord(s, 0ULL, 0x276c6c61635f5f27ULL, 8ULL)
             and matchWord(s, 8ULL, 0x74206e6961686320ULL, 8ULL)
             and matchWord(s, 16ULL, 0x676e6f6c206f6fULL, 7ULL)
     elseif id == 148ULL then
-        return strings.length(s) == 4ULL and matchWord(s, 0ULL, 0x6e69616dULL, 4ULL)
+        return corestrings.length(s) == 4ULL and matchWord(s, 0ULL, 0x6e69616dULL, 4ULL)
     elseif id == 149ULL then
-        return strings.length(s) == 3ULL and matchWord(s, 0ULL, 0x61754cULL, 3ULL)
+        return corestrings.length(s) == 3ULL and matchWord(s, 0ULL, 0x61754cULL, 3ULL)
     elseif id == 150ULL then
-        return strings.length(s) == 1ULL and matchWord(s, 0ULL, 0x43ULL, 1ULL)
+        return corestrings.length(s) == 1ULL and matchWord(s, 0ULL, 0x43ULL, 1ULL)
     elseif id == 151ULL then
-        return strings.length(s) == 4ULL and matchWord(s, 0ULL, 0x5d435b3dULL, 4ULL)
+        return corestrings.length(s) == 4ULL and matchWord(s, 0ULL, 0x5d435b3dULL, 4ULL)
     elseif id == 152ULL then
-        return strings.length(s) == 3ULL and matchWord(s, 0ULL, 0x5d435bULL, 3ULL)
+        return corestrings.length(s) == 3ULL and matchWord(s, 0ULL, 0x5d435bULL, 3ULL)
     elseif id == 153ULL then
-        return strings.length(s) == 6ULL and matchWord(s, 0ULL, 0x6c61626f6c67ULL, 6ULL)
+        return corestrings.length(s) == 6ULL and matchWord(s, 0ULL, 0x6c61626f6c67ULL, 6ULL)
     elseif id == 154ULL then
-        return strings.length(s) == 5ULL and matchWord(s, 0ULL, 0x6c61636f6cULL, 5ULL)
+        return corestrings.length(s) == 5ULL and matchWord(s, 0ULL, 0x6c61636f6cULL, 5ULL)
     elseif id == 155ULL then
-        return strings.length(s) == 6ULL and matchWord(s, 0ULL, 0x646f6874656dULL, 6ULL)
+        return corestrings.length(s) == 6ULL and matchWord(s, 0ULL, 0x646f6874656dULL, 6ULL)
     elseif id == 156ULL then
-        return strings.length(s) == 5ULL and matchWord(s, 0ULL, 0x646c656966ULL, 5ULL)
+        return corestrings.length(s) == 5ULL and matchWord(s, 0ULL, 0x646c656966ULL, 5ULL)
     elseif id == 157ULL then
-        return strings.length(s) == 7ULL and matchWord(s, 0ULL, 0x65756c61767075ULL, 7ULL)
+        return corestrings.length(s) == 7ULL and matchWord(s, 0ULL, 0x65756c61767075ULL, 7ULL)
     elseif id == 158ULL then
-        return strings.length(s) == 12ULL
+        return corestrings.length(s) == 12ULL
             and matchWord(s, 0ULL, 0x7265746920726f66ULL, 8ULL)
             and matchWord(s, 8ULL, 0x726f7461ULL, 4ULL)
     elseif id == 159ULL then
-        return strings.length(s) == 7ULL and matchWord(s, 0ULL, 0x6e61656c6f6f62ULL, 7ULL)
+        return corestrings.length(s) == 7ULL and matchWord(s, 0ULL, 0x6e61656c6f6f62ULL, 7ULL)
     elseif id == 160ULL then
-        return strings.length(s) == 3ULL and matchWord(s, 0ULL, 0x6c696eULL, 3ULL)
+        return corestrings.length(s) == 3ULL and matchWord(s, 0ULL, 0x6c696eULL, 3ULL)
     elseif id == 166ULL then
-        return strings.length(s) == 12ULL
+        return corestrings.length(s) == 12ULL
             and matchWord(s, 0ULL, 0x7573657220646162ULL, 8ULL)
             and matchWord(s, 8ULL, 0x2820746cULL, 4ULL)
     elseif id == 167ULL then
-        return strings.length(s) == 6ULL and matchWord(s, 0ULL, 0x207865646e69ULL, 6ULL)
+        return corestrings.length(s) == 6ULL and matchWord(s, 0ULL, 0x207865646e69ULL, 6ULL)
     elseif id == 168ULL then
-        return strings.length(s) == 29ULL
+        return corestrings.length(s) == 29ULL
             and matchWord(s, 0ULL, 0x2074756f20736920ULL, 8ULL)
             and matchWord(s, 8ULL, 0x646e756f6220666fULL, 8ULL)
             and matchWord(s, 16ULL, 0x656c20726f662073ULL, 8ULL)
             and matchWord(s, 24ULL, 0x206874676eULL, 5ULL)
     elseif id == 169ULL then
-        return strings.length(s) == 16ULL
+        return corestrings.length(s) == 16ULL
             and matchWord(s, 0ULL, 0x2072656765746e69ULL, 8ULL)
             and matchWord(s, 8ULL, 0x776f6c667265766fULL, 8ULL)
     elseif id == 170ULL then
-        return strings.length(s) == 25ULL
+        return corestrings.length(s) == 25ULL
             and matchWord(s, 0ULL, 0x2074706d65747461ULL, 8ULL)
             and matchWord(s, 8ULL, 0x6469766964206f74ULL, 8ULL)
             and matchWord(s, 16ULL, 0x72657a2079622065ULL, 8ULL)
             and matchWord(s, 24ULL, 0x6fULL, 1ULL)
     elseif id == 171ULL then
-        return strings.length(s) == 19ULL
+        return corestrings.length(s) == 19ULL
             and matchWord(s, 0ULL, 0x756f207865646e69ULL, 8ULL)
             and matchWord(s, 8ULL, 0x756f6220666f2074ULL, 8ULL)
             and matchWord(s, 16ULL, 0x73646eULL, 3ULL)
     elseif id == 172ULL then
-        return strings.length(s) == 12ULL
+        return corestrings.length(s) == 12ULL
             and matchWord(s, 0ULL, 0x73692065756c6176ULL, 8ULL)
             and matchWord(s, 8ULL, 0x6c696e20ULL, 4ULL)
     elseif id == 173ULL then
-        return strings.length(s) == 22ULL
+        return corestrings.length(s) == 22ULL
             and matchWord(s, 0ULL, 0x61682065756c6176ULL, 8ULL)
             and matchWord(s, 8ULL, 0x6568746f6e612073ULL, 8ULL)
             and matchWord(s, 16ULL, 0x657079742072ULL, 6ULL)
     elseif id == 174ULL then
-        return strings.length(s) == 17ULL
+        return corestrings.length(s) == 17ULL
             and matchWord(s, 0ULL, 0x756f6e6520746f6eULL, 8ULL)
             and matchWord(s, 8ULL, 0x726f6d656d206867ULL, 8ULL)
             and matchWord(s, 16ULL, 0x79ULL, 1ULL)
     elseif id == 175ULL then
-        return strings.length(s) == 18ULL
+        return corestrings.length(s) == 18ULL
             and matchWord(s, 0ULL, 0x736177206b736174ULL, 8ULL)
             and matchWord(s, 8ULL, 0x6c6c65636e616320ULL, 8ULL)
             and matchWord(s, 16ULL, 0x6465ULL, 2ULL)
     elseif id == 176ULL then
-        return strings.length(s) == 37ULL
+        return corestrings.length(s) == 37ULL
             and matchWord(s, 0ULL, 0x6f20706f72642061ULL, 8ULL)
             and matchWord(s, 8ULL, 0x727265206e612072ULL, 8ULL)
             and matchWord(s, 16ULL, 0x6c646e616820726fULL, 8ULL)
             and matchWord(s, 24ULL, 0x74276e6163207265ULL, 8ULL)
             and matchWord(s, 32ULL, 0x7469617720ULL, 5ULL)
     elseif id == 177ULL then
-        return strings.length(s) == 45ULL
+        return corestrings.length(s) == 45ULL
             and matchWord(s, 0ULL, 0x2074706d65747461ULL, 8ULL)
             and matchWord(s, 8ULL, 0x206c6c6163206f74ULL, 8ULL)
             and matchWord(s, 16ULL, 0x2065756c61762061ULL, 8ULL)
@@ -1561,14 +1578,14 @@ export function matches(s: uint64, id: uint64): boolean
             and matchWord(s, 32ULL, 0x6e75662061207427ULL, 8ULL)
             and matchWord(s, 40ULL, 0x6e6f697463ULL, 5ULL)
     elseif id == 178ULL then
-        return strings.length(s) == 19ULL
+        return corestrings.length(s) == 19ULL
             and matchWord(s, 0ULL, 0x2074706d65747461ULL, 8ULL)
             and matchWord(s, 8ULL, 0x7865646e69206f74ULL, 8ULL)
             and matchWord(s, 16ULL, 0x206120ULL, 3ULL)
     elseif id == 179ULL then
-        return strings.length(s) == 6ULL and matchWord(s, 0ULL, 0x65756c617620ULL, 6ULL)
+        return corestrings.length(s) == 6ULL and matchWord(s, 0ULL, 0x65756c617620ULL, 6ULL)
     elseif id == 180ULL then
-        return strings.length(s) == 41ULL
+        return corestrings.length(s) == 41ULL
             and matchWord(s, 0ULL, 0x7865646e695f5f27ULL, 8ULL)
             and matchWord(s, 8ULL, 0x206e696168632027ULL, 8ULL)
             and matchWord(s, 16ULL, 0x676e6f6c206f6f74ULL, 8ULL)
@@ -1576,35 +1593,35 @@ export function matches(s: uint64, id: uint64): boolean
             and matchWord(s, 32ULL, 0x6f6f6c206120796cULL, 8ULL)
             and matchWord(s, 40ULL, 0x70ULL, 1ULL)
     elseif id == 181ULL then
-        return strings.length(s) == 18ULL
+        return corestrings.length(s) == 18ULL
             and matchWord(s, 0ULL, 0x6e6920656c626174ULL, 8ULL)
             and matchWord(s, 8ULL, 0x6e20736920786564ULL, 8ULL)
             and matchWord(s, 16ULL, 0x6c69ULL, 2ULL)
     elseif id == 182ULL then
-        return strings.length(s) == 18ULL
+        return corestrings.length(s) == 18ULL
             and matchWord(s, 0ULL, 0x6e6920656c626174ULL, 8ULL)
             and matchWord(s, 8ULL, 0x4e20736920786564ULL, 8ULL)
             and matchWord(s, 16ULL, 0x4e61ULL, 2ULL)
     elseif id == 183ULL then
-        return strings.length(s) == 34ULL
+        return corestrings.length(s) == 34ULL
             and matchWord(s, 0ULL, 0x2074706d65747461ULL, 8ULL)
             and matchWord(s, 8ULL, 0x6669646f6d206f74ULL, 8ULL)
             and matchWord(s, 16ULL, 0x6461657220612079ULL, 8ULL)
             and matchWord(s, 24ULL, 0x62617420796c6e6fULL, 8ULL)
             and matchWord(s, 32ULL, 0x656cULL, 2ULL)
     elseif id == 184ULL then
-        return strings.length(s) == 24ULL
+        return corestrings.length(s) == 24ULL
             and matchWord(s, 0ULL, 0x656a626f20656874ULL, 8ULL)
             and matchWord(s, 8ULL, 0x6e20736168207463ULL, 8ULL)
             and matchWord(s, 16ULL, 0x20646c656966206fULL, 8ULL)
     elseif id == 185ULL then
-        return strings.length(s) == 25ULL
+        return corestrings.length(s) == 25ULL
             and matchWord(s, 0ULL, 0x76206120726f6620ULL, 8ULL)
             and matchWord(s, 8ULL, 0x20666f2065756c61ULL, 8ULL)
             and matchWord(s, 16ULL, 0x7079742074616874ULL, 8ULL)
             and matchWord(s, 24ULL, 0x65ULL, 1ULL)
     elseif id == 186ULL then
-        return strings.length(s) == 220ULL
+        return corestrings.length(s) == 220ULL
             and matchWord(s, 0ULL, 0x756c617620656874ULL, 8ULL)
             and matchWord(s, 8ULL, 0x6c612079616d2065ULL, 8ULL)
             and matchWord(s, 16ULL, 0x776f207964616572ULL, 8ULL)

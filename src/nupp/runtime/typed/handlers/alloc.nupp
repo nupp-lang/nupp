@@ -21,18 +21,17 @@ they are (nupp.runtime.core.storagelayout).
 
 A frame, region, held or owned allocation the storage has no room for panics.
 ]]
-
-const declare = require("nupp.runtime.typed.declare")
-const native = require("nupp.runtime.vm.intrinsics")
-const slots = require("nupp.runtime.vm.slots")
-const values = require("nupp.runtime.vm.values")
-const ops = require("nupp.runtime.core.guestops")
-const context = require("nupp.runtime.core.context")
-const guesterrors = require("nupp.runtime.core.guesterrors")
-const guestscope = require("nupp.runtime.core.guestscope")
-const typedstorage = require("nupp.runtime.core.typedstorage")
-const framedtables = require("nupp.runtime.core.framedtables")
-local {fieldA, fieldB, fieldC, fieldD, fieldWInteger, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
+import nupp.runtime.typed.declare
+import nupp.runtime.vm.slots
+import nupp.runtime.vm.values
+import nupp.runtime.core.context
+import nupp.runtime.core.guesterrors
+import nupp.runtime.core.guestscope
+import nupp.runtime.core.typedstorage
+import nupp.runtime.core.framedtables
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.guestops
+import nupp.runtime.typed.handlers.fields
 
 --- Value slot `a` holding a frame object, freed when this frame returns.
 export const NEW_FRAME = declare.family({
@@ -200,16 +199,16 @@ export function newFrame(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local object = typedstorage.frameObject(ctx, native.word(fieldB(pc)), native.word(fieldC(pc)))
+    local object = typedstorage.frameObject(ctx, intrinsics.word(fields.fieldB(pc)), intrinsics.word(fields.fieldC(pc)))
     if object == 0ULL then
         guesterrors.fault(ctx, guestscope.FAULT_STORAGE, values.NIL, values.NIL)
-        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+        guestops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 
-        return native.fail()
+        return intrinsics.fail()
     end
-    slots.writeValue(frame, regs, fieldA(pc), object)
+    slots.writeValue(frame, regs, fields.fieldA(pc), object)
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function newRegion(
@@ -220,16 +219,20 @@ export function newRegion(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local object = typedstorage.regionObject(ctx, native.word(fieldB(pc)), native.word(fieldC(pc)))
+    local object = typedstorage.regionObject(
+        ctx,
+        intrinsics.word(fields.fieldB(pc)),
+        intrinsics.word(fields.fieldC(pc))
+    )
     if object == 0ULL then
         guesterrors.fault(ctx, guestscope.FAULT_STORAGE, values.NIL, values.NIL)
-        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+        guestops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 
-        return native.fail()
+        return intrinsics.fail()
     end
-    slots.writeValue(frame, regs, fieldA(pc), object)
+    slots.writeValue(frame, regs, fields.fieldA(pc), object)
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function newHeld(
@@ -241,19 +244,19 @@ export function newHeld(
     frame: voidptr
 ): uint64
     local object = typedstorage.heldObject(
-        slots.readValue(frame, regs, fieldB(pc)),
-        native.word(fieldC(pc)),
-        native.word(fieldWInteger(pc))
+        slots.readValue(frame, regs, fields.fieldB(pc)),
+        intrinsics.word(fields.fieldC(pc)),
+        intrinsics.word(fields.fieldWInteger(pc))
     )
     if object == 0ULL then
         guesterrors.fault(ctx, guestscope.FAULT_STORAGE, values.NIL, values.NIL)
-        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+        guestops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 
-        return native.fail()
+        return intrinsics.fail()
     end
-    slots.writeValue(frame, regs, fieldA(pc), object)
+    slots.writeValue(frame, regs, fields.fieldA(pc), object)
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function newOwned(
@@ -264,16 +267,16 @@ export function newOwned(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local object = typedstorage.ownedObject(ctx, native.word(fieldC(pc)))
+    local object = typedstorage.ownedObject(ctx, intrinsics.word(fields.fieldC(pc)))
     if object == 0ULL then
         guesterrors.fault(ctx, guestscope.FAULT_STORAGE, values.NIL, values.NIL)
-        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+        guestops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 
-        return native.fail()
+        return intrinsics.fail()
     end
-    slots.writeValue(frame, regs, fieldA(pc), object)
+    slots.writeValue(frame, regs, fields.fieldA(pc), object)
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function newGc(
@@ -287,11 +290,11 @@ export function newGc(
     slots.writeValue(
         frame,
         regs,
-        fieldA(pc),
-        typedstorage.collectedObject(ctx, native.word(fieldB(pc)), native.word(fieldC(pc)))
+        fields.fieldA(pc),
+        typedstorage.collectedObject(ctx, intrinsics.word(fields.fieldB(pc)), intrinsics.word(fields.fieldC(pc)))
     )
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function newResult(
@@ -302,16 +305,20 @@ export function newResult(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local object = typedstorage.resultObject(ctx, native.word(fieldB(pc)), native.word(fieldC(pc)))
+    local object = typedstorage.resultObject(
+        ctx,
+        intrinsics.word(fields.fieldB(pc)),
+        intrinsics.word(fields.fieldC(pc))
+    )
     if object == 0ULL then
         guesterrors.fault(ctx, guestscope.FAULT_STORAGE, values.NIL, values.NIL)
-        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+        guestops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 
-        return native.fail()
+        return intrinsics.fail()
     end
-    slots.writeValue(frame, regs, fieldA(pc), object)
+    slots.writeValue(frame, regs, fields.fieldA(pc), object)
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function newtableFrame(
@@ -325,11 +332,16 @@ export function newtableFrame(
     slots.writeValue(
         frame,
         regs,
-        fieldA(pc),
-        framedtables.frameTable(ctx, native.word(fieldB(pc)), native.word(fieldD(pc)), native.word(fieldWInteger(pc)))
+        fields.fieldA(pc),
+        framedtables.frameTable(
+            ctx,
+            intrinsics.word(fields.fieldB(pc)),
+            intrinsics.word(fields.fieldD(pc)),
+            intrinsics.word(fields.fieldWInteger(pc))
+        )
     )
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function newtableRegion(
@@ -343,11 +355,16 @@ export function newtableRegion(
     slots.writeValue(
         frame,
         regs,
-        fieldA(pc),
-        framedtables.regionTable(ctx, native.word(fieldB(pc)), native.word(fieldD(pc)), native.word(fieldWInteger(pc)))
+        fields.fieldA(pc),
+        framedtables.regionTable(
+            ctx,
+            intrinsics.word(fields.fieldB(pc)),
+            intrinsics.word(fields.fieldD(pc)),
+            intrinsics.word(fields.fieldWInteger(pc))
+        )
     )
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function newclosureFrame(
@@ -360,20 +377,20 @@ export function newclosureFrame(
 ): uint64
     local object = typedstorage.framedClosure(
         ctx,
-        native.word(fieldB(pc)),
-        native.word(fieldC(pc)),
-        native.word(fieldD(pc)),
-        native.word(fieldWInteger(pc))
+        intrinsics.word(fields.fieldB(pc)),
+        intrinsics.word(fields.fieldC(pc)),
+        intrinsics.word(fields.fieldD(pc)),
+        intrinsics.word(fields.fieldWInteger(pc))
     )
     if object == 0ULL then
         guesterrors.fault(ctx, guestscope.FAULT_STORAGE, values.NIL, values.NIL)
-        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+        guestops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 
-        return native.fail()
+        return intrinsics.fail()
     end
-    slots.writeValue(frame, regs, fieldA(pc), object)
+    slots.writeValue(frame, regs, fields.fieldA(pc), object)
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function newcellFrame(
@@ -384,16 +401,20 @@ export function newcellFrame(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local object = typedstorage.framedCell(ctx, slots.readValue(frame, regs, fieldB(pc)), native.word(fieldC(pc)))
+    local object = typedstorage.framedCell(
+        ctx,
+        slots.readValue(frame, regs, fields.fieldB(pc)),
+        intrinsics.word(fields.fieldC(pc))
+    )
     if object == 0ULL then
         guesterrors.fault(ctx, guestscope.FAULT_STORAGE, values.NIL, values.NIL)
-        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+        guestops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 
-        return native.fail()
+        return intrinsics.fail()
     end
-    slots.writeValue(frame, regs, fieldA(pc), object)
+    slots.writeValue(frame, regs, fields.fieldA(pc), object)
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function newtableGc(
@@ -405,12 +426,12 @@ export function newtableGc(
     frame: voidptr
 ): uint64
     -- guestops.charge records why.
-    if ops.charge(ctx, frame, pc) ~= 1ULL then
-        return native.fail()
+    if guestops.charge(ctx, frame, pc) ~= 1ULL then
+        return intrinsics.fail()
     end
-    slots.writeValue(frame, regs, fieldA(pc), values.TAG_OBJ | guestscope.newTable(ctx))
+    slots.writeValue(frame, regs, fields.fieldA(pc), values.TAG_OBJ | guestscope.newTable(ctx))
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function newclosureGc(
@@ -422,23 +443,23 @@ export function newclosureGc(
     frame: voidptr
 ): uint64
     -- guestops.charge records why.
-    if ops.charge(ctx, frame, pc) ~= 1ULL then
-        return native.fail()
+    if guestops.charge(ctx, frame, pc) ~= 1ULL then
+        return intrinsics.fail()
     end
-    local closure = ops.collectedClosure(
+    local closure = guestops.collectedClosure(
         ctx,
         frame,
         pc,
-        native.word(fieldB(pc)),
-        native.word(fieldC(pc)),
-        native.word(fieldWInteger(pc))
+        intrinsics.word(fields.fieldB(pc)),
+        intrinsics.word(fields.fieldC(pc)),
+        intrinsics.word(fields.fieldWInteger(pc))
     )
     if closure == 0ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    slots.writeValue(frame, regs, fieldA(pc), closure)
+    slots.writeValue(frame, regs, fields.fieldA(pc), closure)
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function newcellGc(
@@ -450,12 +471,17 @@ export function newcellGc(
     frame: voidptr
 ): uint64
     -- guestops.charge records why.
-    if ops.charge(ctx, frame, pc) ~= 1ULL then
-        return native.fail()
+    if guestops.charge(ctx, frame, pc) ~= 1ULL then
+        return intrinsics.fail()
     end
-    slots.writeValue(frame, regs, fieldA(pc), guestscope.collectedCell(ctx, slots.readValue(frame, regs, fieldB(pc))))
+    slots.writeValue(
+        frame,
+        regs,
+        fields.fieldA(pc),
+        guestscope.collectedCell(ctx, slots.readValue(frame, regs, fields.fieldB(pc)))
+    )
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function regionOpen(
@@ -466,9 +492,9 @@ export function regionOpen(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    slots.writeIntegerBits(frame, ints, fieldA(pc), typedstorage.openRegion(ctx))
+    slots.writeIntegerBits(frame, ints, fields.fieldA(pc), typedstorage.openRegion(ctx))
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function regionClose(
@@ -479,14 +505,14 @@ export function regionClose(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    if typedstorage.closeRegion(ctx, slots.readIntegerBits(frame, ints, fieldA(pc))) ~= 1ULL then
+    if typedstorage.closeRegion(ctx, slots.readIntegerBits(frame, ints, fields.fieldA(pc))) ~= 1ULL then
         guesterrors.fault(ctx, guestscope.FAULT_STORAGE, values.NIL, values.NIL)
-        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+        guestops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 
-        return native.fail()
+        return intrinsics.fail()
     end
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function drop(
@@ -497,8 +523,8 @@ export function drop(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    typedstorage.releaseOwned(ctx, slots.readValue(frame, regs, fieldA(pc)))
-    slots.writeValue(frame, regs, fieldA(pc), values.NIL)
+    typedstorage.releaseOwned(ctx, slots.readValue(frame, regs, fields.fieldA(pc)))
+    slots.writeValue(frame, regs, fields.fieldA(pc), values.NIL)
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end

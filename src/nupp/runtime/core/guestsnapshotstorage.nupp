@@ -1,45 +1,45 @@
-const heap = require("nupp.runtime.vm.heap")
-const values = require("nupp.runtime.vm.values")
-const scope = require("nupp.runtime.core.guestscope")
-const guestvalues = require("nupp.runtime.core.guestvalues")
-const storage = require("nupp.runtime.core.corestorage")
-const backing = require("nupp.runtime.core.storage")
-const strings = require("nupp.runtime.core.corestrings")
-const tables = require("nupp.runtime.core.coretables")
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.values
+import nupp.runtime.core.guestvalues
+import nupp.runtime.core.guestscope
+import nupp.runtime.core.corestorage
+import nupp.runtime.core.storage
+import nupp.runtime.core.corestrings
+import nupp.runtime.core.coretables
 
 local function scalar(kind: uint64): boolean
-    return kind >= storage.UINT8 and kind <= storage.FLOAT64
+    return kind >= corestorage.UINT8 and kind <= corestorage.FLOAT64
 end
 
 local function numericOwner(object: uint64): boolean
     @unsafe do
-        local d = storage.descriptor(object)
+        local d = corestorage.descriptor(object)
         return scalar(d.kind)
-            and d.mode == backing.POOLED
-            and d.role == backing.GENERIC
-            and storage.typeid(object) == 0ULL
+            and d.mode == storage.POOLED
+            and d.role == storage.GENERIC
+            and corestorage.typeid(object) == 0ULL
     end
 end
 
 -- Whether storage or view `object` is one a snapshot keeps: owned numeric
 -- storage, or a view of it or of a string, that is no struct's.
 export function inspectable(object: uint64): boolean
-    local owner = storage.ownerof(object)
+    local owner = corestorage.ownerof(object)
     local ownerKind = guestvalues.objkind(values.TAG_OBJ | owner)
 
-    return scalar(storage.elementkind(object))
-        and storage.typeid(object) == 0ULL
+    return scalar(corestorage.elementkind(object))
+        and corestorage.typeid(object) == 0ULL
         and (ownerKind == heap.KIND_STR or (ownerKind == heap.KIND_CORE_STORAGE and numericOwner(owner)))
 end
 
 -- Whether storage or view `object` holds numbers, structs or a struct's bytes,
 -- in memory the collector owns or a string.
 local function kept(object: uint64): boolean
-    local kind = storage.elementkind(object)
-    if not scalar(kind) and not storage.isblock(kind) then
+    local kind = corestorage.elementkind(object)
+    if not scalar(kind) and not corestorage.isblock(kind) then
         return false
     end
-    local owner = storage.ownerof(object)
+    local owner = corestorage.ownerof(object)
     local ownerKind = guestvalues.objkind(values.TAG_OBJ | owner)
     if ownerKind == heap.KIND_STR then
         return true
@@ -47,8 +47,10 @@ local function kept(object: uint64): boolean
         return false
     end
     @unsafe do
-        local d = storage.descriptor(owner)
-        return (scalar(d.kind) or storage.isblock(d.kind)) and d.mode == backing.POOLED and d.role == backing.GENERIC
+        local d = corestorage.descriptor(owner)
+        return (scalar(d.kind) or corestorage.isblock(d.kind))
+            and d.mode == storage.POOLED
+            and d.role == storage.GENERIC
     end
 end
 
@@ -57,36 +59,36 @@ end
 -- The fifth answer is true when a struct is involved, whose pointers the caller
 -- has to find.
 export function inspect(ctx: voidptr, value: uint64): uint64
-    if guestvalues.objkind(value) == heap.KIND_TABLE and tables.isSet(value & values.PAYLOAD) then
+    if guestvalues.objkind(value) == heap.KIND_TABLE and coretables.isSet(value & values.PAYLOAD) then
         return values.TRUE
     end
-    if not storage.isstorage(value) then
+    if not corestorage.isstorage(value) then
         return values.NIL
     end
     local object = value & values.PAYLOAD
-    local owner = storage.ownerof(object)
-    local kind = storage.elementkind(object)
+    local owner = corestorage.ownerof(object)
+    local kind = corestorage.elementkind(object)
     local plain = inspectable(object)
     if not plain and not kept(object) then
         error("snapshot: expected owned storage or its view")
     end
     @unsafe do
         local h = guestvalues.guestheap(ctx)
-        local pack = scope.newTable(ctx)
-        scope.hold(ctx, values.TAG_OBJ | pack)
+        local pack = guestscope.newTable(ctx)
+        guestscope.hold(ctx, values.TAG_OBJ | pack)
         guestvalues.storeat(h, pack, 1, values.TAG_INTEGER | kind)
         if owner == object then
-            guestvalues.storeat(h, pack, 4, values.TAG_INTEGER | storage.bytelength(object))
+            guestvalues.storeat(h, pack, 4, values.TAG_INTEGER | corestorage.bytelength(object))
         else
             guestvalues.storeat(h, pack, 2, values.TAG_OBJ | owner)
-            guestvalues.storeat(h, pack, 3, values.TAG_INTEGER | storage.viewoffset(object))
-            guestvalues.storeat(h, pack, 4, values.TAG_INTEGER | storage.elementcount(object))
+            guestvalues.storeat(h, pack, 3, values.TAG_INTEGER | corestorage.viewoffset(object))
+            guestvalues.storeat(h, pack, 4, values.TAG_INTEGER | corestorage.elementcount(object))
         end
         if not plain then
             guestvalues.storeat(h, pack, 5, values.TRUE)
         end
-        tables.drain(h)
-        scope.release(ctx)
+        coretables.drain(h)
+        guestscope.release(ctx)
 
         return values.TAG_OBJ | pack
     end
@@ -94,23 +96,23 @@ end
 
 export function newStorage(ctx: voidptr, requested: uint64, bytes: uint64): uint64
     local kind = requested & values.PAYLOAD
-    local source = strings.header(bytes)
+    local source = corestrings.header(bytes)
     if requested & values.TAG_MASK ~= values.TAG_INTEGER or not scalar(kind) or source == 0ULL then
         error("snapshot: invalid numeric storage")
     end
-    local width = storage.elementwidth(kind)
-    local length = strings.length(source)
+    local width = corestorage.elementwidth(kind)
+    local length = corestrings.length(source)
     if length % width ~= 0ULL then
         error("snapshot: invalid numeric storage length")
     end
     @unsafe do
         local h = guestvalues.guestheap(ctx)
-        local owner = storage.newstorage(h, kind, length // width)
+        local owner = corestorage.newstorage(h, kind, length // width)
         if owner == 0ULL then
             error("not enough memory")
         end
-        storage.copybytes(storage.storagebase(owner), strings.bytes(source), length)
-        tables.drain(h)
+        corestorage.copybytes(corestorage.storagebase(owner), corestrings.bytes(source), length)
+        coretables.drain(h)
 
         return values.TAG_OBJ | owner
     end
@@ -123,18 +125,18 @@ export function newView(ctx: voidptr, value: uint64, requested: uint64, offset: 
     if requested & values.TAG_MASK ~= values.TAG_INTEGER
         or offset & values.TAG_MASK ~= values.TAG_INTEGER
         or count & values.TAG_MASK ~= values.TAG_INTEGER
-        or not (scalar(kind) or storage.isblock(kind))
+        or not (scalar(kind) or corestorage.isblock(kind))
         or (ownerKind ~= heap.KIND_STR and (ownerKind ~= heap.KIND_CORE_STORAGE or not kept(owner)))
     then
         error("snapshot: invalid storage view")
     end
     @unsafe do
         local h = guestvalues.guestheap(ctx)
-        local view = storage.newview(h, owner, kind, offset & values.PAYLOAD, count & values.PAYLOAD)
+        local view = corestorage.newview(h, owner, kind, offset & values.PAYLOAD, count & values.PAYLOAD)
         if view == 0ULL then
             error("snapshot: storage view exceeds its owner")
         end
-        tables.drain(h)
+        coretables.drain(h)
 
         return values.TAG_OBJ | view
     end

@@ -1,6 +1,6 @@
-const values = require("nupp.runtime.vm.values")
-const integers = require("nupp.runtime.core.coreintegers")
-const opcodes = require("nupp.runtime.core.chunkopcodes")
+import nupp.runtime.vm.values
+import nupp.runtime.core.coreintegers
+import nupp.runtime.core.chunkopcodes
 
 -- The private words sit below the top-of-frame metamethod scratch. Neither
 -- the result nor the key may alias them. Both admission and execution check
@@ -11,7 +11,7 @@ export function fits(window: uint64, first: uint64, length: uint64, dst: uint64,
     return window >= 4ULL
         and first < window - 4ULL
         and length > 0ULL
-        and length <= opcodes.FRAME_ARRAY_LIMIT
+        and length <= chunkopcodes.FRAME_ARRAY_LIMIT
         and length <= window - 4ULL - first
         and dst < window
         and key < window
@@ -25,8 +25,8 @@ end
 export function position(value: uint64): uint64
     if value & values.TAG_MASK == values.TAG_INTEGER then
         return value & values.PAYLOAD
-    elseif value & values.QNAN ~= values.QNAN and integers.integralFloat(value) then
-        return integers.floatToBits(value)
+    elseif value & values.QNAN ~= values.QNAN and coreintegers.integralFloat(value) then
+        return coreintegers.floatToBits(value)
     end
 
     return 0ULL

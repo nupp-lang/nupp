@@ -11,18 +11,17 @@ was turned on since the last take and the capture has to be a full one. After th
 the changed ranges of the large buffers among them (nupp.runtime.core.storagepages),
 four words each: the buffer's identity, an offset and a byte count.
 ]]
-
-const native = require("nupp.runtime.vm.intrinsics")
-const arena = require("nupp.runtime.vm.arena")
-const cards = require("nupp.runtime.vm.snapshotcards")
-const heap = require("nupp.runtime.vm.heap")
-const values = require("nupp.runtime.vm.values")
-const breakpoints = require("nupp.runtime.core.breakpoints")
-const context = require("nupp.runtime.core.context")
-const strings = require("nupp.runtime.core.corestrings")
-const guestscope = require("nupp.runtime.core.guestscope")
-const guestvalues = require("nupp.runtime.core.guestvalues")
-const storagepages = require("nupp.runtime.core.storagepages")
+import nupp.runtime.vm.arena
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.values
+import nupp.runtime.core.breakpoints
+import nupp.runtime.core.context
+import nupp.runtime.core.guestscope
+import nupp.runtime.core.guestvalues
+import nupp.runtime.core.storagepages
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.vm.snapshotcards
+import nupp.runtime.core.corestrings
 
 const WORD_BYTES: uint64 = 8ULL
 const PAIR_BYTES: uint64 = 16ULL
@@ -39,19 +38,19 @@ const IDENTITY: uint64 = 6ULL
 
 local function mark(ctx: voidptr, h: heap.Heap*, on: boolean): uint64
     @unsafe do
-        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-        local storage = native.pointer(
-            native.load64(services, native.fieldOffset<guestscope.Services>("arena"))
+        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+        local storage = intrinsics.pointer(
+            intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("arena"))
         ) as arena.Arena*
         if on then
-            cards.enableIdentity(h, storage, native.address(h as voidptr))
+            snapshotcards.enableIdentity(h, storage, intrinsics.address(h as voidptr))
         end
-        cards.trackStores(h, storage, on)
+        snapshotcards.trackStores(h, storage, on)
         if on then
             storagepages.start(h)
         end
         if not breakpoints.remark(ctx) and on then
-            cards.trackStores(h, storage, false)
+            snapshotcards.trackStores(h, storage, false)
             error("snapshot: this runtime has no stores that mark")
         end
     end
@@ -60,7 +59,7 @@ local function mark(ctx: voidptr, h: heap.Heap*, on: boolean): uint64
 end
 
 local function textOf(h: heap.Heap*, words: heap.Words*): uint64
-    local text = @unsafe strings.make(h, words.base, words.count * WORD_BYTES)
+    local text = @unsafe corestrings.make(h, words.base, words.count * WORD_BYTES)
     if text == 0ULL then
         error("snapshot: no memory for the objects written")
     end
@@ -71,18 +70,18 @@ end
 -- Marks again what the `words` words at `base` name, `objects` objects and then the
 -- ranges, and `full` as it was.
 local function giveBack(h: heap.Heap*, base: uint64, words: uint64, objects: uint64, full: boolean): nil
-    cards.restore(h, base, objects * 2ULL, full)
+    snapshotcards.restore(h, base, objects * 2ULL, full)
     @unsafe do
-        local at = native.pointer(base)
+        local at = intrinsics.pointer(base)
         local i = objects * 2ULL
         while i + RANGE_WORDS <= words do
-            local place = native.index(i * WORD_BYTES)
+            local place = intrinsics.index(i * WORD_BYTES)
             storagepages.restore(
                 h,
-                native.load64(at, place),
-                native.load64(at, place + 8),
-                native.load64(at, place + 16),
-                native.load64(at, place + 24)
+                intrinsics.load64(at, place),
+                intrinsics.load64(at, place + 8),
+                intrinsics.load64(at, place + 16),
+                intrinsics.load64(at, place + 24)
             )
             i = i + RANGE_WORDS
         end
@@ -93,7 +92,7 @@ end
 -- here if an earlier one never was. Its first word is 0 until every object is in it.
 local function take(h: heap.Heap*): uint64
     @unsafe do
-        local out = (native.pointer(cards.tracked(h)) as heap.Tracking*).taken
+        local out = (intrinsics.pointer(snapshotcards.tracked(h)) as heap.Tracking*).taken
         if out.count > 0ULL then
             local first = heap.wordAt(out, 0ULL)
             local words = out.count - 1ULL
@@ -101,14 +100,14 @@ local function take(h: heap.Heap*): uint64
                 h,
                 out.base + WORD_BYTES,
                 words,
-                native.chooseWord(first == 0ULL, words // 2ULL, first >> 1ULL),
+                intrinsics.chooseWord(first == 0ULL, words // 2ULL, first >> 1ULL),
                 first & 1ULL ~= 0ULL
             )
             out.count = 0ULL
         end
         storagepages.markExposed(h)
         heap.wordsPush(out, 0ULL)
-        local full = native.chooseWord(cards.take(h, out), 1ULL, 0ULL)
+        local full = intrinsics.chooseWord(snapshotcards.take(h, out), 1ULL, 0ULL)
         local objects = (out.count - 1ULL) // 2ULL
         heap.setWordAt(out, 0ULL, objects << 1ULL | full)
         local i: uint64 = 0ULL
@@ -125,12 +124,12 @@ end
 
 -- The bytes of text `text`, which `extra` bytes and whole objects make up.
 local function lengthOf(text: uint64, extra: uint64): uint64
-    local s = strings.header(text)
-    if s == 0ULL or strings.length(s) % PAIR_BYTES ~= extra then
+    local s = corestrings.header(text)
+    if s == 0ULL or corestrings.length(s) % PAIR_BYTES ~= extra then
         error("snapshot: not a text of written objects")
     end
 
-    return strings.length(s)
+    return corestrings.length(s)
 end
 
 -- The identity of `value`, as `take` would name it: two words of text.
@@ -140,12 +139,12 @@ local function identity(h: heap.Heap*, value: uint64): uint64
     end
     @unsafe do
         local address = value & values.PAYLOAD
-        local out = (native.pointer(cards.tracked(h)) as heap.Tracking*).taken
+        local out = (intrinsics.pointer(snapshotcards.tracked(h)) as heap.Tracking*).taken
         local kept = out.count
         heap.wordsPush(out, address)
-        heap.wordsPush(out, heap.identityOf(h, native.pointer(address) as heap.Header*))
+        heap.wordsPush(out, heap.identityOf(h, intrinsics.pointer(address) as heap.Header*))
         out.count = kept
-        local text = strings.make(h, out.base + kept * WORD_BYTES, PAIR_BYTES)
+        local text = corestrings.make(h, out.base + kept * WORD_BYTES, PAIR_BYTES)
         if text == 0ULL then
             error("snapshot: no memory for an identity")
         end
@@ -161,19 +160,19 @@ export function call(ctx: voidptr, operation: uint64, text: uint64): uint64
     elseif operation == (values.TAG_INTEGER | OFF) then
         return mark(ctx, h, false)
     end
-    if not cards.on(h) then
+    if not snapshotcards.on(h) then
         error("snapshot: stores mark nothing until marking is on")
     end
     if operation == (values.TAG_INTEGER | TAKE) then
         return take(h)
     elseif operation == (values.TAG_INTEGER | FREED) then
-        return textOf(h, @unsafe(native.pointer(cards.freed(h)) as heap.Words*))
+        return textOf(h, @unsafe(intrinsics.pointer(snapshotcards.freed(h)) as heap.Words*))
     elseif operation == (values.TAG_INTEGER | IDENTITY) then
         return identity(h, text)
     elseif operation == (values.TAG_INTEGER | RESTORE) then
         local words = lengthOf(text, WORD_BYTES) // WORD_BYTES - 1ULL
-        local at = strings.bytes(strings.header(text))
-        local first = @unsafe native.load64(native.pointer(at), 0)
+        local at = corestrings.bytes(corestrings.header(text))
+        local first = @unsafe intrinsics.load64(intrinsics.pointer(at), 0)
         if first >> 1ULL > words // 2ULL then
             error("snapshot: not a text of written objects")
         end
@@ -181,7 +180,7 @@ export function call(ctx: voidptr, operation: uint64, text: uint64): uint64
 
         return values.NIL
     elseif operation == (values.TAG_INTEGER | ACCEPT) then
-        cards.forgetFreed(h, lengthOf(text, 0ULL) // WORD_BYTES)
+        snapshotcards.forgetFreed(h, lengthOf(text, 0ULL) // WORD_BYTES)
 
         return values.NIL
     end

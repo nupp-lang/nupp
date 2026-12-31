@@ -9,47 +9,46 @@ the type native code expects, and turns what was raised into an error.
 The library has a pack as a table with its count at 0. Such a table is made here for each
 pack a call takes, and taken apart for each it gives.
 ]]
-
-const native = require("nupp.runtime.vm.intrinsics")
-const values = require("nupp.runtime.vm.values")
-const basics = require("nupp.runtime.core.guestbasics")
-const nativeclaims = require("nupp.runtime.core.claims")
-const bitlibrary = require("nupp.runtime.core.bitlibrary")
-const context = require("nupp.runtime.core.context")
-const corestorage = require("nupp.runtime.core.corestorage")
-const coreuserdata = require("nupp.runtime.core.coreuserdata")
-const wide = require("nupp.runtime.core.coreintegers")
-const tables = require("nupp.runtime.core.coretables")
-const dynamicvalues = require("nupp.runtime.core.dynamic")
-const binary = require("nupp.runtime.core.dynamic.binary")
-const call_ = require("nupp.runtime.core.dynamic.call")
-const lookup = require("nupp.runtime.core.dynamic.lookup")
-const failure = require("nupp.runtime.core.failure")
-const guestarith = require("nupp.runtime.core.guestarith")
-const guestio = require("nupp.runtime.core.guestio")
-const guestlib = require("nupp.runtime.core.guestlib")
-const guestmeta = require("nupp.runtime.core.guestmeta")
-const numbers = require("nupp.runtime.core.guestnumbers")
-const guestscope = require("nupp.runtime.core.guestscope")
-const guestsetops = require("nupp.runtime.core.guestsetops")
-const gueststorage = require("nupp.runtime.core.gueststorage")
-const texts = require("nupp.runtime.core.guesttexts")
-const guestvalues = require("nupp.runtime.core.guestvalues")
-const librarycalls = require("nupp.runtime.core.librarycalls")
-const librarylayouts = require("nupp.runtime.core.librarylayouts")
-const librarytexts = require("nupp.runtime.core.librarytexts")
-const codes = require("nupp.runtime.core.nativecodes")
-const nativeabsent = require("nupp.runtime.core.nativeabsent")
-const nativefields = require("nupp.runtime.core.nativefields")
-const nativestate = require("nupp.runtime.core.nativestate")
-const nativethreads = require("nupp.runtime.core.nativethreads")
-const ownershipcheck = require("nupp.runtime.core.ownershipcheck")
-const packs = require("nupp.runtime.core.packs")
-const storagelibrary = require("nupp.runtime.core.storagelibrary")
-const loadlibrary = require("nupp.runtime.core.loadlibrary")
-const tablelibrary = require("nupp.runtime.core.tablelibrary")
-const wordlibrary = require("nupp.runtime.core.wordlibrary")
-const setoperations = require("nupp.runtime.setoperations")
+import nupp.runtime.vm.values
+import nupp.runtime.core.bitlibrary
+import nupp.runtime.core.context
+import nupp.runtime.core.corestorage
+import nupp.runtime.core.coreuserdata
+import nupp.runtime.core.dynamic.binary
+import nupp.runtime.core.dynamic.lookup
+import nupp.runtime.core.failure
+import nupp.runtime.core.guestarith
+import nupp.runtime.core.guestio
+import nupp.runtime.core.guestlib
+import nupp.runtime.core.guestmeta
+import nupp.runtime.core.guestscope
+import nupp.runtime.core.guestsetops
+import nupp.runtime.core.gueststorage
+import nupp.runtime.core.guestvalues
+import nupp.runtime.core.librarycalls
+import nupp.runtime.core.librarylayouts
+import nupp.runtime.core.librarytexts
+import nupp.runtime.core.nativeabsent
+import nupp.runtime.core.nativefields
+import nupp.runtime.core.nativestate
+import nupp.runtime.core.nativethreads
+import nupp.runtime.core.ownershipcheck
+import nupp.runtime.core.packs
+import nupp.runtime.core.storagelibrary
+import nupp.runtime.core.loadlibrary
+import nupp.runtime.core.tablelibrary
+import nupp.runtime.core.wordlibrary
+import nupp.runtime.setoperations
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.guestbasics
+import nupp.runtime.core.claims
+import nupp.runtime.core.coreintegers
+import nupp.runtime.core.coretables
+import nupp.runtime.core.dynamic
+import nupp.runtime.core.dynamic.call
+import nupp.runtime.core.guestnumbers
+import nupp.runtime.core.guesttexts
+import nupp.runtime.core.nativecodes
 
 const GIVES_MASK: uint64 = 15ULL
 
@@ -70,24 +69,28 @@ local function argument(ctx: voidptr, count: uint64, index: uint64): uint64
     if index >= count then
         return values.NIL
     end
-    local value = native.load64(ctx, nativestate.resultAt(index))
+    local value = intrinsics.load64(ctx, nativestate.resultAt(index))
     if packs.isPack(ctx, value) then
         return packs.tabled(ctx, value & values.PAYLOAD)
     end
 
-    return dynamicvalues.plain(value)
+    return dynamic.plain(value)
 end
 
 -- What `collectgarbage` answers where nothing is collected: the kilobytes in use for
 -- "count", and 0 for the rest.
 local function memory(ctx: voidptr, option: uint64): uint64
-    if guestarith.equal(option, texts.textvalue(ctx, librarytexts.TEXT_COUNT)) ~= 1ULL then
+    if guestarith.equal(option, guesttexts.textvalue(ctx, librarytexts.TEXT_COUNT)) ~= 1ULL then
         return values.TAG_INTEGER
     end
     local bytes = @unsafe guestvalues.guestheap(ctx).liveBytes
 
     return guestvalues.floatvalue(
-        native.bits(native.fromBits(wide.toFloatBits(bytes)) / native.fromBits(wide.toFloatBits(KILOBYTE)))
+        intrinsics.bits(
+            intrinsics.fromBits(
+                coreintegers.toFloatBits(bytes)
+            ) / intrinsics.fromBits(coreintegers.toFloatBits(KILOBYTE))
+        )
     )
 end
 
@@ -140,7 +143,7 @@ end
 
 -- Whether `value` is the integer `number`.
 local function isNumber(value: uint64, number: uint64): boolean
-    return wide.isInteger(value) and wide.bitsOf(value) == number
+    return coreintegers.isInteger(value) and coreintegers.bitsOf(value) == number
 end
 
 -- The calls that answer a value of the runtime's own modules.
@@ -157,7 +160,7 @@ local function answer(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uin
         if a == values.NIL or a == values.FALSE then
             local message = b
             if count < 2ULL then
-                message = texts.textvalue(ctx, librarytexts.TEXT_ASSERTION)
+                message = guesttexts.textvalue(ctx, librarytexts.TEXT_ASSERTION)
             end
             guestscope.raiseLibrary(ctx, message)
             error("library error")
@@ -170,14 +173,14 @@ local function answer(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uin
             guestscope.raise(ctx, a, guestlib.errorLevel(b))
         end
         error("library error")
-    elseif id == codes.MATH_FLOOR then
-        return numbers.mathFloor(ctx, a)
+    elseif id == nativecodes.MATH_FLOOR then
+        return guestnumbers.mathFloor(ctx, a)
     elseif id == librarycalls.CLEANUP_SET then
-        return basics.cleanupset(ctx, a, b)
+        return guestbasics.cleanupset(ctx, a, b)
     elseif id == librarycalls.CLEANUP_GET then
-        return basics.cleanupget(ctx, a)
+        return guestbasics.cleanupget(ctx, a)
     elseif id == librarycalls.PROTECTED_COUNT then
-        return basics.protectedcount(ctx, a, b)
+        return guestbasics.protectedcount(ctx, a, b)
     elseif id == librarycalls.USERDATA_NEW then
         if guestmeta.tableof(a) == 0ULL then
             error("hostcalls.userdata: a metatable was expected")
@@ -218,26 +221,26 @@ local function answer(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uin
         return guestio.arguments(ctx)
     elseif id == librarycalls.STRING_METATABLE then
         local kept = guestmeta.stringmeta(ctx, a)
-        nativeclaims.claimAny(ctx, a)
+        claims.claimAny(ctx, a)
         lookup.setStrings(ctx, a)
 
         return kept
     elseif id >= librarycalls.WIDTHS_FIRST and id <= librarycalls.WIDTHS_LAST then
-        return numbers.widthcall(ctx, id, a)
+        return guestnumbers.widthcall(ctx, id, a)
     elseif id >= librarycalls.SCALAR_FIRST and id <= librarycalls.SCALAR_LAST
         or id >= wordlibrary.WORDS_FIRST and id <= wordlibrary.WORDS_LAST
     then
-        return numbers.scalarcall(ctx, id, a, b)
+        return guestnumbers.scalarcall(ctx, id, a, b)
     elseif id == librarycalls.SAR or id >= bitlibrary.BITS_FIRST and id <= bitlibrary.BITS_LAST then
-        return numbers.bitcall(ctx, id, a, b)
+        return guestnumbers.bitcall(ctx, id, a, b)
     elseif id == librarycalls.FOR_LIMIT then
-        return numbers.forlimit(ctx, a)
+        return guestnumbers.forlimit(ctx, a)
     elseif id == librarycalls.TONUMBER_BASE then
-        return numbers.tonumberbase(ctx, a, b)
+        return guestnumbers.tonumberbase(ctx, a, b)
     elseif id == librarycalls.NEXT or id == librarycalls.NEXT_ALL then
         guestscope.nameLibrary(ctx, librarytexts.NAME_NEXT)
 
-        return basics.rawnext(ctx, a, b, id == librarycalls.NEXT_ALL)
+        return guestbasics.rawnext(ctx, a, b, id == librarycalls.NEXT_ALL)
     elseif id == tablelibrary.TABLE_CONTAINS then
         if guestmeta.rawGet(ctx, a, b) == values.TRUE then
             return values.TRUE
@@ -252,7 +255,7 @@ local function answer(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uin
             return values.TAG_INTEGER
         end
 
-        return values.TAG_INTEGER | tables.packedkind(packedTable)
+        return values.TAG_INTEGER | coretables.packedkind(packedTable)
     end
     if nativeabsent.has(id, a) then
         return nativeabsent.call(ctx, id, a, b, c, d)
@@ -272,8 +275,8 @@ local function shows(ctx: voidptr, a: uint64): boolean
     if route == values.TRUE then
         return false
     elseif route ~= values.NIL then
-        nativeclaims.claimAny(ctx, a)
-        call_.text(ctx, route, 3ULL, values.TAG_INTEGER | setoperations.DISPLAY, a, values.NIL)
+        claims.claimAny(ctx, a)
+        call.text(ctx, route, 3ULL, values.TAG_INTEGER | setoperations.DISPLAY, a, values.NIL)
 
         return true
     end
@@ -281,9 +284,9 @@ local function shows(ctx: voidptr, a: uint64): boolean
     if callee == 0ULL then
         return false
     end
-    nativeclaims.claimAny(ctx, a)
-    nativeclaims.claimAny(ctx, a)
-    call_.text(ctx, callee, 2ULL, a, a, values.NIL)
+    claims.claimAny(ctx, a)
+    claims.claimAny(ctx, a)
+    call.text(ctx, callee, 2ULL, a, a, values.NIL)
 
     return true
 end
@@ -296,7 +299,7 @@ local function methodical(ctx: voidptr, id: uint64, count: uint64): boolean
     elseif id ~= tablelibrary.SET_BITWISE then
         return false
     end
-    local operation = wide.bitsOf(argument(ctx, count, 0ULL))
+    local operation = coreintegers.bitsOf(argument(ctx, count, 0ULL))
     local b, c = argument(ctx, count, 1ULL), argument(ctx, count, 2ULL)
     if operation == setoperations.UNION then
         binary.bor(ctx, b, c)
@@ -318,21 +321,21 @@ local function handCaptures(ctx: voidptr, state: uint64): nil
     local captures = guestvalues.loadat(from, librarylayouts.GSUB_CAPTURES)
     local pack = values.TAG_OBJ | packs.untabled(ctx, captures)
     guestvalues.storeat(guestvalues.guestheap(ctx), from, librarylayouts.GSUB_CAPTURES, pack)
-    nativeclaims.releaseAny(ctx, pack)
+    claims.releaseAny(ctx, pack)
 end
 
 -- Puts the arguments that the table `from` has, with their count at 0, where a call has
 -- them, and gives the count.
 local function spread(ctx: voidptr, from: uint64): uint64
     local held = from & values.PAYLOAD
-    local count = wide.bitsOf(tables.get(held, values.TAG_INTEGER))
+    local count = coreintegers.bitsOf(coretables.get(held, values.TAG_INTEGER))
     if count > ARGUMENTS then
         error("native code: a call of the library with too many arguments")
     end
     local index: uint64 = 0ULL
     while index < count do
-        local value = tables.get(held, values.TAG_INTEGER | (index + 1ULL))
-        native.store64(ctx, nativestate.resultAt(index), value)
+        local value = coretables.get(held, values.TAG_INTEGER | (index + 1ULL))
+        intrinsics.store64(ctx, nativestate.resultAt(index), value)
         index = index + 1ULL
     end
 
@@ -343,9 +346,9 @@ end
 local function entered(ctx: voidptr, id: uint64, counted: uint64): uint64
     @unsafe do
         local count = counted & 0xffffffffULL
-        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-        native.store64(services, native.fieldOffset<guestscope.Services>("libraryCount"), count)
-        native.store64(services, native.fieldOffset<guestscope.Services>("libraryMethod"), counted >> 32ULL)
+        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("libraryCount"), count)
+        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("libraryMethod"), counted >> 32ULL)
         if count > ARGUMENTS then
             error("native code: a call of the library with too many arguments")
         end
@@ -362,13 +365,13 @@ local function entered(ctx: voidptr, id: uint64, counted: uint64): uint64
 
             return 0ULL
         end
-        nativeclaims.startCall(ctx)
+        claims.startCall(ctx)
         nativestate.of(ctx).opened = nativestate.of(ctx).opened | 1ULL
         local a, b = argument(ctx, count, 0ULL), argument(ctx, count, 1ULL)
         local c, d = argument(ctx, count, 2ULL), argument(ctx, count, 3ULL)
         -- An object claims what it holds, but the bytes of storage don't.
         if id == storagelibrary.STORAGE_STORE_POINTER then
-            nativeclaims.claimAny(ctx, b)
+            claims.claimAny(ctx, b)
         end
 
         local given = answer(ctx, id, count, a, b, c, d)
@@ -390,8 +393,8 @@ end
 export function enter(ctx: voidptr, id: uint64, counted: uint64): uint64
     if id == librarycalls.FOREIGN_CALL then
         local called = argument(ctx, counted & 0xffffffffULL, 0ULL)
-        if wide.isInteger(called) and wide.bitsOf(called) ~= id then
-            return entered(ctx, wide.bitsOf(called), spread(ctx, argument(ctx, counted & 0xffffffffULL, 1ULL)))
+        if coreintegers.isInteger(called) and coreintegers.bitsOf(called) ~= id then
+            return entered(ctx, coreintegers.bitsOf(called), spread(ctx, argument(ctx, counted & 0xffffffffULL, 1ULL)))
         end
     end
 
@@ -403,11 +406,11 @@ local function ended(ctx: voidptr, value: uint64, raised: boolean, how: uint64):
     local refused = ownershipcheck.refused(ctx)
     local status = nativestate.statusOf(ctx)
     if raised or status ~= 0ULL then
-        return failure.ended(ctx, status, raised, how >> codes.GIVES_BITS)
+        return failure.ended(ctx, status, raised, how >> nativecodes.GIVES_BITS)
     end
     if refused then
         local said = failure.access(ctx, failure.OWNER_CYCLE, values.NIL, values.NIL)
-        return failure.ended(ctx, said, false, how >> codes.GIVES_BITS)
+        return failure.ended(ctx, said, false, how >> nativecodes.GIVES_BITS)
     end
     if @unsafe nativestate.of(ctx).settled == 1ULL then
         return 0ULL
@@ -416,24 +419,24 @@ local function ended(ctx: voidptr, value: uint64, raised: boolean, how: uint64):
     local result = value
     if packs.isPack(ctx, value) then
         result = value & values.PAYLOAD
-        if gives == codes.GIVES_ANY then
+        if gives == nativecodes.GIVES_ANY then
             result = nativestate.taken(ctx, packs.tabled(ctx, result))
         end
-    elseif gives == codes.GIVES_PACK then
+    elseif gives == nativecodes.GIVES_PACK then
         result = packs.untabled(ctx, value)
-    elseif gives == codes.GIVES_STRING then
+    elseif gives == nativecodes.GIVES_STRING then
         result = nativestate.taken(ctx, value) & values.PAYLOAD
-    elseif gives == codes.GIVES_BOOLEAN then
+    elseif gives == nativecodes.GIVES_BOOLEAN then
         result = 0ULL
         if value == values.TRUE then
             result = 1ULL
         end
-    elseif gives == codes.GIVES_FLOAT then
+    elseif gives == nativecodes.GIVES_FLOAT then
         result = guestvalues.floatof(value)
     else
         result = nativestate.taken(ctx, value)
     end
-    native.store64(ctx, nativestate.resultAt(0ULL), result)
+    intrinsics.store64(ctx, nativestate.resultAt(0ULL), result)
 
     return 0ULL
 end
@@ -449,7 +452,7 @@ export function settle(ctx: voidptr, value: uint64, how: uint64): uint64
     @unsafe nativestate.of(ctx).opened = opened >> 1ULL
     local status = ended(ctx, value, raised, how)
     if opened & 1ULL ~= 0ULL then
-        nativeclaims.endCall(ctx)
+        claims.endCall(ctx)
     end
 
     return status

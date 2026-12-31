@@ -4,47 +4,47 @@
 -- guesttables, guestnumbers) or the basic library's calls here: print,
 -- select, the vararg packs, getenv and pairs' step. Unsupported forms raise
 -- rather than answer something Lua would not.
-const native = require("nupp.runtime.vm.intrinsics")
-const values = require("nupp.runtime.vm.values")
-const strings = require("nupp.runtime.core.corestrings")
-const tables = require("nupp.runtime.core.coretables")
-const guestscope = require("nupp.runtime.core.guestscope")
-const texts = require("nupp.runtime.core.guesttexts")
-const ints = require("nupp.runtime.core.coreintegers")
-const librarycalls = require("nupp.runtime.core.librarycalls")
-const exactintegerlibrary = require("nupp.runtime.core.exactintegerlibrary")
-const tablelibrary = require("nupp.runtime.core.tablelibrary")
-const stringfills = require("nupp.runtime.core.stringfills")
-const loadlibrary = require("nupp.runtime.core.loadlibrary")
-const debuglibrary = require("nupp.runtime.core.debuglibrary")
-const snapshotlibrary = require("nupp.runtime.core.snapshotlibrary")
-const threads = require("nupp.runtime.core.threads")
-const datasnapshot = require("nupp.runtime.core.datasnapshot")
-const guestsnapshotencode = require("nupp.runtime.core.guestsnapshotencode")
-const guestsnapshotrecord = require("nupp.runtime.core.guestsnapshotrecord")
-const guestsnapshotwrites = require("nupp.runtime.core.guestsnapshotwrites")
-const context = require("nupp.runtime.core.context")
-const librarylayouts = require("nupp.runtime.core.librarylayouts")
-const librarytexts = require("nupp.runtime.core.librarytexts")
-const heap = require("nupp.runtime.vm.heap")
-const guestvalues = require("nupp.runtime.core.guestvalues")
-const gueststrings = require("nupp.runtime.core.gueststrings")
-const guesttables = require("nupp.runtime.core.guesttables")
-const keyindex = require("nupp.runtime.core.keyindex")
-const framedtables = require("nupp.runtime.core.framedtables")
-const guestnumbers = require("nupp.runtime.core.guestnumbers")
-const guesterrors = require("nupp.runtime.core.guesterrors")
-const guestlanding = require("nupp.runtime.core.guestlanding")
-const guestmeta = require("nupp.runtime.core.guestmeta")
-const guestsnapshot = require("nupp.runtime.core.guestsnapshot")
-const guestsnapshotstorage = require("nupp.runtime.core.guestsnapshotstorage")
-const guestbuffer = require("nupp.runtime.core.guestbuffer")
-const loader = require("nupp.runtime.core.guestloader")
-const guestdebug = require("nupp.runtime.core.guestdebug")
-const guestops = require("nupp.runtime.core.guestops")
-const guestforeign = require("nupp.runtime.core.guestforeign")
-const files = require("nupp.runtime.core.hostfiles")
-const process = require("nupp.runtime.core.hostprocess")
+import nupp.runtime.vm.values
+import nupp.runtime.core.guestscope
+import nupp.runtime.core.librarycalls
+import nupp.runtime.core.exactintegerlibrary
+import nupp.runtime.core.tablelibrary
+import nupp.runtime.core.stringfills
+import nupp.runtime.core.loadlibrary
+import nupp.runtime.core.debuglibrary
+import nupp.runtime.core.snapshotlibrary
+import nupp.runtime.core.threads
+import nupp.runtime.core.datasnapshot
+import nupp.runtime.core.guestsnapshotencode
+import nupp.runtime.core.guestsnapshotrecord
+import nupp.runtime.core.guestsnapshotwrites
+import nupp.runtime.core.context
+import nupp.runtime.core.librarylayouts
+import nupp.runtime.core.librarytexts
+import nupp.runtime.vm.heap
+import nupp.runtime.core.guestvalues
+import nupp.runtime.core.gueststrings
+import nupp.runtime.core.guesttables
+import nupp.runtime.core.keyindex
+import nupp.runtime.core.framedtables
+import nupp.runtime.core.guestnumbers
+import nupp.runtime.core.guesterrors
+import nupp.runtime.core.guestlanding
+import nupp.runtime.core.guestmeta
+import nupp.runtime.core.guestsnapshot
+import nupp.runtime.core.guestsnapshotstorage
+import nupp.runtime.core.guestbuffer
+import nupp.runtime.core.guestdebug
+import nupp.runtime.core.guestops
+import nupp.runtime.core.guestforeign
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.corestrings
+import nupp.runtime.core.coretables
+import nupp.runtime.core.guesttexts
+import nupp.runtime.core.coreintegers
+import nupp.runtime.core.guestloader
+import nupp.runtime.core.hostfiles
+import nupp.runtime.core.hostprocess
 
 -- One step of `for k, v in pairs(t)` over a state table {t, key, k, v}:
 -- advances key and stores the pair at 3 and 4. Answers true or false.
@@ -52,29 +52,29 @@ local function nextStep(ctx: voidptr, stateValue: uint64): uint64
     @unsafe do
         local h = guestvalues.guestheap(ctx)
         local state = stateValue & values.PAYLOAD
-        local subject = tables.get(state, values.TAG_INTEGER | librarylayouts.PAIRS_TABLE)
+        local subject = coretables.get(state, values.TAG_INTEGER | librarylayouts.PAIRS_TABLE)
         if subject & values.TAG_MASK ~= values.TAG_OBJ then
             error("bad argument #1 to 'for iterator' (table expected)")
         end
         local t = subject & values.PAYLOAD
-        local after = tables.get(state, values.TAG_INTEGER | librarylayouts.PAIRS_AFTER)
-        local key = tables.nextKey(t, after)
-        if key == tables.ABSENT then
-            texts.libraryError(ctx, librarytexts.TEXT_NEXT_KEY)
+        local after = coretables.get(state, values.TAG_INTEGER | librarylayouts.PAIRS_AFTER)
+        local key = coretables.nextKey(t, after)
+        if key == coretables.ABSENT then
+            guesttexts.libraryError(ctx, librarytexts.TEXT_NEXT_KEY)
         end
         if key == values.NIL then
             return values.FALSE
         end
-        tables.set(h, state, values.TAG_INTEGER | librarylayouts.PAIRS_AFTER, key)
-        tables.set(h, state, values.TAG_INTEGER | librarylayouts.PAIRS_KEY, key)
-        tables.set(h, state, values.TAG_INTEGER | librarylayouts.PAIRS_VALUE, tables.get(t, key))
+        coretables.set(h, state, values.TAG_INTEGER | librarylayouts.PAIRS_AFTER, key)
+        coretables.set(h, state, values.TAG_INTEGER | librarylayouts.PAIRS_KEY, key)
+        coretables.set(h, state, values.TAG_INTEGER | librarylayouts.PAIRS_VALUE, coretables.get(t, key))
         return values.TRUE
     end
 end
 
 -- The size a library call's argument asks for, when it is one: 0 for no integer.
 local function sizeAsked(value: uint64): uint64
-    return native.chooseWord(value & values.TAG_MASK == values.TAG_INTEGER, value & values.PAYLOAD, 0ULL)
+    return intrinsics.chooseWord(value & values.TAG_MASK == values.TAG_INTEGER, value & values.PAYLOAD, 0ULL)
 end
 
 -- The key after `key` in a loop over pairs(`subject`), nil past the last.
@@ -82,9 +82,9 @@ local function nextPair(ctx: voidptr, subject: uint64, key: uint64): uint64
     if guestvalues.objkind(subject) ~= heap.KIND_TABLE then
         error("bad argument #1 to 'for iterator' (table expected)")
     end
-    local following = tables.nextKey(subject & values.PAYLOAD, key)
-    if following == tables.ABSENT then
-        texts.libraryError(ctx, librarytexts.TEXT_NEXT_KEY)
+    local following = coretables.nextKey(subject & values.PAYLOAD, key)
+    if following == coretables.ABSENT then
+        guesttexts.libraryError(ctx, librarytexts.TEXT_NEXT_KEY)
     end
 
     return following
@@ -94,49 +94,49 @@ end
 -- value is copied into a builder sized by a first call, then once more if it
 -- did not fit.
 local function getenv(ctx: voidptr, name: uint64): uint64
-    local state = strings.Builder(0ULL, 0ULL)
-    local s = strings.header(name)
+    local state = corestrings.Builder(0ULL, 0ULL)
+    local s = corestrings.header(name)
     if s == 0ULL then
-        texts.argumentError(ctx, 1ULL, librarytexts.TEXT_STRING, 0ULL, name)
+        guesttexts.argumentError(ctx, 1ULL, librarytexts.TEXT_STRING, 0ULL, name)
     end
     @unsafe do
         local h = guestvalues.guestheap(ctx)
-        local builderLifetime = strings.open(h, state as strings.Builder*)
-        local builder = state as strings.Builder*
-        if strings.reserve(h, builder, 256ULL) ~= 0ULL then
+        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
+        if corestrings.reserve(h, builder, 256ULL) ~= 0ULL then
             error("not enough memory")
         end
-        local length = process.environment(
-            native.pointer(strings.bytes(s)),
-            strings.length(s),
-            native.pointer(strings.descriptor(builderLifetime).base),
-            strings.descriptor(builderLifetime).cap
+        local length = hostprocess.environment(
+            intrinsics.pointer(corestrings.bytes(s)),
+            corestrings.length(s),
+            intrinsics.pointer(corestrings.descriptor(builderLifetime).base),
+            corestrings.descriptor(builderLifetime).cap
         )
         if length < 0 then
-            strings.release(builder)
+            corestrings.release(builder)
             return values.NIL
         end
-        if native.word(length) > strings.descriptor(builderLifetime).cap then
-            if strings.reserve(h, builder, native.word(length)) ~= 0ULL then
-                strings.release(builder)
+        if intrinsics.word(length) > corestrings.descriptor(builderLifetime).cap then
+            if corestrings.reserve(h, builder, intrinsics.word(length)) ~= 0ULL then
+                corestrings.release(builder)
                 error("not enough memory")
             end
-            length = process.environment(
-                native.pointer(strings.bytes(s)),
-                strings.length(s),
-                native.pointer(strings.descriptor(builderLifetime).base),
-                strings.descriptor(builderLifetime).cap
+            length = hostprocess.environment(
+                intrinsics.pointer(corestrings.bytes(s)),
+                corestrings.length(s),
+                intrinsics.pointer(corestrings.descriptor(builderLifetime).base),
+                corestrings.descriptor(builderLifetime).cap
             )
-            if length < 0 or native.word(length) > strings.descriptor(builderLifetime).cap then
-                strings.release(builder)
+            if length < 0 or intrinsics.word(length) > corestrings.descriptor(builderLifetime).cap then
+                corestrings.release(builder)
                 error("os.getenv: the environment changed while it was read")
             end
         end
-        if strings.commit(builder, native.word(length)) ~= 0ULL then
-            strings.release(builder)
+        if corestrings.commit(builder, intrinsics.word(length)) ~= 0ULL then
+            corestrings.release(builder)
             error("not enough memory")
         end
-        return values.TAG_OBJ | strings.finish(h, builder)
+        return values.TAG_OBJ | corestrings.finish(h, builder)
     end
 end
 
@@ -150,34 +150,34 @@ end
 -- print(...) over a pack {[0] = n, ...}: each value's text, separated by
 -- tabs, and a newline, written to the host's output at once.
 local function printValues(ctx: voidptr, packValue: uint64): uint64
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = guestvalues.guestheap(ctx)
         local pack = packValue & values.PAYLOAD
-        local n = native.word(guestvalues.intvalue(tables.get(pack, values.TAG_INTEGER)))
-        local builderLifetime = strings.open(h, state as strings.Builder*)
-        local builder = state as strings.Builder*
+        local n = intrinsics.word(guestvalues.intvalue(coretables.get(pack, values.TAG_INTEGER)))
+        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
         local refused: uint64 = 0ULL
         local i: uint64 = 1ULL
         while i <= n do
             if i > 1ULL then
-                refused = refused | strings.appendWord(h, builder, 9ULL, 1ULL)
+                refused = refused | corestrings.appendWord(h, builder, 9ULL, 1ULL)
             end
-            refused = refused | guestvalues.appendtext(h, builder, tables.get(pack, values.TAG_INTEGER | i))
+            refused = refused | guestvalues.appendtext(h, builder, coretables.get(pack, values.TAG_INTEGER | i))
             i = i + 1ULL
         end
-        refused = refused | strings.appendWord(h, builder, 10ULL, 1ULL)
+        refused = refused | corestrings.appendWord(h, builder, 10ULL, 1ULL)
         if refused ~= 0ULL then
-            strings.release(builder)
+            corestrings.release(builder)
             error("not enough memory")
         end
-        local written = files.writeOutput(
-            native.pointer(strings.descriptor(builderLifetime).base),
-            strings.descriptor(builderLifetime).len
+        local written = hostfiles.writeOutput(
+            intrinsics.pointer(corestrings.descriptor(builderLifetime).base),
+            corestrings.descriptor(builderLifetime).len
         )
-        local length = strings.descriptor(builderLifetime).len
-        strings.release(builder)
-        if written < 0 or native.word(written) ~= length then
+        local length = corestrings.descriptor(builderLifetime).len
+        corestrings.release(builder)
+        if written < 0 or intrinsics.word(written) ~= length then
             error("cannot write output")
         end
         return values.NIL
@@ -189,20 +189,20 @@ end
 local function select(ctx: voidptr, packValue: uint64, index: uint64): uint64
     @unsafe do
         local pack = packValue & values.PAYLOAD
-        local n = native.index(ints.bitsOf(tables.get(pack, values.TAG_INTEGER)))
+        local n = intrinsics.index(coreintegers.bitsOf(coretables.get(pack, values.TAG_INTEGER)))
         local i = guestvalues.intarg(ctx, index, 0, 1ULL)
         if i < 0 then
             i = n + i + 1
             if i < 1 then
-                texts.argumentError(ctx, 1ULL, 0ULL, librarytexts.TEXT_INDEX_RANGE, index)
+                guesttexts.argumentError(ctx, 1ULL, 0ULL, librarytexts.TEXT_INDEX_RANGE, index)
             end
         elseif i == 0 then
-            texts.argumentError(ctx, 1ULL, 0ULL, librarytexts.TEXT_INDEX_RANGE, index)
+            guesttexts.argumentError(ctx, 1ULL, 0ULL, librarytexts.TEXT_INDEX_RANGE, index)
         end
         if i > n then
             return values.NIL
         end
-        return tables.get(pack, values.TAG_INTEGER | native.word(i))
+        return coretables.get(pack, values.TAG_INTEGER | intrinsics.word(i))
     end
 end
 
@@ -216,35 +216,35 @@ local function selectAll(ctx: voidptr, packValue: uint64, index: uint64): uint64
     @unsafe do
         local h = guestvalues.guestheap(ctx)
         local pack = packValue & values.PAYLOAD
-        local n = native.index(ints.bitsOf(tables.get(pack, values.TAG_INTEGER)))
+        local n = intrinsics.index(coreintegers.bitsOf(coretables.get(pack, values.TAG_INTEGER)))
         local result = guestscope.newTable(ctx)
         guestscope.hold(ctx, values.TAG_OBJ | result)
-        local s = strings.header(index)
+        local s = corestrings.header(index)
         if s ~= 0ULL
-            and strings.length(s) == 1ULL
-            and native.word(native.load8(native.pointer(strings.bytes(s)), 0)) == COUNT_INDEX_BYTE
+            and corestrings.length(s) == 1ULL
+            and intrinsics.word(intrinsics.load8(intrinsics.pointer(corestrings.bytes(s)), 0)) == COUNT_INDEX_BYTE
         then
-            if tables.set(h, result, values.TAG_INTEGER, values.TAG_INTEGER | 1ULL) == tables.NO_MEMORY
-                or tables.set(
+            if coretables.set(h, result, values.TAG_INTEGER, values.TAG_INTEGER | 1ULL) == coretables.NO_MEMORY
+                or coretables.set(
                     h,
                     result,
                     values.TAG_INTEGER | 1ULL,
-                    values.TAG_INTEGER | native.word(n)
-                ) == tables.NO_MEMORY
+                    values.TAG_INTEGER | intrinsics.word(n)
+                ) == coretables.NO_MEMORY
             then
                 error("not enough memory")
             end
-            tables.drain(h)
+            coretables.drain(h)
             return values.TAG_OBJ | result
         end
         local i = guestvalues.intarg(ctx, index, 0, 1ULL)
         if i < 0 then
             i = n + i + 1
             if i < 1 then
-                texts.argumentError(ctx, 1ULL, 0ULL, librarytexts.TEXT_INDEX_RANGE, index)
+                guesttexts.argumentError(ctx, 1ULL, 0ULL, librarytexts.TEXT_INDEX_RANGE, index)
             end
         elseif i == 0 then
-            texts.argumentError(ctx, 1ULL, 0ULL, librarytexts.TEXT_INDEX_RANGE, index)
+            guesttexts.argumentError(ctx, 1ULL, 0ULL, librarytexts.TEXT_INDEX_RANGE, index)
         end
         local count: int64 = 0
         if i <= n then
@@ -252,59 +252,64 @@ local function selectAll(ctx: voidptr, packValue: uint64, index: uint64): uint64
         end
         local k: int64 = 1
         while k <= count do
-            if tables.set(
+            if coretables.set(
                 h,
                 result,
-                values.TAG_INTEGER | native.word(k),
-                tables.get(pack, values.TAG_INTEGER | native.word(i + k - 1))
-            ) == tables.NO_MEMORY then
+                values.TAG_INTEGER | intrinsics.word(k),
+                coretables.get(pack, values.TAG_INTEGER | intrinsics.word(i + k - 1))
+            ) == coretables.NO_MEMORY then
                 error("not enough memory")
             end
             k = k + 1
         end
-        if tables.set(h, result, values.TAG_INTEGER, values.TAG_INTEGER | native.word(count)) == tables.NO_MEMORY then
+        if coretables.set(
+            h,
+            result,
+            values.TAG_INTEGER,
+            values.TAG_INTEGER | intrinsics.word(count)
+        ) == coretables.NO_MEMORY then
             error("not enough memory")
         end
-        tables.drain(h)
+        coretables.drain(h)
         return values.TAG_OBJ | result
     end
 end
 
 -- {...}: a fresh table holding a variadic pack's values at 1..n.
 local function packCopy(ctx: voidptr, packValue: uint64, named: boolean): uint64
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = guestvalues.guestheap(ctx)
         local pack = packValue & values.PAYLOAD
-        local n = ints.bitsOf(tables.get(pack, values.TAG_INTEGER))
+        local n = coreintegers.bitsOf(coretables.get(pack, values.TAG_INTEGER))
         local t = guestscope.newTable(ctx)
         -- Held while its key strings are made.
         guestscope.hold(ctx, values.TAG_OBJ | t)
         local i: uint64 = 1ULL
         while i <= n do
-            if tables.set(
+            if coretables.set(
                 h,
                 t,
                 values.TAG_INTEGER | i,
-                tables.get(pack, values.TAG_INTEGER | i)
-            ) == tables.NO_MEMORY then
+                coretables.get(pack, values.TAG_INTEGER | i)
+            ) == coretables.NO_MEMORY then
                 error("not enough memory")
             end
             i = i + 1ULL
         end
         -- A named vararg carries its count as `n`, as table.pack does.
         if named then
-            local builderLifetime = strings.open(h, state as strings.Builder*)
-            local builder = state as strings.Builder*
-            if strings.appendWord(h, builder, 0x6eULL, 1ULL) ~= 0ULL then
-                strings.release(builder)
+            local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
+            local builder = state as corestrings.Builder*
+            if corestrings.appendWord(h, builder, 0x6eULL, 1ULL) ~= 0ULL then
+                corestrings.release(builder)
                 error("not enough memory")
             end
-            local key = values.TAG_OBJ | strings.finish(h, builder)
-            if tables.set(h, t, key, values.TAG_INTEGER | n) == tables.NO_MEMORY then
+            local key = values.TAG_OBJ | corestrings.finish(h, builder)
+            if coretables.set(h, t, key, values.TAG_INTEGER | n) == coretables.NO_MEMORY then
                 error("not enough memory")
             end
-            tables.drain(h)
+            coretables.drain(h)
         end
         return values.TAG_OBJ | t
     end
@@ -314,16 +319,16 @@ end
 -- 0 for none or a negative one; anything else is the default, 1.
 export function errorLevel(value: uint64): uint64
     local level: int64 = 1
-    if ints.isInteger(value) then
-        level = native.index(ints.bitsOf(value))
-    elseif value & values.QNAN ~= values.QNAN and ints.integralFloat(value) then
-        level = native.index(ints.floatToBits(value))
+    if coreintegers.isInteger(value) then
+        level = intrinsics.index(coreintegers.bitsOf(value))
+    elseif value & values.QNAN ~= values.QNAN and coreintegers.integralFloat(value) then
+        level = intrinsics.index(coreintegers.floatToBits(value))
     end
     if level < 0 then
         return 0ULL
     end
 
-    return native.word(level)
+    return intrinsics.word(level)
 end
 
 -- Library call `id` with `count` arguments; answers the result value. error
@@ -377,7 +382,7 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
     elseif id == librarycalls.STRING_FORMAT_PACK then
         -- The pack holds its count at key 0.
         local pack = b & values.PAYLOAD
-        local n = native.word(guestvalues.intvalue(tables.get(pack, values.TAG_INTEGER)))
+        local n = intrinsics.word(guestvalues.intvalue(coretables.get(pack, values.TAG_INTEGER)))
         return gueststrings.format(ctx, n + 1ULL, a, values.NIL, values.NIL, values.NIL, pack)
     elseif id == librarycalls.TABLE_CONCAT then
         return guesttables.concat(ctx, count, a, b, c, d)
@@ -434,7 +439,7 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
     elseif id == librarycalls.STRING_LOWER then
         return gueststrings.casing(ctx, a, false)
     elseif id == librarycalls.STRING_LEN then
-        return values.TAG_INTEGER | strings.length(guestvalues.strarg(ctx, a, 1ULL))
+        return values.TAG_INTEGER | corestrings.length(guestvalues.strarg(ctx, a, 1ULL))
     elseif id == librarycalls.STRING_FIND then
         return gueststrings.search(ctx, a, b, c, d, false, guestscope.RESULTS_ONE)
     elseif id == librarycalls.STRING_MATCH then
@@ -466,10 +471,10 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
         return guesttables.tableMove(
             ctx,
             a,
-            tables.get(pack, values.TAG_INTEGER | 1ULL),
-            tables.get(pack, values.TAG_INTEGER | 2ULL),
-            tables.get(pack, values.TAG_INTEGER | 3ULL),
-            tables.get(pack, values.TAG_INTEGER | 4ULL)
+            coretables.get(pack, values.TAG_INTEGER | 1ULL),
+            coretables.get(pack, values.TAG_INTEGER | 2ULL),
+            coretables.get(pack, values.TAG_INTEGER | 3ULL),
+            coretables.get(pack, values.TAG_INTEGER | 4ULL)
         )
     elseif id == librarycalls.TABLE_FREEZE then
         return guesttables.tableFreeze(ctx, a)
@@ -509,7 +514,7 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
             return guestsnapshot.reloadRecipe(ctx)
         end
 
-        return loader.snapshotChunk(ctx, a)
+        return guestloader.snapshotChunk(ctx, a)
     elseif id == snapshotlibrary.SNAPSHOT_FUNCTION_ID then
         return guestsnapshot.functionId(ctx, a)
     elseif id == snapshotlibrary.SNAPSHOT_NEW_OBJECT then
@@ -547,12 +552,12 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
         if a & values.TAG_MASK ~= values.TAG_INTEGER then
             error("snapshot: a data stack probe takes an integer operation")
         end
-        local answer = datasnapshot.probe(native.loadPointer(ctx, context.STATE), a & values.PAYLOAD, b)
+        local answer = datasnapshot.probe(intrinsics.loadPointer(ctx, context.STATE), a & values.PAYLOAD, b)
         if answer == datasnapshot.NO_VALUE then
             error("snapshot: the data stack probe cannot do that here")
         end
         if a & values.PAYLOAD == 2ULL then
-            return ints.make(guestvalues.guestheap(ctx), answer)
+            return coreintegers.make(guestvalues.guestheap(ctx), answer)
         end
 
         return answer
@@ -604,16 +609,16 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
         return guestnumbers.mathType(ctx, a)
     elseif id == librarycalls.MATH_SQRT then
         return guestvalues.floatvalue(
-            native.bits(native.sqrt(native.fromBits(guestvalues.floatof(guestvalues.numarg(ctx, a, 1ULL)))))
+            intrinsics.bits(intrinsics.sqrt(intrinsics.fromBits(guestvalues.floatof(guestvalues.numarg(ctx, a, 1ULL)))))
         )
     elseif id == librarycalls.LANDED then
         return guestlanding.takeLanded(ctx)
     elseif id == debuglibrary.DEBUG_INFO then
         -- One field of Lua's debug.getinfo: the operation, then its target.
-        return guestdebug.info(ctx, ints.bitsOf(a), b)
+        return guestdebug.info(ctx, coreintegers.bitsOf(a), b)
     elseif id == loadlibrary.MODULE_INSTALL then
         -- A binary chunk's entry, which MODULE_START runs, or nil.
-        local installed = loader.install(ctx, a)
+        local installed = guestloader.install(ctx, a)
         if installed == 0ULL then
             return values.NIL
         end
@@ -621,13 +626,13 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
     elseif id == loadlibrary.WORKER_CANCELLATION then
         return guestscope.workercancellation(ctx, a)
     elseif id == loadlibrary.HOT_REPLACE then
-        local changes = strings.header(a)
+        local changes = corestrings.header(a)
         if changes ~= 0ULL
             and (b == values.TRUE or b == values.FALSE)
             and guestops.replaceBodies(
                 ctx,
-                native.pointer(strings.bytes(changes)),
-                strings.length(changes),
+                intrinsics.pointer(corestrings.bytes(changes)),
+                corestrings.length(changes),
                 b == values.TRUE
             )
         then
@@ -663,27 +668,32 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
             local h = guestvalues.guestheap(ctx)
             local t = a & values.PAYLOAD
             local pack = b & values.PAYLOAD
-            local n = ints.bitsOf(tables.get(pack, values.TAG_INTEGER))
-            local first = ints.bitsOf(c)
+            local n = coreintegers.bitsOf(coretables.get(pack, values.TAG_INTEGER))
+            local first = coreintegers.bitsOf(c)
             local i: uint64 = 1ULL
             while i <= n do
-                if tables.set(
+                if coretables.set(
                     h,
                     t,
                     values.TAG_INTEGER | (first + i - 1ULL),
-                    tables.get(pack, values.TAG_INTEGER | i)
-                ) == tables.NO_MEMORY then
+                    coretables.get(pack, values.TAG_INTEGER | i)
+                ) == coretables.NO_MEMORY then
                     error("not enough memory")
                 end
                 i = i + 1ULL
             end
             -- A pack being built (print's) also takes the count at key 0.
             if d == values.TRUE
-                and tables.set(h, t, values.TAG_INTEGER, values.TAG_INTEGER | (first - 1ULL + n)) == tables.NO_MEMORY
+                and coretables.set(
+                    h,
+                    t,
+                    values.TAG_INTEGER,
+                    values.TAG_INTEGER | (first - 1ULL + n)
+                ) == coretables.NO_MEMORY
             then
                 error("not enough memory")
             end
-            tables.drain(h)
+            coretables.drain(h)
         end
         return a
     end

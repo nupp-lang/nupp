@@ -7,18 +7,17 @@ that was made dynamic is an i64 with the same bits. A number of fewer bits keeps
 in the word. The library and the operators know nothing of that and take what `plain`
 makes of it.
 ]]
-
-const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
-const values = require("nupp.runtime.vm.values")
-const wide = require("nupp.runtime.core.coreintegers")
-const strings = require("nupp.runtime.core.corestrings")
-const guestmeta = require("nupp.runtime.core.guestmeta")
-const guestscope = require("nupp.runtime.core.guestscope")
-const guestvalues = require("nupp.runtime.core.guestvalues")
-const nativeclaims = require("nupp.runtime.core.claims")
-const codes = require("nupp.runtime.core.nativecodes")
-const nativestate = require("nupp.runtime.core.nativestate")
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.values
+import nupp.runtime.core.guestmeta
+import nupp.runtime.core.guestscope
+import nupp.runtime.core.guestvalues
+import nupp.runtime.core.nativestate
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.coreintegers
+import nupp.runtime.core.corestrings
+import nupp.runtime.core.claims
+import nupp.runtime.core.nativecodes
 
 -- A number of 32 bits or fewer: this tag, then which type, and then its bits.
 const SMALL_TAG: uint64 = 0x7ffeULL
@@ -90,13 +89,13 @@ end
 
 --- The integer `value` is.
 export function peek(_: voidptr, value: uint64): uint64
-    return wide.bitsOf(value)
+    return coreintegers.bitsOf(value)
 end
 
 --- The same, which ends the claim on `value`.
 export function unbox(ctx: voidptr, value: uint64): uint64
-    local bits = wide.bitsOf(value)
-    nativeclaims.releaseAny(ctx, value)
+    local bits = coreintegers.bitsOf(value)
+    claims.releaseAny(ctx, value)
 
     return bits
 end
@@ -108,20 +107,20 @@ end
 export function number(ctx: voidptr, value: uint64, wanted: uint64): uint64
     local held = plain(value)
     local bits = held
-    if wide.isInteger(held) then
-        bits = wide.bitsOf(held)
-        if wanted ~= codes.INTEGER then
-            bits = wide.toFloatBits(bits)
+    if coreintegers.isInteger(held) then
+        bits = coreintegers.bitsOf(held)
+        if wanted ~= nativecodes.INTEGER then
+            bits = coreintegers.toFloatBits(bits)
         end
     elseif not guestvalues.isfloat(held) then
-        return codes.NO_NUMBER
-    elseif wanted == codes.INTEGER then
-        if not wide.integralFloat(held) then
-            return codes.NOT_WHOLE
+        return nativecodes.NO_NUMBER
+    elseif wanted == nativecodes.INTEGER then
+        if not coreintegers.integralFloat(held) then
+            return nativecodes.NOT_WHOLE
         end
-        bits = wide.floatToBits(held)
+        bits = coreintegers.floatToBits(held)
     end
-    native.store64(ctx, nativestate.resultAt(0ULL), bits)
+    intrinsics.store64(ctx, nativestate.resultAt(0ULL), bits)
 
     return 0ULL
 end
@@ -132,26 +131,26 @@ export function callable(value: uint64): boolean
         return false
     end
     @unsafe do
-        local o = native.pointer(value & values.PAYLOAD) as heap.Header*
+        local o = intrinsics.pointer(value & values.PAYLOAD) as heap.Header*
 
         return o.kind as uint64 == heap.KIND_NATIVE and o.auxLen == heap.FUNCTION_MARK
     end
 end
 
 local function holds(value: uint64, wanted: uint64): boolean
-    if wanted == codes.INTEGER then
-        return wide.isInteger(value)
-    elseif wanted == codes.STRING then
-        return strings.header(value) ~= 0ULL
-    elseif wanted == codes.FUNCTION then
+    if wanted == nativecodes.INTEGER then
+        return coreintegers.isInteger(value)
+    elseif wanted == nativecodes.STRING then
+        return corestrings.header(value) ~= 0ULL
+    elseif wanted == nativecodes.FUNCTION then
         return callable(value)
-    elseif wanted == codes.TABLE then
+    elseif wanted == nativecodes.TABLE then
         return guestmeta.tableof(value) ~= 0ULL
     elseif value & values.TAG_MASK ~= values.TAG_OBJ then
         return false
     end
     @unsafe do
-        local o = native.pointer(value & values.PAYLOAD) as heap.Header*
+        local o = intrinsics.pointer(value & values.PAYLOAD) as heap.Header*
 
         return o.kind as uint64 == heap.KIND_NATIVE and o.aux as uint64 == wanted and not callable(value)
     end
@@ -159,5 +158,5 @@ end
 
 --- 1 where `value` is what `wanted` says, and otherwise 0.
 export function is(_: voidptr, value: uint64, wanted: uint64): uint64
-    return native.asWord(holds(value, wanted))
+    return intrinsics.asWord(holds(value, wanted))
 end
