@@ -183,12 +183,16 @@ Run only the signed probes for literal offsets with
 This checks positions and limits on raw byte spans without running
 the timing loops. It also checks both return values from the
 [Unicode scanner](../../src/compiler/edit/literals.nupp), including
-the first bad byte in malformed escapes.
+the first bad byte in malformed escapes. The hex escape cases check
+two calls on a borrowed span, including a zero byte and invalid
+digits in both positions.
 Use `SCALAR_UTF8=1` instead to check the encoder's packed bytes,
 lengths and assertion sites for invalid scalars. The same run checks
 imported calls, discarded results and nested failure locations.
 It appends encoded scalars to a local `Array<u8>` and checks byte
 growth, aliases, narrowing and bounds failures after clearing.
+The byte parameter probes pass the buffer to a helper, check the
+caller's view after growth and count releases on both exits.
 
 The [bootstrap census](bootstrap.nupp) tries every replacement module
 as a root, first verbatim and then after capture-time migration. The

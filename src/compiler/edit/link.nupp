@@ -152,6 +152,15 @@ local function argumentKey(items: {integer}?): string
     return data
 end
 
+local function validateBytes(items: {integer}?, name: string): nil
+    if items then
+        for i = 1, #items do
+            local value = items[i]
+            assert(value ~= nil and value >= 0 and value <= 255, "expected a u8 argument element for " .. name)
+        end
+    end
+end
+
 local function extraKey(p: macho.Probe, words: integer): string
     local z, w = p.z, p.w
     assert((z ~= nil) == (words >= 3) and (w ~= nil) == (words == 4), "wrong scalar arity for " .. p.name)
@@ -289,6 +298,15 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
         assert((p.countFrees == true) == count and (not count or growth and p.report and p.mode == "finish"))
         local mask = ((p.xs or p.byteSpan) and 1 or 0) | ((p.ys or (p.alias and not p.recordX)) and 2 or 0)
         local entry = r.entries[assert(byName[p.name], "unknown entry point")]
+        local bytes_ = p.byteMask or 0
+        assert(bytes_ == (entry.byteMask or 0) and bytes_ & mask == bytes_, "wrong byte array ABI for " .. p.name)
+        assert(not p.alias or bytes_ == 0 or bytes_ == 3, "cannot alias arrays of different widths")
+        if bytes_ & 1 ~= 0 then
+            validateBytes(p.xs, p.name)
+        end
+        if bytes_ & 2 ~= 0 then
+            validateBytes(p.ys, p.name)
+        end
         assert((p.textResult == true) == (entry.textResult == true), "wrong text result ABI for " .. p.name)
         assert((p.optionalResult == true) == (entry.optionalResult == true), "wrong optional result ABI for " .. p.name)
         assert((p.pairResult == true) == (entry.pairResult == true), "wrong result pair ABI for " .. p.name)
@@ -341,6 +359,9 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
                 "text results require a pure decision entry"
             )
             extra = "text result" .. extra
+        end
+        if bytes_ ~= 0 then
+            extra = "byte arrays" .. binary.word(bytes_) .. extra
         end
         if extra ~= "" then
             extended = true

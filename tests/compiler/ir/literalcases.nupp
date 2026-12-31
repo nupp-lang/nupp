@@ -335,7 +335,7 @@ local function checked(g: control.Graph, arity: integer): {control.Graph}
     assert(not facts.exhausted)
     boundscheck.check(g, facts)
     local reduced = bounds.reduce(g, facts)
-    control.verify(reduced, {[DIGIT] = 1})
+    control.verify(reduced, {[DIGIT] = 1, [ROOT .. ".hex"] = control.SCAN})
 
     return {g, reduced}
 end
@@ -409,6 +409,89 @@ end]]
         value, site = control.evaluateOptional(g, {255}, unreachable, 0, math.maxinteger)
         assert(value == nil and site == code:find("+ add", 1, true))
     end
+end
+
+export function hexBytePairs(): nil
+    local graphs = captureGraphs()
+    local leaf = digitCall(assert(graphs[DIGIT]), DIGIT)
+    local plans = checked(assert(graphs[ROOT .. ".hexByte"]), 3)
+
+    local function check(input: string, at: integer, expected: integer?, nextAt: integer): nil
+        local value, offset = literals.hexByte(input, at)
+        assert(value == expected and offset == nextAt)
+        local data = bytes(input)
+        for _, g in ipairs(plans) do
+            local byte, position, site = control.evaluatePair(g, data, leaf, at, nil, graphs)
+            assert(byte == expected and position == nextAt and site == 0, input)
+        end
+    end
+
+    for n = 0, 255 do
+        check(string.format("!%02x?", n), 1, n, 3)
+    end
+    check("Aa", 0, 170, 2)
+    check("x", 0, nil, 0)
+    check("1", 0, nil, 1)
+    check("!Fx", 1, nil, 2)
+    check("12", math.mininteger, nil, math.mininteger)
+    check("", math.maxinteger, nil, math.maxinteger)
+
+    local g = plans[1]
+    local b = g.body
+    local signatures = {[ROOT .. ".hex"] = control.SCAN}
+    control.verify(g, signatures)
+    local found = 0
+    for i, op in ipairs(b.operations) do
+        if op.kind == flow.SCAN then
+            found += 1
+            b.names[i + 2] = "lt"
+            assert(not pcall(control.verify, g, signatures))
+            b.names[i + 2] = "eq"
+            local miss = b.operations[i + 3].y + 1
+            local block = b.blocks[b.edges[miss] + 1]
+            local ret = b.operations[block.first + block.count]
+            local x, y = ret.x, ret.y
+            ret.x, ret.y = op.result, ir.PRESENT
+            assert(not pcall(control.verify, g, signatures))
+            ret.x, ret.y = x, y
+        end
+    end
+    assert(found == 2)
+    control.verify(g, signatures)
+end
+
+export function scanGuards(): nil
+    local prefix = [[export function read(xs: Span<u8>, i: i64): i64? return i64(xs[i]) end
+export function use(xs: Span<u8>, i: i64): i64?
+    local x = read(xs, i)
+]]
+    local suffix = " return x end"
+    assert(modules.resolve("app", {app = prefix .. "if x == nil then return nil end" .. suffix}))
+    local annotated = prefix:gsub("local x =", "local x: i64 =")
+    assert(not pcall(modules.resolve, "app", {app = annotated .. "if x == nil then return nil end" .. suffix}))
+    for _, guard in ipairs({
+        "",
+        "if x ~= nil then return nil end",
+        "if i == nil then return nil end",
+        "if x == nil then return x end",
+        "if x == nil then return i + x end",
+        "if x == nil then return i64(xs[x]) end",
+        "if x == nil then return nil else return x end"
+    }) do
+        assert(not pcall(modules.resolve, "app", {app = prefix .. guard .. suffix}), guard)
+    end
+    local reader = [[export function read(s: string, i: integer): integer?
+    return assert(s:byte(i + 1))
+end
+]]
+    local caller = [[export function use(s: string, i: integer): integer?
+    local x = read(s, i)
+    if x == nil then return nil end
+    return x
+end]]
+    assert(realmodules.migrate(reader .. caller):find("use(s: Span<u8>", 1, true))
+    assert(realmodules.migrate(caller):find("use(s: string", 1, true))
+    assert(realmodules.migrate(reader .. "local read = other " .. caller):find("use(s: string", 1, true))
 end
 
 export function unicodePairs(): nil

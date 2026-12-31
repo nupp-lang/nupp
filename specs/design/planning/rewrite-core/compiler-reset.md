@@ -609,9 +609,11 @@ now unpacks that pair and appends the bytes to a
   constants and [constant map lookups](unified-backend.md#constant-map-lookups)
   in the bitwise classifier. The integer parser exercises early returns,
   borrowed byte spans and checked multiplication. The simple escape lookup
-  returns an optional static string. Pass byte arrays across calls,
-  consume optional results and validate an owned string from a
-  completed buffer. Use these operations to compile the complete
+  returns an optional static string. Synchronous helpers can grow a
+  caller's packed byte array. The hex escape reader consumes two
+  optional span results under immediate nil guards. Extend those calls
+  to paired results, then validate an owned string from a completed
+  buffer. Use these operations to compile the complete
   string literal decoder, the hash-consing index and the binary writer.
   Borrowed records currently hold only integer fields. Add general
   argument and result types, managed fields, calls with struct values, function

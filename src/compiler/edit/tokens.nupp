@@ -139,6 +139,18 @@ export function name(c: Cursor): Token
     return advance(c)
 end
 
+export function arrayType(c: Cursor): boolean
+    expect(c, "Array")
+    expect(c, "<")
+    local bytes = take(c, "u8")
+    if not bytes then
+        expect(c, "i64")
+    end
+    expect(c, ">")
+
+    return bytes
+end
+
 export function readImports(c: Cursor, known: {[string]: boolean}): {Import}
     local imports: {Import} = {}
     advance(c)
@@ -258,4 +270,65 @@ export function operand(c: Cursor): Token
     item.widenByte = true
 
     return item
+end
+
+-- A leading tree of returns still takes the decision path. An assignment
+-- or loop in the first arm requires a join and the structured path.
+export function startsDecision(c: Cursor, orders: {[string]: boolean}): boolean
+    local peek: Cursor = {source = c.source, next = c.next, token = c.token, byteSpan = c.byteSpan}
+    while take(peek, "if") do
+        operand(peek)
+        if not orders[peek.token.text] then
+            return false
+        end
+        advance(peek)
+        operand(peek)
+        expect(peek, "then")
+    end
+
+    return peek.token.text == "return"
+end
+
+-- The string leaf has one runtime operand. Put it on the left before
+-- binding the literal or constant on the other side.
+export function textComparison(c: Cursor, item: Statement, parameter: string): nil
+    if item.op ~= "==" and item.op ~= "~=" then
+        reject(c.source, item.left.at, "expected string equality or inequality")
+    end
+    if item.right.text == parameter then
+        item.left, item.right = item.right, item.left
+    end
+    if item.left.text ~= parameter then
+        reject(c.source, item.left.at, "expected the string parameter " .. parameter)
+    end
+    local other = item.right
+    if other.literal == nil
+        and (other.index or not other.text:match("^[%a_]") or other.text:match("^[^.]+") == parameter)
+    then
+        reject(c.source, other.at, "expected a string literal or constant")
+    end
+end
+
+export function scanGuard(c: Cursor, key: string): integer
+    expect(c, "if")
+    expect(c, key)
+    expect(c, "==")
+    expect(c, "nil")
+    expect(c, "then")
+    local at = c.token.at
+    expect(c, "return")
+
+    return at
+end
+
+local function root(text: string): string?
+    return text:match("^#?([%a_][%w_]*)")
+end
+
+export function references(t: Token, key: string): boolean
+    local index = t.index
+    local right = index and index.right
+    return root(t.text) == key
+        or index ~= nil and root(index.left.text) == key
+        or right ~= nil and root(right.text) == key
 end

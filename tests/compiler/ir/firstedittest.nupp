@@ -16,6 +16,7 @@ import tests.compiler.ir.moduleedits
 import tests.compiler.ir.sourceloops
 import tests.compiler.ir.unpackcases
 import tests.compiler.ir.bytearrays
+import tests.compiler.ir.byteparameters
 import tests.compiler.ir.boundstestcases
 import tests.compiler.ir.growthcases
 import tests.compiler.ir.growthproofs
@@ -1095,6 +1096,8 @@ M.integerLiterals = literalcases.conversion
 M.byteCapture = literalcases.byteCapture
 M.literalInputs = literalcases.nativeInputs
 M.byteOffsets = literalcases.byteOffsets
+M.hexBytePairs = literalcases.hexBytePairs
+M.scanGuards = literalcases.scanGuards
 M.unicodePairs = literalcases.unicodePairs
 M.resultPairs = literalcases.resultPairs
 M.scalarPairs = literalcases.scalarPairs
@@ -1102,6 +1105,9 @@ M.utf8Packing = literalcases.utf8Packing
 M.importedPairs = unpackcases.importedPair
 M.localBytes = bytearrays.localBytes
 M.byteTypes = bytearrays.byteTypes
+M.borrowedBytes = byteparameters.borrowedBytes
+M.byteWidthEdits = bytearrays.widthEdits
+M.byteLengthAcrossCall = bytearrays.lengthAcrossCall
 M.hexadecimalSource = literalcases.moduleResolution
 M.realRowLayouts = rowlayouts.realRowLayouts
 M.optionalMapLookup = optionalcases.mapLookup

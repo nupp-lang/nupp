@@ -21,11 +21,14 @@ compiler.edit.limits workers
 compiler.edit.literals chunkEnd
 compiler.edit.literals decimalEnd
 compiler.edit.literals hex
+compiler.edit.literals hexByte
 compiler.edit.literals integer
 compiler.edit.literals skipSpace
 compiler.edit.literals unicode
 compiler.edit.live position
+compiler.edit.machine arrayCall
 compiler.edit.machine clobbers
+compiler.edit.machine frameRead
 compiler.edit.machine scalarCall
 compiler.edit.modules equal
 compiler.edit.native parameterRegister

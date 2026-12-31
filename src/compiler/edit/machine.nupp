@@ -35,8 +35,16 @@ export function scalarCall(kind: integer): boolean
     return kind == ir.CALL or kind == flow.PAIR_CALL
 end
 
+export function arrayCall(kind: integer): boolean
+    return kind == flow.BORROW or kind == flow.BYTE_CALL or kind == flow.SCAN
+end
+
+export function frameRead(kind: integer): boolean
+    return kind == flow.UNPACK or kind == flow.PRESENCE
+end
+
 export function clobbers(kind: integer): boolean
-    return scalarCall(kind) or kind == flow.BORROW or kind == flow.PUSH
+    return scalarCall(kind) or arrayCall(kind) or kind == flow.PUSH
 end
 
 -- Tie the x64 result to the left operand for both forms of IMUL.
@@ -57,7 +65,7 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
             local k = op.kind
             -- A discarded second component needs no load. The call itself
             -- must still run and propagate failure even when both are dead.
-            local deadLoad = (k == flow.LENGTH or k == flow.UNPACK) and live & (1 << op.result) == 0
+            local deadLoad = (k == flow.LENGTH or frameRead(k)) and live & (1 << op.result) == 0
             if k ~= ir.CONSTANT and k ~= ir.COMPARE and not deadLoad then
                 local ins: Instruction = {
                     kind = k,
@@ -111,11 +119,11 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     if k ~= flow.LOAD then
                         ins.y = op.y
                     end
-                elseif k == flow.BORROW then
-                    ins.name, ins.owner, ins.result = b.names[i], b.numbers[i], op.result
+                elseif arrayCall(k) then
+                    ins.name, ins.owner, ins.x, ins.y, ins.result = b.names[i], b.numbers[i], op.x, op.y, op.result
                 elseif scalarCall(k) then
                     ins.name, ins.x, ins.result = b.names[i], op.x, op.result
-                elseif k == flow.UNPACK then
+                elseif frameRead(k) then
                     ins.result = op.result
                 elseif k == flow.SECOND then
                     -- Only x is a use. The following return's payload
@@ -198,8 +206,12 @@ export function listing(f: Function): string
                 s ..= "getfield " .. x .. ", #" .. tostring(ins.field)
             elseif ins.kind == flow.SETFIELD then
                 s = "setfield " .. x .. ", #" .. tostring(ins.field) .. ", " .. y
-            elseif ins.kind == flow.BORROW then
-                s ..= "borrow " .. ins.name .. "(array" .. tostring(ins.owner) .. ")"
+            elseif ins.kind == flow.SCAN then
+                s ..= "scan " .. ins.name .. "(span" .. tostring(ins.owner) .. ", " .. y .. ", " .. x .. ")"
+            elseif arrayCall(ins.kind) then
+                local action = ins.kind == flow.BORROW and "borrow " or "call.bytes "
+                local extra = ins.x >= 0 and ", " .. x or ""
+                s ..= action .. ins.name .. "(array" .. tostring(ins.owner) .. extra .. ")"
             elseif ins.owner > 0 then
                 local name = ins.kind == flow.LIST and "list"
                     or ins.kind == flow.CLEAR and "clear"
@@ -218,8 +230,8 @@ export function listing(f: Function): string
                 end
             elseif scalarCall(ins.kind) then
                 s ..= (ins.kind == flow.PAIR_CALL and "call.pair " or "call ") .. ins.name .. "(" .. x .. ")"
-            elseif ins.kind == flow.UNPACK then
-                s ..= "unpack"
+            elseif frameRead(ins.kind) then
+                s ..= ins.kind == flow.UNPACK and "unpack" or "presence"
             elseif ins.kind == flow.SECOND then
                 s = "second " .. x
             elseif ins.kind == ir.RETURN then

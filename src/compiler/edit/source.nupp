@@ -30,7 +30,15 @@ export type Region = {
     alternate: integer,
     finish: integer
 }
+export type ScanMiss = {
+    first: Expression?,
+    second: tokens.Token?,
+    at: integer
+}
 export type Action = {
+    scan: boolean?,
+    scanMiss: ScanMiss?,
+    byteCall: boolean?,
     byteArray: boolean?,
     unpack: tokens.Token?,
     second: tokens.Token?,
@@ -73,6 +81,7 @@ export type Declaration = {
     public: boolean,
     parameters: {string},
     arrayMask: integer?,
+    byteMask: integer?,
     body: {tokens.Statement},
     text: string,
     first: integer,
@@ -113,26 +122,6 @@ end
 const ORDERS: {
     [string]: boolean
 } = {["=="] = true, ["~="] = true, ["<"] = true, [">"] = true, ["<="] = true, [">="] = true}
-
--- The string leaf has one runtime operand. Put it on the left before
--- binding the literal or constant on the other side.
-local function textComparison(c: Cursor, item: tokens.Statement, parameter: string): nil
-    if item.op ~= "==" and item.op ~= "~=" then
-        reject(c.source, item.left.at, "expected string equality or inequality")
-    end
-    if item.right.text == parameter then
-        item.left, item.right = item.right, item.left
-    end
-    if item.left.text ~= parameter then
-        reject(c.source, item.left.at, "expected the string parameter " .. parameter)
-    end
-    local other = item.right
-    if other.literal == nil
-        and (other.index or not other.text:match("^[%a_]") or other.text:match("^[^.]+") == parameter)
-    then
-        reject(c.source, other.at, "expected a string literal or constant")
-    end
-end
 
 -- Only a whole return from a string leaf may index a constant map.
 -- Keep qualified map names out of the scalar array operand grammar.
@@ -242,7 +231,7 @@ local function statement(
         item.op, item.operatorAt = op.text, op.at
         item.right = parameter and c.token.literal ~= nil and advance(c) or operand(c)
         if parameter then
-            textComparison(c, item, parameter)
+            tokens.textComparison(c, item, parameter)
         end
         expect(c, "then")
         item.yes = statement(c, body, depth + 1, parameter, textResult)
@@ -276,18 +265,6 @@ local function statement(
     end
 
     return id
-end
-
-local function arrayType(c: Cursor, allowBytes: boolean?): boolean
-    expect(c, "Array")
-    expect(c, "<")
-    local bytes = allowBytes == true and take(c, "u8")
-    if not bytes then
-        expect(c, "i64")
-    end
-    expect(c, ">")
-
-    return bytes
 end
 
 local function element(c: Cursor): Expression
@@ -394,7 +371,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
         local annotated = take(c, ":")
         scalar = annotated and take(c, "i64")
         if annotated and not scalar then
-            byteArray = arrayType(c, true)
+            byteArray = tokens.arrayType(c)
             expect(c, "=")
             if take(c, "{") then
                 if not take(c, "}") then
@@ -493,27 +470,33 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
         result.callee = args[1].left
         local argument = operand(c)
         args[1] = {left = argument, right = argument, op = ""}
+        if take(c, ",") then
+            if kind ~= "bind" or not argument.text:match("^[%a_][%w_]*$") then
+                reject(c.source, argument.at, "expected a byte array name as the first argument")
+            end
+            result.scan = argument.text == c.byteSpan or nil
+            result.byteCall = not result.scan or nil
+            args[2] = expression(c)
+        end
         expect(c, ")")
+        if result.scan then
+            if scalar then
+                reject(c.source, key.at, "cannot assign an optional result to i64")
+            end
+            local at = tokens.scanGuard(c, key.text)
+            local first, second = returnValues(c)
+            if tokens.references(first.left, key.text)
+                or tokens.references(first.right, key.text)
+                or second and tokens.references(second, key.text)
+            then
+                reject(c.source, at, "cannot use an absent scan result")
+            end
+            expect(c, "end")
+            result.scanMiss = {first = first.left.text ~= "nil" and first or nil, second = second, at = at}
+        end
     end
 
     return result
-end
-
--- A leading tree of returns still takes the decision path. An assignment
--- or loop in the first arm requires a join and the structured path.
-local function returns(c: Cursor): boolean
-    local peek: Cursor = {source = c.source, next = c.next, token = c.token, byteSpan = c.byteSpan}
-    while take(peek, "if") do
-        operand(peek)
-        if not ORDERS[peek.token.text] then
-            return false
-        end
-        advance(peek)
-        operand(peek)
-        expect(peek, "then")
-    end
-
-    return peek.token.text == "return"
 end
 
 local function sequence(c: Cursor, layouts: Layouts, inputs: {string}, actions: {Action}, depth: integer): boolean
@@ -522,7 +505,7 @@ local function sequence(c: Cursor, layouts: Layouts, inputs: {string}, actions: 
         local token = c.token
         local kind = token.text
         local decision = kind == "if" and not c.byteSpan and not c.pairResult and #actions == 0
-        if depth == 0 and (kind == "return" or decision and returns(c)) then
+        if depth == 0 and (kind == "return" or decision and tokens.startsDecision(c, ORDERS)) then
             break
         end
         if depth > 0 and (kind == "else" or kind == "elseif" or kind == "end") then
@@ -776,7 +759,7 @@ export function parseModule(text: string): Module
         expect(c, "(")
         local params: {string} = {}
         local parameterTypes: {[integer]: tokens.Token}? = nil
-        local arrayMask: integer, boolMask: integer = 0, 0
+        local arrayMask: integer, byteMask: integer, boolMask: integer = 0, 0, 0
         local textInput: string? = nil
         local byteSpan: string? = nil
         local seen: {[string]: boolean} = {}
@@ -807,8 +790,11 @@ export function parseModule(text: string): Module
             elseif take(c, "boolean") then
                 boolMask = boolMask | (1 << (#params - 1))
             elseif c.token.text == "Array" then
-                arrayType(c)
-                arrayMask = arrayMask | (1 << (#params - 1))
+                local bit = 1 << (#params - 1)
+                if tokens.arrayType(c) then
+                    byteMask = byteMask | bit
+                end
+                arrayMask = arrayMask | bit
             elseif not take(c, "i64") then
                 parameterTypes = parameterTypes or {}
                 parameterTypes[#params] = typesyntax.namedType(c)
@@ -817,6 +803,9 @@ export function parseModule(text: string): Module
         expect(c, ")")
         local suspended = not generic and take(c, "yields")
         if suspended then
+            if byteMask ~= 0 then
+                reject(text, fn.at, "Array<u8> parameters require a synchronous function")
+            end
             expect(c, "(")
             expect(c, ")")
             expect(c, "resumes")
@@ -872,6 +861,13 @@ export function parseModule(text: string): Module
             statement(c, body, 1, textInput, textResult)
         end
         c.byteSpan, c.pairResult = nil, nil
+        if byteMask ~= 0 then
+            for _, a in ipairs(actions) do
+                if a.kind == "yield" then
+                    reject(text, a.key.at, "Array<u8> parameters require a synchronous function")
+                end
+            end
+        end
         for _, s in ipairs(body) do
             if s.op == "return" and s.left.text == "nil" and not optionalResult and not resultType then
                 reject(text, s.left.at, "nil requires an optional result")
@@ -889,6 +885,7 @@ export function parseModule(text: string): Module
         local forwarding = #actions == 0 and #body == 1 and body[1].op == "call" and not noraise
         structured = structured
             or byteSpan ~= nil
+            or byteMask ~= 0
             or pairResult
             or arrayMask ~= 0 and not forwarding
             or wide and (#actions > 0 or suspended)
@@ -915,6 +912,7 @@ export function parseModule(text: string): Module
             boolMask = boolMask ~= 0 and boolMask or nil,
             boolResult = booleanResult or nil,
             arrayMask = arrayMask ~= 0 and arrayMask or nil,
+            byteMask = byteMask ~= 0 and byteMask or nil,
             body = body,
             text = text:sub(first, last),
             source = text,

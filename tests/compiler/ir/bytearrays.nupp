@@ -117,3 +117,74 @@ end]]
     end
     workspace.close(work)
 end
+
+-- A call through a possible alias can invalidate the loop guard even
+-- when its return value is unused and it cannot raise.
+const SHRINK = [[local function shrink(xs: Array<u8>, n: i64): i64
+    xs:clear()
+    return n
+end
+export function scan(xs: Array<u8>, ys: Array<u8>): i64
+    local i = 0
+    local last = 0
+    while i < #xs do
+        local unused = shrink(ys, i)
+        last = i64(xs[i])
+        i += 1
+    end
+    return last
+end]]
+
+export function lengthAcrossCall(): nil
+    local ds = modules.resolve("app", {app = SHRINK})
+    local helper = sourcegraph.lower(ds[1])
+    local g = sourcegraph.lower(ds[2])
+    local leaves: ir.Signatures = {["app.shrink"] = control.BYTE_CALL}
+    local helpers: {[string]: control.Graph} = {["app.shrink"] = helper}
+    control.verify(g, leaves)
+    local facts = bounds.analyze(g, 8192)
+    boundscheck.check(g, facts)
+    assert(next(facts.removed) == nil)
+    local optimized = bounds.reduce(g, facts)
+    local at = assert(ds[2].text:find("[i]", 1, true))
+    for _, graph in ipairs({g, optimized}) do
+        control.verify(graph, leaves)
+        local xs: {integer} = {0, 255}
+        local last, site = control.evaluate(graph, 0, 0, noLeaf, {xs, {1}}, helpers)
+        assert(last == 255 and site == 0 and #xs == 2)
+        last, site = control.evaluate(graph, 0, 0, noLeaf, {xs, xs}, helpers)
+        assert(last == 0 and site == at and #xs == 0)
+    end
+    local w = workspace.open("app", "arm64", 1)
+    local before = assert(workspace.refresh(w, {app = SHRINK}))
+    local proof = SHRINK:gsub("export function scan", "@noraise export function scan")
+    assert(not pcall(workspace.edit, w, "app", proof))
+    assert(w.current == before)
+    workspace.close(w)
+end
+
+export function widthEdits(): nil
+    local bytes = "export function size(xs: Array<u8>): i64 return #xs end"
+    local words = bytes:gsub("Array<u8>", "Array<i64>")
+    local w = workspace.open("app", "arm64", 1)
+    local first = assert(workspace.refresh(w, {app = bytes}))
+    local second = assert(workspace.edit(w, "app", words))
+    assert(first.entries[1].byteMask == 1 and not second.entries[1].byteMask)
+    assert(first.entries[1].key ~= second.entries[1].key)
+    local last = assert(workspace.edit(w, "app", bytes))
+    assert(first.entries[1].key == last.entries[1].key and last.entries[1].byteMask == 1)
+    for _, bad in ipairs({
+        [[local function f(xs: Array<i64>, x: i64): i64 return #xs end
+export function g(xs: Array<u8>): i64 local v = f(xs, 1) return v end]],
+        [[local function f(xs: Array<u8>, x: i64): i64 return #xs end
+export function g(xs: Array<i64>): i64 local v = f(xs, 1) return v end]],
+        [[local function f(xs: Array<u8>): i64 return #xs end
+export function g(xs: Array<u8>): i64 local v = f(xs, 1) return v end]],
+        [[export function f(xs: Array<u8>) yields () resumes (): i64 return #xs end]],
+        [[export function f(xs: Array<u8>): i64 return xs[0] end]]
+    }) do
+        assert(not pcall(workspace.edit, w, "app", bad), bad)
+        assert(w.current == last)
+    end
+    workspace.close(w)
+end
