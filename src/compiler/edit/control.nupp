@@ -1,0 +1,201 @@
+-- Side columns for typed joins. The first block defines the ABI arguments.
+-- The scalar milestone admits only direct, infallible unary leaf calls.
+import compiler.edit.flow
+import compiler.edit.ir
+import compiler.edit.rows
+import compiler.edit.task
+
+export const JUMP = 126
+export type Graph = {
+    body: rows.Body,
+    parameters: {{integer}},
+    arguments: {{integer}}
+}
+export type Facts = {
+    incoming: {integer},
+    outgoing: {integer},
+    literals: {[integer]: integer},
+    calls: boolean
+}
+
+export function straight(b: rows.Body): Graph
+    local args: {integer} = {}
+    for i = 1, b.arity do
+        args[i] = i - 1
+    end
+
+    return {body = b, parameters = {args}, arguments = {}}
+end
+
+local function successors(op: rows.Operation): integer
+    return op.kind == ir.BRANCH and 2 or (op.kind == JUMP and 1 or 0)
+end
+
+local function requireReachable(b: rows.Body): nil
+    local reachable: integer = 1
+    while true do
+        local old = reachable
+        for i, block in ipairs(b.blocks) do
+            if reachable & (1 << (i - 1)) ~= 0 then
+                local last = b.operations[block.first + block.count]
+                for k = 1, successors(last) do
+                    reachable = reachable | (1 << b.edges[last.y + k])
+                end
+            end
+        end
+        if old == reachable then
+            assert(reachable == (1 << #b.blocks) - 1, "unreachable block")
+            return
+        end
+    end
+end
+
+-- A use propagates backward on every predecessor until it meets its
+-- definition. With unique definitions and reachable blocks, a use that
+-- reaches entry unsatisfied witnesses a path bypassing its definition.
+export function verify(g: Graph, leaves: ir.Signatures): Facts
+    local b = g.body
+    assert(b.framed and b.arity >= 1 and b.arity <= 2 and #g.parameters[1] == b.arity)
+    assert(#b.types <= 32 and #b.blocks >= 1 and #b.blocks <= 32 and #b.operations <= 128)
+    assert(#g.parameters == #b.blocks and #g.arguments == #b.edges)
+    local incoming: {
+        integer
+    }, outgoing: {integer}, generated: {integer}, killed: {integer}, params: {integer} = {}, {}, {}, {}, {}
+    local literals: {[integer]: integer} = {}
+    local defined: integer, cursor: integer, edge: integer = 0, 0, 0
+    local calls = false
+    for i, block in ipairs(b.blocks) do
+        local need: integer, made: integer, bound: integer = 0, 0, 0
+
+        local function use(v: integer): nil
+            assert(v >= 0 and v < #b.types and b.types[v + 1] == ir.I64)
+            need = need | ((1 << v) & ~made)
+        end
+
+        local function define(v: integer, ty: integer): nil
+            assert(v >= 0 and v < #b.types and b.types[v + 1] == ty and defined & (1 << v) == 0)
+            defined = defined | (1 << v)
+        end
+
+        for j, v in ipairs(g.parameters[i]) do
+            assert(i ~= 1 or v == j - 1)
+            define(v, ir.I64)
+            bound = bound | (1 << v)
+        end
+        assert(block.first == cursor and block.count > 0)
+        for j = 1, block.count do
+            cursor += 1
+            local op = b.operations[cursor]
+            local k, v = op.kind, op.result
+            local last = j == block.count
+            assert(last == (k == JUMP or k == ir.BRANCH or k == ir.RETURN))
+            if k == ir.CONSTANT then
+                assert(math.type(b.numbers[cursor]) == "integer")
+                literals[v] = b.numbers[cursor]
+            elseif k == flow.ADD then
+                use(op.x)
+                use(op.y)
+                assert(b.names[cursor] == "+" and flow.site(b, cursor) > 0)
+                assert(not b.cleanup or #assert(assert(b.cleanup)[cursor]) == 0)
+            elseif k == ir.CALL then
+                use(op.x)
+                assert(op.y == 1 and leaves[b.names[cursor]] == 1, "expected a unary leaf")
+                calls = true
+            elseif k == ir.COMPARE then
+                use(op.x)
+                use(op.y)
+                assert(b.names[cursor] == "eq" or b.names[cursor] == "lt")
+                assert(j + 1 == block.count and b.operations[cursor + 1].kind == ir.BRANCH)
+            elseif k == ir.RETURN then
+                use(op.x)
+            else
+                assert(last and op.y == edge)
+                if k == ir.BRANCH then
+                    local test = b.operations[cursor - 1]
+                    assert(j > 1 and test.kind == ir.COMPARE and test.result == op.x)
+                end
+                for n = 1, successors(op) do
+                    edge += 1
+                    local dest = b.edges[edge] + 1
+                    local args = g.arguments[edge]
+                    assert(dest > 1 and dest <= #b.blocks and #args == #g.parameters[dest])
+                    for _, a in ipairs(args) do
+                        use(a)
+                    end
+                end
+            end
+            if not last then
+                define(v, k == ir.COMPARE and ir.BOOL or ir.I64)
+                made = made | (1 << v)
+            end
+        end
+        params[i], generated[i], killed[i] = bound, need, made
+        incoming[i], outgoing[i] = need, 0
+    end
+    assert(cursor == #b.operations and edge == #b.edges and defined == (1 << #b.types) - 1)
+    requireReachable(b)
+    local changed = true
+    while changed do
+        changed = false
+        for i = #b.blocks, 1, -1 do
+            local block = b.blocks[i]
+            local last = b.operations[block.first + block.count]
+            local live: integer = 0
+            for j = 1, successors(last) do
+                local dest = b.edges[last.y + j] + 1
+                live = live | (incoming[dest] & ~params[dest])
+                for _, v in ipairs(g.arguments[last.y + j]) do
+                    live = live | (1 << v)
+                end
+            end
+            outgoing[i] = live
+            local before = generated[i] | (live & ~killed[i])
+            changed = changed or before ~= incoming[i]
+            incoming[i] = before
+        end
+    end
+    assert(incoming[1] & ~params[1] == 0, "definition does not dominate use")
+
+    return {incoming = incoming, outgoing = outgoing, literals = literals, calls = calls}
+end
+
+-- Test oracle over portable operations, independent of selection and layout.
+export function evaluate(g: Graph, x: integer, y: integer, leaf: function(string, integer): integer): (integer, integer)
+    local b, values = g.body, {x, y}
+    local id: integer = 1
+    for step = 1, 100000 do
+        local block = b.blocks[id]
+        local take = false
+        for i = block.first + 1, block.first + block.count do
+            local op = b.operations[i]
+            local k, v = op.kind, op.result + 1
+            if k == ir.CONSTANT then
+                values[v] = b.numbers[i]
+            elseif k == flow.ADD then
+                local sum = task.compute(k, values[op.x + 1], values[op.y + 1])
+                if sum == nil then
+                    return 0, flow.site(b, i)
+                end
+                values[v] = sum
+            elseif k == ir.CALL then
+                values[v] = leaf(b.names[i], values[op.x + 1])
+            elseif k == ir.COMPARE then
+                local a, c = values[op.x + 1], values[op.y + 1]
+                take = (b.names[i] == "lt" and a < c) or (b.names[i] == "eq" and a == c)
+            elseif k == ir.RETURN then
+                return values[op.x + 1], 0
+            else
+                local e = op.y + ((k == JUMP or take) and 1 or 2)
+                id = b.edges[e] + 1
+                local saved: {integer} = {}
+                for j, a in ipairs(g.arguments[e]) do
+                    saved[j] = values[a + 1]
+                end
+                for j, p in ipairs(g.parameters[id]) do
+                    values[p + 1] = saved[j]
+                end
+            end
+        end
+    end
+    error("IR evaluation limit")
+end

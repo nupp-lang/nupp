@@ -198,6 +198,23 @@ Skip standalone order search. Measure switch lowering and wider coverage
 of framed bodies before revisiting sifting. A call needs a proof that it
 can move, including operand availability, totality and effects.
 
+### One native backend
+
+Follow [One code generation path](unified-backend.md) for the three contracts
+and the acceptance cases. A definition can be used wherever it dominates
+the use. Bind block parameters simultaneously on incoming edges. Keep
+checked arithmetic and its overflow branch indivisible until encoding.
+
+1. Verify hand-built typed loops, select backward, allocate within blocks,
+   check independently and encode for both targets. Exercise a critical
+   edge with a swap and a non-inlined call on every iteration. Measure
+   each compiler stage, edit latency, fragment bytes and execution time.
+2. Keep that allocator while testing suspension, cancellation, partial
+   construction and cleanup-only values. Restore fixed-slot saves in
+   both directions across architectures using the logical resume schema.
+3. Allocate across blocks. Measure register allocation, loop rotation,
+   range proofs and block placement separately before switching over.
+
 ### Reducing native code size
 
 Start with work the compiler can prove unnecessary. Measure each step on

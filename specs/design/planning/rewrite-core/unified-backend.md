@@ -1,0 +1,251 @@
+---
+repo: nupp
+category: Compiler
+---
+
+# One code generation path for the new Nupp compiler
+
+Revised proposal · December 30, 2026 · Reviewed against [`c977a4612`](https://github.com/nupp-lang/nupp/tree/c977a4612/src/compiler/edit)
+
+## Decision
+
+Build one native path for both ARM64 and x64. Select target instructions over virtual registers, allocate physical locations, check the allocation independently, then encode. Start with backward selection inside blocks. Keep that choice reversible.
+
+**Use dominating definitions.** A value may be read wherever its definition dominates the use. Pass arguments on edges where values merge. Write this rule into the verifier before implementing the selectors.
+
+**Keep each checked operation and its failure branch together.** The allocator sees a single instruction with a normal result and an exceptional successor. Only the encoder expands it. This keeps overflow flags private to that instruction.
+
+**Prove suspension with the simple allocator.** Fix the logical resume schema first. Test restoration and cancellation across targets before adding a whole-function allocator. A broken continuation contract costs more to replace than a slow allocation strategy.
+
+The loop studies below predate the implementation. They compare standalone assembly with C on the MacBook Pro. Keep their timings separate from measurements of compiler output.
+
+## What changes
+
+The [portable IR design](https://github.com/nupp-lang/nupp/blob/84da62ad6/specs/design/planning/rewrite-core/typed-bytecode.md#L43-L56) already distinguishes typed IR from disposable machine IR. Both targets implement one portable operation contract. Machine instructions are private to the function being compiled. No allocator state, machine instruction or register number enters the portable image.
+
+Before milestone 1, [selection](https://github.com/nupp-lang/nupp/blob/c977a4612/src/compiler/edit/selection.nupp) chose between two encoders. The decision path knows how to share tails and reuse flags. The framed path handles checked arithmetic, local ownership, bounds failures, and one suspension. The next step is to let one function use all these capabilities together.
+
+| Stage | Output | Required property |
+| --- | --- | --- |
+| Verify typed IR | Control flow, dominance, edge bindings, effects and ownership | Every normal, failure, cancellation and resume edge has defined semantics |
+| Define continuations | Logical resume schemas and source sites | IDs survive target optimization and allocation |
+| Reduce eligible regions | Equivalent typed graph and value mappings | Preserve effects, first failure, order of destruction and recovery of saved values |
+| Select | Target instructions with virtual operands and explicit successors | All uses and constraints are visible to allocation |
+| Allocate | Real operands, moves, spills, frame requirements and recovery maps | All transfers preserve simultaneously live values |
+| Check | Independently verified allocation and location coverage | Reject bad operands, transfers, stack state or reconstruction |
+| Encode and link | Native fragment, data, relocations and private metadata | Check final branch ranges, relocation targets and total bytes |
+
+The compiler owns selection, register allocation and encoding. Clang is only an independent reference in the experiments.
+
+## Contract 1 · Values and joins
+
+A parameter is defined at block entry. An operation result is available after its definition on the normal path. Every use must be dominated by its definition, including a use as an outgoing edge argument. A checked result is unavailable on the failure edge. Treat a resume entry as a new root whose restored values are explicit definitions.
+
+For each successor, check argument count, types, ownership and source availability. Read all sources before binding any destinations. This matters on a swap such as `next(b, a)`. Represent the bindings as a parallel copy until physical locations are known. Remove identity moves, break cycles with a legal scratch location or temporary spill, and split an edge when its moves cannot safely execute at either endpoint.
+
+Revisit loop headers until liveness and ownership facts stabilize. Include values used only by exceptional paths. Don't drop a definition because its ordinary result has no readers if the operation can still fail or has other effects.
+
+### Worked loop
+
+Assume `weight` takes and returns an `i64` and cannot fail or suspend in this example. The general call contract also describes failure and suspension.
+
+```nupp
+export function total(n: i64, k: i64): i64
+    local sum = 0
+    local i = 0
+    while i < n do
+        if i == k then
+            sum = sum + weight(i)
+        else
+            sum = sum + i
+        end
+        i = i + 1
+    end
+    return sum
+end
+```
+
+```text
+b0(n, k)    zero = const 0
+            jump b1(zero, zero)
+
+b1(sum, i)  more = lt i, n
+            branch more, b2, b6
+
+b2          special = eq i, k
+            branch special, b3, b4
+
+b3          w = call weight(i)
+            s1 = checked.add sum, w    fail site1
+            jump b5(s1)
+
+b4          s2 = checked.add sum, i    fail site2
+            jump b5(s2)
+
+b5(s)       one = const 1
+            i2 = checked.add i, one    fail site3
+            jump b1(s, i2)
+
+b6          return sum
+```
+
+`b0` dominates the entire function. The header `b1` dominates both arms, `b5` and `b6`. That makes `i` available in `b5` and `sum` available in `b6`. Neither arm dominates the join, so `b5` needs its parameter `s`. A verifier test should replace `s` with `s1` in the back edge and require rejection. A second test should swap the arguments on a separate back edge and check the resulting values.
+
+## Contract 2 · Machine instructions
+
+Use dense instruction and operand columns, with ranges for variable-length inputs and outputs. Specify opcode, immediate or relocation, successors, source site and any exit reference. Each operand names its virtual value, register class, use or definition, timing, fixed location or tie to another operand, and legal register or memory forms. List implicit clobbers, reserved registers and temporary requirements. A target description supplies these facts and the ABI.
+
+A distinct SSA result can be tied to an input register. For an x64 two-operand add, an old input that remains live on **either** successor must survive that overwrite. Copy it first when necessary. For a multi-instruction expansion, declare scratch registers and inputs that must remain available after the first write. See [operand timing and constraints](https://docs.rs/regalloc2/latest/regalloc2/struct.Operand.html).
+
+### Checked operations and flags
+
+```text
+machine IR       checked.add dst, a, b -> normal, overflow(site, cleanup)
+ARM64 expansion  adds dst, a, b
+                 b.vs failure
+x64 expansion    add dst, b       (dst tied to a)
+                 jo failure
+```
+
+Keep this unit intact through register allocation, move insertion, scheduling and layout. No inserted instruction may separate its flag producer from its conditional branch. A long-branch expansion must preserve the same condition and successors. Use a corresponding unit for checked multiplication even when its expansion needs a high-half product and a comparison.
+
+Only intentional compare reuse needs a flag value tracked across instruction boundaries. At each join, require the same compatible comparison on every incoming edge. Invalidate it on a write or clobber, including calls, arithmetic and an x64 zeroing XOR. A checked unit consumes its own condition internally and clobbers the old comparison.
+
+### Selection and allocation
+
+Walk operations backward within each block. Start from terminators, effects, failure edges and continuation requirements. Use verified def-use facts or a bounded demand analysis to account for cross-block uses. A reverse walk alone cannot establish single use or solve loop liveness. [Cranelift computes use state](https://github.com/bytecodealliance/wasmtime/blob/85de7f208d80ddbce37ae7457bd836ed88af250c/cranelift/codegen/src/machinst/lower.rs#L465) even with backward lowering.
+
+Fold a legal immediate directly. A constant used twice may be cheap to materialize twice. Keep the overflow check on a dead checked result and omit its unnecessary store. Prefer placing site materialization on the cold edge when the measured layout supports it. Give different sites distinct identities even when they reach the same cleanup tail.
+
+The first allocator assigns homes to values live across blocks, reuses registers inside each block, and handles calls and parallel copies. The independent checker tracks which logical values each location can contain at each program point. Check every use, clobber, return, spill, reload, stack alignment and callee-save restoration. Test the checker by deliberately corrupting allocations. A live register can still contain the wrong value.
+
+## Contract 3 · Calls, failures and suspension
+
+| Event | What the compiler must preserve |
+| --- | --- |
+| Call | The callee ABI, arguments, results, clobbers and normal, failure or suspension continuations |
+| Failure | The original operation and source position, ordered cleanup and every value needed to execute it |
+| Yield or suspended call | The semantic function revision, continuation ID, schema version, typed live values, pending results, handlers, owner paths, initialized fields, committed work and remaining drops |
+| Resume or cancel | Restore the required logical facts exactly once and continue at the correct entry without repeating a wait or a committed effect |
+
+Assign logical IDs before target-specific rewrites. After allocation, each artifact maps the relevant IDs to locations or safe reconstruction recipes. Use fixed frame slots initially. A value that survives a yield may stay in a register until the save. A resume block defines fresh values from the restored state. Test a restore with different physical layouts and without the original artifact’s location map. See the [logical frame contract](https://github.com/nupp-lang/nupp/blob/84da62ad6/specs/design/planning/rewrite-core/typed-bytecode.md#L149-L155) and [native recovery maps](https://github.com/nupp-lang/nupp/blob/84da62ad6/specs/todo/compiler/native-code.md#L74-L102).
+
+A failure edge exists even when the function has no owners. The current [cleanup planner](https://github.com/nupp-lang/nupp/blob/c977a4612/src/compiler/edit/cleanup.nupp#L112-L124) can return no plan. Treat the three-byte counter record as one encoding for promoted integer aggregates. A managed field can require actual destruction. Intern ordered tails using the existing exact-key implementation. Merge actions only when the observable obligations and continuation agree.
+
+### Logical resume schema, version 1
+
+A suspension point has a static description and a saved instance. Resolve
+the description by exact identity before allocating any restored owners.
+IDs refer to logical declarations and values in that revision. The order
+of a list is part of its meaning.
+
+| Static field | Meaning |
+| --- | --- |
+| Key | Semantic function revision, continuation ID and schema version |
+| Entry | Source site, yield or suspended call, normal and cancellation entries, and failure destination |
+| Live values | Ordered value IDs and portable types, including values used only for cleanup |
+| Pending results | Destination value IDs, result types and owner paths |
+| Handlers and drops | Active handler IDs and ordered actions with their owner paths and field dependencies |
+
+A saved frame carries that key, a link to its logical caller, typed values
+in schema order, the outstanding wait or child call, initialized fields
+per result, the committed effects and the remaining cleanup actions. Use
+logical object IDs to preserve aliases. Do not serialize register numbers,
+native addresses, return PCs or bytes from a native stack.
+
+Reject mismatched types, missing values, impossible initialization masks
+and invalid cleanup order before running the continuation. Resume and
+cancel compete to consume the same saved instance once. A restore binds
+fresh definitions from the saved values. It may not repeat a committed
+effect or restart an outstanding call. This is the logical contract for
+milestone 2. The byte encoding and migration rules remain open.
+
+## Sharing and incremental builds
+
+Keep the BDD for pure, movable tests and the e-graph for eligible checked expressions. Rebuild regions as typed blocks. Do not carry a single mutable field map through a join. If two arms write different values, pass a joined value or keep the storage. Recompute facts per incoming edge, including for partial construction. Restrict existing straight-line optimizations to proved regions until their general forms are verified.
+
+A job owns one function. Record every consumed callee summary, including effects, result layouts and calling conventions. Key native output by the semantic input, consumed dependencies, target, ABI, CPU features, profile and backend revision. Keep symbolic relocations separate. An old suspended frame keeps its matching revision unless a verified migration exists. Follow the [native build contract](https://github.com/nupp-lang/nupp/blob/84da62ad6/specs/todo/compiler/native-code.md#L151-L158).
+
+Use stable tie breaks for block order, physical register preferences and spill choices. Compare one and four workers byte for byte. Bound per-function work and keep a verified fallback. Price the entire fragment after branch relaxation, including constants, helpers, veneers, exit data and alignment. The development slot is currently 1,024 bytes. Define a checked overflow strategy before larger functions depend on it.
+
+## Three milestones
+
+### 1. Prove ordinary control flow and measure compiler cost
+
+Write the three contracts, including the resume schema. Start with hand-built typed IR so that a parser gap cannot mask a backend bug. Implement the instruction printer, selectors, simple block allocator, independent checker and encoders for both targets.
+
+Require the worked loop, a cyclic parallel copy with no spare register, a critical edge, and a loop calling a non-inlined function **every** iteration. Keep values live across that call and force spills. Compare against the IR evaluator and independent expected values. Reject a non-dominating use, a missing copy, an illegal tied overwrite and a call-clobbered live value.
+
+Measure compile time here. Record selection, allocation, checking, encoding, linking and total edit-to-run time separately. Use matched inputs and cache states. Compare the existing and new paths for supported functions. For loops the current compiler rejects, report absolute compile cost. Flag a doubling of code generation time or more than 25 ms on a one-function edit for investigation. Neither threshold identifies the cause.
+
+### 2. Prove suspension and ordered cleanup
+
+Keep the simple allocator. Start with fixed slots. Add a suspendable call and a yield inside a loop, a value live only for cancellation, and a partially initialized result. Exercise normal return, failure, cancellation and resume. Require actual saved files in both directions between ARM64 and x64. Use different physical locations in a second test. Compare logical state, observable effects, error site and destruction order. Never rely on copying a native stack. Record Rosetta separately from native x64 hardware.
+
+Do this before tuning the allocator. A new obligation discovered here can change instruction operands, liveness, clobber sets and recovery maps.
+
+### 3. Allocate across the whole function and judge code quality
+
+Keep the block allocator as a reference using the same interface and checker. Coalesce compatible edge moves, choose which values to preserve across calls and measure spills, reloads, moves, hot branches, bytes, build latency and execution. Evaluate loop rotation, redundant-check elimination and block placement independently. Do not credit the allocator for a changed loop shape.
+
+Switch over after verifying semantics, bounded work and deterministic output on current fixtures and the new acceptance cases. Investigate any size regression with the instruction trace. Retain the prior smaller encoding during migration where needed. Delete duplicated selection logic once the common path meets the agreed requirements. Avoid a third encoder.
+
+## Evidence from the loop
+
+### What the original listings establish
+
+The supplied listings contain 128 ARM64 bytes in 32 instructions and 96 x64 bytes in 36 instructions. All nine local branch offsets in each listing resolve to the printed destinations. Calls still require relocations. The examples use a test exit routine. They do not encode Nupp’s full cleanup or suspension contract.
+
+For the new ARM64 measurements, the non-leaf prologue links the saved frame record with `mov x29, sp`. That adds four bytes to the original listing. See [Apple’s ARM64 register rules](https://developer.apple.com/documentation/xcode/writing-arm64-code-for-apple-platforms#Respect-the-purpose-of-specific-CPU-registers). The original x64 results were collected under Rosetta. The new timing studies below are ARM64 only.
+
+The earlier hand-built comparison reported 29 common-path instructions with stack slots, 18 with per-block allocation and nine with whole-function allocation. These are useful targets for the first allocator experiment. No production selector generated those numbers. They cannot establish whether a forward or backward selector compiles faster.
+
+### Why nine instructions become seven
+
+The signed body guard proves `i < n <= i64.max`, so `i <= i64.max - 1`. The value tested is the value incremented, and the unit increment cannot underflow. Remove only the overflow check on that increment. Preserve the checked sum on both arms. The proof must hold on every path, including any resume edge. Require a new proof for another step size or a changed induction value.
+
+Retain the entry guard so zero and negative trip counts execute no body. Use the bottom comparison as the back edge. That removes one common-path jump. Rotation may duplicate a test or increase code size. Check that the test can be placed safely and measure the layout.
+
+```text
+entry       if i >= n, return sum
+body        if i == k, branch special
+            sum = checked.add sum, i       fail site2
+step        i = add i, 1                   proved safe
+            if i < n, branch body
+            return sum
+special     w = call weight(i)
+            sum = checked.add sum, w       fail site1
+            jump step
+```
+
+### Study 1 · Fixed allocation, two independent changes
+
+On an Apple M5 Pro, hold the saved registers, accumulator, induction variable, helper and input fixed. Change the increment proof and rotation independently. Compare Apple Clang 21.0.0 at `-O2` on equivalent C checked additions. The sizes below count only the function’s object-file `__text`.
+
+| ARM64 version | Bytes | Common-path instructions | Median user time, ms |
+| --- | ---: | ---: | ---: |
+| Checked increment, top test | 132 | 9 | 132.05 |
+| Remove increment check | 120 | 8 | 123.93 |
+| Rotate only | 136 | 8 | 130.26 |
+| Both changes | 124 | 7 | 104.40 |
+| Clang reference | 128 | 7 | 79.61 |
+
+Across 20 paired groups, the combined change reduced user time by **21.2%** against the original layout (95% bootstrap interval 15.5% to 24.9%). The Clang reference used **25.0% less** than the combined version (20.8% to 29.5%). Matching the instruction count left a substantial timing gap. The reference in this rerun is 128 bytes. The original pitch reported 132 for its own C build.
+
+### Study 2 · Keep the seven instructions and change layout
+
+In the first combined version the ordinary arm is reached by a taken branch around the call. In the alternate layout, invert that branch, move the call arm out of line and let the ordinary arm fall through. The ordinary path now takes only the loop back edge on a continuing iteration without overflow.
+
+| ARM64 version | Bytes | Common-path instructions | Median user time, ms |
+| --- | ---: | ---: | ---: |
+| Both changes, branch to ordinary arm | 124 | 7 | 105.93 |
+| Both changes, fall through to ordinary arm | 124 | 7 | 76.22 |
+| Clang reference | 128 | 7 | 74.51 |
+
+Across 24 paired groups, the alternate layout used **26.0% less** user time (95% interval 22.4% to 32.0%). The paired Clang change relative to fall-through was −2.9% (−8.6% to +4.5%). That interval crosses zero and extends beyond a 5% equivalence margin. The result supports measuring layout independently. It neither proves a tie nor isolates one microarchitectural cause.
+
+### Method and limits
+
+Each process called `total(300000000, 7)` with `weight(i) = 2 * i`. This makes exactly one helper call in 300 million iterations. The common path is unusually predictable. Test frequent calls separately before generalizing. Validate zero and negative inputs, equality at the ends of the range, no match, and both reachable overflow sites. Site 3 is unreachable in this function.
+
+Warm each executable once, then balance order by rotating shuffled groups. Measure child user CPU time including startup. Report medians and paired percentage changes computed from individual ratios. Use 10,000 bootstrap resamples of paired groups for percentile intervals. Compare variants within each study. The two sessions have different baselines. The C reference and assembly are experiments outside the compiler.

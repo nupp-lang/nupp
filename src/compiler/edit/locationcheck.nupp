@@ -1,0 +1,105 @@
+-- Interpret moves symbolically, separately from the allocator. Each block
+-- assumes only its live-in homes. Prove that assumption on every incoming
+-- edge, including back edges, without following runtime loop iterations.
+import compiler.edit.allocation
+import compiler.edit.ir
+import compiler.edit.machine
+
+const A = machine.A
+const B = machine.B
+local type State = {[integer]: integer}
+
+local function transfer(
+    f: machine.Function,
+    p: allocation.Plan,
+    state: State,
+    moves: {allocation.Move},
+    edge: boolean
+): nil
+    for _, m in ipairs(moves) do
+        assert(m.src < p.words and m.dst < p.words)
+        assert(m.dst >= (edge and 0 or B))
+        if edge then
+            assert(m.src ~= A and m.src ~= B)
+        else
+            assert(m.src < 0 or m.dst < 0)
+        end
+        if m.src < B then
+            local v = -3 - m.src
+            assert(f.facts.literals[v] ~= nil)
+            state[m.dst] = v
+        else
+            state[m.dst] = assert(state[m.src], "read of empty location")
+        end
+    end
+end
+
+local function checkEdge(f: machine.Function, p: allocation.Plan, state: State, e: integer): nil
+    local g = f.graph
+    local dest = g.body.edges[e] + 1
+    local actual: State, expected: State = {}, {}
+    for v = 0, #g.body.types - 1 do
+        if state[v] ~= nil then
+            actual[v] = assert(state[v])
+        end
+        if f.facts.incoming[dest] & (1 << v) ~= 0 and f.facts.literals[v] == nil then
+            expected[v] = v
+        end
+    end
+    for i, v in ipairs(g.parameters[dest]) do
+        expected[v] = g.arguments[e][i]
+    end
+    transfer(f, p, actual, p.edges[e], true)
+    for slot, v in pairs(expected) do
+        assert(actual[slot] == v, "incorrect parallel copy or lost live value")
+    end
+end
+
+export function check(f: machine.Function, p: allocation.Plan): nil
+    local g = f.graph
+    assert(#p.blocks == #f.blocks and #p.edges == #g.arguments)
+    assert(p.words >= 0 and p.words <= #g.body.types + 1)
+    assert(p.bytes % 16 == 0 and p.bytes <= 288 and p.bytes >= 8 * (p.words + (f.facts.calls and 1 or 0)))
+    for i, block in ipairs(f.blocks) do
+        local state: State = {}
+        if i == 1 then
+            state[A] = 0
+            if g.body.arity == 2 then
+                state[B] = 1
+            end
+        else
+            for v = 0, #g.body.types - 1 do
+                if f.facts.incoming[i] & (1 << v) ~= 0 and f.facts.literals[v] == nil then
+                    assert(v < p.words)
+                    state[v] = v
+                end
+            end
+        end
+        assert(#p.blocks[i] == #block)
+        for j, ins in ipairs(block) do
+            local s = p.blocks[i][j]
+            transfer(f, p, state, s.moves, false)
+            if ins.x >= 0 then
+                assert(s.left == A and state[A] == ins.x, "wrong left operand")
+            end
+            if ins.immediate ~= nil then
+                assert(s.right == 0 and f.facts.literals[ins.y] == ins.immediate)
+            elseif ins.y >= 0 then
+                assert(s.right == B and state[B] == ins.y, "wrong right operand")
+            end
+            if ins.kind == ir.CALL then
+                state[A], state[B] = nil, nil
+            end
+            if ins.result >= 0 then
+                assert(s.dst == A and s.dst == s.left, "illegal tied result")
+                state[s.dst] = ins.result
+            end
+            if ins.edge > 0 then
+                checkEdge(f, p, state, ins.edge)
+                if ins.kind == ir.BRANCH then
+                    checkEdge(f, p, state, ins.edge + 1)
+                end
+            end
+        end
+    end
+end

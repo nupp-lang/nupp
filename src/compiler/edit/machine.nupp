@@ -1,0 +1,131 @@
+-- The scalar machine contract reserves two caller-saved registers. A
+-- checked add reads A and B (or an immediate), defines A and may exit.
+-- x64 ties the first input to the result. Calls clobber both registers.
+import compiler.edit.control
+import compiler.edit.flow
+import compiler.edit.ir
+import compiler.edit.native
+
+export const A = -1
+export const B = -2
+export type Instruction = {
+    kind: integer,
+    x: integer,
+    y: integer,
+    result: integer,
+    immediate: integer?,
+    name: string,
+    site: integer,
+    edge: integer,
+    after: integer
+}
+export type Function = {
+    graph: control.Graph,
+    facts: control.Facts,
+    target: native.Target,
+    blocks: {{Instruction}}
+}
+
+-- The comparison's only user is the adjacent terminator. Select them
+-- together. Constants are rematerializable and need no home or instruction.
+export function select(g: control.Graph, target: native.Target, facts: control.Facts): Function
+    local b = g.body
+    local blocks: {{Instruction}} = {}
+    for id, block in ipairs(b.blocks) do
+        local live = facts.outgoing[id]
+        local reverse: {Instruction} = {}
+        for i = block.first + block.count, block.first + 1, -1 do
+            local op = b.operations[i]
+            local k = op.kind
+            if k ~= ir.CONSTANT and k ~= ir.COMPARE then
+                local ins: Instruction = {
+                    kind = k,
+                    x = -1,
+                    y = -1,
+                    result = -1,
+                    name = "",
+                    site = 0,
+                    edge = 0,
+                    after = live
+                }
+                if k == ir.BRANCH then
+                    local test = b.operations[i - 1]
+                    ins.name, ins.x, ins.y = b.names[i - 1], test.x, test.y
+                    ins.edge = op.y + 1
+                elseif k == flow.ADD then
+                    ins.x, ins.y, ins.result = op.x, op.y, op.result
+                    ins.site = flow.site(b, i)
+                elseif k == ir.CALL then
+                    ins.name, ins.x, ins.result = b.names[i], op.x, op.result
+                elseif k == ir.RETURN then
+                    ins.x = op.x
+                else
+                    assert(k == control.JUMP)
+                    ins.edge = op.y + 1
+                end
+                local n = facts.literals[ins.y]
+                if n ~= nil
+                    and ((target == "arm64" and n >= 0 and n < 4096) or (target == "x86_64" and n >= -128 and n <= 127))
+                then
+                    ins.immediate = n
+                end
+                if ins.result >= 0 then
+                    live = live & ~(1 << ins.result)
+                end
+                if ins.x >= 0 then
+                    live = live | (1 << ins.x)
+                end
+                if ins.y >= 0 then
+                    live = live | (1 << ins.y)
+                end
+                reverse[#reverse + 1] = ins
+            end
+        end
+        local code: {Instruction} = {}
+        for i = #reverse, 1, -1 do
+            code[#code + 1] = reverse[i]
+        end
+        blocks[id] = code
+    end
+
+    return {graph = g, target = target, blocks = blocks, facts = facts}
+end
+
+export function listing(f: Function): string
+    local lines: {string} = {f.target}
+    for i, block in ipairs(f.blocks) do
+        local params: {string} = {}
+        for j, v in ipairs(f.graph.parameters[i]) do
+            params[j] = "v" .. tostring(v)
+        end
+        lines[#lines + 1] = "b" .. tostring(i - 1) .. "(" .. table.concat(params, ", ") .. ")"
+        for _, ins in ipairs(block) do
+            local x = "v" .. tostring(ins.x)
+            local y = ins.immediate and "#" .. tostring(ins.immediate) or "v" .. tostring(ins.y)
+            local s = "v" .. tostring(ins.result) .. " = "
+            if ins.kind == ir.BRANCH then
+                s = ins.name .. " " .. x .. ", " .. y
+            elseif ins.kind == flow.ADD then
+                s ..= "checked.add " .. x .. ", " .. y .. " overflow@" .. tostring(ins.site)
+            elseif ins.kind == ir.CALL then
+                s ..= "call " .. ins.name .. "(" .. x .. ")"
+            elseif ins.kind == ir.RETURN then
+                s = "return " .. x
+            else
+                s = "jump"
+            end
+            if ins.edge > 0 then
+                for e = ins.edge, ins.edge + (ins.kind == ir.BRANCH and 1 or 0) do
+                    s ..= " b" .. tostring(f.graph.body.edges[e]) .. "("
+                    for j, v in ipairs(f.graph.arguments[e]) do
+                        s ..= (j > 1 and ", " or "") .. "v" .. tostring(v)
+                    end
+                    s ..= ")"
+                end
+            end
+            lines[#lines + 1] = "  " .. s
+        end
+    end
+
+    return table.concat(lines, "\n")
+end

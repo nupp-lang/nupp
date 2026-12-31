@@ -1,0 +1,148 @@
+-- Hand-built portable rows shared by the executable and in-process
+-- backend checks while the new frontend grows loop support.
+import compiler.edit.control
+import compiler.edit.flow
+import compiler.edit.ir
+import compiler.edit.rows
+
+local function graph(): control.Graph
+    local body: rows.Body = {
+        arity = 2,
+        blocks = {},
+        types = {0, 0},
+        operations = {},
+        positions = {},
+        numbers = {},
+        names = {},
+        edges = {},
+        framed = true,
+        first = 1
+    }
+
+    return {body = body, parameters = {}, arguments = {}}
+end
+
+local function block(g: control.Graph, params: {integer}): nil
+    local b = g.body
+    g.parameters[#g.parameters + 1] = params
+    b.blocks[#b.blocks + 1] = {first = #b.operations, count = 0}
+    for _, v in ipairs(params) do
+        b.types[v + 1] = ir.I64
+    end
+end
+
+local function emit(
+    g: control.Graph,
+    kind: integer,
+    result: integer,
+    x: integer,
+    y: integer,
+    name: string,
+    n: integer
+): nil
+    local b = g.body
+    local i = #b.operations + 1
+    b.blocks[#b.blocks].count += 1
+    b.operations[i] = {kind = kind, result = result, x = x, y = y}
+    b.positions[i], b.names[i], b.numbers[i] = n, name, n
+    if kind < ir.BRANCH then
+        b.types[result + 1] = kind == ir.COMPARE and ir.BOOL or ir.I64
+    end
+end
+
+local function edge(g: control.Graph, dest: integer, args: {integer}): nil
+    local e = #g.arguments + 1
+    g.body.edges[e], g.arguments[e] = dest, args
+end
+
+local function jump(g: control.Graph, dest: integer, args: {integer}): nil
+    emit(g, control.JUMP, 0, 0, #g.arguments, "", 0)
+    edge(g, dest, args)
+end
+
+local function test(
+    g: control.Graph,
+    v: integer,
+    x: integer,
+    y: integer,
+    op: string,
+    yes: integer,
+    no: integer,
+    args: {integer}
+): nil
+    emit(g, ir.COMPARE, v, x, y, op, 0)
+    emit(g, ir.BRANCH, 0, v, #g.arguments, "", 0)
+    edge(g, yes, args)
+    edge(g, no, {})
+end
+
+-- total(n,k). v3 and v4 are the sum and induction variable. v10
+-- joins the two checked results. v4 dominates b5. Neither v8 nor v9 does.
+export function total(): control.Graph
+    local g = graph()
+    block(g, {0, 1})
+    emit(g, ir.CONSTANT, 2, 0, 0, "", 0)
+    jump(g, 1, {2, 2})
+    block(g, {3, 4})
+    test(g, 5, 4, 0, "lt", 2, 6, {})
+    block(g, {})
+    test(g, 6, 4, 1, "eq", 3, 4, {})
+    block(g, {})
+    emit(g, ir.CALL, 7, 4, 1, "weight", 0)
+    emit(g, flow.ADD, 8, 3, 7, "+", 1)
+    jump(g, 5, {8})
+    block(g, {})
+    emit(g, flow.ADD, 9, 3, 4, "+", 2)
+    jump(g, 5, {9})
+    block(g, {10})
+    emit(g, ir.CONSTANT, 11, 0, 0, "", 1)
+    emit(g, flow.ADD, 12, 4, 11, "+", 3)
+    jump(g, 1, {10, 12})
+    block(g, {})
+    emit(g, ir.RETURN, 0, 3, 0, "", 0)
+
+    return g
+end
+
+-- Each trip adds a bias before the call. That temporary must survive
+-- the call even though it has no use in any successor block.
+export function frequent(): control.Graph
+    local g = graph()
+    block(g, {0, 1})
+    emit(g, ir.CONSTANT, 2, 0, 0, "", 0)
+    jump(g, 1, {2, 2})
+    block(g, {3, 4})
+    test(g, 5, 4, 0, "lt", 2, 3, {})
+    block(g, {})
+    emit(g, flow.ADD, 6, 3, 1, "+", 1)
+    emit(g, ir.CALL, 7, 4, 1, "weight", 0)
+    emit(g, flow.ADD, 8, 6, 7, "+", 2)
+    emit(g, ir.CONSTANT, 9, 0, 0, "", 1)
+    emit(g, flow.ADD, 10, 4, 9, "+", 3)
+    jump(g, 1, {8, 10})
+    block(g, {})
+    emit(g, ir.RETURN, 0, 3, 0, "", 0)
+
+    return g
+end
+
+-- Only the continuing side of the bottom test copies b,a into a,b.
+export function swap(): control.Graph
+    local g = graph()
+    block(g, {0, 1})
+    emit(g, ir.CONSTANT, 2, 0, 0, "", -7)
+    emit(g, ir.CONSTANT, 3, 0, 0, "", 0)
+    jump(g, 1, {1, 2, 3})
+    block(g, {4, 5, 6})
+    test(g, 7, 6, 0, "lt", 2, 3, {})
+    block(g, {})
+    emit(g, ir.CONSTANT, 8, 0, 0, "", 1)
+    emit(g, flow.ADD, 9, 6, 8, "+", 1)
+    test(g, 10, 9, 0, "lt", 1, 4, {5, 4, 9})
+    block(g, {})
+    emit(g, ir.RETURN, 0, 4, 0, "", 0)
+    block(g, {})
+    emit(g, ir.RETURN, 0, 5, 0, "", 0)
+
+    return g
+end

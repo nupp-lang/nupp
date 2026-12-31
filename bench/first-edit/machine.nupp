@@ -1,0 +1,276 @@
+-- In-process compile measurements and linked Darwin executions. The
+-- already selected weight leaf occupies the second slot in both revisions.
+import compiler.edit.binary
+import compiler.edit.control
+import compiler.edit.flow
+import compiler.edit.frame
+import compiler.edit.link
+import compiler.edit.loopexamples
+import compiler.edit.machine
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.selection
+import compiler.edit.session
+import compiler.edit.source
+import compiler.edit.store
+import compiler.edit.task
+
+local type Case = {
+    name: string,
+    graph: control.Graph,
+    old: boolean
+}
+local type Run = {
+    path: string,
+    reference: string
+}
+local pilot = os.getenv("PILOT") ~= nil
+local rounds = pilot and 2 or 24
+local trips = pilot and 20000 or 20000000
+local helper = [[export function weight(i: i64): i64
+    if i == 7 then return 14 end
+    return i
+end]]
+
+local function job(c: Case, target: native.Target): selection.GraphJob
+    return {
+        graph = c.graph,
+        target = target,
+        leaves = {weight = 1},
+        base = macho.SLOT,
+        slots = {weight = 2 * macho.SLOT}
+    }
+end
+
+local function selectOne(c: Case, target: native.Target): selection.Timings
+    if c.old then
+        local t = os.monotonic()
+        local fragment = frame.encode(target, c.graph.body)
+        return {
+            fragment = fragment,
+            verifyMs = 0,
+            selectMs = 0,
+            allocateMs = 0,
+            checkMs = 0,
+            encodeMs = os.monotonic() - t
+        }
+    end
+
+    return selection.selectGraph(job(c, target))
+end
+
+local function revision(
+    target: native.Target,
+    code: string,
+    leaf: session.Entry,
+    prior: link.Executable?
+): session.Revision
+    return {
+        target = target,
+        origins = {},
+        effects = {run = session.FRAMED | session.FAILS, weight = 0},
+        entries = {{name = "run", code = code, key = code}, leaf},
+        changed = {1},
+        checked = {"run"},
+        selected = {"run"},
+        layoutChanged = prior == nil,
+        parent = prior and prior.revision.entries or nil,
+        optimizeMs = 0,
+        encodeMs = 0
+    }
+end
+
+local function record(value: integer, site: integer): string
+    return binary.wide(
+        value
+    ) .. binary.wide(site == 0 and task.DONE or task.OVERFLOW) .. binary.wide(0) .. binary.wide(0) .. binary.wide(site)
+end
+
+local function launch(r: Run): number
+    local start = os.monotonic()
+    assert(os.execute(r.path .. " > " .. r.path .. ".out") == 0)
+    local elapsed = os.monotonic() - start
+    assert(link.read(r.path .. ".out") == r.reference, r.path)
+
+    return elapsed
+end
+
+local function weight(name: string, i: integer): integer
+    assert(name == "weight")
+    return i == 7 and 14 or i
+end
+
+local function validate(c: Case, r: session.Revision, path: string): nil
+    local probes: {macho.Probe} = {}
+    local reference = ""
+
+    local function check(x: integer, y: integer, value: integer, site: integer): nil
+        local v, at = control.evaluate(c.graph, x, y, weight)
+        assert(v == value and at == site, c.name)
+        reference ..= record(value, site)
+        probes[#probes + 1] = {name = "run", x = x, y = y, report = true, mode = "finish"}
+    end
+
+    if c.name == "total" then
+        check(-3, 7, 0, 0)
+        check(0, 0, 0, 0)
+        check(1, 0, 0, 0)
+        check(8, 7, 35, 0)
+        check(9, 8, 36, 0)
+        check(10, 7, 52, 0)
+        check(10, -1, 45, 0)
+    elseif c.name == "frequent" then
+        check(0, 0, 0, 0)
+        check(9, 1, 52, 0)
+        check(1, math.mininteger, math.mininteger, 0)
+        check(2, math.mininteger, 0, 1)
+        check(2, math.maxinteger, 0, 1)
+        check(3, math.maxinteger // 3, 0, 2)
+    elseif c.name == "swap" then
+        for x = -1, 6 do
+            check(x, 23, x > 0 and x % 2 == 1 and -7 or 23, 0)
+        end
+    else
+        check(0, 0, 1, 0)
+        check(math.mininteger, 0, math.mininteger + 1, 0)
+        check(math.maxinteger, 0, 0, flow.site(c.graph.body, 2))
+    end
+    local exe = link.update(path, r, probes, nil)
+    link.verify(exe)
+    launch({path = path, reference = reference})
+end
+
+local function prepare(c: Case, target: native.Target, leaf: session.Entry): Run
+    local code = selectOne(c, target).fragment.code
+    local r = revision(target, code, leaf, nil)
+    local path = ".nupp/machine_" .. target .. "_" .. c.name
+    validate(c, r, path)
+    local probes: {macho.Probe} = {{name = "run", x = trips, y = 7, mode = "finish", report = true}}
+    local result = trips * (trips - 1) // 2 + 7
+    if c.name == "frequent" then
+        result += trips * 7
+    elseif c.name == "swap" then
+        result = 7
+    elseif c.name ~= "total" then
+        probes[1].iterations = trips
+        result = trips + 1
+    end
+    local exe = link.update(path, r, probes, nil)
+    link.verify(exe)
+    print("size", target, c.name, #code, #exe.contents, exe.linkMs, exe.signMs)
+    if not c.old then
+        local g = c.graph
+        print(machine.listing(machine.select(g, target, control.verify(g, {weight = 1}))))
+    end
+
+    return {path = path, reference = record(result, 0)}
+end
+
+local function compileBatch(c: Case, target: native.Target, round: integer): nil
+    local verify, selectMs, allocate, check, encode = 0.0, 0.0, 0.0, 0.0, 0.0
+    local count = pilot and 2 or 25
+    local start = os.monotonic()
+    for i = 1, count do
+        local t = selectOne(c, target)
+        verify += t.verifyMs
+        selectMs += t.selectMs
+        allocate += t.allocateMs
+        check += t.checkMs
+        encode += t.encodeMs
+    end
+    local elapsed = os.monotonic() - start
+    if round > 0 then
+        print(
+            "compile",
+            target,
+            c.name,
+            round,
+            elapsed / count,
+            verify / count,
+            selectMs / count,
+            allocate / count,
+            check / count,
+            encode / count
+        )
+    end
+end
+
+local function edit(
+    c: Case,
+    target: native.Target,
+    leaf: session.Entry,
+    round: integer,
+    prior: link.Executable?
+): link.Executable
+    local probes: {macho.Probe} = {{name = "run", x = 11, y = 0, mode = "finish", report = true}}
+    local path = ".nupp/edit_" .. target .. "_" .. c.name
+    local n = 1 + round % 2
+    local text = "export function run(x: i64): i64 return x + " .. tostring(n) .. " end"
+    local start = os.monotonic()
+    c.graph = control.straight(flow.lower(source.parse(text)[1]))
+    local r = revision(target, selectOne(c, target).fragment.code, leaf, prior)
+    local exe = link.update(path, r, probes, prior)
+    local run = launch({path = path, reference = record(11 + n, 0)})
+    local elapsed = os.monotonic() - start
+    if prior then
+        assert(exe.written == #r.entries[1].code)
+        print("edit", target, c.name, round, elapsed, exe.linkMs, exe.signMs, run)
+    end
+
+    return exe
+end
+
+local function four(cases: {Case}, target: native.Target, outputs: {string}, i: integer): nil
+    if i == 4 then
+        outputs[i] = selectOne(cases[i], target).fragment.code
+        return
+    end
+    local scope = coroutine.scope()
+    local pending = scope:work(job(cases[i], target), selection.selectGraph)
+    four(cases, target, outputs, i + 1)
+    outputs[i] = pending:await().fragment.code
+end
+
+local function run(target: native.Target): nil
+    local leaf = session.compile(helper, target, store.new(), nil, true, 1).entries[1]
+    local scalar = flow.lower(source.parse("export function inc(x: i64): i64 return x + 1 end")[1])
+    local cases: {
+        Case
+    } = {
+        {name = "total", graph = loopexamples.total(), old = false},
+        {name = "swap", graph = loopexamples.swap(), old = false},
+        {name = "frequent", graph = loopexamples.frequent(), old = false},
+        {name = "add", graph = control.straight(scalar), old = false},
+        {name = "frame", graph = control.straight(scalar), old = true}
+    }
+    local outputs: {string} = {}
+    four(cases, target, outputs, 1)
+    for i = 1, 4 do
+        assert(outputs[i] == selectOne(cases[i], target).fragment.code)
+    end
+    print("helper", target, #leaf.code)
+    local runs: {Run} = {}
+    for i, c in ipairs(cases) do
+        runs[i] = prepare(c, target, leaf)
+    end
+    for round = 0, rounds do
+        for j = 1, #cases do
+            local i = round % 2 == 0 and j or #cases + 1 - j
+            compileBatch(cases[i], target, round)
+            local elapsed = launch(runs[i])
+            if round > 0 then
+                print("run", target, cases[i].name, round, elapsed)
+            end
+        end
+    end
+    local bases: {[integer]: link.Executable} = {}
+    for round = 0, rounds do
+        for j = 4, 5 do
+            local i = round % 2 == 0 and j or 9 - j
+            bases[i] = edit(cases[i], target, leaf, round, bases[i])
+        end
+    end
+end
+
+run("arm64")
+run("x86_64")

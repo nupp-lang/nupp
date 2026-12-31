@@ -1,5 +1,6 @@
 -- Portable IR v1. Values and blocks are dense, zero-based on the wire.
--- Within a block only entry parameters and local definitions are in scope.
+-- The wire subset uses parameters and local definitions. The join and
+-- back-edge verifier in control checks uses of dominating definitions.
 import compiler.edit.source
 import compiler.edit.rows
 import compiler.edit.flow
