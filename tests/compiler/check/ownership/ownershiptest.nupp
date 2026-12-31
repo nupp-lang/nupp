@@ -8453,8 +8453,12 @@ own.drop(input)
     assertClean(
         [[
 local record Child is own.Closeable
-    @effects(suspends = false) function close(takes self): nil end
 end
+
+@effects(suspends = false)
+function Child.close(takes self): nil
+end
+
 local record Parent
     child: Child
 end

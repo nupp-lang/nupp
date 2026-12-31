@@ -2052,15 +2052,26 @@ function M.directTypeExportsOwnTheirOutOfLineMethods(): nil
 export struct Point
     x: number
 end
-function Point.origin(): Point return Point(0) end
+function Point.origin(): Point
+    return Point(0)
+end
+
 export record Timer
     @private reset: function(self: Timer): nil
 end
-function Timer:stop(): nil end
-function Timer:reset(): nil end
-local record Hidden end
-function Hidden:leak(): nil end
-function unrelated:leak(): nil end
+function Timer.stop(self): nil
+end
+
+function Timer:reset(): nil
+end
+
+local record Hidden
+end
+function Hidden.leak(self): nil
+end
+
+function unrelated:leak(): nil
+end
 ]],
             "src/example.nupp",
             "example"
@@ -2193,13 +2204,12 @@ function M.directlyExportedRecordsKeepOutOfLineMethodDocumentation(): nil
         doc.extract(
             [[
 export record Worker
-    stop: function(exclusive self: Worker): nil
     @private retire: function(exclusive self: Worker): nil
 end
 
 --- Stops it.
 --- @raises string when already stopped
-function Worker.stop(exclusive self: Worker): nil
+function Worker.stop(exclusive self): nil
 end
 
 --- Private implementation.
@@ -7377,7 +7387,7 @@ function M.omitsVoidReturnsAndKeepsNullableAndMultipleResults(): nil
     for _, case in ipairs({
         {source = "export function finish(): nil end", returns = false},
         {
-            source = "export record Worker\nfunction finish(self): nil end\nflush: function(self: Worker): nil\nend",
+            source = "export record Worker\n    flush: function(self: Worker): nil\nend\n\nfunction Worker.finish(self): nil\nend",
             returns = false,
             member = "example.Worker.finish"
         },

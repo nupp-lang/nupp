@@ -94,10 +94,11 @@ function M.genericApplicationsKeepDistinctDeclaredEffects(): nil
 export record Box<T>
     value: T
 end
-function Box.quiet<T>(self: Box<T>): integer
+function Box.quiet(self): integer
     return 1
 end
-function Box.waits<T>(self: Box<T>) yields() resumes(): integer
+
+function Box.waits(self) yields() resumes(): integer
     coroutine.yield()
     return 1
 end

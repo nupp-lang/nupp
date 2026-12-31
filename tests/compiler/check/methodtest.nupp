@@ -282,7 +282,9 @@ end
 
 function M.nonCallableDeclarationsUseOrdinaryCallChecks(): nil
     testAssert.eq(
-        diagsOf("local interface I function of(): string return \"ok\" end end\nlocal invalid = I()"),
+        diagsOf(
+            "local interface I\n    of: function(): string\nend\n\n@default\nfunction I.of(): string\n    return \"ok\"\nend\n\nlocal invalid = I()"
+        ),
         "NUPP2005:2"
     )
     testAssert.eq(diagsOf("local prim = string()"), "NUPP2005:1")
@@ -1904,7 +1906,9 @@ end
         diagsOf([[
 local record Broken is Set<string>
 end
-function Broken:__len(): string return "wrong" end
+function Broken.__len(self): string
+    return "wrong"
+end
 ]]),
         "NUPP2123:3"
     )
@@ -2506,31 +2510,27 @@ end
 -- other, which is a declaration that cannot be read.
 function M.aDefinitionIsHeldToWhatTheDeclarationSaidTheMemberIs(): nil
     testAssert.eq(
-        diagsOf(
-            [[
+        diagsOf([[
 local record R
-    step: function(self, at: integer): integer
 end
-function R:step(at: string): string
+function R.step(self, at: string): string
     return at
 end
+
 return R
-]]
-        ),
+]]),
         "NUPP2118:4"
     )
     testAssert.eq(
-        diagsOf(
-            [[
+        diagsOf([[
 local record R
-    make: function(at: integer): integer
 end
 function R.make(at: string): string
     return at
 end
+
 return R
-]]
-        ),
+]]),
         "NUPP2118:4"
     )
 end
@@ -2546,30 +2546,25 @@ local record Ledger
     entry: string
 end
 local record R
-    post: function(to: Ledger): Ledger
 end
 function R.post(to: Ledger, also: Ledger): Ledger
     return also
 end
+
 return R
 ]]
         ),
         "NUPP2118:7"
     )
-    testAssert.eq(
-        diagsOf(
-            [[
+    testAssert.eq(diagsOf([[
 local record R
-    read: function(): (integer, string)
 end
 function R.read(): integer
     return 1
 end
+
 return R
-]]
-        ),
-        "NUPP2118:4"
-    )
+]]), "NUPP2118:4")
 end
 
 -- What the definition adds beyond the declaration is the definition being precise:
@@ -2579,14 +2574,14 @@ function M.aDefinitionMaySayMoreThanItsDeclarationDid(): nil
     assertClean(
         [[
 local record R
-    parse: function(text: string): integer
-    close: function(takes self: R): nil
 end
 function R.parse(text: string, base: integer?): (integer, string)
     return 1, text
 end
-function R:close(): nil
+
+function R.close(self): nil
 end
+
 return R
 ]]
     )

@@ -599,9 +599,10 @@ local struct Vec
     x: float32
     y: float32
 end
-function Vec:len(): float32
+function Vec.len(self): float32
     return self.x
 end
+
 return types.layoutof(Vec)
 ]]
     )

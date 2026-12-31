@@ -65,7 +65,7 @@ conformance.case(
 export record Counter
     value: integer
 end
-function Counter:count(...: integer): integer
+function Counter.count(self, ...: integer): integer
     return self.value + select("#", ...)
 end
 ]],

@@ -742,7 +742,7 @@ function M.directRecordConstructionRequiresFields(): nil
         "NUPP2208:5"
     )
     assertClean(
-        "local record Item\nname: string\nfunction describe(self): string return self.name end\nend\nlocal item = Item(name = \"ready\")\nreturn item:describe()"
+        "local record Item\n    name: string\nend\n\nfunction Item.describe(self): string\n    return self.name\nend\n\nlocal item = Item(name = \"ready\")\nreturn item:describe()"
     )
     assertClean(
         table.concat(
@@ -757,9 +757,12 @@ function M.directRecordConstructionRequiresFields(): nil
             "\n"
         )
     )
-    testAssert.eq(diagsOf("local record Handler\ncall: function(): nil\nconstructor(self) end\nend"), "NUPP2208:3")
+    testAssert.eq(
+        diagsOf("local record Handler\n    call: function(): nil\nend\n\nfunction Handler.constructor(self)\nend"),
+        "NUPP2208:3"
+    )
     assertClean(
-        "local record Item\nname: string\nconstructor(self, name: string) self.name = name end\nend\nlocal item = Item(\"ready\")\nreturn item"
+        "local record Item\n    name: string\nend\n\nfunction Item.constructor(self, name: string)\n    self.name = name\nend\nlocal item = Item(\"ready\")\nreturn item"
     )
 end
 
