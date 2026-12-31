@@ -1,0 +1,159 @@
+import compiler.edit.ir
+import compiler.edit.image
+import compiler.edit.modules
+import compiler.edit.session
+import compiler.edit.source
+import compiler.edit.store
+import compiler.edit.workspace
+
+const CODE = [[export function pick(x: i64, y: i64, z: i64): i64?
+    if x < 0 then return nil end
+    if x == 0 then return y end
+    return z
+end
+export function lookup(value: string): i64?
+    if value == "" then return 0 end
+    if "a\0b" == value then return -9223372036854775808 end
+    return nil
+end]]
+
+export function decisions(): nil
+    local files: modules.Sources = {fixture = CODE}
+    local declarations = modules.resolve("fixture", files)
+    local pick = ir.check(declarations[1].source, declarations[1], {})
+    local lookup = ir.check(declarations[2].source, declarations[2], {})
+    ir.verify(pick, {})
+    ir.verify(lookup, {})
+    assert(not pcall(ir.evaluateText, lookup, ""))
+    assert(not pcall(ir.evaluate, {pick = pick}, "pick", 0, 1, 2))
+    local alias = "local type Index = i64 local type Result = Index? export function get(x: Index): Result return x end"
+    local get = modules.resolve("aliases", {aliases = alias})[1]
+    local aliased = ir.check(alias, get, {})
+    assert(ir.evaluateOptional(aliased, 0, 0) == 0)
+    local accepted, reason = pcall(image.write, {get = aliased})
+    assert(not accepted and tostring(reason):find("wire signatures require plain i64 results", 1, true))
+    local returned = aliased.operations[#aliased.operations]
+    returned.y = ir.ABSENT
+    assert(not pcall(ir.verify, aliased, {}))
+    returned.y = 3
+    assert(not pcall(ir.verify, aliased, {}))
+
+    assert(ir.evaluateOptional(pick, -1, 5, 7, nil) == nil)
+    assert(ir.evaluateOptional(pick, 0, 0, 7, nil) == 0)
+    assert(ir.evaluateOptional(pick, 0, math.mininteger, 7, nil) == math.mininteger)
+    assert(ir.evaluateOptional(pick, 1, 7, 91, nil) == 91)
+    assert(ir.evaluateOptional(pick, 1, 7, 0, nil) == 0)
+    assert(ir.evaluateOptionalText(lookup, "") == 0)
+    assert(ir.evaluateOptionalText(lookup, "a\0b") == math.mininteger)
+    assert(ir.evaluateOptionalText(lookup, "a\0c") == nil)
+
+    local arm = session.compileDeclarations(declarations, "arm64", store.new(), nil, true, 1)
+    local x64 = session.compileDeclarations(declarations, "x86_64", store.new(), nil, true, 1)
+    assert(#arm.entries[1].code > 0 and #arm.entries[2].code > 0)
+    assert(#x64.entries[1].code > 0 and #x64.entries[2].code > 0)
+
+    for _, text in ipairs({
+        [[export function f(x: i64): i64 return nil end]],
+        [[export function f(x: i64): i64? return true end]],
+        [[export function f(x: i64): i64? return "x" end]]
+    }) do
+        assert(not pcall(session.compile, text, "arm64", store.new(), nil, true, 1), text)
+    end
+end
+
+export function dependencies(): nil
+    local original = "export function get(x: i64): i64 return x end"
+    local optional = "export function get(x: i64): i64? return nil end"
+    local app = "import model export function read(x: i64): i64 return model.get(x) end"
+    local work = workspace.open("app", "arm64", 1)
+    local baseline = assert(workspace.refresh(work, {model = original, app = app}))
+    assert(#baseline.entries == 2 and #baseline.selected == 2)
+
+    local ok, message = pcall(workspace.edit, work, "model", optional)
+    assert(not ok and tostring(message):find("expected an integer result", 1, true), tostring(message))
+    assert(work.current == baseline and work.files.model == original)
+
+    local unchanged = assert(workspace.refresh(work, {model = original, app = app}))
+    assert(#unchanged.selected == 0 and unchanged.entries == baseline.entries)
+    workspace.close(work)
+end
+
+const MAP_DATA = [[export const values: Map<string, i64> = {
+    [""] = 0,
+    ["a\0b"] = -9223372036854775808,
+    ["café"] = 7
+}
+export const other: Map<string, i64> = {["café"] = 31}
+export const empty: Map<string, i64> = {}]]
+
+local function lookup(declaration: source.Declaration, key: string): integer?
+    local body = ir.check(declaration.source, declaration, {})
+    ir.verify(body, {})
+    return ir.evaluateOptionalText(body, key)
+end
+
+export function mapLookup(): nil
+    local reader = [[export function get(s: string): i64? return values[s] end]]
+    local localData = MAP_DATA:gsub("export const", "const")
+    local localGet = modules.resolve("app", {app = localData .. "\n" .. reader})[1]
+    local app = [[import data
+export function get(s: string): i64? return data.values[s] end
+export function unrelated(s: string): i64? return data.other[s] end
+export function empty(s: string): i64? return data.empty[s] end]]
+    local files: modules.Sources = {app = app, data = MAP_DATA}
+    local imported = modules.resolve("app", files)
+    for _, d in ipairs({localGet, imported[1]}) do
+        assert(lookup(d, "") == 0)
+        assert(lookup(d, "a\0b") == math.mininteger)
+        assert(lookup(d, "café") == 7)
+        assert(lookup(d, "a") == nil and lookup(d, "a\0c") == nil and lookup(d, "cafe") == nil)
+    end
+    assert(lookup(imported[3], "") == nil and lookup(imported[3], "café") == nil)
+
+    for _, bad in ipairs({
+        [[const tableName: Map<i64, i64> = {[1] = 1}]],
+        [[const tableName: Map<string, string> = {["x"] = "value"}]],
+        [[const tableName: i64 = 4 export function get(s: string): i64? return tableName[s] end]],
+        [[export function get(s: i64): i64? return data.values[s] end]],
+        [[export function get(s: string): i64 return data.values[s] end]],
+        [[export function get(values: string): i64? return values[values] end]],
+        [[export function get(data: string): i64? return data.values[data] end]]
+    }) do
+        local text = "import data\n" .. localData .. "\n" .. bad
+        assert(not pcall(modules.resolve, "app", {app = text, data = MAP_DATA}), bad)
+    end
+
+    local w = workspace.open("app", "arm64", 1)
+    local baseline = assert(workspace.refresh(w, files))
+    local changedData = MAP_DATA:gsub("= 7", "= 8")
+    local changed = assert(workspace.edit(w, "data", changedData))
+    assert(table.concat(changed.checked, ",") == "app.get")
+    assert(changed.entries[1].key ~= baseline.entries[1].key and changed.entries[1].code ~= baseline.entries[1].code)
+    assert(changed.entries[2].key == baseline.entries[2].key and changed.entries[2].code == baseline.entries[2].code)
+    assert(lookup(assert(w.units.app).declarations[1], "café") == 8)
+
+    local clean = workspace.open("app", "arm64", 1)
+    local rebuilt = assert(workspace.refresh(clean, {app = app, data = changedData}))
+    for i, entry in ipairs(changed.entries) do
+        assert(entry.key == rebuilt.entries[i].key and entry.code == rebuilt.entries[i].code)
+    end
+    workspace.close(clean)
+
+    local unrelatedData = changedData:gsub("= 31", "= 32")
+    local unrelated = assert(workspace.edit(w, "data", unrelatedData))
+    assert(table.concat(unrelated.checked, ",") == "app.unrelated")
+    assert(unrelated.entries[1].key == changed.entries[1].key)
+    assert(lookup(assert(w.units.app).declarations[2], "café") == 32)
+
+    local restored = assert(workspace.edit(w, "data", MAP_DATA))
+    assert(#restored.selected == 0)
+    for i, entry in ipairs(baseline.entries) do
+        assert(entry.key == restored.entries[i].key and entry.code == restored.entries[i].code)
+    end
+    local units = w.units
+    local hidden = MAP_DATA:gsub("export const values", "const values")
+    assert(not pcall(workspace.edit, w, "data", hidden))
+    assert(w.current == restored and w.units == units and w.files.data == MAP_DATA)
+    assert(lookup(assert(w.units.app).declarations[1], "café") == 7)
+    workspace.close(w)
+end

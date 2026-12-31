@@ -176,7 +176,7 @@ export function lower(d: source.Declaration): rows.Body
         end
 
         local operator: tokens.Token = {text = expr.op, at = assert(expr.operatorAt)}
-        local result = emit(operator, arithmetic.classify(expr.op), x, read(expr.right), 0)
+        local result = emit(operator, assert(arithmetic.classify(expr.op)), x, read(expr.right), 0)
         b.names[#b.operations] = expr.op
 
         return result
@@ -294,7 +294,7 @@ export function site(b: rows.Body, i: integer): integer
             b.operations[i].kind == BOUNDS
             or b.operations[i].kind == ASSERT
             or b.operations[i].kind == PUSH
-            or arithmetic.classify(b.names[i]) ~= 0
+            or arithmetic.classify(b.names[i]) ~= nil
         )
     )
 

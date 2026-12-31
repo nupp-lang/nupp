@@ -58,6 +58,49 @@ local function scope(): Scope
     return {strings = {}, types = {}, maps = {}, constants = {}, functions = {}, generics = {}}
 end
 
+-- Only a typed constant literal enters Scope.maps. The subset exposes
+-- neither a map value nor a writable alias, so every lookup sees that
+-- initializer. Preserve its order for both lowering and edit identity.
+local function lookup(d: source.Declaration, read: tokens.Statement, names: Scope): nil
+    local path, at = read.left.text, read.left.at
+    local map = names.maps[path]
+    if not map or not d.textInput or read.right.text ~= d.parameters[1] then
+        tokens.reject(d.source, at, "expected a constant Map<string, i64> lookup")
+    end
+    if not d.optionalResult then
+        tokens.reject(d.source, at, "map lookup requires an i64? result")
+    end
+    -- Bound expansion independently of the native target. The session
+    -- checks the final machine code against its actual slot.
+    local remaining: integer = 512
+    local parts = {"map:", path, ":"}
+    for i, key in ipairs(map.keys) do
+        remaining -= #key
+        if i > 32 or remaining < 0 then
+            tokens.reject(d.source, at, "map lookup exceeds 32 entries or 512 key bytes")
+        end
+        local value = assert(map.values[key])
+        -- The byte count keeps NUL and delimiter bytes inside the key.
+        parts[#parts + 1] = tostring(#key) .. ":" .. key .. value .. ";"
+        local first = #d.body + 1
+        d.body[
+            first
+        ] = {
+            op = "==",
+            left = read.right,
+            right = {text = key, literal = key, at = at},
+            yes = first + 1,
+            no = first + 2,
+            arguments = {}
+        }
+        local hit: tokens.Token = {text = value, at = at}
+        d.body[first + 1] = {op = "return", left = hit, right = hit, yes = 0, no = 0, arguments = {}}
+    end
+    local miss: tokens.Token = {text = "nil", at = at}
+    d.body[#d.body + 1] = {op = "return", left = miss, right = miss, yes = 0, no = 0, arguments = {}}
+    d.inputs[#d.inputs + 1] = table.concat(parts)
+end
+
 -- Keep the parser's tokens for later bindings when imported constants change.
 local function bind(
     raw: source.Declaration,
@@ -70,6 +113,10 @@ local function bind(
     d.inputs = table.clone(raw.inputs)
     local aggregates = arguments.expand(d, names.types)
     d.body, d.actions = {}, {}
+    if raw.body[1].op == "lookup" then
+        lookup(d, raw.body[1], names)
+        return d
+    end
     local parameters: {[string]: integer} = {}
     local mask = d.arrayMask or 0
     for i, p in ipairs(d.parameters) do
@@ -250,6 +297,10 @@ local function bind(
         d.body[i] = s
         if s.op == "call" then
             s.left = call(s.left)
+        elseif s.op == "return" and s.left.text == "nil" then
+            if not d.optionalResult then
+                tokens.reject(d.source, s.left.at, "nil requires an optional result")
+            end
         elseif d.textInput and s.op ~= "return" then
             local other = s.right
             if other.literal == nil then
@@ -285,7 +336,7 @@ local function evaluateConstant(text: string, code: {tokens.Token}, names: Scope
     local values: {string} = {}
     for _, t in ipairs(code) do
         local kind = arithmetic.classify(t.text)
-        if kind == 0 then
+        if kind == nil then
             local value = constantValue(text, t, names)
             if not value then
                 tokens.reject(text, t.at, "expected an integer constant, got " .. t.text)
@@ -502,6 +553,7 @@ local function sameOutline(old: Unit, text: string, syntax: source.Module): bool
             or before.noraise ~= d.noraise
             or before.boolMask ~= d.boolMask
             or before.boolResult ~= d.boolResult
+            or before.optionalResult ~= d.optionalResult
             or before.textInput ~= d.textInput
             or before.arrayMask ~= d.arrayMask
             or #before.parameters ~= #d.parameters

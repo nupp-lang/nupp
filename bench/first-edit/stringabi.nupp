@@ -1,8 +1,9 @@
--- Darwin probes for string decisions in the production arithmetic classifier.
+-- Darwin probes for string decisions in the production operator classifiers.
 import bench.arrayprobes
 import bench.realmodules
 import compiler.edit.arithmetic
 import compiler.edit.binary
+import compiler.edit.bitwise
 import compiler.edit.link
 import compiler.edit.macho
 import compiler.edit.modules
@@ -23,6 +24,35 @@ local function launch(exe: link.Executable, expected: string): nil
     arrayprobes.launch(exe.path, expected)
 end
 
+local function result(kind: integer?): string
+    return binary.wide(kind or 0) .. binary.wide(kind and 1 or 0)
+end
+
+local function edit(
+    work: workspace.Workspace,
+    root: string,
+    path: string,
+    original: string,
+    edited: string,
+    probes: {macho.Probe},
+    first: link.Executable,
+    expected: string,
+    editedOutput: string
+): nil
+    local changed = assert(workspace.edit(work, root, edited))
+    assert(table.concat(changed.checked) == root .. ".classify" and #changed.changed == 1)
+    local patch = link.update(path, changed, probes, first)
+    assert(patch.probes == first.probes and patch.written > 0 and patch.written <= macho.SLOT)
+    launch(patch, editedOutput)
+
+    local undo = assert(workspace.edit(work, root, original))
+    assert(#undo.selected == 0 and #undo.changed == 1)
+    local restored = link.update(path, undo, probes, patch)
+    assert(restored.contents == first.contents)
+    launch(restored, expected)
+    workspace.close(work)
+end
+
 local function production(target: native.Target): nil
     local path = ".nupp/arithmetic_text_" .. target
     local files = realmodules.capture(ROOT)
@@ -31,34 +61,48 @@ local function production(target: native.Target): nil
     local probes: {macho.Probe} = {}
     local coldOutput, editedOutput = "", ""
     for _, value in ipairs({"+", "-", "*", "++", "+\0", "", "é", string.rep("+", 32)}) do
-        probes[#probes + 1] = {name = ENTRY, x = 0, y = 0, text = value}
-        coldOutput ..= binary.wide(arithmetic.classify(value))
-        local after = value == "+" and 0 or (value == "++" and arithmetic.classify("+") or arithmetic.classify(value))
-        editedOutput ..= binary.wide(after)
+        probes[#probes + 1] = {name = ENTRY, optionalResult = true, x = 0, y = 0, text = value}
+        coldOutput ..= result(arithmetic.classify(value))
+        local after = value == "+" and "++" or value == "++" and "+" or value
+        editedOutput ..= result(arithmetic.classify(after))
     end
     local cold = assert(workspace.refresh(work, files))
     local first = link.update(path, cold, probes, nil)
     launch(first, coldOutput)
-    rejects(path .. "_reject", cold, {name = ENTRY, x = 0, y = 0})
-    rejects(path .. "_reject", cold, {name = ENTRY, x = 1, y = 0, text = ""})
-    rejects(path .. "_reject", cold, {name = ENTRY, x = 0, y = 0, z = 0, text = ""})
-    rejects(path .. "_reject", cold, {name = ENTRY, x = 0, y = 0, text = "", mode = "finish"})
+    rejects(path .. "_reject", cold, {name = ENTRY, x = 0, y = 0, text = "+"})
+    rejects(path .. "_reject", cold, {name = ENTRY, optionalResult = true, x = 0, y = 0})
+    rejects(path .. "_reject", cold, {name = ENTRY, optionalResult = true, x = 1, y = 0, text = ""})
+    rejects(path .. "_reject", cold, {name = ENTRY, optionalResult = true, x = 0, y = 0, z = 0, text = ""})
+    rejects(path .. "_reject", cold, {name = ENTRY, optionalResult = true, x = 0, y = 0, text = "", mode = "finish"})
 
-    rejects(path .. "_reject", cold, {name = ENTRY, x = 0, y = 0, text = string.char(0xff)})
+    rejects(path .. "_reject", cold, {name = ENTRY, optionalResult = true, x = 0, y = 0, text = string.char(0xff)})
     local edited, changes = original:gsub([["%+"]], [["++"]])
     assert(changes == 1, "classifier has no unique addition comparison")
-    local changed = assert(workspace.edit(work, ROOT, edited))
-    assert(table.concat(changed.checked) == ENTRY and #changed.changed == 1)
-    local patch = link.update(path, changed, probes, first)
-    assert(patch.probes == first.probes and patch.written > 0 and patch.written <= macho.SLOT)
-    launch(patch, editedOutput)
+    edit(work, ROOT, path, original, edited, probes, first, coldOutput, editedOutput)
+end
 
-    local undo = assert(workspace.edit(work, ROOT, original))
-    assert(#undo.selected == 0 and #undo.changed == 1)
-    local restored = link.update(path, undo, probes, patch)
-    assert(restored.contents == first.contents)
-    launch(restored, coldOutput)
-    workspace.close(work)
+local function bitwiseMap(target: native.Target): nil
+    local root = "compiler.edit.bitwise"
+    local entry = root .. ".classify"
+    local path = ".nupp/bitwise_text_" .. target
+    local files = realmodules.capture(root)
+    local original = assert(files[root])
+    local work = workspace.open(root, target, 1)
+    local probes: {macho.Probe} = {}
+    local expected, editedOutput = "", ""
+    for _, value in ipairs({"&", "|", "~", "<<", ">>", "<>", "<\0", ">>\0", "é", "", "^"}) do
+        probes[#probes + 1] = {name = entry, optionalResult = true, x = 0, y = 0, text = value}
+        local kind = bitwise.operators[value]
+        expected ..= result(kind)
+        editedOutput ..= result(value == ">>" and -17 or kind)
+    end
+    local cold = assert(workspace.refresh(work, files))
+    local first = link.update(path, cold, probes, nil)
+    launch(first, expected)
+
+    local edited, changes = original:gsub([[%[">>"%] = SHR]], [[[">>"] = -17]])
+    assert(changes == 1, "expected a single right shift map entry")
+    edit(work, root, path, original, edited, probes, first, expected, editedOutput)
 end
 
 local function exactBytes(target: native.Target): nil
@@ -116,10 +160,42 @@ end]]
     workspace.close(w)
 end
 
+local function registers(target: native.Target): nil
+    local path = ".nupp/optional_registers_" .. target
+    local files: modules.Sources = {
+        fixture = [[export function pick(x: i64, y: i64, z: i64): i64?
+    if x < 0 then return nil end
+    if x == 0 then return y end
+    return z
+end
+export function ordinary(x: i64): i64 return x end]]
+    }
+    local probes: {
+        macho.Probe
+    } = {
+        {name = "fixture.pick", x = -1, y = 4, z = 9, optionalResult = true},
+        {name = "fixture.pick", x = 0, y = 0, z = 9, optionalResult = true},
+        {name = "fixture.pick", x = 0, y = math.mininteger, z = 9, optionalResult = true},
+        {name = "fixture.pick", x = 1, y = 4, z = 91, optionalResult = true},
+        {name = "fixture.pick", x = 1, y = 4, z = 0, optionalResult = true}
+    }
+    local work = workspace.open("fixture", target, 1)
+    local revision = assert(workspace.refresh(work, files))
+    launch(
+        link.update(path, revision, probes, nil),
+        result(nil) .. result(0) .. result(math.mininteger) .. result(91) .. result(0)
+    )
+    rejects(path .. "_reject", revision, {name = "fixture.pick", x = 0, y = 0, z = 0})
+    rejects(path .. "_reject", revision, {name = "fixture.ordinary", x = 0, y = 0, optionalResult = true})
+    workspace.close(work)
+end
+
 local function run(target: native.Target): nil
     production(target)
+    bitwiseMap(target)
     exactBytes(target)
     longLiteral(target)
+    registers(target)
     print("string ABI native probes", target)
 end
 

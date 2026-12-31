@@ -229,7 +229,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             elseif bitwise.contains(k) then
                 use(op.x)
                 use(op.y)
-                assert(bitwise.operators[b.names[cursor]] == k)
+                assert(bitwise.classify(b.names[cursor]) == k)
                 if k == bitwise.SHL or k == bitwise.SHR then
                     local amount = assert(literals[op.y])
                     assert(amount >= 0 and amount < 64)

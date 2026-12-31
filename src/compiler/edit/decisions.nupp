@@ -196,6 +196,12 @@ local function build(b: rows.Body, share: boolean, collide: boolean, budget: int
                 break
             elseif op.kind == ir.CALL or op.kind == ir.RETURN then
                 local call = op.kind == ir.CALL
+                -- A present zero and nil have the same payload. The tag
+                -- participates in interning before either leaf can merge.
+                local target = call and b.names[i]
+                    or op.y == ir.PRESENT and "present"
+                    or op.y == ir.ABSENT and "absent"
+                    or ""
                 roots[
                     id
                 ] = intern(
@@ -206,7 +212,7 @@ local function build(b: rows.Body, share: boolean, collide: boolean, budget: int
                             order = call and "call" or "return",
                             left = call and zero or values[op.x + 1],
                             right = zero,
-                            target = call and b.names[i] or "",
+                            target = target,
                             yes = 0,
                             no = 0
                         },

@@ -204,6 +204,7 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
         assert((p.countFrees == true) == count and (not count or growth and p.report and p.mode == "finish"))
         local mask = (p.xs and 1 or 0) | ((p.ys or p.alias) and 2 or 0)
         local entry = r.entries[assert(byName[p.name], "unknown entry point")]
+        assert((p.optionalResult == true) == (entry.optionalResult == true), "wrong optional result ABI for " .. p.name)
         assert(entry.name == p.name and mask == (entry.arrayMask or 0), "wrong array arguments for " .. p.name)
         assert(not p.alias or (p.xs and not p.ys), "invalid argument alias")
         assert(mask == 0 or (p.mode == "finish" and not p.transfer))
@@ -214,6 +215,10 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
             assert(p.mode ~= "finish" or flags & session.SUSPENDS == 0, "expected a synchronous call")
         end
         local extra = scalarKey(p, entry)
+        if p.optionalResult then
+            assert(mask == 0 and not p.mode and not p.transfer, "optional results require a pure decision entry")
+            extra = "optional" .. extra
+        end
         if extra ~= "" then
             assert(mask == 0 and not p.transfer, "extra arguments require a scalar leaf")
             extended = true

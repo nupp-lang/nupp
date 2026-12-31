@@ -95,21 +95,25 @@ local function textByte(target: Target, offset: integer, value: integer): string
     return byte(0x80, 0xbf) .. word(offset) .. byte(value)
 end
 
-local function give(target: Target, value: decisions.Input): string
+local function give(target: Target, value: decisions.Input, presence: string): string
+    local arm = target == "arm64"
     local code, reg = input(target, value, 0)
-    if target == "arm64" then
+    if arm then
         if value.parameter < 0 then
             code = load(target, 0, value.literal)
         elseif reg ~= 0 then
             code = word(0xaa0003e0 | (reg << 16))
         end
-        return code .. word(0xd65f03c0)
-    else
-        if reg ~= 0 then
-            code = byte(0x48, 0x89, 0xc0 + reg * 8)
-        end
-        return code .. byte(0xc3)
+    elseif reg ~= 0 then
+        code = byte(0x48, 0x89, 0xc0 + reg * 8)
     end
+    -- The tag register may still hold the payload argument until the move above.
+    if presence ~= "" then
+        assert(presence == "present" or presence == "absent", "unknown optional result tag")
+        code ..= load(target, arm and 1 or 2, presence == "present" and 1 or 0)
+    end
+
+    return code .. (arm and word(0xd65f03c0) or byte(0xc3))
 end
 
 export function jump(target: Target, distance: integer, call: boolean): string
@@ -258,7 +262,7 @@ export function encode(target: Target, plan: decisions.Plan, base: integer, slot
         count += 1
         local n = plan.nodes[id]
         if n.order == "return" then
-            parts[#parts + 1] = give(target, n.left)
+            parts[#parts + 1] = give(target, n.left, n.target)
         elseif n.order == "call" then
             patch(0, "", false, n.target)
         elseif n.order == "text" then

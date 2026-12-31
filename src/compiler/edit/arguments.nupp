@@ -18,8 +18,19 @@ end
 -- existing decision evaluator and native encoders share one word order.
 export function expand(d: source.Declaration, names: layouts.Scope): {[string]: boolean}?
     local result = d.resultType
-    if result and resolve(d.source, names, result).name ~= "i64" then
-        tokens.reject(d.source, result.at, "expected an i64 result type")
+    if result then
+        local target = resolve(d.source, names, result).name
+        if target == "i64?" then
+            d.optionalResult = true
+            source.requireDecision(d)
+        elseif target ~= "i64" then
+            tokens.reject(d.source, result.at, "expected an i64 or i64? result type")
+        end
+        -- An imported alias can change the result ABI without changing
+        -- this declaration's text or any of its return expressions.
+        if d.optionalResult then
+            d.inputs[#d.inputs + 1] = "result:i64?"
+        end
     end
     local types = d.parameterTypes
     if not types then
@@ -32,6 +43,9 @@ export function expand(d: source.Declaration, names: layouts.Scope): {[string]: 
         local t = types[i]
         local layout = t and resolve(d.source, names, t)
         if t and layout and layout.name ~= "i64" then
+            if d.optionalResult then
+                tokens.reject(d.source, t.at, "optional results require integer or string inputs")
+            end
             if layout.kind ~= "struct" then
                 tokens.reject(d.source, t.at, "expected an i64 alias or a value struct")
             end

@@ -1201,6 +1201,48 @@ The 18 distinct variants total 1,644 ARM64 bytes and 1,476 x64 bytes.
 The editor reaches an optional parameter and the linker still stops
 at a foreign declaration. Neither can build the next generation.
 
+### Optional integer results
+
+The classifier now returns `nil` for an unknown operator. A pure
+decision can return `i64?` with integer arguments or a borrowed string.
+Every integer bit pattern is valid. The decision graph therefore keys
+each terminal on both its payload and its presence. The IR checker
+rejects a mix of plain and optional returns.
+
+The payload travels in `x0` or `rax`. The callee moves it there before
+writing the presence flag to `x1` or `rdx`, which might hold an input.
+A present zero returns the pair (0, 1). An absent result returns
+(0, 0). An edit from a plain result to an optional one invalidates
+callers that assume a plain integer.
+
+The extra flag costs 16 ARM64 bytes and 20 x64 bytes across the four
+returns of the [classifier](../../../../src/compiler/edit/arithmetic.nupp).
+The 18 emitted variants now total 1,660 ARM64 and 1,496 x64 bytes.
+The root count remains 15 of 55 after migration. The literal parser's
+optional result parses, but its local bindings and byte operations still
+need lowering.
+
+### Constant map lookups
+
+The [bitwise classifier](../../../../src/compiler/edit/bitwise.nupp)
+returns an operation ID from a constant `Map<string, i64>`. A miss
+returns `nil`. The resolver turns a direct lookup by the sole string
+parameter into the same string decisions as an explicit chain of
+comparisons. It binds local and imported tables, preserving key order
+and recording each key's byte count, bytes and value for invalidation.
+A change to an unrelated table leaves the caller's code intact.
+
+Only literal maps with no writable alias qualify. Expansion stops at
+32 entries or 512 key bytes, and each target still checks its final
+slot size. General map operations need runtime storage.
+
+The five operators take 196 ARM64 bytes and 133 x64 bytes. The native
+probe changes the result of `>>`, checks that only the classifier is
+selected and restores the original executable byte for byte. The
+editor and linker reach 394 definitions in 55 modules. Fifteen roots
+compile after migration, seven without function bodies. The 19 emitted
+variants total 1,856 ARM64 bytes and 1,629 x64 bytes.
+
 ## Evidence from the loop
 
 ### What the original listings establish

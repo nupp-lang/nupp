@@ -6,6 +6,7 @@ import tests.compiler.ir.literalcases
 import tests.compiler.ir.rowlayouts
 import tests.compiler.ir.textcases
 import tests.compiler.ir.stringabi
+import tests.compiler.ir.optionalcases
 import tests.compiler.ir.borrowcases
 import tests.compiler.ir.localedits
 import tests.compiler.ir.spanbinding
@@ -1088,6 +1089,9 @@ M.constantArithmetic = literalcases.arithmetic
 M.integerLiterals = literalcases.conversion
 M.hexadecimalSource = literalcases.moduleResolution
 M.realRowLayouts = rowlayouts.realRowLayouts
+M.optionalMapLookup = optionalcases.mapLookup
+M.optionalDecisions = optionalcases.decisions
+M.optionalDependencies = optionalcases.dependencies
 M.stringDependencies = stringabi.dependencies
 M.stringDecisions = stringabi.comparisons
 M.stringRefusals = stringabi.rejections

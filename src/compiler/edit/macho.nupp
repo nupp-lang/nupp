@@ -22,6 +22,7 @@ export type Probe = {
     z: integer?,
     w: integer?,
     text: string?,
+    optionalResult: boolean?,
     xs: {integer}?,
     ys: {integer}?,
     alias: boolean?,
@@ -102,6 +103,18 @@ end
 local function entry(target: native.Target, slots: native.Slots, probes: {Probe}, growth: boolean): (string, integer)
     local strings: {string} = {}
     for _, probe in ipairs(probes) do
+        if probe.optionalResult then
+            assert(
+                not probe.mode
+                and not probe.transfer
+                and not probe.xs
+                and not probe.ys
+                and not probe.alias
+                and not probe.report
+                and not probe.countFrees,
+                "optional results require a pure decision entry"
+            )
+        end
         local text = probe.text
         if text ~= nil then
             assert(probe.x == 0 and probe.y == 0 and probe.z == nil and probe.w == nil)
@@ -138,7 +151,7 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
             repeated = true
         end
         storage = math.max(storage, space(probe.xs) + space(probe.ys))
-        size += probe.report and 40 or (probe.mode and 32 or 8)
+        size += probe.optionalResult and 16 or (probe.report and 40 or (probe.mode and 32 or 8))
     end
     local scratch = ((size + 15) // 16) * 16
     local counter = scratch + (framed and frame.BYTES or 0)
@@ -152,8 +165,10 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
     }) or byte(0x55, 0x48, 0x89, 0xe5, 0x48, 0x81, 0xec) .. word(room)
     local at: integer = 0
 
-    local function save(): nil
-        code ..= arm and word(0xf90003e0 | ((at // 8) << 10)) or byte(0x48, 0x89, 0x84, 0x24) .. word(at)
+    local function save(register: integer?): nil
+        local reg = register or 0
+        code ..= arm and word(0xf90003e0 | ((at // 8) << 10) | reg)
+            or byte(0x48, 0x89, 0x84 | (reg << 3), 0x24) .. word(at)
         at += 8
     end
 
@@ -230,7 +245,9 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
             resume(dest, probe.mode == "cancel")
         end
         save()
-        if probe.mode then
+        if probe.optionalResult then
+            save(arm and 1 or 2)
+        elseif probe.mode then
             for i = 0, 2 do
                 code ..= arm and word(0xf9400040 | (i << 10)) or byte(0x48, 0x8b, 0x42, i * 8)
                 save()

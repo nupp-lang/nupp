@@ -135,7 +135,7 @@ export function write(program: {[string]: rows.Body}): string
         end
         for at, op in ipairs(b.operations) do
             if op.kind == ir.RETURN then
-                assert(b.types[op.x + 1] == ir.I64, "wire signatures require i64 results")
+                assert(op.y == 0 and b.types[op.x + 1] == ir.I64, "wire signatures require plain i64 results")
             end
             local callee = b.names[at]
             if op.kind == ir.CALL and not used[callee] then

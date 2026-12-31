@@ -588,15 +588,17 @@ supported declarations. Seven emit no functions. Neither top-level root
 compiles. The [native probes](unified-backend.md#type-declarations-and-predicate-functions)
 run two compiler predicates and clients of the compiler's IR rows.
 The [arithmetic classifier](unified-backend.md#borrowed-string-input)
-also runs natively with a borrowed UTF-8 string.
+also runs natively with a borrowed UTF-8 string and an
+[optional integer result](unified-backend.md#optional-integer-results).
 The seed still runs parsing, selection and linking.
 
 - [ ] **16. Migrate the complete compiler.** The resolver now handles
   imported layouts and aliases, callback fields, flat integer struct
   arguments on leaf functions, exact integer expressions, UTF-8 string
-  constants and the bitwise operator map. Implement general argument
+  constants and [constant map lookups](unified-backend.md#constant-map-lookups)
+  in the bitwise classifier. Implement general argument
   and result types, record parameters, calls with struct values, function
-  values, optionals and operations on strings, bytes and maps. Extend
+  values, optional narrowing and operations on strings, bytes and maps. Extend
   exact constants to the remaining numeric operators and types.
   Move one-based storage and pattern uses to the adopted collection
   and text APIs. Make the file, hash and signing boundaries available
