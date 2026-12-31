@@ -214,21 +214,30 @@ export record Parent
     end
     record Branch
         record Deep
-            function get(self): integer return 3 end
         end
     end
     record Method
-        function get(self): integer return 2 end
     end
     record Built
-        constructor(self) end
     end
-    function localClass(self): any
-        local record Local
-            value: integer
-        end
-        return Local
+end
+
+function Parent.Branch.Deep.get(self): integer
+    return 3
+end
+
+function Parent.Method.get(self): integer
+    return 2
+end
+
+function Parent.Built.constructor(self)
+end
+
+function Parent.localClass(self): any
+    local record Local
+        value: integer
     end
+    return Local
 end
 ]],
         name

@@ -1593,9 +1593,10 @@ function M.aRecordClaimNamesWhatItsLocalsRequire(): nil
         "end",
         "export record Tag is alias.Named",
         "    @readonly text: string",
-        "    function name(self): string",
-        "        return self.text",
-        "    end",
+        "end",
+        "",
+        "function Tag.name(self): string",
+        "    return self.text",
         "end",
     })
     write("pkg/alias.nupp", {"local b = require(\"pkg.b\")", "export const options: b.Options? = nil"})

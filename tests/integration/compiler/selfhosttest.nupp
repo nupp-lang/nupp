@@ -65,10 +65,11 @@ function M.inlineMethodsPreserveExplicitReceiverModes(): nil
     local declaration = table.concat(
         {
             "local record Box",
-            "   value: integer",
-            "   function mutate(exclusive self: Box): nil",
-            "      self.value = self.value + 1",
-            "   end",
+            "    value: integer",
+            "end",
+            "",
+            "function Box.mutate(exclusive self): nil",
+            "    self.value = self.value + 1",
             "end",
         },
         "\n"

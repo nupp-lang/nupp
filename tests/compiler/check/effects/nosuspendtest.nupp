@@ -224,7 +224,10 @@ function M.judgesCallableRecordIteratorsByTheirContract(): nil
     local quiet = table.concat(
         {
             "local record Quiet",
-            "    function __call(self): integer? return nil end",
+            "end",
+            "",
+            "function Quiet.__call(self): integer?",
+            "    return nil",
             "end",
             "@nosuspend do",
             "    for value in Quiet() do print(value) end",
@@ -237,7 +240,11 @@ function M.judgesCallableRecordIteratorsByTheirContract(): nil
     local noisy = table.concat(
         {
             "local record Noisy",
-            "    function __call(self): integer? coroutine.yield() return nil end",
+            "end",
+            "",
+            "function Noisy.__call(self): integer?",
+            "    coroutine.yield()",
+            "    return nil",
             "end",
             "@nosuspend do",
             "    for value in Noisy() do print(value) end",
@@ -971,9 +978,10 @@ function M.anImplementationOfANoSuspendMemberMayNotSuspend(): nil
             {
                 "",
                 "local record Bad is Flusher",
-                "    function flush(self): nil",
-                "        noisy()",
-                "    end",
+                "end",
+                "",
+                "function Bad.flush(self): nil",
+                "    noisy()",
                 "end",
                 "return Bad",
             },
@@ -994,9 +1002,10 @@ function M.anImplementationOfANoSuspendMemberMayNotSuspend(): nil
             {
                 "",
                 "local record Good is Flusher",
-                "    function flush(self): nil",
-                "        quiet()",
-                "    end",
+                "end",
+                "",
+                "function Good.flush(self): nil",
+                "    quiet()",
                 "end",
                 "return Good",
             },

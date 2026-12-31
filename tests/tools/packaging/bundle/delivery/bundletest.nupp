@@ -222,10 +222,10 @@ local function nested(depth: integer, a: any, b: any, last: any): any
 end
 local record Below
     last: integer
+end
 
-    function __add(self, depth: integer): any
-        return nested(depth, depth, -1, self.last)
-    end
+function Below.__add(self, depth: integer): any
+    return nested(depth, depth, -1, self.last)
 end
 below = Below(last = 250)
 local thread = coroutine.create(function(): any
@@ -1138,8 +1138,7 @@ end
 ]]
     )
     local first = assert(io.open(dir .. "/src/nupp/internal/recordsone.nupp", "wb"))
-    first:write(
-        [[
+    first:write([[
 export record Source
     name: string
 end
@@ -1147,8 +1146,7 @@ end
 function Source.label(self): string
     return self.name
 end
-]]
-    )
+]])
     first:close()
     local second = assert(io.open(dir .. "/src/nupp/internal/recordstwo.nupp", "wb"))
     second:write(

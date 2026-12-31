@@ -538,13 +538,15 @@ end
 local writes = 0
 local record Held
     label: string
-    function __index(self, key: string): any
-        return key == "has" and 1 or nil
-    end
-    function __newindex(self, key: string, value: any): nil
-        writes += 1
-        log[#log + 1] = key .. "=" .. tostring(value)
-    end
+end
+
+function Held.__index(self, key: string): any
+    return key == "has" and 1 or nil
+end
+
+function Held.__newindex(self, key: string, value: any): nil
+    writes += 1
+    log[#log + 1] = key .. "=" .. tostring(value)
 end
 local held = Held(label = "held")
 local function place(text: string): Held
@@ -1151,9 +1153,10 @@ local function none(): any
 end
 local record H
     v: integer
-    function twice(self, v: integer): integer
-        return v * 2
-    end
+end
+
+function H.twice(self, v: integer): integer
+    return v * 2
 end
 local h = H(v = 1)
 local function raised(f: any): string
@@ -1326,7 +1329,10 @@ return calls, ok, after
         prelude = [[
 local drops = 0
 local record Resource is own.Closeable
-    function close(takes self): nil drops = drops + 1 end
+end
+
+function Resource.close(takes self): nil
+    drops = drops + 1
 end
 ]],
         text = [[
@@ -1450,12 +1456,13 @@ for i = 1, 2 do
         record Q
             z: integer
         end
-        function again(self, n: integer): integer
-            if n == 0 then
-                return self.x
-            end
-            return P(x = self.x + 1):again(n - 1)
+    end
+
+    function P.again(self, n: integer): integer
+        if n == 0 then
+            return self.x
         end
+        return P(x = self.x + 1):again(n - 1)
     end
     out += P(x = i):again(3) + P.Q(z = 3).z
 end
@@ -1465,11 +1472,12 @@ local function outer(k: integer): function(integer): integer
     local base = k * 2
     local record Counter
         n: integer
-        function bump(self, by: integer): integer
-            base += by
-            self.n += base
-            return self.n
-        end
+    end
+
+    function Counter.bump(self, by: integer): integer
+        base += by
+        self.n += base
+        return self.n
     end
     local c = Counter(n = 1)
     return function(by: integer): integer

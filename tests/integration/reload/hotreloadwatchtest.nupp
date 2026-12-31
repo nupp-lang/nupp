@@ -269,10 +269,11 @@ function M.inlineRecordMethodKeepsItsPublicIdentity(): nil
     local before = table.concat(
         {
             "local record Counter",
-            "   value: integer",
-            "   function add(self, by: integer): integer",
-            "      return self.value + by",
-            "   end",
+            "    value: integer",
+            "end",
+            "",
+            "function Counter.add(self, by: integer): integer",
+            "    return self.value + by",
             "end",
             "local function make(value: integer): Counter return Counter(value = value) end",
             "return {Counter = Counter, make = make}",
