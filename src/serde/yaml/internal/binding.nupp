@@ -357,12 +357,7 @@ function Input.array<S>(
     end
 end
 
-function Input.readmap<S>(
-    exclusive self,
-    member: M,
-    exclusive state: S,
-    consume: core.EntryConsumer<M, S>
-): nil
+function Input.readmap<S>(exclusive self, member: M, exclusive state: S, consume: core.EntryConsumer<M, S>): nil
     local kind = self:take("a mapping", {"map", "structure"})
     for index = 1, self.value:size() do
         local keyDocument: documents.Document = documents.null()

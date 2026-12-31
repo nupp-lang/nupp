@@ -361,12 +361,24 @@ function Output.writeunion<S>(exclusive self, member: M, borrows source: S, emit
     self:aggregate(member, source, emit, "object", 1)
 end
 
-function Output.writelist<S>(exclusive self, member: M, size: integer?, borrows source: S, emit: core.Members<M, S>): nil
+function Output.writelist<S>(
+    exclusive self,
+    member: M,
+    size: integer?,
+    borrows source: S,
+    emit: core.Members<M, S>
+): nil
     self:live()
     self:aggregate(member, source, emit, "array", size)
 end
 
-function Output.writetuple<S>(exclusive self, member: M, size: integer, borrows source: S, emit: core.Members<M, S>): nil
+function Output.writetuple<S>(
+    exclusive self,
+    member: M,
+    size: integer,
+    borrows source: S,
+    emit: core.Members<M, S>
+): nil
     self:live()
     self:aggregate(member, source, emit, "array", size)
 end

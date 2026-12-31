@@ -353,7 +353,13 @@ function Output.writedocument<D>(exclusive self, member: M, borrows value: D, ad
     contents(adapter, value, self.state, self.depth + #self.frames + 1)
 end
 
-function Output.aggregate<S>(exclusive self, member: M, kind: core.Kind, borrows source: S, emit: core.Members<M, S>): nil
+function Output.aggregate<S>(
+    exclusive self,
+    member: M,
+    kind: core.Kind,
+    borrows source: S,
+    emit: core.Members<M, S>
+): nil
     self:live()
     assert2(self.depth + #self.frames < 128, "debug nesting limit exceeded")
     self:position(member)
@@ -396,11 +402,23 @@ function Output.writeunion<S>(exclusive self, member: M, borrows source: S, emit
     self:aggregate(member, "union", source, emit)
 end
 
-function Output.writelist<S>(exclusive self, member: M, size: integer?, borrows source: S, emit: core.Members<M, S>): nil
+function Output.writelist<S>(
+    exclusive self,
+    member: M,
+    size: integer?,
+    borrows source: S,
+    emit: core.Members<M, S>
+): nil
     self:aggregate(member, "list", source, emit)
 end
 
-function Output.writetuple<S>(exclusive self, member: M, size: integer, borrows source: S, emit: core.Members<M, S>): nil
+function Output.writetuple<S>(
+    exclusive self,
+    member: M,
+    size: integer,
+    borrows source: S,
+    emit: core.Members<M, S>
+): nil
     self:aggregate(member, "tuple", source, emit)
 end
 
@@ -505,7 +523,12 @@ function Implementation.render<T>(self, selectedbinding: core.Binding<T>, borrow
     return table.concat(state.parts)
 end
 
-function Implementation.write<T>(self, selectedbinding: core.Binding<T>, borrows value: T, exclusive buffer: byteapi.Buffer): nil
+function Implementation.write<T>(
+    self,
+    selectedbinding: core.Binding<T>,
+    borrows value: T,
+    exclusive buffer: byteapi.Buffer
+): nil
     local state = State(cache = self.cache)
     selectedbinding:accept(Render<T>(state = state), value)
     buffer:put(table.concat(state.parts))

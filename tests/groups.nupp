@@ -509,7 +509,6 @@ local repositoryInputs = {
     "scripts",
     "templates",
     "native",
-    "runtime",
     "bench/serde-spike/contracts",
 }
 local commands = {

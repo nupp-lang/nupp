@@ -67,7 +67,7 @@ accessor refuses a node of another kind.
 
 
 
-local postorder = require("nupp.compiler.syntax.postorder")
+import nupp.compiler.syntax.postorder
 
 local close, child, nodeList, token, tokenList =
     postorder.close,
@@ -185,7 +185,7 @@ record is of the table's kind.
 
 
 
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
+import nupp.compiler.syntax.syntaxview
 
 local type View = syntaxview.View
 

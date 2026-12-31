@@ -9,7 +9,6 @@ local span = require("bytes.span")
 local physical = require("nupp.runtime.storage")
 local bufferstate = require("nupp.io.internal.bufferstate")
 local type Reader = bytes.Reader
-local Reader = bytes.readerdefaults
 local type Writer = bytes.Writer
 local type Buffer = byteapi.Buffer
 local positive = bytes.validatePositive

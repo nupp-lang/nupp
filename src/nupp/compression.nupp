@@ -445,11 +445,7 @@ function Reader.readspan(exclusive self, exclusive destination: span.ByteWriteSp
                     return nil, reason
                 end
                 if not validProgress(written, destinationLength)
-                    or (
-                        status ~= provider.needinput
-                        and status ~= provider.needoutput
-                        and status ~= provider.finished
-                    )
+                    or (status ~= provider.needinput and status ~= provider.needoutput and status ~= provider.finished)
                     or not needsOutput(status, written, destinationLength)
                 then
                     return nil, "compression provider reported invalid progress"

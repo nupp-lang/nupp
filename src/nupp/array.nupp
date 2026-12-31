@@ -108,13 +108,7 @@ function ArrayImpl.read(borrows self): Span<T, Kind> borrows (self)
             columns: {any},
             count: integer
         ): Span<T, "columnar"> borrows (anchor) = views().__columnRead as any
-        return create(
-            self,
-            self.element,
-            self.descriptor as ColumnLayout,
-            self.columns,
-            self.count
-        ) as Span<T, Kind>
+        return create(self, self.element, self.descriptor as ColumnLayout, self.columns, self.count) as Span<T, Kind>
     end
     local create: function(
         borrows anchor: any,

@@ -138,10 +138,7 @@ function Construction.finish(self, takes state: Builder): IndexedValue
     local value = assert2(owned.value)
     for index, field in ipairs(self.fields) do
         if not value.present[index] then
-            assert2(
-                not field.required or field.hasdefault,
-                "missing required indexed member: " .. field.member.name
-            )
+            assert2(not field.required or field.hasdefault, "missing required indexed member: " .. field.member.name)
             if field.hasdefault then
                 value.values[index] = assert2(self.defaults[index])()
                 value.present[index] = true
@@ -271,12 +268,7 @@ function Mapping.define<V is own.Copyable>(
     return slot
 end
 
-function Mapping.add<V is own.Copyable>(
-    self,
-    member: M,
-    adapter: core.Adapter<V, M>,
-    required: boolean
-): Slot<V>
+function Mapping.add<V is own.Copyable>(self, member: M, adapter: core.Adapter<V, M>, required: boolean): Slot<V>
     return self:define<V>(member, adapter, required, nil, false)
 end
 

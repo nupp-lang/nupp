@@ -306,24 +306,14 @@ end
 local record AddElement is core.DocumentElement<{Document}>
 end
 
-function AddElement.apply(
-    self,
-    exclusive state: {Document},
-    index: integer,
-    exclusive reader: core.DocumentReader
-): nil
+function AddElement.apply(self, exclusive state: {Document}, index: integer, exclusive reader: core.DocumentReader): nil
     state[index] = read(reader)
 end
 
 local record AddField is core.DocumentMember<{Entry}>
 end
 
-function AddField.apply(
-    self,
-    exclusive state: {Entry},
-    name: string,
-    exclusive reader: core.DocumentReader
-): nil
+function AddField.apply(self, exclusive state: {Entry}, name: string, exclusive reader: core.DocumentReader): nil
     state[#state + 1] = Entry(name = name, value = read(reader))
 end
 

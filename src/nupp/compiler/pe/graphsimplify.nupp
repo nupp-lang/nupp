@@ -476,12 +476,6 @@ export function prune(g: any, analyses: any): integer
     return changes
 end
 
--- The most copies one run of `split` makes.
-const SPLIT_LIMIT = 48
-
--- The most operations `choose` runs ahead of a branch, literals aside.
-const CHOOSE_LIMIT = 3
-
 -- Makes a jump of each branch on a value an earlier branch decided: one
 -- whose block is reached only by way of one edge of a branch on an equal
 -- value (`numbering`).

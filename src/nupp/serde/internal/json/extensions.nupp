@@ -57,7 +57,11 @@ function Cache.clear(self): nil
     self.memo:clear()
 end
 
-function Cache.resolve<T, M is core.Member>(self, adapter: core.Adapter<T, M>, direction: core.Direction): Operation<T, M>
+function Cache.resolve<T, M is core.Member>(
+    self,
+    adapter: core.Adapter<T, M>,
+    direction: core.Direction
+): Operation<T, M>
     local found, cached = self.memo:find(adapter, direction)
     if found then
         -- The adapter identity fixes its private member type. Scope identity

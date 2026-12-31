@@ -8,7 +8,6 @@ this grammar stops at the first argument that is not an option.
 
 local errors = require("nupp.tools.cli.error")
 local usageError = errors.forCommand("run")
-local report = require("nupp.tools.cli.report")
 local cliModule = require("io.cli")
 local metatable = require("nupp.internal.metatable")
 

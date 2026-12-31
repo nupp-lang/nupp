@@ -416,7 +416,12 @@ local record ReadElements is core.ElementConsumer<Member, SequenceState>
     @readonly tuple: boolean
 end
 
-function ReadElements.apply(self, exclusive state: SequenceState, index: integer, exclusive reader: core.Reader<Member>): nil
+function ReadElements.apply(
+    self,
+    exclusive state: SequenceState,
+    index: integer,
+    exclusive reader: core.Reader<Member>
+): nil
     assert2(index == state.count + 1, "nonsequential element")
     local value = self.adapters[self.tuple and index or 1]:read(reader)
     assert2(self.tuple or value ~= nil, "a Nupp array cannot retain a null element; use a document or explicit mapping")
@@ -1458,12 +1463,7 @@ function ScalarEncoding.token(self, borrows value: unknown): string
     return self:decimal(value)
 end
 
-function ScalarEncoding.write(
-    self,
-    borrows value: unknown,
-    exclusive sink: json.Writer,
-    budget: lowering.Budget?
-): nil
+function ScalarEncoding.write(self, borrows value: unknown, exclusive sink: json.Writer, budget: lowering.Budget?): nil
     if budget ~= nil then
         budget:step(self.path)
     end
@@ -1518,12 +1518,7 @@ local record LiteralEncoding is lowering.Encoding<unknown>
     @readonly values: {[unknown]: boolean}
 end
 
-function LiteralEncoding.write(
-    self,
-    borrows value: unknown,
-    exclusive sink: json.Writer,
-    budget: lowering.Budget?
-): nil
+function LiteralEncoding.write(self, borrows value: unknown, exclusive sink: json.Writer, budget: lowering.Budget?): nil
     assert2(self.values[value], "value is outside the declaration's literals")
     self.target:write(value, sink, budget)
 end

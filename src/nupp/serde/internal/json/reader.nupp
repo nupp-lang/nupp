@@ -313,12 +313,7 @@ function Input.readtuple<S>(
     self:array(member, state, consume, size)
 end
 
-function Input.readmap<S>(
-    exclusive self,
-    member: M,
-    exclusive state: S,
-    consume: core.EntryConsumer<M, S>
-): nil
+function Input.readmap<S>(exclusive self, member: M, exclusive state: S, consume: core.EntryConsumer<M, S>): nil
     self:live()
     self.cursor:start("object")
     while true do

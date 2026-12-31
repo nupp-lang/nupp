@@ -235,12 +235,7 @@ function Input.array<S>(
     end
 end
 
-function Input.readmap<S>(
-    exclusive self,
-    member: M,
-    exclusive state: S,
-    consume: core.EntryConsumer<M, S>
-): nil
+function Input.readmap<S>(exclusive self, member: M, exclusive state: S, consume: core.EntryConsumer<M, S>): nil
     self:consume("map")
     for index = 1, self.value:size() do
         local entry = self.value:entry(index)

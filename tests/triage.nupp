@@ -307,6 +307,7 @@ methodtest                    | keep        | -                     | the checke
 modulecachetest               | retire-with | native-code           | keeps the current core's module chunks across processes, which native-code deletes
 moduleexportstest             | keep        | -                     | the tools: module name and explicit constants convert; functions types and constants keep their names and comments
 movemethodstest               | keep        | -                     | the tools: `nupp migrate --methods` moves functions out of blocks and reports what it cannot move; a second run changes nothing
+namedmodulestest              | keep        | -                     | the parser: the modules a source names in its imports, exports and literal requires, read from its text alone
 narrowingtest                 | keep        | -                     | the type system: a whole single type survives subtraction; the else of an exhaustive is chain keeps the last member
 narrowtest                    | keep        | -                     | the type system: narrowing retains explicit opaque ownership; nil check narrowing
 nativecatalogbudgettest       | retire-with | native-code           | budgets the old route's native catalog, which native-code deletes

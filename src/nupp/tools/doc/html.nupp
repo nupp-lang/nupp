@@ -28,7 +28,6 @@ renders it as the badge the module pages carry, so the outline beside the page
 lists the declaration rather than the declaration and its kind.
 ]]
 import nupp.tools.doc.markdownhost
-import utf8
 import nupp.tools.doc.strings
 import nupp.tools.doc.internal.highlight
 import nupp.tools.doc.urls

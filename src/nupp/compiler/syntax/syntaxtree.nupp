@@ -10,6 +10,7 @@ A node field's accessor returns the child's node index, a token field's the
 flat token index, and a list field's a list of them in source order. Every
 accessor refuses a node of another kind.
 ]]
+
 import nupp.compiler.syntax.postorder
 
 local close, child, nodeList, token, tokenList = postorder.close, postorder.child, postorder.nodeList, postorder.token, postorder.tokenList

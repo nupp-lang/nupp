@@ -429,9 +429,11 @@ local function namesCompiler(root: string, modules: {[string]: any}?): boolean
     for _, record in pairs(modules or {}) do
         local text = record.sourcePath and readFile(join(root, record.sourcePath)) or nil
         if text ~= nil
-            and (text:find("require%(?%s*[\"']compiler[\"']") ~= nil
+            and (
+                text:find("require%(?%s*[\"']compiler[\"']") ~= nil
                 or ("\n" .. text):find("\nimport%s+compiler%f[^%w_]") ~= nil
-                or text:find("%f[%w_]compiler%.[cil]") ~= nil)
+                or text:find("%f[%w_]compiler%.[cil]") ~= nil
+            )
         then
             return true
         end

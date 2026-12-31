@@ -12,6 +12,7 @@ record, and a list field's a list of them, or nil where the record left the list
 unset. Every accessor refuses a node of another kind, and `is` says whether a
 record is of the table's kind.
 ]]
+
 import nupp.compiler.syntax.syntaxview
 
 local type View = syntaxview.View

@@ -23,8 +23,8 @@ export function inText(text: string): {string}
         -- `import a.b.{T}` leaves the dot before its braces.
         local module, braces = path:gsub("%.$", "")
         add(module)
-        -- `import a.b` may bind what holds a module, which `b.c.T` or `= b.c` then names.
-        -- What is no module does a reader no harm: it finds no file.
+        -- `import a.b` may bind what holds a module, which `b.c.T` or `= b.c` then
+        -- names. What is no module does a reader no harm: it finds no file.
         local holder = braces == 0 and module:match("[^.]+$") or nil
         if holder ~= nil then
             for rest in text:gmatch("[^%w_.:]" .. holder .. "%.([%a_][%w_.]*)") do

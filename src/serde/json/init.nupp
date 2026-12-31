@@ -200,13 +200,7 @@ function Write.writeValue(self, borrows value: T, exclusive sink: json.Writer): 
         return
     end
     if encoding ~= nil then
-        local ok, problem = pcall(
-            encoding.write,
-            encoding,
-            value,
-            sink,
-            encoding.dynamic and lowering.Budget() or nil
-        )
+        local ok, problem = pcall(encoding.write, encoding, value, sink, encoding.dynamic and lowering.Budget() or nil)
         if not ok then
             sink:abort()
             error(errors.wraperror(problem, "$", nil), 0)
@@ -445,7 +439,12 @@ function Cached.decode<T>(self, binding: core.Binding<T>, bytes: string, context
     return self:reading(binding):read(bytes, context)
 end
 
-function Cached.decodebuffer<T>(self, binding: core.Binding<T>, exclusive input: byteapi.Buffer, context: core.Context?): T
+function Cached.decodebuffer<T>(
+    self,
+    binding: core.Binding<T>,
+    exclusive input: byteapi.Buffer,
+    context: core.Context?
+): T
     return self:reading(binding):read(input:tostring(), context)
 end
 
