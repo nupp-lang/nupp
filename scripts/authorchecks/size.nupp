@@ -2,19 +2,19 @@
 -- (AGENTS.md, "Landing an epic"). Asked of each change, the bar costs
 -- nothing, and a file grows past it one PR at a time.
 
-local change = dofile("scripts/authorchecks/change.lua")
-local M = {}
+import scripts.authorchecks.change
+import scripts.authorchecks.change.{Change, Context, Found}
 
-M.WARN = 1000
-M.FAIL = 2000
+export const WARN = 1000
+export const FAIL = 2000
 
-local SOURCE = {nupp = true, lua = true, c = true, h = true}
-local SKIPPED_TOP = {tests = true, evals = true, bench = true}
-local SKIPPED_FOLDER = {fixtures = true, corpus = true, testdata = true}
+const SOURCE: {[string]: boolean} = {nupp = true, lua = true, c = true, h = true}
+const SKIPPED_TOP: {[string]: boolean} = {tests = true, evals = true, bench = true}
+const SKIPPED_FOLDER: {[string]: boolean} = {fixtures = true, corpus = true, testdata = true}
 
 --- Whether `path` is hand-written non-test source the bar counts. `text`,
 --- when given, lets a generated file say so in its first lines.
-function M.counted(path, text)
+export function counted(path: string, text: string?): boolean
     if not SOURCE[path:match("%.(%w+)$") or ""] then
         return false
     end
@@ -36,25 +36,26 @@ end
 
 --- The size row: each counted file the change adds or grows, against the two
 --- bars. `ctx.over()` says the bound has passed.
-function M.check(c, ctx)
-    local problems, warnings = {}, {}
+export function check(c: Change, ctx: Context): Found
+    local problems: {string}, warnings: {string} = {}, {}
     for _, file in ipairs(c.files) do
         if ctx.over() then
             ctx.skip("files after " .. tostring(file.path or file.old))
             break
         end
-        if file.path and not file.binary and file.status ~= "D" and M.counted(file.path) then
-            local text = c.head(file.path)
-            if text and M.counted(file.path, text) then
+        local path = file.path
+        if path and not file.binary and file.status ~= "D" and counted(path) then
+            local text = c.head(path)
+            if text and counted(path, text) then
                 local n = #change.lines(text)
                 local before = file.status == "A" and 0 or n - #file.added + #file.removed
                 if n > before then
-                    local said = ("%s: %d lines (%d on the base)"):format(file.path, n, before)
-                    if n > M.FAIL and before <= M.FAIL then
+                    local said = ("%s: %d lines (%d on the base)"):format(path, n, before)
+                    if n > FAIL and before <= FAIL then
                         problems[#problems + 1] = said .. "; split it before it passes 2,000"
-                    elseif n > M.FAIL then
+                    elseif n > FAIL then
                         warnings[#warnings + 1] = said .. "; already past 2,000 on the base"
-                    elseif n > M.WARN then
+                    elseif n > WARN then
                         warnings[#warnings + 1] = said .. "; past 1,000"
                     end
                 end
@@ -64,5 +65,3 @@ function M.check(c, ctx)
 
     return {problems = problems, warnings = warnings}
 end
-
-return M

@@ -1,4 +1,4 @@
--- Generated from package.nupp by scripts/manifests.lua. Edit that file instead.
+-- Generated from package.nupp by scripts/manifests.nupp. Edit that file instead.
 -- The gates' frame fixture (specs/todo/performance/performance-gates.md).
 return {
     -- No edition: the pinned compiler does not know the key.

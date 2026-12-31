@@ -51,6 +51,26 @@ jobs:
           interpreter=$(./scripts/toolchain luajit)
           echo "$interpreter/bin" >> "$GITHUB_PATH"
 
+      # The author checks are Nupp that the pinned seed runs
+      # (scripts/seed-run), which fetches the seed where no run has kept it.
+      - name: Restore the pinned seed
+        uses: actions/cache@v4
+        with:
+          path: .nupp-cache/toolchain/core-seed
+          key: >-
+            nupp-core-seed-${{ runner.os }}-${{ runner.arch }}-${{
+            hashFiles('scripts/toolchain.pins') }}
+
+      # The pinned seed was linked with this ICU. A seed built from these
+      # sources carries its own, so this goes once the pin moves to one.
+      - name: Install the ICU the pinned seed runs on
+        run: |
+          if ! pkg-config --exists icu-uc; then
+            sudo apt-get update
+            sudo apt-get install -y libicu-dev pkg-config
+          fi
+          pkg-config --print-errors --exists icu-uc
+
       # The table goes to the job summary. Only a pull request has a body.
       - name: Run the author checks
         env:

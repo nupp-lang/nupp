@@ -2,28 +2,42 @@
 -- Markdown. Each check fails only on the change's own problems: a line it
 -- added, or a link or path its deletions and renames broke.
 
-local change = dofile("scripts/authorchecks/change.lua")
-local markdown = dofile("scripts/authorchecks/markdown.lua")
-local archive = dofile("scripts/authorchecks/archive.lua")
-local avoozl = dofile("scripts/authorchecks/avoozl.lua")
-local M = {avoozl = avoozl}
+import scripts.authorchecks.archive
+import scripts.authorchecks.avoozl
+import scripts.authorchecks.change
+import scripts.authorchecks.change.{Change, Check, Context, File, Found}
+import scripts.authorchecks.markdown
+import scripts.authorchecks.markdown.{Task}
 
-local function isMarkdown(path)
+--- A name a module no longer exports: its file, the module's last name, and
+--- the name.
+export type Removed = {
+    file: string,
+    module: string,
+    name: string
+}
+
+--- What the rows reach outside the checkout through, for a test to replace:
+--- `scripts` answers the folder of the Avoozl skills' scripts, or nil and why
+--- not.
+export const tools: {scripts: function(ctx: Context): (string?, string?)} = {scripts = avoozl.scripts}
+
+local function isMarkdown(path: string?): boolean
     return path ~= nil and path:match("%.md$") ~= nil
 end
 
-local function isTodoSpec(path)
+local function isTodoSpec(path: string?): boolean
     return path ~= nil and path:match("^specs/todo/.+%.md$") ~= nil and not path:match("/README%.md$")
 end
 
-local function directory(path)
+local function directory(path: string): string
     return path:match("^(.*)/[^/]*$") or ""
 end
 
 --- `target` read from a file at `from`, as a repository path: `..` and `.`
 --- folded, or nil when it climbs out of the repository.
-function M.resolve(from, target)
-    local parts = {}
+export function resolve(from: string, target: string): string?
+    local parts: {string} = {}
     for part in (directory(from) .. "/" .. target):gmatch("[^/]+") do
         if part == ".." then
             if #parts == 0 then
@@ -38,28 +52,29 @@ function M.resolve(from, target)
     return table.concat(parts, "/")
 end
 
-local cache = {}
+-- The lines of each file a change's head was asked for, by change and path;
+-- false for a file the head lacks.
+const cache: {[any]: {[string]: {string} | false}} = {}
 
-local function headLines(c, path)
-    if cache[c] == nil then
-        cache[c] = {}
-    end
-    local hit = cache[c][path]
+local function headLines(c: Change, path: string): {string}?
+    local files = cache[c] or {}
+    cache[c] = files
+    local hit = files[path]
     if hit == nil then
         local text = c.head(path)
         hit = text and change.lines(text) or false
-        cache[c][path] = hit
+        files[path] = hit
     end
 
     return hit or nil
 end
 
-local function exists(c, path)
+local function exists(c: Change, path: string?): boolean
     if path == "" or path == nil then
         return false
     end
-    if c.exists then
-        return c.exists(path)
+    if known = c.exists then
+        return known(path)
     end
     if headLines(c, path) then
         return true
@@ -75,9 +90,9 @@ local function exists(c, path)
 end
 
 -- A local link target, split into its path and anchor; nil for a URL.
-local function split(target)
+local function split(target: string): (string?, string?)
     if target:match("^%a[%w+.-]*:") or target:match("^/") then
-        return nil
+        return nil, nil
     end
     local path, anchor = target:match("^([^#]*)#?(.*)$")
 
@@ -86,8 +101,8 @@ end
 
 --- The lines of ticked tasks of spec `lines`, as a set: they record what
 --- landed, may name files later work deleted, and no change may edit them.
-local function tickedLines(lines)
-    local set = {}
+local function tickedLines(lines: {string}): {[integer]: boolean}
+    local set: {[integer]: boolean} = {}
     for _, task in ipairs(markdown.tasks(lines)) do
         if task.ticked then
             for n = task.line, task.last do
@@ -101,15 +116,15 @@ end
 
 --- Links on the lines a change added, and links anywhere to a path it
 --- deleted or a heading it removed.
-function M.links(c, ctx)
-    local problems = {}
+export function links(c: Change, ctx: Context): Found
+    local problems: {string} = {}
 
-    local function check(path, n, target)
+    local function check(path: string, n: integer, target: string): nil
         local file, anchor = split(target)
         if not file then
             return
         end
-        local resolved = file == "" and path or M.resolve(path, file)
+        local resolved = file == "" and path or resolve(path, file)
         if not resolved or not exists(c, resolved) then
             problems[#problems + 1] = ("%s:%d: links %s, which does not exist"):format(path, n, target)
         elseif anchor and isMarkdown(resolved) then
@@ -125,13 +140,14 @@ function M.links(c, ctx)
             ctx.skip("added links after " .. tostring(file.path or file.old))
             break
         end
-        if isMarkdown(file.path) then
-            local lines = headLines(c, file.path) or {}
+        local path = file.path
+        if path and isMarkdown(path) then
+            local lines = headLines(c, path) or {}
             local fenced = markdown.fenced(lines)
             for _, entry in ipairs(change.own(file)) do
                 if not fenced[entry.line] then
                     for _, target in ipairs(markdown.links(entry.text)) do
-                        check(file.path, entry.line, target)
+                        check(path, entry.line, target)
                     end
                 end
             end
@@ -142,10 +158,11 @@ function M.links(c, ctx)
     local gone = change.gone(c)
     -- Each changed Markdown file's anchors on the base: only one the base
     -- had and the head lacks is a heading this change removed.
-    local headings = {}
+    local headings: {[string]: {[string]: boolean}} = {}
     for _, file in ipairs(c.files) do
-        if isMarkdown(file.path) and file.old and #file.removed > 0 then
-            headings[file.path] = markdown.anchors(change.lines(c.base(file.old) or ""))
+        local path, old = file.path, file.old
+        if path and isMarkdown(path) and old and #file.removed > 0 then
+            headings[path] = markdown.anchors(change.lines(c.base(old) or ""))
         end
     end
     if next(gone) or next(headings) then
@@ -154,25 +171,29 @@ function M.links(c, ctx)
             ctx.skip("links to removed files and headings")
             listing = ""
         end
-        local ownLines = {}
+        local ownLines: {[string]: {[integer]: boolean}} = {}
         for line in listing:gmatch("[^\n]+") do
             local path = line:match("^([^:]+):")
             if path and ownLines[path] == nil then
-                ownLines[path] = {}
-                for _, entry in ipairs(c.byPath[path] and change.own(c.byPath[path]) or {}) do
-                    ownLines[path][entry.line] = true
+                local own: {[integer]: boolean} = {}
+                ownLines[path] = own
+                local file = c.byPath[path]
+                for _, entry in ipairs(file and change.own(file) or {}) do
+                    own[entry.line] = true
                 end
             end
         end
-        for path, n, text in listing:gmatch("([^\n:]+):(%d+):([^\n]*)") do
-            n = tonumber(n)
-            if not ownLines[path][n] then
+        for path, number, text in listing:gmatch("([^\n:]+):(%d+):([^\n]*)") do
+            local n = math.tointeger(tonumber(number)) or 0
+            local own = ownLines[path]
+            if not (own and own[n]) then
                 for _, target in ipairs(markdown.links(text)) do
                     local file, anchor = split(target)
-                    local resolved = file and (file == "" and path or M.resolve(path, file))
+                    local resolved = file and (file == "" and path or resolve(path, file))
+                    local removed = resolved and headings[resolved]
                     if resolved and gone[resolved] and not exists(c, resolved) then
                         problems[#problems + 1] = ("%s:%d: links %s, which this change removes"):format(path, n, target)
-                    elseif resolved and anchor and headings[resolved] and headings[resolved][anchor] then
+                    elseif resolved and anchor and removed and removed[anchor] then
                         local lines = headLines(c, resolved)
                         if lines and not markdown.anchors(lines)[anchor] then
                             problems[
@@ -188,7 +209,9 @@ function M.links(c, ctx)
     return {problems = problems}
 end
 
-local TOP = {
+const TOP: {
+    [string]: boolean
+} = {
     [".agents"] = true,
     [".github"] = true,
     [".githooks"] = true,
@@ -203,13 +226,13 @@ local TOP = {
     specs = true,
     src = true,
     templates = true,
-    tests = true,
+    tests = true
 }
 
 --- The repository path a code span names, or nil: a span with a slash under
 --- one of the top folders, less a trailing `:LINE` or slash, and with no
 --- glob, placeholder or space.
-function M.pathOf(span)
+export function pathOf(span: string): string?
     local path = span:gsub(":[%d%-,]+$", ""):gsub("/$", "")
     if not path:find("/", 1, true) or path:find("[%s%*%?{}<>%$|]") then
         return nil
@@ -230,24 +253,25 @@ end
 --- Backticked paths: one on an added line outside specs/todo and
 --- specs/design names a file that exists, and one anywhere names no file
 --- the change removed.
-function M.paths(c, ctx)
-    local problems = {}
+export function paths(c: Change, ctx: Context): Found
+    local problems: {string} = {}
     for _, file in ipairs(c.files) do
         if ctx.over() then
             ctx.skip("added paths after " .. tostring(file.path or file.old))
             break
         end
-        local planned = file.path and (file.path:match("^specs/todo/") or file.path:match("^specs/design/"))
-        if isMarkdown(file.path) and not planned then
-            local fenced = markdown.fenced(headLines(c, file.path) or {})
+        local at = file.path
+        local planned = at and (at:match("^specs/todo/") or at:match("^specs/design/"))
+        if at and isMarkdown(at) and not planned then
+            local fenced = markdown.fenced(headLines(c, at) or {})
             for _, entry in ipairs(change.own(file)) do
                 if not fenced[entry.line] then
                     for _, span in ipairs(markdown.spans(entry.text)) do
-                        local path = M.pathOf(span)
+                        local path = pathOf(span)
                         if path and not exists(c, path) then
                             problems[
                                 #problems + 1
-                            ] = ("%s:%d: names `%s`, which does not exist"):format(file.path, entry.line, path)
+                            ] = ("%s:%d: names `%s`, which does not exist"):format(at, entry.line, path)
                         end
                     end
                 end
@@ -255,7 +279,7 @@ function M.paths(c, ctx)
         end
     end
     local gone = change.gone(c)
-    local patterns = {}
+    local patterns: {string} = {}
     for path in pairs(gone) do
         if not exists(c, path) then
             patterns[#patterns + 1] = path
@@ -263,6 +287,7 @@ function M.paths(c, ctx)
     end
     if #patterns > 0 then
         table.sort(patterns)
+        @allow("deprecated")
         local list = os.tmpname()
         local handle = assert(io.open(list, "wb"))
         handle:write(table.concat(patterns, "\n"), "\n")
@@ -273,23 +298,25 @@ function M.paths(c, ctx)
             ctx.skip("names of removed files")
             listing = ""
         end
-        local goneSet = {}
+        local goneSet: {[string]: boolean} = {}
         for _, path in ipairs(patterns) do
             goneSet[path] = true
         end
-        local ticked = {}
-        for path, n, text in listing:gmatch("([^\n:]+):(%d+):([^\n]*)") do
-            n = tonumber(n)
-            if ticked[path] == nil then
-                ticked[path] = path:match("^specs/") and tickedLines(headLines(c, path) or {}) or {}
+        local ticked: {[string]: {[integer]: boolean}} = {}
+        for path, number, text in listing:gmatch("([^\n:]+):(%d+):([^\n]*)") do
+            local n = math.tointeger(tonumber(number)) or 0
+            local lines = ticked[path]
+            if lines == nil then
+                lines = path:match("^specs/") and tickedLines(headLines(c, path) or {}) or {}
+                ticked[path] = lines
             end
-            if not ticked[path][n] then
+            if not lines[n] then
                 for _, span in ipairs(markdown.spans(text)) do
-                    local path2 = M.pathOf(span)
-                    if path2 and goneSet[path2] then
+                    local named = pathOf(span)
+                    if named and goneSet[named] then
                         problems[
                             #problems + 1
-                        ] = ("%s:%d: names `%s`, which this change removes"):format(path, n, path2)
+                        ] = ("%s:%d: names `%s`, which this change removes"):format(path, n, named)
                     end
                 end
             end
@@ -302,30 +329,34 @@ end
 --- The names a change removed from a `.nupp` module's exports, by module
 --- file: those on a removed `export` line that no `export` line at the head
 --- still declares or publishes, and those the module no longer publishes.
-function M.removedExports(c)
-    local out = {}
+export function removedExports(c: Change): {Removed}
+    local out: {Removed} = {}
     for _, file in ipairs(c.files) do
         local path = file.old
         if path and path:match("%.nupp$") and #file.removed > 0 then
-            local kept = change.publishedNames(file.path and c.head(file.path))
-            for _, line in ipairs(file.path and headLines(c, file.path) or {}) do
+            local now = file.path
+            local kept = change.publishedNames(now and c.head(now))
+            for _, line in ipairs(now and headLines(c, now) or {}) do
                 local name = change.exportName(line)
                 if name then
                     kept[name] = true
                 end
             end
-            local gone = {}
+            local gone: {string} = {}
             for name in pairs(change.publishedNames(c.base(path))) do
                 gone[#gone + 1] = name
             end
             table.sort(gone)
             for _, entry in ipairs(file.removed) do
-                gone[#gone + 1] = change.exportName(entry.text)
+                local name = change.exportName(entry.text)
+                if name then
+                    gone[#gone + 1] = name
+                end
             end
             for _, name in ipairs(gone) do
                 if not kept[name] then
                     kept[name] = true
-                    out[#out + 1] = {file = path, module = change.moduleName(path):match("([^.]+)$"), name = name}
+                    out[#out + 1] = {file = path, module = change.moduleName(path):match("([^.]+)$") or "", name = name}
                 end
             end
         end
@@ -335,9 +366,9 @@ function M.removedExports(c)
 end
 
 --- A removed export still named in the docs, as `module.name`.
-function M.exportsInDocs(c, ctx)
-    local problems = {}
-    local removed = M.removedExports(c)
+export function exportsInDocs(c: Change, ctx: Context): Found
+    local problems: {string} = {}
+    local removed = removedExports(c)
     for _, entry in ipairs(removed) do
         if ctx.over() then
             ctx.skip("removed exports after " .. entry.module .. "." .. entry.name)
@@ -369,23 +400,24 @@ function M.exportsInDocs(c, ctx)
     return {problems = problems}
 end
 
-local HISTORY = {"superseded", "amended", "no longer"}
+const HISTORY = {"superseded", "amended", "no longer"}
 
 --- History notes on the spec lines a change added.
-function M.history(c)
-    local problems = {}
+export function history(c: Change): Found
+    local problems: {string} = {}
     for _, file in ipairs(c.files) do
-        if isMarkdown(file.path) and file.path:match("^specs/") then
+        local path = file.path
+        if path and isMarkdown(path) and path:match("^specs/") then
             for _, entry in ipairs(change.own(file)) do
                 -- A word in quotes or a code span is a mention, not a note.
-                local lower = entry.text:gsub("`[^`]*`", ""):gsub('"[^"]*"', ""):lower()
+                local lower = entry.text:gsub("`[^`]*`", ""):gsub("\"[^\"]*\"", ""):lower()
                 for _, word in ipairs(HISTORY) do
                     if lower:find(word, 1, true) then
                         problems[
                             #problems + 1
                         ] = (
                             "%s:%d: a history note (%q); a spec says only what is true now"
-                        ):format(file.path, entry.line, word)
+                        ):format(path, entry.line, word)
                         break
                     end
                 end
@@ -397,14 +429,16 @@ function M.history(c)
 end
 
 -- The spec PR's phase marker in a PR body: its spec path and phase.
-local function phaseMarker(body)
-    return (body or ""):match("<!%-%- spec%-phase:(%S+) phase:(%S+) %-%->")
+local function phaseMarker(body: string?): (string?, string?)
+    local spec, phase = (body or ""):match("<!%-%- spec%-phase:(%S+) phase:(%S+) %-%->")
+
+    return spec, phase
 end
 
 --- The text of spec `lines` with ticks undone and its task graph block left
 --- out: what a phase PR may not change.
-local function untickedText(lines)
-    local out, inBlock = {}, false
+local function untickedText(lines: {string}): string
+    local out: {string}, inBlock = {}, false
     for _, line in ipairs(lines) do
         if line == "<!-- task-graph -->" then
             inBlock = true
@@ -419,8 +453,8 @@ local function untickedText(lines)
 end
 
 -- Task `block` without its waits on specs whose names `names` lacks.
-local function withoutDeadWaits(block, names)
-    local out = {}
+local function withoutDeadWaits(block: string, names: {[string]: boolean}): string
+    local out: {string} = {}
     for _, line in ipairs(change.lines(block)) do
         local name = line:match("^%s*%- Depends on spec: `([^`]+)`%s*$")
         if not name or names[name] then
@@ -431,76 +465,94 @@ local function withoutDeadWaits(block, names)
     return table.concat(out, "\n")
 end
 
-local function archiveNormalizer(c, ctx)
-    local moved = {}
+local type Normalize = function(path: string, lines: {string}, before: boolean): {string}
+
+local function archiveNormalizer(c: Change, ctx: Context): Normalize
+    local moved: {[string]: string} = {}
     for _, file in ipairs(c.files) do
+        local path, old = file.path, file.old
         if file.status == "R"
-            and isTodoSpec(file.old)
-            and file.path == file.old:gsub("^specs/todo/", "specs/done/")
+            and path
+            and old
+            and isTodoSpec(old)
+            and path == (old:gsub("^specs/todo/", "specs/done/"))
         then
-            moved[file.old] = file.path
-            moved[file.path] = file.path
+            moved[old] = path
+            moved[path] = path
         end
     end
     local read = archive.reader(ctx)
-    local result = {}
+    local result: {[string]: {string}} = {}
 
-    return function(path, lines, before)
+    return function(path: string, lines: {string}, before: boolean): {string}
         if next(moved) == nil or not table.concat(lines, "\n"):find("](", 1, true) then
             return lines
         end
         local key = (before and "base:" or "head:") .. path
-        if result[key] == nil then
-            result[key] = read(lines, function(target)
+        local known = result[key]
+        if known == nil then
+            known = read(lines, function(target: string): string?
                 local address, anchor = split(target)
                 if address == nil then
                     return nil
                 end
                 local file, query = address:match("^([^?]*)(.*)$")
-                if file:find("[%%\\]") then
+                if not file or file:find("[%%\\]") then
                     return nil
                 end
-                local resolved = file == "" and path or M.resolve(path, file)
+                local resolved = file == "" and path or resolve(path, file)
                 if resolved and (moved[path] or moved[resolved]) then
                     local canonical = before and (moved[resolved] or resolved) or resolved
-                    return canonical .. query .. (anchor and "#" .. anchor or "")
+                    return canonical .. (query or "") .. (anchor and "#" .. anchor or "")
                 end
+
+                return nil
             end)
+            result[key] = known
         end
 
-        return result[key]
+        return known
     end
 end
+
+local type Head = {
+    path: string,
+    task: Task
+}
 
 --- Ticked tasks keep their box and lines, but for a wait on a spec the head
 --- no longer has, which the graph would refuse; a phase PR changes its spec
 --- only by ticks and relative links retargeted during a verified archive move.
 --- Deleting a whole spec deletes its ticked tasks with it.
-function M.ticked(c, ctx)
-    local problems = {}
-    local names
+export function ticked(c: Change, ctx: Context): Found
+    local problems: {string} = {}
+    local names: {[string]: boolean}? = nil
     local normalize = archiveNormalizer(c, ctx)
 
     -- Whether `now` is `before` but for waits on specs that are gone.
-    local function kept(before, now)
+    local function kept(before: string, now: string): boolean
         if now == before then
             return true
         end
-        if not names then
-            names = {}
-            for _, path in ipairs(c.specs()) do
-                names[path:match("([^/]+)%.md$") or ""] = true
+        local known = names
+        if not known then
+            known = {}
+            names = known
+            local specs = c.specs
+            for _, path in ipairs(specs and specs() or {}) do
+                known[path:match("([^/]+)%.md$") or ""] = true
             end
         end
 
-        return now == withoutDeadWaits(before, names)
+        return now == withoutDeadWaits(before, known)
     end
 
-    local heads = {}
+    local heads: {[string]: Head} = {}
     for _, file in ipairs(c.files) do
-        if file.path and file.path:match("^specs/.+%.md$") then
-            for _, task in ipairs(markdown.tasks(normalize(file.path, headLines(c, file.path) or {}, false))) do
-                heads[task.slug] = heads[task.slug] or {path = file.path, task = task}
+        local path = file.path
+        if path and path:match("^specs/.+%.md$") then
+            for _, task in ipairs(markdown.tasks(normalize(path, headLines(c, path) or {}, false))) do
+                heads[task.slug] = heads[task.slug] or {path = path, task = task}
             end
         end
     end
@@ -509,19 +561,16 @@ function M.ticked(c, ctx)
             ctx.skip("specs after " .. tostring(file.old))
             break
         end
-        if file.old and file.old:match("^specs/.+%.md$") then
-            local baseText = c.base(file.old)
-            for _, task in ipairs(
-                baseText and markdown.tasks(normalize(file.old, change.lines(baseText), true)) or {}
-            ) do
+        local old = file.old
+        if old and old:match("^specs/.+%.md$") then
+            local baseText = c.base(old)
+            for _, task in ipairs(baseText and markdown.tasks(normalize(old, change.lines(baseText), true)) or {}) do
                 if task.ticked then
                     local now = heads[task.slug]
                     if not now and file.status == "D" then
                         -- The spec is deleted, and its landed tasks with it.
                     elseif not now then
-                        problems[
-                            #problems + 1
-                        ] = ("%s:%d: removes ticked task `%s`"):format(file.old, task.line, task.slug)
+                        problems[#problems + 1] = ("%s:%d: removes ticked task `%s`"):format(old, task.line, task.slug)
                     elseif not kept(task.block, now.task.block) then
                         problems[
                             #problems + 1
@@ -537,9 +586,10 @@ function M.ticked(c, ctx)
     if spec then
         local done = spec:gsub("^specs/todo/", "specs/done/")
         local file = c.byOld[spec]
-        if file and (file.path == spec or file.path == done) then
+        local path = file and file.path
+        if path and (path == spec or path == done) then
             local before = untickedText(normalize(spec, change.lines(c.base(spec) or ""), true))
-            local after = untickedText(normalize(file.path, headLines(c, file.path) or {}, false))
+            local after = untickedText(normalize(path, headLines(c, path) or {}, false))
             if before ~= after then
                 problems[#problems + 1] = spec .. ": a phase PR changes its spec only by ticks and its task graph block"
             end
@@ -551,8 +601,8 @@ end
 
 --- `graph` on each changed list form spec under specs/todo/. A refusal the
 --- base already had is a note.
-function M.graph(c, ctx)
-    local specs = {}
+export function graph(c: Change, ctx: Context): Found
+    local specs: {File} = {}
     for _, file in ipairs(c.files) do
         if isTodoSpec(file.path) then
             specs[#specs + 1] = file
@@ -561,29 +611,32 @@ function M.graph(c, ctx)
     if #specs == 0 then
         return {notes = {"no spec under specs/todo/ changed"}}
     end
-    local scripts, why = M.avoozl.scripts(ctx)
+    local scripts, why = tools.scripts(ctx)
     if not scripts then
         return {notRun = why}
     end
-    local problems, notes = {}, {}
+    local problems: {string}, notes: {string} = {}, {}
+    local commit, mergeBase = c.commit, c.mergeBase
     for _, file in ipairs(specs) do
+        local path = file.path as string
         if ctx.over() then
-            ctx.skip(file.path)
+            ctx.skip(path)
             break
         end
-        local graph = "sh " .. change.quote(scripts .. "/graph") .. " "
+        local command = "sh " .. change.quote(scripts .. "/graph") .. " "
         local out, ok, stopped = ctx.run(
-            graph .. change.quote(file.path) .. (c.commit and " " .. change.quote(c.commit) or "") .. " 2>&1"
+            command .. change.quote(path) .. (commit and " " .. change.quote(commit) or "") .. " 2>&1"
         )
         if stopped then
-            ctx.skip(file.path)
+            ctx.skip(path)
         elseif not ok then
             -- A refusal the base already had is a note. A base run the bound
             -- stopped says nothing, so the refusal stays the change's.
             local baseRefused = false
-            if file.old and c.mergeBase then
+            local old = file.old
+            if old and mergeBase then
                 local _, baseOk, baseStopped = ctx.run(
-                    graph .. change.quote(file.old) .. " " .. c.mergeBase .. " >/dev/null 2>&1"
+                    command .. change.quote(old) .. " " .. mergeBase .. " >/dev/null 2>&1"
                 )
                 baseRefused = not baseOk and not baseStopped
             end
@@ -598,8 +651,8 @@ function M.graph(c, ctx)
 end
 
 -- The text between a body's `## Tasks` heading and the next heading.
-local function taskSection(body)
-    local lines, inside = {}, false
+local function taskSection(body: string): string
+    local lines: {string}, inside = {}, false
     for line in (body .. "\n"):gmatch("(.-)\r?\n") do
         if line:match("^## ") then
             if inside then
@@ -614,43 +667,48 @@ local function taskSection(body)
     return (table.concat(lines, "\n"):gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
-local function trimmed(text)
+local function trimmed(text: string?): string
     return ((text or ""):gsub("\r", ""):gsub("[ \t]+\n", "\n"):gsub("%s+$", ""))
 end
 
 -- The task graph section of a spec PR body, from its opening marker line to
 -- its closing one, or nil. `body --spec` moves the section to the end, so
 -- only the section is compared.
-local function graphSection(body)
+local function graphSection(body: string?): string?
     local text = trimmed(body) .. "\n"
     local start = text:find("<!-- task-graph -->\n", 1, true)
-    local stop = start and select(2, text:find("<!-- /task-graph -->\n", start, true))
+    if not start then
+        return nil
+    end
+    local _, stop = text:find("<!-- /task-graph -->\n", start, true)
 
     return stop and text:sub(start, stop) or nil
 end
 
 --- A spec PR's body has its specs' task graph section as `body --spec`
 --- draws it. A phase PR carries the generated checklists for every named phase.
-function M.body(c, ctx)
-    if not c.body then
+export function body(c: Change, ctx: Context): Found
+    local said = c.body
+    if not said then
         return {notRun = "no PR body; CI checks it"}
     end
-    local spec, phase = phaseMarker(c.body)
-    local specs = {}
+    local spec, phase = phaseMarker(said)
+    local specs: {string} = {}
     for _, file in ipairs(c.files) do
-        if isTodoSpec(file.path) then
-            specs[#specs + 1] = file.path
+        local path = file.path
+        if path and isTodoSpec(path) then
+            specs[#specs + 1] = path
         end
     end
     if not spec and #specs == 0 then
         return {notes = {"neither a spec PR nor a phase PR"}}
     end
-    local scripts, why = M.avoozl.scripts(ctx)
+    local scripts, why = tools.scripts(ctx)
     if not scripts then
         return {notRun = why}
     end
-    local problems = {}
-    if spec then
+    local problems: {string} = {}
+    if spec and phase then
         -- The pinned body script understands both a single phase and a
         -- comma-separated list. It also finds a spec moved to done. The
         -- repository and base only affect the link above the checklists.
@@ -663,33 +721,34 @@ function M.body(c, ctx)
             ctx.skip("the phase checklist")
         elseif not ok then
             problems[#problems + 1] = "body " .. spec .. " " .. phase .. ": " .. trimmed(want)
-        elseif taskSection(want) == "" or trimmed(taskSection(want)) ~= trimmed(taskSection(c.body)) then
+        elseif taskSection(want) == "" or trimmed(taskSection(want)) ~= trimmed(taskSection(said)) then
             problems[
                 #problems + 1
             ] = "the body's ## Tasks differs from the checklist for " .. phase .. ". Regenerate it with body"
         end
     else
-        local body = os.tmpname()
-        local handle = assert(io.open(body, "wb"))
-        handle:write(c.body)
+        @allow("deprecated")
+        local name = os.tmpname()
+        local handle = assert(io.open(name, "wb"))
+        handle:write(said)
         handle:close()
-        local quoted = {}
+        local quoted: {string} = {}
         for i, path in ipairs(specs) do
             quoted[i] = change.quote(path)
         end
         local want, ok, stopped = ctx.run(
             "sh " .. change.quote(
                 scripts .. "/body"
-            ) .. " --spec " .. change.quote(body) .. " " .. table.concat(quoted, " ") .. " 2>&1"
+            ) .. " --spec " .. change.quote(name) .. " " .. table.concat(quoted, " ") .. " 2>&1"
         )
         if stopped then
             ctx.skip("the task graph section")
         elseif not ok then
             problems[#problems + 1] = "body --spec: " .. trimmed(want)
-        elseif graphSection(want) ~= graphSection(c.body) then
+        elseif graphSection(want) ~= graphSection(said) then
             problems[#problems + 1] = "the body's task graph section is stale; write it again with body --spec"
         end
-        os.remove(body)
+        os.remove(name)
     end
 
     return {problems = problems}
@@ -697,17 +756,19 @@ end
 
 -- Where the rewrite contracts, the conformance suites and the landing order
 -- live, as `tests/helpers/conformance.nupp` reads them.
-local CONTRACT = "^specs/design/planning/rewrite%-core/([^/]+)%.md$"
-local LANDING_ORDER = "specs/todo/planning/rewrite-core.md"
-local NON_NORMATIVE = {["rejected-alternatives"] = true, sources = true, ["changes-to-existing-records"] = true}
+const CONTRACT = "^specs/design/planning/rewrite%-core/([^/]+)%.md$"
+const LANDING_ORDER = "specs/todo/planning/rewrite-core.md"
+const NON_NORMATIVE: {
+    [string]: boolean
+} = {["rejected-alternatives"] = true, sources = true, ["changes-to-existing-records"] = true}
 
 -- The anchors of the headings below `lines`' `## Design`, in order.
-local function normative(lines)
-    local out, inDesign = {}, false
+local function normative(lines: {string}): {string}
+    local out: {string}, inDesign = {}, false
     local fenced = markdown.fenced(lines)
     for n, line in ipairs(lines) do
         local hashes, heading = line:match("^(#+)%s+(.-)%s*$")
-        if hashes and not fenced[n] then
+        if hashes and heading and not fenced[n] then
             if hashes == "##" then
                 inDesign = heading == "Design"
             elseif #hashes > 2 and inDesign and not NON_NORMATIVE[markdown.slug(heading)] then
@@ -723,11 +784,15 @@ end
 --- `conformancecoveragetest` holds the whole suite to this, but it needs the
 --- compiler, and a change to specs alone builds none: without this row it
 --- passes, and the next change to source fails.
-function M.conformance(c, ctx)
-    local problems, contracts, order = {}, {}, false
+export function conformance(c: Change, ctx: Context): Found
+    local problems: {string}, contracts: {string}, order = {}, {}, false
     for _, file in ipairs(c.files) do
-        contracts[#contracts + 1] = file.path and file.path:match(CONTRACT)
-        order = order or file.path == LANDING_ORDER
+        local path = file.path
+        local contract = path and path:match(CONTRACT)
+        if contract then
+            contracts[#contracts + 1] = contract
+        end
+        order = order or path == LANDING_ORDER
     end
     if #contracts == 0 and not order then
         return {problems = problems}
@@ -735,7 +800,7 @@ function M.conformance(c, ctx)
     local listing, _, stopped = change.grep(
         c,
         ctx.run,
-        "-n -I -E -e " .. change.quote('"[a-z-]+#[a-z0-9-]+"|pending = "'),
+        "-n -I -E -e " .. change.quote("\"[a-z-]+#[a-z0-9-]+\"|pending = \""),
         "tests/conformance"
     )
     if stopped then
@@ -748,18 +813,18 @@ function M.conformance(c, ctx)
             normative(headLines(c, "specs/design/planning/rewrite-core/" .. contract .. ".md") or {})
         ) do
             local anchor = contract .. "#" .. section
-            if not listing:find('"' .. anchor .. '"', 1, true) then
+            if not listing:find("\"" .. anchor .. "\"", 1, true) then
                 problems[#problems + 1] = anchor .. " has no conformance case (tests/conformance/" .. contract .. ")"
             end
         end
     end
     if order then
         local row = (c.head(LANDING_ORDER) or ""):match("\n| 1 | rewrite%-core and its member specs: ([^|]+)|") or ""
-        local members = {}
+        local members: {[string]: boolean} = {}
         for name in row:gsub(" as their phases.*", ""):gmatch("[a-z0-9%-]+") do
             members[name] = true
         end
-        for path, n, name in listing:gmatch('([^\n:]+):(%d+):[^\n]-pending = "([^"\n]+)"') do
+        for path, n, name in listing:gmatch("([^\n:]+):(%d+):[^\n]-pending = \"([^\"\n]+)\"") do
             if not members[name] then
                 problems[#problems + 1] = ("%s:%s: %s is not a member spec in %s"):format(path, n, name, LANDING_ORDER)
             end
@@ -770,17 +835,15 @@ function M.conformance(c, ctx)
 end
 
 --- The rows, in order.
-function M.checks()
+export function checks(): {Check}
     return {
-        {name = "Spec graph", bound = 30, check = M.graph},
-        {name = "PR body", bound = 10, check = M.body},
-        {name = "Links", bound = 10, check = M.links},
-        {name = "Paths", bound = 10, check = M.paths},
-        {name = "Removed exports in docs", bound = 10, check = M.exportsInDocs},
-        {name = "History notes", bound = 5, check = M.history},
-        {name = "Ticked tasks", bound = 10, check = M.ticked},
-        {name = "Conformance cases", bound = 10, check = M.conformance},
+        {name = "Spec graph", bound = 30, check = graph},
+        {name = "PR body", bound = 10, check = body},
+        {name = "Links", bound = 30, check = links},
+        {name = "Paths", bound = 30, check = paths},
+        {name = "Removed exports in docs", bound = 30, check = exportsInDocs},
+        {name = "History notes", bound = 15, check = history},
+        {name = "Ticked tasks", bound = 30, check = ticked},
+        {name = "Conformance cases", bound = 30, check = conformance},
     }
 end
-
-return M

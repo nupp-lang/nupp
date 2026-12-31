@@ -3,19 +3,19 @@
 -- (AGENTS.md, "Landing an epic"). A group with an occurrence on an added line
 -- is a `warn`: which repetition to share is the author's judgement.
 
-local change = dofile("scripts/authorchecks/change.lua")
-local json = dofile("scripts/authorchecks/json.lua")
-local M = {}
+import scripts.authorchecks.change
+import scripts.authorchecks.change.{Change, Context, Found}
+import scripts.authorchecks.json
 
 -- The folder `path` is in: `.` for a file at the top of the checkout.
-local function folderOf(path)
+local function folderOf(path: string): string
     return path:match("^(.*)/[^/]+$") or "."
 end
 
 --- The files git tracks directly in `folder`, among those `paths` lists one to a
 --- line, which hold the folders below it too.
-function M.within(folder, paths)
-    local out = {}
+export function within(folder: string, paths: string): {string}
+    local out: {string} = {}
     for path in paths:gmatch("[^\n]+") do
         if folderOf(path) == folder then
             out[#out + 1] = path
@@ -27,8 +27,8 @@ end
 
 --- The changed `.nupp` source files and their folders' other `.nupp` files,
 --- sorted. `list(folder)` names a folder's files, `.` being the top one.
-function M.inputs(c, list)
-    local changed, folders = {}, {}
+export function inputs(c: Change, list: function(folder: string): {string}): ({string}, {string})
+    local changed: {string}, folders: {[string]: boolean} = {}, {}
     for _, file in ipairs(c.files) do
         local path = file.path
         if path and file.status ~= "D" and path:match("%.nupp$") and #file.added > 0 then
@@ -36,7 +36,7 @@ function M.inputs(c, list)
             folders[folderOf(path)] = true
         end
     end
-    local set = {}
+    local set: {[string]: boolean} = {}
     for _, path in ipairs(changed) do
         set[path] = true
     end
@@ -47,7 +47,7 @@ function M.inputs(c, list)
             end
         end
     end
-    local out = {}
+    local out: {string} = {}
     for path in pairs(set) do
         out[#out + 1] = path
     end
@@ -60,17 +60,17 @@ end
 --- The groups of report `report` with an occurrence on a line change `c`
 --- added, as one line each. `root` is the absolute checkout the report's
 --- paths start with.
-function M.added(c, report, root)
-    local out = {}
+export function added(c: Change, report: any, root: string?): {string}
+    local out: {string} = {}
     for _, group in ipairs(report.groups or {}) do
-        local hit, places = nil, {}
+        local hit, places: {string} = false, {}
         for _, occurrence in ipairs(group.occurrences or {}) do
-            local path = occurrence.file
+            local path: string = occurrence.file
             if root and path:sub(1, #root + 1) == root .. "/" then
                 path = path:sub(#root + 2)
             end
-            local first = occurrence.range.start.line
-            local last = (occurrence.range["end"] or occurrence.range.start).line
+            local first: number = occurrence.range.start.line
+            local last: number = (occurrence.range["end"] or occurrence.range.start).line
             places[#places + 1] = path .. ":" .. first
             local file = c.byPath[path]
             if file and not hit then
@@ -90,46 +90,45 @@ function M.added(c, report, root)
     return out
 end
 
-function M.check(c, ctx)
-    local inputs = M.inputs(c, function(folder)
-        return M.within(folder, (change.command("git ls-files -- " .. change.quote(folder .. "/*.nupp"))))
+--- The Duplicates row.
+export function check(c: Change, ctx: Context): Found
+    local files = inputs(c, function(folder: string): {string}
+        return within(folder, (change.command("git ls-files -- " .. change.quote(folder .. "/*.nupp"))))
     end)
-    if #inputs == 0 then
+    if #files == 0 then
         return {notes = {"no changed .nupp source"}}
     end
-    local quoted = {}
-    for i, path in ipairs(inputs) do
+    local quoted: {string} = {}
+    for i, path in ipairs(files) do
         quoted[i] = change.quote(path)
     end
     -- `nupp duplicates` reads the working tree, so a commit is checked only
     -- when the tree holds it.
-    if c.commit then
+    if commit = c.commit then
         local _, same = change.command(
-            "git diff --quiet " .. change.quote(c.commit) .. " -- " .. table.concat(quoted, " ")
+            "git diff --quiet " .. change.quote(commit) .. " -- " .. table.concat(quoted, " ")
         )
         if not same then
-            return {notRun = "the working tree differs from " .. c.commit:sub(1, 12) .. " in these files"}
+            return {notRun = "the working tree differs from " .. commit:sub(1, 12) .. " in these files"}
         end
     end
     local out, _, stopped = ctx.run(
         "./bin/nupp duplicates --format=json " .. table.concat(quoted, " ") .. " 2>/dev/null"
     )
     if stopped then
-        ctx.skip(#inputs .. " files")
+        ctx.skip(#files .. " files")
         return {}
     end
-    local ok, report = pcall(json.decode, out)
+    local ok, report: any = pcall(json.decode, out)
     if not ok or type(report) ~= "table" then
         return {notRun = "nupp duplicates wrote no report: " .. tostring(report)}
     end
     local root = change.command("pwd -P"):gsub("%s+$", "")
-    local found = {warnings = M.added(c, report, root), notes = {}}
+    local notes: {string} = {}
     if report.complete == false then
-        found.notes[#found.notes + 1] = "the audit ran out of its work budget; groups past it are not listed"
+        notes[#notes + 1] = "the audit ran out of its work budget; groups past it are not listed"
     end
-    found.notes[#found.notes + 1] = ("%d files scanned"):format(report.filesScanned or #inputs)
+    notes[#notes + 1] = ("%d files scanned"):format(report.filesScanned or #files)
 
-    return found
+    return {warnings = added(c, report, root), notes = notes}
 end
-
-return M

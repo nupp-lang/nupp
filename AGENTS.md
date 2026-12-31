@@ -58,7 +58,7 @@ both, because its first stage is built by that seed.
 
 The same rule reaches the manifest. The pinned image reads only `nupp.lua`,
 so each one is generated from the `package.nupp` beside it: edit that file and
-run `luajit scripts/manifests.lua`. CI fails when the two differ. A manifest
+run `scripts/manifests`. CI fails when the two differ. A manifest
 key the pinned image does not know about fails every build before anything is
 compiled.
 

@@ -24,7 +24,9 @@ if [ "$1" = --list ]; then printf '%s\n' src/trunk.c src/task.c; fi
 END
 done
 printf '%s\n' '#!/bin/sh' '[ "$1" = current ] && [ ! -f stale ]' > scripts/core-cli
-for tool in pipx cmake luajit; do printf '%s\n' '#!/bin/sh' 'exit 0' > "bin/$tool"; done
+for tool in pipx cmake; do printf '%s\n' '#!/bin/sh' 'exit 0' > "bin/$tool"; done
+# The pinned seed the author checks run on is there to be had.
+printf '%s\n' '#!/bin/sh' 'exit 0' > scripts/toolchain
 chmod +x bin/* scripts/*
 commit() {
     git add src

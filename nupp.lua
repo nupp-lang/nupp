@@ -1,4 +1,4 @@
--- Generated from package.nupp by scripts/manifests.lua. Edit that file instead.
+-- Generated from package.nupp by scripts/manifests.nupp. Edit that file instead.
 -- What the compiler carries, which both the module build and the stamped binary
 -- want in full. One list because they have never differed and a second copy is
 -- how they would start to.

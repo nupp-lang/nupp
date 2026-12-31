@@ -1,0 +1,233 @@
+-- Runs each author check under its time bound and renders the rows as one
+-- table. A check is a function of the change and a context; the context says
+-- when its bound has passed, takes what it skipped, and runs a command with
+-- the time that is left. Dependency setup has its own bound.
+
+import scripts.authorchecks.change
+import scripts.authorchecks.change.{Change, Check, Context, Found}
+import scripts.authorchecks.docexamples
+import scripts.authorchecks.doors
+import scripts.authorchecks.duplicates
+import scripts.authorchecks.manifests
+import scripts.authorchecks.moduleexports
+import scripts.authorchecks.reservedwords
+import scripts.authorchecks.runtimeconstants
+import scripts.authorchecks.size
+import scripts.authorchecks.strength
+import scripts.authorchecks.text
+import scripts.authorchecks.uses
+
+--- Runs a command under a bound of whole seconds: its output, whether it
+--- exited 0, and whether the bound stopped it.
+export type Bounded = function(cmd: string, seconds: number): (string, boolean, boolean)
+
+--- What `run` reads the time and runs commands through, for tests to
+--- replace: `now` gives a row its seconds, `tick` keeps its bound, and
+--- `bounded` runs its commands.
+export type Clock = {
+    now: (function(): number)?,
+    tick: (function(): number)?,
+    bounded: Bounded?
+}
+
+--- One row of the table.
+export type Row = {
+    name: string,
+    result: string,
+    seconds: number,
+    found: Found
+}
+
+--- What the command line asked for.
+export type Options = {
+    base: string?,
+    head: string?,
+    body: string?,
+    summary: string?,
+    listCases: string?,
+    compiler: boolean?,
+    allDocs: boolean?,
+    only: string?
+}
+
+local hires: boolean? = nil
+
+--- Wall-clock seconds. `os.time` has only whole seconds, and `os.clock` is
+--- processor time, which a check waiting on git does not spend; perl's
+--- Time::HiRes is on every host the hook and CI run on, and the checks ask
+--- the time only as each one starts and ends. Whole seconds without it.
+export function now(): number
+    if hires == nil then
+        local out, ok = change.command("perl -MTime::HiRes=time -e 'printf q(%.3f), time' 2>/dev/null")
+        hires = ok and tonumber(out) ~= nil
+    end
+    if hires then
+        return tonumber((change.command("perl -MTime::HiRes=time -e 'printf q(%.3f), time'"))) or os.time()
+    end
+
+    return os.time()
+end
+
+-- The exit status a command killed by its alarm reports: 128 + SIGALRM.
+const ALARMED = 142
+
+--- The output of `cmd`, whether it exited 0, and whether its bound of
+--- `seconds` stopped it. A command past its bound is killed, with every
+--- process it started, rather than waited on.
+export function bounded(cmd: string, seconds: number): (string, boolean, boolean)
+    local limit = math.max(1, math.floor(seconds))
+    local wrapped = ("perl -e %s %d sh -c %s"):format(change.quote(change.KILLER), limit, change.quote(cmd))
+    local out, ok, status = change.command(wrapped)
+
+    return out, ok, status == ALARMED
+end
+
+--- Each row's result from what its check found.
+export function result(found: Found): string
+    if #(found.problems or {}) > 0 then
+        return "fail"
+    elseif found.notRun or #(found.skipped or {}) > 0 then
+        return "not run"
+    elseif #(found.warnings or {}) > 0 then
+        return "warn"
+    end
+
+    return "pass"
+end
+
+--- Runs `checks`, each `{name = ..., bound = seconds, check = fn}`, on change
+--- `c`, in order, and returns one row each. A row's seconds come from
+--- `clock.now`; its bound is kept with `clock.tick`, whole seconds that cost
+--- no process to read, and its commands run through `clock.bounded`. All
+--- three are for tests to replace.
+export function run(c: Change, checks: {Check}, clock: Clock?): {Row}
+    local readNow: function(): number = clock and clock.now or now
+    local tick: function(): number = clock and clock.tick or os.time
+    local runBounded: Bounded = clock and clock.bounded or bounded
+    local rows: {Row} = {}
+    for _, entry in ipairs(checks) do
+        local started = readNow()
+        local deadline = tick() + entry.bound
+        local skipped: {string} = {}
+        local ctx: Context = {
+            bound = entry.bound,
+            over = function(): boolean
+                return tick() > deadline
+            end,
+            skip = function(what: string): nil
+                skipped[#skipped + 1] = what
+            end,
+            run = function(cmd: string): (string, boolean, boolean)
+                return runBounded(cmd, math.max(1, deadline - tick()))
+            end,
+            provision = function(cmd: string, seconds: number): (string, boolean, boolean)
+                local before = tick()
+                local out, succeeded, stopped = runBounded(cmd, seconds)
+                deadline = deadline + tick() - before
+                return out, succeeded, stopped
+            end,
+        }
+        local protected: any = pcall
+        local ok: boolean, answer: any = protected(entry.check, c, ctx)
+        local found: Found = ok and answer or {problems = {"the check itself failed: " .. tostring(answer)}}
+        found.skipped = skipped
+        if #skipped > 0 then
+            local notes = found.notes or {}
+            found.notes = notes
+            table.insert(
+                notes,
+                1,
+                ("past its %d s bound; not reached: %s"):format(entry.bound, table.concat(skipped, ", "))
+            )
+        end
+        rows[#rows + 1] = {name = entry.name, result = result(found), seconds = readNow() - started, found = found}
+    end
+
+    return rows
+end
+
+--- Whether a row of `rows` failed.
+export function failed(rows: {Row}): boolean
+    for _, row in ipairs(rows) do
+        if row.result == "fail" then
+            return true
+        end
+    end
+
+    return false
+end
+
+--- The rows as Markdown: one table, then each row's findings.
+export function render(rows: {Row}): string
+    local out: {string} = {"## Author checks", "", "| Check | Result | Seconds | Notes |", "| --- | --- | --- | --- |"}
+    for _, row in ipairs(rows) do
+        local found = row.found
+        local count = #(found.problems or {}) + #(found.warnings or {})
+        local note = found.notRun or (count > 0 and ("%d found"):format(count)) or ""
+        out[#out + 1] = ("| %s | %s | %.1f | %s |"):format(row.name, row.result, row.seconds, note)
+    end
+    for _, row in ipairs(rows) do
+        local found = row.found
+        local lines: {string} = {}
+        for _, said in ipairs(found.problems or {}) do
+            lines[#lines + 1] = ("- %s: %s"):format("fail", said)
+        end
+        for _, said in ipairs(found.warnings or {}) do
+            lines[#lines + 1] = ("- %s: %s"):format("warn", said)
+        end
+        for _, said in ipairs(found.notes or {}) do
+            lines[#lines + 1] = ("- %s: %s"):format("note", said)
+        end
+        if #lines > 0 then
+            out[#out + 1] = ""
+            out[#out + 1] = "### " .. row.name
+            out[#out + 1] = ""
+            for _, line in ipairs(lines) do
+                out[#out + 1] = line
+            end
+        end
+    end
+
+    return table.concat(out, "\n") .. "\n"
+end
+
+--- The checks, in the order their rows print. `options.compiler` adds the
+--- rows that need ./bin/nupp.
+export function checks(options: Options?): {Check}
+    local list: {Check} = {{name = "File size", bound = 30, check = size.check}}
+    for _, entry in ipairs(text.checks()) do
+        list[#list + 1] = entry
+    end
+    for _, entry in ipairs(uses.checks()) do
+        list[#list + 1] = entry
+    end
+    list[#list + 1] = {name = "Module exports", bound = 30, check = moduleexports.check}
+    list[#list + 1] = {name = "Reserved words", bound = 30, check = reservedwords.check}
+    list[#list + 1] = {name = "Runtime constants", bound = 30, check = runtimeconstants.check}
+    list[#list + 1] = {name = "Manifests", bound = 30, check = manifests.check}
+    list[#list + 1] = {name = "Doors", bound = 60, check = doors.check}
+    list[#list + 1] = {
+        name = "Test strength",
+        bound = 30,
+        check = function(c: Change, ctx: Context): Found
+            ctx.listTo = options and options.listCases
+            return strength.check(c, ctx)
+        end,
+    }
+    list[#list + 1] = {name = "Diff coverage", bound = 1, check = strength.coverage}
+    if options and options.compiler then
+        list[#list + 1] = {name = "Duplicates", bound = 60, check = duplicates.check}
+        local allDocs = options.allDocs
+        list[#list + 1] = {
+            name = "Doc examples",
+            -- --all-docs reaches every block, bounded only by its job.
+            bound = allDocs and math.huge or 60,
+            check = function(c: Change, ctx: Context): Found
+                ctx.allDocs = allDocs
+                return docexamples.check(c, ctx)
+            end,
+        }
+    end
+
+    return list
+end

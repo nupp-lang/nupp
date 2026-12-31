@@ -32,9 +32,10 @@ They must make PRs land faster, never slower:
 
 `scripts/author-checks [BASE]` runs the checks that need no compiler
 over the change from the merge base with `BASE` (default
-`origin/core-dev`) to the working tree, and prints the table. It is plain
-Lua, like the CI classifier, so it runs under LuaJIT in CI before any
-compiler is built and under `./bin/nupp run` on a checkout. `--body FILE`
+`origin/core-dev`) to the working tree, and prints the table. It is Nupp
+that the pinned seed runs (`scripts/seed-run`), so it runs in CI before any
+compiler is built and answers the same whatever compiler a checkout has.
+`--body FILE`
 gives it the PR body, which only CI has; without one the body rows are
 `not run`. The pre-push hook runs it on what the push carries. CI runs it
 in an `Author checks` job beside the builds, writes the table to the

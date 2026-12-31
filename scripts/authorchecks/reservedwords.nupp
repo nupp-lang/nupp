@@ -5,37 +5,50 @@
 -- The words come from the lexer, and a small tokenizer decides whether each
 -- one stands where the grammar has it. Only lines the change added are held
 -- to this.
-local change = dofile("scripts/authorchecks/change.lua")
-local M = {}
-local lexer = "src/nupp/compiler/syntax/lexer.nupp"
+import scripts.authorchecks.change
+import scripts.authorchecks.change.{Change, Context, Found}
+
+--- A name or an operator of source text, and the line it stands on.
+export type Token = {
+    text: string,
+    line: integer
+}
+
+--- A reserved word used as a name, and the line it stands on.
+export type Use = {
+    word: string,
+    line: integer
+}
+
+const LEXER = "src/nupp/compiler/syntax/lexer.nupp"
 
 --- The words the lexer source `text` reserves beyond Lua's, as a set, or nil
 --- when it does not list them the way this reads.
-function M.words(text)
-    local listed = text:match('const RESERVED[^\n]*\nfor word in %("([^"]*)"%)')
+export function words(text: string): {[string]: boolean}?
+    local listed = text:match("const RESERVED[^\n]*\nfor word in %(\"([^\"]*)\"%)")
     if not listed then
         return nil
     end
-    local words = {}
+    local set: {[string]: boolean} = {}
     for word in listed:gmatch("%S+") do
-        words[word] = true
+        set[word] = true
     end
 
-    return words
+    return set
 end
 
 --- The names and operators of `text`, each `{text = T, line = N}`. A string or
 --- a number is one token of text `""`, and a comment is none.
-function M.tokens(text)
-    local tokens = {}
-    local at, line = 1, 1
+export function tokens(text: string): {Token}
+    local out: {Token} = {}
+    local at: integer, line: integer = 1, 1
 
-    local function add(token)
-        tokens[#tokens + 1] = {text = token, line = line}
+    local function add(token: string): nil
+        out[#out + 1] = {text = token, line = line}
     end
 
     -- Moves past the bytes up to `last`, counting their lines.
-    local function past(last)
+    local function past(last: integer): nil
         for _ in text:sub(at, last):gmatch("\n") do
             line = line + 1
         end
@@ -43,7 +56,7 @@ function M.tokens(text)
     end
 
     -- Where the long bracket that opens at `from` ends, or nil when none does.
-    local function long(from)
+    local function long(from: integer): integer?
         local level = text:match("^%[(=*)%[", from)
         if not level then
             return nil
@@ -65,8 +78,8 @@ function M.tokens(text)
             past(long(at + 2) or (text:find("\n", at, true) or #text + 1) - 1)
         elseif byte == "[" and long(at) then
             add("")
-            past(long(at))
-        elseif byte == '"' or byte == "'" or byte == "`" then
+            past(long(at) or #text)
+        elseif byte == "\"" or byte == "'" or byte == "`" then
             add("")
             local last = at + 1
             while last <= #text and text:sub(last, last) ~= byte do
@@ -75,7 +88,7 @@ function M.tokens(text)
             past(math.min(last, #text))
         elseif byte:match("%d") then
             add("")
-            at = at + #text:match("^[%w_]+", at)
+            at = at + #(text:match("^[%w_]+", at) or byte)
         else
             local pair = text:match("^[=~<>]=", at) or text:match("^%->", at) or text:match("^%.%.+", at) or byte
             add(pair)
@@ -83,24 +96,24 @@ function M.tokens(text)
         end
     end
 
-    return tokens
+    return out
 end
 
 -- What a declaration's word is followed by: the name it declares.
-local DECLARES = {interface = true, sealed = true, struct = true}
+const DECLARES: {[string]: boolean} = {["interface"] = true, ["sealed"] = true, ["struct"] = true}
 
 -- What follows a name that is used, assigned, annotated or listed, and never a
 -- word that opens a statement or an expression.
-local AFTER_NAME = {}
+const AFTER_NAME: {[string]: boolean} = {}
 for token in ("= == ~= < > <= >= + * / % ^ | & , . .. : ? ) ] and or then do in"):gmatch("%S+") do
     AFTER_NAME[token] = true
 end
 
 -- What comes before the name of a local, a function or a loop's variable.
-local BEFORE_NAME = {["local"] = true, const = true, ["function"] = true, ["for"] = true}
+const BEFORE_NAME: {[string]: boolean} = {["local"] = true, ["const"] = true, ["function"] = true, ["for"] = true}
 
 --- Whether the reserved `word` between tokens `before` and `after` is a name.
-local function named(word, before, after)
+local function named(word: string, before: string, after: string): boolean
     if before == "." then
         return true
     elseif DECLARES[word] then
@@ -114,13 +127,13 @@ local function named(word, before, after)
 end
 
 --- The reserved words `text` uses as names, each `{word = W, line = N}`.
-function M.names(text, words)
-    local found = {}
-    local tokens = M.tokens(text)
-    for index, token in ipairs(tokens) do
-        if words[token.text] then
-            local before = index > 1 and tokens[index - 1].text or ""
-            local after = index < #tokens and tokens[index + 1].text or ""
+export function names(text: string, reserved: {[string]: boolean}): {Use}
+    local found: {Use} = {}
+    local all = tokens(text)
+    for index, token in ipairs(all) do
+        if reserved[token.text] then
+            local before = index > 1 and all[index - 1].text or ""
+            local after = index < #all and all[index + 1].text or ""
             if named(token.text, before, after) then
                 found[#found + 1] = {word = token.text, line = token.line}
             end
@@ -130,13 +143,14 @@ function M.names(text, words)
     return found
 end
 
-function M.check(c, ctx)
-    local source = c.head(lexer)
-    local words = source and M.words(source)
-    if not words then
-        return {problems = {"Could not read the reserved words from " .. lexer}}
+--- The Reserved words row.
+export function check(c: Change, ctx: Context): Found
+    local source = c.head(LEXER)
+    local reserved = source and words(source)
+    if not reserved then
+        return {problems = {"Could not read the reserved words from " .. LEXER}}
     end
-    local problems = {}
+    local problems: {string} = {}
     for _, file in ipairs(c.files) do
         local path = file.path
         -- A fixture may hold a mistake on purpose.
@@ -149,7 +163,7 @@ function M.check(c, ctx)
                 ctx.skip(path)
             else
                 local added = change.addedSet(file)
-                for _, use in ipairs(M.names(c.head(path) or "", words)) do
+                for _, use in ipairs(names(c.head(path) or "", reserved)) do
                     if added[use.line] then
                         problems[
                             #problems + 1
@@ -164,5 +178,3 @@ function M.check(c, ctx)
 
     return {problems = problems}
 end
-
-return M

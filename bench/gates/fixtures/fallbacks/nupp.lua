@@ -1,4 +1,4 @@
--- Generated from package.nupp by scripts/manifests.lua. Edit that file instead.
+-- Generated from package.nupp by scripts/manifests.nupp. Edit that file instead.
 -- The profiler of the collector-fallbacks gate
 -- (specs/todo/performance/performance-gates.md#collector-fallbacks). It
 -- includes each idiomatic fixture's sources and runs them itself.

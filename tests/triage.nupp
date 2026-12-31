@@ -59,7 +59,7 @@ associatedmetadatatest        | keep        | -                     | the checke
 associatedprojectiontest      | keep        | -                     | the checker: a projection that closes a multi member cycle reports once; a bound field is readable and writable
 associatedsyntaxtest          | keep        | -                     | the checker: every form parses and round trips; the bound and the value are both recorded
 associatedtoolingtest         | keep        | -                     | the tools: a copied default keeps its site and reports its answer; an opaque projection reports its bound
-authorcheckstest              | keep        | -                     | the tools: The author checks (scripts/author-checks.lua), called in process on fixture changes: each check with a change that passes, one that fails, and one whose problem is already on the base
+authorcheckstest              | keep        | -                     | the tools: The author checks (scripts/author-checks.nupp), called in process on fixture changes: each check with a change that passes, one that fails, and one whose problem is already on the base
 automaticdestructiontest      | keep        | -                     | the checker: repeat conditions can read body owners before cleanup; repeat continue closes each owner once around the condition
 backendtest                   | keep        | -                     | The owned backends' records: each lowers one graph and selects every operation family (nupp.compiler.backend.backend)
 base64test                    | keep        | -                     | the standard library: Behavioral tests for binary Base64 encoding

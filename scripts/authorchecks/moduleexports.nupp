@@ -1,25 +1,29 @@
 -- Only modules with a documented reason to preserve their value may still
 -- return one. Scan the selected revision, including unchanged files.
-local change = dofile("scripts/authorchecks/change.lua")
-local M = {}
-local inventory = "specs/design/direct-module-export-inventory.md"
+import scripts.authorchecks.change
+import scripts.authorchecks.change.{Change, Context, Found}
+
+const INVENTORY = "specs/design/direct-module-export-inventory.md"
 
 -- Whether a `return` in the first column ends the file. Nothing else that opens
 -- a column follows the module's value but the end of its own table.
-local function returnsValue(text)
-    local tail
-    for rest in ("\n" .. (text or "")):gmatch("\nreturn ()") do
-        tail = text:sub(rest - 1)
+local function returnsValue(text: string?): boolean
+    local source = text or ""
+    local tail: string? = nil
+    for rest in ("\n" .. source):gmatch("\nreturn ()") do
+        tail = source:sub((rest as integer) - 1)
     end
+
     return tail ~= nil and not tail:find("\n[%w@%-]")
 end
 
-function M.check(c, ctx)
-    local text = c.head(inventory)
+--- The Module exports row.
+export function check(c: Change, ctx: Context): Found
+    local text = c.head(INVENTORY)
     if not text then
-        return {problems = {"Missing " .. inventory}}
+        return {problems = {"Missing " .. INVENTORY}}
     end
-    local retained = {}
+    local retained: {[string]: boolean} = {}
     for line in text:gmatch("[^\n]+") do
         local path = line:match("^%- `(src/[^`]+%.nupp)` — retained, .+")
         if path then
@@ -32,23 +36,21 @@ function M.check(c, ctx)
     if stopped or not ok then
         return {problems = {"Could not scan src for assembled exports"}}
     end
-    local problems = {}
+    local problems: {string} = {}
     for path in paths:gmatch("[^\n]+") do
-        local returned = path:find("%.nupp$") and returnsValue(c.head(path))
+        local returned = path:find("%.nupp$") ~= nil and returnsValue(c.head(path))
         -- Otherwise the word opens a line of prose or of an example.
         if returned and not retained[path] then
-            problems[#problems + 1] = path .. " returns its module value without a retained entry in " .. inventory
+            problems[#problems + 1] = path .. " returns its module value without a retained entry in " .. INVENTORY
         end
         if returned then
             retained[path] = nil
         end
     end
     for path in pairs(retained) do
-        problems[#problems + 1] = inventory .. " still lists " .. path .. " after its returned value was removed"
+        problems[#problems + 1] = INVENTORY .. " still lists " .. path .. " after its returned value was removed"
     end
     table.sort(problems)
 
     return {problems = problems}
 end
-
-return M

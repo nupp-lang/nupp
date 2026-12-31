@@ -3,22 +3,28 @@
 -- each on the base commit's compiler with the change's test files over the
 -- base's (scripts/test-strength).
 
-local change = dofile("scripts/authorchecks/change.lua")
-local M = {}
+import scripts.authorchecks.change
+import scripts.authorchecks.change.{Change, Context, Found}
 
-local function suiteOf(path)
+--- A new case its author marked as passing on the base, and why.
+export type Marked = {
+    case: string,
+    reason: string
+}
+
+local function suiteOf(path: string): string?
     -- The runner finds a suite by its file name anywhere under tests/,
     -- top level included.
     return path:match("^tests/.-([%w_]+test)%.lua$") or path:match("^tests/.-([%w_]+test)%.nupp$")
 end
 
-local IGNORED_TOP = {docs = true, specs = true}
+const IGNORED_TOP: {[string]: boolean} = {docs = true, specs = true}
 
 --- Whether a change touches anything but tests, docs and specs: what a new
 --- case could fail on.
-function M.touchesCode(c)
+export function touchesCode(c: Change): boolean
     for _, file in ipairs(c.files) do
-        local path = file.path or file.old
+        local path = (file.path or file.old) as string
         local top = path:match("^([^/]+)/")
         if not path:match("^tests/") and not IGNORED_TOP[top or ""] and not path:match("%.md$") then
             return true
@@ -28,18 +34,18 @@ function M.touchesCode(c)
     return false
 end
 
-local WORDS = {["and"] = true, ["or"] = true, ["not"] = true, ["true"] = true, ["false"] = true}
+const WORDS: {[string]: boolean} = {["and"] = true, ["or"] = true, ["not"] = true, ["true"] = true, ["false"] = true}
 
 --- What a case claims, whatever names its helpers have: its strings and
 --- numbers, its comparisons, and its `not`, `and`, `or`, `true` and `false`,
 --- in order. Quotes, escapes, spacing, comments, annotations and the names
 --- of calls are left out, so porting a case keeps its claims and changing
 --- what it asserts does not.
-function M.claims(body)
-    local out = {}
-    local at = 1
+export function claims(body: string): string
+    local out: {string} = {}
+    local at: integer = 1
 
-    local function keep(text)
+    local function keep(text: string): nil
         out[#out + 1] = (text:gsub("[\\\"'%s]", ""))
     end
 
@@ -81,14 +87,16 @@ function M.claims(body)
 end
 
 -- The claims of each case `text` holds, by its name.
-local function claimsOf(text)
-    local cases, name, body = {}, nil, nil
+local function claimsOf(text: string?): {[string]: string}
+    local cases: {[string]: string} = {}
+    local name: string? = nil
+    local body: {string} = {}
     for _, line in ipairs(change.lines(text or "")) do
         local starts = line:match("^function M%.([%w_]+)%s*%(")
         if starts then
             name, body = starts, {}
         elseif name and line:match("^end%s*$") then
-            cases[name] = M.claims(table.concat(body, "\n"))
+            cases[name] = claims(table.concat(body, "\n"))
             name = nil
         elseif name then
             body[#body + 1] = line
@@ -99,18 +107,24 @@ local function claimsOf(text)
 end
 
 -- What each case the change takes out of a suite file claimed, by its name:
--- a list, since two suites may share a case's name.
-local function removedClaims(c)
-    local removed = {}
+-- a list, since two suites may share a case's name. A case whose claims
+-- could not be read has none.
+local function removedClaims(c: Change): {[string]: {string}}
+    local removed: {[string]: {string}} = {}
     for _, file in ipairs(c.files) do
-        if file.old and suiteOf(file.old) then
-            local claims
+        local old = file.old
+        if old and suiteOf(old) then
+            local read: {[string]: string}? = nil
             for _, entry in ipairs(file.removed) do
                 local name = entry.text:match("^function M%.([%w_]+)%s*%(")
                 if name then
-                    claims = claims or claimsOf(c.base(file.old))
-                    removed[name] = removed[name] or {}
-                    table.insert(removed[name], claims[name])
+                    local all = read or claimsOf(c.base(old))
+                    read = all
+                    local list = removed[name] or {}
+                    removed[name] = list
+                    if claim = all[name] then
+                        list[#list + 1] = claim
+                    end
                 end
             end
         end
@@ -123,26 +137,28 @@ end
 --- the ones marked `-- base-passes: REASON` on the line above, as
 --- `{case, reason}`. A case taken out of one suite file and put in another with
 --- the same claims moved, so it is not new; one whose claims changed is.
-function M.newCases(c)
-    local cases, marked = {}, {}
+export function newCases(c: Change): ({string}, {Marked})
+    local cases: {string}, marked: {Marked} = {}, {}
     local removed = removedClaims(c)
     for _, file in ipairs(c.files) do
-        local suite = file.path and suiteOf(file.path)
-        if suite and #file.added > 0 then
-            local before = {}
-            local baseText = file.old and c.base(file.old)
+        local path = file.path
+        local suite = path and suiteOf(path)
+        if path and suite and #file.added > 0 then
+            local before: {[string]: boolean} = {}
+            local old = file.old
+            local baseText = old and c.base(old)
             for _, line in ipairs(baseText and change.lines(baseText) or {}) do
                 local name = line:match("^function M%.([%w_]+)%s*%(")
                 if name then
                     before[name] = true
                 end
             end
-            local lines = change.lines(c.head(file.path) or "")
-            local claims = claimsOf(c.head(file.path))
+            local lines = change.lines(c.head(path) or "")
+            local now = claimsOf(c.head(path))
 
-            local function moved(name)
+            local function moved(name: string): boolean
                 for _, was in ipairs(removed[name] or {}) do
-                    if was == claims[name] then
+                    if was == now[name] then
                         return true
                     end
                 end
@@ -170,15 +186,15 @@ end
 
 --- The row: the new cases, which CI runs on the base. `ctx.listTo`, when
 --- set, is a file to write the cases to, one a line, for that job.
-function M.check(c, ctx)
-    local cases, marked = M.newCases(c)
-    local notes = {}
+export function check(c: Change, ctx: Context): Found
+    local cases, marked = newCases(c)
+    local notes: {string} = {}
     for _, entry in ipairs(marked) do
         notes[#notes + 1] = entry.case .. " passes on the base: " .. entry.reason
     end
-    local touches = M.touchesCode(c)
-    if ctx.listTo then
-        local handle = assert(io.open(ctx.listTo, "wb"))
+    local touches = touchesCode(c)
+    if listTo = ctx.listTo then
+        local handle = assert(io.open(listTo, "wb"))
         if touches then
             for _, case in ipairs(cases) do
                 handle:write(case, "\n")
@@ -199,10 +215,8 @@ function M.check(c, ctx)
 end
 
 --- The diff coverage row, which waits on coverage of Nupp's own sources.
-function M.coverage()
+export function coverage(): Found
     return {
         notRun = "nupp test --coverage records no file on this repository's own suites, so there is no diff coverage yet",
     }
 end
-
-return M

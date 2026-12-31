@@ -13,23 +13,29 @@
 --     into another, needs none.
 --
 -- The Paths row holds the Markdown to the same account of deleted files.
--- Plain Lua 5.1 with no dependencies, as the other rows are.
 
-local change = dofile("scripts/authorchecks/change.lua")
-local M = {}
+import scripts.authorchecks.change
+import scripts.authorchecks.change.{Change, Check, Context, Found}
+
+--- A name a change newly exports, and where.
+export type Export = {
+    file: string,
+    line: integer,
+    name: string
+}
 
 -- Where the build reads handlers by their export
 -- (`src/nupp/build/declarations/families.nupp`).
-local HANDLERS = "^src/nupp/runtime/typed/handlers/"
+const HANDLERS = "^src/nupp/runtime/typed/handlers/"
 
-local function suiteOf(path)
+--- The suite a test file under `tests/` holds, by its file name, or nil.
+export function suiteOf(path: string): string?
     return path:match("^tests/.-([%w_]+test)%.lua$") or path:match("^tests/.-([%w_]+test)%.nupp$")
 end
 
-M.suiteOf = suiteOf
-
 -- `git grep` with one pattern per line of a temporary file.
-local function grepList(c, ctx, flags, patterns, pathspec)
+local function grepList(c: Change, ctx: Context, flags: string, patterns: {string}, pathspec: string): (string, boolean)
+    @allow("deprecated")
     local list = os.tmpname()
     local handle = assert(io.open(list, "wb"))
     handle:write(table.concat(patterns, "\n"), "\n")
@@ -40,20 +46,21 @@ local function grepList(c, ctx, flags, patterns, pathspec)
     return out, stopped
 end
 
-local function textLines(text)
+local function textLines(text: string?): {string}
     return text and change.lines(text) or {}
 end
 
 --- The names a change newly exports from modules under `src/nupp/`, as
 --- `{file, line, name}`: on an export line the change added, and not
 --- exported by the file at the base. The handlers of typed code are left out.
-function M.newExports(c)
-    local out = {}
+export function newExports(c: Change): {Export}
+    local out: {Export} = {}
     for _, file in ipairs(c.files) do
         local path = file.path
         if path and path:match("^src/nupp/.+%.nupp$") and #file.added > 0 then
-            local before = {}
-            for _, line in ipairs(textLines(file.old and c.base(file.old))) do
+            local before: {[string]: boolean} = {}
+            local old = file.old
+            for _, line in ipairs(textLines(old and c.base(old))) do
                 local name = change.exportName(line)
                 if name then
                     before[name] = true
@@ -75,8 +82,8 @@ end
 -- The files of the head that have each of `names` as a word, by name. It reads every
 -- line and looks its words up, since `git grep` with a pattern for each name takes
 -- minutes over the names of a large change. Nil where time ran out.
-local function filesWith(c, ctx, names)
-    local found = {}
+local function filesWith(c: Change, ctx: Context, names: {string}): {[string]: {[string]: boolean}}?
+    local found: {[string]: {[string]: boolean}} = {}
     for _, name in ipairs(names) do
         found[name] = {}
     end
@@ -89,11 +96,13 @@ local function filesWith(c, ctx, names)
     for line in listing:gmatch("[^\n]+") do
         local colon = line:find(":", start, true)
         if colon then
-            local path
+            local path: string? = nil
             for word in line:sub(colon + 1):gmatch("[%w_]+") do
-                if found[word] then
-                    path = path or line:sub(start, colon - 1)
-                    found[word][path] = true
+                local files = found[word]
+                if files then
+                    local named = path or line:sub(start, colon - 1)
+                    path = named
+                    files[named] = true
                 end
             end
         end
@@ -103,12 +112,12 @@ local function filesWith(c, ctx, names)
 end
 
 --- The Unused exports row.
-function M.exports(c, ctx)
-    local added = M.newExports(c)
+export function exports(c: Change, ctx: Context): Found
+    local added = newExports(c)
     if #added == 0 then
         return {}
     end
-    local names, seen = {}, {}
+    local names: {string}, seen: {[string]: boolean} = {}, {}
     for _, entry in ipairs(added) do
         if not seen[entry.name] then
             seen[entry.name] = true
@@ -120,7 +129,7 @@ function M.exports(c, ctx)
         ctx.skip("the uses of " .. #names .. " new exports")
         return {}
     end
-    local problems = {}
+    local problems: {string} = {}
     for _, entry in ipairs(added) do
         local uses = usedOutside[entry.name] or {}
         local elsewhere = false
@@ -141,18 +150,19 @@ end
 
 --- What a change deletes that the head no longer has: the paths it deletes
 --- or moves away from, and the suites whose every file it deletes.
-function M.deleted(c)
-    local exists = c.exists or function(path)
+export function deleted(c: Change): ({string}, {string})
+    local exists = c.exists or function(path: string): boolean
         return c.head(path) ~= nil
     end
-    local headSuites = {}
+    local headSuites: {[string]: boolean} = {}
     for _, file in ipairs(c.files) do
-        local suite = file.path and suiteOf(file.path)
+        local path = file.path
+        local suite = path and suiteOf(path)
         if suite then
             headSuites[suite] = true
         end
     end
-    local paths, suites = {}, {}
+    local paths: {string}, suites: {string} = {}, {}
     for path in pairs(change.gone(c)) do
         if not exists(path) then
             paths[#paths + 1] = path
@@ -173,17 +183,26 @@ function M.deleted(c)
     return paths, suites
 end
 
-local function wordIn(text, word)
+local function wordIn(text: string, word: string): boolean
     return text:find("%f[%w_]" .. word:gsub("%p", "%%%0") .. "%f[^%w_]") ~= nil
 end
 
+local function textIn(text: string, path: string): boolean
+    return text:find(path, 1, true) ~= nil
+end
+
 --- The Deleted names row.
-function M.names(c, ctx)
-    local paths, suites = M.deleted(c)
-    local problems = {}
+export function names(c: Change, ctx: Context): Found
+    local paths, suites = deleted(c)
+    local problems: {string} = {}
     local scope = "scripts .github"
 
-    local function scan(flags, patterns, matches, what)
+    local function scan(
+        flags: string,
+        patterns: {string},
+        matches: function(text: string, pattern: string): boolean,
+        what: string
+    ): nil
         if #patterns == 0 then
             return
         end
@@ -201,21 +220,14 @@ function M.names(c, ctx)
         end
     end
 
-    scan(
-        "-n -I -F",
-        paths,
-        function(text, path)
-            return text:find(path, 1, true) ~= nil
-        end,
-        "names of deleted files"
-    )
+    scan("-n -I -F", paths, textIn, "names of deleted files")
     scan("-n -I -w -F", suites, wordIn, "names of deleted suites")
 
     return {problems = problems}
 end
 
-local function casesIn(text)
-    local out = {}
+local function casesIn(text: string?): {string}
+    local out: {string} = {}
     for _, line in ipairs(textLines(text)) do
         local name = line:match("^function M%.([%w_]+)%s*%(")
         if name then
@@ -228,10 +240,10 @@ end
 
 -- The suites a triage record retires, now or with a member spec, or merges
 -- into another.
-local function retired(text, into)
+local function retired(text: string?, into: {[string]: boolean}): {[string]: boolean}
     for _, line in ipairs(textLines(text)) do
         local suite, disposition = line:match("^([%w_]+test)%s*|%s*([%w%-]+)%s*|")
-        if suite and (disposition:match("^retire") or disposition == "merge") then
+        if suite and disposition and (disposition:match("^retire") or disposition == "merge") then
             into[suite] = true
         end
     end
@@ -244,22 +256,24 @@ end
 --- between suites the change touches keeps its name and is not deleted, and
 --- neither is a case of a suite the triage record retires or merges at the
 --- base or the head.
-function M.deletedCases(c)
-    local kept = {}
+export function deletedCases(c: Change): {string}
+    local kept: {[string]: boolean} = {}
     for _, file in ipairs(c.files) do
-        if file.path and suiteOf(file.path) then
-            for _, name in ipairs(casesIn(c.head(file.path))) do
+        local path = file.path
+        if path and suiteOf(path) then
+            for _, name in ipairs(casesIn(c.head(path))) do
                 kept[name] = true
             end
         end
     end
     local triage = "tests/triage.nupp"
     local retires = retired(c.head(triage), retired(c.base(triage), {}))
-    local out = {}
+    local out: {string} = {}
     for _, file in ipairs(c.files) do
-        local suite = file.old and suiteOf(file.old)
-        if suite and #file.removed > 0 and not retires[suite] then
-            for _, name in ipairs(casesIn(c.base(file.old))) do
+        local old = file.old
+        local suite = old and suiteOf(old)
+        if old and suite and #file.removed > 0 and not retires[suite] then
+            for _, name in ipairs(casesIn(c.base(old))) do
                 if not kept[name] then
                     out[#out + 1] = suite .. "/" .. name
                 end
@@ -272,7 +286,7 @@ function M.deletedCases(c)
 end
 
 --- Whether a body line names `case` and says something beside it.
-local function accounted(body, case)
+local function accounted(body: string, case: string): boolean
     for _, line in ipairs(textLines(body)) do
         local at = line:find(case, 1, true)
         if at then
@@ -287,19 +301,20 @@ local function accounted(body, case)
 end
 
 --- The Deleted cases row.
-function M.cases(c)
-    local deleted = M.deletedCases(c)
-    if #deleted == 0 then
+export function cases(c: Change): Found
+    local gone = deletedCases(c)
+    local body = c.body
+    if #gone == 0 then
         return {}
-    elseif not c.body then
+    elseif not body then
         return {
             notRun = "only a PR has a body to name its deleted cases",
-            notes = {#deleted .. " deleted cases: " .. table.concat(deleted, ", ")},
+            notes = {#gone .. " deleted cases: " .. table.concat(gone, ", ")},
         }
     end
-    local problems = {}
-    for _, case in ipairs(deleted) do
-        if not accounted(c.body, case) then
+    local problems: {string} = {}
+    for _, case in ipairs(gone) do
+        if not accounted(body, case) then
             problems[
                 #problems + 1
             ] = (
@@ -312,12 +327,10 @@ function M.cases(c)
 end
 
 --- The rows, in order.
-function M.checks()
+export function checks(): {Check}
     return {
-        {name = "Unused exports", bound = 20, check = M.exports},
-        {name = "Deleted names", bound = 10, check = M.names},
-        {name = "Deleted cases", bound = 10, check = M.cases},
+        {name = "Unused exports", bound = 60, check = exports},
+        {name = "Deleted names", bound = 30, check = names},
+        {name = "Deleted cases", bound = 30, check = cases},
     }
 end
-
-return M

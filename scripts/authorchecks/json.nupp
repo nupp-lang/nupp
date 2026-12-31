@@ -3,45 +3,44 @@
 -- silently short answer. `\u` escapes past ASCII read as `?`; nothing here
 -- compares them.
 
-local M = {}
+--- What a JSON `null` decodes to: one table, compared by identity.
+export const null: {[string]: boolean} = {null = true}
 
-function M.decode(text)
+const SIMPLE: {
+    [string]: string
+} = {["\""] = "\"", ["\\"] = "\\", ["/"] = "/", b = "\b", f = "\f", n = "\n", r = "\r", t = "\t"}
+
+--- The value JSON `text` holds: an object or an array as a table, a string,
+--- a number, a boolean, or `null`.
+---
+--- @raises string when `text` is not one JSON value, naming the byte
+export function decode(text: string): any
     local position = 1
 
-    local function fail(what)
+    local function fail(what: string): never
         error(("%s at byte %d"):format(what, position), 0)
     end
 
-    local function skip()
-        position = select(2, text:find("^[ \t\r\n]*", position)) + 1
+    local function skip(): nil
+        local _, last = text:find("^[ \t\r\n]*", position)
+        position = (last or position - 1) + 1
     end
 
-    local value
-
-    local function str()
+    local function str(): string
         position = position + 1
-        local out = {}
+        local out: {string} = {}
         while true do
             local c = text:sub(position, position)
             if c == "" then
                 fail("unterminated string")
-            elseif c == '"' then
+            elseif c == "\"" then
                 position = position + 1
                 return table.concat(out)
             elseif c == "\\" then
                 local e = text:sub(position + 1, position + 1)
-                local simple = {
-                    ['"'] = '"',
-                    ["\\"] = "\\",
-                    ["/"] = "/",
-                    b = "\b",
-                    f = "\f",
-                    n = "\n",
-                    r = "\r",
-                    t = "\t"
-                }
-                if simple[e] then
-                    out[#out + 1] = simple[e]
+                local simple = SIMPLE[e]
+                if simple then
+                    out[#out + 1] = simple
                     position = position + 2
                 elseif e == "u" then
                     local code = tonumber(text:sub(position + 2, position + 5), 16) or fail("bad escape")
@@ -57,12 +56,12 @@ function M.decode(text)
         end
     end
 
-    function value()
+    local function value(): any
         skip()
         local c = text:sub(position, position)
         if c == "{" then
             position = position + 1
-            local out = {}
+            local out: {[string]: any} = {}
             skip()
             if text:sub(position, position) == "}" then
                 position = position + 1
@@ -70,7 +69,7 @@ function M.decode(text)
             end
             while true do
                 skip()
-                if text:sub(position, position) ~= '"' then
+                if text:sub(position, position) ~= "\"" then
                     fail("expected a key")
                 end
                 local key = str()
@@ -91,7 +90,7 @@ function M.decode(text)
             end
         elseif c == "[" then
             position = position + 1
-            local out = {}
+            local out: {any} = {}
             skip()
             if text:sub(position, position) == "]" then
                 position = position + 1
@@ -108,14 +107,18 @@ function M.decode(text)
                     fail("expected ',' or ']'")
                 end
             end
-        elseif c == '"' then
+        elseif c == "\"" then
             return str()
         end
-        for word, v in pairs({["true"] = true, ["false"] = false, null = M.null}) do
-            if text:sub(position, position + #word - 1) == word then
-                position = position + #word
-                return v
-            end
+        if text:sub(position, position + 3) == "true" then
+            position = position + 4
+            return true
+        elseif text:sub(position, position + 4) == "false" then
+            position = position + 5
+            return false
+        elseif text:sub(position, position + 3) == "null" then
+            position = position + 4
+            return null
         end
         local number = text:match("^-?%d+%.?%d*[eE]?[-+]?%d*", position)
         if not number or number == "" then
@@ -134,11 +137,3 @@ function M.decode(text)
 
     return result
 end
-
-M.null = setmetatable({}, {
-    __tostring = function()
-        return "null"
-    end
-})
-
-return M
