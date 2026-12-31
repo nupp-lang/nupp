@@ -64,6 +64,7 @@ export function lower(d: source.Declaration): control.Graph
     }
     local scope: Scope = {order = {}, values = {}, arrays = {}}
     local arrays: {integer} = {}
+    local byteArrays: {[integer]: boolean} = {}
     local borrowed: {[integer]: integer} = {}
     local growing: {[integer]: boolean} = {}
     local cells = 0
@@ -198,8 +199,14 @@ export function lower(d: source.Declaration): control.Graph
         local bracket = t.bracket
         if bracket ~= nil then
             local owner, index = subscript(s, t)
-            if (d.byteSpan == true and owner == 1) ~= (t.widenByte == true) then
-                tokens.reject(d.source, t.at, "expected i64 conversion of a byte span element")
+            local bytes = byteArrays[owner] == true or d.byteSpan == true and owner == 1
+            if t.widenByte and (s.values.i64 ~= nil or s.arrays.i64 ~= nil) then
+                tokens.reject(d.source, t.at, "i64 conversion is shadowed by a local value")
+            end
+            if bytes ~= (t.widenByte == true) then
+                local message = bytes and "expected i64 conversion of a byte element"
+                    or "i64 byte conversion requires a byte array or span"
+                tokens.reject(d.source, t.at, message)
             end
             bounds(owner, index, bracket)
 
@@ -232,6 +239,36 @@ export function lower(d: source.Declaration): control.Graph
         return emit(arithmeticOp, x, read(s, e.right), e.op, assert(e.operatorAt))
     end
 
+    local function element(s: Scope, owner: integer, e: source.Expression): integer
+        local conversion = e.narrowAt
+        if conversion and (s.values.u8 ~= nil or s.arrays.u8 ~= nil) then
+            tokens.reject(d.source, conversion, "u8 conversion is shadowed by a local value")
+        end
+        if not byteArrays[owner] then
+            if conversion then
+                tokens.reject(d.source, conversion, "u8 conversion requires a byte array element")
+            end
+            return evaluate(s, e)
+        end
+        if e.op == "" and e.left.text:match("^%-?%d+$") then
+            local n = source.integerValue(d.source, e.left)
+            if n < 0 or n > 255 then
+                tokens.reject(d.source, conversion or e.left.at, "integer outside u8 range")
+            end
+            return evaluate(s, e)
+        end
+        if not conversion then
+            tokens.reject(d.source, e.left.at, "expected u8 conversion of a byte array element")
+        end
+        local item = evaluate(s, e)
+        local low = readScalar(s, {text = "0", at = conversion})
+        local limit = readScalar(s, {text = "256", at = conversion})
+        emit(flow.ASSERT, item, low, "ge", conversion, -1)
+        emit(flow.ASSERT, item, limit, "lt", conversion, -1)
+
+        return item
+    end
+
     local function edge(): integer
         local e = #b.edges + 1
         b.edges[e], g.arguments[e] = -1, {}
@@ -253,12 +290,12 @@ export function lower(d: source.Declaration): control.Graph
         return flip and no or yes, flip and yes or no
     end
 
-    local function call(s: Scope, callee: tokens.Token, argument: integer): integer
+    local function call(s: Scope, callee: tokens.Token, argument: integer, kind: integer?): integer
         if s.values[callee.text] ~= nil or s.arrays[callee.text] ~= nil then
             tokens.reject(d.source, callee.at, "cannot call a local value")
         end
 
-        return emit(ir.CALL, argument, 1, callee.text, callee.at)
+        return emit(kind or ir.CALL, argument, 1, callee.text, callee.at)
     end
 
     local function statement(s: Scope, a: source.Action, top: boolean): nil
@@ -281,10 +318,13 @@ export function lower(d: source.Declaration): control.Graph
             end
             local owner = #arrays + 1
             arrays[owner] = #a.args
+            if a.byteArray then
+                byteArrays[owner] = true
+            end
             arrayOp(flow.LIST, owner, -1, -1, at)
             for i, expression in ipairs(a.args) do
                 local index = readScalar(s, {text = tostring(i - 1), at = expression.left.at})
-                local item = evaluate(s, expression)
+                local item = element(s, owner, expression)
                 arrayOp(flow.INIT, owner, index, item, expression.left.at)
             end
             s.arrays[key] = owner
@@ -292,7 +332,7 @@ export function lower(d: source.Declaration): control.Graph
             arrayOp(flow.CLEAR, array(s, key, at), -1, -1, at)
         elseif kind == "push" then
             local owner = array(s, key, at)
-            local item = evaluate(s, a.args[1])
+            local item = element(s, owner, a.args[1])
             if borrowed[owner] == nil then
                 growing[owner] = true
             end
@@ -310,22 +350,34 @@ export function lower(d: source.Declaration): control.Graph
         elseif kind == "bind" or kind == "alias" then
             local e, callee = a.args[1], a.callee
             local alias = e.op == "" and not callee and s.arrays[e.left.text] or nil
-            if a.span then
+            local extra = a.unpack
+            if extra then
+                if s.values[extra.text] ~= nil or s.arrays[extra.text] ~= nil then
+                    tokens.reject(d.source, extra.at, "duplicate local " .. extra.text)
+                end
+                local argument = evaluate(s, e)
+                local first = call(s, assert(callee), argument, flow.PAIR_CALL)
+                local second = emit(flow.UNPACK, -1, -1, "", extra.at, ir.I64)
+                s.order[#s.order + 1], s.values[key] = key, first
+                s.order[#s.order + 1], s.values[extra.text] = extra.text, second
+            elseif a.span then
                 local target = assert(callee)
                 if e.op ~= "" or e.left.bracket or s.values[target.text] or s.arrays[target.text] then
                     tokens.reject(d.source, target.at, "expected a borrowed array argument")
                 end
                 local owner = array(s, e.left.text, e.left.at)
-                if d.byteSpan and owner == 1 then
-                    tokens.reject(d.source, e.left.at, "cannot pass a byte span as an i64 array")
+                if byteArrays[owner] or d.byteSpan and owner == 1 then
+                    tokens.reject(d.source, e.left.at, "cannot pass a byte array or span as an i64 array")
                 end
                 local result = emit(flow.BORROW, -1, -1, target.text, target.at)
                 b.numbers[#b.operations] = owner
                 s.order[#s.order + 1] = key
                 s.values[key] = result
             elseif alias ~= nil and not a.scalar then
-                if d.byteSpan and alias == 1 and kind == "alias" then
-                    tokens.reject(d.source, e.left.at, "cannot assign a byte span to an i64 array")
+                if kind == "alias"
+                    and (d.byteSpan and alias == 1 or (a.byteArray == true) ~= (byteArrays[alias] == true))
+                then
+                    tokens.reject(d.source, e.left.at, "array alias element type mismatch")
                 end
                 s.arrays[key] = alias
             elseif kind == "alias" then
@@ -344,7 +396,10 @@ export function lower(d: source.Declaration): control.Graph
                 recordOp(flow.SETFIELD, field, item, a.key.at)
             elseif bracket ~= nil then
                 local owner, index = subscript(s, a.key)
-                local x = evaluate(s, a.args[1])
+                if byteArrays[owner] and callee then
+                    tokens.reject(d.source, callee.at, "expected u8 conversion of a byte array element")
+                end
+                local x = element(s, owner, a.args[1])
                 local item = callee and call(s, callee, x) or x
                 bounds(owner, index, bracket)
                 arrayOp(flow.STORE, owner, index, item, bracket)
@@ -500,6 +555,9 @@ export function lower(d: source.Declaration): control.Graph
     sequence(scope, 1, #d.actions + 1, true)
     if #arrays > 0 then
         g.arrays = arrays
+    end
+    if next(byteArrays) ~= nil then
+        g.byteArrays = byteArrays
     end
     if next(borrowed) ~= nil then
         g.arrayParams = borrowed

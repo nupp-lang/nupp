@@ -1,0 +1,100 @@
+import bench.realmodules
+import compiler.edit.control
+import compiler.edit.flow
+import compiler.edit.ir
+import compiler.edit.modules
+import compiler.edit.session
+import compiler.edit.sourcegraph
+import compiler.edit.workspace
+
+const ROOT = "compiler.edit.utf8encode"
+const PACK = "compiler.edit.utf8encode.pack"
+const APP = realmodules.PAIR_CLIENT
+
+local function noLeaf(name: string, _: integer): integer
+    error("unexpected scalar call " .. name)
+end
+
+local function checkOps(g: control.Graph, calls: integer): nil
+    local found = 0
+    for i, op in ipairs(g.body.operations) do
+        if op.kind == flow.PAIR_CALL then
+            found += 1
+            assert(op.y == 1 and g.body.names[i] == PACK)
+            local unpack = g.body.operations[i + 1]
+            assert(unpack.kind == flow.UNPACK and unpack.x == -1 and unpack.y == -1 and unpack.result ~= op.result)
+        end
+    end
+    assert(found == calls)
+end
+
+export function importedPair(): nil
+    local files = realmodules.capture(ROOT)
+    files.app = APP
+    local ds = modules.resolve("app", files)
+    assert(#ds == 6 and ds[1].name == PACK and ds[2].name == "app.sum" and ds[3].name == "app.twice")
+    local pack, sum, twice = sourcegraph.lower(ds[1]), sourcegraph.lower(ds[2]), sourcegraph.lower(ds[3])
+    local leaves: ir.Signatures = {[PACK] = control.PAIR}
+    local helpers: {[string]: control.Graph} = {[PACK] = pack}
+    control.verify(pack, {})
+    assert(control.verify(sum, leaves).calls and control.verify(twice, leaves).calls)
+    assert(not pcall(control.verify, twice, {[PACK] = 1}))
+    checkOps(sum, 1)
+    checkOps(twice, 2)
+
+    local value, site = control.evaluate(sum, 0, 0, noLeaf, nil, helpers)
+    assert(value == 1 and site == 0)
+    value, site = control.evaluate(sum, 0xe9, 0, noLeaf, nil, helpers)
+    assert(value == 0xa9c5 and site == 0)
+    value, site = control.evaluate(twice, 0xe9, 0x41, noLeaf, nil, helpers)
+    assert(value == 0xaa07 and site == 0)
+    value, site = control.evaluate(twice, 0, 0x1f30d, noLeaf, nil, helpers)
+    assert(value == 0x8d8c9ff5 and site == 0)
+
+    local work = workspace.open("app", "arm64", 1)
+    local base = assert(workspace.refresh(work, files))
+    local failAt = assert(ds[1].text:find("assert(code >= 0)", 1, true))
+    local surrogateAt = assert(ds[1].text:find("assert(code > 57343)", 1, true))
+    value, site = control.evaluate(sum, -1, 0, noLeaf, nil, helpers)
+    assert(value == 0 and site == control.BORROW_SITE + failAt)
+    assert(session.failure(base, "app.sum", site) == session.failure(base, PACK, failAt))
+    value, site = control.evaluate(twice, 0x41, 0xd800, noLeaf, nil, helpers)
+    assert(value == 0 and site == control.BORROW_SITE + surrogateAt)
+    assert(session.failure(base, "app.twice", site) == session.failure(base, PACK, surrogateAt))
+
+    local relay = sourcegraph.lower(ds[5])
+    local width = sourcegraph.lower(ds[6])
+    helpers["app.relay"] = relay
+    leaves["app.relay"] = control.PAIR
+    control.verify(relay, leaves)
+    control.verify(width, leaves)
+    value, site = control.evaluate(width, 0x1f30d, 0, noLeaf, nil, helpers)
+    assert(value == 4 and site == 0)
+    value, site = control.evaluate(width, -1, 0, noLeaf, nil, helpers)
+    assert(value == 0 and site == 2 * control.BORROW_SITE + failAt)
+    assert(session.failure(base, "app.width", site) == session.failure(base, PACK, failAt))
+
+    local badFiles = table.clone(files)
+    badFiles.badlib = [[export function optional(code: i64): i64? return nil end
+export function scalar(code: i64): i64 return code end]]
+    for _, text in ipairs({
+        [[import compiler.edit.utf8encode @noraise export function bad(code: i64): i64
+    local x, y = utf8encode.pack(code) return 0 end]],
+        [[import compiler.edit.utf8encode export function bad(code: i64): i64
+    local x, x = utf8encode.pack(code) return x end]],
+        [[import badlib export function bad(code: i64): i64 local x, y = badlib.optional(code) return x + y end]],
+        [[import badlib export function bad(code: i64): i64 local x, y = badlib.scalar(code) return x + y end]],
+        [[import compiler.edit.utf8encode export function bad(code: i64): i64
+    local x, y = utf8encode.pack(code, code) return x + y end]],
+        [[import compiler.edit.utf8encode export function bad(code: i64): i64
+    local x, y, z = utf8encode.pack(code) return x + y end]]
+    }) do
+        badFiles.app = text
+        assert(not pcall(workspace.refresh, work, badFiles), text)
+        assert(work.current == base and work.files.app == APP)
+    end
+    local safe = [[local function split(x: i64): (i64, i64) return x, 0 end
+@noraise export function id(x: i64): i64 local a, b = split(x) return a end]]
+    assert(workspace.refresh(work, {app = safe}))
+    workspace.close(work)
+end

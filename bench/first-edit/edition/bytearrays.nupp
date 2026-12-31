@@ -1,0 +1,46 @@
+import compiler.edit.utf8encode
+
+export function packedByte(code: i64, at: i64): i64
+    local packed, size = utf8encode.pack(code)
+    local xs: Array<u8> = {}
+    local i = 0
+    while i < size do
+        xs:push(u8(packed & 255))
+        packed = packed >> 8
+        i += 1
+    end
+
+    return i64(xs[at])
+end
+
+export function grow(count: i64, at: i64): i64
+    local xs: Array<u8> = {u8(0), u8(255)}
+    local ys: Array<i64> = {65537, -7}
+    local alias: Array<u8> = xs
+    while #alias < count do
+        alias:push(u8(128))
+    end
+    xs[#xs - 1] = u8(255)
+
+    return i64(alias[at]) + ys[0]
+end
+
+export function narrow(value: i64): i64
+    local xs: Array<u8> = {u8(0), u8(255)}
+    xs[0] = u8(value)
+    return i64(xs[0])
+end
+
+export function cleared(count: i64, at: i64): i64
+    local xs: Array<u8> = {u8(255)}
+    while #xs < count do
+        xs:push(u8(128))
+    end
+    xs:clear()
+    local result = #xs
+    if at >= 0 then
+        result = i64(xs[at])
+    end
+
+    return result
+end

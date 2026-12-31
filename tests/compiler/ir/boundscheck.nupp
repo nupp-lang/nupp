@@ -240,7 +240,7 @@ local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: inte
             local n = assert(g.arrays)[owner]
             setRange(s, -owner, n, n)
         end
-    elseif k == flow.LOAD and g.byteSpan and b.numbers[at] == 1 then
+    elseif k == flow.LOAD and (g.byteSpan and b.numbers[at] == 1 or g.byteArrays and g.byteArrays[b.numbers[at]]) then
         setRange(s, v, 0, 255)
     elseif k == flow.CLEAR or k == flow.PUSH then
         checkMutation(g, s, b.numbers[at], k == flow.PUSH)
@@ -249,7 +249,7 @@ local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: inte
         local lo, hi = range(s, -owner)
         setRange(s, v, math.max(lo, 0), math.min(hi, maxLength(g, owner)))
         s.length[v] = owner
-    elseif k == ir.CALL then
+    elseif k == ir.CALL or k == flow.PAIR_CALL then
         for owner in ipairs(g.arrays or {}) do
             invalidate(s, owner, false, false)
             setRange(s, -owner, 0, maxLength(g, owner))
@@ -307,6 +307,8 @@ export function check(g: control.Graph, facts: bounds.Facts): nil
     for at, op in ipairs(b.operations) do
         if op.kind == ir.CALL then
             leaves[b.names[at]] = 1
+        elseif op.kind == flow.PAIR_CALL then
+            leaves[b.names[at]] = control.PAIR
         elseif op.kind == flow.BORROW then
             leaves[b.names[at]] = control.SPAN
         end

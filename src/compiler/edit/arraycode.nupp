@@ -91,16 +91,25 @@ export function clear(target: native.Target, slot: integer, borrowed: boolean): 
     return pointer .. byte(0x48, 0xc7, 0x01) .. word(0)
 end
 
--- The slot holds the borrowed data pointer directly. Use an unscaled
--- byte index and zero-extend the result to a full integer.
-export function loadByte(arm: boolean, slot: integer, index: integer, dst: integer): string
+-- x9/rcx points to the first byte. A load zero-extends into an i64.
+local function byteCell(arm: boolean, index: integer, value: integer, load: boolean): string
     local temp = scratch(arm)
-    local pointer = stack(arm, slot, temp, true)
     if arm then
-        return pointer .. word(0x38606800 | (temp << 5) | armfields.indexed(index, dst))
+        return word((load and 0x38606800 or 0x38206800) | (temp << 5) | armfields.indexed(index, value))
+    end
+    local prefix = x64fields.indexedRex(value, index)
+    local field, sib = modrm(value, 4), modrm(index, temp)
+    if load then
+        return byte(prefix, 0x0f, 0xb6, field, sib)
     end
 
-    return pointer .. byte(x64fields.indexedRex(dst, index), 0x0f, 0xb6, modrm(dst, 4), modrm(index, temp))
+    -- A REX prefix selects sil when the value is in rsi.
+
+    return byte(prefix & ~8, 0x88, field, sib)
+end
+
+export function loadByte(arm: boolean, slot: integer, index: integer, dst: integer): string
+    return stack(arm, slot, scratch(arm), true) .. byteCell(arm, index, dst, true)
 end
 
 export function cell(
@@ -110,7 +119,8 @@ export function cell(
     growing: boolean,
     index: integer,
     value: integer,
-    load: boolean
+    load: boolean,
+    packed: boolean?
 ): string
     local temp = scratch(arm)
     local code = ""
@@ -123,6 +133,13 @@ export function cell(
     elseif growing then
         code = stack(arm, slot + arrayabi.DATA, temp, true)
         base, offset = temp, 0
+    end
+    if packed then
+        assert(not borrowed)
+        if not growing then
+            code = address(arm, slot + 1, temp)
+        end
+        return code .. byteCell(arm, index, value, load)
     end
     if arm then
         if base ~= temp then

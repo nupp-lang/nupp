@@ -15,6 +15,8 @@ export const VALUES: integer = 62
 export const JUMP: integer = 126
 -- A read-only, length-only span has a distinct ABI from a unary scalar.
 export const SPAN: integer = -1
+-- A unary scalar call that writes a second i64 into the frame.
+export const PAIR: integer = -2
 export const BORROW_SITE: integer = 0x100000000
 export type Wait = {
     point: integer,
@@ -24,6 +26,7 @@ export type Wait = {
     field: integer
 }
 export type Graph = {
+    byteArrays: {[integer]: boolean}?,
     byteSpan: boolean?,
     recordWidths: {[integer]: integer}?,
     optionalResult: boolean?,
@@ -124,6 +127,10 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
         assert(not g.byteSpan or owner == 1)
         borrowed[arg - 1] = true
     end
+    local byteArrays = g.byteArrays or {}
+    for owner, packed in pairs(byteArrays) do
+        assert(packed and arrays[owner] ~= nil and not paramsByOwner[owner], "byte array must have local storage")
+    end
     local widths = g.recordWidths or {}
     for arg, width in pairs(widths) do
         assert(arg >= 1 and arg <= b.arity and width > 0 and width <= flow.MAX_FIELDS)
@@ -147,6 +154,10 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     local count: integer = 0
     for i, block in ipairs(b.blocks) do
         local need: integer, made: integer, bound: integer = 0, 0, 0
+
+        -- Only the two explicit conversion guards in this block can
+        -- authorize a dynamic byte write. Track their exact SSA inputs.
+        local lower: integer, upper: integer = 0, 0
 
         local function use(v: integer, descriptor: boolean?): nil
             assert((borrowed[v] == true) == (descriptor == true), "array argument used as a scalar")
@@ -197,6 +208,14 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             then
                 local owner = b.numbers[cursor]
                 local width = assert(arrays[owner])
+                if byteArrays[owner] and (k == flow.INIT or k == flow.STORE or k == flow.PUSH) then
+                    local value = k == flow.PUSH and op.x or op.y
+                    local constant = literals[value]
+                    assert(
+                        constant and constant >= 0 and constant < 256 or (lower & upper & (1 << value)) ~= 0,
+                        "byte write without checked conversion"
+                    )
+                end
                 if g.byteSpan and owner == 1 then
                     if k == flow.LENGTH then
                         assert(op.x == 1 and op.y == -1)
@@ -283,6 +302,13 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 use(op.y)
                 local name = b.names[cursor]
                 assert(name == "lt" or name == "ge" or name == "eq" or name == "ne")
+                if g.byteArrays then
+                    if name == "ge" and literals[op.y] == 0 then
+                        lower = lower | (1 << op.x)
+                    elseif name == "lt" and literals[op.y] == 256 then
+                        upper = upper | (1 << op.x)
+                    end
+                end
                 assert(flow.site(b, cursor) > 0 and v == -1)
                 produces = false
             elseif k == ir.CONSTANT then
@@ -301,6 +327,13 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 use(op.y)
                 assert(arithmetic.classify(b.names[cursor]) == k and flow.site(b, cursor) > 0)
                 assert(not b.cleanup or #assert(assert(b.cleanup)[cursor]) == 0)
+            elseif k == flow.PAIR_CALL then
+                use(op.x)
+                assert(not g.waits and op.y == 1 and leaves[b.names[cursor]] == PAIR)
+                assert(j < block.count and b.operations[cursor + 1].kind == flow.UNPACK)
+                calls = true
+            elseif k == flow.UNPACK then
+                assert(op.x == -1 and op.y == -1 and j > 1 and b.operations[cursor - 1].kind == flow.PAIR_CALL)
             elseif k == ir.CALL then
                 use(op.x)
                 assert(op.y == 1 and leaves[b.names[cursor]] == 1, "expected a unary leaf")
@@ -436,7 +469,7 @@ local function interpret(
         assert(#assert(arguments)[arg] == width, "record argument has the wrong width")
     end
     local arrays: {{integer}} = {}
-    local second: integer = 0
+    local second: integer, pending: integer = 0, 0
     local id: integer = 1
     for step = 1, 100000 do
         local block = b.blocks[id]
@@ -504,14 +537,19 @@ local function interpret(
                     return 0, flow.site(b, i), false, 0
                 end
                 values[v] = result
-            elseif k == flow.BORROW then
+            elseif k == flow.BORROW or k == flow.PAIR_CALL then
                 local child = assert(assert(helpers)[b.names[i]])
-                assert(child.span)
-                local result: integer, site: integer = interpret(child, 0, 0, leaf, {arrays[owner]})
+                local pair = k == flow.PAIR_CALL
+                assert(pair and scalarPair(child) and child.body.arity == 1 or not pair and child.span)
+                local argument = pair and values[op.x + 1] or 0
+                local data = not pair and {arrays[owner]} or nil
+                local result, site, _, extra = interpret(child, argument, 0, leaf, data, helpers)
                 if site ~= 0 then
-                    return 0, BORROW_SITE | site, false, 0
+                    return 0, BORROW_SITE + site, false, 0
                 end
-                values[v] = result
+                values[v], pending = result, extra
+            elseif k == flow.UNPACK then
+                values[v] = pending
             elseif k == ir.CALL then
                 values[v] = leaf(b.names[i], values[op.x + 1])
             elseif k == ir.COMPARE then
@@ -557,10 +595,11 @@ export function evaluateOptional(
     data: {integer},
     leaf: function(string, integer): integer,
     z: integer?,
-    w: integer?
+    w: integer?,
+    helpers: {[string]: Graph}?
 ): (integer?, integer)
     assert(g.optionalResult and g.byteSpan and not g.pairResult)
-    local value, site, present = interpret(g, 0, 0, leaf, {data}, nil, z, w)
+    local value, site, present = interpret(g, 0, 0, leaf, {data}, helpers, z, w)
     return present and value or nil, site
 end
 
@@ -569,10 +608,11 @@ export function evaluatePair(
     data: {integer},
     leaf: function(string, integer): integer,
     z: integer?,
-    w: integer?
+    w: integer?,
+    helpers: {[string]: Graph}?
 ): (integer?, integer, integer)
     assert(g.pairResult and g.byteSpan)
-    local value, site, present, second = interpret(g, 0, 0, leaf, {data}, nil, z, w)
+    local value, site, present, second = interpret(g, 0, 0, leaf, {data}, helpers, z, w)
     return present and value or nil, second, site
 end
 
@@ -580,10 +620,11 @@ export function evaluateScalarPair(
     g: Graph,
     x: integer,
     y: integer?,
-    leaf: function(string, integer): integer
+    leaf: function(string, integer): integer,
+    helpers: {[string]: Graph}?
 ): (integer, integer, integer)
     assert(scalarPair(g) and (y ~= nil) == (g.body.arity == 2), "wrong scalar pair signature")
-    local value, site, _, second = interpret(g, x, y or 0, leaf)
+    local value, site, _, second = interpret(g, x, y or 0, leaf, nil, helpers)
 
     return value, second, site
 end

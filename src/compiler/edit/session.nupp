@@ -79,7 +79,7 @@ export function failure(r: Revision, entry: string, site: integer): string
     while d.forward do
         d = assert(r.origins[assert(d.forward)])
     end
-    if site >= control.BORROW_SITE then
+    while site >= control.BORROW_SITE do
         d = assert(r.origins[assert(d.borrowed)])
         site -= control.BORROW_SITE
     end
@@ -90,6 +90,9 @@ export function failure(r: Revision, entry: string, site: integer): string
     end
     if site > 0 and d.source:sub(at, at + 5) == "assert" then
         return tokens.diagnostic(d.source, at, "assertion failed in " .. d.name)
+    end
+    if site > 0 and d.source:sub(at, at + 1) == "u8" then
+        return tokens.diagnostic(d.source, at, "integer out of range for u8 in " .. d.name)
     end
     if site > 0 and d.source:sub(at, at + 3) == "push" then
         return tokens.diagnostic(d.source, at, "array growth failed in " .. d.name)
@@ -114,18 +117,23 @@ local function summary(
     local wide = #d.parameters + (d.byteSpan and 1 or 0) > 2
     for _, a in ipairs(d.actions) do
         local callee = a.callee
-        if callee and a.span then
-            if wide then
+        if callee and (a.span or a.unpack) then
+            if wide and a.span then
                 tokens.reject(d.source, callee.at, "cannot forward a wide frame to a span helper")
             end
             local name = callee.text
             local called = effects[name] or 0
-            if known[name] ~= control.SPAN or masks[name] ~= 1 or called & (FRAMED | SUSPENDS) ~= FRAMED then
+            local synchronous = called & (FRAMED | SUSPENDS) == FRAMED
+            if a.unpack then
+                if d.suspended or not synchronous or known[name] ~= control.PAIR or masks[name] ~= 0 then
+                    tokens.reject(d.source, callee.at, "expected a synchronous unary i64 pair helper " .. name)
+                end
+            elseif known[name] ~= control.SPAN or masks[name] ~= 1 or not synchronous then
                 tokens.reject(d.source, callee.at, "expected a synchronous span helper " .. name)
             end
             if called & FAILS ~= 0 then
                 if borrowed and borrowed ~= name then
-                    tokens.reject(d.source, callee.at, "only one failing span helper per caller is supported")
+                    tokens.reject(d.source, callee.at, "only one failing helper per caller is supported")
                 end
                 borrowed = name
                 flags = flags | FAILS
@@ -351,7 +359,7 @@ local function needsProofs(d: source.Declaration): boolean
         return true
     end
     for _, a in ipairs(d.actions) do
-        if a.kind == "list" or a.kind == "assert" then
+        if a.kind == "list" or a.kind == "assert" or a.unpack then
             return true
         end
     end
@@ -500,7 +508,8 @@ local function compileBodies(
         if checkpoint then
             checkpoint()
         end
-        local signature = d.span and control.SPAN or #d.parameters
+        local unaryPair = d.pairResult and not d.byteSpan and #d.parameters == 1
+        local signature = d.span and control.SPAN or unaryPair and control.PAIR or #d.parameters
         local i = position
         if reuse then
             local slot = index.byName[d.name]
@@ -531,7 +540,7 @@ local function compileBodies(
         end
         for _, action in ipairs(d.actions) do
             local called = action.callee
-            if called then
+            if called and not action.unpack then
                 scalarCall(index, d.source, called)
             end
         end
@@ -568,7 +577,7 @@ local function compileBodies(
             end
         else
             effects[d.name] = flags
-            if d.span then
+            if d.span or unaryPair then
                 index.safeCalls[d.name] = flags & FAILS == 0
             end
             if growth then

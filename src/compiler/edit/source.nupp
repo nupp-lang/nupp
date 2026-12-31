@@ -18,6 +18,7 @@ const operand = tokens.operand
 const reject = tokens.reject
 
 export type Expression = {
+    narrowAt: integer?,
     left: tokens.Token,
     right: tokens.Token,
     operatorAt: integer?,
@@ -30,6 +31,8 @@ export type Region = {
     finish: integer
 }
 export type Action = {
+    byteArray: boolean?,
+    unpack: tokens.Token?,
     second: tokens.Token?,
     constructor: tokens.Token?,
     span: boolean?,
@@ -77,10 +80,6 @@ export type Declaration = {
     actions: {Action},
     inputs: {string}
 }
-export type Import = {
-    path: string,
-    alias: tokens.Token
-}
 export type Constant = {
     stringType: boolean?,
     expression: {tokens.Token}?,
@@ -93,7 +92,7 @@ export type Constant = {
 }
 export type Module = {
     layouts: {typesyntax.Layout},
-    imports: {Import},
+    imports: {tokens.Import},
     constants: {Constant},
     functions: {Declaration}
 }
@@ -102,7 +101,9 @@ export type Module = {
 -- formed by the length of a local array. Dynamic operands need a graph.
 local function structuredOperand(t: tokens.Token): boolean
     local index = t.index
-    return t.text:sub(1, 1) == "#" or index ~= nil and (index.op ~= nil or index.left.text:match("^[%a_]") ~= nil)
+    return t.widenByte == true
+        or t.text:sub(1, 1) == "#"
+        or index ~= nil and (index.op ~= nil or index.left.text:match("^[%a_]") ~= nil)
 end
 
 local function binaryOperator(op: string): boolean
@@ -277,11 +278,27 @@ local function statement(
     return id
 end
 
-local function arrayType(c: Cursor): nil
+local function arrayType(c: Cursor, allowBytes: boolean?): boolean
     expect(c, "Array")
     expect(c, "<")
-    expect(c, "i64")
+    local bytes = allowBytes == true and take(c, "u8")
+    if not bytes then
+        expect(c, "i64")
+    end
     expect(c, ">")
+
+    return bytes
+end
+
+local function element(c: Cursor): Expression
+    local conversion = tokens.takeNarrowing(c)
+    local result = expression(c)
+    if conversion then
+        expect(c, ")")
+        result.narrowAt = conversion.at
+    end
+
+    return result
 end
 
 local function comparison(c: Cursor): Expression
@@ -346,7 +363,7 @@ end
 
 local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
     local binding = take(c, "local")
-    local scalar = false
+    local scalar, byteArray = false, false
     local key = operand(c)
     if key.widenByte then
         reject(c.source, key.at, "cannot assign to a converted byte")
@@ -358,15 +375,31 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
         if not key.text:match("^[%a_][%w_]*$") then
             reject(c.source, key.at, "expected a local name")
         end
+        if take(c, ",") then
+            local second = name(c)
+            if second.text == key.text then
+                reject(c.source, second.at, "expected two distinct local names")
+            end
+            expect(c, "=")
+            local callee = name(c)
+            if take(c, ".") then
+                callee = {text = callee.text .. "." .. name(c).text, at = callee.at}
+            end
+            expect(c, "(")
+            local argument = expression(c)
+            expect(c, ")")
+
+            return {kind = "bind", key = key, unpack = second, callee = callee, fields = {}, args = {argument}}
+        end
         local annotated = take(c, ":")
         scalar = annotated and take(c, "i64")
         if annotated and not scalar then
-            arrayType(c)
+            byteArray = arrayType(c, true)
             expect(c, "=")
             if take(c, "{") then
                 if not take(c, "}") then
                     repeat
-                        args[#args + 1] = expression(c)
+                        args[#args + 1] = element(c)
                     until not take(c, ",")
                     expect(c, "}")
                 end
@@ -419,7 +452,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
         kind, methodAt = method.text, method.at
         expect(c, "(")
         if kind == "push" then
-            args[1] = expression(c)
+            args[1] = element(c)
         end
         expect(c, ")")
     elseif take(c, "(") then
@@ -441,11 +474,19 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
         args[1] = {left = key, right = operand(c), op = op.text:sub(1, 1), operatorAt = op.at}
     else
         expect(c, "=")
-        args[1] = expression(c)
+        args[1] = key.index and element(c) or expression(c)
     end
 
-    local result: Action = {kind = kind, key = key, fields = {}, args = args, scalar = scalar, methodAt = methodAt}
-    if (kind == "bind" or kind == "write") and args[1].op == "" and take(c, "(") then
+    local result: Action = {
+        kind = kind,
+        key = key,
+        fields = {},
+        args = args,
+        scalar = scalar,
+        methodAt = methodAt,
+        byteArray = byteArray or nil
+    }
+    if (kind == "bind" or kind == "write") and not args[1].narrowAt and args[1].op == "" and take(c, "(") then
         if args[1].left.widenByte then
             reject(c.source, args[1].left.at, "cannot call a converted byte")
         end
@@ -530,6 +571,7 @@ local function sequence(c: Cursor, layouts: Layouts, inputs: {string}, actions: 
             structured = structured
                 or a.callee ~= nil
                 or a.scalar == true
+                or a.byteArray == true
                 or a.kind == "alias"
                 or a.kind == "assert"
                 or a.kind == "clear"
@@ -537,6 +579,7 @@ local function sequence(c: Cursor, layouts: Layouts, inputs: {string}, actions: 
                 or structuredOperand(a.key)
             for _, arg in ipairs(a.args) do
                 structured = structured
+                    or arg.narrowAt ~= nil
                     or bitwise.classify(arg.op) ~= nil
                     or structuredOperand(arg.left)
                     or structuredOperand(arg.right)
@@ -625,30 +668,10 @@ local function checkSpan(text: string, param: string, actions: {Action}, body: {
     end
 end
 
-local function readImports(c: Cursor, known: {[string]: boolean}): {Import}
-    local imports: {Import} = {}
-    advance(c)
-    while take(c, "import") do
-        local alias = name(c)
-        local path = alias.text
-        while take(c, ".") do
-            alias = name(c)
-            path ..= "." .. alias.text
-        end
-        if known[alias.text] then
-            reject(c.source, alias.at, "duplicate import name " .. alias.text)
-        end
-        known[alias.text] = true
-        imports[#imports + 1] = {path = path, alias = alias}
-    end
-
-    return imports
-end
-
 -- The bootstrap inventory still needs the dependencies of modules
 -- whose declarations the replacement cannot yet parse.
-export function dependencies(text: string): {Import}
-    return readImports({source = text, next = 1, token = {text = "", at = 1}}, {})
+export function dependencies(text: string): {tokens.Import}
+    return tokens.readImports({source = text, next = 1, token = {text = "", at = 1}}, {})
 end
 
 export function parseModule(text: string): Module
@@ -658,7 +681,7 @@ export function parseModule(text: string): Module
     local ordered: {typesyntax.Layout} = {}
     local result: {Declaration} = {}
     local constants: {Constant} = {}
-    local imports = readImports(c, known)
+    local imports = tokens.readImports(c, known)
     while c.token.text ~= "" do
         local first = c.token.at
         local noraise = take(c, "@")

@@ -21,6 +21,10 @@ export type Token = {
     bracket: integer?,
     index: Index?
 }
+export type Import = {
+    path: string,
+    alias: Token
+}
 export type Statement = {
     second: Token?,
     left: Token,
@@ -135,6 +139,26 @@ export function name(c: Cursor): Token
     return advance(c)
 end
 
+export function readImports(c: Cursor, known: {[string]: boolean}): {Import}
+    local imports: {Import} = {}
+    advance(c)
+    while take(c, "import") do
+        local alias = name(c)
+        local path = alias.text
+        while take(c, ".") do
+            alias = name(c)
+            path ..= "." .. alias.text
+        end
+        if known[alias.text] then
+            reject(c.source, alias.at, "duplicate import name " .. alias.text)
+        end
+        known[alias.text] = true
+        imports[#imports + 1] = {path = path, alias = alias}
+    end
+
+    return imports
+end
+
 local function scalarOperand(c: Cursor): Token
     local t = c.token
     if take(c, "#") then
@@ -203,19 +227,29 @@ local function access(c: Cursor, first: Token): Token
     return first
 end
 
+export function takeNarrowing(c: Cursor): Token?
+    if c.token.text ~= "u8" then
+        return nil
+    end
+    local peek: Cursor = {source = c.source, next = c.next, token = c.token}
+    local keyword = advance(peek)
+    if not take(peek, "(") then
+        return nil
+    end
+    c.next, c.token = peek.next, peek.token
+
+    return keyword
+end
+
 export function operand(c: Cursor): Token
     local first = scalarOperand(c)
+    if first.text == "u8" and c.token.text == "(" then
+        reject(c.source, first.at, "u8 conversion requires a byte array element")
+    end
     if first.text ~= "i64" or not take(c, "(") then
         return access(c, first)
     end
-    local span = c.byteSpan
-    if span == nil then
-        reject(c.source, first.at, "byte conversion requires a Span<u8> parameter")
-    end
     local root = name(c)
-    if root.text ~= span then
-        reject(c.source, root.at, "expected an indexed access to " .. span)
-    end
     local item = access(c, root)
     if not item.index then
         reject(c.source, root.at, "expected an indexed byte")

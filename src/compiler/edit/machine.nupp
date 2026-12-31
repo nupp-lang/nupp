@@ -31,8 +31,12 @@ export type Function = {
     blocks: {{Instruction}}
 }
 
+export function scalarCall(kind: integer): boolean
+    return kind == ir.CALL or kind == flow.PAIR_CALL
+end
+
 export function clobbers(kind: integer): boolean
-    return kind == ir.CALL or kind == flow.BORROW or kind == flow.PUSH
+    return scalarCall(kind) or kind == flow.BORROW or kind == flow.PUSH
 end
 
 -- Tie the x64 result to the left operand for both forms of IMUL.
@@ -51,8 +55,10 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
         for i = block.first + block.count, block.first + 1, -1 do
             local op = b.operations[i]
             local k = op.kind
-            local deadLength = k == flow.LENGTH and live & (1 << op.result) == 0
-            if k ~= ir.CONSTANT and k ~= ir.COMPARE and not deadLength then
+            -- A discarded second component needs no load. The call itself
+            -- must still run and propagate failure even when both are dead.
+            local deadLoad = (k == flow.LENGTH or k == flow.UNPACK) and live & (1 << op.result) == 0
+            if k ~= ir.CONSTANT and k ~= ir.COMPARE and not deadLoad then
                 local ins: Instruction = {
                     kind = k,
                     x = -1,
@@ -107,8 +113,10 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     end
                 elseif k == flow.BORROW then
                     ins.name, ins.owner, ins.result = b.names[i], b.numbers[i], op.result
-                elseif k == ir.CALL then
+                elseif scalarCall(k) then
                     ins.name, ins.x, ins.result = b.names[i], op.x, op.result
+                elseif k == flow.UNPACK then
+                    ins.result = op.result
                 elseif k == flow.SECOND then
                     -- Only x is a use. The following return's payload
                     -- remains live across this store.
@@ -208,8 +216,10 @@ export function listing(f: Function): string
                 if ins.y >= 0 then
                     s ..= ", " .. y
                 end
-            elseif ins.kind == ir.CALL then
-                s ..= "call " .. ins.name .. "(" .. x .. ")"
+            elseif scalarCall(ins.kind) then
+                s ..= (ins.kind == flow.PAIR_CALL and "call.pair " or "call ") .. ins.name .. "(" .. x .. ")"
+            elseif ins.kind == flow.UNPACK then
+                s ..= "unpack"
             elseif ins.kind == flow.SECOND then
                 s = "second " .. x
             elseif ins.kind == ir.RETURN then
