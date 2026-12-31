@@ -4,6 +4,7 @@
 import assert
 
 local loader: any = require
+local namedmodules: any = loader("nupp.compiler.syntax.namedmodules")
 local gamepad: any = loader("io.gamepad")
 local testprovider: any = loader("io.gamepad.internal.testprovider")
 local slottable: any = loader("nupp.gamepad.table")
@@ -184,8 +185,8 @@ local function readable(path: string): string?
     return text
 end
 
--- The modules a program that requires `entries` loads, read from the
--- `require("...")` calls in src/. A module is src/a/b.nupp or src/a/b/init.nupp.
+-- The modules a program that imports `entries` loads, read from the text of
+-- those in src/. A module is src/a/b.nupp or src/a/b/init.nupp.
 local function closure(entries: any)
     local seen, queue = {}, {}
     for _, name in ipairs(entries) do
@@ -198,8 +199,8 @@ local function closure(entries: any)
             local path = "src/" .. name:gsub("%.", "/")
             local text = readable(path .. ".nupp") or readable(path .. "/init.nupp")
             if text ~= nil then
-                for required in text:gmatch("require%(\"([%w%.]+)\"%)") do
-                    queue[#queue + 1] = required
+                for _, named in ipairs(namedmodules.inText(text)) do
+                    queue[#queue + 1] = named
                 end
             end
         end

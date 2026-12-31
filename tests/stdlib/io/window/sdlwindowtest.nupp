@@ -6,6 +6,7 @@
 import assert
 
 local loader: any = require
+local namedmodules: any = loader("nupp.compiler.syntax.namedmodules")
 local native: any = loader("nupp.runtime.provider.nativewindow")
 local sdl: any = loader("nupp.runtime.provider.sdl")
 local sdlruntime: any = loader("nupp.runtime.provider.sdlruntime")
@@ -64,8 +65,8 @@ function M.logicalSizeIsThePixelSizeOverTheScaleRounded(): nil
     assert(native.logicalsize(100, 1.5) == 67)
 end
 
--- The modules a program reaches from `entries` through literal `require`s
--- (`require "m"`, `require("m")` and `pcall(_G.require, "m")`) in the source tree.
+-- The modules a program reaches from `entries` through imports and literal
+-- `require`s (`pcall(_G.require, "m")` too) in the source tree.
 local function closureOf(entries: any)
     local function read(name: any)
         local base = "src/" .. name:gsub("%.", "/")
@@ -86,7 +87,10 @@ local function closureOf(entries: any)
             seen[name] = true
             local text = read(name)
             if text ~= nil then
-                for required in text:gmatch("require[%s%(,]*\"([%w_%.]+)\"") do
+                for _, named in ipairs(namedmodules.inText(text)) do
+                    pending[#pending + 1] = named
+                end
+                for required in text:gmatch("require%s*,%s*\"([%w_%.]+)\"") do
                     pending[#pending + 1] = required
                 end
             end
