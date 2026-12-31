@@ -291,13 +291,13 @@ function M.constructorCleanupReturnsEachNewInstance(): nil
             .. [[
 local record Box
     id: integer = 0
-    constructor(self)
-        local first = create(1)
+end
+function Box.constructor(self)
+    local first = create(1)
 ]]
             .. extra
             .. [[
-        return
-    end
+    return
 end
 return function(): Box return Box() end
 ]]

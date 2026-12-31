@@ -1733,12 +1733,12 @@ function M.unsupportedAndDuplicateContractsAreRejected(): nil
         (
             libraryDiags(
                 table.concat(
-                    {"local record R", "   value: number", "   function value(): number return 1 end", "end",},
+                    {"local record R", "   value: number", "end", "function R.value(): number return 1 end",},
                     "\n"
                 )
             )
         ),
-        "NUPP2118:3"
+        "NUPP2118:4"
     )
 end
 
@@ -2033,9 +2033,10 @@ function M.fallingOffTheEndNeedsAnOptionalResult(): nil
             {
                 "local record Box",
                 "    value: integer",
-                "    constructor(self, value: integer): Box",
-                "        self.value = value",
-                "    end",
+                "end",
+                "",
+                "function Box.constructor(self, value: integer): Box",
+                "    self.value = value",
                 "end",
                 "local b = Box(1)",
                 "print(b.value)",

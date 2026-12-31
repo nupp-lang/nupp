@@ -1,5 +1,6 @@
+import assert
+
 local loader: any = require
-local testAssert = require("assert")
 local cache: any = loader("nupp.tools.build.cache")
 local checkstate: any = loader("nupp.tools.build.checkstate")
 local fingerprint: any = loader("nupp.compiler.project.fingerprint")
@@ -330,7 +331,7 @@ local function runtimeLinkFixture(path: any, checked: any): any
         packaged = {},
         records = {assert = {interfaceHash = "checked", runtimeModules = {"dependency"}}},
         stage = function(name)
-            testAssert.eq(name, "assert")
+            assert.eq(name, "assert")
             return path
         end,
     }
@@ -339,15 +340,15 @@ end
 function M.recursivelyStagedRuntimeSourcesRemainCompilerOwned(): nil
     local context = runtimeLinkFixture("build/cache/runtime-source/assert.nupp", false)
     modules.linkPackagedRuntime("assert", context)
-    testAssert.eq(context.packaged.assert, true, "recursively carried source belongs to the compiler")
-    testAssert.eq(context.linked.assert, true)
-    testAssert.eq(context.records.assert.compilerRuntime, true)
+    assert.eq(context.packaged.assert, true, "recursively carried source belongs to the compiler")
+    assert.eq(context.linked.assert, true)
+    assert.eq(context.records.assert.compilerRuntime, true)
 end
 
 function M.lateRuntimeLinkingUpdatesAnExistingRecord(): nil
     local context = runtimeLinkFixture("build/cache/runtime-source/assert.nupp", true)
     modules.linkPackagedRuntime("assert", context)
-    testAssert.deepeq(context.records.assert, {
+    assert.deepeq(context.records.assert, {
         interfaceHash = "checked",
         runtimeModules = {"dependency"},
         compilerRuntime = true
@@ -361,9 +362,9 @@ function M.authoredSourcesAreNotClaimedAsCompilerRuntime(): nil
             error("an authored source must not be staged")
         end
         modules.linkPackagedRuntime("assert", context)
-        testAssert.eq(context.packaged.assert, nil)
-        testAssert.eq(context.linked.assert, nil)
-        testAssert.eq(context.records.assert.compilerRuntime, nil)
+        assert.eq(context.packaged.assert, nil)
+        assert.eq(context.linked.assert, nil)
+        assert.eq(context.records.assert.compilerRuntime, nil)
     end
 end
 
@@ -378,31 +379,31 @@ function M.coldPassesBoundEachRequestAndKeepCatalogOrder(): nil
     local at, sizes = 1, {}
     repeat
         local batch, after = parallelcheck.coreBatch(names, at, records, sources)
-        testAssert.eq(after, at + #batch)
+        assert.eq(after, at + #batch)
         assert(after > at)
         for index, name in ipairs(batch) do
-            testAssert.eq(name, names[at + index - 1])
+            assert.eq(name, names[at + index - 1])
         end
         sizes[#sizes + 1] = #batch
         at = after
     until at > #names
-    testAssert.deepeq(sizes, {8, 1, 8, 1})
+    assert.deepeq(sizes, {8, 1, 8, 1})
     local empty, nextAt = parallelcheck.coreBatch({}, 1, {}, {})
-    testAssert.eq(#empty, 0)
-    testAssert.eq(nextAt, 1)
+    assert.eq(#empty, 0)
+    assert.eq(nextAt, 1)
 end
 
 function M.workerPolicyKeepsSmallChecksSerialAndCapsAutomaticParallelism(): nil
-    testAssert.eq(parallelcheck.plan(63, 1048576, 8, nil).workers, 1, "module floor")
-    testAssert.eq(parallelcheck.plan(64, 262143, 8, nil).workers, 1, "byte floor")
-    testAssert.eq(parallelcheck.plan(64, 262144, 8, nil).workers, 6, "automatic cap")
-    testAssert.eq(parallelcheck.plan(64, 262144, 2, nil).workers, 2, "available workers")
-    testAssert.eq(parallelcheck.plan(4, 16, 8, 8).workers, 4, "explicit count")
-    testAssert.eq(parallelcheck.plan(64, 262144, 8, 1).workers, 1, "serial escape hatch")
-    testAssert.eq(parallelcheck.plan(64, 262144, 18, 12).workers, 8, "ordinary explicit cap")
-    testAssert.eq(parallelcheck.plan(64, 262144, 18, 12, true).workers, 12, "cold core build capacity")
-    testAssert.eq(parallelcheck.plan(64, 262144, 8, 12, true).workers, 8, "cold core build host limit")
-    testAssert.eq(parallelcheck.plan(64, 262144, 18, 32, true).workers, 18, "cold core can use every available lane")
+    assert.eq(parallelcheck.plan(63, 1048576, 8, nil).workers, 1, "module floor")
+    assert.eq(parallelcheck.plan(64, 262143, 8, nil).workers, 1, "byte floor")
+    assert.eq(parallelcheck.plan(64, 262144, 8, nil).workers, 6, "automatic cap")
+    assert.eq(parallelcheck.plan(64, 262144, 2, nil).workers, 2, "available workers")
+    assert.eq(parallelcheck.plan(4, 16, 8, 8).workers, 4, "explicit count")
+    assert.eq(parallelcheck.plan(64, 262144, 8, 1).workers, 1, "serial escape hatch")
+    assert.eq(parallelcheck.plan(64, 262144, 18, 12).workers, 8, "ordinary explicit cap")
+    assert.eq(parallelcheck.plan(64, 262144, 18, 12, true).workers, 12, "cold core build capacity")
+    assert.eq(parallelcheck.plan(64, 262144, 8, 12, true).workers, 8, "cold core build host limit")
+    assert.eq(parallelcheck.plan(64, 262144, 18, 32, true).workers, 18, "cold core can use every available lane")
 end
 
 local function busiest(modules: any, place: any, lanes: any): any
@@ -438,8 +439,8 @@ function M.coldSupportResumesWithoutRecheckingMovedTrees(): nil
 
     local function include(name: any): any
         work = work + 1
-        testAssert.eq(support[name], nil)
-        testAssert.eq(checked[name], nil)
+        assert.eq(support[name], nil)
+        assert.eq(checked[name], nil)
         included[#included + 1] = name
         support[name] = {name = name, definitionsOnly = true}
 
@@ -448,8 +449,8 @@ function M.coldSupportResumesWithoutRecheckingMovedTrees(): nil
 
     local function scan(module: any): any
         work = work + 1
-        testAssert.eq(module.definitionsOnly, nil)
-        testAssert.eq(#included, 17)
+        assert.eq(module.definitionsOnly, nil)
+        assert.eq(#included, 17)
         scanned[#scanned + 1] = module.name
         wanted[module.name] = true
         wanted["m" .. (51 - ((#scanned - 1) % 17))] = true
@@ -461,13 +462,13 @@ function M.coldSupportResumesWithoutRecheckingMovedTrees(): nil
     repeat
         work = 0
         local done = advance()
-        testAssert.eq(work <= 16 and (done or work > 0), true)
+        assert.eq(work <= 16 and (done or work > 0), true)
     until done
-    testAssert.eq(#included, 34)
-    testAssert.eq(#scanned, 34)
+    assert.eq(#included, 34)
+    assert.eq(#scanned, 34)
     for i = 1, 34 do
-        testAssert.eq(scanned[i], "m" .. i)
-        testAssert.eq(included[i], "m" .. (i <= 17 and i or i + 17))
+        assert.eq(scanned[i], "m" .. i)
+        assert.eq(included[i], "m" .. (i <= 17 and i or i + 17))
     end
 end
 
@@ -485,10 +486,10 @@ function M.coldLoweringMovesModulesOffTheBusiestLane(): nil
         owned[module.name] = module.owner
     end
     local place = parallelcheck.balanceLowering(modules, 3)
-    testAssert.lt(busiest(modules, place, 3), busiest(modules, owned, 3), "the busiest lane lowers less")
-    testAssert.eq(place.d, 1, "a module that cannot move stays with its owner")
-    testAssert.eq(place.e, 2, "a light lane keeps its own modules")
-    testAssert.deepeq(parallelcheck.balanceLowering(modules, 3), place, "the same input places the same way")
+    assert.lt(busiest(modules, place, 3), busiest(modules, owned, 3), "the busiest lane lowers less")
+    assert.eq(place.d, 1, "a module that cannot move stays with its owner")
+    assert.eq(place.e, 2, "a light lane keeps its own modules")
+    assert.deepeq(parallelcheck.balanceLowering(modules, 3), place, "the same input places the same way")
 
     -- Nothing moves when no move would lower the busiest lane.
     local even = {
@@ -496,13 +497,13 @@ function M.coldLoweringMovesModulesOffTheBusiestLane(): nil
         {name = "y", owner = 2, cost = 10, movable = anywhere},
         {name = "z", owner = 3, cost = 10, movable = anywhere},
     }
-    testAssert.deepeq(parallelcheck.balanceLowering(even, 3), {x = 1, y = 2, z = 3})
+    assert.deepeq(parallelcheck.balanceLowering(even, 3), {x = 1, y = 2, z = 3})
     -- A module whose lane may not take it stays, however heavy its owner is.
     local pinned = {
         {name = "p", owner = 1, cost = 100, movable = {}},
         {name = "q", owner = 1, cost = 100, movable = {false, false}},
     }
-    testAssert.deepeq(parallelcheck.balanceLowering(pinned, 2), {p = 1, q = 1})
+    assert.deepeq(parallelcheck.balanceLowering(pinned, 2), {p = 1, q = 1})
 end
 
 -- A checked session over `sources` ({name: {path, reads}}), counting the
@@ -548,9 +549,9 @@ end
 -- tests/core/guests/incremental.nupp holds the whole bundles to each other.
 function M.aModuleIsNamedByAnInterfaceThatEncodes(): nil
     local checkinputs = loader("nupp.compiler.project.checkinputs")
-    testAssert.eq(checkinputs.named("0123abcd"), "0123abcd")
-    testAssert.eq(checkinputs.named("unencodable:table: 0x1"), "")
-    testAssert.eq(checkinputs.named(nil), "")
+    assert.eq(checkinputs.named("0123abcd"), "0123abcd")
+    assert.eq(checkinputs.named("unencodable:table: 0x1"), "")
+    assert.eq(checkinputs.named(nil), "")
 end
 
 -- What the coordinator keys cold pieces by is the same whether it checks
@@ -584,7 +585,7 @@ function M.coldPieceKeysTakeWhatWorkersReadFromTheWorkers(): nil
     local function request(requests: any): any
         local answers = {}
         for lane, work in pairs(requests) do
-            testAssert.eq(work.kind, "read-facts")
+            assert.eq(work.kind, "read-facts")
             local facts = {}
             local of = piecestore.checkedFacts(lanes[lane].project)
             for _, name in ipairs(work.names) do
@@ -602,13 +603,13 @@ function M.coldPieceKeysTakeWhatWorkersReadFromTheWorkers(): nil
 
     local read = parallelcheck.readFacts(plan, records, owners, request)
     table.sort(asked)
-    testAssert.deepeq(
+    assert.deepeq(
         asked,
         {"1 T", "1 pieces.declared", "1 pieces.inner", "2 pieces.declared", "2 pieces.inner"},
         "each lane is asked what its checks read and the carried modules do not hold"
     )
-    testAssert.deepeq(read["pieces.inner"].reads, {})
-    testAssert.eq(read["T"].reads, nil, "a name that resolves to no module has only an interface")
+    assert.deepeq(read["pieces.inner"].reads, {})
+    assert.eq(read["T"].reads, nil, "a name that resolves to no module has only an interface")
 
     -- A test runtime need not be an installed compiler, which names the
     -- producer pieces are kept under.
@@ -640,14 +641,14 @@ function M.coldPieceKeysTakeWhatWorkersReadFromTheWorkers(): nil
     local oldKeys, oldImages, oldMade = keys(nil)
     local newKeys, newImages, newMade = keys(read)
     fingerprint.coreCompilerIdentity = identity
-    testAssert.gt(#oldMade, 0, "without the workers' facts the coordinator makes interfaces")
-    testAssert.deepeq(newKeys, oldKeys, "the piece keys are the same bytes")
+    assert.gt(#oldMade, 0, "without the workers' facts the coordinator makes interfaces")
+    assert.deepeq(newKeys, oldKeys, "the piece keys are the same bytes")
     -- An image carries the type identities its session minted, so its key
     -- can differ; the digest the piece key reads cannot.
     for name, key in pairs(oldImages) do
-        testAssert.eq(newImages[name] ~= false, key ~= false, "an image is kept for " .. name)
+        assert.eq(newImages[name] ~= false, key ~= false, "an image is kept for " .. name)
     end
-    testAssert.deepeq(newMade, {}, "the coordinator makes no interface")
+    assert.deepeq(newMade, {}, "the coordinator makes no interface")
 
     -- A name two lanes answer differently is left for the coordinator.
     local differing = request
@@ -661,27 +662,27 @@ function M.coldPieceKeysTakeWhatWorkersReadFromTheWorkers(): nil
     end
     asked = {}
     local split = parallelcheck.readFacts(plan, records, owners, request)
-    testAssert.eq(split["pieces.declared"], nil)
-    testAssert.deepeq(split["pieces.inner"].reads, {})
+    assert.eq(split["pieces.declared"], nil)
+    assert.deepeq(split["pieces.inner"].reads, {})
 end
 
 function M.parallelChecksMatchSerialRecordsAndDiagnosticsAcrossSchedules(): nil
     local directory = tempProject(true)
     local serialCode, serialReport, serialState = coldCheck(directory, {NUPP_CHECK_JOBS = "1"})
-    testAssert.eq(serialCode, 1, "the fixture reports its authored errors")
-    testAssert.eq(serialReport.timing.parallel.mode, "serial", "one requested worker")
+    assert.eq(serialCode, 1, "the fixture reports its authored errors")
+    assert.eq(serialReport.timing.parallel.mode, "serial", "one requested worker")
 
     for _, run in ipairs({{jobs = "2", seed = "17"}, {jobs = "3", seed = "83"}}) do
         local code, report, state = coldCheck(directory, {
             NUPP_CHECK_JOBS = run.jobs,
             NUPP_TEST_PARALLEL_CHECK_RANDOM_SEED = run.seed,
         })
-        testAssert.eq(code, serialCode, "parallel exit status")
-        testAssert.eq(stable(report.diagnostics), stable(serialReport.diagnostics), "parallel diagnostics")
-        testAssert.eq(state, serialState, "parallel check records")
-        testAssert.eq(report.timing.parallel.mode, "parallel", "parallel timing mode")
-        testAssert.eq(report.timing.parallel.workers, tonumber(run.jobs), "parallel worker count")
-        testAssert.eq(report.timing.parallel.retries, 0, "healthy workers are not retried")
+        assert.eq(code, serialCode, "parallel exit status")
+        assert.eq(stable(report.diagnostics), stable(serialReport.diagnostics), "parallel diagnostics")
+        assert.eq(state, serialState, "parallel check records")
+        assert.eq(report.timing.parallel.mode, "parallel", "parallel timing mode")
+        assert.eq(report.timing.parallel.workers, tonumber(run.jobs), "parallel worker count")
+        assert.eq(report.timing.parallel.retries, 0, "healthy workers are not retried")
     end
 
     assert(os.remove(directory, true))
@@ -728,7 +729,7 @@ local kept = store.keep(1)
     local parsed = parser.parse(source, path)
     assert(#parsed.errors == 0)
     local emitted = moduleobject.emit(path, parsed, header.of(path, "keeper", parsed), {})
-    testAssert.deepeq(emitted.dependencies, {}, "the plan orders no module before it")
+    assert.deepeq(emitted.dependencies, {}, "the plan orders no module before it")
 
     local env = environment.new(".", {config = {include = {}}, typeRoots = {}, cache = false})
     local resolve = env.resolveModule
@@ -742,7 +743,7 @@ local kept = store.keep(1)
         assert(diagnostic.severity ~= "error", diagnostic.message)
     end
     for _, name in ipairs(asked) do
-        testAssert.ne(name, "debug.bench", "the check reads no benchmark module")
+        assert.ne(name, "debug.bench", "the check reads no benchmark module")
     end
 end
 
@@ -766,12 +767,12 @@ export function read(): integer return library.legacy() end
     )
     local serialCode, serial = coldCheck(directory, {NUPP_CHECK_JOBS = "1"})
     local parallelCode, parallel = coldCheck(directory, {NUPP_CHECK_JOBS = "2"})
-    testAssert.eq(serialCode, 0, "serial check")
-    testAssert.eq(parallelCode, 0, "parallel check")
-    testAssert.eq(parallel.timing.parallel.mode, "parallel", "checks ran in workers")
-    testAssert.eq(#serial.diagnostics, 1, "one deprecation warning")
-    testAssert.eq(serial.diagnostics[1].related[1].file, "src/library.nupp", "declaration is linked")
-    testAssert.eq(
+    assert.eq(serialCode, 0, "serial check")
+    assert.eq(parallelCode, 0, "parallel check")
+    assert.eq(parallel.timing.parallel.mode, "parallel", "checks ran in workers")
+    assert.eq(#serial.diagnostics, 1, "one deprecation warning")
+    assert.eq(serial.diagnostics[1].related[1].file, "src/library.nupp", "declaration is linked")
+    assert.eq(
         stable(parallel.diagnostics),
         stable(serial.diagnostics),
         "worker diagnostics keep the declaration location"
@@ -843,20 +844,20 @@ function M.retainedWorkersSeeUnqueuedHeadersBeforeChecking(): nil
         local sources = {[edited] = {}}
         local stale = {path = edited, sourceHash = digest("stale"), header = object.header}
         local rejected = moduleobject.prepareHeaders(coordinator, {stale}, sources, true)
-        testAssert.eq(rejected, nil)
-        testAssert.eq(session(true).cachedHeader(other), nil, "a failed scan publishes nothing")
+        assert.eq(rejected, nil)
+        assert.eq(session(true).cachedHeader(other), nil, "a failed scan publishes nothing")
         local sent = assert(moduleobject.prepareHeaders(coordinator, {object}, sources, true))
-        testAssert.eq(#sent, 1, "only the queued module crosses the worker channel")
-        testAssert.eq(sources[edited].hash, digest(source))
+        assert.eq(#sent, 1, "only the queued module crosses the worker channel")
+        assert.eq(sources[edited].hash, digest(source))
 
         local worker = session(true)
-        testAssert.eq(worker.modulePath("other"), other)
-        testAssert.eq(worker.q.stats.parse or 0, 0, "resolving a saved interface needs no fresh parses")
+        assert.eq(worker.modulePath("other"), other)
+        assert.eq(worker.q.stats.parse or 0, 0, "resolving a saved interface needs no fresh parses")
         temporary.write(other, "export const changed = 2\n")
         local later = session(true)
-        testAssert.eq(later.cachedHeader(other), nil, "an edit invalidates the saved header")
-        testAssert.eq(later.modulePath("other"), other)
-        testAssert.eq(later.q.stats.parse, 1, "only the edited file needs parsing")
+        assert.eq(later.cachedHeader(other), nil, "an edit invalidates the saved header")
+        assert.eq(later.modulePath("other"), other)
+        assert.eq(later.q.stats.parse, 1, "only the edited file needs parsing")
     end)
     os.remove(root, true)
     assert(ok, err)
@@ -889,12 +890,12 @@ function M.retainedModulesCarryDependenciesBetweenQueuedModules(): nil
     local dependencyOnly = {}
     keptcatalog.addCheckedDependencies(record, objects, dependencyOnly)
     local linked = moduleobject.link(objects, dependencyOnly)
-    testAssert.eq(#linked.components, 3)
-    testAssert.eq(linked.components[1][1], "factory.nupp")
-    testAssert.eq(linked.components[2][1], "provider.nupp")
-    testAssert.eq(linked.components[3][1], "consumer.nupp")
-    testAssert.eq(linked.dependencies[3][1], 1)
-    testAssert.eq(linked.dependencies[3][2], 2)
+    assert.eq(#linked.components, 3)
+    assert.eq(linked.components[1][1], "factory.nupp")
+    assert.eq(linked.components[2][1], "provider.nupp")
+    assert.eq(linked.components[3][1], "consumer.nupp")
+    assert.eq(linked.dependencies[3][1], 1)
+    assert.eq(linked.dependencies[3][2], 2)
 end
 
 function M.documentedRaiseDependenciesFollowParsedAdjacentTags(): nil
@@ -921,12 +922,15 @@ function Reader.read(self): string
 end]],
             true
         },
-        {[[local record Reader
+        {
+            [[local record Reader
 end
 
 --- @raises documented.errors.Problem when invalid
 function Reader.constructor(self)
-end]], true},
+end]],
+            true
+        },
         {[[--- @raises documented.errors.Problem when invalid
 local read: function(): string]], true},
         {
@@ -978,15 +982,15 @@ end
 ]]
     )
     local serialCode, serialReport, serialState = coldCheck(directory, {NUPP_CHECK_JOBS = "1"})
-    testAssert.eq(serialCode, 0, "serial documented type")
+    assert.eq(serialCode, 0, "serial documented type")
     local code, report, state = coldCheck(directory, {
         NUPP_CHECK_JOBS = "2",
         NUPP_TEST_PARALLEL_CHECK_RANDOM_SEED = "17",
     })
-    testAssert.eq(code, serialCode, "parallel documented type")
-    testAssert.eq(stable(report.diagnostics), stable(serialReport.diagnostics), "documented type diagnostics")
-    testAssert.eq(state, serialState, "documented type records")
-    testAssert.eq(report.timing.parallel.mode, "parallel", "documentation contributes a dependency")
+    assert.eq(code, serialCode, "parallel documented type")
+    assert.eq(stable(report.diagnostics), stable(serialReport.diagnostics), "documented type diagnostics")
+    assert.eq(state, serialState, "documented type records")
+    assert.eq(report.timing.parallel.mode, "parallel", "documentation contributes a dependency")
     assert(os.remove(directory, true))
 end
 
@@ -1040,12 +1044,12 @@ return {value = value, described = described}
     end
 
     local serialCode, _, serialState = coldCheck(directory, {NUPP_CHECK_JOBS = "1"})
-    testAssert.eq(serialCode, 0, "serial fixture")
+    assert.eq(serialCode, 0, "serial fixture")
     local code, report, state = coldCheck(directory, {NUPP_CHECK_JOBS = "2"})
-    testAssert.eq(code, 0, "parallel exit status")
-    testAssert.eq(report.timing.parallel.mode, "parallel", "parallel timing mode")
-    testAssert.eq(report.timing.parallel.rechecked, 0, "worker records survive validation")
-    testAssert.eq(state, serialState, "parallel check records")
+    assert.eq(code, 0, "parallel exit status")
+    assert.eq(report.timing.parallel.mode, "parallel", "parallel timing mode")
+    assert.eq(report.timing.parallel.rechecked, 0, "worker records survive validation")
+    assert.eq(state, serialState, "parallel check records")
 
     assert(os.remove(directory, true))
 end
@@ -1106,11 +1110,11 @@ return {value = value}
     end
 
     local serialCode, serialReport = coldCheck(directory, {NUPP_CHECK_JOBS = "1"})
-    testAssert.eq(stable(serialReport.diagnostics), stable({}), "serial diagnostics")
-    testAssert.eq(serialCode, 0, "serial fixture")
+    assert.eq(stable(serialReport.diagnostics), stable({}), "serial diagnostics")
+    assert.eq(serialCode, 0, "serial fixture")
     local code, report = coldCheck(directory, {NUPP_CHECK_JOBS = "2"})
-    testAssert.eq(code, 0, "parallel exit status")
-    testAssert.eq(stable(report.diagnostics), stable(serialReport.diagnostics), "parallel diagnostics")
+    assert.eq(code, 0, "parallel exit status")
+    assert.eq(stable(report.diagnostics), stable(serialReport.diagnostics), "parallel diagnostics")
 
     assert(os.remove(directory, true))
 end
@@ -1187,14 +1191,14 @@ end
     )
 
     local serialCode, serialReport, serialState = coldCheck(directory, {NUPP_CHECK_JOBS = "1"})
-    testAssert.eq(serialCode, 0, "serial fixture: " .. json.encode(serialReport.diagnostics))
+    assert.eq(serialCode, 0, "serial fixture: " .. json.encode(serialReport.diagnostics))
     local code, report, state = coldCheck(directory, {NUPP_CHECK_JOBS = "4"})
-    testAssert.eq(report.timing.parallel.mode, "parallel", "parallel timing mode")
-    testAssert.eq(#report.diagnostics, 0, "parallel diagnostics: " .. json.encode(report.diagnostics))
-    testAssert.eq(code, 0, "parallel exit status")
-    testAssert.eq(state, serialState, "parallel check records")
+    assert.eq(report.timing.parallel.mode, "parallel", "parallel timing mode")
+    assert.eq(#report.diagnostics, 0, "parallel diagnostics: " .. json.encode(report.diagnostics))
+    assert.eq(code, 0, "parallel exit status")
+    assert.eq(state, serialState, "parallel check records")
     local warmCode, warmOutput = process.capture({NUPP, "check", "--json"}, {cwd = directory})
-    testAssert.eq(warmCode, 0, "the warm check reuses clean records: " .. warmOutput)
+    assert.eq(warmCode, 0, "the warm check reuses clean records: " .. warmOutput)
 
     assert(os.remove(directory, true))
 end
@@ -1204,13 +1208,13 @@ end
 function M.parallelBuildsWriteWhatSerialBuildsWrite(): nil
     local directory = tempProject(false)
     local serialCode, serialReport, serialOutputs, serialState = coldBuild(directory, {NUPP_CHECK_JOBS = "1"})
-    testAssert.eq(serialCode, 0, "serial build: " .. json.encode(serialReport.diagnostics))
+    assert.eq(serialCode, 0, "serial build: " .. json.encode(serialReport.diagnostics))
     local code, report, outputs, state = coldBuild(directory, {NUPP_CHECK_JOBS = "3"})
-    testAssert.eq(code, 0, "parallel build: " .. json.encode(report.diagnostics))
-    testAssert.eq(report.timing.parallel.mode, "parallel", "parallel timing mode")
-    testAssert.eq(report.timing.parallel.rechecked, 0, "worker records survive validation")
-    testAssert.eq(outputs, serialOutputs, "build outputs")
-    testAssert.eq(state, serialState, "build state")
+    assert.eq(code, 0, "parallel build: " .. json.encode(report.diagnostics))
+    assert.eq(report.timing.parallel.mode, "parallel", "parallel timing mode")
+    assert.eq(report.timing.parallel.rechecked, 0, "worker records survive validation")
+    assert.eq(outputs, serialOutputs, "build outputs")
+    assert.eq(state, serialState, "build state")
 
     assert(os.remove(directory, true))
 end
@@ -1218,7 +1222,7 @@ end
 function M.workerAndInterfaceFailuresFallBackWithoutPublishingPartialState(): nil
     local directory = tempProject(false)
     local serialCode, _, serialState = coldCheck(directory, {NUPP_CHECK_JOBS = "1"})
-    testAssert.eq(serialCode, 0, "serial fixture")
+    assert.eq(serialCode, 0, "serial fixture")
 
     -- `exit` stops a worker before the scan, `hang` outlives the request deadline,
     -- `interface` damages every interface a worker sends so the consumer's decode
@@ -1229,9 +1233,9 @@ function M.workerAndInterfaceFailuresFallBackWithoutPublishingPartialState(): ni
             NUPP_CHECK_JOBS = "2",
             NUPP_TEST_PARALLEL_CHECK_FAILURE = failure,
         })
-        testAssert.eq(code, 0, failure .. " fallback exit status")
-        testAssert.eq(report.timing.parallel.mode, "serial-fallback", failure .. " fell back")
-        testAssert.eq(state, serialState, failure .. " fallback records")
+        assert.eq(code, 0, failure .. " fallback exit status")
+        assert.eq(report.timing.parallel.mode, "serial-fallback", failure .. " fell back")
+        assert.eq(state, serialState, failure .. " fallback records")
         if failure == "hang" then
             local reason = report.timing.parallel.reason
             assert(reason:find("kind=scan", 1, true), "timeout identifies request kind")
@@ -1253,10 +1257,10 @@ function M.workerAndInterfaceFailuresFallBackWithoutPublishingPartialState(): ni
         NUPP_CHECK_JOBS = "2",
         NUPP_TEST_PARALLEL_CHECK_FAILURE = "crash-once",
     })
-    testAssert.eq(code, 0, "restarted worker exit status")
-    testAssert.eq(report.timing.parallel.mode, "parallel", "a restarted worker keeps the check parallel")
-    testAssert.eq(report.timing.parallel.retries, 1, "the stopped worker was retried once")
-    testAssert.eq(state, serialState, "restarted worker records")
+    assert.eq(code, 0, "restarted worker exit status")
+    assert.eq(report.timing.parallel.mode, "parallel", "a restarted worker keeps the check parallel")
+    assert.eq(report.timing.parallel.retries, 1, "the stopped worker was retried once")
+    assert.eq(state, serialState, "restarted worker records")
 
     assert(os.remove(directory, true))
 end
@@ -1266,15 +1270,15 @@ end
 function M.aCheckWaitsForAModuleItsPlanMissed(): nil
     local directory = tempProject(false)
     local serialCode, _, serialState = coldCheck(directory, {NUPP_CHECK_JOBS = "1"})
-    testAssert.eq(serialCode, 0, "serial fixture")
+    assert.eq(serialCode, 0, "serial fixture")
     local code, report, state = coldCheck(directory, {
         NUPP_CHECK_JOBS = "2",
         NUPP_TEST_PARALLEL_CHECK_FAILURE = "unplanned",
     })
-    testAssert.eq(code, 0, "exit status: " .. json.encode(report.diagnostics))
-    testAssert.eq(report.timing.parallel.mode, "parallel", "still parallel: " .. json.encode(report.timing.parallel))
+    assert.eq(code, 0, "exit status: " .. json.encode(report.diagnostics))
+    assert.eq(report.timing.parallel.mode, "parallel", "still parallel: " .. json.encode(report.timing.parallel))
     assert(report.timing.parallel.retries >= 1, "a component waited")
-    testAssert.eq(state, serialState, "records")
+    assert.eq(state, serialState, "records")
 
     assert(os.remove(directory, true))
 end
@@ -1410,12 +1414,12 @@ function M.aWorkerChecksAgainWhatItCheckedBefore(): nil
         write(directory .. "/src/unit" .. index .. ".nupp", "export const VALUE: integer = 1\n")
     end
     local serialCode, serialReport, serialState = coldCheck(directory, {NUPP_CHECK_JOBS = "1"})
-    testAssert.eq(serialCode, 0, "serial fixture: " .. json.encode(serialReport.diagnostics))
+    assert.eq(serialCode, 0, "serial fixture: " .. json.encode(serialReport.diagnostics))
     local code, report, state = coldCheck(directory, {NUPP_CHECK_JOBS = "2"})
-    testAssert.eq(code, 0, "exit status: " .. json.encode(report.diagnostics))
-    testAssert.eq(report.timing.parallel.mode, "parallel", "still parallel: " .. json.encode(report.timing.parallel))
-    testAssert.eq(stable(report.diagnostics), stable(serialReport.diagnostics), "diagnostics")
-    testAssert.eq(state, serialState, "records")
+    assert.eq(code, 0, "exit status: " .. json.encode(report.diagnostics))
+    assert.eq(report.timing.parallel.mode, "parallel", "still parallel: " .. json.encode(report.timing.parallel))
+    assert.eq(stable(report.diagnostics), stable(serialReport.diagnostics), "diagnostics")
+    assert.eq(state, serialState, "records")
 
     assert(os.remove(directory, true))
 end
@@ -1462,14 +1466,14 @@ return M
     -- The runner may give its lanes a cache of their own; this one reads the project's.
     const SAVED = directory .. "/build/cache/type-functions.buf"
     local serialCode, serialReport = coldCheck(directory, {NUPP_CHECK_JOBS = "1", NUPP_CACHE_DIR = ""})
-    testAssert.eq(serialCode, 0, "serial fixture: " .. json.encode(serialReport.diagnostics))
+    assert.eq(serialCode, 0, "serial fixture: " .. json.encode(serialReport.diagnostics))
     local serial = entryNames(SAVED)
-    testAssert.eq(#serial, #HELD, "a result for each type")
+    assert.eq(#serial, #HELD, "a result for each type")
     assert(os.remove(SAVED))
     local code, report = coldCheck(directory, {NUPP_CHECK_JOBS = "2", NUPP_CACHE_DIR = ""})
-    testAssert.eq(code, 0, "exit status: " .. json.encode(report.diagnostics))
-    testAssert.eq(report.timing.parallel.mode, "parallel", "still parallel: " .. json.encode(report.timing.parallel))
-    testAssert.eq(stable(entryNames(SAVED)), stable(serial), "the results saved")
+    assert.eq(code, 0, "exit status: " .. json.encode(report.diagnostics))
+    assert.eq(report.timing.parallel.mode, "parallel", "still parallel: " .. json.encode(report.timing.parallel))
+    assert.eq(stable(entryNames(SAVED)), stable(serial), "the results saved")
 
     assert(os.remove(directory, true))
 end
@@ -1492,9 +1496,9 @@ end
 ]]
     )
     local code, report = coldCheck(directory, {NUPP_CHECK_JOBS = "2"})
-    testAssert.eq(code, 0, "exit status: " .. json.encode(report.diagnostics))
-    testAssert.eq(report.timing.parallel.mode, "parallel", "still parallel: " .. json.encode(report.timing.parallel))
-    testAssert.eq(report.timing.parallel.retries, 0, "nothing waited")
+    assert.eq(code, 0, "exit status: " .. json.encode(report.diagnostics))
+    assert.eq(report.timing.parallel.mode, "parallel", "still parallel: " .. json.encode(report.timing.parallel))
+    assert.eq(report.timing.parallel.retries, 0, "nothing waited")
 
     assert(os.remove(directory, true))
 end
@@ -1522,7 +1526,7 @@ function M.aLibraryAModuleMayLoadIsReadOnceForEveryModuleThatReachesIt(): nil
     local function reached(names: any, known: any): any
         local source = "-- @requires-dynamically " .. names .. "\nreturn {}\n"
         local parsed = parser.parse(source, directory .. "/src/asks.nupp")
-        testAssert.eq(#parsed.errors, 0)
+        assert.eq(#parsed.errors, 0)
 
         return table.concat(
             guestbuild.retainedRequests(directory, {parsed = parsed}, "src/asks", true, false, {}, known),
@@ -1544,22 +1548,22 @@ function M.aLibraryAModuleMayLoadIsReadOnceForEveryModuleThatReachesIt(): nil
             end
         end
         local known = {}
-        testAssert.eq(reached(names, known), table.concat(alone, " "), names)
-        testAssert.eq(reached(names, known), table.concat(alone, " "), names .. " again")
+        assert.eq(reached(names, known), table.concat(alone, " "), names)
+        assert.eq(reached(names, known), table.concat(alone, " "), names .. " again")
     end
 
     local known = {}
-    testAssert.eq(reached("lib.bad", known), "")
-    testAssert.eq(known["src/lib/bad"], false)
-    testAssert.eq(known["src/lib/shared"], nil, "an answer that leaned on the library being read is not kept")
-    testAssert.eq(reached("lib.other", known), "src/lib/other")
-    testAssert.eq(known["src/lib/shared"], true)
-    testAssert.eq(known["src/lib/good"], true)
+    assert.eq(reached("lib.bad", known), "")
+    assert.eq(known["src/lib/bad"], false)
+    assert.eq(known["src/lib/shared"], nil, "an answer that leaned on the library being read is not kept")
+    assert.eq(reached("lib.other", known), "src/lib/other")
+    assert.eq(known["src/lib/shared"], true)
+    assert.eq(known["src/lib/good"], true)
     -- What is known is not read again.
     assert(os.remove(directory .. "/src/lib/shared.nupp"))
     assert(os.remove(directory .. "/src/lib/good.nupp"))
     write(directory .. "/src/lib/third.nupp", "local shared = require(\"lib.shared\")\nreturn {}\n")
-    testAssert.eq(reached("lib.third, lib.viabad", known), "src/lib/third")
+    assert.eq(reached("lib.third, lib.viabad", known), "src/lib/third")
 
     assert(os.remove(directory, true))
 end
@@ -1621,7 +1625,7 @@ function M.anInterruptedCheckLeavesNoWorkers(): nil
         assert(os.monotonic() < deadline, "parallel workers did not begin a request")
         time.sleep(10)
     end
-    testAssert.eq(kill(2, -child.pid), 0, "send SIGINT")
+    assert.eq(kill(2, -child.pid), 0, "send SIGINT")
     local exit = child:wait()
     local said = ""
     while true do
@@ -1685,7 +1689,7 @@ end
         return output
     end
 
-    testAssert.eq(built("order.beta", "order.alpha"), built("order.alpha", "order.beta"))
+    assert.eq(built("order.beta", "order.alpha"), built("order.alpha", "order.beta"))
     assert(os.remove(directory, true))
 end
 
@@ -1764,7 +1768,7 @@ end
     local image = assert(interfaceimage.encode({["split.counter"] = described}, {projectPaths = {path}}))
     local reader = open()
     reader.importModules(assert(interfaceimage.decode(image)))
-    testAssert.eq(factsOf(both), factsOf(reader))
+    assert.eq(factsOf(both), factsOf(reader))
     assert(os.remove(directory, true))
 end
 

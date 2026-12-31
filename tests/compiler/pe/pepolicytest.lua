@@ -612,7 +612,7 @@ end
 
 -- A record's methods and defaults reach a body that only names the record.
 function M.cacheKeysHoldTheRecordsABodyNames()
-    local text = "local record Pair\n    left: integer\n    function sum(self): integer return self.left + %d end\nend\n"
+    local text = "local record Pair\n    left: integer\nend\nfunction Pair.sum(self): integer return self.left + %d end\n"
         .. "local function f(x: integer): integer\n    return Pair(left = x).left\nend\nreturn f\n"
     local c = cache.new({entries = 4, bytes = 1 << 20})
 

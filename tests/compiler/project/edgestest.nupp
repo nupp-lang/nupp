@@ -1,7 +1,8 @@
 -- What a check read (nupp.compiler.project.edges): a record holds in a later
 -- session exactly while the module and everything it read are unchanged.
+import assert
+
 local loader: any = require
-local testAssert = require("assert")
 local incremental: any = loader("nupp.compiler.project.incremental")
 local edges: any = loader("nupp.compiler.project.edges")
 local fs: any = loader("nupp.compiler.fs")
@@ -66,9 +67,9 @@ function M.anUnchangedProjectHoldsWithoutACheck(): nil
         checkAndKeep(root, records, {"top"})
         local inc = session(root)
         local record = assert(edges.lookup(records, root .. "/src/top.nupp"), "top was recorded")
-        testAssert.eq(record.modules.middle, root .. "/src/middle.nupp", "its read of middle is recorded")
-        testAssert.eq(edges.holds(records, inc, record), true)
-        testAssert.eq(inc.q.stats.checkModule or 0, 0, "deciding checked nothing")
+        assert.eq(record.modules.middle, root .. "/src/middle.nupp", "its read of middle is recorded")
+        assert.eq(edges.holds(records, inc, record), true)
+        assert.eq(inc.q.stats.checkModule or 0, 0, "deciding checked nothing")
     end)
 end
 
@@ -76,10 +77,10 @@ function M.anEditMissesItsReadersAndNothingElse(): nil
     fixture(function(root, records)
         checkAndKeep(root, records, {"top", "other"})
         assert(fs.writeFile(root .. "/src/leaf.nupp", (SOURCES["src/leaf.nupp"]:gsub("return 1", "return 3"))))
-        testAssert.eq(holds(root, records, "leaf"), false, "the edited module")
-        testAssert.eq(holds(root, records, "middle"), false, "a module reading it")
-        testAssert.eq(holds(root, records, "top"), false, "a module reading that one")
-        testAssert.eq(holds(root, records, "other"), true, "a module reading none of them")
+        assert.eq(holds(root, records, "leaf"), false, "the edited module")
+        assert.eq(holds(root, records, "middle"), false, "a module reading it")
+        assert.eq(holds(root, records, "top"), false, "a module reading that one")
+        assert.eq(holds(root, records, "other"), true, "a module reading none of them")
     end)
 end
 
@@ -88,7 +89,7 @@ function M.anUnreadFileChangesNothing(): nil
         checkAndKeep(root, records, {"top"})
         assert(fs.writeFile(root .. "/src/other.nupp", "export function two(): integer return 22 end\n"))
         assert(fs.writeFile(root .. "/src/extra.nupp", "export const three = 3\n"))
-        testAssert.eq(holds(root, records, "top"), true)
+        assert.eq(holds(root, records, "top"), true)
     end)
 end
 
@@ -98,7 +99,7 @@ function M.aModuleResolvingElsewhereMisses(): nil
         assert(fs.mkdir(root .. "/src/leaf"))
         os.remove(root .. "/src/leaf.nupp")
         assert(fs.writeFile(root .. "/src/leaf/init.nupp", SOURCES["src/leaf.nupp"]))
-        testAssert.eq(holds(root, records, "middle"), false, "leaf now resolves to another file")
+        assert.eq(holds(root, records, "middle"), false, "leaf now resolves to another file")
     end)
 end
 
@@ -107,11 +108,11 @@ function M.modulesThatReadEachOtherAreDecidedTogether(): nil
         -- A check that read pong half done is not recorded; checking pong itself
         -- once the cycle has closed is.
         checkAndKeep(root, records, {"ping", "pong"})
-        testAssert.eq(holds(root, records, "ping"), true, "an unchanged cycle holds")
-        testAssert.eq(holds(root, records, "pong"), true)
+        assert.eq(holds(root, records, "ping"), true, "an unchanged cycle holds")
+        assert.eq(holds(root, records, "pong"), true)
         assert(fs.writeFile(root .. "/src/pong.nupp", (SOURCES["src/pong.nupp"]:gsub("return 2", "return 4"))))
-        testAssert.eq(holds(root, records, "ping"), false, "an edit anywhere in the cycle misses all of it")
-        testAssert.eq(holds(root, records, "pong"), false)
+        assert.eq(holds(root, records, "ping"), false, "an edit anywhere in the cycle misses all of it")
+        assert.eq(holds(root, records, "pong"), false)
     end)
 end
 
@@ -119,7 +120,7 @@ function M.aRecordUnderAnotherStampIsNotRead(): nil
     fixture(function(root, records)
         checkAndKeep(root, records, {"top"})
         local other = {directory = records.directory, stamp = "another-compiler"}
-        testAssert.eq(edges.lookup(other, root .. "/src/top.nupp"), nil)
+        assert.eq(edges.lookup(other, root .. "/src/top.nupp"), nil)
     end)
 end
 
@@ -129,7 +130,7 @@ function M.aMissingRecordMissesItsReaders(): nil
         local leaf = root .. "/src/leaf.nupp"
         local file = records.directory .. "/records/" .. edges.contentDigest(leaf) .. ".buf"
         assert(os.remove(file), "leaf's record is a file of its own")
-        testAssert.eq(holds(root, records, "top"), false)
+        assert.eq(holds(root, records, "top"), false)
     end)
 end
 
@@ -138,7 +139,7 @@ function M.pruningDropsTheRecordsOfRemovedModules(): nil
         checkAndKeep(root, records, {"top", "other"})
         os.remove(root .. "/src/other.nupp")
         edges.prune(records)
-        testAssert.eq(edges.lookup(records, root .. "/src/other.nupp"), nil, "the removed module's record is gone")
+        assert.eq(edges.lookup(records, root .. "/src/other.nupp"), nil, "the removed module's record is gone")
         assert(edges.lookup(records, root .. "/src/top.nupp"), "a kept module's record stays")
     end)
 end
@@ -150,7 +151,7 @@ function M.pruningLeavesAnotherCompilersRecord(): nil
         checkAndKeep(root, other, {"other"})
         os.remove(root .. "/src/other.nupp")
         edges.prune(records)
-        testAssert.eq(edges.lookup(records, root .. "/src/other.nupp"), nil, "this compiler's record is gone")
+        assert.eq(edges.lookup(records, root .. "/src/other.nupp"), nil, "this compiler's record is gone")
         assert(edges.lookup(other, root .. "/src/other.nupp"), "the other compiler's record stays")
     end)
 end

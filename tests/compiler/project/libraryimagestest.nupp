@@ -1,5 +1,6 @@
+import assert
+
 local loader: any = require
-local testAssert = require("assert")
 local envMod: any = loader("nupp.compiler.project.env")
 local fixture: any = loader("tests.helpers.projectfixture")
 local incremental: any = loader("nupp.compiler.project.incremental")
@@ -41,10 +42,10 @@ function M.everySavedModuleReadsBackAsItsCheckLeftIt(): nil
         local kept = libraryimages.load(library, name, always)
         assert(kept, name .. " does not read back")
         local fresh = source.env.bundled[name]
-        testAssert.eq(interfacehash.typeText(kept.type), interfacehash.typeText(fresh.type), name)
-        testAssert.eq(stable(kept.exports.callGuarantees or {}), stable(fresh.exports.callGuarantees or {}), name)
-        testAssert.eq(kept.declared, fresh.declared, name)
-        testAssert.eq(kept.resource, fresh.resource, name)
+        assert.eq(interfacehash.typeText(kept.type), interfacehash.typeText(fresh.type), name)
+        assert.eq(stable(kept.exports.callGuarantees or {}), stable(fresh.exports.callGuarantees or {}), name)
+        assert.eq(kept.declared, fresh.declared, name)
+        assert.eq(kept.resource, fresh.resource, name)
         count = count + 1
     end
     assert(count > 20, "the roots reach " .. tostring(count) .. " modules")
@@ -54,10 +55,10 @@ end
 function M.aFileFromAnotherCompilerIsNotRead(): nil
     local dir = fixture.tempProject({["nupp.lua"] = "return {}"})
     local path = saved(dir)
-    testAssert.eq(libraryimages.open(path, "another compiler", {}), nil)
-    testAssert.eq(libraryimages.open(dir .. "/missing", "", {}), nil)
+    assert.eq(libraryimages.open(path, "another compiler", {}), nil)
+    assert.eq(libraryimages.open(dir .. "/missing", "", {}), nil)
     fixture.write(path, "nupp library interfaces 1\n99999\nshort")
-    testAssert.eq(libraryimages.open(path, "", {}), nil)
+    assert.eq(libraryimages.open(path, "", {}), nil)
     fixture.remove(dir)
 end
 
@@ -74,8 +75,8 @@ function M.aChangedModuleTakesItsReadersWithIt(): nil
         return name ~= changed
     end
 
-    testAssert.eq(libraryimages.load(library, changed, holds), nil)
-    testAssert.eq(libraryimages.load(library, "nupp.suspension", holds), nil)
+    assert.eq(libraryimages.load(library, changed, holds), nil)
+    assert.eq(libraryimages.load(library, "nupp.suspension", holds), nil)
     assert(
         libraryimages.load(library, "nupp.runtime.optional", holds) or library.groupOf["nupp.runtime.optional"] == nil
     )

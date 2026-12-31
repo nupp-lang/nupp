@@ -1103,12 +1103,11 @@ const SIGNATURES: {
     exported = "export function f(PARAMS): RESULT\n    BODY\nend\n",
     nested = "export function outer(): nil\n    local function f(PARAMS): RESULT\n        BODY\n    end\n"
     .. "    local _ = f\nend\n",
-    method = "export record Holder\n    n: integer\n    function f(SELFPARAMS): RESULT\n        BODY\n    end\nend\n",
-    static = "export record Holder\n    n: integer\n    function f(PARAMS): RESULT\n        BODY\n    end\nend\n",
+    method = "export record Holder\n    n: integer\nend\nfunction Holder.f(SELFPARAMS): RESULT\n    BODY\nend\n",
     methodOutside = "export record Holder\n    n: integer\nend\nfunction Holder:f(PARAMS): RESULT\n    BODY\nend\n",
     staticOutside = "export record Holder\n    n: integer\nend\nfunction Holder.f(PARAMS): RESULT\n    BODY\nend\n",
     ["interface"] = "export interface Holder\n    f: function(PARAMS): RESULT\nend\n",
-    default = "export interface Holder\n    function f(SELFPARAMS): RESULT\n        BODY\n    end\nend\n",
+    default = "export interface Holder\n    f: function(SELFPARAMS): RESULT\nend\n@default\nfunction Holder.f(SELFPARAMS): RESULT\n    BODY\nend\n",
     field = "export record Holder\n    f: function(PARAMS): RESULT\nend\n",
     calledAbove = "export function above(): nil\n    local _ = f\nend\nexport function f(PARAMS): RESULT\n    BODY\nend\n",
     value = "local held = {f = function(PARAMS): RESULT\n    BODY\nend}\nlocal _ = held\n"

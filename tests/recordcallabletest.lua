@@ -132,8 +132,14 @@ local function catalog()
         [[
 local record Pick
     answer: integer
-    constructor(self, value: Later) self.answer = 1 end
-    constructor(self, value: string) self.answer = 2 end
+end
+
+function Pick.constructor(self, value: Later)
+    self.answer = 1
+end
+
+function Pick.constructor(self, value: string)
+    self.answer = 2
 end
 local record Later end
 export const result = Pick
@@ -268,9 +274,10 @@ function suite.constructorsKeepTaggedTransportAndOrdinaryScalarContracts()
         [[
 export record Single
     first: any
-    constructor(self, first: integer, ...: any)
-        self.first = first
-    end
+end
+
+function Single.constructor(self, first: integer, ...: any)
+    self.first = first
 end
 
 export function number(value: integer): integer return value + 1 end
@@ -315,8 +322,14 @@ const facade = require("recordcallablealiasdep")
 local type Alias = facade.Box
 export record Pick
     answer: integer
-    constructor(self, value: Alias) self.answer = 7 end
-    constructor(self, value: string) self.answer = 9 end
+end
+
+function Pick.constructor(self, value: Alias)
+    self.answer = 7
+end
+
+function Pick.constructor(self, value: string)
+    self.answer = 9
 end
 ]],
         "recordcallablealias",

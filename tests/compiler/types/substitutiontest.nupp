@@ -633,7 +633,12 @@ function M.genericConstructionsNeedInferenceEvidence(): nil
     reports(body .. "local value = Empty(tag = \"x\")\nreturn value\n", "NUPP2148")
     clean(body .. "local value = Empty<integer>(tag = \"x\")\nreturn value\n")
     local declared = table.concat(
-        {"local record Made<T>", "   tag: string", "   constructor(self, tag: string) self.tag = tag end", "end",},
+        {
+            "local record Made<T>",
+            "   tag: string",
+            "end",
+            "function Made.constructor(self, tag: string) self.tag = tag end",
+        },
         "\n"
     ) .. "\n"
     reports(declared .. "local value = Made(\"x\")\nreturn value\n", "NUPP2148")
@@ -642,7 +647,7 @@ end
 
 function M.genericMethodsNeedInferenceEvidence(): nil
     local body = table.concat(
-        {"local record Holder", "   function pick<T>(self): T? return nil end", "end", "local holder = Holder()",},
+        {"local record Holder", "end", "function Holder.pick<T>(self): T? return nil end", "local holder = Holder()",},
         "\n"
     ) .. "\n"
     reports(body .. "local value = holder:pick()\n", "NUPP2148")

@@ -22,7 +22,7 @@ M.CLASS_ORDER = {"int", "num", "str", "bool", "rec", "tab", "fn"}
 
 -- Declarations, in order, each under the name that asks for it.
 local DECLARATIONS = {
-    {"R", "local record R\n    x: integer\n    function get(self): integer\n        return self.x\n    end\nend"},
+    {"R", "local record R\n    x: integer\nend\nfunction R.get(self): integer\n    return self.x\nend"},
     {"P", "local struct P\n    x: integer\nend"},
     {"P2", "local struct P2\n    x: integer\n    y: integer\nend"},
     {"CP", "cdef struct CP\n    x: int32\n    y: float64\nend"},
@@ -87,18 +87,18 @@ local box: any = {
         [[
 local record H
     v: $T
-    function give(self): $T
-        return self.v
-    end
-    function pair(self): ($T, $T)
-        return self.v, self.v
-    end
-    function pass(self, v: $T): $T
-        return v
-    end
-    function pass2(self, n: integer, v: any): any
-        return v
-    end
+end
+function H.give(self): $T
+    return self.v
+end
+function H.pair(self): ($T, $T)
+    return self.v, self.v
+end
+function H.pass(self, v: $T): $T
+    return v
+end
+function H.pass2(self, n: integer, v: any): any
+    return v
 end]]
     },
     {"h", "local h = H(v = held)"},
@@ -109,9 +109,9 @@ end]]
     {"FC", [[
 local record FC
     v: any
-    constructor(self, n: integer, v: any)
-        self.v = v
-    end
+end
+function FC.constructor(self, n: integer, v: any)
+    self.v = v
 end]]},
     {"p", "local p = P(3)"},
     {"place", "local place: $T = $V"},

@@ -2050,12 +2050,14 @@ local function invoke(make: any, ...: any): any
 end
 local record Forward
     answer: integer
-    constructor(self, value: Later)
-        self.answer = 3
-    end
-    constructor(self, value: string)
-        self.answer = 4
-    end
+end
+
+function Forward.constructor(self, value: Later)
+    self.answer = 3
+end
+
+function Forward.constructor(self, value: string)
+    self.answer = 4
 end
 local early = pcall(invoke, Forward, {})
 local record Later
@@ -2066,12 +2068,14 @@ local total = 0
 for i = 1, 3 do
     local record Pick
         answer: integer
-        constructor(self, value: After)
-            self.answer = i
-        end
-        constructor(self, value: string)
-            self.answer = 10 * i
-        end
+    end
+
+    function Pick.constructor(self, value: After)
+        self.answer = i
+    end
+
+    function Pick.constructor(self, value: string)
+        self.answer = 10 * i
     end
     local record After
     end

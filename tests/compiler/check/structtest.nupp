@@ -405,11 +405,12 @@ end
 local SCALED = table.concat(
     {
         "local struct S",
-        "   x: float32",
-        "   y: float32 = 2.0",
-        "   constructor(self, x: float32)",
-        "      self.x = x * 2",
-        "   end",
+        "    x: float32",
+        "    y: float32 = 2.0",
+        "end",
+        "",
+        "function S.constructor(self, x: float32)",
+        "    self.x = x * 2",
         "end",
     },
     "\n"
@@ -502,10 +503,11 @@ function M.dottedStructConstructorReachesItsMetatable(): nil
             {
                 "local m = {}",
                 "struct m.Vec",
-                "   x: float64",
-                "   constructor(self, x: float64)",
-                "      self.x = x + 1",
-                "   end",
+                "    x: float64",
+                "end",
+                "",
+                "function m.Vec.constructor(self, x: float64)",
+                "    self.x = x + 1",
                 "end",
                 "local v = m.Vec(1)",
                 "return m, v.x",
@@ -531,17 +533,18 @@ function M.structConstructorMustFillEveryField(): nil
             table.concat(
                 {
                     "local struct S",
-                    "   x: float32",
-                    "   y: float32",
-                    "   constructor(self, x: float32)",
-                    "      self.x = x",
-                    "   end",
+                    "    x: float32",
+                    "    y: float32",
+                    "end",
+                    "",
+                    "function S.constructor(self, x: float32)",
+                    "    self.x = x",
                     "end",
                 },
                 "\n"
             )
         ),
-        "NUPP2208:4"
+        "NUPP2208:6"
     )
 end
 
