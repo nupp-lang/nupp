@@ -112,7 +112,7 @@ export function empty(s: string): i64? return data.empty[s] end]]
 
     for _, bad in ipairs({
         [[const tableName: Map<i64, i64> = {[1] = 1}]],
-        [[const tableName: Map<string, string> = {["x"] = "value"}]],
+        [[const tableName: Map<string, string> = {["x"] = 42}]],
         [[const tableName: i64 = 4 export function get(s: string): i64? return tableName[s] end]],
         [[export function get(s: i64): i64? return data.values[s] end]],
         [[export function get(s: string): i64 return data.values[s] end]],

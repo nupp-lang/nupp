@@ -13,6 +13,7 @@ compiler.edit.branches x64Transfer
 compiler.edit.cons charge grows 1
 compiler.edit.cons triple
 compiler.edit.encoding minimum
+compiler.edit.escapes simple
 compiler.edit.ir comparison
 compiler.edit.ir evaluate
 compiler.edit.layouts equal

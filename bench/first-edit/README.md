@@ -147,8 +147,13 @@ production arithmetic and bitwise classifiers. It checks edits to both
 a comparison and a constant map entry, verifies undo, then
 exercises embedded zeros, a changed input of the same length and jumps
 over a long literal. A separate leaf returns an absent integer, zero,
-the signed minimum or another input. Each optional result writes its
+the signed minimum or another input. Each optional integer writes its
 payload followed by the presence flag. See the [calling convention](../../specs/design/planning/rewrite-core/unified-backend.md#borrowed-string-input).
+
+The same driver runs the [simple escape lookup](../../src/compiler/edit/escapes.nupp).
+For [static string results](../../specs/design/planning/rewrite-core/unified-backend.md#static-string-results)
+it checks presence, length and the first eight bytes after validating
+the returned address against the callee's fragment.
 
 The [loop driver](sourceloops.nupp) checks the production integer literal
 parser, the UTF-8 scanner, multiplication overflow and read-only byte

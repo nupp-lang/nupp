@@ -1308,6 +1308,32 @@ roots compile, seven without bodies. The 22 distinct variants occupy
 3,096 ARM64 bytes and 3,103 x64 bytes. Neither the editor nor the linker
 compiles. The decoder still needs a map of strings and string construction.
 
+### Static string results
+
+The [simple escape decoder](../../../../src/compiler/edit/escapes.nupp)
+maps a string to an optional UTF-8 literal. Constant maps use the
+declared value type. The binder tracks the exact decoded bytes and
+the identity of every referenced constant. Decision nodes share equal
+results only when their types, presence and payloads all match.
+
+A leaf returns the address and byte length in x0 and x1 on ARM64 or
+rax and rdx on x64. The bytes live after the return instruction in the
+same fragment. A PC-relative address stays valid when the fragment
+moves. The caller may borrow the bytes while the executable image
+stays live. An empty string has an address. Only a missing optional
+result returns a null pointer and zero length.
+
+Both native probes check the range before reading a prefix. They cover
+the ten escapes, two misses, an empty value, the literal word `nil`,
+embedded zero and multibyte UTF-8. The production lookup uses 372 ARM64
+bytes and 261 x64 bytes before padding.
+
+The editor and linker reach 410 definitions in 58 modules. Capture
+migration accepts 18 roots, seven with no functions. The 23 distinct
+variants occupy 3,468 ARM64 bytes and 3,364 x64 bytes. The remaining
+decoder needs mixed parameters, construction of byte buffers, multiple
+results and conversion to validated strings.
+
 ## Evidence from the loop
 
 ### What the original listings establish

@@ -23,6 +23,7 @@ export type Probe = {
     w: integer?,
     text: string?,
     byteSpan: string?,
+    textResult: boolean?,
     optionalResult: boolean?,
     xs: {integer}?,
     ys: {integer}?,
@@ -101,9 +102,99 @@ local function argument(target: native.Target, items: {integer}, slot: integer, 
     return code .. arraycode.descriptor(arm, slot, false, reg)
 end
 
+local function stackStore(arm: boolean, at: integer, reg: integer): string
+    if arm then
+        return word(0xf90003e0 | ((at // 8) << 10) | reg)
+    end
+
+    return byte(reg >= 8 and 0x4c or 0x48, 0x89, 0x84 | ((reg & 7) << 3), 0x24) .. word(at)
+end
+
+-- Three words: presence (2 means malformed), byte length, padded prefix.
+-- Validate the entire returned range against the callee slot before reading it.
+local function captureText(target: native.Target, slot: integer, pc: integer, at: integer, optional: boolean): string
+    local arm = target == "arm64"
+    local base = arm and word(0x10000009) .. native.load(target, 10, slot - pc) .. word(0x8b0a0129)
+        or byte(0x4c, 0x8d, 0x05) .. word(slot - pc - 7)
+    local parts: {string} = {base}
+    local patches: {native.Patch} = {}
+    local labels: {[integer]: integer} = {}
+    local done: integer, missing: integer, copy: integer = 1, 2, 3
+    local temporary: integer = 11
+    local length = arm and 1 or 2
+
+    local function put(code: string): nil
+        parts[#parts + 1] = code
+    end
+
+    local function mark(label: integer): nil
+        labels[label] = #parts + 1
+    end
+
+    local function branch(label: integer, order: string, invert: boolean): nil
+        patches[#patches + 1] = {index = #parts + 1, to = label, order = order, invert = invert, callee = ""}
+        put(string.rep("\0", arm and 4 or 2))
+    end
+
+    put(native.load(target, temporary, 2) .. stackStore(arm, at, temporary))
+    put(native.load(target, temporary, 0) .. stackStore(arm, at + 8, temporary) .. stackStore(arm, at + 16, temporary))
+    put(arm and word(0xf100001f) or byte(0x48, 0x85, 0xc0)) -- pointer == null
+    branch(optional and missing or done, "eq", false)
+
+    -- Unsigned subtraction rejects pointers below the slot or past its end.
+    put(arm and word(0xcb090009) or byte(0x49, 0x89, 0xc1, 0x4d, 0x29, 0xc1))
+    put(native.load(target, 10, SLOT))
+    put(arm and word(0xeb09014a) or byte(0x4d, 0x29, 0xca))
+    branch(done, "uge", true)
+    put(arm and word(0xeb01015f) or byte(0x49, 0x39, 0xd2)) -- remaining >= length
+    branch(done, "uge", true)
+    put(native.load(target, temporary, 1) .. stackStore(arm, at, temporary) .. stackStore(arm, at + 8, length))
+
+    if arm then
+        put(word(0x910003ea | ((at + 16) << 10)) .. native.load(target, 11, 0))
+    else
+        put(byte(0x31, 0xc9))
+    end
+    mark(copy)
+    put(arm and word(0xeb01017f) or byte(0x48, 0x39, 0xd1)) -- index >= length
+    branch(done, "uge", false)
+    put(arm and word(0xf100217f) or byte(0x48, 0x83, 0xf9, 8))
+    branch(done, "uge", false)
+    if arm then
+        put(words({0x386b680c, 0x382b694c, 0x9100056b}))
+    else
+        put(byte(0x44, 0x8a, 0x04, 0x08, 0x44, 0x88, 0x84, 0x0c) .. word(at + 16) .. byte(0x48, 0xff, 0xc1))
+    end
+    branch(copy, "", false)
+
+    if optional then
+        mark(missing)
+        put(arm and word(0xf100003f) or byte(0x48, 0x85, 0xd2)) -- nil also requires zero length
+        branch(done, "ne", false)
+        put(native.load(target, temporary, 0) .. stackStore(arm, at, temporary))
+    end
+    mark(done)
+    put("")
+
+    return native.resolve(target, parts, labels, patches, pc, {})
+end
+
 local function entry(target: native.Target, slots: native.Slots, probes: {Probe}, growth: boolean): (string, integer)
     local buffers: {string} = {}
     for _, probe in ipairs(probes) do
+        if probe.textResult then
+            assert(
+                not probe.mode
+                and not probe.report
+                and not probe.transfer
+                and not probe.byteSpan
+                and not probe.xs
+                and not probe.ys
+                and not probe.alias
+                and not probe.countFrees,
+                "text results require a pure decision entry"
+            )
+        end
         if probe.optionalResult and probe.mode then
             assert(probe.mode == "finish" and not probe.transfer, "optional frame requires synchronous completion")
         elseif probe.optionalResult then
@@ -160,9 +251,13 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
             repeated = true
         end
         storage = math.max(storage, space(probe.xs) + space(probe.ys))
-        size += probe.report and 40 or (probe.mode and 32 or 8)
-        if probe.optionalResult then
-            size += 8
+        if probe.textResult then
+            size += 24
+        else
+            size += probe.report and 40 or (probe.mode and 32 or 8)
+            if probe.optionalResult then
+                size += 8
+            end
         end
     end
     local scratch = ((size + 15) // 16) * 16
@@ -178,9 +273,7 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
     local at: integer = 0
 
     local function save(register: integer?): nil
-        local reg = register or 0
-        code ..= arm and word(0xf90003e0 | ((at // 8) << 10) | reg)
-            or byte(0x48, 0x89, 0x84 | (reg << 3), 0x24) .. word(at)
+        code ..= stackStore(arm, at, register or 0)
         at += 8
     end
 
@@ -256,8 +349,13 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
         if probe.mode == "resume" or probe.mode == "cancel" then
             resume(dest, probe.mode == "cancel")
         end
-        save()
-        if probe.optionalResult and not probe.mode then
+        if probe.textResult then
+            code ..= captureText(target, dest, #code, at, probe.optionalResult == true)
+            at += 24
+        else
+            save()
+        end
+        if not probe.textResult and probe.optionalResult and not probe.mode then
             save(arm and 1 or 2)
         elseif probe.mode then
             for i = 0, 2 do

@@ -1,9 +1,6 @@
 -- Decode the adopted double-quoted literal and validate the resulting bytes.
+import compiler.edit.escapes
 import compiler.edit.utf8scan
-
-const SIMPLE: {
-    [string]: string
-} = {a = "\a", b = "\b", f = "\f", n = "\n", r = "\r", t = "\t", v = "\v", ["\\"] = "\\", ["\""] = "\"", ["'"] = "'"}
 
 local function hex(source: string, at: integer): integer?
     return math.tointeger(tonumber(source:sub(at, at), 16))
@@ -51,7 +48,7 @@ end
 
 local function escape(source: string, at: integer): (string?, integer)
     local kind = source:sub(at, at)
-    local simple = SIMPLE[kind]
+    local simple = escapes.simple(kind)
     if simple then
         return simple, at + 1
     elseif kind == "\n" or kind == "\r" then
