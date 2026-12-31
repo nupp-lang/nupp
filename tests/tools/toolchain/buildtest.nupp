@@ -1,5 +1,6 @@
+import assert
+
 local loader: any = require
-local testAssert = require("assert")
 -- `nupp build` and `nupp run` over multi-file projects, driven through the
 -- real binary so the CLI, the runtime loader, and the program a build stamps are
 -- all in the loop.
@@ -91,13 +92,13 @@ function M.bundleResourcesPreserveEveryByte(): nil
     end
     local dir = tempProject(files)
     local out = nupp(dir, "build")
-    testAssert.eq(out, "", "the resource program builds: " .. out)
+    assert.eq(out, "", "the resource program builds: " .. out)
     for index, payload in ipairs(payloads) do
         -- Read back from a file rather than a pipe: a pipe is text on Windows, and
         -- its CRLF reads as one newline there.
         os.execute(("cd '%s' && ./build/app %d > out.bin"):format(dir, index))
         local ran = assert(io.open(dir .. "/out.bin", "rb")):read("*a")
-        testAssert.eq(ran, payload, "bundled resources preserve binary bytes and line endings")
+        assert.eq(ran, payload, "bundled resources preserve binary bytes and line endings")
     end
     loader("tests.helpers.scratchdir").remove(dir)
 end
@@ -112,12 +113,12 @@ local APP = table.concat({"local lib = require(\"lib\")", "print(lib.double(21))
 function M.buildEmitsTheDependencyClosure(): nil
     local dir = tempProject({["nupp.lua"] = binaryManifest(), ["lib.nupp"] = LIB, ["main.nupp"] = APP,})
     local out = nupp(dir, "build")
-    testAssert.eq(out, "", "build is quiet on success: " .. out)
+    assert.eq(out, "", "build is quiet on success: " .. out)
     assert(exists(dir .. "/build/" .. APP_FILE), "the program is stamped")
     assert(not exists(dir .. "/main.lua"), "building leaves authored directories untouched")
     -- and the result runs with the module it requires, with no toolchain present
     local ran = capture(("cd '%s' && ./build/app"):format(dir))
-    testAssert.eq(ran, "42\n", "built output runs standalone")
+    assert.eq(ran, "42\n", "built output runs standalone")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -130,9 +131,9 @@ test.eq(42, 42)
 ]],
     })
     local out = nupp(dir, "build")
-    testAssert.eq(out, "", "the public assertion module builds: " .. out)
+    assert.eq(out, "", "the public assertion module builds: " .. out)
     local ran = capture(("cd %q && ./build/app && echo passed"):format(dir))
-    testAssert.eq(ran, "passed\n", "the linked assertion module runs in the program")
+    assert.eq(ran, "passed\n", "the linked assertion module runs in the program")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -168,9 +169,9 @@ print(embedded["/asset.txt"])
     })
     -- Nested, so the override also proves the build creates its output directory.
     local out = nupp(dir, "build --output nested/alternate")
-    testAssert.eq(out, "", "project output override builds a resource bundle")
+    assert.eq(out, "", "project output override builds a resource bundle")
     local ran = capture(("cd %q && ./nested/alternate/application"):format(dir))
-    testAssert.eq(ran, "resource from overridden output\n", "the overridden bundle carries its staged resource")
+    assert.eq(ran, "resource from overridden output\n", "the overridden bundle carries its staged resource")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -178,7 +179,7 @@ function M.runLoadsModulesFromSource(): nil
     local dir = tempProject({["nupp.lua"] = "return {include = {\".\"}}\n", ["lib.nupp"] = LIB, ["main.nupp"] = APP,})
     -- no build step: the runtime loader compiles requires on demand
     local ran = nupp(dir, "run main.nupp")
-    testAssert.eq(ran, "42\n", "multi-file program runs straight from source")
+    assert.eq(ran, "42\n", "multi-file program runs straight from source")
     assert(not exists(dir .. "/build/lib.lua"), "running leaves no artifacts")
     loader("tests.helpers.scratchdir").remove(dir)
 end
@@ -239,7 +240,7 @@ print(handles.closed(), tables.closed)
 ]],
     })
     local ran = nupp(dir, "run main.nupp")
-    testAssert.eq(ran, "2\t1\n", "each imported terminal runs once per owner")
+    assert.eq(ran, "2\t1\n", "each imported terminal runs once per owner")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -293,7 +294,7 @@ function M.sourceInterfacesPreservePropertyCapabilities(): nil
         ),
     })
     local out = nupp(dir, "check main.nupp")
-    testAssert.eq(out, "", "property capabilities survive an import: " .. out)
+    assert.eq(out, "", "property capabilities survive an import: " .. out)
     local fs = loader("nupp.compiler.fs")
     assert(fs.writeFile(dir .. "/cell.d.nupp", "return {value = \"stale\"}"))
     local migration = nupp(dir, "check")
@@ -369,11 +370,11 @@ function M.theLoweringDialectIsNotAnOptionAKeyOrAField(): nil
         ["main.nupp"] = "return 42\n",
     })
     local built = loader("testjson").decode(nuppJson(dir, "build --json"))
-    testAssert.eq(built.ok, true)
-    testAssert.eq(built.dialect, nil, "the build report has no dialect")
+    assert.eq(built.ok, true)
+    assert.eq(built.dialect, nil, "the build report has no dialect")
     local checked = loader("testjson").decode(nuppJson(dir, "check --json"))
-    testAssert.eq(checked.ok, true)
-    testAssert.eq(checked.dialect, nil, "the check report has no dialect")
+    assert.eq(checked.ok, true)
+    assert.eq(checked.dialect, nil, "the check report has no dialect")
     for _, command in ipairs({"check main.nupp", "build"}) do
         local refused = nupp(dir, ("%s --dialect luajit"):format(command))
         assert(refused:find("unknown option --dialect", 1, true), command .. ": " .. refused)
@@ -411,13 +412,13 @@ function M.astCommandDumpsJsonSyntaxTreesCompactOrPretty(): nil
     })
     local json = loader("testjson")
     local compact = nuppJson(dir, "ast sample.nupp")
-    testAssert.eq(select(2, compact:gsub("\n", "")), 1, "the default report is one line")
+    assert.eq(select(2, compact:gsub("\n", "")), 1, "the default report is one line")
     local decoded = json.decode(compact)
-    testAssert.eq(decoded.file, "sample.nupp", "JSON identifies the input")
-    testAssert.eq(decoded.root.tag, "node", "JSON distinguishes nodes")
-    testAssert.eq(decoded.root.kind, "chunk", "JSON includes the root production")
-    testAssert.eq(#decoded.diagnostics, 0, "valid input has no parse errors")
-    testAssert.eq(decoded.ok, true, "and says so")
+    assert.eq(decoded.file, "sample.nupp", "JSON identifies the input")
+    assert.eq(decoded.root.tag, "node", "JSON distinguishes nodes")
+    assert.eq(decoded.root.kind, "chunk", "JSON includes the root production")
+    assert.eq(#decoded.diagnostics, 0, "valid input has no parse errors")
+    assert.eq(decoded.ok, true, "and says so")
 
     local function containsKind(value: any, kind: any): any
         if value.kind == kind then
@@ -467,7 +468,7 @@ end
 function M.astCommandDumpsRecoveredTreesOnParseErrors(): nil
     local dir = tempProject({["nupp.lua"] = "return {include = {\".\"}}\n", ["broken.nupp"] = "local = 1\nreturn 2\n",})
     local decoded = loader("testjson").decode(nuppJson(dir, "ast broken.nupp"))
-    testAssert.eq(decoded.root.kind, "chunk", "recovered tree is printed")
+    assert.eq(decoded.root.kind, "chunk", "recovered tree is printed")
     assert(#decoded.diagnostics > 0, "parse diagnostics are reported")
     assert(decoded.diagnostics[1].message ~= nil, "a reported parse error carries its message")
     assert(decoded.diagnostics[1].code and decoded.diagnostics[1].range, "with its code and range")
@@ -497,11 +498,11 @@ return {
         ["site/index.html"] = "<h1>API</h1>\n",
     })
     local dry = nupp(dir, "clean --target docs --dry-run")
-    testAssert.eq(dry, "would remove site\n", "dry run reports the selected output")
+    assert.eq(dry, "would remove site\n", "dry run reports the selected output")
     assert(exists(dir .. "/site/index.html"), "dry run preserves the output")
 
     local one = nupp(dir, "clean --target docs")
-    testAssert.eq(one, "removed site\n", "target clean reports the removed output")
+    assert.eq(one, "removed site\n", "target clean reports the removed output")
     assert(not exists(dir .. "/site/index.html"), "target clean removes its output")
     assert(exists(dir .. "/out/app/main.lua"), "target clean preserves other outputs")
 
@@ -590,16 +591,16 @@ return {
 
     local encoded = nupp(dir, "task --list --json app")
     local decoded = loader("testjson").decode(encoded)
-    testAssert.eq(decoded.name, "app", "JSON detail identifies the task")
-    testAssert.eq(decoded.outDir, "out", "JSON detail includes effective defaults")
-    testAssert.eq(decoded.entries[1], "app.main", "JSON detail includes entries")
+    assert.eq(decoded.name, "app", "JSON detail identifies the task")
+    assert.eq(decoded.outDir, "out", "JSON detail includes effective defaults")
+    assert.eq(decoded.entries[1], "app.main", "JSON detail includes entries")
 
     encoded = nupp(dir, "task --list --json test")
     decoded = loader("testjson").decode(encoded)
-    testAssert.eq(decoded.kind, "test", "JSON identifies the configured action kind")
-    testAssert.eq(decoded.buildTarget, "app", "JSON includes the prerequisite target")
-    testAssert.eq(decoded.argv[2], "tests/run.lua", "JSON includes the configured argv")
-    testAssert.eq(decoded.env.MODE, "test", "JSON includes the configured environment")
+    assert.eq(decoded.kind, "test", "JSON identifies the configured action kind")
+    assert.eq(decoded.buildTarget, "app", "JSON includes the prerequisite target")
+    assert.eq(decoded.argv[2], "tests/run.lua", "JSON includes the configured argv")
+    assert.eq(decoded.env.MODE, "test", "JSON includes the configured environment")
 
     local fixpoint = nupp(dir, "task --list --text fixpoint")
     assert(
@@ -613,7 +614,7 @@ return {
     )
     encoded = nupp(dir, "task --list --json release")
     decoded = loader("testjson").decode(encoded)
-    testAssert.eq(decoded.cwd, "tools", "JSON detail includes the configured working directory")
+    assert.eq(decoded.cwd, "tools", "JSON detail includes the configured working directory")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -629,10 +630,10 @@ return {
     })
     local encoded = nupp(dir, "task --list --json test")
     local decoded = loader("testjson").decode(encoded)
-    testAssert.eq(decoded.kind, "test", "JSON identifies the default test action")
-    testAssert.eq(decoded.argv[1], "nupp", "the default test action uses Nupp")
-    testAssert.eq(decoded.argv[2], "test", "the default test action stays under the test command")
-    testAssert.eq(decoded.argv[3], "--internal-runner", "the default test action uses the bundled runner")
+    assert.eq(decoded.kind, "test", "JSON identifies the default test action")
+    assert.eq(decoded.argv[1], "nupp", "the default test action uses Nupp")
+    assert.eq(decoded.argv[2], "test", "the default test action stays under the test command")
+    assert.eq(decoded.argv[3], "--internal-runner", "the default test action uses the bundled runner")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -690,7 +691,7 @@ function M.aComputedRequireFindsItsModule(): nil
         ] = "local plugin = {}\n\nfunction plugin.hi(): string\n" .. "    return \"found\"\nend\n\nreturn plugin\n",
     })
     local out = nupp(dir, "build")
-    testAssert.eq(out, "", "the program builds: " .. out)
+    assert.eq(out, "", "the program builds: " .. out)
     local built = capture(("cd '%s' && ./build/app"):format(dir))
     assert(built:find("found", 1, true), "the module named only by a computed require is in the build: " .. built)
     local ran = nupp(dir, "run src/app/main.nupp")
@@ -734,7 +735,7 @@ return {
         ["src/other/orphan.nupp"] = "local value: string = 42\nreturn value\n",
     })
     local out = nupp(dir, "build --target app")
-    testAssert.eq(out, "", "a scoped target ignores source outside its set: " .. out)
+    assert.eq(out, "", "a scoped target ignores source outside its set: " .. out)
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -793,12 +794,12 @@ return Model()
     local second = loader("testjson").decode(nuppJson(dir, "build --json"))
     assert(second.ok and #second.derives == 1, "cached build preserves derive observations")
     for index, observation in ipairs(first.derives) do
-        testAssert.eq(
+        assert.eq(
             second.derives[index].semanticFingerprint,
             observation.semanticFingerprint,
             "cached/cold derive fingerprint"
         )
-        testAssert.eq(second.derives[index].canonicalBytes, observation.canonicalBytes, "cached/cold derive size")
+        assert.eq(second.derives[index].canonicalBytes, observation.canonicalBytes, "cached/cold derive size")
     end
     loader("tests.helpers.scratchdir").remove(dir)
 end

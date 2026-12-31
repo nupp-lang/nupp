@@ -1,9 +1,10 @@
 -- Exercises framed JSON-RPC against LSP sessions and the stdio server.
+import assert
+
 local loader: any = require
 -- Files as Lua handles them: this suite opens, swaps and closes them freely.
 local io: any = io
 local json: any = loader("testjson")
-local test = require("assert")
 
 local HERE: any = loader("tests.helpers.paths").tests
 local NUPP: any = loader("tests.helpers.nuppcommand").command
@@ -377,8 +378,8 @@ function M.readerRejectsATruncatedFrame(): nil
     local ok, status = pcall(lsp.readerMain)
     io.stdin, io.stdout = originalInput, originalOutput
     assert(ok, status)
-    test.eq(status, 1)
-    test.eq(emitted, "")
+    assert.eq(status, 1)
+    assert.eq(emitted, "")
 end
 
 function M.syntaxTreeSpansAreHalfOpen(): nil
@@ -404,7 +405,7 @@ function M.syntaxTreeSpansAreHalfOpen(): nil
         end
     end
     local comptimeFrom, comptimeTo = tree.spanOf(flat, comptime)
-    test.deepeq({tree.nodeBounds(flat.records[comptime])}, {comptimeFrom, comptimeTo}, "both measures agree")
+    assert.deepeq({tree.nodeBounds(flat.records[comptime])}, {comptimeFrom, comptimeTo}, "both measures agree")
     assert(tree.comptimeAt(parsed, comptimeFrom) == flat.records[comptime], "comptime holds its first byte")
     assert(comptimeTo and tree.comptimeAt(parsed, comptimeTo) == nil, "the byte after comptime is outside it")
 end
@@ -989,8 +990,8 @@ function M.hoverOnALocalFunctionNameShowsItsSignature(): nil
 
     local signature = "function(name: string): string"
     assertContains(responseWithId(out, 10).result.contents.value, signature, "hover on the declaration")
-    test.eq(responseWithId(out, 11).result.type, signature)
-    test.eq(responseWithId(out, 12).result.type, signature)
+    assert.eq(responseWithId(out, 11).result.type, signature)
+    assert.eq(responseWithId(out, 12).result.type, signature)
 end
 
 function M.hoverAndInspectExposeAutomaticCleanup(): nil
@@ -3995,7 +3996,7 @@ function M.documentSymbolsListExportedDeclarations(): nil
         "\n"
     )
     local parsed = loader("nupp.compiler.syntax.parser").parse(source, "door.nupp")
-    test.eq(#parsed.errors, 0)
+    assert.eq(#parsed.errors, 0)
     local names: {string} = {}
     for _, symbol in ipairs(loader("nupp.tools.lsp.symbols").documentSymbols(parsed, source)) do
         names[#names + 1] = symbol.name
@@ -4003,7 +4004,7 @@ function M.documentSymbolsListExportedDeclarations(): nil
             names[#names + 1] = symbol.name .. "." .. child.name
         end
     end
-    test.deepeq(names, {"Door", "Door.name", "Door.close", "open", "twice", "Hidden", "Hidden.size"})
+    assert.deepeq(names, {"Door", "Door.name", "Door.close", "open", "twice", "Hidden", "Hidden.size"})
 end
 
 -- A workspace search finds declarations wherever they are, including files
@@ -4790,8 +4791,8 @@ function M.codeLensesAreEmptyForAClientThatNamedNoCommand(): nil
         {}
     )
     loader("tests.helpers.scratchdir").remove(projectDir)
-    test.eq(capabilities.codeLensProvider, nil)
-    test.eq(#lenses, 0)
+    assert.eq(capabilities.codeLensProvider, nil)
+    assert.eq(#lenses, 0)
 end
 
 function M.artifactDiscoveryNamesTheFunctionTheCursorIsIn(): nil
@@ -4806,9 +4807,9 @@ function M.artifactDiscoveryNamesTheFunctionTheCursorIsIn(): nil
         kinds[entry.kind] = entry
     end
     assert(kinds.image, "the VM image is offered")
-    test.eq(kinds.image.languageId, "nupp-image")
-    test.eq(kinds.image.scope, "module")
-    test.eq(result["function"].name, "scale")
+    assert.eq(kinds.image.languageId, "nupp-image")
+    assert.eq(kinds.image.scope, "module")
+    assert.eq(result["function"].name, "scale")
 end
 
 -- Outside any function there is still a file to inspect, so discovery answers
@@ -4821,7 +4822,7 @@ function M.artifactDiscoveryOutsideAFunctionStillOffersTheFile(): nil
     })
     loader("tests.helpers.scratchdir").remove(projectDir)
     assert(#result.artifacts > 0, "the file's artifacts are still offered")
-    test.eq(result["function"], nil)
+    assert.eq(result["function"], nil)
 end
 
 -- The image maps its rows back to the source lines they came from. A client
@@ -4833,11 +4834,11 @@ function M.theImageArtifactMapsItsRowsToSourceLines(): nil
     local result = artifactSession(projectDir, "lowered.nupp", ARTIFACT_SOURCE, "nupp/artifact", {kind = "image"})
     loader("tests.helpers.scratchdir").remove(projectDir)
     assert(result.available, "the file lowers: " .. json.encode(result.unavailable or {}))
-    test.eq(result.kind, "image")
-    test.eq(result.languageId, "nupp-image")
-    test.eq(result.mapping.kind, "lines")
-    test.eq(result.metadata.backend, "core")
-    test.eq(result.version, 7)
+    assert.eq(result.kind, "image")
+    assert.eq(result.languageId, "nupp-image")
+    assert.eq(result.mapping.kind, "lines")
+    assert.eq(result.metadata.backend, "core")
+    assert.eq(result.version, 7)
     local mapped = false
     for _, entry in ipairs(result.mapping.entries) do
         mapped = mapped or entry.sourceLine == 4
@@ -4869,8 +4870,8 @@ function M.theBytecodeArtifactListsTheBufferOnTheCore(): nil
     local result = artifactSession(projectDir, "unsaved.nupp", ARTIFACT_SOURCE, "nupp/artifact", {kind = "bytecode"})
     scratchdir.remove(projectDir)
     assert(result.available, "the buffer lowers: " .. json.encode(result.unavailable or {}))
-    test.eq(result.metadata.backend, "core")
-    test.eq(result.mapping.kind, "lines-collapsible")
+    assert.eq(result.metadata.backend, "core")
+    assert.eq(result.mapping.kind, "lines-collapsible")
     assert(not result.text:find("onDisk", 1, true), "the file on disk is not what was listed")
     local body = false
     for _, entry in ipairs(result.mapping.entries) do
@@ -4889,10 +4890,10 @@ function M.anUnresolvableArtifactSaysWhyRatherThanComingBackEmpty(): nil
         kind = "image"
     })
     loader("tests.helpers.scratchdir").remove(projectDir)
-    test.eq(result.available, false)
-    test.eq(result.unavailable.reason, "not-lowered")
+    assert.eq(result.available, false)
+    assert.eq(result.unavailable.reason, "not-lowered")
     assert(result.unavailable.detail, "an unavailable artifact says what stopped it")
-    test.eq(result.text, nil)
+    assert.eq(result.text, nil)
 end
 
 function M.anUnknownArtifactKindIsRefusedByName(): nil
@@ -4900,8 +4901,8 @@ function M.anUnknownArtifactKindIsRefusedByName(): nil
     writeFile(projectDir .. "/nupp.lua", "return {include = {\".\"}}\n")
     local result = artifactSession(projectDir, "kind.nupp", ARTIFACT_SOURCE, "nupp/artifact", {kind = "wgsl"})
     loader("tests.helpers.scratchdir").remove(projectDir)
-    test.eq(result.available, false)
-    test.eq(result.unavailable.reason, "unknown-kind")
+    assert.eq(result.available, false)
+    assert.eq(result.unavailable.reason, "unknown-kind")
 end
 
 -- One lens per function rather than one per artifact kind: most kinds do not
@@ -4921,10 +4922,10 @@ function M.codeLensesOfferOneInspectPerFunction(): nil
     assert(capabilities.codeLensProvider, "a client that named a command is offered lenses")
     local names = {}
     for _, lens in ipairs(lenses) do
-        test.eq(lens.command.title, "Inspect")
-        test.eq(lens.command.command, "demo.inspect")
+        assert.eq(lens.command.title, "Inspect")
+        assert.eq(lens.command.command, "demo.inspect")
         names[lens.command.arguments[1].name] = true
-        test.eq(lens.range.start.line, lens.range["end"].line)
+        assert.eq(lens.range.start.line, lens.range["end"].line)
     end
     assert(names.scale and names.second, "every function gets a lens")
 end
@@ -5286,8 +5287,8 @@ return double
         "nupp/artifacts",
         {position = {line = 3, character = 8}}
     )
-    test.eq(answer["function"].aotSymbol, "ks_double")
-    test.eq(answer["function"].aotSource, "kernel.nupp")
+    assert.eq(answer["function"].aotSymbol, "ks_double")
+    assert.eq(answer["function"].aotSource, "kernel.nupp")
 end
 
 -- The stdio transport, driven with raw bytes through the real server. What a
@@ -5391,9 +5392,9 @@ function M.theTransportKeepsTheNewestVersionAndEveryFrame(): nil
     end
 
     assert(t.feed(change(3) .. change(2)) == nil)
-    test.eq(t.documentVersion("file:///a.nupp"), 3)
+    assert.eq(t.documentVersion("file:///a.nupp"), 3)
     assert(t.feed(change(4)) == nil)
-    test.eq(t.documentVersion("file:///a.nupp"), 4)
+    assert.eq(t.documentVersion("file:///a.nupp"), 4)
 
     local u = transport.new()
     local ping = frame({jsonrpc = "2.0", id = 7, method = "ping"})

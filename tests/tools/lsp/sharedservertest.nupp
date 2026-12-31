@@ -4,8 +4,9 @@
 -- message is framed, written, read and decoded, and the server only ever
 -- learns of one through the socket. A client waiting for an answer turns the
 -- server's loop, which is what a separate server process would be doing.
+import assert
+
 local loader: any = require
-local test = require("assert")
 local text: any = loader("nupp.tools.lsp.text")
 local shared: any = loader("tests.helpers.sharedclient")
 local served: any = loader("tests.helpers.sharedserver")
@@ -41,7 +42,7 @@ local function position(path: any, line: any, character: any): any
 end
 
 local function same(got: any, wanted: any, label: any): any
-    test.eq(shared.canonical(got), shared.canonical(wanted), label)
+    assert.eq(shared.canonical(got), shared.canonical(wanted), label)
 end
 
 local M = {}
@@ -86,7 +87,7 @@ function M.cliLspAndMcpClientsAtOnceGetTheOneShotAnswers(): nil
     for name, client in pairs({cli = cli, agent = agent}) do
         local got = client.answer(artifacts[name]).result
         assert(got.available, name .. " gets an artifact")
-        test.eq(got.text, wantedArtifact.text, name .. " artifact bytes")
+        assert.eq(got.text, wantedArtifact.text, name .. " artifact bytes")
         same(client.answer(checks[name]).result.items, wantedDiagnostics, name .. " diagnostics")
     end
     same(editor.diagnostics(text.pathToUri(main)).diagnostics, wantedDiagnostics, "the editor's published diagnostics")
@@ -109,10 +110,10 @@ function M.aMalformedMessageIsAnsweredAndTheConnectionGoesOn(): nil
     local refused = agent.await(function(message)
         return message.error ~= nil
     end)
-    test.eq(refused.error.code, -32700, "a line that is not JSON is a parse error")
+    assert.eq(refused.error.code, -32700, "a line that is not JSON is a parse error")
     local main = dir .. "/main.nupp"
     local answer = agent.request("textDocument/references", position(main, 1, 19))
-    test.eq(#answer.result, 1, "and the next request is answered")
+    assert.eq(#answer.result, 1, "and the next request is answered")
     agent.close()
     server.close()
     scratchdir.remove(dir)
@@ -145,7 +146,7 @@ function M.aCancellationStopsOnlyWorkNobodyElseWaitsOn(): nil
         firstAnswer.error,
         "pumped " .. pumped .. " coalesced " .. server.stats.coalesced .. " " .. shared.canonical(firstAnswer)
     )
-    test.eq(firstAnswer.error.code, served.CANCELLED, "the client that cancelled is told so")
+    assert.eq(firstAnswer.error.code, served.CANCELLED, "the client that cancelled is told so")
     local answer = second.answer(secondId)
     assert(pumped > 0, "the work offered points to read news at")
     same(answer.result, shared.oneShot(dir, main, "textDocument/references", at), "the other client is answered")
@@ -153,7 +154,7 @@ function M.aCancellationStopsOnlyWorkNobodyElseWaitsOn(): nil
     -- Alone, a cancellation stops the work. Fresh state and a declaration whose
     -- users are unchecked, so answering has checks to abandon.
     server.evict()
-    test.eq(server.stats.abandoned, 0, "nothing was abandoned while another client waited")
+    assert.eq(server.stats.abandoned, 0, "nothing was abandoned while another client waited")
     local declared = position(dir .. "/lib.nupp", 3, 14)
     local asked = false
     local lone = first.send("textDocument/references", declared)
@@ -163,7 +164,7 @@ function M.aCancellationStopsOnlyWorkNobodyElseWaitsOn(): nil
             first.notify("$/cancelRequest", {id = lone})
         end
     end)
-    test.eq(first.answer(lone).error.code, served.CANCELLED, "the lone request is cancelled")
+    assert.eq(first.answer(lone).error.code, served.CANCELLED, "the lone request is cancelled")
     local before = server.stats.items
     server.onPump(nil)
     same(
@@ -172,7 +173,7 @@ function M.aCancellationStopsOnlyWorkNobodyElseWaitsOn(): nil
         "and the next request is answered in full"
     )
     assert(server.stats.items > before, "by work of its own")
-    test.eq(server.stats.abandoned, 1, "the lone request's checks were abandoned")
+    assert.eq(server.stats.abandoned, 1, "the lone request's checks were abandoned")
 
     -- A request cancelled before it runs is answered without running.
     local queued = first.together(function()
@@ -181,7 +182,7 @@ function M.aCancellationStopsOnlyWorkNobodyElseWaitsOn(): nil
 
         return id
     end)
-    test.eq(first.answer(queued).error.code, served.CANCELLED, "a queued request is cancelled")
+    assert.eq(first.answer(queued).error.code, served.CANCELLED, "a queued request is cancelled")
 
     first.close()
     second.close()

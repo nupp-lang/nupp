@@ -5,6 +5,8 @@
 -- run time far from the decision. A host that cannot provide a builtin fails the
 -- same way. These build the closure fixtures over a fixture builtin
 -- (`NUPP_BUILTIN_FIXTURE`), since the registry starts empty.
+import assert
+
 local loader: any = require
 local json: any = loader("testjson")
 local closure: any = loader("tests.tools.packaging.builtinclosure")
@@ -62,7 +64,7 @@ end
 local function skipped(): any
     local why = closure.unavailable()
     if why then
-        require("assert").suite.skip(why)
+        assert.suite.skip(why)
         return true
     end
 
