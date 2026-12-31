@@ -6,13 +6,14 @@ runtime's own constructors count nothing, and answer a short string that is alre
 instead of another. So each string is taken over here: a new one gets its first claim and
 an old one another.
 ]]
-import nupp.runtime.vm.heap
-import nupp.runtime.vm.values
-import nupp.runtime.core.corestrings
-import nupp.runtime.core.librarytexts
-import nupp.runtime.core.nativestate
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.claims
+
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const corestrings = require("nupp.runtime.core.corestrings")
+const librarytexts = require("nupp.runtime.core.librarytexts")
+const nativeclaims = require("nupp.runtime.core.claims")
+const nativestate = require("nupp.runtime.core.nativestate")
 
 --- Gives the caller a claim on the string at `address`, which the runtime just
 --- answered. 0 stays 0.
@@ -27,7 +28,7 @@ end
 --- Text `id` of nupp.runtime.core.librarytexts as a string, with a claim.
 export function text(ctx: voidptr, id: uint64): uint64
     @unsafe do
-        local h = intrinsics.pointer(claims.heapOf(ctx)) as heap.Heap*
+        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
         local state = corestrings.Builder(0ULL, 0ULL)
         local guard = corestrings.open(h, state as corestrings.Builder*)
         local builder = state as corestrings.Builder*
@@ -44,13 +45,13 @@ end
 --- gives the new one with a claim, or 0 where there is no room for it.
 export function concat(ctx: voidptr, count: uint64): uint64
     @unsafe do
-        local h = intrinsics.pointer(claims.heapOf(ctx)) as heap.Heap*
+        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
         local state = corestrings.Builder(0ULL, 0ULL)
         local guard = corestrings.open(h, state as corestrings.Builder*)
         local builder = state as corestrings.Builder*
         local index: uint64 = 0ULL
         while index < count do
-            if corestrings.appendString(h, builder, intrinsics.load64(ctx, nativestate.resultAt(index))) ~= 0ULL then
+            if corestrings.appendString(h, builder, native.load64(ctx, nativestate.resultAt(index))) ~= 0ULL then
                 corestrings.release(builder)
                 return 0ULL
             end

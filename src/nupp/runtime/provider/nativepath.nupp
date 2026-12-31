@@ -5,16 +5,17 @@ The VM's native environment for `host.path` API 1: the separator, the working
 directory and canonicalization, over the VM's `nupp.vm.files` primitives.
 Lexical path operations stay in [](nupp.io.path.pathtext).
 ]]
-import nupp.vm.files
+
+const host = require("nupp.vm.files")
 
 export function sep(): string
     return package.config:sub(1, 1)
 end
 
 export function cwd(): (string?, string?)
-    return files.currentDirectory()
+    return host.currentDirectory()
 end
 
 export function canonicalize(path: string): (string?, string?)
-    return files.canonicalize(path)
+    return host.canonicalize(path)
 end

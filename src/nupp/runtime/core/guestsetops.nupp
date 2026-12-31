@@ -1,14 +1,14 @@
-import nupp.runtime.vm.values
-import nupp.runtime.vm.collector
-import nupp.runtime.core.guestmeta
-import nupp.runtime.core.guesterrors
-import nupp.runtime.core.gueststrings
-import nupp.runtime.core.guestvalues
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.coretables
-import nupp.runtime.core.corestrings
-import nupp.runtime.setoperations
-import nupp.runtime.vm.heap.{Heap}
+const native = require("nupp.runtime.vm.intrinsics")
+const values = require("nupp.runtime.vm.values")
+const collector = require("nupp.runtime.vm.collector")
+const tables = require("nupp.runtime.core.coretables")
+const strings = require("nupp.runtime.core.corestrings")
+const guestmeta = require("nupp.runtime.core.guestmeta")
+const guesterrors = require("nupp.runtime.core.guesterrors")
+const gueststrings = require("nupp.runtime.core.gueststrings")
+const guestvalues = require("nupp.runtime.core.guestvalues")
+const operations = require("nupp.runtime.setoperations")
+local {type Heap} = require("nupp.runtime.vm.heap")
 
 -- Selects the native path or a private guest dispatcher on an implementing
 -- record. A non-set operand keeps the ordinary operator's behavior.
@@ -16,7 +16,7 @@ local function implementation(ctx: voidptr, value: uint64): uint64
     local table = guestmeta.tableof(value)
     if table == 0ULL then
         return values.NIL
-    elseif coretables.isSet(table) then
+    elseif tables.isSet(table) then
         return values.TRUE
     end
 
@@ -25,7 +25,7 @@ end
 
 export function route(ctx: voidptr, operation: uint64, a: uint64, b: uint64): uint64
     local left = implementation(ctx, a)
-    if operation == setoperations.DISPLAY or left == values.NIL then
+    if operation == operations.DISPLAY or left == values.NIL then
         return left
     end
     local right = implementation(ctx, b)
@@ -41,54 +41,54 @@ end
 
 local function compare(operation: uint64, left: uint64, right: uint64): uint64
     if left == right then
-        return intrinsics.chooseWord(operation == setoperations.PROPER_SUBSET, values.FALSE, values.TRUE)
+        return native.chooseWord(operation == operations.PROPER_SUBSET, values.FALSE, values.TRUE)
     end
-    local n, m = coretables.length(left), coretables.length(right)
-    if n > m or operation == setoperations.EQUAL and n ~= m or operation == setoperations.PROPER_SUBSET and n == m then
+    local n, m = tables.length(left), tables.length(right)
+    if n > m or operation == operations.EQUAL and n ~= m or operation == operations.PROPER_SUBSET and n == m then
         return values.FALSE
     end
-    local key = coretables.nextKey(left, values.NIL)
+    local key = tables.nextKey(left, values.NIL)
     while key ~= values.NIL do
-        if coretables.get(right, key) ~= values.TRUE then
+        if tables.get(right, key) ~= values.TRUE then
             return values.FALSE
         end
-        key = coretables.nextKey(left, key)
+        key = tables.nextKey(left, key)
     end
 
     return values.TRUE
 end
 
-local function appendKey(h: Heap*, borrows builder: corestrings.Builder*, key: uint64): uint64
-    local text = corestrings.header(key)
+local function appendKey(h: Heap*, borrows builder: strings.Builder*, key: uint64): uint64
+    local text = strings.header(key)
     if text ~= 0ULL then
         return gueststrings.appendQuoted(h, builder, text)
     elseif guesterrors.identified(key) then
-        return corestrings.appendWord(h, builder, 0x3e7463656a626f3cULL, 8ULL)
+        return strings.appendWord(h, builder, 0x3e7463656a626f3cULL, 8ULL)
     end
 
     return guestvalues.appendtext(h, builder, key)
 end
 
 local function display(h: Heap*, left: uint64): uint64
-    local state = corestrings.Builder(0ULL, 0ULL)
+    local state = strings.Builder(0ULL, 0ULL)
     @unsafe do
-        local lifetime = corestrings.open(h, state as corestrings.Builder*)
-        local builder = state as corestrings.Builder*
-        local status = corestrings.appendWord(h, builder, 0x7b746553ULL, 4ULL)
-        local key = coretables.nextKey(left, values.NIL)
+        local lifetime = strings.open(h, state as strings.Builder*)
+        local builder = state as strings.Builder*
+        local status = strings.appendWord(h, builder, 0x7b746553ULL, 4ULL)
+        local key = tables.nextKey(left, values.NIL)
         while key ~= values.NIL and status == 0ULL do
             status = appendKey(h, builder, key)
-            key = coretables.nextKey(left, key)
+            key = tables.nextKey(left, key)
             if key ~= values.NIL then
-                status = status | corestrings.appendWord(h, builder, 0x202cULL, 2ULL)
+                status = status | strings.appendWord(h, builder, 0x202cULL, 2ULL)
             end
         end
-        if status | corestrings.appendWord(h, builder, 0x7dULL, 1ULL) ~= 0ULL then
-            corestrings.release(builder)
+        if status | strings.appendWord(h, builder, 0x7dULL, 1ULL) ~= 0ULL then
+            strings.release(builder)
             error("not enough memory")
         end
 
-        return values.TAG_OBJ | corestrings.finish(h, builder)
+        return values.TAG_OBJ | strings.finish(h, builder)
     end
 end
 
@@ -101,24 +101,24 @@ local function copyMembers(
     other: uint64,
     addingRight: boolean
 ): boolean
-    local key = coretables.nextKey(source, values.NIL)
+    local key = tables.nextKey(source, values.NIL)
     while key ~= values.NIL do
-        local following = coretables.nextKey(source, key)
+        local following = tables.nextKey(source, key)
         local keep = true
-        if addingRight or operation ~= setoperations.UNION then
-            local present = coretables.get(other, key) == values.TRUE
+        if addingRight or operation ~= operations.UNION then
+            local present = tables.get(other, key) == values.TRUE
             if addingRight then
                 keep = not present
             else
-                keep = setoperations.keepsLeft(operation, present)
+                keep = operations.keepsLeft(operation, present)
             end
         end
         if keep and destination ~= source then
-            if coretables.set(h, destination, key, values.TRUE) ~= coretables.OK then
+            if tables.set(h, destination, key, values.TRUE) ~= tables.OK then
                 return false
             end
         elseif not keep and destination == source then
-            if coretables.set(h, destination, key, values.NIL) ~= coretables.OK then
+            if tables.set(h, destination, key, values.NIL) ~= tables.OK then
                 return false
             end
         end
@@ -130,40 +130,40 @@ end
 
 export function operate(ctx: voidptr, operation: uint64, a: uint64, b: uint64): uint64
     local left, right = a & values.PAYLOAD, b & values.PAYLOAD
-    if setoperations.compares(operation) then
+    if operations.compares(operation) then
         return compare(operation, left, right)
     end
     @unsafe do
         local h = guestvalues.guestheap(ctx)
-        if operation == setoperations.DISPLAY then
+        if operation == operations.DISPLAY then
             return display(h, left)
         end
-        local mutating = setoperations.mutates(operation)
-        if mutating and coretables.frozen(left) then
+        local mutating = operations.mutates(operation)
+        if mutating and tables.frozen(left) then
             guestmeta.readonly(ctx)
         end
-        if operation == setoperations.UNION_IN_PLACE and left == right then
+        if operation == operations.UNION_IN_PLACE and left == right then
             return a
         end
         local destination = left
         local root = collector.scopeOpen(h)
         if not mutating then
-            local capacity = coretables.length(left)
-            if setoperations.appendsRight(operation) then
-                capacity = capacity + coretables.length(right)
+            local capacity = tables.length(left)
+            if operations.appendsRight(operation) then
+                capacity = capacity + tables.length(right)
             end
-            destination = coretables.createSet(h, capacity)
+            destination = tables.createSet(h, capacity)
             collector.scopePush(h, values.TAG_OBJ | destination)
         end
 
         local copied = true
-        if operation ~= setoperations.UNION_IN_PLACE then
+        if operation ~= operations.UNION_IN_PLACE then
             copied = copyMembers(h, operation, destination, left, right, false)
         end
-        if copied and setoperations.appendsRight(operation) then
+        if copied and operations.appendsRight(operation) then
             copied = copyMembers(h, operation, destination, right, left, true)
         end
-        coretables.drain(h)
+        tables.drain(h)
         collector.scopeClose(h, root)
         if not copied then
             error("not enough memory")

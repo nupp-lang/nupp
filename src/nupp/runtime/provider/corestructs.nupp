@@ -15,11 +15,10 @@ A struct's declaration hands its table to `declare`, which makes the table
 callable from Lua, `S(...)`, and gives the struct's instances the metatable
 their type id finds, through which Lua reads and writes a field by name.
 ]]
-import nupp.internal.metatable
-import nupp.protocol
-import nupp.runtime.storagecalls
-import nupp.runtime.provider.heapstorage
-import nupp.runtime.provider.corereflection
+
+const storage = require("nupp.runtime.storagecalls")
+const heap = require("nupp.runtime.provider.heapstorage")
+local metatable = require("nupp.internal.metatable")
 
 const _ARRAY_REQUIRES = "@requires-dynamically nupp.array"
 
@@ -57,12 +56,12 @@ local DESCRIPTOR: any = {
     __call = function(self: any): any
         local made: any = nil
         if self.size == 0 then
-            made = storagecalls.allocbytes(0)
+            made = storage.allocbytes(0)
         else
-            made = storagecalls.allocate(heapstorage.block(self.size), 1)
+            made = storage.allocate(heap.block(self.size), 1)
         end
         if self.key ~= nil then
-            storagecalls.typed(made, self.key)
+            storage.typed(made, self.key)
         end
 
         return made
@@ -87,7 +86,7 @@ export function descriptor(class: any): any
             name = field.name,
             offset = field.offset,
             boolean = field.kind == "boolean",
-            type = scalar and heapstorage.scalar(scalar as string) or {size = field.size, alignment = field.alignment}
+            type = scalar and heap.scalar(scalar as string) or {size = field.size, alignment = field.alignment}
         }
         fields[index], byName[field.name] = entry, entry
     end
@@ -113,7 +112,7 @@ end
 
 --- The storage descriptor of scalar `name`, as `ffi.typeof` of one is.
 export function scalar(name: string): any
-    return heapstorage.scalar(name)
+    return heap.scalar(name)
 end
 
 local function fieldOf(element: any, name: string): any
@@ -129,13 +128,13 @@ end
 export function readfield(element: any, value: any, name: string): any
     local field = fieldOf(element, name)
 
-    return storagecalls.view(value, field.type.kind, field.offset, 1)[0]
+    return storage.view(value, field.type.kind, field.offset, 1)[0]
 end
 
 --- Writes field `name` of struct instance `value`, which `element` describes.
 export function writefield(element: any, value: any, name: string, given: any): nil
     local field = fieldOf(element, name)
-    local cell = storagecalls.view(value, field.type.kind, field.offset, 1)
+    local cell = storage.view(value, field.type.kind, field.offset, 1)
     if field.boolean then
         cell[0] = given and true or false
         return
@@ -145,7 +144,7 @@ end
 
 -- One stored number or boolean of `field`, `base` bytes into `value`.
 local function cell(value: any, field: any, base: integer, name: string): any
-    return storagecalls.view(value, heapstorage.scalar(name).kind, base + (field.offset as integer), 1)[0]
+    return storage.view(value, heap.scalar(name).kind, base + (field.offset as integer), 1)[0]
 end
 
 -- Calls `visit` with each part of a struct of `layout` that compares as one
@@ -195,6 +194,7 @@ local function hash(class: any, value: any): uint64
     if method ~= nil then
         return method(value) as uint64
     end
+    local protocol = require("nupp.protocol")
     local seed = 0ULL
     eachPart(class[LAYOUT_KEY], 0, function(field: any, base: integer, name: string): boolean
         seed = protocol.combine(seed, protocol.hash(cell(value, field, base, name)))
@@ -275,21 +275,22 @@ end
 --- through the metatable its type id finds.
 export function declare(class: any, spec: any): nil
     rawset(class, STRUCT_KEY, spec.key)
+    local reflection = require("nupp.runtime.provider.corereflection")
     local loader = spec.loader
     if loader ~= nil then
-        corereflection.attach(class, spec, function(): any
-            return corereflection.namespaceThrough(loader)
+        reflection.attach(class, spec, function(): any
+            return reflection.namespaceThrough(loader)
         end)
     else
-        corereflection.attach(class, spec, corereflection.namespace)
+        reflection.attach(class, spec, reflection.namespace)
     end
     local known = descriptors[class]
     if known ~= nil then
         known.key = spec.key
     end
     local meta = instances(class)
-    storagecalls.declare(spec.key, meta)
-    corereflection.declareStruct(class, spec.key, meta)
+    storage.declare(spec.key, meta)
+    reflection.declareStruct(class, spec.key, meta)
     -- A value of the declaration is one whose type id gives it `meta`.
     rawset(class, STRUCT_TYPE_KEY, {
         isa = function(_: any, value: any): boolean

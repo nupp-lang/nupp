@@ -1,18 +1,18 @@
 -- The values the core library's calls take and answer: their arguments
 -- checked as Lua checks them, numbers and strings made, and the state
 -- tables a call kept between steps read and written.
-import nupp.runtime.vm.heap
-import nupp.runtime.vm.values
-import nupp.runtime.core.context
-import nupp.runtime.core.guestscope
-import nupp.runtime.core.librarytexts
-import nupp.runtime.core.guesterrors
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.corestrings
-import nupp.runtime.core.coretables
-import nupp.runtime.core.guesttexts
-import nupp.runtime.core.coreintegers
-import nupp.runtime.core.hostnumbers
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const context = require("nupp.runtime.core.context")
+const strings = require("nupp.runtime.core.corestrings")
+const tables = require("nupp.runtime.core.coretables")
+const guestscope = require("nupp.runtime.core.guestscope")
+const texts = require("nupp.runtime.core.guesttexts")
+const ints = require("nupp.runtime.core.coreintegers")
+const numbers = require("nupp.runtime.core.hostnumbers")
+const librarytexts = require("nupp.runtime.core.librarytexts")
+const guesterrors = require("nupp.runtime.core.guesterrors")
 
 export function intvalue(value: uint64): int64
     local payload = value & values.PAYLOAD
@@ -20,51 +20,49 @@ export function intvalue(value: uint64): int64
         payload = payload | 0xffff000000000000ULL
     end
 
-    return intrinsics.index(payload)
+    return native.index(payload)
 end
 
 export function guestheap(ctx: voidptr): heap.Heap*
     @unsafe do
-        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
-        return intrinsics.pointer(
-            intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("heap"))
-        ) as heap.Heap*
+        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+        return native.pointer(native.load64(services, native.fieldOffset<guestscope.Services>("heap"))) as heap.Heap*
     end
 end
 
 -- Appends Lua's tostring of `value`: strings as they are, integers in
 -- decimal, booleans and nil by name, and tables, functions, threads and
 -- userdata by type and address. A __tostring is the caller's to call.
-export function appendtext(h: heap.Heap*, borrows b: corestrings.Builder*, value: uint64): uint64
-    local s = corestrings.header(value)
+export function appendtext(h: heap.Heap*, borrows b: strings.Builder*, value: uint64): uint64
+    local s = strings.header(value)
     if s ~= 0ULL then
-        return corestrings.appendString(h, b, s)
+        return strings.appendString(h, b, s)
     end
-    if coreintegers.isInteger(value) then
-        return corestrings.appendInteger(h, b, intrinsics.index(coreintegers.bitsOf(value)))
+    if ints.isInteger(value) then
+        return strings.appendInteger(h, b, native.index(ints.bitsOf(value)))
     end
     -- A float as Nupp writes one (Decision 13): the shorter exact text, which
     -- the host writes whole ("5.0", "1e1").
     if value & values.QNAN ~= values.QNAN or value == values.QNAN then
         @unsafe do
-            if corestrings.reserve(h, b, 66ULL) ~= 0ULL then
+            if strings.reserve(h, b, 66ULL) ~= 0ULL then
                 return 1ULL
             end
-            local at = corestrings.descriptor(b).base + corestrings.descriptor(b).len
-            local length = hostnumbers.formatNumber(value, intrinsics.pointer(at), 64ULL)
+            local at = strings.descriptor(b).base + strings.descriptor(b).len
+            local length = numbers.formatNumber(value, native.pointer(at), 64ULL)
             if length < 0 or length > 64 then
                 return 1ULL
             end
-            return corestrings.commit(b, intrinsics.word(length))
+            return strings.commit(b, native.word(length))
         end
     end
     -- "true", "false" and "nil" as little-endian byte words.
     if value == values.TRUE then
-        return corestrings.appendWord(h, b, 0x65757274ULL, 4ULL)
+        return strings.appendWord(h, b, 0x65757274ULL, 4ULL)
     elseif value == values.FALSE then
-        return corestrings.appendWord(h, b, 0x65736c6166ULL, 5ULL)
+        return strings.appendWord(h, b, 0x65736c6166ULL, 5ULL)
     elseif value == values.NIL then
-        return corestrings.appendWord(h, b, 0x6c696eULL, 3ULL)
+        return strings.appendWord(h, b, 0x6c696eULL, 3ULL)
     end
     if guesterrors.identified(value) then
         return guesterrors.appendIdentity(h, b, value)
@@ -75,19 +73,19 @@ export function appendtext(h: heap.Heap*, borrows b: corestrings.Builder*, value
 end
 
 export function tostring(ctx: voidptr, value: uint64): uint64
-    local state = corestrings.Builder(0ULL, 0ULL)
+    local state = strings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = guestheap(ctx)
-        if corestrings.header(value) ~= 0ULL then
+        if strings.header(value) ~= 0ULL then
             return value
         end
-        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
-        local builder = state as corestrings.Builder*
+        local builderLifetime = strings.open(h, state as strings.Builder*)
+        local builder = state as strings.Builder*
         if appendtext(h, builder, value) ~= 0ULL then
-            corestrings.release(builder)
+            strings.release(builder)
             error("not enough memory")
         end
-        return values.TAG_OBJ | corestrings.finish(h, builder)
+        return values.TAG_OBJ | strings.finish(h, builder)
     end
 end
 
@@ -97,24 +95,24 @@ export function intarg(ctx: voidptr, value: uint64, absent: int64, position: uin
     if value == values.NIL then
         return absent
     end
-    if coreintegers.isInteger(value) then
-        return intrinsics.index(coreintegers.bitsOf(value))
+    if ints.isInteger(value) then
+        return native.index(ints.bitsOf(value))
     end
-    if value & values.QNAN ~= values.QNAN and coreintegers.integralFloat(value) then
-        return intrinsics.index(coreintegers.floatToBits(value))
+    if value & values.QNAN ~= values.QNAN and ints.integralFloat(value) then
+        return native.index(ints.floatToBits(value))
     end
     if value & values.QNAN ~= values.QNAN then
-        guesttexts.argumentError(ctx, position, 0ULL, librarytexts.TEXT_NO_INTEGER, value)
+        texts.argumentError(ctx, position, 0ULL, librarytexts.TEXT_NO_INTEGER, value)
     end
-    guesttexts.argumentError(ctx, position, librarytexts.TEXT_NUMBER, 0ULL, value)
+    texts.argumentError(ctx, position, librarytexts.TEXT_NUMBER, 0ULL, value)
 
     return absent
 end
 
 -- A number's float bits, or NIL bits for anything else.
 export function floatof(value: uint64): uint64
-    if coreintegers.isInteger(value) then
-        return coreintegers.toFloatBits(coreintegers.bitsOf(value))
+    if ints.isInteger(value) then
+        return ints.toFloatBits(ints.bitsOf(value))
     end
     if value & values.QNAN ~= values.QNAN or value == values.QNAN then
         return value
@@ -125,7 +123,7 @@ end
 
 -- A float result as a value: NaNs collapse to the one quiet NaN.
 export function floatvalue(bits: uint64): uint64
-    local x = intrinsics.fromBits(bits)
+    local x = native.fromBits(bits)
     if x ~= x then
         return values.QNAN
     end
@@ -139,8 +137,8 @@ end
 
 -- The number a math function takes, raising as Lua does for anything else.
 export function numarg(ctx: voidptr, value: uint64, position: uint64): uint64
-    if not coreintegers.isInteger(value) and not isfloat(value) then
-        guesttexts.argumentError(ctx, position, librarytexts.TEXT_NUMBER, 0ULL, value)
+    if not ints.isInteger(value) and not isfloat(value) then
+        texts.argumentError(ctx, position, librarytexts.TEXT_NUMBER, 0ULL, value)
     end
 
     return value
@@ -148,13 +146,13 @@ end
 
 -- The string header of an argument, raising when it is not a string.
 export function strarg(ctx: voidptr, value: uint64, position: uint64): uint64
-    local s = corestrings.header(value)
+    local s = strings.header(value)
     -- A number is its text, as Lua's string arguments take one.
-    if s == 0ULL and (coreintegers.isInteger(value) or floatof(value) ~= values.NIL) then
-        s = corestrings.header(tostring(ctx, value))
+    if s == 0ULL and (ints.isInteger(value) or floatof(value) ~= values.NIL) then
+        s = strings.header(tostring(ctx, value))
     end
     if s == 0ULL then
-        guesttexts.argumentError(ctx, position, librarytexts.TEXT_STRING, 0ULL, value)
+        texts.argumentError(ctx, position, librarytexts.TEXT_STRING, 0ULL, value)
     end
 
     return s
@@ -162,7 +160,7 @@ end
 
 -- Stores the `index`-th value of a pack under construction.
 export function packput(h: heap.Heap*, pack: uint64, index: uint64, value: uint64): nil
-    if value ~= values.NIL and coretables.set(h, pack, values.TAG_INTEGER | index, value) == coretables.NO_MEMORY then
+    if value ~= values.NIL and tables.set(h, pack, values.TAG_INTEGER | index, value) == tables.NO_MEMORY then
         error("not enough memory")
     end
 end
@@ -172,10 +170,10 @@ export function packed(h: heap.Heap*, pack: uint64, n: uint64, single: uint64): 
     if pack == 0ULL then
         return single
     end
-    if coretables.set(h, pack, values.TAG_INTEGER, values.TAG_INTEGER | n) == coretables.NO_MEMORY then
+    if tables.set(h, pack, values.TAG_INTEGER, values.TAG_INTEGER | n) == tables.NO_MEMORY then
         error("not enough memory")
     end
-    coretables.drain(h)
+    tables.drain(h)
 
     return values.TAG_OBJ | pack
 end
@@ -186,8 +184,8 @@ export function objkind(value: uint64): uint64
         return 0ULL
     end
     @unsafe do
-        return intrinsics.word(
-            intrinsics.load8(intrinsics.pointer(value & values.PAYLOAD), intrinsics.fieldOffset<heap.Header>("kind"))
+        return native.word(
+            native.load8(native.pointer(value & values.PAYLOAD), native.fieldOffset<heap.Header>("kind"))
         )
     end
 end
@@ -195,20 +193,20 @@ end
 -- The table a library argument names, raising as Lua does when it is not one.
 export function tablearg(ctx: voidptr, value: uint64, position: uint64): uint64
     if objkind(value) ~= heap.KIND_TABLE then
-        guesttexts.argumentError(ctx, position, librarytexts.TEXT_TABLE, 0ULL, value)
+        texts.argumentError(ctx, position, librarytexts.TEXT_TABLE, 0ULL, value)
     end
 
     return value & values.PAYLOAD
 end
 
 export function storeat(h: heap.Heap*, t: uint64, index: int64, value: uint64): nil
-    if coretables.set(h, t, values.TAG_INTEGER | intrinsics.word(index), value) == coretables.NO_MEMORY then
+    if tables.set(h, t, values.TAG_INTEGER | native.word(index), value) == tables.NO_MEMORY then
         error("not enough memory")
     end
 end
 
 export function loadat(t: uint64, index: int64): uint64
-    return coretables.get(t, values.TAG_INTEGER | intrinsics.word(index))
+    return tables.get(t, values.TAG_INTEGER | native.word(index))
 end
 
 -- Where a sort or a gsub with a function replacement stands (its state's
@@ -221,9 +219,9 @@ export const FINISHED: int64 = 2
 -- list and comparator, the pair awaiting the comparator's answer and the
 -- answer, then where the merge sort stands.
 export function stateget(st: uint64, key: int64): int64
-    return intrinsics.index(loadat(st, key) & values.PAYLOAD)
+    return native.index(loadat(st, key) & values.PAYLOAD)
 end
 
 export function stateput(h: heap.Heap*, st: uint64, key: int64, n: int64): nil
-    storeat(h, st, key, values.TAG_INTEGER | intrinsics.word(n))
+    storeat(h, st, key, values.TAG_INTEGER | native.word(n))
 end

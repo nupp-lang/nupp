@@ -12,12 +12,12 @@ or one whose type does not say what it points at, is refused.
 A struct is one record of the graph. The save names the declaration and its
 layout, and a program whose declaration is laid out otherwise refuses it.
 ]] @!internal
-import nupp.runtime.hostcalls
-import nupp.runtime.storagecalls
-import nupp.internal.metatable
-import nupp.compiler.project.plaincodec
-import nupp.runtime.provider.corereflection
-import nupp.runtime.provider.heapstorage
+
+local codec = require("nupp.compiler.project.plaincodec")
+local hostcalls = require("nupp.runtime.hostcalls")
+local storagecalls = require("nupp.runtime.storagecalls")
+local metatable = require("nupp.internal.metatable")
+local reflection = require("nupp.runtime.provider.corereflection")
 
 const SAVED = "storage:struct"
 const LAYOUT_KEY = "\0nupp:structLayout"
@@ -109,7 +109,7 @@ local function shapeOf(class: any): Shape
     local pointers: {PointerField} = {}
     collectPointers(layout, 0, layout.name as string, pointers)
     local made: Shape = {
-        key = corereflection.structKey(class),
+        key = reflection.structKey(class),
         name = layout.name as string,
         size = layout.size as integer,
         fingerprint = layout.fingerprint as string,
@@ -127,7 +127,7 @@ local function instanceShape(value: any): Shape?
     if shape ~= nil then
         return shape
     end
-    local class = corereflection.structOf(metatable.get(value))
+    local class = reflection.structOf(metatable.get(value))
     if class == nil then
         return nil
     end
@@ -158,12 +158,12 @@ end
 --- for any other value
 --- @field trailer what the codec saves after the graph (`codec.Trailer`)
 export type Capture = {
-    captured: function(any): (plaincodec.RecordSchema?, {any}?),
-    trailer: plaincodec.Trailer
+    captured: function(any): (codec.RecordSchema?, {any}?),
+    trailer: codec.Trailer
 }
 
 export function capture(crossing: boolean): Capture
-    local schema: plaincodec.RecordSchema = {name = SAVED, fields = {"descriptor"}, types = {"any"}, structural = false}
+    local schema: codec.RecordSchema = {name = SAVED, fields = {"descriptor"}, types = {"any"}, structural = false}
     local owners: {{any}} = {}
     local pointers: {Pointer} = {}
 
@@ -198,7 +198,7 @@ export function capture(crossing: boolean): Capture
         return storagecalls.text(copy, bytes)
     end
 
-    local function captured(value: any): (plaincodec.RecordSchema?, {any}?)
+    local function captured(value: any): (codec.RecordSchema?, {any}?)
         local raw = hostcalls.snapshotinspectstorage(value)
         if type(raw) ~= "table" then
             return nil, nil
@@ -316,10 +316,10 @@ local function checkedKey(saved: any, declare: function(string): nil): string
     if saved.shape ~= nil then
         return key
     end
-    local class = corereflection.structNamed(key)
+    local class = reflection.structNamed(key)
     if class == nil then
         declare(key)
-        class = corereflection.structNamed(key)
+        class = reflection.structNamed(key)
     end
     assert(class ~= nil, "snapshot: this program has not loaded the struct " .. key)
     local shape = shapeOf(class)
@@ -330,10 +330,11 @@ end
 
 --- How a saved struct is restored, or nil when `saved` is an ordinary record.
 --- `declare` loads the module of a declaration this program hasn't made yet.
-export function binding(saved: plaincodec.RecordSchema, declare: function(string): nil): plaincodec.RecordBinding?
+export function binding(saved: codec.RecordSchema, declare: function(string): nil): codec.RecordBinding?
     if saved.name ~= SAVED then
         return nil
     end
+    local heap = require("nupp.runtime.provider.heapstorage")
 
     return {
         check = function(_: any, _: boolean): nil
@@ -364,7 +365,7 @@ export function binding(saved: plaincodec.RecordSchema, declare: function(string
             if descriptor.shape ~= nil then
                 size = descriptor.shape.size
             else
-                size = shapeOf(corereflection.structNamed(key)).size
+                size = shapeOf(reflection.structNamed(key)).size
             end
             assert(size * count == #bytes, "snapshot: invalid saved struct")
             local made: any = nil
@@ -372,7 +373,7 @@ export function binding(saved: plaincodec.RecordSchema, declare: function(string
                 made = storagecalls.allocbytes(0)
                 storagecalls.typed(made, key)
             else
-                made = storagecalls.structure(heapstorage.block(size), descriptor.listed and 1 or count, key)
+                made = storagecalls.structure(heap.block(size), descriptor.listed and 1 or count, key)
                 if descriptor.listed then
                     made = storagecalls.list(made, count - 1)
                 end
@@ -412,7 +413,7 @@ export function message(value: any): string
     local shape = instanceShape(value) as Shape
     local extent = fields[4] as integer
 
-    return plaincodec.encode({
+    return codec.encode({
         key = shape.key,
         fingerprint = shape.fingerprint,
         listed = (fields[1] as integer) % BLOCK >= LIST_BLOCK and true or nil,
@@ -425,7 +426,7 @@ end
 export function received(bytes: string, declare: function(string): nil): any
     local bound = binding({name = SAVED, fields = {"descriptor"}, types = {"any"}, structural = false}, declare)
 
-    return (bound as any).prepare(plaincodec.decode(bytes), SAVED)
+    return (bound as any).prepare(codec.decode(bytes), SAVED)
 end
 
 --- Writes back the pointers a capture recorded.

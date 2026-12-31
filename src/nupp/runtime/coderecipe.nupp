@@ -2,8 +2,9 @@
 
 -- Code admitted after the program started. A fresh instance of the same
 -- image replays the chunks in admission order to get the same function IDs.
-import nupp.runtime.hostcalls
-import nupp.runtime.chunkcode
+
+const hostcalls = require("nupp.runtime.hostcalls")
+const chunkcode = require("nupp.runtime.chunkcode")
 
 export type Source = {
     path: string,

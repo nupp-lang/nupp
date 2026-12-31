@@ -20,11 +20,12 @@ here, under Lua's `os.execute` and `io.popen`.
   folded into one integer. A wait parks the calling task; a task cancelled
   while it waits cancels the wait, and the child goes on.
 ]]
-import nupp.runtime.processcalls
-import nupp.runtime.reactor
-import nupp.runtime.operations
-import nupp.runtime.files
-import nupp.runtime.provider.coresystem
+
+const processcalls = require("nupp.runtime.processcalls")
+const reactor = require("nupp.runtime.reactor")
+const operations = require("nupp.runtime.operations")
+const files = require("nupp.runtime.files")
+const system = require("nupp.runtime.provider.coresystem")
 
 --- What becomes of one of a child's standard streams: this program's own,
 --- a pipe to this program, the null device, or (standard error only)
@@ -75,7 +76,7 @@ const STDIN = 1
 const STDOUT = 2
 const STDERR = 3
 
-const WINDOWS = coresystem.platform == "windows"
+const WINDOWS = system.platform == "windows"
 const NULLDEVICE = WINDOWS and "NUL" or "/dev/null"
 
 -- The bytes a read of a child's output asks for at a time.

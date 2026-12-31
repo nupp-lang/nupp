@@ -5,15 +5,14 @@
 -- for each forwarding recipe entry that calls its helper with the arguments
 -- the entry names. The core lowers the same steps as calls of these
 -- factories, each handed the recipe data main renders.
-import nupp.derive
-import nupp.runtime.storagecalls
-import nupp.runtime.provider.heapstorage
-import nupp.runtime.provider.corereflection
-import nupp.runtime.provider.corenamespace
+
+const derive = require("nupp.derive")
+const storage = require("nupp.runtime.storagecalls")
+const heap = require("nupp.runtime.provider.heapstorage")
 
 -- The registry main reaches through `_G.nupp.__derive`, installed on the
 -- program's namespace (corenamespace) so no global is needed.
-local namespace: any = corenamespace.get()
+local namespace: any = require("nupp.runtime.provider.corenamespace").get()
 derive.install(namespace)
 
 -- Module `name` as the program's `require` answers it, the value of the
@@ -51,12 +50,13 @@ local function witness(spec: any, locals: any): any
         owner = required(spec.module)[spec.member]
     end
     if type(owner) == "table" and rawget(owner, "\0nupp:reflection") == nil and spec.blueprintChunks ~= nil then
+        local reflection = require("nupp.runtime.provider.corereflection")
         -- A frozen declaration (runtime Decision 16) keeps what it has.
         pcall(
-            corereflection.attach,
+            reflection.attach,
             owner,
             {blueprintChunks = spec.blueprintChunks, references = spec.references},
-            corereflection.namespace
+            reflection.namespace
         )
     end
 
@@ -143,7 +143,7 @@ local function structInitializer(layout: any, spec: any): any
         else
             scalar = kind
         end
-        local storageKind = kind == "pointer" and POINTER_VIEW or heapstorage.scalar(scalar).kind
+        local storageKind = kind == "pointer" and POINTER_VIEW or heap.scalar(scalar).kind
         fields[index] = {field = field, storageKind = storageKind, composite = composite}
     end
 
@@ -159,16 +159,16 @@ local function structInitializer(layout: any, spec: any): any
                 value = value and 1 or 0
             end
             if field.bitWidth ~= nil then
-                local cell = storagecalls.view(self, entry.storageKind, field.offset, 1)
+                local cell = storage.view(self, entry.storageKind, field.offset, 1)
                 local shift = field.bitOffset as uint64
                 local mask = 0xffffffffffffffffULL >> ((64 - field.bitWidth) as uint64)
                 local original = cell[0] as uint64
                 cell[0] = (original & ~(mask << shift)) | (((value as uint64) & mask) << shift)
             elseif entry.composite then
-                local bytes = storagecalls.view(self, entry.storageKind, field.offset, field.size)
-                storagecalls.copy(bytes, value, field.size)
+                local bytes = storage.view(self, entry.storageKind, field.offset, field.size)
+                storage.copy(bytes, value, field.size)
             else
-                local cell = storagecalls.view(self, entry.storageKind, field.offset, 1)
+                local cell = storage.view(self, entry.storageKind, field.offset, 1)
                 cell[0] = value
             end
         end

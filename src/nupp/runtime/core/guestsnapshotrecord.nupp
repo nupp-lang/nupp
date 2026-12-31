@@ -31,17 +31,17 @@ object, and the root's number or its bits; then an entry for each object: its nu
 and one of the FORM_ values, 32 bits each, and what the form says. The collector is
 paused from RECORD to END.
 ]]
-import nupp.runtime.vm.values
-import nupp.runtime.vm.heap
-import nupp.runtime.core.guestvalues
-import nupp.runtime.core.storagepages
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.vm.snapshotcards
-import nupp.runtime.core.guestscope
-import nupp.runtime.core.coretables
-import nupp.runtime.core.corestorage
-import nupp.runtime.core.snapshotscratch
-import nupp.runtime.core.guestsnapshotencode
+const native = require("nupp.runtime.vm.intrinsics")
+const values = require("nupp.runtime.vm.values")
+const heap = require("nupp.runtime.vm.heap")
+const cards = require("nupp.runtime.vm.snapshotcards")
+const scope = require("nupp.runtime.core.guestscope")
+const guestvalues = require("nupp.runtime.core.guestvalues")
+const tables = require("nupp.runtime.core.coretables")
+const storage = require("nupp.runtime.core.corestorage")
+const storagepages = require("nupp.runtime.core.storagepages")
+const scratch = require("nupp.runtime.core.snapshotscratch")
+const encode = require("nupp.runtime.core.guestsnapshotencode")
 
 const RECORD: uint64 = 4ULL
 const TOUCH: uint64 = 5ULL
@@ -70,66 +70,63 @@ const ANSWER_SETTLED: uint64 = 7ULL
 
 -- An address, since a function that may raise can't answer a pointer.
 local function recorderOf(ctx: voidptr): uint64
-    return guestscope.snapshotScratch(
-        ctx
-    ) + intrinsics.word(intrinsics.fieldOffset<snapshotscratch.Scratch>("recorder"))
+    return scope.snapshotScratch(ctx) + native.word(native.fieldOffset<scratch.Scratch>("recorder"))
 end
 
 local function field(e: voidptr, at: int64): voidptr
-    return intrinsics.offset(e, at)
+    return native.offset(e, at)
 end
 
 local function queueOf(e: voidptr): voidptr
-    return field(e, intrinsics.fieldOffset<snapshotscratch.Encoder>("queue"))
+    return field(e, native.fieldOffset<scratch.Encoder>("queue"))
 end
 
 local function serialsOf(e: voidptr): voidptr
-    return field(e, intrinsics.fieldOffset<snapshotscratch.Encoder>("serials"))
+    return field(e, native.fieldOffset<scratch.Encoder>("serials"))
 end
 
 local function idsOf(e: voidptr): voidptr
-    return field(e, intrinsics.fieldOffset<snapshotscratch.Encoder>("ids"))
+    return field(e, native.fieldOffset<scratch.Encoder>("ids"))
 end
 
 -- The number of `value`, plus one, or 0 when no capture has reached it.
 local function numbered(e: voidptr, value: uint64): uint64
-    local slot = snapshotscratch.probe(idsOf(e), value)
-    if intrinsics.load64(slot, 0) ~= value then
+    local slot = scratch.probe(idsOf(e), value)
+    if native.load64(slot, 0) ~= value then
         return 0ULL
     end
 
-    return intrinsics.load64(slot, 8) + 1ULL
+    return native.load64(slot, 8) + 1ULL
 end
 
 -- Has object `id` written, once more when it already was.
 local function queue(e: voidptr, id: uint64, marks: uint64): nil
-    local flags = snapshotscratch.wordAt(guestsnapshotencode.marksOf(e), id)
-    if flags & guestsnapshotencode.MARK_QUEUED == 0ULL then
-        local _ = snapshotscratch.push(queueOf(e), id)
+    local flags = scratch.wordAt(encode.marksOf(e), id)
+    if flags & encode.MARK_QUEUED == 0ULL then
+        local _ = scratch.push(queueOf(e), id)
     end
-    snapshotscratch.setWordAt(guestsnapshotencode.marksOf(e), id, flags | marks | guestsnapshotencode.MARK_QUEUED)
+    scratch.setWordAt(encode.marksOf(e), id, flags | marks | encode.MARK_QUEUED)
 end
 
 local function forget(e: voidptr): nil
-    snapshotscratch.setRunLength(guestsnapshotencode.objectsOf(e), 0ULL)
-    snapshotscratch.setRunLength(guestsnapshotencode.marksOf(e), 0ULL)
-    snapshotscratch.setRunLength(serialsOf(e), 0ULL)
-    snapshotscratch.setRunLength(field(e, intrinsics.fieldOffset<snapshotscratch.Encoder>("spare")), 0ULL)
-    snapshotscratch.clear(idsOf(e))
+    scratch.setRunLength(encode.objectsOf(e), 0ULL)
+    scratch.setRunLength(encode.marksOf(e), 0ULL)
+    scratch.setRunLength(serialsOf(e), 0ULL)
+    scratch.setRunLength(field(e, native.fieldOffset<scratch.Encoder>("spare")), 0ULL)
+    scratch.clear(idsOf(e))
 end
 
 -- Clears what the last capture marked, and queues what the guest classifies at every
 -- one.
 local function settle(e: voidptr): nil
-    local marks = guestsnapshotencode.marksOf(e)
-    local objects = guestsnapshotencode.objectsOf(e)
-    local count = snapshotscratch.words(marks)
+    local marks = encode.marksOf(e)
+    local objects = encode.objectsOf(e)
+    local count = scratch.words(marks)
     local id: uint64 = 0ULL
     while id < count do
-        local flags = snapshotscratch.wordAt(marks, id)
-            & ~(guestsnapshotencode.MARK_NEW | guestsnapshotencode.MARK_QUEUED | guestsnapshotencode.MARK_CHANGED)
-        snapshotscratch.setWordAt(marks, id, flags)
-        if flags & guestsnapshotencode.MARK_ASKED ~= 0ULL and snapshotscratch.wordAt(objects, id) ~= 0ULL then
+        local flags = scratch.wordAt(marks, id) & ~(encode.MARK_NEW | encode.MARK_QUEUED | encode.MARK_CHANGED)
+        scratch.setWordAt(marks, id, flags)
+        if flags & encode.MARK_ASKED ~= 0ULL and scratch.wordAt(objects, id) ~= 0ULL then
             queue(e, id, 0ULL)
         end
         id = id + 1ULL
@@ -139,20 +136,20 @@ end
 -- Takes back the numbers of the objects freed since the last capture.
 local function release(h: heap.Heap*, e: voidptr): nil
     @unsafe do
-        local freed = intrinsics.pointer(snapshotcards.freed(h)) as heap.Words*
+        local freed = native.pointer(cards.freed(h)) as heap.Words*
         local i: uint64 = 0ULL
         while i + 1ULL < freed.count do
             local value = values.TAG_OBJ | heap.wordAt(freed, i)
             local id = numbered(e, value)
             -- One made at the address since is another object.
-            if id ~= 0ULL and snapshotscratch.wordAt(serialsOf(e), id - 1ULL) == heap.wordAt(freed, i + 1ULL) then
+            if id ~= 0ULL and scratch.wordAt(serialsOf(e), id - 1ULL) == heap.wordAt(freed, i + 1ULL) then
                 id = id - 1ULL
-                snapshotscratch.remove(idsOf(e), value)
-                snapshotscratch.setWordAt(guestsnapshotencode.objectsOf(e), id, 0ULL)
-                snapshotscratch.setWordAt(guestsnapshotencode.marksOf(e), id, 0ULL)
-                local _ = snapshotscratch.push(field(e, intrinsics.fieldOffset<snapshotscratch.Encoder>("spare")), id)
-                guestsnapshotencode.putWord(e, id)
-                guestsnapshotencode.putWord(e, FORM_FREED)
+                scratch.remove(idsOf(e), value)
+                scratch.setWordAt(encode.objectsOf(e), id, 0ULL)
+                scratch.setWordAt(encode.marksOf(e), id, 0ULL)
+                local _ = scratch.push(field(e, native.fieldOffset<scratch.Encoder>("spare")), id)
+                encode.putWord(e, id)
+                encode.putWord(e, FORM_FREED)
             end
             i = i + 2ULL
         end
@@ -161,7 +158,7 @@ end
 
 -- What the marks were taken into, and how many of its words are objects.
 local function takenOf(h: heap.Heap*): heap.Words*
-    return @unsafe(intrinsics.pointer(snapshotcards.tracked(h)) as heap.Tracking*).taken
+    return @unsafe(native.pointer(cards.tracked(h)) as heap.Tracking*).taken
 end
 
 -- Takes the marks into `takenOf`: the objects, in pairs of words, and then the
@@ -174,7 +171,7 @@ local function take(h: heap.Heap*): uint64
         local full = out.count ~= 0ULL
         out.count = 0ULL
         storagepages.markExposed(h)
-        if snapshotcards.take(h, out) then
+        if cards.take(h, out) then
             full = true
         end
         local objects = out.count
@@ -184,7 +181,7 @@ local function take(h: heap.Heap*): uint64
             i = i + 2ULL
         end
 
-        return objects | intrinsics.chooseWord(full, 1ULL, 0ULL)
+        return objects | native.chooseWord(full, 1ULL, 0ULL)
     end
 end
 
@@ -202,29 +199,25 @@ end
 
 local function begin(ctx: voidptr, root: uint64, config: uint64): uint64
     local h = guestvalues.guestheap(ctx)
-    if not snapshotcards.on(h) then
+    if not cards.on(h) then
         error("snapshot: stores mark nothing until marking is on")
     end
-    local e = intrinsics.pointer(recorderOf(ctx))
-    guestsnapshotencode.configure(ctx, e, config)
-    intrinsics.store64(e, intrinsics.fieldOffset<snapshotscratch.Encoder>("recording"), 1ULL)
-    intrinsics.store64(
-        e,
-        intrinsics.fieldOffset<snapshotscratch.Encoder>("heap"),
-        @unsafe intrinsics.address(h as voidptr)
-    )
-    intrinsics.store64(e, intrinsics.fieldOffset<snapshotscratch.Encoder>("cursor"), 0ULL)
-    snapshotscratch.setRunLength(queueOf(e), 0ULL)
-    local body = guestsnapshotencode.bodyOf(e)
-    local _ = snapshotscratch.reserveBytes(body, HEADER_BYTES)
-    snapshotscratch.setRunLength(body, HEADER_BYTES)
+    local e = native.pointer(recorderOf(ctx))
+    encode.configure(ctx, e, config)
+    native.store64(e, native.fieldOffset<scratch.Encoder>("recording"), 1ULL)
+    native.store64(e, native.fieldOffset<scratch.Encoder>("heap"), @unsafe native.address(h as voidptr))
+    native.store64(e, native.fieldOffset<scratch.Encoder>("cursor"), 0ULL)
+    scratch.setRunLength(queueOf(e), 0ULL)
+    local body = encode.bodyOf(e)
+    local _ = scratch.reserveBytes(body, HEADER_BYTES)
+    scratch.setRunLength(body, HEADER_BYTES)
     local taken = take(h)
-    local known = intrinsics.load64(e, intrinsics.fieldOffset<snapshotscratch.Encoder>("known"))
+    local known = native.load64(e, native.fieldOffset<scratch.Encoder>("known"))
     local full = taken & 1ULL ~= 0ULL
         or known == 0ULL
         or known ~= epochOf(h)
-        or coretables.get(config & values.PAYLOAD, values.TAG_INTEGER | CONFIG_FULL) == values.TRUE
-    intrinsics.store64(e, intrinsics.fieldOffset<snapshotscratch.Encoder>("known"), 0ULL)
+        or tables.get(config & values.PAYLOAD, values.TAG_INTEGER | CONFIG_FULL) == values.TRUE
+    native.store64(e, native.fieldOffset<scratch.Encoder>("known"), 0ULL)
     if full then
         forget(e)
     else
@@ -239,24 +232,24 @@ local function begin(ctx: voidptr, root: uint64, config: uint64): uint64
             -- A card is marked for all its objects, and a new string often takes a
             -- freed one's place among many. One written already never changes.
             if id ~= 0ULL and guestvalues.objkind(value) ~= heap.KIND_STR then
-                queue(e, id - 1ULL, guestsnapshotencode.MARK_CHANGED)
+                queue(e, id - 1ULL, encode.MARK_CHANGED)
             end
             i = i + 2ULL
         end
     end
-    snapshotcards.forgetFreed(h, @unsafe(intrinsics.pointer(snapshotcards.freed(h)) as heap.Words*).count)
+    cards.forgetFreed(h, @unsafe(native.pointer(cards.freed(h)) as heap.Words*).count)
     -- Until the root is known the second word is how many of `takenOf`'s are objects.
-    local header = intrinsics.pointer(snapshotscratch.runBase(body))
-    intrinsics.store64(header, 0, intrinsics.chooseWord(full, FULL, 0ULL))
-    intrinsics.store64(header, 8, taken & ~1ULL)
-    guestsnapshotencode.setRoot(e, root)
+    local header = native.pointer(scratch.runBase(body))
+    native.store64(header, 0, native.chooseWord(full, FULL, 0ULL))
+    native.store64(header, 8, taken & ~1ULL)
+    encode.setRoot(e, root)
 
-    return intrinsics.chooseWord(full, values.TRUE, values.FALSE)
+    return native.chooseWord(full, values.TRUE, values.FALSE)
 end
 
 local function active(ctx: voidptr): uint64
     local e = recorderOf(ctx)
-    if intrinsics.load64(intrinsics.pointer(e), intrinsics.fieldOffset<snapshotscratch.Encoder>("active")) == 0ULL then
+    if native.load64(native.pointer(e), native.fieldOffset<scratch.Encoder>("active")) == 0ULL then
         error("snapshot: no recording is running")
     end
 
@@ -267,17 +260,17 @@ end
 -- capture wrote one of its length. Whether it did.
 local function patched(h: heap.Heap*, e: voidptr, id: uint64, value: uint64): boolean
     local object = value & values.PAYLOAD
-    local flags = snapshotscratch.wordAt(guestsnapshotencode.marksOf(e), id)
+    local flags = scratch.wordAt(encode.marksOf(e), id)
     if guestvalues.objkind(value) ~= heap.KIND_CORE_STORAGE
-        or flags & guestsnapshotencode.MARK_NEW ~= 0ULL
-        or corestorage.ownerof(object) ~= object
+        or flags & encode.MARK_NEW ~= 0ULL
+        or storage.ownerof(object) ~= object
     then
         return false
     end
-    local length = corestorage.bytelength(object)
+    local length = storage.bytelength(object)
     if length < storagepages.LARGE_BYTES
-        or flags >> guestsnapshotencode.LENGTH_SHIFT ~= length + 1ULL
-        or not corestorage.readable(object, 0ULL, length)
+        or flags >> encode.LENGTH_SHIFT ~= length + 1ULL
+        or not storage.readable(object, 0ULL, length)
     then
         return false
     end
@@ -285,16 +278,16 @@ local function patched(h: heap.Heap*, e: voidptr, id: uint64, value: uint64): bo
     @unsafe do
         local words = out.count
         -- The ranges follow the objects, a buffer's identity first in each.
-        local i = intrinsics.load64(intrinsics.pointer(snapshotscratch.runBase(guestsnapshotencode.bodyOf(e))), 8)
+        local i = native.load64(native.pointer(scratch.runBase(encode.bodyOf(e))), 8)
         while i + RANGE_WORDS <= words do
             if heap.wordAt(out, i) == object then
                 local at = heap.wordAt(out, i + 2ULL)
                 local bytes = heap.wordAt(out, i + 3ULL)
-                guestsnapshotencode.putWord(e, id)
-                guestsnapshotencode.putWord(e, FORM_PATCH)
-                guestsnapshotencode.putWord(e, BUFFER_LEAD + at)
-                guestsnapshotencode.putWord(e, bytes)
-                guestsnapshotencode.putBytes(e, corestorage.storagebase(object) + at, bytes)
+                encode.putWord(e, id)
+                encode.putWord(e, FORM_PATCH)
+                encode.putWord(e, BUFFER_LEAD + at)
+                encode.putWord(e, bytes)
+                encode.putBytes(e, storage.storagebase(object) + at, bytes)
             end
             i = i + RANGE_WORDS
         end
@@ -305,36 +298,36 @@ end
 
 -- Opens the entry of object `id`; answers where its length goes.
 local function open(e: voidptr, id: uint64, value: uint64): uint64
-    guestsnapshotencode.putWord(e, id)
-    if snapshotscratch.wordAt(guestsnapshotencode.marksOf(e), id) & guestsnapshotencode.MARK_NEW == 0ULL then
-        guestsnapshotencode.putWord(e, FORM_WRITTEN)
+    encode.putWord(e, id)
+    if scratch.wordAt(encode.marksOf(e), id) & encode.MARK_NEW == 0ULL then
+        encode.putWord(e, FORM_WRITTEN)
     else
-        guestsnapshotencode.putWord(e, FORM_NEW)
+        encode.putWord(e, FORM_NEW)
         local address = value & values.PAYLOAD
-        local serial = snapshotscratch.wordAt(serialsOf(e), id)
-        guestsnapshotencode.putWord(e, address)
-        guestsnapshotencode.putWord(e, address >> 32ULL)
-        guestsnapshotencode.putWord(e, serial)
-        guestsnapshotencode.putWord(e, serial >> 32ULL)
+        local serial = scratch.wordAt(serialsOf(e), id)
+        encode.putWord(e, address)
+        encode.putWord(e, address >> 32ULL)
+        encode.putWord(e, serial)
+        encode.putWord(e, serial >> 32ULL)
     end
 
-    return guestsnapshotencode.placeholder(e)
+    return encode.placeholder(e)
 end
 
 -- Object `id` is written: a TOUCH from here on has it written again.
 local function written(e: voidptr, id: uint64): nil
-    local marks = guestsnapshotencode.marksOf(e)
-    snapshotscratch.setWordAt(marks, id, snapshotscratch.wordAt(marks, id) & ~guestsnapshotencode.MARK_QUEUED)
+    local marks = encode.marksOf(e)
+    scratch.setWordAt(marks, id, scratch.wordAt(marks, id) & ~encode.MARK_QUEUED)
 end
 
 local function close(e: voidptr, id: uint64, value: uint64, lengthAt: uint64): nil
-    guestsnapshotencode.patch(e, lengthAt, snapshotscratch.runLength(guestsnapshotencode.bodyOf(e)) - lengthAt - 4ULL)
+    encode.patch(e, lengthAt, scratch.runLength(encode.bodyOf(e)) - lengthAt - 4ULL)
     written(e, id)
     if guestvalues.objkind(value) == heap.KIND_CORE_STORAGE then
-        local marks = guestsnapshotencode.marksOf(e)
-        local flags = snapshotscratch.wordAt(marks, id) & ((1ULL << guestsnapshotencode.LENGTH_SHIFT) - 1ULL)
-        local length = corestorage.bytelength(value & values.PAYLOAD) + 1ULL
-        snapshotscratch.setWordAt(marks, id, flags | (length << guestsnapshotencode.LENGTH_SHIFT))
+        local marks = encode.marksOf(e)
+        local flags = scratch.wordAt(marks, id) & ((1ULL << encode.LENGTH_SHIFT) - 1ULL)
+        local length = storage.bytelength(value & values.PAYLOAD) + 1ULL
+        scratch.setWordAt(marks, id, flags | (length << encode.LENGTH_SHIFT))
     end
 end
 
@@ -342,36 +335,36 @@ end
 -- guestsnapshotencode's `walk` does.
 local function walk(ctx: voidptr, e: voidptr): uint64
     local h = guestvalues.guestheap(ctx)
-    local body = guestsnapshotencode.bodyOf(e)
+    local body = encode.bodyOf(e)
     while true do
-        if guestsnapshotencode.failed(e) or snapshotscratch.runLength(body) > guestsnapshotencode.LIMIT then
-            guestsnapshotencode.fail(e)
+        if encode.failed(e) or scratch.runLength(body) > encode.LIMIT then
+            encode.fail(e)
             return values.FALSE
         end
-        local cursor = intrinsics.load64(e, intrinsics.fieldOffset<snapshotscratch.Encoder>("cursor"))
-        if cursor >= snapshotscratch.words(queueOf(e)) then
+        local cursor = native.load64(e, native.fieldOffset<scratch.Encoder>("cursor"))
+        if cursor >= scratch.words(queueOf(e)) then
             return values.TRUE
         end
-        local id = snapshotscratch.wordAt(queueOf(e), cursor)
-        local value = snapshotscratch.wordAt(guestsnapshotencode.objectsOf(e), id)
+        local id = scratch.wordAt(queueOf(e), cursor)
+        local value = scratch.wordAt(encode.objectsOf(e), id)
         if patched(h, e, id, value) then
             written(e, id)
         else
-            local start = snapshotscratch.runLength(body)
+            local start = scratch.runLength(body)
             local lengthAt = open(e, id, value)
-            local answer = guestsnapshotencode.writeNative(ctx, e, id, value)
-            if answer == guestsnapshotencode.ASK then
-                snapshotscratch.setRunLength(body, start)
-                local marks = guestsnapshotencode.marksOf(e)
-                snapshotscratch.setWordAt(marks, id, snapshotscratch.wordAt(marks, id) | guestsnapshotencode.MARK_ASKED)
+            local answer = encode.writeNative(ctx, e, id, value)
+            if answer == encode.ASK then
+                scratch.setRunLength(body, start)
+                local marks = encode.marksOf(e)
+                scratch.setWordAt(marks, id, scratch.wordAt(marks, id) | encode.MARK_ASKED)
                 return value
-            elseif answer == guestsnapshotencode.REFUSED then
-                guestsnapshotencode.fail(e)
+            elseif answer == encode.REFUSED then
+                encode.fail(e)
                 return values.FALSE
             end
             close(e, id, value, lengthAt)
         end
-        intrinsics.store64(e, intrinsics.fieldOffset<snapshotscratch.Encoder>("cursor"), cursor + 1ULL)
+        native.store64(e, native.fieldOffset<scratch.Encoder>("cursor"), cursor + 1ULL)
     end
 
     return values.FALSE
@@ -384,43 +377,40 @@ local function resume(ctx: voidptr, e: voidptr, answer: uint64): uint64
     elseif guestvalues.objkind(answer) ~= heap.KIND_TABLE then
         error("snapshot: a recording takes an answer")
     end
-    local cursor = intrinsics.load64(e, intrinsics.fieldOffset<snapshotscratch.Encoder>("cursor"))
-    if guestsnapshotencode.failed(e) or cursor >= snapshotscratch.words(queueOf(e)) then
+    local cursor = native.load64(e, native.fieldOffset<scratch.Encoder>("cursor"))
+    if encode.failed(e) or cursor >= scratch.words(queueOf(e)) then
         return values.FALSE
     end
-    local id = snapshotscratch.wordAt(queueOf(e), cursor)
-    local value = snapshotscratch.wordAt(guestsnapshotencode.objectsOf(e), id)
+    local id = scratch.wordAt(queueOf(e), cursor)
+    local value = scratch.wordAt(encode.objectsOf(e), id)
     local lengthAt = open(e, id, value)
-    if guestsnapshotencode.writeAnswer(ctx, e, id, answer) ~= guestsnapshotencode.WRITTEN then
-        guestsnapshotencode.fail(e)
+    if encode.writeAnswer(ctx, e, id, answer) ~= encode.WRITTEN then
+        encode.fail(e)
         return values.FALSE
     end
     close(e, id, value, lengthAt)
-    if coretables.get(answer & values.PAYLOAD, values.TAG_INTEGER | ANSWER_SETTLED) == values.TRUE then
-        local marks = guestsnapshotencode.marksOf(e)
-        snapshotscratch.setWordAt(marks, id, snapshotscratch.wordAt(marks, id) & ~guestsnapshotencode.MARK_ASKED)
+    if tables.get(answer & values.PAYLOAD, values.TAG_INTEGER | ANSWER_SETTLED) == values.TRUE then
+        local marks = encode.marksOf(e)
+        scratch.setWordAt(marks, id, scratch.wordAt(marks, id) & ~encode.MARK_ASKED)
     end
-    intrinsics.store64(e, intrinsics.fieldOffset<snapshotscratch.Encoder>("cursor"), cursor + 1ULL)
+    native.store64(e, native.fieldOffset<scratch.Encoder>("cursor"), cursor + 1ULL)
 
     return walk(ctx, e)
 end
 
 -- What this capture wrote, whose numbers the next goes on from.
 local function recorded(ctx: voidptr, e: voidptr): uint64
-    local body = guestsnapshotencode.bodyOf(e)
-    if guestsnapshotencode.failed(e)
-        or intrinsics.load64(
-            e,
-            intrinsics.fieldOffset<snapshotscratch.Encoder>("cursor")
-        ) < snapshotscratch.words(queueOf(e))
+    local body = encode.bodyOf(e)
+    if encode.failed(e)
+        or native.load64(e, native.fieldOffset<scratch.Encoder>("cursor")) < scratch.words(queueOf(e))
     then
         return values.FALSE
     end
-    local header = intrinsics.pointer(snapshotscratch.runBase(body))
-    local object = intrinsics.load64(e, intrinsics.fieldOffset<snapshotscratch.Encoder>("rootObject")) == 1ULL
-    intrinsics.store64(header, 0, intrinsics.load64(header, 0) | intrinsics.chooseWord(object, ROOT_OBJECT, 0ULL))
-    intrinsics.store64(header, 8, intrinsics.load64(e, intrinsics.fieldOffset<snapshotscratch.Encoder>("root")))
-    local made = guestscope.makeString(ctx, snapshotscratch.runBase(body), snapshotscratch.runLength(body))
+    local header = native.pointer(scratch.runBase(body))
+    local object = native.load64(e, native.fieldOffset<scratch.Encoder>("rootObject")) == 1ULL
+    native.store64(header, 0, native.load64(header, 0) | native.chooseWord(object, ROOT_OBJECT, 0ULL))
+    native.store64(header, 8, native.load64(e, native.fieldOffset<scratch.Encoder>("root")))
+    local made = scope.makeString(ctx, scratch.runBase(body), scratch.runLength(body))
     if made == 0ULL then
         error("not enough memory")
     end
@@ -428,7 +418,7 @@ local function recorded(ctx: voidptr, e: voidptr): uint64
     @unsafe do
         takenOf(h).count = 0ULL
     end
-    intrinsics.store64(e, intrinsics.fieldOffset<snapshotscratch.Encoder>("known"), epochOf(h))
+    native.store64(e, native.fieldOffset<scratch.Encoder>("known"), epochOf(h))
 
     return values.TAG_OBJ | made
 end
@@ -439,9 +429,9 @@ export function call(ctx: voidptr, operation: uint64, a: uint64, b: uint64): uin
     if op == RECORD then
         return begin(ctx, a, b)
     elseif op == END then
-        return guestsnapshotencode.rest(ctx, intrinsics.pointer(recorderOf(ctx)))
+        return encode.rest(ctx, native.pointer(recorderOf(ctx)))
     end
-    local e = intrinsics.pointer(active(ctx))
+    local e = native.pointer(active(ctx))
     if op == WALK then
         return resume(ctx, e, a)
     elseif op == RECORDED then
@@ -453,16 +443,14 @@ export function call(ctx: voidptr, operation: uint64, a: uint64, b: uint64): uin
         end
         if op == TOUCH then
             if id ~= 0ULL then
-                queue(e, id - 1ULL, guestsnapshotencode.MARK_CHANGED)
+                queue(e, id - 1ULL, encode.MARK_CHANGED)
             end
 
             return values.NIL
         end
-        local changed = id == 0ULL
-            or snapshotscratch.wordAt(guestsnapshotencode.marksOf(e), id - 1ULL)
-            & guestsnapshotencode.MARK_CHANGED ~= 0ULL
+        local changed = id == 0ULL or scratch.wordAt(encode.marksOf(e), id - 1ULL) & encode.MARK_CHANGED ~= 0ULL
 
-        return intrinsics.chooseWord(changed, values.TRUE, values.FALSE)
+        return native.chooseWord(changed, values.TRUE, values.FALSE)
     end
     error("snapshot: no such encoding operation")
 

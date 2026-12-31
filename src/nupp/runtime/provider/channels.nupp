@@ -1,8 +1,9 @@
 @!internal
-import nupp.runtime.provider.corechannels
 
-export const create = corechannels.create
-export const closeScope = corechannels.closeScope
-export const identify = corechannels.identify
-export const contains = corechannels.contains
-export const cleanup = corechannels.cleanup
+const provider = require("nupp.runtime.provider.corechannels")
+
+export const create = provider.create
+export const closeScope = provider.closeScope
+export const identify = provider.identify
+export const contains = provider.contains
+export const cleanup = provider.cleanup

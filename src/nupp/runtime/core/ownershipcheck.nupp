@@ -2,16 +2,17 @@
 The check of stores that could close a cycle of claims (nupp.runtime.vm.ownershipcheck),
 for native code: its start, its end, and what a store calls.
 ]]
-import nupp.runtime.vm.arena
-import nupp.runtime.vm.heap
-import nupp.runtime.vm.values
-import nupp.runtime.vm.ownerorder
-import nupp.runtime.vm.ownershipcheck
-import nupp.runtime.vm.claims
-import nupp.runtime.core.context
-import nupp.runtime.core.guestscope
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core
+
+const native = require("nupp.runtime.vm.intrinsics")
+const arena = require("nupp.runtime.vm.arena")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const ownerorder = require("nupp.runtime.vm.ownerorder")
+const ownershipcheck = require("nupp.runtime.vm.ownershipcheck")
+const claims = require("nupp.runtime.vm.claims")
+const context = require("nupp.runtime.core.context")
+const guestscope = require("nupp.runtime.core.guestscope")
+const nativeclaims = require("nupp.runtime.core.claims")
 
 const WORD_BYTES: uint64 = 8ULL
 
@@ -19,34 +20,34 @@ const WORD_BYTES: uint64 = 8ULL
 --- With `counting` it refuses nothing. Without this call no store is checked.
 export function start(ctx: voidptr, groups: uint64, counting: boolean): nil
     @unsafe do
-        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
-        local a = intrinsics.pointer(
-            intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("arena"))
+        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+        local a = native.pointer(
+            native.load64(services, native.fieldOffset<guestscope.Services>("arena"))
         ) as arena.Arena*
-        local bytes: uint64 = intrinsics.sizeOf<ownershipcheck.Checks>()
+        local bytes: uint64 = native.sizeOf<ownershipcheck.Checks>()
         local room = arena.alloc(a, bytes, WORD_BYTES)
         if room == nil then
             error("ownership check: no room")
         end
-        local base = intrinsics.address(room)
+        local base = native.address(room)
         local at: uint64 = 0ULL
         while at < bytes do
-            intrinsics.store64(intrinsics.pointer(base + at), 0, 0ULL)
+            native.store64(native.pointer(base + at), 0, 0ULL)
             at = at + WORD_BYTES
         end
-        local c = intrinsics.pointer(base) as ownershipcheck.Checks*
+        local c = native.pointer(base) as ownershipcheck.Checks*
         c.groups = groups
-        c.counting = intrinsics.asWord(counting)
-        (intrinsics.pointer(core.claims.queueOf(ctx)) as claims.Queue*).order = base
+        c.counting = native.asWord(counting)
+        (native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*).order = base
     end
 end
 
 --- Lets go of what `start` made, before `objects.stop`.
 export function stop(ctx: voidptr): nil
     @unsafe do
-        local q = intrinsics.pointer(core.claims.queueOf(ctx)) as claims.Queue*
+        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
         if q.order ~= 0ULL then
-            ownerorder.discard(intrinsics.pointer(q.order) as ownerorder.Order*)
+            ownerorder.discard(native.pointer(q.order) as ownerorder.Order*)
             q.order = 0ULL
         end
     end
@@ -56,12 +57,10 @@ end
 --- counts the refused ones in both modes.
 export function count(ctx: voidptr, outcome: uint64): uint64
     @unsafe do
-        local q = intrinsics.pointer(core.claims.queueOf(ctx)) as claims.Queue*
-        return intrinsics.load64(
-            intrinsics.pointer(
-                q.order + intrinsics.word(
-                    intrinsics.fieldOffset<ownershipcheck.Checks>("nothing")
-                ) + outcome * WORD_BYTES
+        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+        return native.load64(
+            native.pointer(
+                q.order + native.word(native.fieldOffset<ownershipcheck.Checks>("nothing")) + outcome * WORD_BYTES
             ),
             0
         )
@@ -75,8 +74,8 @@ end
 export function check(ctx: voidptr, holder: uint64, value: uint64): uint64
     @unsafe do
         return ownershipcheck.decide(
-            intrinsics.pointer(core.claims.heapOf(ctx)) as heap.Heap*,
-            intrinsics.pointer(core.claims.queueOf(ctx)) as claims.Queue*,
+            native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*,
+            native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*,
             holder,
             value
         )
@@ -89,17 +88,17 @@ export function checkAddress(ctx: voidptr, holder: uint64, object: uint64): uint
         return check(ctx, holder, values.NIL)
     end
 
-    return @unsafe check(ctx, holder, heap.objectValue(intrinsics.pointer(object) as heap.Header*))
+    return @unsafe check(ctx, holder, heap.objectValue(native.pointer(object) as heap.Header*))
 end
 
 --- Whether a store of the library was refused since this was last asked.
 export function refused(ctx: voidptr): boolean
     @unsafe do
-        local q = intrinsics.pointer(core.claims.queueOf(ctx)) as claims.Queue*
+        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
         if q.order == 0ULL then
             return false
         end
-        local c = intrinsics.pointer(q.order) as ownershipcheck.Checks*
+        local c = native.pointer(q.order) as ownershipcheck.Checks*
         local failed = c.failed ~= 0ULL
         c.failed = 0ULL
 

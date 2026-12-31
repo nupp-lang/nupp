@@ -5,7 +5,7 @@
 -- again. pagemappings, which keeps the ledger of what
 -- is mapped, is the only caller of the first two (nativeservice holds it
 -- to that).
-import nupp.runtime.vm.intrinsics
+const native = require("nupp.runtime.vm.intrinsics")
 
 cdef function nupp_core_page_size(): uint64
 cdef function nupp_core_map_pages(length: uint64): voidptr
@@ -40,7 +40,7 @@ export function mapPages(bytes: uint64): uint64
         return 0ULL
     end
 
-    return intrinsics.address(nupp_core_map_pages(size))
+    return native.address(nupp_core_map_pages(size))
 end
 
 -- Unmaps what mapPages mapped at `base` for `bytes`: 0, or the system's
@@ -48,7 +48,7 @@ end
 -- page boundary.
 export function unmapPages(base: voidptr, bytes: uint64): uint64
     local size = rounded(bytes)
-    local address = intrinsics.address(base)
+    local address = native.address(base)
     if size == 0ULL or address == 0ULL or (address & (pageSize() - 1ULL)) ~= 0ULL then
         return REFUSED
     end
@@ -59,7 +59,7 @@ end
 -- Whether the `bytes` at `base` are whole pages from a page boundary.
 local function wholePages(base: voidptr, bytes: uint64): boolean
     local page = pageSize()
-    local address = intrinsics.address(base)
+    local address = native.address(base)
 
     return bytes ~= 0ULL
         and page ~= 0ULL

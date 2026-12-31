@@ -14,15 +14,16 @@ its reply carry arrays and regions back (`nupp.runtime.provider.corechannels`).
 The endpoints the worker still holds close as it ends, before its parent
 learns it has.
 ]]
-import nupp.runtime.scheduler
-import nupp.runtime.workerlanes
-import nupp.runtime.provider.corechannels
 
-local request = workerlanes.requested()
+local lanes = require("nupp.runtime.workerlanes")
+local channels = require("nupp.runtime.provider.corechannels")
+local scheduler = require("nupp.runtime.scheduler")
+
+local request = lanes.requested()
 if request ~= nil and rawget(_G, "__nuppWorkerEntered") == nil then
     rawset(_G, "__nuppWorkerEntered", true)
     local reply: string
-    if workerlanes.isolated() then
+    if lanes.isolated() then
         local ok, result = pcall(function(): string
             -- Only an application using snapshots carries this provider.
             local name = "nupp.vm.snapshot"
@@ -30,11 +31,11 @@ if request ~= nil and rawget(_G, "__nuppWorkerEntered") == nil then
         end)
         reply = (ok and "\1" or "\0") .. tostring(result)
     else
-        scheduler.reportWorker(workerlanes.reportProgress)
-        reply = workerlanes.serve(request as string, corechannels.REQUEST, corechannels.MESSAGE)
-        workerlanes.flushProgress()
+        scheduler.reportWorker(lanes.reportProgress)
+        reply = lanes.serve(request as string, channels.REQUEST, channels.MESSAGE)
+        lanes.flushProgress()
         scheduler.reportWorker(nil)
     end
-    corechannels.closeinstance()
-    workerlanes.reply(reply)
+    channels.closeinstance()
+    lanes.reply(reply)
 end

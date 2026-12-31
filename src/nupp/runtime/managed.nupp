@@ -1,5 +1,6 @@
 @!internal
-import nupp.internal.metatable
+
+local metatable = require("nupp.internal.metatable")
 
 -- Reuse one ownership runtime across module initialization.
 export function install(__nupp: any, runtime: any): nil

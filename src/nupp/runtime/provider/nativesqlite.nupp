@@ -9,15 +9,15 @@ SQLite fails raises an `Error` carrying its extended code, SQLite's message,
 the SQL text and the offset SQLite reported in it. The first open refuses a
 library that is not the one the binding was written for, saying what differs.
 ]]
-import sqlite.internal.contracts
-import nupp.runtime.filetransfers
-import nupp.runtime.restorepolicies
-import nupp.runtime.core.sqlitecodec
 
+const contracts = require("sqlite.internal.contracts")
+const codec = require("nupp.runtime.core.sqlitecodec")
+const filetransfers = require("nupp.runtime.filetransfers")
 const digests = require("nupp.digest.digest")
+const restorepolicies = require("nupp.runtime.restorepolicies")
 
 -- A failure the codec answered for a statement, raised.
-local function statementFailure(borrows statement: sqlitecodec.Statement, status: int32, sql: string): never
+local function statementFailure(borrows statement: codec.Statement, status: int32, sql: string): never
     local code: integer = statement:errcode()
     if code == 0 then
         code = status
@@ -25,8 +25,8 @@ local function statementFailure(borrows statement: sqlitecodec.Statement, status
     error(contracts.failure(code, statement:errmsg(), sql, nil), 0)
 end
 
-local function checked(borrows statement: sqlitecodec.Statement, status: int32, sql: string): nil
-    if status ~= sqlitecodec.OK then
+local function checked(borrows statement: codec.Statement, status: int32, sql: string): nil
+    if status ~= codec.OK then
         statementFailure(statement, status, sql)
     end
 end
@@ -34,11 +34,11 @@ end
 local CLASSES: {
     [integer]: contracts.StorageClass
 } = {
-    [sqlitecodec.INTEGER as integer] = "integer",
-    [sqlitecodec.FLOAT as integer] = "float",
-    [sqlitecodec.TEXT as integer] = "text",
-    [sqlitecodec.BLOB as integer] = "blob",
-    [sqlitecodec.NULL as integer] = "null",
+    [codec.INTEGER as integer] = "integer",
+    [codec.FLOAT as integer] = "float",
+    [codec.TEXT as integer] = "text",
+    [codec.BLOB as integer] = "blob",
+    [codec.NULL as integer] = "null",
 }
 
 -- What a parameter is bound to. SQLite cannot say, and a restore binds it again.
@@ -48,7 +48,7 @@ local type Bound = {
 }
 
 local record Statement is contracts.Statement
-    @private handle: sqlitecodec.Statement
+    @private handle: codec.Statement
     @private sql: string
     @private database: any
     @private bound: {[integer]: Bound}
@@ -96,9 +96,9 @@ local record Statement is contracts.Statement
 
     function step(exclusive self): boolean
         local status = self.handle:step()
-        if status == sqlitecodec.ROW then
+        if status == codec.ROW then
             return true
-        elseif status == sqlitecodec.DONE then
+        elseif status == codec.DONE then
             return false
         end
         statementFailure(self.handle, status, self.sql)
@@ -129,13 +129,13 @@ local record Statement is contracts.Statement
 
     function column(self, index: integer): contracts.Column?
         local class = self.handle:columntype(index)
-        if class == sqlitecodec.INTEGER then
+        if class == codec.INTEGER then
             return self.handle:columninteger(index)
-        elseif class == sqlitecodec.FLOAT then
+        elseif class == codec.FLOAT then
             return self.handle:columnfloat(index)
-        elseif class == sqlitecodec.TEXT then
+        elseif class == codec.TEXT then
             return self.handle:columntext(index)
-        elseif class == sqlitecodec.BLOB then
+        elseif class == codec.BLOB then
             return self.handle:columnblob(index)
         end
 
@@ -144,7 +144,7 @@ local record Statement is contracts.Statement
 end
 
 local record Database is contracts.Database
-    @private handle: sqlitecodec.Database
+    @private handle: codec.Database
     @private path: string
     @private readonly: boolean
 
@@ -154,7 +154,7 @@ local record Database is contracts.Database
 
     function prepare(self, sql: string, offset: integer): (contracts.Statement?, integer)
         local status, made, consumed = self.handle:prepare(sql, offset)
-        if status ~= sqlitecodec.OK then
+        if status ~= codec.OK then
             if made ~= nil then
                 made:close()
             end
@@ -194,19 +194,19 @@ local record Database is contracts.Database
 end
 
 local function connect(path: string, readonly: boolean, create: boolean, busytimeout: integer): Database
-    local problem = sqlitecodec.problem()
+    local problem = codec.problem()
     if problem ~= nil then
         error("sqlite: the SQLite library cannot be used: " .. problem, 2)
     end
-    local flags = readonly and sqlitecodec.OPEN_READONLY or sqlitecodec.OPEN_READWRITE
+    local flags = readonly and codec.OPEN_READONLY or codec.OPEN_READWRITE
     if create and not readonly then
-        flags = flags | sqlitecodec.OPEN_CREATE
+        flags = flags | codec.OPEN_CREATE
     end
-    local status, made = sqlitecodec.open(path, flags)
+    local status, made = codec.open(path, flags)
     if made == nil then
-        error(contracts.failure(status, sqlitecodec.errstr(status), nil, nil), 0)
+        error(contracts.failure(status, codec.errstr(status), nil, nil), 0)
     end
-    if status ~= sqlitecodec.OK then
+    if status ~= codec.OK then
         local code, message = made:errcode(), made:errmsg()
         made:close()
         error(contracts.failure(code, message, nil, nil), 0)
@@ -216,11 +216,7 @@ local function connect(path: string, readonly: boolean, create: boolean, busytim
     return Database(handle = made, path = path, readonly = readonly)
 end
 
-local provider: contracts.Provider = {
-    open = connect,
-    version = sqlitecodec.version,
-    openhandles = sqlitecodec.openhandles,
-}
+local provider: contracts.Provider = {open = connect, version = codec.version, openhandles = codec.openhandles,}
 
 export const open = provider.open
 export const version = provider.version
@@ -330,15 +326,15 @@ export const databaseRestore = restorepolicies.policy<Database, DatabaseState>({
     end,
     prepare = function(state: DatabaseState, _: restorepolicies.Context): Database
         if state.closed then
-            return Database(handle = sqlitecodec.closeddatabase(), path = state.path, readonly = state.readonly)
+            return Database(handle = codec.closeddatabase(), path = state.path, readonly = state.readonly)
         end
         local made = connect(state.path, state.readonly, false, state.busytimeout)
         local contents, digest = state.contents, state.digest
         if contents ~= nil and #contents > 0 then
             local status = made.handle:deserialize(contents)
-            if status ~= sqlitecodec.OK then
+            if status ~= codec.OK then
                 made:close()
-                error(contracts.failure(status, sqlitecodec.errstr(status), nil, nil), 0)
+                error(contracts.failure(status, codec.errstr(status), nil, nil), 0)
             end
         elseif digest ~= nil and digestOf(serialized(made, state.path)) ~= digest then
             made:close()
@@ -377,7 +373,7 @@ export const statementRestore = restorepolicies.policy<Statement, StatementState
     prepare = function(state: StatementState, _: restorepolicies.Context): Statement
         if state.finalized then
             return Statement(
-                handle = sqlitecodec.finalizedstatement(),
+                handle = codec.finalizedstatement(),
                 sql = state.sql,
                 database = state.database,
                 bound = state.bound

@@ -1,9 +1,9 @@
 -- Nupp parses process options and borrows the resulting C strings only for
 -- spawn. The owned libuv loop collects the child's exit independently.
-import nupp.runtime.vm.heap
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.corestrings
-import nupp.runtime.core.hostc
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const strings = require("nupp.runtime.core.corestrings")
+const c = require("nupp.runtime.core.hostc")
 
 cdef function nupp_process_spawn(
     borrows path: voidptr,
@@ -75,10 +75,10 @@ local function descriptor(base: voidptr, text: uint64, length: uint64): int64
     local value: int64 = 0
     local index: uint64 = 0ULL
     while index < length do
-        local digit = intrinsics.load8(base, intrinsics.index(text + index))
+        local digit = native.load8(base, native.index(text + index))
         if digit < DIGIT_ZERO
             or digit > DIGIT_NINE
-            or value > (intrinsics.index(INT_LIMIT) - (digit - DIGIT_ZERO)) // DECIMAL
+            or value > (native.index(INT_LIMIT) - (digit - DIGIT_ZERO)) // DECIMAL
         then
             return -1
         end
@@ -93,7 +93,7 @@ end
 -- has none.
 local function ending(base: voidptr, at: uint64, count: uint64): uint64
     local finish = at
-    while finish < count and intrinsics.load8(base, intrinsics.index(finish)) ~= 0 do
+    while finish < count and native.load8(base, native.index(finish)) ~= 0 do
         finish = finish + 1ULL
     end
 
@@ -104,7 +104,7 @@ end
 local function nameLength(entry: voidptr): uint64
     local length: uint64 = 0ULL
     while true do
-        local byte = intrinsics.load8(entry, intrinsics.index(length))
+        local byte = native.load8(entry, native.index(length))
         if byte == 0 or byte == EQUALS then
             return length
         end
@@ -120,7 +120,7 @@ local function overridden(entry: voidptr, given: voidptr, count: uint64): boolea
         local length = nameLength(entry)
         local index: uint64 = 0ULL
         while index < count do
-            local other = intrinsics.loadPointer(given, intrinsics.index(index * WORD))
+            local other = native.loadPointer(given, native.index(index * WORD))
             if nupp_process_envsame(entry, length, other, nameLength(other)) ~= 0 then
                 return true
             end
@@ -135,9 +135,9 @@ end
 -- says: its identity and pid. The child leads a new process group and starts with
 -- SIGPIPE at its default and no signal blocked.
 export function spawn(h: heap.Heap*, spec: uint64, flags: uint64): int64
-    local state = corestrings.Builder(0ULL, 0ULL)
-    local base = intrinsics.pointer(corestrings.bytes(spec))
-    local count = corestrings.length(spec)
+    local state = strings.Builder(0ULL, 0ULL)
+    local base = native.pointer(strings.bytes(spec))
+    local count = strings.length(spec)
     local program: int64 = -1
     local directory: int64 = -1
     local arguments: uint64 = 0ULL
@@ -149,24 +149,24 @@ export function spawn(h: heap.Heap*, spec: uint64, flags: uint64): int64
     while at < count do
         local finish = ending(base, at, count)
         if finish == count then
-            return 0 - hostc.EINVAL
+            return 0 - c.EINVAL
         end
-        local tag = intrinsics.load8(base, intrinsics.index(at))
+        local tag = native.load8(base, native.index(at))
         if tag == PROGRAM then
-            program = intrinsics.index(at + 1ULL)
+            program = native.index(at + 1ULL)
         elseif tag == ARGUMENT then
             if arguments == 0ULL and program < 0 then
-                program = intrinsics.index(at + 1ULL)
+                program = native.index(at + 1ULL)
             end
             arguments = arguments + 1ULL
         elseif tag == ENVIRONMENT then
             environment = environment + 1ULL
         elseif tag == DIRECTORY then
-            directory = intrinsics.index(at + 1ULL)
+            directory = native.index(at + 1ULL)
         elseif tag >= FIRST_STREAM and tag <= LAST_STREAM then
             local fd = descriptor(base, at + 1ULL, finish - at - 1ULL)
             if fd < 0 then
-                return 0 - hostc.EINVAL
+                return 0 - c.EINVAL
             end
             if tag == FIRST_STREAM then
                 input = fd
@@ -176,93 +176,91 @@ export function spawn(h: heap.Heap*, spec: uint64, flags: uint64): int64
                 errors = fd
             end
         else
-            return 0 - hostc.EINVAL
+            return 0 - c.EINVAL
         end
         at = finish + 1ULL
     end
     if arguments == 0ULL then
-        return 0 - hostc.EINVAL
+        return 0 - c.EINVAL
     end
     @unsafe do
         local inheritedAddress: uint64 = 0ULL
         if (flags & ENVIRONMENT_OVERLAY) ~= 0ULL then
-            inheritedAddress = intrinsics.address(nupp_process_environ())
+            inheritedAddress = native.address(nupp_process_environ())
             if inheritedAddress == 0ULL then
                 return 0 - OUT_OF_MEMORY
             end
         end
-        const inherited = intrinsics.pointer(inheritedAddress)
+        const inherited = native.pointer(inheritedAddress)
         local inheritedCount: uint64 = 0ULL
         if inheritedAddress ~= 0ULL then
-            while intrinsics.address(
-                intrinsics.loadPointer(inherited, intrinsics.index(inheritedCount * WORD))
-            ) ~= 0ULL do
+            while native.address(native.loadPointer(inherited, native.index(inheritedCount * WORD))) ~= 0ULL do
                 inheritedCount = inheritedCount + 1ULL
             end
         end
         local givenAt = (arguments + 1ULL) * WORD
         local mergedAt = givenAt + (environment + 1ULL) * WORD
-        local lifetime = corestrings.open(h, state as corestrings.Builder*)
-        if corestrings.reserve(h, lifetime, mergedAt + (inheritedCount + environment + 1ULL) * WORD) ~= 0ULL then
+        local lifetime = strings.open(h, state as strings.Builder*)
+        if strings.reserve(h, lifetime, mergedAt + (inheritedCount + environment + 1ULL) * WORD) ~= 0ULL then
             free(inherited)
             error("not enough memory")
         end
-        local space = intrinsics.pointer(corestrings.descriptor(lifetime).base)
+        local space = native.pointer(strings.descriptor(lifetime).base)
         local argv = space
-        local given = intrinsics.offset(space, intrinsics.index(givenAt))
-        local merged = intrinsics.offset(space, intrinsics.index(mergedAt))
+        local given = native.offset(space, native.index(givenAt))
+        local merged = native.offset(space, native.index(mergedAt))
         local argument: uint64 = 0ULL
         local entry: uint64 = 0ULL
         at = 0ULL
         while at < count do
             local finish = ending(base, at, count)
-            local tag = intrinsics.load8(base, intrinsics.index(at))
-            local text = intrinsics.offset(base, intrinsics.index(at + 1ULL))
+            local tag = native.load8(base, native.index(at))
+            local text = native.offset(base, native.index(at + 1ULL))
             if tag == ARGUMENT then
-                intrinsics.storePointer(argv, intrinsics.index(argument * WORD), text)
+                native.storePointer(argv, native.index(argument * WORD), text)
                 argument = argument + 1ULL
             elseif tag == ENVIRONMENT then
-                intrinsics.storePointer(given, intrinsics.index(entry * WORD), text)
+                native.storePointer(given, native.index(entry * WORD), text)
                 entry = entry + 1ULL
             end
             at = finish + 1ULL
         end
-        intrinsics.store64(argv, intrinsics.index(argument * WORD), 0ULL)
-        intrinsics.store64(given, intrinsics.index(entry * WORD), 0ULL)
+        native.store64(argv, native.index(argument * WORD), 0ULL)
+        native.store64(given, native.index(entry * WORD), 0ULL)
         local kept: uint64 = 0ULL
         local index: uint64 = 0ULL
         while index < inheritedCount do
-            local inheritedEntry = intrinsics.loadPointer(inherited, intrinsics.index(index * WORD))
+            local inheritedEntry = native.loadPointer(inherited, native.index(index * WORD))
             if not overridden(inheritedEntry, given, environment) then
-                intrinsics.storePointer(merged, intrinsics.index(kept * WORD), inheritedEntry)
+                native.storePointer(merged, native.index(kept * WORD), inheritedEntry)
                 kept = kept + 1ULL
             end
             index = index + 1ULL
         end
         index = 0ULL
         while index <= environment do
-            intrinsics.store64(
+            native.store64(
                 merged,
-                intrinsics.index((kept + index) * WORD),
-                intrinsics.load64(given, intrinsics.index(index * WORD))
+                native.index((kept + index) * WORD),
+                native.load64(given, native.index(index * WORD))
             )
             index = index + 1ULL
         end
         local environ = 0ULL
         if (flags & ENVIRONMENT_OVERLAY) ~= 0ULL then
-            environ = intrinsics.address(merged)
+            environ = native.address(merged)
         elseif (flags & ENVIRONMENT_GIVEN) ~= 0ULL then
-            environ = intrinsics.address(given)
+            environ = native.address(given)
         end
-        local cwd = intrinsics.pointer(0ULL)
+        local cwd = native.pointer(0ULL)
         if directory >= 0 then
-            cwd = intrinsics.offset(base, directory)
+            cwd = native.offset(base, directory)
         end
 
         local child = nupp_process_spawn(
-            intrinsics.offset(base, program),
+            native.offset(base, program),
             argv,
-            intrinsics.pointer(environ),
+            native.pointer(environ),
             cwd,
             input,
             output,
@@ -317,15 +315,15 @@ end
 -- Sends `signal` to process `pid` alone: 0.
 export function signal(pid: uint64, number: uint64): int64
     if pid == 0ULL or pid > INT_LIMIT or number > INT_LIMIT then
-        return 0 - hostc.EINVAL
+        return 0 - c.EINVAL
     end
-    return nupp_process_signal(intrinsics.index(pid), intrinsics.index(number))
+    return nupp_process_signal(native.index(pid), native.index(number))
 end
 
 -- Ends the process with exit code `code`.
 export function finish(code: uint64): int64
     local status = nupp_uv_shutdown()
-    local result = intrinsics.index(code)
+    local result = native.index(code)
     if status < 0 and code == 0ULL then
         result = 1
     end
@@ -339,23 +337,23 @@ end
 -- is unset (a name holding a NUL names none). os.getenv's.
 export function environment(name: voidptr, nameBytes: uint64, out: voidptr, room: uint64): int64
     @unsafe do
-        if intrinsics.address(memchr(name, 0, nameBytes)) ~= 0ULL then
+        if native.address(memchr(name, 0, nameBytes)) ~= 0ULL then
             return 0 - UNSET
         end
         local key = calloc(nameBytes + 1ULL, 1ULL)
-        if intrinsics.address(key) == 0ULL then
+        if native.address(key) == 0ULL then
             return 0 - UNSET
         end
         local _ = memcpy(key, name, nameBytes)
-        local value = intrinsics.address(getenv(key))
+        local value = native.address(getenv(key))
         free(key)
         if value == 0ULL then
             return 0 - UNSET
         end
-        local length = strlen(intrinsics.pointer(value))
-        local _ = memcpy(out, intrinsics.pointer(value), hostc.fitted(length, room))
+        local length = strlen(native.pointer(value))
+        local _ = memcpy(out, native.pointer(value), c.fitted(length, room))
 
-        return intrinsics.index(length)
+        return native.index(length)
     end
 end
 
@@ -371,7 +369,7 @@ const WORD_BITS: int64 = 64
 -- is not one, or a short range, writes nothing: -INVALID_QUERY.
 export function systemquery(field: uint64, base: voidptr, room: uint64): int64
     @unsafe do
-        local empty = intrinsics.address(base) == 0ULL and room == 0ULL
+        local empty = native.address(base) == 0ULL and room == 0ULL
         if field == POINTER_BITS or field == PARALLELISM then
             if not empty then
                 return 0 - INVALID_QUERY
@@ -382,7 +380,7 @@ export function systemquery(field: uint64, base: voidptr, room: uint64): int64
             if online == 0ULL then
                 return 1
             end
-            return intrinsics.index(online)
+            return native.index(online)
         end
         if field > ENDIANNESS then
             return 0 - INVALID_QUERY
@@ -390,13 +388,13 @@ export function systemquery(field: uint64, base: voidptr, room: uint64): int64
         local text = nupp_process_systemname(field)
         local length = strlen(text)
         if empty then
-            return intrinsics.index(length)
+            return native.index(length)
         end
-        if intrinsics.address(base) == 0ULL or room < length then
+        if native.address(base) == 0ULL or room < length then
             return 0 - INVALID_QUERY
         end
         local _ = memcpy(base, text, length)
 
-        return intrinsics.index(length)
+        return native.index(length)
     end
 end

@@ -24,7 +24,7 @@ local function words(text: string, match: boolean?): {string}
                 #calls + 1
             ] = "matchWord(s, " .. tostring(at - 1) .. "ULL, 0x" .. hex .. "ULL, " .. tostring(#piece) .. "ULL)"
         else
-            calls[#calls + 1] = "corestrings.appendWord(h, b, 0x" .. hex .. "ULL, " .. tostring(#piece) .. "ULL)"
+            calls[#calls + 1] = "strings.appendWord(h, b, 0x" .. hex .. "ULL, " .. tostring(#piece) .. "ULL)"
         end
         at += WORD_BYTES
     end
@@ -54,9 +54,9 @@ export function source(): string
         "-- the one table of the core's library texts: edit that table, not this file.",
         "-- A leaf has no data, so each text is its bytes as little-endian words,",
         "-- eight to a word.",
-        "import nupp.runtime.vm.intrinsics",
-        "import nupp.runtime.vm.heap",
-        "import nupp.runtime.core.corestrings",
+        "const native = require(\"nupp.runtime.vm.intrinsics\")",
+        "const heap = require(\"nupp.runtime.vm.heap\")",
+        "const strings = require(\"nupp.runtime.core.corestrings\")",
         ""
     }
     local texts = coretexts.all()
@@ -65,7 +65,7 @@ export function source(): string
     end
     lines[#lines + 1] = ""
     lines[#lines + 1] = "-- Appends text `id` to `b`: nonzero when the builder refused it."
-    lines[#lines + 1] = "export function append(h: heap.Heap*, borrows b: corestrings.Builder*, id: uint64): uint64"
+    lines[#lines + 1] = "export function append(h: heap.Heap*, borrows b: strings.Builder*, id: uint64): uint64"
     for index, entry in ipairs(texts) do
         assert(not entry.text:find("[%c\"\\]"), "core text needs no escapes: " .. entry.name)
         -- Canonical ids avoid capturing every exported constant again when
@@ -90,15 +90,15 @@ export function source(): string
     lines[#lines + 1] = ""
     lines[#lines + 1] = "-- Matching an option must not allocate or advance the collector."
     lines[#lines + 1] = "local function matchWord(s: uint64, offset: uint64, word: uint64, count: uint64): boolean"
-    lines[#lines + 1] = "    local bytes = corestrings.bytes(s) + offset"
+    lines[#lines + 1] = "    local bytes = strings.bytes(s) + offset"
     lines[#lines + 1] = "    if count == 8ULL then"
-    lines[#lines + 1] = "        return intrinsics.load64(intrinsics.pointer(bytes), 0) == word"
+    lines[#lines + 1] = "        return native.load64(native.pointer(bytes), 0) == word"
     lines[#lines + 1] = "    end"
     lines[#lines + 1] = "    local at: uint64 = 0ULL"
     lines[#lines + 1] = "    while at < count do"
     lines[
         #lines + 1
-    ] = "        if intrinsics.word(intrinsics.load8(intrinsics.pointer(bytes), intrinsics.index(at))) ~= (word >> (at * 8ULL)) & 255ULL then"
+    ] = "        if native.word(native.load8(native.pointer(bytes), native.index(at))) ~= (word >> (at * 8ULL)) & 255ULL then"
     lines[#lines + 1] = "            return false"
     lines[#lines + 1] = "        end"
     lines[#lines + 1] = "        at = at + 1ULL"
@@ -111,7 +111,7 @@ export function source(): string
     lines[#lines + 1] = "export function matches(s: uint64, id: uint64): boolean"
     for index, entry in ipairs(texts) do
         lines[#lines + 1] = (index == 1 and "    if" or "    elseif") .. " id == " .. tostring(entry.id) .. "ULL then"
-        local calls = {"corestrings.length(s) == " .. tostring(#entry.text) .. "ULL"}
+        local calls = {"strings.length(s) == " .. tostring(#entry.text) .. "ULL"}
         for _, call in ipairs(words(entry.text, true)) do
             calls[#calls + 1] = call
         end

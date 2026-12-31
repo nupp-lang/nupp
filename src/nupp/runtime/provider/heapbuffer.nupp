@@ -1,113 +1,114 @@
 @!internal
-import nupp.runtime.buffercalls
-import nupp.io.internal.portablebuffer
-import bytes.internal.allocatorcontract
 
-export function create(bytes: string, advertisedCapacity: integer, allocator: allocatorcontract.Allocator?): any
+local calls = require("nupp.runtime.buffercalls")
+local portable = require("nupp.io.internal.portablebuffer")
+local contract = require("bytes.internal.allocatorcontract")
+
+export function create(bytes: string, advertisedCapacity: integer, allocator: contract.Allocator?): any
     if allocator ~= nil then
-        return portablebuffer.create(bytes, advertisedCapacity, allocator)
+        return portable.create(bytes, advertisedCapacity, allocator)
     end
-    return buffercalls.create(bytes, advertisedCapacity)
+    return calls.create(bytes, advertisedCapacity)
 end
 
 -- The cast keeps the nominal test dynamic when a bootstrap compiler sees a borrowed
 -- any.
 export function length(borrows state: any): integer
-    if (state as any) is portablebuffer.State then
-        return portablebuffer.length(state)
+    if (state as any) is portable.State then
+        return portable.length(state)
     end
-    return buffercalls.length(state)
+    return calls.length(state)
 end
 
 export function capacity(borrows state: any): integer
-    if (state as any) is portablebuffer.State then
-        return portablebuffer.capacity(state)
+    if (state as any) is portable.State then
+        return portable.capacity(state)
     end
-    return buffercalls.capacity(state)
+    return calls.capacity(state)
 end
 
 export function read(borrows state: any): integer
-    if (state as any) is portablebuffer.State then
-        return portablebuffer.read(state)
+    if (state as any) is portable.State then
+        return portable.read(state)
     end
-    return buffercalls.read(state)
+    return calls.read(state)
 end
 
 export function closed(borrows state: any): boolean
-    if (state as any) is portablebuffer.State then
-        return portablebuffer.closed(state)
+    if (state as any) is portable.State then
+        return portable.closed(state)
     end
-    return buffercalls.closed(state)
+    return calls.closed(state)
 end
 
 export function data(borrows state: any): uint8[?] borrows (state)
-    if (state as any) is portablebuffer.State then
-        return portablebuffer.data(state)
+    if (state as any) is portable.State then
+        return portable.data(state)
     end
-    return buffercalls.data(state)
+    return calls.data(state)
 end
 
 export function setread(borrows state: any, position: integer): nil
-    if (state as any) is portablebuffer.State then
-        return portablebuffer.setread(state, position)
+    if (state as any) is portable.State then
+        return portable.setread(state, position)
     end
-    return buffercalls.setread(state, position)
+    return calls.setread(state, position)
 end
 
 export function reserve(borrows state: any, minimum: integer): nil
-    if (state as any) is portablebuffer.State then
-        return portablebuffer.reserve(state, minimum)
+    if (state as any) is portable.State then
+        return portable.reserve(state, minimum)
     end
-    return buffercalls.reserve(state, minimum)
+    return calls.reserve(state, minimum)
 end
 
 export function reset(borrows state: any): nil
-    if (state as any) is portablebuffer.State then
-        return portablebuffer.reset(state)
+    if (state as any) is portable.State then
+        return portable.reset(state)
     end
-    return buffercalls.reset(state)
+    return calls.reset(state)
 end
 
 export function resize(borrows state: any, wanted: integer): nil
-    if (state as any) is portablebuffer.State then
-        return portablebuffer.resize(state, wanted)
+    if (state as any) is portable.State then
+        return portable.resize(state, wanted)
     end
-    return buffercalls.resize(state, wanted)
+    return calls.resize(state, wanted)
 end
 
 export function text(borrows state: any, offset: integer, count: integer): string
-    if (state as any) is portablebuffer.State then
-        return portablebuffer.text(state, offset, count)
+    if (state as any) is portable.State then
+        return portable.text(state, offset, count)
     end
-    return buffercalls.text(state, offset, count)
+    return calls.text(state, offset, count)
 end
 
 export function close(borrows state: any): nil
-    if (state as any) is portablebuffer.State then
-        return portablebuffer.close(state)
+    if (state as any) is portable.State then
+        return portable.close(state)
     end
-    return buffercalls.close(state)
+    return calls.close(state)
 end
 
 export function preparewrite(borrows state: any, offset: integer, count: integer): (uint8[?] borrows (state), integer)
-    if (state as any) is portablebuffer.State then
-        return portablebuffer.preparewrite(state, offset, count)
+    if (state as any) is portable.State then
+        return portable.preparewrite(state, offset, count)
     end
-    return buffercalls.preparewrite(state, offset, count)
+    return calls.preparewrite(state, offset, count)
 end
 
 export function admitwrite(borrows state: any, token: integer, borrows prepared: uint8[?]): nil
-    if (state as any) is portablebuffer.State then
-        return portablebuffer.admitwrite(state, token, prepared)
+    if (state as any) is portable.State then
+        return portable.admitwrite(state, token, prepared)
     end
-    return buffercalls.admitwrite(state, token, prepared)
+    return calls.admitwrite(state, token, prepared)
 end
 
 export function dropwrite(borrows state: any, token: integer): nil
-    if (state as any) is portablebuffer.State then
-        return portablebuffer.dropwrite(state, token)
+    if (state as any) is portable.State then
+        return portable.dropwrite(state, token)
     end
-    return buffercalls.dropwrite(state, token)
+    return calls.dropwrite(state, token)
 end
 
 -- The core call derives the range from its prepared capability. The extra
@@ -119,13 +120,13 @@ export function commitwrite(
     offset: integer,
     used: integer
 ): nil
-    if (state as any) is portablebuffer.State then
-        return portablebuffer.commitwrite(state, token, prepared, offset, used)
+    if (state as any) is portable.State then
+        return portable.commitwrite(state, token, prepared, offset, used)
     end
-    if offset ~= buffercalls.viewoffset(prepared) then
+    if offset ~= calls.viewoffset(prepared) then
         error("nupp: bytes.Buffer write capability offset differs", 2)
     end
-    buffercalls.commitwrite(state, token, prepared, used)
+    calls.commitwrite(state, token, prepared, used)
 end
 
 export function bindput(state: any): any

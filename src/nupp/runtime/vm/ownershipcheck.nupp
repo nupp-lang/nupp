@@ -29,14 +29,15 @@ it. Neither does one through an object that lasts.
 Types that can lead to each other are of one group. A table, and every other object without
 a layout, is of group `DYNAMIC`, as it can hold anything.
 ]]
-import nupp.runtime.vm.heap
-import nupp.runtime.vm.values
-import nupp.runtime.vm.childwalk
-import nupp.runtime.vm.nativeobjects
-import nupp.runtime.vm.ownerorder
-import nupp.runtime.vm.claims
-import nupp.runtime.vm.weaklinks
-import nupp.runtime.vm.intrinsics
+
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const childwalk = require("nupp.runtime.vm.childwalk")
+const nativeobjects = require("nupp.runtime.vm.nativeobjects")
+const ownerorder = require("nupp.runtime.vm.ownerorder")
+const claims = require("nupp.runtime.vm.claims")
+const weaklinks = require("nupp.runtime.vm.weaklinks")
 
 --- What `decide` answers, by the step that settled it. After `SAME_OWNER` the store
 --- takes no claim, so the one the value came with ends, and what the place held before
@@ -95,9 +96,9 @@ end
 
 local function counted(c: Checks*, outcome: uint64): uint64
     @unsafe do
-        local at = intrinsics.offset(c as voidptr, intrinsics.fieldOffset<Checks>("nothing"))
-        local word = intrinsics.address(at) + outcome * WORD_BYTES
-        intrinsics.store64(intrinsics.pointer(word), 0, intrinsics.load64(intrinsics.pointer(word), 0) + 1ULL)
+        local at = native.offset(c as voidptr, native.fieldOffset<Checks>("nothing"))
+        local word = native.address(at) + outcome * WORD_BYTES
+        native.store64(native.pointer(word), 0, native.load64(native.pointer(word), 0) + 1ULL)
         if outcome == REFUSED and c.counting ~= 0ULL then
             return COUNTED
         end
@@ -113,11 +114,11 @@ local function groupOf(c: Checks*, o: heap.Header*): uint64
             return DYNAMIC
         end
         local number = o.aux as uint64
-        if number > intrinsics.load64(intrinsics.pointer(c.groups), 0) then
+        if number > native.load64(native.pointer(c.groups), 0) then
             error("ownership check: a type without a group")
         end
 
-        return intrinsics.load64(intrinsics.pointer(c.groups + number * WORD_BYTES), 0)
+        return native.load64(native.pointer(c.groups + number * WORD_BYTES), 0)
     end
 end
 
@@ -141,7 +142,7 @@ local function small(q: claims.Queue*, o: heap.Header*): boolean
     @unsafe do
         local kind = o.kind as uint64
         if kind == heap.KIND_TABLE then
-            local t = intrinsics.pointer(intrinsics.address(o as voidptr) + heap.HEADER_BYTES) as heap.TableBody*
+            local t = native.pointer(native.address(o as voidptr) + heap.HEADER_BYTES) as heap.TableBody*
             return (o.aux as uint64) & 3ULL == 0ULL and t.hashLen <= FEW and o.auxLen <= FEW
         elseif kind ~= heap.KIND_NATIVE or o.aux as uint64 == nativeobjects.REGION then
             return false
@@ -166,7 +167,7 @@ local function nextHeld(q: claims.Queue*, o: heap.Header*, cursor: childwalk.Cur
                 return 0ULL
             end
             local form = field & nativeobjects.FORM_MASK
-            held = intrinsics.load64(intrinsics.pointer(field & ~nativeobjects.FORM_MASK), 0)
+            held = native.load64(native.pointer(field & ~nativeobjects.FORM_MASK), 0)
             if form == nativeobjects.REFERENCE and held ~= 0ULL then
                 return held
             elseif form ~= nativeobjects.VALUE then
@@ -192,12 +193,12 @@ local function orderedBelow(c: Checks*, value: heap.Header*, held: uint64): uint
         return 0ULL
     end
     @unsafe do
-        local o = intrinsics.pointer(held) as heap.Header*
+        local o = native.pointer(held) as heap.Header*
         local owner = nativeobjects.counted(o)
         if leaf(c, o) or lasts(owner) or groupOf(c, o) ~= groupOf(c, value) or owner == value then
             return 0ULL
         end
-        local address = intrinsics.address(owner as voidptr)
+        local address = native.address(owner as voidptr)
         if not ownerorder.known(address) then
             return 0ULL
         end
@@ -213,8 +214,8 @@ local function lower(q: claims.Queue*, value: heap.Header*, high: uint64, cursor
         return
     end
     @unsafe do
-        local c = intrinsics.pointer(q.order) as Checks*
-        local order = intrinsics.pointer(q.order) as ownerorder.Order*
+        local c = native.pointer(q.order) as Checks*
+        local order = native.pointer(q.order) as ownerorder.Order*
         local least = ownerorder.LOWEST
         cursor.phase = 0ULL
         cursor.index = 0ULL
@@ -243,7 +244,7 @@ local function lower(q: claims.Queue*, value: heap.Header*, high: uint64, cursor
             end
             held = nextHeld(q, value, cursor)
         end
-        ownerorder.rebase(order, intrinsics.address(value as voidptr), low)
+        ownerorder.rebase(order, native.address(value as voidptr), low)
     end
 end
 
@@ -254,17 +255,17 @@ local function lowerHeld(q: claims.Queue*, value: heap.Header*, high: uint64): n
         return
     end
     @unsafe do
-        local c = intrinsics.pointer(q.order) as Checks*
-        local order = intrinsics.pointer(q.order) as ownerorder.Order*
-        local outer = intrinsics.offset(c as voidptr, intrinsics.fieldOffset<Checks>("outer")) as childwalk.Cursor*
-        local inner = intrinsics.offset(c as voidptr, intrinsics.fieldOffset<Checks>("inner")) as childwalk.Cursor*
+        local c = native.pointer(q.order) as Checks*
+        local order = native.pointer(q.order) as ownerorder.Order*
+        local outer = native.offset(c as voidptr, native.fieldOffset<Checks>("outer")) as childwalk.Cursor*
+        local inner = native.offset(c as voidptr, native.fieldOffset<Checks>("inner")) as childwalk.Cursor*
         outer.phase = 0ULL
         outer.index = 0ULL
         local held = nextHeld(q, value, outer)
         while held ~= 0ULL do
             local owner = orderedBelow(c, value, held)
             if owner ~= 0ULL and ownerorder.lowOf(order, owner) + 1ULL >= high then
-                lower(q, intrinsics.pointer(owner) as heap.Header*, high - 1ULL, inner)
+                lower(q, native.pointer(owner) as heap.Header*, high - 1ULL, inner)
             end
             held = nextHeld(q, value, outer)
         end
@@ -274,8 +275,8 @@ end
 -- Puts `value` below `holder` in the order, and answers whether it is there.
 local function arrange(h: heap.Heap*, q: claims.Queue*, holder: uint64, value: heap.Header*): boolean
     @unsafe do
-        local order = intrinsics.pointer(q.order) as ownerorder.Order*
-        local below = intrinsics.address(value as voidptr)
+        local order = native.pointer(q.order) as ownerorder.Order*
+        local below = native.address(value as voidptr)
         ownerorder.enter(h, order, holder)
         ownerorder.enter(h, order, below)
         if value.epoch as uint64 == 1ULL then
@@ -284,9 +285,9 @@ local function arrange(h: heap.Heap*, q: claims.Queue*, holder: uint64, value: h
         end
         if ownerorder.tight(order, holder, below) then
             ownerorder.lift(order, holder, below)
-            local inner = intrinsics.offset(
-                intrinsics.pointer(q.order),
-                intrinsics.fieldOffset<Checks>("inner")
+            local inner = native.offset(
+                native.pointer(q.order),
+                native.fieldOffset<Checks>("inner")
             ) as childwalk.Cursor*
             if ownerorder.tight(order, holder, below) then
                 lower(q, value, ownerorder.highOf(order, holder), inner)
@@ -310,12 +311,12 @@ export function decide(h: heap.Heap*, q: claims.Queue*, holder: uint64, value: u
         if q.order == 0ULL then
             return NOTHING
         end
-        local c = intrinsics.pointer(q.order) as Checks*
+        local c = native.pointer(q.order) as Checks*
         if not heap.isObject(value) then
             return counted(c, NOTHING)
         end
         local below = heap.objectHeader(value)
-        local above = intrinsics.pointer(holder) as heap.Header*
+        local above = native.pointer(holder) as heap.Header*
         local owner = nativeobjects.counted(below)
         local top = nativeobjects.counted(above)
         if owner == top then
@@ -326,10 +327,10 @@ export function decide(h: heap.Heap*, q: claims.Queue*, holder: uint64, value: u
             return counted(c, OTHER_GROUP)
         end
         local outcome = ORDERED
-        if not ownerorder.known(intrinsics.address(owner as voidptr)) then
+        if not ownerorder.known(native.address(owner as voidptr)) then
             outcome = NEW
         end
-        if not arrange(h, q, intrinsics.address(top as voidptr), owner) then
+        if not arrange(h, q, native.address(top as voidptr), owner) then
             outcome = REFUSED
         end
 
@@ -349,7 +350,7 @@ export function entry(h: heap.Heap*, q: claims.Queue*, table: uint64, mode: uint
             allowed = decide(h, q, table, value) ~= REFUSED
         end
         if not allowed then
-            (intrinsics.pointer(q.order) as Checks*).failed = 1ULL
+            (native.pointer(q.order) as Checks*).failed = 1ULL
         end
 
         return allowed

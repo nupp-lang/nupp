@@ -15,10 +15,11 @@ moves every marked table to the pending list, dead or not, as Lua's
 A minor collection treats an old table as alive (Decision 20), so only young
 ones are separated there; a full collection separates every dead one.
 ]]
-import nupp.runtime.vm.heap
-import nupp.runtime.vm.values
-import nupp.runtime.vm.marking
-import nupp.runtime.vm.intrinsics
+
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const marking = require("nupp.runtime.vm.marking")
 
 local function auxof(o: heap.Header*): uint64
     @unsafe do
@@ -32,7 +33,7 @@ end
 
 local function headerof(address: uint64): heap.Header*
     @unsafe do
-        return intrinsics.pointer(address) as heap.Header*
+        return native.pointer(address) as heap.Header*
     end
 end
 
@@ -48,7 +49,7 @@ export function mark(h: heap.Heap*, o: heap.Header*): nil
         return
     end
     setaux(o, auxof(o) | heap.TABLE_FINALIZE)
-    @unsafe heap.wordsPush(h.tofinalize, intrinsics.address(o as voidptr))
+    @unsafe heap.wordsPush(h.tofinalize, native.address(o as voidptr))
 end
 
 --- Whether marking left `o` dead: white, and in a minor collection young.

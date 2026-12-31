@@ -7,8 +7,8 @@ A map gives `nil` for a key it doesn't hold, and refuses `nil` and NaN as keys. 
 builds one where a `Map` or a `HashMap` is expected
 (nupp.compiler.check.protocolrewrite).
 ]]
-import nupp.runtime.hashentries
-import nupp.runtime.hashentries.{Slots}
+
+local {type Slots, clear, empty, following, place, put, take} = require("nupp.runtime.hashentries")
 
 --- What decides the order a collection's keys come in.
 export type Order = "insertion" | "sorted"
@@ -37,7 +37,7 @@ export record Entries<K, V> is Steps<K, V>
 
     function __next(self): (K?, V)
         local slots = self.slots
-        local at = hashentries.following(slots, self.at, self.used)
+        local at = following(slots, self.at, self.used)
         if at ~= nil then
             self.at = at
 
@@ -79,12 +79,12 @@ export record HashMap<K, V> is Map<K, V>, Ordered
 
     --- An empty map.
     function __literal(count: integer): HashMap<K, V>
-        return HashMap<K, V>(slots = hashentries.empty())
+        return HashMap<K, V>(slots = empty())
     end
 
     function __index(self, key: K): V?
         local slots = self.slots
-        local at = hashentries.place(slots, key)
+        local at = place(slots, key)
         if at == nil then
             return nil
         end
@@ -93,7 +93,7 @@ export record HashMap<K, V> is Map<K, V>, Ordered
     end
 
     function __newindex(self, key: K, value: V): nil
-        hashentries.put(self.slots, key, value, "a map key")
+        put(self.slots, key, value, "a map key")
     end
 
     function __len(self): integer
@@ -105,7 +105,7 @@ export record HashMap<K, V> is Map<K, V>, Ordered
     end
 
     function contains(self, key: K): boolean
-        return hashentries.place(self.slots, key) ~= nil
+        return place(self.slots, key) ~= nil
     end
 
     --- Always `"insertion"`.
@@ -114,20 +114,20 @@ export record HashMap<K, V> is Map<K, V>, Ordered
     end
 
     function remove(self, key: K): V?
-        return hashentries.take(self.slots, key) as V?
+        return take(self.slots, key) as V?
     end
 
     function clear(self): nil
-        hashentries.clear(self.slots)
+        clear(self.slots)
     end
 end
 
 --- The map of `count` keys and their values, side by side in two lists, which gives a
 --- key listed twice its later value: what the compiler writes for a long literal.
 export function of(keys: {any}, values: {any}, count: integer): any
-    local slots = hashentries.empty()
+    local slots = empty()
     for at = 1, count do
-        hashentries.put(slots, keys[at], values[at], "a map key")
+        put(slots, keys[at], values[at], "a map key")
     end
 
     return HashMap<any, any>(slots = slots)

@@ -18,25 +18,26 @@ sends the stores of raw words to a handler that marks the object first. Every ot
 store marks through the barrier. `remark` changes the table when a program turns
 marking on or off.
 ]]
-import nupp.runtime.vm.heap
-import nupp.runtime.vm.os
-import nupp.runtime.vm.values
-import nupp.runtime.core.context
-import nupp.runtime.core.frames
-import nupp.runtime.core.guestops
-import nupp.runtime.core.guestscope
-import nupp.runtime.core.guestvalues
-import nupp.runtime.core.threads
-import nupp.runtime.core.typedstorage
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.frameaccess
-import nupp.runtime.core.guestcatalog
-import nupp.runtime.core.chunkopcodes
-import nupp.runtime.core.compiledcode
-import nupp.runtime.vm.snapshotcards
-import nupp.runtime.core.coreintegers
-import nupp.runtime.core.librarylayouts
-import nupp.runtime.core.guestreload
+
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const os = require("nupp.runtime.vm.os")
+const values = require("nupp.runtime.vm.values")
+const context = require("nupp.runtime.core.context")
+const access = require("nupp.runtime.core.frameaccess")
+const catalog = require("nupp.runtime.core.guestcatalog")
+const opcodes = require("nupp.runtime.core.chunkopcodes")
+const compiled = require("nupp.runtime.core.compiledcode")
+const cards = require("nupp.runtime.vm.snapshotcards")
+const frames = require("nupp.runtime.core.frames")
+const guestops = require("nupp.runtime.core.guestops")
+const guestscope = require("nupp.runtime.core.guestscope")
+const guestvalues = require("nupp.runtime.core.guestvalues")
+const ints = require("nupp.runtime.core.coreintegers")
+const layouts = require("nupp.runtime.core.librarylayouts")
+const reload = require("nupp.runtime.core.guestreload")
+const threads = require("nupp.runtime.core.threads")
+const typedstorage = require("nupp.runtime.core.typedstorage")
 
 --- What `stop` answers: go on interpreting, the frame of a call is active, or the
 --- entry failed.
@@ -57,12 +58,12 @@ const STORED: int64 = 1
 const BREAKPOINTS: uint64 = 8192ULL
 
 local function field(services: voidptr, name: int64): uint64
-    return intrinsics.load64(services, name)
+    return native.load64(services, name)
 end
 
 -- How many functions the table of code has.
 local function functionCount(services: voidptr): uint64
-    return field(services, intrinsics.fieldOffset<guestscope.Services>("codetablebytes")) // WORD_BYTES
+    return field(services, native.fieldOffset<guestscope.Services>("codetablebytes")) // WORD_BYTES
 end
 
 --- The address of the code of function `id`, or 0 when it has none.
@@ -71,18 +72,18 @@ export function codeOf(services: voidptr, id: uint64): uint64
         return 0ULL
     end
 
-    return intrinsics.load64(
-        intrinsics.loadPointer(services, intrinsics.fieldOffset<guestscope.Services>("codetable")),
-        intrinsics.index(id * WORD_BYTES)
+    return native.load64(
+        native.loadPointer(services, native.fieldOffset<guestscope.Services>("codetable")),
+        native.index(id * WORD_BYTES)
     )
 end
 
 -- Has function `id` interpreted from now on.
 local function drop(services: voidptr, id: uint64): nil
     if id < functionCount(services) then
-        intrinsics.store64(
-            intrinsics.loadPointer(services, intrinsics.fieldOffset<guestscope.Services>("codetable")),
-            intrinsics.index(id * WORD_BYTES),
+        native.store64(
+            native.loadPointer(services, native.fieldOffset<guestscope.Services>("codetable")),
+            native.index(id * WORD_BYTES),
             0ULL
         )
     end
@@ -90,39 +91,39 @@ end
 
 -- How many functions have code.
 local function carried(ctx: voidptr): uint64
-    local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+    local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
     local found: uint64 = 0ULL
     local id: uint64 = 0ULL
     while id < functionCount(services) do
-        found = found + intrinsics.chooseWord(codeOf(services, id) ~= 0ULL, 1ULL, 0ULL)
+        found = found + native.chooseWord(codeOf(services, id) ~= 0ULL, 1ULL, 0ULL)
         id = id + 1ULL
     end
 
-    return coreintegers.make(guestvalues.guestheap(ctx), found)
+    return ints.make(guestvalues.guestheap(ctx), found)
 end
 
 -- The address of the last slot of `frame`'s value window.
 local function staged(frame: voidptr): voidptr
-    local slot = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("valueCount")) - 1ULL
+    local slot = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount")) - 1ULL
 
-    return intrinsics.offset(
-        intrinsics.loadPointer(frame, intrinsics.fieldOffset<frames.Frame>("values")),
-        intrinsics.index(slot * WORD_BYTES)
+    return native.offset(
+        native.loadPointer(frame, native.fieldOffset<frames.Frame>("values")),
+        native.index(slot * WORD_BYTES)
     )
 end
 
 -- Ends the call `start` made from `frame`.
 local function complete(services: voidptr, frame: voidptr): nil
-    intrinsics.store64(staged(frame), 0, field(services, intrinsics.fieldOffset<guestscope.Services>("stopsaved")))
-    intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("stopsaved"), values.NIL)
-    intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("stopframe"), 0ULL)
-    intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("stoppc"), 0ULL)
+    native.store64(staged(frame), 0, field(services, native.fieldOffset<guestscope.Services>("stopsaved")))
+    native.store64(services, native.fieldOffset<guestscope.Services>("stopsaved"), values.NIL)
+    native.store64(services, native.fieldOffset<guestscope.Services>("stopframe"), 0ULL)
+    native.store64(services, native.fieldOffset<guestscope.Services>("stoppc"), 0ULL)
 end
 
 -- The number `value` is, 0 for one that is none.
 local function number(value: uint64): uint64
-    if coreintegers.isInteger(value) then
-        return coreintegers.bitsOf(value)
+    if ints.isInteger(value) then
+        return ints.bitsOf(value)
     end
 
     return 0ULL
@@ -131,30 +132,30 @@ end
 -- Calls `callee` from the instruction at `pc` of `frame`, which runs again
 -- when it returns: INTERPRET when the frame has no slot to call it from.
 local function start(ctx: voidptr, services: voidptr, frame: voidptr, pc: voidptr, callee: uint64): uint64
-    local base = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("valueCount"))
+    local base = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
     if callee == 0ULL or base == 0ULL then
         return INTERPRET
     end
     base = base - 1ULL
     local slot = staged(frame)
-    local saved = intrinsics.load64(slot, 0)
-    intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("stopsaved"), saved)
-    intrinsics.store64(slot, 0, callee)
+    local saved = native.load64(slot, 0)
+    native.store64(services, native.fieldOffset<guestscope.Services>("stopsaved"), saved)
+    native.store64(slot, 0, callee)
     local child = guestops.metaPrepare(ctx, frame, pc, base, 0ULL, base)
     if child == 0ULL then
-        intrinsics.store64(slot, 0, saved)
+        native.store64(slot, 0, saved)
         return FAILED
     end
-    local s = intrinsics.loadPointer(ctx, context.STATE)
-    if frames.publish(s, frame, intrinsics.pointer(child), guestops.resume(ctx, frame, pc) - 1ULL) ~= 1ULL then
-        frames.abortPrepared(s, frame, intrinsics.pointer(child))
-        intrinsics.store64(slot, 0, saved)
+    local s = native.loadPointer(ctx, context.STATE)
+    if frames.publish(s, frame, native.pointer(child), guestops.resume(ctx, frame, pc) - 1ULL) ~= 1ULL then
+        frames.abortPrepared(s, frame, native.pointer(child))
+        native.store64(slot, 0, saved)
         guestops.failure(ctx, guestops.INVALID)
         return FAILED
     end
-    intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("stopframe"), intrinsics.address(frame))
-    intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("stoppc"), intrinsics.address(pc))
-    frameaccess.refresh(s, intrinsics.pointer(child), ctx)
+    native.store64(services, native.fieldOffset<guestscope.Services>("stopframe"), native.address(frame))
+    native.store64(services, native.fieldOffset<guestscope.Services>("stoppc"), native.address(pc))
+    access.refresh(s, native.pointer(child), ctx)
 
     return STARTED
 end
@@ -162,29 +163,29 @@ end
 -- Whether the stopper's call from the instruction at `pc` in `frame` has
 -- returned there.
 local function returned(services: voidptr, frame: voidptr, pc: voidptr): boolean
-    return field(services, intrinsics.fieldOffset<guestscope.Services>("stopframe")) == intrinsics.address(frame)
-        and field(services, intrinsics.fieldOffset<guestscope.Services>("stoppc")) == intrinsics.address(pc)
+    return field(services, native.fieldOffset<guestscope.Services>("stopframe")) == native.address(frame)
+        and field(services, native.fieldOffset<guestscope.Services>("stoppc")) == native.address(pc)
 end
 
 -- What the catalog `c` holds of function `id`.
 local function infoOf(c: voidptr, id: uint64): voidptr
-    return intrinsics.offset(
-        intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("infos")),
-        intrinsics.index(id * intrinsics.sizeOf<frames.FunctionInfo>())
+    return native.offset(
+        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("infos")),
+        native.index(id * native.sizeOf<frames.FunctionInfo>())
     )
 end
 
 -- The word at `index` in the breakpoints, each an instruction's address.
 local function breakpoint(services: voidptr, index: uint64): uint64
-    return intrinsics.load64(
-        intrinsics.pointer(field(services, intrinsics.fieldOffset<guestscope.Services>("breakpoints"))),
-        intrinsics.index(index * WORD_BYTES)
+    return native.load64(
+        native.pointer(field(services, native.fieldOffset<guestscope.Services>("breakpoints"))),
+        native.index(index * WORD_BYTES)
     )
 end
 
 -- Where `address` is in the breakpoints, or how many there are.
 local function find(services: voidptr, address: uint64): uint64
-    local count = field(services, intrinsics.fieldOffset<guestscope.Services>("breakpointcount"))
+    local count = field(services, native.fieldOffset<guestscope.Services>("breakpointcount"))
     local at: uint64 = 0ULL
     while at < count and breakpoint(services, at) ~= address do
         at = at + 1ULL
@@ -195,52 +196,52 @@ end
 
 -- Whether the stores of the program `ctx` runs mark snapshot cards.
 local function marking(ctx: voidptr): boolean
-    return snapshotcards.on(guestvalues.guestheap(ctx))
+    return cards.on(guestvalues.guestheap(ctx))
 end
 
 --- Marks the object that the store of a raw word at `pc` in `frame` is about to
 --- write.
 export function stored(frame: voidptr, pc: voidptr): nil
     typedstorage.markStored(
-        intrinsics.load64(
-            intrinsics.loadPointer(frame, intrinsics.fieldOffset<frames.Frame>("values")),
-            intrinsics.index(intrinsics.word(intrinsics.load8(pc, STORED)) * WORD_BYTES)
+        native.load64(
+            native.loadPointer(frame, native.fieldOffset<frames.Frame>("values")),
+            native.index(native.word(native.load8(pc, STORED)) * WORD_BYTES)
         )
     )
 end
 
 --- Whether `opcode` returns from its function.
 export function returns(opcode: uint64): boolean
-    return opcode == chunkopcodes.RET
-        or opcode == chunkopcodes.RET_N
-        or opcode == chunkopcodes.RET_V
-        or opcode == chunkopcodes.TYPED_RET_I
-        or opcode == chunkopcodes.TYPED_RET_F
-        or opcode == chunkopcodes.TYPED_RET_V
-        or opcode == chunkopcodes.TYPED_RET_X
-        or opcode == chunkopcodes.TYPED_RET_0
-        or opcode == chunkopcodes.TYPED_RET_N
+    return opcode == opcodes.RET
+        or opcode == opcodes.RET_N
+        or opcode == opcodes.RET_V
+        or opcode == opcodes.TYPED_RET_I
+        or opcode == opcodes.TYPED_RET_F
+        or opcode == opcodes.TYPED_RET_V
+        or opcode == opcodes.TYPED_RET_X
+        or opcode == opcodes.TYPED_RET_0
+        or opcode == opcodes.TYPED_RET_N
 end
 
 --- The site whose handler runs opcode `opcode` when nothing stops at it.
 export function site(ctx: voidptr, opcode: uint64): uint64
-    if marking(ctx) and chunkopcodes.storesRaw(opcode) then
-        return compiledcode.STORE
+    if marking(ctx) and opcodes.storesRaw(opcode) then
+        return compiled.STORE
     end
-    local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
-    if field(services, intrinsics.fieldOffset<guestscope.Services>("codetable")) ~= 0ULL then
-        if opcode == chunkopcodes.TYPED_ENTER then
-            return compiledcode.FIRST_INSTRUCTION
-        elseif opcode == chunkopcodes.JMP or opcode == chunkopcodes.JMP_IF or opcode == chunkopcodes.JMP_IF_NOT then
-            return compiledcode.JUMP
-        elseif opcode == chunkopcodes.TYPED_CALLT then
-            return compiledcode.CALL
+    local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+    if field(services, native.fieldOffset<guestscope.Services>("codetable")) ~= 0ULL then
+        if opcode == opcodes.TYPED_ENTER then
+            return compiled.FIRST_INSTRUCTION
+        elseif opcode == opcodes.JMP or opcode == opcodes.JMP_IF or opcode == opcodes.JMP_IF_NOT then
+            return compiled.JUMP
+        elseif opcode == opcodes.TYPED_CALLT then
+            return compiled.CALL
         elseif returns(opcode) then
-            return compiledcode.RETURN
+            return compiled.RETURN
         end
     end
 
-    return compiledcode.INTERPRETER + opcode
+    return compiled.INTERPRETER + opcode
 end
 
 -- Whether the instruction at `pc` in `frame` runs now, or the stopper's call STARTED
@@ -251,30 +252,30 @@ local function stopping(ctx: voidptr, services: voidptr, frame: voidptr, pc: voi
 
         return INTERPRET
     end
-    if field(services, intrinsics.fieldOffset<guestscope.Services>("stopframe")) ~= 0ULL
+    if field(services, native.fieldOffset<guestscope.Services>("stopframe")) ~= 0ULL
         or find(
             services,
-            intrinsics.address(pc)
-        ) == field(services, intrinsics.fieldOffset<guestscope.Services>("breakpointcount"))
+            native.address(pc)
+        ) == field(services, native.fieldOffset<guestscope.Services>("breakpointcount"))
     then
         return INTERPRET
     end
 
-    return start(ctx, services, frame, pc, field(services, intrinsics.fieldOffset<guestscope.Services>("stopper")))
+    return start(ctx, services, frame, pc, field(services, native.fieldOffset<guestscope.Services>("stopper")))
 end
 
 --- The instruction at `pc` in `frame`, while there are breakpoints: STARTED when the
 --- program's stopper is to be called before it, FAILED, or INTERPRET when the
 --- handler of its `site` is to run it.
 export function stop(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
-    return stopping(ctx, intrinsics.loadPointer(ctx, context.SERVICE_SCOPE), frame, pc)
+    return stopping(ctx, native.loadPointer(ctx, context.SERVICE_SCOPE), frame, pc)
 end
 
 -- Has the entry's dispatch table send opcode `opcode` to `handler`.
 local function dispatch(services: voidptr, opcode: uint64, handler: uint64): nil
-    intrinsics.store64(
-        intrinsics.loadPointer(services, intrinsics.fieldOffset<guestscope.Services>("dispatchtable")),
-        intrinsics.index((opcode & 0xffULL) * WORD_BYTES),
+    native.store64(
+        native.loadPointer(services, native.fieldOffset<guestscope.Services>("dispatchtable")),
+        native.index((opcode & 0xffULL) * WORD_BYTES),
         handler
     )
 end
@@ -282,22 +283,22 @@ end
 --- Has every opcode go where `site` says, or by the handler that looks for
 --- breakpoints while there are any.
 export function redirect(ctx: voidptr): nil
-    local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
-    if field(services, intrinsics.fieldOffset<guestscope.Services>("dispatchtable")) == 0ULL then
-        intrinsics.store64(
+    local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+    if field(services, native.fieldOffset<guestscope.Services>("dispatchtable")) == 0ULL then
+        native.store64(
             services,
-            intrinsics.fieldOffset<guestscope.Services>("dispatchtable"),
-            intrinsics.load64(ctx, context.DISPATCH_TABLE)
+            native.fieldOffset<guestscope.Services>("dispatchtable"),
+            native.load64(ctx, context.DISPATCH_TABLE)
         )
     end
-    local stops = field(services, intrinsics.fieldOffset<guestscope.Services>("breakpointcount")) ~= 0ULL
+    local stops = field(services, native.fieldOffset<guestscope.Services>("breakpointcount")) ~= 0ULL
     local opcode: uint64 = 0ULL
     while opcode < OPCODES do
-        local chosen = compiledcode.ANY
+        local chosen = compiled.ANY
         if not stops then
             chosen = site(ctx, opcode)
         end
-        dispatch(services, opcode, compiledcode.handler(chosen))
+        dispatch(services, opcode, compiled.handler(chosen))
         opcode = opcode + 1ULL
     end
 end
@@ -305,15 +306,15 @@ end
 --- Whether a program can put these handlers in the dispatch table: a traced entry sends
 --- every opcode to the handler that counts, and some runtimes have none of these.
 export function redirects(services: voidptr): boolean
-    return compiledcode.handler(compiledcode.ANY) ~= 0ULL
-        and field(services, intrinsics.fieldOffset<guestscope.Services>("allocationSites")) == 0ULL
+    return compiled.handler(compiled.ANY) ~= 0ULL
+        and field(services, native.fieldOffset<guestscope.Services>("allocationSites")) == 0ULL
 end
 
 --- Has raw stores mark snapshot cards, or stops them, as the heap now says: false,
 --- changing nothing, where this runtime has no handler that does. The program's
 --- functions are interpreted from then on, wherever they are next entered.
 export function remark(ctx: voidptr): boolean
-    local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+    local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
     if not redirects(services) then
         return false
     end
@@ -336,31 +337,27 @@ end
 -- Makes `stopper` the function called before an instruction with a
 -- breakpoint, or none for nil: whether this runtime stops at one.
 local function stopWith(ctx: voidptr, stopper: uint64): boolean
-    local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+    local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
     if stopper == values.NIL then
-        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("stopper"), 0ULL)
+        native.store64(services, native.fieldOffset<guestscope.Services>("stopper"), 0ULL)
         return true
     end
     if not callable(stopper) or not redirects(services) then
         return false
     end
-    if field(services, intrinsics.fieldOffset<guestscope.Services>("breakpoints")) == 0ULL then
+    if field(services, native.fieldOffset<guestscope.Services>("breakpoints")) == 0ULL then
         local base = os.mapPages(BREAKPOINTS * WORD_BYTES)
         if base == nil then
             return false
         end
-        intrinsics.store64(
+        native.store64(
             services,
-            intrinsics.fieldOffset<guestscope.Services>("breakpoints"),
-            intrinsics.address(base as voidptr)
+            native.fieldOffset<guestscope.Services>("breakpoints"),
+            native.address(base as voidptr)
         )
-        intrinsics.store64(
-            services,
-            intrinsics.fieldOffset<guestscope.Services>("breakpointbytes"),
-            BREAKPOINTS * WORD_BYTES
-        )
+        native.store64(services, native.fieldOffset<guestscope.Services>("breakpointbytes"), BREAKPOINTS * WORD_BYTES)
     end
-    intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("stopper"), stopper)
+    native.store64(services, native.fieldOffset<guestscope.Services>("stopper"), stopper)
 
     return true
 end
@@ -369,57 +366,54 @@ end
 -- the catalog's.
 local function functionNamed(ctx: voidptr, fn: uint64): uint64
     local target = guestops.heapTarget(fn)
-    local c = intrinsics.loadPointer(ctx, context.CATALOG)
-    if target == 0ULL or target > intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("count")) then
+    local c = native.loadPointer(ctx, context.CATALOG)
+    if target == 0ULL or target > native.load64(c, native.fieldOffset<catalog.Catalog>("count")) then
         return 0ULL
     end
 
-    return guestreload.body(c, target - 1ULL) + 1ULL
+    return reload.body(c, target - 1ULL) + 1ULL
 end
 
 -- Sets a breakpoint on instruction `index`, from zero, of closure `fn`, or
 -- clears it: the instruction's address, or nil when there is no such
 -- instruction or no room.
 local function mark(ctx: voidptr, fn: uint64, index: uint64, set: boolean): uint64
-    local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
-    local base = field(services, intrinsics.fieldOffset<guestscope.Services>("breakpoints"))
+    local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+    local base = field(services, native.fieldOffset<guestscope.Services>("breakpoints"))
     local id = functionNamed(ctx, fn)
     if base == 0ULL or id == 0ULL then
         return values.NIL
     end
-    local info = infoOf(intrinsics.loadPointer(ctx, context.CATALOG), id - 1ULL)
-    if index >= intrinsics.load64(info, intrinsics.fieldOffset<frames.FunctionInfo>("instructionCount")) then
+    local info = infoOf(native.loadPointer(ctx, context.CATALOG), id - 1ULL)
+    if index >= native.load64(info, native.fieldOffset<frames.FunctionInfo>("instructionCount")) then
         return values.NIL
     end
-    local address = intrinsics.load64(
-        info,
-        intrinsics.fieldOffset<frames.FunctionInfo>("code")
-    ) + (index << INSTRUCTION_SHIFT)
-    local count = field(services, intrinsics.fieldOffset<guestscope.Services>("breakpointcount"))
+    local address = native.load64(info, native.fieldOffset<frames.FunctionInfo>("code")) + (index << INSTRUCTION_SHIFT)
+    local count = field(services, native.fieldOffset<guestscope.Services>("breakpointcount"))
     local at = find(services, address)
     if set and at == count then
         if count == BREAKPOINTS then
             return values.NIL
         end
-        intrinsics.store64(intrinsics.pointer(base), intrinsics.index(count * WORD_BYTES), address)
+        native.store64(native.pointer(base), native.index(count * WORD_BYTES), address)
         count = count + 1ULL
     elseif not set and at < count then
         -- The last one takes its place.
         count = count - 1ULL
-        intrinsics.store64(intrinsics.pointer(base), intrinsics.index(at * WORD_BYTES), breakpoint(services, count))
+        native.store64(native.pointer(base), native.index(at * WORD_BYTES), breakpoint(services, count))
     end
-    intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("breakpointcount"), count)
+    native.store64(services, native.fieldOffset<guestscope.Services>("breakpointcount"), count)
     drop(services, id - 1ULL)
     redirect(ctx)
 
-    return coreintegers.make(guestvalues.guestheap(ctx), address)
+    return ints.make(guestvalues.guestheap(ctx), address)
 end
 
 -- Reaches what only native/corec/releasesites.c calls. The runtime is emitted by
 -- whatever compiler builds it, the pinned seed among them, and holds what its own
 -- functions reach. Nothing makes this call: no operation is 0 here.
 local function reached(ctx: voidptr): uint64
-    local nowhere = intrinsics.pointer(0ULL)
+    local nowhere = native.pointer(0ULL)
     stored(nowhere, nowhere)
 
     return stop(ctx, nowhere, nowhere) + site(ctx, 0ULL)
@@ -431,7 +425,7 @@ export function call(ctx: voidptr, operation: uint64, a: uint64, b: uint64, c: u
     if operation == 0ULL then
         return reached(ctx)
     end
-    if operation == librarylayouts.CODE_STOPPER then
+    if operation == layouts.CODE_STOPPER then
         if stopWith(ctx, a) then
             return values.TRUE
         end
@@ -439,17 +433,14 @@ export function call(ctx: voidptr, operation: uint64, a: uint64, b: uint64, c: u
         return values.FALSE
     end
 
-    if operation == librarylayouts.CODE_COMPILED then
+    if operation == layouts.CODE_COMPILED then
         return carried(ctx)
     end
 
-    if operation == librarylayouts.CODE_STOPPED then
-        return coreintegers.make(
+    if operation == layouts.CODE_STOPPED then
+        return ints.make(
             guestvalues.guestheap(ctx),
-            field(
-                intrinsics.loadPointer(ctx, context.SERVICE_SCOPE),
-                intrinsics.fieldOffset<guestscope.Services>("stoppc")
-            )
+            field(native.loadPointer(ctx, context.SERVICE_SCOPE), native.fieldOffset<guestscope.Services>("stoppc"))
         )
     end
 

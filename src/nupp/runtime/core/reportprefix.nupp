@@ -2,7 +2,7 @@
 -- nupp.tools.cli.error's `message` decides it: the text starts with
 -- `nupp:`, or its first line starts with a position, `chunk:line: nupp:`.
 -- Such a text is reported as it is; any other gets `nupp: ` in front.
-import nupp.runtime.vm.intrinsics
+const native = require("nupp.runtime.vm.intrinsics")
 
 -- "nupp:", and the ": nupp:" after a position's line, as little-endian
 -- byte words.
@@ -19,7 +19,7 @@ const BYTE_BITS: uint64 = 8ULL
 
 local function byte(base: uint64, at: uint64): uint64
     @unsafe do
-        return intrinsics.word(intrinsics.load8(intrinsics.pointer(base), intrinsics.index(at)))
+        return native.word(native.load8(native.pointer(base), native.index(at)))
     end
 end
 

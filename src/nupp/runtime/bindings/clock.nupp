@@ -1,10 +1,11 @@
 @!internal
-import nupp.runtime.contracts
-import nupp.runtime.target
-import nupp.runtime.optional
 
 const _DYNAMIC_REQUIRES_1 = "@requires-dynamically nupp.runtime.provider.nativetime"
 const _DYNAMIC_REQUIRES_2 = "@requires-dynamically nupp.runtime.browser.time"
+
+local contracts = require("nupp.runtime.contracts")
+local target = require("nupp.runtime.target")
+local optional = require("nupp.runtime.optional")
 
 export const provider: contracts.ClockProvider? = do
     if target.host == "native" then

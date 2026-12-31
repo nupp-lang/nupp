@@ -17,19 +17,20 @@ A checkpoint is a file anything may have written, so nothing in a restored table
 trusted: each address must be that of backing which names the table and is as long
 as the table says, and backing answers for one address only.
 ]]
-import nupp.runtime.vm.heap
-import nupp.runtime.vm.os
-import nupp.runtime.vm.values
-import nupp.runtime.vm.objecttable
-import nupp.runtime.core.storage
-import nupp.runtime.core.framedbacking
-import nupp.runtime.core.storagelayout
-import nupp.runtime.core.typedstorage
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.corestrings
-import nupp.runtime.core.coretables
-import nupp.runtime.core.guestcatalog
-import nupp.runtime.core.guestloader
+
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const os = require("nupp.runtime.vm.os")
+const values = require("nupp.runtime.vm.values")
+const objecttable = require("nupp.runtime.vm.objecttable")
+const strings = require("nupp.runtime.core.corestrings")
+const storage = require("nupp.runtime.core.storage")
+const tables = require("nupp.runtime.core.coretables")
+const framedbacking = require("nupp.runtime.core.framedbacking")
+const catalog = require("nupp.runtime.core.guestcatalog")
+const loader = require("nupp.runtime.core.guestloader")
+const storagelayout = require("nupp.runtime.core.storagelayout")
+const typedstorage = require("nupp.runtime.core.typedstorage")
 
 const WORD_BYTES: uint64 = 8ULL
 const ENTRY_BYTES: uint64 = 16ULL
@@ -51,17 +52,17 @@ local struct Stack
 end
 
 local function headerOf(prefix: uint64): heap.Header*
-    return @unsafe intrinsics.pointer(prefix + framedbacking.PREFIX_BYTES) as heap.Header*
+    return @unsafe native.pointer(prefix + framedbacking.PREFIX_BYTES) as heap.Header*
 end
 
 local function bodyOf(prefix: uint64): heap.TableBody*
-    return @unsafe intrinsics.pointer(prefix + framedbacking.PREFIX_BYTES + heap.HEADER_BYTES) as heap.TableBody*
+    return @unsafe native.pointer(prefix + framedbacking.PREFIX_BYTES + heap.HEADER_BYTES) as heap.TableBody*
 end
 
 local function tailOf(prefix: uint64): heap.CoreTableTail*
     @unsafe do
-        return intrinsics.pointer(
-            prefix + framedbacking.PREFIX_BYTES + heap.HEADER_BYTES + intrinsics.sizeOf<heap.TableBody>()
+        return native.pointer(
+            prefix + framedbacking.PREFIX_BYTES + heap.HEADER_BYTES + native.sizeOf<heap.TableBody>()
         ) as heap.CoreTableTail*
     end
 end
@@ -92,39 +93,39 @@ local function namesFunction(start: uint64, word: uint64, at: uint64): boolean
     if not opensFramed(word) or at ~= start + heap.HEADER_BYTES then
         return false
     end
-    local header = intrinsics.pointer(framedHeader(start, word))
+    local header = native.pointer(framedHeader(start, word))
 
-    return intrinsics.word(intrinsics.load8(header, intrinsics.fieldOffset<heap.Header>("kind"))) == heap.KIND_CLOSURE
+    return native.word(native.load8(header, native.fieldOffset<heap.Header>("kind"))) == heap.KIND_CLOSURE
 end
 
 --- What a checkpoint keeps for the reference word `value` at `at`, in what the word at
 --- `start` opens: the function a closure is of, as catalog `c` saves one, and any other
 --- as it is. Raises for a function a checkpoint can't name.
 export function saved(c: voidptr, start: uint64, at: uint64, value: uint64): uint64
-    if not namesFunction(start, intrinsics.load64(intrinsics.pointer(start), 0), at) then
+    if not namesFunction(start, native.load64(native.pointer(start), 0), at) then
         return value
     end
 
-    return values.TAG_INTEGER | guestloader.savedId(c, value & values.PAYLOAD)
+    return values.TAG_INTEGER | loader.savedId(c, value & values.PAYLOAD)
 end
 
 -- Whether the table whose prefix is at `prefix` is a set, whose tail is a count.
 local function counts(prefix: uint64): boolean
-    return coretables.isSet(prefix + framedbacking.PREFIX_BYTES)
+    return tables.isSet(prefix + framedbacking.PREFIX_BYTES)
 end
 
 -- `word` as a depth on the stack at `base`; a null address as it is.
 local function depthOf(base: uint64, word: uint64): uint64
-    return intrinsics.chooseWord(word == 0ULL, 0ULL, word - base)
+    return native.chooseWord(word == 0ULL, 0ULL, word - base)
 end
 
 --- What a checkpoint keeps for the raw word `value` at `at`, in what the word at
 --- `start` opens on the stack at `base`.
 export function portable(base: uint64, start: uint64, at: uint64, value: uint64): uint64
-    local word = intrinsics.load64(intrinsics.pointer(start), 0)
+    local word = native.load64(native.pointer(start), 0)
     if storagelayout.classOf(word) == storagelayout.CLASS_STORE then
         -- A packed table's descriptor names its elements' backing first.
-        local table = base + (intrinsics.load64(intrinsics.pointer(start), framedbacking.STORE_TABLE) & values.PAYLOAD)
+        local table = base + (native.load64(native.pointer(start), framedbacking.STORE_TABLE) & values.PAYLOAD)
         local words = start + heap.HEADER_BYTES
         if at ~= words or counts(table) or @unsafe tailOf(table).storage ~= words then
             return value
@@ -133,36 +134,34 @@ export function portable(base: uint64, start: uint64, at: uint64, value: uint64)
         return depthOf(base, value)
     elseif opensFramed(word) then
         local header = framedHeader(start, word)
-        local kind = intrinsics.word(
-            intrinsics.load8(intrinsics.pointer(header), intrinsics.fieldOffset<heap.Header>("kind"))
-        )
+        local kind = native.word(native.load8(native.pointer(header), native.fieldOffset<heap.Header>("kind")))
         if kind == heap.KIND_STR then
             if at == header then
-                return kind | (corestrings.length(header) << LENGTH_SHIFT)
+                return kind | (strings.length(header) << LENGTH_SHIFT)
             end
 
-            return intrinsics.chooseWord(at < typedstorage.textBytes(header), 0ULL, value)
+            return native.chooseWord(at < typedstorage.textBytes(header), 0ULL, value)
         end
 
-        return intrinsics.chooseWord(at == header, kind, 0ULL)
+        return native.chooseWord(at == header, kind, 0ULL)
     elseif not opensTable(word) then
         return value
     end
     @unsafe do
-        local body = intrinsics.address(bodyOf(start) as voidptr)
-        local tail = intrinsics.address(tailOf(start) as voidptr)
+        local body = native.address(bodyOf(start) as voidptr)
+        local tail = native.address(tailOf(start) as voidptr)
         if at < start + framedbacking.PREFIX_BYTES
-            or at == body + intrinsics.word(intrinsics.fieldOffset<heap.TableBody>("arrayOwner"))
-            or at == body + intrinsics.word(intrinsics.fieldOffset<heap.TableBody>("hashOwner"))
-            or at == tail + intrinsics.word(intrinsics.fieldOffset<heap.CoreTableTail>("owner")) and not counts(start)
+            or at == body + native.word(native.fieldOffset<heap.TableBody>("arrayOwner"))
+            or at == body + native.word(native.fieldOffset<heap.TableBody>("hashOwner"))
+            or at == tail + native.word(native.fieldOffset<heap.CoreTableTail>("owner")) and not counts(start)
         then
             return 0ULL
-        elseif at == start + framedbacking.PREFIX_BYTES + intrinsics.word(intrinsics.fieldOffset<heap.Header>("auxPtr"))
-            or at == body + intrinsics.word(intrinsics.fieldOffset<heap.TableBody>("arrayPtr"))
-            or at == body + intrinsics.word(intrinsics.fieldOffset<heap.TableBody>("hashPtr"))
-            or at == body + intrinsics.word(intrinsics.fieldOffset<heap.TableBody>("hashOrder"))
-            or at == body + intrinsics.word(intrinsics.fieldOffset<heap.TableBody>("hashRank"))
-            or at == tail + intrinsics.word(intrinsics.fieldOffset<heap.CoreTableTail>("storage")) and not counts(start)
+        elseif at == start + framedbacking.PREFIX_BYTES + native.word(native.fieldOffset<heap.Header>("auxPtr"))
+            or at == body + native.word(native.fieldOffset<heap.TableBody>("arrayPtr"))
+            or at == body + native.word(native.fieldOffset<heap.TableBody>("hashPtr"))
+            or at == body + native.word(native.fieldOffset<heap.TableBody>("hashOrder"))
+            or at == body + native.word(native.fieldOffset<heap.TableBody>("hashRank"))
+            or at == tail + native.word(native.fieldOffset<heap.CoreTableTail>("storage")) and not counts(start)
         then
             return depthOf(base, value)
         end
@@ -185,7 +184,7 @@ end
 
 -- Whether a table's `aux` is one `createAt` or a store into its table leaves.
 local function knownForm(aux: uint64): boolean
-    return aux == heap.TABLE_SET or aux & ~KIND_BITS == 0ULL and aux >> KIND_SHIFT <= coretables.PACKED_BOOLEAN
+    return aux == heap.TABLE_SET or aux & ~KIND_BITS == 0ULL and aux >> KIND_SHIFT <= tables.PACKED_BOOLEAN
 end
 
 -- Gives the table whose prefix is at `prefix` its task, heap and addresses, its
@@ -198,13 +197,13 @@ local function place(stack: Stack*, prefix: uint64): boolean
         if o.kind as uint64 ~= heap.KIND_TABLE or not knownForm(aux) or body.meta ~= values.NIL then
             return false
         end
-        intrinsics.store64(intrinsics.pointer(prefix), framedbacking.STATE, stack.state)
-        intrinsics.store64(intrinsics.pointer(prefix), framedbacking.HEAP, stack.heap)
-        intrinsics.store64(intrinsics.pointer(prefix), framedbacking.COUNTED, 0ULL)
-        intrinsics.store64(intrinsics.pointer(intrinsics.address(o as voidptr)), 0, 0ULL)
+        native.store64(native.pointer(prefix), framedbacking.STATE, stack.state)
+        native.store64(native.pointer(prefix), framedbacking.HEAP, stack.heap)
+        native.store64(native.pointer(prefix), framedbacking.COUNTED, 0ULL)
+        native.store64(native.pointer(native.address(o as voidptr)), 0, 0ULL)
         o.kind = heap.KIND_TABLE
         o.sizeClass = heap.CLASS_STACKED
-        o.size = coretables.bytesAt()
+        o.size = tables.bytesAt()
         o.aux = aux
         body.arrayOwner = framedbacking.ownerOf(prefix, false)
         body.hashOwner = framedbacking.ownerOf(prefix, false)
@@ -224,7 +223,7 @@ end
 
 -- Whether `length` words of values, or raw ones, fit the store at `store`.
 local function holds(store: uint64, length: uint64, raw: boolean): boolean
-    local raws = storagelayout.rawsOf(intrinsics.load64(intrinsics.pointer(store), 0))
+    local raws = storagelayout.rawsOf(native.load64(native.pointer(store), 0))
 
     return raw == (raws ~= 0ULL) and length <= framedbacking.capacity(store)
 end
@@ -248,17 +247,17 @@ const DESCRIPTOR_WORDS: uint64 = 13ULL
 -- Finds the store at `store`, whose words are its table's, which address of its table
 -- names it and counts that there. Whether it belongs to a table and is long enough.
 local function claim(stack: Stack*, store: uint64): boolean
-    local depth = intrinsics.load64(intrinsics.pointer(store), framedbacking.STORE_TABLE)
+    local depth = native.load64(native.pointer(store), framedbacking.STORE_TABLE)
     @unsafe do
         local table = stack.base + (depth & values.PAYLOAD)
         if depth & values.TAG_MASK ~= values.TAG_INTEGER
             or table >= store
             or depth & ALIGNED ~= 0ULL
-            or not opensTable(intrinsics.load64(intrinsics.pointer(table), 0))
+            or not opensTable(native.load64(native.pointer(table), 0))
         then
             return false
         end
-        intrinsics.store64(intrinsics.pointer(store), 16, 1ULL)
+        native.store64(native.pointer(store), 16, 1ULL)
         local words = store + heap.HEADER_BYTES
         local body = bodyOf(table)
         local packed: uint64 = 0ULL
@@ -281,17 +280,17 @@ local function claim(stack: Stack*, store: uint64): boolean
             if not holds(store, DESCRIPTOR_WORDS, true) then
                 return false
             end
-            local d = intrinsics.pointer(packed) as storage.Storage*
+            local d = native.pointer(packed) as storage.Storage*
             d.base = addressAt(stack, d.base)
-        elseif packed ~= 0ULL and packed < store and (intrinsics.pointer(packed) as storage.Storage*).base == words then
+        elseif packed ~= 0ULL and packed < store and (native.pointer(packed) as storage.Storage*).base == words then
             counted = 1ULL
-            local d = intrinsics.pointer(packed) as storage.Storage*
+            local d = native.pointer(packed) as storage.Storage*
             if d.cap > stack.bytes or not holds(store, (d.cap + WORD_BYTES - 1ULL) // WORD_BYTES, true) then
                 return false
             end
         end
-        local before = intrinsics.load64(intrinsics.pointer(table), framedbacking.COUNTED)
-        intrinsics.store64(intrinsics.pointer(table), framedbacking.COUNTED, before + counted)
+        local before = native.load64(native.pointer(table), framedbacking.COUNTED)
+        native.store64(native.pointer(table), framedbacking.COUNTED, before + counted)
 
         return true
     end
@@ -315,7 +314,7 @@ local function packedWell(d: storage.Storage*, kind: uint64): boolean
             and d.error == 0ULL
             and d.pages == 0ULL
             and d.exposed == 0ULL
-            and d.len % coretables.elementBytes(kind) == 0ULL
+            and d.len % tables.elementBytes(kind) == 0ULL
     end
 end
 
@@ -323,8 +322,8 @@ end
 -- their keys hash to now. Whether it was whole.
 local function rehash(body: heap.TableBody*, sets: boolean, prefix: uint64): boolean
     @unsafe do
-        local t = intrinsics.pointer(
-            intrinsics.address(body as voidptr) + intrinsics.word(intrinsics.fieldOffset<heap.TableBody>("hashPtr"))
+        local t = native.pointer(
+            native.address(body as voidptr) + native.word(native.fieldOffset<heap.TableBody>("hashPtr"))
         ) as heap.ValueTable*
         if t.ptr == 0ULL then
             t.order = 0ULL
@@ -351,19 +350,19 @@ local function rehash(body: heap.TableBody*, sets: boolean, prefix: uint64): boo
             if bucket >= t.capacity then
                 return false
             end
-            local entry = intrinsics.pointer(t.ptr + bucket * ENTRY_BYTES)
-            local key = intrinsics.load64(entry, 0)
+            local entry = native.pointer(t.ptr + bucket * ENTRY_BYTES)
+            local key = native.load64(entry, 0)
             if key == values.NIL then
                 return false
             end
-            corestrings.prepare(key)
-            if intrinsics.load64(entry, 8) ~= values.NIL then
+            strings.prepare(key)
+            if native.load64(entry, 8) ~= values.NIL then
                 live = live + 1ULL
             end
             position = position + 1ULL
         end
         if sets then
-            intrinsics.store64(heap.tableSetCount(headerOf(prefix)), 0, live)
+            native.store64(heap.tableSetCount(headerOf(prefix)), 0, live)
         end
         if t.mask == objecttable.LISTED then
             return true
@@ -386,8 +385,8 @@ local function finish(prefix: uint64): boolean
     @unsafe do
         local body = bodyOf(prefix)
         local sets = counts(prefix)
-        local expected = intrinsics.asWord(body.arrayPtr ~= 0ULL) + intrinsics.asWord(body.hashPtr ~= 0ULL)
-        local kind = coretables.packedkind(prefix + framedbacking.PREFIX_BYTES)
+        local expected = native.asWord(body.arrayPtr ~= 0ULL) + native.asWord(body.hashPtr ~= 0ULL)
+        local kind = tables.packedkind(prefix + framedbacking.PREFIX_BYTES)
         local packed: uint64 = 0ULL
         if not sets then
             packed = tailOf(prefix).storage
@@ -396,13 +395,13 @@ local function finish(prefix: uint64): boolean
             return false
         end
         if packed ~= 0ULL then
-            local d = intrinsics.pointer(packed) as storage.Storage*
-            expected = expected + 1ULL + intrinsics.asWord(d.base ~= 0ULL)
+            local d = native.pointer(packed) as storage.Storage*
+            expected = expected + 1ULL + native.asWord(d.base ~= 0ULL)
         end
-        if intrinsics.load64(intrinsics.pointer(prefix), framedbacking.COUNTED) ~= expected then
+        if native.load64(native.pointer(prefix), framedbacking.COUNTED) ~= expected then
             return false
         end
-        if packed ~= 0ULL and not packedWell(intrinsics.pointer(packed) as storage.Storage*, kind) then
+        if packed ~= 0ULL and not packedWell(native.pointer(packed) as storage.Storage*, kind) then
             return false
         end
 
@@ -418,7 +417,7 @@ local function reopenText(start: uint64, raws: uint64, extent: uint64): boolean
     if raws < typedstorage.textWords(0ULL) or extent ~= storagelayout.reservedBytes(raws) then
         return false
     end
-    local kept = intrinsics.load64(intrinsics.pointer(header), 0)
+    local kept = native.load64(native.pointer(header), 0)
     local count = kept >> LENGTH_SHIFT
     if kept & KIND_MASK ~= heap.KIND_STR
         or count > typedstorage.TEXT_LIMIT
@@ -445,17 +444,15 @@ local function reopen(c: voidptr, start: uint64, word: uint64, extent: uint64): 
         return false
     end
     local header = framedHeader(start, word)
-    local kind = intrinsics.load64(intrinsics.pointer(header), 0)
+    local kind = native.load64(native.pointer(header), 0)
     local body = start + heap.HEADER_BYTES
     if kind == heap.KIND_CLOSURE then
-        local target = intrinsics.load64(intrinsics.pointer(body), 0)
-        local id = guestloader.restoredId(c, target & values.PAYLOAD)
-        if target & values.TAG_MASK ~= values.TAG_INTEGER
-            or not guestcatalog.closureLayout(c, id, refs - 1ULL, false)
-        then
+        local target = native.load64(native.pointer(body), 0)
+        local id = loader.restoredId(c, target & values.PAYLOAD)
+        if target & values.TAG_MASK ~= values.TAG_INTEGER or not catalog.closureLayout(c, id, refs - 1ULL, false) then
             return false
         end
-        intrinsics.store64(intrinsics.pointer(body), 0, values.TAG_INTEGER | id)
+        native.store64(native.pointer(body), 0, values.TAG_INTEGER | id)
     elseif kind ~= heap.KIND_CELL or refs ~= 1ULL then
         return false
     end
@@ -468,14 +465,14 @@ end
 --- `bytes` a restore has written, ones of the task `state`, catalog `c` and heap `h`
 --- again. Whether each was whole.
 export function settle(state: voidptr, c: voidptr, h: heap.Heap*, base: uint64, bytes: uint64): boolean
-    local held = Stack(base, bytes, intrinsics.address(state), intrinsics.address(h as voidptr))
+    local held = Stack(base, bytes, native.address(state), native.address(h as voidptr))
     local stack = @unsafe held as Stack*
     local top = base + bytes
     local pass: uint64 = 0ULL
     while pass < 3ULL do
         local at = base
         while at < top do
-            local word = intrinsics.load64(intrinsics.pointer(at), 0)
+            local word = native.load64(native.pointer(at), 0)
             local extent = typedstorage.extentAt(at, top)
             local whole = true
             if opensTable(word) then

@@ -1,10 +1,11 @@
 @!internal
-import io.internal.contracts
-import nupp.io.uri.whatwg
-import nupp.runtime.uricalls
+
+const contracts = require("io.internal.contracts")
+const host = require("nupp.runtime.uricalls")
+const whatwg = require("nupp.io.uri.whatwg")
 
 local function asciiDomain(domain: string): (string?, string?)
-    local result = uricalls.asciiDomain(domain)
+    local result = host.asciiDomain(domain)
     if type(result) == "string" then
         return result as string, nil
     elseif result == -1 then

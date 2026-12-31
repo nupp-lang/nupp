@@ -1,5 +1,6 @@
 @!internal
-import nupp.internal.metatable
+
+local metatable = require("nupp.internal.metatable")
 
 -- The `nupp` table of a program the core builds without globals, where
 -- main's emission keeps `_G.nupp`: the registries its records and derived

@@ -14,8 +14,9 @@ callback is one of the C bridge's keepers (`nupp_core_keep_pair_text` and
 record its first userdata names, which this module reads once the call that
 settled the request has returned.
 ]]
-import nupp.runtime.provider.wgpumemory
-import nupp.vm.storagebinding
+
+local memory = require("nupp.runtime.provider.wgpumemory")
+local storage = require("nupp.vm.storagebinding")
 
 const WINDOWS = package.config:sub(1, 1) == "\\"
 
@@ -37,17 +38,17 @@ cdef function wgpuInstanceProcessEvents(borrows instance: voidptr)
 cdef function wgpuInstanceRequestAdapter(
     borrows instance: voidptr,
     borrows options: voidptr?,
-    callback: wgpumemory.CallbackInfo
-): wgpumemory.Future
+    callback: memory.CallbackInfo
+): memory.Future
 cdef function wgpuAdapterGetInfo(borrows adapter: voidptr, borrows info: voidptr): uint32
-cdef function wgpuAdapterInfoFreeMembers(info: wgpumemory.AdapterInfo)
+cdef function wgpuAdapterInfoFreeMembers(info: memory.AdapterInfo)
 cdef function wgpuAdapterGetLimits(borrows adapter: voidptr, borrows limits: voidptr): uint32
 cdef function wgpuAdapterHasFeature(borrows adapter: voidptr, feature: uint32): uint32
 cdef function wgpuAdapterRequestDevice(
     borrows adapter: voidptr,
     borrows descriptor: voidptr?,
-    callback: wgpumemory.CallbackInfo
-): wgpumemory.Future
+    callback: memory.CallbackInfo
+): memory.Future
 cdef function wgpuAdapterRelease(borrows adapter: voidptr)
 cdef function wgpuDeviceGetQueue(borrows device: voidptr): voidptr?
 cdef function wgpuDeviceGetLimits(borrows device: voidptr, borrows limits: voidptr): uint32
@@ -60,7 +61,7 @@ cdef function wgpuDeviceCreateBindGroup(borrows device: voidptr, borrows descrip
 cdef function wgpuDeviceCreateCommandEncoder(borrows device: voidptr, borrows descriptor: voidptr?): voidptr?
 cdef function wgpuDeviceCreateQuerySet(borrows device: voidptr, borrows descriptor: voidptr): voidptr?
 cdef function wgpuDevicePushErrorScope(borrows device: voidptr, filter: uint32)
-cdef function wgpuDevicePopErrorScope(borrows device: voidptr, callback: wgpumemory.CallbackInfo): wgpumemory.Future
+cdef function wgpuDevicePopErrorScope(borrows device: voidptr, callback: memory.CallbackInfo): memory.Future
 cdef function wgpuDevicePoll(borrows device: voidptr, wait: uint32, borrows submission: voidptr?): uint32
 cdef function wgpuDeviceDestroy(borrows device: voidptr)
 cdef function wgpuDeviceRelease(borrows device: voidptr)
@@ -79,8 +80,8 @@ cdef function wgpuBufferMapAsync(
     mode: uint64,
     offset: uint64,
     size: uint64,
-    callback: wgpumemory.CallbackInfo
-): wgpumemory.Future
+    callback: memory.CallbackInfo
+): memory.Future
 cdef function wgpuBufferGetConstMappedRange(borrows buffer: voidptr, offset: uint64, size: uint64): voidptr?
 cdef function wgpuBufferUnmap(borrows buffer: voidptr)
 cdef function wgpuBufferDestroy(borrows buffer: voidptr)
@@ -422,7 +423,7 @@ const FAULT_BYTES = 16384
 
 -- A new record with room for `bytes` of entries.
 local function newRecord(bytes: integer): any
-    local record: any = storagebinding.allocarray(storagebinding.scalar("uint64"), RECORD_HEADER_WORDS + bytes // WORD)
+    local record: any = storage.allocarray(storage.scalar("uint64"), RECORD_HEADER_WORDS + bytes // WORD)
     record[2] = bytes
 
     return record
@@ -435,7 +436,7 @@ local function drain(record: any): ({{[string]: any}}, integer)
     local dropped = tonumber(record[3]) as integer
     local kept: {{[string]: any}} = {}
     if used > 0 then
-        local bytes = storagebinding.string(record, RECORD_HEADER_WORDS * WORD + used)
+        local bytes = storage.string(record, RECORD_HEADER_WORDS * WORD + used)
         local at: integer = RECORD_HEADER_WORDS * WORD
         local last = at + used
         while at < last do
@@ -572,7 +573,7 @@ export function callbacks(): {[string]: any}
 end
 
 export function view(text: string?): any
-    return wgpumemory.view(text)
+    return memory.view(text)
 end
 
 const MILLISECONDS_PER_SECOND = 1000

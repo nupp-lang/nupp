@@ -3,22 +3,23 @@ Requiring a module and destroying an owner, for the handlers of
 `nupp.runtime.typed.handlers.modules`. Each answers as `nupp.runtime.core.guestindex`
 does.
 ]]
-import nupp.runtime.vm.values
-import nupp.runtime.core.context
-import nupp.runtime.core.frames
-import nupp.runtime.core.guestindex
-import nupp.runtime.core.modules
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.guesttexts
-import nupp.runtime.core.guestops
+
+const native = require("nupp.runtime.vm.intrinsics")
+const values = require("nupp.runtime.vm.values")
+const context = require("nupp.runtime.core.context")
+const frames = require("nupp.runtime.core.frames")
+const guestindex = require("nupp.runtime.core.guestindex")
+const modules = require("nupp.runtime.core.modules")
+const texts = require("nupp.runtime.core.guesttexts")
+const ops = require("nupp.runtime.core.guestops")
 
 --- What module `target` answers. From catalog version 8 a module's chunk runs when it
 --- is first required, as a call whose result lands in slot `into`.
 export function value(ctx: voidptr, frame: voidptr, pc: voidptr, target: uint64, into: uint64): uint64
     if modules.lazy(ctx) ~= 1ULL then
-        local eager = guestops.moduleValue(ctx, frame, pc, target)
+        local eager = ops.moduleValue(ctx, frame, pc, target)
         if eager == 0ULL then
-            guestops.fail(ctx, frame, pc, guestops.INVALID)
+            ops.fail(ctx, frame, pc, ops.INVALID)
 
             return guestindex.FAILED
         end
@@ -29,15 +30,15 @@ export function value(ctx: voidptr, frame: voidptr, pc: voidptr, target: uint64,
     if loaded ~= 0ULL then
         return loaded
     end
-    guestops.checkpoint(ctx, frame, pc)
+    ops.checkpoint(ctx, frame, pc)
     if modules.begin(ctx, frame, pc, target, into) == 1ULL then
         return guestindex.CALLED
     end
     -- A require cycle runs out of frames as Lua's does.
-    if guesttexts.overflow(ctx) == 1ULL then
-        guestops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+    if texts.overflow(ctx) == 1ULL then
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
     else
-        guestops.failure(ctx, guestops.INVALID)
+        ops.failure(ctx, ops.INVALID)
     end
 
     return guestindex.FAILED
@@ -49,7 +50,7 @@ export function destroy(ctx: voidptr, frame: voidptr, pc: voidptr, destructor: u
     if owned == values.NIL then
         return values.NIL
     end
-    local count = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("valueCount"))
+    local count = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
 
     return guestindex.calledOnce(ctx, frame, pc, destructor, owned, count - 1ULL)
 end

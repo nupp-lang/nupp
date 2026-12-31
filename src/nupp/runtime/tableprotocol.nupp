@@ -1,5 +1,6 @@
 @!internal
-import nupp.runtime.hostcalls
+
+local hostcalls = require("nupp.runtime.hostcalls")
 
 export type PairIterator = @nosuspend function(): ((any, any) | (nil))
 local type PairStep = @nosuspend function(any, any): (any, any)

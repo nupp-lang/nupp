@@ -18,9 +18,9 @@ caller; `boundedCount` preserves the requested count without discovering native
 pointer bounds. Applications use
 public memory and buffer APIs rather than depending on these FFI objects.
 ]]
-import ffi
 
 export const representation = "native"
+local ffi = require("ffi")
 
 export function allocbytes(count: integer): uint8[?]
     -- `ffi.new` rejects a negative or oversized extent itself, but turns a

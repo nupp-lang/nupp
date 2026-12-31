@@ -7,7 +7,8 @@ A float32 lane is computed in float64: a float64 sum, difference, product,
 quotient or square root of float32s rounds to the same float32 the float32
 operation gives, since float64 holds more than twice float32's precision.
 ]==]
-import nupp.runtime.vm.intrinsics
+
+const native = require("nupp.runtime.vm.intrinsics")
 
 --- The bytes of a vector slot.
 export const VECTOR_BYTES: int64 = 16
@@ -24,7 +25,7 @@ export function widenFloat32(bits: uint64): uint64
         result = sign | 0x7ff0000000000000ULL | (fraction << 29ULL)
     elseif exponent == 0ULL then
         -- A subnormal, or zero, is its fraction in units of 2^-149.
-        result = sign | intrinsics.bits(intrinsics.unsignedFloat(fraction) * intrinsics.fromBits(0x36a0000000000000ULL))
+        result = sign | native.bits(native.unsignedFloat(fraction) * native.fromBits(0x36a0000000000000ULL))
     end
 
     return result
@@ -45,9 +46,9 @@ export function narrowFloat64(value: uint64): int64
         result = sign | 0x7f800000ULL
     elseif magnitude < 0x3810000000000000ULL then
         -- Below 2^-126: a count of 2^-149 units, rounded to the nearest one.
-        local scaled = intrinsics.fromBits(magnitude) * intrinsics.fromBits(0x4940000000000000ULL)
-        local whole = intrinsics.floor(scaled)
-        local units = intrinsics.unsignedInt(whole)
+        local scaled = native.fromBits(magnitude) * native.fromBits(0x4940000000000000ULL)
+        local whole = native.floor(scaled)
+        local units = native.unsignedInt(whole)
         local rest = scaled - whole
         if rest > 0.5 or rest == 0.5 and units & 1ULL == 1ULL then
             units = units + 1ULL
@@ -65,5 +66,5 @@ export function narrowFloat64(value: uint64): int64
         result = sign | kept
     end
 
-    return intrinsics.index(result ~ 0x80000000ULL) - 0x80000000
+    return native.index(result ~ 0x80000000ULL) - 0x80000000
 end

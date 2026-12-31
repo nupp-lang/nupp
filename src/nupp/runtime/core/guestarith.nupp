@@ -2,11 +2,11 @@
 -- signed 48-bit integer immediates, wider integers wrapping, C's fmod and
 -- Lua's floor modulo, orderings of numbers and strings, and equality of
 -- scalars.
-import nupp.runtime.vm.values
-import nupp.runtime.core.guestscope
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.corestrings
-import nupp.runtime.core.coreintegers
+const native = require("nupp.runtime.vm.intrinsics")
+const values = require("nupp.runtime.vm.values")
+const guestscope = require("nupp.runtime.core.guestscope")
+const strings = require("nupp.runtime.core.corestrings")
+const wide = require("nupp.runtime.core.coreintegers")
 
 -- Dynamic numbers: binary64 floats and signed 48-bit integer immediates.
 -- Integer results that need a canonical integer object refuse with RESOURCE
@@ -35,7 +35,7 @@ end
 
 local function integerBits(value: uint64): uint64
     local payload = value & values.PAYLOAD
-    return intrinsics.chooseWord(payload & SIGN48 ~= 0ULL, payload | HIGH16, payload)
+    return native.chooseWord(payload & SIGN48 ~= 0ULL, payload | HIGH16, payload)
 end
 
 local function integerValue(bits: uint64): uint64
@@ -51,26 +51,26 @@ end
 -- Leaves pass floats as IEEE bits; float values stay inside one function.
 local function doubleBits(value: uint64): uint64
     if integerWord(value) then
-        return intrinsics.bits(intrinsics.toFloat(intrinsics.index(integerBits(value))))
+        return native.bits(native.toFloat(native.index(integerBits(value))))
     end
     return value
 end
 
 local function floatValue(bits: uint64): uint64
-    return intrinsics.chooseWord(bits & values.QNAN == values.QNAN, values.QNAN, bits)
+    return native.chooseWord(bits & values.QNAN == values.QNAN, values.QNAN, bits)
 end
 
 -- C fmod: the exact remainder with the dividend's sign, by shift-and-subtract
 -- on the significands (the musl algorithm). Exponents are signed because a
 -- subnormal's normalized exponent falls below zero.
 local function fmod(ux: uint64, uy: uint64): uint64
-    local x = intrinsics.fromBits(ux)
-    local y = intrinsics.fromBits(uy)
-    local ex = intrinsics.index((ux >> 52) & 0x7ffULL)
-    local ey = intrinsics.index((uy >> 52) & 0x7ffULL)
+    local x = native.fromBits(ux)
+    local y = native.fromBits(uy)
+    local ex = native.index((ux >> 52) & 0x7ffULL)
+    local ey = native.index((uy >> 52) & 0x7ffULL)
     local sx = ux & SIGN64
     if uy << 1 == 0ULL or y ~= y or ex == 0x7ffLL then
-        return intrinsics.bits((x * y) / (x * y))
+        return native.bits((x * y) / (x * y))
     end
     if ux << 1 <= uy << 1 then
         if ux << 1 == uy << 1 then
@@ -85,7 +85,7 @@ local function fmod(ux: uint64, uy: uint64): uint64
             ex = ex - 1LL
             probe = probe << 1
         end
-        mx = mx << intrinsics.word(1LL - ex)
+        mx = mx << native.word(1LL - ex)
     else
         mx = (mx & 0x000fffffffffffffULL) | 0x0010000000000000ULL
     end
@@ -96,7 +96,7 @@ local function fmod(ux: uint64, uy: uint64): uint64
             ey = ey - 1LL
             probe = probe << 1
         end
-        my = my << intrinsics.word(1LL - ey)
+        my = my << native.word(1LL - ey)
     else
         my = (my & 0x000fffffffffffffULL) | 0x0010000000000000ULL
     end
@@ -123,9 +123,9 @@ local function fmod(ux: uint64, uy: uint64): uint64
         ex = ex - 1LL
     end
     if ex > 0LL then
-        mx = (mx - 0x0010000000000000ULL) | (intrinsics.word(ex) << 52)
+        mx = (mx - 0x0010000000000000ULL) | (native.word(ex) << 52)
     else
-        mx = mx >> intrinsics.word(1LL - ex)
+        mx = mx >> native.word(1LL - ex)
     end
 
     return mx | sx
@@ -139,10 +139,10 @@ local function integerModulo(a: uint64, b: uint64): uint64
     end
     local negativeA = a & SIGN64 ~= 0ULL
     local negativeB = b & SIGN64 ~= 0ULL
-    local magnitudeA = intrinsics.chooseWord(negativeA, 0ULL - a, a)
-    local magnitudeB = intrinsics.chooseWord(negativeB, 0ULL - b, b)
+    local magnitudeA = native.chooseWord(negativeA, 0ULL - a, a)
+    local magnitudeB = native.chooseWord(negativeB, 0ULL - b, b)
     local remainder = magnitudeA - (magnitudeA // magnitudeB) * magnitudeB
-    local m = intrinsics.chooseWord(negativeA, 0ULL - remainder, remainder)
+    local m = native.chooseWord(negativeA, 0ULL - remainder, remainder)
     if m ~= 0ULL and negativeA ~= negativeB then
         m = m + b
     end
@@ -153,7 +153,7 @@ end
 export function arithmetic(operation: uint64, left: uint64, right: uint64): uint64
     -- A boxed integer operand takes the wide path (NIL), as does an integer
     -- result outside the immediates.
-    if coreintegers.boxed(left) or coreintegers.boxed(right) then
+    if wide.boxed(left) or wide.boxed(right) then
         return values.NIL
     end
     local leftInteger = integerWord(left)
@@ -173,19 +173,19 @@ export function arithmetic(operation: uint64, left: uint64, right: uint64): uint
         end
         return integerModulo(a, b)
     end
-    local x = intrinsics.fromBits(doubleBits(left))
-    local y = intrinsics.fromBits(doubleBits(right))
+    local x = native.fromBits(doubleBits(left))
+    local y = native.fromBits(doubleBits(right))
     if operation == ADD then
-        return floatValue(intrinsics.bits(x + y))
+        return floatValue(native.bits(x + y))
     elseif operation == SUB then
-        return floatValue(intrinsics.bits(x - y))
+        return floatValue(native.bits(x - y))
     elseif operation == MUL then
-        return floatValue(intrinsics.bits(x * y))
+        return floatValue(native.bits(x * y))
     end
     -- Lua's float modulo: fmod moved to the divisor's sign. The native
     -- profile has no float literals, so zero is spelled by its bits.
-    local zero = intrinsics.fromBits(0ULL)
-    local m = intrinsics.fromBits(fmod(intrinsics.bits(x), intrinsics.bits(y)))
+    local zero = native.fromBits(0ULL)
+    local m = native.fromBits(fmod(native.bits(x), native.bits(y)))
     if m > zero then
         if y < zero then
             m = m + y
@@ -196,29 +196,26 @@ export function arithmetic(operation: uint64, left: uint64, right: uint64): uint
         end
     end
 
-    return floatValue(intrinsics.bits(m))
+    return floatValue(native.bits(m))
 end
 
 -- The wide path of arithmetic: integers wider than the immediates wrap in
 -- int64 and are boxed; a boxed integer meeting a float becomes its float.
 -- Answers as arithmetic does (TRUE not a number, FALSE modulo by zero).
 export function wideresult(ctx: voidptr, operation: uint64, left: uint64, right: uint64): uint64
-    if coreintegers.isInteger(left) and coreintegers.isInteger(right) then
-        if operation == MOD and coreintegers.bitsOf(right) == 0ULL then
+    if wide.isInteger(left) and wide.isInteger(right) then
+        if operation == MOD and wide.bitsOf(right) == 0ULL then
             return values.FALSE
         end
-        return guestscope.integer(
-            ctx,
-            coreintegers.arithmetic(operation, coreintegers.bitsOf(left), coreintegers.bitsOf(right))
-        )
+        return guestscope.integer(ctx, wide.arithmetic(operation, wide.bitsOf(left), wide.bitsOf(right)))
     end
     local x = left
     local y = right
-    if coreintegers.boxed(x) then
-        x = coreintegers.toFloatBits(coreintegers.bitsOf(x))
+    if wide.boxed(x) then
+        x = wide.toFloatBits(wide.bitsOf(x))
     end
-    if coreintegers.boxed(y) then
-        y = coreintegers.toFloatBits(coreintegers.bitsOf(y))
+    if wide.boxed(y) then
+        y = wide.toFloatBits(wide.bitsOf(y))
     end
 
     return arithmetic(operation, x, y)
@@ -226,21 +223,21 @@ end
 
 -- Comparisons with a boxed integer: 1 true, 0 false, 2 not numbers.
 export function wideorder(orEqual: boolean, left: uint64, right: uint64): uint64
-    local li = coreintegers.isInteger(left)
-    local ri = coreintegers.isInteger(right)
+    local li = wide.isInteger(left)
+    local ri = wide.isInteger(right)
     if li and ri then
-        local a = intrinsics.index(coreintegers.bitsOf(left))
-        local b = intrinsics.index(coreintegers.bitsOf(right))
+        local a = native.index(wide.bitsOf(left))
+        local b = native.index(wide.bitsOf(right))
         if orEqual then
-            return intrinsics.asWord(a <= b)
+            return native.asWord(a <= b)
         end
-        return intrinsics.asWord(a < b)
+        return native.asWord(a < b)
     end
     if li and floatWord(right) then
-        return intrinsics.asWord(coreintegers.intFloatLess(coreintegers.bitsOf(left), doubleBits(right), orEqual))
+        return native.asWord(wide.intFloatLess(wide.bitsOf(left), doubleBits(right), orEqual))
     end
     if ri and floatWord(left) then
-        return intrinsics.asWord(coreintegers.floatIntLess(doubleBits(left), coreintegers.bitsOf(right), orEqual))
+        return native.asWord(wide.floatIntLess(doubleBits(left), wide.bitsOf(right), orEqual))
     end
 
     return 2ULL
@@ -248,13 +245,13 @@ end
 
 -- Comparisons of two strings, byte by byte: 1 true, 0 false, 2 not strings.
 export function strorder(orEqual: boolean, left: uint64, right: uint64): uint64
-    local a = corestrings.header(left)
-    local b = corestrings.header(right)
+    local a = strings.header(left)
+    local b = strings.header(right)
     if a == 0ULL or b == 0ULL then
         return 2ULL
     end
 
-    return intrinsics.asWord(corestrings.less(a, b, orEqual))
+    return native.asWord(strings.less(a, b, orEqual))
 end
 
 -- 1 for true, 0 for false, 2 for an operand that is not a number.
@@ -265,17 +262,17 @@ export function compare(orEqual: boolean, left: uint64, right: uint64): uint64
         return 2ULL
     end
     if leftInteger and rightInteger then
-        local a = intrinsics.index(integerBits(left))
-        local b = intrinsics.index(integerBits(right))
-        return intrinsics.asWord(a < b or orEqual and a == b)
+        local a = native.index(integerBits(left))
+        local b = native.index(integerBits(right))
+        return native.asWord(a < b or orEqual and a == b)
     end
-    local x = intrinsics.fromBits(doubleBits(left))
-    local y = intrinsics.fromBits(doubleBits(right))
+    local x = native.fromBits(doubleBits(left))
+    local y = native.fromBits(doubleBits(right))
     if orEqual then
-        return intrinsics.asWord(x <= y)
+        return native.asWord(x <= y)
     end
 
-    return intrinsics.asWord(x < y)
+    return native.asWord(x < y)
 end
 
 -- Lua equality for scalars: numbers by value (NaN unequal, signed zeros
@@ -283,30 +280,30 @@ end
 export function equal(left: uint64, right: uint64): uint64
     -- Boxed integers are interned: equal ones are one object. Only a float can
     -- equal a boxed integer without being it.
-    if coreintegers.boxed(left) and floatWord(right) then
-        return intrinsics.asWord(coreintegers.intFloatEqual(coreintegers.bitsOf(left), doubleBits(right)))
+    if wide.boxed(left) and floatWord(right) then
+        return native.asWord(wide.intFloatEqual(wide.bitsOf(left), doubleBits(right)))
     end
-    if coreintegers.boxed(right) and floatWord(left) then
-        return intrinsics.asWord(coreintegers.intFloatEqual(coreintegers.bitsOf(right), doubleBits(left)))
+    if wide.boxed(right) and floatWord(left) then
+        return native.asWord(wide.intFloatEqual(wide.bitsOf(right), doubleBits(left)))
     end
     local leftInteger = integerWord(left)
     local rightInteger = integerWord(right)
     local leftNumber = leftInteger or floatWord(left)
     local rightNumber = rightInteger or floatWord(right)
     if leftInteger and rightInteger then
-        return intrinsics.asWord(left == right)
+        return native.asWord(left == right)
     end
     if leftNumber and rightNumber then
-        local x = intrinsics.fromBits(doubleBits(left))
-        local y = intrinsics.fromBits(doubleBits(right))
-        return intrinsics.asWord(x == y)
+        local x = native.fromBits(doubleBits(left))
+        local y = native.fromBits(doubleBits(right))
+        return native.asWord(x == y)
     end
 
-    local a = corestrings.header(left)
-    local b = corestrings.header(right)
+    local a = strings.header(left)
+    local b = strings.header(right)
     if a ~= 0ULL and b ~= 0ULL then
-        return intrinsics.asWord(corestrings.equal(a, b))
+        return native.asWord(strings.equal(a, b))
     end
 
-    return intrinsics.asWord(left == right)
+    return native.asWord(left == right)
 end

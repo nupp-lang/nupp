@@ -1,4 +1,5 @@
 @!internal
-import nupp.runtime.provider.coretaskownership
 
-export const release = coretaskownership.release
+const provider = require("nupp.runtime.provider.coretaskownership")
+
+export const release = provider.release

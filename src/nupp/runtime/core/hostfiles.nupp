@@ -2,10 +2,10 @@
 -- (filecalls), made through the C library: each answers a descriptor,
 -- count or position, or the negated error number. A path is a string's
 -- bytes up to its first NUL, as C reads one.
-import nupp.runtime.vm.heap
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.corestrings
-import nupp.runtime.core.hostc
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const strings = require("nupp.runtime.core.corestrings")
+const c = require("nupp.runtime.core.hostc")
 
 cdef struct OpenModes
     readonly: int32
@@ -64,13 +64,13 @@ const MODE_SHIFT: int64 = 32
 -- them; -1 for a combination it refuses.
 local function openFlags(flags: uint64): int64
     local modes = nupp_core_open_modes()
-    local closeonexec = intrinsics.load32(modes, intrinsics.fieldOffset<OpenModes>("closeonexec"))
-    local readonly = intrinsics.load32(modes, intrinsics.fieldOffset<OpenModes>("readonly"))
+    local closeonexec = native.load32(modes, native.fieldOffset<OpenModes>("closeonexec"))
+    local readonly = native.load32(modes, native.fieldOffset<OpenModes>("readonly"))
     if (flags & NONBLOCKING_READ) ~= 0ULL then
         if flags ~= (READ | NONBLOCKING_READ) then
             return -1
         end
-        return closeonexec | readonly | intrinsics.load32(modes, intrinsics.fieldOffset<OpenModes>("nonblock"))
+        return closeonexec | readonly | native.load32(modes, native.fieldOffset<OpenModes>("nonblock"))
     end
     local reading = (flags & READ) ~= 0ULL
     local appending = (flags & APPEND) ~= 0ULL
@@ -80,20 +80,20 @@ local function openFlags(flags: uint64): int64
     local exclusive = (flags & EXCLUSIVE) ~= 0ULL
     local result: int64 = closeonexec
     if appending then
-        result = result | intrinsics.load32(modes, intrinsics.fieldOffset<OpenModes>("append"))
+        result = result | native.load32(modes, native.fieldOffset<OpenModes>("append"))
         if reading then
-            result = result | intrinsics.load32(modes, intrinsics.fieldOffset<OpenModes>("readwrite"))
+            result = result | native.load32(modes, native.fieldOffset<OpenModes>("readwrite"))
         else
-            result = result | intrinsics.load32(modes, intrinsics.fieldOffset<OpenModes>("writeonly"))
+            result = result | native.load32(modes, native.fieldOffset<OpenModes>("writeonly"))
         end
         if truncating and not exclusive then
             return -1
         end
     elseif writing then
         if reading then
-            result = result | intrinsics.load32(modes, intrinsics.fieldOffset<OpenModes>("readwrite"))
+            result = result | native.load32(modes, native.fieldOffset<OpenModes>("readwrite"))
         else
-            result = result | intrinsics.load32(modes, intrinsics.fieldOffset<OpenModes>("writeonly"))
+            result = result | native.load32(modes, native.fieldOffset<OpenModes>("writeonly"))
         end
     elseif reading then
         if creating or truncating or exclusive then
@@ -105,18 +105,18 @@ local function openFlags(flags: uint64): int64
     end
     if exclusive then
         result = result
-            | intrinsics.load32(modes, intrinsics.fieldOffset<OpenModes>("create"))
-            | intrinsics.load32(modes, intrinsics.fieldOffset<OpenModes>("exclusive"))
+            | native.load32(modes, native.fieldOffset<OpenModes>("create"))
+            | native.load32(modes, native.fieldOffset<OpenModes>("exclusive"))
     else
         if creating then
-            result = result | intrinsics.load32(modes, intrinsics.fieldOffset<OpenModes>("create"))
+            result = result | native.load32(modes, native.fieldOffset<OpenModes>("create"))
         end
         if truncating then
-            result = result | intrinsics.load32(modes, intrinsics.fieldOffset<OpenModes>("truncate"))
+            result = result | native.load32(modes, native.fieldOffset<OpenModes>("truncate"))
         end
     end
     if (flags & DIRECTORY) ~= 0ULL then
-        result = result | intrinsics.load32(modes, intrinsics.fieldOffset<OpenModes>("directory"))
+        result = result | native.load32(modes, native.fieldOffset<OpenModes>("directory"))
     end
 
     return result
@@ -145,71 +145,71 @@ end
 
 -- Opens the file at `path` with filecalls' access `flags`.
 export function openFile(h: heap.Heap*, path: uint64, flags: uint64): int64
-    local state = corestrings.Builder(0ULL, 0ULL)
+    local state = strings.Builder(0ULL, 0ULL)
     local mode = openFlags(flags)
     if mode < 0 then
-        return 0 - hostc.EINVAL
+        return 0 - c.EINVAL
     end
     local permissions = permissionsOf(flags)
     @unsafe do
-        local lifetime = corestrings.open(h, state as corestrings.Builder*)
-        local name = hostc.append(h, lifetime, path)
+        local lifetime = strings.open(h, state as strings.Builder*)
+        local name = c.append(h, lifetime, path)
         while true do
-            local fd: int64 = nupp_core_open_file(hostc.at(lifetime, name), mode, permissions)
+            local fd: int64 = nupp_core_open_file(c.at(lifetime, name), mode, permissions)
             if fd >= 0 then
                 return fd
             end
-            if not hostc.interrupted() then
-                return hostc.failure()
+            if not c.interrupted() then
+                return c.failure()
             end
         end
     end
 
-    return 0 - hostc.EINVAL
+    return 0 - c.EINVAL
 end
 
 -- At most `room` bytes read from `fd` into `out`.
 export function readInto(fd: uint64, out: voidptr, room: uint64): int64
     @unsafe do
         while true do
-            local count = read(intrinsics.index(fd), out, room)
+            local count = read(native.index(fd), out, room)
             if count >= 0 then
                 return count
             end
-            if not hostc.interrupted() then
-                return hostc.failure()
+            if not c.interrupted() then
+                return c.failure()
             end
         end
     end
 
-    return 0 - hostc.EINVAL
+    return 0 - c.EINVAL
 end
 
 -- Writes `bytes` at `base` to `fd`: the count written.
 export function writeFrom(fd: uint64, base: voidptr, bytes: uint64): int64
     @unsafe do
         while true do
-            local count = write(intrinsics.index(fd), base, bytes)
+            local count = write(native.index(fd), base, bytes)
             if count >= 0 then
                 return count
             end
-            if not hostc.interrupted() then
-                return hostc.failure()
+            if not c.interrupted() then
+                return c.failure()
             end
         end
     end
 
-    return 0 - hostc.EINVAL
+    return 0 - c.EINVAL
 end
 
 -- Moves `fd` to `offset` from its start (0), position (1) or end (2).
 export function seek(fd: uint64, offset: uint64, whence: uint64): int64
     if whence > LAST_WHENCE then
-        return 0 - hostc.EINVAL
+        return 0 - c.EINVAL
     end
-    local position = lseek(intrinsics.index(fd), intrinsics.index(offset), intrinsics.index(whence))
+    local position = lseek(native.index(fd), native.index(offset), native.index(whence))
     if position < 0 then
-        return hostc.failure()
+        return c.failure()
     end
 
     return position
@@ -217,9 +217,9 @@ end
 
 -- Closes `fd`, which is gone even when this fails: 0.
 export function closeFile(fd: uint64): int64
-    local status: int64 = close(intrinsics.index(fd))
+    local status: int64 = close(native.index(fd))
     if status ~= 0 then
-        return hostc.failure()
+        return c.failure()
     end
 
     return 0
@@ -229,9 +229,9 @@ end
 -- as `room` allows: its whole length.
 export function reason(code: uint64, out: voidptr, room: uint64): int64
     @unsafe do
-        local text = strerror(intrinsics.index(code))
+        local text = strerror(native.index(code))
         local length = strlen(text)
-        if intrinsics.address(out) ~= 0ULL then
+        if native.address(out) ~= 0ULL then
             local count = length
             if count > room then
                 count = room
@@ -239,19 +239,19 @@ export function reason(code: uint64, out: voidptr, room: uint64): int64
             local _ = memcpy(out, text, count)
         end
 
-        return intrinsics.index(length)
+        return native.index(length)
     end
 end
 
 -- Removes the file or empty directory at `path`, as C's remove: 0.
 export function removeFile(h: heap.Heap*, path: uint64): int64
-    local state = corestrings.Builder(0ULL, 0ULL)
+    local state = strings.Builder(0ULL, 0ULL)
     @unsafe do
-        local lifetime = corestrings.open(h, state as corestrings.Builder*)
-        local name = hostc.append(h, lifetime, path)
-        local status: int64 = remove(hostc.at(lifetime, name))
+        local lifetime = strings.open(h, state as strings.Builder*)
+        local name = c.append(h, lifetime, path)
+        local status: int64 = remove(c.at(lifetime, name))
         if status ~= 0 then
-            return hostc.failure()
+            return c.failure()
         end
 
         return 0
@@ -260,14 +260,14 @@ end
 
 -- Renames the file at `from` to `to`, as C's rename: 0.
 export function renameFile(h: heap.Heap*, from: uint64, to: uint64): int64
-    local state = corestrings.Builder(0ULL, 0ULL)
+    local state = strings.Builder(0ULL, 0ULL)
     @unsafe do
-        local lifetime = corestrings.open(h, state as corestrings.Builder*)
-        local source = hostc.append(h, lifetime, from)
-        local target = hostc.append(h, lifetime, to)
-        local status: int64 = rename(hostc.at(lifetime, source), hostc.at(lifetime, target))
+        local lifetime = strings.open(h, state as strings.Builder*)
+        local source = c.append(h, lifetime, from)
+        local target = c.append(h, lifetime, to)
+        local status: int64 = rename(c.at(lifetime, source), c.at(lifetime, target))
         if status ~= 0 then
-            return hostc.failure()
+            return c.failure()
         end
 
         return 0
@@ -276,23 +276,23 @@ end
 
 -- Makes a new empty file named from os.tmpname's template, as Lua does
 -- with mkstemp, and closes it, leaving its name in `b`: 0.
-export function temporary(h: heap.Heap*, borrows b: corestrings.Builder*): int64
+export function temporary(h: heap.Heap*, borrows b: strings.Builder*): int64
     @unsafe do
         local template = nupptemporarytemplate()
-        if intrinsics.address(template) == 0ULL then
-            return hostc.failure()
+        if native.address(template) == 0ULL then
+            return c.failure()
         end
         local length = strlen(template)
         -- The template and its NUL, which mkstemp reads it to.
-        if corestrings.append(h, b, intrinsics.address(template), length + 1ULL) ~= 0ULL then
+        if strings.append(h, b, native.address(template), length + 1ULL) ~= 0ULL then
             error("not enough memory")
         end
-        local fd: int64 = mkstemp(hostc.at(b, 0ULL))
+        local fd: int64 = mkstemp(c.at(b, 0ULL))
         if fd < 0 then
-            return hostc.failure()
+            return c.failure()
         end
         local _: int64 = close(fd)
-        local _ = corestrings.truncate(b, length)
+        local _ = strings.truncate(b, length)
 
         return 0
     end
@@ -301,40 +301,40 @@ end
 -- Opens the directory `path` below `parent` without following a link: its
 -- descriptor, ENOTDIR for anything that is not a directory, a link included.
 export function openDirectory(h: heap.Heap*, parent: uint64, path: uint64): int64
-    local state = corestrings.Builder(0ULL, 0ULL)
+    local state = strings.Builder(0ULL, 0ULL)
     @unsafe do
-        local lifetime = corestrings.open(h, state as corestrings.Builder*)
-        local name = hostc.append(h, lifetime, path)
-        local fd: int64 = nupp_core_open_directory(intrinsics.index(parent), hostc.at(lifetime, name))
+        local lifetime = strings.open(h, state as strings.Builder*)
+        local name = c.append(h, lifetime, path)
+        local fd: int64 = nupp_core_open_directory(native.index(parent), c.at(lifetime, name))
         if fd >= 0 then
             return fd
         end
-        return hostc.failure()
+        return c.failure()
     end
 end
 
 -- Whether the NUL-terminated name at `name` is "." or "..".
 local function dots(name: voidptr): boolean
-    local first = intrinsics.load8(name, 0)
-    local second = intrinsics.load8(name, 1)
+    local first = native.load8(name, 0)
+    local second = native.load8(name, 1)
     if first ~= 46 then
         return false
     end
 
-    return second == 0 or second == 46 and intrinsics.load8(name, 2) == 0
+    return second == 0 or second == 46 and native.load8(name, 2) == 0
 end
 
 -- The names of directory `fd`'s entries, "." and ".." aside, each followed
 -- by a NUL, copied into `out` as far as `room` allows: their whole length.
 export function names(fd: uint64, out: voidptr, room: uint64): int64
     @unsafe do
-        local copy: int64 = dup(intrinsics.index(fd))
+        local copy: int64 = dup(native.index(fd))
         if copy < 0 then
-            return hostc.failure()
+            return c.failure()
         end
         local dir = fdopendir(copy)
-        if intrinsics.address(dir) == 0ULL then
-            local failed = hostc.failure()
+        if native.address(dir) == 0ULL then
+            local failed = c.failure()
             local _: int64 = close(copy)
             return failed
         end
@@ -342,33 +342,33 @@ export function names(fd: uint64, out: voidptr, room: uint64): int64
         local length: uint64 = 0ULL
         while true do
             local name = nupp_core_next_name(dir)
-            if intrinsics.address(name) == 0ULL then
+            if native.address(name) == 0ULL then
                 break
             end
             if not dots(name) then
                 local count = strlen(name) + 1ULL
                 if length + count <= room then
-                    local _ = memcpy(intrinsics.pointer(intrinsics.address(out) + length), name, count)
+                    local _ = memcpy(native.pointer(native.address(out) + length), name, count)
                 end
                 length = length + count
             end
         end
         local _: int64 = closedir(dir)
 
-        return intrinsics.index(length)
+        return native.index(length)
     end
 end
 
 -- Unlinks the entry `path` in directory `parent` (the working directory when
 -- negative), an empty directory when `directory` is 1: 0.
 export function unlinkEntry(h: heap.Heap*, parent: uint64, path: uint64, directory: uint64): int64
-    local state = corestrings.Builder(0ULL, 0ULL)
+    local state = strings.Builder(0ULL, 0ULL)
     @unsafe do
-        local lifetime = corestrings.open(h, state as corestrings.Builder*)
-        local name = hostc.append(h, lifetime, path)
-        local status: int64 = nupp_core_unlink_entry(intrinsics.index(parent), hostc.at(lifetime, name), directory)
+        local lifetime = strings.open(h, state as strings.Builder*)
+        local name = c.append(h, lifetime, path)
+        local status: int64 = nupp_core_unlink_entry(native.index(parent), c.at(lifetime, name), directory)
         if status ~= 0 then
-            return hostc.failure()
+            return c.failure()
         end
 
         return 0
@@ -384,19 +384,19 @@ const REFUSED: int64 = 1
 -- Writes all `bytes` bytes at `base` to `fd`: `bytes`, or -1 when the
 -- system refused or took none.
 export function writeAll(fd: uint64, base: voidptr, bytes: uint64): int64
-    if intrinsics.address(base) == 0ULL and bytes ~= 0ULL then
+    if native.address(base) == 0ULL and bytes ~= 0ULL then
         return 0 - REFUSED
     end
     local done: uint64 = 0ULL
     while done < bytes do
-        local wrote = writeFrom(fd, intrinsics.offset(base, intrinsics.index(done)), bytes - done)
+        local wrote = writeFrom(fd, native.offset(base, native.index(done)), bytes - done)
         if wrote <= 0 then
             return 0 - REFUSED
         end
-        done = done + intrinsics.word(wrote)
+        done = done + native.word(wrote)
     end
 
-    return intrinsics.index(bytes)
+    return native.index(bytes)
 end
 
 -- Writes the `bytes` bytes at `base` to standard output, all of them: the

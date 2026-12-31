@@ -15,12 +15,14 @@ waits: an interrupt from the terminal reaches this program, not the child.
 `os.exit(code, true)` runs every finalizer first, as Lua's `lua_close`
 does; every write has reached its file already.
 ]]
-import nupp.runtime.libraryvalues
-import nupp.runtime.processes
-import nupp.runtime.processcalls
-import nupp.runtime.files
-import nupp.runtime.luaargs
-import nupp.runtime.luatime
+
+const libraryvalues = require("nupp.runtime.libraryvalues")
+
+const processes = require("nupp.runtime.processes")
+const processcalls = require("nupp.runtime.processcalls")
+const files = require("nupp.runtime.files")
+const luaargs = require("nupp.runtime.luaargs")
+const luatime = require("nupp.runtime.luatime")
 
 -- C's EXIT_SUCCESS and EXIT_FAILURE.
 const SUCCESS = 0

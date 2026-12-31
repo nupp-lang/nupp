@@ -1,8 +1,17 @@
 -- The frame's counts, moves, constants and jumps.
-import nupp.runtime.typed.declare
-import nupp.runtime.vm.slots
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.typed.handlers.fields
+
+const declare = require("nupp.runtime.typed.declare")
+const native = require("nupp.runtime.vm.intrinsics")
+const slots = require("nupp.runtime.vm.slots")
+local {
+    fieldA,
+    fieldB,
+    fieldD,
+    fieldWInteger,
+    fieldWFloat,
+    nextInstruction,
+    jumpTarget
+} = require("nupp.runtime.typed.handlers.fields")
 
 --- The first instruction of a typed function: how many integer (`a`),
 --- float (`b`) and vector (`c`) slots its frame holds, the instruction typed
@@ -68,7 +77,7 @@ export function enter(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function movI(
@@ -79,9 +88,9 @@ export function movI(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    slots.writeInteger(frame, ints, fields.fieldA(pc), slots.readInteger(frame, ints, fields.fieldB(pc)))
+    slots.writeInteger(frame, ints, fieldA(pc), slots.readInteger(frame, ints, fieldB(pc)))
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function movF(
@@ -92,9 +101,9 @@ export function movF(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    slots.writeFloat(frame, floats, fields.fieldA(pc), slots.readFloat(frame, floats, fields.fieldB(pc)))
+    slots.writeFloat(frame, floats, fieldA(pc), slots.readFloat(frame, floats, fieldB(pc)))
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function movV(
@@ -105,9 +114,9 @@ export function movV(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    slots.writeValue(frame, regs, fields.fieldA(pc), slots.readValue(frame, regs, fields.fieldB(pc)))
+    slots.writeValue(frame, regs, fieldA(pc), slots.readValue(frame, regs, fieldB(pc)))
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function kint(
@@ -118,9 +127,9 @@ export function kint(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    slots.writeInteger(frame, ints, fields.fieldA(pc), fields.fieldD(pc))
+    slots.writeInteger(frame, ints, fieldA(pc), fieldD(pc))
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function ki64(
@@ -131,9 +140,9 @@ export function ki64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    slots.writeInteger(frame, ints, fields.fieldA(pc), fields.fieldWInteger(pc))
+    slots.writeInteger(frame, ints, fieldA(pc), fieldWInteger(pc))
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function kf64(
@@ -144,9 +153,9 @@ export function kf64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    slots.writeFloat(frame, floats, fields.fieldA(pc), fields.fieldWFloat(pc))
+    slots.writeFloat(frame, floats, fieldA(pc), fieldWFloat(pc))
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function jmp(
@@ -157,5 +166,5 @@ export function jmp(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    return intrinsics.dispatch(fields.jumpTarget(pc, fields.fieldD(pc)), regs, ints, floats, ctx, frame)
+    return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
 end

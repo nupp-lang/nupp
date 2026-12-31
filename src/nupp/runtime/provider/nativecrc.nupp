@@ -1,4 +1,5 @@
 @!internal
-import nupp.runtime.native
+
+local native = require("nupp.runtime.native")
 
 return native.C as {[string]: any}

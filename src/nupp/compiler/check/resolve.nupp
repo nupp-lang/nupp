@@ -11,32 +11,31 @@ because the useful thing to say is rarely "unknown type": it is that the name
 belongs to a module this file has not required, or that a declaration of it
 exists but is not visible here.
 ]]
-import nupp.compiler.check.moduleaccess
-import nupp.compiler.apiidentity
-import nupp.compiler.check.editiontypes
-import nupp.compiler.check.editioncollections
-import nupp.compiler.check.editioncolumns
-import nupp.compiler.check.editionlists
-import nupp.compiler.types.consteval
-import nupp.compiler.types.constrain
-import nupp.compiler.types.relations
-import nupp.compiler.syntax.cst
-import nupp.compiler.syntax.syntaxview
-import nupp.compiler.syntax.lexer
-import nupp.compiler.check.state
-import nupp.compiler.check.imports
-import nupp.compiler.capabilities
-import nupp.compiler.types.associated
-import nupp.compiler.comptime
-import nupp.compiler.diagnostic
-import nupp.compiler.builtinextensions
-import nupp.compiler
-import nupp.compiler.check.borrowresults
-import nupp.compiler.check.typeequalities
-import nupp.compiler.types.fixedwidth
-import nupp.compiler.syntax.syntaxfields
 
+const moduleaccess = require("nupp.compiler.check.moduleaccess")
+
+local diagnosticMod = require("nupp.compiler.diagnostic")
+local apiidentity = require("nupp.compiler.apiidentity")
+local builtinExtensions = require("nupp.compiler.builtinextensions")
+local T = require("nupp.compiler.types")
+local editiontypes = require("nupp.compiler.check.editiontypes")
+local editioncollections = require("nupp.compiler.check.editioncollections")
+local editioncolumns = require("nupp.compiler.check.editioncolumns")
+local borrowResults = require("nupp.compiler.check.borrowresults")
+local typeEqualities = require("nupp.compiler.check.typeequalities")
 local generics = require("nupp.compiler.types.generics")
+local editionlists = require("nupp.compiler.check.editionlists")
+local consteval = require("nupp.compiler.types.consteval")
+local constrain = require("nupp.compiler.types.constrain")
+local relations = require("nupp.compiler.types.relations")
+local fixedWidth = require("nupp.compiler.types.fixedwidth")
+local cst = require("nupp.compiler.syntax.cst")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+local F = require("nupp.compiler.syntax.syntaxfields")
+local lexer = require("nupp.compiler.syntax.lexer")
+local state = require("nupp.compiler.check.state")
+local imports = require("nupp.compiler.check.imports")
+local capabilities = require("nupp.compiler.capabilities")
 
 --- The ownership type constructors, by the name each is written with.
 -- The C status constructors. `Success<T, N>` says the call succeeded when it
@@ -48,7 +47,7 @@ local statusConstructors: {[string]: string} = {Success = "equals", Failure = "n
 local instantiateNominal = generics.instantiate
 
 --- A type, as nupp.compiler.types builds them.
-local type Type = compiler.types.Type
+local type Type = T.Type
 
 --- A node of the tree being checked.
 local type Node = cst.Node
@@ -190,7 +189,7 @@ export function install(c: state.Checker): nil
     local requiredAs, requireBindsName = edits.requiredAs, edits.requireBindsName
     local requireEdit = edits.requireEdit
     local pointerShaped = c.pointerShaped
-    local functionConstCleanups: {[string]: compiler.types.Cleanup} = {}
+    local functionConstCleanups: {[string]: T.Cleanup} = {}
     local view = c.view
     local fieldOf = syntaxview.field
 
@@ -206,7 +205,7 @@ export function install(c: state.Checker): nil
             node.foreignRecoveryReported = true
             local at = syntaxview.firstToken(view, node)
             c.keep(
-                diagnostic.at(
+                diagnosticMod.at(
                     c.filename,
                     at and at.offset or 0,
                     at and #at.text or 0,
@@ -234,16 +233,16 @@ export function install(c: state.Checker): nil
     end
 
     c.functionConstCleanup = function(term)
-        return functionConstCleanups[term.id] or compiler.types.constFunctionCleanup(term)
+        return functionConstCleanups[term.id] or T.constFunctionCleanup(term)
     end
 
-    local function constBinding(name: string): compiler.types.ConstTerm?
+    local function constBinding(name: string): T.ConstTerm?
         local found = c.lookupType(name)
         return found and consteval.fromType(found) or nil
     end
 
     local function writtenName(node: Node?): string?
-        if not node or not syntaxfields.Tname.is(view, node) or syntaxfields.Tname.typeArgs(view, node) then
+        if not node or not F.Tname.is(view, node) or F.Tname.typeArgs(view, node) then
             return nil
         end
         local parts = {}
@@ -295,7 +294,7 @@ export function install(c: state.Checker): nil
 
     local function visibleTypeNames(): {[string]: boolean}
         local names = {}
-        for name in pairs(compiler.types.builtins) do
+        for name in pairs(T.builtins) do
             names[name] = true
         end
         local scope = c.scope
@@ -350,7 +349,7 @@ export function install(c: state.Checker): nil
                 end
                 functionConstCleanups[
                     boundConst.id
-                ] = compiler.types.constFunctionCleanup(boundConst, named, entry and entry.t or nil)
+                ] = T.constFunctionCleanup(boundConst, named, entry and entry.t or nil)
                 return boundConst
             elseif boundConst and boundConst.tag == "constVar" and boundConst.domain == "function" then
                 return boundConst
@@ -380,8 +379,8 @@ export function install(c: state.Checker): nil
                 c.cleanupBindings[#c.cleanupBindings + 1] = {definition = entry.definition, at = arg, name = named}
             end
 
-            local term = compiler.types.constLiteral("function", key)
-            functionConstCleanups[term.id] = compiler.types.constFunctionCleanup(term, named, bound)
+            local term = T.constLiteral("function", key)
+            functionConstCleanups[term.id] = T.constFunctionCleanup(term, named, bound)
             return term
         end
         local term = consteval.fromType(c.resolveType(arg))
@@ -428,16 +427,14 @@ export function install(c: state.Checker): nil
                 or not kind
                 and arg
                 and (
-                    syntaxfields.Tpack.is(view, arg)
-                    or syntaxfields.TpackUnion.is(view, arg)
-                    or syntaxfields.Tparen.is(view, arg)
-                    and packAt <= #alias.packParams
-                    and ordinaryAt > #alias.typeParams
+                    F.Tpack.is(view, arg)
+                    or F.TpackUnion.is(view, arg)
+                    or F.Tparen.is(view, arg) and packAt <= #alias.packParams and ordinaryAt > #alias.typeParams
                 )
             then
-                local pack = arg and (syntaxfields.Tparen.is(view, arg) and compiler.types.pack({
-                    c.resolveType(syntaxfields.Tparen.inner(view, arg))
-                }) or c.resolvePack(arg)) or compiler.types.pack({}, {kind = "unknown", type = compiler.types.any})
+                local pack = arg and (F.Tparen.is(view, arg) and T.pack({
+                    c.resolveType(F.Tparen.inner(view, arg))
+                }) or c.resolvePack(arg)) or T.pack({}, {kind = "unknown", type = T.any})
                 local pv = alias.packParams[packAt]
                 if pv then
                     map[pv], packAt = pack, packAt + 1
@@ -445,7 +442,7 @@ export function install(c: state.Checker): nil
             else
                 local tv = alias.typeParams[ordinaryAt]
                 if tv then
-                    map[tv], ordinaryAt = arg and c.resolveType(arg) or compiler.types.any, ordinaryAt + 1
+                    map[tv], ordinaryAt = arg and c.resolveType(arg) or T.any, ordinaryAt + 1
                 elseif arg then
                     c.diag("NUPP2121", arg, "ambiguous or surplus generic alias argument")
                 end
@@ -490,7 +487,7 @@ export function install(c: state.Checker): nil
         -- and an application of a declaration still waiting for its body would
         -- both be snapshotted before what they are built from is filled.
         if c.preclaiming and t and (t.tag == "genericAlias" or t.tag == "nominal" and t.awaitingBody and typeArgs) then
-            return compiler.types.any
+            return T.any
         end
         -- What a claim reads is the interface's own ownership, which its arguments do
         -- not change. Applying them would check their bounds against declarations
@@ -526,11 +523,10 @@ export function install(c: state.Checker): nil
                 local cleanups = {}
                 for position, cleanup in ipairs(reduced.cleanups) do
                     local term = cleanup.constTerm
-                    cleanups[position] = term
-                        and (functionConstCleanups[term.id] or compiler.types.constFunctionCleanup(term))
+                    cleanups[position] = term and (functionConstCleanups[term.id] or T.constFunctionCleanup(term))
                         or cleanup
                 end
-                reduced = compiler.types.affine(reduced.inner, cleanups)
+                reduced = T.affine(reduced.inner, cleanups)
                 c.own.validateCleanups(reduced, cleanups, node, "NUPP2615")
             end
             return reduced
@@ -540,7 +536,7 @@ export function install(c: state.Checker): nil
         -- declaration behind it: `Node<integer>` written inside `record Node<T>` is
         -- that application and not the `Node<T>` the name alone would be.
         if t and t.tag == "nominal" and typeArgs and not t.typeParams and t.origin then
-            local origin = t.origin as compiler.types.Nominal
+            local origin = t.origin as T.Nominal
             if origin.typeParams then
                 t = origin
             end
@@ -612,7 +608,7 @@ export function install(c: state.Checker): nil
         local priorSuppression = c.suppressInherentOwner
         c.suppressInherentOwner = false
         local map = {}
-        local intrinsicAffine = ((t.origin or t) as compiler.types.Nominal).intrinsicAffine == true
+        local intrinsicAffine = ((t.origin or t) as T.Nominal).intrinsicAffine == true
         local typeAt, packAt, constAt = 1, 1, 1
         local defaults = t.paramDefaults or {}
         for position, kind in ipairs(t.paramKinds or {}) do
@@ -628,36 +624,32 @@ export function install(c: state.Checker): nil
                     -- Keep its name until the declaration's members are complete.
                     local named = intrinsicAffine and arg and writtenName(arg) or nil
                     local method = named and named:match("^self%.([%a_][%w_]*)$") or nil
-                    map[cv] = method and compiler.types.constLiteral("function", "self." .. method)
-                        or constArgument(arg, cv, node)
+                    map[cv] = method and T.constLiteral("function", "self." .. method) or constArgument(arg, cv, node)
                 end
                 constAt = constAt + 1
             elseif kind == "type" then
                 local tv = t.typeParams[typeAt]
                 if tv then
-                    map[tv] = arg and c.resolveType(arg) or compiler.types.any
+                    map[tv] = arg and c.resolveType(arg) or T.any
                 end
                 typeAt = typeAt + 1
             elseif kind == "pack" then
                 local pv = t.packParams and t.packParams[packAt]
                 if pv then
-                    map[pv] = arg and c.resolvePack(arg) or compiler.types.pack({}, {
-                        kind = "unknown",
-                        type = compiler.types.any
-                    })
+                    map[pv] = arg and c.resolvePack(arg) or T.pack({}, {kind = "unknown", type = T.any})
                 end
                 packAt = packAt + 1
             end
         end
         if #(t.paramKinds or {}) == 0 then
             for j, tv in ipairs(t.typeParams) do
-                map[tv] = typeArgs[j] and c.resolveType(typeArgs[j]) or compiler.types.any
+                map[tv] = typeArgs[j] and c.resolveType(typeArgs[j]) or T.any
             end
         end
         c.suppressInherentOwner = priorSuppression
         c.validateTypeBounds(t.typeParams, t.typeBounds, map, node)
 
-        local origin = (t.origin or t) as compiler.types.Nominal
+        local origin = (t.origin or t) as T.Nominal
         local declaring = apiidentity.declaring(origin)
         local isGpuBuffer = origin.name == "Buffer"
             and (
@@ -686,7 +678,7 @@ export function install(c: state.Checker): nil
                 if kind == "type" then
                     local tv = t.typeParams and t.typeParams[typePosition]
                     local argument = tv and map[tv] or nil
-                    if argument and fixedwidth.isStorageOnly(argument) then
+                    if argument and fixedWidth.isStorageOnly(argument) then
                         c.fixedWidth.storageOnly(
                             typeArgs[position] or node,
                             argument,
@@ -699,7 +691,7 @@ export function install(c: state.Checker): nil
             if #(t.paramKinds or {}) == 0 then
                 for position, tv in ipairs(t.typeParams or {}) do
                     local argument = map[tv]
-                    if argument and fixedwidth.isStorageOnly(argument) then
+                    if argument and fixedWidth.isStorageOnly(argument) then
                         c.fixedWidth.storageOnly(
                             typeArgs[position] or node,
                             argument,
@@ -721,21 +713,21 @@ export function install(c: state.Checker): nil
             -- resolution and therefore retains its policy; a generic alias is
             -- already a complete written type and likewise stays intact.
             if t and t.tag ~= "genericAlias" and resolved then
-                return compiler.types.unwrapOwnership(resolved)
+                return T.unwrapOwnership(resolved)
             end
             -- An alias that only names a closeable declaration carries that
             -- declaration's own policy and nothing the alias wrote, so it names the
             -- same representation the declaration's own name would here.
             if resolved and resolved.tag == "affine" then
-                local representation = compiler.types.unwrapOwnership(resolved)
-                if compiler.types.inherentOwner(representation) == resolved then
+                local representation = T.unwrapOwnership(resolved)
+                if T.inherentOwner(representation) == resolved then
                     return representation
                 end
             end
             return resolved
         end
 
-        return resolved and compiler.types.inherentOwner(resolved) or nil
+        return resolved and T.inherentOwner(resolved) or nil
     end
 
     ---------------------------------------------------------------------
@@ -753,6 +745,7 @@ export function install(c: state.Checker): nil
     --- @param head what the projection is reached through
     --- @param name the associated member
     c.associatedDefinitions = function(head: Type, name: string): {any}
+        local associated = require("nupp.compiler.types.associated")
         local found = associated.lookup(head, name)
         local out: {any} = {}
         local seen: {[any]: boolean} = {}
@@ -794,8 +787,8 @@ export function install(c: state.Checker): nil
     --- @param head what it was projected through
     --- @param name the member
     --- @param found what the query answered
-    c.projectionFailed = function(at: any, head: Type, name: string, found: compiler.types.AssociatedLookup): nil
-        local shown = compiler.types.tostring(head)
+    c.projectionFailed = function(at: any, head: Type, name: string, found: T.AssociatedLookup): nil
+        local shown = T.tostring(head)
         local message, help = nil, nil
         if found.reason == "unknown" then
             message = ("%s states no associated type %q"):format(shown, name)
@@ -819,7 +812,7 @@ export function install(c: state.Checker): nil
         for _, application in ipairs(fieldOf(view, node, "annotations") or {}) do
             local definition2, valid = c.marks.validateAnnotation(application, node)
             if definition2 and valid then
-                local applied = syntaxfields.AnnotationApply.name(view, application)
+                local applied = F.AnnotationApply.name(view, application)
                 local written = applied.text
                 local annotated = written == "readonly" and "read" or "write"
                 if capability then
@@ -838,13 +831,13 @@ export function install(c: state.Checker): nil
     --- @param node the type node, when there is one
     local function resolveTypeCore(node: Node?): Type
         if not node then
-            return compiler.types.any
+            return T.any
         end
         local kind = syntaxview.kind(view, node)
         if kind == "ttypecall" then
-            local callee = syntaxfields.Ttypecall.callee(view, node)
-            local callArgs = syntaxfields.Ttypecall.arguments(view, node)
-            local calleeName = callee and syntaxfields.Tname.is(view, callee) and callee as cst.Tname or nil
+            local callee = F.Ttypecall.callee(view, node)
+            local callArgs = F.Ttypecall.arguments(view, node)
+            local calleeName = callee and F.Tname.is(view, callee) and callee as cst.Tname or nil
             local calleeParts, calleeToken = {}, nil
             for _, child in ipairs(calleeName and syntaxview.items(view, calleeName) or {}) do
                 if syntaxview.isToken(child) and child.kind == "name" then
@@ -862,7 +855,7 @@ export function install(c: state.Checker): nil
                         node,
                         ("%s expects one owned value type, got %d arguments"):format(name, argumentCount)
                     )
-                    return compiler.types.any
+                    return T.any
                 end
                 local payload = c.resolveType(callArgs[1])
                 local declared = c.lookupType(name == "managed" and "own.Managed" or "own.Alias")
@@ -873,18 +866,16 @@ export function install(c: state.Checker): nil
                     or not declared.typeParams[1]
                 then
                     c.diag("NUPP2421", node, "the managed-cell prelude declarations are unavailable")
-                    return compiler.types.any
+                    return T.any
                 end
-                local core = (declared.origin or declared) as compiler.types.Nominal
+                local core = (declared.origin or declared) as T.Nominal
                 if name == "managed" then
                     core.managedCell = true
                 else
                     core.managedAlias = true
                 end
                 local instance = instantiateNominal(declared, {[declared.typeParams[1]] = payload})
-                local result = name == "managed" and compiler.types.affine(instance, {
-                    compiler.types.methodCleanup("close")
-                }) or instance
+                local result = name == "managed" and T.affine(instance, {T.methodCleanup("close")}) or instance
                 node.resolvedType = result
                 return result
             elseif name == "affine" then
@@ -895,7 +886,7 @@ export function install(c: state.Checker): nil
                         node,
                         ("affine expects a representation and optional cleanup, got %d arguments"):format(argumentCount)
                     )
-                    return compiler.types.any
+                    return T.any
                 end
                 -- An explicit affine policy owns the written representation itself.
                 -- Do not first apply a nominal's inherent policy and then wrap that
@@ -905,21 +896,20 @@ export function install(c: state.Checker): nil
                 local representation = c.resolveType(callArgs[1])
                 c.suppressInherentOwner = priorSuppression
                 if argumentCount == 1 then
-                    local inherent = compiler.types.inherentOwner(representation)
-                    local result = inherent.tag == "affine" and inherent
-                        or compiler.types.affine(representation, nil, true)
+                    local inherent = T.inherentOwner(representation)
+                    local result = inherent.tag == "affine" and inherent or T.affine(representation, nil, true)
                     node.resolvedType = result
                     return result
                 end
                 local terminal = constArgument(callArgs[2], {name = "cleanup", domain = "function"}, callArgs[2])
                 if not terminal then
-                    return compiler.types.any
+                    return T.any
                 end
-                local cleanup = functionConstCleanups[terminal.id] or compiler.types.constFunctionCleanup(terminal)
+                local cleanup = functionConstCleanups[terminal.id] or T.constFunctionCleanup(terminal)
                 if terminal.tag == "constLiteral" then
                     cleanup = c.own.resolveCleanups({cleanup}, node, node)[1]
                 end
-                local result = compiler.types.affine(representation, {cleanup})
+                local result = T.affine(representation, {cleanup})
                 if terminal.tag == "constLiteral" then
                     c.own.validateCleanups(result, {cleanup}, node, "NUPP2615")
                 end
@@ -939,7 +929,7 @@ export function install(c: state.Checker): nil
                         node,
                         ("%s expects a base type and two bounds, got %d arguments"):format(name, argumentCount)
                     )
-                    return compiler.types.any
+                    return T.any
                 end
                 local base = c.resolveType(callArgs[1])
                 local bounds: {number} = {}
@@ -949,14 +939,14 @@ export function install(c: state.Checker): nil
                     local reduced = term and (consteval.reduce(term)) or nil
                     if not reduced or reduced.tag ~= "constLiteral" or reduced.domain ~= "integer" then
                         c.diag("NUPP2421", argument or node, ("%s needs a compile-time integer bound"):format(name))
-                        return compiler.types.any
+                        return T.any
                     end
                     bounds[position - 1] = reduced.value as number
                 end
                 local result, why = constrain.build(base, bounds[1], bounds[2], lengthwise)
                 if not result then
                     c.diag("NUPP2422", node, why or "this constraint cannot be built")
-                    return compiler.types.any
+                    return T.any
                 end
                 node.resolvedType = result
                 return result
@@ -967,10 +957,10 @@ export function install(c: state.Checker): nil
                 local argumentCount = #(callArgs or {})
                 if argumentCount ~= 0 then
                     c.diag("NUPP2421", node, ("nonexhaustive takes no arguments, got %d"):format(argumentCount))
-                    return compiler.types.any
+                    return T.any
                 end
-                node.resolvedType = compiler.types.open
-                return compiler.types.open
+                node.resolvedType = T.open
+                return T.open
             elseif name == "pinned" then
                 local argumentCount = #(callArgs or {})
                 if argumentCount ~= 1 then
@@ -979,13 +969,13 @@ export function install(c: state.Checker): nil
                         node,
                         ("pinned expects one pointer representation, got %d arguments"):format(argumentCount)
                     )
-                    return compiler.types.any
+                    return T.any
                 end
                 local representation = c.resolveType(callArgs[1])
                 if not pointerShaped(representation) then
                     c.diag("NUPP2602", node, "pinned(T) requires a pointer-shaped T")
                 end
-                local result = compiler.types.pinned(representation)
+                local result = T.pinned(representation)
                 node.resolvedType = result
                 return result
             end
@@ -1021,10 +1011,10 @@ export function install(c: state.Checker): nil
                     local holder = c.lookupEntry(calleeParts[1])
                     if holder and holder.requiredModule then
                         moduleName = holder.requiredModule
-                    elseif builtinextensions.has(moduleName) then
+                    elseif builtinExtensions.has(moduleName) then
                         local builtin = c.env.globals and c.env.globals[moduleName]
                         if holder and builtin and holder.definition == builtin.definition then
-                            builtinextensions.type(c, moduleName)
+                            builtinExtensions.type(c, moduleName)
                         end
                     end
                 else
@@ -1034,7 +1024,7 @@ export function install(c: state.Checker): nil
                     end
                 end
                 if moduleaccess.refuse(c, moduleName, callee or node) then
-                    return compiler.types.any
+                    return T.any
                 end
                 local exports = c.env.resolveModuleExports(c.env, moduleName)
                 helper = exports and exports.comptimeFunctions and exports.comptimeFunctions[member] or nil
@@ -1043,19 +1033,14 @@ export function install(c: state.Checker): nil
             end
             if not helper then
                 c.diag("NUPP2421", callee or node, "a type-position call must name a checked comptime function")
-                return compiler.types.any
+                return T.any
             end
             if calleeToken then
-                c.markToken(
-                    calleeToken,
-                    helperDefinition or helper.name,
-                    helperType or compiler.types.type_,
-                    "function"
-                )
+                c.markToken(calleeToken, helperDefinition or helper.name, helperType or T.type_, "function")
             end
             if not helperType or helperType.tag ~= "func" then
                 c.diag("NUPP2421", callee or node, "a type-position call must resolve to a checked function signature")
-                return compiler.types.any
+                return T.any
             end
             local body = helper.body as cst.Funcbody
             local params = body and fieldOf(view, body, "params") or {}
@@ -1068,15 +1053,15 @@ export function install(c: state.Checker): nil
                         "type function %q expects %d argument%s, got %d"
                     ):format(name, parameterCount, parameterCount == 1 and "" or "s", #(callArgs or {}))
                 )
-                return compiler.types.any
+                return T.any
             end
             local arguments = {}
-            local deferredArguments: {compiler.types.ComptimeArgument} = {}
+            local deferredArguments: {T.ComptimeArgument} = {}
             local open = false
             for position, argumentNode in ipairs(callArgs or {}) do
                 local parameter = params[position] as cst.Param
                 local expected = helperType.params[position]
-                if expected == compiler.types.type_ or expected.tag == "typeHandle" then
+                if expected == T.type_ or expected.tag == "typeHandle" then
                     local supplied = c.resolveType(argumentNode)
                     if expected.tag == "typeHandle" then
                         local fits, why = relations.isA(supplied, expected.bound)
@@ -1086,39 +1071,30 @@ export function install(c: state.Checker): nil
                                 argumentNode,
                                 "type-function type argument violates its bound: " .. (why or "not satisfied")
                             )
-                            return compiler.types.any
+                            return T.any
                         end
                     end
                     arguments[position] = {kind = "type", value = supplied}
-                    deferredArguments[
-                        position
-                    ] = {kind = "type", value = supplied,} as compiler.types.ComptimeTypeArgument
-                    open = open
-                        or compiler.types.hasTypevar(supplied)
-                        or compiler.types.hasProjection(supplied)
-                        or supplied.tag == "neutral"
-                elseif expected == compiler.types.typepack then
+                    deferredArguments[position] = {kind = "type", value = supplied,} as T.ComptimeTypeArgument
+                    open = open or T.hasTypevar(supplied) or T.hasProjection(supplied) or supplied.tag == "neutral"
+                elseif expected == T.typepack then
                     local packNode = argumentNode
-                    while syntaxfields.Tparen.is(view, packNode) do
-                        local inner = syntaxfields.Tparen.inner(view, packNode)
-                        if not (
-                            inner and (syntaxfields.Tpack.is(view, inner) or syntaxfields.TpackUnion.is(view, inner))
-                        ) then
+                    while F.Tparen.is(view, packNode) do
+                        local inner = F.Tparen.inner(view, packNode)
+                        if not (inner and (F.Tpack.is(view, inner) or F.TpackUnion.is(view, inner))) then
                             break
                         end
                         packNode = inner
                     end
                     local suppliedPack = c.resolvePack(packNode)
                     arguments[position] = {kind = "typepack", value = suppliedPack}
-                    deferredArguments[
-                        position
-                    ] = {kind = "typepack", value = suppliedPack,} as compiler.types.ComptimePackArgument
-                    local wrapped = compiler.types.packResult(suppliedPack)
-                    open = open or compiler.types.hasTypevar(wrapped) or compiler.types.hasProjection(wrapped)
+                    deferredArguments[position] = {kind = "typepack", value = suppliedPack,} as T.ComptimePackArgument
+                    local wrapped = T.packResult(suppliedPack)
+                    open = open or T.hasTypevar(wrapped) or T.hasProjection(wrapped)
                     for _, member in ipairs(suppliedPack.head or {}) do
                         open = open or member.tag == "neutral"
                     end
-                elseif expected == compiler.types.functionConst then
+                elseif expected == T.functionConst then
                     local term = constArgument(
                         argumentNode,
                         {
@@ -1136,20 +1112,15 @@ export function install(c: state.Checker): nil
                             argumentNode,
                             "a const-function type-function argument must name a declared function"
                         )
-                        return compiler.types.any
+                        return T.any
                     end
                     if term.tag == "constLiteral" then
                         arguments[position] = {kind = "const", value = term}
                     else
                         open = true
                     end
-                    deferredArguments[
-                        position
-                    ] = {kind = "const", value = term,} as compiler.types.ComptimeConstArgument
-                elseif expected == compiler.types.string
-                    or expected == compiler.types.boolean
-                    or expected == compiler.types.integer
-                then
+                    deferredArguments[position] = {kind = "const", value = term,} as T.ComptimeConstArgument
+                elseif expected == T.string or expected == T.boolean or expected == T.integer then
                     local supplied = c.resolveType(argumentNode)
                     local term = consteval.fromType(supplied)
                     local reduced, constFailure = nil, nil
@@ -1160,58 +1131,54 @@ export function install(c: state.Checker): nil
                         and (reduced.tag == "constLiteral" or reduced.tag == "constVar")
                         and reduced.domain
                         or nil
-                    local expectedDomain = expected == compiler.types.integer and "integer" or expected.tag
+                    local expectedDomain = expected == T.integer and "integer" or expected.tag
                     if constFailure or not reduced or domain ~= expectedDomain then
                         c.diag(
                             "NUPP2421",
                             argumentNode,
                             "a scalar type-function argument must be a literal or const binder in its declared domain"
                         )
-                        return compiler.types.any
+                        return T.any
                     end
                     if reduced.tag == "constLiteral" then
                         arguments[position] = {kind = "value", value = reduced.value}
                     else
                         open = true
                     end
-                    deferredArguments[
-                        position
-                    ] = {kind = "const", value = reduced,} as compiler.types.ComptimeConstArgument
+                    deferredArguments[position] = {kind = "const", value = reduced,} as T.ComptimeConstArgument
                 else
                     c.diag(
                         "NUPP2421",
                         parameter and (fieldOf(view, parameter, "type") or parameter) or node,
                         "type-function parameters must be type, typepack, const function, string, boolean, or integer"
                     )
-                    return compiler.types.any
+                    return T.any
                 end
             end
-            local declared = helperType.rets[1] or compiler.types.any
-            if declared ~= compiler.types.type_
-                and declared ~= compiler.types.typepack
-                and declared.tag ~= "typeHandle"
-            then
+            local declared = helperType.rets[1] or T.any
+            if declared ~= T.type_ and declared ~= T.typepack and declared.tag ~= "typeHandle" then
                 local bodyRets = body and fieldOf(view, body, "rets")
                 c.diag(
                     "NUPP2421",
                     bodyRets and bodyRets[1] or body or node,
                     "a type-position comptime function must return type or typepack"
                 )
-                return compiler.types.any
+                return T.any
             end
             if open then
+                local comptime = require("nupp.compiler.comptime")
                 local sealedProgram = comptime.sealTypeFunction(
                     helper,
                     c.comptimeFunctions,
                     helperType,
                     helperDefinition
                 )
-                local term = compiler.types.comptimeCall(
+                local term = T.comptimeCall(
                     sealedProgram.identity,
                     sealedProgram,
                     deferredArguments,
-                    declared.tag == "typeHandle" and declared.bound or compiler.types.unknown,
-                    declared == compiler.types.typepack
+                    declared.tag == "typeHandle" and declared.bound or T.unknown,
+                    declared == T.typepack
                 )
                 node.resolvedType = term
                 return term
@@ -1226,16 +1193,14 @@ export function install(c: state.Checker): nil
                     node,
                     evaluationFailure and evaluationFailure.message or "type-function evaluation failed"
                 )
-                return compiler.types.any
+                return T.any
             end
-            if declared == compiler.types.type_ and result.tag == "pack"
-                or declared == compiler.types.typepack and result.tag ~= "pack"
-            then
+            if declared == T.type_ and result.tag == "pack" or declared == T.typepack and result.tag ~= "pack" then
                 c.diag("NUPP2421", node, "type-function result does not match its declared type or typepack kind")
-                return compiler.types.any
+                return T.any
             end
-            if declared == compiler.types.typepack then
-                local wrapped = compiler.types.packResult(result)
+            if declared == T.typepack then
+                local wrapped = T.packResult(result)
                 node.resolvedType = wrapped
                 return wrapped
             end
@@ -1247,7 +1212,7 @@ export function install(c: state.Checker): nil
                         node,
                         "generated type violates its declared result bound: " .. (why or "not satisfied")
                     )
-                    return compiler.types.any
+                    return T.any
                 end
             end
             if result.tag == "affine" and not result.transferOnly then
@@ -1256,13 +1221,13 @@ export function install(c: state.Checker): nil
             node.resolvedType = result
             return result
         elseif kind == "tname" then
-            local base = syntaxfields.Tname.base(view, node)
-            local typeArgs = syntaxfields.Tname.typeArgs(view, node)
+            local base = F.Tname.base(view, node)
+            local typeArgs = F.Tname.typeArgs(view, node)
             if not base then
-                return compiler.types.any
+                return T.any
             end
             if base.kind == "nil" then
-                return compiler.types.nil_
+                return T.nil_
             end
             local items = syntaxview.items(view, node)
             if #items > 1 and items[2] and items[2].kind == "." then
@@ -1287,9 +1252,9 @@ export function install(c: state.Checker): nil
                         end
                         c.markToken(lastTok, declaredDef, declared, declaredDef and declaredDef.kind or "type")
                         if not compilerOnlyAliasAvailable(declaredDef, node, key) then
-                            return compiler.types.any
+                            return T.any
                         end
-                        local declaration = compiler.types.unwrapOwnership(declared)
+                        local declaration = T.unwrapOwnership(declared)
                         if declaration.tag == "nominal" and declaration.declKind == "struct" then
                             node.reified = key
                         elseif declaration.tag == "nominal" and declaration.declKind == "record" then
@@ -1309,6 +1274,7 @@ export function install(c: state.Checker): nil
                 -- to answer, not something to assume from the head being a binder.
                 local head = names[1] and c.lookupType(names[1]) or nil
                 if head and (head.tag == "typevar" or head.tag == "projection") then
+                    local associated = require("nupp.compiler.types.associated")
                     local step = head
                     local reported = false
                     for j = 2, #names do
@@ -1318,22 +1284,22 @@ export function install(c: state.Checker): nil
                             c.projectionFailed(lastTok, step, names[j], found)
                             break
                         end
-                        step = compiler.types.projection(step, names[j])
+                        step = T.projection(step, names[j])
                     end
                     if reported then
-                        return compiler.types.any
+                        return T.any
                     end
                     local found = associated.lookup(step, typeName)
                     if not (found.gradual or #found.requirements > 0) then
                         c.projectionFailed(lastTok, step, typeName, found)
 
-                        return compiler.types.any
+                        return T.any
                     end
                     if typeArgs then
                         c.diag(
                             "NUPP2134",
                             node,
-                            ("%s.%s takes no type arguments"):format(compiler.types.tostring(step), typeName),
+                            ("%s.%s takes no type arguments"):format(T.tostring(step), typeName),
                             nil,
                             {help = "an associated type is named, not applied; a generic one is not implemented"}
                         )
@@ -1343,7 +1309,7 @@ export function install(c: state.Checker): nil
                     -- projection and the definition behind it, because reducing away
                     -- the spelling would throw away which declaration the reader asked
                     -- about -- and `Lines.Item` and `string` are not the same question.
-                    local written = compiler.types.projection(step, typeName)
+                    local written = T.projection(step, typeName)
                     local projected = require("nupp.compiler.types.generics").normalize(written).type
                     local sites = c.associatedDefinitions(step, typeName)
                     c.markToken(lastTok, sites[1], written, "type")
@@ -1366,18 +1332,18 @@ export function install(c: state.Checker): nil
                 if not lexical then
                     lexical = names[1] and c.lookupType(names[1]) or nil
                 end
-                lexical = lexical and compiler.types.unwrapOwnership(lexical) or nil
+                lexical = lexical and T.unwrapOwnership(lexical) or nil
                 local lexicalNamespace = lexical and lexical.tag == "nominal"
                 if lexical then
                     for j = walkFrom, #names do
-                        lexical = compiler.types.unwrapOwnership(lexical)
+                        lexical = T.unwrapOwnership(lexical)
                         lexical = lexical.tag == "nominal" and lexical.nestedTypes and lexical.nestedTypes[names[j]]
                             or nil
                         if not lexical then
                             break
                         end
                     end
-                    lexical = lexical and compiler.types.unwrapOwnership(lexical) or nil
+                    lexical = lexical and T.unwrapOwnership(lexical) or nil
                     lexical = lexical
                         and lexical.tag == "nominal"
                         and lexical.nestedTypes
@@ -1404,12 +1370,13 @@ export function install(c: state.Checker): nil
                 if lexical == nil and #names >= 1 then
                     local owner = c.lookupType(table.concat(names, "."))
                     if owner and owner.tag == "nominal" then
+                        local associated = require("nupp.compiler.types.associated")
                         local found = associated.lookup(owner, typeName)
                         if #found.requirements > 0 then
                             -- Same two answers as the binder path: the reduced type to
                             -- the checker, the written projection and its deciding
                             -- declaration to tooling.
-                            local written = compiler.types.projection(owner, typeName)
+                            local written = T.projection(owner, typeName)
                             local projected = require("nupp.compiler.types.generics").normalize(written).type
                             local sites = c.associatedDefinitions(owner, typeName)
                             c.markToken(lastTok, sites[1], written, "type")
@@ -1434,10 +1401,10 @@ export function install(c: state.Checker): nil
                         step = c.env.resolveQualifiedType(c.env, c.filename, required, names[2])
                     end
                     for j = 3, #names do
-                        step = step and compiler.types.unwrapOwnership(step) or nil
+                        step = step and T.unwrapOwnership(step) or nil
                         step = step and step.tag == "nominal" and step.nestedTypes and step.nestedTypes[names[j]] or nil
                     end
-                    step = step and compiler.types.unwrapOwnership(step) or nil
+                    step = step and T.unwrapOwnership(step) or nil
                     local nested = step and step.tag == "nominal" and step.nestedTypes and step.nestedTypes[typeName]
                         or nil
                     if nested then
@@ -1461,7 +1428,7 @@ export function install(c: state.Checker): nil
                 -- reload the current `store.nupp` under a different module name.
                 if lexicalNamespace then
                     c.diag("NUPP2101", node, ("unknown nested type %q in %q"):format(typeName, moduleName))
-                    return compiler.types.any
+                    return T.any
                 end
                 -- `local T = require("nupp.compiler.types")` makes T.Type mean a type
                 -- from
@@ -1485,7 +1452,7 @@ export function install(c: state.Checker): nil
                     end
                 end
                 if moduleaccess.refuse(c, moduleName, lastTok) then
-                    return compiler.types.any
+                    return T.any
                 end
                 local t, def, resolvedModule = nil, nil, nil
                 if c.env and c.env.resolveQualifiedType then
@@ -1498,9 +1465,9 @@ export function install(c: state.Checker): nil
                         node.qualifiedTypeName = typeName
                     end
                     if not compilerOnlyAliasAvailable(def, node, moduleName .. "." .. typeName) then
-                        return compiler.types.any
+                        return T.any
                     end
-                    local declaration = compiler.types.unwrapOwnership(t)
+                    local declaration = T.unwrapOwnership(t)
                     if declaration.tag == "nominal" and declaration.declKind == "struct" then
                         node.reified = ("require(%q).%s"):format(resolvedModule, typeName)
                     elseif declaration.tag == "nominal" and declaration.declKind == "record" then
@@ -1518,39 +1485,38 @@ export function install(c: state.Checker): nil
                 ) then
                     c.diag("NUPP2101", node, ("unknown exported type %q in module %q"):format(typeName, moduleName))
                 end
-                return compiler.types.any
+                return T.any
             end
             local name = base.text
             if name == "ctype" and typeArgs and typeArgs[1] then
-                return compiler.types.ctype(c.resolveType(typeArgs[1]))
+                return T.ctype(c.resolveType(typeArgs[1]))
             end
             if name == "type" and typeArgs then
                 if (c.comptimeDepth or 0) == 0 and (c.comptimeFunctionDepth or 0) == 0 then
                     c.diag("NUPP2421", node, "type<Bound> is a compiler-only result type")
-                    return compiler.types.any
+                    return T.any
                 end
                 if #typeArgs ~= 1 then
                     c.diag("NUPP2421", node, "type<Bound> needs exactly one result bound")
-                    return compiler.types.typeHandle(compiler.types.unknown)
+                    return T.typeHandle(T.unknown)
                 end
-                return compiler.types.typeHandle(c.resolveType(typeArgs[1]))
+                return T.typeHandle(c.resolveType(typeArgs[1]))
             end
             if name == "metatable" and typeArgs and typeArgs[1] then
                 typeArgs[1].namesADeclaration = true
-                return compiler.types.metatable(c.resolveType(typeArgs[1]))
+                return T.metatable(c.resolveType(typeArgs[1]))
             end
             if name == "Type" and typeArgs and typeArgs[1] then
                 if #typeArgs ~= 1 then
                     c.diag("NUPP2121", node, "Type<T> needs exactly one type argument")
                 end
                 typeArgs[1].namesADeclaration = true
-                return compiler.types.typeObject(compiler.types.unwrapOwnership(c.resolveType(typeArgs[1])))
+                return T.typeObject(T.unwrapOwnership(c.resolveType(typeArgs[1])))
             end
             if name == "thread" and typeArgs then
                 if #typeArgs == 1 then
                     local argument = typeArgs[1]
-                    local types = syntaxfields.Tpack.is(view, argument) and syntaxfields.Tpack.types(view, argument)
-                        or nil
+                    local types = F.Tpack.is(view, argument) and F.Tpack.types(view, argument) or nil
                     if types and #types == 1 and not argument.tailKind then
                         argument = types[1]
                     end
@@ -1560,14 +1526,10 @@ export function install(c: state.Checker): nil
                         and body.tag ~= "neutral"
                         and body.tag ~= "projection"
                     then
-                        c.diag(
-                            "NUPP2121",
-                            node,
-                            "thread<F> needs a function type, got " .. compiler.types.tostring(body)
-                        )
-                        return compiler.types.any
+                        c.diag("NUPP2121", node, "thread<F> needs a function type, got " .. T.tostring(body))
+                        return T.any
                     end
-                    return compiler.types.threadOf(body)
+                    return T.threadOf(body)
                 end
                 if #typeArgs ~= 4 then
                     c.diag(
@@ -1575,9 +1537,9 @@ export function install(c: state.Checker): nil
                         node,
                         "thread needs one function type or four start, resume, yield, and return packs"
                     )
-                    return compiler.types.any
+                    return T.any
                 end
-                return compiler.types.protocolThread(
+                return T.protocolThread(
                     c.resolvePack(typeArgs[1]),
                     c.resolvePack(typeArgs[2]),
                     c.resolvePack(typeArgs[3]),
@@ -1604,13 +1566,13 @@ export function install(c: state.Checker): nil
             local resolving = c.resolvingAlias[name]
             if resolving then
                 c.diag("NUPP2133", node, ("recursive type alias %q is not supported"):format(name))
-                return compiler.types.any
+                return T.any
             end
 
             local t, def = editiontypes.builtin(c.edition, name), nil
             if c.edition == 2 then
                 local short = editiontypes.shortName(name)
-                if (short or t == compiler.types.number) and declaresType(c, name) then
+                if (short or t == T.number) and declaresType(c, name) then
                     -- Edition 2 has no builtin of this name, so a type the
                     -- package declares with it is that type.
                     t = nil
@@ -1618,7 +1580,7 @@ export function install(c: state.Checker): nil
                     c.diag("NUPP2153", base, ("edition 2 spells %s as %s"):format(name, short), {
                         c.edits.fix(("write `%s`"):format(short), c.edits.replaceToken(base, short))
                     })
-                elseif t == compiler.types.number then
+                elseif t == T.number then
                     -- Reported once the module is checked, when what initializes the
                     -- binding says which type to offer.
                     c.retiredNumbers[#c.retiredNumbers + 1] = node
@@ -1635,7 +1597,7 @@ export function install(c: state.Checker): nil
             end
             c.markToken(base, def, t, def and def.kind or "type")
             if t and not compilerOnlyAliasAvailable(def, node, name) then
-                return compiler.types.any
+                return T.any
             end
             t = applyWrittenType(t, node)
             if t then
@@ -1657,7 +1619,7 @@ export function install(c: state.Checker): nil
                         c.own.cleanupKeyFor(cleanup.name)
                     end
                 end
-                if (t == compiler.types.type_ or t == compiler.types.typepack or t.tag == "typeHandle")
+                if (t == T.type_ or t == T.typepack or t.tag == "typeHandle")
                     and not (node as any).comptimeOnly
                     and (c.comptimeDepth or 0) == 0
                     and (c.comptimeFunctionDepth or 0) == 0
@@ -1667,11 +1629,11 @@ export function install(c: state.Checker): nil
                         node,
                         ("%s is a compiler-only value type and is available only inside comptime"):format(name)
                     )
-                    return compiler.types.any
+                    return T.any
                 end
                 -- hint for the code generator: this name is a reified struct whose
                 -- runtime ctype is local, global, or project-exported
-                local namedType = compiler.types.unwrapOwnership(t)
+                local namedType = T.unwrapOwnership(t)
                 if namedType.tag == "nominal" and namedType.declKind == "struct" then
                     node.reified = name
                     if namedType.cdefName then
@@ -1713,7 +1675,7 @@ export function install(c: state.Checker): nil
                 local names: {string} = {}
                 local found = false
                 for _, binder in ipairs(owner.typeParams) do
-                    local binderName = (binder as compiler.types.TypeVar).name
+                    local binderName = (binder as T.TypeVar).name
                     names[#names + 1] = binderName
                     found = found or binderName == name
                 end
@@ -1741,11 +1703,11 @@ export function install(c: state.Checker): nil
             if not recoverForeign(node, ("annotated Lua names unknown type %q"):format(name)) then
                 c.diag("NUPP2101", base, ("unknown type name %q"):format(name), fixes, {help = help})
             end
-            return compiler.types.any
+            return T.any
         elseif kind == "tliteral" then
-            local literal = syntaxfields.Tliteral.token(view, node)
+            local literal = F.Tliteral.token(view, node)
             if not literal then
-                return compiler.types.any
+                return T.any
             end
             local text = literal.text
             if literal.kind == "number" then
@@ -1755,61 +1717,61 @@ export function install(c: state.Checker): nil
                 end
                 if not value or value ~= math.floor(value) or math.abs(value) > 9007199254740991 then
                     c.diag("NUPP2131", literal, "numeric literal type must be an exactly representable integer")
-                    return compiler.types.any
+                    return T.any
                 end
-                return compiler.types.literal(value, compiler.types.integer)
+                return T.literal(value, T.integer)
             end
             if text == "true" then
-                return compiler.types.literal(true, compiler.types.boolean)
+                return T.literal(true, T.boolean)
 
             elseif text == "false" then
-                return compiler.types.literal(false, compiler.types.boolean)
+                return T.literal(false, T.boolean)
             end
-            return compiler.types.literal(lexer.stringValue(text) or text:sub(2, -2), compiler.types.string)
+            return T.literal(lexer.stringValue(text) or text:sub(2, -2), T.string)
         elseif kind == "tkeyof" then
-            local subject = c.resolveType(syntaxfields.Tkeyof.inner(view, node))
-            local term = compiler.types.neutral("keyof", subject, nil, (node as any).capability)
+            local subject = c.resolveType(F.Tkeyof.inner(view, node))
+            local term = T.neutral("keyof", subject, nil, (node as any).capability)
             local reduced, reductionError = generics.reduce(term, {}, c.reducerMemo, c.reductionControl)
             if reductionError then
                 c.diag("NUPP2130", node, reductionError)
             end
             return reduced
         elseif kind == "tmember" then
-            local subject = c.resolveType(syntaxfields.Tmember.object(view, node))
-            local key = c.resolveType(syntaxfields.Tmember.key(view, node))
-            local term = compiler.types.neutral("member", subject, key, "read")
+            local subject = c.resolveType(F.Tmember.object(view, node))
+            local key = c.resolveType(F.Tmember.key(view, node))
+            local term = T.neutral("member", subject, key, "read")
             local reduced, reductionError = generics.reduce(term, {}, c.reducerMemo, c.reductionControl)
             if reductionError then
                 c.diag("NUPP2130", node, reductionError)
             end
             return reduced
         elseif kind == "twriteof" then
-            local indexed = syntaxfields.Twriteof.inner(view, node)
-            if not indexed or not syntaxfields.Tmember.is(view, indexed) then
+            local indexed = F.Twriteof.inner(view, node)
+            if not indexed or not F.Tmember.is(view, indexed) then
                 c.diag("NUPP2130", node, "writeof requires an indexed member type such as T.[K]")
-                return compiler.types.any
+                return T.any
             end
-            local subject = c.resolveType(syntaxfields.Tmember.object(view, indexed))
-            local key = c.resolveType(syntaxfields.Tmember.key(view, indexed))
-            local term = compiler.types.neutral("member", subject, key, "write")
+            local subject = c.resolveType(F.Tmember.object(view, indexed))
+            local key = c.resolveType(F.Tmember.key(view, indexed))
+            local term = T.neutral("member", subject, key, "write")
             local reduced, reductionError = generics.reduce(term, {}, c.reducerMemo, c.reductionControl)
             if reductionError then
                 c.diag("NUPP2130", node, reductionError)
             end
             return reduced
         elseif kind == "tconst" then
-            return compiler.types.constOf(c.resolveType(syntaxfields.Tconst.inner(view, node)))
+            return T.constOf(c.resolveType(F.Tconst.inner(view, node)))
         elseif kind == "tcarray" then
             capabilities.demand(c, "cstorage", node)
-            local elem = c.resolveType(syntaxfields.Tcarray.element(view, node))
-            local countNode = syntaxfields.Tcarray.count(view, node)
+            local elem = c.resolveType(F.Tcarray.element(view, node))
+            local countNode = F.Tcarray.count(view, node)
             if not countNode then
-                return compiler.types.carray(elem, nil)
+                return T.carray(elem, nil)
             end
             local term, constError = consteval.parse(countNode, constBinding)
             if not term then
                 c.diag("NUPP2131", countNode, constError or "invalid C array const expression")
-                return compiler.types.carray(elem, nil)
+                return T.carray(elem, nil)
             end
             local reduced, reductionError = consteval.reduce(term)
             if reductionError then
@@ -1817,12 +1779,12 @@ export function install(c: state.Checker): nil
             end
             local count = reduced.tag == "constLiteral" and reduced.domain == "integer" and reduced.value as integer
                 or nil
-            return compiler.types.carray(elem, count, reduced)
+            return T.carray(elem, count, reduced)
         elseif kind == "tpredicate" then
             -- the value it returns is a boolean; the narrowing it licenses is recorded
             -- on the function type, not on this one
-            c.resolveType(syntaxfields.Tpredicate.type(view, node))
-            return compiler.types.boolean
+            c.resolveType(F.Tpredicate.type(view, node))
+            return T.boolean
         elseif kind == "tborrows" then
             -- The body returns the plain value; the borrow wrapper and the argument it
             -- is tied to are applied to the function type. An explicitly written
@@ -1830,26 +1792,26 @@ export function install(c: state.Checker): nil
             -- and borrows backing storage.
             local priorSuppression = c.suppressInherentOwner
             c.suppressInherentOwner = true
-            local result = c.resolveType(syntaxfields.Tborrows.type(view, node))
+            local result = c.resolveType(F.Tborrows.type(view, node))
             c.suppressInherentOwner = priorSuppression
             return result
         elseif kind == "tpreserves" then
             -- The callable records the relation; this node contributes its payload.
-            return c.resolveType(syntaxfields.Tpreserves.type(view, node))
+            return c.resolveType(F.Tpreserves.type(view, node))
         elseif kind == "topt" then
-            return compiler.types.optional(c.resolveType(syntaxfields.Topt.inner(view, node)))
+            return T.optional(c.resolveType(F.Topt.inner(view, node)))
         elseif kind == "tptr" then
             capabilities.demand(c, "cstorage", node)
-            return compiler.types.ptr(c.resolveType(syntaxfields.Tptr.inner(view, node)))
+            return T.ptr(c.resolveType(F.Tptr.inner(view, node)))
         elseif kind == "tunion" then
             local members = {}
-            for j, m in ipairs(syntaxfields.Tunion.types(view, node)) do
+            for j, m in ipairs(F.Tunion.types(view, node)) do
                 members[j] = c.resolveType(m)
             end
-            return compiler.types.union(members)
+            return T.union(members)
         elseif kind == "tintersection" then
             local members = {}
-            for j, m in ipairs(syntaxfields.Tintersection.types(view, node)) do
+            for j, m in ipairs(F.Tintersection.types(view, node)) do
                 members[j] = c.resolveType(m)
             end
             for j = 1, #members do
@@ -1868,38 +1830,38 @@ export function install(c: state.Checker): nil
                             at,
                             (
                                 "intersection of %s and %s is uninhabited: %s"
-                            ):format(compiler.types.tostring(members[j]), compiler.types.tostring(members[k]), why)
+                            ):format(T.tostring(members[j]), T.tostring(members[k]), why)
                         )
-                        return compiler.types.never
+                        return T.never
                     end
                 end
             end
-            return compiler.types.intersection(members)
+            return T.intersection(members)
         elseif kind == "tarray" then
-            local element = c.resolveType(syntaxfields.Tarray.element(view, node))
+            local element = c.resolveType(F.Tarray.element(view, node))
 
-            return editionlists.written(c, node, {element}) or compiler.types.array(element)
+            return editionlists.written(c, node, {element}) or T.array(element)
         elseif kind == "tmap" then
-            local key = c.resolveType(syntaxfields.Tmap.key(view, node))
-            local value = c.resolveType(syntaxfields.Tmap.value(view, node))
+            local key = c.resolveType(F.Tmap.key(view, node))
+            local value = c.resolveType(F.Tmap.value(view, node))
             local capability = structuralCapability(node)
             if capability == "read" then
-                return compiler.types.indexer(key, value, nil, nil)
+                return T.indexer(key, value, nil, nil)
             elseif capability == "write" then
-                return compiler.types.indexer(nil, nil, key, value)
+                return T.indexer(nil, nil, key, value)
             end
-            return editionlists.written(c, node, {key, value}) or compiler.types.map(key, value)
+            return editionlists.written(c, node, {key, value}) or T.map(key, value)
         elseif kind == "tmapped" then
-            local keys = c.resolveType(syntaxfields.Tmapped.keys(view, node))
-            local binderToken = syntaxfields.Tmapped.binder(view, node)
+            local keys = c.resolveType(F.Tmapped.keys(view, node))
+            local binderToken = F.Tmapped.binder(view, node)
             if not binderToken then
-                return compiler.types.any
+                return T.any
             end
             c.pushScope()
-            local binder = c.typevarAt(binderToken, "mapped") as compiler.types.TypeVar
+            local binder = c.typevarAt(binderToken, "mapped") as T.TypeVar
             c.bindType(binderToken.text, binder, binderToken)
-            local value = c.resolveType(syntaxfields.Tmapped.value(view, node))
-            local remapNode = syntaxfields.Tmapped.remap(view, node)
+            local value = c.resolveType(F.Tmapped.value(view, node))
+            local remapNode = F.Tmapped.remap(view, node)
             local remap = remapNode and c.resolveType(remapNode) or nil
             c.popScope()
             local capability = structuralCapability(node)
@@ -1907,7 +1869,7 @@ export function install(c: state.Checker): nil
                 c.diag("NUPP2118", node, "a mapped field needs @readonly or @writeonly")
                 capability = "read"
             end
-            local term = compiler.types.neutral("mapped", nil, nil, capability, binder, keys, value, remap)
+            local term = T.neutral("mapped", nil, nil, capability, binder, keys, value, remap)
             local reduced, reductionError = generics.reduce(term, {}, c.reducerMemo, c.reductionControl)
             if reductionError then
                 c.diag("NUPP2130", node, reductionError)
@@ -1924,8 +1886,7 @@ export function install(c: state.Checker): nil
                     end
                 else
                     local hole = nil
-                    local holeName = syntaxfields.NameExpr.is(view, child) and syntaxfields.NameExpr.token(view, child)
-                        or nil
+                    local holeName = F.NameExpr.is(view, child) and F.NameExpr.token(view, child) or nil
                     if holeName then
                         hole = c.lookupType(holeName.text)
                     end
@@ -1935,13 +1896,13 @@ export function install(c: state.Checker): nil
                             hole = consteval.singleton(term)
                         else
                             c.diag("NUPP2132", child, constError or "invalid template type hole")
-                            hole = compiler.types.any
+                            hole = T.any
                         end
                     end
                     parts[#parts + 1] = hole
                 end
             end
-            local term = compiler.types.neutral("template", nil, nil, nil, nil, nil, nil, nil, nil, parts)
+            local term = T.neutral("template", nil, nil, nil, nil, nil, nil, nil, nil, parts)
             local reduced, reductionError = generics.reduce(term, {}, c.reducerMemo, c.reductionControl)
             if reductionError then
                 c.diag("NUPP2132", node, reductionError)
@@ -1949,16 +1910,16 @@ export function install(c: state.Checker): nil
             return reduced
         elseif kind == "ttuple" then
             local elems = {}
-            for j, e in ipairs(syntaxfields.Ttuple.types(view, node)) do
+            for j, e in ipairs(F.Ttuple.types(view, node)) do
                 elems[j] = c.resolveType(e)
             end
-            local prefix = compiler.types.tuple(elems)
-            local tail = syntaxfields.Ttuple.tail(view, node)
+            local prefix = T.tuple(elems)
+            local tail = F.Ttuple.tail(view, node)
             if not tail then
                 return prefix
             end
-            local term = compiler.types.neutral("tupleConcat", prefix, c.resolveType(tail))
-            if compiler.types.hasTypevar(term) then
+            local term = T.neutral("tupleConcat", prefix, c.resolveType(tail))
+            if T.hasTypevar(term) then
                 return term
             end
             local reduced, reductionError = generics.reduce(term, {}, c.reducerMemo, c.reductionControl)
@@ -1968,15 +1929,15 @@ export function install(c: state.Checker): nil
             return reduced
         elseif kind == "tpack" or kind == "tpackUnion" then
             c.diag("NUPP2121", node, "a type pack may only appear in a value-sequence position")
-            return compiler.types.any
+            return T.any
         elseif kind == "tshape" then
             local fields = {}
             local order: {string} = {}
             local byname = {}
             local indexer = {}
-            for _, f in ipairs(syntaxfields.Tshape.fields(view, node)) do
-                if syntaxfields.TshapeField.is(view, f) then
-                    local fieldName = syntaxfields.TshapeField.name(view, f)
+            for _, f in ipairs(F.Tshape.fields(view, node)) do
+                if F.TshapeField.is(view, f) then
+                    local fieldName = F.TshapeField.name(view, f)
                     if fieldName then
                         setField(
                             c,
@@ -1984,14 +1945,12 @@ export function install(c: state.Checker): nil
                             order,
                             fieldName.text,
                             fieldName,
-                            c.resolveType(syntaxfields.TshapeField.type(view, f)),
+                            c.resolveType(F.TshapeField.type(view, f)),
                             structuralCapability(f)
                         )
                     end
-                elseif syntaxfields.Tmap.is(view, f) then
-                    local key, value = c.resolveType(
-                        syntaxfields.Tmap.key(view, f)
-                    ), c.resolveType(syntaxfields.Tmap.value(view, f))
+                elseif F.Tmap.is(view, f) then
+                    local key, value = c.resolveType(F.Tmap.key(view, f)), c.resolveType(F.Tmap.value(view, f))
                     local capability = structuralCapability(f)
                     -- A key admitting exactly one string is a property with that name,
                     -- not an indexer that happens to accept one key. Saying so is what
@@ -2015,9 +1974,9 @@ export function install(c: state.Checker): nil
                 fields[#fields + 1] = byname[name]
             end
             if #fields == 0 and (indexer.readValue or indexer.writeValue) then
-                return compiler.types.indexer(indexer.readKey, indexer.readValue, indexer.writeKey, indexer.writeValue)
+                return T.indexer(indexer.readKey, indexer.readValue, indexer.writeKey, indexer.writeValue)
             end
-            return compiler.types.shape(fields, indexer)
+            return T.shape(fields, indexer)
         elseif kind == "tfunc" then
             if (node as any).comptimeOnly then
                 c.comptimeFunctionDepth = c.comptimeFunctionDepth + 1
@@ -2029,20 +1988,20 @@ export function install(c: state.Checker): nil
             local varargMode = nil
             local varargModeToken = nil
             local typeParams, typeBounds, packParams, constParams, paramKinds
-            local generics = syntaxfields.Tfunc.generics(view, node)
+            local generics = F.Tfunc.generics(view, node)
             if generics then
                 c.pushScope()
                 typeParams, typeBounds, packParams, constParams, paramKinds = c.bindGenerics(generics, "type-function")
             end
             local paramPackTail = nil
-            for _, p in ipairs(syntaxfields.Tfunc.params(view, node)) do
-                if syntaxfields.TfuncParam.is(view, p) then
+            for _, p in ipairs(F.Tfunc.params(view, node)) do
+                if F.TfuncParam.is(view, p) then
                     local first = syntaxview.items(view, p)[1]
-                    local pName = syntaxfields.TfuncParam.name(view, p)
-                    local pType = syntaxfields.TfuncParam.type(view, p)
-                    local pMode = syntaxfields.TfuncParam.modeTok(view, p)
-                    if syntaxfields.TfuncParam.constDomainTok(view, p) then
-                        params[#params + 1] = compiler.types.functionConst
+                    local pName = F.TfuncParam.name(view, p)
+                    local pType = F.TfuncParam.type(view, p)
+                    local pMode = F.TfuncParam.modeTok(view, p)
+                    if F.TfuncParam.constDomainTok(view, p) then
+                        params[#params + 1] = T.functionConst
                         paramModes[#params] = "plain"
                         paramNames[#params] = pName and pName.text or ""
                     elseif p.pack then
@@ -2063,7 +2022,7 @@ export function install(c: state.Checker): nil
                         if modeName == "borrows" or modeName == "exclusive" then
                             c.suppressInherentOwner = true
                         end
-                        local parameter = pType and c.resolveType(pType) or compiler.types.any
+                        local parameter = pType and c.resolveType(pType) or T.any
                         c.suppressInherentOwner = priorSuppression
                         -- `borrows own.Closeable` and `exclusive own.Closeable`
                         -- describe a view of somebody else's obligation. Only `takes`
@@ -2075,22 +2034,22 @@ export function install(c: state.Checker): nil
                 end
             end
             c.checkVarargMode(varargMode, varargModeToken, varargType, node)
-            local paramPack = compiler.types.pack(
+            local paramPack = T.pack(
                 params,
                 paramPackTail
                 or (
                     vararg
                     and {
                         kind = varargType and "homogeneous" or "unknown",
-                        type = varargType or compiler.types.any,
+                        type = varargType or T.any,
                         mode = varargMode,
                     }
                     or nil
                 ),
                 paramModes
             )
-            local returnPack = syntaxfields.Tfunc.returnPack(view, node)
-            local retPack = returnPack and c.resolvePack(returnPack) or compiler.types.pack({})
+            local returnPack = F.Tfunc.returnPack(view, node)
+            local retPack = returnPack and c.resolvePack(returnPack) or T.pack({})
             -- A callable field and a bodyless declaration say what they produce here.
             -- Packs are interned. A result relation adjusts the callable's view of a
             -- slot, so never write through the canonical pack's `head` array: doing
@@ -2099,8 +2058,8 @@ export function install(c: state.Checker): nil
             for j, result in ipairs(retPack.head) do
                 rets[j] = result
             end
-            local yieldPackNode = syntaxfields.Tfunc.yieldPack(view, node)
-            local resumePackNode = syntaxfields.Tfunc.resumePack(view, node)
+            local yieldPackNode = F.Tfunc.yieldPack(view, node)
+            local resumePackNode = F.Tfunc.resumePack(view, node)
             local yieldPack = yieldPackNode and c.resolvePack(yieldPackNode) or nil
             local resumePack = resumePackNode and c.resolvePack(resumePackNode) or nil
             local preservesResults: {Type} = {}
@@ -2110,10 +2069,9 @@ export function install(c: state.Checker): nil
                     byname[name] = j
                 end
             end
-            local retNodes = syntaxfields.Tfunc.rets(view, node)
+            local retNodes = F.Tfunc.rets(view, node)
             for result, ret in ipairs(retNodes or {}) do
-                local preserved = syntaxfields.Tpreserves.is(view, ret) and syntaxfields.Tpreserves.param(view, ret)
-                    or nil
+                local preserved = F.Tpreserves.is(view, ret) and F.Tpreserves.param(view, ret) or nil
                 if preserved then
                     local source = byname[preserved.text]
                     if source then
@@ -2126,9 +2084,9 @@ export function install(c: state.Checker): nil
             local borrowsParam, borrowsSelf, borrowsParams, borrowsResult
             local sharedBorrow = retPack.tail == nil
                 and not retPack.alternatives
-                and borrowresults.shared(view, retNodes)
+                and borrowResults.shared(view, retNodes)
             for result, ret in ipairs(retNodes or {}) do
-                if syntaxfields.Tborrows.is(view, ret) then
+                if F.Tborrows.is(view, ret) then
                     if borrowsResult then
                         if not sharedBorrow then
                             c.diag("NUPP2621", ret, "multiple borrowed results must all name the same sources")
@@ -2141,9 +2099,7 @@ export function install(c: state.Checker): nil
             local borrowed = borrowsResult and (retNodes as {cst.Node})[borrowsResult] as cst.Tborrows or nil
             if borrowed and borrowsResult then
                 borrowsParams = {}
-                for _, source in ipairs(
-                    syntaxfields.Tborrows.params(view, borrowed) or {syntaxfields.Tborrows.param(view, borrowed)}
-                ) do
+                for _, source in ipairs(F.Tborrows.params(view, borrowed) or {F.Tborrows.param(view, borrowed)}) do
                     if source and source.text == "self" and byname.self then
                         borrowsSelf = true
                     elseif source and byname[source.text] then
@@ -2162,19 +2118,19 @@ export function install(c: state.Checker): nil
                 local last = sharedBorrow and #rets or borrowsResult
                 for slot = first, last do
                     if rets[slot] and rets[slot].tag ~= "affine" then
-                        rets[slot] = compiler.types.borrowed(compiler.types.unwrapOwnership(rets[slot]))
+                        rets[slot] = T.borrowed(T.unwrapOwnership(rets[slot]))
                     end
                 end
                 if sharedBorrow then
                     borrowsResult = 0
                 end
-                retPack = compiler.types.pack(rets, retPack.tail, retPack.modes)
+                retPack = T.pack(rets, retPack.tail, retPack.modes)
             end
-            const equalities = typeequalities.resolve(c, syntaxfields.Tfunc.equalities(view, node))
+            const equalities = typeEqualities.resolve(c, F.Tfunc.equalities(view, node))
             if generics then
                 c.popScope()
             end
-            local callable = compiler.types.func(
+            local callable = T.func(
                 params,
                 rets,
                 vararg,
@@ -2220,22 +2176,22 @@ export function install(c: state.Checker): nil
             if (node as any).comptimeOnly then
                 c.comptimeFunctionDepth = c.comptimeFunctionDepth - 1
             end
-            if syntaxfields.Tfunc.captureBorrows(view, node) then
-                return compiler.types.borrowed(callable)
+            if F.Tfunc.captureBorrows(view, node) then
+                return T.borrowed(callable)
             end
             return callable
         elseif kind == "tparen" then
-            return c.resolveType(syntaxfields.Tparen.inner(view, node))
+            return c.resolveType(F.Tparen.inner(view, node))
         end
 
-        return compiler.types.any
+        return T.any
     end
 
     --- Applies built-in qualifiers after aliases and compound primaries resolve.
     local function qualifyType(application: any, value: Type, field: string, written: string): Type
         if value.tag == "borrowed" then
             local inner = qualifyType(application, value.inner, field, written)
-            return inner == value.inner and value or compiler.types.borrowed(inner)
+            return inner == value.inner and value or T.borrowed(inner)
         end
         if value.tag == "union" then
             local members = {}
@@ -2246,29 +2202,29 @@ export function install(c: state.Checker): nil
                         fieldOf(view, application, "name"),
                         (
                             "@%s requires every union alternative to be callable; %s is not"
-                        ):format(written, compiler.types.tostring(member))
+                        ):format(written, T.tostring(member))
                     )
                     return value
                 end
-                members[at] = compiler.types.funcWith(member, {[field] = true})
+                members[at] = T.funcWith(member, {[field] = true})
             end
-            return compiler.types.union(members)
+            return T.union(members)
         end
         if value.tag ~= "func" then
             c.diag(
                 "NUPP2112",
                 fieldOf(view, application, "name"),
-                ("@%s requires a callable type, got %s"):format(written, compiler.types.tostring(value))
+                ("@%s requires a callable type, got %s"):format(written, T.tostring(value))
             )
             return value
         end
 
-        return compiler.types.funcWith(value, {[field] = true})
+        return T.funcWith(value, {[field] = true})
     end
 
     c.resolveType = function(node: Node?): Type
         if not node then
-            return compiler.types.any
+            return T.any
         end
         local attached = node.typeAnnotations
         if attached then
@@ -2338,29 +2294,29 @@ export function install(c: state.Checker): nil
 
     c.resolvePack = function(node)
         if not node then
-            return compiler.types.pack({})
+            return T.pack({})
         end
-        if syntaxfields.TpackUnion.is(view, node) then
+        if F.TpackUnion.is(view, node) then
             local arms = {}
-            for j, arm in ipairs(syntaxfields.TpackUnion.packs(view, node) or {}) do
+            for j, arm in ipairs(F.TpackUnion.packs(view, node) or {}) do
                 arms[j] = c.resolvePack(arm)
             end
-            return compiler.types.packUnion(arms)
+            return T.packUnion(arms)
         end
-        if not syntaxfields.Tpack.is(view, node) then
-            return compiler.types.pack({c.resolveType(node)})
+        if not F.Tpack.is(view, node) then
+            return T.pack({c.resolveType(node)})
         end
         local head = {}
-        for j, item in ipairs(syntaxfields.Tpack.types(view, node) or {}) do
-            if syntaxfields.Tpack.is(view, item) or syntaxfields.TpackUnion.is(view, item) then
+        for j, item in ipairs(F.Tpack.types(view, node) or {}) do
+            if F.Tpack.is(view, item) or F.TpackUnion.is(view, item) then
                 c.diag("NUPP2121", item, "a pack cannot be nested as one value")
-                head[j] = compiler.types.any
+                head[j] = T.any
             else
                 head[j] = c.resolveType(item)
             end
         end
         local tail = nil
-        local tailNode = syntaxfields.Tpack.tail(view, node)
+        local tailNode = F.Tpack.tail(view, node)
         if node.tailKind == "homogeneous" then
             tail = {kind = "homogeneous", type = c.resolveType(tailNode)}
         elseif node.tailKind == "computed" then
@@ -2377,14 +2333,14 @@ export function install(c: state.Checker): nil
                     tailNode or node,
                     "unknown generic pack " .. string.format("%q", base and base.text or "")
                 )
-                tail = {kind = "unknown", type = compiler.types.any}
+                tail = {kind = "unknown", type = T.any}
             else
                 c.markToken(base, def, nil, "typeParameter")
                 tail = {kind = "generic", var = pv}
             end
         end
 
-        return compiler.types.pack(head, tail)
+        return T.pack(head, tail)
     end
 
     -- Resolves an alias that was hoisted to the top of its block, the first time
@@ -2397,9 +2353,9 @@ export function install(c: state.Checker): nil
             c.diag("NUPP2133", waiting.tok, ("type %q has unsupported recursive resolution"):format(name))
             if not c.readingAhead then
                 owner.pending[name] = nil
-                owner.types[name] = compiler.types.any
+                owner.types[name] = T.any
             end
-            return compiler.types.any
+            return T.any
         end
         local reported = #c.diags
         local saved = c.scope
@@ -2411,7 +2367,7 @@ export function install(c: state.Checker): nil
         if standing then
             c.pushScope()
             for bound, module in pairs(waiting.bound) do
-                c.scope.vars[bound] = state.Binding(t = compiler.types.any, requiredModule = module or nil)
+                c.scope.vars[bound] = state.Binding(t = T.any, requiredModule = module or nil)
             end
         end
         local t
@@ -2435,25 +2391,16 @@ export function install(c: state.Checker): nil
         -- gives the public ownership contract its checked qualifier before the
         -- generic alias is built, so an alias of it carries the same requirement.
         if c.libraryModule == "own" and name == "SelfContained" and owner == c.rootScope then
-            body = compiler.types.selfContained(body)
+            body = T.selfContained(body)
         end
         if declGenerics then
             c.popScope()
-            t = compiler.types.genericAlias(
-                name,
-                body,
-                typeParams,
-                typeBounds,
-                packParams,
-                constParams,
-                paramKinds,
-                paramDefaults
-            )
+            t = T.genericAlias(name, body, typeParams, typeBounds, packParams, constParams, paramKinds, paramDefaults)
         else
             t = body
             if t.tag == "affine" and not t.transferOnly then
                 local cleanups = c.own.resolveCleanups(t.cleanups, decl, decl)
-                t = compiler.types.affine(t.inner, cleanups)
+                t = T.affine(t.inner, cleanups)
                 c.own.validateCleanups(t, cleanups, decl, "NUPP2615")
             end
         end

@@ -26,29 +26,29 @@ visible there, so a loop run now, an unrolled iteration and an inlined call
 keep their logical charge, poll and finalizer service where the original
 would have had them.
 ]]
-import nupp.compiler.pe.builder
-import nupp.compiler.vm.checkedkinds
-import nupp.compiler.vm.checkednames
-import nupp.compiler.vm.constructionsites
-import nupp.compiler.pe
-import nupp.compiler.pe.cleanups
-import nupp.compiler.vm.construction
-import nupp.compiler.syntax.cst
-import nupp.compiler.vm.functioncleanup
-import nupp.compiler.vm.graph
-import nupp.compiler.pe.guest
-import nupp.compiler.vm.namedarguments
-import nupp.compiler.pe.numeric
-import nupp.compiler.pe.policy
-import nupp.compiler.vm.taggedstatements
-import nupp.compiler.vm.taggedvalues
-import nupp.compiler
-import nupp.compiler.vm.debugsource
-import nupp.compiler.vm.variablerows
-import nupp.internal.metatable
-import nupp.compiler.comptime
-import nupp.compiler.pe.coreform.{Module}
 
+local builder = require("nupp.compiler.pe.builder")
+local checkedkinds = require("nupp.compiler.vm.checkedkinds")
+local checkednames = require("nupp.compiler.vm.checkednames")
+local constructionsites = require("nupp.compiler.vm.constructionsites")
+local cache = require("nupp.compiler.pe.cache")
+local cleanups = require("nupp.compiler.pe.cleanups")
+local construction = require("nupp.compiler.vm.construction")
+local cst = require("nupp.compiler.syntax.cst")
+local folding = require("nupp.compiler.comptime.fold")
+local functioncleanup = require("nupp.compiler.vm.functioncleanup")
+local graph = require("nupp.compiler.vm.graph")
+local guest = require("nupp.compiler.pe.guest")
+local namedarguments = require("nupp.compiler.vm.namedarguments")
+local numeric = require("nupp.compiler.pe.numeric")
+local policy = require("nupp.compiler.pe.policy")
+local taggedstatements = require("nupp.compiler.vm.taggedstatements")
+local taggedvalues = require("nupp.compiler.vm.taggedvalues")
+local types = require("nupp.compiler.types")
+local debugsource = require("nupp.compiler.vm.debugsource")
+local variablerows = require("nupp.compiler.vm.variablerows")
+const {type Module} = require("nupp.compiler.pe.coreform")
+local metatable = require("nupp.internal.metatable")
 local INITIALIZER: integer = require("nupp.compiler.pe.coreform").INITIALIZER
 local ANNOTATIONS: {[string]: boolean} = require("nupp.compiler.pe.coreform").ANNOTATIONS
 
@@ -2066,7 +2066,7 @@ local function runTimeOnly(ev: any, x: any): boolean
         local v = ev.m.vars[x.var]
         return v ~= nil and (v.owner == nil or v.owner == INITIALIZER) and ev.facts.functionOf[x.var] == nil
     elseif kind == "global" then
-        return not comptime.fold.reads(x.name)
+        return not folding.reads(x.name)
     end
 
     return kind == "module"
@@ -2155,7 +2155,7 @@ runNow = function(ev: any, fn: any, args: any): (boolean, any)
     if unrunnable(ev)[fn.index] then
         return false, nil
     end
-    local ok, results = pcall(comptime.fold.call, ev.m, callables(ev), fn, args, ev.spend, #ev.frames)
+    local ok, results = pcall(folding.call, ev.m, callables(ev), fn, args, ev.spend, #ev.frames)
     if ok then
         return true, results
     elseif policy.diagnostic(results) ~= nil then
@@ -4749,7 +4749,7 @@ local function madeBy(
     local disputed: {[integer]: boolean} = {}
     for value, node in pairs(constructions) do
         -- One that owns itself has its record's type inside its own.
-        local t: any = node.inferredType ~= nil and compiler.types.unwrapOwnership(node.inferredType) or nil
+        local t: any = node.inferredType ~= nil and types.unwrapOwnership(node.inferredType) or nil
         local proof = proofs[node]
         local declared = t ~= nil and t.tag == "nominal" and t.declKind == "record" and (t.origin or t) or nil
         local key = declared ~= nil and declared.runtimeDeclarationKey or nil
@@ -4797,7 +4797,7 @@ local function nameVariables(ev: any, owner: any): nil
                 n
             ] = {
                 name = v.name,
-                type = v.type ~= nil and compiler.types.tostring(v.type) or "any",
+                type = v.type ~= nil and types.tostring(v.type) or "any",
                 kind = parameters[n] and "parameter" or "local",
                 line = scope.from.line,
                 from = scope.from,
@@ -4820,7 +4820,7 @@ local function nameVariables(ev: any, owner: any): nil
             #noted.captures + 1
         ] = {
             name = tostring(definition.name),
-            type = t ~= nil and compiler.types.tostring(t) or "any",
+            type = t ~= nil and types.tostring(t) or "any",
             kind = "capture",
             line = definition.token ~= nil and definition.token.line or 0,
             from = whole.from,
@@ -5158,15 +5158,15 @@ export function specialize(m: Module, name: string, known: {[integer]: any}?, op
     local c = options.unit == nil and options.graph == nil and options.cache or nil
     local k: string? = nil
     if c ~= nil then
-        k = pe.cache.key(c, m, fn, known, p.name, options)
-        local hit = pe.cache.lookup(c, k as string)
+        k = cache.key(c, m, fn, known, p.name, options)
+        local hit = cache.lookup(c, k as string)
         if hit ~= nil then
             return hit
         end
     end
     local out = evaluate(m, fn, known, options, p)
     if c ~= nil and out.diagnostics == nil then
-        pe.cache.store(c, k as string, out, #pe.cache.encode(out.graph or out.values))
+        cache.store(c, k as string, out, #cache.encode(out.graph or out.values))
     end
 
     return out

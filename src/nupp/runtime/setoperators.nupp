@@ -1,31 +1,32 @@
 @!internal
-import nupp.runtime.hostcalls
-import nupp.runtime.snapshotobjects
-import nupp.runtime.setoperations
-import nupp.runtime.tableprotocol
+
+local hostcalls = require("nupp.runtime.hostcalls")
+local shapes = require("nupp.runtime.snapshotobjects")
+local operations = require("nupp.runtime.setoperations")
+local protocol = require("nupp.runtime.tableprotocol")
 
 local names: {
     [uint64]: string
 } = {
-    [setoperations.UNION] = "__bor",
-    [setoperations.INTERSECTION] = "__band",
-    [setoperations.DIFFERENCE] = "__sub",
-    [setoperations.SYMMETRIC_DIFFERENCE] = "__bxor",
-    [setoperations.EQUAL] = "__eq",
-    [setoperations.SUBSET] = "__le",
-    [setoperations.PROPER_SUBSET] = "__lt",
-    [setoperations.DISPLAY] = "__tostring",
+    [operations.UNION] = "__bor",
+    [operations.INTERSECTION] = "__band",
+    [operations.DIFFERENCE] = "__sub",
+    [operations.SYMMETRIC_DIFFERENCE] = "__bxor",
+    [operations.EQUAL] = "__eq",
+    [operations.SUBSET] = "__le",
+    [operations.PROPER_SUBSET] = "__lt",
+    [operations.DISPLAY] = "__tostring",
 }
 
-local counted = tableprotocol.counted
-local memberOf = tableprotocol.contains
+local counted = protocol.counted
+local memberOf = protocol.contains
 
 local function compare(operation: uint64, left: any, right: any): boolean
     local n, m = #left, #right
-    if n > m or operation == setoperations.EQUAL and n ~= m or operation == setoperations.PROPER_SUBSET and n == m then
+    if n > m or operation == operations.EQUAL and n ~= m or operation == operations.PROPER_SUBSET and n == m then
         return false
     end
-    for key in tableprotocol.pairs(left, counted(left)) do
+    for key in protocol.pairs(left, counted(left)) do
         if not memberOf(right, key) then
             return false
         end
@@ -36,7 +37,7 @@ end
 
 local function display(set: any): string
     local parts: {string} = {}
-    for key in tableprotocol.pairs(set, counted(set)) do
+    for key in protocol.pairs(set, counted(set)) do
         local kind = type(key)
         if kind == "string" then
             parts[#parts + 1] = string.format("%q", key)
@@ -52,18 +53,18 @@ end
 
 local function functional(operation: uint64, left: any, right: any): table
     local capacity: integer = #left
-    if setoperations.appendsRight(operation) then
+    if operations.appendsRight(operation) then
         capacity = (capacity + #right) as integer
     end
-    local result = hostcalls.snapshotnewobject(-(snapshotobjects.SET as integer), capacity)
-    for key in tableprotocol.pairs(left, counted(left)) do
-        if operation == setoperations.UNION or setoperations.keepsLeft(operation, memberOf(right, key)) then
+    local result = hostcalls.snapshotnewobject(-(shapes.SET as integer), capacity)
+    for key in protocol.pairs(left, counted(left)) do
+        if operation == operations.UNION or operations.keepsLeft(operation, memberOf(right, key)) then
             rawset(result, key, true)
         end
     end
-    if setoperations.appendsRight(operation) then
-        for key in tableprotocol.pairs(right, counted(right)) do
-            if operation == setoperations.UNION or not memberOf(left, key) then
+    if operations.appendsRight(operation) then
+        for key in protocol.pairs(right, counted(right)) do
+            if operation == operations.UNION or not memberOf(left, key) then
                 rawset(result, key, true)
             end
         end
@@ -86,13 +87,13 @@ end
 local function update(operation: uint64, left: any, right: any): table
     mutable(left)
     local nativeRight = counted(right)
-    if not nativeRight and tableprotocol.protocolMember(right, "\0setop") == nil then
+    if not nativeRight and protocol.protocolMember(right, "\0setop") == nil then
         error("set update requires a counted left set and a Set right operand", 2)
     end
     local pending: {any} = {}
-    local adding = operation == setoperations.UNION_IN_PLACE
+    local adding = operation == operations.UNION_IN_PLACE
     if adding then
-        for key in tableprotocol.pairs(right, nativeRight) do
+        for key in protocol.pairs(right, nativeRight) do
             if not rawequal(key, key) then
                 error("set element is NaN", 2)
             end
@@ -101,8 +102,8 @@ local function update(operation: uint64, left: any, right: any): table
             end
         end
     else
-        for key in tableprotocol.pairs(left, true) do
-            if not setoperations.keepsLeft(operation, memberOf(right, key)) then
+        for key in protocol.pairs(left, true) do
+            if not operations.keepsLeft(operation, memberOf(right, key)) then
                 pending[#pending + 1] = key
             end
         end
@@ -125,7 +126,7 @@ local function override(operation: uint64, left: any, right: any): any
     if a == nil then
         return nil
     end
-    if operation ~= setoperations.DISPLAY then
+    if operation ~= operations.DISPLAY then
         local b: any = hostcalls.snapshotmetatable(right)
         if b == nil or not rawequal(rawget(a, "\0setkind"), rawget(b, "\0setkind")) then
             return nil
@@ -139,15 +140,15 @@ end
 -- arguments, so a callback's live values stay in a managed frame.
 export function operate(action: integer, left: any, right: any): any
     local operation = action as uint64
-    if setoperations.mutates(operation) then
+    if operations.mutates(operation) then
         return update(operation, left, right)
     end
     local implementation: any = override(operation, left, right)
     if implementation ~= nil then
         return implementation(left, right)
-    elseif operation == setoperations.DISPLAY then
+    elseif operation == operations.DISPLAY then
         return display(left)
-    elseif setoperations.compares(operation) then
+    elseif operations.compares(operation) then
         return compare(operation, left, right)
     end
 
@@ -160,13 +161,13 @@ export function install(prototype: table, identity: string): nil
 end
 
 export function unionInPlace(left: any, right: any): table
-    return update(setoperations.UNION_IN_PLACE, left, right)
+    return update(operations.UNION_IN_PLACE, left, right)
 end
 
 export function intersectInPlace(left: any, right: any): table
-    return update(setoperations.INTERSECT_IN_PLACE, left, right)
+    return update(operations.INTERSECT_IN_PLACE, left, right)
 end
 
 export function subtractInPlace(left: any, right: any): table
-    return update(setoperations.SUBTRACT_IN_PLACE, left, right)
+    return update(operations.SUBTRACT_IN_PLACE, left, right)
 end

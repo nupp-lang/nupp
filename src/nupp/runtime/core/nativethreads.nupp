@@ -7,26 +7,28 @@ A call here leaves a status in the context as a function does: 0 with its result
 result has no claim of the caller's yet, as any of the library's. A pack is the value of
 its object, though no program ever sees one so.
 ]]
-import nupp.runtime.vm.heap
-import nupp.runtime.vm.values
-import nupp.runtime.core.context
-import nupp.runtime.core.continuation
-import nupp.runtime.core.failure
-import nupp.runtime.core.guestscope
-import nupp.runtime.core.guestvalues
-import nupp.runtime.core.librarycalls
-import nupp.runtime.core.librarylayouts
-import nupp.runtime.core.librarytexts
-import nupp.runtime.core.nativestate
-import nupp.runtime.core.nativetasks
-import nupp.runtime.core.packs
-import nupp.runtime.core.tasks
-import nupp.runtime.core.threads
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.claims
-import nupp.runtime.core.coreintegers
-import nupp.runtime.core.dynamic
-import nupp.runtime.core.guesttexts
+
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const nativeclaims = require("nupp.runtime.core.claims")
+const context = require("nupp.runtime.core.context")
+const continuation = require("nupp.runtime.core.continuation")
+const wide = require("nupp.runtime.core.coreintegers")
+const dynamicvalues = require("nupp.runtime.core.dynamic")
+const call_ = require("nupp.runtime.core.dynamic.call")
+const failure = require("nupp.runtime.core.failure")
+const guestscope = require("nupp.runtime.core.guestscope")
+const texts = require("nupp.runtime.core.guesttexts")
+const guestvalues = require("nupp.runtime.core.guestvalues")
+const librarycalls = require("nupp.runtime.core.librarycalls")
+const librarylayouts = require("nupp.runtime.core.librarylayouts")
+const librarytexts = require("nupp.runtime.core.librarytexts")
+const nativestate = require("nupp.runtime.core.nativestate")
+const nativetasks = require("nupp.runtime.core.nativetasks")
+const packs = require("nupp.runtime.core.packs")
+const tasks = require("nupp.runtime.core.tasks")
+const threads = require("nupp.runtime.core.threads")
 
 const WORD: uint64 = 8ULL
 
@@ -40,19 +42,19 @@ local function argument(ctx: voidptr, count: uint64, index: uint64): uint64
         return values.NIL
     end
 
-    return intrinsics.load64(ctx, nativestate.resultAt(index))
+    return native.load64(ctx, nativestate.resultAt(index))
 end
 
 -- Where the runtime's services keep the word at `offset`.
 local function service(ctx: voidptr, offset: int64): voidptr
-    return intrinsics.offset(intrinsics.loadPointer(ctx, context.SERVICE_SCOPE), offset)
+    return native.offset(native.loadPointer(ctx, context.SERVICE_SCOPE), offset)
 end
 
 -- Gives up the caller's only claim on what it just made, for whoever takes the result
 -- to claim it first (`nativestate.taken`).
 local function unclaimed(value: uint64): uint64
     @unsafe do
-        (intrinsics.pointer(value & values.PAYLOAD) as heap.Header*).epoch = 0ULL
+        (native.pointer(value & values.PAYLOAD) as heap.Header*).epoch = 0ULL
     end
 
     return value
@@ -67,45 +69,45 @@ local function isThread(value: uint64): boolean
 end
 
 local function load(thread: uint64, offset: int64): uint64
-    return intrinsics.load64(intrinsics.pointer((thread & values.PAYLOAD) + heap.HEADER_BYTES), offset)
+    return native.load64(native.pointer((thread & values.PAYLOAD) + heap.HEADER_BYTES), offset)
 end
 
 local function store(thread: uint64, offset: int64, word: uint64): nil
-    intrinsics.store64(intrinsics.pointer((thread & values.PAYLOAD) + heap.HEADER_BYTES), offset, word)
+    native.store64(native.pointer((thread & values.PAYLOAD) + heap.HEADER_BYTES), offset, word)
 end
 
 -- Puts `value`, whose claim it takes, in the word at `place`, and drops the claim on
 -- what was there.
 local function replace(ctx: voidptr, place: voidptr, value: uint64): nil
-    local before = intrinsics.load64(place, 0)
-    intrinsics.store64(place, 0, value)
-    claims.releaseAny(ctx, before)
+    local before = native.load64(place, 0)
+    native.store64(place, 0, value)
+    nativeclaims.releaseAny(ctx, before)
 end
 
 -- A thread that calls `called`, with one claim.
 local function make(ctx: voidptr, called: uint64, status: uint64, flags: uint64): uint64
     @unsafe do
-        local h = intrinsics.pointer(claims.heapOf(ctx)) as heap.Heap*
-        local bytes: uint64 = intrinsics.sizeOf<threads.Thread>()
+        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
+        local bytes: uint64 = native.sizeOf<threads.Thread>()
         local o = heap.allocRaw(h, heap.KIND_THREAD, bytes)
         o.aux = 0ULL
         o.auxPtr = 0ULL
         o.auxLen = 0ULL
         o.color = heap.COLOR_WHITE
         o.epoch = 1ULL
-        local thread = values.TAG_OBJ | intrinsics.address(o as voidptr)
+        local thread = values.TAG_OBJ | native.address(o as voidptr)
         local at: uint64 = 0ULL
         while at < bytes do
-            store(thread, intrinsics.index(at), 0ULL)
+            store(thread, native.index(at), 0ULL)
             at = at + WORD
         end
-        claims.claimAny(ctx, called)
-        store(thread, intrinsics.fieldOffset<threads.Thread>("body"), called)
-        store(thread, intrinsics.fieldOffset<threads.Thread>("resumer"), values.NIL)
-        store(thread, intrinsics.fieldOffset<threads.Thread>("transfer"), values.NIL)
-        store(thread, intrinsics.fieldOffset<threads.Thread>("data"), values.NIL)
-        store(thread, intrinsics.fieldOffset<threads.Thread>("status"), status)
-        store(thread, intrinsics.fieldOffset<threads.Thread>("flags"), flags)
+        nativeclaims.claimAny(ctx, called)
+        store(thread, native.fieldOffset<threads.Thread>("body"), called)
+        store(thread, native.fieldOffset<threads.Thread>("resumer"), values.NIL)
+        store(thread, native.fieldOffset<threads.Thread>("transfer"), values.NIL)
+        store(thread, native.fieldOffset<threads.Thread>("data"), values.NIL)
+        store(thread, native.fieldOffset<threads.Thread>("status"), status)
+        store(thread, native.fieldOffset<threads.Thread>("flags"), flags)
 
         return thread
     end
@@ -113,17 +115,17 @@ end
 
 -- A coroutine of `called`, whose start takes what `bound` has where that has anything.
 local function create(ctx: voidptr, called: uint64, bound: uint64, flags: uint64): uint64
-    if not dynamic.callable(called) then
-        guesttexts.argumentError(ctx, 1ULL, librarytexts.TEXT_FUNCTION, 0ULL, called)
+    if not dynamicvalues.callable(called) then
+        texts.argumentError(ctx, 1ULL, librarytexts.TEXT_FUNCTION, 0ULL, called)
     end
     local pack = packs.given(ctx, bound)
     if packs.countOf(pack) == 0ULL then
-        claims.release(ctx, pack)
+        nativeclaims.release(ctx, pack)
 
         return unclaimed(make(ctx, called, threads.FRESH, flags))
     end
     local thread = make(ctx, called, threads.FRESH, flags | threads.FLAG_BOUND)
-    store(thread, intrinsics.fieldOffset<threads.Thread>("transfer"), packValue(pack))
+    store(thread, native.fieldOffset<threads.Thread>("transfer"), packValue(pack))
 
     return unclaimed(thread)
 end
@@ -131,8 +133,8 @@ end
 -- The pack of `first` and `second`, whose claims it takes.
 local function pair(ctx: voidptr, first: uint64, second: uint64): uint64
     local pack = packs.make(ctx, 2ULL)
-    intrinsics.store64(packs.placeOf(pack, 0ULL), 0, first)
-    intrinsics.store64(packs.placeOf(pack, 1ULL), 0, second)
+    native.store64(packs.placeOf(pack, 0ULL), 0, first)
+    native.store64(packs.placeOf(pack, 1ULL), 0, second)
 
     return packValue(pack)
 end
@@ -140,7 +142,7 @@ end
 -- The pack of just true.
 local function agreed(ctx: voidptr): uint64
     local pack = packs.make(ctx, 1ULL)
-    intrinsics.store64(packs.placeOf(pack, 0ULL), 0, values.TRUE)
+    native.store64(packs.placeOf(pack, 0ULL), 0, values.TRUE)
 
     return packValue(pack)
 end
@@ -160,17 +162,17 @@ end
 -- its park gives for a scheduler.
 local function resume(ctx: voidptr, thread: uint64, given: uint64, use: uint64): uint64
     if not isThread(thread) then
-        guesttexts.argumentError(ctx, 1ULL, librarytexts.TEXT_COROUTINE, 0ULL, thread)
+        texts.argumentError(ctx, 1ULL, librarytexts.TEXT_COROUTINE, 0ULL, thread)
     end
-    local status = load(thread, intrinsics.fieldOffset<threads.Thread>("status"))
-    local flags = load(thread, intrinsics.fieldOffset<threads.Thread>("flags"))
+    local status = load(thread, native.fieldOffset<threads.Thread>("status"))
+    local flags = load(thread, native.fieldOffset<threads.Thread>("flags"))
     if flags & threads.FLAG_TASK ~= 0ULL and use == continuation.RESUMED and status ~= threads.DEAD then
-        guesttexts.libraryError(ctx, librarytexts.TEXT_RESUME_TASK)
+        texts.libraryError(ctx, librarytexts.TEXT_RESUME_TASK)
     elseif status == threads.FRESH then
         local pack: uint64 = 0ULL
         if flags & threads.FLAG_BOUND ~= 0ULL then
-            pack = load(thread, intrinsics.fieldOffset<threads.Thread>("transfer")) & values.PAYLOAD
-            store(thread, intrinsics.fieldOffset<threads.Thread>("transfer"), values.NIL)
+            pack = load(thread, native.fieldOffset<threads.Thread>("transfer")) & values.PAYLOAD
+            store(thread, native.fieldOffset<threads.Thread>("transfer"), values.NIL)
         else
             pack = packs.given(ctx, given)
         end
@@ -185,7 +187,7 @@ local function resume(ctx: voidptr, thread: uint64, given: uint64, use: uint64):
 
         return answered(ctx, nativetasks.proceed(ctx, thread, packs.given(ctx, passed), use), use)
     elseif status == threads.PARKED and use == continuation.DRIVEN then
-        claims.claimAny(ctx, given)
+        nativeclaims.claimAny(ctx, given)
 
         return answered(ctx, nativetasks.proceed(ctx, thread, given, use), use)
     end
@@ -193,13 +195,13 @@ local function resume(ctx: voidptr, thread: uint64, given: uint64, use: uint64):
     if status == threads.DEAD then
         text = librarytexts.TEXT_RESUME_DEAD
     end
-    local why = nativestate.taken(ctx, guesttexts.textvalue(ctx, text))
+    local why = nativestate.taken(ctx, texts.textvalue(ctx, text))
     if use == continuation.RESUMED then
         return pair(ctx, values.FALSE, why)
     end
     local told = pair(ctx, values.TAG_INTEGER | threads.DRIVE_FAILED, why) & values.PAYLOAD
     local table = packs.tabled(ctx, told)
-    claims.release(ctx, told)
+    nativeclaims.release(ctx, told)
 
     return table
 end
@@ -218,7 +220,7 @@ end
 
 local function yield_(ctx: voidptr, given: uint64): uint64
     if threads.inthread(ctx) == 0ULL then
-        guesttexts.libraryError(ctx, librarytexts.TEXT_YIELD_OUTSIDE)
+        texts.libraryError(ctx, librarytexts.TEXT_YIELD_OUTSIDE)
     end
 
     return suspend(ctx, packs.given(ctx, given), nativestate.YIELDED)
@@ -226,60 +228,60 @@ end
 
 local function close(ctx: voidptr, thread: uint64): uint64
     if not isThread(thread) then
-        guesttexts.argumentError(ctx, 1ULL, librarytexts.TEXT_COROUTINE, 0ULL, thread)
+        texts.argumentError(ctx, 1ULL, librarytexts.TEXT_COROUTINE, 0ULL, thread)
     end
     local closer = tasks.closer(ctx)
     if threads.istask(thread) and closer ~= 0ULL then
         -- The task's scheduler cancels it and waits for its cleanups.
         local pack = packs.make(ctx, 1ULL)
-        claims.claimAny(ctx, thread)
-        intrinsics.store64(packs.placeOf(pack, 0ULL), 0, thread)
-        if dynamic.call.dynamic(ctx, closer, pack) == nativestate.SUSPENDED then
+        nativeclaims.claimAny(ctx, thread)
+        native.store64(packs.placeOf(pack, 0ULL), 0, thread)
+        if call_.dynamic(ctx, closer, pack) == nativestate.SUSPENDED then
             continuation.saveOwn(ctx, continuation.KEPT, packValue(pack))
 
             return 0ULL
         end
-        claims.release(ctx, pack)
+        nativeclaims.release(ctx, pack)
 
-        return packValue(intrinsics.load64(ctx, nativestate.resultAt(0ULL)))
+        return packValue(native.load64(ctx, nativestate.resultAt(0ULL)))
     end
-    local status = load(thread, intrinsics.fieldOffset<threads.Thread>("status"))
+    local status = load(thread, native.fieldOffset<threads.Thread>("status"))
     if status == threads.MAIN then
-        guesttexts.libraryError(ctx, librarytexts.TEXT_CLOSE_MAIN)
+        texts.libraryError(ctx, librarytexts.TEXT_CLOSE_MAIN)
     elseif status == threads.NORMAL or status == threads.PARKED or status == threads.RUNNING then
-        guesttexts.libraryError(ctx, librarytexts.TEXT_CLOSE_NORMAL)
+        texts.libraryError(ctx, librarytexts.TEXT_CLOSE_NORMAL)
     elseif status == threads.SUSPENDED then
         local error_ = nativetasks.drop(ctx, thread)
         if error_ ~= 0ULL then
             return pair(ctx, values.FALSE, failure.value(ctx, error_))
         end
     end
-    store(thread, intrinsics.fieldOffset<threads.Thread>("status"), threads.DEAD)
-    local ended = load(thread, intrinsics.fieldOffset<threads.Thread>("transfer"))
-    store(thread, intrinsics.fieldOffset<threads.Thread>("transfer"), values.NIL)
+    store(thread, native.fieldOffset<threads.Thread>("status"), threads.DEAD)
+    local ended = load(thread, native.fieldOffset<threads.Thread>("transfer"))
+    store(thread, native.fieldOffset<threads.Thread>("transfer"), values.NIL)
     if status == threads.DEAD and ended ~= values.NIL then
         return pair(ctx, values.FALSE, ended)
     end
     -- What a coroutine that never ran was to start with.
-    claims.releaseAny(ctx, ended)
+    nativeclaims.releaseAny(ctx, ended)
 
     return agreed(ctx)
 end
 
 -- The running coroutine and whether that is the program's own stack.
 local function current(ctx: voidptr): uint64
-    local running = intrinsics.load64(service(ctx, intrinsics.fieldOffset<guestscope.Services>("running")), 0)
+    local running = native.load64(service(ctx, native.fieldOffset<guestscope.Services>("running")), 0)
     if running ~= 0ULL then
-        claims.claimAny(ctx, running)
+        nativeclaims.claimAny(ctx, running)
 
         return pair(ctx, running, values.FALSE)
     end
-    local place = service(ctx, intrinsics.fieldOffset<guestscope.Services>("main"))
-    if intrinsics.load64(place, 0) == 0ULL then
-        intrinsics.store64(place, 0, make(ctx, values.NIL, threads.MAIN, 0ULL))
+    local place = service(ctx, native.fieldOffset<guestscope.Services>("main"))
+    if native.load64(place, 0) == 0ULL then
+        native.store64(place, 0, make(ctx, values.NIL, threads.MAIN, 0ULL))
     end
-    local main = intrinsics.load64(place, 0)
-    claims.claimAny(ctx, main)
+    local main = native.load64(place, 0)
+    nativeclaims.claimAny(ctx, main)
 
     return pair(ctx, main, values.TRUE)
 end
@@ -291,7 +293,7 @@ local function kept(ctx: voidptr, given: uint64): uint64
     elseif packs.isPack(ctx, given) then
         return nativestate.taken(ctx, packs.tabled(ctx, given & values.PAYLOAD))
     end
-    claims.claimAny(ctx, given)
+    nativeclaims.claimAny(ctx, given)
 
     return given
 end
@@ -306,13 +308,11 @@ local function scheduled(ctx: voidptr, op: uint64, b: uint64, c: uint64): uint64
         return suspend(ctx, 0ULL, nativestate.PARKED)
     elseif op == librarylayouts.TASK_SETDATA then
         if isThread(b) then
-            claims.claimAny(ctx, c)
+            nativeclaims.claimAny(ctx, c)
             replace(
                 ctx,
-                intrinsics.pointer(
-                    (
-                        b & values.PAYLOAD
-                    ) + heap.HEADER_BYTES + intrinsics.word(intrinsics.fieldOffset<threads.Thread>("data"))
+                native.pointer(
+                    (b & values.PAYLOAD) + heap.HEADER_BYTES + native.word(native.fieldOffset<threads.Thread>("data"))
                 ),
                 c
             )
@@ -320,12 +320,12 @@ local function scheduled(ctx: voidptr, op: uint64, b: uint64, c: uint64): uint64
 
         return values.NIL
     elseif op == librarylayouts.TASK_INSTALL then
-        replace(ctx, service(ctx, intrinsics.fieldOffset<guestscope.Services>("threadmeta")), kept(ctx, b))
-        replace(ctx, service(ctx, intrinsics.fieldOffset<guestscope.Services>("closetask")), kept(ctx, c))
+        replace(ctx, service(ctx, native.fieldOffset<guestscope.Services>("threadmeta")), kept(ctx, b))
+        replace(ctx, service(ctx, native.fieldOffset<guestscope.Services>("closetask")), kept(ctx, c))
 
         return values.NIL
     elseif op == librarylayouts.TASK_KEEP then
-        replace(ctx, service(ctx, intrinsics.fieldOffset<guestscope.Services>("unhanded")), kept(ctx, b))
+        replace(ctx, service(ctx, native.fieldOffset<guestscope.Services>("unhanded")), kept(ctx, b))
 
         return values.NIL
     end
@@ -340,7 +340,7 @@ export function call(ctx: voidptr, id: uint64, count: uint64): uint64
     guestscope.nameLibrary(ctx, librarycalls.libraryname(id))
     local a, b = argument(ctx, count, 0ULL), argument(ctx, count, 1ULL)
     if id == librarycalls.TASKS then
-        return scheduled(ctx, coreintegers.bitsOf(a), b, argument(ctx, count, 2ULL))
+        return scheduled(ctx, wide.bitsOf(a), b, argument(ctx, count, 2ULL))
     elseif id == librarycalls.COROUTINE_CREATE then
         return create(ctx, a, b, 0ULL)
     elseif id == librarycalls.COROUTINE_RESUME then

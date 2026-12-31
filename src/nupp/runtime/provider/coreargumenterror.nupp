@@ -1,5 +1,6 @@
 @!internal
-import nupp.runtime.hostcalls
+
+local hostcalls = require("nupp.runtime.hostcalls")
 
 export function argerror(position: integer, _name: string, message: string, level: integer): nil
     hostcalls.argerror(position, "?", message, level + 1)

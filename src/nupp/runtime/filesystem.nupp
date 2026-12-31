@@ -1,8 +1,9 @@
 @!internal
-import nupp.runtime.filecalls
-import nupp.runtime.filesystemcalls
-import nupp.runtime.filesystemerror
-import nupp.runtime.filesystemfd
+
+const calls = require("nupp.runtime.filesystemcalls")
+const filecalls = require("nupp.runtime.filecalls")
+const errors = require("nupp.runtime.filesystemerror")
+const descriptors = require("nupp.runtime.filesystemfd")
 
 export type Info = {
     kind: string,
@@ -29,7 +30,7 @@ const DIRECTORY_MODE = 511
 const WORKING_DIRECTORY = 0
 const CANONICAL_PATH = 1
 const EXECUTABLE_PATH = 2
-const DIRECTORY_FLAGS = filesystemfd.READING + filesystemfd.DIRECTORY
+const DIRECTORY_FLAGS = descriptors.READING + descriptors.DIRECTORY
 
 local function word(bytes: string, slot: integer, signed: boolean?): integer
     local first = slot * WORD_BYTES + 1
@@ -43,7 +44,7 @@ end
 
 local function decode(raw: string | integer): (Info?, string?)
     if type(raw) ~= "string" then
-        return nil, filesystemerror.reason(raw as integer)
+        return nil, errors.reason(raw as integer)
     end
     local bytes = raw as string
     if #bytes ~= METADATA_BYTES then
@@ -65,46 +66,46 @@ local function decode(raw: string | integer): (Info?, string?)
 end
 
 export function info(path: string, follow: boolean): (Info?, string?)
-    return decode(filesystemcalls.info(path, follow))
+    return decode(calls.info(path, follow))
 end
 
 export function status(descriptor: integer): (Info?, string?)
-    return decode(filesystemcalls.status(descriptor))
+    return decode(calls.status(descriptor))
 end
 
 local function text(raw: string | integer): (string?, string?)
     if type(raw) ~= "string" then
-        return nil, filesystemerror.reason(raw as integer)
+        return nil, errors.reason(raw as integer)
     end
     return raw as string, nil
 end
 
 export function readlink(path: string): (string?, string?)
-    return text(filesystemcalls.readlink(path))
+    return text(calls.readlink(path))
 end
 
 export function cwd(): (string?, string?)
-    return text(filesystemcalls.query(WORKING_DIRECTORY, ""))
+    return text(calls.query(WORKING_DIRECTORY, ""))
 end
 
 export function canonicalize(path: string): (string?, string?)
-    return text(filesystemcalls.query(CANONICAL_PATH, path))
+    return text(calls.query(CANONICAL_PATH, path))
 end
 
 export function executable(): (string?, string?)
-    return text(filesystemcalls.query(EXECUTABLE_PATH, ""))
+    return text(calls.query(EXECUTABLE_PATH, ""))
 end
 
 export function symlink(target: string, link: string): (boolean, string?)
-    return filesystemerror.done(filesystemcalls.symlink(target, link))
+    return errors.done(calls.symlink(target, link))
 end
 
 export function chmod(path: string, mode: integer): (boolean, string?)
-    return filesystemerror.done(filesystemcalls.chmod(path, mode))
+    return errors.done(calls.chmod(path, mode))
 end
 
 export function sync(descriptor: integer): (boolean, string?)
-    return filesystemerror.done(filesystemcalls.sync(descriptor))
+    return errors.done(calls.sync(descriptor))
 end
 
 export function join(parent: string, name: string): string
@@ -121,7 +122,7 @@ export function mkdir(path: string): (boolean, string?)
     if path == "" then
         return true, nil
     end
-    local result = filesystemcalls.mkdir(path, DIRECTORY_MODE)
+    local result = calls.mkdir(path, DIRECTORY_MODE)
     if result == MISSING then
         local parent = path:match("^(.*[^/])/+[^/]+/*$")
         if parent ~= nil then
@@ -129,13 +130,13 @@ export function mkdir(path: string): (boolean, string?)
             if not made then
                 return false, reason
             end
-            result = filesystemcalls.mkdir(path, DIRECTORY_MODE)
+            result = calls.mkdir(path, DIRECTORY_MODE)
         end
     end
     if result < 0 then
         local existing = info(path, true)
         if existing == nil or existing.kind ~= "directory" then
-            return false, filesystemerror.reason(result)
+            return false, errors.reason(result)
         end
     end
 
@@ -143,13 +144,13 @@ export function mkdir(path: string): (boolean, string?)
 end
 
 export function list(path: string): ({Entry}?, string?)
-    local descriptor, reason = filesystemfd.open(path, DIRECTORY_FLAGS)
+    local descriptor, reason = descriptors.open(path, DIRECTORY_FLAGS)
     if descriptor == nil then
         return nil, reason
     end
-    local raw = filecalls.names(filesystemfd.value(descriptor))
+    local raw = filecalls.names(descriptors.value(descriptor))
     if type(raw) ~= "string" then
-        return nil, filesystemerror.reason(raw as integer)
+        return nil, errors.reason(raw as integer)
     end
     local bytes = raw as string
     local entries: {Entry} = {}

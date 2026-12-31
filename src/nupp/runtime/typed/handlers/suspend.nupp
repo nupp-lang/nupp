@@ -12,15 +12,16 @@ scheduler runs it again, as an `await` does once the scheduler holds what it
 waits on. Either switches threads, so each dispatches whatever frame is
 active after it.
 ]]
-import nupp.runtime.typed.declare
-import nupp.runtime.vm.slots
-import nupp.runtime.vm.values
-import nupp.runtime.core.context
-import nupp.runtime.core.threads
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.guestops
-import nupp.runtime.core.frameaccess
-import nupp.runtime.typed.handlers.fields
+
+const declare = require("nupp.runtime.typed.declare")
+const native = require("nupp.runtime.vm.intrinsics")
+const slots = require("nupp.runtime.vm.slots")
+const values = require("nupp.runtime.vm.values")
+const ops = require("nupp.runtime.core.guestops")
+const access = require("nupp.runtime.core.frameaccess")
+const context = require("nupp.runtime.core.context")
+const threads = require("nupp.runtime.core.threads")
+local {fieldA, fieldB, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
 
 --- Yields value slot `b` to the resumer; the pack of values the thread is
 --- resumed with lands in value slot `a`.
@@ -51,21 +52,21 @@ export function yieldV(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local value = slots.readValue(frame, regs, fields.fieldB(pc))
-    if threads.yieldValue(ctx, frame, pc, intrinsics.word(fields.fieldA(pc)), value) ~= 1ULL then
-        guestops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+    local value = slots.readValue(frame, regs, fieldB(pc))
+    if threads.yieldValue(ctx, frame, pc, native.word(fieldA(pc)), value) ~= 1ULL then
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 
-        return intrinsics.fail()
+        return native.fail()
     end
-    local s = intrinsics.pointer(guestops.state(ctx))
-    local current = intrinsics.pointer(frameaccess.active(s))
-    local currentValues = intrinsics.pointer(frameaccess.values(s, current))
-    local currentIntegers = intrinsics.pointer(frameaccess.integers(s, current))
-    local currentFloats = intrinsics.pointer(frameaccess.floats(s, current))
-    local currentPC = intrinsics.pointer(frameaccess.pc(s, current))
-    frameaccess.refresh(s, current, ctx)
+    local s = native.pointer(ops.state(ctx))
+    local current = native.pointer(access.active(s))
+    local currentValues = native.pointer(access.values(s, current))
+    local currentIntegers = native.pointer(access.integers(s, current))
+    local currentFloats = native.pointer(access.floats(s, current))
+    local currentPC = native.pointer(access.pc(s, current))
+    access.refresh(s, current, ctx)
 
-    return intrinsics.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
 end
 
 export function awaitV(
@@ -76,27 +77,27 @@ export function awaitV(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local answer = threads.park(ctx, frame, pc, intrinsics.word(fields.fieldA(pc)))
+    local answer = threads.park(ctx, frame, pc, native.word(fieldA(pc)))
     if answer == threads.REFUSED then
-        slots.writeValue(frame, regs, fields.fieldA(pc), values.FALSE)
+        slots.writeValue(frame, regs, fieldA(pc), values.FALSE)
 
-        return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+        return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
     elseif answer == threads.RAISED then
-        guestops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 
-        return intrinsics.fail()
+        return native.fail()
     elseif answer ~= threads.SWITCHED then
-        guestops.fail(ctx, frame, pc, guestops.INVALID)
+        ops.fail(ctx, frame, pc, ops.INVALID)
 
-        return intrinsics.fail()
+        return native.fail()
     end
-    local s = intrinsics.pointer(guestops.state(ctx))
-    local current = intrinsics.pointer(frameaccess.active(s))
-    local currentValues = intrinsics.pointer(frameaccess.values(s, current))
-    local currentIntegers = intrinsics.pointer(frameaccess.integers(s, current))
-    local currentFloats = intrinsics.pointer(frameaccess.floats(s, current))
-    local currentPC = intrinsics.pointer(frameaccess.pc(s, current))
-    frameaccess.refresh(s, current, ctx)
+    local s = native.pointer(ops.state(ctx))
+    local current = native.pointer(access.active(s))
+    local currentValues = native.pointer(access.values(s, current))
+    local currentIntegers = native.pointer(access.integers(s, current))
+    local currentFloats = native.pointer(access.floats(s, current))
+    local currentPC = native.pointer(access.pc(s, current))
+    access.refresh(s, current, ctx)
 
-    return intrinsics.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
 end

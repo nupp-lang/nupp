@@ -1,15 +1,15 @@
 -- Marshals the core HTTP calls into the native adapter on the owner's loop.
 -- Every pointer is borrowed for one synchronous call. Only tokens cross
 -- back to the guest. Open clients belong to the service scope.
-import nupp.runtime.vm.heap
-import nupp.runtime.vm.values
-import nupp.runtime.core.context
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.corestrings
-import nupp.runtime.core.coreintegers
-import nupp.runtime.core.hostc
-import nupp.runtime.core.guestvalues
-import nupp.runtime.core.coretables
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const context = require("nupp.runtime.core.context")
+const strings = require("nupp.runtime.core.corestrings")
+const ints = require("nupp.runtime.core.coreintegers")
+const c = require("nupp.runtime.core.hostc")
+const guest = require("nupp.runtime.core.guestvalues")
+const tables = require("nupp.runtime.core.coretables")
 
 -- These layouts mirror transport.h on ARM64. Pointer slots use 64-bit words
 -- so native lowering can align and zero the local. C borrows its address.
@@ -88,10 +88,10 @@ const MAX_HEADERS: uint64 = 131072ULL
 const READ_PAGE: uint64 = 65536ULL
 
 local function integerOf(value: uint64): uint64
-    if not coreintegers.isInteger(value) then
+    if not ints.isInteger(value) then
         error("HTTP host calls: expected an integer")
     end
-    return coreintegers.bitsOf(value)
+    return ints.bitsOf(value)
 end
 
 local function natural(value: uint64, limit: uint64): uint64
@@ -115,7 +115,7 @@ local function booleanOf(value: uint64): int64
 end
 
 local function textOf(value: uint64): uint64
-    local text = corestrings.header(value)
+    local text = strings.header(value)
     if text == 0ULL then
         error("HTTP host calls: expected a string")
     end
@@ -125,7 +125,7 @@ end
 
 local function cstringOf(value: uint64): uint64
     local text = textOf(value)
-    if hostc.holdsNul(text) then
+    if c.holdsNul(text) then
         error("HTTP host calls: string contains NUL")
     end
 
@@ -134,79 +134,75 @@ end
 
 local function scopeOf(ctx: voidptr): uint64
     @unsafe do
-        return intrinsics.address(intrinsics.loadPointer(ctx, context.SERVICE_SCOPE))
+        return native.address(native.loadPointer(ctx, context.SERVICE_SCOPE))
     end
 end
 
 local function word(h: heap.Heap*, value: int64): uint64
-    return coreintegers.make(h, intrinsics.word(value))
+    return ints.make(h, native.word(value))
 end
 
 local function errorText(h: heap.Heap*, text: voidptr): uint64
     @unsafe do
-        if intrinsics.address(text) == 0ULL then
+        if native.address(text) == 0ULL then
             return values.NIL
         end
-        return values.TAG_OBJ | corestrings.make(h, intrinsics.address(text), strlen(text))
+        return values.TAG_OBJ | strings.make(h, native.address(text), strlen(text))
     end
 end
 
 export function open(ctx: voidptr, input: uint64): uint64
     local optionStorage = Options()
     local failureStorage = Slot()
-    local state = corestrings.Builder(0ULL, 0ULL)
-    local spec = guestvalues.tablearg(ctx, input, 1ULL)
-    local h = guestvalues.guestheap(ctx)
-    local proxy = cstringOf(guestvalues.loadat(spec, 7))
-    local noProxy = guestvalues.loadat(spec, 8)
+    local state = strings.Builder(0ULL, 0ULL)
+    local spec = guest.tablearg(ctx, input, 1ULL)
+    local h = guest.guestheap(ctx)
+    local proxy = cstringOf(guest.loadat(spec, 7))
+    local noProxy = guest.loadat(spec, 8)
     local hasNoProxy = noProxy ~= values.NIL
-    local credentials = cstringOf(guestvalues.loadat(spec, 9))
+    local credentials = cstringOf(guest.loadat(spec, 9))
     @unsafe do
-        local storage = corestrings.open(h, state as corestrings.Builder*)
-        local proxyOffset = hostc.append(h, storage, proxy)
+        local storage = strings.open(h, state as strings.Builder*)
+        local proxyOffset = c.append(h, storage, proxy)
         local noProxyOffset: uint64 = 0ULL
         if hasNoProxy then
-            noProxyOffset = hostc.append(h, storage, cstringOf(noProxy))
+            noProxyOffset = c.append(h, storage, cstringOf(noProxy))
         end
-        local credentialsOffset = hostc.append(h, storage, credentials)
+        local credentialsOffset = c.append(h, storage, credentials)
         local options = optionStorage as Options*
-        options.connect = natural(guestvalues.loadat(spec, 1), 0x7fffffffffffffffULL)
-        intrinsics.store32(
+        options.connect = natural(guest.loadat(spec, 1), 0x7fffffffffffffffULL)
+        native.store32(
             options,
-            intrinsics.fieldOffset<Options>("pending"),
-            intrinsics.index(natural(guestvalues.loadat(spec, 2), UINT32_MAX))
+            native.fieldOffset<Options>("pending"),
+            native.index(natural(guest.loadat(spec, 2), UINT32_MAX))
         )
-        intrinsics.store32(
+        native.store32(
             options,
-            intrinsics.fieldOffset<Options>("connections"),
-            intrinsics.index(natural(guestvalues.loadat(spec, 3), UINT32_MAX))
+            native.fieldOffset<Options>("connections"),
+            native.index(natural(guest.loadat(spec, 3), UINT32_MAX))
         )
-        intrinsics.store32(
+        native.store32(
             options,
-            intrinsics.fieldOffset<Options>("perHost"),
-            intrinsics.index(natural(guestvalues.loadat(spec, 4), UINT32_MAX))
+            native.fieldOffset<Options>("perHost"),
+            native.index(natural(guest.loadat(spec, 4), UINT32_MAX))
         )
-        intrinsics.store32(
+        native.store32(options, native.fieldOffset<Options>("compressed"), booleanOf(guest.loadat(spec, 5)))
+        native.store32(
             options,
-            intrinsics.fieldOffset<Options>("compressed"),
-            booleanOf(guestvalues.loadat(spec, 5))
+            native.fieldOffset<Options>("proxyMode"),
+            native.index(natural(guest.loadat(spec, 6), 2ULL))
         )
-        intrinsics.store32(
-            options,
-            intrinsics.fieldOffset<Options>("proxyMode"),
-            intrinsics.index(natural(guestvalues.loadat(spec, 6), 2ULL))
-        )
-        options.proxy = intrinsics.address(hostc.at(storage, proxyOffset))
+        options.proxy = native.address(c.at(storage, proxyOffset))
         if hasNoProxy then
-            options.noProxy = intrinsics.address(hostc.at(storage, noProxyOffset))
+            options.noProxy = native.address(c.at(storage, noProxyOffset))
         end
-        options.credentials = intrinsics.address(hostc.at(storage, credentialsOffset))
+        options.credentials = native.address(c.at(storage, credentialsOffset))
         local failure = failureStorage as Slot*
         local client = nupp_curl_open(nupp_uv_loop(), scopeOf(ctx), options, failure)
-        if intrinsics.address(client) == 0ULL then
-            return errorText(h, intrinsics.pointer(failure.value))
+        if native.address(client) == 0ULL then
+            return errorText(h, native.pointer(failure.value))
         end
-        return coreintegers.make(h, nupp_curl_client_token(client))
+        return ints.make(h, nupp_curl_client_token(client))
     end
 end
 
@@ -214,7 +210,7 @@ export function close(ctx: voidptr, token: uint64): uint64
     @unsafe do
         local storage = Slot()
         local slot = storage as Slot*
-        slot.value = intrinsics.address(nupp_curl_find_client(scopeOf(ctx), integerOf(token)))
+        slot.value = native.address(nupp_curl_find_client(scopeOf(ctx), integerOf(token)))
         nupp_curl_close(slot)
     end
 
@@ -225,16 +221,16 @@ export function pending(ctx: voidptr, token: uint64): uint64
     @unsafe do
         local client = nupp_curl_find_client(scopeOf(ctx), integerOf(token))
         local count: uint64 = 0ULL
-        if intrinsics.address(client) ~= 0ULL then
+        if native.address(client) ~= 0ULL then
             count = nupp_curl_pending(client)
         end
-        return coreintegers.make(guestvalues.guestheap(ctx), count)
+        return ints.make(guest.guestheap(ctx), count)
     end
 end
 
 export function watch(ctx: voidptr, token: uint64, watching: uint64): uint64
     local client = nupp_curl_find_client(scopeOf(ctx), integerOf(token))
-    if intrinsics.address(client) ~= 0ULL then
+    if native.address(client) ~= 0ULL then
         if booleanOf(watching) ~= 0 then
             nupp_curl_watch_client(client, 1)
         else
@@ -248,77 +244,73 @@ end
 export function send(ctx: voidptr, token: uint64, input: uint64): uint64
     local requestStorage = Request()
     local failureStorage = Slot()
-    local state = corestrings.Builder(0ULL, 0ULL)
-    local spec = guestvalues.tablearg(ctx, input, 2ULL)
-    local headers = guestvalues.tablearg(ctx, guestvalues.loadat(spec, 3), 2ULL)
-    local count = coretables.length(headers)
+    local state = strings.Builder(0ULL, 0ULL)
+    local spec = guest.tablearg(ctx, input, 2ULL)
+    local headers = guest.tablearg(ctx, guest.loadat(spec, 3), 2ULL)
+    local count = tables.length(headers)
     if count > MAX_HEADERS then
         error("HTTP host calls: too many request headers")
     end
-    local h = guestvalues.guestheap(ctx)
+    local h = guest.guestheap(ctx)
     @unsafe do
         local client = nupp_curl_find_client(scopeOf(ctx), integerOf(token))
-        if intrinsics.address(client) == 0ULL then
+        if native.address(client) == 0ULL then
             return word(h, -1)
         end
-        local storage = corestrings.open(h, state as corestrings.Builder*)
-        local url = hostc.append(h, storage, cstringOf(guestvalues.loadat(spec, 1)))
-        local method = hostc.append(h, storage, cstringOf(guestvalues.loadat(spec, 2)))
+        local storage = strings.open(h, state as strings.Builder*)
+        local url = c.append(h, storage, cstringOf(guest.loadat(spec, 1)))
+        local method = c.append(h, storage, cstringOf(guest.loadat(spec, 2)))
         -- The header array follows the C strings at a suitably aligned offset.
-        local offset = (corestrings.descriptor(storage).len + 7ULL) & ~7ULL
-        local stride = intrinsics.sizeOf<Header>()
-        local room = offset - corestrings.descriptor(storage).len + count * stride
-        if corestrings.reserve(h, storage, room) ~= 0ULL then
+        local offset = (strings.descriptor(storage).len + 7ULL) & ~7ULL
+        local stride = native.sizeOf<Header>()
+        local room = offset - strings.descriptor(storage).len + count * stride
+        if strings.reserve(h, storage, room) ~= 0ULL then
             error("not enough memory")
         end
-        local array = hostc.at(storage, offset)
+        local array = c.at(storage, offset)
         local index: uint64 = 0ULL
         while index < count do
-            local pair = guestvalues.tablearg(ctx, guestvalues.loadat(headers, intrinsics.index(index + 1ULL)), 2ULL)
-            local name = textOf(guestvalues.loadat(pair, 1))
-            local value = textOf(guestvalues.loadat(pair, 2))
-            local header = intrinsics.offset(array, intrinsics.index(index * stride)) as Header*
-            header.name = intrinsics.pointer(corestrings.bytes(name))
-            header.value = intrinsics.pointer(corestrings.bytes(value))
-            header.nameLength = corestrings.length(name)
-            header.valueLength = corestrings.length(value)
+            local pair = guest.tablearg(ctx, guest.loadat(headers, native.index(index + 1ULL)), 2ULL)
+            local name = textOf(guest.loadat(pair, 1))
+            local value = textOf(guest.loadat(pair, 2))
+            local header = native.offset(array, native.index(index * stride)) as Header*
+            header.name = native.pointer(strings.bytes(name))
+            header.value = native.pointer(strings.bytes(value))
+            header.nameLength = strings.length(name)
+            header.valueLength = strings.length(value)
             index = index + 1ULL
         end
-        local body = textOf(guestvalues.loadat(spec, 4))
+        local body = textOf(guest.loadat(spec, 4))
         local request = requestStorage as Request*
-        request.url = intrinsics.address(hostc.at(storage, url))
-        request.method = intrinsics.address(hostc.at(storage, method))
-        request.headers = intrinsics.address(array)
+        request.url = native.address(c.at(storage, url))
+        request.method = native.address(c.at(storage, method))
+        request.headers = native.address(array)
         request.headerCount = count
-        request.bytes = corestrings.bytes(body)
-        local bodyKind = natural(guestvalues.loadat(spec, 5), 3ULL)
-        intrinsics.store32(request, intrinsics.fieldOffset<Request>("body"), intrinsics.index(bodyKind))
-        request.length = intrinsics.index(integerOf(guestvalues.loadat(spec, 6)))
-        if bodyKind == 1ULL and intrinsics.word(request.length) ~= corestrings.length(body) then
+        request.bytes = strings.bytes(body)
+        local bodyKind = natural(guest.loadat(spec, 5), 3ULL)
+        native.store32(request, native.fieldOffset<Request>("body"), native.index(bodyKind))
+        request.length = native.index(integerOf(guest.loadat(spec, 6)))
+        if bodyKind == 1ULL and native.word(request.length) ~= strings.length(body) then
             error("HTTP host calls: inline body must match its byte count")
         end
-        request.timeout = natural(guestvalues.loadat(spec, 7), 0x7fffffffffffffffULL)
-        request.stall = natural(guestvalues.loadat(spec, 8), 0x7fffffffffffffffULL)
-        request.maximum = natural(guestvalues.loadat(spec, 9), 0x7fffffffffffffffULL)
-        intrinsics.store32(
-            request,
-            intrinsics.fieldOffset<Request>("insecure"),
-            booleanOf(guestvalues.loadat(spec, 10))
-        )
+        request.timeout = natural(guest.loadat(spec, 7), 0x7fffffffffffffffULL)
+        request.stall = natural(guest.loadat(spec, 8), 0x7fffffffffffffffULL)
+        request.maximum = natural(guest.loadat(spec, 9), 0x7fffffffffffffffULL)
+        native.store32(request, native.fieldOffset<Request>("insecure"), booleanOf(guest.loadat(spec, 10)))
         local failure = failureStorage as Slot*
         local transfer = nupp_curl_send(client, request, failure)
-        if intrinsics.address(transfer) ~= 0ULL then
-            return coreintegers.make(h, nupp_curl_request_token(transfer))
+        if native.address(transfer) ~= 0ULL then
+            return ints.make(h, nupp_curl_request_token(transfer))
         elseif failure.value ~= 0ULL then
-            return errorText(h, intrinsics.pointer(failure.value))
+            return errorText(h, native.pointer(failure.value))
         end
-        return coreintegers.make(h, 0ULL)
+        return ints.make(h, 0ULL)
     end
 end
 
 export function release(ctx: voidptr, token: uint64): uint64
     local request = nupp_curl_find_request(scopeOf(ctx), integerOf(token))
-    if intrinsics.address(request) ~= 0ULL then
+    if native.address(request) ~= 0ULL then
         nupp_curl_release(request)
     end
 
@@ -327,7 +319,7 @@ end
 
 export function cancel(ctx: voidptr, token: uint64): uint64
     local request = nupp_curl_find_request(scopeOf(ctx), integerOf(token))
-    if intrinsics.address(request) ~= 0ULL then
+    if native.address(request) ~= 0ULL then
         nupp_curl_cancel(request)
     end
 
@@ -336,7 +328,7 @@ end
 
 export function arm(ctx: voidptr, token: uint64): uint64
     local request = nupp_curl_find_request(scopeOf(ctx), integerOf(token))
-    if intrinsics.address(request) ~= 0ULL then
+    if native.address(request) ~= 0ULL then
         nupp_curl_arm(request)
     end
 
@@ -346,41 +338,41 @@ end
 export function ready(ctx: voidptr, token: uint64): uint64
     local request = nupp_curl_find_request(scopeOf(ctx), integerOf(token))
     local result: uint64 = 0ULL
-    if intrinsics.address(request) ~= 0ULL then
+    if native.address(request) ~= 0ULL then
         result = nupp_curl_ready(request) as uint64
     end
 
-    return coreintegers.make(guestvalues.guestheap(ctx), result)
+    return ints.make(guest.guestheap(ctx), result)
 end
 
 export function errorOf(ctx: voidptr, token: uint64): uint64
     local request = nupp_curl_find_request(scopeOf(ctx), integerOf(token))
-    if intrinsics.address(request) == 0ULL then
+    if native.address(request) == 0ULL then
         return values.NIL
     end
 
-    return errorText(guestvalues.guestheap(ctx), nupp_curl_error(request))
+    return errorText(guest.guestheap(ctx), nupp_curl_error(request))
 end
 
 export function offer(ctx: voidptr, token: uint64, input: uint64, length: uint64): uint64
     local text = textOf(input)
-    local count = natural(length, corestrings.length(text))
+    local count = natural(length, strings.length(text))
     local request = nupp_curl_find_request(scopeOf(ctx), integerOf(token))
     local result: int64 = -1
     @unsafe do
-        if intrinsics.address(request) ~= 0ULL then
-            result = nupp_curl_offer(request, intrinsics.pointer(corestrings.bytes(text)), count)
+        if native.address(request) ~= 0ULL then
+            result = nupp_curl_offer(request, native.pointer(strings.bytes(text)), count)
         end
-        return word(guestvalues.guestheap(ctx), result)
+        return word(guest.guestheap(ctx), result)
     end
 end
 
 export function head(ctx: voidptr, token: uint64): uint64
     local resultStorage = Head()
-    local state = corestrings.Builder(0ULL, 0ULL)
+    local state = strings.Builder(0ULL, 0ULL)
     local request = nupp_curl_find_request(scopeOf(ctx), integerOf(token))
-    local h = guestvalues.guestheap(ctx)
-    if intrinsics.address(request) == 0ULL then
+    local h = guest.guestheap(ctx)
+    if native.address(request) == 0ULL then
         return word(h, -1)
     end
     @unsafe do
@@ -391,43 +383,43 @@ export function head(ctx: voidptr, token: uint64): uint64
         elseif status < 0 then
             return word(h, -1)
         end
-        local storage = corestrings.open(h, state as corestrings.Builder*)
-        local prefix = intrinsics.word(result.status as int64) | intrinsics.word(result.version as int64) << 16ULL
-        if corestrings.appendWord(h, storage, prefix, 3ULL) ~= 0ULL
-            or corestrings.append(h, storage, result.bytes, result.length) ~= 0ULL
+        local storage = strings.open(h, state as strings.Builder*)
+        local prefix = native.word(result.status as int64) | native.word(result.version as int64) << 16ULL
+        if strings.appendWord(h, storage, prefix, 3ULL) ~= 0ULL
+            or strings.append(h, storage, result.bytes, result.length) ~= 0ULL
         then
             error("not enough memory")
         end
-        return values.TAG_OBJ | corestrings.finish(h, storage)
+        return values.TAG_OBJ | strings.finish(h, storage)
     end
 end
 
 export function read(ctx: voidptr, token: uint64, length: uint64): uint64
     local failureStorage = Slot()
-    local state = corestrings.Builder(0ULL, 0ULL)
+    local state = strings.Builder(0ULL, 0ULL)
     local request = nupp_curl_find_request(scopeOf(ctx), integerOf(token))
-    local h = guestvalues.guestheap(ctx)
-    if intrinsics.address(request) == 0ULL then
+    local h = guest.guestheap(ctx)
+    if native.address(request) == 0ULL then
         return word(h, -2)
     end
     local room = natural(length, 0x7fffffffffffffffULL)
     if room == 0ULL then
         error("HTTP host calls: a body read needs room")
     end
-    room = hostc.fitted(room, READ_PAGE)
+    room = c.fitted(room, READ_PAGE)
     @unsafe do
-        local storage = corestrings.open(h, state as corestrings.Builder*)
-        if corestrings.reserve(h, storage, room) ~= 0ULL then
+        local storage = strings.open(h, state as strings.Builder*)
+        if strings.reserve(h, storage, room) ~= 0ULL then
             error("not enough memory")
         end
         local failure = failureStorage as Slot*
-        local count = nupp_curl_read(request, hostc.at(storage, 0ULL), room, failure)
+        local count = nupp_curl_read(request, c.at(storage, 0ULL), room, failure)
         if count < 0 then
             return word(h, count)
         end
-        if corestrings.commit(storage, intrinsics.word(count)) ~= 0ULL then
+        if strings.commit(storage, native.word(count)) ~= 0ULL then
             error("not enough memory")
         end
-        return values.TAG_OBJ | corestrings.finish(h, storage)
+        return values.TAG_OBJ | strings.finish(h, storage)
     end
 end

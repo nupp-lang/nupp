@@ -1,4 +1,4 @@
-import nupp.runtime.vm.intrinsics
+const native = require("nupp.runtime.vm.intrinsics")
 
 -- The value encoding (contracts 2.1), named once for every handler module. A
 -- value is a double unless its top sixteen bits spell a quiet NaN with a tag
@@ -94,7 +94,7 @@ export const GUARD_ALL = 0xfffffffffffffffeULL
 -- a separate operation: non-integer words retain their original float bits.
 export function asNumber(value: uint64): float64
     if value & 0xffff000000000000ULL == TAG_INTEGER then
-        return intrinsics.toFloat(intrinsics.index(value << 16) ~>> 16)
+        return native.toFloat(native.index(value << 16) ~>> 16)
     end
-    return intrinsics.fromBits(value)
+    return native.fromBits(value)
 end

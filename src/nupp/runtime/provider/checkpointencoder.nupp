@@ -19,9 +19,10 @@ decide one by one; `askMetatables` the metatables whose tables they do; and
 its records reads only its fields. Every other table, closure and cell its
 hooks must save as the codec would without them.
 ]]
-import nupp.runtime.hostcalls
-import nupp.compiler.project.plaincodec
-import nupp.runtime.snapshotchain
+
+local codec = require("nupp.compiler.project.plaincodec")
+local hostcalls = require("nupp.runtime.hostcalls")
+const chains = require("nupp.runtime.snapshotchain")
 
 const BEGIN = 0
 const RESUME = 1
@@ -70,11 +71,7 @@ local encoding = false
 
 -- The answer the native walk takes for `pending`, read once its object is
 -- written.
-local function answer(
-    pending: plaincodec.Classified,
-    options: plaincodec.Options,
-    schemas: {plaincodec.RecordSchema}
-): {any}
+local function answer(pending: codec.Classified, options: codec.Options, schemas: {codec.RecordSchema}): {any}
     local kind = pending.kind
     if kind == KIND_RESOURCE then
         return {kind, pending.resource, pending.descriptor}
@@ -110,7 +107,7 @@ local function nothingLearned(): Learned
     return {metas = {}, fields = {}, checks = {}}
 end
 
-local function configuration(options: plaincodec.Options, accelerator: Accelerator, learned: Learned): {any}
+local function configuration(options: codec.Options, accelerator: Accelerator, learned: Learned): {any}
     return {
         accelerator.bound,
         accelerator.boundKind,
@@ -127,8 +124,8 @@ end
 -- the rest itself. Whether it can write `item` itself from now on.
 local function learn(
     item: any,
-    pending: plaincodec.Classified,
-    options: plaincodec.Options,
+    pending: codec.Classified,
+    options: codec.Options,
     accelerator: Accelerator,
     learned: Learned
 ): boolean
@@ -165,14 +162,14 @@ end
 --- it, or nil when it holds what the native walk cannot write, which the
 --- caller's codec writes instead: the hooks the walk ran have run once.
 --- @raises string when a hook refuses an object, as the codec raises it.
-export function encode(value: any, options: plaincodec.Options, accelerator: Accelerator): string?
+export function encode(value: any, options: codec.Options, accelerator: Accelerator): string?
     -- A hook the walk runs may save a graph of its own, which the codec
     -- writes: one instance has one walk.
     if encoding then
         return nil
     end
     assert(options.copyTableField == nil and options.strict, "snapshot: the native walk writes strict graphs")
-    local classifier = plaincodec.classifier(value, options)
+    local classifier = codec.classifier(value, options)
     local learned = nothingLearned()
     -- What the hooks made for the walk, which nothing else holds while it runs.
     local held: {any} = {}
@@ -199,7 +196,7 @@ export function encode(value: any, options: plaincodec.Options, accelerator: Acc
         if trailer ~= nil and trailer.needed() then
             return nil
         end
-        local framed = hostcalls.snapshotencode(FINISH, plaincodec.schemaSection(classifier.schemas), nil, nil)
+        local framed = hostcalls.snapshotencode(FINISH, codec.schemaSection(classifier.schemas), nil, nil)
         if framed == false then
             return nil
         end
@@ -218,18 +215,18 @@ end
 --- A checkpoint's captures, each of what changed since the last
 --- (nupp.runtime.core.guestsnapshotrecord). An instance has one recording at a time.
 export record Recording
-    @private _options: plaincodec.Options
-    @private _classifier: plaincodec.Classifier
+    @private _options: codec.Options
+    @private _classifier: codec.Classifier
     @private _learned: Learned
     @private _schemas: {string}
 
     --- A recording of the graph under `value`.
-    function of(value: any, options: plaincodec.Options): Recording
+    function of(value: any, options: codec.Options): Recording
         assert(options.copyTableField == nil and options.strict, "snapshot: the native walk writes strict graphs")
 
         return Recording(
             _options = options,
-            _classifier = plaincodec.classifier(value, options),
+            _classifier = codec.classifier(value, options),
             _learned = nothingLearned(),
             _schemas = {}
         )
@@ -251,7 +248,7 @@ export record Recording
     --- the one after that is a full one.
     --- @raises string when a hook refuses an object. Unless every object was to be
     --- written, it may be one nothing reaches any more, and the next capture is full.
-    function capture(self, value: any, accelerator: Accelerator, touched: {any}, full: boolean): snapshotchain.Capture?
+    function capture(self, value: any, accelerator: Accelerator, touched: {any}, full: boolean): chains.Capture?
         if encoding then
             return nil
         end
@@ -272,7 +269,7 @@ export record Recording
         local schemas = self._classifier.schemas
         for index = #self._schemas + 1, #schemas do
             -- A section of one schema is its count and then the schema.
-            self._schemas[index] = plaincodec.schemaSection({schemas[index]}):sub(5)
+            self._schemas[index] = codec.schemaSection({schemas[index]}):sub(5)
         end
 
         return {

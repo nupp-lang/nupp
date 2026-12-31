@@ -1,10 +1,10 @@
-import nupp.runtime.vm.os
-import nupp.runtime.core.frames
-import nupp.runtime.vm.values
-import nupp.runtime.core.objectadmission
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.guestcatalog
-import nupp.runtime.core.corestorage
+const native = require("nupp.runtime.vm.intrinsics")
+const os = require("nupp.runtime.vm.os")
+const catalog = require("nupp.runtime.core.guestcatalog")
+const frames = require("nupp.runtime.core.frames")
+const storage = require("nupp.runtime.core.corestorage")
+const values = require("nupp.runtime.vm.values")
+const objectadmission = require("nupp.runtime.core.objectadmission")
 
 const WORD: uint64 = 4ULL
 const CHANGE_BYTES: uint64 = 12ULL
@@ -20,75 +20,75 @@ end
 -- A physical id's identity and a logical id's current body, each plus one.
 -- Empty slots name themselves. Old code and frame rows are never moved here.
 local function row(rows: uint64, id: uint64): voidptr
-    return intrinsics.pointer(rows + id * intrinsics.sizeOf<Route>())
+    return native.pointer(rows + id * native.sizeOf<Route>())
 end
 
 local function keyOf(rows: uint64, id: uint64): uint64
-    local key = intrinsics.load64(row(rows, id), intrinsics.fieldOffset<Route>("identity"))
+    local key = native.load64(row(rows, id), native.fieldOffset<Route>("identity"))
 
-    return intrinsics.chooseWord(key == 0ULL, id, key - 1ULL)
+    return native.chooseWord(key == 0ULL, id, key - 1ULL)
 end
 
 local function bodyOf(rows: uint64, key: uint64): uint64
-    local updated = intrinsics.load64(row(rows, key), intrinsics.fieldOffset<Route>("body"))
+    local updated = native.load64(row(rows, key), native.fieldOffset<Route>("body"))
 
-    return intrinsics.chooseWord(updated == 0ULL, key, updated - 1ULL)
+    return native.chooseWord(updated == 0ULL, key, updated - 1ULL)
 end
 
 export function identity(c: voidptr, id: uint64): uint64
-    if id >= intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("reloadRoom")) then
+    if id >= native.load64(c, native.fieldOffset<catalog.Catalog>("reloadRoom")) then
         return id
     end
 
-    return keyOf(intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("reloadRows")), id)
+    return keyOf(native.load64(c, native.fieldOffset<catalog.Catalog>("reloadRows")), id)
 end
 
 export function body(c: voidptr, id: uint64): uint64
-    if id >= intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("reloadRoom")) then
+    if id >= native.load64(c, native.fieldOffset<catalog.Catalog>("reloadRoom")) then
         return id
     end
-    local rows = intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("reloadRows"))
+    local rows = native.load64(c, native.fieldOffset<catalog.Catalog>("reloadRows"))
 
     return bodyOf(rows, keyOf(rows, id))
 end
 
 local function signature(c: voidptr, fn: voidptr): voidptr
-    local signatures = intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("signatures"))
-    local id = intrinsics.load64(fn, intrinsics.fieldOffset<guestcatalog.Function>("signature"))
+    local signatures = native.loadPointer(c, native.fieldOffset<catalog.Catalog>("signatures"))
+    local id = native.load64(fn, native.fieldOffset<catalog.Function>("signature"))
 
-    return intrinsics.offset(signatures, intrinsics.index(id * intrinsics.sizeOf<guestcatalog.Signature>()))
+    return native.offset(signatures, native.index(id * native.sizeOf<catalog.Signature>()))
 end
 
 -- The typed entry of the function `info` describes, or 0 for none.
 local function typedEntry(info: voidptr): uint64
-    return guestcatalog.typedEntry(intrinsics.loadPointer(info, intrinsics.fieldOffset<frames.FunctionInfo>("code")))
+    return catalog.typedEntry(native.loadPointer(info, native.fieldOffset<frames.FunctionInfo>("code")))
 end
 
 -- The address of the pooled string that names the fields of object `index` of function
 -- `id`'s typed signature, the first of its pair of typed pool entries, or 0.
 local function passedFields(c: voidptr, id: uint64, index: uint64): uint64
-    local entry = guestcatalog.poolEntry(c, id, index * objectadmission.PAIR)
-    if entry == 0ULL or intrinsics.load64(intrinsics.pointer(entry), 0) ~= guestcatalog.POOL_TYPE then
+    local entry = catalog.poolEntry(c, id, index * objectadmission.PAIR)
+    if entry == 0ULL or native.load64(native.pointer(entry), 0) ~= catalog.POOL_TYPE then
         return 0ULL
     end
-    local row = guestcatalog.typeRow(c, id, intrinsics.load64(intrinsics.pointer(entry), intrinsics.index(WORD_BYTES)))
-    local word = intrinsics.load64(intrinsics.pointer(row), intrinsics.index(guestcatalog.TYPE_SYMBOL * WORD_BYTES))
+    local row = catalog.typeRow(c, id, native.load64(native.pointer(entry), native.index(WORD_BYTES)))
+    local word = native.load64(native.pointer(row), native.index(catalog.TYPE_SYMBOL * WORD_BYTES))
     if word == 0ULL then
         return 0ULL
     end
 
-    return guestcatalog.base(c, id) + (word & values.PAYLOAD)
+    return catalog.base(c, id) + (word & values.PAYLOAD)
 end
 
 -- The size of object `index` of function `id`'s typed signature, the second of its
 -- pair, or one no object has.
 local function passedSize(c: voidptr, id: uint64, index: uint64): uint64
-    local entry = guestcatalog.poolEntry(c, id, index * objectadmission.PAIR + 1ULL)
-    if entry == 0ULL or intrinsics.load64(intrinsics.pointer(entry), 0) ~= guestcatalog.POOL_I64 then
+    local entry = catalog.poolEntry(c, id, index * objectadmission.PAIR + 1ULL)
+    if entry == 0ULL or native.load64(native.pointer(entry), 0) ~= catalog.POOL_I64 then
         return ~0ULL
     end
 
-    return intrinsics.load64(intrinsics.pointer(entry), intrinsics.index(WORD_BYTES))
+    return native.load64(native.pointer(entry), native.index(WORD_BYTES))
 end
 
 -- Whether the pooled strings at `a` and `b`, a length before their bytes, are equal.
@@ -96,16 +96,16 @@ local function samePooled(a: uint64, b: uint64): boolean
     if a == 0ULL or b == 0ULL then
         return false
     end
-    local count = intrinsics.load64(intrinsics.pointer(a), 0)
-    if count ~= intrinsics.load64(intrinsics.pointer(b), 0) then
+    local count = native.load64(native.pointer(a), 0)
+    if count ~= native.load64(native.pointer(b), 0) then
         return false
     end
     local at: uint64 = 0ULL
     while at < count do
-        if intrinsics.load8(
-            intrinsics.pointer(a + WORD_BYTES),
-            intrinsics.index(at)
-        ) ~= intrinsics.load8(intrinsics.pointer(b + WORD_BYTES), intrinsics.index(at)) then
+        if native.load8(
+            native.pointer(a + WORD_BYTES),
+            native.index(at)
+        ) ~= native.load8(native.pointer(b + WORD_BYTES), native.index(at)) then
             return false
         end
         at = at + 1ULL
@@ -131,53 +131,50 @@ export function sameFields(c: voidptr, before: uint64, after: uint64, count: uin
 end
 
 local function sameConvention(c: voidptr, before: uint64, after: uint64): boolean
-    local records = intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("records"))
-    local stride = intrinsics.sizeOf<guestcatalog.Function>()
-    local old = intrinsics.offset(records, intrinsics.index(before * stride))
-    local new = intrinsics.offset(records, intrinsics.index(after * stride))
+    local records = native.loadPointer(c, native.fieldOffset<catalog.Catalog>("records"))
+    local stride = native.sizeOf<catalog.Function>()
+    local old = native.offset(records, native.index(before * stride))
+    local new = native.offset(records, native.index(after * stride))
     local a, b = signature(c, old), signature(c, new)
-    local count = intrinsics.load64(a, intrinsics.fieldOffset<guestcatalog.Signature>("parameterCount"))
-    if count ~= intrinsics.load64(b, intrinsics.fieldOffset<guestcatalog.Signature>("parameterCount"))
-        or intrinsics.load64(
+    local count = native.load64(a, native.fieldOffset<catalog.Signature>("parameterCount"))
+    if count ~= native.load64(b, native.fieldOffset<catalog.Signature>("parameterCount"))
+        or native.load64(
             a,
-            intrinsics.fieldOffset<guestcatalog.Signature>("resultKind")
-        ) ~= intrinsics.load64(b, intrinsics.fieldOffset<guestcatalog.Signature>("resultKind"))
-        or intrinsics.load64(
+            native.fieldOffset<catalog.Signature>("resultKind")
+        ) ~= native.load64(b, native.fieldOffset<catalog.Signature>("resultKind"))
+        or native.load64(
             a,
-            intrinsics.fieldOffset<guestcatalog.Signature>("variadic")
-        ) ~= intrinsics.load64(b, intrinsics.fieldOffset<guestcatalog.Signature>("variadic"))
+            native.fieldOffset<catalog.Signature>("variadic")
+        ) ~= native.load64(b, native.fieldOffset<catalog.Signature>("variadic"))
     then
         return false
     end
-    local data = intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("data"))
-    local left = intrinsics.load64(a, intrinsics.fieldOffset<guestcatalog.Signature>("parameters"))
-    local right = intrinsics.load64(b, intrinsics.fieldOffset<guestcatalog.Signature>("parameters"))
+    local data = native.loadPointer(c, native.fieldOffset<catalog.Catalog>("data"))
+    local left = native.load64(a, native.fieldOffset<catalog.Signature>("parameters"))
+    local right = native.load64(b, native.fieldOffset<catalog.Signature>("parameters"))
     local i: uint64 = 0ULL
     while i < count do
-        if intrinsics.load64(
+        if native.load64(
             data,
-            intrinsics.index(left + i * 8ULL)
-        ) ~= intrinsics.load64(data, intrinsics.index(right + i * 8ULL)) then
+            native.index(left + i * 8ULL)
+        ) ~= native.load64(data, native.index(right + i * 8ULL)) then
             return false
         end
         i = i + 1ULL
     end
     -- Typed callers pass and take slots by the typed signature they were
     -- lowered against.
-    local infos = intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("infos"))
-    local row = intrinsics.sizeOf<frames.FunctionInfo>()
-    local was, is = intrinsics.offset(
-        infos,
-        intrinsics.index(before * row)
-    ), intrinsics.offset(infos, intrinsics.index(after * row))
-    if intrinsics.load64(
+    local infos = native.loadPointer(c, native.fieldOffset<catalog.Catalog>("infos"))
+    local row = native.sizeOf<frames.FunctionInfo>()
+    local was, is = native.offset(infos, native.index(before * row)), native.offset(infos, native.index(after * row))
+    if native.load64(
         was,
-        intrinsics.fieldOffset<frames.FunctionInfo>("parameterClass")
-    ) ~= intrinsics.load64(is, intrinsics.fieldOffset<frames.FunctionInfo>("parameterClass"))
-        or intrinsics.load64(
+        native.fieldOffset<frames.FunctionInfo>("parameterClass")
+    ) ~= native.load64(is, native.fieldOffset<frames.FunctionInfo>("parameterClass"))
+        or native.load64(
             was,
-            intrinsics.fieldOffset<frames.FunctionInfo>("resultClass")
-        ) ~= intrinsics.load64(is, intrinsics.fieldOffset<frames.FunctionInfo>("resultClass"))
+            native.fieldOffset<frames.FunctionInfo>("resultClass")
+        ) ~= native.load64(is, native.fieldOffset<frames.FunctionInfo>("resultClass"))
         or typedEntry(was) == 0ULL and typedEntry(is) ~= 0ULL
         or typedEntry(was) ~= 0ULL and typedEntry(is) == 0ULL
     then
@@ -185,7 +182,7 @@ local function sameConvention(c: voidptr, before: uint64, after: uint64): boolea
     end
     -- A signature says only which values are objects, so the fields themselves are
     -- compared: a caller or a callee left as it was finds each at the word it had.
-    local results = intrinsics.load64(was, intrinsics.fieldOffset<frames.FunctionInfo>("resultClass"))
+    local results = native.load64(was, native.fieldOffset<frames.FunctionInfo>("resultClass"))
 
     return sameFields(c, before, after, objectadmission.objectCount(results << RESULTS_SHIFT))
 end
@@ -196,28 +193,28 @@ local function replace(c: voidptr, rows: uint64, previous: uint64, replacement: 
     if replacement <= current
         or keyOf(rows, replacement) ~= replacement
         or bodyOf(rows, replacement) ~= replacement
-        or not guestcatalog.closureLayout(c, previous, captures, true)
-        or not guestcatalog.closureLayout(c, replacement, captures, true)
+        or not catalog.closureLayout(c, previous, captures, true)
+        or not catalog.closureLayout(c, replacement, captures, true)
         or not sameConvention(c, current, replacement)
     then
         return false
     end
-    intrinsics.store64(row(rows, replacement), intrinsics.fieldOffset<Route>("identity"), key + 1ULL)
-    intrinsics.store64(row(rows, key), intrinsics.fieldOffset<Route>("body"), replacement + 1ULL)
+    native.store64(row(rows, replacement), native.fieldOffset<Route>("identity"), key + 1ULL)
+    native.store64(row(rows, key), native.fieldOffset<Route>("body"), replacement + 1ULL)
 
     return true
 end
 
 -- The original publication records follow the routing rows in their mapping.
 export function recipe(c: voidptr): uint64
-    local rows = intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("reloadRows"))
-    local room = intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("reloadRoom"))
+    local rows = native.load64(c, native.fieldOffset<catalog.Catalog>("reloadRows"))
+    local room = native.load64(c, native.fieldOffset<catalog.Catalog>("reloadRoom"))
 
-    return rows + room * intrinsics.sizeOf<Route>()
+    return rows + room * native.sizeOf<Route>()
 end
 
 export function recipeSize(c: voidptr): uint64
-    return intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("reloadRecipeBytes"))
+    return native.load64(c, native.fieldOffset<catalog.Catalog>("reloadRecipeBytes"))
 end
 
 -- Three little-endian words per change: prior owner, fresh owner, and capture
@@ -225,10 +222,10 @@ end
 -- checks the physical layouts and calling convention in an isolated routing
 -- table, then publishes that table as one operation.
 export function apply(c: voidptr, changes: voidptr, bytes: uint64, preview: boolean): boolean
-    local data = intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("data"))
-    local count = intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("count"))
-    local initial = guestcatalog.initialOwners(c)
-    if intrinsics.load64(data, intrinsics.fieldOffset<guestcatalog.DescriptorV1>("version")) < 8ULL
+    local data = native.loadPointer(c, native.fieldOffset<catalog.Catalog>("data"))
+    local count = native.load64(c, native.fieldOffset<catalog.Catalog>("count"))
+    local initial = catalog.initialOwners(c)
+    if native.load64(data, native.fieldOffset<catalog.DescriptorV1>("version")) < 8ULL
         or bytes == 0ULL
         or bytes % CHANGE_BYTES ~= 0ULL
         or bytes // CHANGE_BYTES > count - initial
@@ -236,55 +233,55 @@ export function apply(c: voidptr, changes: voidptr, bytes: uint64, preview: bool
         return false
     end
 
-    local stride = intrinsics.sizeOf<Route>()
+    local stride = native.sizeOf<Route>()
     local rowBytes = count * stride
     local oldRecipe = recipe(c)
     local oldRecipeBytes = recipeSize(c)
     local recipeBytes = oldRecipeBytes + bytes
-    local extent = rowBytes + intrinsics.chooseWord(preview, 0ULL, recipeBytes)
+    local extent = rowBytes + native.chooseWord(preview, 0ULL, recipeBytes)
     local fresh = os.mapPages(extent)
     if fresh == nil then
         return false
     end
-    local next = intrinsics.address(fresh as voidptr)
-    local old = intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("reloadRows"))
-    local oldBytes = intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("reloadRoom")) * stride
+    local next = native.address(fresh as voidptr)
+    local old = native.load64(c, native.fieldOffset<catalog.Catalog>("reloadRows"))
+    local oldBytes = native.load64(c, native.fieldOffset<catalog.Catalog>("reloadRoom")) * stride
     if oldBytes ~= 0ULL then
-        corestorage.copybytes(next, old, oldBytes)
+        storage.copybytes(next, old, oldBytes)
     end
 
     local at: uint64 = 0ULL
     while at < bytes do
-        local previous = intrinsics.word(intrinsics.load32(changes, intrinsics.index(at)))
-        local replacement = intrinsics.word(intrinsics.load32(changes, intrinsics.index(at + WORD)))
-        local captures = intrinsics.word(intrinsics.load32(changes, intrinsics.index(at + 2ULL * WORD)))
+        local previous = native.word(native.load32(changes, native.index(at)))
+        local replacement = native.word(native.load32(changes, native.index(at + WORD)))
+        local captures = native.word(native.load32(changes, native.index(at + 2ULL * WORD)))
         if previous < initial
             or previous >= count
             or replacement < initial
             or replacement >= count
             or not replace(c, next, previous, replacement, captures)
         then
-            os.unmapPages(intrinsics.pointer(next), extent)
+            os.unmapPages(native.pointer(next), extent)
             return false
         end
         at = at + CHANGE_BYTES
     end
     if preview then
-        os.unmapPages(intrinsics.pointer(next), extent)
+        os.unmapPages(native.pointer(next), extent)
         return true
     end
 
     local nextRecipe = next + rowBytes
     if oldRecipeBytes ~= 0ULL then
-        corestorage.copybytes(nextRecipe, oldRecipe, oldRecipeBytes)
+        storage.copybytes(nextRecipe, oldRecipe, oldRecipeBytes)
     end
-    corestorage.copybytes(nextRecipe + oldRecipeBytes, intrinsics.address(changes), bytes)
+    storage.copybytes(nextRecipe + oldRecipeBytes, native.address(changes), bytes)
     if oldBytes ~= 0ULL then
-        os.unmapPages(intrinsics.pointer(old), oldBytes + oldRecipeBytes)
+        os.unmapPages(native.pointer(old), oldBytes + oldRecipeBytes)
     end
-    intrinsics.store64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("reloadRows"), next)
-    intrinsics.store64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("reloadRoom"), count)
-    intrinsics.store64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("reloadRecipeBytes"), recipeBytes)
+    native.store64(c, native.fieldOffset<catalog.Catalog>("reloadRows"), next)
+    native.store64(c, native.fieldOffset<catalog.Catalog>("reloadRoom"), count)
+    native.store64(c, native.fieldOffset<catalog.Catalog>("reloadRecipeBytes"), recipeBytes)
 
     return true
 end

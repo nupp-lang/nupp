@@ -5,13 +5,9 @@ The refusal to delete anything outside the project, or the project root itself,
 lives in `nupp.tools.build.project` rather than here, being a property of cleaning,
 not of the command line, and a caller reaching it another way should meet it too.
 ]]
-import nupp.tools.build.project
-import nupp.tools.cli.report
-import io.cli
-import nupp.tools.cli.error
-import nupp.tools.cli.projectroot
 
-local usageError = error.forCommand("clean")
+local usageError = require("nupp.tools.cli.error").forCommand("clean")
+local cliModule = require("io.cli")
 
 local REPORT_SCHEMA = {
     type = "object",
@@ -23,8 +19,8 @@ local REPORT_SCHEMA = {
             .. "in which case these are the paths that would be."
         },
         dryRun = {type = "boolean"},
-        ok = report.OK,
-        diagnostics = report.DIAGNOSTICS,
+        ok = require("nupp.tools.cli.report").OK,
+        diagnostics = require("nupp.tools.cli.report").DIAGNOSTICS,
     },
     required = {"ok", "removed", "dryRun", "diagnostics"},
 }
@@ -36,7 +32,7 @@ local function run(options: any): integer
     end
     local values = options
     local asJson = values.format == "json"
-    local directory, rootProblem = projectroot.choose(values.root, asJson)
+    local directory, rootProblem = require("nupp.tools.cli.projectroot").choose(values.root, asJson)
     if directory == nil then
         return usageError(tostring(rootProblem))
     end
@@ -44,6 +40,7 @@ local function run(options: any): integer
     if values.platform and not values.target then
         return usageError("--platform requires --target")
     end
+    local project = require("nupp.tools.build.project")
     local removed: {string} = {}
     local diagnostics: {any} = {}
     local code = project.clean(directory, {
@@ -54,6 +51,7 @@ local function run(options: any): integer
         diagnostics = asJson and diagnostics or nil
     })
     if asJson then
+        local report = require("nupp.tools.cli.report")
         report.write({
             ok = code == 0,
             removed = removed,
@@ -76,7 +74,7 @@ end
 ---     nupp clean
 ---     nupp clean --target app
 @cli("clean")
-@derive(cli.command)
+@derive(cliModule.command)
 local record Clean
     --- Project directory, overriding manifest discovery.
     @cli(value = "DIR")

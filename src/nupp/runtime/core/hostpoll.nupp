@@ -1,37 +1,37 @@
 -- The guest scheduler and file completions share the native owner loop.
-import nupp.runtime.vm.heap
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.hostuv
-import nupp.runtime.core.hostprocess
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const uv = require("nupp.runtime.core.hostuv")
+const process = require("nupp.runtime.core.hostprocess")
 
 export function open(): int64
-    return hostuv.open(0 - 1)
+    return uv.open(0 - 1)
 end
 
 export function arm(h: heap.Heap*, poller: uint64, fd: uint64, interest: uint64): int64
     local _ = h
 
-    return hostuv.arm(poller, intrinsics.index(fd), interest)
+    return uv.arm(poller, native.index(fd), interest)
 end
 
 export function closePoller(poller: uint64): int64
-    return hostuv.close(poller)
+    return uv.close(poller)
 end
 
 export function wait(h: heap.Heap*, poller: uint64, nanos: uint64): int64
     local _ = h
 
-    return hostuv.wait(poller, nanos)
+    return uv.wait(poller, nanos)
 end
 
 export function waitOwner(h: heap.Heap*, poller: uint64, nanos: uint64): int64
     local _ = h
 
-    return hostuv.waitOwner(poller, nanos)
+    return uv.waitOwner(poller, nanos)
 end
 
 export function pipeWith(h: heap.Heap*, reader: boolean, writer: boolean): int64
     local _ = h
 
-    return hostprocess.pipeWith(reader, writer)
+    return process.pipeWith(reader, writer)
 end

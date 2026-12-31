@@ -1,7 +1,7 @@
 -- The pages the heap maps for its objects and its own tables.
-import nupp.runtime.vm.os
-import nupp.runtime.vm.values
-import nupp.runtime.vm.intrinsics
+const native = require("nupp.runtime.vm.intrinsics")
+const os = require("nupp.runtime.vm.os")
+const values = require("nupp.runtime.vm.values")
 
 const MAXIMUM: uint64 = 0xffffffffffffffffULL
 
@@ -38,11 +38,11 @@ export function mapOrFail(bytes: uint64): uint64
         end
         -- The tagged-allocation gate: no object is published from an extent
         -- a tagged value cannot address. The mapping goes back first.
-        if not representable(intrinsics.address(base), mapped) then
+        if not representable(native.address(base), mapped) then
             os.unmapPages(base, mapped)
             error("heap: mapped extent is past a tagged value's reach")
         end
-        return intrinsics.address(base)
+        return native.address(base)
     end
 end
 
@@ -50,7 +50,7 @@ end
 export function unmapAt(base: uint64, bytes: uint64): nil
     @unsafe do
         if base ~= 0 then
-            os.unmapPages(intrinsics.pointer(base), bytes)
+            os.unmapPages(native.pointer(base), bytes)
         end
     end
 end

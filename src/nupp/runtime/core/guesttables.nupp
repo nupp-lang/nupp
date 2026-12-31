@@ -1,22 +1,22 @@
 -- Lua's table library on the core: concat, insert, remove, move, unpack,
 -- sort (a comparator stepped through its state), Luau's freeze and
 -- isfrozen, and which of them run in replay over a table with a metatable.
-import nupp.runtime.vm.heap
-import nupp.runtime.vm.collector
-import nupp.runtime.vm.values
-import nupp.runtime.core.guestscope
-import nupp.runtime.core.librarycalls
-import nupp.runtime.core.librarylayouts
-import nupp.runtime.core.librarytexts
-import nupp.runtime.core.guestvalues
-import nupp.runtime.core.gueststorage
-import nupp.runtime.core.guestmeta
-import nupp.runtime.core.guestreplay
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.corestrings
-import nupp.runtime.core.coretables
-import nupp.runtime.core.guesttexts
-import nupp.runtime.core.coreintegers
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const collector = require("nupp.runtime.vm.collector")
+const values = require("nupp.runtime.vm.values")
+const strings = require("nupp.runtime.core.corestrings")
+const tables = require("nupp.runtime.core.coretables")
+const guestscope = require("nupp.runtime.core.guestscope")
+const texts = require("nupp.runtime.core.guesttexts")
+const ints = require("nupp.runtime.core.coreintegers")
+const librarycalls = require("nupp.runtime.core.librarycalls")
+const librarylayouts = require("nupp.runtime.core.librarylayouts")
+const librarytexts = require("nupp.runtime.core.librarytexts")
+const guestvalues = require("nupp.runtime.core.guestvalues")
+const gueststorage = require("nupp.runtime.core.gueststorage")
+const guestmeta = require("nupp.runtime.core.guestmeta")
+const guestreplay = require("nupp.runtime.core.guestreplay")
 
 cdef function memmove(borrows target: voidptr, borrows source: voidptr, size: uint64): voidptr
 
@@ -49,13 +49,11 @@ export function reachesmeta(id: uint64, a: uint64, b: uint64): boolean
     -- A comparator's step reaches the list its state holds.
     local state = guestmeta.tableof(a)
     if id == librarycalls.TABLE_SORT_STEP and state ~= 0ULL then
-        return guestmeta.metatabled(
-            coretables.get(state, values.TAG_INTEGER | intrinsics.word(librarylayouts.SORT_LIST))
-        )
+        return guestmeta.metatabled(tables.get(state, values.TAG_INTEGER | native.word(librarylayouts.SORT_LIST)))
     end
     local pack = guestmeta.tableof(b)
     if id == librarycalls.TABLE_MOVE_PACK and pack ~= 0ULL then
-        return guestmeta.metatabled(coretables.get(pack, values.TAG_INTEGER | MOVE_DESTINATION))
+        return guestmeta.metatabled(tables.get(pack, values.TAG_INTEGER | MOVE_DESTINATION))
     end
 
     return false
@@ -69,13 +67,13 @@ local function lengthof(ctx: voidptr, t: uint64): int64
     if guestreplay.suspended(ctx) then
         return 0
     end
-    if coreintegers.isInteger(value) then
-        return intrinsics.index(coreintegers.bitsOf(value))
+    if ints.isInteger(value) then
+        return native.index(ints.bitsOf(value))
     end
-    if value & values.QNAN ~= values.QNAN and coreintegers.integralFloat(value) then
-        return intrinsics.index(coreintegers.floatToBits(value))
+    if value & values.QNAN ~= values.QNAN and ints.integralFloat(value) then
+        return native.index(ints.floatToBits(value))
     end
-    guesttexts.libraryError(ctx, librarytexts.TEXT_LENGTH_INTEGER)
+    texts.libraryError(ctx, librarytexts.TEXT_LENGTH_INTEGER)
 
     return 0
 end
@@ -89,11 +87,11 @@ export function concat(
     first: uint64,
     last: uint64
 ): uint64
-    local state = corestrings.Builder(0ULL, 0ULL)
+    local state = strings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = guestvalues.guestheap(ctx)
         if list & values.TAG_MASK ~= values.TAG_OBJ then
-            guesttexts.argumentError(ctx, 1ULL, librarytexts.TEXT_TABLE, 0ULL, list)
+            texts.argumentError(ctx, 1ULL, librarytexts.TEXT_TABLE, 0ULL, list)
         end
         local t = list & values.PAYLOAD
         -- Lua takes the length first, whether or not j is given.
@@ -103,64 +101,60 @@ export function concat(
         end
         local sep: uint64 = 0ULL
         if count >= 2ULL and separator ~= values.NIL then
-            sep = corestrings.header(separator)
+            sep = strings.header(separator)
             if sep == 0ULL then
-                guesttexts.argumentError(ctx, 2ULL, librarytexts.TEXT_STRING, 0ULL, separator)
+                texts.argumentError(ctx, 2ULL, librarytexts.TEXT_STRING, 0ULL, separator)
             end
         end
-        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
-        local builder = state as corestrings.Builder*
+        local builderLifetime = strings.open(h, state as strings.Builder*)
+        local builder = state as strings.Builder*
         -- t[i] to t[j], 1 and #t by default; strings and numbers only.
         local i = guestvalues.intarg(ctx, first, 1, 3ULL)
         local j = guestvalues.intarg(ctx, last, size, 4ULL)
         while i <= j do
             local item = guestreplay.geti(ctx, t, i)
             if guestreplay.suspended(ctx) then
-                corestrings.release(builder)
+                strings.release(builder)
                 return values.NIL
             end
-            if corestrings.header(item) == 0ULL and guestvalues.floatof(item) == values.NIL then
-                corestrings.release(builder)
-                guesttexts.concatError(ctx, item, i)
+            if strings.header(item) == 0ULL and guestvalues.floatof(item) == values.NIL then
+                strings.release(builder)
+                texts.concatError(ctx, item, i)
             end
             guestvalues.appendtext(h, builder, item)
             if i < j and sep ~= 0ULL then
-                corestrings.appendString(h, builder, sep)
+                strings.appendString(h, builder, sep)
             end
             i = i + 1
         end
-        return values.TAG_OBJ | corestrings.finish(h, builder)
+        return values.TAG_OBJ | strings.finish(h, builder)
     end
 end
 
 -- A table library call that writes to `t` raises when it is frozen
 -- (runtime Decision 16), as Luau's do, before it writes anything.
 local function writable(ctx: voidptr, t: uint64): nil
-    if coretables.frozen(t) then
+    if tables.frozen(t) then
         guestmeta.readonly(ctx)
     end
 end
 
 -- Whether `position` is one of list `t`'s, which count from one.
 local function holds(t: uint64, position: uint64): boolean
-    if t == 0ULL or not coreintegers.isInteger(position) then
+    if t == 0ULL or not ints.isInteger(position) then
         return false
     end
 
-    return coreintegers.bitsOf(position) - 1ULL < coretables.length(t)
+    return ints.bitsOf(position) - 1ULL < tables.length(t)
 end
 
 -- Raises that the array whose elements are the list `t` has none at `position`, which
 -- is one more than the index the program wrote.
 local function outside(ctx: voidptr, t: uint64, position: uint64): nil
-    if t == 0ULL or not coreintegers.isInteger(position) then
+    if t == 0ULL or not ints.isInteger(position) then
         error("an array's elements are a list")
     end
-    guesttexts.boundsError(
-        ctx,
-        intrinsics.index(coreintegers.bitsOf(position) - 1ULL),
-        intrinsics.index(coretables.length(t))
-    )
+    texts.boundsError(ctx, native.index(ints.bitsOf(position) - 1ULL), native.index(tables.length(t)))
 end
 
 -- Element `position` of the list an `Array` holds, which is never nil. An array of
@@ -172,7 +166,7 @@ export function listElement(ctx: voidptr, list: uint64, position: uint64): uint6
     end
     local value = values.NIL
     if holds(t, position) then
-        value = coretables.get(t, position)
+        value = tables.get(t, position)
     end
     if value == values.NIL then
         outside(ctx, t, position)
@@ -192,10 +186,10 @@ export function listStore(ctx: voidptr, list: uint64, position: uint64, value: u
     end
     writable(ctx, t)
     local h = guestvalues.guestheap(ctx)
-    if coretables.set(h, t, position, value) ~= coretables.OK then
+    if tables.set(h, t, position, value) ~= tables.OK then
         error("not enough memory")
     end
-    coretables.drain(h)
+    tables.drain(h)
 
     return values.NIL
 end
@@ -207,20 +201,20 @@ export function tableFreeze(ctx: voidptr, list: uint64): uint64
     if guestmeta.snapshotGuarded(ctx, values.TAG_OBJ | t) then
         error("snapshot: cannot freeze the target during restore")
     end
-    if coretables.frozen(t) then
-        guesttexts.argumentError(ctx, 1ULL, 0ULL, librarytexts.TEXT_ALREADY_FROZEN, list)
+    if tables.frozen(t) then
+        texts.argumentError(ctx, 1ULL, 0ULL, librarytexts.TEXT_ALREADY_FROZEN, list)
     end
     if guestmeta.metaField(ctx, t, guestmeta.META_METATABLE) ~= values.NIL then
-        guesttexts.argumentError(ctx, 1ULL, 0ULL, librarytexts.TEXT_PROTECTED_TABLE, list)
+        texts.argumentError(ctx, 1ULL, 0ULL, librarytexts.TEXT_PROTECTED_TABLE, list)
     end
-    coretables.freeze(guestvalues.guestheap(ctx), t)
+    tables.freeze(guestvalues.guestheap(ctx), t)
 
     return list
 end
 
 -- table.isfrozen(t): whether t is frozen.
 export function tableIsfrozen(ctx: voidptr, list: uint64): uint64
-    if coretables.frozen(guestvalues.tablearg(ctx, list, 1ULL)) then
+    if tables.frozen(guestvalues.tablearg(ctx, list, 1ULL)) then
         return values.TRUE
     end
 
@@ -232,18 +226,18 @@ const MAX_NEW_FLOAT_BITS: uint64 = 0x4170000000000000ULL
 
 local function capacity(value: uint64): uint64
     local count: uint64 = 0ULL
-    if coreintegers.isInteger(value) then
-        local bits = coreintegers.bitsOf(value)
+    if ints.isInteger(value) then
+        local bits = ints.bitsOf(value)
         count = bits
-        if intrinsics.index(bits) < 0 then
+        if native.index(bits) < 0 then
             count = 0ULL - bits
         end
     elseif value & values.QNAN ~= values.QNAN then
-        local real = intrinsics.fromBits(value)
-        if real >= intrinsics.fromBits(MAX_NEW_FLOAT_BITS) then
+        local real = native.fromBits(value)
+        if real >= native.fromBits(MAX_NEW_FLOAT_BITS) then
             return MAX_NEW_CAPACITY
-        elseif real > intrinsics.fromBits(0ULL) then
-            count = intrinsics.word(intrinsics.toInt(real))
+        elseif real > native.fromBits(0ULL) then
+            count = native.word(native.toInt(real))
         end
     end
 
@@ -257,8 +251,8 @@ end
 export function tableNew(ctx: voidptr, array: uint64, hashed: uint64): uint64
     @unsafe do
         local h = guestvalues.guestheap(ctx)
-        local result = coretables.createSized(h, capacity(array), capacity(hashed))
-        coretables.drain(h)
+        local result = tables.createSized(h, capacity(array), capacity(hashed))
+        tables.drain(h)
 
         return values.TAG_OBJ | result
     end
@@ -267,8 +261,8 @@ end
 export function newSet(ctx: voidptr, wanted: uint64): uint64
     @unsafe do
         local h = guestvalues.guestheap(ctx)
-        local result = coretables.createSet(h, capacity(wanted))
-        coretables.drain(h)
+        local result = tables.createSet(h, capacity(wanted))
+        tables.drain(h)
 
         return values.TAG_OBJ | result
     end
@@ -278,26 +272,26 @@ export function tableCreateSet(ctx: voidptr, arguments: uint64): uint64
     @unsafe do
         local h = guestvalues.guestheap(ctx)
         local pack = arguments & values.PAYLOAD
-        local count = coretables.get(pack, values.TAG_INTEGER)
+        local count = tables.get(pack, values.TAG_INTEGER)
         local result = newSet(ctx, count)
         local address = result & values.PAYLOAD
         local root = collector.scopeOpen(h)
         collector.scopePush(h, result)
-        local n = coreintegers.bitsOf(count)
+        local n = ints.bitsOf(count)
         local i: uint64 = 1ULL
         while i <= n do
-            local key = coretables.get(pack, values.TAG_INTEGER | i)
-            local status = coretables.set(h, address, key, values.TRUE)
-            if status ~= coretables.OK then
+            local key = tables.get(pack, values.TAG_INTEGER | i)
+            local status = tables.set(h, address, key, values.TRUE)
+            if status ~= tables.OK then
                 collector.scopeClose(h, root)
-                if status == coretables.BAD_KEY then
+                if status == tables.BAD_KEY then
                     error("table.createset: element is nil or NaN")
                 end
                 error("not enough memory")
             end
             i = i + 1ULL
         end
-        coretables.drain(h)
+        tables.drain(h)
         collector.scopeClose(h, root)
 
         return result
@@ -309,15 +303,15 @@ export function tableClear(ctx: voidptr, list: uint64, all: boolean): uint64
         local h = guestvalues.guestheap(ctx)
         local t = guestvalues.tablearg(ctx, list, 1ULL)
         writable(ctx, t)
-        local key = coretables.nextKey(t, values.NIL)
+        local key = tables.nextKey(t, values.NIL)
         while key ~= values.NIL do
-            local following = coretables.nextKey(t, key)
-            if coretables.set(h, t, key, values.NIL) ~= coretables.OK then
+            local following = tables.nextKey(t, key)
+            if tables.set(h, t, key, values.NIL) ~= tables.OK then
                 error("nupp: table.clear could not remove a key")
             end
             key = following
         end
-        coretables.drain(h)
+        tables.drain(h)
         if all then
             return guestvalues.packed(h, guestscope.newTable(ctx), 0ULL, values.NIL)
         end
@@ -328,7 +322,7 @@ end
 
 local function plainTable(ctx: voidptr, list: uint64): uint64
     local t = guestvalues.tablearg(ctx, list, 1ULL)
-    if coretables.isSet(t) or guestmeta.metaField(ctx, t, guestmeta.META_FIELDS) ~= values.NIL then
+    if tables.isSet(t) or guestmeta.metaField(ctx, t, guestmeta.META_FIELDS) ~= values.NIL then
         error("expected a general table")
     end
 
@@ -337,7 +331,7 @@ end
 
 local function generalTable(ctx: voidptr, list: uint64): uint64
     local t = plainTable(ctx, list)
-    if coretables.packedkind(t) ~= 0ULL then
+    if tables.packedkind(t) ~= 0ULL then
         error("expected a general table")
     end
 
@@ -352,36 +346,36 @@ export function tableFill(ctx: voidptr, list: uint64, value: uint64, first: uint
         error("snapshot: cannot fill the target during restore")
     end
     local start = guestvalues.intarg(ctx, first, 1, 3ULL)
-    local finish = guestvalues.intarg(ctx, last, intrinsics.index(coretables.length(t)), 4ULL)
+    local finish = guestvalues.intarg(ctx, last, native.index(tables.length(t)), 4ULL)
     if start < 1 then
-        guesttexts.argumentError(ctx, 3ULL, 0ULL, librarytexts.TEXT_OUT_OF_BOUNDS, first)
+        texts.argumentError(ctx, 3ULL, 0ULL, librarytexts.TEXT_OUT_OF_BOUNDS, first)
     end
     if finish < 1 and last ~= values.NIL then
-        guesttexts.argumentError(ctx, 4ULL, 0ULL, librarytexts.TEXT_OUT_OF_BOUNDS, last)
+        texts.argumentError(ctx, 4ULL, 0ULL, librarytexts.TEXT_OUT_OF_BOUNDS, last)
     end
     if start > finish then
         return values.NIL
     end
-    local count = intrinsics.word(finish - start) + 1ULL
+    local count = native.word(finish - start) + 1ULL
     if count > MAX_NEW_CAPACITY then
         error("table.fill range is too large")
     end
     local h = guestvalues.guestheap(ctx)
-    local bits = intrinsics.word(start)
+    local bits = native.word(start)
     local offset: uint64 = 0ULL
     while offset < count do
         local key: uint64 = 0ULL
         if value == values.NIL then
-            key = coreintegers.find(h, bits + offset)
+            key = ints.find(h, bits + offset)
         else
-            key = coreintegers.make(h, bits + offset)
+            key = ints.make(h, bits + offset)
         end
-        if key ~= 0ULL and coretables.set(h, t, key, value) ~= coretables.OK then
+        if key ~= 0ULL and tables.set(h, t, key, value) ~= tables.OK then
             error("not enough memory")
         end
         offset = offset + 1ULL
     end
-    coretables.drain(h)
+    tables.drain(h)
 
     return values.NIL
 end
@@ -396,25 +390,25 @@ export function tableReserve(ctx: voidptr, list: uint64, sequence: uint64, entri
     local nseq = guestvalues.intarg(ctx, sequence, 0, 2ULL)
     local nrec = guestvalues.intarg(ctx, entries, 0, 3ULL)
     if nseq < 0 then
-        guesttexts.argumentError(ctx, 2ULL, 0ULL, librarytexts.TEXT_OUT_OF_BOUNDS, sequence)
+        texts.argumentError(ctx, 2ULL, 0ULL, librarytexts.TEXT_OUT_OF_BOUNDS, sequence)
     end
     if nrec < 0 then
-        guesttexts.argumentError(ctx, 3ULL, 0ULL, librarytexts.TEXT_OUT_OF_BOUNDS, entries)
+        texts.argumentError(ctx, 3ULL, 0ULL, librarytexts.TEXT_OUT_OF_BOUNDS, entries)
     end
     local h = guestvalues.guestheap(ctx)
-    local status = coretables.reserve(h, t, intrinsics.word(nseq), intrinsics.word(nrec))
-    if status == coretables.INVALID_CAPACITY then
+    local status = tables.reserve(h, t, native.word(nseq), native.word(nrec))
+    if status == tables.INVALID_CAPACITY then
         error("table.reserve capacity is too large")
-    elseif status ~= coretables.OK then
+    elseif status ~= tables.OK then
         error("not enough memory")
     end
-    coretables.drain(h)
+    tables.drain(h)
 
     return values.NIL
 end
 
 export function tableCapacity(ctx: voidptr, list: uint64, hashed: uint64): uint64
-    return values.TAG_INTEGER | coretables.capacityOf(plainTable(ctx, list), hashed == values.TRUE)
+    return values.TAG_INTEGER | tables.capacityOf(plainTable(ctx, list), hashed == values.TRUE)
 end
 
 export function tableClone(ctx: voidptr, list: uint64): uint64
@@ -422,32 +416,32 @@ export function tableClone(ctx: voidptr, list: uint64): uint64
         local h = guestvalues.guestheap(ctx)
         local t = guestvalues.tablearg(ctx, list, 1ULL)
         local copy = 0ULL
-        if coretables.isSet(t) then
-            copy = coretables.createSet(h, coretables.length(t))
+        if tables.isSet(t) then
+            copy = tables.createSet(h, tables.length(t))
         else
             copy = guestscope.newTable(ctx)
         end
         local result = values.TAG_OBJ | copy
         local root = collector.scopeOpen(h)
         collector.scopePush(h, result)
-        local key = coretables.nextKey(t, values.NIL)
+        local key = tables.nextKey(t, values.NIL)
         while key ~= values.NIL do
             local item = collector.scopeOpen(h)
             collector.scopePush(h, key)
-            local value = coretables.lookup(h, t, key)
+            local value = tables.lookup(h, t, key)
             collector.scopePush(h, value)
-            if coretables.set(h, copy, key, value) ~= coretables.OK then
+            if tables.set(h, copy, key, value) ~= tables.OK then
                 collector.scopeClose(h, root)
                 error("nupp: table.clone could not copy a key")
             end
-            key = coretables.nextKey(t, key)
+            key = tables.nextKey(t, key)
             collector.scopeClose(h, item)
         end
         local meta = guestmeta.getMetatable(ctx, list)
         if guestmeta.tableof(meta) ~= 0ULL then
             guestmeta.setMetatable(ctx, result, meta)
         end
-        coretables.drain(h)
+        tables.drain(h)
         collector.scopeClose(h, root)
 
         return result
@@ -467,12 +461,12 @@ export function tableInsert(ctx: voidptr, count: uint64, list: uint64, a: uint64
         if count == 2ULL then
             writable(ctx, t)
             guestreplay.seti(ctx, t, size + 1, a)
-            coretables.drain(h)
+            tables.drain(h)
             return values.NIL
         end
         local pos = guestvalues.intarg(ctx, a, 0, 2ULL)
         if pos < 1 or pos > size + 1 then
-            guesttexts.argumentError(ctx, 2ULL, 0ULL, librarytexts.TEXT_OUT_OF_BOUNDS, a)
+            texts.argumentError(ctx, 2ULL, 0ULL, librarytexts.TEXT_OUT_OF_BOUNDS, a)
         end
         writable(ctx, t)
         local at = size + 1
@@ -481,7 +475,7 @@ export function tableInsert(ctx: voidptr, count: uint64, list: uint64, a: uint64
             at = at - 1
         end
         guestreplay.seti(ctx, t, pos, b)
-        coretables.drain(h)
+        tables.drain(h)
         return values.NIL
     end
 end
@@ -500,7 +494,7 @@ export function tableRemove(ctx: voidptr, count: uint64, list: uint64, a: uint64
         if count >= 2ULL then
             pos = guestvalues.intarg(ctx, a, size, 2ULL)
             if pos ~= size and (pos < 1 or pos > size + 1) then
-                guesttexts.argumentError(ctx, 2ULL, 0ULL, librarytexts.TEXT_OUT_OF_BOUNDS, a)
+                texts.argumentError(ctx, 2ULL, 0ULL, librarytexts.TEXT_OUT_OF_BOUNDS, a)
             end
         end
         writable(ctx, t)
@@ -516,13 +510,13 @@ export function tableRemove(ctx: voidptr, count: uint64, list: uint64, a: uint64
         if at >= 1 and at <= size then
             guestreplay.seti(ctx, t, at, values.NIL)
         end
-        coretables.drain(h)
+        tables.drain(h)
         return removed
     end
 end
 
 local function plainArray(t: uint64): boolean
-    return coretables.meta(t) == values.NIL and coretables.packedkind(t) == 0ULL and not coretables.isSet(t)
+    return tables.meta(t) == values.NIL and tables.packedkind(t) == 0ULL and not tables.isSet(t)
 end
 
 -- Overwrite an existing range of a plain array from a dense source range.
@@ -545,9 +539,9 @@ local function moveDense(
         if h.claims ~= 0ULL then
             return false
         end
-        local src = intrinsics.pointer(source + heap.HEADER_BYTES) as heap.TableBody*
-        local dst = intrinsics.pointer(target + heap.HEADER_BYTES) as heap.TableBody*
-        local first, start = intrinsics.word(from - 1), intrinsics.word(to - 1)
+        local src = native.pointer(source + heap.HEADER_BYTES) as heap.TableBody*
+        local dst = native.pointer(target + heap.HEADER_BYTES) as heap.TableBody*
+        local first, start = native.word(from - 1), native.word(to - 1)
         if first >= src.arrayLen
             or count > src.arrayLen - first
             or start >= dst.arrayLen
@@ -558,24 +552,24 @@ local function moveDense(
         if source == target and first == start then
             return true
         end
-        local input = intrinsics.pointer(src.arrayPtr + first * WORD_BYTES)
+        local input = native.pointer(src.arrayPtr + first * WORD_BYTES)
         local bytes = count * WORD_BYTES
         local at: uint64 = 0ULL
         while at < bytes do
-            if intrinsics.load64(input, intrinsics.index(at)) == values.NIL then
+            if native.load64(input, native.index(at)) == values.NIL then
                 return false
             end
             at = at + WORD_BYTES
         end
-        local owner = intrinsics.pointer(target) as heap.Header*
+        local owner = native.pointer(target) as heap.Header*
         if (h.marking as uint64) & heap.MARKING_CYCLE ~= 0ULL and owner.color as uint64 == heap.COLOR_BLACK then
             at = 0ULL
             while at < bytes do
-                collector.insertion(h, owner, intrinsics.load64(input, intrinsics.index(at)))
+                collector.insertion(h, owner, native.load64(input, native.index(at)))
                 at = at + WORD_BYTES
             end
         end
-        local _ = memmove(intrinsics.pointer(dst.arrayPtr + start * WORD_BYTES), input, bytes)
+        local _ = memmove(native.pointer(dst.arrayPtr + start * WORD_BYTES), input, bytes)
         collector.written(h, owner)
         collector.arrayrange(h, owner, start, start + count)
 
@@ -598,16 +592,16 @@ export function tableMove(ctx: voidptr, source: uint64, fv: uint64, ev: uint64, 
         local e = guestvalues.intarg(ctx, ev, 0, 3ULL)
         local t = guestvalues.intarg(ctx, tv, 0, 4ULL)
         if e >= f then
-            if f <= 0 and e >= intrinsics.index(0x7fffffffffffffffULL) + f then
-                guesttexts.argumentError(ctx, 3ULL, 0ULL, librarytexts.TEXT_TOO_MANY_MOVE, ev)
+            if f <= 0 and e >= native.index(0x7fffffffffffffffULL) + f then
+                texts.argumentError(ctx, 3ULL, 0ULL, librarytexts.TEXT_TOO_MANY_MOVE, ev)
             end
             local n = e - f + 1
-            if t > intrinsics.index(0x7fffffffffffffffULL) - n + 1 then
-                guesttexts.argumentError(ctx, 4ULL, 0ULL, librarytexts.TEXT_WRAP, tv)
+            if t > native.index(0x7fffffffffffffffULL) - n + 1 then
+                texts.argumentError(ctx, 4ULL, 0ULL, librarytexts.TEXT_WRAP, tv)
             end
             writable(ctx, a2)
-            if moveDense(ctx, h, a1, a2, f, t, intrinsics.word(n)) then
-                coretables.drain(h)
+            if moveDense(ctx, h, a1, a2, f, t, native.word(n)) then
+                tables.drain(h)
                 return destination
             end
             if t > e or t <= f or a1 ~= a2 then
@@ -623,7 +617,7 @@ export function tableMove(ctx: voidptr, source: uint64, fv: uint64, ev: uint64, 
                     i = i - 1
                 end
             end
-            coretables.drain(h)
+            tables.drain(h)
         end
         return destination
     end
@@ -654,44 +648,44 @@ export function tableUnpack(ctx: voidptr, list: uint64, a: uint64, b: uint64, al
             return guestvalues.packed(h, pack, 0ULL, values.NIL)
         end
         if j - i >= 1000000 then
-            guesttexts.libraryError(ctx, librarytexts.TEXT_UNPACK_MANY)
+            texts.libraryError(ctx, librarytexts.TEXT_UNPACK_MANY)
         end
         if pack == 0ULL then
             return guestreplay.geti(ctx, t, i)
         end
         local k = i
         while k <= j and not guestreplay.suspended(ctx) do
-            guestvalues.packput(h, pack, intrinsics.word(k - i + 1), guestreplay.geti(ctx, t, k))
+            guestvalues.packput(h, pack, native.word(k - i + 1), guestreplay.geti(ctx, t, k))
             k = k + 1
         end
-        return guestvalues.packed(h, pack, intrinsics.word(j - i + 1), guestvalues.loadat(pack, 1))
+        return guestvalues.packed(h, pack, native.word(j - i + 1), guestvalues.loadat(pack, 1))
     end
 end
 
 -- Whether a sorts before b by `<`, for table.sort without a comparator:
 -- numbers by value, strings byte by byte.
 local function sortLess(ctx: voidptr, a: uint64, b: uint64): boolean
-    local ai = coreintegers.isInteger(a)
-    local bi = coreintegers.isInteger(b)
+    local ai = ints.isInteger(a)
+    local bi = ints.isInteger(b)
     if ai and bi then
-        return intrinsics.index(coreintegers.bitsOf(a)) < intrinsics.index(coreintegers.bitsOf(b))
+        return native.index(ints.bitsOf(a)) < native.index(ints.bitsOf(b))
     end
     if ai and guestvalues.isfloat(b) then
-        return coreintegers.intFloatLess(coreintegers.bitsOf(a), b, false)
+        return ints.intFloatLess(ints.bitsOf(a), b, false)
     end
     if guestvalues.isfloat(a) and bi then
-        return coreintegers.floatIntLess(a, coreintegers.bitsOf(b), false)
+        return ints.floatIntLess(a, ints.bitsOf(b), false)
     end
     if guestvalues.isfloat(a) and guestvalues.isfloat(b) then
-        return intrinsics.fromBits(a) < intrinsics.fromBits(b)
+        return native.fromBits(a) < native.fromBits(b)
     end
-    local x = corestrings.header(a)
-    local y = corestrings.header(b)
+    local x = strings.header(a)
+    local y = strings.header(b)
     if x == 0ULL or y == 0ULL then
-        guesttexts.faultError(ctx, guestscope.FAULT_COMPARE, a, b)
+        texts.faultError(ctx, guestscope.FAULT_COMPARE, a, b)
     end
 
-    return corestrings.less(x, y, false)
+    return strings.less(x, y, false)
 end
 
 -- The merge of runs [lo, lo + width - 1] and [lo + width, hi], the second
@@ -757,7 +751,7 @@ export function copystate(ctx: voidptr, id: uint64, from: uint64, to: uint64): n
             guestvalues.storeat(h, target, key, guestvalues.loadat(source, key))
             key = key + 1
         end
-        coretables.drain(h)
+        tables.drain(h)
     end
 end
 
@@ -784,7 +778,7 @@ export function sortBegin(ctx: voidptr, list: uint64, less: uint64): uint64
         else
             sortAt(h, state, 1, 1)
         end
-        coretables.drain(h)
+        tables.drain(h)
         return values.TAG_OBJ | state
     end
 end
@@ -841,7 +835,7 @@ export function sortStep(ctx: voidptr, value: uint64): uint64
                     guestvalues.stateput(h, st, librarylayouts.SORT_J, j)
                     guestvalues.stateput(h, st, librarylayouts.SORT_K, k)
                     guestvalues.stateput(h, st, librarylayouts.SORT_PENDING, guestvalues.WAITING)
-                    coretables.drain(h)
+                    tables.drain(h)
                     return values.TRUE
                 end
                 if sortLess(ctx, right, left) then
@@ -870,7 +864,7 @@ export function sortStep(ctx: voidptr, value: uint64): uint64
                 end
                 if not sortRuns(h, st) then
                     guestvalues.stateput(h, st, librarylayouts.SORT_PENDING, guestvalues.FINISHED)
-                    coretables.drain(h)
+                    tables.drain(h)
                     return values.FALSE
                 end
                 mid = guestvalues.stateget(st, librarylayouts.SORT_MID)

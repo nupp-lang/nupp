@@ -1,30 +1,4 @@
-import nupp.runtime.vm.heap
-import nupp.runtime.vm.values
-import nupp.runtime.vm.collector
-import nupp.runtime.core.arena
-import nupp.runtime.core.frames
-import nupp.runtime.core.context
-import nupp.runtime.core.guestscope
-import nupp.runtime.core.stacks
-import nupp.runtime.core.datasnapshot
-import nupp.runtime.core.librarycalls
-import nupp.runtime.core.librarytexts
-import nupp.runtime.core.loadlibrary
-import nupp.runtime.core.modules
-import nupp.runtime.core.guestlanding
-import nupp.runtime.core.guestreplay
-import nupp.runtime.core.guestvalues
-import nupp.runtime.core.datastacks
-import nupp.runtime.core.guestreload
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.frameaccess
-import nupp.runtime.core.guestcatalog
-import nupp.runtime.core.guesttexts
-import nupp.runtime.core.coretables
-import nupp.runtime.core.coreintegers
-import nupp.runtime.core.guestloader
-import nupp.runtime.core.corestrings
-import nupp.runtime.core.chunkopcodes
+const reload = require("nupp.runtime.core.guestreload")
 
 -- Coroutines on the core. A thread is a KIND_THREAD heap object whose body
 -- holds a frame State of its own, and a stack of frames in chunks
@@ -40,6 +14,32 @@ import nupp.runtime.core.chunkopcodes
 -- its object, so one nothing reaches is collected with them. A thread that
 -- finishes gives its stack back then, for the next thread to reuse; one
 -- never resumed again, when it is collected.
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const collector = require("nupp.runtime.vm.collector")
+const arena = require("nupp.runtime.core.arena")
+const frames = require("nupp.runtime.core.frames")
+const access = require("nupp.runtime.core.frameaccess")
+const context = require("nupp.runtime.core.context")
+const catalog = require("nupp.runtime.core.guestcatalog")
+const guestscope = require("nupp.runtime.core.guestscope")
+const texts = require("nupp.runtime.core.guesttexts")
+const tables = require("nupp.runtime.core.coretables")
+const ints = require("nupp.runtime.core.coreintegers")
+const stacks = require("nupp.runtime.core.stacks")
+const datasnapshot = require("nupp.runtime.core.datasnapshot")
+const loader = require("nupp.runtime.core.guestloader")
+const librarycalls = require("nupp.runtime.core.librarycalls")
+const librarytexts = require("nupp.runtime.core.librarytexts")
+const loadlibrary = require("nupp.runtime.core.loadlibrary")
+const modules = require("nupp.runtime.core.modules")
+const guestlanding = require("nupp.runtime.core.guestlanding")
+const guestreplay = require("nupp.runtime.core.guestreplay")
+const guestvalues = require("nupp.runtime.core.guestvalues")
+const strings = require("nupp.runtime.core.corestrings")
+const opcodes = require("nupp.runtime.core.chunkopcodes")
+const datastacks = require("nupp.runtime.core.datastacks")
 
 -- The body: heap.ThreadBody's words first, then the control only this
 -- module reads.
@@ -136,30 +136,30 @@ export const BROKEN: uint64 = 4ULL
 export const UNWIND: uint64 = 5ULL
 
 local function services(ctx: voidptr): voidptr
-    return intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+    return native.loadPointer(ctx, context.SERVICE_SCOPE)
 end
 
 export function heapof(ctx: voidptr): uint64
-    return intrinsics.load64(services(ctx), intrinsics.fieldOffset<guestscope.Services>("heap"))
+    return native.load64(services(ctx), native.fieldOffset<guestscope.Services>("heap"))
 end
 
 local function running(ctx: voidptr): uint64
-    return intrinsics.load64(services(ctx), intrinsics.fieldOffset<guestscope.Services>("running"))
+    return native.load64(services(ctx), native.fieldOffset<guestscope.Services>("running"))
 end
 
 -- The first chunks kept for the next thread (`stacks.first`).
 local function chunkcache(ctx: voidptr): voidptr
-    return intrinsics.offset(services(ctx), intrinsics.fieldOffset<guestscope.Services>("chunks"))
+    return native.offset(services(ctx), native.fieldOffset<guestscope.Services>("chunks"))
 end
 
 -- Gives back the stacks of `t`, a thread done with them.
 local function release(ctx: voidptr, t: voidptr): nil
-    intrinsics.store64(t, intrinsics.fieldOffset<Thread>("segment"), 0ULL)
-    datastacks.releaseDataStacks(intrinsics.load64(t, intrinsics.fieldOffset<Thread>("datastacks")))
-    local pages = intrinsics.load64(t, intrinsics.fieldOffset<Thread>("pages"))
+    native.store64(t, native.fieldOffset<Thread>("segment"), 0ULL)
+    datastacks.releaseDataStacks(native.load64(t, native.fieldOffset<Thread>("datastacks")))
+    local pages = native.load64(t, native.fieldOffset<Thread>("pages"))
     if pages ~= 0ULL then
-        intrinsics.store64(t, intrinsics.fieldOffset<Thread>("pages"), 0ULL)
-        intrinsics.store64(t, intrinsics.fieldOffset<Thread>("pagebytes"), 0ULL)
+        native.store64(t, native.fieldOffset<Thread>("pages"), 0ULL)
+        native.store64(t, native.fieldOffset<Thread>("pagebytes"), 0ULL)
         stacks.release(chunkcache(ctx), pages)
     end
 end
@@ -170,8 +170,8 @@ local function bodyof(value: uint64): uint64
         return 0ULL
     end
     local header = value & values.PAYLOAD
-    if intrinsics.word(
-        intrinsics.load8(intrinsics.pointer(header), intrinsics.fieldOffset<heap.Header>("kind"))
+    if native.word(
+        native.load8(native.pointer(header), native.fieldOffset<heap.Header>("kind"))
     ) ~= heap.KIND_THREAD then
         return 0ULL
     end
@@ -185,16 +185,13 @@ local function target(value: uint64): uint64
     if value & values.TAG_MASK ~= values.TAG_OBJ or value & values.PAYLOAD == 0ULL then
         return 0ULL
     end
-    local header = intrinsics.pointer(value & values.PAYLOAD)
-    if intrinsics.word(intrinsics.load8(header, intrinsics.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_CLOSURE
-        or intrinsics.load64(header, intrinsics.fieldOffset<heap.Header>("auxLen")) == 0ULL
+    local header = native.pointer(value & values.PAYLOAD)
+    if native.word(native.load8(header, native.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_CLOSURE
+        or native.load64(header, native.fieldOffset<heap.Header>("auxLen")) == 0ULL
     then
         return 0ULL
     end
-    local first = intrinsics.load64(
-        intrinsics.pointer(intrinsics.load64(header, intrinsics.fieldOffset<heap.Header>("auxPtr"))),
-        0
-    )
+    local first = native.load64(native.pointer(native.load64(header, native.fieldOffset<heap.Header>("auxPtr"))), 0)
     if first == values.TRUE then
         return 0ULL
     end
@@ -205,30 +202,30 @@ end
 -- A fresh thread object, `initial` its status, calling `fn`; answers its value.
 local function newthread(ctx: voidptr, fn: uint64, initial: uint64): uint64
     @unsafe do
-        local h = intrinsics.pointer(heapof(ctx)) as heap.Heap*
-        coretables.drain(h)
-        local o = collector.allocate(h, heap.KIND_THREAD, intrinsics.sizeOf<Thread>())
-        local t = intrinsics.pointer(intrinsics.address(o as voidptr) + heap.HEADER_BYTES)
+        local h = native.pointer(heapof(ctx)) as heap.Heap*
+        tables.drain(h)
+        local o = collector.allocate(h, heap.KIND_THREAD, native.sizeOf<Thread>())
+        local t = native.pointer(native.address(o as voidptr) + heap.HEADER_BYTES)
         local at: uint64 = 0ULL
-        while at < intrinsics.sizeOf<Thread>() do
-            intrinsics.store64(t, intrinsics.index(at), 0ULL)
+        while at < native.sizeOf<Thread>() do
+            native.store64(t, native.index(at), 0ULL)
             at = at + 8ULL
         end
-        intrinsics.store64(t, intrinsics.fieldOffset<Thread>("body"), fn)
-        intrinsics.store64(t, intrinsics.fieldOffset<Thread>("resumer"), values.NIL)
-        intrinsics.store64(t, intrinsics.fieldOffset<Thread>("transfer"), values.NIL)
-        intrinsics.store64(t, intrinsics.fieldOffset<Thread>("data"), values.NIL)
-        intrinsics.store64(t, intrinsics.fieldOffset<Thread>("status"), initial)
-        local data = intrinsics.address(intrinsics.offset(t, intrinsics.fieldOffset<Thread>("stacks")))
-        intrinsics.store64(t, intrinsics.fieldOffset<Thread>("datastacks"), data)
-        intrinsics.store64(
-            intrinsics.offset(t, intrinsics.fieldOffset<Thread>("state")),
-            intrinsics.fieldOffset<frames.State>("data"),
+        native.store64(t, native.fieldOffset<Thread>("body"), fn)
+        native.store64(t, native.fieldOffset<Thread>("resumer"), values.NIL)
+        native.store64(t, native.fieldOffset<Thread>("transfer"), values.NIL)
+        native.store64(t, native.fieldOffset<Thread>("data"), values.NIL)
+        native.store64(t, native.fieldOffset<Thread>("status"), initial)
+        local data = native.address(native.offset(t, native.fieldOffset<Thread>("stacks")))
+        native.store64(t, native.fieldOffset<Thread>("datastacks"), data)
+        native.store64(
+            native.offset(t, native.fieldOffset<Thread>("state")),
+            native.fieldOffset<frames.State>("data"),
             data
         )
         collector.initialized(h, o)
 
-        return values.TAG_OBJ | intrinsics.address(o as voidptr)
+        return values.TAG_OBJ | native.address(o as voidptr)
     end
 end
 
@@ -237,23 +234,23 @@ end
 -- them. `flags` adds FLAG_TASK for a task.
 export function create(ctx: voidptr, fn: uint64, bound: uint64, flags: uint64): uint64
     if target(fn) == 0ULL then
-        guesttexts.argumentError(ctx, 1ULL, librarytexts.TEXT_FUNCTION, 0ULL, fn)
+        texts.argumentError(ctx, 1ULL, librarytexts.TEXT_FUNCTION, 0ULL, fn)
     end
     @unsafe do
-        local h = intrinsics.pointer(heapof(ctx)) as heap.Heap*
+        local h = native.pointer(heapof(ctx)) as heap.Heap*
         local mark = collector.scopeOpen(h)
         if bound ~= 0ULL then
             collector.scopePush(h, bound)
         end
         local thread = newthread(ctx, fn, FRESH)
         collector.scopeClose(h, mark)
-        local t = intrinsics.pointer(bodyof(thread))
+        local t = native.pointer(bodyof(thread))
         if bound ~= 0ULL then
-            intrinsics.store64(t, intrinsics.fieldOffset<Thread>("transfer"), bound)
-            collector.barrier(h, intrinsics.pointer(thread & values.PAYLOAD) as heap.Header*, bound)
-            intrinsics.store64(t, intrinsics.fieldOffset<Thread>("flags"), flags | FLAG_BOUND)
+            native.store64(t, native.fieldOffset<Thread>("transfer"), bound)
+            collector.barrier(h, native.pointer(thread & values.PAYLOAD) as heap.Header*, bound)
+            native.store64(t, native.fieldOffset<Thread>("flags"), flags | FLAG_BOUND)
         else
-            intrinsics.store64(t, intrinsics.fieldOffset<Thread>("flags"), flags)
+            native.store64(t, native.fieldOffset<Thread>("flags"), flags)
         end
 
         return thread
@@ -264,8 +261,7 @@ end
 export function istask(value: uint64): boolean
     local t = bodyof(value)
 
-    return t ~= 0ULL
-        and intrinsics.load64(intrinsics.pointer(t), intrinsics.fieldOffset<Thread>("flags")) & FLAG_TASK ~= 0ULL
+    return t ~= 0ULL and native.load64(native.pointer(t), native.fieldOffset<Thread>("flags")) & FLAG_TASK ~= 0ULL
 end
 
 -- A task's record, and setting it.
@@ -275,7 +271,7 @@ export function taskdata(value: uint64): uint64
         return values.NIL
     end
 
-    return intrinsics.load64(intrinsics.pointer(t), intrinsics.fieldOffset<Thread>("data"))
+    return native.load64(native.pointer(t), native.fieldOffset<Thread>("data"))
 end
 
 export function setdata(ctx: voidptr, value: uint64, record: uint64): nil
@@ -284,13 +280,13 @@ export function setdata(ctx: voidptr, value: uint64, record: uint64): nil
         -- A function of `coroutine.wrap`: each has the same code, so one a
         -- snapshot restored is known too.
         local services = guestscope.scopeof(ctx)
-        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("wrapping"), target(value))
+        native.store64(services, native.fieldOffset<guestscope.Services>("wrapping"), target(value))
         return
     end
     @unsafe do
-        local h = intrinsics.pointer(heapof(ctx)) as heap.Heap*
-        intrinsics.store64(intrinsics.pointer(t), intrinsics.fieldOffset<Thread>("data"), record)
-        collector.barrier(h, intrinsics.pointer(value & values.PAYLOAD) as heap.Header*, record)
+        local h = native.pointer(heapof(ctx)) as heap.Heap*
+        native.store64(native.pointer(t), native.fieldOffset<Thread>("data"), record)
+        collector.barrier(h, native.pointer(value & values.PAYLOAD) as heap.Header*, record)
     end
 end
 
@@ -298,19 +294,17 @@ end
 -- whose second holds the thread; calling it resumes the thread.
 export function wrap(ctx: voidptr, fn: uint64): uint64
     if target(fn) == 0ULL then
-        guesttexts.argumentError(ctx, 1ULL, librarytexts.TEXT_FUNCTION, 0ULL, fn)
+        texts.argumentError(ctx, 1ULL, librarytexts.TEXT_FUNCTION, 0ULL, fn)
     end
     @unsafe do
-        local h = intrinsics.pointer(heapof(ctx)) as heap.Heap*
+        local h = native.pointer(heapof(ctx)) as heap.Heap*
         local thread = newthread(ctx, fn, FRESH)
         local mark = collector.scopeOpen(h)
         collector.scopePush(h, thread)
         local header = guestscope.allocate(ctx, heap.KIND_CLOSURE, 2ULL)
-        local slots = intrinsics.pointer(
-            intrinsics.load64(intrinsics.pointer(header), intrinsics.fieldOffset<heap.Header>("auxPtr"))
-        )
-        intrinsics.store64(slots, 0, values.TRUE)
-        intrinsics.store64(slots, 8, thread)
+        local slots = native.pointer(native.load64(native.pointer(header), native.fieldOffset<heap.Header>("auxPtr")))
+        native.store64(slots, 0, values.TRUE)
+        native.store64(slots, 8, thread)
         guestscope.initialized(ctx, header)
         collector.scopeClose(h, mark)
 
@@ -323,60 +317,60 @@ export function wrapped(value: uint64): uint64
     if value & values.TAG_MASK ~= values.TAG_OBJ or value & values.PAYLOAD == 0ULL then
         return 0ULL
     end
-    local header = intrinsics.pointer(value & values.PAYLOAD)
-    if intrinsics.word(intrinsics.load8(header, intrinsics.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_CLOSURE
-        or intrinsics.load64(header, intrinsics.fieldOffset<heap.Header>("auxLen")) ~= 2ULL
+    local header = native.pointer(value & values.PAYLOAD)
+    if native.word(native.load8(header, native.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_CLOSURE
+        or native.load64(header, native.fieldOffset<heap.Header>("auxLen")) ~= 2ULL
     then
         return 0ULL
     end
-    local slots = intrinsics.pointer(intrinsics.load64(header, intrinsics.fieldOffset<heap.Header>("auxPtr")))
-    if intrinsics.load64(slots, 0) ~= values.TRUE then
+    local slots = native.pointer(native.load64(header, native.fieldOffset<heap.Header>("auxPtr")))
+    if native.load64(slots, 0) ~= values.TRUE then
         return 0ULL
     end
 
-    return intrinsics.load64(slots, 8)
+    return native.load64(slots, 8)
 end
 
 -- A pack {[0] = n, ...}: `lead` of `a` and `b` first, then the values of
 -- the pack `rest` (0 for none). Every value it takes must be rooted.
 local function packed(ctx: voidptr, lead: uint64, a: uint64, b: uint64, rest: uint64): uint64
     @unsafe do
-        local h = intrinsics.pointer(heapof(ctx)) as heap.Heap*
-        coretables.drain(h)
-        local t = coretables.create(h)
+        local h = native.pointer(heapof(ctx)) as heap.Heap*
+        tables.drain(h)
+        local t = tables.create(h)
         local n: uint64 = 0ULL
         if lead >= 1ULL then
             n = 1ULL
-            if coretables.set(h, t, values.TAG_INTEGER | 1ULL, a) == coretables.NO_MEMORY then
+            if tables.set(h, t, values.TAG_INTEGER | 1ULL, a) == tables.NO_MEMORY then
                 error("not enough memory")
             end
         end
         if lead >= 2ULL then
             n = 2ULL
-            if coretables.set(h, t, values.TAG_INTEGER | 2ULL, b) == coretables.NO_MEMORY then
+            if tables.set(h, t, values.TAG_INTEGER | 2ULL, b) == tables.NO_MEMORY then
                 error("not enough memory")
             end
         end
         if rest ~= 0ULL then
-            local more = coreintegers.bitsOf(coretables.get(rest, values.TAG_INTEGER))
+            local more = ints.bitsOf(tables.get(rest, values.TAG_INTEGER))
             local k: uint64 = 1ULL
             while k <= more do
                 n = n + 1ULL
-                if coretables.set(
+                if tables.set(
                     h,
                     t,
                     values.TAG_INTEGER | n,
-                    coretables.get(rest, values.TAG_INTEGER | k)
-                ) == coretables.NO_MEMORY then
+                    tables.get(rest, values.TAG_INTEGER | k)
+                ) == tables.NO_MEMORY then
                     error("not enough memory")
                 end
                 k = k + 1ULL
             end
         end
-        if coretables.set(h, t, values.TAG_INTEGER, values.TAG_INTEGER | n) == coretables.NO_MEMORY then
+        if tables.set(h, t, values.TAG_INTEGER, values.TAG_INTEGER | n) == tables.NO_MEMORY then
             error("not enough memory")
         end
-        coretables.drain(h)
+        tables.drain(h)
 
         return values.TAG_OBJ | t
     end
@@ -385,7 +379,7 @@ end
 -- The pack {false, value}, `value` rooted while it is made.
 local function failure(ctx: voidptr, value: uint64): uint64
     @unsafe do
-        local h = intrinsics.pointer(heapof(ctx)) as heap.Heap*
+        local h = native.pointer(heapof(ctx)) as heap.Heap*
         local mark = collector.scopeOpen(h)
         collector.scopePush(h, value)
         local pack = packed(ctx, 2ULL, values.FALSE, value, 0ULL)
@@ -398,7 +392,7 @@ end
 -- The pack a driver takes for a thread `value` ended: {DRIVE_FAILED, value}.
 local function driveFailure(ctx: voidptr, value: uint64): uint64
     @unsafe do
-        local h = intrinsics.pointer(heapof(ctx)) as heap.Heap*
+        local h = native.pointer(heapof(ctx)) as heap.Heap*
         local mark = collector.scopeOpen(h)
         collector.scopePush(h, value)
         local pack = packed(ctx, 2ULL, values.TAG_INTEGER | DRIVE_FAILED, value, 0ULL)
@@ -412,9 +406,9 @@ end
 export function status(ctx: voidptr, value: uint64): uint64
     local t = bodyof(value)
     if t == 0ULL then
-        guesttexts.argumentError(ctx, 1ULL, librarytexts.TEXT_COROUTINE, 0ULL, value)
+        texts.argumentError(ctx, 1ULL, librarytexts.TEXT_COROUTINE, 0ULL, value)
     end
-    local state = intrinsics.load64(intrinsics.pointer(t), intrinsics.fieldOffset<Thread>("status"))
+    local state = native.load64(native.pointer(t), native.fieldOffset<Thread>("status"))
     local text = librarytexts.TEXT_DEAD
     if state == FRESH or state == SUSPENDED or state == QUANTUM_PAUSED then
         text = librarytexts.TEXT_SUSPENDED
@@ -431,15 +425,15 @@ export function status(ctx: voidptr, value: uint64): uint64
         end
     end
 
-    return guesttexts.textvalue(ctx, text)
+    return texts.textvalue(ctx, text)
 end
 
 -- Returns the canonical main thread object for this instance.
 export function checkpointMain(ctx: voidptr): uint64
-    local main = intrinsics.load64(services(ctx), intrinsics.fieldOffset<guestscope.Services>("main"))
+    local main = native.load64(services(ctx), native.fieldOffset<guestscope.Services>("main"))
     if main == 0ULL then
         main = newthread(ctx, values.NIL, MAIN)
-        intrinsics.store64(services(ctx), intrinsics.fieldOffset<guestscope.Services>("main"), main)
+        native.store64(services(ctx), native.fieldOffset<guestscope.Services>("main"), main)
     end
 
     return main
@@ -451,19 +445,19 @@ local function resumedby(ctx: voidptr, value: uint64): uint64
     local called = target(value)
     if thread ~= 0ULL
         or called == 0ULL
-        or called ~= intrinsics.load64(guestscope.scopeof(ctx), intrinsics.fieldOffset<guestscope.Services>("wrapping"))
+        or called ~= native.load64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("wrapping"))
     then
         return thread
     end
-    local header = intrinsics.pointer(value & values.PAYLOAD)
-    local count = intrinsics.load64(header, intrinsics.fieldOffset<heap.Header>("auxLen"))
-    local slots = intrinsics.pointer(intrinsics.load64(header, intrinsics.fieldOffset<heap.Header>("auxPtr")))
+    local header = native.pointer(value & values.PAYLOAD)
+    local count = native.load64(header, native.fieldOffset<heap.Header>("auxLen"))
+    local slots = native.pointer(native.load64(header, native.fieldOffset<heap.Header>("auxPtr")))
     local at: uint64 = 0ULL
     while at < count do
-        local held = intrinsics.load64(slots, intrinsics.index(at * 8ULL))
+        local held = native.load64(slots, native.index(at * 8ULL))
         if guestvalues.objkind(held) == heap.KIND_CELL then
-            local cell = intrinsics.pointer(held & values.PAYLOAD)
-            held = intrinsics.load64(intrinsics.loadPointer(cell, intrinsics.fieldOffset<heap.Header>("auxPtr")), 0)
+            local cell = native.pointer(held & values.PAYLOAD)
+            held = native.load64(native.loadPointer(cell, native.fieldOffset<heap.Header>("auxPtr")), 0)
         end
         if bodyof(held) ~= 0ULL then
             return held
@@ -484,12 +478,12 @@ export function enters(ctx: voidptr, value: uint64): uint64
         if bodyof(at) == 0ULL then
             thread = resumedby(ctx, at)
             if thread == 0ULL then
-                return intrinsics.chooseWord(at & values.TAG_MASK == values.TAG_OBJ, values.TRUE, values.FALSE)
+                return native.chooseWord(at & values.TAG_MASK == values.TAG_OBJ, values.TRUE, values.FALSE)
             end
         end
-        local body = intrinsics.pointer(bodyof(thread))
-        local state = intrinsics.load64(body, intrinsics.fieldOffset<Thread>("status"))
-        if intrinsics.load64(body, intrinsics.fieldOffset<Thread>("flags")) & FLAG_TASK ~= 0ULL then
+        local body = native.pointer(bodyof(thread))
+        local state = native.load64(body, native.fieldOffset<Thread>("status"))
+        if native.load64(body, native.fieldOffset<Thread>("flags")) & FLAG_TASK ~= 0ULL then
             -- Only its scheduler runs a task.
             return values.FALSE
         elseif state == SUSPENDED or state == QUANTUM_PAUSED then
@@ -497,7 +491,7 @@ export function enters(ctx: voidptr, value: uint64): uint64
         elseif state ~= FRESH then
             return values.FALSE
         end
-        at = intrinsics.load64(body, intrinsics.fieldOffset<Thread>("body"))
+        at = native.load64(body, native.fieldOffset<Thread>("body"))
     end
 
     return values.FALSE
@@ -527,42 +521,30 @@ end
 local function rooted(h: heap.Heap*, t: voidptr): nil
     stacks.root(
         h,
-        intrinsics.load64(t, intrinsics.fieldOffset<Thread>("segment")),
-        intrinsics.address(intrinsics.offset(t, intrinsics.fieldOffset<Thread>("stacks")))
+        native.load64(t, native.fieldOffset<Thread>("segment")),
+        native.address(native.offset(t, native.fieldOffset<Thread>("stacks")))
     )
 end
 
 -- The context runs `thread` (body `t`), which `frame` resumed at `pc`.
 local function switchin(ctx: voidptr, frame: voidptr, pc: voidptr, thread: uint64, t: voidptr): nil
     @unsafe do
-        local h = intrinsics.pointer(heapof(ctx)) as heap.Heap*
+        local h = native.pointer(heapof(ctx)) as heap.Heap*
         local outer = running(ctx)
         local resumer = bodyof(outer)
         if resumer ~= 0ULL then
-            intrinsics.store64(intrinsics.pointer(resumer), intrinsics.fieldOffset<Thread>("status"), NORMAL)
+            native.store64(native.pointer(resumer), native.fieldOffset<Thread>("status"), NORMAL)
         end
-        intrinsics.store64(
-            t,
-            intrinsics.fieldOffset<Thread>("resumer"),
-            intrinsics.chooseWord(outer == 0ULL, values.NIL, outer)
-        )
-        intrinsics.store64(t, intrinsics.fieldOffset<Thread>("status"), RUNNING)
-        intrinsics.store64(t, intrinsics.fieldOffset<Thread>("resumerstate"), intrinsics.load64(ctx, context.STATE))
-        intrinsics.store64(t, intrinsics.fieldOffset<Thread>("resumerframe"), intrinsics.address(frame))
-        local code = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("code"))
-        intrinsics.store64(
-            frame,
-            intrinsics.fieldOffset<frames.Frame>("resumePC"),
-            (intrinsics.address(pc) - code) // 16ULL + 1ULL
-        )
-        intrinsics.store64(services(ctx), intrinsics.fieldOffset<guestscope.Services>("running"), thread)
+        native.store64(t, native.fieldOffset<Thread>("resumer"), native.chooseWord(outer == 0ULL, values.NIL, outer))
+        native.store64(t, native.fieldOffset<Thread>("status"), RUNNING)
+        native.store64(t, native.fieldOffset<Thread>("resumerstate"), native.load64(ctx, context.STATE))
+        native.store64(t, native.fieldOffset<Thread>("resumerframe"), native.address(frame))
+        local code = native.load64(frame, native.fieldOffset<frames.Frame>("code"))
+        native.store64(frame, native.fieldOffset<frames.Frame>("resumePC"), (native.address(pc) - code) // 16ULL + 1ULL)
+        native.store64(services(ctx), native.fieldOffset<guestscope.Services>("running"), thread)
         -- Its frames, as far as they reach, and its data.
         rooted(h, t)
-        intrinsics.store64(
-            ctx,
-            context.STATE,
-            intrinsics.address(intrinsics.offset(t, intrinsics.fieldOffset<Thread>("state")))
-        )
+        native.store64(ctx, context.STATE, native.address(native.offset(t, native.fieldOffset<Thread>("state"))))
     end
 end
 
@@ -570,49 +552,49 @@ end
 -- now `after`.
 local function switchout(ctx: voidptr, thread: uint64, t: voidptr, after: uint64): nil
     @unsafe do
-        local h = intrinsics.pointer(heapof(ctx)) as heap.Heap*
+        local h = native.pointer(heapof(ctx)) as heap.Heap*
         local scope = services(ctx)
-        if intrinsics.load64(scope, intrinsics.fieldOffset<guestscope.Services>("quantumOwner")) == thread then
-            intrinsics.store64(scope, intrinsics.fieldOffset<guestscope.Services>("quantumOwner"), 0ULL)
-            intrinsics.store64(ctx, context.REMAINING, context.UNLIMITED)
+        if native.load64(scope, native.fieldOffset<guestscope.Services>("quantumOwner")) == thread then
+            native.store64(scope, native.fieldOffset<guestscope.Services>("quantumOwner"), 0ULL)
+            native.store64(ctx, context.REMAINING, context.UNLIMITED)
         end
         -- Its ranges were the last registered: the threads running nest.
         stacks.unroot(h)
         -- Its frames and data changed without the barrier while it ran.
-        collector.rescan(h, intrinsics.pointer(thread & values.PAYLOAD) as heap.Header*)
-        intrinsics.store64(t, intrinsics.fieldOffset<Thread>("status"), after)
-        local resumer = intrinsics.load64(t, intrinsics.fieldOffset<Thread>("resumer"))
-        intrinsics.store64(t, intrinsics.fieldOffset<Thread>("resumer"), values.NIL)
+        collector.rescan(h, native.pointer(thread & values.PAYLOAD) as heap.Header*)
+        native.store64(t, native.fieldOffset<Thread>("status"), after)
+        local resumer = native.load64(t, native.fieldOffset<Thread>("resumer"))
+        native.store64(t, native.fieldOffset<Thread>("resumer"), values.NIL)
         if resumer == values.NIL then
             resumer = 0ULL
         else
-            intrinsics.store64(intrinsics.pointer(bodyof(resumer)), intrinsics.fieldOffset<Thread>("status"), RUNNING)
+            native.store64(native.pointer(bodyof(resumer)), native.fieldOffset<Thread>("status"), RUNNING)
         end
-        intrinsics.store64(services(ctx), intrinsics.fieldOffset<guestscope.Services>("running"), resumer)
-        intrinsics.store64(ctx, context.STATE, intrinsics.load64(t, intrinsics.fieldOffset<Thread>("resumerstate")))
+        native.store64(services(ctx), native.fieldOffset<guestscope.Services>("running"), resumer)
+        native.store64(ctx, context.STATE, native.load64(t, native.fieldOffset<Thread>("resumerstate")))
     end
 end
 
 -- Stores `result`, a pack, in `frame` as `mode` takes it: whole in `slot`,
 -- or its first `wanted` values from `slot` on, nil past its end.
 local function place(frame: voidptr, mode: uint64, slot: uint64, wanted: uint64, result: uint64, truth: uint64): nil
-    local window = intrinsics.pointer(intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("values")))
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("values")))
     if mode == MODE_PACK or mode == MODE_CLOSE or mode == MODE_DRIVE or mode == MODE_STEP or wanted == 0ULL then
-        intrinsics.store64(window, intrinsics.index(slot * 8ULL), result)
+        native.store64(window, native.index(slot * 8ULL), result)
         return
     end
     local pack = result & values.PAYLOAD
-    local count = coreintegers.bitsOf(coretables.get(pack, values.TAG_INTEGER))
+    local count = ints.bitsOf(tables.get(pack, values.TAG_INTEGER))
     local i: uint64 = 0ULL
     while i < wanted do
         local value = values.NIL
         if i < count then
-            value = coretables.get(pack, values.TAG_INTEGER | (i + 1ULL))
+            value = tables.get(pack, values.TAG_INTEGER | (i + 1ULL))
         end
         if i == 0ULL and truth == 1ULL then
-            value = intrinsics.chooseWord(value == values.NIL or value == values.FALSE, values.FALSE, values.TRUE)
+            value = native.chooseWord(value == values.NIL or value == values.FALSE, values.FALSE, values.TRUE)
         end
-        intrinsics.store64(window, intrinsics.index((slot + i) * 8ULL), value)
+        native.store64(window, native.index((slot + i) * 8ULL), value)
         i = i + 1ULL
     end
 end
@@ -621,12 +603,12 @@ end
 -- a pack, as its mode takes it.
 local function deliver(t: voidptr, result: uint64): nil
     place(
-        intrinsics.pointer(intrinsics.load64(t, intrinsics.fieldOffset<Thread>("resumerframe"))),
-        intrinsics.load64(t, intrinsics.fieldOffset<Thread>("mode")),
-        intrinsics.load64(t, intrinsics.fieldOffset<Thread>("resumerslot")),
-        intrinsics.load64(t, intrinsics.fieldOffset<Thread>("resumerwanted")),
+        native.pointer(native.load64(t, native.fieldOffset<Thread>("resumerframe"))),
+        native.load64(t, native.fieldOffset<Thread>("mode")),
+        native.load64(t, native.fieldOffset<Thread>("resumerslot")),
+        native.load64(t, native.fieldOffset<Thread>("resumerwanted")),
         result,
-        intrinsics.load64(t, intrinsics.fieldOffset<Thread>("resumertruth"))
+        native.load64(t, native.fieldOffset<Thread>("resumertruth"))
     )
 end
 
@@ -634,80 +616,80 @@ end
 -- the answer it runs again with: its frame resumes at the call, not after.
 local function handover(ctx: voidptr, t: voidptr, result: uint64): nil
     deliver(t, result)
-    if intrinsics.load64(t, intrinsics.fieldOffset<Thread>("resumerlibrary")) == 1ULL then
-        intrinsics.store64(t, intrinsics.fieldOffset<Thread>("resumerlibrary"), 0ULL)
-        local frame = intrinsics.pointer(intrinsics.load64(t, intrinsics.fieldOffset<Thread>("resumerframe")))
-        intrinsics.store64(
+    if native.load64(t, native.fieldOffset<Thread>("resumerlibrary")) == 1ULL then
+        native.store64(t, native.fieldOffset<Thread>("resumerlibrary"), 0ULL)
+        local frame = native.pointer(native.load64(t, native.fieldOffset<Thread>("resumerframe")))
+        native.store64(
             frame,
-            intrinsics.fieldOffset<frames.Frame>("resumePC"),
-            intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("resumePC")) - 1ULL
+            native.fieldOffset<frames.Frame>("resumePC"),
+            native.load64(frame, native.fieldOffset<frames.Frame>("resumePC")) - 1ULL
         )
-        guestreplay.answered(ctx, intrinsics.address(t) - heap.HEADER_BYTES)
+        guestreplay.answered(ctx, native.address(t) - heap.HEADER_BYTES)
     end
 end
 
 -- Reserves the first stack chunk and makes its admitted bottom frame.
 local function beginStack(ctx: voidptr, thread: uint64, t: voidptr, c: voidptr, id: uint64, fn: uint64): uint64
-    local outer = intrinsics.pointer(intrinsics.load64(ctx, context.STATE))
-    local plan = intrinsics.offset(
-        intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("plans")),
-        intrinsics.index(id * intrinsics.sizeOf<frames.WindowPlan>())
+    local outer = native.pointer(native.load64(ctx, context.STATE))
+    local plan = native.offset(
+        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("plans")),
+        native.index(id * native.sizeOf<frames.WindowPlan>())
     )
     local stack = stacks.first(
         chunkcache(ctx),
-        intrinsics.load64(plan, intrinsics.fieldOffset<frames.WindowPlan>("bytes")),
+        native.load64(plan, native.fieldOffset<frames.WindowPlan>("bytes")),
         heapof(ctx)
     )
     if stack == 0ULL then
         error("not enough memory")
     end
-    intrinsics.store64(t, intrinsics.fieldOffset<Thread>("pages"), stack)
-    intrinsics.store64(
+    native.store64(t, native.fieldOffset<Thread>("pages"), stack)
+    native.store64(
         t,
-        intrinsics.fieldOffset<Thread>("pagebytes"),
-        intrinsics.load64(intrinsics.pointer(stack), intrinsics.fieldOffset<frames.Chunk>("bytes"))
+        native.fieldOffset<Thread>("pagebytes"),
+        native.load64(native.pointer(stack), native.fieldOffset<frames.Chunk>("bytes"))
     )
-    local state = intrinsics.offset(t, intrinsics.fieldOffset<Thread>("state"))
-    intrinsics.store64(state, intrinsics.fieldOffset<frames.State>("segment"), stack)
-    intrinsics.store64(
+    local state = native.offset(t, native.fieldOffset<Thread>("state"))
+    native.store64(state, native.fieldOffset<frames.State>("segment"), stack)
+    native.store64(
         state,
-        intrinsics.fieldOffset<frames.State>("limit"),
-        intrinsics.load64(outer, intrinsics.fieldOffset<frames.State>("limit"))
+        native.fieldOffset<frames.State>("limit"),
+        native.load64(outer, native.fieldOffset<frames.State>("limit"))
     )
-    intrinsics.store64(
+    native.store64(
         state,
-        intrinsics.fieldOffset<frames.State>("helperBase"),
-        intrinsics.load64(outer, intrinsics.fieldOffset<frames.State>("helperBase"))
+        native.fieldOffset<frames.State>("helperBase"),
+        native.load64(outer, native.fieldOffset<frames.State>("helperBase"))
     )
-    intrinsics.store64(
+    native.store64(
         state,
-        intrinsics.fieldOffset<frames.State>("helperBytes"),
-        intrinsics.load64(outer, intrinsics.fieldOffset<frames.State>("helperBytes"))
+        native.fieldOffset<frames.State>("helperBytes"),
+        native.load64(outer, native.fieldOffset<frames.State>("helperBytes"))
     )
-    intrinsics.store64(t, intrinsics.fieldOffset<Thread>("segment"), stack)
-    local info = intrinsics.offset(
-        intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("infos")),
-        intrinsics.index(id * intrinsics.sizeOf<frames.FunctionInfo>())
+    native.store64(t, native.fieldOffset<Thread>("segment"), stack)
+    local info = native.offset(
+        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("infos")),
+        native.index(id * native.sizeOf<frames.FunctionInfo>())
     )
-    local mark = intrinsics.offset(t, intrinsics.fieldOffset<Thread>("mark"))
+    local mark = native.offset(t, native.fieldOffset<Thread>("mark"))
 
     return frames.beginthread(state, mark, info, plan, fn, thread & values.PAYLOAD)
 end
 
 -- The signature of function `id`.
 local function signatureOf(c: voidptr, id: uint64): voidptr
-    local record = intrinsics.offset(
-        intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("records")),
-        intrinsics.index(id * intrinsics.sizeOf<guestcatalog.Function>())
+    local record = native.offset(
+        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("records")),
+        native.index(id * native.sizeOf<catalog.Function>())
     )
 
-    return intrinsics.offset(
-        intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("signatures")),
-        intrinsics.index(
-            intrinsics.load64(
+    return native.offset(
+        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("signatures")),
+        native.index(
+            native.load64(
                 record,
-                intrinsics.fieldOffset<guestcatalog.Function>("signature")
-            ) * intrinsics.sizeOf<guestcatalog.Signature>()
+                native.fieldOffset<catalog.Function>("signature")
+            ) * native.sizeOf<catalog.Signature>()
         )
     )
 end
@@ -715,8 +697,8 @@ end
 -- How many parameters `signature` has before the pack a variadic body takes
 -- the rest of its arguments in.
 local function fixedCount(signature: voidptr): uint64
-    local declared = intrinsics.load64(signature, intrinsics.fieldOffset<guestcatalog.Signature>("parameterCount"))
-    if intrinsics.load64(signature, intrinsics.fieldOffset<guestcatalog.Signature>("variadic")) == 1ULL then
+    local declared = native.load64(signature, native.fieldOffset<catalog.Signature>("parameterCount"))
+    if native.load64(signature, native.fieldOffset<catalog.Signature>("variadic")) == 1ULL then
         return declared - 1ULL
     end
 
@@ -725,31 +707,31 @@ end
 
 -- Argument `position`, from 1, of the pack `args`: nil past its end.
 local function argumentAt(args: uint64, position: uint64): uint64
-    if args == 0ULL or position > coreintegers.bitsOf(coretables.get(args & values.PAYLOAD, values.TAG_INTEGER)) then
+    if args == 0ULL or position > ints.bitsOf(tables.get(args & values.PAYLOAD, values.TAG_INTEGER)) then
         return values.NIL
     end
 
-    return coretables.get(args & values.PAYLOAD, values.TAG_INTEGER | position)
+    return tables.get(args & values.PAYLOAD, values.TAG_INTEGER | position)
 end
 
 -- Why a fresh thread cannot start with the pack `args`: the message for the
 -- first value a typed parameter does not admit, as a call checks them, or 0.
 local function startRefusal(ctx: voidptr, t: voidptr, args: uint64): uint64
-    local c = intrinsics.loadPointer(ctx, context.CATALOG)
-    local id = guestreload.body(c, target(intrinsics.load64(t, intrinsics.fieldOffset<Thread>("body"))) - 1ULL)
-    if id >= intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("count")) then
+    local c = native.loadPointer(ctx, context.CATALOG)
+    local id = reload.body(c, target(native.load64(t, native.fieldOffset<Thread>("body"))) - 1ULL)
+    if id >= native.load64(c, native.fieldOffset<catalog.Catalog>("count")) then
         return 0ULL
     end
     local signature = signatureOf(c, id)
     local fixed = fixedCount(signature)
-    local data = intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("data"))
-    local kinds = intrinsics.load64(signature, intrinsics.fieldOffset<guestcatalog.Signature>("parameters"))
+    local data = native.loadPointer(c, native.fieldOffset<catalog.Catalog>("data"))
+    local kinds = native.load64(signature, native.fieldOffset<catalog.Signature>("parameters"))
     local i: uint64 = 0ULL
     while i < fixed do
-        local kind = intrinsics.load64(data, intrinsics.index(kinds + i * 8ULL))
+        local kind = native.load64(data, native.index(kinds + i * 8ULL))
         local value = argumentAt(args, i + 1ULL)
-        if guestcatalog.scalar(kind, value) == 0ULL then
-            return guesttexts.checkedArgument(ctx, i + 1ULL, guesttexts.kindText(kind), 0ULL, value)
+        if catalog.scalar(kind, value) == 0ULL then
+            return texts.checkedArgument(ctx, i + 1ULL, texts.kindText(kind), 0ULL, value)
         end
         i = i + 1ULL
     end
@@ -760,16 +742,16 @@ end
 -- Ends the fresh thread `value` (body `t`), which `reason` kept from
 -- starting: its resumer has the reason as `resume` answers it.
 local function refuseStart(ctx: voidptr, frame: voidptr, value: uint64, t: voidptr, reason: uint64): uint64
-    intrinsics.store64(t, intrinsics.fieldOffset<Thread>("status"), DEAD)
+    native.store64(t, native.fieldOffset<Thread>("status"), DEAD)
     -- A later close answers the error that ended it.
-    intrinsics.store64(t, intrinsics.fieldOffset<Thread>("transfer"), reason)
+    native.store64(t, native.fieldOffset<Thread>("transfer"), reason)
     @unsafe do
         collector.rescan(
-            intrinsics.pointer(heapof(ctx)) as heap.Heap*,
-            intrinsics.pointer(value & values.PAYLOAD) as heap.Header*
+            native.pointer(heapof(ctx)) as heap.Heap*,
+            native.pointer(value & values.PAYLOAD) as heap.Header*
         )
     end
-    local mode = intrinsics.load64(t, intrinsics.fieldOffset<Thread>("mode"))
+    local mode = native.load64(t, native.fieldOffset<Thread>("mode"))
     if mode == MODE_CALL then
         guestscope.raise(ctx, reason, 1ULL)
         return RAISED
@@ -783,8 +765,8 @@ local function refuseStart(ctx: voidptr, frame: voidptr, value: uint64, t: voidp
     place(
         frame,
         mode,
-        intrinsics.load64(t, intrinsics.fieldOffset<Thread>("resumerslot")),
-        intrinsics.load64(t, intrinsics.fieldOffset<Thread>("resumerwanted")),
+        native.load64(t, native.fieldOffset<Thread>("resumerslot")),
+        native.load64(t, native.fieldOffset<Thread>("resumerwanted")),
         result,
         0ULL
     )
@@ -797,46 +779,43 @@ end
 -- frames are not as expected.
 local function start(ctx: voidptr, thread: uint64, t: voidptr, args: uint64): uint64
     @unsafe do
-        local fn = intrinsics.load64(t, intrinsics.fieldOffset<Thread>("body"))
-        local c = intrinsics.loadPointer(ctx, context.CATALOG)
-        local id = guestreload.body(c, target(fn) - 1ULL)
-        if id >= intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("count")) then
+        local fn = native.load64(t, native.fieldOffset<Thread>("body"))
+        local c = native.loadPointer(ctx, context.CATALOG)
+        local id = reload.body(c, target(fn) - 1ULL)
+        if id >= native.load64(c, native.fieldOffset<catalog.Catalog>("count")) then
             return 0ULL
         end
         local signature = signatureOf(c, id)
-        local declared = intrinsics.load64(signature, intrinsics.fieldOffset<guestcatalog.Signature>("parameterCount"))
-        local variadic = intrinsics.load64(
-            signature,
-            intrinsics.fieldOffset<guestcatalog.Signature>("variadic")
-        ) == 1ULL
+        local declared = native.load64(signature, native.fieldOffset<catalog.Signature>("parameterCount"))
+        local variadic = native.load64(signature, native.fieldOffset<catalog.Signature>("variadic")) == 1ULL
         local fixed = fixedCount(signature)
         local given: uint64 = 0ULL
         if args ~= 0ULL then
-            given = coreintegers.bitsOf(coretables.get(args & values.PAYLOAD, values.TAG_INTEGER))
+            given = ints.bitsOf(tables.get(args & values.PAYLOAD, values.TAG_INTEGER))
         end
         -- The arguments past the fixed ones, as the pack a variadic body
         -- takes: made before the frame, which nothing roots until it runs.
         local extra = values.NIL
         if variadic then
             @unsafe do
-                local h = intrinsics.pointer(heapof(ctx)) as heap.Heap*
-                local t2 = coretables.create(h)
+                local h = native.pointer(heapof(ctx)) as heap.Heap*
+                local t2 = tables.create(h)
                 local k: uint64 = 0ULL
                 while fixed + k < given do
-                    if coretables.set(
+                    if tables.set(
                         h,
                         t2,
                         values.TAG_INTEGER | (k + 1ULL),
-                        coretables.get(args & values.PAYLOAD, values.TAG_INTEGER | (fixed + k + 1ULL))
-                    ) == coretables.NO_MEMORY then
+                        tables.get(args & values.PAYLOAD, values.TAG_INTEGER | (fixed + k + 1ULL))
+                    ) == tables.NO_MEMORY then
                         error("not enough memory")
                     end
                     k = k + 1ULL
                 end
-                if coretables.set(h, t2, values.TAG_INTEGER, values.TAG_INTEGER | k) == coretables.NO_MEMORY then
+                if tables.set(h, t2, values.TAG_INTEGER, values.TAG_INTEGER | k) == tables.NO_MEMORY then
                     error("not enough memory")
                 end
-                coretables.drain(h)
+                tables.drain(h)
                 extra = values.TAG_OBJ | t2
             end
         end
@@ -846,16 +825,14 @@ local function start(ctx: voidptr, thread: uint64, t: voidptr, args: uint64): ui
         end
         -- Its parameters, nil past the arguments given. `startRefusal` has
         -- checked them.
-        local window = intrinsics.pointer(
-            intrinsics.load64(intrinsics.pointer(frame), intrinsics.fieldOffset<frames.Frame>("values"))
-        )
+        local window = native.pointer(native.load64(native.pointer(frame), native.fieldOffset<frames.Frame>("values")))
         local i: uint64 = 0ULL
         while i < fixed do
-            intrinsics.store64(window, intrinsics.index((i + 1ULL) * 8ULL), argumentAt(args, i + 1ULL))
+            native.store64(window, native.index((i + 1ULL) * 8ULL), argumentAt(args, i + 1ULL))
             i = i + 1ULL
         end
         if variadic then
-            intrinsics.store64(window, intrinsics.index(declared * 8ULL), extra)
+            native.store64(window, native.index(declared * 8ULL), extra)
         end
 
         return 1ULL
@@ -900,11 +877,11 @@ local function libraryAt(code: uint64, resume: uint64, slot: uint64, count: uint
     if resume == 0ULL or resume >= count then
         return false
     end
-    local prev = intrinsics.pointer(code + (resume - 1ULL) * INSTRUCTION)
+    local prev = native.pointer(code + (resume - 1ULL) * INSTRUCTION)
 
-    return intrinsics.word(intrinsics.load8(prev, 0)) == chunkopcodes.LIB_CALL
-        and intrinsics.word(intrinsics.load8(prev, 1)) == slot
-        and intrinsics.word(intrinsics.load32(prev, 4)) == call
+    return native.word(native.load8(prev, 0)) == opcodes.LIB_CALL
+        and native.word(native.load8(prev, 1)) == slot
+        and native.word(native.load32(prev, 4)) == call
 end
 
 -- Whether a frame resumes at `resume` after a call of a chunk's entry, which
@@ -927,15 +904,15 @@ local function startsModule(
     if resume == 0ULL or resume >= count then
         return false
     elseif startsInstance(code, resume, slot, count) then
-        return guestloader.entry(ctx, target)
+        return loader.entry(ctx, target)
     elseif libraryAt(code, resume, slot, count, librarycalls.MODULE_REQUIRE) then
         return true
     end
-    local prev = intrinsics.pointer(code + (resume - 1ULL) * INSTRUCTION)
+    local prev = native.pointer(code + (resume - 1ULL) * INSTRUCTION)
 
-    return intrinsics.word(intrinsics.load8(prev, 0)) == chunkopcodes.REQUIRE
-        and intrinsics.word(intrinsics.load8(prev, 1)) == slot
-        and intrinsics.word(intrinsics.load32(prev, 4)) == target
+    return native.word(native.load8(prev, 0)) == opcodes.REQUIRE
+        and native.word(native.load8(prev, 1)) == slot
+        and native.word(native.load32(prev, 4)) == target
 end
 
 -- A frame a checkpoint rebuilds above its caller: an ordinary call's, a
@@ -953,9 +930,9 @@ end
 -- Whether the call at `site` hands its caller every result as one pack, as the
 -- argument `f()` of `assert(f())` does: it names no count of its own.
 local function takesPack(site: voidptr): boolean
-    local op = intrinsics.word(intrinsics.load8(site, 0))
+    local op = native.word(native.load8(site, 0))
 
-    return (op == chunkopcodes.CALL_K or op == chunkopcodes.CALL_V) and intrinsics.load8(site, 4) == 0
+    return (op == opcodes.CALL_K or op == opcodes.CALL_V) and native.load8(site, 4) == 0
 end
 
 -- Whether the instruction before `resume` yields into `slot`: the library
@@ -968,14 +945,13 @@ local function yieldAt(code: uint64, resume: uint64, slot: uint64, count: uint64
     if resume == 0ULL or resume >= count then
         return false
     end
-    local prev = intrinsics.pointer(code + (resume - 1ULL) * INSTRUCTION)
+    local prev = native.pointer(code + (resume - 1ULL) * INSTRUCTION)
 
-    return intrinsics.word(intrinsics.load8(prev, 0)) == chunkopcodes.TYPED_YIELD_V
-        and intrinsics.word(intrinsics.load8(prev, 1)) == slot
+    return native.word(native.load8(prev, 0)) == opcodes.TYPED_YIELD_V and native.word(native.load8(prev, 1)) == slot
 end
 
 local function valueAt(pack: uint64, key: uint64): uint64
-    return coretables.get(pack, values.TAG_INTEGER | key)
+    return tables.get(pack, values.TAG_INTEGER | key)
 end
 
 local function wordAt(pack: uint64, key: uint64): uint64
@@ -997,7 +973,7 @@ local function tableAt(pack: uint64, key: uint64): uint64
 end
 
 local function put(h: heap.Heap*, pack: uint64, key: uint64, value: uint64): nil
-    if coretables.set(h, pack, values.TAG_INTEGER | key, value) == coretables.NO_MEMORY then
+    if tables.set(h, pack, values.TAG_INTEGER | key, value) == tables.NO_MEMORY then
         error("not enough memory")
     end
 end
@@ -1009,35 +985,35 @@ end
 -- How many words a frame's registers take: one for each integer and float
 -- register and two for each 16-byte vector register.
 local function registerWords(frame: voidptr): uint64
-    return intrinsics.load64(
+    return native.load64(
         frame,
-        intrinsics.fieldOffset<frames.Frame>("integerCount")
-    ) + intrinsics.load64(
+        native.fieldOffset<frames.Frame>("integerCount")
+    ) + native.load64(
         frame,
-        intrinsics.fieldOffset<frames.Frame>("floatCount")
-    ) + 2ULL * intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("vectorCount"))
+        native.fieldOffset<frames.Frame>("floatCount")
+    ) + 2ULL * native.load64(frame, native.fieldOffset<frames.Frame>("vectorCount"))
 end
 
 -- Where word `slot` of `frame`'s registers lives: the integer window first,
 -- then the float window, then the vector window a word at a time.
 local function registerWord(frame: voidptr, slot: uint64): voidptr
-    local integers = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("integerCount"))
-    local floats = integers + intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("floatCount"))
+    local integers = native.load64(frame, native.fieldOffset<frames.Frame>("integerCount"))
+    local floats = integers + native.load64(frame, native.fieldOffset<frames.Frame>("floatCount"))
     if slot < integers then
-        return intrinsics.offset(
-            intrinsics.loadPointer(frame, intrinsics.fieldOffset<frames.Frame>("integers")),
-            intrinsics.index(slot * 8ULL)
+        return native.offset(
+            native.loadPointer(frame, native.fieldOffset<frames.Frame>("integers")),
+            native.index(slot * 8ULL)
         )
     elseif slot < floats then
-        return intrinsics.offset(
-            intrinsics.loadPointer(frame, intrinsics.fieldOffset<frames.Frame>("floats")),
-            intrinsics.index((slot - integers) * 8ULL)
+        return native.offset(
+            native.loadPointer(frame, native.fieldOffset<frames.Frame>("floats")),
+            native.index((slot - integers) * 8ULL)
         )
     end
 
-    return intrinsics.offset(
-        intrinsics.loadPointer(frame, intrinsics.fieldOffset<frames.Frame>("vectors")),
-        intrinsics.index((slot - floats) * 8ULL)
+    return native.offset(
+        native.loadPointer(frame, native.fieldOffset<frames.Frame>("vectors")),
+        native.index((slot - floats) * 8ULL)
     )
 end
 
@@ -1047,7 +1023,7 @@ local function saveWords(h: heap.Heap*, image: uint64, key: uint64, frame: voidp
     local count = registerWords(frame)
     local slot: uint64 = 0ULL
     while slot < count do
-        local word = coreintegers.make(h, intrinsics.load64(registerWord(frame, slot), 0))
+        local word = ints.make(h, native.load64(registerWord(frame, slot), 0))
         local mark = collector.scopeOpen(h)
         collector.scopePush(h, word)
         put(h, image, key + slot, word)
@@ -1062,10 +1038,10 @@ local function restoreWords(image: uint64, key: uint64, frame: voidptr): nil
     local slot: uint64 = 0ULL
     while slot < count do
         local word = valueAt(image, key + slot)
-        if not coreintegers.isInteger(word) then
+        if not ints.isInteger(word) then
             error("snapshot: invalid coroutine register")
         end
-        intrinsics.store64(registerWord(frame, slot), 0, coreintegers.bitsOf(word))
+        native.store64(registerWord(frame, slot), 0, ints.bitsOf(word))
         slot = slot + 1ULL
     end
 end
@@ -1075,21 +1051,21 @@ end
 -- Rebuild the destination from admitted code instead of letting a graph choose
 -- a register.
 local function resumeSlot(parent: voidptr, call: uint64): uint64
-    local state = intrinsics.offset(parent, intrinsics.fieldOffset<Thread>("state"))
-    local frame = intrinsics.loadPointer(state, intrinsics.fieldOffset<frames.State>("active"))
-    if intrinsics.address(frame) == 0ULL then
+    local state = native.offset(parent, native.fieldOffset<Thread>("state"))
+    local frame = native.loadPointer(state, native.fieldOffset<frames.State>("active"))
+    if native.address(frame) == 0ULL then
         error("snapshot: a paused coroutine has an inactive resumer")
     end
-    local pc = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("resumePC"))
-    local code = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("code"))
-    if pc == 0ULL or pc >= intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("instructionCount")) then
+    local pc = native.load64(frame, native.fieldOffset<frames.Frame>("resumePC"))
+    local code = native.load64(frame, native.fieldOffset<frames.Frame>("code"))
+    if pc == 0ULL or pc >= native.load64(frame, native.fieldOffset<frames.Frame>("instructionCount")) then
         error("snapshot: invalid coroutine resume site")
     end
-    local previous = intrinsics.pointer(code + (pc - 1ULL) * INSTRUCTION)
-    local slot = intrinsics.word(intrinsics.load8(previous, 1))
-    if intrinsics.word(intrinsics.load8(previous, 0)) ~= chunkopcodes.LIB_CALL
-        or intrinsics.word(intrinsics.load32(previous, 4)) ~= call
-        or slot >= intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("valueCount"))
+    local previous = native.pointer(code + (pc - 1ULL) * INSTRUCTION)
+    local slot = native.word(native.load8(previous, 1))
+    if native.word(native.load8(previous, 0)) ~= opcodes.LIB_CALL
+        or native.word(native.load32(previous, 4)) ~= call
+        or slot >= native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
     then
         if call == librarycalls.TASKS then
             error("snapshot: a running task must be driven by its scheduler")
@@ -1114,11 +1090,11 @@ end
 -- What a stopped child's resumer resumed it with: a task's scheduler runs it,
 -- any other thread is resumed with coroutine.resume.
 local function childCall(flags: uint64): uint64
-    return intrinsics.chooseWord(flags & FLAG_TASK ~= 0ULL, librarycalls.TASKS, librarycalls.COROUTINE_RESUME)
+    return native.chooseWord(flags & FLAG_TASK ~= 0ULL, librarycalls.TASKS, librarycalls.COROUTINE_RESUME)
 end
 
 local function childMode(flags: uint64): uint64
-    return intrinsics.chooseWord(flags & FLAG_TASK ~= 0ULL, MODE_DRIVE, MODE_PACK)
+    return native.chooseWord(flags & FLAG_TASK ~= 0ULL, MODE_DRIVE, MODE_PACK)
 end
 
 local function checkpointParent(thread: uint64): uint64
@@ -1126,13 +1102,13 @@ local function checkpointParent(thread: uint64): uint64
     if at == 0ULL then
         error("snapshot: invalid paused coroutine chain")
     end
-    local body = intrinsics.pointer(at)
-    local checkpointStatus = intrinsics.load64(body, intrinsics.fieldOffset<Thread>("status"))
-    local flags = intrinsics.load64(body, intrinsics.fieldOffset<Thread>("flags"))
+    local body = native.pointer(at)
+    local checkpointStatus = native.load64(body, native.fieldOffset<Thread>("status"))
+    local flags = native.load64(body, native.fieldOffset<Thread>("flags"))
     if chainRoot(checkpointStatus, flags) then
         return values.NIL
     end
-    local parent = intrinsics.load64(body, intrinsics.fieldOffset<Thread>("resumer"))
+    local parent = native.load64(body, native.fieldOffset<Thread>("resumer"))
     if not chainChild(checkpointStatus, flags) or bodyof(parent) == 0ULL then
         error("snapshot: invalid paused coroutine resumer")
     end
@@ -1162,10 +1138,10 @@ end
 
 -- Function `id`'s identity, as the canonical suspended frame names it.
 local function saveIdentity(ctx: voidptr, h: heap.Heap*, image: uint64, id: uint64): nil
-    local c = intrinsics.loadPointer(ctx, context.CATALOG)
+    local c = native.loadPointer(ctx, context.CATALOG)
     local part: uint64 = 0ULL
-    while part < guestcatalog.IDENTITY_WORDS do
-        local word = guestcatalog.identityWord(c, id, part)
+    while part < catalog.IDENTITY_WORDS do
+        local word = catalog.identityWord(c, id, part)
         if word ~= 0ULL then
             local text = guestscope.stringConstant(ctx, id, word)
             if text == 0ULL then
@@ -1173,7 +1149,7 @@ local function saveIdentity(ctx: voidptr, h: heap.Heap*, image: uint64, id: uint
             end
             local mark = collector.scopeOpen(h)
             collector.scopePush(h, values.TAG_OBJ | text)
-            local key = intrinsics.chooseWord(part == guestcatalog.IDENTITY_DIGEST, SAVED_DIGEST, SAVED_SYMBOL)
+            local key = native.chooseWord(part == catalog.IDENTITY_DIGEST, SAVED_DIGEST, SAVED_SYMBOL)
             put(h, image, key, values.TAG_OBJ | text)
             collector.scopeClose(h, mark)
         end
@@ -1188,18 +1164,18 @@ export function describeCheckpoint(ctx: voidptr, value: uint64): uint64
     if address == 0ULL then
         error("snapshot: expected a coroutine")
     end
-    local t = intrinsics.pointer(address)
-    local savedStatus = intrinsics.load64(t, intrinsics.fieldOffset<Thread>("status"))
+    local t = native.pointer(address)
+    local savedStatus = native.load64(t, native.fieldOffset<Thread>("status"))
     if savedStatus == MAIN then
         -- The receiving instance owns this ambient identity and its stack.
         return values.NIL
     end
-    local flags = intrinsics.load64(t, intrinsics.fieldOffset<Thread>("flags"))
+    local flags = native.load64(t, native.fieldOffset<Thread>("flags"))
     local task = flags & FLAG_TASK ~= 0ULL
     local root = chainRoot(savedStatus, flags)
     local child = chainChild(savedStatus, flags)
     local paused = root or child
-    local resumer = intrinsics.load64(t, intrinsics.fieldOffset<Thread>("resumer"))
+    local resumer = native.load64(t, native.fieldOffset<Thread>("resumer"))
     if task and (savedStatus == RUNNING or savedStatus == NORMAL) then
         -- A whole-game capture stops every task first: at a park, a yield
         -- or the quantum that paused its driver.
@@ -1213,12 +1189,12 @@ export function describeCheckpoint(ctx: voidptr, value: uint64): uint64
     end
     if child
         and (
-            intrinsics.load64(t, intrinsics.fieldOffset<Thread>("mode")) ~= childMode(flags)
-            or intrinsics.load64(t, intrinsics.fieldOffset<Thread>("resumerlibrary")) ~= 0ULL
-            or intrinsics.load64(
+            native.load64(t, native.fieldOffset<Thread>("mode")) ~= childMode(flags)
+            or native.load64(t, native.fieldOffset<Thread>("resumerlibrary")) ~= 0ULL
+            or native.load64(
                 t,
-                intrinsics.fieldOffset<Thread>("resumerslot")
-            ) ~= resumeSlot(intrinsics.pointer(bodyof(resumer)), childCall(flags))
+                native.fieldOffset<Thread>("resumerslot")
+            ) ~= resumeSlot(native.pointer(bodyof(resumer)), childCall(flags))
         )
     then
         if task then
@@ -1226,23 +1202,23 @@ export function describeCheckpoint(ctx: voidptr, value: uint64): uint64
         end
         error("snapshot: a paused chain must use coroutine.resume")
     end
-    local state = intrinsics.offset(t, intrinsics.fieldOffset<Thread>("state"))
-    local depth = intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("depth"))
-    local yielding = intrinsics.load64(t, intrinsics.fieldOffset<Thread>("yieldslot"))
-    local activeFrame = intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("active"))
-    local inner = intrinsics.load64(t, intrinsics.fieldOffset<Thread>("inner"))
+    local state = native.offset(t, native.fieldOffset<Thread>("state"))
+    local depth = native.load64(state, native.fieldOffset<frames.State>("depth"))
+    local yielding = native.load64(t, native.fieldOffset<Thread>("yieldslot"))
+    local activeFrame = native.load64(state, native.fieldOffset<frames.State>("active"))
+    local inner = native.load64(t, native.fieldOffset<Thread>("inner"))
     if paused then
         if activeFrame == 0ULL or (root and checkpointRoot(inner) ~= value) then
             error("snapshot: the checkpoint needs a paused coroutine stack")
         end
     elseif savedStatus == SUSPENDED then
-        local frame = intrinsics.pointer(activeFrame)
+        local frame = native.pointer(activeFrame)
         if activeFrame == 0ULL
             or not yieldAt(
-                intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("code")),
-                intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("resumePC")),
+                native.load64(frame, native.fieldOffset<frames.Frame>("code")),
+                native.load64(frame, native.fieldOffset<frames.Frame>("resumePC")),
                 yielding,
-                intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("instructionCount"))
+                native.load64(frame, native.fieldOffset<frames.Frame>("instructionCount"))
             )
         then
             error("snapshot: the coroutine is not stopped at a yield")
@@ -1251,29 +1227,29 @@ export function describeCheckpoint(ctx: voidptr, value: uint64): uint64
         error("snapshot: an inactive coroutine holds a stack")
     end
     -- Check the complete chain before creating any graph roots.
-    local c = intrinsics.loadPointer(ctx, context.CATALOG)
+    local c = native.loadPointer(ctx, context.CATALOG)
     local remaining = depth
     local at = activeFrame
     while remaining > 0ULL do
         if at == 0ULL then
             error("snapshot: incomplete coroutine stack")
         end
-        local frame = intrinsics.pointer(at)
-        local result = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("resultKind"))
+        local frame = native.pointer(at)
+        local result = native.load64(frame, native.fieldOffset<frames.Frame>("resultKind"))
         if (remaining == 1ULL and result ~= frames.THREAD_DESTINATION)
             or (remaining ~= 1ULL and not resumableResult(result))
         then
             error("snapshot: a coroutine frame waits on a call a checkpoint cannot resume")
         end
-        if intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("objectBytes")) ~= 0ULL
-            or intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("spillBytes")) ~= 0ULL
-            or intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("cleanupCursor")) ~= 0ULL
+        if native.load64(frame, native.fieldOffset<frames.Frame>("objectBytes")) ~= 0ULL
+            or native.load64(frame, native.fieldOffset<frames.Frame>("spillBytes")) ~= 0ULL
+            or native.load64(frame, native.fieldOffset<frames.Frame>("cleanupCursor")) ~= 0ULL
         then
             error("snapshot: a coroutine frame holds object or spill storage")
         end
         -- Refuses a frame of compile-time code.
-        local _ = guestloader.savedId(c, intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("functionId")))
-        at = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("previous"))
+        local _ = loader.savedId(c, native.load64(frame, native.fieldOffset<frames.Frame>("functionId")))
+        at = native.load64(frame, native.fieldOffset<frames.Frame>("previous"))
         remaining = remaining - 1ULL
     end
     if at ~= 0ULL then
@@ -1285,13 +1261,13 @@ export function describeCheckpoint(ctx: voidptr, value: uint64): uint64
         local top = activeFrame
         local pack = guestscope.newTable(ctx)
         guestscope.hold(ctx, values.TAG_OBJ | pack)
-        put(h, pack, SAVED_BODY, intrinsics.load64(t, intrinsics.fieldOffset<Thread>("body")))
-        put(h, pack, SAVED_TRANSFER, intrinsics.load64(t, intrinsics.fieldOffset<Thread>("transfer")))
-        put(h, pack, SAVED_DATA, intrinsics.load64(t, intrinsics.fieldOffset<Thread>("data")))
+        put(h, pack, SAVED_BODY, native.load64(t, native.fieldOffset<Thread>("body")))
+        put(h, pack, SAVED_TRANSFER, native.load64(t, native.fieldOffset<Thread>("transfer")))
+        put(h, pack, SAVED_DATA, native.load64(t, native.fieldOffset<Thread>("data")))
         putWord(h, pack, SAVED_FLAGS, flags)
         putWord(h, pack, SAVED_STATUS, savedStatus)
         -- A park answers its driver's value in the slot it waits on.
-        putWord(h, pack, SAVED_YIELD, intrinsics.chooseWord(paused and savedStatus ~= PARKED, 0ULL, yielding))
+        putWord(h, pack, SAVED_YIELD, native.chooseWord(paused and savedStatus ~= PARKED, 0ULL, yielding))
         putWord(h, pack, SAVED_DEPTH, depth)
         if root then
             put(h, pack, SAVED_INNER, inner)
@@ -1300,69 +1276,46 @@ export function describeCheckpoint(ctx: voidptr, value: uint64): uint64
         end
         local index = depth
         while index > 0ULL do
-            local frame = intrinsics.pointer(activeFrame)
+            local frame = native.pointer(activeFrame)
             local image = guestscope.newTable(ctx)
             local mark = collector.scopeOpen(h)
             collector.scopePush(h, values.TAG_OBJ | image)
             put(h, pack, SAVED_RESUMER + index, values.TAG_OBJ | image)
             collector.scopeClose(h, mark)
-            local id = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("functionId"))
-            putWord(h, image, SAVED_ID, guestloader.savedId(c, id))
+            local id = native.load64(frame, native.fieldOffset<frames.Frame>("functionId"))
+            putWord(h, image, SAVED_ID, loader.savedId(c, id))
             saveIdentity(ctx, h, image, id)
-            putWord(h, image, SAVED_PC, intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("resumePC")))
+            putWord(h, image, SAVED_PC, native.load64(frame, native.fieldOffset<frames.Frame>("resumePC")))
             -- One in an older frame's storage is among the references into the data
             -- stacks.
-            local running = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("closureRoot"))
-            put(
-                h,
-                image,
-                SAVED_CLOSURE,
-                intrinsics.chooseWord(datasnapshot.inside(state, running), values.NIL, running)
-            )
-            putWord(
-                h,
-                image,
-                SAVED_RESULT_SLOT,
-                intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("resultSlot"))
-            )
-            putWord(
-                h,
-                image,
-                SAVED_RESULT_COUNT,
-                intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("resultCount"))
-            )
-            putWord(
-                h,
-                image,
-                SAVED_RESULT_KIND,
-                intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("resultKind"))
-            )
-            local count = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("valueCount"))
-            local window = intrinsics.loadPointer(frame, intrinsics.fieldOffset<frames.Frame>("values"))
+            local running = native.load64(frame, native.fieldOffset<frames.Frame>("closureRoot"))
+            put(h, image, SAVED_CLOSURE, native.chooseWord(datasnapshot.inside(state, running), values.NIL, running))
+            putWord(h, image, SAVED_RESULT_SLOT, native.load64(frame, native.fieldOffset<frames.Frame>("resultSlot")))
+            putWord(h, image, SAVED_RESULT_COUNT, native.load64(frame, native.fieldOffset<frames.Frame>("resultCount")))
+            putWord(h, image, SAVED_RESULT_KIND, native.load64(frame, native.fieldOffset<frames.Frame>("resultKind")))
+            local count = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
+            local window = native.loadPointer(frame, native.fieldOffset<frames.Frame>("values"))
             putWord(h, image, SAVED_VALUE_COUNT, count)
             local slot: uint64 = 0ULL
             while slot < count do
                 -- A reference into the data stacks is rebased on restore.
-                local word = intrinsics.load64(window, intrinsics.index(slot * 8ULL))
+                local word = native.load64(window, native.index(slot * 8ULL))
                 put(h, image, SAVED_VALUE_COUNT + 1ULL + slot, datasnapshot.slotImage(state, word))
                 slot = slot + 1ULL
             end
             saveWords(h, image, SAVED_VALUE_COUNT + 1ULL + count, frame)
-            activeFrame = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("previous"))
-            if intrinsics.load64(
-                frame,
-                intrinsics.fieldOffset<frames.Frame>("resultKind")
-            ) == frames.MODULE_DESTINATION then
+            activeFrame = native.load64(frame, native.fieldOffset<frames.Frame>("previous"))
+            if native.load64(frame, native.fieldOffset<frames.Frame>("resultKind")) == frames.MODULE_DESTINATION then
                 -- What a module published before its first run ended, past the
                 -- registers: a `require` in a cycle finds it.
-                local caller = intrinsics.pointer(activeFrame)
+                local caller = native.pointer(activeFrame)
                 local published = modules.cached(ctx, id)
                 if published ~= 0ULL
                     and not startsInstance(
-                        intrinsics.load64(caller, intrinsics.fieldOffset<frames.Frame>("code")),
-                        intrinsics.load64(caller, intrinsics.fieldOffset<frames.Frame>("resumePC")),
-                        intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("resultSlot")),
-                        intrinsics.load64(caller, intrinsics.fieldOffset<frames.Frame>("instructionCount"))
+                        native.load64(caller, native.fieldOffset<frames.Frame>("code")),
+                        native.load64(caller, native.fieldOffset<frames.Frame>("resumePC")),
+                        native.load64(frame, native.fieldOffset<frames.Frame>("resultSlot")),
+                        native.load64(caller, native.fieldOffset<frames.Frame>("instructionCount"))
                     )
                 then
                     put(h, image, SAVED_VALUE_COUNT + 1ULL + count + registerWords(frame), published)
@@ -1371,7 +1324,7 @@ export function describeCheckpoint(ctx: voidptr, value: uint64): uint64
             index = index - 1ULL
         end
         datasnapshot.describe(h, state, top, depth, pack, SAVED_STACKS, c)
-        coretables.drain(h)
+        tables.drain(h)
         guestscope.release(ctx)
 
         return values.TAG_OBJ | pack
@@ -1381,21 +1334,21 @@ end
 -- Whether the image at `key` holds word `part` of function `id`'s identity,
 -- as saveIdentity writes it.
 local function savedIdentityWord(c: voidptr, image: uint64, key: uint64, id: uint64, part: uint64): boolean
-    local word = guestcatalog.identityWord(c, id, part)
+    local word = catalog.identityWord(c, id, part)
     local saved = valueAt(image, key)
     if word == 0ULL or saved == values.NIL then
         return word == 0ULL and saved == values.NIL
     end
-    local text = corestrings.header(saved)
-    local at = intrinsics.pointer(guestcatalog.base(c, id) + (word & values.PAYLOAD))
-    local count = intrinsics.load64(at, 0)
-    if text == 0ULL or corestrings.length(text) ~= count then
+    local text = strings.header(saved)
+    local at = native.pointer(catalog.base(c, id) + (word & values.PAYLOAD))
+    local count = native.load64(at, 0)
+    if text == 0ULL or strings.length(text) ~= count then
         return false
     end
-    local bytes = intrinsics.pointer(corestrings.bytes(text))
+    local bytes = native.pointer(strings.bytes(text))
     local index: uint64 = 0ULL
     while index < count do
-        if intrinsics.load8(bytes, intrinsics.index(index)) ~= intrinsics.load8(at, intrinsics.index(index + 8ULL)) then
+        if native.load8(bytes, native.index(index)) ~= native.load8(at, native.index(index + 8ULL)) then
             return false
         end
         index = index + 1ULL
@@ -1405,40 +1358,40 @@ local function savedIdentityWord(c: voidptr, image: uint64, key: uint64, id: uin
 end
 
 local function savedIdentity(c: voidptr, image: uint64, id: uint64): boolean
-    return savedIdentityWord(c, image, SAVED_DIGEST, id, guestcatalog.IDENTITY_DIGEST)
-        and savedIdentityWord(c, image, SAVED_SYMBOL, id, guestcatalog.IDENTITY_SYMBOL)
+    return savedIdentityWord(c, image, SAVED_DIGEST, id, catalog.IDENTITY_DIGEST)
+        and savedIdentityWord(c, image, SAVED_SYMBOL, id, catalog.IDENTITY_SYMBOL)
 end
 
 local function checkpointInfo(c: voidptr, id: uint64): uint64
-    if id >= intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("count")) then
+    if id >= native.load64(c, native.fieldOffset<catalog.Catalog>("count")) then
         error("snapshot: coroutine function is outside its catalog")
     end
-    local info = intrinsics.offset(
-        intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("infos")),
-        intrinsics.index(id * intrinsics.sizeOf<frames.FunctionInfo>())
+    local info = native.offset(
+        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("infos")),
+        native.index(id * native.sizeOf<frames.FunctionInfo>())
     )
-    if intrinsics.load64(info, intrinsics.fieldOffset<frames.FunctionInfo>("objectBytes")) ~= 0ULL
-        or intrinsics.load64(info, intrinsics.fieldOffset<frames.FunctionInfo>("spillBytes")) ~= 0ULL
+    if native.load64(info, native.fieldOffset<frames.FunctionInfo>("objectBytes")) ~= 0ULL
+        or native.load64(info, native.fieldOffset<frames.FunctionInfo>("spillBytes")) ~= 0ULL
     then
         error("snapshot: unsupported coroutine function frame")
     end
 
-    return intrinsics.address(info)
+    return native.address(info)
 end
 
 -- Whether function `id`, whose code is `info`'s, is a version stopped at `pc` in its
 -- call of what replaced its generic: from its second instruction to its first return.
 -- Only there does a frame of it hold another closure, whose captures it doesn't read.
 local function callsReplacement(c: voidptr, info: voidptr, id: uint64, pc: uint64): boolean
-    if pc == 0ULL or not guestcatalog.isVersion(c, id) then
+    if pc == 0ULL or not catalog.isVersion(c, id) then
         return false
     end
-    local code = intrinsics.load64(info, intrinsics.fieldOffset<frames.FunctionInfo>("code"))
-    local count = intrinsics.load64(info, intrinsics.fieldOffset<frames.FunctionInfo>("instructionCount"))
+    local code = native.load64(info, native.fieldOffset<frames.FunctionInfo>("code"))
+    local count = native.load64(info, native.fieldOffset<frames.FunctionInfo>("instructionCount"))
     local at: uint64 = 1ULL
     while at < pc and at < count do
-        local op = intrinsics.word(intrinsics.load8(intrinsics.pointer(code + at * INSTRUCTION), 0))
-        if op >= chunkopcodes.TYPED_RET_I and op <= chunkopcodes.TYPED_RET_N then
+        local op = native.word(native.load8(native.pointer(code + at * INSTRUCTION), 0))
+        if op >= opcodes.TYPED_RET_I and op <= opcodes.TYPED_RET_N then
             return false
         end
         at = at + 1ULL
@@ -1455,7 +1408,7 @@ local function verifyCheckpoint(
     yielding: uint64,
     body: uint64
 ): nil
-    local parent = intrinsics.pointer(0ULL)
+    local parent = native.pointer(0ULL)
     local parentResume: uint64 = 0ULL
     local checkpointStatus = wordAt(pack, SAVED_STATUS)
     -- A quantum stops a frame before any instruction, its first included; a
@@ -1465,21 +1418,21 @@ local function verifyCheckpoint(
     local index: uint64 = 1ULL
     while index <= depth do
         local image = tableAt(pack, SAVED_RESUMER + index)
-        local id = guestloader.restoredId(c, wordAt(image, SAVED_ID))
+        local id = loader.restoredId(c, wordAt(image, SAVED_ID))
         local pc = wordAt(image, SAVED_PC)
         local closure = valueAt(image, SAVED_CLOSURE)
         local slot = wordAt(image, SAVED_RESULT_SLOT)
         local wanted = wordAt(image, SAVED_RESULT_COUNT)
         local kind = wordAt(image, SAVED_RESULT_KIND)
-        local info = intrinsics.pointer(checkpointInfo(c, id))
-        local n = intrinsics.load64(info, intrinsics.fieldOffset<frames.FunctionInfo>("instructionCount"))
+        local info = native.pointer(checkpointInfo(c, id))
+        local n = native.load64(info, native.fieldOffset<frames.FunctionInfo>("instructionCount"))
         local callee = kind == frames.MODULE_DESTINATION and closure == values.NIL and modules.initializer(c, id)
         local held = target(closure)
         -- `runsClosures` checks one in a frame's storage, once that is rebuilt. A
         -- module's first run has none.
         if closure ~= values.NIL
             and held ~= id + 1ULL
-            and not guestcatalog.versionOf(c, id, held)
+            and not catalog.versionOf(c, id, held)
             and not callsReplacement(c, info, id, pc)
             or not savedIdentity(c, image, id)
             or (index == 1ULL and closure ~= body)
@@ -1488,22 +1441,22 @@ local function verifyCheckpoint(
             or wordAt(
                 image,
                 SAVED_VALUE_COUNT
-            ) ~= intrinsics.load64(info, intrinsics.fieldOffset<frames.FunctionInfo>("valueCount"))
+            ) ~= native.load64(info, native.fieldOffset<frames.FunctionInfo>("valueCount"))
         then
             error("snapshot: invalid coroutine frame identity or window")
         end
         -- Two words of each vector register, as saveWords writes them.
-        local registers = intrinsics.load64(
+        local registers = native.load64(
             info,
-            intrinsics.fieldOffset<frames.FunctionInfo>("integerCount")
-        ) + intrinsics.load64(
+            native.fieldOffset<frames.FunctionInfo>("integerCount")
+        ) + native.load64(
             info,
-            intrinsics.fieldOffset<frames.FunctionInfo>("floatCount")
-        ) + 2ULL * intrinsics.load64(info, intrinsics.fieldOffset<frames.FunctionInfo>("vectorCount"))
+            native.fieldOffset<frames.FunctionInfo>("floatCount")
+        ) + 2ULL * native.load64(info, native.fieldOffset<frames.FunctionInfo>("vectorCount"))
         local first = SAVED_VALUE_COUNT + 1ULL + wordAt(image, SAVED_VALUE_COUNT)
         local register: uint64 = 0ULL
         while register < registers do
-            if not coreintegers.isInteger(valueAt(image, first + register)) then
+            if not ints.isInteger(valueAt(image, first + register)) then
                 error("snapshot: invalid coroutine register")
             end
             register = register + 1ULL
@@ -1513,11 +1466,8 @@ local function verifyCheckpoint(
                 error("snapshot: invalid coroutine root result")
             end
         elseif kind == frames.MODULE_DESTINATION then
-            local code = intrinsics.load64(parent, intrinsics.fieldOffset<frames.FunctionInfo>("code"))
-            local instructions = intrinsics.load64(
-                parent,
-                intrinsics.fieldOffset<frames.FunctionInfo>("instructionCount")
-            )
+            local code = native.load64(parent, native.fieldOffset<frames.FunctionInfo>("code"))
+            local instructions = native.load64(parent, native.fieldOffset<frames.FunctionInfo>("instructionCount"))
             if not callee or wanted ~= 1ULL or not startsModule(ctx, code, parentResume, slot, instructions, id) then
                 error("snapshot: coroutine return destination changed")
             end
@@ -1527,65 +1477,65 @@ local function verifyCheckpoint(
                 end
             elseif modules.cached(ctx, id) ~= 0ULL then
                 -- Two of one module's values would be in use at once.
-                guesttexts.moduleLoaded(ctx, modules.nameOf(ctx, id))
+                texts.moduleLoaded(ctx, modules.nameOf(ctx, id))
             end
         elseif kind == frames.PROTECTED_DESTINATION or kind == frames.PROTECTED_PACK_DESTINATION then
             -- A pcall: the parent waits after its PCall, whose admitted
             -- instruction names the base; the results land past its status.
-            local site = intrinsics.pointer(
-                intrinsics.load64(
+            local site = native.pointer(
+                native.load64(
                     parent,
-                    intrinsics.fieldOffset<frames.FunctionInfo>("code")
+                    native.fieldOffset<frames.FunctionInfo>("code")
                 ) + (parentResume - 1ULL) * INSTRUCTION
             )
-            local requested = intrinsics.word(intrinsics.load8(site, 4))
-            if intrinsics.word(intrinsics.load8(site, 0)) ~= chunkopcodes.P_CALL
-                or intrinsics.word(intrinsics.load8(site, 2)) + 1ULL ~= slot
+            local requested = native.word(native.load8(site, 4))
+            if native.word(native.load8(site, 0)) ~= opcodes.P_CALL
+                or native.word(native.load8(site, 2)) + 1ULL ~= slot
                 or (kind == frames.PROTECTED_PACK_DESTINATION) ~= (requested == 0ULL)
-                or wanted ~= intrinsics.chooseWord(requested == 0ULL, 1ULL, requested)
+                or wanted ~= native.chooseWord(requested == 0ULL, 1ULL, requested)
             then
                 error("snapshot: coroutine return destination changed")
             end
-        elseif intrinsics.word(
-            intrinsics.load8(
-                intrinsics.pointer(
-                    intrinsics.load64(
+        elseif native.word(
+            native.load8(
+                native.pointer(
+                    native.load64(
                         parent,
-                        intrinsics.fieldOffset<frames.FunctionInfo>("code")
+                        native.fieldOffset<frames.FunctionInfo>("code")
                     ) + (parentResume - 1ULL) * INSTRUCTION
                 ),
                 0
             )
-        ) == chunkopcodes.DESTROY then
+        ) == opcodes.DESTROY then
             -- A release: the parent waits after its Destroy, which called the
             -- owner's terminal as a metamethod (`guestops.metaCall`), its one
             -- result landing in the window's last slot. No callsite records it.
-            if slot + 1ULL ~= intrinsics.load64(parent, intrinsics.fieldOffset<frames.FunctionInfo>("valueCount"))
+            if slot + 1ULL ~= native.load64(parent, native.fieldOffset<frames.FunctionInfo>("valueCount"))
                 or wanted ~= 1ULL
                 or kind == frames.PACK_DESTINATION
             then
                 error("snapshot: coroutine return destination changed")
             end
         else
-            local owner = intrinsics.loadPointer(parent, intrinsics.fieldOffset<frames.FunctionInfo>("bodyOwner"))
-            local contract = guestcatalog.callsite(c, owner, parentResume - 1ULL)
+            local owner = native.loadPointer(parent, native.fieldOffset<frames.FunctionInfo>("bodyOwner"))
+            local contract = catalog.callsite(c, owner, parentResume - 1ULL)
             if contract == 0ULL then
                 error("snapshot: missing coroutine callsite")
             end
-            local site = intrinsics.pointer(contract)
-            local expected = intrinsics.load64(site, intrinsics.fieldOffset<guestcatalog.Callsite>("target"))
-            local called = intrinsics.pointer(
-                intrinsics.load64(
+            local site = native.pointer(contract)
+            local expected = native.load64(site, native.fieldOffset<catalog.Callsite>("target"))
+            local called = native.pointer(
+                native.load64(
                     parent,
-                    intrinsics.fieldOffset<frames.FunctionInfo>("code")
+                    native.fieldOffset<frames.FunctionInfo>("code")
                 ) + (parentResume - 1ULL) * INSTRUCTION
             )
-            local typedCall = intrinsics.word(intrinsics.load8(called, 0)) == chunkopcodes.TYPED_CALLT
+            local typedCall = native.word(native.load8(called, 0)) == opcodes.TYPED_CALLT
             if not resumableResult(kind)
                 or (expected ~= 0xffffffffULL and expected ~= id)
-                or intrinsics.load64(site, intrinsics.fieldOffset<guestcatalog.Callsite>("resumePC")) ~= parentResume
-                or intrinsics.load64(site, intrinsics.fieldOffset<guestcatalog.Callsite>("resultSlot")) ~= slot
-                or intrinsics.load64(site, intrinsics.fieldOffset<guestcatalog.Callsite>("wanted")) ~= wanted
+                or native.load64(site, native.fieldOffset<catalog.Callsite>("resumePC")) ~= parentResume
+                or native.load64(site, native.fieldOffset<catalog.Callsite>("resultSlot")) ~= slot
+                or native.load64(site, native.fieldOffset<catalog.Callsite>("wanted")) ~= wanted
                 or (kind == frames.TYPED_DESTINATION) ~= typedCall
                 or (kind == frames.PACK_DESTINATION) ~= takesPack(called)
             then
@@ -1595,12 +1545,7 @@ local function verifyCheckpoint(
         if index == depth
             and not paused
             and not parked
-            and not yieldAt(
-                intrinsics.load64(info, intrinsics.fieldOffset<frames.FunctionInfo>("code")),
-                pc,
-                yielding,
-                n
-            )
+            and not yieldAt(native.load64(info, native.fieldOffset<frames.FunctionInfo>("code")), pc, yielding, n)
         then
             error("snapshot: coroutine checkpoint does not resume from a yield")
         end
@@ -1613,22 +1558,22 @@ end
 -- one of its function, and every other has a closure or is a module's first run, which
 -- `verifyCheckpoint` checked.
 local function runsClosures(state: voidptr, depth: uint64): boolean
-    local at = intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("active"))
+    local at = native.load64(state, native.fieldOffset<frames.State>("active"))
     local left = depth
     while left > 0ULL do
-        local frame = intrinsics.pointer(at)
-        local closure = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("closureRoot"))
-        local initial = intrinsics.load64(
+        local frame = native.pointer(at)
+        local closure = native.load64(frame, native.fieldOffset<frames.Frame>("closureRoot"))
+        local initial = native.load64(
             frame,
-            intrinsics.fieldOffset<frames.Frame>("resultKind")
+            native.fieldOffset<frames.Frame>("resultKind")
         ) == frames.MODULE_DESTINATION
         if closure == values.NIL and not initial
             or datasnapshot.inside(state, closure)
-            and target(closure) ~= intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("functionId")) + 1ULL
+            and target(closure) ~= native.load64(frame, native.fieldOffset<frames.Frame>("functionId")) + 1ULL
         then
             return false
         end
-        at = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("previous"))
+        at = native.load64(frame, native.fieldOffset<frames.Frame>("previous"))
         left = left - 1ULL
     end
 
@@ -1636,30 +1581,27 @@ local function runsClosures(state: voidptr, depth: uint64): boolean
 end
 
 local function restoreStack(ctx: voidptr, c: voidptr, pack: uint64, thread: uint64, t: voidptr, depth: uint64): boolean
-    local state = intrinsics.offset(t, intrinsics.fieldOffset<Thread>("state"))
+    local state = native.offset(t, native.fieldOffset<Thread>("state"))
     local frame: uint64 = 0ULL
     local parentResume: uint64 = 0ULL
     local index: uint64 = 1ULL
     while index <= depth do
         local image = tableAt(pack, SAVED_RESUMER + index)
-        local id = guestloader.restoredId(c, wordAt(image, SAVED_ID))
+        local id = loader.restoredId(c, wordAt(image, SAVED_ID))
         local closure = valueAt(image, SAVED_CLOSURE)
-        local parent = intrinsics.pointer(frame)
+        local parent = native.pointer(frame)
         if index == 1ULL then
             frame = beginStack(ctx, thread, t, c, id, closure)
         else
-            local info = intrinsics.pointer(checkpointInfo(c, id))
-            local plan = intrinsics.offset(
-                intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("plans")),
-                intrinsics.index(id * intrinsics.sizeOf<frames.WindowPlan>())
+            local info = native.pointer(checkpointInfo(c, id))
+            local plan = native.offset(
+                native.loadPointer(c, native.fieldOffset<catalog.Catalog>("plans")),
+                native.index(id * native.sizeOf<frames.WindowPlan>())
             )
             local slot = wordAt(image, SAVED_RESULT_SLOT)
             frame = frames.prepareFixed(state, parent, info, closure, 0ULL, 0ULL, slot, plan)
             if frame == 0ULL
-                and stacks.grow(
-                    state,
-                    intrinsics.load64(plan, intrinsics.fieldOffset<frames.WindowPlan>("bytes"))
-                ) == 1ULL
+                and stacks.grow(state, native.load64(plan, native.fieldOffset<frames.WindowPlan>("bytes"))) == 1ULL
             then
                 frame = frames.prepareFixed(state, parent, info, closure, 0ULL, 0ULL, slot, plan)
             end
@@ -1667,12 +1609,12 @@ local function restoreStack(ctx: voidptr, c: voidptr, pack: uint64, thread: uint
         if frame == 0ULL then
             return false
         end
-        local child = intrinsics.pointer(frame)
-        local window = intrinsics.loadPointer(child, intrinsics.fieldOffset<frames.Frame>("values"))
+        local child = native.pointer(frame)
+        local window = native.loadPointer(child, native.fieldOffset<frames.Frame>("values"))
         local count = wordAt(image, SAVED_VALUE_COUNT)
         local slot: uint64 = 0ULL
         while slot < count do
-            intrinsics.store64(window, intrinsics.index(slot * 8ULL), valueAt(image, SAVED_VALUE_COUNT + 1ULL + slot))
+            native.store64(window, native.index(slot * 8ULL), valueAt(image, SAVED_VALUE_COUNT + 1ULL + slot))
             slot = slot + 1ULL
         end
         restoreWords(image, SAVED_VALUE_COUNT + 1ULL + count, child)
@@ -1694,7 +1636,7 @@ local function restoreStack(ctx: voidptr, c: voidptr, pack: uint64, thread: uint
         parentResume = wordAt(image, SAVED_PC)
         index = index + 1ULL
     end
-    intrinsics.store64(intrinsics.pointer(frame), intrinsics.fieldOffset<frames.Frame>("resumePC"), parentResume)
+    native.store64(native.pointer(frame), native.fieldOffset<frames.Frame>("resumePC"), parentResume)
 
     return true
 end
@@ -1708,10 +1650,10 @@ export function restoreCheckpoint(ctx: voidptr, restored: uint64, value: uint64)
     if address == 0ULL then
         error("snapshot: invalid coroutine checkpoint shell")
     end
-    local t = intrinsics.pointer(address)
-    if intrinsics.load64(t, intrinsics.fieldOffset<Thread>("body")) ~= values.NIL
-        or intrinsics.load64(t, intrinsics.fieldOffset<Thread>("status")) ~= FRESH
-        or intrinsics.load64(t, intrinsics.fieldOffset<Thread>("pages")) ~= 0ULL
+    local t = native.pointer(address)
+    if native.load64(t, native.fieldOffset<Thread>("body")) ~= values.NIL
+        or native.load64(t, native.fieldOffset<Thread>("status")) ~= FRESH
+        or native.load64(t, native.fieldOffset<Thread>("pages")) ~= 0ULL
         or guestvalues.objkind(value) ~= heap.KIND_TABLE
     then
         error("snapshot: invalid coroutine checkpoint")
@@ -1724,8 +1666,8 @@ export function restoreCheckpoint(ctx: voidptr, restored: uint64, value: uint64)
     local savedStatus = wordAt(pack, SAVED_STATUS)
     local yielding = wordAt(pack, SAVED_YIELD)
     local depth = wordAt(pack, SAVED_DEPTH)
-    local state = intrinsics.loadPointer(ctx, context.STATE)
-    local c = intrinsics.loadPointer(ctx, context.CATALOG)
+    local state = native.loadPointer(ctx, context.STATE)
+    local c = native.loadPointer(ctx, context.CATALOG)
     local root = chainRoot(savedStatus, flags)
     local child = chainChild(savedStatus, flags)
     local paused = root or child
@@ -1740,7 +1682,7 @@ export function restoreCheckpoint(ctx: voidptr, restored: uint64, value: uint64)
         or (child and bodyof(resumer) == 0ULL)
         or (not root and inner ~= values.NIL)
         or (not child and resumer ~= values.NIL)
-        or depth > intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("limit"))
+        or depth > native.load64(state, native.fieldOffset<frames.State>("limit"))
         or (flags & FLAG_BOUND ~= 0ULL and (savedStatus ~= FRESH or guestvalues.objkind(transfer) ~= heap.KIND_TABLE))
     then
         error("snapshot: invalid coroutine checkpoint state")
@@ -1756,11 +1698,11 @@ export function restoreCheckpoint(ctx: voidptr, restored: uint64, value: uint64)
             collector.scopeClose(h, mark)
             error("snapshot: cannot reserve the coroutine continuation")
         end
-        local restoredState = intrinsics.offset(t, intrinsics.fieldOffset<Thread>("state"))
+        local restoredState = native.offset(t, native.fieldOffset<Thread>("state"))
         local problem = datasnapshot.restore(
             h,
             restoredState,
-            intrinsics.load64(restoredState, intrinsics.fieldOffset<frames.State>("active")),
+            native.load64(restoredState, native.fieldOffset<frames.State>("active")),
             depth,
             image,
             c
@@ -1773,18 +1715,18 @@ export function restoreCheckpoint(ctx: voidptr, restored: uint64, value: uint64)
             collector.scopeClose(h, mark)
             datasnapshot.refuse(problem)
         end
-        intrinsics.store64(t, intrinsics.fieldOffset<Thread>("body"), body)
-        intrinsics.store64(t, intrinsics.fieldOffset<Thread>("status"), savedStatus)
-        intrinsics.store64(t, intrinsics.fieldOffset<Thread>("flags"), flags)
-        intrinsics.store64(t, intrinsics.fieldOffset<Thread>("yieldslot"), yielding)
+        native.store64(t, native.fieldOffset<Thread>("body"), body)
+        native.store64(t, native.fieldOffset<Thread>("status"), savedStatus)
+        native.store64(t, native.fieldOffset<Thread>("flags"), flags)
+        native.store64(t, native.fieldOffset<Thread>("yieldslot"), yielding)
         if root then
-            intrinsics.store64(t, intrinsics.fieldOffset<Thread>("inner"), inner)
+            native.store64(t, native.fieldOffset<Thread>("inner"), inner)
         elseif child then
-            intrinsics.store64(t, intrinsics.fieldOffset<Thread>("resumer"), resumer)
+            native.store64(t, native.fieldOffset<Thread>("resumer"), resumer)
         end
-        intrinsics.store64(t, intrinsics.fieldOffset<Thread>("transfer"), transfer)
-        intrinsics.store64(t, intrinsics.fieldOffset<Thread>("data"), data)
-        collector.rescan(h, intrinsics.pointer(restored & values.PAYLOAD) as heap.Header*)
+        native.store64(t, native.fieldOffset<Thread>("transfer"), transfer)
+        native.store64(t, native.fieldOffset<Thread>("data"), data)
+        collector.rescan(h, native.pointer(restored & values.PAYLOAD) as heap.Header*)
         collector.scopeClose(h, mark)
 
         return values.NIL
@@ -1796,21 +1738,21 @@ end
 -- that fails leaves no module half loaded.
 export function publishModules(ctx: voidptr, value: uint64): uint64
     local pack = value & values.PAYLOAD
-    local c = intrinsics.loadPointer(ctx, context.CATALOG)
+    local c = native.loadPointer(ctx, context.CATALOG)
     local depth = wordAt(pack, SAVED_DEPTH)
     local index: uint64 = 2ULL
     while index <= depth do
         local image = tableAt(pack, SAVED_RESUMER + index)
         if wordAt(image, SAVED_RESULT_KIND) == frames.MODULE_DESTINATION then
-            local id = guestloader.restoredId(c, wordAt(image, SAVED_ID))
-            local info = intrinsics.pointer(checkpointInfo(c, id))
-            local registers = intrinsics.load64(
+            local id = loader.restoredId(c, wordAt(image, SAVED_ID))
+            local info = native.pointer(checkpointInfo(c, id))
+            local registers = native.load64(
                 info,
-                intrinsics.fieldOffset<frames.FunctionInfo>("integerCount")
-            ) + intrinsics.load64(
+                native.fieldOffset<frames.FunctionInfo>("integerCount")
+            ) + native.load64(
                 info,
-                intrinsics.fieldOffset<frames.FunctionInfo>("floatCount")
-            ) + 2ULL * intrinsics.load64(info, intrinsics.fieldOffset<frames.FunctionInfo>("vectorCount"))
+                native.fieldOffset<frames.FunctionInfo>("floatCount")
+            ) + 2ULL * native.load64(info, native.fieldOffset<frames.FunctionInfo>("vectorCount"))
             local published = valueAt(image, SAVED_VALUE_COUNT + 1ULL + wordAt(image, SAVED_VALUE_COUNT) + registers)
             if published ~= values.NIL then
                 modules.store(ctx, id, published)
@@ -1829,29 +1771,29 @@ export function activateCheckpoint(value: uint64): uint64
     if body == 0ULL then
         error("snapshot: invalid checkpoint coroutine")
     end
-    local t = intrinsics.pointer(body)
-    local checkpointStatus = intrinsics.load64(t, intrinsics.fieldOffset<Thread>("status"))
-    local flags = intrinsics.load64(t, intrinsics.fieldOffset<Thread>("flags"))
+    local t = native.pointer(body)
+    local checkpointStatus = native.load64(t, native.fieldOffset<Thread>("status"))
+    local flags = native.load64(t, native.fieldOffset<Thread>("flags"))
     if not chainRoot(checkpointStatus, flags) and not chainChild(checkpointStatus, flags) then
         return values.NIL
     end
     local root = checkpointRoot(value)
-    local inner = intrinsics.load64(intrinsics.pointer(bodyof(root)), intrinsics.fieldOffset<Thread>("inner"))
+    local inner = native.load64(native.pointer(bodyof(root)), native.fieldOffset<Thread>("inner"))
     if checkpointRoot(inner) ~= root then
         error("snapshot: the paused chain has a different root")
     end
     if checkpointStatus == PARKED and value == root then
         -- The innermost thread waits on the scheduler's park, whose answer
         -- lands in the slot it records.
-        local innerBody = intrinsics.pointer(bodyof(inner))
-        local state = intrinsics.offset(innerBody, intrinsics.fieldOffset<Thread>("state"))
-        local frame = intrinsics.pointer(intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("active")))
-        if intrinsics.address(frame) == 0ULL
+        local innerBody = native.pointer(bodyof(inner))
+        local state = native.offset(innerBody, native.fieldOffset<Thread>("state"))
+        local frame = native.pointer(native.load64(state, native.fieldOffset<frames.State>("active")))
+        if native.address(frame) == 0ULL
             or not libraryAt(
-                intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("code")),
-                intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("resumePC")),
-                intrinsics.load64(innerBody, intrinsics.fieldOffset<Thread>("yieldslot")),
-                intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("instructionCount")),
+                native.load64(frame, native.fieldOffset<frames.Frame>("code")),
+                native.load64(frame, native.fieldOffset<frames.Frame>("resumePC")),
+                native.load64(innerBody, native.fieldOffset<Thread>("yieldslot")),
+                native.load64(frame, native.fieldOffset<frames.Frame>("instructionCount")),
                 librarycalls.TASKS
             )
         then
@@ -1866,14 +1808,14 @@ export function activateCheckpoint(value: uint64): uint64
         if at ~= value then
             error("snapshot: the paused chain has an unlinked coroutine")
         end
-        local parent = intrinsics.pointer(bodyof(checkpointParent(value)))
-        local state = intrinsics.offset(parent, intrinsics.fieldOffset<Thread>("state"))
-        local frame = intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("active"))
-        intrinsics.store64(t, intrinsics.fieldOffset<Thread>("mode"), childMode(flags))
-        intrinsics.store64(t, intrinsics.fieldOffset<Thread>("resumerstate"), intrinsics.address(state))
-        intrinsics.store64(t, intrinsics.fieldOffset<Thread>("resumerframe"), frame)
-        intrinsics.store64(t, intrinsics.fieldOffset<Thread>("resumerslot"), resumeSlot(parent, childCall(flags)))
-        intrinsics.store64(t, intrinsics.fieldOffset<Thread>("resumerwanted"), 1ULL)
+        local parent = native.pointer(bodyof(checkpointParent(value)))
+        local state = native.offset(parent, native.fieldOffset<Thread>("state"))
+        local frame = native.load64(state, native.fieldOffset<frames.State>("active"))
+        native.store64(t, native.fieldOffset<Thread>("mode"), childMode(flags))
+        native.store64(t, native.fieldOffset<Thread>("resumerstate"), native.address(state))
+        native.store64(t, native.fieldOffset<Thread>("resumerframe"), frame)
+        native.store64(t, native.fieldOffset<Thread>("resumerslot"), resumeSlot(parent, childCall(flags)))
+        native.store64(t, native.fieldOffset<Thread>("resumerwanted"), 1ULL)
     end
 
     return values.NIL
@@ -1884,7 +1826,7 @@ local function outward(inner: uint64, steps: uint64): uint64
     local at = inner
     local k: uint64 = 0ULL
     while k < steps do
-        at = intrinsics.load64(intrinsics.pointer(bodyof(at)), intrinsics.fieldOffset<Thread>("resumer"))
+        at = native.load64(native.pointer(bodyof(at)), native.fieldOffset<Thread>("resumer"))
         k = k + 1ULL
     end
 
@@ -1904,8 +1846,8 @@ local function rewind(
     value: uint64,
     fromQuantum: boolean
 ): uint64
-    local inner = intrinsics.load64(t, intrinsics.fieldOffset<Thread>("inner"))
-    intrinsics.store64(t, intrinsics.fieldOffset<Thread>("inner"), 0ULL)
+    local inner = native.load64(t, native.fieldOffset<Thread>("inner"))
+    native.store64(t, native.fieldOffset<Thread>("inner"), 0ULL)
     if bodyof(inner) == 0ULL then
         return BROKEN
     end
@@ -1913,7 +1855,7 @@ local function rewind(
     local depth: uint64 = 0ULL
     local at = inner
     while at ~= task do
-        at = intrinsics.load64(intrinsics.pointer(bodyof(at)), intrinsics.fieldOffset<Thread>("resumer"))
+        at = native.load64(native.pointer(bodyof(at)), native.fieldOffset<Thread>("resumer"))
         if bodyof(at) == 0ULL then
             return BROKEN
         end
@@ -1921,36 +1863,29 @@ local function rewind(
     end
     switchin(ctx, frame, pc, task, t)
     @unsafe do
-        local h = intrinsics.pointer(heapof(ctx)) as heap.Heap*
+        local h = native.pointer(heapof(ctx)) as heap.Heap*
         -- Outermost first, as their frame ranges nest.
         while depth > 0ULL do
             depth = depth - 1ULL
             local thread = outward(inner, depth)
-            local body = intrinsics.pointer(bodyof(thread))
-            local outer = intrinsics.load64(body, intrinsics.fieldOffset<Thread>("resumer"))
-            intrinsics.store64(intrinsics.pointer(bodyof(outer)), intrinsics.fieldOffset<Thread>("status"), NORMAL)
-            intrinsics.store64(body, intrinsics.fieldOffset<Thread>("status"), RUNNING)
-            intrinsics.store64(services(ctx), intrinsics.fieldOffset<guestscope.Services>("running"), thread)
+            local body = native.pointer(bodyof(thread))
+            local outer = native.load64(body, native.fieldOffset<Thread>("resumer"))
+            native.store64(native.pointer(bodyof(outer)), native.fieldOffset<Thread>("status"), NORMAL)
+            native.store64(body, native.fieldOffset<Thread>("status"), RUNNING)
+            native.store64(services(ctx), native.fieldOffset<guestscope.Services>("running"), thread)
             rooted(h, body)
-            intrinsics.store64(
-                ctx,
-                context.STATE,
-                intrinsics.address(intrinsics.offset(body, intrinsics.fieldOffset<Thread>("state")))
-            )
+            native.store64(ctx, context.STATE, native.address(native.offset(body, native.fieldOffset<Thread>("state"))))
         end
     end
     if not fromQuantum then
         -- An explicit park answers the driver's value.
-        local body = intrinsics.pointer(bodyof(inner))
-        local parked = intrinsics.pointer(
-            intrinsics.load64(
-                body,
-                intrinsics.fieldOffset<Thread>("state") + intrinsics.fieldOffset<frames.State>("active")
-            )
+        local body = native.pointer(bodyof(inner))
+        local parked = native.pointer(
+            native.load64(body, native.fieldOffset<Thread>("state") + native.fieldOffset<frames.State>("active"))
         )
-        intrinsics.store64(
-            intrinsics.pointer(intrinsics.load64(parked, intrinsics.fieldOffset<frames.Frame>("values"))),
-            intrinsics.index(intrinsics.load64(body, intrinsics.fieldOffset<Thread>("yieldslot")) * 8ULL),
+        native.store64(
+            native.pointer(native.load64(parked, native.fieldOffset<frames.Frame>("values"))),
+            native.index(native.load64(body, native.fieldOffset<Thread>("yieldslot")) * 8ULL),
             value
         )
     end
@@ -1963,11 +1898,11 @@ end
 export function currenttask(ctx: voidptr): uint64
     local at = running(ctx)
     while bodyof(at) ~= 0ULL do
-        local body = intrinsics.pointer(bodyof(at))
-        if intrinsics.load64(body, intrinsics.fieldOffset<Thread>("flags")) & FLAG_TASK ~= 0ULL then
+        local body = native.pointer(bodyof(at))
+        if native.load64(body, native.fieldOffset<Thread>("flags")) & FLAG_TASK ~= 0ULL then
             return at
         end
-        at = intrinsics.load64(body, intrinsics.fieldOffset<Thread>("resumer"))
+        at = native.load64(body, native.fieldOffset<Thread>("resumer"))
     end
 
     return 0ULL
@@ -1977,22 +1912,22 @@ end
 -- Their resumer links are kept so rewind can register their stacks again.
 local function parkChain(ctx: voidptr, outer: uint64, inner: uint64, parkedState: uint64): uint64
     @unsafe do
-        local h = intrinsics.pointer(heapof(ctx)) as heap.Heap*
+        local h = native.pointer(heapof(ctx)) as heap.Heap*
         local at = inner
         while at ~= outer do
-            local body = intrinsics.pointer(bodyof(at))
-            stacks.trim(intrinsics.offset(body, intrinsics.fieldOffset<Thread>("state")))
+            local body = native.pointer(bodyof(at))
+            stacks.trim(native.offset(body, native.fieldOffset<Thread>("state")))
             stacks.unroot(h)
-            collector.rescan(h, intrinsics.pointer(at & values.PAYLOAD) as heap.Header*)
-            local childState = intrinsics.chooseWord(parkedState == QUANTUM_PAUSED, QUANTUM_CHILD, PARKED)
-            intrinsics.store64(body, intrinsics.fieldOffset<Thread>("status"), childState)
-            at = intrinsics.load64(body, intrinsics.fieldOffset<Thread>("resumer"))
+            collector.rescan(h, native.pointer(at & values.PAYLOAD) as heap.Header*)
+            local childState = native.chooseWord(parkedState == QUANTUM_PAUSED, QUANTUM_CHILD, PARKED)
+            native.store64(body, native.fieldOffset<Thread>("status"), childState)
+            at = native.load64(body, native.fieldOffset<Thread>("resumer"))
         end
     end
     local outerBody = bodyof(outer)
-    local t = intrinsics.pointer(outerBody)
-    intrinsics.store64(t, intrinsics.fieldOffset<Thread>("inner"), inner)
-    stacks.trim(intrinsics.offset(t, intrinsics.fieldOffset<Thread>("state")))
+    local t = native.pointer(outerBody)
+    native.store64(t, native.fieldOffset<Thread>("inner"), inner)
+    stacks.trim(native.offset(t, native.fieldOffset<Thread>("state")))
     switchout(ctx, outer, t, parkedState)
 
     return outerBody
@@ -2011,20 +1946,16 @@ export function park(ctx: voidptr, frame: voidptr, pc: voidptr, slot: uint64): u
         return REFUSED
     end
     if guestreplay.crossing(ctx) then
-        guestscope.raise(ctx, guesttexts.textvalue(ctx, librarytexts.TEXT_YIELD_ACROSS), 0ULL)
+        guestscope.raise(ctx, texts.textvalue(ctx, librarytexts.TEXT_YIELD_ACROSS), 0ULL)
         return RAISED
     end
     local inner = running(ctx)
-    local innerbody = intrinsics.pointer(bodyof(inner))
-    intrinsics.store64(innerbody, intrinsics.fieldOffset<Thread>("yieldslot"), slot)
-    local code = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("code"))
-    intrinsics.store64(
-        frame,
-        intrinsics.fieldOffset<frames.Frame>("resumePC"),
-        (intrinsics.address(pc) - code) // 16ULL + 1ULL
-    )
+    local innerbody = native.pointer(bodyof(inner))
+    native.store64(innerbody, native.fieldOffset<Thread>("yieldslot"), slot)
+    local code = native.load64(frame, native.fieldOffset<frames.Frame>("code"))
+    native.store64(frame, native.fieldOffset<frames.Frame>("resumePC"), (native.address(pc) - code) // 16ULL + 1ULL)
     local parked = parkChain(ctx, task, inner, PARKED)
-    deliver(intrinsics.pointer(parked), packed(ctx, 1ULL, values.TAG_INTEGER | DRIVE_PARKED, 0ULL, 0ULL))
+    deliver(native.pointer(parked), packed(ctx, 1ULL, values.TAG_INTEGER | DRIVE_PARKED, 0ULL, 0ULL))
 
     return SWITCHED
 end
@@ -2033,27 +1964,27 @@ end
 -- deadline and rewinds the chain when its clock reaches it.
 export function waitUntil(ctx: voidptr, frame: voidptr, pc: voidptr, slot: uint64, deadline: uint64): uint64
     local scope = services(ctx)
-    local root = intrinsics.load64(scope, intrinsics.fieldOffset<guestscope.Services>("quantumOwner"))
+    local root = native.load64(scope, native.fieldOffset<guestscope.Services>("quantumOwner"))
     if root == 0ULL then
         return REFUSED
     end
     if guestreplay.crossing(ctx)
-        or intrinsics.load64(scope, intrinsics.fieldOffset<guestscope.Services>("boundedError")) ~= 0ULL
+        or native.load64(scope, native.fieldOffset<guestscope.Services>("boundedError")) ~= 0ULL
     then
-        guestscope.raise(ctx, guesttexts.textvalue(ctx, librarytexts.TEXT_YIELD_ACROSS), 0ULL)
+        guestscope.raise(ctx, texts.textvalue(ctx, librarytexts.TEXT_YIELD_ACROSS), 0ULL)
         return RAISED
     end
     local inner = running(ctx)
-    local code = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("code"))
+    local code = native.load64(frame, native.fieldOffset<frames.Frame>("code"))
     -- The admitted LibCall supplies the destination, as it does for a resumer.
     place(frame, MODE_PACK, slot, 0ULL, values.NIL, 0ULL)
-    intrinsics.store64(
+    native.store64(
         frame,
-        intrinsics.fieldOffset<frames.Frame>("resumePC"),
-        (intrinsics.address(pc) - code) // INSTRUCTION + 1ULL
+        native.fieldOffset<frames.Frame>("resumePC"),
+        (native.address(pc) - code) // INSTRUCTION + 1ULL
     )
     local parked = parkChain(ctx, root, inner, QUANTUM_PAUSED)
-    deliver(intrinsics.pointer(parked), packed(ctx, 2ULL, values.TAG_INTEGER | DRIVE_TIMER, deadline, 0ULL))
+    deliver(native.pointer(parked), packed(ctx, 2ULL, values.TAG_INTEGER | DRIVE_TIMER, deadline, 0ULL))
 
     return SWITCHED
 end
@@ -2079,14 +2010,14 @@ export function resume(
     local truth = (where >> 62ULL) & 1ULL
     local t = bodyof(value)
     if t == 0ULL then
-        guesttexts.argumentError(ctx, 1ULL, librarytexts.TEXT_COROUTINE, 0ULL, value)
+        texts.argumentError(ctx, 1ULL, librarytexts.TEXT_COROUTINE, 0ULL, value)
     end
-    local body = intrinsics.pointer(t)
-    local state = intrinsics.load64(body, intrinsics.fieldOffset<Thread>("status"))
-    local flags = intrinsics.load64(body, intrinsics.fieldOffset<Thread>("flags"))
+    local body = native.pointer(t)
+    local state = native.load64(body, native.fieldOffset<Thread>("status"))
+    local flags = native.load64(body, native.fieldOffset<Thread>("flags"))
     -- A task runs only when its scheduler runs it (Decision 18).
     if flags & FLAG_TASK ~= 0ULL and mode ~= MODE_DRIVE and state ~= DEAD then
-        guestscope.raise(ctx, guesttexts.textvalue(ctx, librarytexts.TEXT_RESUME_TASK), 1ULL)
+        guestscope.raise(ctx, texts.textvalue(ctx, librarytexts.TEXT_RESUME_TASK), 1ULL)
         return RAISED
     end
     if state ~= FRESH
@@ -2098,7 +2029,7 @@ export function resume(
         if state == DEAD then
             text = librarytexts.TEXT_RESUME_DEAD
         end
-        local reason = guesttexts.textvalue(ctx, text)
+        local reason = texts.textvalue(ctx, text)
         if mode ~= MODE_CALL then
             local result = failure(ctx, reason)
             if mode == MODE_STEP then
@@ -2111,11 +2042,11 @@ export function resume(
         guestscope.raise(ctx, reason, 1ULL)
         return RAISED
     end
-    intrinsics.store64(body, intrinsics.fieldOffset<Thread>("mode"), mode)
-    intrinsics.store64(body, intrinsics.fieldOffset<Thread>("resumerslot"), slot)
-    intrinsics.store64(body, intrinsics.fieldOffset<Thread>("resumerwanted"), wanted)
-    intrinsics.store64(body, intrinsics.fieldOffset<Thread>("resumertruth"), truth)
-    intrinsics.store64(body, intrinsics.fieldOffset<Thread>("resumerlibrary"), 0ULL)
+    native.store64(body, native.fieldOffset<Thread>("mode"), mode)
+    native.store64(body, native.fieldOffset<Thread>("resumerslot"), slot)
+    native.store64(body, native.fieldOffset<Thread>("resumerwanted"), wanted)
+    native.store64(body, native.fieldOffset<Thread>("resumertruth"), truth)
+    native.store64(body, native.fieldOffset<Thread>("resumerlibrary"), 0ULL)
     if state == PARKED or state == QUANTUM_PAUSED then
         return rewind(ctx, frame, pc, value, body, args, state == QUANTUM_PAUSED)
     end
@@ -2124,14 +2055,14 @@ export function resume(
         -- with nothing yet to take them, are dropped.
         local startargs = args
         if flags & FLAG_BOUND ~= 0ULL then
-            startargs = intrinsics.load64(body, intrinsics.fieldOffset<Thread>("transfer"))
-            intrinsics.store64(body, intrinsics.fieldOffset<Thread>("transfer"), values.NIL)
-            intrinsics.store64(body, intrinsics.fieldOffset<Thread>("flags"), flags & ~FLAG_BOUND)
+            startargs = native.load64(body, native.fieldOffset<Thread>("transfer"))
+            native.store64(body, native.fieldOffset<Thread>("transfer"), values.NIL)
+            native.store64(body, native.fieldOffset<Thread>("flags"), flags & ~FLAG_BOUND)
             -- The frames root the arguments once the body has them; until
             -- then the frame waiting on the thread does.
-            intrinsics.store64(
-                intrinsics.pointer(intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("values"))),
-                intrinsics.index(slot * 8ULL),
+            native.store64(
+                native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("values"))),
+                native.index(slot * 8ULL),
                 startargs
             )
         end
@@ -2148,18 +2079,11 @@ export function resume(
         if mode == MODE_DRIVE then
             args = packed(ctx, 0ULL, 0ULL, 0ULL, 0ULL)
         end
-        local yielding = intrinsics.pointer(
-            intrinsics.load64(
-                body,
-                intrinsics.fieldOffset<Thread>("state") + intrinsics.fieldOffset<frames.State>("active")
-            )
+        local yielding = native.pointer(
+            native.load64(body, native.fieldOffset<Thread>("state") + native.fieldOffset<frames.State>("active"))
         )
-        local window = intrinsics.pointer(intrinsics.load64(yielding, intrinsics.fieldOffset<frames.Frame>("values")))
-        intrinsics.store64(
-            window,
-            intrinsics.index(intrinsics.load64(body, intrinsics.fieldOffset<Thread>("yieldslot")) * 8ULL),
-            args
-        )
+        local window = native.pointer(native.load64(yielding, native.fieldOffset<frames.Frame>("values")))
+        native.store64(window, native.index(native.load64(body, native.fieldOffset<Thread>("yieldslot")) * 8ULL), args)
     end
     switchin(ctx, frame, pc, value, body)
 
@@ -2170,19 +2094,19 @@ end
 -- counter when no enclosing host, worker or protected-chunk limit owns it.
 export function step(ctx: voidptr, frame: voidptr, pc: voidptr, value: uint64, limit: uint64, slot: uint64): uint64
     local scope = services(ctx)
-    if not coreintegers.isInteger(limit) or intrinsics.index(coreintegers.bitsOf(limit)) <= 0 then
+    if not ints.isInteger(limit) or native.index(ints.bitsOf(limit)) <= 0 then
         error("snapshot: a step needs a positive instruction count")
     end
-    if intrinsics.load64(ctx, context.REMAINING) ~= context.UNLIMITED
-        or intrinsics.load64(scope, intrinsics.fieldOffset<guestscope.Services>("quantumOwner")) ~= 0ULL
-        or intrinsics.load64(scope, intrinsics.fieldOffset<guestscope.Services>("boundedError")) ~= 0ULL
+    if native.load64(ctx, context.REMAINING) ~= context.UNLIMITED
+        or native.load64(scope, native.fieldOffset<guestscope.Services>("quantumOwner")) ~= 0ULL
+        or native.load64(scope, native.fieldOffset<guestscope.Services>("boundedError")) ~= 0ULL
     then
         error("snapshot: cannot step inside an active instruction limit")
     end
     local answer = resume(ctx, frame, pc, value, packed(ctx, 0ULL, 0ULL, 0ULL, 0ULL), MODE_STEP, slot | (1ULL << 32ULL))
     if answer == SWITCHED then
-        intrinsics.store64(scope, intrinsics.fieldOffset<guestscope.Services>("quantumOwner"), value)
-        intrinsics.store64(ctx, context.REMAINING, coreintegers.bitsOf(limit))
+        native.store64(scope, native.fieldOffset<guestscope.Services>("quantumOwner"), value)
+        native.store64(ctx, context.REMAINING, ints.bitsOf(limit))
     end
 
     return answer
@@ -2195,7 +2119,7 @@ end
 export function yield(ctx: voidptr, frame: voidptr, pc: voidptr, slot: uint64, args: uint64): uint64
     local thread = running(ctx)
     if thread == 0ULL then
-        guestscope.raise(ctx, guesttexts.textvalue(ctx, librarytexts.TEXT_YIELD_OUTSIDE), 0ULL)
+        guestscope.raise(ctx, texts.textvalue(ctx, librarytexts.TEXT_YIELD_OUTSIDE), 0ULL)
         return 0ULL
     end
     -- A metamethod a library call waits on cannot yield, as one a C
@@ -2203,23 +2127,19 @@ export function yield(ctx: voidptr, frame: voidptr, pc: voidptr, slot: uint64, a
     local scope = services(ctx)
     if guestreplay.crossing(ctx)
         or (
-            intrinsics.load64(scope, intrinsics.fieldOffset<guestscope.Services>("quantumOwner")) == thread
-            and intrinsics.load64(scope, intrinsics.fieldOffset<guestscope.Services>("boundedError")) ~= 0ULL
+            native.load64(scope, native.fieldOffset<guestscope.Services>("quantumOwner")) == thread
+            and native.load64(scope, native.fieldOffset<guestscope.Services>("boundedError")) ~= 0ULL
         )
     then
-        guestscope.raise(ctx, guesttexts.textvalue(ctx, librarytexts.TEXT_YIELD_ACROSS), 0ULL)
+        guestscope.raise(ctx, texts.textvalue(ctx, librarytexts.TEXT_YIELD_ACROSS), 0ULL)
         return 0ULL
     end
-    local t = intrinsics.pointer(bodyof(thread))
-    intrinsics.store64(t, intrinsics.fieldOffset<Thread>("yieldslot"), slot)
-    local code = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("code"))
-    intrinsics.store64(
-        frame,
-        intrinsics.fieldOffset<frames.Frame>("resumePC"),
-        (intrinsics.address(pc) - code) // 16ULL + 1ULL
-    )
+    local t = native.pointer(bodyof(thread))
+    native.store64(t, native.fieldOffset<Thread>("yieldslot"), slot)
+    local code = native.load64(frame, native.fieldOffset<frames.Frame>("code"))
+    native.store64(frame, native.fieldOffset<frames.Frame>("resumePC"), (native.address(pc) - code) // 16ULL + 1ULL)
     local result = args
-    local mode = intrinsics.load64(t, intrinsics.fieldOffset<Thread>("mode"))
+    local mode = native.load64(t, native.fieldOffset<Thread>("mode"))
     if mode == MODE_DRIVE or mode == MODE_STEP then
         -- Return an explicit yield to the driver.
         result = packed(ctx, 1ULL, values.TAG_INTEGER | DRIVE_YIELDED, 0ULL, args & values.PAYLOAD)
@@ -2227,7 +2147,7 @@ export function yield(ctx: voidptr, frame: voidptr, pc: voidptr, slot: uint64, a
         result = packed(ctx, 1ULL, values.TRUE, 0ULL, args & values.PAYLOAD)
     end
     -- A suspended thread keeps no more of its stack than its frames need.
-    stacks.trim(intrinsics.offset(t, intrinsics.fieldOffset<Thread>("state")))
+    stacks.trim(native.offset(t, native.fieldOffset<Thread>("state")))
     switchout(ctx, thread, t, SUSPENDED)
     handover(ctx, t, result)
 
@@ -2244,8 +2164,8 @@ end
 -- Retires a finished thread's frames and gives its pages back.
 local function retire(ctx: voidptr, thread: uint64, t: voidptr): uint64
     if frames.endthread(
-        intrinsics.offset(t, intrinsics.fieldOffset<Thread>("state")),
-        intrinsics.offset(t, intrinsics.fieldOffset<Thread>("mark"))
+        native.offset(t, native.fieldOffset<Thread>("state")),
+        native.offset(t, native.fieldOffset<Thread>("mark"))
     ) ~= 1ULL then
         return 0ULL
     end
@@ -2260,20 +2180,20 @@ end
 -- thread is dead and its resumer runs. Answers 1, or 0 when the frames are
 -- not as expected.
 export function finish(ctx: voidptr, frame: voidptr, results: uint64): uint64
-    local thread = values.TAG_OBJ | intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("resultOwner"))
+    local thread = values.TAG_OBJ | native.load64(frame, native.fieldOffset<frames.Frame>("resultOwner"))
     if bodyof(thread) == 0ULL or thread ~= running(ctx) then
         return 0ULL
     end
-    local t = intrinsics.pointer(bodyof(thread))
+    local t = native.pointer(bodyof(thread))
     local result = results
-    local mode = intrinsics.load64(t, intrinsics.fieldOffset<Thread>("mode"))
+    local mode = native.load64(t, native.fieldOffset<Thread>("mode"))
     if mode ~= MODE_CALL then
         local lead = values.TRUE
         if mode == MODE_DRIVE or mode == MODE_STEP then
             lead = values.TAG_INTEGER | DRIVE_RETURNED
         end
         @unsafe do
-            local h = intrinsics.pointer(heapof(ctx)) as heap.Heap*
+            local h = native.pointer(heapof(ctx)) as heap.Heap*
             local mark = collector.scopeOpen(h)
             collector.scopePush(h, results)
             result = packed(ctx, 1ULL, lead, 0ULL, results & values.PAYLOAD)
@@ -2294,10 +2214,10 @@ end
 -- wrapped thread's call); or 0 when the frames are not as expected.
 export function fail(ctx: voidptr, value: uint64): uint64
     local thread = running(ctx)
-    local t = intrinsics.pointer(bodyof(thread))
-    local mode = intrinsics.load64(t, intrinsics.fieldOffset<Thread>("mode"))
+    local t = native.pointer(bodyof(thread))
+    local mode = native.load64(t, native.fieldOffset<Thread>("mode"))
     local result: uint64 = 0ULL
-    intrinsics.store64(services(ctx), intrinsics.fieldOffset<guestscope.Services>("closing"), 0ULL)
+    native.store64(services(ctx), native.fieldOffset<guestscope.Services>("closing"), 0ULL)
     if value == thread then
         -- Closed: the thread itself was the error that unwound it. Its
         -- closer, or its resumer when it closed itself, gets true and no
@@ -2315,7 +2235,7 @@ export function fail(ctx: voidptr, value: uint64): uint64
         result = driveFailure(ctx, value)
     else
         -- A later close answers the error that ended it.
-        intrinsics.store64(t, intrinsics.fieldOffset<Thread>("transfer"), value)
+        native.store64(t, native.fieldOffset<Thread>("transfer"), value)
         if mode ~= MODE_CALL then
             result = failure(ctx, value)
         end
@@ -2327,10 +2247,10 @@ export function fail(ctx: voidptr, value: uint64): uint64
         return 1ULL
     end
     handover(ctx, t, result)
-    local frame = intrinsics.pointer(intrinsics.load64(t, intrinsics.fieldOffset<Thread>("resumerframe")))
-    local code = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("code"))
+    local frame = native.pointer(native.load64(t, native.fieldOffset<Thread>("resumerframe")))
+    local code = native.load64(frame, native.fieldOffset<frames.Frame>("code"))
 
-    return code + intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("resumePC")) * 16ULL
+    return code + native.load64(frame, native.fieldOffset<frames.Frame>("resumePC")) * 16ULL
 end
 
 -- Whether a thread runs (not the main one).
@@ -2346,34 +2266,30 @@ end
 -- metamethod replay still own their active services until they return.
 local function pause(ctx: voidptr): uint64
     local scope = services(ctx)
-    local root = intrinsics.load64(scope, intrinsics.fieldOffset<guestscope.Services>("quantumOwner"))
-    local pc = intrinsics.load64(scope, intrinsics.fieldOffset<guestscope.Services>("quantumPC"))
+    local root = native.load64(scope, native.fieldOffset<guestscope.Services>("quantumOwner"))
+    local pc = native.load64(scope, native.fieldOffset<guestscope.Services>("quantumPC"))
     local inner = running(ctx)
-    intrinsics.store64(ctx, context.STATUS, 0ULL)
+    native.store64(ctx, context.STATUS, 0ULL)
     if guestreplay.crossing(ctx)
-        or intrinsics.load64(scope, intrinsics.fieldOffset<guestscope.Services>("landed")) ~= 0ULL
-        or intrinsics.load64(scope, intrinsics.fieldOffset<guestscope.Services>("rethrown")) ~= 0ULL
-        or intrinsics.load64(scope, intrinsics.fieldOffset<guestscope.Services>("handled")) ~= 0ULL
-        or intrinsics.load64(scope, intrinsics.fieldOffset<guestscope.Services>("closing")) ~= 0ULL
+        or native.load64(scope, native.fieldOffset<guestscope.Services>("landed")) ~= 0ULL
+        or native.load64(scope, native.fieldOffset<guestscope.Services>("rethrown")) ~= 0ULL
+        or native.load64(scope, native.fieldOffset<guestscope.Services>("handled")) ~= 0ULL
+        or native.load64(scope, native.fieldOffset<guestscope.Services>("closing")) ~= 0ULL
     then
-        intrinsics.store64(ctx, context.REMAINING, 1ULL)
+        native.store64(ctx, context.REMAINING, 1ULL)
         return pc
     end
-    local state = intrinsics.loadPointer(ctx, context.STATE)
-    local frame = intrinsics.pointer(frameaccess.active(state))
-    intrinsics.store64(
-        frame,
-        intrinsics.fieldOffset<frames.Frame>("resumePC"),
-        (pc - frameaccess.code(state, frame)) // INSTRUCTION
-    )
-    intrinsics.store64(intrinsics.pointer(bodyof(root)), intrinsics.fieldOffset<Thread>("yieldslot"), 0ULL)
+    local state = native.loadPointer(ctx, context.STATE)
+    local frame = native.pointer(access.active(state))
+    native.store64(frame, native.fieldOffset<frames.Frame>("resumePC"), (pc - access.code(state, frame)) // INSTRUCTION)
+    native.store64(native.pointer(bodyof(root)), native.fieldOffset<Thread>("yieldslot"), 0ULL)
     local stopped = parkChain(ctx, root, inner, QUANTUM_PAUSED)
-    deliver(intrinsics.pointer(stopped), packed(ctx, 1ULL, values.TAG_INTEGER | DRIVE_PAUSED, 0ULL, 0ULL))
-    local driver = intrinsics.loadPointer(ctx, context.STATE)
-    local active = intrinsics.pointer(frameaccess.active(driver))
-    frameaccess.refresh(driver, active, ctx)
+    deliver(native.pointer(stopped), packed(ctx, 1ULL, values.TAG_INTEGER | DRIVE_PAUSED, 0ULL, 0ULL))
+    local driver = native.loadPointer(ctx, context.STATE)
+    local active = native.pointer(access.active(driver))
+    access.refresh(driver, active, ctx)
 
-    return frameaccess.pc(driver, active)
+    return access.pc(driver, active)
 end
 
 -- The entry's recovery: guestscope's, and when nothing in the running
@@ -2381,7 +2297,7 @@ end
 -- resume's false and the error or raised again for a wrapped thread's call.
 -- Answers the pc to continue at, or 0 when the error ends the entry.
 export function recover(ctx: voidptr): uint64
-    if intrinsics.load64(ctx, context.STATUS) == context.QUANTUM_STATUS then
+    if native.load64(ctx, context.STATUS) == context.QUANTUM_STATUS then
         return pause(ctx)
     end
     local at = guestlanding.recoverEntry(ctx)
@@ -2390,24 +2306,21 @@ export function recover(ctx: voidptr): uint64
         guestlanding.recovered(ctx)
         local resumed = fail(ctx, value)
         if resumed == 0ULL then
-            intrinsics.store64(ctx, context.STATUS, 4ULL)
+            native.store64(ctx, context.STATUS, 4ULL)
             return 0ULL
         end
         if resumed ~= 1ULL then
             return resumed
         end
         -- Raised again at the call of the wrapped function.
-        local frame = intrinsics.pointer(
-            intrinsics.load64(
-                intrinsics.loadPointer(ctx, context.STATE),
-                intrinsics.fieldOffset<frames.State>("active")
-            )
+        local frame = native.pointer(
+            native.load64(native.loadPointer(ctx, context.STATE), native.fieldOffset<frames.State>("active"))
         )
         guestlanding.reraise(
             ctx,
             value,
-            intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("functionId")),
-            intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("resumePC")) - 1ULL
+            native.load64(frame, native.fieldOffset<frames.Frame>("functionId")),
+            native.load64(frame, native.fieldOffset<frames.Frame>("resumePC")) - 1ULL
         )
         at = guestlanding.recoverEntry(ctx)
     end
@@ -2423,10 +2336,7 @@ export function call(ctx: voidptr, id: uint64, a: uint64, b: uint64): uint64
     if id == librarycalls.COROUTINE_CREATE then
         -- create(f, ...): the arguments after f come as one pack.
         -- An empty expansion is the same call as create(f).
-        if b == values.NIL
-            or b == 0ULL
-            or coreintegers.bitsOf(coretables.get(b & values.PAYLOAD, values.TAG_INTEGER)) == 0ULL
-        then
+        if b == values.NIL or b == 0ULL or ints.bitsOf(tables.get(b & values.PAYLOAD, values.TAG_INTEGER)) == 0ULL then
             return create(ctx, a, 0ULL, 0ULL)
         end
 
@@ -2453,81 +2363,78 @@ end
 export function close(ctx: voidptr, frame: voidptr, pc: voidptr, value: uint64, slot: uint64): uint64
     local t = bodyof(value)
     if t == 0ULL then
-        guesttexts.argumentError(ctx, 1ULL, librarytexts.TEXT_COROUTINE, 0ULL, value)
+        texts.argumentError(ctx, 1ULL, librarytexts.TEXT_COROUTINE, 0ULL, value)
     end
-    local body = intrinsics.pointer(t)
-    local state = intrinsics.load64(body, intrinsics.fieldOffset<Thread>("status"))
+    local body = native.pointer(t)
+    local state = native.load64(body, native.fieldOffset<Thread>("status"))
     if state == MAIN and running(ctx) == 0ULL then
-        guesttexts.libraryError(ctx, librarytexts.TEXT_CLOSE_MAIN)
+        texts.libraryError(ctx, librarytexts.TEXT_CLOSE_MAIN)
     elseif state == NORMAL or state == MAIN or state == PARKED or state == QUANTUM_CHILD then
-        guesttexts.libraryError(ctx, librarytexts.TEXT_CLOSE_NORMAL)
+        texts.libraryError(ctx, librarytexts.TEXT_CLOSE_NORMAL)
     elseif state == RUNNING then
         local scope = services(ctx)
-        intrinsics.store64(scope, intrinsics.fieldOffset<guestscope.Services>("closing"), 1ULL)
-        intrinsics.store64(scope, intrinsics.fieldOffset<guestscope.Services>("lastError"), value)
+        native.store64(scope, native.fieldOffset<guestscope.Services>("closing"), 1ULL)
+        native.store64(scope, native.fieldOffset<guestscope.Services>("lastError"), value)
         guestscope.raise(ctx, value, 0ULL)
         return UNWIND
     end
-    local window = intrinsics.pointer(intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("values")))
-    local threadstate = intrinsics.offset(body, intrinsics.fieldOffset<Thread>("state"))
-    local active = intrinsics.load64(threadstate, intrinsics.fieldOffset<frames.State>("active"))
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("values")))
+    local threadstate = native.offset(body, native.fieldOffset<Thread>("state"))
+    local active = native.load64(threadstate, native.fieldOffset<frames.State>("active"))
     -- Nothing to unwind unless a frame owns affine values.
     local owners: uint64 = 0ULL
     local at = active
     local suspended = state == SUSPENDED or state == QUANTUM_PAUSED
     while suspended and at ~= 0ULL do
         owners = owners | guestlanding.ownsaffine(ctx, at)
-        at = intrinsics.load64(intrinsics.pointer(at), intrinsics.fieldOffset<frames.Frame>("previous"))
+        at = native.load64(native.pointer(at), native.fieldOffset<frames.Frame>("previous"))
     end
     if state == QUANTUM_PAUSED
-        and (owners ~= 0ULL or intrinsics.load64(body, intrinsics.fieldOffset<Thread>("inner")) ~= value)
+        and (owners ~= 0ULL or native.load64(body, native.fieldOffset<Thread>("inner")) ~= value)
     then
         error("snapshot: resume the stepped coroutine before closing it")
     end
     if not suspended or owners == 0ULL then
         local result: uint64 = 0ULL
-        local ended = intrinsics.load64(body, intrinsics.fieldOffset<Thread>("transfer"))
+        local ended = native.load64(body, native.fieldOffset<Thread>("transfer"))
         if state == DEAD and ended ~= values.NIL then
-            intrinsics.store64(body, intrinsics.fieldOffset<Thread>("transfer"), values.NIL)
+            native.store64(body, native.fieldOffset<Thread>("transfer"), values.NIL)
             result = failure(ctx, ended)
         else
             result = packed(ctx, 1ULL, values.TRUE, 0ULL, 0ULL)
         end
         if suspended then
-            intrinsics.store64(body, intrinsics.fieldOffset<Thread>("inner"), 0ULL)
-            if frames.endthread(
-                threadstate,
-                intrinsics.offset(body, intrinsics.fieldOffset<Thread>("mark"))
-            ) ~= 1ULL then
+            native.store64(body, native.fieldOffset<Thread>("inner"), 0ULL)
+            if frames.endthread(threadstate, native.offset(body, native.fieldOffset<Thread>("mark"))) ~= 1ULL then
                 return BROKEN
             end
             release(ctx, body)
         end
-        intrinsics.store64(body, intrinsics.fieldOffset<Thread>("status"), DEAD)
-        intrinsics.store64(window, intrinsics.index(slot * 8ULL), result)
+        native.store64(body, native.fieldOffset<Thread>("status"), DEAD)
+        native.store64(window, native.index(slot * 8ULL), result)
         return REFUSED
     end
     -- The thread runs again with itself as the error: it lands at each frame
     -- that owns affine values, whose cleanups run, and protected calls let
     -- it pass (`closing`), until it ends the thread.
-    intrinsics.store64(body, intrinsics.fieldOffset<Thread>("mode"), MODE_CLOSE)
-    intrinsics.store64(body, intrinsics.fieldOffset<Thread>("resumerslot"), slot)
-    intrinsics.store64(body, intrinsics.fieldOffset<Thread>("resumerwanted"), 1ULL)
-    intrinsics.store64(body, intrinsics.fieldOffset<Thread>("resumertruth"), 0ULL)
-    local yielding = intrinsics.pointer(active)
-    intrinsics.store64(
-        intrinsics.pointer(intrinsics.load64(yielding, intrinsics.fieldOffset<frames.Frame>("values"))),
-        intrinsics.index(intrinsics.load64(body, intrinsics.fieldOffset<Thread>("yieldslot")) * 8ULL),
+    native.store64(body, native.fieldOffset<Thread>("mode"), MODE_CLOSE)
+    native.store64(body, native.fieldOffset<Thread>("resumerslot"), slot)
+    native.store64(body, native.fieldOffset<Thread>("resumerwanted"), 1ULL)
+    native.store64(body, native.fieldOffset<Thread>("resumertruth"), 0ULL)
+    local yielding = native.pointer(active)
+    native.store64(
+        native.pointer(native.load64(yielding, native.fieldOffset<frames.Frame>("values"))),
+        native.index(native.load64(body, native.fieldOffset<Thread>("yieldslot")) * 8ULL),
         values.NIL
     )
     switchin(ctx, frame, pc, value, body)
     local scope = services(ctx)
-    intrinsics.store64(scope, intrinsics.fieldOffset<guestscope.Services>("closing"), 1ULL)
-    intrinsics.store64(scope, intrinsics.fieldOffset<guestscope.Services>("lastError"), value)
+    native.store64(scope, native.fieldOffset<guestscope.Services>("closing"), 1ULL)
+    native.store64(scope, native.fieldOffset<guestscope.Services>("lastError"), value)
     -- A yield in a function that owns affine values checks for a landed
     -- error after it: there the unwinding starts.
     if guestlanding.ownsaffine(ctx, active) == 1ULL then
-        intrinsics.store64(scope, intrinsics.fieldOffset<guestscope.Services>("landed"), 1ULL)
+        native.store64(scope, native.fieldOffset<guestscope.Services>("landed"), 1ULL)
         return SWITCHED
     end
     guestscope.raise(ctx, value, 0ULL)
@@ -2538,7 +2445,7 @@ end
 -- The running thread `value` was resumed by a library call waiting on it as
 -- its metamethod (`guestops.libraryCall`): what it yields answers the call.
 export function waitinglibrary(value: uint64): nil
-    intrinsics.store64(intrinsics.pointer(bodyof(value)), intrinsics.fieldOffset<Thread>("resumerlibrary"), 1ULL)
+    native.store64(native.pointer(bodyof(value)), native.fieldOffset<Thread>("resumerlibrary"), 1ULL)
 end
 
 -- A call of a wrapped thread's function whose `count` arguments are at
@@ -2554,9 +2461,9 @@ export function callwrapped(
     count: uint64,
     where: uint64
 ): uint64
-    local window = intrinsics.pointer(intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("values")))
-    local args = guestscope.packValues(ctx, intrinsics.offset(window, intrinsics.index(first * 8ULL)), count, 0ULL)
-    intrinsics.store64(window, intrinsics.index(first * 8ULL), args)
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("values")))
+    local args = guestscope.packValues(ctx, native.offset(window, native.index(first * 8ULL)), count, 0ULL)
+    native.store64(window, native.index(first * 8ULL), args)
 
     return resume(ctx, frame, pc, thread, args, MODE_CALL, where)
 end

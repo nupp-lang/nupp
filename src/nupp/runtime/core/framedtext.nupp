@@ -11,25 +11,26 @@ a table.
 Nothing may keep one past its frame. What could, a metamethod it is an operand of, is
 given a heap string of the same bytes (`independent`).
 ]]
-import nupp.runtime.vm.values
-import nupp.runtime.vm.heap
-import nupp.runtime.core.storage
-import nupp.runtime.core.guestscope
-import nupp.runtime.core.typedstorage
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.corestrings
+
+const native = require("nupp.runtime.vm.intrinsics")
+const values = require("nupp.runtime.vm.values")
+const heap = require("nupp.runtime.vm.heap")
+const strings = require("nupp.runtime.core.corestrings")
+const storage = require("nupp.runtime.core.storage")
+const guestscope = require("nupp.runtime.core.guestscope")
+const typedstorage = require("nupp.runtime.core.typedstorage")
 
 --- `a .. b` for two strings, on the running frame's stack until the frame returns or,
 --- with `region` 1, until the region open around it closes. 0 when either isn't a
 --- string, and when the result is too long or the stack has no room for it.
 export function joined(ctx: voidptr, a: uint64, b: uint64, region: uint64): uint64
-    local left = corestrings.header(a)
-    local right = corestrings.header(b)
+    local left = strings.header(a)
+    local right = strings.header(b)
     if left == 0ULL or right == 0ULL then
         return 0ULL
     end
-    local first = corestrings.length(left)
-    local second = corestrings.length(right)
+    local first = strings.length(left)
+    local second = strings.length(right)
     if first > typedstorage.TEXT_LIMIT or second > typedstorage.TEXT_LIMIT - first then
         return 0ULL
     end
@@ -39,9 +40,9 @@ export function joined(ctx: voidptr, a: uint64, b: uint64, region: uint64): uint
     end
     local bytes = typedstorage.textBytes(header)
     @unsafe do
-        local stats = intrinsics.pointer(0ULL) as storage.CopyStats*
-        storage.copy(bytes, corestrings.bytes(left), first, stats)
-        storage.copy(bytes + first, corestrings.bytes(right), second, stats)
+        local stats = native.pointer(0ULL) as storage.CopyStats*
+        storage.copy(bytes, strings.bytes(left), first, stats)
+        storage.copy(bytes + first, strings.bytes(right), second, stats)
     end
     typedstorage.describeText(header, first + second)
 
@@ -59,7 +60,7 @@ export function copied(ctx: voidptr, source: uint64, count: uint64, region: uint
         return 0ULL
     end
     @unsafe do
-        storage.copy(typedstorage.textBytes(header), source, count, intrinsics.pointer(0ULL) as storage.CopyStats*)
+        storage.copy(typedstorage.textBytes(header), source, count, native.pointer(0ULL) as storage.CopyStats*)
     end
     typedstorage.describeText(header, count)
 
@@ -69,17 +70,17 @@ end
 --- `value`, or a heap string of the same bytes for a string on a stack. It may collect,
 --- so `value` has to be in a slot.
 export function independent(ctx: voidptr, value: uint64): uint64
-    local text = corestrings.header(value)
+    local text = strings.header(value)
     if text == 0ULL
-        or intrinsics.word(
-            intrinsics.load8(intrinsics.pointer(text), intrinsics.fieldOffset<heap.Header>("sizeClass"))
+        or native.word(
+            native.load8(native.pointer(text), native.fieldOffset<heap.Header>("sizeClass"))
         ) ~= heap.CLASS_STACKED
     then
         return value
     end
     @unsafe do
-        local h = intrinsics.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
+        local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
 
-        return values.TAG_OBJ | corestrings.make(h, corestrings.bytes(text), corestrings.length(text))
+        return values.TAG_OBJ | strings.make(h, strings.bytes(text), strings.length(text))
     end
 end

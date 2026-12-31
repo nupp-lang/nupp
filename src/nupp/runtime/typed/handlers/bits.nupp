@@ -1,9 +1,10 @@
 -- Bitwise operations on integers: what nupp.runtime.core.guestnumbers.bitcall makes of
 -- two that stay in their typed slots. None of these raises, allocates or calls.
-import nupp.runtime.typed.declare
-import nupp.runtime.vm.slots
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.typed.handlers.fields
+
+const declare = require("nupp.runtime.typed.declare")
+const native = require("nupp.runtime.vm.intrinsics")
+const slots = require("nupp.runtime.vm.slots")
+local {fieldA, fieldB, fieldC, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
 
 --- `a = b & c`.
 export const BAND = declare.family({
@@ -74,10 +75,10 @@ local function shifted(bits: uint64, count: int64): uint64
     if count <= -64 or count >= 64 then
         return 0ULL
     elseif count >= 0 then
-        return bits << intrinsics.word(count)
+        return bits << native.word(count)
     end
 
-    return bits >> intrinsics.word(0 - count)
+    return bits >> native.word(0 - count)
 end
 
 local function shiftedArithmetic(bits: uint64, amount: uint64): uint64
@@ -98,11 +99,11 @@ export function bandI64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local left = slots.readIntegerBits(frame, ints, fields.fieldB(pc))
-    local right = slots.readIntegerBits(frame, ints, fields.fieldC(pc))
-    slots.writeIntegerBits(frame, ints, fields.fieldA(pc), left & right)
+    local left = slots.readIntegerBits(frame, ints, fieldB(pc))
+    local right = slots.readIntegerBits(frame, ints, fieldC(pc))
+    slots.writeIntegerBits(frame, ints, fieldA(pc), left & right)
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function borI64(
@@ -113,11 +114,11 @@ export function borI64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local left = slots.readIntegerBits(frame, ints, fields.fieldB(pc))
-    local right = slots.readIntegerBits(frame, ints, fields.fieldC(pc))
-    slots.writeIntegerBits(frame, ints, fields.fieldA(pc), left | right)
+    local left = slots.readIntegerBits(frame, ints, fieldB(pc))
+    local right = slots.readIntegerBits(frame, ints, fieldC(pc))
+    slots.writeIntegerBits(frame, ints, fieldA(pc), left | right)
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function bxorI64(
@@ -128,11 +129,11 @@ export function bxorI64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local left = slots.readIntegerBits(frame, ints, fields.fieldB(pc))
-    local right = slots.readIntegerBits(frame, ints, fields.fieldC(pc))
-    slots.writeIntegerBits(frame, ints, fields.fieldA(pc), left ~ right)
+    local left = slots.readIntegerBits(frame, ints, fieldB(pc))
+    local right = slots.readIntegerBits(frame, ints, fieldC(pc))
+    slots.writeIntegerBits(frame, ints, fieldA(pc), left ~ right)
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function shlI64(
@@ -143,11 +144,11 @@ export function shlI64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local left = slots.readIntegerBits(frame, ints, fields.fieldB(pc))
-    local right = slots.readIntegerBits(frame, ints, fields.fieldC(pc))
-    slots.writeIntegerBits(frame, ints, fields.fieldA(pc), shifted(left, intrinsics.index(right)))
+    local left = slots.readIntegerBits(frame, ints, fieldB(pc))
+    local right = slots.readIntegerBits(frame, ints, fieldC(pc))
+    slots.writeIntegerBits(frame, ints, fieldA(pc), shifted(left, native.index(right)))
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function shrI64(
@@ -158,11 +159,11 @@ export function shrI64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local left = slots.readIntegerBits(frame, ints, fields.fieldB(pc))
-    local right = slots.readIntegerBits(frame, ints, fields.fieldC(pc))
-    slots.writeIntegerBits(frame, ints, fields.fieldA(pc), shifted(left, 0 - intrinsics.index(right)))
+    local left = slots.readIntegerBits(frame, ints, fieldB(pc))
+    local right = slots.readIntegerBits(frame, ints, fieldC(pc))
+    slots.writeIntegerBits(frame, ints, fieldA(pc), shifted(left, 0 - native.index(right)))
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function sarI64(
@@ -173,11 +174,11 @@ export function sarI64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local left = slots.readIntegerBits(frame, ints, fields.fieldB(pc))
-    local right = slots.readIntegerBits(frame, ints, fields.fieldC(pc))
-    slots.writeIntegerBits(frame, ints, fields.fieldA(pc), shiftedArithmetic(left, right))
+    local left = slots.readIntegerBits(frame, ints, fieldB(pc))
+    local right = slots.readIntegerBits(frame, ints, fieldC(pc))
+    slots.writeIntegerBits(frame, ints, fieldA(pc), shiftedArithmetic(left, right))
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function bnotI64(
@@ -188,8 +189,8 @@ export function bnotI64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local operand = slots.readIntegerBits(frame, ints, fields.fieldB(pc))
-    slots.writeIntegerBits(frame, ints, fields.fieldA(pc), operand ~ 0xffffffffffffffffULL)
+    local operand = slots.readIntegerBits(frame, ints, fieldB(pc))
+    slots.writeIntegerBits(frame, ints, fieldA(pc), operand ~ 0xffffffffffffffffULL)
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end

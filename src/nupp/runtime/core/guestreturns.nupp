@@ -3,37 +3,38 @@ Returning boxed results, one or many, to whatever called a frame: a call, a prot
 one, a coroutine's resumer, a module's first require, or nothing for the root. For the
 handlers of `nupp.runtime.typed.handlers.calls`.
 ]]
-import nupp.runtime.vm.values
-import nupp.runtime.core.context
-import nupp.runtime.core.frames
-import nupp.runtime.core.guesterrors
-import nupp.runtime.core.guestindex
-import nupp.runtime.core.guestmeta
-import nupp.runtime.core.guestreplay
-import nupp.runtime.core.guestscope
-import nupp.runtime.core.modules
-import nupp.runtime.core.threads
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.coreintegers
-import nupp.runtime.core.coretables
-import nupp.runtime.core.guestfinalizers
-import nupp.runtime.core.guestlanding
-import nupp.runtime.core.guestops
-import nupp.runtime.core.guestuncaught
+
+const native = require("nupp.runtime.vm.intrinsics")
+const values = require("nupp.runtime.vm.values")
+const context = require("nupp.runtime.core.context")
+const wide = require("nupp.runtime.core.coreintegers")
+const tables = require("nupp.runtime.core.coretables")
+const frames = require("nupp.runtime.core.frames")
+const guesterrors = require("nupp.runtime.core.guesterrors")
+const finalizers = require("nupp.runtime.core.guestfinalizers")
+const guestindex = require("nupp.runtime.core.guestindex")
+const landing = require("nupp.runtime.core.guestlanding")
+const guestmeta = require("nupp.runtime.core.guestmeta")
+const ops = require("nupp.runtime.core.guestops")
+const guestreplay = require("nupp.runtime.core.guestreplay")
+const guestscope = require("nupp.runtime.core.guestscope")
+const uncaught = require("nupp.runtime.core.guestuncaught")
+const modules = require("nupp.runtime.core.modules")
+const threads = require("nupp.runtime.core.threads")
 
 const WORD: int64 = 8
 
 -- Where value slot `index` of `frame` is.
 local function slotAt(frame: voidptr, index: uint64): voidptr
-    return intrinsics.offset(
-        intrinsics.loadPointer(frame, intrinsics.fieldOffset<frames.Frame>("values")),
-        intrinsics.index(index) * WORD
+    return native.offset(
+        native.loadPointer(frame, native.fieldOffset<frames.Frame>("values")),
+        native.index(index) * WORD
     )
 end
 
 -- Records that the frame just left is broken and answers `FAILED`.
 local function broken(ctx: voidptr): uint64
-    guestops.failure(ctx, guestops.INVALID)
+    ops.failure(ctx, ops.INVALID)
 
     return guestindex.FAILED
 end
@@ -50,13 +51,13 @@ end
 -- What a run of the exit's finalizers, `closed`, means for the root, which ends with
 -- `value` once none is left. FAILED is how the program leaves, with its result kept.
 local function ended(ctx: voidptr, frame: voidptr, closed: uint64, value: uint64): uint64
-    if closed == guestfinalizers.FAILED then
+    if closed == finalizers.FAILED then
         return guestindex.FAILED
-    elseif closed ~= guestfinalizers.NONE then
+    elseif closed ~= finalizers.NONE then
         return guestindex.CALLED
     end
-    if guestops.finish(ctx, frame, value) ~= 1ULL then
-        guestops.failure(ctx, guestops.INVALID)
+    if ops.finish(ctx, frame, value) ~= 1ULL then
+        ops.failure(ctx, ops.INVALID)
     end
 
     return guestindex.FAILED
@@ -66,22 +67,22 @@ end
 --- `spread` less one, or none for zero, to whatever called `frame`: `CALLED` when a
 --- frame goes on, and `FAILED` when none does, the program having ended or failed.
 export function leave(ctx: voidptr, frame: voidptr, pc: voidptr, first: uint64, fixed: uint64, spread: uint64): uint64
-    local root = guestops.root(ctx, frame) == 1ULL
+    local root = ops.root(ctx, frame) == 1ULL
     -- The root run again while the exit runs every marked table's finalizer
     -- (guestfinalizers.close): it ends with the result it first returned.
-    if root and guestfinalizers.closing(ctx) then
-        local closed = guestfinalizers.close(ctx, frame, pc)
+    if root and finalizers.closing(ctx) then
+        local closed = finalizers.close(ctx, frame, pc)
 
-        return ended(ctx, frame, closed, guestfinalizers.kept(ctx))
+        return ended(ctx, frame, closed, finalizers.kept(ctx))
     end
-    local slots = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("valueCount"))
-    local reach = intrinsics.chooseWord(spread == 0ULL, fixed, frames.MAX_RESULTS)
+    local slots = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
+    local reach = native.chooseWord(spread == 0ULL, fixed, frames.MAX_RESULTS)
     if fixed > frames.MAX_RESULTS or first + reach > slots or spread > slots then
-        guestops.fail(ctx, frame, pc, guestops.INVALID)
+        ops.fail(ctx, frame, pc, ops.INVALID)
 
         return guestindex.FAILED
     end
-    local kind = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("resultKind"))
+    local kind = native.load64(frame, native.fieldOffset<frames.Frame>("resultKind"))
     -- A caller taking every result as one pack gets them all, past sixteen, as does a
     -- coroutine's resumer.
     local packs = not root
@@ -95,36 +96,36 @@ export function leave(ctx: voidptr, frame: voidptr, pc: voidptr, first: uint64, 
     local pack: uint64 = 0ULL
     local value = values.NIL
     if fixed > 0ULL then
-        value = intrinsics.load64(source, 0)
+        value = native.load64(source, 0)
     end
     if spread ~= 0ULL then
-        local given = intrinsics.load64(slotAt(frame, spread - 1ULL), 0)
+        local given = native.load64(slotAt(frame, spread - 1ULL), 0)
         pack = guestmeta.tableof(given)
         if pack == 0ULL then
             guesterrors.fault(ctx, guestscope.FAULT_INDEX, given, values.NIL)
-            guestops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+            ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 
             return guestindex.FAILED
         end
-        local extra = coreintegers.bitsOf(coretables.get(pack, values.TAG_INTEGER))
+        local extra = wide.bitsOf(tables.get(pack, values.TAG_INTEGER))
         if fixed == 0ULL and extra > 0ULL then
-            value = coretables.get(pack, values.TAG_INTEGER | 1ULL)
+            value = tables.get(pack, values.TAG_INTEGER | 1ULL)
         end
         local k: uint64 = 0ULL
         while not packs and k < extra and count < frames.MAX_RESULTS do
-            intrinsics.store64(slotAt(frame, first + count), 0, coretables.get(pack, values.TAG_INTEGER | (k + 1ULL)))
+            native.store64(slotAt(frame, first + count), 0, tables.get(pack, values.TAG_INTEGER | (k + 1ULL)))
             count = count + 1ULL
             k = k + 1ULL
         end
     end
     -- The first result is held to the signature.
-    if guestops.result(ctx, frame, pc, value) ~= 1ULL then
-        guestops.refuseResult(ctx, frame, pc, value)
+    if ops.result(ctx, frame, pc, value) ~= 1ULL then
+        ops.refuseResult(ctx, frame, pc, value)
 
         return guestindex.FAILED
     end
-    local s = intrinsics.pointer(guestops.state(ctx))
-    guestops.checkpoint(ctx, frame, pc)
+    local s = native.pointer(ops.state(ctx))
+    ops.checkpoint(ctx, frame, pc)
     if packs then
         if kind == frames.PROTECTED_PACK_DESTINATION then
             return gone(ctx, frames.returnScalar(s, frame, guestscope.protectedvalues(ctx, source, fixed, pack)))
@@ -138,14 +139,14 @@ export function leave(ctx: voidptr, frame: voidptr, pc: voidptr, first: uint64, 
     end
     -- The __tostring an error's report waits on: its answer ends the entry.
     if kind == frames.REPORT_DESTINATION then
-        guestuncaught.answered(ctx, value)
+        uncaught.answered(ctx, value)
 
         return guestindex.FAILED
     end
     -- xpcall's message handler, run on the failing stack: its answer is what the
     -- protected call answers, once the stack unwinds to it.
     if kind == frames.HANDLER_DESTINATION then
-        if guestlanding.handled(ctx, value, true) == 0ULL then
+        if landing.handled(ctx, value, true) == 0ULL then
             return broken(ctx)
         end
 
@@ -155,22 +156,22 @@ export function leave(ctx: voidptr, frame: voidptr, pc: voidptr, first: uint64, 
         -- The root result outlives the guest heap, so it must be an immediate: a table,
         -- string or boxed integer cannot be published.
         if value & values.TAG_MASK == values.TAG_OBJ then
-            guestops.fail(ctx, frame, pc, guestops.RESOURCE)
+            ops.fail(ctx, frame, pc, ops.RESOURCE)
 
             return guestindex.FAILED
         end
 
         -- The program's end: every marked table's finalizer runs first, as at Lua's
         -- lua_close, the result kept meanwhile.
-        return ended(ctx, frame, guestfinalizers.ending(ctx, frame, pc, value), value)
+        return ended(ctx, frame, finalizers.ending(ctx, frame, pc, value), value)
     end
     -- A required module's value is kept for later requires.
     if kind == frames.MODULE_DESTINATION then
-        modules.store(ctx, intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("functionId")), value)
+        modules.store(ctx, native.load64(frame, native.fieldOffset<frames.Frame>("functionId")), value)
     end
     -- A metamethod a library call waits on: that call runs again next.
     if kind == frames.LIBRARY_DESTINATION then
-        guestreplay.answered(ctx, intrinsics.address(frame))
+        guestreplay.answered(ctx, native.address(frame))
     end
 
     return gone(ctx, frames.returnValues(s, frame, source, count))

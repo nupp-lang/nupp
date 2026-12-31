@@ -1,7 +1,6 @@
 --[[`nupp mcp`: serve the debugger and the compiler to an agent.]]
-import io.cli
-import nupp.tools.cli.debug
-import nupp.tools.mcp.server
+
+local cliModule = require("io.cli")
 
 --- Serve this project's debugger and compiler to an agent, over MCP.
 ---
@@ -17,7 +16,7 @@ import nupp.tools.mcp.server
 ---     nupp mcp
 ---     nupp mcp --disclose=structure
 @cli("mcp")
-@derive(cli.command)
+@derive(cliModule.command)
 local record Mcp
     --- Project directory, overriding manifest discovery.
     @cli(value = "DIR")
@@ -28,12 +27,12 @@ local record Mcp
     disclose: string?
 
     function run(self): integer
-        local host, refused = debug.hostFor(self, "mcp")
+        local host, refused = require("nupp.tools.cli.debug").hostFor(self, "mcp")
         if host == nil then
             return refused
         end
 
-        return server.serve(host)
+        return require("nupp.tools.mcp.server").serve(host)
     end
 end
 

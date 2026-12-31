@@ -6,13 +6,10 @@ The measured code still owns its loop through `debug.bench`. This command owns
 the process boundary around it: listing cases, selecting one per child, applying
 deadlines, comparing baselines, and retaining machine-readable history.
 ]]
-import nupp.tools.cli.report
-import io.cli
-import nupp.tools.benchrunner
-import nupp.tools.cli.error
-import nupp.tools.benchrunner.{Options}
 
-local usageError = error.forCommand("bench")
+local usageError = require("nupp.tools.cli.error").forCommand("bench")
+local cliModule = require("io.cli")
+local report = require("nupp.tools.cli.report")
 
 local RUN_SCHEMA = {
     type = "object",
@@ -261,8 +258,10 @@ local function run(options: any): integer
     local executable = compilerRoot and compilerRoot .. "/bin/nupp"
         or type(hosted) == "string" and hosted
         or tostring(io.cli.args[0] or "nupp")
+    const {type Options} = require("nupp.tools.benchrunner")
+    local runner = require("nupp.tools.benchrunner")
 
-    return benchrunner.run(
+    return runner.run(
         {
             executable = executable,
             baseline = values.baseline,
@@ -299,7 +298,7 @@ end
 ---     nupp bench --case mixed-argv --variant record-token --json
 ---     nupp bench --against ./build/baseline/bin/nupp --margin 2
 @cli("bench")
-@derive(cli.command)
+@derive(cliModule.command)
 local record Bench
     --- List benchmark names and source files without running.
     ---

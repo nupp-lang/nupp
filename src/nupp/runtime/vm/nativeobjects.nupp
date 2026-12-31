@@ -29,9 +29,10 @@ without a claim, so those references may go round. The last claim on the region 
 of them. Two words come before a member's header, the member made before it and the
 region.
 ]]
-import nupp.runtime.vm.heap
-import nupp.runtime.vm.childwalk
-import nupp.runtime.vm.intrinsics
+
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const childwalk = require("nupp.runtime.vm.childwalk")
 
 --- The count of an object nobody frees: a constant of the image, or one that more
 --- claims were taken on than a header can count.
@@ -87,37 +88,37 @@ const MEMBER_LINKS: uint64 = 16ULL
 --- The object whose count keeps `o`.
 export function counted(o: heap.Header*): heap.Header*
     @unsafe do
-        local address = intrinsics.address(o as voidptr)
-        while (intrinsics.pointer(address) as heap.Header*).epoch as uint64 == ELSEWHERE do
-            address = intrinsics.load64(intrinsics.pointer(address - WORD), 0)
+        local address = native.address(o as voidptr)
+        while (native.pointer(address) as heap.Header*).epoch as uint64 == ELSEWHERE do
+            address = native.load64(native.pointer(address - WORD), 0)
         end
 
-        return intrinsics.pointer(address) as heap.Header*
+        return native.pointer(address) as heap.Header*
     end
 end
 
 --- Where the layout of type `number` is, in the layouts at `layouts`.
 export function layoutOf(layouts: uint64, number: uint64): uint64
-    if number == 0ULL or number > intrinsics.load64(intrinsics.pointer(layouts), 0) then
+    if number == 0ULL or number > native.load64(native.pointer(layouts), 0) then
         error("native objects: a type without a layout")
     end
 
-    return layouts + intrinsics.load64(intrinsics.pointer(layouts + number * WORD), 0)
+    return layouts + native.load64(native.pointer(layouts + number * WORD), 0)
 end
 
 --- The bytes from one element of a list to the next, or 0 for a record.
 export function strideOf(layout: uint64): uint64
-    return intrinsics.load64(intrinsics.pointer(layout), LAYOUT_STRIDE)
+    return native.load64(native.pointer(layout), LAYOUT_STRIDE)
 end
 
 --- How many places a layout names.
 export function placesOf(layout: uint64): uint64
-    return intrinsics.load64(intrinsics.pointer(layout), LAYOUT_COUNT)
+    return native.load64(native.pointer(layout), LAYOUT_COUNT)
 end
 
 --- Place `index` of a layout, from 0: its offset, and its form above bit 32.
 export function placeOf(layout: uint64, index: uint64): uint64
-    return intrinsics.load64(intrinsics.pointer(layout + LAYOUT_PLACES + index * WORD), 0)
+    return native.load64(native.pointer(layout + LAYOUT_PLACES + index * WORD), 0)
 end
 
 -- The address of an object of `bytes` past its header, all zero, with one claim.
@@ -125,16 +126,16 @@ local function zeroed(h: heap.Heap*, bytes: uint64): uint64
     @unsafe do
         local whole = (bytes + WORD - 1ULL) & ~(WORD - 1ULL)
         local o = heap.allocRaw(h, heap.KIND_NATIVE, whole)
-        local body = intrinsics.address(o as voidptr) + heap.HEADER_BYTES
+        local body = native.address(o as voidptr) + heap.HEADER_BYTES
         local at: uint64 = 0ULL
         while at < whole do
-            intrinsics.store64(intrinsics.pointer(body + at), 0, 0ULL)
+            native.store64(native.pointer(body + at), 0, 0ULL)
             at = at + WORD
         end
         o.color = heap.COLOR_WHITE
         o.epoch = 1ULL
 
-        return intrinsics.address(o as voidptr)
+        return native.address(o as voidptr)
     end
 end
 
@@ -142,9 +143,9 @@ end
 --- released before they are filled. Answers its address, whose one claim the maker has.
 export function make(h: heap.Heap*, layouts: uint64, number: uint64): uint64
     @unsafe do
-        local size = intrinsics.load64(intrinsics.pointer(layoutOf(layouts, number)), 0)
+        local size = native.load64(native.pointer(layoutOf(layouts, number)), 0)
         local address = zeroed(h, size - heap.HEADER_BYTES)
-        local o = intrinsics.pointer(address) as heap.Header*
+        local o = native.pointer(address) as heap.Header*
         o.aux = number
         o.auxPtr = 0ULL
 
@@ -156,7 +157,7 @@ end
 export function open(h: heap.Heap*): uint64
     @unsafe do
         local address = zeroed(h, REGION_BODY)
-        local o = intrinsics.pointer(address) as heap.Header*
+        local o = native.pointer(address) as heap.Header*
         o.aux = REGION
         o.auxPtr = 0ULL
 
@@ -170,28 +171,24 @@ export function addChunk(h: heap.Heap*, region: uint64, size: uint64): nil
     @unsafe do
         local chunk = heap.allocRaw(h, heap.KIND_NATIVE, size)
         chunk.color = heap.COLOR_WHITE
-        local address = intrinsics.address(chunk as voidptr)
+        local address = native.address(chunk as voidptr)
         local start = address + heap.HEADER_BYTES
-        intrinsics.store64(
-            intrinsics.pointer(start),
-            0,
-            intrinsics.load64(intrinsics.pointer(region + REGION_CHUNK), 0)
-        )
-        intrinsics.store64(intrinsics.pointer(region + REGION_CHUNK), 0, address)
-        intrinsics.store64(intrinsics.pointer(region + REGION_FREE), 0, start + WORD)
-        intrinsics.store64(intrinsics.pointer(region + REGION_END), 0, start + size)
+        native.store64(native.pointer(start), 0, native.load64(native.pointer(region + REGION_CHUNK), 0))
+        native.store64(native.pointer(region + REGION_CHUNK), 0, address)
+        native.store64(native.pointer(region + REGION_FREE), 0, start + WORD)
+        native.store64(native.pointer(region + REGION_END), 0, start + size)
     end
 end
 
 -- The address of `bytes` of region `region`, all zero and a whole number of words.
 local function take(h: heap.Heap*, region: uint64, bytes: uint64): uint64
-    local at = intrinsics.load64(intrinsics.pointer(region + REGION_FREE), 0)
-    if intrinsics.load64(intrinsics.pointer(region + REGION_END), 0) - at < bytes then
+    local at = native.load64(native.pointer(region + REGION_FREE), 0)
+    if native.load64(native.pointer(region + REGION_END), 0) - at < bytes then
         @unsafe do
-            local before = intrinsics.load64(intrinsics.pointer(region + REGION_CHUNK), 0)
+            local before = native.load64(native.pointer(region + REGION_CHUNK), 0)
             local size = FIRST_CHUNK
             if before ~= 0ULL then
-                size = 2ULL * ((intrinsics.pointer(before) as heap.Header*).size as uint64) - heap.HEADER_BYTES
+                size = 2ULL * ((native.pointer(before) as heap.Header*).size as uint64) - heap.HEADER_BYTES
             end
             if size > LAST_CHUNK then
                 size = LAST_CHUNK
@@ -200,13 +197,13 @@ local function take(h: heap.Heap*, region: uint64, bytes: uint64): uint64
                 size = bytes + WORD
             end
             addChunk(h, region, size)
-            at = intrinsics.load64(intrinsics.pointer(region + REGION_FREE), 0)
+            at = native.load64(native.pointer(region + REGION_FREE), 0)
         end
     end
-    intrinsics.store64(intrinsics.pointer(region + REGION_FREE), 0, at + bytes)
+    native.store64(native.pointer(region + REGION_FREE), 0, at + bytes)
     local done: uint64 = 0ULL
     while done < bytes do
-        intrinsics.store64(intrinsics.pointer(at + done), 0, 0ULL)
+        native.store64(native.pointer(at + done), 0, 0ULL)
         done = done + WORD
     end
 
@@ -216,16 +213,16 @@ end
 --- `make` for a member of `region`, which nobody has a claim on.
 export function makeWithin(h: heap.Heap*, layouts: uint64, number: uint64, region: uint64): uint64
     @unsafe do
-        local size = intrinsics.load64(intrinsics.pointer(layoutOf(layouts, number)), 0)
+        local size = native.load64(native.pointer(layoutOf(layouts, number)), 0)
         local address = take(h, region, MEMBER_LINKS + size) + MEMBER_LINKS
-        intrinsics.store64(
-            intrinsics.pointer(address - MEMBER_LINKS),
+        native.store64(
+            native.pointer(address - MEMBER_LINKS),
             0,
-            intrinsics.load64(intrinsics.pointer(region + REGION_MEMBER), 0)
+            native.load64(native.pointer(region + REGION_MEMBER), 0)
         )
-        intrinsics.store64(intrinsics.pointer(address - WORD), 0, region)
-        intrinsics.store64(intrinsics.pointer(region + REGION_MEMBER), 0, address)
-        local o = intrinsics.pointer(address) as heap.Header*
+        native.store64(native.pointer(address - WORD), 0, region)
+        native.store64(native.pointer(region + REGION_MEMBER), 0, address)
+        local o = native.pointer(address) as heap.Header*
         o.kind = heap.KIND_NATIVE
         o.epoch = ELSEWHERE
         o.size = size
@@ -237,36 +234,36 @@ end
 
 --- The newest member of a region that `leave` hasn't passed yet, or 0.
 export function memberOf(region: uint64): uint64
-    return intrinsics.load64(intrinsics.pointer(region + REGION_MEMBER), 0)
+    return native.load64(native.pointer(region + REGION_MEMBER), 0)
 end
 
 --- The member of the same region made before `member`, or 0.
 export function olderThan(member: uint64): uint64
-    return intrinsics.load64(intrinsics.pointer(member - MEMBER_LINKS), 0)
+    return native.load64(native.pointer(member - MEMBER_LINKS), 0)
 end
 
 --- Passes the newest member of a region, whose fields are let go of.
 export function leave(region: uint64): nil
-    intrinsics.store64(
-        intrinsics.pointer(region + REGION_MEMBER),
+    native.store64(
+        native.pointer(region + REGION_MEMBER),
         0,
-        intrinsics.load64(intrinsics.pointer(memberOf(region) - MEMBER_LINKS), 0)
+        native.load64(native.pointer(memberOf(region) - MEMBER_LINKS), 0)
     )
 end
 
 --- Gives back the newest chunk of a region without members, and answers whether it had
 --- one.
 export function giveBackChunk(h: heap.Heap*, region: uint64): boolean
-    local chunk = intrinsics.load64(intrinsics.pointer(region + REGION_CHUNK), 0)
+    local chunk = native.load64(native.pointer(region + REGION_CHUNK), 0)
     if chunk == 0ULL then
         return false
     end
-    intrinsics.store64(
-        intrinsics.pointer(region + REGION_CHUNK),
+    native.store64(
+        native.pointer(region + REGION_CHUNK),
         0,
-        intrinsics.load64(intrinsics.pointer(chunk + heap.HEADER_BYTES), 0)
+        native.load64(native.pointer(chunk + heap.HEADER_BYTES), 0)
     )
-    @unsafe heap.reclaim(h, intrinsics.pointer(chunk) as heap.Header*)
+    @unsafe heap.reclaim(h, native.pointer(chunk) as heap.Header*)
 
     return true
 end
@@ -274,10 +271,10 @@ end
 --- How many chunks a region has.
 export function chunksOf(region: uint64): uint64
     local count: uint64 = 0ULL
-    local chunk = intrinsics.load64(intrinsics.pointer(region + REGION_CHUNK), 0)
+    local chunk = native.load64(native.pointer(region + REGION_CHUNK), 0)
     while chunk ~= 0ULL do
         count = count + 1ULL
-        chunk = intrinsics.load64(intrinsics.pointer(chunk + heap.HEADER_BYTES), 0)
+        chunk = native.load64(native.pointer(chunk + heap.HEADER_BYTES), 0)
     end
 
     return count
@@ -285,29 +282,29 @@ end
 
 --- How many bytes a region's newest chunk has, or 0 without one.
 export function newestOf(region: uint64): uint64
-    local chunk = intrinsics.load64(intrinsics.pointer(region + REGION_CHUNK), 0)
+    local chunk = native.load64(native.pointer(region + REGION_CHUNK), 0)
     if chunk == 0ULL then
         return 0ULL
     end
 
-    return intrinsics.load64(intrinsics.pointer(region + REGION_END), 0) - chunk - heap.HEADER_BYTES
+    return native.load64(native.pointer(region + REGION_END), 0) - chunk - heap.HEADER_BYTES
 end
 
 --- How many bytes of a region's newest chunk are free.
 export function freeOf(region: uint64): uint64
-    return intrinsics.load64(
-        intrinsics.pointer(region + REGION_END),
+    return native.load64(
+        native.pointer(region + REGION_END),
         0
-    ) - intrinsics.load64(intrinsics.pointer(region + REGION_FREE), 0)
+    ) - native.load64(native.pointer(region + REGION_FREE), 0)
 end
 
 --- Leaves `free` bytes of a region's newest chunk free, as in the region it is a copy
 --- of.
 export function leaveFree(region: uint64, free: uint64): nil
-    intrinsics.store64(
-        intrinsics.pointer(region + REGION_FREE),
+    native.store64(
+        native.pointer(region + REGION_FREE),
         0,
-        intrinsics.load64(intrinsics.pointer(region + REGION_END), 0) - free
+        native.load64(native.pointer(region + REGION_END), 0) - free
     )
 end
 
@@ -316,7 +313,7 @@ end
 export function giveBack(h: heap.Heap*, o: heap.Header*, elements: uint64): nil
     @unsafe do
         if elements ~= 0ULL and o.epoch as uint64 ~= ELSEWHERE then
-            heap.reclaim(h, intrinsics.pointer(elements - heap.HEADER_BYTES) as heap.Header*)
+            heap.reclaim(h, native.pointer(elements - heap.HEADER_BYTES) as heap.Header*)
         end
     end
 end
@@ -331,18 +328,18 @@ export function rehouse(h: heap.Heap*, o: heap.Header*, stride: uint64, room: ui
         local before = o.auxPtr
         local after: uint64 = 0ULL
         if o.epoch as uint64 == ELSEWHERE then
-            after = take(h, intrinsics.address(counted(o) as voidptr), (room * stride + WORD - 1ULL) & ~(WORD - 1ULL))
+            after = take(h, native.address(counted(o) as voidptr), (room * stride + WORD - 1ULL) & ~(WORD - 1ULL))
         else
             after = zeroed(h, room * stride) + heap.HEADER_BYTES
         end
         local bytes = o.auxLen * stride
         local at: uint64 = 0ULL
         while at < bytes do
-            intrinsics.store64(intrinsics.pointer(after + at), 0, intrinsics.load64(intrinsics.pointer(before + at), 0))
+            native.store64(native.pointer(after + at), 0, native.load64(native.pointer(before + at), 0))
             at = at + WORD
         end
         o.auxPtr = after
-        intrinsics.store64(intrinsics.pointer(intrinsics.address(o as voidptr) + ROOM), 0, room)
+        native.store64(native.pointer(native.address(o as voidptr) + ROOM), 0, room)
 
         return before
     end
@@ -358,7 +355,7 @@ export function next(layout: uint64, o: heap.Header*, cursor: childwalk.Cursor*)
             cursor.index = 0ULL
             cursor.phase = cursor.phase + 1ULL
         end
-        local start = intrinsics.address(o as voidptr)
+        local start = native.address(o as voidptr)
         local elements: uint64 = 1ULL
         if stride ~= 0ULL then
             start = o.auxPtr

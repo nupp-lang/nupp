@@ -4,13 +4,13 @@
 -- (nupp.digest.internal.sha256) run here over a string's bytes, answering
 -- the same lowercase hex digits the program's own Nupp spelling of each does,
 -- as guest code computes neither at any useful speed.
-import nupp.runtime.vm.heap
-import nupp.runtime.vm.values
-import nupp.runtime.core.context
-import nupp.runtime.core.guestscope
-import nupp.runtime.core.librarylayouts
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.corestrings
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const context = require("nupp.runtime.core.context")
+const strings = require("nupp.runtime.core.corestrings")
+const guestscope = require("nupp.runtime.core.guestscope")
+const librarylayouts = require("nupp.runtime.core.librarylayouts")
 
 -- XXH64's primes, and the second seed nupp.compiler.hash.digest uses.
 const PRIME1: uint64 = 0x9E3779B185EBCA87ULL
@@ -67,16 +67,14 @@ const DECIMAL: uint64 = 10ULL
 
 local function heapOf(ctx: voidptr): heap.Heap*
     @unsafe do
-        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
-        return intrinsics.pointer(
-            intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("heap"))
-        ) as heap.Heap*
+        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+        return native.pointer(native.load64(services, native.fieldOffset<guestscope.Services>("heap"))) as heap.Heap*
     end
 end
 
 -- The header of a string argument.
 local function stringOf(value: uint64): uint64
-    local s = corestrings.header(value)
+    local s = strings.header(value)
     if s == 0ULL then
         error("hash calls: a string argument was expected")
     end
@@ -85,13 +83,13 @@ local function stringOf(value: uint64): uint64
 end
 
 -- Room for `bytes` in builder `b`: its address, valid until `b` grows.
-local function room(h: heap.Heap*, borrows b: corestrings.Builder*, bytes: uint64): uint64
+local function room(h: heap.Heap*, borrows b: strings.Builder*, bytes: uint64): uint64
     @unsafe do
-        if corestrings.reserve(h, b, bytes) ~= 0ULL then
+        if strings.reserve(h, b, bytes) ~= 0ULL then
             error("not enough memory")
         end
 
-        return corestrings.descriptor(b).base
+        return strings.descriptor(b).base
     end
 end
 
@@ -123,16 +121,16 @@ local function finish(h: uint64, base: voidptr, from: uint64, count: uint64): ui
     local at = from
     h = h + count
     while at + WORD <= count do
-        h = rotl(h ~ round(0ULL, intrinsics.load64(base, intrinsics.index(at))), 27ULL) * PRIME1 + PRIME4
+        h = rotl(h ~ round(0ULL, native.load64(base, native.index(at))), 27ULL) * PRIME1 + PRIME4
         at = at + WORD
     end
     if at + HALF <= count then
-        local word = intrinsics.word(intrinsics.load32(base, intrinsics.index(at))) & LOW32
+        local word = native.word(native.load32(base, native.index(at))) & LOW32
         h = rotl(h ~ word * PRIME1, 23ULL) * PRIME2 + PRIME3
         at = at + HALF
     end
     while at < count do
-        local byte = intrinsics.word(intrinsics.load8(base, intrinsics.index(at))) & LOW8
+        local byte = native.word(native.load8(base, native.index(at))) & LOW8
         h = rotl(h ~ byte * PRIME5, 11ULL) * PRIME1
         at = at + 1ULL
     end
@@ -160,11 +158,11 @@ local function digests(base: voidptr, count: uint64, out: voidptr): nil
         local b4 = SEED_B - PRIME1
         local last = count - STRIPE
         while at <= last do
-            local i = intrinsics.index(at)
-            local x1 = intrinsics.load64(base, i) * PRIME2
-            local x2 = intrinsics.load64(base, i + 8) * PRIME2
-            local x3 = intrinsics.load64(base, i + 16) * PRIME2
-            local x4 = intrinsics.load64(base, i + 24) * PRIME2
+            local i = native.index(at)
+            local x1 = native.load64(base, i) * PRIME2
+            local x2 = native.load64(base, i + 8) * PRIME2
+            local x3 = native.load64(base, i + 16) * PRIME2
+            local x4 = native.load64(base, i + 24) * PRIME2
             a1 = a1 + x1
             a2 = a2 + x2
             a3 = a3 + x3
@@ -186,8 +184,8 @@ local function digests(base: voidptr, count: uint64, out: voidptr): nil
         first = converge(a1, a2, a3, a4)
         second = converge(b1, b2, b3, b4)
     end
-    intrinsics.store64(out, 0, finish(first, base, at, count))
-    intrinsics.store64(out, 8, finish(second, base, at, count))
+    native.store64(out, 0, finish(first, base, at, count))
+    native.store64(out, 8, finish(second, base, at, count))
 end
 
 -- Writes the low `digits` hex digits of `value`, most significant first,
@@ -200,96 +198,96 @@ local function hex(out: voidptr, value: uint64, digits: uint64): nil
         if nibble >= DECIMAL then
             code = code + LETTER_GAP
         end
-        intrinsics.store8(out, intrinsics.index(digit), code)
+        native.store8(out, native.index(digit), code)
         digit = digit + 1ULL
     end
 end
 
 -- hashcalls.digest(text): nupp.compiler.hash.digest's 32 hex digits.
 local function digest(ctx: voidptr, text: uint64): uint64
-    local state = corestrings.Builder(0ULL, 0ULL)
+    local state = strings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = heapOf(ctx)
         local s = stringOf(text)
-        local base = intrinsics.pointer(corestrings.bytes(s))
-        local count = corestrings.length(s)
-        local lifetime = corestrings.open(h, state as corestrings.Builder*)
-        local out = intrinsics.pointer(room(h, lifetime, XXH_HEX + XXH_WORDS))
-        local words = intrinsics.offset(out, intrinsics.index(XXH_HEX))
+        local base = native.pointer(strings.bytes(s))
+        local count = strings.length(s)
+        local lifetime = strings.open(h, state as strings.Builder*)
+        local out = native.pointer(room(h, lifetime, XXH_HEX + XXH_WORDS))
+        local words = native.offset(out, native.index(XXH_HEX))
         digests(base, count, words)
-        hex(out, intrinsics.load64(words, 0), NIBBLES)
-        hex(intrinsics.offset(out, intrinsics.index(NIBBLES)), intrinsics.load64(words, 8), NIBBLES)
+        hex(out, native.load64(words, 0), NIBBLES)
+        hex(native.offset(out, native.index(NIBBLES)), native.load64(words, 8), NIBBLES)
 
-        return values.TAG_OBJ | corestrings.make(h, intrinsics.address(out), XXH_HEX)
+        return values.TAG_OBJ | strings.make(h, native.address(out), XXH_HEX)
     end
 end
 
 -- SHA-256's round constants, as 64-bit slots from `at`.
 local function constants(at: voidptr): nil
-    intrinsics.store64(at, 0, 0x428a2f98ULL)
-    intrinsics.store64(at, 8, 0x71374491ULL)
-    intrinsics.store64(at, 16, 0xb5c0fbcfULL)
-    intrinsics.store64(at, 24, 0xe9b5dba5ULL)
-    intrinsics.store64(at, 32, 0x3956c25bULL)
-    intrinsics.store64(at, 40, 0x59f111f1ULL)
-    intrinsics.store64(at, 48, 0x923f82a4ULL)
-    intrinsics.store64(at, 56, 0xab1c5ed5ULL)
-    intrinsics.store64(at, 64, 0xd807aa98ULL)
-    intrinsics.store64(at, 72, 0x12835b01ULL)
-    intrinsics.store64(at, 80, 0x243185beULL)
-    intrinsics.store64(at, 88, 0x550c7dc3ULL)
-    intrinsics.store64(at, 96, 0x72be5d74ULL)
-    intrinsics.store64(at, 104, 0x80deb1feULL)
-    intrinsics.store64(at, 112, 0x9bdc06a7ULL)
-    intrinsics.store64(at, 120, 0xc19bf174ULL)
-    intrinsics.store64(at, 128, 0xe49b69c1ULL)
-    intrinsics.store64(at, 136, 0xefbe4786ULL)
-    intrinsics.store64(at, 144, 0x0fc19dc6ULL)
-    intrinsics.store64(at, 152, 0x240ca1ccULL)
-    intrinsics.store64(at, 160, 0x2de92c6fULL)
-    intrinsics.store64(at, 168, 0x4a7484aaULL)
-    intrinsics.store64(at, 176, 0x5cb0a9dcULL)
-    intrinsics.store64(at, 184, 0x76f988daULL)
-    intrinsics.store64(at, 192, 0x983e5152ULL)
-    intrinsics.store64(at, 200, 0xa831c66dULL)
-    intrinsics.store64(at, 208, 0xb00327c8ULL)
-    intrinsics.store64(at, 216, 0xbf597fc7ULL)
-    intrinsics.store64(at, 224, 0xc6e00bf3ULL)
-    intrinsics.store64(at, 232, 0xd5a79147ULL)
-    intrinsics.store64(at, 240, 0x06ca6351ULL)
-    intrinsics.store64(at, 248, 0x14292967ULL)
-    intrinsics.store64(at, 256, 0x27b70a85ULL)
-    intrinsics.store64(at, 264, 0x2e1b2138ULL)
-    intrinsics.store64(at, 272, 0x4d2c6dfcULL)
-    intrinsics.store64(at, 280, 0x53380d13ULL)
-    intrinsics.store64(at, 288, 0x650a7354ULL)
-    intrinsics.store64(at, 296, 0x766a0abbULL)
-    intrinsics.store64(at, 304, 0x81c2c92eULL)
-    intrinsics.store64(at, 312, 0x92722c85ULL)
-    intrinsics.store64(at, 320, 0xa2bfe8a1ULL)
-    intrinsics.store64(at, 328, 0xa81a664bULL)
-    intrinsics.store64(at, 336, 0xc24b8b70ULL)
-    intrinsics.store64(at, 344, 0xc76c51a3ULL)
-    intrinsics.store64(at, 352, 0xd192e819ULL)
-    intrinsics.store64(at, 360, 0xd6990624ULL)
-    intrinsics.store64(at, 368, 0xf40e3585ULL)
-    intrinsics.store64(at, 376, 0x106aa070ULL)
-    intrinsics.store64(at, 384, 0x19a4c116ULL)
-    intrinsics.store64(at, 392, 0x1e376c08ULL)
-    intrinsics.store64(at, 400, 0x2748774cULL)
-    intrinsics.store64(at, 408, 0x34b0bcb5ULL)
-    intrinsics.store64(at, 416, 0x391c0cb3ULL)
-    intrinsics.store64(at, 424, 0x4ed8aa4aULL)
-    intrinsics.store64(at, 432, 0x5b9cca4fULL)
-    intrinsics.store64(at, 440, 0x682e6ff3ULL)
-    intrinsics.store64(at, 448, 0x748f82eeULL)
-    intrinsics.store64(at, 456, 0x78a5636fULL)
-    intrinsics.store64(at, 464, 0x84c87814ULL)
-    intrinsics.store64(at, 472, 0x8cc70208ULL)
-    intrinsics.store64(at, 480, 0x90befffaULL)
-    intrinsics.store64(at, 488, 0xa4506cebULL)
-    intrinsics.store64(at, 496, 0xbef9a3f7ULL)
-    intrinsics.store64(at, 504, 0xc67178f2ULL)
+    native.store64(at, 0, 0x428a2f98ULL)
+    native.store64(at, 8, 0x71374491ULL)
+    native.store64(at, 16, 0xb5c0fbcfULL)
+    native.store64(at, 24, 0xe9b5dba5ULL)
+    native.store64(at, 32, 0x3956c25bULL)
+    native.store64(at, 40, 0x59f111f1ULL)
+    native.store64(at, 48, 0x923f82a4ULL)
+    native.store64(at, 56, 0xab1c5ed5ULL)
+    native.store64(at, 64, 0xd807aa98ULL)
+    native.store64(at, 72, 0x12835b01ULL)
+    native.store64(at, 80, 0x243185beULL)
+    native.store64(at, 88, 0x550c7dc3ULL)
+    native.store64(at, 96, 0x72be5d74ULL)
+    native.store64(at, 104, 0x80deb1feULL)
+    native.store64(at, 112, 0x9bdc06a7ULL)
+    native.store64(at, 120, 0xc19bf174ULL)
+    native.store64(at, 128, 0xe49b69c1ULL)
+    native.store64(at, 136, 0xefbe4786ULL)
+    native.store64(at, 144, 0x0fc19dc6ULL)
+    native.store64(at, 152, 0x240ca1ccULL)
+    native.store64(at, 160, 0x2de92c6fULL)
+    native.store64(at, 168, 0x4a7484aaULL)
+    native.store64(at, 176, 0x5cb0a9dcULL)
+    native.store64(at, 184, 0x76f988daULL)
+    native.store64(at, 192, 0x983e5152ULL)
+    native.store64(at, 200, 0xa831c66dULL)
+    native.store64(at, 208, 0xb00327c8ULL)
+    native.store64(at, 216, 0xbf597fc7ULL)
+    native.store64(at, 224, 0xc6e00bf3ULL)
+    native.store64(at, 232, 0xd5a79147ULL)
+    native.store64(at, 240, 0x06ca6351ULL)
+    native.store64(at, 248, 0x14292967ULL)
+    native.store64(at, 256, 0x27b70a85ULL)
+    native.store64(at, 264, 0x2e1b2138ULL)
+    native.store64(at, 272, 0x4d2c6dfcULL)
+    native.store64(at, 280, 0x53380d13ULL)
+    native.store64(at, 288, 0x650a7354ULL)
+    native.store64(at, 296, 0x766a0abbULL)
+    native.store64(at, 304, 0x81c2c92eULL)
+    native.store64(at, 312, 0x92722c85ULL)
+    native.store64(at, 320, 0xa2bfe8a1ULL)
+    native.store64(at, 328, 0xa81a664bULL)
+    native.store64(at, 336, 0xc24b8b70ULL)
+    native.store64(at, 344, 0xc76c51a3ULL)
+    native.store64(at, 352, 0xd192e819ULL)
+    native.store64(at, 360, 0xd6990624ULL)
+    native.store64(at, 368, 0xf40e3585ULL)
+    native.store64(at, 376, 0x106aa070ULL)
+    native.store64(at, 384, 0x19a4c116ULL)
+    native.store64(at, 392, 0x1e376c08ULL)
+    native.store64(at, 400, 0x2748774cULL)
+    native.store64(at, 408, 0x34b0bcb5ULL)
+    native.store64(at, 416, 0x391c0cb3ULL)
+    native.store64(at, 424, 0x4ed8aa4aULL)
+    native.store64(at, 432, 0x5b9cca4fULL)
+    native.store64(at, 440, 0x682e6ff3ULL)
+    native.store64(at, 448, 0x748f82eeULL)
+    native.store64(at, 456, 0x78a5636fULL)
+    native.store64(at, 464, 0x84c87814ULL)
+    native.store64(at, 472, 0x8cc70208ULL)
+    native.store64(at, 480, 0x90befffaULL)
+    native.store64(at, 488, 0xa4506cebULL)
+    native.store64(at, 496, 0xbef9a3f7ULL)
+    native.store64(at, 504, 0xc67178f2ULL)
 end
 
 -- Runs SHA-256's compression over the block `at` bytes past `source`, on
@@ -301,108 +299,106 @@ end
 -- word is taken. It calls nothing, so every value stays in a register;
 -- and the loops step pointers, so each load is one instruction.
 local function compress(scratch: voidptr, source: voidptr, at: int64): nil
-    local from = intrinsics.offset(source, at)
-    local to = intrinsics.offset(scratch, 0)
-    local loaded = intrinsics.address(scratch) + SCHEDULE_WORDS * SLOT
-    while intrinsics.address(to) < loaded do
-        local high = (
-            intrinsics.word(intrinsics.load8(from, 0)) << 24ULL
-        ) + (intrinsics.word(intrinsics.load8(from, 1)) << 16ULL)
-        local low = (intrinsics.word(intrinsics.load8(from, 2)) << 8ULL) + intrinsics.word(intrinsics.load8(from, 3))
-        intrinsics.store64(to, 0, high + low)
-        from = intrinsics.offset(from, WORD_BYTES)
-        to = intrinsics.offset(to, SLOT_BYTES)
+    local from = native.offset(source, at)
+    local to = native.offset(scratch, 0)
+    local loaded = native.address(scratch) + SCHEDULE_WORDS * SLOT
+    while native.address(to) < loaded do
+        local high = (native.word(native.load8(from, 0)) << 24ULL) + (native.word(native.load8(from, 1)) << 16ULL)
+        local low = (native.word(native.load8(from, 2)) << 8ULL) + native.word(native.load8(from, 3))
+        native.store64(to, 0, high + low)
+        from = native.offset(from, WORD_BYTES)
+        to = native.offset(to, SLOT_BYTES)
     end
-    local window = intrinsics.offset(scratch, 0)
-    local scheduled = intrinsics.address(scratch) + (ROUNDS - SCHEDULE_WORDS) * SLOT
-    while intrinsics.address(window) < scheduled do
-        local w15 = intrinsics.load64(window, BACK15)
-        local w2 = intrinsics.load64(window, BACK2)
+    local window = native.offset(scratch, 0)
+    local scheduled = native.address(scratch) + (ROUNDS - SCHEDULE_WORDS) * SLOT
+    while native.address(window) < scheduled do
+        local w15 = native.load64(window, BACK15)
+        local w2 = native.load64(window, BACK2)
         local d15 = w15 + (w15 << HALF_BITS)
         local d2 = w2 + (w2 << HALF_BITS)
         local s0 = (d15 >> 7ULL) ~ (d15 >> 18ULL) ~ (w15 >> 3ULL)
         local s1 = (d2 >> 17ULL) ~ (d2 >> 19ULL) ~ (w2 >> 10ULL)
-        local w = intrinsics.load64(window, 0) + s0 + intrinsics.load64(window, BACK7) + s1
-        intrinsics.store64(window, BACK0, w & LOW32)
-        window = intrinsics.offset(window, SLOT_BYTES)
+        local w = native.load64(window, 0) + s0 + native.load64(window, BACK7) + s1
+        native.store64(window, BACK0, w & LOW32)
+        window = native.offset(window, SLOT_BYTES)
     end
-    local state = intrinsics.offset(scratch, intrinsics.index(STATE_AT))
-    local a = intrinsics.load64(state, 0)
-    local b = intrinsics.load64(state, 8)
-    local c = intrinsics.load64(state, 16)
-    local d = intrinsics.load64(state, 24)
-    local e = intrinsics.load64(state, 32)
-    local f = intrinsics.load64(state, 40)
-    local g = intrinsics.load64(state, 48)
-    local h = intrinsics.load64(state, 56)
+    local state = native.offset(scratch, native.index(STATE_AT))
+    local a = native.load64(state, 0)
+    local b = native.load64(state, 8)
+    local c = native.load64(state, 16)
+    local d = native.load64(state, 24)
+    local e = native.load64(state, 32)
+    local f = native.load64(state, 40)
+    local g = native.load64(state, 48)
+    local h = native.load64(state, 56)
     a = a + (a << HALF_BITS)
     e = e + (e << HALF_BITS)
     local bc = b ~ c
     -- The schedule ends where the round constants start.
-    local keys = intrinsics.offset(scratch, intrinsics.index(CONSTANTS_AT))
-    local finished = intrinsics.address(keys)
-    local words = intrinsics.offset(scratch, 0)
-    while intrinsics.address(words) < finished do
+    local keys = native.offset(scratch, native.index(CONSTANTS_AT))
+    local finished = native.address(keys)
+    local words = native.offset(scratch, 0)
+    while native.address(words) < finished do
         local sum = (e >> 6ULL) ~ (e >> 11ULL) ~ (e >> 25ULL)
-        local first = h + sum + (g ~ (e & (f ~ g))) + intrinsics.load64(keys, 0) + intrinsics.load64(words, 0)
+        local first = h + sum + (g ~ (e & (f ~ g))) + native.load64(keys, 0) + native.load64(words, 0)
         local ab = a ~ b
         local second = ((a >> 2ULL) ~ (a >> 13ULL) ~ (a >> 22ULL)) + (b ~ (ab & bc))
         bc = ab
         local low = (d + first) & LOW32
         local top = (first + second) & LOW32
         h, g, f, e, d, c, b, a = g, f, e, low + (low << HALF_BITS), c, b, a, top + (top << HALF_BITS)
-        keys = intrinsics.offset(keys, SLOT_BYTES)
-        words = intrinsics.offset(words, SLOT_BYTES)
+        keys = native.offset(keys, SLOT_BYTES)
+        words = native.offset(words, SLOT_BYTES)
     end
-    intrinsics.store64(state, 0, (intrinsics.load64(state, 0) + a) & LOW32)
-    intrinsics.store64(state, 8, (intrinsics.load64(state, 8) + b) & LOW32)
-    intrinsics.store64(state, 16, (intrinsics.load64(state, 16) + c) & LOW32)
-    intrinsics.store64(state, 24, (intrinsics.load64(state, 24) + d) & LOW32)
-    intrinsics.store64(state, 32, (intrinsics.load64(state, 32) + e) & LOW32)
-    intrinsics.store64(state, 40, (intrinsics.load64(state, 40) + f) & LOW32)
-    intrinsics.store64(state, 48, (intrinsics.load64(state, 48) + g) & LOW32)
-    intrinsics.store64(state, 56, (intrinsics.load64(state, 56) + h) & LOW32)
+    native.store64(state, 0, (native.load64(state, 0) + a) & LOW32)
+    native.store64(state, 8, (native.load64(state, 8) + b) & LOW32)
+    native.store64(state, 16, (native.load64(state, 16) + c) & LOW32)
+    native.store64(state, 24, (native.load64(state, 24) + d) & LOW32)
+    native.store64(state, 32, (native.load64(state, 32) + e) & LOW32)
+    native.store64(state, 40, (native.load64(state, 40) + f) & LOW32)
+    native.store64(state, 48, (native.load64(state, 48) + g) & LOW32)
+    native.store64(state, 56, (native.load64(state, 56) + h) & LOW32)
 end
 
 -- SHA-256's initial state, as 64-bit slots from `at`.
 local function initial(at: voidptr): nil
-    intrinsics.store64(at, 0, 0x6a09e667ULL)
-    intrinsics.store64(at, 8, 0xbb67ae85ULL)
-    intrinsics.store64(at, 16, 0x3c6ef372ULL)
-    intrinsics.store64(at, 24, 0xa54ff53aULL)
-    intrinsics.store64(at, 32, 0x510e527fULL)
-    intrinsics.store64(at, 40, 0x9b05688cULL)
-    intrinsics.store64(at, 48, 0x1f83d9abULL)
-    intrinsics.store64(at, 56, 0x5be0cd19ULL)
+    native.store64(at, 0, 0x6a09e667ULL)
+    native.store64(at, 8, 0xbb67ae85ULL)
+    native.store64(at, 16, 0x3c6ef372ULL)
+    native.store64(at, 24, 0xa54ff53aULL)
+    native.store64(at, 32, 0x510e527fULL)
+    native.store64(at, 40, 0x9b05688cULL)
+    native.store64(at, 48, 0x1f83d9abULL)
+    native.store64(at, 56, 0x5be0cd19ULL)
 end
 
 local function shaState(scratch: voidptr, source: voidptr, count: uint64): nil
-    constants(intrinsics.offset(scratch, intrinsics.index(CONSTANTS_AT)))
-    initial(intrinsics.offset(scratch, intrinsics.index(STATE_AT)))
+    constants(native.offset(scratch, native.index(CONSTANTS_AT)))
+    initial(native.offset(scratch, native.index(STATE_AT)))
     local remainder = count % BLOCK
     local whole = count - remainder
     local at: uint64 = 0ULL
     while at < whole do
-        compress(scratch, source, intrinsics.index(at))
+        compress(scratch, source, native.index(at))
         at = at + BLOCK
     end
     -- The last bytes, the padding byte, zeros, and the length in bits.
-    local tail = intrinsics.index(TAIL_AT)
+    local tail = native.index(TAIL_AT)
     local index: uint64 = 0ULL
     while index < TAIL_ROOM do
-        intrinsics.store8(scratch, tail + intrinsics.index(index), 0ULL)
+        native.store8(scratch, tail + native.index(index), 0ULL)
         index = index + 1ULL
     end
     index = 0ULL
     while index < remainder do
-        intrinsics.store8(
+        native.store8(
             scratch,
-            tail + intrinsics.index(index),
-            intrinsics.word(intrinsics.load8(source, intrinsics.index(whole + index)))
+            tail + native.index(index),
+            native.word(native.load8(source, native.index(whole + index)))
         )
         index = index + 1ULL
     end
-    intrinsics.store8(scratch, tail + intrinsics.index(remainder), PAD_BYTE)
+    native.store8(scratch, tail + native.index(remainder), PAD_BYTE)
     local ending = BLOCK
     if remainder + 1ULL + LENGTH_BYTES > BLOCK then
         ending = TAIL_ROOM
@@ -410,12 +406,12 @@ local function shaState(scratch: voidptr, source: voidptr, count: uint64): nil
     local bits = count << 3ULL
     local byte: uint64 = 0ULL
     while byte < LENGTH_BYTES do
-        intrinsics.store8(scratch, tail + intrinsics.index(ending - 1ULL - byte), (bits >> (byte * 8ULL)) & LOW8)
+        native.store8(scratch, tail + native.index(ending - 1ULL - byte), (bits >> (byte * 8ULL)) & LOW8)
         byte = byte + 1ULL
     end
     at = 0ULL
     while at < ending do
-        compress(scratch, scratch, tail + intrinsics.index(at))
+        compress(scratch, scratch, tail + native.index(at))
         at = at + BLOCK
     end
 end
@@ -427,9 +423,9 @@ const DIGEST_PAIR: uint64 = 64ULL
 local function sha256Raw(scratch: voidptr, source: voidptr, count: uint64, out: voidptr): nil
     shaState(scratch, source, count)
     local i: uint64 = 0ULL
-    while i < intrinsics.word(SHA_BYTES) do
-        local value = intrinsics.load64(scratch, intrinsics.index(STATE_AT + (i // HALF) * SLOT))
-        intrinsics.store8(out, intrinsics.index(i), (value >> ((HALF - 1ULL - (i % HALF)) * 8ULL)) & LOW8)
+    while i < native.word(SHA_BYTES) do
+        local value = native.load64(scratch, native.index(STATE_AT + (i // HALF) * SLOT))
+        native.store8(out, native.index(i), (value >> ((HALF - 1ULL - (i % HALF)) * 8ULL)) & LOW8)
         i = i + 1ULL
     end
 end
@@ -437,16 +433,16 @@ end
 local function copyDigest(target: voidptr, source: voidptr): nil
     local offset: int64 = 0
     while offset < SHA_BYTES do
-        intrinsics.store64(target, offset, intrinsics.load64(source, offset))
+        native.store64(target, offset, native.load64(source, offset))
         offset = offset + SLOT_BYTES
     end
 end
 
 -- Extend the digest of the admitted chunks in installation order.
 export function addChunkDigest(scratch: voidptr, source: voidptr, count: uint64, previous: voidptr): nil
-    local pair = intrinsics.offset(scratch, intrinsics.index(HEX_AT))
+    local pair = native.offset(scratch, native.index(HEX_AT))
     copyDigest(pair, previous)
-    sha256Raw(scratch, source, count, intrinsics.offset(pair, SHA_BYTES))
+    sha256Raw(scratch, source, count, native.offset(pair, SHA_BYTES))
     sha256Raw(scratch, pair, DIGEST_PAIR, previous)
 end
 
@@ -458,33 +454,33 @@ local function sha256Text(
     reload: uint64,
     reloadBytes: uint64
 ): uint64
-    local state = corestrings.Builder(0ULL, 0ULL)
+    local state = strings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = heapOf(ctx)
-        local lifetime = corestrings.open(h, state as corestrings.Builder*)
-        local scratch = intrinsics.pointer(room(h, lifetime, SHA_SCRATCH))
-        local out = intrinsics.offset(scratch, intrinsics.index(HEX_AT))
+        local lifetime = strings.open(h, state as strings.Builder*)
+        local scratch = native.pointer(room(h, lifetime, SHA_SCRATCH))
+        local out = native.offset(scratch, native.index(HEX_AT))
         if chunks == 0ULL then
             shaState(scratch, source, count)
         else
             sha256Raw(scratch, source, count, out)
-            local last = intrinsics.offset(out, SHA_BYTES)
-            copyDigest(last, intrinsics.pointer(chunks))
+            local last = native.offset(out, SHA_BYTES)
+            copyDigest(last, native.pointer(chunks))
             if reloadBytes ~= 0ULL then
                 sha256Raw(scratch, out, DIGEST_PAIR, out)
-                sha256Raw(scratch, intrinsics.pointer(reload), reloadBytes, last)
+                sha256Raw(scratch, native.pointer(reload), reloadBytes, last)
             end
             -- The raw digest pair and hex output use the same bytes, after this read.
             shaState(scratch, out, DIGEST_PAIR)
         end
         local word: uint64 = 0ULL
         while word < STATE_WORDS do
-            local value = intrinsics.load64(scratch, intrinsics.index(STATE_AT + word * SLOT))
-            hex(intrinsics.offset(out, intrinsics.index(word * WORD_DIGITS)), value, WORD_DIGITS)
+            local value = native.load64(scratch, native.index(STATE_AT + word * SLOT))
+            hex(native.offset(out, native.index(word * WORD_DIGITS)), value, WORD_DIGITS)
             word = word + 1ULL
         end
 
-        return values.TAG_OBJ | corestrings.make(h, intrinsics.address(out), SHA_HEX)
+        return values.TAG_OBJ | strings.make(h, native.address(out), SHA_HEX)
     end
 end
 
@@ -502,7 +498,7 @@ export function sha256Catalog(
     reload: uint64,
     reloadBytes: uint64
 ): uint64
-    return sha256Text(ctx, source, count, intrinsics.address(chunks), reload, reloadBytes)
+    return sha256Text(ctx, source, count, native.address(chunks), reload, reloadBytes)
 end
 
 -- hashcalls' operation `operation` on text `a`.
@@ -511,7 +507,7 @@ export function call(ctx: voidptr, operation: uint64, a: uint64): uint64
         return digest(ctx, a)
     elseif operation == librarylayouts.HASH_SHA256 then
         local text = stringOf(a)
-        return sha256Bytes(ctx, intrinsics.pointer(corestrings.bytes(text)), corestrings.length(text))
+        return sha256Bytes(ctx, native.pointer(strings.bytes(text)), strings.length(text))
     end
     error("hash calls: no such operation")
 

@@ -1,9 +1,10 @@
 @!internal
-import nupp.runtime.filecalls
+
+const calls = require("nupp.runtime.filecalls")
 
 export function reason(result: integer): string
     local code = -result
-    return filecalls.reason(code) .. " (os error " .. tostring(code) .. ")"
+    return calls.reason(code) .. " (os error " .. tostring(code) .. ")"
 end
 
 export function done(result: integer): (boolean, string?)

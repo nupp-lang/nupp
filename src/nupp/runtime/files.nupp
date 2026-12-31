@@ -16,11 +16,12 @@ the pool would only block the same thread for longer. Seeks and closes do
 not wait, nor do the calls on names (`remove`, `rename`, `temporary` and
 `removetree`), which are not operations. Callers see only completions.
 ]]
-import nupp.runtime.filecalls
-import nupp.runtime.filesystem
-import nupp.runtime.reactor
-import nupp.runtime.operations
-import nupp.runtime.filesystemerror
+
+const filecalls = require("nupp.runtime.filecalls")
+const filesystem = require("nupp.runtime.filesystem")
+const errors = require("nupp.runtime.filesystemerror")
+const reactor = require("nupp.runtime.reactor")
+const operations = require("nupp.runtime.operations")
 
 --- The access an open asks for, added together.
 export const READING = 1
@@ -147,11 +148,11 @@ export type RegularReadFailure = {
 -- size together. Check the descriptor itself in case the path was replaced.
 export function openRegularRead(path: string): (integer?, integer?, RegularReadFailure?)
     if path:find("\0", 1, true) then
-        return nil, nil, {kind = "open", reason = filesystemerror.reason(INVALID)}
+        return nil, nil, {kind = "open", reason = errors.reason(INVALID)}
     end
     local opened = open(path, READING | NONBLOCKING_READ)
     if opened.code ~= 0 then
-        return nil, nil, {kind = "open", reason = filesystemerror.reason(-opened.code)}
+        return nil, nil, {kind = "open", reason = errors.reason(-opened.code)}
     end
     local fd = opened.value
     local ok, info, why = pcall(filesystem.status, fd)

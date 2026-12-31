@@ -2,10 +2,10 @@
 -- calls under the program's filesystem layer (filesystemcalls), made
 -- through the C library. Each answers 0, a length, or the negated error
 -- number. A path holding a NUL is refused with EINVAL.
-import nupp.runtime.vm.heap
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.corestrings
-import nupp.runtime.core.hostc
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const strings = require("nupp.runtime.core.corestrings")
+const c = require("nupp.runtime.core.hostc")
 
 -- The native stat fields returned by the bridge.
 cdef struct FileStatus
@@ -50,19 +50,19 @@ const S_IFLNK: uint64 = 0xa000ULL
 
 -- Appends the path `s` and a NUL to `b`: where it starts, or -1 when the
 -- path holds a NUL.
-local function path(h: heap.Heap*, borrows b: corestrings.Builder*, s: uint64): int64
-    if hostc.holdsNul(s) then
+local function path(h: heap.Heap*, borrows b: strings.Builder*, s: uint64): int64
+    if c.holdsNul(s) then
         return -1
     end
 
-    return intrinsics.index(hostc.append(h, b, s))
+    return native.index(c.append(h, b, s))
 end
 
 -- Room for `bytes` more in `b`: where it starts.
-local function room(h: heap.Heap*, borrows b: corestrings.Builder*, bytes: uint64): uint64
+local function room(h: heap.Heap*, borrows b: strings.Builder*, bytes: uint64): uint64
     @unsafe do
-        local start = corestrings.descriptor(b).len
-        if corestrings.reserve(h, b, bytes) ~= 0ULL or corestrings.commit(b, bytes) ~= 0ULL then
+        local start = strings.descriptor(b).len
+        if strings.reserve(h, b, bytes) ~= 0ULL or strings.commit(b, bytes) ~= 0ULL then
             error("not enough memory")
         end
 
@@ -74,7 +74,7 @@ end
 -- `info` into `out`: its kind, size, modification seconds and nanoseconds,
 -- and mode.
 local function describe(info: voidptr, out: voidptr): nil
-    local mode = intrinsics.load64(info, intrinsics.fieldOffset<FileStatus>("mode"))
+    local mode = native.load64(info, native.fieldOffset<FileStatus>("mode"))
     local kind = OTHER
     if (mode & S_IFMT) == S_IFLNK then
         kind = SYMLINK
@@ -83,36 +83,32 @@ local function describe(info: voidptr, out: voidptr): nil
     elseif (mode & S_IFMT) == S_IFDIR then
         kind = DIRECTORY
     end
-    intrinsics.store64(out, 0, kind)
-    intrinsics.store64(out, WORD, intrinsics.load64(info, intrinsics.fieldOffset<FileStatus>("size")))
-    intrinsics.store64(out, 2 * WORD, intrinsics.load64(info, intrinsics.fieldOffset<FileStatus>("modifySeconds")))
-    intrinsics.store64(out, 3 * WORD, intrinsics.load64(info, intrinsics.fieldOffset<FileStatus>("modifyNanos")))
-    intrinsics.store64(out, 4 * WORD, mode)
+    native.store64(out, 0, kind)
+    native.store64(out, WORD, native.load64(info, native.fieldOffset<FileStatus>("size")))
+    native.store64(out, 2 * WORD, native.load64(info, native.fieldOffset<FileStatus>("modifySeconds")))
+    native.store64(out, 3 * WORD, native.load64(info, native.fieldOffset<FileStatus>("modifyNanos")))
+    native.store64(out, 4 * WORD, mode)
 end
 
 -- The metadata of the file at `source`, following a link when `follow` is
 -- 1, into `out`.
 export function info(h: heap.Heap*, source: uint64, follow: uint64, out: voidptr): int64
-    local state = corestrings.Builder(0ULL, 0ULL)
+    local state = strings.Builder(0ULL, 0ULL)
     if follow > 1ULL then
-        return 0 - hostc.EINVAL
+        return 0 - c.EINVAL
     end
     @unsafe do
-        local lifetime = corestrings.open(h, state as corestrings.Builder*)
+        local lifetime = strings.open(h, state as strings.Builder*)
         local name = path(h, lifetime, source)
         if name < 0 then
-            return 0 - hostc.EINVAL
+            return 0 - c.EINVAL
         end
-        local at = room(h, lifetime, intrinsics.sizeOf<FileStatus>())
-        local status: int64 = nupp_core_stat_file(
-            hostc.at(lifetime, intrinsics.word(name)),
-            follow,
-            hostc.at(lifetime, at)
-        )
+        local at = room(h, lifetime, native.sizeOf<FileStatus>())
+        local status: int64 = nupp_core_stat_file(c.at(lifetime, native.word(name)), follow, c.at(lifetime, at))
         if status ~= 0 then
-            return hostc.failure()
+            return c.failure()
         end
-        describe(hostc.at(lifetime, at), out)
+        describe(c.at(lifetime, at), out)
 
         return 0
     end
@@ -120,18 +116,18 @@ end
 
 -- The metadata of the open file `fd`, into `out`.
 export function status(h: heap.Heap*, fd: uint64, out: voidptr): int64
-    local state = corestrings.Builder(0ULL, 0ULL)
+    local state = strings.Builder(0ULL, 0ULL)
     if fd > FD_LIMIT then
-        return 0 - hostc.EBADF
+        return 0 - c.EBADF
     end
     @unsafe do
-        local lifetime = corestrings.open(h, state as corestrings.Builder*)
-        local at = room(h, lifetime, intrinsics.sizeOf<FileStatus>())
-        local answer: int64 = nupp_core_stat_descriptor(intrinsics.index(fd), hostc.at(lifetime, at))
+        local lifetime = strings.open(h, state as strings.Builder*)
+        local at = room(h, lifetime, native.sizeOf<FileStatus>())
+        local answer: int64 = nupp_core_stat_descriptor(native.index(fd), c.at(lifetime, at))
         if answer ~= 0 then
-            return hostc.failure()
+            return c.failure()
         end
-        describe(hostc.at(lifetime, at), out)
+        describe(c.at(lifetime, at), out)
 
         return 0
     end
@@ -140,19 +136,19 @@ end
 -- The target of the link at `source`, copied into `out` when `room` holds
 -- it: its length, or more than `room` when it may not have fit.
 export function readLink(h: heap.Heap*, source: uint64, out: voidptr, capacity: uint64): int64
-    local state = corestrings.Builder(0ULL, 0ULL)
+    local state = strings.Builder(0ULL, 0ULL)
     @unsafe do
-        local lifetime = corestrings.open(h, state as corestrings.Builder*)
+        local lifetime = strings.open(h, state as strings.Builder*)
         local name = path(h, lifetime, source)
         if name < 0 then
-            return 0 - hostc.EINVAL
+            return 0 - c.EINVAL
         end
-        local length = readlink(hostc.at(lifetime, intrinsics.word(name)), out, capacity)
+        local length = readlink(c.at(lifetime, native.word(name)), out, capacity)
         if length < 0 then
-            return hostc.failure()
+            return c.failure()
         end
-        if intrinsics.word(length) == capacity then
-            return intrinsics.index(capacity * 2ULL + 1ULL)
+        if native.word(length) == capacity then
+            return native.index(capacity * 2ULL + 1ULL)
         end
 
         return length
@@ -161,19 +157,19 @@ end
 
 -- Makes the directory `source` with permissions `mode`: 0.
 export function makeDirectory(h: heap.Heap*, source: uint64, mode: uint64): int64
-    local state = corestrings.Builder(0ULL, 0ULL)
+    local state = strings.Builder(0ULL, 0ULL)
     if (mode & PERMISSIONS) ~= mode then
-        return 0 - hostc.EINVAL
+        return 0 - c.EINVAL
     end
     @unsafe do
-        local lifetime = corestrings.open(h, state as corestrings.Builder*)
+        local lifetime = strings.open(h, state as strings.Builder*)
         local name = path(h, lifetime, source)
         if name < 0 then
-            return 0 - hostc.EINVAL
+            return 0 - c.EINVAL
         end
-        local answer: int64 = mkdir(hostc.at(lifetime, intrinsics.word(name)), intrinsics.index(mode))
+        local answer: int64 = mkdir(c.at(lifetime, native.word(name)), native.index(mode))
         if answer ~= 0 then
-            return hostc.failure()
+            return c.failure()
         end
 
         return 0
@@ -182,20 +178,17 @@ end
 
 -- Makes `link` a symbolic link to `target`: 0.
 export function makeSymlink(h: heap.Heap*, target: uint64, link: uint64): int64
-    local state = corestrings.Builder(0ULL, 0ULL)
+    local state = strings.Builder(0ULL, 0ULL)
     @unsafe do
-        local lifetime = corestrings.open(h, state as corestrings.Builder*)
+        local lifetime = strings.open(h, state as strings.Builder*)
         local to = path(h, lifetime, target)
         local from = path(h, lifetime, link)
         if to < 0 or from < 0 then
-            return 0 - hostc.EINVAL
+            return 0 - c.EINVAL
         end
-        local answer: int64 = symlink(
-            hostc.at(lifetime, intrinsics.word(to)),
-            hostc.at(lifetime, intrinsics.word(from))
-        )
+        local answer: int64 = symlink(c.at(lifetime, native.word(to)), c.at(lifetime, native.word(from)))
         if answer ~= 0 then
-            return hostc.failure()
+            return c.failure()
         end
 
         return 0
@@ -204,23 +197,23 @@ end
 
 -- Sets the permissions of `source` to `mode`: 0.
 export function changeMode(h: heap.Heap*, source: uint64, mode: uint64): int64
-    local state = corestrings.Builder(0ULL, 0ULL)
+    local state = strings.Builder(0ULL, 0ULL)
     if (mode & PERMISSIONS) ~= mode then
-        return 0 - hostc.EINVAL
+        return 0 - c.EINVAL
     end
     @unsafe do
-        local lifetime = corestrings.open(h, state as corestrings.Builder*)
+        local lifetime = strings.open(h, state as strings.Builder*)
         local name = path(h, lifetime, source)
         if name < 0 then
-            return 0 - hostc.EINVAL
+            return 0 - c.EINVAL
         end
         while true do
-            local answer: int64 = chmod(hostc.at(lifetime, intrinsics.word(name)), intrinsics.index(mode))
+            local answer: int64 = chmod(c.at(lifetime, native.word(name)), native.index(mode))
             if answer == 0 then
                 return 0
             end
-            if not hostc.interrupted() then
-                return hostc.failure()
+            if not c.interrupted() then
+                return c.failure()
             end
         end
     end
@@ -231,15 +224,15 @@ end
 -- Writes the open file `fd` through to its storage: 0.
 export function sync(fd: uint64): int64
     if fd > FD_LIMIT then
-        return 0 - hostc.EBADF
+        return 0 - c.EBADF
     end
     while true do
-        local answer: int64 = nupp_core_sync_file(intrinsics.index(fd))
+        local answer: int64 = nupp_core_sync_file(native.index(fd))
         if answer ~= -1 then
             return 0
         end
-        if not hostc.interrupted() then
-            return hostc.failure()
+        if not c.interrupted() then
+            return c.failure()
         end
     end
 
@@ -254,7 +247,7 @@ local function copied(text: voidptr, out: voidptr, capacity: uint64): int64
             local _ = memcpy(out, text, length)
         end
 
-        return intrinsics.index(length)
+        return native.index(length)
     end
 end
 
@@ -262,8 +255,8 @@ end
 -- the error when it is null.
 local function owned(text: voidptr, out: voidptr, capacity: uint64): int64
     @unsafe do
-        if intrinsics.address(text) == 0ULL then
-            return hostc.failure()
+        if native.address(text) == 0ULL then
+            return c.failure()
         end
         local length = copied(text, out, capacity)
         free(text)
@@ -276,21 +269,21 @@ end
 -- program's path, as `which` asks, copied into `out` when `capacity` holds
 -- it: its length.
 export function query(h: heap.Heap*, which: uint64, source: uint64, out: voidptr, capacity: uint64): int64
-    local state = corestrings.Builder(0ULL, 0ULL)
+    local state = strings.Builder(0ULL, 0ULL)
     @unsafe do
-        local lifetime = corestrings.open(h, state as corestrings.Builder*)
+        local lifetime = strings.open(h, state as strings.Builder*)
         if which == WORKING_DIRECTORY then
-            return owned(getcwd(intrinsics.pointer(0ULL), 0ULL), out, capacity)
+            return owned(getcwd(native.pointer(0ULL), 0ULL), out, capacity)
         elseif which == CANONICAL_PATH then
             local name = path(h, lifetime, source)
             if name < 0 then
-                return 0 - hostc.EINVAL
+                return 0 - c.EINVAL
             end
-            return owned(realpath(hostc.at(lifetime, intrinsics.word(name)), intrinsics.pointer(0ULL)), out, capacity)
+            return owned(realpath(c.at(lifetime, native.word(name)), native.pointer(0ULL)), out, capacity)
         elseif which == EXECUTABLE_PATH then
             return nupp_core_executable_path(out, capacity)
         end
 
-        return 0 - hostc.EINVAL
+        return 0 - c.EINVAL
     end
 end

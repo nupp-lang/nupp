@@ -1,17 +1,18 @@
 -- Moves between a value slot and a typed one, and between integers and
 -- floats. A value boxed from an integer outside the immediates' range is
 -- the interned integer object, so boxing may allocate.
-import nupp.runtime.typed.declare
-import nupp.runtime.vm.slots
-import nupp.runtime.vm.values
-import nupp.runtime.core.context
-import nupp.runtime.core.guesterrors
-import nupp.runtime.core.guestscope
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.guestops
-import nupp.runtime.core.coreintegers
-import nupp.runtime.typed.handlers.fields
-import nupp.runtime.typed.handlers.objects
+
+const declare = require("nupp.runtime.typed.declare")
+const native = require("nupp.runtime.vm.intrinsics")
+const slots = require("nupp.runtime.vm.slots")
+const values = require("nupp.runtime.vm.values")
+const ops = require("nupp.runtime.core.guestops")
+const context = require("nupp.runtime.core.context")
+const guesterrors = require("nupp.runtime.core.guesterrors")
+const guestscope = require("nupp.runtime.core.guestscope")
+const integers = require("nupp.runtime.core.coreintegers")
+local {fieldA, fieldB, fieldC, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
+local {floatBits} = require("nupp.runtime.typed.handlers.objects")
 
 --- Value slot `a` holding the number in typed slot `b`.
 export const BOX = declare.family({
@@ -50,14 +51,9 @@ export function boxI(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    slots.writeValue(
-        frame,
-        regs,
-        fields.fieldA(pc),
-        guestscope.integer(ctx, slots.readIntegerBits(frame, ints, fields.fieldB(pc)))
-    )
+    slots.writeValue(frame, regs, fieldA(pc), guestscope.integer(ctx, slots.readIntegerBits(frame, ints, fieldB(pc))))
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function boxF(
@@ -68,14 +64,14 @@ export function boxF(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local bits = intrinsics.bits(slots.readFloat(frame, floats, fields.fieldB(pc)))
+    local bits = native.bits(slots.readFloat(frame, floats, fieldB(pc)))
     -- Every NaN is the one NaN value.
     if bits & values.QNAN == values.QNAN then
         bits = values.QNAN
     end
-    slots.writeValue(frame, regs, fields.fieldA(pc), bits)
+    slots.writeValue(frame, regs, fieldA(pc), bits)
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 --- An integral float is its integer, as where Lua needs an integer.
@@ -87,25 +83,25 @@ export function unboxI(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local value = slots.readValue(frame, regs, fields.fieldB(pc))
+    local value = slots.readValue(frame, regs, fieldB(pc))
     local bits: uint64 = 0ULL
-    if coreintegers.isInteger(value) then
-        bits = coreintegers.bitsOf(value)
-    elseif value & values.QNAN ~= values.QNAN and coreintegers.integralFloat(value) then
-        bits = coreintegers.floatToBits(value)
-    elseif objects.floatBits(value) then
+    if integers.isInteger(value) then
+        bits = integers.bitsOf(value)
+    elseif value & values.QNAN ~= values.QNAN and integers.integralFloat(value) then
+        bits = integers.floatToBits(value)
+    elseif floatBits(value) then
         guesterrors.fault(ctx, guestscope.FAULT_NOINT, value, value)
-        guestops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 
-        return intrinsics.fail()
+        return native.fail()
     else
-        guestops.refuseNumber(ctx, frame, pc, intrinsics.word(fields.fieldC(pc)), value)
+        ops.refuseNumber(ctx, frame, pc, native.word(fieldC(pc)), value)
 
-        return intrinsics.fail()
+        return native.fail()
     end
-    slots.writeIntegerBits(frame, ints, fields.fieldA(pc), bits)
+    slots.writeIntegerBits(frame, ints, fieldA(pc), bits)
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function unboxF(
@@ -116,23 +112,18 @@ export function unboxF(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local value = slots.readValue(frame, regs, fields.fieldB(pc))
-    if objects.floatBits(value) then
-        slots.writeFloat(frame, floats, fields.fieldA(pc), intrinsics.fromBits(value))
-    elseif coreintegers.isInteger(value) then
-        slots.writeFloat(
-            frame,
-            floats,
-            fields.fieldA(pc),
-            intrinsics.toFloat(intrinsics.index(coreintegers.bitsOf(value)))
-        )
+    local value = slots.readValue(frame, regs, fieldB(pc))
+    if floatBits(value) then
+        slots.writeFloat(frame, floats, fieldA(pc), native.fromBits(value))
+    elseif integers.isInteger(value) then
+        slots.writeFloat(frame, floats, fieldA(pc), native.toFloat(native.index(integers.bitsOf(value))))
     else
-        guestops.refuseNumber(ctx, frame, pc, intrinsics.word(fields.fieldC(pc)), value)
+        ops.refuseNumber(ctx, frame, pc, native.word(fieldC(pc)), value)
 
-        return intrinsics.fail()
+        return native.fail()
     end
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function i2f(
@@ -143,12 +134,7 @@ export function i2f(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    slots.writeFloat(
-        frame,
-        floats,
-        fields.fieldA(pc),
-        intrinsics.toFloat(slots.readInteger(frame, ints, fields.fieldB(pc)))
-    )
+    slots.writeFloat(frame, floats, fieldA(pc), native.toFloat(slots.readInteger(frame, ints, fieldB(pc))))
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end

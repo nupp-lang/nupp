@@ -16,16 +16,16 @@ handle can cross threads.
 
 -- A wgpu-native call may run a callback before it returns. The callback is C
 -- that records the call (nupp.runtime.provider.wgpu), so no Nupp runs inside it.
-import nupp.runtime.provider.wgpu
-import nupp.runtime.provider.wgpumemory
-import nupp.runtime.provider.gpucosts
-import nupp.codec.json.provider
+
+local memory = require("nupp.runtime.provider.wgpumemory")
+local wgpu = require("nupp.runtime.provider.wgpu")
+local costs = require("nupp.runtime.provider.gpucosts")
 
 export function pause(milliseconds: integer): nil
     wgpu.pause(milliseconds)
 end
 
-const NULL = gpucosts.NULL
+const NULL = costs.NULL
 const COPY_ALIGNMENT = 4
 const CALLBACK_MODE = 2
 const SPIRV_MAGIC = 0x07230203
@@ -52,7 +52,7 @@ const DECORATION_OFFSET = 35
 const MAX_TYPE_BYTES = 0x40000000
 
 local function array(values: {any}): {any}
-    return provider.asarray(values)
+    return require("nupp.codec.json.provider").asarray(values)
 end
 
 --- The marker a failure raised inside this module carries.
@@ -167,8 +167,8 @@ export function spirvwords(bytes: string): (any, integer)
         fail("SPIR-V must be a non-empty sequence of complete 32-bit words")
     end
     local count = #bytes // 4
-    local words: any = wgpumemory.new("uint32_t[?]", count)
-    wgpumemory.copy(words, bytes, #bytes)
+    local words: any = memory.new("uint32_t[?]", count)
+    memory.copy(words, bytes, #bytes)
     if words[0] ~= SPIRV_MAGIC then
         fail("SPIR-V has an invalid magic word or byte order")
     end
@@ -943,7 +943,7 @@ local function settle(context: any): nil
 end
 
 local function callbackInfo(callback: any, userdata: any, mode: integer?): any
-    local info: wgpumemory.CallbackInfo = wgpumemory.new("WGPUCallbackInfo")
+    local info: memory.CallbackInfo = memory.new("WGPUCallbackInfo")
     info.mode = mode or CALLBACK_MODE
     info.callback = callback
     info.userdata1 = userdata
@@ -951,7 +951,7 @@ local function callbackInfo(callback: any, userdata: any, mode: integer?): any
     return info
 end
 
-local function limitsOf(limits: wgpumemory.Limits): {[string]: integer}
+local function limitsOf(limits: memory.Limits): {[string]: integer}
     return {
         maxBufferSize = tonumber(limits.maxBufferSize) as integer,
         maxBindGroups = limits.maxBindGroups,
@@ -993,13 +993,13 @@ local function releaseAll(context: any): nil
 end
 
 local function costRecord(context: any, operation: string, values: {[string]: any}): nil
-    if gpucosts.enabled() then
-        gpucosts.record(context.costId, operation, values)
+    if costs.enabled() then
+        costs.record(context.costId, operation, values)
     end
 end
 
 local function checkCosts(): nil
-    local problem = gpucosts.check()
+    local problem = costs.check()
     if problem ~= nil then
         fail(problem)
     end
@@ -1009,7 +1009,7 @@ local function createContext(): any
     local library = lib()
     local callbacks = wgpu.callbacks()
     local costId = freshHandle()
-    local setupStart = gpucosts.clock()
+    local setupStart = costs.clock()
     local context: any = {
         lib = library,
         costId = costId,
@@ -1025,18 +1025,18 @@ local function createContext(): any
     end
     local descriptor: any = nil
     if backends ~= 0 then
-        local extras: wgpumemory.InstanceExtras = wgpumemory.new("WGPUInstanceExtras")
+        local extras: memory.InstanceExtras = memory.new("WGPUInstanceExtras")
         extras.chain.sType = wgpu.STYPE_INSTANCE_EXTRAS
         extras.backends = backends
-        local instance: wgpumemory.InstanceDescriptor = wgpumemory.new("WGPUInstanceDescriptor")
-        instance.nextInChain = wgpumemory.cast("WGPUChainedStruct *", extras)
+        local instance: memory.InstanceDescriptor = memory.new("WGPUInstanceDescriptor")
+        instance.nextInChain = memory.cast("WGPUChainedStruct *", extras)
         descriptor = instance
     end
     context.instance = library.wgpuCreateInstance(descriptor)
     if context.instance == nil then
         fail("no suitable compute adapter is available: wgpu-native created no instance")
     end
-    local options: wgpumemory.RequestAdapterOptions = wgpumemory.new("WGPURequestAdapterOptions")
+    local options: memory.RequestAdapterOptions = memory.new("WGPURequestAdapterOptions")
     options.featureLevel = wgpu.FEATURE_LEVEL_CORE
     options.powerPreference = wgpu.POWER_HIGH_PERFORMANCE
     local userdata, key = wgpu.token()
@@ -1048,31 +1048,31 @@ local function createContext(): any
         fail("no suitable compute adapter is available: " .. (adapter and adapter.message or "no adapter answered"))
     end
     context.adapter = adapter.value
-    local adapterTime = gpucosts.elapsed(setupStart)
-    local info: wgpumemory.AdapterInfo = wgpumemory.new("WGPUAdapterInfo")
+    local adapterTime = costs.elapsed(setupStart)
+    local info: memory.AdapterInfo = memory.new("WGPUAdapterInfo")
     local infoStatus = library.wgpuAdapterGetInfo(context.adapter, info)
     if infoStatus == wgpu.STATUS_SUCCESS then
-        context.adapterName = wgpumemory.readstring(info.device.data, info.device.length)
+        context.adapterName = memory.readstring(info.device.data, info.device.length)
         context.backend = wgpu.backendname(info.backendType)
         library.wgpuAdapterInfoFreeMembers(info)
     else
         context.adapterName = ""
         context.backend = "empty"
     end
-    context.timestampSupported = gpucosts.enabled()
+    context.timestampSupported = costs.enabled()
         and library.wgpuAdapterHasFeature(context.adapter, wgpu.FEATURE_TIMESTAMP_QUERY) ~= 0
-    local deviceStart = gpucosts.clock()
-    local adapterLimits: wgpumemory.Limits = wgpumemory.new("WGPULimits")
+    local deviceStart = costs.clock()
+    local adapterLimits: memory.Limits = memory.new("WGPULimits")
     library.wgpuAdapterGetLimits(context.adapter, adapterLimits)
-    local features: any = wgpumemory.new("uint32_t[1]", wgpu.FEATURE_TIMESTAMP_QUERY)
+    local features: any = memory.new("uint32_t[1]", wgpu.FEATURE_TIMESTAMP_QUERY)
     local label = "Nupp native compute device"
     local lostUserdata, errorUserdata, faultKey = wgpu.faultsink()
     context.faultKey = faultKey
-    local request: wgpumemory.DeviceDescriptor = wgpumemory.new("WGPUDeviceDescriptor")
+    local request: memory.DeviceDescriptor = memory.new("WGPUDeviceDescriptor")
     request.label = wgpu.view(label)
     request.requiredFeatureCount = context.timestampSupported and 1 or 0
-    request.requiredFeatures = wgpumemory.raw(features)
-    request.requiredLimits = wgpumemory.raw(adapterLimits)
+    request.requiredFeatures = memory.raw(features)
+    request.requiredLimits = memory.raw(adapterLimits)
     request.deviceLostCallbackInfo.mode = wgpu.CALLBACK_SPONTANEOUS
     request.deviceLostCallbackInfo.callback = callbacks.lost
     request.deviceLostCallbackInfo.userdata1 = lostUserdata
@@ -1088,7 +1088,7 @@ local function createContext(): any
     end
     context.device = device.value
     context.queue = library.wgpuDeviceGetQueue(context.device)
-    local deviceLimits: wgpumemory.Limits = wgpumemory.new("WGPULimits")
+    local deviceLimits: memory.Limits = memory.new("WGPULimits")
     library.wgpuDeviceGetLimits(context.device, deviceLimits)
     context.limits = limitsOf(deviceLimits)
     costRecord(context, "adapterDevice", {
@@ -1096,10 +1096,10 @@ local function createContext(): any
         adapter = context.adapterName,
         backend = context.backend,
         adapterMs = adapterTime,
-        deviceMs = gpucosts.elapsed(deviceStart),
+        deviceMs = costs.elapsed(deviceStart),
         gpuTiming = context.timestampSupported and "timestamp-query" or "unavailable",
     })
-    local problem = gpucosts.check()
+    local problem = costs.check()
     if problem ~= nil then
         releaseAll(context)
         fail(problem)
@@ -1135,9 +1135,9 @@ local function createBuffer(context: any, size: integer): integer
     -- elements whose bytes end partway through one gets the rest of that word
     -- as padding nobody can address.
     local allocated = alignUp(size, COPY_ALIGNMENT)
-    local start = gpucosts.clock()
+    local start = costs.clock()
     local label = "Nupp resident compute buffer"
-    local descriptor: wgpumemory.BufferDescriptor = wgpumemory.new("WGPUBufferDescriptor")
+    local descriptor: memory.BufferDescriptor = memory.new("WGPUBufferDescriptor")
     descriptor.label = wgpu.view(label)
     descriptor.size = allocated
     descriptor.usage = wgpu.BUFFER_USAGE_STORAGE | wgpu.BUFFER_USAGE_COPY_SRC | wgpu.BUFFER_USAGE_COPY_DST
@@ -1156,7 +1156,7 @@ local function createBuffer(context: any, size: integer): integer
         version = 0,
         bytes = size,
         reused = false,
-        hostMs = gpucosts.elapsed(start),
+        hostMs = costs.elapsed(start),
     })
 
     return handle
@@ -1167,10 +1167,10 @@ local function releaseBuffer(context: any, handle: any): boolean
     if entry.download ~= nil and entry.download.pending then
         fail(("buffer %d already has a queued download"):format(tonumber(handle) as integer))
     end
-    local start = gpucosts.clock()
+    local start = costs.clock()
     remove(context.resources, handle, "buffer")
     context.lib.wgpuBufferRelease(entry.buffer)
-    costRecord(context, "bufferRelease", {buffer = tonumber(handle), hostMs = gpucosts.elapsed(start)})
+    costRecord(context, "bufferRelease", {buffer = tonumber(handle), hostMs = costs.elapsed(start)})
 
     return true
 end
@@ -1189,12 +1189,12 @@ local function writeTyped<T>(context: any, buffer: any, offset: integer, borrows
 end
 
 local function copyFrom<T>(destination: any, borrows source: const T[?], length: integer): nil
-    local copy = wgpumemory.copy as function(any, borrows source: const T[?], integer): nil
+    local copy = memory.copy as function(any, borrows source: const T[?], integer): nil
     copy(destination, source, length)
 end
 
 local function copyInto<T>(borrows destination: T[?], source: string, length: integer): nil
-    local copy = wgpumemory.copy as function(borrows destination: T[?], string, integer): nil
+    local copy = memory.copy as function(borrows destination: T[?], string, integer): nil
     copy(destination, source, length)
 end
 
@@ -1223,7 +1223,7 @@ local function finishUpload(
         offset = offset,
         bytes = length,
         layout = entry.metadata,
-        hostMs = gpucosts.elapsed(start),
+        hostMs = costs.elapsed(start),
         gpuMs = NULL,
         gpuTiming = "unavailable",
         hostCopies = 1,
@@ -1291,8 +1291,8 @@ local function bindGroupLayout(
     minimum: integer,
     kinds: {integer}?
 ): any
-    local entries = wgpumemory.layoutentries(count, wgpu.SHADER_STAGE_COMPUTE, kind, minimum, kinds)
-    local descriptor: wgpumemory.BindGroupLayoutDescriptor = wgpumemory.new("WGPUBindGroupLayoutDescriptor")
+    local entries = memory.layoutentries(count, wgpu.SHADER_STAGE_COMPUTE, kind, minimum, kinds)
+    local descriptor: memory.BindGroupLayoutDescriptor = memory.new("WGPUBindGroupLayoutDescriptor")
     descriptor.label = wgpu.view(label)
     descriptor.entryCount = count
     descriptor.entries = entries
@@ -1317,26 +1317,26 @@ local function shaderModule(context: any, code: string?, words: any, count: inte
     local source: any
     local label: string
     if code ~= nil then
-        local wgsl: wgpumemory.ShaderSourceWGSL = wgpumemory.new("WGPUShaderSourceWGSL")
+        local wgsl: memory.ShaderSourceWGSL = memory.new("WGPUShaderSourceWGSL")
         wgsl.chain.sType = wgpu.STYPE_SHADER_SOURCE_WGSL
         wgsl.code = wgpu.view(code)
         source, label = wgsl, "Nupp WGSL compute module"
     else
-        local spirv: wgpumemory.ShaderSourceSPIRV = wgpumemory.new("WGPUShaderSourceSPIRV")
+        local spirv: memory.ShaderSourceSPIRV = memory.new("WGPUShaderSourceSPIRV")
         spirv.chain.sType = wgpu.STYPE_SHADER_SOURCE_SPIRV
         spirv.codeSize = count
-        spirv.code = wgpumemory.raw(words)
+        spirv.code = memory.raw(words)
         source, label = spirv, "Nupp SPIR-V compute module"
     end
-    local descriptor: wgpumemory.ShaderModuleDescriptor = wgpumemory.new("WGPUShaderModuleDescriptor")
-    descriptor.nextInChain = wgpumemory.cast("WGPUChainedStruct *", source)
+    local descriptor: memory.ShaderModuleDescriptor = memory.new("WGPUShaderModuleDescriptor")
+    descriptor.nextInChain = memory.cast("WGPUChainedStruct *", source)
     descriptor.label = wgpu.view(label)
 
     return context.lib.wgpuDeviceCreateShaderModule(context.device, descriptor)
 end
 
 local function emptyGroup(context: any, layout: any): any
-    local descriptor: wgpumemory.BindGroupDescriptor = wgpumemory.new("WGPUBindGroupDescriptor")
+    local descriptor: memory.BindGroupDescriptor = memory.new("WGPUBindGroupDescriptor")
     local label = "Nupp empty bind group"
     descriptor.label = wgpu.view(label)
     descriptor.layout = layout
@@ -1366,7 +1366,7 @@ local function releaseKernelEntry(context: any, entry: any): nil
 end
 
 local function createKernel(context: any, descriptor: any): integer
-    local start = gpucosts.clock()
+    local start = costs.clock()
     validateKernelDescriptor(context, descriptor)
     local generated = descriptor.wgsl ~= nil
     local words: any = nil
@@ -1431,7 +1431,7 @@ local function createKernel(context: any, descriptor: any): integer
             2
         ] = bindGroupLayout(context, "Nupp uniform layout", 1, wgpu.BUFFER_BINDING_UNIFORM, descriptor.uniformSize)
     end
-    local layouts: any = wgpumemory.new("WGPUBindGroupLayout[3]")
+    local layouts: any = memory.new("WGPUBindGroupLayout[3]")
     for index = 0, groups - 1 do
         if not used[index] then
             entry.groupLayouts[index] = bindGroupLayout(context, "Nupp empty layout", 0, 0, 0)
@@ -1441,10 +1441,10 @@ local function createKernel(context: any, descriptor: any): integer
     end
     entry.used = used
     local layoutLabel = "Nupp compute pipeline layout"
-    local layoutDescriptor: wgpumemory.PipelineLayoutDescriptor = wgpumemory.new("WGPUPipelineLayoutDescriptor")
+    local layoutDescriptor: memory.PipelineLayoutDescriptor = memory.new("WGPUPipelineLayoutDescriptor")
     layoutDescriptor.label = wgpu.view(layoutLabel)
     layoutDescriptor.bindGroupLayoutCount = groups
-    layoutDescriptor.bindGroupLayouts = wgpumemory.raw(layouts)
+    layoutDescriptor.bindGroupLayouts = memory.raw(layouts)
     local pipelineLayout = library.wgpuDeviceCreatePipelineLayout(context.device, layoutDescriptor)
     local shader = shaderModule(context, descriptor.wgsl, words, count)
     -- A module naga refuses comes back with no shader inside, and wgpu-native
@@ -1458,7 +1458,7 @@ local function createKernel(context: any, descriptor: any): integer
     end
     library.wgpuDevicePushErrorScope(context.device, wgpu.ERROR_FILTER_VALIDATION)
     local pipelineLabel = "Nupp compute pipeline"
-    local pipelineDescriptor: wgpumemory.ComputePipelineDescriptor = wgpumemory.new("WGPUComputePipelineDescriptor")
+    local pipelineDescriptor: memory.ComputePipelineDescriptor = memory.new("WGPUComputePipelineDescriptor")
     pipelineDescriptor.label = wgpu.view(pipelineLabel)
     pipelineDescriptor.layout = pipelineLayout
     pipelineDescriptor.compute.module = shader
@@ -1479,7 +1479,7 @@ local function createKernel(context: any, descriptor: any): integer
         entrypoint = descriptor.entryPoint,
         workgroup = descriptor.workgroupSize,
         reused = false,
-        hostMs = gpucosts.elapsed(start),
+        hostMs = costs.elapsed(start),
     })
 
     return handle
@@ -1500,7 +1500,7 @@ local function createWgslKernel(context: any, shader: string, workgroupSize: {in
     end
     library.wgpuDevicePushErrorScope(context.device, wgpu.ERROR_FILTER_VALIDATION)
     local entryPoint = "main"
-    local pipelineDescriptor: wgpumemory.ComputePipelineDescriptor = wgpumemory.new("WGPUComputePipelineDescriptor")
+    local pipelineDescriptor: memory.ComputePipelineDescriptor = memory.new("WGPUComputePipelineDescriptor")
     pipelineDescriptor.label = wgpu.view(label)
     pipelineDescriptor.compute.module = module
     pipelineDescriptor.compute.entryPoint = wgpu.view(entryPoint)
@@ -1556,10 +1556,10 @@ local function setMetadata(context: any, handle: any, kernel: boolean, value: an
 end
 
 local function releaseKernel(context: any, handle: any): boolean
-    local start = gpucosts.clock()
+    local start = costs.clock()
     local entry = remove(context.resources, handle, "kernel")
     releaseKernelEntry(context, entry)
-    costRecord(context, "kernelRelease", {kernel = tonumber(handle), hostMs = gpucosts.elapsed(start)})
+    costRecord(context, "kernelRelease", {kernel = tonumber(handle), hostMs = costs.elapsed(start)})
 
     return true
 end
@@ -1584,12 +1584,12 @@ local function releaseGroup(context: any, binding: any, index: integer): nil
 end
 
 local function createBindings(context: any, kernelHandle: any): integer
-    local start = gpucosts.clock()
+    local start = costs.clock()
     local kernel = lookup(context.resources, kernelHandle, "kernel")
     local uniform: any = nil
     if kernel.uniformSize ~= 0 then
         local label = "Nupp dispatch uniforms"
-        local descriptor: wgpumemory.BufferDescriptor = wgpumemory.new("WGPUBufferDescriptor")
+        local descriptor: memory.BufferDescriptor = memory.new("WGPUBufferDescriptor")
         descriptor.label = wgpu.view(label)
         descriptor.size = alignUp(kernel.uniformSize, 16)
         descriptor.usage = wgpu.BUFFER_USAGE_UNIFORM | wgpu.BUFFER_USAGE_COPY_DST
@@ -1607,14 +1607,14 @@ local function createBindings(context: any, kernelHandle: any): integer
         kernel = tonumber(kernelHandle),
         uniformBytes = kernel.uniformSize,
         reused = false,
-        hostMs = gpucosts.elapsed(start),
+        hostMs = costs.elapsed(start),
     })
 
     return handle
 end
 
 local function releaseBindings(context: any, handle: any): boolean
-    local start = gpucosts.clock()
+    local start = costs.clock()
     local binding = remove(context.resources, handle, "binding")
     for index = 0, 2 do
         releaseGroup(context, binding, index)
@@ -1622,7 +1622,7 @@ local function releaseBindings(context: any, handle: any): boolean
     if binding.uniform ~= nil then
         context.lib.wgpuBufferRelease(binding.uniform)
     end
-    costRecord(context, "bindingRelease", {binding = tonumber(handle), hostMs = gpucosts.elapsed(start)})
+    costRecord(context, "bindingRelease", {binding = tonumber(handle), hostMs = costs.elapsed(start)})
 
     return true
 end
@@ -1699,8 +1699,8 @@ local function appendStorage(context: any, buffers: {any}, values: {any}): nil
 end
 
 local function bufferGroup(context: any, layout: any, buffers: {any}, label: string): any
-    local entries = wgpumemory.groupentries(buffers)
-    local descriptor: wgpumemory.BindGroupDescriptor = wgpumemory.new("WGPUBindGroupDescriptor")
+    local entries = memory.groupentries(buffers)
+    local descriptor: memory.BindGroupDescriptor = memory.new("WGPUBindGroupDescriptor")
     descriptor.label = wgpu.view(label)
     descriptor.layout = layout
     descriptor.entryCount = #buffers
@@ -1817,25 +1817,25 @@ local function submitDispatch(
         )
     end
     local encoderLabel = "Nupp compute dispatch"
-    local encoderDescriptor: wgpumemory.CommandEncoderDescriptor = wgpumemory.new("WGPUCommandEncoderDescriptor")
+    local encoderDescriptor: memory.CommandEncoderDescriptor = memory.new("WGPUCommandEncoderDescriptor")
     encoderDescriptor.label = wgpu.view(encoderLabel)
     local encoder = library.wgpuDeviceCreateCommandEncoder(context.device, encoderDescriptor)
     local query: any = nil
     local passLabel = "Nupp compute pass"
-    local passDescriptor: wgpumemory.ComputePassDescriptor = wgpumemory.new("WGPUComputePassDescriptor")
+    local passDescriptor: memory.ComputePassDescriptor = memory.new("WGPUComputePassDescriptor")
     passDescriptor.label = wgpu.view(passLabel)
-    if context.timestampSupported and gpucosts.enabled() then
+    if context.timestampSupported and costs.enabled() then
         local queryLabel = "Nupp cost timestamps"
-        local queryDescriptor: wgpumemory.QuerySetDescriptor = wgpumemory.new("WGPUQuerySetDescriptor")
+        local queryDescriptor: memory.QuerySetDescriptor = memory.new("WGPUQuerySetDescriptor")
         queryDescriptor.label = wgpu.view(queryLabel)
         queryDescriptor.type = wgpu.QUERY_TYPE_TIMESTAMP
         queryDescriptor.count = 2
         query = library.wgpuDeviceCreateQuerySet(context.device, queryDescriptor)
-        local writes: wgpumemory.PassTimestampWrites = wgpumemory.new("WGPUPassTimestampWrites")
+        local writes: memory.PassTimestampWrites = memory.new("WGPUPassTimestampWrites")
         writes.querySet = query
         writes.beginningOfPassWriteIndex = 0
         writes.endOfPassWriteIndex = 1
-        passDescriptor.timestampWrites = wgpumemory.raw(writes)
+        passDescriptor.timestampWrites = memory.raw(writes)
     end
     local pass = library.wgpuCommandEncoderBeginComputePass(encoder, passDescriptor)
     library.wgpuComputePassEncoderSetPipeline(pass, kernel.pipeline)
@@ -1855,12 +1855,12 @@ local function submitDispatch(
             #context.pendingTimestamps + 1
         ] = {query = query, operation = operation, kernel = kernelHandle,}
     end
-    local commands: any = wgpumemory.new("WGPUCommandBuffer[1]")
+    local commands: any = memory.new("WGPUCommandBuffer[1]")
     commands[0] = library.wgpuCommandEncoderFinish(encoder, nil)
-    library.wgpuQueueSubmit(context.queue, 1, wgpumemory.raw(commands))
+    library.wgpuQueueSubmit(context.queue, 1, memory.raw(commands))
     library.wgpuCommandBufferRelease(commands[0])
     library.wgpuCommandEncoderRelease(encoder)
-    local reads = gpucosts.enabled() and describeSlots(context, binding.readonly) or array({})
+    local reads = costs.enabled() and describeSlots(context, binding.readonly) or array({})
     -- One logical version per dispatch even when disjoint writable slots alias.
     local changed: {[integer]: boolean} = {}
     for _, value in ipairs(binding.writable) do
@@ -1871,8 +1871,8 @@ local function submitDispatch(
         end
     end
     kernel.dispatches += 1
-    if gpucosts.enabled() then
-        gpucosts.record(context.costId, "dispatch", {
+    if costs.enabled() then
+        costs.record(context.costId, "dispatch", {
             dispatch = operation,
             kernel = kernelHandle,
             binding = tonumber(bindings),
@@ -1886,7 +1886,7 @@ local function submitDispatch(
             bindingsReused = (not used[0] or not needReadonly)
             and (not used[1] or not needWritable)
             and (not used[2] or not needUniform),
-            hostMs = gpucosts.elapsed(start),
+            hostMs = costs.elapsed(start),
             gpuMs = NULL,
             gpuTiming = context.timestampSupported and "pending" or "unavailable",
         })
@@ -1898,7 +1898,7 @@ end
 -- --- downloads and synchronization -------------------------------------------
 
 local function stagingBuffer(context: any, label: string, size: integer, usage: integer): any
-    local descriptor: wgpumemory.BufferDescriptor = wgpumemory.new("WGPUBufferDescriptor")
+    local descriptor: memory.BufferDescriptor = memory.new("WGPUBufferDescriptor")
     descriptor.label = wgpu.view(label)
     descriptor.size = size
     descriptor.usage = usage
@@ -1908,19 +1908,19 @@ end
 
 local function submitCopy(context: any, label: string, record: function(encoder: any): nil): nil
     local library = context.lib
-    local descriptor: wgpumemory.CommandEncoderDescriptor = wgpumemory.new("WGPUCommandEncoderDescriptor")
+    local descriptor: memory.CommandEncoderDescriptor = memory.new("WGPUCommandEncoderDescriptor")
     descriptor.label = wgpu.view(label)
     local encoder = library.wgpuDeviceCreateCommandEncoder(context.device, descriptor)
     record(encoder)
-    local commands: any = wgpumemory.new("WGPUCommandBuffer[1]")
+    local commands: any = memory.new("WGPUCommandBuffer[1]")
     commands[0] = library.wgpuCommandEncoderFinish(encoder, nil)
-    library.wgpuQueueSubmit(context.queue, 1, wgpumemory.raw(commands))
+    library.wgpuQueueSubmit(context.queue, 1, memory.raw(commands))
     library.wgpuCommandBufferRelease(commands[0])
     library.wgpuCommandEncoderRelease(encoder)
 end
 
 local function queueDownload(context: any, handle: any, offset: integer, size: integer): boolean
-    local start = gpucosts.clock()
+    local start = costs.clock()
     local entry = lookup(context.resources, handle, "buffer")
     checkedrange("download", offset, size, entry.size)
     if size == 0 then
@@ -1952,7 +1952,7 @@ local function queueDownload(context: any, handle: any, offset: integer, size: i
         layout = entry.metadata,
         stagingReused = false,
         stagingBytes = size,
-        hostMs = gpucosts.elapsed(start),
+        hostMs = costs.elapsed(start),
         gpuMs = NULL,
         gpuTiming = "unavailable",
     })
@@ -1988,7 +1988,7 @@ local function mapDownload(context: any, staging: any, size: integer): string
         library.wgpuBufferUnmap(staging)
         fail("map GPU download: the mapped range is unavailable")
     end
-    local bytes = wgpumemory.readstring(range, size)
+    local bytes = memory.readstring(range, size)
     library.wgpuBufferUnmap(staging)
 
     return bytes
@@ -1998,7 +1998,7 @@ local function settleTimestamps(context: any): nil
     local library = context.lib
     while #context.pendingTimestamps > 0 do
         local pending = table.remove(context.pendingTimestamps)
-        local start = gpucosts.clock()
+        local start = costs.clock()
         -- Metal can resolve pass-boundary counters from the preceding submission
         -- when resolution shares the compute command buffer. The wait before this
         -- completes every measured dispatch first; only now submit its resolve and
@@ -2026,8 +2026,8 @@ local function settleTimestamps(context: any): nil
         if not ok then
             error(bytes, 0)
         end
-        local ticks: any = wgpumemory.new("uint64_t[2]")
-        wgpumemory.copy(ticks, bytes, 16)
+        local ticks: any = memory.new("uint64_t[2]")
+        memory.copy(ticks, bytes, 16)
         local first, last = ticks[0], ticks[1]
         local period = library.wgpuQueueGetTimestampPeriod(context.queue)
         local measured, reason = timestampmilliseconds(first, last, period)
@@ -2040,16 +2040,16 @@ local function settleTimestamps(context: any): nil
             gpuTicksBegin = (tostring(first):gsub("ULL$", "")),
             gpuTicksEnd = (tostring(last):gsub("ULL$", "")),
             gpuTickPeriodNs = period,
-            instrumentationHostMs = gpucosts.elapsed(start),
+            instrumentationHostMs = costs.elapsed(start),
         })
     end
 end
 
 local function synchronizeWork(context: any): boolean
-    local start = gpucosts.clock()
+    local start = costs.clock()
     settle(context)
     costRecord(context, "synchronizeWait", {
-        hostMs = gpucosts.elapsed(start),
+        hostMs = costs.elapsed(start),
         pendingDownloads = #context.pendingDownloads,
         pendingTimestamps = #context.pendingTimestamps,
     })
@@ -2060,7 +2060,7 @@ local function synchronizeWork(context: any): boolean
         if download == nil or not download.pending then
             fail("GPU internal invariant: pending download queue disagrees with buffer")
         end
-        local mapStart = gpucosts.clock()
+        local mapStart = costs.clock()
         local ok, bytes = pcall(mapDownload, context, download.staging, download.stagingSize)
         costRecord(context, "downloadMapCopy", {
             buffer = handle,
@@ -2068,7 +2068,7 @@ local function synchronizeWork(context: any): boolean
             offset = download.offset,
             bytes = download.stagingSize,
             layout = download.layout,
-            hostMs = gpucosts.elapsed(mapStart),
+            hostMs = costs.elapsed(mapStart),
             hostCopies = 1,
             success = ok,
         })
@@ -2167,9 +2167,9 @@ local function restoreBuffer(context: any, size: integer, saved: SavedBuffer): i
     local entry = lookup(context.resources, handle, "buffer")
     if contents ~= nil then
         local copied = alignUp(size, COPY_ALIGNMENT)
-        local padded: any = wgpumemory.new("uint8_t[?]", copied)
-        wgpumemory.copy(padded, contents, size)
-        context.lib.wgpuQueueWriteBuffer(context.queue, entry.buffer, 0, wgpumemory.raw(padded), copied)
+        local padded: any = memory.new("uint8_t[?]", copied)
+        memory.copy(padded, contents, size)
+        context.lib.wgpuQueueWriteBuffer(context.queue, entry.buffer, 0, memory.raw(padded), copied)
         entry.version += 1
     end
     if saved.download ~= nil then
@@ -2198,7 +2198,7 @@ local function recordHostCopy(context: any, handle: any, offset: integer, size: 
         bytes = size,
         layout = entry.completedLayout,
         hostCopies = 1,
-        hostMs = gpucosts.elapsed(start),
+        hostMs = costs.elapsed(start),
     })
 
     return true
@@ -2209,9 +2209,9 @@ local function release(context: any): boolean
         return true
     end
     local cleanupStart: number? = nil
-    if gpucosts.enabled() then
+    if costs.enabled() then
         synchronizeWork(context)
-        cleanupStart = gpucosts.clock()
+        cleanupStart = costs.clock()
     end
     local library = context.lib
     for _, reference in pairs(context.resources) do
@@ -2242,7 +2242,7 @@ local function release(context: any): boolean
     context.faultKey = nil
     releaseAll(context)
     if cleanupStart ~= nil then
-        gpucosts.record(context.costId, "contextCleanup", gpucosts.cleanup(cleanupStart))
+        costs.record(context.costId, "contextCleanup", costs.cleanup(cleanupStart))
     end
 
     return true
@@ -2320,7 +2320,7 @@ export function upload<T>(
     borrows data: const T[?],
     length: integer
 ): (any, string?)
-    local start = gpucosts.clock()
+    local start = costs.clock()
     local prepared, problem = guard(prepareUpload, context, handle, offset, length)
     if problem ~= nil then
         return nil, problem
@@ -2331,9 +2331,9 @@ export function upload<T>(
             writeTyped(context, entry.buffer, offset, data, length)
         else
             -- A range that ends the buffer partway through a word is padded to it.
-            local padded: any = wgpumemory.new("uint8_t[?]", copied)
+            local padded: any = memory.new("uint8_t[?]", copied)
             copyFrom(padded, data, length)
-            context.lib.wgpuQueueWriteBuffer(context.queue, entry.buffer, offset, wgpumemory.raw(padded), copied)
+            context.lib.wgpuQueueWriteBuffer(context.queue, entry.buffer, offset, memory.raw(padded), copied)
         end
     end
 
@@ -2434,7 +2434,7 @@ export function dispatch(
     borrows uniforms: const uint8[?],
     length: integer
 ): (any, string?)
-    local start = gpucosts.clock()
+    local start = costs.clock()
     local prepared, problem = guard(prepareDispatch, context, bindings, length)
     if problem ~= nil then
         return nil, problem
@@ -2477,7 +2477,7 @@ export function readdownload<T>(
     if problem ~= nil then
         return nil, problem
     end
-    local start = gpucosts.clock()
+    local start = costs.clock()
     if size > 0 then
         copyInto(destination, bytes as string, size)
     end

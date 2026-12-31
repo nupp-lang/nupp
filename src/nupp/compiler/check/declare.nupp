@@ -10,28 +10,27 @@ according to what the declaration said about visibility.
 Struct declarations carry the extra requirement that every field be laid out in
 C memory, which is what makes them reifiable.
 ]]
-import nupp.compiler.check.nativeonly
-import nupp.compiler.check.nogc
-import nupp.compiler.check.weakfields
-import nupp.compiler.check.referencestructs
-import nupp.compiler.types.relations
-import nupp.compiler.check.membersoutside
-import nupp.compiler.syntax.outsidemembers
-import nupp.compiler.types.generics
-import nupp.compiler.types.settypes
-import nupp.compiler.syntax.cst
-import nupp.compiler.syntax.syntaxview
-import nupp.compiler.syntax.lexer
-import nupp.compiler.check.operators
-import nupp.compiler.check.protocolmethods
-import nupp.compiler.check.protocolrewrite
-import nupp.compiler.types.predicate
-import nupp.compiler.check.methodslots
-import nupp.compiler.check
-import nupp.compiler.types.associated
-import nupp.compiler.types
-import nupp.compiler.syntax.syntaxfields
-import nupp.compiler.constructors
+
+local nativeonly = require("nupp.compiler.check.nativeonly")
+local nogc = require("nupp.compiler.check.nogc")
+local weakfields = require("nupp.compiler.check.weakfields")
+local referencestructs = require("nupp.compiler.check.referencestructs")
+local T = require("nupp.compiler.types")
+local relations = require("nupp.compiler.types.relations")
+local membersoutside = require("nupp.compiler.check.membersoutside")
+local outsidemembers = require("nupp.compiler.syntax.outsidemembers")
+local generics = require("nupp.compiler.types.generics")
+local settypes = require("nupp.compiler.types.settypes")
+local cst = require("nupp.compiler.syntax.cst")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+local F = require("nupp.compiler.syntax.syntaxfields")
+local lexer = require("nupp.compiler.syntax.lexer")
+local operators = require("nupp.compiler.check.operators")
+local protocolmethods = require("nupp.compiler.check.protocolmethods")
+local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
+local predicate = require("nupp.compiler.types.predicate")
+local methodslots = require("nupp.compiler.check.methodslots")
+local state = require("nupp.compiler.check.state")
 
 -- Which reifiable primitives C admits as a bitfield base: the integer ones and
 -- `bool`. `number` and `float` lower to `double` and `float`, which have no bitfield
@@ -56,13 +55,13 @@ local isA = relations.isA
 --- Whether a cleanup's receiver is the type being declared. A generic record names
 --- itself through an instance over its own parameters, which `isA` cannot see
 --- relates to the declaration it was instantiated from.
-local function acceptsSelf(n: types.Nominal, param: types.Type): boolean
-    if param == types.any then
+local function acceptsSelf(n: T.Nominal, param: T.Type): boolean
+    if param == T.any then
         return false
     end
-    local receiver = types.unwrapOwnership(param)
+    local receiver = T.unwrapOwnership(param)
 
-    return isA(n, receiver) or receiver.tag == "nominal" and (receiver as types.Nominal).origin == n
+    return isA(n, receiver) or receiver.tag == "nominal" and (receiver as T.Nominal).origin == n
 end
 
 -- Inheritance rebinds `self` to the inheriting declaration and names no other
@@ -87,14 +86,14 @@ local function defaultValue(view: syntaxview.View, node: any): any, boolean
     elseif kind == "trueExpr" or kind == "falseExpr" then
         return kind == "trueExpr", true
     elseif kind == "string" then
-        local token = syntaxfields.StringLit.token(view, node)
+        local token = F.StringLit.token(view, node)
         local value = lexer.stringValue(token and token.text or "\"\"")
         if value then
             return value, true
         end
         return nil, false
     elseif kind == "number" then
-        local token = syntaxfields.NumberLit.token(view, node)
+        local token = F.NumberLit.token(view, node)
         local text = (token and token.text or "0"):gsub("_", "")
         local chunk = loadstring("return " .. text)
         if chunk then
@@ -105,11 +104,11 @@ local function defaultValue(view: syntaxview.View, node: any): any, boolean
         end
         return nil, false
     elseif kind == "paren" then
-        return defaultValue(view, syntaxfields.Paren.expr(view, node))
+        return defaultValue(view, F.Paren.expr(view, node))
     elseif kind == "unop" then
-        local op = syntaxfields.Unop.op(view, node)
+        local op = F.Unop.op(view, node)
         if op and (op.kind == "-" or op.kind == "+") then
-            local value, ok = defaultValue(view, syntaxfields.Unop.operand(view, node))
+            local value, ok = defaultValue(view, F.Unop.operand(view, node))
             if ok and type(value) == "number" then
                 return op.kind == "-" and -value or value, true
             end
@@ -117,20 +116,19 @@ local function defaultValue(view: syntaxview.View, node: any): any, boolean
         return nil, false
     elseif kind == "tableExpr" then
         local value, nextIndex = {}, 1
-        for _, entry in ipairs(syntaxfields.TableExpr.fields(view, node) or {}) do
+        for _, entry in ipairs(F.TableExpr.fields(view, node) or {}) do
             local child, ok = defaultValue(view, syntaxview.field(view, entry, "value"))
             if not ok then
                 return nil, false
             end
-            local entryName = syntaxfields.FieldNamed.is(view, entry) and syntaxfields.FieldNamed.name(view, entry)
-                or nil
-            if syntaxfields.FieldItem.is(view, entry) then
+            local entryName = F.FieldNamed.is(view, entry) and F.FieldNamed.name(view, entry) or nil
+            if F.FieldItem.is(view, entry) then
                 value[nextIndex] = child
                 nextIndex = nextIndex + 1
             elseif entryName and not entry.isConst then
                 value[entryName.text] = child
-            elseif syntaxfields.FieldBracket.is(view, entry) then
-                local key, keyOk = defaultValue(view, syntaxfields.FieldBracket.key(view, entry))
+            elseif F.FieldBracket.is(view, entry) then
+                local key, keyOk = defaultValue(view, F.FieldBracket.key(view, entry))
                 if not keyOk or key == nil or type(key) == "table" then
                     return nil, false
                 end
@@ -163,7 +161,7 @@ end
 --- A label written by an inherited contract is part of that call surface. An empty
 --- label promises only positional calling, so an implementation may expose a label in
 --- addition without ceasing to implement the contract.
-local function implementationLabelsFit(have: types.Func, want: types.Func): boolean
+local function implementationLabelsFit(have: T.Func, want: T.Func): boolean
     for j, wanted in ipairs(want.paramNames or {}) do
         if wanted ~= "" and (have.paramNames and have.paramNames[j] or "") ~= wanted then
             return false
@@ -174,7 +172,7 @@ local function implementationLabelsFit(have: types.Func, want: types.Func): bool
 end
 
 --- A type, as nupp.compiler.types builds them.
-local type Type = types.Type
+local type Type = T.Type
 
 --- A node of the tree being checked.
 local type Node = cst.Node
@@ -231,14 +229,14 @@ end
 --- Generic applications are views of a declaration graph, so the origin is the
 --- identity that closes a cycle. The visited set is keyed the same way: changing type
 --- arguments does not turn a declaration cycle into a valid hierarchy.
-local function inheritsDeclaration(from: Type, target: types.Nominal, seen: {[string]: boolean}?): boolean
-    from = types.unwrapOwnership(from)
+local function inheritsDeclaration(from: Type, target: T.Nominal, seen: {[string]: boolean}?): boolean
+    from = T.unwrapOwnership(from)
     if from.tag ~= "nominal" then
         return false
     end
-    local nominal = from as types.Nominal
-    local origin = (nominal.origin or nominal) as types.Nominal
-    local targetOrigin = (target.origin or target) as types.Nominal
+    local nominal = from as T.Nominal
+    local origin = (nominal.origin or nominal) as T.Nominal
+    local targetOrigin = (target.origin or target) as T.Nominal
     if origin == targetOrigin or origin.id == targetOrigin.id then
         return true
     end
@@ -259,7 +257,7 @@ end
 --- What an `is` claim of `super` says about ownership: whether it claims Affine,
 --- and the cleanup and terminal method it hands down. The last result is true for
 --- an `Affine` written without its one cleanup, which the caller reports.
-local function affineClaim(super: types.Nominal): (boolean, types.Cleanup?, string?, boolean)
+local function affineClaim(super: T.Nominal): (boolean, T.Cleanup?, string?, boolean)
     if not (super.intrinsicAffineClaim or super.intrinsicAffine) then
         return false, nil, nil, false
     end
@@ -270,9 +268,9 @@ local function affineClaim(super: types.Nominal): (boolean, types.Cleanup?, stri
     local named = term and term.tag == "constLiteral" and term.value or nil
     local method = named is string and named:match("^self%.([%a_][%w_]*)$") or nil
     if method then
-        return true, types.methodCleanup(method), method, false
+        return true, T.methodCleanup(method), method, false
     elseif term then
-        return true, types.constFunctionCleanup(term), super.terminalMethod, false
+        return true, T.constFunctionCleanup(term), super.terminalMethod, false
     end
 
     return true, super.inherentCleanup, super.terminalMethod, true
@@ -286,14 +284,14 @@ end
 local function withoutYieldGuarantee(t: Type): Type
     t = nogc.withoutPromise(t)
     if t.tag == "func" then
-        return types.withYields(t, true)
+        return T.withYields(t, true)
     elseif t.tag == "intersection" then
         local members = {}
         for j, member in ipairs(t.members) do
             members[j] = withoutYieldGuarantee(member)
         end
 
-        return types.intersection(members)
+        return T.intersection(members)
     end
 
     return t
@@ -310,13 +308,13 @@ local function withReceiver(t: Type): Type
         names[index] = t.paramNames and t.paramNames[index] or ""
     end
 
-    return types.funcWith(t, {paramNames = names})
+    return T.funcWith(t, {paramNames = names})
 end
 
 --- Whether a member's type is a function, or an overload group of them, under
 --- whatever ownership wrapper a borrowed result relation put on it.
 local function isCallable(t: Type): boolean
-    t = types.unwrapOwnership(t)
+    t = T.unwrapOwnership(t)
     if t.tag == "func" then
         return true
     end
@@ -348,7 +346,7 @@ end
 --- callee, and say so where the call is made.
 ---
 --- @param c the run's state
-export function checkEffectConformance(c: check.state.Checker): nil
+export function checkEffectConformance(c: state.Checker): nil
     for _, obligation in ipairs(c.conformanceEffects or {}) do
         local owner, name = obligation.owner, obligation.name
         local wants = obligation.want.tag == "intersection" and obligation.want.members or {obligation.want}
@@ -368,23 +366,23 @@ export function checkEffectConformance(c: check.state.Checker): nil
         end
         local entries = owner.methodEntries and owner.methodEntries[name] or {}
         for _, entry in ipairs(entries) do
-            local body = entry.declaration and syntaxfields.InlineMethod.body(c.view, entry.declaration)
+            local body = entry.declaration and F.InlineMethod.body(c.view, entry.declaration)
             local summary = body and body.effectSummary
             if body and clear > 0 and (#wants == 1 and #entries == 1 or clearKeys[entry.parameterKey]) then
                 c.nogc.hold(
                     body,
-                    syntaxfields.InlineMethod.name(c.view, entry.declaration),
-                    ("%s declares that %q"):format(types.tostring(obligation.super), name)
+                    F.InlineMethod.name(c.view, entry.declaration),
+                    ("%s declares that %q"):format(T.tostring(obligation.super), name)
                 )
             end
             local held = quiet > 0 and (#wants == 1 and #entries == 1 or quietKeys[entry.parameterKey])
             if held and summary and summary.yields == true then
                 c.diag(
                     "NUPP2118",
-                    syntaxfields.InlineMethod.name(c.view, entry.declaration),
+                    F.InlineMethod.name(c.view, entry.declaration),
                     (
                         "%s declares %q as a method that suspends, but %s declares it nosuspend"
-                    ):format(owner.name, name, types.tostring(obligation.super)),
+                    ):format(owner.name, name, T.tostring(obligation.super)),
                     nil,
                     {
                         help = "call only what cannot suspend in its body, "
@@ -409,7 +407,7 @@ end
 --- @param insertBefore an edit putting text in front of a token
 --- @param validateAnnotation checks one application against what it names
 export function install(
-    c: check.state.Checker,
+    c: state.Checker,
     reifiableField: function(t: Type, isCdef: boolean?): boolean,
     fix: function(title: string, ...: any): any,
     insertBefore: function(tok: any, text: string): any,
@@ -464,7 +462,7 @@ export function install(
 
         within = function(held: any): string?
             local found: string? = nil
-            referencestructs.eachHeld(held, function(nested: types.Nominal): nil
+            referencestructs.eachHeld(held, function(nested: T.Nominal): nil
                 found = found or reaches(nested)
             end)
 
@@ -496,7 +494,7 @@ export function install(
     --- @param what the member, named as the diagnostic will say it
     local function refuseGpu(entry: any, what: string): nil
         for _, application in ipairs(fieldOf(view, entry, "annotations") or {}) do
-            local name = syntaxfields.AnnotationApply.name(view, application)
+            local name = F.AnnotationApply.name(view, application)
             if name and name.text == "gpu" then
                 c.diag("NUPP2902", name, ("@gpu cannot compile %s"):format(what))
             end
@@ -522,28 +520,28 @@ export function install(
     --- @param n its resolved nominal, read for the field types already on it
     local function suggestStruct(stat: any, n: any)
         if stat.isAnnotationDefinition
-            or syntaxfields.RecordDecl.generics(view, stat)
-            or #(syntaxfields.RecordDecl.supertypes(view, stat) or {}) > 0
+            or F.RecordDecl.generics(view, stat)
+            or #(F.RecordDecl.supertypes(view, stat) or {}) > 0
         then
             return
         end
         local fields = 0
-        for _, e in ipairs(syntaxfields.RecordDecl.entries(view, stat) or {}) do
+        for _, e in ipairs(F.RecordDecl.entries(view, stat) or {}) do
             if not STRUCT_ENTRY[syntaxview.kind(view, e)] then
                 return
             end
-            if syntaxfields.FieldDecl.is(view, e) then
+            if F.FieldDecl.is(view, e) then
                 -- A capability is a property, which a struct has no way to install.
                 local hasCapability = false
-                for _, application in ipairs(syntaxfields.FieldDecl.annotations(view, e) or {}) do
-                    local applied = syntaxfields.AnnotationApply.name(view, application)
+                for _, application in ipairs(F.FieldDecl.annotations(view, e) or {}) do
+                    local applied = F.AnnotationApply.name(view, application)
                     local name = applied and applied.text or nil
                     hasCapability = hasCapability or name == "readonly" or name == "writeonly"
                 end
                 if hasCapability then
                     return
                 end
-                local entryName = syntaxfields.FieldDecl.name(view, e)
+                local entryName = F.FieldDecl.name(view, e)
                 local ft = entryName and n.byname[entryName.text]
                 if not ft or not reifiableField(ft) then
                     return
@@ -558,7 +556,7 @@ export function install(
         -- It precedes the declaration's name, and the scan stops there: an entry may be
         -- a field called `record`, and `record` is contextual.
         local keyword = nil
-        local statName = syntaxfields.RecordDecl.name(view, stat)
+        local statName = F.RecordDecl.name(view, stat)
         for _, child in ipairs(syntaxview.items(view, stat)) do
             if child == statName then
                 break
@@ -602,15 +600,15 @@ export function install(
     local function returnedExpression(block: any): any
         local statements = {}
         for _, entry in ipairs(block and fieldOf(view, block, "stats") or {}) do
-            if not syntaxview.isToken(entry) and not syntaxfields.EmptyStmt.is(view, entry) then
+            if not syntaxview.isToken(entry) and not F.EmptyStmt.is(view, entry) then
                 statements[#statements + 1] = entry
             end
         end
         local only = #statements == 1 and statements[1] or nil
-        if not only or not syntaxfields.ReturnStmt.is(view, only) then
+        if not only or not F.ReturnStmt.is(view, only) then
             return nil
         end
-        local values = syntaxfields.ReturnStmt.exprs(view, only) or {}
+        local values = F.ReturnStmt.exprs(view, only) or {}
 
         return #values == 1 and values[1] or nil
     end
@@ -621,7 +619,7 @@ export function install(
     --- directly, and the long one carries a body that has to be the single `return`
     --- saying the same thing.
     local function refinementTest(clause: any): any, string?
-        local body = syntaxfields.SatisfiesDecl.body(view, clause)
+        local body = F.SatisfiesDecl.body(view, clause)
         if not body then
             return nil, "empty"
         end
@@ -631,7 +629,7 @@ export function install(
         if #params ~= 1 or not firstName or firstName.text ~= "self" then
             return nil, "parameter"
         end
-        local short = syntaxfields.Shortfn.is(view, body) and syntaxfields.Shortfn.expr(view, body) or nil
+        local short = F.Shortfn.is(view, body) and F.Shortfn.expr(view, body) or nil
         if short then
             return short
         end
@@ -763,16 +761,16 @@ export function install(
         end
 
         for _, rawSuper in ipairs(n.supertypes or {}) do
-            local super = rawSuper as types.Nominal
+            local super = rawSuper as T.Nominal
             if super.predicate then
                 if predicate.satisfiedBy(super.predicate, fieldAt) == false then
                     local at = nil
-                    for _, node in ipairs(syntaxfields.RecordDecl.supertypes(view, stat) or {}) do
+                    for _, node in ipairs(F.RecordDecl.supertypes(view, stat) or {}) do
                         at = at or node
                     end
                     c.diag(
                         "NUPP2122",
-                        at or syntaxfields.RecordDecl.name(view, stat),
+                        at or F.RecordDecl.name(view, stat),
                         (
                             "%s declares %s, whose refinement its own fields " .. "cannot satisfy"
                         ):format(n.name, super.name),
@@ -801,19 +799,16 @@ export function install(
     local function predeclareAssociated(c: any, stat: any, n: any): {[string]: any}
         local written: {[string]: any} = {}
         local typeNames: {[string]: any} = {}
-        local entries = syntaxfields.RecordDecl.entries(view, stat) or {}
-        local statName = syntaxfields.RecordDecl.name(view, stat)
+        local entries = F.RecordDecl.entries(view, stat) or {}
+        local statName = F.RecordDecl.name(view, stat)
         for _, e in ipairs(entries) do
-            local entryName = (syntaxfields.TypeAlias.is(view, e) or syntaxfields.RecordDecl.is(view, e))
-                and fieldOf(view, e, "name")
-                or nil
+            local entryName = (F.TypeAlias.is(view, e) or F.RecordDecl.is(view, e)) and fieldOf(view, e, "name") or nil
             if entryName then
                 typeNames[entryName.text] = e
             end
         end
         for _, e in ipairs(entries) do
-            local entryName = syntaxfields.AssociatedDecl.is(view, e) and syntaxfields.AssociatedDecl.name(view, e)
-                or nil
+            local entryName = F.AssociatedDecl.is(view, e) and F.AssociatedDecl.name(view, e) or nil
             if entryName then
                 local name = entryName.text
                 if written[name] then
@@ -845,7 +840,7 @@ export function install(
                         n.associatedRequirements = n.associatedRequirements or {}
                         n.associatedRequirements[
                             #n.associatedRequirements + 1
-                        ] = types.AssociatedRequirement(name = name, selfBinder = n.selfType)
+                        ] = T.AssociatedRequirement(name = name, selfBinder = n.selfType)
                     end
                 end
             end
@@ -860,14 +855,14 @@ export function install(
     --- else answers one, so it needs the `=` and may not restate the bound: what may
     --- answer is the contract's to say, not the answer's.
     local function checkAssociatedMember(c: any, stat: any, n: any, e: any): string?
-        local entryName = syntaxfields.AssociatedDecl.name(view, e)
+        local entryName = F.AssociatedDecl.name(view, e)
         local name = entryName and entryName.text
         if not name then
             return nil
         end
-        local statName = syntaxfields.RecordDecl.name(view, stat)
-        local boundNode = syntaxfields.AssociatedDecl.bound(view, e)
-        local valueNode = syntaxfields.AssociatedDecl.value(view, e)
+        local statName = F.RecordDecl.name(view, stat)
+        local boundNode = F.AssociatedDecl.bound(view, e)
+        local valueNode = F.AssociatedDecl.value(view, e)
         local definition = c.definition(entryName, "type")
         -- Marked so tooling can tell one from a nested alias. They spell the same and
         -- are reached the same way, and only this says which namespace a rename would
@@ -875,7 +870,7 @@ export function install(
         definition.associated = true
         local bound = boundNode and c.resolveType(boundNode) or nil
         local value = valueNode and c.resolveType(valueNode) or nil
-        c.markToken(entryName, definition, value or bound or types.unknown, "type")
+        c.markToken(entryName, definition, value or bound or T.unknown, "type")
         if stat.declKind == "interface" then
             n.associatedRequirements = n.associatedRequirements or {}
             local requirement = nil
@@ -885,7 +880,7 @@ export function install(
                 end
             end
             if not requirement then
-                requirement = types.AssociatedRequirement(name = name, selfBinder = n.selfType)
+                requirement = T.AssociatedRequirement(name = name, selfBinder = n.selfType)
                 n.associatedRequirements[#n.associatedRequirements + 1] = requirement
             end
             requirement.bound = bound
@@ -895,9 +890,7 @@ export function install(
                     c.diag(
                         "NUPP2116",
                         valueNode,
-                        (
-                            "%s does not fit the bound %s declares for %q"
-                        ):format(types.tostring(value), statName.text, name),
+                        ("%s does not fit the bound %s declares for %q"):format(T.tostring(value), statName.text, name),
                         nil,
                         {help = "a default has to satisfy the bound beside it"}
                     )
@@ -905,7 +898,7 @@ export function install(
                 n.associatedAnswers = n.associatedAnswers or {}
                 n.associatedAnswers[
                     name
-                ] = types.AssociatedAnswer(
+                ] = T.AssociatedAnswer(
                     type = value,
                     selfBinder = n.selfType,
                     kind = e.fixed and "fixed" or "default",
@@ -956,7 +949,7 @@ export function install(
         n.associatedAnswers = n.associatedAnswers or {}
         n.associatedAnswers[
             name
-        ] = types.AssociatedAnswer(type = value, selfBinder = n.selfType, kind = "answer", definition = definition)
+        ] = T.AssociatedAnswer(type = value, selfBinder = n.selfType, kind = "answer", definition = definition)
 
         return name
     end
@@ -976,7 +969,7 @@ export function install(
             -- promise the contract itself makes, so it answers for the contract.
             local observed = stat.declKind ~= "interface" or entry.kind == "fixed"
             if observed then
-                local found = generics.normalize(types.projection(n, name))
+                local found = generics.normalize(T.projection(n, name))
                 local loop = found.cycle and table.concat(found.cycle, " -> ") or nil
                 -- Keyed by the component rather than by the path, so entering one
                 -- cycle from two of its members is one fault reported once.
@@ -985,8 +978,7 @@ export function install(
                     reported[component] = true
                     c.diag(
                         "NUPP2135",
-                        declared[name] and syntaxfields.AssociatedDecl.name(view, declared[name])
-                        or syntaxfields.RecordDecl.name(view, stat),
+                        declared[name] and F.AssociatedDecl.name(view, declared[name]) or F.RecordDecl.name(view, stat),
                         ("%s answers %q through itself: %s"):format(n.name, name, loop),
                         nil,
                         {help = "an associated type has to be answered with a type that does not reach it"}
@@ -1007,6 +999,7 @@ export function install(
     --- A default that survives is copied down, entry and all, so the binder, the site
     --- and the fact that it arrived as a default travel with it.
     local function checkAssociatedConformance(c: any, stat: any, n: any, declared: {[string]: any})
+        local associated = require("nupp.compiler.types.associated")
         local owed = associated.requirementNames(n)
         local owedSet: {[string]: boolean} = {}
         for _, name in ipairs(owed) do
@@ -1016,7 +1009,7 @@ export function install(
             if not owedSet[name] then
                 c.diag(
                     "NUPP2128",
-                    syntaxfields.AssociatedDecl.name(view, e),
+                    F.AssociatedDecl.name(view, e),
                     ("%s answers %q, which no contract it takes states"):format(n.name, name),
                     nil,
                     {
@@ -1037,7 +1030,7 @@ export function install(
             if found.reason == "missing" then
                 c.diag(
                     "NUPP2127",
-                    syntaxfields.RecordDecl.name(view, stat),
+                    F.RecordDecl.name(view, stat),
                     ("%s does not name the associated type %q"):format(n.name, name),
                     nil,
                     {help = "add `associated type " .. name .. " = <type>` to its body"}
@@ -1045,7 +1038,7 @@ export function install(
             elseif found.reason == "conflict" then
                 c.diag(
                     "NUPP2127",
-                    syntaxfields.RecordDecl.name(view, stat),
+                    F.RecordDecl.name(view, stat),
                     ("%s takes contracts that default %q differently"):format(n.name, name),
                     nil,
                     {help = "write `associated type " .. name .. " = <type>` to say which it means"}
@@ -1053,8 +1046,7 @@ export function install(
             elseif found.reason == "contradicted" then
                 c.diag(
                     "NUPP2127",
-                    declared[name] and syntaxfields.AssociatedDecl.name(view, declared[name])
-                    or syntaxfields.RecordDecl.name(view, stat),
+                    declared[name] and F.AssociatedDecl.name(view, declared[name]) or F.RecordDecl.name(view, stat),
                     ("%s answers %q otherwise than the contract fixes it"):format(n.name, name),
                     nil,
                     {
@@ -1065,13 +1057,12 @@ export function install(
             elseif found.reason == "unfit" then
                 c.diag(
                     "NUPP2116",
-                    declared[name] and syntaxfields.AssociatedDecl.value(view, declared[name])
-                    or syntaxfields.RecordDecl.name(view, stat),
+                    declared[name] and F.AssociatedDecl.value(view, declared[name]) or F.RecordDecl.name(view, stat),
                     (
                         "%s does not fit what %q is bounded by"
-                    ):format(found.resolved and types.tostring(found.resolved) or "the answer", name),
+                    ):format(found.resolved and T.tostring(found.resolved) or "the answer", name),
                     nil,
-                    {help = found.bound and ("it has to be a " .. types.tostring(found.bound)) or nil}
+                    {help = found.bound and ("it has to be a " .. T.tostring(found.bound)) or nil}
                 )
             elseif found.answer and not declared[name] then
                 -- The default is the answer from here on, so a projection through this
@@ -1089,7 +1080,7 @@ export function install(
     --- The interface a declaration inherits this exact default entry from, if any.
     local function inheritedDefault(n: any, member: string): string?
         for _, rawSuper in ipairs(n.supertypes or {}) do
-            local super = rawSuper as types.Nominal
+            local super = rawSuper as T.Nominal
             if super.defaultEntries and super.defaultEntries[member] then
                 return super.name
             end
@@ -1101,27 +1092,27 @@ export function install(
     --- The interface whose inherited method slot a local method replaces, if any.
     --- Overloads replace one slot at a time; a new parameter pack is an addition and
     --- therefore neither needs nor accepts `@override`.
-    local function inheritedMethod(n: any, name: string, signature: types.Func, member: string): string?
-        local localCallable = dropSelf(signature) as types.Func
+    local function inheritedMethod(n: any, name: string, signature: T.Func, member: string): string?
+        local localCallable = dropSelf(signature) as T.Func
         local positionalKey = methodslots.unlabeledParameters(localCallable)
         for _, super in ipairs(n.supertypes or {}) do
             local inheritedEntries = super.methodDispatchEntries and super.methodDispatchEntries[name] or {}
             if #inheritedEntries > 0 then
                 for _, inherited in ipairs(inheritedEntries) do
-                    local inheritedCallable = dropSelf(inherited.signature) as types.Func
+                    local inheritedCallable = dropSelf(inherited.signature) as T.Func
                     if inherited.member == member
                         or (
                             methodslots.unlabeledParameters(inheritedCallable) == positionalKey
                             and implementationLabelsFit(localCallable, inheritedCallable)
                         )
                     then
-                        return types.tostring(super)
+                        return T.tostring(super)
                     end
                 end
             else
                 local inherited = super.byname and super.byname[name] or nil
                 if inherited and isCallable(inherited) then
-                    return types.tostring(super)
+                    return T.tostring(super)
                 end
             end
         end
@@ -1156,20 +1147,14 @@ export function install(
                 return
             end
             reported[name] = true
-            c.diag(
-                "NUPP2118",
-                at or syntaxfields.RecordDecl.name(view, stat),
-                message,
-                nil,
-                help and {help = help} or nil
-            )
+            c.diag("NUPP2118", at or F.RecordDecl.name(view, stat), message, nil, help and {help = help} or nil)
         end
 
         for _, super in ipairs(n.supertypes or {}) do
             local selfMap = super.selfType and {[super.selfType] = n.selfType} or {}
             local dispatch = super.methodDispatchEntries or {}
             local defaults = super.defaults or {}
-            local superName = types.tostring(super)
+            local superName = T.tostring(super)
             for name, inherited in pairs(super.byname or {}) do
                 local state = localMembers[name]
                 local want = substType(inherited, selfMap)
@@ -1177,14 +1162,14 @@ export function install(
                     if stat.declKind == "struct"
                         and not n.byValue
                         and not isCallable(want)
-                        and not reifiableField(types.unwrapOwnership(want), false)
+                        and not reifiableField(T.unwrapOwnership(want), false)
                     then
                         conflict(
                             name,
                             nil,
                             (
                                 "struct %s claims %s, whose member %q: %s no struct field can hold"
-                            ):format(n.name, superName, name, types.tostring(want)),
+                            ):format(n.name, superName, name, T.tostring(want)),
                             "declare the member, or claim the contract from a record"
                         )
                     end
@@ -1207,7 +1192,7 @@ export function install(
                             state.at,
                             (
                                 "%s declares %q as %s, which does not satisfy %s's %s"
-                            ):format(n.name, name, types.tostring(have), superName, types.tostring(want)),
+                            ):format(n.name, name, T.tostring(have), superName, T.tostring(want)),
                             "give the member a type that fits the contract, or drop `is " .. superName .. "`"
                         )
                     elseif state.method and isCallable(want) then
@@ -1232,7 +1217,7 @@ export function install(
                         state.at,
                         (
                             "%s declares %q as %s, which does not satisfy %s's %s"
-                        ):format(n.name, name, types.tostring(have), superName, types.tostring(want)),
+                        ):format(n.name, name, T.tostring(have), superName, T.tostring(want)),
                         "give the member a type that fits the contract, or drop `is " .. superName .. "`"
                     )
                 end
@@ -1257,12 +1242,12 @@ export function install(
     --- Two interfaces providing the same name are two implementations and no reason to
     --- prefer either, so the declaration has to say which behaviour it means by writing
     --- the member itself.
-    local function checkInheritedDefaults(stat: any, n: types.Nominal, localMembers: {[string]: any})
-        local inheritedDefaults: {[string]: types.Nominal} = {}
+    local function checkInheritedDefaults(stat: any, n: T.Nominal, localMembers: {[string]: any})
+        local inheritedDefaults: {[string]: T.Nominal} = {}
         n.inheritedDefaults = inheritedDefaults
         local providers: {[string]: {any}} = {}
         for _, rawSuper in ipairs(n.supertypes or {}) do
-            local super = rawSuper as types.Nominal
+            local super = rawSuper as T.Nominal
             for member, inherited in pairs(super.defaultEntries or {}) do
                 local into = providers[member] or {}
                 into[#into + 1] = {name = super.name, methodName = inherited.name, super = super}
@@ -1284,7 +1269,7 @@ export function install(
                 -- instance, whatever its type; a replacement is written as a method.
                 c.diag(
                     "NUPP2118",
-                    field.at or syntaxfields.RecordDecl.name(view, stat),
+                    field.at or F.RecordDecl.name(view, stat),
                     ("field %q stands where the default %s provides would be"):format(methodName, from[1].name),
                     nil,
                     {help = ("write %s as a method with @override, or rename the field"):format(methodName)}
@@ -1298,7 +1283,7 @@ export function install(
                 table.sort(names)
                 c.diag(
                     "NUPP2118",
-                    syntaxfields.RecordDecl.name(view, stat),
+                    F.RecordDecl.name(view, stat),
                     (
                         "%s inherits a default %q from %s, and cannot choose"
                     ):format(n.name, methodName, table.concat(names, " and ")),
@@ -1334,7 +1319,7 @@ export function install(
         -- The generator needs the runtime spelling of the interface each default comes
         -- from, which is on the supertype node the resolver answered.
         local byNominal: {[any]: string} = {}
-        for _, node in ipairs(syntaxfields.RecordDecl.supertypes(view, stat) or {}) do
+        for _, node in ipairs(F.RecordDecl.supertypes(view, stat) or {}) do
             local resolved = node.resolvedSupertype
             if resolved and node.interfaceName then
                 byNominal[resolved] = node.interfaceName
@@ -1384,19 +1369,15 @@ export function install(
         local looped: {[any]: boolean} = {}
         local walk: function(any, boolean): nil
         walk = function(node: any, inside: boolean): nil
-            if not node
-                or syntaxview.isToken(node)
-                or syntaxfields.Funcbody.is(view, node)
-                or syntaxfields.Shortfn.is(view, node)
-            then
+            if not node or syntaxview.isToken(node) or F.Funcbody.is(view, node) or F.Shortfn.is(view, node) then
                 return
             end
             looped[node] = inside
             inside = inside
-                or syntaxfields.WhileStmt.is(view, node)
-                or syntaxfields.RepeatStmt.is(view, node)
-                or syntaxfields.FornumStmt.is(view, node)
-                or syntaxfields.ForinStmt.is(view, node)
+                or F.WhileStmt.is(view, node)
+                or F.RepeatStmt.is(view, node)
+                or F.FornumStmt.is(view, node)
+                or F.ForinStmt.is(view, node)
             for _, child in ipairs(syntaxview.items(view, node)) do
                 if not syntaxview.isToken(child) then
                     walk(child, inside)
@@ -1460,11 +1441,11 @@ export function install(
         end
 
         local function isTrue(cond: any): boolean
-            return cond ~= nil and syntaxfields.TrueExpr.is(view, cond)
+            return cond ~= nil and F.TrueExpr.is(view, cond)
         end
 
         local function isFalse(cond: any): boolean
-            return cond ~= nil and syntaxfields.FalseExpr.is(view, cond)
+            return cond ~= nil and F.FalseExpr.is(view, cond)
         end
 
         buildStatement = function(stat, nextNode, breakNode, continueNode)
@@ -1477,23 +1458,23 @@ export function install(
                 return continueNode or finish
             elseif kind == "gotoStmt" then
                 local jump = point({}, nil)
-                local label = syntaxfields.GotoStmt.name(view, stat)
+                local label = F.GotoStmt.name(view, stat)
                 jumps[#jumps + 1] = {node = jump, key = label.definition or label.text}
                 return jump
             elseif kind == "labelStmt" then
                 local label = point({nextNode}, nil)
-                local name = syntaxfields.LabelStmt.name(view, stat)
+                local name = F.LabelStmt.name(view, stat)
                 labels[name.definition or name.text] = label
                 return label
             elseif kind == "pragmaStmt" then
-                return buildStatement(syntaxfields.PragmaStmt.stat(view, stat), nextNode, breakNode, continueNode)
+                return buildStatement(F.PragmaStmt.stat(view, stat), nextNode, breakNode, continueNode)
             elseif kind == "ifStmt" then
-                local elseClause = syntaxfields.IfStmt.elseClause(view, stat)
+                local elseClause = F.IfStmt.elseClause(view, stat)
                 local otherwise = elseClause
-                    and buildBlock(syntaxfields.ElseClause.body(view, elseClause), nextNode, breakNode, continueNode)
+                    and buildBlock(F.ElseClause.body(view, elseClause), nextNode, breakNode, continueNode)
                     or stat.exhaustiveDispatch and point({}, nil)
                     or nextNode
-                local clauses = syntaxfields.IfStmt.clauses(view, stat) or {}
+                local clauses = F.IfStmt.clauses(view, stat) or {}
                 for j = #clauses, 1, -1 do
                     local clause = clauses[j]
                     local arm = buildBlock(fieldOf(view, clause, "body"), nextNode, breakNode, continueNode)
@@ -1518,8 +1499,8 @@ export function install(
                 return condition
             elseif kind == "repeatStmt" then
                 local condition = point({}, nil)
-                local loop = buildBlock(syntaxfields.RepeatStmt.body(view, stat), condition, nextNode, condition)
-                local cond = syntaxfields.RepeatStmt.cond(view, stat)
+                local loop = buildBlock(F.RepeatStmt.body(view, stat), condition, nextNode, condition)
+                local cond = F.RepeatStmt.cond(view, stat)
                 if not isFalse(cond) then
                     condition.successors[#condition.successors + 1] = nextNode
                 end
@@ -1528,31 +1509,26 @@ export function install(
                 end
                 return loop
             elseif kind == "doStmt" then
-                return buildBlock(syntaxfields.DoStmt.body(view, stat), nextNode, breakNode, continueNode)
+                return buildBlock(F.DoStmt.body(view, stat), nextNode, breakNode, continueNode)
             elseif kind == "callStmt" and c.alwaysRaises({kind = "block", stats = {stat}} as any) then
                 return point({}, nil)
             elseif kind == "assignStmt" then
                 local entry = nextNode
-                for _, target in ipairs(syntaxfields.AssignStmt.targets(view, stat) or {}) do
-                    local token = syntaxfields.NameExpr.is(view, target) and syntaxfields.NameExpr.token(view, target)
-                        or nil
+                for _, target in ipairs(F.AssignStmt.targets(view, stat) or {}) do
+                    local token = F.NameExpr.is(view, target) and F.NameExpr.token(view, target) or nil
                     if token and receiver and token.definition == receiver.definition then
                         local reassignment = point({entry}, nil)
                         reassignment.rebindsReceiver = true
                         entry = reassignment
                     end
                     local base = fieldOf(view, target, "obj")
-                    local baseToken = base
-                        and syntaxfields.NameExpr.is(view, base)
-                        and syntaxfields.NameExpr.token(view, base)
-                        or nil
+                    local baseToken = base and F.NameExpr.is(view, base) and F.NameExpr.token(view, base) or nil
                     if baseToken
                         and baseToken.text == "self"
                         and receiver
                         and baseToken.definition == receiver.definition
                     then
-                        local name = syntaxfields.DotIndex.is(view, target) and syntaxfields.DotIndex.name(view, target)
-                            or nil
+                        local name = F.DotIndex.is(view, target) and F.DotIndex.name(view, target) or nil
                         local field = name and name.text or nil
                         if field then
                             entry = point({entry}, field)
@@ -1637,7 +1613,7 @@ export function install(
         local escapes, moves = false, false
 
         local function selfName(node: any): any
-            return node and syntaxfields.NameExpr.is(view, node) and syntaxfields.NameExpr.token(view, node) or nil
+            return node and F.NameExpr.is(view, node) and F.NameExpr.token(view, node) or nil
         end
 
         local walk
@@ -1652,23 +1628,21 @@ export function install(
                 end
                 return
             end
-            if syntaxfields.AssignStmt.is(view, node) then
-                local exprs = syntaxfields.AssignStmt.exprs(view, node)
-                for j, target in ipairs(syntaxfields.AssignStmt.targets(view, node) or {}) do
-                    local base = syntaxfields.DotIndex.is(view, target)
-                        and selfName(syntaxfields.DotIndex.obj(view, target))
-                        or nil
+            if F.AssignStmt.is(view, node) then
+                local exprs = F.AssignStmt.exprs(view, node)
+                for j, target in ipairs(F.AssignStmt.targets(view, node) or {}) do
+                    local base = F.DotIndex.is(view, target) and selfName(F.DotIndex.obj(view, target)) or nil
                     local value = selfName(exprs and exprs[j])
                     if base and base.text == "self" and value and takes[value.text] then
                         moves = true
                     end
                 end
             end
-            local member = syntaxfields.DotIndex.is(view, node)
-                or syntaxfields.BracketIndex.is(view, node)
-                or syntaxfields.SafeIndex.is(view, node)
-                or syntaxfields.MethodCall.is(view, node)
-                or syntaxfields.Call.is(view, node)
+            local member = F.DotIndex.is(view, node)
+                or F.BracketIndex.is(view, node)
+                or F.SafeIndex.is(view, node)
+                or F.MethodCall.is(view, node)
+                or F.Call.is(view, node)
             local obj = member and fieldOf(view, node, "obj") or nil
             for _, child in ipairs(syntaxview.items(view, node)) do
                 if not syntaxview.isToken(child) then
@@ -1702,8 +1676,8 @@ export function install(
         -- constructor hands back the instance the body filled in, so the expression
         -- form has nowhere to put its expression: everywhere else `-> e` means return
         -- `e`, and here the result is settled before the body runs.
-        local body = syntaxfields.ConstructorDecl.body(view, e)
-        local short = body and syntaxfields.Shortfn.is(view, body) and syntaxfields.Shortfn.expr(view, body) or nil
+        local body = F.ConstructorDecl.body(view, e)
+        local short = body and F.Shortfn.is(view, body) and F.Shortfn.expr(view, body) or nil
         if short then
             c.diag(
                 "NUPP2208",
@@ -1728,9 +1702,7 @@ export function install(
         -- A funcbody's type is a function, whatever a body in general may be.
         body.constructorOwner = n
         local outside = membersoutside.isOutside(e)
-        local ft = (
-            outside and dropSelf(membersoutside.signature(c, e, n, true)) or c.checkFuncbody(body, n)
-        ) as types.Func
+        local ft = (outside and dropSelf(membersoutside.signature(c, e, n, true)) or c.checkFuncbody(body, n)) as T.Func
         if not outside then
             c.raises.check(e, body)
         end
@@ -1740,11 +1712,8 @@ export function install(
         -- constructor allocated: the annotation is erased and the generated body
         -- still returns `self`.
         local constructorResult: Type = n
-        local returnPack = body
-            and syntaxfields.Funcbody.is(view, body)
-            and syntaxfields.Funcbody.returnPack(view, body)
-            or nil
-        local rets = body and syntaxfields.Funcbody.is(view, body) and syntaxfields.Funcbody.rets(view, body) or nil
+        local returnPack = body and F.Funcbody.is(view, body) and F.Funcbody.returnPack(view, body) or nil
+        local rets = body and F.Funcbody.is(view, body) and F.Funcbody.rets(view, body) or nil
         local explicitResult = returnPack ~= nil
         if explicitResult then
             local resultPack = ft.retPack
@@ -1754,7 +1723,7 @@ export function install(
                 })
             else
                 local declared = resultPack.head[1]
-                local representation = types.unwrapOwnership(declared)
+                local representation = T.unwrapOwnership(declared)
                 local origin = representation.tag == "nominal" and (representation.origin or representation)
                     or representation
                 local owner = n.origin or n
@@ -1764,7 +1733,7 @@ export function install(
                         rets and rets[1] or returnPack,
                         (
                             "a %s constructor builds %s, so its result cannot be %s"
-                        ):format(n.name, n.name, types.tostring(declared)),
+                        ):format(n.name, n.name, T.tostring(declared)),
                         nil,
                         {help = ("write `%s` or `affine(%s, cleanup)`"):format(n.name, n.name)}
                     )
@@ -1789,7 +1758,7 @@ export function install(
                     e,
                     (
                         "%s already has a constructor with parameter pack %s"
-                    ):format(n.name, types.tostringPack(ft.paramPack)),
+                    ):format(n.name, T.tostringPack(ft.paramPack)),
                     nil,
                     {help = "constructor overloads need distinguishable parameter packs"}
                 )
@@ -1798,7 +1767,7 @@ export function install(
         end
 
         for _, prior in ipairs(n.constructorEntries or {}) do
-            if not constructors.distinguishable(prior.signature, ft) then
+            if not require("nupp.compiler.constructors").distinguishable(prior.signature, ft) then
                 c.diag("NUPP2208", e, "constructor overloads cannot be distinguished at runtime", nil, {
                     help = "use distinct argument counts, runtime types, literal tags, or named factories"
                 })
@@ -1842,7 +1811,7 @@ export function install(
                 and not nested[name]
                 and not assigned[name]
                 and not (n.fieldDefaults and n.fieldDefaults[name])
-                and (not isA(types.nil_, ft2) or relations.typevarMismatch(types.nil_, ft2))
+                and (not isA(T.nil_, ft2) or relations.typevarMismatch(T.nil_, ft2))
             then
                 missing[#missing + 1] = name
             end
@@ -1890,7 +1859,7 @@ export function install(
         end
 
         return t
-            or types.nominal(
+            or T.nominal(
                 statName.text,
                 kind,
                 (c.filename or "?") .. "\0" .. tostring(statName.offset or 0) .. "\0" .. kind
@@ -1975,16 +1944,16 @@ export function install(
             c.moduleExports.types[name] = t
             c.moduleExports.typeDefs[name] = def
             if t.tag == "nominal" and t.declKind == "struct" and not stat.isAnnotationDefinition then
-                c.moduleExports.values[name] = types.typeObject(t)
+                c.moduleExports.values[name] = T.typeObject(t)
             elseif t.tag == "nominal" and t.declKind == "record" and not stat.isAnnotationDefinition then
                 -- The value an exported record is, reached through its module, is its
                 -- witness: the same `Type<R>` its own module sees, so a `Type<T>`
                 -- directed API takes it from either side of the boundary.
-                c.moduleExports.values[name] = types.typeObject(t)
+                c.moduleExports.values[name] = T.typeObject(t)
             elseif t.tag == "nominal" and t.declKind == "interface" and not stat.isAnnotationDefinition then
                 -- An exported interface exposes its declaration namespace, never
                 -- an instance satisfying its own contract.
-                c.moduleExports.values[name] = types.metatable(t)
+                c.moduleExports.values[name] = T.metatable(t)
             end
         end
     end
@@ -2000,9 +1969,9 @@ export function install(
     c.preclaimAffine = function(stat, n): boolean
         local claimed, cleanup, method = nil, nil, nil
         for _, superNode in ipairs(fieldOf(view, stat, "supertypes") or {}) do
-            local super = types.unwrapOwnership(c.resolveType(superNode))
+            local super = T.unwrapOwnership(c.resolveType(superNode))
             if super.tag == "nominal" and super.declKind == "interface" and super ~= n then
-                local claims, inherited, inheritedMethod = affineClaim(super as types.Nominal)
+                local claims, inherited, inheritedMethod = affineClaim(super as T.Nominal)
                 if claims then
                     claimed = true
                 end
@@ -2014,7 +1983,7 @@ export function install(
         local own = protocolmethods.cleanup(stat)
         if own then
             claimed = true
-            cleanup, method = cleanup or types.methodCleanup(own), method or own
+            cleanup, method = cleanup or T.methodCleanup(own), method or own
         end
         local before = n.inherentCleanup
         local changed = n.intrinsicAffineClaim ~= claimed
@@ -2028,7 +1997,7 @@ export function install(
     c.checkTypedecl = function(stat)
         local kind = syntaxview.kind(view, stat)
         if kind == "typeAlias" then
-            local statName = syntaxfields.TypeAlias.name(view, stat)
+            local statName = F.TypeAlias.name(view, stat)
             local name = c.declKey(stat)
             local t = stat.hoistedAlias and stat.hoistedAlias.resolved
             if not t then
@@ -2040,13 +2009,13 @@ export function install(
                     t = c.resolvePendingAlias(name, stat.hoistedAlias, owner)
                 end
             end
-            t = t or c.resolveType(syntaxfields.TypeAlias.value(view, stat))
+            t = t or c.resolveType(F.TypeAlias.value(view, stat))
             -- An interval says less about a type than the name somebody gave it, so the
             -- first alias to name a constraint lends it that name for display. It is
             -- not identity: two names for one constraint stay one type, and which of
             -- them shows is settled here rather than at each use.
-            if t.tag == "constrained" and not (t as types.Constrained).label and statName then
-                (t as types.Constrained).label = statName.text
+            if t.tag == "constrained" and not (t as T.Constrained).label and statName then
+                (t as T.Constrained).label = statName.text
             end
             stat.resolvedType = t
             c.bindDeclaredType(stat, t)
@@ -2066,19 +2035,19 @@ export function install(
             end
             c.publishType(stat, t, projectEntry)
         elseif kind == "recordDecl" then
-            local statName = syntaxfields.RecordDecl.name(view, stat)
+            local statName = F.RecordDecl.name(view, stat)
             -- A function written outside the block is one of the declaration's as an
             -- entry of it is. Only its body waits, for the statement it is written in.
             local statEntries = outsidemembers.members(stat)
-            local statGenerics = syntaxfields.RecordDecl.generics(view, stat)
+            local statGenerics = F.RecordDecl.generics(view, stat)
             -- Handed by the block for its statement alone: a nested declaration
             -- checked below is its owner's, and settles inside it.
             local deferred = c.deferredBodies
             c.deferredBodies = nil
-            local n: types.Nominal
+            local n: T.Nominal
             local projectEntry
             if stat.hoistedType then
-                n = stat.hoistedType as types.Nominal
+                n = stat.hoistedType as T.Nominal
                 projectEntry = stat.hoistedEntry
             else
                 n, projectEntry = c.declaredNominal(stat, stat.declKind)
@@ -2110,7 +2079,7 @@ export function install(
             -- method can construct another instance, including through a qualified
             -- declaration name such as `module.Record`.
             if (stat.declKind == "record" or stat.declKind == "struct") and not stat.isAnnotationDefinition then
-                c.bindDeclaredVar(stat, types.typeObject(n))
+                c.bindDeclaredVar(stat, T.typeObject(n))
             end
             -- Every declaration has a private type scope: `self`, generic binders, and
             -- nested type names must not leak beside it.
@@ -2124,9 +2093,9 @@ export function install(
             -- beside the environment its program loader makes, or two lanes. One
             -- already bound to another environment's declaration stays that
             -- declaration's; rebinding it would point the other's methods here.
-            local existing = (n.selfType as types.TypeVar).bound
+            local existing = (n.selfType as T.TypeVar).bound
             if existing ~= nil and existing ~= n then
-                n.selfType = types.typevar(
+                n.selfType = T.typevar(
                     statName.text,
                     tostring(c.filename) .. ":" .. tostring(statName.offset) .. ":self:" .. n.id
                 )
@@ -2135,7 +2104,7 @@ export function install(
             -- find the requirement stated beside it. Narrow on purpose: only this
             -- binder gains a bound, so an arbitrary unbounded `T` stays unprojectable
             -- and `T.Item` on one is still the mistake it was.
-            local selfBinder = n.selfType as types.TypeVar
+            local selfBinder = n.selfType as T.TypeVar
             selfBinder.bound = n
             c.bindType("self", n.selfType)
             -- Inside its own body a declaration answers to its simple name, so a
@@ -2179,13 +2148,13 @@ export function install(
                 -- The pinned checker also reads the prelude. Install the new
                 -- contracts here until that checker recognizes their names.
                 local element = assert(n.typeParams and n.typeParams[1])
-                local item = types.pack({element, types.literal(true, types.boolean)})
-                local results = types.packUnion({item, types.pack({types.nil_})})
-                local step = types.funcWith(types.func({types.any, types.any}, {}) as types.Func, {retPack = results})
-                n.metamethods.__contains = types.func({selfBinder, element}, {types.boolean})
-                n.metamethods.__pairs = types.func({selfBinder}, {step, types.any, types.any})
+                local item = T.pack({element, T.literal(true, T.boolean)})
+                local results = T.packUnion({item, T.pack({T.nil_})})
+                local step = T.funcWith(T.func({T.any, T.any}, {}) as T.Func, {retPack = results})
+                n.metamethods.__contains = T.func({selfBinder, element}, {T.boolean})
+                n.metamethods.__pairs = T.func({selfBinder}, {step, T.any, T.any})
             end
-            if n.declKind == "interface" and syntaxfields.RecordDecl.sealedTok(view, stat) then
+            if n.declKind == "interface" and F.RecordDecl.sealedTok(view, stat) then
                 n.sealedModule = n.moduleName or c.filename
             end
             if (c.filename == "nupp:namespaces.nupp" or c.libraryModule == "own")
@@ -2212,11 +2181,11 @@ export function install(
             -- Hoist nested declarations within the nominal namespace so sibling fields
             -- and declarations may name them in any order.
             for _, e in ipairs(statEntries) do
-                if syntaxfields.RecordDecl.is(view, e) then
-                    local entryName = syntaxfields.RecordDecl.name(view, e)
+                if F.RecordDecl.is(view, e) then
+                    local entryName = F.RecordDecl.name(view, e)
                     local nestedKind = e.declKind
                     local nested = e.hoistedType
-                        or types.nominal(entryName.text, nestedKind, types.nestedDeclarationKey(n, entryName.offset))
+                        or T.nominal(entryName.text, nestedKind, T.nestedDeclarationKey(n, entryName.offset))
                     e.hoistedType = nested
                     -- A nested declaration's runtime table hangs off its owner's, which
                     -- is what `is` has to compare against.
@@ -2227,7 +2196,7 @@ export function install(
                         -- Reaching it through the owner reaches the same value the
                         -- owner's own name would, so a nested record is its table here
                         -- too rather than an instance of itself.
-                        local held = types.typeObject(nested)
+                        local held = T.typeObject(nested)
                         if stat.declKind == "interface" then
                             n.staticByname[entryName.text] = held
                             n.staticWriteByname[entryName.text] = held
@@ -2244,8 +2213,8 @@ export function install(
             -- diagnostics, from the same claims.
             n.supertypes = {}
             n.intrinsicAffineClaim, n.inherentCleanup, n.terminalMethod = nil, nil, nil
-            for _, superNode in ipairs(syntaxfields.RecordDecl.supertypes(view, stat) or {}) do
-                local super = types.unwrapOwnership(c.resolveType(superNode))
+            for _, superNode in ipairs(F.RecordDecl.supertypes(view, stat) or {}) do
+                local super = T.unwrapOwnership(c.resolveType(superNode))
                 if super.tag ~= "nominal" or super.declKind ~= "interface" then
                     c.diag(
                         "NUPP2117",
@@ -2253,7 +2222,7 @@ export function install(
                         ("%s may inherit contracts only from interfaces"):format(stat.declKind)
                     )
                 elseif n.declKind == "interface" and inheritsDeclaration(super, n) then
-                    local superOrigin = (super.origin or super) as types.Nominal
+                    local superOrigin = (super.origin or super) as T.Nominal
                     if superOrigin == n or superOrigin.id == n.id then
                         c.diag("NUPP2117", superNode, ("interface %s cannot implement itself"):format(n.name))
                     else
@@ -2262,11 +2231,11 @@ export function install(
                             superNode,
                             (
                                 "interface %s cannot implement %s because that would create an interface cycle"
-                            ):format(n.name, types.tostring(super))
+                            ):format(n.name, T.tostring(super))
                         )
                     end
                 else
-                    local claims, inherited, inheritedMethod, malformed = affineClaim(super as types.Nominal)
+                    local claims, inherited, inheritedMethod, malformed = affineClaim(super as T.Nominal)
                     if claims then
                         n.intrinsicAffineClaim = true
                         if malformed then
@@ -2285,7 +2254,7 @@ export function install(
                             superNode,
                             (
                                 "sealed interface %s may be implemented only in module %q"
-                            ):format(types.tostring(super), super.sealedModule),
+                            ):format(T.tostring(super), super.sealedModule),
                             nil,
                             {
                                 help = "use a value produced by the interface's module instead of declaring a new implementation"
@@ -2322,7 +2291,7 @@ export function install(
             if ownCleanup then
                 -- `__close` and `__drop` are the type's cleanup, as an `Affine`
                 -- claim naming the method would make them.
-                local declared = types.methodCleanup(ownCleanup)
+                local declared = T.methodCleanup(ownCleanup)
                 n.intrinsicAffineClaim = true
                 if n.inherentCleanup and n.inherentCleanup.id ~= declared.id then
                     c.diag("NUPP2615", stat.name, ("%s inherits a cleanup besides %s"):format(n.name, ownCleanup))
@@ -2351,7 +2320,7 @@ export function install(
                     end
                 end
                 if #members > 1 then
-                    n.byname[name] = types.intersection(members)
+                    n.byname[name] = T.intersection(members)
                     n.writeByname[name] = n.byname[name] as Type
                     n.overloadedMethods[name] = true
                 end
@@ -2371,7 +2340,7 @@ export function install(
             -- rather than the requirement. It reads only contracts and answers, both
             -- of which are known by now.
             for _, e in ipairs(statEntries) do
-                if syntaxfields.AssociatedDecl.is(view, e) and declaredAssociated[nameText(e) or ""] == e then
+                if F.AssociatedDecl.is(view, e) and declaredAssociated[nameText(e) or ""] == e then
                     local answered = checkAssociatedMember(c, stat, n, e)
                     if answered then
                         answeredAssociated[answered] = e
@@ -2386,20 +2355,20 @@ export function install(
             local inlineDeclarations: {[string]: any} = {}
             local staticDeclarations: {[string]: any} = {}
             for _, e in ipairs(statEntries) do
-                if syntaxfields.InlineMethod.is(view, e) then
+                if F.InlineMethod.is(view, e) then
                     local outside = membersoutside.isOutside(e)
-                    local receiver = hasReceiver(view, syntaxfields.InlineMethod.body(view, e), stat.declKind, outside)
+                    local receiver = hasReceiver(view, F.InlineMethod.body(view, e), stat.declKind, outside)
                     e.inlineStatic = not receiver
-                    syntaxfields.InlineMethod.body(view, e).publishedBy = c.visibilityOf(stat) == "module"
-                    for _, application in ipairs(syntaxfields.InlineMethod.annotations(view, e) or {}) do
-                        if syntaxfields.AnnotationApply.name(view, application).text == "unsafe" then
-                            (syntaxfields.InlineMethod.body(view, e) as any).declaredUnsafe = true
+                    F.InlineMethod.body(view, e).publishedBy = c.visibilityOf(stat) == "module"
+                    for _, application in ipairs(F.InlineMethod.annotations(view, e) or {}) do
+                        if F.AnnotationApply.name(view, application).text == "unsafe" then
+                            (F.InlineMethod.body(view, e) as any).declaredUnsafe = true
                         end
                     end
                     local signature = outside and membersoutside.signature(c, e, n, receiver)
-                        or c.signatureOf(syntaxfields.InlineMethod.body(view, e), receiver and n or nil)
+                        or c.signatureOf(F.InlineMethod.body(view, e), receiver and n or nil)
                     e.publishedSignature = signature
-                    local name = syntaxfields.InlineMethod.name(view, e).text
+                    local name = F.InlineMethod.name(view, e).text
                     local groups = receiver and inlineSignatures or staticSignatures
                     local declarations = receiver and inlineDeclarations or staticDeclarations
                     local group = groups[name] or {}
@@ -2438,7 +2407,7 @@ export function install(
                     for _, key in ipairs(order) do
                         members[#members + 1] = byParameters[key]
                     end
-                    local combined = types.intersection(members)
+                    local combined = T.intersection(members)
                     n.byname[name] = combined
                     n.writeByname[name] = combined
                     n.overloadedMethods[name] = #members > 1
@@ -2448,7 +2417,7 @@ export function install(
                 if inlineSignatures[name] or n.byname[name] then
                     c.diag("NUPP2118", stat, ("static member %q conflicts with an instance member"):format(name))
                 end
-                local combined = #signatures == 1 and signatures[1] or types.intersection(signatures)
+                local combined = #signatures == 1 and signatures[1] or T.intersection(signatures)
                 n.staticByname[name] = combined
                 n.staticWriteByname[name] = combined
                 n.overloadedStatics[name] = #signatures > 1
@@ -2461,12 +2430,9 @@ export function install(
             -- no private cleanup namespace.
             local function publishInlineFunctions(signaturesByName, declarations, kind)
                 for name, signatures in pairs(signaturesByName) do
-                    local declared = #signatures == 1 and signatures[1] or types.intersection(signatures)
+                    local declared = #signatures == 1 and signatures[1] or T.intersection(signatures)
                     local entryNode = declarations[name]
-                    local definition = c.definition(
-                        syntaxfields.InlineMethod.name(view, entryNode),
-                        kind
-                    ) as check.state.Definition
+                    local definition = c.definition(F.InlineMethod.name(view, entryNode), kind) as state.Definition
                     definition.type = declared
                     entryNode.inlineDefinition = definition
                     if kind == "method" then
@@ -2486,50 +2452,50 @@ export function install(
             local pendingNested: {[any]: any} = {}
 
             local function checkEntry(e: any): nil
-                if syntaxfields.FieldDecl.is(view, e) or syntaxfields.InlineMethod.is(view, e) then
+                if F.FieldDecl.is(view, e) or F.InlineMethod.is(view, e) then
                     membersoutside.refuseConstructor(c, n, e.name)
                 end
-                if syntaxfields.FieldDecl.is(view, e) and listing:lists(e) then
+                if F.FieldDecl.is(view, e) and listing:lists(e) then
                     -- The signature of a default written outside the block, or one of
                     -- several under a name, describes a method rather than a field.
-                    for _, application in ipairs(syntaxfields.FieldDecl.annotations(view, e) or {}) do
+                    for _, application in ipairs(F.FieldDecl.annotations(view, e) or {}) do
                         validateAnnotation(application, e, stat)
                     end
-                    local entryName = syntaxfields.FieldDecl.name(view, e)
+                    local entryName = F.FieldDecl.name(view, e)
                     localMembers[entryName.text] = localMembers[entryName.text]
                         or {read = true, write = true, method = true, at = entryName}
                     listing:add(e)
-                elseif syntaxfields.FieldDecl.is(view, e) then
-                    local entryName = syntaxfields.FieldDecl.name(view, e)
-                    local entryType = syntaxfields.FieldDecl.type(view, e)
-                    local entryDefault = syntaxfields.FieldDecl.defaultValue(view, e)
-                    local entryBitWidth = syntaxfields.FieldDecl.bitWidth(view, e)
-                    local privacy = syntaxfields.FieldDecl.privacy(view, e)
-                    if entryType and syntaxfields.Tfunc.is(view, entryType) then
-                        c.raises.checkParams(e, syntaxfields.Tfunc.params(view, entryType) or {})
+                elseif F.FieldDecl.is(view, e) then
+                    local entryName = F.FieldDecl.name(view, e)
+                    local entryType = F.FieldDecl.type(view, e)
+                    local entryDefault = F.FieldDecl.defaultValue(view, e)
+                    local entryBitWidth = F.FieldDecl.bitWidth(view, e)
+                    local privacy = F.FieldDecl.privacy(view, e)
+                    if entryType and F.Tfunc.is(view, entryType) then
+                        c.raises.checkParams(e, F.Tfunc.params(view, entryType) or {})
                     end
                     local partitionApplication = nil
                     local capabilityNode = nil
                     local propertyCapability = nil
-                    for _, application in ipairs(syntaxfields.FieldDecl.annotations(view, e) or {}) do
+                    for _, application in ipairs(F.FieldDecl.annotations(view, e) or {}) do
                         local definition2, valid = validateAnnotation(application, e, stat)
                         if definition2 and valid then
-                            local qualifier = syntaxfields.AnnotationApply.name(view, application).text
+                            local qualifier = F.AnnotationApply.name(view, application).text
                             if qualifier == "partition" then
                                 partitionApplication = application
                             elseif qualifier == "private" then
-                                privacy = syntaxfields.AnnotationApply.name(view, application)
+                                privacy = F.AnnotationApply.name(view, application)
                                 syntaxview.detach(view, e)
                                 e.privacy = privacy
                             elseif qualifier == "readonly" or qualifier == "writeonly" then
                                 if capabilityNode then
                                     c.diag(
                                         "NUPP2118",
-                                        syntaxfields.AnnotationApply.name(view, application),
+                                        F.AnnotationApply.name(view, application),
                                         "a field has only one property capability"
                                     )
                                 else
-                                    capabilityNode = syntaxfields.AnnotationApply.name(view, application)
+                                    capabilityNode = F.AnnotationApply.name(view, application)
                                     propertyCapability = qualifier == "readonly" and "read" or "write"
                                 end
                             end
@@ -2570,9 +2536,7 @@ export function install(
                                     c.diag(
                                         "NUPP2202",
                                         entryDefault,
-                                        "field default does not fit " .. types.tostring(
-                                            ft
-                                        ) .. (why and (": " .. why) or "")
+                                        "field default does not fit " .. T.tostring(ft) .. (why and (": " .. why) or "")
                                     )
                                 else
                                     fieldDefaults[entryName.text] = {value = value}
@@ -2585,21 +2549,16 @@ export function install(
                     end
                     if partitionApplication then
                         local names, seen = {}, {}
-                        for _, argument in ipairs(
-                            syntaxfields.AnnotationApply.annotationArgs(view, partitionApplication) or {}
-                        ) do
-                            local expr = syntaxfields.AnnotationArg.expr(view, argument)
-                            local name = expr
-                                and syntaxfields.NameExpr.is(view, expr)
-                                and syntaxfields.NameExpr.token(view, expr).text
-                                or nil
+                        for _, argument in ipairs(F.AnnotationApply.annotationArgs(view, partitionApplication) or {}) do
+                            local expr = F.AnnotationArg.expr(view, argument)
+                            local name = expr and F.NameExpr.is(view, expr) and F.NameExpr.token(view, expr).text or nil
                             if name and not seen[name] then
                                 seen[name] = true
                                 names[#names + 1] = name
                             end
                         end
                         local result = ft.tag == "func" and ft.rets[1] or nil
-                        result = result and types.unwrapOwnership(result) or nil
+                        result = result and T.unwrapOwnership(result) or nil
                         if stat.declKind ~= "interface" or not n.sealedModule then
                             c.diag(
                                 "NUPP2602",
@@ -2623,14 +2582,13 @@ export function install(
                                 "@partition names must be readable fields of the first result"
                             )
                         else
-                            ft = types.withPartitionResults(ft, {[1] = {[names[1]] = "L", [names[2]] = "R"}})
+                            ft = T.withPartitionResults(ft, {[1] = {[names[1]] = "L", [names[2]] = "R"}})
                         end
                     end
                     local fieldBorrowRelation: any = entryType
                         and (
-                            syntaxfields.Tborrows.is(view, entryType) and entryType
-                            or syntaxfields.Tfunc.is(view, entryType)
-                            and syntaxfields.Tfunc.captureBorrows(view, entryType)
+                            F.Tborrows.is(view, entryType) and entryType
+                            or F.Tfunc.is(view, entryType) and F.Tfunc.captureBorrows(view, entryType)
                         )
                         or nil
                     if fieldBorrowRelation then
@@ -2646,9 +2604,9 @@ export function install(
                             n.borrowedRootFields = n.borrowedRootFields or {}
                             n.fieldBorrowSources[entryName.text] = sources[1].text
                             n.borrowedRootFields[sources[1].text] = true
-                            ft = types.borrowed(ft)
+                            ft = T.borrowed(ft)
                         end
-                    elseif entryType and syntaxfields.Tpreserves.is(view, entryType) then
+                    elseif entryType and F.Tpreserves.is(view, entryType) then
                         c.diag("NUPP2602", e, "preserves is a callable result relation, not a field relation")
                     end
                     if propertyCapability and (stat.declKind == "struct" or stat.isAnnotationDefinition) then
@@ -2664,7 +2622,7 @@ export function install(
                         )
                         propertyCapability = nil
                     end
-                    local fieldOwnership = types.containedOwnershipKind(ft)
+                    local fieldOwnership = T.containedOwnershipKind(ft)
                     if fieldOwnership == "affine" or fieldOwnership == "pinned" then
                         n.affineFields = n.affineFields or {}
                         n.affineFields[#n.affineFields + 1] = entryName.text
@@ -2700,7 +2658,7 @@ export function install(
                                 callable = false
                                 break
                             end
-                            local plain = dropSelf(signature) as types.Func
+                            local plain = dropSelf(signature) as T.Func
                             contracts[
                                 #contracts + 1
                             ] = {
@@ -2764,7 +2722,7 @@ export function install(
                                 (
                                     "struct field %q: %s carries no bit width; C allows "
                                     .. "one on an integer or boolean field only"
-                                ):format(entryName.text, types.tostring(ft)),
+                                ):format(entryName.text, T.tostring(ft)),
                                 nil,
                                 {help = "drop the width, or give the field an " .. "integer or boolean type"}
                             )
@@ -2795,7 +2753,7 @@ export function install(
                             e,
                             (
                                 "struct field %q: %s is not reifiable " .. "(use a record for GC types, or a pointer)"
-                            ):format(entryName.text, types.tostring(ft))
+                            ):format(entryName.text, T.tostring(ft))
                         )
                     elseif stat.declKind == "struct" and not stat.isAnnotationDefinition then
                         -- A struct that contains itself by value has no size: the
@@ -2822,29 +2780,29 @@ export function install(
                             )
                         end
                     end
-                elseif syntaxfields.IndexerDecl.is(view, e) then
+                elseif F.IndexerDecl.is(view, e) then
                     local capabilityNode = nil
                     local propertyCapability = nil
-                    for _, application in ipairs(syntaxfields.IndexerDecl.annotations(view, e) or {}) do
+                    for _, application in ipairs(F.IndexerDecl.annotations(view, e) or {}) do
                         local definition2, valid = validateAnnotation(application, e, stat)
                         if definition2 and valid then
-                            local qualifier = syntaxfields.AnnotationApply.name(view, application).text
+                            local qualifier = F.AnnotationApply.name(view, application).text
                             if qualifier == "readonly" or qualifier == "writeonly" then
                                 if capabilityNode then
                                     c.diag(
                                         "NUPP2118",
-                                        syntaxfields.AnnotationApply.name(view, application),
+                                        F.AnnotationApply.name(view, application),
                                         "an indexer has only one property capability"
                                     )
                                 else
-                                    capabilityNode = syntaxfields.AnnotationApply.name(view, application)
+                                    capabilityNode = F.AnnotationApply.name(view, application)
                                     propertyCapability = qualifier == "readonly" and "read" or "write"
                                 end
                             end
                         end
                     end
-                    local key = c.resolveType(syntaxfields.IndexerDecl.key(view, e))
-                    local value = c.resolveType(syntaxfields.IndexerDecl.value(view, e))
+                    local key = c.resolveType(F.IndexerDecl.key(view, e))
+                    local value = c.resolveType(F.IndexerDecl.value(view, e))
                     if stat.declKind == "struct" or stat.isAnnotationDefinition then
                         c.diag(
                             "NUPP2118",
@@ -2867,23 +2825,23 @@ export function install(
                             n.indexWriteKey, n.indexWriteValue = key, value
                         end
                     end
-                elseif syntaxfields.ArrayPart.is(view, e) then
+                elseif F.ArrayPart.is(view, e) then
                     -- a record that is also a sequence; the entry is written as the
                     -- array type it stands for
-                    local part: any = syntaxfields.ArrayPart.type(view, e)
+                    local part: any = F.ArrayPart.type(view, e)
                     -- Edition 2 writes this part as edition 1 does.
                     part.arrayPart = true
                     local at = c.resolveType(part)
                     if stat.declKind == "struct" then
                         c.diag("NUPP2204", e, "a struct has no Lua array part " .. "(use a fixed C array field, T[N])")
                     elseif at.tag ~= "array" then
-                        c.diag("NUPP2205", e, ("an array part is written {T}, got %s"):format(types.tostring(at)))
+                        c.diag("NUPP2205", e, ("an array part is written {T}, got %s"):format(T.tostring(at)))
                     else
                         n.arrayOf = at.elem
                     end
-                elseif syntaxfields.MetamethodDecl.is(view, e) then
-                    local entryName = syntaxfields.MetamethodDecl.name(view, e)
-                    local mt = c.resolveType(syntaxfields.MetamethodDecl.type(view, e))
+                elseif F.MetamethodDecl.is(view, e) then
+                    local entryName = F.MetamethodDecl.name(view, e)
+                    local mt = c.resolveType(F.MetamethodDecl.type(view, e))
                     if stat.declKind == "struct" then
                         c.diag(
                             "NUPP2118",
@@ -2931,18 +2889,18 @@ export function install(
                         n.metamethods[entryName.text] = mt
                         c.markToken(entryName, c.definition(entryName, "method"), mt, "method")
                     end
-                elseif syntaxfields.ConstructorDecl.is(view, e) then
+                elseif F.ConstructorDecl.is(view, e) then
                     refuseGpu(e, "a constructor")
                     checkConstructor(e, n, stat)
-                elseif syntaxfields.InlineMethod.is(view, e) then
-                    local entryName = syntaxfields.InlineMethod.name(view, e)
-                    local body = syntaxfields.InlineMethod.body(view, e)
+                elseif F.InlineMethod.is(view, e) then
+                    local entryName = F.InlineMethod.name(view, e)
+                    local body = F.InlineMethod.body(view, e)
                     refuseGpu(e, "an inline interface requirement")
                     local isOverride = false
-                    for _, application in ipairs(syntaxfields.InlineMethod.annotations(view, e) or {}) do
+                    for _, application in ipairs(F.InlineMethod.annotations(view, e) or {}) do
                         local definition2, valid = validateAnnotation(application, e, stat)
                         if definition2 and valid then
-                            local applied = syntaxfields.AnnotationApply.name(view, application)
+                            local applied = F.AnnotationApply.name(view, application)
                             if applied.text == "override" then
                                 isOverride = true
                             elseif applied.text == "default" then
@@ -2983,17 +2941,17 @@ export function install(
                     local params = fieldOf(view, body, "params")
                     local first = params and params[1]
                     local firstType = first and fieldOf(view, first, "type")
-                    local constReceiver = receiver and firstType and syntaxfields.Tconst.is(view, firstType)
-                    local receiverType = (body as any).receiverContractType or (constReceiver and types.constOf(n) or n)
+                    local constReceiver = receiver and firstType and F.Tconst.is(view, firstType)
+                    local receiverType = (body as any).receiverContractType or (constReceiver and T.constOf(n) or n)
                     local ft = receiver and not outside and addSelf(checked, receiverType, body.receiverMode) or checked
                     if not outside then
                         c.raises.check(e, body)
                     end
-                    local callable = (receiver and dropSelf(ft) or ft) as types.Func
+                    local callable = (receiver and dropSelf(ft) or ft) as T.Func
                     local parameterKey = methodslots.parameters(callable)
                     local memberName = methodslots.member(name, callable)
                     if outside then
-                        local contract = listing:supply(e, ft as types.Func, receiver)
+                        local contract = listing:supply(e, ft as T.Func, receiver)
                         if contract then
                             -- A caller through the interface selects the listed entry.
                             parameterKey, memberName = contract.parameterKey, contract.member
@@ -3011,7 +2969,7 @@ export function install(
                                 ):format(
                                     receiver and "method" or "static function",
                                     name,
-                                    types.tostringPack(callable.paramPack)
+                                    T.tostringPack(callable.paramPack)
                                 ),
                                 nil,
                                 {
@@ -3069,7 +3027,7 @@ export function install(
                         }
                     end
                     e.overridesDefault = receiver and inheritedDefault(n, memberName) or nil
-                    local overrides = receiver and inheritedMethod(n, name, ft as types.Func, memberName) or nil
+                    local overrides = receiver and inheritedMethod(n, name, ft as T.Func, memberName) or nil
                     if not receiver and isOverride then
                         c.diag("NUPP2118", entryName, "a static function cannot override an instance method", nil, {
                             help = "add `self` as the first parameter, or remove @override"
@@ -3093,7 +3051,7 @@ export function install(
                         n.staticWriteFieldDefs[name] = n.staticFieldDefs[name]
                     end
                     c.markToken(entryName, definition, ft, receiver and "method" or "function")
-                elseif syntaxfields.RecordDecl.is(view, e) or syntaxfields.TypeAlias.is(view, e) then
+                elseif F.RecordDecl.is(view, e) or F.TypeAlias.is(view, e) then
                     local entryName = fieldOf(view, e, "name")
                     if stat.declKind == "struct" then
                         c.diag("NUPP2201", e, "struct bodies hold fields only (no nested declarations)")
@@ -3114,7 +3072,7 @@ export function install(
                             if nested.tag == "nominal"
                                 and (nested.declKind == "record" or nested.declKind == "struct")
                             then
-                                local held = types.typeObject(nested)
+                                local held = T.typeObject(nested)
                                 if stat.declKind == "interface" then
                                     n.staticByname[entryName.text] = held
                                     n.staticWriteByname[entryName.text] = held
@@ -3137,7 +3095,7 @@ export function install(
             -- after it. Members and nested declarations are filled in the order they
             -- were written, and the bodies of both are checked afterwards.
             local function isBody(e: any): boolean
-                return syntaxfields.InlineMethod.is(view, e) or syntaxfields.ConstructorDecl.is(view, e)
+                return F.InlineMethod.is(view, e) or F.ConstructorDecl.is(view, e)
             end
 
             for _, e in ipairs(statEntries) do
@@ -3164,9 +3122,7 @@ export function install(
                     c.diag(
                         "NUPP2202",
                         default.at,
-                        (
-                            "a record with a constructor cannot have a default of type %s"
-                        ):format(types.tostring(default.t)),
+                        ("a record with a constructor cannot have a default of type %s"):format(T.tostring(default.t)),
                         nil,
                         {help = "assign the field in the constructor"}
                     )
@@ -3205,10 +3161,10 @@ export function install(
                     for _, entry in ipairs(entries) do
                         local inherited = inheritedMembers[entry.member]
                         if not inherited then
-                            local localCallable = dropSelf(entry.signature) as types.Func
+                            local localCallable = dropSelf(entry.signature) as T.Func
                             local positionalKey = methodslots.unlabeledParameters(localCallable)
                             for _, candidate in pairs(inheritedMembers) do
-                                local inheritedCallable = dropSelf(candidate.signature) as types.Func
+                                local inheritedCallable = dropSelf(candidate.signature) as T.Func
                                 if methodslots.unlabeledParameters(inheritedCallable) == positionalKey
                                     and implementationLabelsFit(localCallable, inheritedCallable)
                                 then
@@ -3224,7 +3180,7 @@ export function install(
                             if not compatible then
                                 c.diag(
                                     "NUPP2118",
-                                    syntaxfields.InlineMethod.name(view, entry.declaration),
+                                    F.InlineMethod.name(view, entry.declaration),
                                     (
                                         "method %q does not satisfy its inherited " .. "overload: %s"
                                     ):format(name, why or "incompatible signature")
@@ -3234,7 +3190,7 @@ export function install(
                             if priorClaim and priorClaim ~= entry then
                                 c.diag(
                                     "NUPP2118",
-                                    syntaxfields.InlineMethod.name(view, entry.declaration),
+                                    F.InlineMethod.name(view, entry.declaration),
                                     ("several local overloads implement the same inherited slot of %q"):format(name)
                                 )
                             else
@@ -3255,13 +3211,13 @@ export function install(
                     if stat.declKind ~= "interface" and overloadedMethods[name] then
                         for _, entry in ipairs(dispatch) do
                             if not entry.declaration then
-                                local plain = dropSelf(entry.signature) as types.Func
+                                local plain = dropSelf(entry.signature) as T.Func
                                 c.diag(
                                     "NUPP2118",
                                     statName,
                                     (
                                         "%s does not implement overload %s of %q"
-                                    ):format(n.name, types.tostringPack(plain.paramPack), name),
+                                    ):format(n.name, T.tostringPack(plain.paramPack), name),
                                     nil,
                                     {help = "write a method body with that parameter pack"}
                                 )
@@ -3288,7 +3244,7 @@ export function install(
                 -- interface has no table to stamp at all, so a refinement is the only
                 -- way one can answer `is`.
                 for _, e in ipairs(statEntries) do
-                    if syntaxfields.SatisfiesDecl.is(view, e) then
+                    if F.SatisfiesDecl.is(view, e) then
                         if n.predicate then
                             c.diag("NUPP2122", e, ("%s already declares how it is matched"):format(n.name), nil, {
                                 help = "combine the tests with `and`"
@@ -3301,10 +3257,10 @@ export function install(
                 -- The clause used to sit in the declaration head. It says the same
                 -- thing a `satisfies` declaration does and reads worse beside the
                 -- others, so it is answered rather than left to parse into nothing.
-                if syntaxfields.RecordDecl.whereClause(view, stat) then
+                if F.RecordDecl.whereClause(view, stat) then
                     c.diag(
                         "NUPP2122",
-                        syntaxfields.RecordDecl.whereClause(view, stat),
+                        F.RecordDecl.whereClause(view, stat),
                         "a refinement is written as a `satisfies` declaration in the body",
                         nil,
                         {help = "write `satisfies |self| -> <test>` among the fields"}
@@ -3333,7 +3289,7 @@ export function install(
                     local cleanup = n.inherentCleanup
                     if cleanup.kind == "method" then
                         local ft = n.byname[cleanup.name as string]
-                        ft = ft and types.unwrapOwnership(ft) or nil
+                        ft = ft and T.unwrapOwnership(ft) or nil
                         if not ft or ft.tag ~= "func" then
                             c.diag("NUPP2615", statName, ("cleanup method %q must be declared"):format(cleanup.name))
                         elseif #ft.params ~= 1 or ft.paramPack.tail ~= nil or ft.paramModes[1] ~= "takes" then
@@ -3344,7 +3300,7 @@ export function install(
                             )
                         elseif not acceptsSelf(n, ft.params[1]) then
                             c.diag("NUPP2615", statName, ("cleanup method %q must accept self"):format(cleanup.name))
-                        elseif #ft.rets ~= 1 or ft.retPack.tail ~= nil or ft.rets[1] ~= types.nil_ then
+                        elseif #ft.rets ~= 1 or ft.retPack.tail ~= nil or ft.rets[1] ~= T.nil_ then
                             c.diag("NUPP2615", statName, ("cleanup method %q must return nil"):format(cleanup.name))
                         end
                     elseif cleanup.kind == "function" then
@@ -3361,7 +3317,8 @@ export function install(
                 -- them may carry a refinement, and one that leaves any defaulted or
                 -- bare may not.
                 if n.predicate then
-                    for _, owed in ipairs(associated.requirementNames(n)) do
+                    local associatedMod = require("nupp.compiler.types.associated")
+                    for _, owed in ipairs(associatedMod.requirementNames(n)) do
                         local settled = relations.associatedLookup(n, owed)
                         -- Settled means resolved, acyclic, and not gradual. `== any` is
                         -- fixed and still says nothing a run-time test could check, so
@@ -3370,7 +3327,7 @@ export function install(
                         local unsettled = resolvedTo == nil
                             or settled.reason ~= nil
                             or settled.gradual == true
-                            or resolvedTo == types.any
+                            or resolvedTo == T.any
                             or (resolvedTo ~= nil and resolvedTo.tag == "projection")
                         if unsettled then
                             c.diag(
@@ -3473,7 +3430,7 @@ export function install(
                 elseif stat.declKind == "struct" then
                     -- A ctype declaration is a witness, not a value constructed from
                     -- it.
-                    c.bindDeclaredVar(stat, types.typeObject(n))
+                    c.bindDeclaredVar(stat, T.typeObject(n))
                 elseif stat.declKind == "record" then
                     -- A record's name also holds a value: the runtime table that
                     -- carries its members and is stamped on the instances it builds.
@@ -3486,7 +3443,7 @@ export function install(
                     -- run time. Giving the name its metatable type keeps static access
                     -- checked; an erased interface still has no readable runtime
                     -- members.
-                    c.bindDeclaredVar(stat, types.metatable(n))
+                    c.bindDeclaredVar(stat, T.metatable(n))
                 end
                 c.publishType(stat, n, projectEntry)
             end
@@ -3499,7 +3456,7 @@ export function install(
             -- declarations stands between it and them.
             if deferred and stat.declKind == "record" and not stat.isAnnotationDefinition then
                 local declScope = c.scope
-                c.scope = declScope.parent as check.state.Scope
+                c.scope = declScope.parent as state.Scope
                 -- What surrounds the statement travels with it: an `@allow` or an
                 -- `@unsafe` written on the declaration covers its bodies wherever
                 -- they are checked.

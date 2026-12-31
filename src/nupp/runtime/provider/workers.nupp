@@ -1,11 +1,12 @@
 @!internal
-import nupp.runtime.provider.coreworkers
 
-export const settle = coreworkers.settle
-export const channeldrop = coreworkers.channeldrop
-export const cleanuparguments = coreworkers.cleanuparguments
-export const ownsarguments = coreworkers.ownsarguments
-export const channel = coreworkers.channel
-export const closechannels = coreworkers.closechannels
-export const openscope = coreworkers.openscope
-export const __registered = coreworkers.__registered
+const provider = require("nupp.runtime.provider.coreworkers")
+
+export const settle = provider.settle
+export const channeldrop = provider.channeldrop
+export const cleanuparguments = provider.cleanuparguments
+export const ownsarguments = provider.ownsarguments
+export const channel = provider.channel
+export const closechannels = provider.closechannels
+export const openscope = provider.openscope
+export const __registered = provider.__registered

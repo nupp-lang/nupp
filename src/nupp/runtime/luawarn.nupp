@@ -4,9 +4,10 @@
 The core's global warnings and finalizer failures use `debug.log`'s shared
 warning function. Initialization installs the callback that runs finalizers.
 ]]
-import nupp.runtime.gccalls
-import debug.log
-import nupp.internal.metatable
+
+const gccalls = require("nupp.runtime.gccalls")
+const log = require("debug.log")
+local metatable = require("nupp.internal.metatable")
 
 const emit = log.warner
 

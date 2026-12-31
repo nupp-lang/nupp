@@ -32,8 +32,9 @@ or the last subsystem is released.
 
 SDL3 itself is opened by the first [](acquire), never by loading this module.
 ]]
-import nupp.runtime.provider.sdl
-import nupp.runtime.workerlanes
+
+local sdl = require("nupp.runtime.provider.sdl")
+local lanes = require("nupp.runtime.workerlanes")
 
 cdef function dlopen(path: voidptr?, mode: int32): voidptr?
 cdef function dlsym(borrows library: voidptr?, name: string): voidptr?
@@ -89,7 +90,7 @@ end
 
 -- Refuses a call that is not on the process main thread.
 local function mainthread(operation: string): nil
-    if workerlanes.inworker() then
+    if lanes.inworker() then
         error(operation .. " must run on the process main thread, not in a worker", 0)
     end
 end

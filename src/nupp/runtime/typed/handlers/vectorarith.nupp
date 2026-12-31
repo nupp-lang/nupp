@@ -6,16 +6,17 @@ vector type. Integer `ADD` and `SUB` trap when any lane overflows, and
 float32 lane is computed in float64 and rounded back, which gives the float32
 operation's answer (nupp.runtime.typed.handlers.lanes).
 ]==]
-import nupp.runtime.typed.declare
-import nupp.runtime.core.frames
-import nupp.runtime.core.context
-import nupp.runtime.core.guesterrors
-import nupp.runtime.core.guestscope
-import nupp.runtime.vm.values
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.guestops
-import nupp.runtime.typed.handlers.fields
-import nupp.runtime.typed.handlers.lanes
+
+const declare = require("nupp.runtime.typed.declare")
+const native = require("nupp.runtime.vm.intrinsics")
+const frames = require("nupp.runtime.core.frames")
+const ops = require("nupp.runtime.core.guestops")
+const context = require("nupp.runtime.core.context")
+const guesterrors = require("nupp.runtime.core.guesterrors")
+const guestscope = require("nupp.runtime.core.guestscope")
+const values = require("nupp.runtime.vm.values")
+local {fieldA, fieldB, fieldC, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
+local {VECTOR_BYTES, widenFloat32, narrowFloat64} = require("nupp.runtime.typed.handlers.lanes")
 
 --- `a = b + c` lane by lane: an integer form traps when a lane overflows.
 export const ADD = declare.family({
@@ -55,131 +56,131 @@ export function addI8x16(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local window = intrinsics.pointer(intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("vectors")))
-    local out = intrinsics.offset(window, fields.fieldA(pc) * lanes.VECTOR_BYTES)
-    local left = intrinsics.offset(window, fields.fieldB(pc) * lanes.VECTOR_BYTES)
-    local right = intrinsics.offset(window, fields.fieldC(pc) * lanes.VECTOR_BYTES)
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
     local overflow = false
     do
-        local result = ((intrinsics.load8(left, 0) ~ 0x80) - 0x80) + ((intrinsics.load8(right, 0) ~ 0x80) - 0x80)
+        local result = ((native.load8(left, 0) ~ 0x80) - 0x80) + ((native.load8(right, 0) ~ 0x80) - 0x80)
         if result < -0x80 or result > 0x7f then
             overflow = true
         end
-        intrinsics.store8(out, 0, intrinsics.word(result))
+        native.store8(out, 0, native.word(result))
     end
     do
-        local result = ((intrinsics.load8(left, 1) ~ 0x80) - 0x80) + ((intrinsics.load8(right, 1) ~ 0x80) - 0x80)
+        local result = ((native.load8(left, 1) ~ 0x80) - 0x80) + ((native.load8(right, 1) ~ 0x80) - 0x80)
         if result < -0x80 or result > 0x7f then
             overflow = true
         end
-        intrinsics.store8(out, 1, intrinsics.word(result))
+        native.store8(out, 1, native.word(result))
     end
     do
-        local result = ((intrinsics.load8(left, 2) ~ 0x80) - 0x80) + ((intrinsics.load8(right, 2) ~ 0x80) - 0x80)
+        local result = ((native.load8(left, 2) ~ 0x80) - 0x80) + ((native.load8(right, 2) ~ 0x80) - 0x80)
         if result < -0x80 or result > 0x7f then
             overflow = true
         end
-        intrinsics.store8(out, 2, intrinsics.word(result))
+        native.store8(out, 2, native.word(result))
     end
     do
-        local result = ((intrinsics.load8(left, 3) ~ 0x80) - 0x80) + ((intrinsics.load8(right, 3) ~ 0x80) - 0x80)
+        local result = ((native.load8(left, 3) ~ 0x80) - 0x80) + ((native.load8(right, 3) ~ 0x80) - 0x80)
         if result < -0x80 or result > 0x7f then
             overflow = true
         end
-        intrinsics.store8(out, 3, intrinsics.word(result))
+        native.store8(out, 3, native.word(result))
     end
     do
-        local result = ((intrinsics.load8(left, 4) ~ 0x80) - 0x80) + ((intrinsics.load8(right, 4) ~ 0x80) - 0x80)
+        local result = ((native.load8(left, 4) ~ 0x80) - 0x80) + ((native.load8(right, 4) ~ 0x80) - 0x80)
         if result < -0x80 or result > 0x7f then
             overflow = true
         end
-        intrinsics.store8(out, 4, intrinsics.word(result))
+        native.store8(out, 4, native.word(result))
     end
     do
-        local result = ((intrinsics.load8(left, 5) ~ 0x80) - 0x80) + ((intrinsics.load8(right, 5) ~ 0x80) - 0x80)
+        local result = ((native.load8(left, 5) ~ 0x80) - 0x80) + ((native.load8(right, 5) ~ 0x80) - 0x80)
         if result < -0x80 or result > 0x7f then
             overflow = true
         end
-        intrinsics.store8(out, 5, intrinsics.word(result))
+        native.store8(out, 5, native.word(result))
     end
     do
-        local result = ((intrinsics.load8(left, 6) ~ 0x80) - 0x80) + ((intrinsics.load8(right, 6) ~ 0x80) - 0x80)
+        local result = ((native.load8(left, 6) ~ 0x80) - 0x80) + ((native.load8(right, 6) ~ 0x80) - 0x80)
         if result < -0x80 or result > 0x7f then
             overflow = true
         end
-        intrinsics.store8(out, 6, intrinsics.word(result))
+        native.store8(out, 6, native.word(result))
     end
     do
-        local result = ((intrinsics.load8(left, 7) ~ 0x80) - 0x80) + ((intrinsics.load8(right, 7) ~ 0x80) - 0x80)
+        local result = ((native.load8(left, 7) ~ 0x80) - 0x80) + ((native.load8(right, 7) ~ 0x80) - 0x80)
         if result < -0x80 or result > 0x7f then
             overflow = true
         end
-        intrinsics.store8(out, 7, intrinsics.word(result))
+        native.store8(out, 7, native.word(result))
     end
     do
-        local result = ((intrinsics.load8(left, 8) ~ 0x80) - 0x80) + ((intrinsics.load8(right, 8) ~ 0x80) - 0x80)
+        local result = ((native.load8(left, 8) ~ 0x80) - 0x80) + ((native.load8(right, 8) ~ 0x80) - 0x80)
         if result < -0x80 or result > 0x7f then
             overflow = true
         end
-        intrinsics.store8(out, 8, intrinsics.word(result))
+        native.store8(out, 8, native.word(result))
     end
     do
-        local result = ((intrinsics.load8(left, 9) ~ 0x80) - 0x80) + ((intrinsics.load8(right, 9) ~ 0x80) - 0x80)
+        local result = ((native.load8(left, 9) ~ 0x80) - 0x80) + ((native.load8(right, 9) ~ 0x80) - 0x80)
         if result < -0x80 or result > 0x7f then
             overflow = true
         end
-        intrinsics.store8(out, 9, intrinsics.word(result))
+        native.store8(out, 9, native.word(result))
     end
     do
-        local result = ((intrinsics.load8(left, 10) ~ 0x80) - 0x80) + ((intrinsics.load8(right, 10) ~ 0x80) - 0x80)
+        local result = ((native.load8(left, 10) ~ 0x80) - 0x80) + ((native.load8(right, 10) ~ 0x80) - 0x80)
         if result < -0x80 or result > 0x7f then
             overflow = true
         end
-        intrinsics.store8(out, 10, intrinsics.word(result))
+        native.store8(out, 10, native.word(result))
     end
     do
-        local result = ((intrinsics.load8(left, 11) ~ 0x80) - 0x80) + ((intrinsics.load8(right, 11) ~ 0x80) - 0x80)
+        local result = ((native.load8(left, 11) ~ 0x80) - 0x80) + ((native.load8(right, 11) ~ 0x80) - 0x80)
         if result < -0x80 or result > 0x7f then
             overflow = true
         end
-        intrinsics.store8(out, 11, intrinsics.word(result))
+        native.store8(out, 11, native.word(result))
     end
     do
-        local result = ((intrinsics.load8(left, 12) ~ 0x80) - 0x80) + ((intrinsics.load8(right, 12) ~ 0x80) - 0x80)
+        local result = ((native.load8(left, 12) ~ 0x80) - 0x80) + ((native.load8(right, 12) ~ 0x80) - 0x80)
         if result < -0x80 or result > 0x7f then
             overflow = true
         end
-        intrinsics.store8(out, 12, intrinsics.word(result))
+        native.store8(out, 12, native.word(result))
     end
     do
-        local result = ((intrinsics.load8(left, 13) ~ 0x80) - 0x80) + ((intrinsics.load8(right, 13) ~ 0x80) - 0x80)
+        local result = ((native.load8(left, 13) ~ 0x80) - 0x80) + ((native.load8(right, 13) ~ 0x80) - 0x80)
         if result < -0x80 or result > 0x7f then
             overflow = true
         end
-        intrinsics.store8(out, 13, intrinsics.word(result))
+        native.store8(out, 13, native.word(result))
     end
     do
-        local result = ((intrinsics.load8(left, 14) ~ 0x80) - 0x80) + ((intrinsics.load8(right, 14) ~ 0x80) - 0x80)
+        local result = ((native.load8(left, 14) ~ 0x80) - 0x80) + ((native.load8(right, 14) ~ 0x80) - 0x80)
         if result < -0x80 or result > 0x7f then
             overflow = true
         end
-        intrinsics.store8(out, 14, intrinsics.word(result))
+        native.store8(out, 14, native.word(result))
     end
     do
-        local result = ((intrinsics.load8(left, 15) ~ 0x80) - 0x80) + ((intrinsics.load8(right, 15) ~ 0x80) - 0x80)
+        local result = ((native.load8(left, 15) ~ 0x80) - 0x80) + ((native.load8(right, 15) ~ 0x80) - 0x80)
         if result < -0x80 or result > 0x7f then
             overflow = true
         end
-        intrinsics.store8(out, 15, intrinsics.word(result))
+        native.store8(out, 15, native.word(result))
     end
     if overflow then
         guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
-        guestops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 
-        return intrinsics.fail()
+        return native.fail()
     end
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function addI16x8(
@@ -190,91 +191,75 @@ export function addI16x8(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local window = intrinsics.pointer(intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("vectors")))
-    local out = intrinsics.offset(window, fields.fieldA(pc) * lanes.VECTOR_BYTES)
-    local left = intrinsics.offset(window, fields.fieldB(pc) * lanes.VECTOR_BYTES)
-    local right = intrinsics.offset(window, fields.fieldC(pc) * lanes.VECTOR_BYTES)
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
     local overflow = false
     do
-        local result = (
-            (intrinsics.load16(left, 0) ~ 0x8000) - 0x8000
-        ) + ((intrinsics.load16(right, 0) ~ 0x8000) - 0x8000)
+        local result = ((native.load16(left, 0) ~ 0x8000) - 0x8000) + ((native.load16(right, 0) ~ 0x8000) - 0x8000)
         if result < -0x8000 or result > 0x7fff then
             overflow = true
         end
-        intrinsics.store16(out, 0, intrinsics.word(result))
+        native.store16(out, 0, native.word(result))
     end
     do
-        local result = (
-            (intrinsics.load16(left, 2) ~ 0x8000) - 0x8000
-        ) + ((intrinsics.load16(right, 2) ~ 0x8000) - 0x8000)
+        local result = ((native.load16(left, 2) ~ 0x8000) - 0x8000) + ((native.load16(right, 2) ~ 0x8000) - 0x8000)
         if result < -0x8000 or result > 0x7fff then
             overflow = true
         end
-        intrinsics.store16(out, 2, intrinsics.word(result))
+        native.store16(out, 2, native.word(result))
     end
     do
-        local result = (
-            (intrinsics.load16(left, 4) ~ 0x8000) - 0x8000
-        ) + ((intrinsics.load16(right, 4) ~ 0x8000) - 0x8000)
+        local result = ((native.load16(left, 4) ~ 0x8000) - 0x8000) + ((native.load16(right, 4) ~ 0x8000) - 0x8000)
         if result < -0x8000 or result > 0x7fff then
             overflow = true
         end
-        intrinsics.store16(out, 4, intrinsics.word(result))
+        native.store16(out, 4, native.word(result))
     end
     do
-        local result = (
-            (intrinsics.load16(left, 6) ~ 0x8000) - 0x8000
-        ) + ((intrinsics.load16(right, 6) ~ 0x8000) - 0x8000)
+        local result = ((native.load16(left, 6) ~ 0x8000) - 0x8000) + ((native.load16(right, 6) ~ 0x8000) - 0x8000)
         if result < -0x8000 or result > 0x7fff then
             overflow = true
         end
-        intrinsics.store16(out, 6, intrinsics.word(result))
+        native.store16(out, 6, native.word(result))
     end
     do
-        local result = (
-            (intrinsics.load16(left, 8) ~ 0x8000) - 0x8000
-        ) + ((intrinsics.load16(right, 8) ~ 0x8000) - 0x8000)
+        local result = ((native.load16(left, 8) ~ 0x8000) - 0x8000) + ((native.load16(right, 8) ~ 0x8000) - 0x8000)
         if result < -0x8000 or result > 0x7fff then
             overflow = true
         end
-        intrinsics.store16(out, 8, intrinsics.word(result))
+        native.store16(out, 8, native.word(result))
     end
     do
-        local result = (
-            (intrinsics.load16(left, 10) ~ 0x8000) - 0x8000
-        ) + ((intrinsics.load16(right, 10) ~ 0x8000) - 0x8000)
+        local result = ((native.load16(left, 10) ~ 0x8000) - 0x8000) + ((native.load16(right, 10) ~ 0x8000) - 0x8000)
         if result < -0x8000 or result > 0x7fff then
             overflow = true
         end
-        intrinsics.store16(out, 10, intrinsics.word(result))
+        native.store16(out, 10, native.word(result))
     end
     do
-        local result = (
-            (intrinsics.load16(left, 12) ~ 0x8000) - 0x8000
-        ) + ((intrinsics.load16(right, 12) ~ 0x8000) - 0x8000)
+        local result = ((native.load16(left, 12) ~ 0x8000) - 0x8000) + ((native.load16(right, 12) ~ 0x8000) - 0x8000)
         if result < -0x8000 or result > 0x7fff then
             overflow = true
         end
-        intrinsics.store16(out, 12, intrinsics.word(result))
+        native.store16(out, 12, native.word(result))
     end
     do
-        local result = (
-            (intrinsics.load16(left, 14) ~ 0x8000) - 0x8000
-        ) + ((intrinsics.load16(right, 14) ~ 0x8000) - 0x8000)
+        local result = ((native.load16(left, 14) ~ 0x8000) - 0x8000) + ((native.load16(right, 14) ~ 0x8000) - 0x8000)
         if result < -0x8000 or result > 0x7fff then
             overflow = true
         end
-        intrinsics.store16(out, 14, intrinsics.word(result))
+        native.store16(out, 14, native.word(result))
     end
     if overflow then
         guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
-        guestops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 
-        return intrinsics.fail()
+        return native.fail()
     end
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function addI32x4(
@@ -285,47 +270,47 @@ export function addI32x4(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local window = intrinsics.pointer(intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("vectors")))
-    local out = intrinsics.offset(window, fields.fieldA(pc) * lanes.VECTOR_BYTES)
-    local left = intrinsics.offset(window, fields.fieldB(pc) * lanes.VECTOR_BYTES)
-    local right = intrinsics.offset(window, fields.fieldC(pc) * lanes.VECTOR_BYTES)
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
     local overflow = false
     do
-        local result = (intrinsics.load32(left, 0)) + (intrinsics.load32(right, 0))
+        local result = (native.load32(left, 0)) + (native.load32(right, 0))
         if result < -0x80000000 or result > 0x7fffffff then
             overflow = true
         end
-        intrinsics.store32(out, 0, result)
+        native.store32(out, 0, result)
     end
     do
-        local result = (intrinsics.load32(left, 4)) + (intrinsics.load32(right, 4))
+        local result = (native.load32(left, 4)) + (native.load32(right, 4))
         if result < -0x80000000 or result > 0x7fffffff then
             overflow = true
         end
-        intrinsics.store32(out, 4, result)
+        native.store32(out, 4, result)
     end
     do
-        local result = (intrinsics.load32(left, 8)) + (intrinsics.load32(right, 8))
+        local result = (native.load32(left, 8)) + (native.load32(right, 8))
         if result < -0x80000000 or result > 0x7fffffff then
             overflow = true
         end
-        intrinsics.store32(out, 8, result)
+        native.store32(out, 8, result)
     end
     do
-        local result = (intrinsics.load32(left, 12)) + (intrinsics.load32(right, 12))
+        local result = (native.load32(left, 12)) + (native.load32(right, 12))
         if result < -0x80000000 or result > 0x7fffffff then
             overflow = true
         end
-        intrinsics.store32(out, 12, result)
+        native.store32(out, 12, result)
     end
     if overflow then
         guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
-        guestops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 
-        return intrinsics.fail()
+        return native.fail()
     end
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function addI64x2(
@@ -336,37 +321,37 @@ export function addI64x2(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local window = intrinsics.pointer(intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("vectors")))
-    local out = intrinsics.offset(window, fields.fieldA(pc) * lanes.VECTOR_BYTES)
-    local left = intrinsics.offset(window, fields.fieldB(pc) * lanes.VECTOR_BYTES)
-    local right = intrinsics.offset(window, fields.fieldC(pc) * lanes.VECTOR_BYTES)
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
     local overflow = false
     do
-        local left64 = intrinsics.load64(left, 0)
-        local right64 = intrinsics.load64(right, 0)
+        local left64 = native.load64(left, 0)
+        local right64 = native.load64(right, 0)
         local result = left64 + right64
         if ((left64 ~ result) & (right64 ~ result)) >> 63ULL ~= 0ULL then
             overflow = true
         end
-        intrinsics.store64(out, 0, result)
+        native.store64(out, 0, result)
     end
     do
-        local left64 = intrinsics.load64(left, 8)
-        local right64 = intrinsics.load64(right, 8)
+        local left64 = native.load64(left, 8)
+        local right64 = native.load64(right, 8)
         local result = left64 + right64
         if ((left64 ~ result) & (right64 ~ result)) >> 63ULL ~= 0ULL then
             overflow = true
         end
-        intrinsics.store64(out, 8, result)
+        native.store64(out, 8, result)
     end
     if overflow then
         guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
-        guestops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 
-        return intrinsics.fail()
+        return native.fail()
     end
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function addF32x4(
@@ -377,64 +362,56 @@ export function addF32x4(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local window = intrinsics.pointer(intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("vectors")))
-    local out = intrinsics.offset(window, fields.fieldA(pc) * lanes.VECTOR_BYTES)
-    local left = intrinsics.offset(window, fields.fieldB(pc) * lanes.VECTOR_BYTES)
-    local right = intrinsics.offset(window, fields.fieldC(pc) * lanes.VECTOR_BYTES)
-    intrinsics.store32(
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    native.store32(
         out,
         0,
-        lanes.narrowFloat64(
-            intrinsics.bits(
-                intrinsics.fromBits(
-                    lanes.widenFloat32(intrinsics.word(intrinsics.load32(left, 0)) & 0xffffffffULL)
-                ) + intrinsics.fromBits(
-                    lanes.widenFloat32(intrinsics.word(intrinsics.load32(right, 0)) & 0xffffffffULL)
-                )
+        narrowFloat64(
+            native.bits(
+                native.fromBits(
+                    widenFloat32(native.word(native.load32(left, 0)) & 0xffffffffULL)
+                ) + native.fromBits(widenFloat32(native.word(native.load32(right, 0)) & 0xffffffffULL))
             )
         )
     )
-    intrinsics.store32(
+    native.store32(
         out,
         4,
-        lanes.narrowFloat64(
-            intrinsics.bits(
-                intrinsics.fromBits(
-                    lanes.widenFloat32(intrinsics.word(intrinsics.load32(left, 4)) & 0xffffffffULL)
-                ) + intrinsics.fromBits(
-                    lanes.widenFloat32(intrinsics.word(intrinsics.load32(right, 4)) & 0xffffffffULL)
-                )
+        narrowFloat64(
+            native.bits(
+                native.fromBits(
+                    widenFloat32(native.word(native.load32(left, 4)) & 0xffffffffULL)
+                ) + native.fromBits(widenFloat32(native.word(native.load32(right, 4)) & 0xffffffffULL))
             )
         )
     )
-    intrinsics.store32(
+    native.store32(
         out,
         8,
-        lanes.narrowFloat64(
-            intrinsics.bits(
-                intrinsics.fromBits(
-                    lanes.widenFloat32(intrinsics.word(intrinsics.load32(left, 8)) & 0xffffffffULL)
-                ) + intrinsics.fromBits(
-                    lanes.widenFloat32(intrinsics.word(intrinsics.load32(right, 8)) & 0xffffffffULL)
-                )
+        narrowFloat64(
+            native.bits(
+                native.fromBits(
+                    widenFloat32(native.word(native.load32(left, 8)) & 0xffffffffULL)
+                ) + native.fromBits(widenFloat32(native.word(native.load32(right, 8)) & 0xffffffffULL))
             )
         )
     )
-    intrinsics.store32(
+    native.store32(
         out,
         12,
-        lanes.narrowFloat64(
-            intrinsics.bits(
-                intrinsics.fromBits(
-                    lanes.widenFloat32(intrinsics.word(intrinsics.load32(left, 12)) & 0xffffffffULL)
-                ) + intrinsics.fromBits(
-                    lanes.widenFloat32(intrinsics.word(intrinsics.load32(right, 12)) & 0xffffffffULL)
-                )
+        narrowFloat64(
+            native.bits(
+                native.fromBits(
+                    widenFloat32(native.word(native.load32(left, 12)) & 0xffffffffULL)
+                ) + native.fromBits(widenFloat32(native.word(native.load32(right, 12)) & 0xffffffffULL))
             )
         )
     )
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function addF64x2(
@@ -445,26 +422,22 @@ export function addF64x2(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local window = intrinsics.pointer(intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("vectors")))
-    local out = intrinsics.offset(window, fields.fieldA(pc) * lanes.VECTOR_BYTES)
-    local left = intrinsics.offset(window, fields.fieldB(pc) * lanes.VECTOR_BYTES)
-    local right = intrinsics.offset(window, fields.fieldC(pc) * lanes.VECTOR_BYTES)
-    intrinsics.store64(
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    native.store64(
         out,
         0,
-        intrinsics.bits(
-            intrinsics.fromBits(intrinsics.load64(left, 0)) + intrinsics.fromBits(intrinsics.load64(right, 0))
-        )
+        native.bits(native.fromBits(native.load64(left, 0)) + native.fromBits(native.load64(right, 0)))
     )
-    intrinsics.store64(
+    native.store64(
         out,
         8,
-        intrinsics.bits(
-            intrinsics.fromBits(intrinsics.load64(left, 8)) + intrinsics.fromBits(intrinsics.load64(right, 8))
-        )
+        native.bits(native.fromBits(native.load64(left, 8)) + native.fromBits(native.load64(right, 8)))
     )
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function subI8x16(
@@ -475,131 +448,131 @@ export function subI8x16(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local window = intrinsics.pointer(intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("vectors")))
-    local out = intrinsics.offset(window, fields.fieldA(pc) * lanes.VECTOR_BYTES)
-    local left = intrinsics.offset(window, fields.fieldB(pc) * lanes.VECTOR_BYTES)
-    local right = intrinsics.offset(window, fields.fieldC(pc) * lanes.VECTOR_BYTES)
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
     local overflow = false
     do
-        local result = ((intrinsics.load8(left, 0) ~ 0x80) - 0x80) - ((intrinsics.load8(right, 0) ~ 0x80) - 0x80)
+        local result = ((native.load8(left, 0) ~ 0x80) - 0x80) - ((native.load8(right, 0) ~ 0x80) - 0x80)
         if result < -0x80 or result > 0x7f then
             overflow = true
         end
-        intrinsics.store8(out, 0, intrinsics.word(result))
+        native.store8(out, 0, native.word(result))
     end
     do
-        local result = ((intrinsics.load8(left, 1) ~ 0x80) - 0x80) - ((intrinsics.load8(right, 1) ~ 0x80) - 0x80)
+        local result = ((native.load8(left, 1) ~ 0x80) - 0x80) - ((native.load8(right, 1) ~ 0x80) - 0x80)
         if result < -0x80 or result > 0x7f then
             overflow = true
         end
-        intrinsics.store8(out, 1, intrinsics.word(result))
+        native.store8(out, 1, native.word(result))
     end
     do
-        local result = ((intrinsics.load8(left, 2) ~ 0x80) - 0x80) - ((intrinsics.load8(right, 2) ~ 0x80) - 0x80)
+        local result = ((native.load8(left, 2) ~ 0x80) - 0x80) - ((native.load8(right, 2) ~ 0x80) - 0x80)
         if result < -0x80 or result > 0x7f then
             overflow = true
         end
-        intrinsics.store8(out, 2, intrinsics.word(result))
+        native.store8(out, 2, native.word(result))
     end
     do
-        local result = ((intrinsics.load8(left, 3) ~ 0x80) - 0x80) - ((intrinsics.load8(right, 3) ~ 0x80) - 0x80)
+        local result = ((native.load8(left, 3) ~ 0x80) - 0x80) - ((native.load8(right, 3) ~ 0x80) - 0x80)
         if result < -0x80 or result > 0x7f then
             overflow = true
         end
-        intrinsics.store8(out, 3, intrinsics.word(result))
+        native.store8(out, 3, native.word(result))
     end
     do
-        local result = ((intrinsics.load8(left, 4) ~ 0x80) - 0x80) - ((intrinsics.load8(right, 4) ~ 0x80) - 0x80)
+        local result = ((native.load8(left, 4) ~ 0x80) - 0x80) - ((native.load8(right, 4) ~ 0x80) - 0x80)
         if result < -0x80 or result > 0x7f then
             overflow = true
         end
-        intrinsics.store8(out, 4, intrinsics.word(result))
+        native.store8(out, 4, native.word(result))
     end
     do
-        local result = ((intrinsics.load8(left, 5) ~ 0x80) - 0x80) - ((intrinsics.load8(right, 5) ~ 0x80) - 0x80)
+        local result = ((native.load8(left, 5) ~ 0x80) - 0x80) - ((native.load8(right, 5) ~ 0x80) - 0x80)
         if result < -0x80 or result > 0x7f then
             overflow = true
         end
-        intrinsics.store8(out, 5, intrinsics.word(result))
+        native.store8(out, 5, native.word(result))
     end
     do
-        local result = ((intrinsics.load8(left, 6) ~ 0x80) - 0x80) - ((intrinsics.load8(right, 6) ~ 0x80) - 0x80)
+        local result = ((native.load8(left, 6) ~ 0x80) - 0x80) - ((native.load8(right, 6) ~ 0x80) - 0x80)
         if result < -0x80 or result > 0x7f then
             overflow = true
         end
-        intrinsics.store8(out, 6, intrinsics.word(result))
+        native.store8(out, 6, native.word(result))
     end
     do
-        local result = ((intrinsics.load8(left, 7) ~ 0x80) - 0x80) - ((intrinsics.load8(right, 7) ~ 0x80) - 0x80)
+        local result = ((native.load8(left, 7) ~ 0x80) - 0x80) - ((native.load8(right, 7) ~ 0x80) - 0x80)
         if result < -0x80 or result > 0x7f then
             overflow = true
         end
-        intrinsics.store8(out, 7, intrinsics.word(result))
+        native.store8(out, 7, native.word(result))
     end
     do
-        local result = ((intrinsics.load8(left, 8) ~ 0x80) - 0x80) - ((intrinsics.load8(right, 8) ~ 0x80) - 0x80)
+        local result = ((native.load8(left, 8) ~ 0x80) - 0x80) - ((native.load8(right, 8) ~ 0x80) - 0x80)
         if result < -0x80 or result > 0x7f then
             overflow = true
         end
-        intrinsics.store8(out, 8, intrinsics.word(result))
+        native.store8(out, 8, native.word(result))
     end
     do
-        local result = ((intrinsics.load8(left, 9) ~ 0x80) - 0x80) - ((intrinsics.load8(right, 9) ~ 0x80) - 0x80)
+        local result = ((native.load8(left, 9) ~ 0x80) - 0x80) - ((native.load8(right, 9) ~ 0x80) - 0x80)
         if result < -0x80 or result > 0x7f then
             overflow = true
         end
-        intrinsics.store8(out, 9, intrinsics.word(result))
+        native.store8(out, 9, native.word(result))
     end
     do
-        local result = ((intrinsics.load8(left, 10) ~ 0x80) - 0x80) - ((intrinsics.load8(right, 10) ~ 0x80) - 0x80)
+        local result = ((native.load8(left, 10) ~ 0x80) - 0x80) - ((native.load8(right, 10) ~ 0x80) - 0x80)
         if result < -0x80 or result > 0x7f then
             overflow = true
         end
-        intrinsics.store8(out, 10, intrinsics.word(result))
+        native.store8(out, 10, native.word(result))
     end
     do
-        local result = ((intrinsics.load8(left, 11) ~ 0x80) - 0x80) - ((intrinsics.load8(right, 11) ~ 0x80) - 0x80)
+        local result = ((native.load8(left, 11) ~ 0x80) - 0x80) - ((native.load8(right, 11) ~ 0x80) - 0x80)
         if result < -0x80 or result > 0x7f then
             overflow = true
         end
-        intrinsics.store8(out, 11, intrinsics.word(result))
+        native.store8(out, 11, native.word(result))
     end
     do
-        local result = ((intrinsics.load8(left, 12) ~ 0x80) - 0x80) - ((intrinsics.load8(right, 12) ~ 0x80) - 0x80)
+        local result = ((native.load8(left, 12) ~ 0x80) - 0x80) - ((native.load8(right, 12) ~ 0x80) - 0x80)
         if result < -0x80 or result > 0x7f then
             overflow = true
         end
-        intrinsics.store8(out, 12, intrinsics.word(result))
+        native.store8(out, 12, native.word(result))
     end
     do
-        local result = ((intrinsics.load8(left, 13) ~ 0x80) - 0x80) - ((intrinsics.load8(right, 13) ~ 0x80) - 0x80)
+        local result = ((native.load8(left, 13) ~ 0x80) - 0x80) - ((native.load8(right, 13) ~ 0x80) - 0x80)
         if result < -0x80 or result > 0x7f then
             overflow = true
         end
-        intrinsics.store8(out, 13, intrinsics.word(result))
+        native.store8(out, 13, native.word(result))
     end
     do
-        local result = ((intrinsics.load8(left, 14) ~ 0x80) - 0x80) - ((intrinsics.load8(right, 14) ~ 0x80) - 0x80)
+        local result = ((native.load8(left, 14) ~ 0x80) - 0x80) - ((native.load8(right, 14) ~ 0x80) - 0x80)
         if result < -0x80 or result > 0x7f then
             overflow = true
         end
-        intrinsics.store8(out, 14, intrinsics.word(result))
+        native.store8(out, 14, native.word(result))
     end
     do
-        local result = ((intrinsics.load8(left, 15) ~ 0x80) - 0x80) - ((intrinsics.load8(right, 15) ~ 0x80) - 0x80)
+        local result = ((native.load8(left, 15) ~ 0x80) - 0x80) - ((native.load8(right, 15) ~ 0x80) - 0x80)
         if result < -0x80 or result > 0x7f then
             overflow = true
         end
-        intrinsics.store8(out, 15, intrinsics.word(result))
+        native.store8(out, 15, native.word(result))
     end
     if overflow then
         guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
-        guestops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 
-        return intrinsics.fail()
+        return native.fail()
     end
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function subI16x8(
@@ -610,91 +583,75 @@ export function subI16x8(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local window = intrinsics.pointer(intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("vectors")))
-    local out = intrinsics.offset(window, fields.fieldA(pc) * lanes.VECTOR_BYTES)
-    local left = intrinsics.offset(window, fields.fieldB(pc) * lanes.VECTOR_BYTES)
-    local right = intrinsics.offset(window, fields.fieldC(pc) * lanes.VECTOR_BYTES)
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
     local overflow = false
     do
-        local result = (
-            (intrinsics.load16(left, 0) ~ 0x8000) - 0x8000
-        ) - ((intrinsics.load16(right, 0) ~ 0x8000) - 0x8000)
+        local result = ((native.load16(left, 0) ~ 0x8000) - 0x8000) - ((native.load16(right, 0) ~ 0x8000) - 0x8000)
         if result < -0x8000 or result > 0x7fff then
             overflow = true
         end
-        intrinsics.store16(out, 0, intrinsics.word(result))
+        native.store16(out, 0, native.word(result))
     end
     do
-        local result = (
-            (intrinsics.load16(left, 2) ~ 0x8000) - 0x8000
-        ) - ((intrinsics.load16(right, 2) ~ 0x8000) - 0x8000)
+        local result = ((native.load16(left, 2) ~ 0x8000) - 0x8000) - ((native.load16(right, 2) ~ 0x8000) - 0x8000)
         if result < -0x8000 or result > 0x7fff then
             overflow = true
         end
-        intrinsics.store16(out, 2, intrinsics.word(result))
+        native.store16(out, 2, native.word(result))
     end
     do
-        local result = (
-            (intrinsics.load16(left, 4) ~ 0x8000) - 0x8000
-        ) - ((intrinsics.load16(right, 4) ~ 0x8000) - 0x8000)
+        local result = ((native.load16(left, 4) ~ 0x8000) - 0x8000) - ((native.load16(right, 4) ~ 0x8000) - 0x8000)
         if result < -0x8000 or result > 0x7fff then
             overflow = true
         end
-        intrinsics.store16(out, 4, intrinsics.word(result))
+        native.store16(out, 4, native.word(result))
     end
     do
-        local result = (
-            (intrinsics.load16(left, 6) ~ 0x8000) - 0x8000
-        ) - ((intrinsics.load16(right, 6) ~ 0x8000) - 0x8000)
+        local result = ((native.load16(left, 6) ~ 0x8000) - 0x8000) - ((native.load16(right, 6) ~ 0x8000) - 0x8000)
         if result < -0x8000 or result > 0x7fff then
             overflow = true
         end
-        intrinsics.store16(out, 6, intrinsics.word(result))
+        native.store16(out, 6, native.word(result))
     end
     do
-        local result = (
-            (intrinsics.load16(left, 8) ~ 0x8000) - 0x8000
-        ) - ((intrinsics.load16(right, 8) ~ 0x8000) - 0x8000)
+        local result = ((native.load16(left, 8) ~ 0x8000) - 0x8000) - ((native.load16(right, 8) ~ 0x8000) - 0x8000)
         if result < -0x8000 or result > 0x7fff then
             overflow = true
         end
-        intrinsics.store16(out, 8, intrinsics.word(result))
+        native.store16(out, 8, native.word(result))
     end
     do
-        local result = (
-            (intrinsics.load16(left, 10) ~ 0x8000) - 0x8000
-        ) - ((intrinsics.load16(right, 10) ~ 0x8000) - 0x8000)
+        local result = ((native.load16(left, 10) ~ 0x8000) - 0x8000) - ((native.load16(right, 10) ~ 0x8000) - 0x8000)
         if result < -0x8000 or result > 0x7fff then
             overflow = true
         end
-        intrinsics.store16(out, 10, intrinsics.word(result))
+        native.store16(out, 10, native.word(result))
     end
     do
-        local result = (
-            (intrinsics.load16(left, 12) ~ 0x8000) - 0x8000
-        ) - ((intrinsics.load16(right, 12) ~ 0x8000) - 0x8000)
+        local result = ((native.load16(left, 12) ~ 0x8000) - 0x8000) - ((native.load16(right, 12) ~ 0x8000) - 0x8000)
         if result < -0x8000 or result > 0x7fff then
             overflow = true
         end
-        intrinsics.store16(out, 12, intrinsics.word(result))
+        native.store16(out, 12, native.word(result))
     end
     do
-        local result = (
-            (intrinsics.load16(left, 14) ~ 0x8000) - 0x8000
-        ) - ((intrinsics.load16(right, 14) ~ 0x8000) - 0x8000)
+        local result = ((native.load16(left, 14) ~ 0x8000) - 0x8000) - ((native.load16(right, 14) ~ 0x8000) - 0x8000)
         if result < -0x8000 or result > 0x7fff then
             overflow = true
         end
-        intrinsics.store16(out, 14, intrinsics.word(result))
+        native.store16(out, 14, native.word(result))
     end
     if overflow then
         guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
-        guestops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 
-        return intrinsics.fail()
+        return native.fail()
     end
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function subI32x4(
@@ -705,47 +662,47 @@ export function subI32x4(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local window = intrinsics.pointer(intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("vectors")))
-    local out = intrinsics.offset(window, fields.fieldA(pc) * lanes.VECTOR_BYTES)
-    local left = intrinsics.offset(window, fields.fieldB(pc) * lanes.VECTOR_BYTES)
-    local right = intrinsics.offset(window, fields.fieldC(pc) * lanes.VECTOR_BYTES)
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
     local overflow = false
     do
-        local result = (intrinsics.load32(left, 0)) - (intrinsics.load32(right, 0))
+        local result = (native.load32(left, 0)) - (native.load32(right, 0))
         if result < -0x80000000 or result > 0x7fffffff then
             overflow = true
         end
-        intrinsics.store32(out, 0, result)
+        native.store32(out, 0, result)
     end
     do
-        local result = (intrinsics.load32(left, 4)) - (intrinsics.load32(right, 4))
+        local result = (native.load32(left, 4)) - (native.load32(right, 4))
         if result < -0x80000000 or result > 0x7fffffff then
             overflow = true
         end
-        intrinsics.store32(out, 4, result)
+        native.store32(out, 4, result)
     end
     do
-        local result = (intrinsics.load32(left, 8)) - (intrinsics.load32(right, 8))
+        local result = (native.load32(left, 8)) - (native.load32(right, 8))
         if result < -0x80000000 or result > 0x7fffffff then
             overflow = true
         end
-        intrinsics.store32(out, 8, result)
+        native.store32(out, 8, result)
     end
     do
-        local result = (intrinsics.load32(left, 12)) - (intrinsics.load32(right, 12))
+        local result = (native.load32(left, 12)) - (native.load32(right, 12))
         if result < -0x80000000 or result > 0x7fffffff then
             overflow = true
         end
-        intrinsics.store32(out, 12, result)
+        native.store32(out, 12, result)
     end
     if overflow then
         guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
-        guestops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 
-        return intrinsics.fail()
+        return native.fail()
     end
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function subI64x2(
@@ -756,37 +713,37 @@ export function subI64x2(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local window = intrinsics.pointer(intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("vectors")))
-    local out = intrinsics.offset(window, fields.fieldA(pc) * lanes.VECTOR_BYTES)
-    local left = intrinsics.offset(window, fields.fieldB(pc) * lanes.VECTOR_BYTES)
-    local right = intrinsics.offset(window, fields.fieldC(pc) * lanes.VECTOR_BYTES)
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
     local overflow = false
     do
-        local left64 = intrinsics.load64(left, 0)
-        local right64 = intrinsics.load64(right, 0)
+        local left64 = native.load64(left, 0)
+        local right64 = native.load64(right, 0)
         local result = left64 - right64
         if ((left64 ~ right64) & (left64 ~ result)) >> 63ULL ~= 0ULL then
             overflow = true
         end
-        intrinsics.store64(out, 0, result)
+        native.store64(out, 0, result)
     end
     do
-        local left64 = intrinsics.load64(left, 8)
-        local right64 = intrinsics.load64(right, 8)
+        local left64 = native.load64(left, 8)
+        local right64 = native.load64(right, 8)
         local result = left64 - right64
         if ((left64 ~ right64) & (left64 ~ result)) >> 63ULL ~= 0ULL then
             overflow = true
         end
-        intrinsics.store64(out, 8, result)
+        native.store64(out, 8, result)
     end
     if overflow then
         guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
-        guestops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 
-        return intrinsics.fail()
+        return native.fail()
     end
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function subF32x4(
@@ -797,64 +754,56 @@ export function subF32x4(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local window = intrinsics.pointer(intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("vectors")))
-    local out = intrinsics.offset(window, fields.fieldA(pc) * lanes.VECTOR_BYTES)
-    local left = intrinsics.offset(window, fields.fieldB(pc) * lanes.VECTOR_BYTES)
-    local right = intrinsics.offset(window, fields.fieldC(pc) * lanes.VECTOR_BYTES)
-    intrinsics.store32(
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    native.store32(
         out,
         0,
-        lanes.narrowFloat64(
-            intrinsics.bits(
-                intrinsics.fromBits(
-                    lanes.widenFloat32(intrinsics.word(intrinsics.load32(left, 0)) & 0xffffffffULL)
-                ) - intrinsics.fromBits(
-                    lanes.widenFloat32(intrinsics.word(intrinsics.load32(right, 0)) & 0xffffffffULL)
-                )
+        narrowFloat64(
+            native.bits(
+                native.fromBits(
+                    widenFloat32(native.word(native.load32(left, 0)) & 0xffffffffULL)
+                ) - native.fromBits(widenFloat32(native.word(native.load32(right, 0)) & 0xffffffffULL))
             )
         )
     )
-    intrinsics.store32(
+    native.store32(
         out,
         4,
-        lanes.narrowFloat64(
-            intrinsics.bits(
-                intrinsics.fromBits(
-                    lanes.widenFloat32(intrinsics.word(intrinsics.load32(left, 4)) & 0xffffffffULL)
-                ) - intrinsics.fromBits(
-                    lanes.widenFloat32(intrinsics.word(intrinsics.load32(right, 4)) & 0xffffffffULL)
-                )
+        narrowFloat64(
+            native.bits(
+                native.fromBits(
+                    widenFloat32(native.word(native.load32(left, 4)) & 0xffffffffULL)
+                ) - native.fromBits(widenFloat32(native.word(native.load32(right, 4)) & 0xffffffffULL))
             )
         )
     )
-    intrinsics.store32(
+    native.store32(
         out,
         8,
-        lanes.narrowFloat64(
-            intrinsics.bits(
-                intrinsics.fromBits(
-                    lanes.widenFloat32(intrinsics.word(intrinsics.load32(left, 8)) & 0xffffffffULL)
-                ) - intrinsics.fromBits(
-                    lanes.widenFloat32(intrinsics.word(intrinsics.load32(right, 8)) & 0xffffffffULL)
-                )
+        narrowFloat64(
+            native.bits(
+                native.fromBits(
+                    widenFloat32(native.word(native.load32(left, 8)) & 0xffffffffULL)
+                ) - native.fromBits(widenFloat32(native.word(native.load32(right, 8)) & 0xffffffffULL))
             )
         )
     )
-    intrinsics.store32(
+    native.store32(
         out,
         12,
-        lanes.narrowFloat64(
-            intrinsics.bits(
-                intrinsics.fromBits(
-                    lanes.widenFloat32(intrinsics.word(intrinsics.load32(left, 12)) & 0xffffffffULL)
-                ) - intrinsics.fromBits(
-                    lanes.widenFloat32(intrinsics.word(intrinsics.load32(right, 12)) & 0xffffffffULL)
-                )
+        narrowFloat64(
+            native.bits(
+                native.fromBits(
+                    widenFloat32(native.word(native.load32(left, 12)) & 0xffffffffULL)
+                ) - native.fromBits(widenFloat32(native.word(native.load32(right, 12)) & 0xffffffffULL))
             )
         )
     )
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function subF64x2(
@@ -865,26 +814,22 @@ export function subF64x2(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local window = intrinsics.pointer(intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("vectors")))
-    local out = intrinsics.offset(window, fields.fieldA(pc) * lanes.VECTOR_BYTES)
-    local left = intrinsics.offset(window, fields.fieldB(pc) * lanes.VECTOR_BYTES)
-    local right = intrinsics.offset(window, fields.fieldC(pc) * lanes.VECTOR_BYTES)
-    intrinsics.store64(
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    native.store64(
         out,
         0,
-        intrinsics.bits(
-            intrinsics.fromBits(intrinsics.load64(left, 0)) - intrinsics.fromBits(intrinsics.load64(right, 0))
-        )
+        native.bits(native.fromBits(native.load64(left, 0)) - native.fromBits(native.load64(right, 0)))
     )
-    intrinsics.store64(
+    native.store64(
         out,
         8,
-        intrinsics.bits(
-            intrinsics.fromBits(intrinsics.load64(left, 8)) - intrinsics.fromBits(intrinsics.load64(right, 8))
-        )
+        native.bits(native.fromBits(native.load64(left, 8)) - native.fromBits(native.load64(right, 8)))
     )
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function waddI8x16(
@@ -895,92 +840,52 @@ export function waddI8x16(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local window = intrinsics.pointer(intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("vectors")))
-    local out = intrinsics.offset(window, fields.fieldA(pc) * lanes.VECTOR_BYTES)
-    local left = intrinsics.offset(window, fields.fieldB(pc) * lanes.VECTOR_BYTES)
-    local right = intrinsics.offset(window, fields.fieldC(pc) * lanes.VECTOR_BYTES)
-    intrinsics.store8(
-        out,
-        0,
-        intrinsics.word((intrinsics.load8(left, 0) ~ 0x80) - 0x80 + (intrinsics.load8(right, 0) ~ 0x80) - 0x80)
-    )
-    intrinsics.store8(
-        out,
-        1,
-        intrinsics.word((intrinsics.load8(left, 1) ~ 0x80) - 0x80 + (intrinsics.load8(right, 1) ~ 0x80) - 0x80)
-    )
-    intrinsics.store8(
-        out,
-        2,
-        intrinsics.word((intrinsics.load8(left, 2) ~ 0x80) - 0x80 + (intrinsics.load8(right, 2) ~ 0x80) - 0x80)
-    )
-    intrinsics.store8(
-        out,
-        3,
-        intrinsics.word((intrinsics.load8(left, 3) ~ 0x80) - 0x80 + (intrinsics.load8(right, 3) ~ 0x80) - 0x80)
-    )
-    intrinsics.store8(
-        out,
-        4,
-        intrinsics.word((intrinsics.load8(left, 4) ~ 0x80) - 0x80 + (intrinsics.load8(right, 4) ~ 0x80) - 0x80)
-    )
-    intrinsics.store8(
-        out,
-        5,
-        intrinsics.word((intrinsics.load8(left, 5) ~ 0x80) - 0x80 + (intrinsics.load8(right, 5) ~ 0x80) - 0x80)
-    )
-    intrinsics.store8(
-        out,
-        6,
-        intrinsics.word((intrinsics.load8(left, 6) ~ 0x80) - 0x80 + (intrinsics.load8(right, 6) ~ 0x80) - 0x80)
-    )
-    intrinsics.store8(
-        out,
-        7,
-        intrinsics.word((intrinsics.load8(left, 7) ~ 0x80) - 0x80 + (intrinsics.load8(right, 7) ~ 0x80) - 0x80)
-    )
-    intrinsics.store8(
-        out,
-        8,
-        intrinsics.word((intrinsics.load8(left, 8) ~ 0x80) - 0x80 + (intrinsics.load8(right, 8) ~ 0x80) - 0x80)
-    )
-    intrinsics.store8(
-        out,
-        9,
-        intrinsics.word((intrinsics.load8(left, 9) ~ 0x80) - 0x80 + (intrinsics.load8(right, 9) ~ 0x80) - 0x80)
-    )
-    intrinsics.store8(
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    native.store8(out, 0, native.word((native.load8(left, 0) ~ 0x80) - 0x80 + (native.load8(right, 0) ~ 0x80) - 0x80))
+    native.store8(out, 1, native.word((native.load8(left, 1) ~ 0x80) - 0x80 + (native.load8(right, 1) ~ 0x80) - 0x80))
+    native.store8(out, 2, native.word((native.load8(left, 2) ~ 0x80) - 0x80 + (native.load8(right, 2) ~ 0x80) - 0x80))
+    native.store8(out, 3, native.word((native.load8(left, 3) ~ 0x80) - 0x80 + (native.load8(right, 3) ~ 0x80) - 0x80))
+    native.store8(out, 4, native.word((native.load8(left, 4) ~ 0x80) - 0x80 + (native.load8(right, 4) ~ 0x80) - 0x80))
+    native.store8(out, 5, native.word((native.load8(left, 5) ~ 0x80) - 0x80 + (native.load8(right, 5) ~ 0x80) - 0x80))
+    native.store8(out, 6, native.word((native.load8(left, 6) ~ 0x80) - 0x80 + (native.load8(right, 6) ~ 0x80) - 0x80))
+    native.store8(out, 7, native.word((native.load8(left, 7) ~ 0x80) - 0x80 + (native.load8(right, 7) ~ 0x80) - 0x80))
+    native.store8(out, 8, native.word((native.load8(left, 8) ~ 0x80) - 0x80 + (native.load8(right, 8) ~ 0x80) - 0x80))
+    native.store8(out, 9, native.word((native.load8(left, 9) ~ 0x80) - 0x80 + (native.load8(right, 9) ~ 0x80) - 0x80))
+    native.store8(
         out,
         10,
-        intrinsics.word((intrinsics.load8(left, 10) ~ 0x80) - 0x80 + (intrinsics.load8(right, 10) ~ 0x80) - 0x80)
+        native.word((native.load8(left, 10) ~ 0x80) - 0x80 + (native.load8(right, 10) ~ 0x80) - 0x80)
     )
-    intrinsics.store8(
+    native.store8(
         out,
         11,
-        intrinsics.word((intrinsics.load8(left, 11) ~ 0x80) - 0x80 + (intrinsics.load8(right, 11) ~ 0x80) - 0x80)
+        native.word((native.load8(left, 11) ~ 0x80) - 0x80 + (native.load8(right, 11) ~ 0x80) - 0x80)
     )
-    intrinsics.store8(
+    native.store8(
         out,
         12,
-        intrinsics.word((intrinsics.load8(left, 12) ~ 0x80) - 0x80 + (intrinsics.load8(right, 12) ~ 0x80) - 0x80)
+        native.word((native.load8(left, 12) ~ 0x80) - 0x80 + (native.load8(right, 12) ~ 0x80) - 0x80)
     )
-    intrinsics.store8(
+    native.store8(
         out,
         13,
-        intrinsics.word((intrinsics.load8(left, 13) ~ 0x80) - 0x80 + (intrinsics.load8(right, 13) ~ 0x80) - 0x80)
+        native.word((native.load8(left, 13) ~ 0x80) - 0x80 + (native.load8(right, 13) ~ 0x80) - 0x80)
     )
-    intrinsics.store8(
+    native.store8(
         out,
         14,
-        intrinsics.word((intrinsics.load8(left, 14) ~ 0x80) - 0x80 + (intrinsics.load8(right, 14) ~ 0x80) - 0x80)
+        native.word((native.load8(left, 14) ~ 0x80) - 0x80 + (native.load8(right, 14) ~ 0x80) - 0x80)
     )
-    intrinsics.store8(
+    native.store8(
         out,
         15,
-        intrinsics.word((intrinsics.load8(left, 15) ~ 0x80) - 0x80 + (intrinsics.load8(right, 15) ~ 0x80) - 0x80)
+        native.word((native.load8(left, 15) ~ 0x80) - 0x80 + (native.load8(right, 15) ~ 0x80) - 0x80)
     )
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function waddI16x8(
@@ -991,68 +896,52 @@ export function waddI16x8(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local window = intrinsics.pointer(intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("vectors")))
-    local out = intrinsics.offset(window, fields.fieldA(pc) * lanes.VECTOR_BYTES)
-    local left = intrinsics.offset(window, fields.fieldB(pc) * lanes.VECTOR_BYTES)
-    local right = intrinsics.offset(window, fields.fieldC(pc) * lanes.VECTOR_BYTES)
-    intrinsics.store16(
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    native.store16(
         out,
         0,
-        intrinsics.word(
-            (intrinsics.load16(left, 0) ~ 0x8000) - 0x8000 + (intrinsics.load16(right, 0) ~ 0x8000) - 0x8000
-        )
+        native.word((native.load16(left, 0) ~ 0x8000) - 0x8000 + (native.load16(right, 0) ~ 0x8000) - 0x8000)
     )
-    intrinsics.store16(
+    native.store16(
         out,
         2,
-        intrinsics.word(
-            (intrinsics.load16(left, 2) ~ 0x8000) - 0x8000 + (intrinsics.load16(right, 2) ~ 0x8000) - 0x8000
-        )
+        native.word((native.load16(left, 2) ~ 0x8000) - 0x8000 + (native.load16(right, 2) ~ 0x8000) - 0x8000)
     )
-    intrinsics.store16(
+    native.store16(
         out,
         4,
-        intrinsics.word(
-            (intrinsics.load16(left, 4) ~ 0x8000) - 0x8000 + (intrinsics.load16(right, 4) ~ 0x8000) - 0x8000
-        )
+        native.word((native.load16(left, 4) ~ 0x8000) - 0x8000 + (native.load16(right, 4) ~ 0x8000) - 0x8000)
     )
-    intrinsics.store16(
+    native.store16(
         out,
         6,
-        intrinsics.word(
-            (intrinsics.load16(left, 6) ~ 0x8000) - 0x8000 + (intrinsics.load16(right, 6) ~ 0x8000) - 0x8000
-        )
+        native.word((native.load16(left, 6) ~ 0x8000) - 0x8000 + (native.load16(right, 6) ~ 0x8000) - 0x8000)
     )
-    intrinsics.store16(
+    native.store16(
         out,
         8,
-        intrinsics.word(
-            (intrinsics.load16(left, 8) ~ 0x8000) - 0x8000 + (intrinsics.load16(right, 8) ~ 0x8000) - 0x8000
-        )
+        native.word((native.load16(left, 8) ~ 0x8000) - 0x8000 + (native.load16(right, 8) ~ 0x8000) - 0x8000)
     )
-    intrinsics.store16(
+    native.store16(
         out,
         10,
-        intrinsics.word(
-            (intrinsics.load16(left, 10) ~ 0x8000) - 0x8000 + (intrinsics.load16(right, 10) ~ 0x8000) - 0x8000
-        )
+        native.word((native.load16(left, 10) ~ 0x8000) - 0x8000 + (native.load16(right, 10) ~ 0x8000) - 0x8000)
     )
-    intrinsics.store16(
+    native.store16(
         out,
         12,
-        intrinsics.word(
-            (intrinsics.load16(left, 12) ~ 0x8000) - 0x8000 + (intrinsics.load16(right, 12) ~ 0x8000) - 0x8000
-        )
+        native.word((native.load16(left, 12) ~ 0x8000) - 0x8000 + (native.load16(right, 12) ~ 0x8000) - 0x8000)
     )
-    intrinsics.store16(
+    native.store16(
         out,
         14,
-        intrinsics.word(
-            (intrinsics.load16(left, 14) ~ 0x8000) - 0x8000 + (intrinsics.load16(right, 14) ~ 0x8000) - 0x8000
-        )
+        native.word((native.load16(left, 14) ~ 0x8000) - 0x8000 + (native.load16(right, 14) ~ 0x8000) - 0x8000)
     )
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function waddI32x4(
@@ -1063,32 +952,20 @@ export function waddI32x4(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local window = intrinsics.pointer(intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("vectors")))
-    local out = intrinsics.offset(window, fields.fieldA(pc) * lanes.VECTOR_BYTES)
-    local left = intrinsics.offset(window, fields.fieldB(pc) * lanes.VECTOR_BYTES)
-    local right = intrinsics.offset(window, fields.fieldC(pc) * lanes.VECTOR_BYTES)
-    intrinsics.store32(
-        out,
-        0,
-        ((intrinsics.load32(left, 0) + intrinsics.load32(right, 0) + 0x80000000) & 0xffffffff) - 0x80000000
-    )
-    intrinsics.store32(
-        out,
-        4,
-        ((intrinsics.load32(left, 4) + intrinsics.load32(right, 4) + 0x80000000) & 0xffffffff) - 0x80000000
-    )
-    intrinsics.store32(
-        out,
-        8,
-        ((intrinsics.load32(left, 8) + intrinsics.load32(right, 8) + 0x80000000) & 0xffffffff) - 0x80000000
-    )
-    intrinsics.store32(
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    native.store32(out, 0, ((native.load32(left, 0) + native.load32(right, 0) + 0x80000000) & 0xffffffff) - 0x80000000)
+    native.store32(out, 4, ((native.load32(left, 4) + native.load32(right, 4) + 0x80000000) & 0xffffffff) - 0x80000000)
+    native.store32(out, 8, ((native.load32(left, 8) + native.load32(right, 8) + 0x80000000) & 0xffffffff) - 0x80000000)
+    native.store32(
         out,
         12,
-        ((intrinsics.load32(left, 12) + intrinsics.load32(right, 12) + 0x80000000) & 0xffffffff) - 0x80000000
+        ((native.load32(left, 12) + native.load32(right, 12) + 0x80000000) & 0xffffffff) - 0x80000000
     )
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function waddI64x2(
@@ -1099,12 +976,12 @@ export function waddI64x2(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local window = intrinsics.pointer(intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("vectors")))
-    local out = intrinsics.offset(window, fields.fieldA(pc) * lanes.VECTOR_BYTES)
-    local left = intrinsics.offset(window, fields.fieldB(pc) * lanes.VECTOR_BYTES)
-    local right = intrinsics.offset(window, fields.fieldC(pc) * lanes.VECTOR_BYTES)
-    intrinsics.store64(out, 0, intrinsics.load64(left, 0) + intrinsics.load64(right, 0))
-    intrinsics.store64(out, 8, intrinsics.load64(left, 8) + intrinsics.load64(right, 8))
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    native.store64(out, 0, native.load64(left, 0) + native.load64(right, 0))
+    native.store64(out, 8, native.load64(left, 8) + native.load64(right, 8))
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end

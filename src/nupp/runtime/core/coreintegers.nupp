@@ -3,11 +3,11 @@
 -- so every integer has one canonical form and boxed equality is identity.
 -- Arithmetic wraps modulo 2^64 as Lua's does; comparisons with floats follow
 -- Lua 5.5's exact rules rather than converting the integer.
-import nupp.runtime.vm.heap
-import nupp.runtime.vm.collector
-import nupp.runtime.vm.values
-import nupp.runtime.vm.weakindex
-import nupp.runtime.vm.intrinsics
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const collector = require("nupp.runtime.vm.collector")
+const values = require("nupp.runtime.vm.values")
+const weakindex = require("nupp.runtime.vm.weakindex")
 
 export const ADD: uint64 = 0ULL
 export const SUB: uint64 = 1ULL
@@ -23,9 +23,9 @@ export function boxed(value: uint64): boolean
     if value & values.TAG_MASK ~= values.TAG_OBJ then
         return false
     end
-    local header = intrinsics.pointer(value & values.PAYLOAD)
+    local header = native.pointer(value & values.PAYLOAD)
 
-    return intrinsics.word(intrinsics.load8(header, intrinsics.fieldOffset<heap.Header>("kind"))) == heap.KIND_INTEGER
+    return native.word(native.load8(header, native.fieldOffset<heap.Header>("kind"))) == heap.KIND_INTEGER
 end
 
 export function isInteger(value: uint64): boolean
@@ -42,7 +42,7 @@ export function bitsOf(value: uint64): uint64
         return payload
     end
 
-    return intrinsics.load64(intrinsics.pointer(value & values.PAYLOAD), intrinsics.fieldOffset<heap.Header>("auxLen"))
+    return native.load64(native.pointer(value & values.PAYLOAD), native.fieldOffset<heap.Header>("auxLen"))
 end
 
 -- The canonical value of int64 `bits`: an immediate when it fits, else the
@@ -63,20 +63,20 @@ export function make(h: heap.Heap*, bits: uint64): uint64
             error("core integers: the intern table refused an integer")
         end
 
-        return values.TAG_OBJ | intrinsics.address(o as voidptr)
+        return values.TAG_OBJ | native.address(o as voidptr)
     end
 end
 
 -- Lua's integer modulo: the remainder takes the divisor's sign.
 local function modulo(a: uint64, b: uint64): uint64
-    local x = intrinsics.index(a)
-    local y = intrinsics.index(b)
+    local x = native.index(a)
+    local y = native.index(b)
     if y == -1 then
         return 0ULL
     end
     local r = x % y
 
-    return intrinsics.word(r)
+    return native.word(r)
 end
 
 -- a op b over int64 bits, wrapping; for MOD the caller has refused b == 0.
@@ -94,7 +94,7 @@ end
 
 -- The float of int64 bits, as IEEE bits.
 export function toFloatBits(bits: uint64): uint64
-    return intrinsics.bits(intrinsics.toFloat(intrinsics.index(bits)))
+    return native.bits(native.toFloat(native.index(bits)))
 end
 
 -- 1 when the integer fits a float exactly (|i| <= 2^53), as Lua's l_intfitsf.
@@ -105,28 +105,28 @@ end
 -- Float bits to int64 bits by floor (mode 0) or ceil (mode 1); answers the
 -- bits, with `ok` in the returned flag word: 1 in range, 0 out of range or NaN.
 local function floatToInteger(fbits: uint64, ceiling: boolean): uint64
-    local f = intrinsics.fromBits(fbits)
-    local rounded = intrinsics.floor(f)
+    local f = native.fromBits(fbits)
+    local rounded = native.floor(f)
     if ceiling and rounded ~= f then
-        rounded = rounded + intrinsics.fromBits(0x3ff0000000000000ULL)
+        rounded = rounded + native.fromBits(0x3ff0000000000000ULL)
     end
 
-    return intrinsics.bits(rounded)
+    return native.bits(rounded)
 end
 
 local function inIntegerRange(rbits: uint64): boolean
-    local r = intrinsics.fromBits(rbits)
-    local low = intrinsics.fromBits(0xc3e0000000000000ULL)
-    local high = intrinsics.fromBits(0x43e0000000000000ULL)
+    local r = native.fromBits(rbits)
+    local low = native.fromBits(0xc3e0000000000000ULL)
+    local high = native.fromBits(0x43e0000000000000ULL)
     return r >= low and r < high
 end
 
 -- i < f (strict) or i <= f, for int64 bits and float bits; Lua's
 -- LTintfloat and LEintfloat. NaN compares false.
 export function intFloatLess(i: uint64, fbits: uint64, orEqual: boolean): boolean
-    local f = intrinsics.fromBits(fbits)
+    local f = native.fromBits(fbits)
     if fitsFloat(i) then
-        local x = intrinsics.toFloat(intrinsics.index(i))
+        local x = native.toFloat(native.index(i))
         if orEqual then
             return x <= f
         end
@@ -138,21 +138,21 @@ export function intFloatLess(i: uint64, fbits: uint64, orEqual: boolean): boolea
         return false
     end
     if not inIntegerRange(rbits) then
-        return f > intrinsics.fromBits(0ULL)
+        return f > native.fromBits(0ULL)
     end
-    local r = intrinsics.toInt(intrinsics.fromBits(rbits))
+    local r = native.toInt(native.fromBits(rbits))
     if orEqual then
-        return intrinsics.index(i) <= r
+        return native.index(i) <= r
     end
 
-    return intrinsics.index(i) < r
+    return native.index(i) < r
 end
 
 -- f < i (strict) or f <= i; Lua's LTfloatint and LEfloatint.
 export function floatIntLess(fbits: uint64, i: uint64, orEqual: boolean): boolean
-    local f = intrinsics.fromBits(fbits)
+    local f = native.fromBits(fbits)
     if fitsFloat(i) then
-        local x = intrinsics.toFloat(intrinsics.index(i))
+        local x = native.toFloat(native.index(i))
         if orEqual then
             return f <= x
         end
@@ -164,37 +164,37 @@ export function floatIntLess(fbits: uint64, i: uint64, orEqual: boolean): boolea
         return false
     end
     if not inIntegerRange(rbits) then
-        return f < intrinsics.fromBits(0ULL)
+        return f < native.fromBits(0ULL)
     end
-    local r = intrinsics.toInt(intrinsics.fromBits(rbits))
+    local r = native.toInt(native.fromBits(rbits))
     if orEqual then
-        return r <= intrinsics.index(i)
+        return r <= native.index(i)
     end
 
-    return r < intrinsics.index(i)
+    return r < native.index(i)
 end
 
 -- An integer equals a float only when the float is integral and in range
 -- with the same value.
 export function intFloatEqual(i: uint64, fbits: uint64): boolean
-    local f = intrinsics.fromBits(fbits)
-    if intrinsics.floor(f) ~= f or not inIntegerRange(fbits) then
+    local f = native.fromBits(fbits)
+    if native.floor(f) ~= f or not inIntegerRange(fbits) then
         return false
     end
 
-    return intrinsics.toInt(f) == intrinsics.index(i)
+    return native.toInt(f) == native.index(i)
 end
 
 -- True when float bits hold an integral value in int64's range, which Lua
 -- uses as the integer key it equals.
 export function integralFloat(fbits: uint64): boolean
-    local f = intrinsics.fromBits(fbits)
-    return intrinsics.floor(f) == f and inIntegerRange(fbits)
+    local f = native.fromBits(fbits)
+    return native.floor(f) == f and inIntegerRange(fbits)
 end
 
 -- The int64 bits of an integral float in range (see integralFloat).
 export function floatToBits(fbits: uint64): uint64
-    return intrinsics.word(intrinsics.toInt(intrinsics.fromBits(fbits)))
+    return native.word(native.toInt(native.fromBits(fbits)))
 end
 
 -- The canonical value of int64 `bits` if it exists, without creating one: an

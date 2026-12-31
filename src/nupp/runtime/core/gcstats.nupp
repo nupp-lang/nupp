@@ -3,12 +3,12 @@
 -- `NUPP_ALLOCATION_SITES=1` also reports the operations allocating objects.
 -- Each line has the form `gc NAME VALUE`. A leaf has no data, so each
 -- name is its bytes as one little-endian word.
-import nupp.runtime.vm.heap
-import nupp.runtime.vm.arena
-import nupp.runtime.vm.values
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.vm.allocationsites
-import nupp.runtime.core.guestcatalog
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const arena = require("nupp.runtime.vm.arena")
+const sites = require("nupp.runtime.vm.allocationsites")
+const catalog = require("nupp.runtime.core.guestcatalog")
+const values = require("nupp.runtime.vm.values")
 
 cdef function getenv(borrows name: voidptr): voidptr
 cdef function calloc(count: uint64, size: uint64): voidptr
@@ -44,12 +44,10 @@ const OPTION_BYTES: uint64 = 24ULL
 
 local function enabled(name: voidptr, suffix: uint64): boolean
     @unsafe do
-        intrinsics.store64(name, 16, suffix)
+        native.store64(name, 16, suffix)
         local value = getenv(name)
 
-        return intrinsics.address(value) ~= 0ULL
-            and intrinsics.load8(value, 0) == 49
-            and intrinsics.load8(value, 1) == 0ULL
+        return native.address(value) ~= 0ULL and native.load8(value, 0) == 49 and native.load8(value, 1) == 0ULL
     end
 end
 
@@ -57,12 +55,12 @@ export function configure(h: heap.Heap*, storage: arena.Arena*): nil
     local locations = false
     @unsafe do
         local name = calloc(OPTION_BYTES, 1ULL)
-        if intrinsics.address(name) == 0ULL then
+        if native.address(name) == 0ULL then
             return
         end
         -- "NUPP_ALLOCATION_" followed by the suffix and a NUL.
-        intrinsics.store64(name, 0, 0x4c4c415f5050554eULL)
-        intrinsics.store64(name, 8, 0x5f4e4f495441434fULL)
+        native.store64(name, 0, 0x4c4c415f5050554eULL)
+        native.store64(name, 8, 0x5f4e4f495441434fULL)
         locations = enabled(name, 0x5345544953ULL) -- SITES
         local counts = locations or enabled(name, 0x5354415453ULL) -- STATS
         free(name)
@@ -73,7 +71,7 @@ export function configure(h: heap.Heap*, storage: arena.Arena*): nil
     end
     local metrics = @unsafe h.allocationMetrics
     if locations and metrics ~= nil then
-        local rows = allocationsites.open(storage)
+        local rows = sites.open(storage)
         if rows == nil then
             error("heap: allocation site metadata did not fit the arena")
         end
@@ -88,7 +86,7 @@ local function bytes(buffer: voidptr, at: uint64, word: uint64): uint64
     local rest = word
     @unsafe do
         while rest ~= 0ULL do
-            intrinsics.store8(buffer, intrinsics.index(next), rest & BYTE)
+            native.store8(buffer, native.index(next), rest & BYTE)
             next = next + 1ULL
             rest = rest >> BYTE_BITS
         end
@@ -101,17 +99,17 @@ end
 local function line(buffer: voidptr, name: uint64, value: uint64): nil
     local at = bytes(buffer, bytes(buffer, 0ULL, PREFIX), name)
     @unsafe do
-        intrinsics.store8(buffer, intrinsics.index(at), SPACE)
+        native.store8(buffer, native.index(at), SPACE)
         local _ = write(STDERR, buffer, at + 1ULL)
         local digit = DIGITS_END
-        intrinsics.store8(buffer, intrinsics.index(digit), NEWLINE)
+        native.store8(buffer, native.index(digit), NEWLINE)
         local rest = value
         repeat
             digit = digit - 1ULL
-            intrinsics.store8(buffer, intrinsics.index(digit), ZERO + rest % BASE)
+            native.store8(buffer, native.index(digit), ZERO + rest % BASE)
             rest = rest // BASE
         until rest == 0ULL
-        local _ = write(STDERR, intrinsics.offset(buffer, intrinsics.index(digit)), DIGITS_END + 1ULL - digit)
+        local _ = write(STDERR, native.offset(buffer, native.index(digit)), DIGITS_END + 1ULL - digit)
     end
 end
 
@@ -121,12 +119,12 @@ local function pools(buffer: voidptr, h: heap.Heap*): nil
     @unsafe do
         local class: uint64 = 0ULL
         while class < heap.ARRAY_POOL_CLASSES do
-            local address = intrinsics.load64(
-                intrinsics.pointer(h.arrayPools),
-                intrinsics.index(class * intrinsics.sizeOf<heap.ArrayPoolSlot>())
+            local address = native.load64(
+                native.pointer(h.arrayPools),
+                native.index(class * native.sizeOf<heap.ArrayPoolSlot>())
             )
             if address ~= 0ULL then
-                local pool = intrinsics.pointer(address) as arena.WordPool*
+                local pool = native.pointer(address) as arena.WordPool*
                 local name = POOL | ((ZERO + class // BASE) << TENS_SHIFT) | ((ZERO + class % BASE) << ONES_SHIFT)
                 line(buffer, name, pool.live * pool.slotBytes)
             end
@@ -167,21 +165,21 @@ local function field(buffer: voidptr, at: uint64, value: uint64): uint64
     local after = at
     local n = value
     repeat
-        intrinsics.store8(buffer, intrinsics.index(after), ZERO + n % BASE)
+        native.store8(buffer, native.index(after), ZERO + n % BASE)
         after = after + 1ULL
         n = n // BASE
     until n == 0ULL
     local left = first
     local right = after - 1ULL
     while left < right do
-        local a = intrinsics.word(intrinsics.load8(buffer, intrinsics.index(left)))
-        local b = intrinsics.word(intrinsics.load8(buffer, intrinsics.index(right)))
-        intrinsics.store8(buffer, intrinsics.index(left), b)
-        intrinsics.store8(buffer, intrinsics.index(right), a)
+        local a = native.word(native.load8(buffer, native.index(left)))
+        local b = native.word(native.load8(buffer, native.index(right)))
+        native.store8(buffer, native.index(left), b)
+        native.store8(buffer, native.index(right), a)
         left = left + 1ULL
         right = right - 1ULL
     end
-    intrinsics.store8(buffer, intrinsics.index(after), SPACE)
+    native.store8(buffer, native.index(after), SPACE)
 
     return after + 1ULL
 end
@@ -191,7 +189,7 @@ const WORD_BYTES: uint64 = 8ULL
 const HEX_LETTERS: uint64 = 87ULL
 
 local function hexDigit(value: uint64): uint64
-    return value + intrinsics.chooseWord(value < BASE, ZERO, HEX_LETTERS)
+    return value + native.chooseWord(value < BASE, ZERO, HEX_LETTERS)
 end
 
 -- The debug source is a length-prefixed byte string, passed through hex so
@@ -200,40 +198,40 @@ local function source(buffer: voidptr, start: uint64, address: uint64): nil
     local at = start
     @unsafe do
         if address == 0ULL then
-            intrinsics.store8(buffer, intrinsics.index(at), 45ULL) -- -
+            native.store8(buffer, native.index(at), 45ULL) -- -
             at = at + 1ULL
         else
-            local base = intrinsics.pointer(address + WORD_BYTES)
-            local length = intrinsics.load64(intrinsics.pointer(address), 0)
+            local base = native.pointer(address + WORD_BYTES)
+            local length = native.load64(native.pointer(address), 0)
             local index: uint64 = 0ULL
             while index < length do
                 if at + 2ULL > SITE_BUFFER_BYTES - 1ULL then
                     local _ = write(STDERR, buffer, at)
                     at = 0ULL
                 end
-                local value = intrinsics.word(intrinsics.load8(base, intrinsics.index(index)))
-                intrinsics.store8(buffer, intrinsics.index(at), hexDigit(value >> 4ULL))
-                intrinsics.store8(buffer, intrinsics.index(at + 1ULL), hexDigit(value & 15ULL))
+                local value = native.word(native.load8(base, native.index(index)))
+                native.store8(buffer, native.index(at), hexDigit(value >> 4ULL))
+                native.store8(buffer, native.index(at + 1ULL), hexDigit(value & 15ULL))
                 at = at + 2ULL
                 index = index + 1ULL
             end
         end
-        intrinsics.store8(buffer, intrinsics.index(at), NEWLINE)
+        native.store8(buffer, native.index(at), NEWLINE)
         local _ = write(STDERR, buffer, at + 1ULL)
     end
 end
 
-local function allocationSite(buffer: voidptr, borrows row: allocationsites.Site*): nil
-    local operation = allocationsites.operation(row)
-    local record = intrinsics.pointer(operation.record)
+local function allocationSite(buffer: voidptr, borrows row: sites.Site*): nil
+    local operation = sites.operation(row)
+    local record = native.pointer(operation.record)
     local address: uint64 = 0ULL
     local position: uint64 = 0ULL
-    local lines = intrinsics.load64(record, intrinsics.fieldOffset<guestcatalog.Function>("lines"))
+    local lines = native.load64(record, native.fieldOffset<catalog.Function>("lines"))
     if lines ~= 0ULL then
-        local data = intrinsics.pointer(operation.catalogData + lines)
-        position = intrinsics.load64(data, intrinsics.index(operation.pc * WORD_BYTES))
-        local count = intrinsics.load64(record, intrinsics.fieldOffset<guestcatalog.Function>("instructionCount"))
-        local name = intrinsics.load64(data, intrinsics.index((count + guestcatalog.LINE_SOURCE) * WORD_BYTES))
+        local data = native.pointer(operation.catalogData + lines)
+        position = native.load64(data, native.index(operation.pc * WORD_BYTES))
+        local count = native.load64(record, native.fieldOffset<catalog.Function>("instructionCount"))
+        local name = native.load64(data, native.index((count + catalog.LINE_SOURCE) * WORD_BYTES))
         if name ~= 0ULL then
             address = operation.functionData + (name & values.PAYLOAD)
         end
@@ -253,11 +251,11 @@ local function allocationSite(buffer: voidptr, borrows row: allocationsites.Site
     source(buffer, at, address)
 end
 
-local function allocationSites(buffer: voidptr, borrows profile: allocationsites.Sites*): nil
+local function allocationSites(buffer: voidptr, borrows profile: sites.Sites*): nil
     local index: uint64 = 0ULL
     local count: uint64 = 0ULL
     while index < profile.capacity do
-        local row = allocationsites.row(profile, index)
+        local row = sites.row(profile, index)
         if row.objects ~= 0ULL then
             allocationSite(buffer, row)
             count = count + 1ULL
@@ -265,8 +263,8 @@ local function allocationSites(buffer: voidptr, borrows profile: allocationsites
         index = index + 1ULL
     end
     line(buffer, 0x7365746973ULL, count) -- sites
-    line(buffer, 0x6564697374756fULL, allocationsites.outside(profile)) -- outside
-    line(buffer, 0x646570706f7264ULL, allocationsites.dropped(profile)) -- dropped
+    line(buffer, 0x6564697374756fULL, sites.outside(profile)) -- outside
+    line(buffer, 0x646570706f7264ULL, sites.dropped(profile)) -- dropped
 end
 
 -- Reports the enabled counters before the heap's final teardown collection.
@@ -274,12 +272,12 @@ export function report(h: heap.Heap*): nil
     @unsafe do
         local metrics = h.allocationMetrics
         local buffer = calloc(LINE_BYTES, 1ULL)
-        if intrinsics.address(buffer) == 0ULL then
+        if native.address(buffer) == 0ULL then
             return
         end
-        intrinsics.store64(buffer, 0, VARIABLE)
-        intrinsics.store8(buffer, 8, 0ULL)
-        if metrics ~= nil or intrinsics.address(getenv(buffer)) ~= 0ULL then
+        native.store64(buffer, 0, VARIABLE)
+        native.store8(buffer, 8, 0ULL)
+        if metrics ~= nil or native.address(getenv(buffer)) ~= 0ULL then
             line(buffer, 0x73656c637963ULL, h.stats.cycles) -- cycles
             line(buffer, 0x73726f6e696dULL, h.stats.minors) -- minors
             line(buffer, 0x636f6c6c61ULL, h.stats.allocated) -- alloc
@@ -305,7 +303,7 @@ export function report(h: heap.Heap*): nil
             local locations = metrics.sites
             if locations ~= nil then
                 local reportBuffer = calloc(SITE_BUFFER_BYTES, 1ULL)
-                if intrinsics.address(reportBuffer) ~= 0ULL then
+                if native.address(reportBuffer) ~= 0ULL then
                     allocationSites(reportBuffer, locations)
                     free(reportBuffer)
                 end

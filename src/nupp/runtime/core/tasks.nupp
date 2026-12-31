@@ -5,16 +5,16 @@
 -- `threads.park`); the rest answer a value. Timers live in the scheduler;
 -- what it waits with when nothing can run is TASK_SLEEP, the seam the
 -- reactor's wait takes over once there are I/O sources.
-import nupp.runtime.vm.values
-import nupp.runtime.vm.heap
-import nupp.runtime.core.context
-import nupp.runtime.core.guestscope
-import nupp.runtime.core.threads
-import nupp.runtime.core.librarylayouts
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.hostclock
-import nupp.runtime.core.coreintegers
-import nupp.runtime.core.coretables
+const native = require("nupp.runtime.vm.intrinsics")
+const values = require("nupp.runtime.vm.values")
+const heap = require("nupp.runtime.vm.heap")
+const clock = require("nupp.runtime.core.hostclock")
+const context = require("nupp.runtime.core.context")
+const guestscope = require("nupp.runtime.core.guestscope")
+const ints = require("nupp.runtime.core.coreintegers")
+const threads = require("nupp.runtime.core.threads")
+const tables = require("nupp.runtime.core.coretables")
+const librarylayouts = require("nupp.runtime.core.librarylayouts")
 
 -- The call is librarycalls.TASKS; its operations, librarylayouts' TASK_ ones,
 -- are numbered once in nupp.compiler.vm.corelibrary.
@@ -23,25 +23,24 @@ import nupp.runtime.core.coretables
 const MILLION: uint64 = 0x412e848000000000ULL
 
 local function services(ctx: voidptr): voidptr
-    return intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+    return native.loadPointer(ctx, context.SERVICE_SCOPE)
 end
 
 local function inSlice(ctx: voidptr): boolean
-    return intrinsics.load64(services(ctx), intrinsics.fieldOffset<guestscope.Services>("quantumOwner")) ~= 0ULL
+    return native.load64(services(ctx), native.fieldOffset<guestscope.Services>("quantumOwner")) ~= 0ULL
 end
 
 local function driven(ctx: voidptr): boolean
     -- The control loop still waits for channel traffic on the host clock.
-    return inSlice(ctx)
-        and intrinsics.load64(services(ctx), intrinsics.fieldOffset<guestscope.Services>("drivenClock")) ~= 0ULL
+    return inSlice(ctx) and native.load64(services(ctx), native.fieldOffset<guestscope.Services>("drivenClock")) ~= 0ULL
 end
 
 export function now(ctx: voidptr): uint64
     if driven(ctx) then
-        return intrinsics.load64(services(ctx), intrinsics.fieldOffset<guestscope.Services>("drivenNow"))
+        return native.load64(services(ctx), native.fieldOffset<guestscope.Services>("drivenNow"))
     end
 
-    return intrinsics.bits(intrinsics.unsignedFloat(hostclock.monotonicNanos()) / intrinsics.fromBits(MILLION))
+    return native.bits(native.unsignedFloat(clock.monotonicNanos()) / native.fromBits(MILLION))
 end
 
 -- The operations that switch threads, from `frame` at `pc`, their answer to
@@ -73,20 +72,20 @@ end
 -- it: what it holds was not handed on, so it is still the caller's. Nil asks
 -- for the pack.
 local function kept(ctx: voidptr, value: uint64): uint64
-    local pack = intrinsics.load64(services(ctx), intrinsics.fieldOffset<guestscope.Services>("unhanded"))
+    local pack = native.load64(services(ctx), native.fieldOffset<guestscope.Services>("unhanded"))
     if value == values.NIL then
-        return intrinsics.chooseWord(pack == 0ULL, values.NIL, pack)
+        return native.chooseWord(pack == 0ULL, values.NIL, pack)
     elseif pack == 0ULL then
         return values.FALSE
     end
     local t = pack & values.PAYLOAD
-    local count = coreintegers.bitsOf(coretables.get(t, values.TAG_INTEGER))
+    local count = ints.bitsOf(tables.get(t, values.TAG_INTEGER))
     local at: uint64 = 1ULL
     while at <= count do
         local key = values.TAG_INTEGER | at
-        if coretables.get(t, key) == value then
+        if tables.get(t, key) == value then
             -- The key is there, so this takes no memory.
-            local _ = coretables.set(intrinsics.pointer(threads.heapof(ctx)) as heap.Heap*, t, key, values.FALSE)
+            local _ = tables.set(native.pointer(threads.heapof(ctx)) as heap.Heap*, t, key, values.FALSE)
             return values.TRUE
         end
         at = at + 1ULL
@@ -121,38 +120,38 @@ export function answer(ctx: voidptr, op: uint64, b: uint64, c: uint64): uint64
             error("supervised clock updates require the driver boundary")
         end
         local value = b
-        if coreintegers.isInteger(b) then
-            value = coreintegers.toFloatBits(coreintegers.bitsOf(b))
+        if ints.isInteger(b) then
+            value = ints.toFloatBits(ints.bitsOf(b))
         end
-        intrinsics.store64(services(ctx), intrinsics.fieldOffset<guestscope.Services>("drivenNow"), value)
-        intrinsics.store64(services(ctx), intrinsics.fieldOffset<guestscope.Services>("drivenClock"), 1ULL)
+        native.store64(services(ctx), native.fieldOffset<guestscope.Services>("drivenNow"), value)
+        native.store64(services(ctx), native.fieldOffset<guestscope.Services>("drivenClock"), 1ULL)
         return values.NIL
     elseif op == librarylayouts.TASK_HAS_CLOCK then
-        return intrinsics.chooseWord(driven(ctx), values.TRUE, values.FALSE)
+        return native.chooseWord(driven(ctx), values.TRUE, values.FALSE)
     elseif op == librarylayouts.TASK_WAIT_UNTIL then
         error("supervised wait requires a driven coroutine")
     elseif op == librarylayouts.TASK_SLEEP then
         if driven(ctx) then
             error("supervised scheduler cannot block on the host clock")
         end
-        local milliseconds = intrinsics.fromBits(b)
-        if coreintegers.isInteger(b) then
-            milliseconds = intrinsics.fromBits(coreintegers.toFloatBits(coreintegers.bitsOf(b)))
+        local milliseconds = native.fromBits(b)
+        if ints.isInteger(b) then
+            milliseconds = native.fromBits(ints.toFloatBits(ints.bitsOf(b)))
         end
-        if milliseconds > intrinsics.fromBits(0ULL) then
-            local _ = hostclock.sleepNanos(intrinsics.unsignedInt(milliseconds * intrinsics.fromBits(MILLION)))
+        if milliseconds > native.fromBits(0ULL) then
+            local _ = clock.sleepNanos(native.unsignedInt(milliseconds * native.fromBits(MILLION)))
         end
         return values.NIL
     elseif op == librarylayouts.TASK_INSTALL then
         -- Kept where the collector reaches them.
-        intrinsics.store64(services(ctx), intrinsics.fieldOffset<guestscope.Services>("threadmeta"), b)
-        intrinsics.store64(services(ctx), intrinsics.fieldOffset<guestscope.Services>("closetask"), c)
+        native.store64(services(ctx), native.fieldOffset<guestscope.Services>("threadmeta"), b)
+        native.store64(services(ctx), native.fieldOffset<guestscope.Services>("closetask"), c)
         return values.NIL
     elseif op == librarylayouts.TASK_KEEP then
-        intrinsics.store64(
+        native.store64(
             services(ctx),
-            intrinsics.fieldOffset<guestscope.Services>("unhanded"),
-            intrinsics.chooseWord(b == values.NIL, 0ULL, b)
+            native.fieldOffset<guestscope.Services>("unhanded"),
+            native.chooseWord(b == values.NIL, 0ULL, b)
         )
         return values.NIL
     elseif op == librarylayouts.TASK_KEPT then
@@ -164,5 +163,5 @@ end
 
 -- The scheduler's function closing a task, or 0 before it installs one.
 export function closer(ctx: voidptr): uint64
-    return intrinsics.load64(services(ctx), intrinsics.fieldOffset<guestscope.Services>("closetask"))
+    return native.load64(services(ctx), native.fieldOffset<guestscope.Services>("closetask"))
 end

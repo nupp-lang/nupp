@@ -10,53 +10,47 @@ says. The FFI intrinsics are next door; everything else is here.
 A method call is the same thing with the receiver threaded in as the first
 argument, which is all `:` means.
 ]]
-import nupp.compiler.check.moduleaccess
-import nupp.compiler.apiidentity
-import nupp.compiler.check.snapshotcapture
-import nupp.compiler.check.compilercalls
-import nupp.compiler.check.snapshotpolicy
-import nupp.compiler.types.clayout
-import nupp.compiler.types.relations
-import nupp.compiler.types.generics
-import nupp.compiler.syntax.lexer
-import nupp.compiler.syntax.cst
-import nupp.compiler.syntax.syntaxview
-import nupp.compiler.check.methodslots
-import nupp.compiler.native
-import nupp.compiler.reflection
-import nupp.compiler.types.narrowing
-import nupp.compiler.types.predicate
-import nupp.compiler.check
-import nupp.compiler.check.protocolrewrite
-import nupp.compiler.check.editionlists
-import nupp.compiler.check.repeated
-import nupp.compiler.check.editioncolumns
-import nupp.compiler.check.editionindex
-import nupp.compiler.check.editionutf8
-import nupp.compiler.check.editionwidths
-import nupp.compiler.builtinextensions
-import nupp.compiler.types
-import nupp.compiler.syntax.syntaxfields
-import nupp.compiler.check.ffi
-import nupp.compiler.targetlayout
-import nupp.compiler.types.fixedwidth
-import nupp.compiler.types.indexedviews
-import nupp.compiler.check.surfaces
-import nupp.compiler.check.luaformat
-import nupp.compiler.standardsurface
 
+const moduleaccess = require("nupp.compiler.check.moduleaccess")
+
+local apiidentity = require("nupp.compiler.apiidentity")
+local snapshotcapture = require("nupp.compiler.check.snapshotcapture")
+local compilercalls = require("nupp.compiler.check.compilercalls")
+local snapshotpolicy = require("nupp.compiler.check.snapshotpolicy")
 local LAYOUT_INTRINSICS: {
     [string]: string
 } = {["types.sizeof"] = "sizeof", ["types.alignof"] = "alignof", ["types.offsetof"] = "offsetof",}
 
-local luaFormat = luaformat as {analyze: function(string): (any, string?)}
+local builtinExtensions = require("nupp.compiler.builtinextensions")
+local T = require("nupp.compiler.types")
+local clayout = require("nupp.compiler.types.clayout")
+local relations = require("nupp.compiler.types.relations")
+local generics = require("nupp.compiler.types.generics")
+local lexer = require("nupp.compiler.syntax.lexer")
+local cst = require("nupp.compiler.syntax.cst")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+local F = require("nupp.compiler.syntax.syntaxfields")
+local ffiMod = require("nupp.compiler.check.ffi")
+local methodslots = require("nupp.compiler.check.methodslots")
+local native = require("nupp.compiler.native")
+local luaFormat = require("nupp.compiler.check.luaformat") as {analyze: function(string): (any, string?)}
+local reflection = require("nupp.compiler.reflection")
+local narrowing = require("nupp.compiler.types.narrowing")
+local predicate = require("nupp.compiler.types.predicate")
+local targetLayout = require("nupp.compiler.targetlayout")
+local fixedWidth = require("nupp.compiler.types.fixedwidth")
+local indexedViews = require("nupp.compiler.types.indexedviews")
+local state = require("nupp.compiler.check.state")
+local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
+local editionlists = require("nupp.compiler.check.editionlists")
+local repeated = require("nupp.compiler.check.repeated")
 
 local isA = relations.isA
 local packIsA = relations.packIsA
 
 -- Protocol outputs preserve arity, unlike ordinary Lua returns which a caller
 -- may truncate. Check each alternative without losing correlations between slots.
-local function protocolPackFits(have: types.Pack, want: types.Pack): boolean, string?
+local function protocolPackFits(have: T.Pack, want: T.Pack): boolean, string?
     if have.alternatives then
         for _, arm in ipairs(have.alternatives) do
             local ok, why = protocolPackFits(arm, want)
@@ -85,7 +79,7 @@ local function protocolPackFits(have: types.Pack, want: types.Pack): boolean, st
     return true, nil
 end
 
-local rawType = types.unwrapOwnership
+local rawType = T.unwrapOwnership
 
 --- The math functions a floating vector takes directly, lane by lane.
 local LANE_MATH: {[string]: boolean} = {sqrt = true, abs = true, floor = true, ceil = true}
@@ -95,8 +89,8 @@ local function floatingVector(t: Type): boolean
     if t.tag ~= "nominal" then
         return false
     end
-    local nominal = t as types.Nominal
-    local origin = (nominal.origin or nominal) as types.Nominal
+    local nominal = t as T.Nominal
+    local origin = (nominal.origin or nominal) as T.Nominal
     if origin.name ~= "Vector" or apiidentity.canonical(apiidentity.declaring(origin)) ~= "simd" then
         return false
     end
@@ -104,7 +98,7 @@ local function floatingVector(t: Type): boolean
     if element == nil then
         return false
     end
-    local payload = types.unwrapOwnership(element as Type)
+    local payload = T.unwrapOwnership(element as Type)
 
     return payload.tag == "float32" or payload.tag == "float64"
 end
@@ -113,9 +107,15 @@ local dropSelf = generics.dropSelf
 local specializeSelf = generics.specializeSelf
 local specializeReceiver = generics.specializeReceiver
 
+local editioncolumns = require("nupp.compiler.check.editioncolumns")
+local editionindex = require("nupp.compiler.check.editionindex")
+local editionutf8 = require("nupp.compiler.check.editionutf8")
+local editionwidths = require("nupp.compiler.check.editionwidths")
+local COMPILER_SURFACES = require("nupp.compiler.check.surfaces").COMPILER_SURFACES
+
 --- Whether a callee names a trusted task-scope constructor.
 --- Qualified paths and function aliases retain the identity of `coroutine.scope`.
-local function opensTaskScope(c: check.state.Checker, callee: any): boolean
+local function opensTaskScope(c: state.Checker, callee: any): boolean
     local identity = apiidentity.expression(c, callee)
 
     return identity == "nupp.tasks.open"
@@ -161,7 +161,7 @@ local LOG_SEVERITY: {[string]: integer} = {error = 1, warn = 2, info = 3, debug 
 -- reported the ordinary way and the member access records the feature effect. All this
 -- decides is whether generation may lower the site rather than call it.
 local function logIntrinsic(c, callee): integer?
-    if not callee or not syntaxfields.DotIndex.is(c.view, callee) then
+    if not callee or not F.DotIndex.is(c.view, callee) then
         return nil
     end
     local identity = apiidentity.expression(c, callee)
@@ -174,14 +174,14 @@ end
 -- which happens to use the same spelling.
 local function stringFormatIntrinsic(c, callee): boolean
     if not callee
-        or not syntaxfields.DotIndex.is(c.view, callee)
+        or not F.DotIndex.is(c.view, callee)
         or not syntaxview.read(c.view, callee, "name")
         or syntaxview.read(c.view, callee, "name").text ~= "format"
     then
         return false
     end
     local base = syntaxview.read(c.view, callee, "obj")
-    local token = base and syntaxfields.NameExpr.is(c.view, base) and syntaxfields.NameExpr.token(c.view, base) or nil
+    local token = base and F.NameExpr.is(c.view, base) and F.NameExpr.token(c.view, base) or nil
     local globalValue = c.env and c.env.globals and c.env.globals.string
     local resolved = token and c.lookupEntry(token.text) or nil
 
@@ -204,7 +204,7 @@ local function debugFormatPlan(format: string): any
 end
 
 --- A type, as nupp.compiler.types builds them.
-local type Type = types.Type
+local type Type = T.Type
 
 --- A node of the tree being checked.
 local type Node = cst.Node
@@ -217,7 +217,7 @@ local type Token = lexer.Token
 --- around that path keeps its call when one is present.
 local function positionalOnly(view: syntaxview.View, exprs: {Node}): boolean
     for _, argument in ipairs(exprs) do
-        if syntaxfields.NamedArg.is(view, argument) or syntaxfields.PluckArg.is(view, argument) then
+        if F.NamedArg.is(view, argument) or F.PluckArg.is(view, argument) then
             return false
         end
     end
@@ -227,7 +227,7 @@ end
 
 --- Builds the declared-field specification for SoA columns.
 --- An aliased `soa.alloc` carries the same intrinsic identity.
-local function soaLayoutSpec(c: check.state.Checker, subject: Type, at: Node): any?
+local function soaLayoutSpec(c: state.Checker, subject: Type, at: Node): any?
     if subject.tag ~= "nominal" or subject.declKind ~= "struct" then
         c.diag("NUPP2403", at, "SoA storage requires a reified struct type", nil, {
             help = "pass ffi.typeof<Struct>() for a struct whose fields have fixed C storage"
@@ -235,7 +235,7 @@ local function soaLayoutSpec(c: check.state.Checker, subject: Type, at: Node): a
         return nil
     end
 
-    local owner = subject as types.Nominal
+    local owner = subject as T.Nominal
 
     local parts, nested, printed = {}, {}, {}
     for _, name in ipairs(owner.fieldOrder or {}) do
@@ -245,7 +245,7 @@ local function soaLayoutSpec(c: check.state.Checker, subject: Type, at: Node): a
             c.diag("NUPP2403", definition, ("SoA field %q is a bitfield and cannot form a column"):format(name))
             return nil
         end
-        local spelling = fieldType and types.cName(fieldType) or nil
+        local spelling = fieldType and T.cName(fieldType) or nil
         local elementOf = fieldType and fieldType.tag == "carray" and fieldType.count and fieldType.elem or nil
         local byValue = fieldType
             and (
@@ -263,7 +263,7 @@ local function soaLayoutSpec(c: check.state.Checker, subject: Type, at: Node): a
         parts[#parts + 1] = name .. ":" .. (byValue and ("$" .. spelling) or spelling)
         printed[#printed + 1] = name .. ":" .. (clayout.expanded(fieldType) or spelling)
         if byValue then
-            nested[#nested + 1] = elementOf and (elementOf as types.Nominal).name or spelling
+            nested[#nested + 1] = elementOf and (elementOf as T.Nominal).name or spelling
         end
     end
     if #parts == 0 then
@@ -278,8 +278,8 @@ end
 ---
 --- @param c the run's state
 --- @return the expression kinds this family answers
-export function install(c: check.state.Checker): check.state.ExprHandlers
-    local inferFfiIntrinsic = ffi.install(c)
+export function install(c: state.Checker): state.ExprHandlers
+    local inferFfiIntrinsic = ffiMod.install(c)
 
     local handlers = {}
 
@@ -331,11 +331,11 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
 
     local function literalString(expr: Node?): string?
         local token = expr
-            and (syntaxfields.StringLit.is(c.view, expr) or syntaxfields.DedentString.is(c.view, expr))
+            and (F.StringLit.is(c.view, expr) or F.DedentString.is(c.view, expr))
             and syntaxview.field(c.view, expr, "token")
             or nil
 
-        return literalToken(token, expr ~= nil and syntaxfields.DedentString.is(c.view, expr))
+        return literalToken(token, expr ~= nil and F.DedentString.is(c.view, expr))
     end
 
     ---------------------------------------------------------------------
@@ -348,18 +348,18 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
         end
         local nonnil = {}
         for _, member in ipairs(t.members) do
-            if member ~= types.nil_ then
+            if member ~= T.nil_ then
                 nonnil[#nonnil + 1] = member
             end
         end
 
-        return types.union(nonnil)
+        return T.union(nonnil)
     end
 
     local function managedGeneric(name: string, payload: Type): Type
         local declared = c.lookupType("own." .. name) or c.lookupType("nupp." .. name)
         if declared and declared.tag == "nominal" and declared.typeParams and declared.typeParams[1] then
-            local core = (declared.origin or declared) as types.Nominal
+            local core = (declared.origin or declared) as T.Nominal
             if name == "Managed" then
                 core.managedCell = true
             else
@@ -368,12 +368,12 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
             return generics.instantiate(declared, {[declared.typeParams[1]] = payload})
         end
 
-        return types.any
+        return T.any
     end
 
     local function policyFor(value: Type): string
-        local policy = {types.tostring(value)}
-        for _, cleanup in ipairs(types.capabilityCleanups(types.capability(value))) do
+        local policy = {T.tostring(value)}
+        for _, cleanup in ipairs(T.capabilityCleanups(T.capability(value))) do
             policy[#policy + 1] = cleanup.id
         end
 
@@ -391,7 +391,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
         local key = argument and c.pathKey(argument) or nil
         local resolved = key and c.lookupType(key) or nil
         if not resolved and key and not key:find(".", 1, true) then
-            local builtin = (types as any)[key]
+            local builtin = (T as any)[key]
             if type(builtin) == "table" and builtin.tag then
                 resolved = builtin
             end
@@ -433,25 +433,25 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
             c.diag("NUPP2013", node, "types.admit takes one value")
             return result
         end
-        local constraint = types.constraintOf(result)
+        local constraint = T.constraintOf(result)
         if not constraint then
             c.diag(
                 "NUPP2013",
                 node,
-                ("types.admit needs a constrained destination, and this one is %s"):format(types.tostring(result)),
+                ("types.admit needs a constrained destination, and this one is %s"):format(T.tostring(result)),
                 nil,
                 {help = "annotate the binding, result or parameter with a constrained type"}
             )
             return result
         end
-        local into = types.unconstrained(result)
+        local into = T.unconstrained(result)
         local supplied = c.infer(exprs[1])
-        local fits, why = isA(types.unconstrained(supplied), into)
-        if not fits and types.unconstrained(supplied) ~= types.any then
+        local fits, why = isA(T.unconstrained(supplied), into)
+        if not fits and T.unconstrained(supplied) ~= T.any then
             c.diag(
                 "NUPP2013",
                 exprs[1],
-                ("types.admit narrows %s, and this value is %s"):format(types.tostring(into), types.tostring(supplied)),
+                ("types.admit narrows %s, and this value is %s"):format(T.tostring(into), T.tostring(supplied)),
                 nil,
                 {help = why}
             )
@@ -466,9 +466,9 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
         -- base test in front of it, because nothing has said what it is. Deciding that
         -- here keeps the generator emitting a predicate rather than choosing a policy.
         local test = constraint
-        local bare = types.unconstrained(supplied)
-        if bare == types.any or bare == types.unknown then
-            local luaType = types.luaTypeName(into)
+        local bare = T.unconstrained(supplied)
+        if bare == T.any or bare == T.unknown then
+            local luaType = T.luaTypeName(into)
             if luaType then
                 test = predicate.normalize(
                     predicate.Node(
@@ -484,7 +484,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
         if not proved then
             node.admitPredicate = test
         end
-        node.admitName = types.tostring(result)
+        node.admitName = T.tostring(result)
 
         return result
     end
@@ -521,16 +521,16 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
         local calleeName, baseName, memberName = "", "", ""
         local typeArg: Node? = nil
         if callee then
-            if syntaxfields.NameExpr.is(c.view, callee) then
-                local calleeTok = syntaxfields.NameExpr.token(c.view, callee)
+            if F.NameExpr.is(c.view, callee) then
+                local calleeTok = F.NameExpr.token(c.view, callee)
                 calleeName = calleeTok and calleeTok.text or ""
-            elseif syntaxfields.DotIndex.is(c.view, callee) then
-                local memberTok = syntaxfields.DotIndex.name(c.view, callee)
+            elseif F.DotIndex.is(c.view, callee) then
+                local memberTok = F.DotIndex.name(c.view, callee)
                 memberName = memberTok and memberTok.text or ""
-                typeArg = syntaxfields.DotIndex.ffiTypeArg(c.view, callee)
-                local base = syntaxfields.DotIndex.obj(c.view, callee)
-                if base and syntaxfields.NameExpr.is(c.view, base) then
-                    local baseTok = syntaxfields.NameExpr.token(c.view, base)
+                typeArg = F.DotIndex.ffiTypeArg(c.view, callee)
+                local base = F.DotIndex.obj(c.view, callee)
+                if base and F.NameExpr.is(c.view, base) then
+                    local baseTok = F.NameExpr.token(c.view, base)
                     baseName = baseTok and baseTok.text or ""
                 end
             end
@@ -539,7 +539,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
         local argExprs: {Node} = {}
         local argStr: lexer.Token? = nil
         local argTable: Node? = nil
-        local callArgs = argsNode and syntaxfields.Args.is(c.view, argsNode) and argsNode as cst.Args or nil
+        local callArgs = argsNode and F.Args.is(c.view, argsNode) and argsNode as cst.Args or nil
         if callArgs then
             argExprs = syntaxview.read(c.view, callArgs, "exprs") or {}
             argStr = syntaxview.read(c.view, callArgs, "str")
@@ -590,7 +590,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
         if layoutIntrinsic and not argStr and not argTable then
             if (c.comptimeDepth or 0) == 0 then
                 c.diag("NUPP2419", node, "types." .. layoutIntrinsic .. " is available only inside a comptime block")
-                return types.any
+                return T.any
             end
             local expected = layoutIntrinsic == "offsetof" and 2 or 1
             if #argExprs ~= expected then
@@ -599,7 +599,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                     node,
                     ("types.%s expects %d argument%s"):format(layoutIntrinsic, expected, expected == 1 and "" or "s")
                 )
-                return types.any
+                return T.any
             end
             local typeArgument = callArgs and syntaxview.read(c.view, callArgs, "typeArg") or argExprs[1]
             local key, subject = concreteTypePath(
@@ -614,23 +614,23 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                     nil,
                     {help = "pass a declared or qualified type, not a runtime value"}
                 )
-                return types.any
+                return T.any
             end
             local target = c.env and c.env.layoutTarget or nil
             if not target then
                 c.diag("NUPP2419", node, "types." .. layoutIntrinsic .. " needs an explicit build layout target", nil, {
                     help = "set layoutTarget on the selected build target in the manifest"
                 })
-                return types.any
+                return T.any
             end
-            local measured, why = targetlayout.of(subject, target)
+            local measured, why = targetLayout.of(subject, target)
             if not measured then
                 c.diag(
                     "NUPP2419",
                     argExprs[1] or node,
                     ("%s has no layout for %s: %s"):format(key, target, tostring(why))
                 )
-                return types.any
+                return T.any
             end
             if layoutIntrinsic == "offsetof" then
                 local fieldType = argExprs[2] and c.infer(argExprs[2]) or nil
@@ -648,22 +648,22 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                         argExprs[2] or node,
                         "types.offsetof field name must be a compile-time-known string"
                     )
-                    return types.any
+                    return T.any
                 end
                 if measured.offsets[fieldName] == nil then
                     c.diag("NUPP2419", argExprs[2] or node, ("%s has no field %q"):format(key, fieldName))
-                    return types.any
+                    return T.any
                 end
             end
             node.targetLayout = measured
             node.targetLayoutKey = key
 
-            return types.integer
+            return T.integer
         end
         if comptimeIntrinsic == "reflect" and intrinsicQualified and #argExprs == 1 and not argStr and not argTable then
             if (c.comptimeDepth or 0) == 0 then
                 c.diag("NUPP2418", node, "types.reflect is available only inside a comptime block")
-                return types.any
+                return T.any
             end
             local stable = calleeIdentity == "types.reflect"
             local typeArgument = callArgs and syntaxview.read(c.view, callArgs, "typeArg") or argExprs[1]
@@ -675,7 +675,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                 c.diag("NUPP2418", argExprs[1] or node, "types.reflect expects one concrete type name", nil, {
                     help = "pass a declared or qualified type, not a runtime value"
                 })
-                return types.any
+                return T.any
             end
             local descriptor = reflection.describe(reflected, key)
             node.reflectedType = descriptor
@@ -683,7 +683,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
             local reflectTypes = c.env and c.env.globalTypes and apiidentity.lookup(c.env.globalTypes, "types.reflect")
             local typeInfo = reflectTypes and reflectTypes.nestedTypes and reflectTypes.nestedTypes.Info
 
-            return typeInfo or types.any
+            return typeInfo or T.any
         end
         -- A logging site lowers only when its format is a literal, because that is what
         -- makes the message buildable at the site rather than by parsing something the
@@ -695,7 +695,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
             -- A named or plucked argument is positional only after the adjustment the
             -- ordinary call path performs, and lowering goes around that path. Rather
             -- than repeat it here, those spellings keep their call.
-            if positionalOnly(c.view, argExprs) and format and syntaxfields.StringLit.is(c.view, format) then
+            if positionalOnly(c.view, argExprs) and format and F.StringLit.is(c.view, format) then
                 node.logIntrinsic = severity
                 local sourceIdentity = apiidentity.sourceExpression(c, callee)
                 node.logModule = sourceIdentity and sourceIdentity:match("^(.*)%.[^.]+$") or "debug.log"
@@ -705,12 +705,12 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
         if intrinsic then
             local args = argExprs
             if intrinsic == "adopt" then
-                local valueT = args[1] and c.infer(args[1]) or types.any
+                local valueT = args[1] and c.infer(args[1]) or T.any
                 local targetNode = callee
-                    and syntaxfields.DotIndex.is(c.view, callee)
-                    and syntaxfields.DotIndex.ownershipTypeArg(c.view, callee)
+                    and F.DotIndex.is(c.view, callee)
+                    and F.DotIndex.ownershipTypeArg(c.view, callee)
                     or nil
-                local target = targetNode and c.resolveType(targetNode) or types.any
+                local target = targetNode and c.resolveType(targetNode) or T.any
                 if not targetNode then
                     c.diag("NUPP2602", node, "own.adopt needs an owner type: own.adopt<Owner>(value)")
                 elseif target.tag ~= "affine" then
@@ -725,20 +725,18 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                     c.diag("NUPP2604", node, "own.adopt requires @unsafe on the call")
                 end
                 local representation = rawType(target)
-                if valueT ~= types.any and target ~= types.any and not isA(valueT, representation) then
+                if valueT ~= T.any and target ~= T.any and not isA(valueT, representation) then
                     c.diag(
                         "NUPP2602",
                         args[1] or node,
-                        (
-                            "cannot adopt %s as owner of %s"
-                        ):format(types.tostring(valueT), types.tostring(representation))
+                        ("cannot adopt %s as owner of %s"):format(T.tostring(valueT), T.tostring(representation))
                     )
                 end
                 node.ownerCleanups = target.tag == "affine" and target.cleanups or nil
                 node.ownershipIntrinsic = "adopt"
                 return target
             elseif intrinsic == "release" then
-                local valueT = args[1] and c.infer(args[1]) or types.any
+                local valueT = args[1] and c.infer(args[1]) or T.any
                 if #args ~= 1 or c.ownershipKind(valueT) ~= "affine" then
                     c.diag("NUPP2602", args[1] or node, "own.release expects one affine value")
                 end
@@ -749,7 +747,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                 node.ownershipIntrinsic = "release"
                 return rawType(valueT)
             elseif intrinsic == "manage" then
-                local valueT = args[1] and c.infer(args[1]) or types.any
+                local valueT = args[1] and c.infer(args[1]) or T.any
                 -- Judged here whether or not the cell accepts it.
                 c.markTemporaryConsumed(args[1])
                 local entry = args[1] and c.ownershipEntry(args[1]) or nil
@@ -761,9 +759,9 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                     and #c.own.rootsOf(args[1]) == 0
                     and #c.own.inputDependenciesOf(args[1]) == 0
                     and capability
-                    and types.capabilityHasMovable(capability)
-                    and not types.capabilityTransferOnly(capability)
-                    and #types.capabilityCleanups(capability) > 0
+                    and T.capabilityHasMovable(capability)
+                    and not T.capabilityTransferOnly(capability)
+                    and #T.capabilityCleanups(capability) > 0
                     and #capability.loans == 0
                     and #capability.anchors == 0
                     and #capability.retentions == 0
@@ -777,27 +775,27 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                             help = "remove borrows, pins, foreign retention, or transfer-only leaves before managing the value"
                         }
                     )
-                    return types.any
+                    return T.any
                 end
                 c.moveExpression(args[1], valueT, "own.manage")
                 node.ownershipIntrinsic = "manage"
-                node.managedCleanups = types.capabilityCleanups(capability)
+                node.managedCleanups = T.capabilityCleanups(capability)
                 node.managedPolicy = policyFor(valueT)
                 local cell = managedGeneric("Managed", valueT)
-                local owned = types.affine(cell, {types.methodCleanup("close")})
-                node.valuePack = types.pack({owned})
+                local owned = T.affine(cell, {T.methodCleanup("close")})
+                node.valuePack = T.pack({owned})
                 c.lastCallRets = {owned}
                 return owned
             elseif intrinsic == "borrow" then
-                local valueT = args[1] and c.infer(args[1]) or types.any
+                local valueT = args[1] and c.infer(args[1]) or T.any
                 if #args ~= 1 or c.ownershipKind(valueT) ~= "affine" then
                     c.diag("NUPP2602", node, "borrow expects one live owned value")
                 end
                 node.ownershipIntrinsic = "borrow"
                 c.own.capabilityFacts(node).roots = {c.borrowRoot((c.ownershipEntry(args[1])))}
-                return types.borrowed(rawType(valueT))
+                return T.borrowed(rawType(valueT))
             elseif intrinsic == "borrowFrom" then
-                local valueT = args[1] and c.infer(args[1]) or types.any
+                local valueT = args[1] and c.infer(args[1]) or T.any
                 if args[2] then
                     c.infer(args[2])
                 end
@@ -810,13 +808,13 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                 end
                 node.ownershipIntrinsic = "borrowFrom"
                 c.own.capabilityFacts(node).roots = {c.borrowRoot(source)}
-                return types.borrowed(rawType(valueT))
+                return T.borrowed(rawType(valueT))
             elseif intrinsic == "partition" then
                 if args[1] then
                     c.infer(args[1])
                 end
-                local leftT = args[2] and c.infer(args[2]) or types.any
-                local rightT = args[3] and c.infer(args[3]) or types.any
+                local leftT = args[2] and c.infer(args[2]) or T.any
+                local rightT = args[3] and c.infer(args[3]) or T.any
                 local parent = args[1] and c.ownershipEntry(args[1]) or nil
                 local root, parentPath
                 if args[1] then
@@ -844,22 +842,22 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                 leftFacts.roots = {parent}
                 leftFacts.exclusive = true
                 leftFacts.regionRoot = partitionRoot
-                leftFacts.regionPath = types.regionPartition(parentPath, "left")
+                leftFacts.regionPath = T.regionPartition(parentPath, "left")
                 local rightFacts = c.own.capabilityFacts(node, 2)
                 rightFacts.roots = {parent}
                 rightFacts.exclusive = true
                 rightFacts.regionRoot = partitionRoot
-                rightFacts.regionPath = types.regionPartition(parentPath, "right")
-                local left = types.borrowed(rawType(leftT))
-                local right = types.borrowed(rawType(rightT))
-                node.valuePack = types.pack({left, right})
+                rightFacts.regionPath = T.regionPartition(parentPath, "right")
+                local left = T.borrowed(rawType(leftT))
+                local right = T.borrowed(rawType(rightT))
+                node.valuePack = T.pack({left, right})
                 c.lastCallRets = {left, right}
                 return left
             elseif intrinsic == "region" then
                 if args[1] then
                     c.infer(args[1])
                 end
-                local childT = args[2] and c.infer(args[2]) or types.any
+                local childT = args[2] and c.infer(args[2]) or T.any
                 local parent = args[1] and c.ownershipEntry(args[1]) or nil
                 local root, parentPath
                 if args[1] then
@@ -895,13 +893,13 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                 regionFacts.roots = {parent}
                 regionFacts.exclusive = true
                 regionFacts.regionRoot = root or c.borrowRoot(parent)
-                regionFacts.regionPath = types.regionRange(parentPath, first, last)
-                local child = types.borrowed(rawType(childT))
-                node.valuePack = types.pack({child})
+                regionFacts.regionPath = T.regionRange(parentPath, first, last)
+                local child = T.borrowed(rawType(childT))
+                node.valuePack = T.pack({child})
                 c.lastCallRets = {child}
                 return child
             elseif intrinsic == "pin" then
-                local pointerT = args[1] and c.infer(args[1]) or types.any
+                local pointerT = args[1] and c.infer(args[1]) or T.any
                 if args[2] then
                     c.infer(args[2])
                 end
@@ -922,7 +920,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                     end
                 end
                 node.ownershipIntrinsic = "pin"
-                return types.pinned(rawType(pointerT))
+                return T.pinned(rawType(pointerT))
             elseif intrinsic == "attemptAll" then
                 -- An ordered list of operations, as one terminal. `drop` stops where a
                 -- cleanup raises, which is right for a single one and wrong for a list:
@@ -930,7 +928,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                 -- skipping them leaks whatever they release. This attempts every one,
                 -- so a terminal written with it behaves like automatic destruction and
                 -- like a resource set, which both attempt everything.
-                local valueT = args[1] and c.infer(args[1]) or types.any
+                local valueT = args[1] and c.infer(args[1]) or T.any
                 local cleanups = {}
                 if #args < 2 then
                     c.diag("NUPP2602", node, "attemptAll expects a value and at least one operation")
@@ -938,15 +936,15 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                 for j = 2, #args do
                     local operationT = c.infer(args[j])
                     local operationNode = args[j]
-                    local operationTok = syntaxfields.NameExpr.is(c.view, operationNode)
-                        and syntaxfields.NameExpr.token(c.view, operationNode)
+                    local operationTok = F.NameExpr.is(c.view, operationNode)
+                        and F.NameExpr.token(c.view, operationNode)
                         or nil
                     if not operationTok then
                         c.diag("NUPP2602", args[j], "attemptAll operations must be function names")
                     else
                         cleanups[#cleanups + 1] = operationTok.text
                     end
-                    if operationT ~= types.any
+                    if operationT ~= T.any
                         and (
                             operationT.tag ~= "func"
                             or not operationT.params[1]
@@ -957,7 +955,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                     end
                     -- Only the last step may consume it. An earlier one that takes the
                     -- value leaves every step after it running on something released.
-                    if operationT ~= types.any
+                    if operationT ~= T.any
                         and operationT.tag == "func"
                         and operationT.paramModes
                         and operationT.paramModes[1] == "takes"
@@ -972,13 +970,13 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                 -- nothing else here declares them, so this call is what publishes them.
                 node.ownerCleanups = c.own.resolveCleanups(cleanups, node, node)
 
-                return types.nil_
+                return T.nil_
             elseif intrinsic == "drop" then
-                local valueT = args[1] and c.infer(args[1]) or types.any
+                local valueT = args[1] and c.infer(args[1]) or T.any
                 -- Dropping something that is not an owner is reported below rather
                 -- than refused here, so the cleanup list is read off whatever was
                 -- passed and comes back empty when there is none.
-                local dropped = valueT as types.Affine
+                local dropped = valueT as T.Affine
                 if #args ~= 1 then
                     c.diag("NUPP2602", node, "drop expects one owned value")
                 end
@@ -1019,7 +1017,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                         node.ownerCleanups[#node.ownerCleanups + 1] = cleanup
                     end
                 end
-                return types.nil_
+                return T.nil_
             end
         end
         local calleeEntry = calleeName ~= "" and c.lookupEntry(calleeName) or nil
@@ -1049,20 +1047,17 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
         local stableRequire = requireGlobal and requireEntry and requireGlobal.definition == requireEntry.definition
         local requireToken = nil
         if calleeName == "require" and stableRequire then
-            if callee and syntaxfields.NameExpr.is(c.view, callee) and syntaxfields.NameExpr.token(c.view, callee) then
-                syntaxfields.NameExpr.token(c.view, callee).definition = requireGlobal.definition
+            if callee and F.NameExpr.is(c.view, callee) and F.NameExpr.token(c.view, callee) then
+                F.NameExpr.token(c.view, callee).definition = requireGlobal.definition
             end
             (node as any).runtimeLoader = "require"
             local first = argExprs[1]
             requireToken = first
-                and (syntaxfields.StringLit.is(c.view, first) or syntaxfields.DedentString.is(c.view, first))
+                and (F.StringLit.is(c.view, first) or F.DedentString.is(c.view, first))
                 and syntaxview.field(c.view, first, "token")
                 or argStr
             if requireToken then
-                node.requiredModule = literalToken(
-                    requireToken,
-                    first ~= nil and syntaxfields.DedentString.is(c.view, first)
-                )
+                node.requiredModule = literalToken(requireToken, first ~= nil and F.DedentString.is(c.view, first))
             end
         end
         if calleeName == "require" and stableRequire and c.env and c.env.resolveModule then
@@ -1076,11 +1071,13 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                 local modname = node.requiredModule
                 if modname then
                     if not (node as any).inserted and moduleaccess.refuse(c, modname, tok) then
-                        return types.any
+                        return T.any
                     end
 
                     local own = apiidentity.isOwn(c, modname) == true
-                    local portableEffect = not own and standardsurface.requireModule(c, modname, tok) or nil
+                    local portableEffect = not own
+                        and require("nupp.compiler.standardsurface").requireModule(c, modname, tok)
+                        or nil
                     node.requiredModule = modname
                     local modulePath = c.env.findModulePath and c.env.findModulePath(c.env, modname) or nil
                     local canonical = modulePath
@@ -1110,7 +1107,8 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                         c.recordEffect(effect)
                     end
                     -- Optional native accelerators contribute their packaging effects.
-                    local accelerators = not own and standardsurface.accelerators(modname) or nil
+                    local accelerators = not own and require("nupp.compiler.standardsurface").accelerators(modname)
+                        or nil
                     if accelerators and c.recordEffect and not typeOnly then
                         local carried = (node as any).compilerFeatureEffects or {}
                         for _, accelerated in ipairs(accelerators) do
@@ -1119,7 +1117,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                         end
                         (node as any).compilerFeatureEffects = carried
                     end
-                    local extended = #argExprs == 1 and builtinextensions.require(c, node, modname)
+                    local extended = #argExprs == 1 and builtinExtensions.require(c, node, modname)
                     if extended then
                         return extended
                     end
@@ -1139,14 +1137,14 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
             for index, argument in ipairs(argExprs) do
                 local argumentType = c.infer(argument)
                 if index == 1 then
-                    local fits, why = isA(argumentType, types.string)
+                    local fits, why = isA(argumentType, T.string)
                     if not fits then
                         c.diag("NUPP2006", argument, ("require argument 1: %s"):format(why))
                     end
                 end
             end
 
-            return c.opts and c.opts.strict and types.unknown or types.any
+            return c.opts and c.opts.strict and T.unknown or T.any
         end
         -- The same operations written the way LuaJIT has always been written: a
         -- constant type string is read by the compiler, so existing FFI code gets types
@@ -1165,14 +1163,14 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
         if foreign then
             return foreign
         end
-        if callee and syntaxfields.DotIndex.is(c.view, callee) then
+        if callee and F.DotIndex.is(c.view, callee) then
             callee.callCallee = true
         end
-        local calleeT = callee and c.infer(callee) or types.any
+        local calleeT = callee and c.infer(callee) or T.any
         local calleeDefinition = callee
-            and syntaxfields.NameExpr.is(c.view, callee)
-            and syntaxfields.NameExpr.token(c.view, callee)
-            and syntaxfields.NameExpr.token(c.view, callee).definition
+            and F.NameExpr.is(c.view, callee)
+            and F.NameExpr.token(c.view, callee)
+            and F.NameExpr.token(c.view, callee).definition
             or nil
         local selectedExport = callee
             and (callee.exactCallExport or calleeDefinition and calleeDefinition.exactCallExport)
@@ -1199,7 +1197,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
         local deriveRuntime = selectedExport and apiidentity.exporting(selectedExport) == "nupp.derive"
         if deriveIntrinsic and not deriveRuntime and (c.comptimeFunctionDepth or 0) == 0 then
             c.diag("NUPP2809", node, "types.derive builders are available only inside a comptime provider")
-            return types.any
+            return T.any
         end
         -- `math.sqrt(v)` over a floating vector is `species:map(math.sqrt, v)`
         -- reached by the ordinary spelling, and answers the vector. Only the
@@ -1241,7 +1239,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
             c.own.refuseMovedCapture(capturedEntry, callee)
         end
         if callee and c.ownershipKind(calleeT) == "affine" and rawType(calleeT).tag == "func" then
-            if syntaxfields.SafeCall.is(c.view, node) then
+            if F.SafeCall.is(c.view, node) then
                 c.diag("NUPP2602", callee, "an affine closure call cannot be conditional; narrow it first")
             else
                 c.moveExpression(callee, calleeT, "affine closure call", "affine")
@@ -1273,16 +1271,16 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
         if calleeT.tag == "func" and calleeT.foreign then
             node.cdefCall = true
         end
-        if syntaxfields.SafeCall.is(c.view, node) then
+        if F.SafeCall.is(c.view, node) then
             calleeT = withoutNil(calleeT)
         end
         node.calleeType = rawType(calleeT)
         node.scalarIntrinsic = callee and callee.scalarIntrinsic
             or callee
-            and syntaxfields.NameExpr.is(c.view, callee)
-            and syntaxfields.NameExpr.token(c.view, callee)
-            and syntaxfields.NameExpr.token(c.view, callee).definition
-            and syntaxfields.NameExpr.token(c.view, callee).definition.scalarIntrinsic
+            and F.NameExpr.is(c.view, callee)
+            and F.NameExpr.token(c.view, callee)
+            and F.NameExpr.token(c.view, callee).definition
+            and F.NameExpr.token(c.view, callee).definition.scalarIntrinsic
         c.nosuspend.call(node)
         -- A raw yield has nobody responsible for it: the coroutine may never be resumed
         -- and the cleanup would never run. A *handled* suspension is different -- a
@@ -1302,15 +1300,12 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
         -- the sweep from its summary, where the same obligation is registered by
         -- `nosuspend.call` for every call made while one is live.
         local isCoroutine = false
-        if callee and syntaxfields.NameExpr.is(c.view, callee) and syntaxfields.NameExpr.token(c.view, callee) then
-            local resolved = c.lookupEntry(syntaxfields.NameExpr.token(c.view, callee).text)
+        if callee and F.NameExpr.is(c.view, callee) and F.NameExpr.token(c.view, callee) then
+            local resolved = c.lookupEntry(F.NameExpr.token(c.view, callee).text)
             isCoroutine = resolved ~= nil and resolved.coroutineYield == true
-        elseif memberName == "yield" and callee and syntaxfields.DotIndex.is(c.view, callee) then
-            local base = syntaxfields.DotIndex.obj(c.view, callee)
-            local baseTok = base
-                and syntaxfields.NameExpr.is(c.view, base)
-                and syntaxfields.NameExpr.token(c.view, base)
-                or nil
+        elseif memberName == "yield" and callee and F.DotIndex.is(c.view, callee) then
+            local base = F.DotIndex.obj(c.view, callee)
+            local baseTok = base and F.NameExpr.is(c.view, base) and F.NameExpr.token(c.view, base) or nil
             local coroutineGlobal = c.env and c.env.globals and c.env.globals.coroutine or nil
             local resolved = baseTok and c.lookupEntry(baseTok.text) or nil
             -- The same table, however it was reached: the global itself, or a local
@@ -1363,7 +1358,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
             if not argument or syntaxview.isToken(argument) then
                 return nil
             end
-            if syntaxfields.FuncExpr.is(c.view, argument) or syntaxfields.Shortfn.is(c.view, argument) then
+            if F.FuncExpr.is(c.view, argument) or F.Shortfn.is(c.view, argument) then
                 return syntaxview.field(c.view, argument, "body") or argument
             end
 
@@ -1374,12 +1369,9 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
         -- different definition and is left alone. An immutable-path requirement would
         -- be stricter than the question -- the prelude's fields are writable, and
         -- replacing `table.sort` does not make the replacement able to yield through C.
-        if syntaxfields.Call.is(c.view, node) and callee and syntaxfields.DotIndex.is(c.view, callee) then
-            local base = syntaxfields.DotIndex.obj(c.view, callee)
-            local baseTok = base
-                and syntaxfields.NameExpr.is(c.view, base)
-                and syntaxfields.NameExpr.token(c.view, base)
-                or nil
+        if F.Call.is(c.view, node) and callee and F.DotIndex.is(c.view, callee) then
+            local base = F.DotIndex.obj(c.view, callee)
+            local baseTok = base and F.NameExpr.is(c.view, base) and F.NameExpr.token(c.view, base) or nil
             local globals = c.env and c.env.globals or {}
 
             local function isPrelude(name)
@@ -1398,8 +1390,8 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
         if wrappedEntry and wrappedEntry.wrappedProtocol then
             local protocol = wrappedEntry.wrappedProtocol
             local input = wrappedEntry.wrappedPhase == "new" and protocol.startPack or protocol.resumePack
-            local output = types.packUnion({protocol.yieldPack, protocol.returnPack})
-            calleeT = types.func(
+            local output = T.packUnion({protocol.yieldPack, protocol.returnPack})
+            calleeT = T.func(
                 input.head,
                 output.head,
                 input.tail ~= nil,
@@ -1438,25 +1430,23 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                 local at = c.infer(args[1])
                 local contract = c.metamethodOf(at, "__pairs")
                 if contract and contract.tag == "func" then
-                    local step = (contract as types.Func).rets[1]
+                    local step = (contract as T.Func).rets[1]
                     if step and step.tag == "func" then
-                        local iterator = types.funcWith(types.func({}, {}) as types.Func, {
-                            retPack = (step as types.Func).retPack
-                        })
-                        calleeT = types.funcWith(calleeT as types.Func, {
+                        local iterator = T.funcWith(T.func({}, {}) as T.Func, {retPack = (step as T.Func).retPack})
+                        calleeT = T.funcWith(calleeT as T.Func, {
                             params = {at},
-                            paramPack = types.pack({at}, nil, {"borrows"}, {"t"}),
+                            paramPack = T.pack({at}, nil, {"borrows"}, {"t"}),
                             typeParams = false,
                             typeBounds = false,
                             rets = {iterator},
-                            retPack = types.pack({iterator}),
-                            noYield = (contract as types.Func).noYield or false
+                            retPack = T.pack({iterator}),
+                            noYield = (contract as T.Func).noYield or false
                         })
                         node.calleeType = calleeT
                         customPairs = true
                     end
                 elseif at.tag == "nominal" or (at.tag == "typevar" and at.bound and at.bound.tag == "nominal") then
-                    local iterator = types.func({}, {types.any, types.any}, false)
+                    local iterator = T.func({}, {T.any, T.any}, false)
                     c.lastCallRets = {iterator}
                     return iterator
                 end
@@ -1481,7 +1471,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
         -- thing saying this argument is a metatable at all -- enough to spell its keys,
         -- which is what that run could check before.
         if calleeName == "setmetatable" and calleeT.tag ~= "func" then
-            c.checkMetatableLiteral(argExprs[2], nil, types.metatable(types.any))
+            c.checkMetatableLiteral(argExprs[2], nil, T.metatable(T.any))
         end
         local first, rets, pack = c.inferCall(node, calleeT, syntaxview.field(c.view, node, "args"), knownAts)
         if compilerCall ~= nil then
@@ -1493,13 +1483,13 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
             and selectedExport.member:match("^horizontal%.") ~= nil
         then
             local vector = argExprs[1] and rawType((argExprs[1] as any).inferredType or c.infer(argExprs[1])) or nil
-            local nominal: types.Nominal? = nil
+            local nominal: T.Nominal? = nil
             if vector and vector.tag == "nominal" then
                 nominal = vector
             end
-            local origin: types.Nominal? = nil
+            local origin: T.Nominal? = nil
             if nominal then
-                origin = (nominal.origin or nominal) as types.Nominal
+                origin = (nominal.origin or nominal) as T.Nominal
             end
             local element = origin
                 and origin.name == "Vector"
@@ -1534,10 +1524,10 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
             elseif element and (integerContract or extremum or floating) then
                 -- A narrow lane leaves the vector in its 32-bit carrier, as
                 -- `extract` answers it.
-                local answered = (element.tag == "uint8" or element.tag == "uint16") and types.uint32
-                    or (element.tag == "int8" or element.tag == "int16") and types.int32
+                local answered = (element.tag == "uint8" or element.tag == "uint16") and T.uint32
+                    or (element.tag == "int8" or element.tag == "int16") and T.int32
                     or element
-                first, rets, pack = answered, {answered}, types.pack({answered})
+                first, rets, pack = answered, {answered}, T.pack({answered})
                 if answered.tag ~= "number" then
                     c.fixedWidth.mark(node, answered)
                 end
@@ -1547,31 +1537,31 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
         end
         local stableAssert = apiidentity.expression(c, callee) == "assert"
         if stableAssert then
-            local input = node.argumentPack and types.packAt(node.argumentPack, 1) or types.any
+            local input = node.argumentPack and T.packAt(node.argumentPack, 1) or T.any
             local truthy = narrowing.truthiness(input)
-            if input ~= types.any then
-                local function asserted(source: types.Pack): types.Pack
+            if input ~= T.any then
+                local function asserted(source: T.Pack): T.Pack
                     if source.alternatives then
-                        local alternatives: {types.Pack} = {}
+                        local alternatives: {T.Pack} = {}
                         for _, alternative in ipairs(source.alternatives) do
                             alternatives[#alternatives + 1] = asserted(alternative)
                         end
-                        return types.packUnion(alternatives)
+                        return T.packUnion(alternatives)
                     end
                     local head: {Type} = {}
                     for position, value in ipairs(source.head) do
                         head[position] = value
                     end
-                    head[1] = narrowing.truthiness(types.packAt(source, 1) or types.nil_) or types.never
+                    head[1] = narrowing.truthiness(T.packAt(source, 1) or T.nil_) or T.never
 
-                    return types.pack(head, source.tail, source.modes, source.names)
+                    return T.pack(head, source.tail, source.modes, source.names)
                 end
 
-                first = truthy or types.never
-                pack = asserted(node.argumentPack or types.pack({input}))
+                first = truthy or T.never
+                pack = asserted(node.argumentPack or T.pack({input}))
                 rets = pack.head
                 local dynamicNode: any = node
-                dynamicNode.assertNever = first == types.never
+                dynamicNode.assertNever = first == T.never
             end
         end
         -- A plain `.lua` file's metatable is whatever the program put there, so
@@ -1583,9 +1573,9 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
             and metatableGlobal
             and c.lookupEntry("setmetatable") == metatableGlobal
         then
-            first, rets, pack = types.any, {types.any}, types.pack({types.any})
+            first, rets, pack = T.any, {T.any}, T.pack({T.any})
         end
-        if syntaxfields.Call.is(c.view, node) and stringFormatIntrinsic(c, callee) then
+        if F.Call.is(c.view, node) and stringFormatIntrinsic(c, callee) then
             local format = literalString(argExprs[1])
             local plan = format and debugFormatPlan(format) or nil
             if positionalOnly(c.view, argExprs) and plan then
@@ -1627,31 +1617,28 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
         if stableGlobal and calleeName == "select" and node.argumentPack then
             local selector = argExprs[1]
             local selectorToken = selector
-                and (syntaxfields.StringLit.is(c.view, selector) or syntaxfields.NumberLit.is(c.view, selector))
+                and (F.StringLit.is(c.view, selector) or F.NumberLit.is(c.view, selector))
                 and syntaxview.field(c.view, selector, "token")
                 or nil
             local selectorText = selectorToken and selectorToken.text or ""
             local counts = selector
-                and syntaxfields.StringLit.is(c.view, selector)
+                and F.StringLit.is(c.view, selector)
                 and (selectorText == "\"#\"" or selectorText == "'#'")
             local selected: integer? = nil
-            if selector and syntaxfields.NumberLit.is(c.view, selector) then
+            if selector and F.NumberLit.is(c.view, selector) then
                 selected = tonumber((selectorText:gsub("_", ""))) as integer
             elseif selector
-                and syntaxfields.Unop.is(c.view, selector)
-                and syntaxfields.Unop.op(c.view, selector)
-                and syntaxfields.Unop.op(c.view, selector).kind == "-"
-                and syntaxfields.Unop.operand(c.view, selector)
-                and syntaxfields.NumberLit.is(c.view, syntaxfields.Unop.operand(c.view, selector))
-                and syntaxview.read(c.view, syntaxfields.Unop.operand(c.view, selector), "token")
+                and F.Unop.is(c.view, selector)
+                and F.Unop.op(c.view, selector)
+                and F.Unop.op(c.view, selector).kind == "-"
+                and F.Unop.operand(c.view, selector)
+                and F.NumberLit.is(c.view, F.Unop.operand(c.view, selector))
+                and syntaxview.read(c.view, F.Unop.operand(c.view, selector), "token")
             then
                 selected = -(
                     assert(
                         tonumber(
-                            (
-                                syntaxview.read(c.view, syntaxfields.Unop.operand(c.view, selector), "token").text
-                                    :gsub("_", "")
-                            )
+                            (syntaxview.read(c.view, F.Unop.operand(c.view, selector), "token").text:gsub("_", ""))
                         )
                     ) as integer
                 )
@@ -1659,20 +1646,20 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
 
             -- What select answers for one argument pack, and whether its known
             -- index lies outside that pack.
-            local function selectFrom(source: types.Pack): (types.Pack, boolean)
+            local function selectFrom(source: T.Pack): (T.Pack, boolean)
                 if counts then
                     local discarded = {}
                     for j = 2, #source.head do
                         discarded[#discarded + 1] = source.head[j]
                     end
-                    c.checkPackDiscard(types.pack(discarded, source.tail), 1, node)
-                    return types.pack({types.integer}), false
+                    c.checkPackDiscard(T.pack(discarded, source.tail), 1, node)
+                    return T.pack({T.integer}), false
                 end
                 local values: {Type} = {}
                 for j = 2, #source.head do
                     values[#values + 1] = source.head[j]
                 end
-                local valuePack = types.pack(values, source.tail)
+                local valuePack = T.pack(values, source.tail)
                 if selected then
                     local start = selected < 0 and #values + selected + 1 or selected
                     local outside = not source.tail and (selected == 0 or start < 1 or start > #values)
@@ -1681,7 +1668,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                         discarded[#discarded + 1] = values[j]
                     end
                     c.checkPackDiscard(
-                        types.pack(discarded, source.tail and start > #values and source.tail or nil),
+                        T.pack(discarded, source.tail and start > #values and source.tail or nil),
                         1,
                         selector or node
                     )
@@ -1689,7 +1676,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                     for j = math.max(start, 1), #values do
                         sliced[#sliced + 1] = values[j]
                     end
-                    return types.pack(sliced, valuePack.tail), outside
+                    return T.pack(sliced, valuePack.tail), outside
                 end
                 local members = {}
                 for _, value in ipairs(values) do
@@ -1700,17 +1687,14 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                 end
                 c.checkPackDiscard(valuePack, 1, selector or node)
 
-                return types.pack({}, {
-                    kind = "homogeneous",
-                    type = #members > 0 and types.union(members) or types.any
-                }), false
+                return T.pack({}, {kind = "homogeneous", type = #members > 0 and T.union(members) or T.any}), false
             end
 
             -- Arguments with alternatives (`select(2, pcall(f))`) select from
             -- each: the answer is theirs, and an index is outside only when it
             -- is outside every one.
             local sources = node.argumentPack.alternatives or {node.argumentPack}
-            local answers: {types.Pack} = {}
+            local answers: {T.Pack} = {}
             local outside = true
             for j, source in ipairs(sources) do
                 local answer, beyond = selectFrom(source)
@@ -1720,8 +1704,8 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
             if outside and #sources > 0 then
                 c.diag("NUPP2010", selector, "select index is outside its statically known argument pack")
             end
-            pack = #answers == 1 and answers[1] or types.packUnion(answers)
-            first, rets = types.packAt(pack, 1) or types.nil_, pack.head
+            pack = #answers == 1 and answers[1] or T.packUnion(answers)
+            first, rets = T.packAt(pack, 1) or T.nil_, pack.head
         end
         local tableEntry = baseName ~= "" and c.env and c.env.globals and c.env.globals[baseName] or nil
         local baseEntry = baseName ~= "" and c.lookupEntry(baseName) or nil
@@ -1729,7 +1713,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
         local builtinUnpack = stableGlobal and calleeName == "unpack"
             or stableMember and baseName == "table" and memberName == "unpack"
         if builtinUnpack and node.argumentPack then
-            local tableType = types.packAt(node.argumentPack, 1)
+            local tableType = T.packAt(node.argumentPack, 1)
             local elements, elementType = {}, nil
             if tableType and tableType.tag == "tuple" then
                 for j, value in ipairs(tableType.elems) do
@@ -1740,10 +1724,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
             end
             if #elements > 0 or elementType then
                 local function integerLiteral(expr): integer?
-                    local tok = expr
-                        and syntaxfields.NumberLit.is(c.view, expr)
-                        and syntaxfields.NumberLit.token(c.view, expr)
-                        or nil
+                    local tok = expr and F.NumberLit.is(c.view, expr) and F.NumberLit.token(c.view, expr) or nil
                     if not tok then
                         return nil
                     end
@@ -1760,25 +1741,25 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                     through = through or #elements
                     local sliced = {}
                     for j = from, through do
-                        sliced[#sliced + 1] = elements[j] or types.nil_
+                        sliced[#sliced + 1] = elements[j] or T.nil_
                     end
-                    pack = types.pack(sliced)
+                    pack = T.pack(sliced)
                 elseif elementType then
-                    pack = types.pack({}, {kind = "homogeneous", type = elementType})
+                    pack = T.pack({}, {kind = "homogeneous", type = elementType})
                 else
-                    pack = types.pack({}, {kind = "homogeneous", type = types.union(elements)})
+                    pack = T.pack({}, {kind = "homogeneous", type = T.union(elements)})
                 end
-                first, rets = types.packAt(pack, 1) or types.nil_, pack.head
+                first, rets = T.packAt(pack, 1) or T.nil_, pack.head
             end
         end
         if stableMember and baseName == "coroutine" or isCoroutine then
             local intrinsic = isCoroutine and "yield" or memberName
             node.coroutineIntrinsic = intrinsic
             local resultOwner = first and first.tag == "affine" and first or nil
-            local actual = node.argumentPack or types.pack({})
+            local actual = node.argumentPack or T.pack({})
 
             local function unknownPack()
-                return types.pack({}, {kind = "unknown", type = types.any})
+                return T.pack({}, {kind = "unknown", type = T.any})
             end
 
             local function checkProtocol(expected, offset: integer)
@@ -1786,7 +1767,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                 for j = offset + 1, #actual.head do
                     head[#head + 1] = actual.head[j]
                 end
-                local supplied = types.pack(head, actual.tail)
+                local supplied = T.pack(head, actual.tail)
                 local ok, why = packIsA(supplied, expected)
                 local exact = expected.alternatives
                     or expected.tail
@@ -1801,7 +1782,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
             end
 
             if intrinsic == "create" then
-                local bodyType = types.packAt(actual, 1)
+                local bodyType = T.packAt(actual, 1)
                 if bodyType ~= nil and bodyType.tag == "func" and bodyType.equalities ~= nil then
                     if #actual.head == 1 and actual.tail == nil then
                         c.diag(
@@ -1815,7 +1796,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                             supplied[#supplied + 1] = actual.head[index]
                         end
                         local bindings = {}
-                        generics.unifyPack(bodyType.paramPack, types.pack(supplied, actual.tail), bindings)
+                        generics.unifyPack(bodyType.paramPack, T.pack(supplied, actual.tail), bindings)
                         const specialized, failure = generics.instantiateFunction(
                             bodyType,
                             bindings,
@@ -1829,23 +1810,23 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                     end
                 end
                 if bodyType and (bodyType.tag == "func" or bodyType.tag == "typevar") then
-                    first = types.threadOf(bodyType)
+                    first = T.threadOf(bodyType)
                     -- An actual bound start pack leaves every resume on the resume
                     -- pack.
                     if bodyType.tag == "func" and (#actual.head > 1 or actual.tail ~= nil) then
                         checkProtocol(bodyType.paramPack, 1)
                         local resumed = bodyType.resumePack or unknownPack()
-                        first = types.protocolThread(
+                        first = T.protocolThread(
                             resumed,
                             resumed,
                             bodyType.yieldPack or unknownPack(),
                             bodyType.retPack
                         )
                     end
-                    pack, rets = types.pack({first}), {first}
+                    pack, rets = T.pack({first}), {first}
                 end
             elseif intrinsic == "resume" then
-                local threadType = types.packAt(actual, 1)
+                local threadType = T.packAt(actual, 1)
                 if threadType and threadType.tag == "affine" then
                     threadType = threadType.inner
                 end
@@ -1855,9 +1836,9 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                 if threadType and threadType.tag == "protocolThread" then
                     local threadArg = argExprs[1]
                     local threadEntry = threadArg
-                        and syntaxfields.NameExpr.is(c.view, threadArg)
-                        and syntaxfields.NameExpr.token(c.view, threadArg)
-                        and c.lookupEntry(syntaxfields.NameExpr.token(c.view, threadArg).text)
+                        and F.NameExpr.is(c.view, threadArg)
+                        and F.NameExpr.token(c.view, threadArg)
+                        and c.lookupEntry(F.NameExpr.token(c.view, threadArg).text)
                         or nil
                     -- A local handle starts with the callback's Start pack. After the
                     -- first transfer it can no longer be new, even when control later
@@ -1870,7 +1851,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                     local accepted = phase == "new" and threadType.startPack
                         or phase == "started" and threadType.resumePack
                         or phase == "dead" and threadType.resumePack
-                        or types.packUnion({threadType.startPack, threadType.resumePack})
+                        or T.packUnion({threadType.startPack, threadType.resumePack})
                     receives = accepted.alternatives or {accepted}
                     if accepted.alternatives then
                         local fits = false
@@ -1878,7 +1859,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                         for j = 2, #actual.head do
                             suppliedHead[#suppliedHead + 1] = actual.head[j]
                         end
-                        local supplied = types.pack(suppliedHead, actual.tail)
+                        local supplied = T.pack(suppliedHead, actual.tail)
                         for _, arm in ipairs(accepted.alternatives) do
                             local armFits = packIsA(supplied, arm)
                                 and (arm.tail ~= nil or not supplied.tail and #supplied.head == #arm.head)
@@ -1895,26 +1876,29 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                     end
 
                     local function successful(values)
-                        local head = {types.literal(true, types.boolean)}
+                        local head = {T.literal(true, T.boolean)}
                         for _, value in ipairs(values.head) do
                             head[#head + 1] = value
                         end
 
-                        return types.pack(head, values.tail)
+                        return T.pack(head, values.tail)
                     end
 
-                    pack = types.packUnion({
+                    pack = T.packUnion({
                         successful(threadType.yieldPack),
                         successful(threadType.returnPack),
-                        types.pack({types.literal(false, types.boolean), types.any})
+                        T.pack({
+                            T.literal(false, T.boolean),
+                            T.any
+                        })
                     })
-                    first, rets = types.packAt(pack, 1) or types.boolean, pack.head
+                    first, rets = T.packAt(pack, 1) or T.boolean, pack.head
                 end
                 for j = 2, #actual.head do
                     local typed = #receives > 0
                     for _, arm in ipairs(receives) do
                         local slot = arm.head[j - 1]
-                        typed = typed and slot ~= nil and rawType(slot) ~= types.any
+                        typed = typed and slot ~= nil and rawType(slot) ~= T.any
                     end
                     if actual.head[j].tag == "affine" and not typed then
                         c.diag(
@@ -1937,45 +1921,42 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                 end
                 if resumed then
                     pack, rets = resumed, resumed.head
-                    first = types.packAt(resumed, 1) or types.nil_
+                    first = T.packAt(resumed, 1) or T.nil_
                 end
             elseif intrinsic == "status" then
                 local threadArg = argExprs[1]
                 local threadEntry = threadArg
-                    and syntaxfields.NameExpr.is(c.view, threadArg)
-                    and syntaxfields.NameExpr.token(c.view, threadArg)
-                    and c.lookupEntry(syntaxfields.NameExpr.token(c.view, threadArg).text)
+                    and F.NameExpr.is(c.view, threadArg)
+                    and F.NameExpr.token(c.view, threadArg)
+                    and c.lookupEntry(F.NameExpr.token(c.view, threadArg).text)
                     or nil
-                if threadArg
-                    and syntaxfields.NameExpr.is(c.view, threadArg)
-                    and syntaxfields.NameExpr.token(c.view, threadArg)
-                then
-                    node.coroutineStatusName = syntaxfields.NameExpr.token(c.view, threadArg).text
+                if threadArg and F.NameExpr.is(c.view, threadArg) and F.NameExpr.token(c.view, threadArg) then
+                    node.coroutineStatusName = F.NameExpr.token(c.view, threadArg).text
                 end
                 local phase = threadEntry and threadEntry.threadPhase or "unknown"
                 local statuses = {}
                 if phase == "new" then
-                    statuses[1] = types.literal("suspended", types.string)
+                    statuses[1] = T.literal("suspended", T.string)
                 elseif phase == "dead" then
-                    statuses[1] = types.literal("dead", types.string)
+                    statuses[1] = T.literal("dead", T.string)
                 elseif phase == "started" then
-                    statuses = {types.literal("suspended", types.string), types.literal("dead", types.string)}
+                    statuses = {T.literal("suspended", T.string), T.literal("dead", T.string)}
                 else
                     statuses = {
-                        types.literal("suspended", types.string),
-                        types.literal("running", types.string),
-                        types.literal("normal", types.string),
-                        types.literal("parked", types.string),
-                        types.literal("dead", types.string)
+                        T.literal("suspended", T.string),
+                        T.literal("running", T.string),
+                        T.literal("normal", T.string),
+                        T.literal("parked", T.string),
+                        T.literal("dead", T.string)
                     }
                 end
-                first = types.union(statuses)
-                pack, rets = types.pack({first}), {first}
+                first = T.union(statuses)
+                pack, rets = T.pack({first}), {first}
             elseif intrinsic == "wrap" and (not resultOwner or resultOwner.inner.tag == "func") then
-                local bodyType = types.packAt(actual, 1)
+                local bodyType = T.packAt(actual, 1)
                 if bodyType and bodyType.tag == "func" then
-                    local wrappedReturns = types.packUnion({bodyType.yieldPack or unknownPack(), bodyType.retPack})
-                    first = types.func(
+                    local wrappedReturns = T.packUnion({bodyType.yieldPack or unknownPack(), bodyType.retPack})
+                    first = T.func(
                         bodyType.paramPack.head,
                         wrappedReturns.head,
                         bodyType.paramPack.tail ~= nil,
@@ -2005,7 +1986,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                                 "bind the starting arguments of a yielding constrained body with coroutine.create"
                             )
                         end
-                        first = types.funcWith(first as types.Func, {
+                        first = T.funcWith(first as T.Func, {
                             typeParams = bodyType.typeParams,
                             typeBounds = bodyType.typeBounds,
                             packParams = bodyType.packParams,
@@ -2014,33 +1995,33 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                             equalities = bodyType.equalities,
                         })
                     else
-                        node.wrappedProtocol = types.protocolThread(
+                        node.wrappedProtocol = T.protocolThread(
                             bodyType.paramPack,
                             bodyType.resumePack or unknownPack(),
                             bodyType.yieldPack or unknownPack(),
                             bodyType.retPack
                         )
                     end
-                    pack, rets = types.pack({first}), {first}
+                    pack, rets = T.pack({first}), {first}
                 end
             end
             -- Refining a coroutine protocol must retain the resolved API's owner.
             if resultOwner and first.tag ~= "affine" then
-                first = types.affine(first, resultOwner.cleanups, resultOwner.transferOnly, resultOwner.obligation)
-                pack, rets = types.pack({first}), {first}
+                first = T.affine(first, resultOwner.cleanups, resultOwner.transferOnly, resultOwner.obligation)
+                pack, rets = T.pack({first}), {first}
             end
         end
         -- A supplied task deadline needs the target's clock provider.
-        if syntaxfields.Call.is(c.view, node) and callee and opensTaskScope(c, callee) and c.recordEffect then
-            local deadline = node.argumentPack and types.packAt(node.argumentPack, 2) or nil
-            if deadline ~= nil and deadline ~= types.nil_ then
+        if F.Call.is(c.view, node) and callee and opensTaskScope(c, callee) and c.recordEffect then
+            local deadline = node.argumentPack and T.packAt(node.argumentPack, 2) or nil
+            if deadline ~= nil and deadline ~= T.nil_ then
                 c.recordEffect("runtime.time");
                 (node as any).compilerFeatureEffect = "runtime.time"
             end
         end
-        local soaExport = syntaxfields.Call.is(c.view, node) and callee and callee.exactCallExport or nil
+        local soaExport = F.Call.is(c.view, node) and callee and callee.exactCallExport or nil
         local soaModule = soaExport and apiidentity.exporting(soaExport) or nil
-        local soaMode = soaExport and node.argumentPack and types.packAt(node.argumentPack, 3) or nil
+        local soaMode = soaExport and node.argumentPack and T.packAt(node.argumentPack, 3) or nil
         if soaExport
             and (
                 soaModule == "nupp.array"
@@ -2055,11 +2036,11 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                     (soaExport.member == "alloc" or soaExport.member == "Array.alloc")
                     and soaMode
                     and rawType(soaMode).tag == "literal"
-                    and (rawType(soaMode) as types.Literal).constant == "columnar"
+                    and (rawType(soaMode) as T.Literal).constant == "columnar"
                 )
             )
         then
-            local witnessType = node.argumentPack and types.packAt(node.argumentPack, 1)
+            local witnessType = node.argumentPack and T.packAt(node.argumentPack, 1)
             local witness = witnessType and rawType(witnessType) or nil
             local subject = witness and witness.tag == "ctype" and witness.of or nil
             if not subject then
@@ -2072,7 +2053,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                 end
             end
         end
-        local indexedExport = syntaxfields.Call.is(c.view, node) and callee and callee.exactCallExport or nil
+        local indexedExport = F.Call.is(c.view, node) and callee and callee.exactCallExport or nil
         if indexedExport
             and (
                 apiidentity.exporting(indexedExport) == "nupp.mem.indexed"
@@ -2083,11 +2064,11 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
             local views, valid = {}, #argExprs >= 3
             for position = 3, #argExprs do
                 local argument = argExprs[position]
-                local descriptor = argument and indexedviews.describe(c.infer(argument)) or nil
+                local descriptor = argument and indexedViews.describe(c.infer(argument)) or nil
                 local definition = argument
-                    and syntaxfields.NameExpr.is(c.view, argument)
-                    and syntaxfields.NameExpr.token(c.view, argument)
-                    and syntaxfields.NameExpr.token(c.view, argument).definition
+                    and F.NameExpr.is(c.view, argument)
+                    and F.NameExpr.token(c.view, argument)
+                    and F.NameExpr.token(c.view, argument).definition
                     or nil
                 if not descriptor then
                     valid = false
@@ -2108,10 +2089,10 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                 node.indexedRangeCall = {views = views,}
             end
         end
-        local indexedProducer = syntaxfields.Call.is(c.view, node)
+        local indexedProducer = F.Call.is(c.view, node)
             and callee
             and callee.exactCallExport
-            and indexedviews.exportProducer(
+            and indexedViews.exportProducer(
                 apiidentity.exporting(callee.exactCallExport),
                 callee.exactCallExport.member,
                 first
@@ -2132,24 +2113,21 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
             or stableOwn and baseName == "own" and memberName == "recoveralias"
         then
             if #argExprs == 1 then
-                local aliasType = managedGeneric("Alias", types.unknown)
-                first = types.optional(aliasType)
-                rets = {first, rets and rets[2] or types.any}
-                pack = types.pack(rets)
+                local aliasType = managedGeneric("Alias", T.unknown)
+                first = T.optional(aliasType)
+                rets = {first, rets and rets[2] or T.any}
+                pack = T.pack(rets)
                 node.recoverManagedAlias = true
             end
         end
-        if syntaxfields.SafeCall.is(c.view, node) then
-            local calledPack = pack or (rets and types.pack(rets) or types.pack({}, {
-                kind = "unknown",
-                type = types.any
-            }))
-            pack = types.packUnion({calledPack, types.pack({types.nil_})})
-            first = types.optional(first)
+        if F.SafeCall.is(c.view, node) then
+            local calledPack = pack or (rets and T.pack(rets) or T.pack({}, {kind = "unknown", type = T.any}))
+            pack = T.packUnion({calledPack, T.pack({T.nil_})})
+            first = T.optional(first)
             rets = pack.head
         end
         c.lastCallRets = rets
-        node.valuePack = pack or (rets and types.pack(rets) or types.pack({}, {kind = "unknown", type = types.any}))
+        node.valuePack = pack or (rets and T.pack(rets) or T.pack({}, {kind = "unknown", type = T.any}))
 
         return admitted(node, first)
     end
@@ -2160,9 +2138,9 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
     ---------------------------------------------------------------------
 
     handlers.methodCall = function(node: cst.MethodCall): Type
-        local receiver, member = syntaxfields.MethodCall.obj(c.view, node), syntaxfields.MethodCall.name(c.view, node)
+        local receiver, member = F.MethodCall.obj(c.view, node), F.MethodCall.name(c.view, node)
         if not receiver or not member then
-            return types.any
+            return T.any
         end
         if member.text == "format" then
             local shape: any = receiver
@@ -2189,9 +2167,8 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
         -- `o?.:m()` tolerates a nil receiver and `o:m?.()` a nil method; either check
         -- makes the whole call optional, and both drop the nil they check for before
         -- the lookup that follows.
-        local optional = syntaxfields.MethodCall.safeObj(c.view, node) ~= nil
-            or syntaxfields.MethodCall.safeMethod(c.view, node) ~= nil
-        if syntaxfields.MethodCall.safeObj(c.view, node) then
+        local optional = F.MethodCall.safeObj(c.view, node) ~= nil or F.MethodCall.safeMethod(c.view, node) ~= nil
+        if F.MethodCall.safeObj(c.view, node) then
             ot = withoutNil(ot)
         end
         local rawReceiver = rawType(ot)
@@ -2215,7 +2192,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
             and staticOwner.staticByname
             and staticOwner.staticByname[member.text]
         if static then
-            local owner = staticOwner as types.Nominal
+            local owner = staticOwner as T.Nominal
             c.diag(
                 "NUPP2004",
                 member,
@@ -2223,23 +2200,21 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                 nil,
                 {help = ("call it with `%s.%s(...)`"):format(owner.name, member.text)}
             )
-            local first, rets, pack = c.inferCall(node, static, syntaxfields.MethodCall.args(c.view, node))
+            local first, rets, pack = c.inferCall(node, static, F.MethodCall.args(c.view, node))
             forwardProtocol(node)
             c.nosuspend.call(node)
             c.lastCallRets = rets
-            node.valuePack = pack or (rets and types.pack(rets) or types.pack({}, {kind = "unknown", type = types.any}))
+            node.valuePack = pack or (rets and T.pack(rets) or T.pack({}, {kind = "unknown", type = T.any}))
             return first
         end
         local mt, fieldDef, fieldDefs = c.fieldType(ot, member.text)
-        if mt and syntaxfields.MethodCall.safeMethod(c.view, node) then
+        if mt and F.MethodCall.safeMethod(c.view, node) then
             mt = withoutNil(mt)
         end
         if mt then
             local callable = mt.tag == "func"
             local receiverMode = mt.tag == "func" and mt.paramModes[1] or "plain"
-            local selfContainedReceiver = mt.tag == "func"
-                and mt.params[1]
-                and types.requiresSelfContained(mt.params[1])
+            local selfContainedReceiver = mt.tag == "func" and mt.params[1] and T.requiresSelfContained(mt.params[1])
                 or false
             if mt.tag == "intersection" then
                 callable = true
@@ -2261,8 +2236,8 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                 for _, signature in ipairs(signatures) do
                     local selfParam = signature.tag == "func" and signature.params[1] or nil
                     if not selfParam
-                        or selfParam == types.any
-                        or selfParam == types.unknown
+                        or selfParam == T.any
+                        or selfParam == T.unknown
                         or rawType(selfParam).tag == "const"
                     then
                         accepts = true
@@ -2275,7 +2250,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                         receiver,
                         (
                             "receiver: %s is read-only; %s does not take a const self"
-                        ):format(types.tostring(rawReceiver), member.text),
+                        ):format(T.tostring(rawReceiver), member.text),
                         nil,
                         {help = "declare the receiver as `self: const T`, or call the method on a mutable value"}
                     )
@@ -2283,18 +2258,18 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
             end
             -- o:m(...) desugars to m(o, ...): drop the self parameter
             local methodType = callable and specializeReceiver(mt, ot) or mt
-            local nominal = rawReceiver.tag == "nominal" and rawReceiver as types.Nominal or nil
-            local origin = nominal and ((nominal.origin or nominal) as types.Nominal) or nil
+            local nominal = rawReceiver.tag == "nominal" and rawReceiver as T.Nominal or nil
+            local origin = nominal and ((nominal.origin or nominal) as T.Nominal) or nil
             local spanElement = nil
             if nominal and origin and apiidentity.declaring(origin) == "nupp.mem.span" and nominal.typeArgs then
                 spanElement = nominal.typeArgs[1]
             end
-            if callable and member.text == "set" and spanElement and fixedwidth.isPhysical(spanElement) then
+            if callable and member.text == "set" and spanElement and fixedWidth.isPhysical(spanElement) then
                 -- `self` has already been dropped below, so the stored value is the
                 -- second explicit argument: index is first, value is second.
                 node.fixedWidthPhysicalParameters = {[2] = true}
             end
-            local callArgs = syntaxfields.MethodCall.args(c.view, node)
+            local callArgs = F.MethodCall.args(c.view, node)
             -- A surface the compiler owns on the standard library's behalf. The
             -- library signature of a child-starting call keeps the generic callable
             -- first, because a variadic type pack cannot precede a named parameter,
@@ -2302,17 +2277,14 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
             -- view, then restore the tree so lowering can retain source evaluation
             -- order. Canonical worker interfaces identify the calls that require
             -- this argument ordering.
-            local surfaceModule = origin and surfaces.COMPILER_SURFACES[apiidentity.declaring(origin)] or nil
+            local surfaceModule = origin and COMPILER_SURFACES[apiidentity.declaring(origin)] or nil
             local surfaceNominal = surfaceModule and origin and surfaceModule[origin.name] or nil
             local surface = surfaceNominal and surfaceNominal[member.text] or nil
             if surface and surface.effect and c.recordEffect then
                 c.recordEffect(surface.effect);
                 (node as any).compilerFeatureEffect = surface.effect
             end
-            local originalExprs = callArgs
-                and syntaxfields.Args.is(c.view, callArgs)
-                and syntaxfields.Args.exprs(c.view, callArgs)
-                or nil
+            local originalExprs = callArgs and F.Args.is(c.view, callArgs) and F.Args.exprs(c.view, callArgs) or nil
             if surface and surface.registersDurable and originalExprs then
                 c.durableTypes.registered(node, originalExprs)
             end
@@ -2320,10 +2292,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
             if rotated and surface and originalExprs then
                 local callableArgument = originalExprs[#originalExprs]
                 if surface.sendableLast
-                    and (
-                        syntaxfields.FuncExpr.is(c.view, callableArgument)
-                        or syntaxfields.Shortfn.is(c.view, callableArgument)
-                    )
+                    and (F.FuncExpr.is(c.view, callableArgument) or F.Shortfn.is(c.view, callableArgument))
                 then
                     local sendableArgument: any = callableArgument
                     sendableArgument.sendableContext = true
@@ -2354,8 +2323,8 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
             if callable and methodType.tag == "intersection" and node.overloadWinner then
                 for _, signature in ipairs(methodType.members) do
                     if signature.tag == "func" and dropSelf(signature).id == node.overloadWinner.id then
-                        local selected = signature as types.Func
-                        selfContainedReceiver = selected.params[1] and types.requiresSelfContained(selected.params[1])
+                        local selected = signature as T.Func
+                        selfContainedReceiver = selected.params[1] and T.requiresSelfContained(selected.params[1])
                             or false
                         break
                     end
@@ -2392,24 +2361,24 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                 and apiidentity.canonical(apiidentity.declaring(origin)) == "simd"
                 and origin.name == "Vector"
                 and member.text == "extract"
-                and (nominal as types.Nominal).typeArgs
+                and (nominal as T.Nominal).typeArgs
             then
-                local concrete = nominal as types.Nominal
-                local element = types.unwrapOwnership((concrete.typeArgs as {Type})[1])
-                local widened = (element.tag == "uint8" or element.tag == "uint16") and types.uint32
-                    or (element.tag == "int8" or element.tag == "int16") and types.int32
+                local concrete = nominal as T.Nominal
+                local element = T.unwrapOwnership((concrete.typeArgs as {Type})[1])
+                local widened = (element.tag == "uint8" or element.tag == "uint16") and T.uint32
+                    or (element.tag == "int8" or element.tag == "int16") and T.int32
                     or nil
                 if widened then
-                    first, rets, pack = widened, {widened}, types.pack({widened})
+                    first, rets, pack = widened, {widened}, T.pack({widened})
                     c.fixedWidth.mark(node, widened)
                 end
             end
-            local indexedProducer = callable and indexedviews.methodProducer(rawReceiver, member.text, first) or nil
+            local indexedProducer = callable and indexedViews.methodProducer(rawReceiver, member.text, first) or nil
             if indexedProducer
                 and indexedProducer.kind == "buffer"
-                and syntaxfields.MethodCall.args(c.view, node)
-                and syntaxfields.Args.is(c.view, syntaxfields.MethodCall.args(c.view, node))
-                and #(syntaxfields.Args.exprs(c.view, syntaxfields.MethodCall.args(c.view, node)) or {}) > 0
+                and F.MethodCall.args(c.view, node)
+                and F.Args.is(c.view, F.MethodCall.args(c.view, node))
+                and #(F.Args.exprs(c.view, F.MethodCall.args(c.view, node)) or {}) > 0
             then
                 indexedProducer = nil
             end
@@ -2417,19 +2386,19 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                 node.indexedViewProducer = {producer = indexedProducer, source = receiver,}
             end
             local literal = receiver
-            while literal and syntaxfields.Paren.is(c.view, literal) do
+            while literal and F.Paren.is(c.view, literal) do
                 literal = literal.expr
             end
-            local methodArgs = syntaxfields.MethodCall.args(c.view, node)
-                and syntaxfields.Args.is(c.view, syntaxfields.MethodCall.args(c.view, node))
-                and syntaxfields.Args.exprs(c.view, syntaxfields.MethodCall.args(c.view, node))
+            local methodArgs = F.MethodCall.args(c.view, node)
+                and F.Args.is(c.view, F.MethodCall.args(c.view, node))
+                and F.Args.exprs(c.view, F.MethodCall.args(c.view, node))
                 or {}
             local positional = positionalOnly(c.view, methodArgs)
             if positional
                 and not optional
                 and member.text == "format"
                 and literal
-                and syntaxfields.StringLit.is(c.view, literal)
+                and F.StringLit.is(c.view, literal)
             then
                 local format = literalString(literal)
                 local plan = format and debugFormatPlan(format) or nil
@@ -2449,31 +2418,31 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
             local aliasDeclaration = c.lookupType("own.Alias")
             local aliasOrigin = aliasDeclaration
                 and aliasDeclaration.tag == "nominal"
-                and ((aliasDeclaration.origin or aliasDeclaration) as types.Nominal)
+                and ((aliasDeclaration.origin or aliasDeclaration) as T.Nominal)
                 or nil
             if origin and aliasOrigin and origin == aliasOrigin and member.text == "take" then
                 local capability = nominal and nominal.typeArgs and nominal.typeArgs[1] or nil
                 if capability and c.ownershipKind(capability) == "affine" then
-                    local returned = types.withOwnershipPayload(capability, types.optional(rawType(capability)))
+                    local returned = T.withOwnershipPayload(capability, T.optional(rawType(capability)))
                     first = returned
-                    rets = {returned, rets and rets[2] or types.any}
-                    pack = types.pack(rets)
+                    rets = {returned, rets and rets[2] or T.any}
+                    pack = T.pack(rets)
                     node.resourceCapability = capability
                 end
             elseif origin and aliasOrigin and origin == aliasOrigin and member.text == "downcast" then
-                local typeArgs = syntaxfields.MethodCall.typeArgs(c.view, node) or {}
+                local typeArgs = F.MethodCall.typeArgs(c.view, node) or {}
                 if #typeArgs ~= 1 then
                     c.diag("NUPP2613", node, "alias.downcast expects one explicit target type")
                 else
                     local requested = c.resolveType(typeArgs[1])
                     local capability = c.capabilityOf(requested)
-                    if #types.capabilityCleanups(capability) == 0 then
+                    if #T.capabilityCleanups(capability) == 0 then
                         c.diag("NUPP2613", typeArgs[1], "alias.downcast requires an exactly droppable owner type")
                     else
                         local aliasType = managedGeneric("Alias", requested)
-                        first = types.optional(aliasType)
-                        rets = {first, rets and rets[2] or types.any}
-                        pack = types.pack(rets)
+                        first = T.optional(aliasType)
+                        rets = {first, rets and rets[2] or T.any}
+                        pack = T.pack(rets)
                         node.managedAliasPolicy = policyFor(requested)
                     end
                 end
@@ -2492,7 +2461,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                     if candidate.id == node.overloadWinner.id or entry.member == selectedMember then
                         receiverMode = entry.signature.paramModes[1] or "plain"
                         selfContainedReceiver = entry.signature.params[1]
-                            and types.requiresSelfContained(entry.signature.params[1])
+                            and T.requiresSelfContained(entry.signature.params[1])
                             or false
                         node.overloadMember = entry.member
                         node.methodEntry = entry
@@ -2512,7 +2481,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
             if receiverMode == "plain" and first ~= nil and c.regions.argument(node, receiver) then
                 first = c.regions.result(node, 1, first)
                 rets = {first, table.unpack(rets or {}, 2)}
-                pack = types.pack(rets, pack and pack.tail or nil)
+                pack = T.pack(rets, pack and pack.tail or nil)
             end
             if receiverMode ~= "takes" then
                 -- A method sees the whole record, including a field that was moved
@@ -2526,9 +2495,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                 end
             end
             if receiverMode == "takes" then
-                if syntaxfields.MethodCall.safeObj(c.view, node)
-                    or syntaxfields.MethodCall.safeMethod(c.view, node)
-                then
+                if F.MethodCall.safeObj(c.view, node) or F.MethodCall.safeMethod(c.view, node) then
                     c.diag("NUPP2602", receiver, "a conditional method call cannot take its receiver; narrow it first")
                 else
                     local entry = c.ownershipEntry(receiver)
@@ -2617,19 +2584,16 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                 end
             end
             if optional then
-                local calledPack = pack or (rets and types.pack(rets) or types.pack({}, {
-                    kind = "unknown",
-                    type = types.any
-                }))
-                pack = types.packUnion({calledPack, types.pack({types.nil_})})
-                first = types.optional(first)
+                local calledPack = pack or (rets and T.pack(rets) or T.pack({}, {kind = "unknown", type = T.any}))
+                pack = T.packUnion({calledPack, T.pack({T.nil_})})
+                first = T.optional(first)
                 rets = pack.head
             end
             c.lastCallRets = rets
-            node.valuePack = pack or (rets and types.pack(rets) or types.pack({}, {kind = "unknown", type = types.any}))
+            node.valuePack = pack or (rets and T.pack(rets) or T.pack({}, {kind = "unknown", type = T.any}))
             return first
         end
-        if ot ~= types.any and ot ~= types.table_ and ot.tag ~= "map" then
+        if ot ~= T.any and ot ~= T.table_ and ot.tag ~= "map" then
             -- An owned shape or nominal is still the thing whose methods these are,
             -- and field access already reads one through its qualifier. Without this
             -- a misspelled method on such a handle reported nothing at all. Its
@@ -2653,7 +2617,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
             end
 
             local receiverDetails: any = receiver
-            while syntaxfields.Paren.is(c.view, receiverDetails) and syntaxfields.Paren.expr(c.view, receiverDetails) do
+            while F.Paren.is(c.view, receiverDetails) and F.Paren.expr(c.view, receiverDetails) do
                 receiverDetails = receiverDetails.expr
             end
             -- The string metatable is shared and may be extended at run time, so a
@@ -2661,7 +2625,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
             local receiverType = rawType(named)
 
             local function stringLike(t: Type): boolean
-                if t == types.string or t.tag == "literal" and t.base == types.string then
+                if t == T.string or t.tag == "literal" and t.base == T.string then
                     return true
                 end
                 if t.tag ~= "union" then
@@ -2676,7 +2640,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                 return true
             end
 
-            local gradual = receiverType == types.any or receiverType == types.table_ or receiverType.tag == "map"
+            local gradual = receiverType == T.any or receiverType == T.table_ or receiverType.tag == "map"
             -- An owned nominal reaches its terminal through the qualifier rather than
             -- on the record, as above. A borrow owns nothing, so it has no terminal
             -- to reach and answers only the record's own methods.
@@ -2689,7 +2653,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                 and not gradual
                 and not ownedNominal
                 and not stringLike(receiverType)
-                and receiverType ~= types.never
+                and receiverType ~= T.never
             then
                 local fixes = (named.tag == "shape" or named.tag == "nominal")
                     and c.edits.nameSpellingFix(member, c.fieldNames(named))
@@ -2699,34 +2663,34 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                 if receiverType.tag == "union" then
                     local maybeNil = false
                     for _, alternative in ipairs(receiverType.members) do
-                        if alternative == types.nil_ then
+                        if alternative == T.nil_ then
                             maybeNil = true
                         end
                     end
                     help = maybeNil
                         and ("the receiver may be nil: test it first, or call it as `?.:%s(...)`"):format(member.text)
                         or "not every alternative has this method: narrow the receiver first"
-                elseif receiverType == types.unknown then
+                elseif receiverType == T.unknown then
                     help = "narrow the unknown value with a test or an `is` check first"
                 elseif receiverType.tag == "typevar" then
                     help = "bound the type parameter by a type that declares this method"
                 end
-                c.diag("NUPP2004", member, ("no method %q in %s"):format(member.text, types.tostring(named)), fixes, {
+                c.diag("NUPP2004", member, ("no method %q in %s"):format(member.text, T.tostring(named)), fixes, {
                     help = help
                 })
             end
         end
-        if syntaxfields.MethodCall.args(c.view, node) then
-            c.inferCall(node, types.any, syntaxfields.MethodCall.args(c.view, node))
+        if F.MethodCall.args(c.view, node) then
+            c.inferCall(node, T.any, F.MethodCall.args(c.view, node))
         end
         c.nosuspend.call(node)
         -- Nothing is known about what an unresolvable method returns, which includes
         -- how many values, so the pack this call publishes stays open the way an
         -- untyped call's does.
         c.lastCallRets = nil
-        node.valuePack = types.pack({}, {kind = "unknown", type = types.any})
+        node.valuePack = T.pack({}, {kind = "unknown", type = T.any})
 
-        return types.any
+        return T.any
     end
 
     return handlers

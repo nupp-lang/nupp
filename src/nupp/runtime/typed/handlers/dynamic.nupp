@@ -6,16 +6,17 @@ the box's type id is read from it here and nowhere else: `ANYCAST` is the
 only handler that reads one. Narrowing to a type the box does not hold is a
 panic. Boxing is today's `BOX`, whose values carry their type already.
 ]]
-import nupp.runtime.typed.declare
-import nupp.runtime.vm.slots
-import nupp.runtime.core.context
-import nupp.runtime.core.guesterrors
-import nupp.runtime.core.guestscope
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.guestops
-import nupp.runtime.core.coreintegers
-import nupp.runtime.typed.handlers.fields
-import nupp.runtime.typed.handlers.objects
+
+const declare = require("nupp.runtime.typed.declare")
+const native = require("nupp.runtime.vm.intrinsics")
+const slots = require("nupp.runtime.vm.slots")
+const ops = require("nupp.runtime.core.guestops")
+const context = require("nupp.runtime.core.context")
+const guesterrors = require("nupp.runtime.core.guesterrors")
+const guestscope = require("nupp.runtime.core.guestscope")
+const integers = require("nupp.runtime.core.coreintegers")
+local {fieldA, fieldB, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
+local {floatBits} = require("nupp.runtime.typed.handlers.objects")
 
 --- Typed slot `a` holding the `any` in value slot `b`, narrowed to the opcode's type.
 --- An integer narrows only to an integer type and a float only to a float
@@ -35,9 +36,9 @@ const BOXED_I64: uint64 = 1ULL
 const BOXED_F64: uint64 = 2ULL
 
 local function boxedType(value: uint64): uint64
-    if coreintegers.isInteger(value) then
+    if integers.isInteger(value) then
         return BOXED_I64
-    elseif objects.floatBits(value) then
+    elseif floatBits(value) then
         return BOXED_F64
     end
 
@@ -52,16 +53,16 @@ export function anycastI64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local value = slots.readValue(frame, regs, fields.fieldB(pc))
+    local value = slots.readValue(frame, regs, fieldB(pc))
     if boxedType(value) ~= BOXED_I64 then
         guesterrors.fault(ctx, guestscope.FAULT_NARROW, value, value)
-        guestops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 
-        return intrinsics.fail()
+        return native.fail()
     end
-    slots.writeIntegerBits(frame, ints, fields.fieldA(pc), coreintegers.bitsOf(value))
+    slots.writeIntegerBits(frame, ints, fieldA(pc), integers.bitsOf(value))
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function anycastF64(
@@ -72,14 +73,14 @@ export function anycastF64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local value = slots.readValue(frame, regs, fields.fieldB(pc))
+    local value = slots.readValue(frame, regs, fieldB(pc))
     if boxedType(value) ~= BOXED_F64 then
         guesterrors.fault(ctx, guestscope.FAULT_NARROW, value, value)
-        guestops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 
-        return intrinsics.fail()
+        return native.fail()
     end
-    slots.writeFloat(frame, floats, fields.fieldA(pc), intrinsics.fromBits(value))
+    slots.writeFloat(frame, floats, fieldA(pc), native.fromBits(value))
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end

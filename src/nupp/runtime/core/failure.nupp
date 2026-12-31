@@ -5,19 +5,20 @@ An error is an object with the dynamic value it was made of, where it was raised
 next of the errors that were added to it. One the language raises itself only says which it
 is, and gets its text when that is asked for, so a check that fails makes one small object.
 ]]
-import nupp.runtime.vm.heap
-import nupp.runtime.vm.values
-import nupp.runtime.core.corestrings
-import nupp.runtime.core.context
-import nupp.runtime.core.guestscope
-import nupp.runtime.core.guesterrors
-import nupp.runtime.core.librarytexts
-import nupp.runtime.core.nativecodes
-import nupp.runtime.core.nativestate
-import nupp.runtime.core.objects
-import nupp.runtime.core.strings
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.claims
+
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const corestrings = require("nupp.runtime.core.corestrings")
+const context = require("nupp.runtime.core.context")
+const guestscope = require("nupp.runtime.core.guestscope")
+const guesterrors = require("nupp.runtime.core.guesterrors")
+const librarytexts = require("nupp.runtime.core.librarytexts")
+const nativeclaims = require("nupp.runtime.core.claims")
+const nativecodes = require("nupp.runtime.core.nativecodes")
+const nativestate = require("nupp.runtime.core.nativestate")
+const objects = require("nupp.runtime.core.objects")
+const strings = require("nupp.runtime.core.strings")
 
 --- Where after its header an error has its value, the next error, and its place and
 --- code. nupp.core.lowering.own.typed.shapes gives the type the same.
@@ -69,20 +70,16 @@ local function located(ctx: voidptr, value: uint64, position: uint64): uint64
     @unsafe do
         local lines = nativestate.of(ctx).sources
         local text = corestrings.header(value)
-        if lines == 0ULL
-            or text == 0ULL
-            or position == 0ULL
-            or position > intrinsics.load64(intrinsics.pointer(lines), 0)
-        then
+        if lines == 0ULL or text == 0ULL or position == 0ULL or position > native.load64(native.pointer(lines), 0) then
             return value
         end
-        local line = intrinsics.pointer(lines + LINES + (position - 1ULL) * LINE_BYTES)
-        local h = intrinsics.pointer(claims.heapOf(ctx)) as heap.Heap*
+        local line = native.pointer(lines + LINES + (position - 1ULL) * LINE_BYTES)
+        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
         local guard = corestrings.open(h, state as corestrings.Builder*)
         local builder = state as corestrings.Builder*
-        local refused = corestrings.append(h, builder, intrinsics.load64(line, 0), intrinsics.load64(line, NAME_LENGTH))
+        local refused = corestrings.append(h, builder, native.load64(line, 0), native.load64(line, NAME_LENGTH))
             | corestrings.appendWord(h, builder, COLON, 1ULL)
-            | corestrings.appendInteger(h, builder, intrinsics.index(intrinsics.load64(line, LINE)))
+            | corestrings.appendInteger(h, builder, native.index(native.load64(line, LINE)))
             | corestrings.appendWord(h, builder, COLON_SPACE, 2ULL)
             | corestrings.appendString(h, builder, text)
         if refused ~= 0ULL then
@@ -91,7 +88,7 @@ local function located(ctx: voidptr, value: uint64, position: uint64): uint64
             return value
         end
         local made = strings.taken(ctx, corestrings.finish(h, builder))
-        claims.releaseAny(ctx, value)
+        nativeclaims.releaseAny(ctx, value)
 
         return values.TAG_OBJ | made
     end
@@ -99,7 +96,7 @@ end
 
 local function create(ctx: voidptr, place: uint64): uint64
     local made = objects.make(ctx, @unsafe nativestate.of(ctx).errors)
-    intrinsics.store64(intrinsics.pointer(made), PLACE, place)
+    native.store64(native.pointer(made), PLACE, place)
 
     return made
 end
@@ -127,7 +124,7 @@ export function of(ctx: voidptr, value: uint64, level: uint64, position: uint64)
         held = located(ctx, value, position)
     end
     local error_ = create(ctx, place)
-    intrinsics.store64(intrinsics.pointer(error_), VALUE, held)
+    native.store64(native.pointer(error_), VALUE, held)
 
     return error_
 end
@@ -200,7 +197,7 @@ end
 --- `subject` that was accessed and the `key`.
 export function access(ctx: voidptr, reason: uint64, subject: uint64, key: uint64): uint64
     @unsafe do
-        local h = intrinsics.pointer(claims.heapOf(ctx)) as heap.Heap*
+        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
         local state = corestrings.Builder(0ULL, 0ULL)
         local guard = corestrings.open(h, state as corestrings.Builder*)
         local builder = state as corestrings.Builder*
@@ -226,7 +223,7 @@ export function access(ctx: voidptr, reason: uint64, subject: uint64, key: uint6
         local text = strings.taken(ctx, corestrings.finish(h, builder))
 
         local error_ = create(ctx, UNPLACED)
-        intrinsics.store64(intrinsics.pointer(error_), VALUE, values.TAG_OBJ | text)
+        native.store64(native.pointer(error_), VALUE, values.TAG_OBJ | text)
 
         return error_
     end
@@ -234,13 +231,13 @@ end
 
 --- What `error_` was made of, with a claim, without ending the error's own.
 export function peek(ctx: voidptr, error_: uint64): uint64
-    local place = intrinsics.load64(intrinsics.pointer(error_), PLACE)
+    local place = native.load64(native.pointer(error_), PLACE)
     local code = place & CODE_MASK
     if code ~= 0ULL and code ~= UNPLACED then
         return located(ctx, values.TAG_OBJ | textOf(ctx, code), place >> CODE_BITS)
     end
-    local value = intrinsics.load64(intrinsics.pointer(error_), VALUE)
-    claims.claimAny(ctx, value)
+    local value = native.load64(native.pointer(error_), VALUE)
+    nativeclaims.claimAny(ctx, value)
 
     return value
 end
@@ -248,25 +245,25 @@ end
 --- What `error_` was made of, with a claim. Ends the claim on the error.
 export function value(ctx: voidptr, error_: uint64): uint64
     local held = peek(ctx, error_)
-    claims.release(ctx, error_)
+    nativeclaims.release(ctx, error_)
 
     return held
 end
 
 --- Where `error_` was raised, as a position in the source, or 0.
 export function positionOf(error_: uint64): uint64
-    return intrinsics.load64(intrinsics.pointer(error_), PLACE) >> CODE_BITS
+    return native.load64(native.pointer(error_), PLACE) >> CODE_BITS
 end
 
 --- Adds `second` to what `first` says, and gives `first`. Takes the claims of both.
 export function add(ctx: voidptr, first: uint64, second: uint64): uint64
     local last = first
-    local next = intrinsics.load64(intrinsics.pointer(last), NEXT)
+    local next = native.load64(native.pointer(last), NEXT)
     while next ~= 0ULL do
         last = next
-        next = intrinsics.load64(intrinsics.pointer(last), NEXT)
+        next = native.load64(native.pointer(last), NEXT)
     end
-    intrinsics.store64(intrinsics.pointer(last), NEXT, second)
+    native.store64(native.pointer(last), NEXT, second)
 
     return first
 end
@@ -274,11 +271,11 @@ end
 --- Whether the last function of the runtime that native code called raised, which it
 --- has not afterwards.
 export function raising(ctx: voidptr): boolean
-    local scope = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
-    if intrinsics.load64(scope, nativecodes.RAISED) == 0ULL then
+    local scope = native.loadPointer(ctx, context.SERVICE_SCOPE)
+    if native.load64(scope, nativecodes.RAISED) == 0ULL then
         return false
     end
-    intrinsics.store64(scope, nativecodes.RAISED, 0ULL)
+    native.store64(scope, nativecodes.RAISED, 0ULL)
 
     return true
 end
@@ -288,26 +285,26 @@ end
 export function ended(ctx: voidptr, status: uint64, failed: boolean, position: uint64): uint64
     @unsafe do
         if failed then
-            local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
-            local held = intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("raised"))
-            local level = intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("raisedLevel"))
+            local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+            local held = native.load64(services, native.fieldOffset<guestscope.Services>("raised"))
+            local level = native.load64(services, native.fieldOffset<guestscope.Services>("raisedLevel"))
             if held == 0ULL then
                 level = 1ULL
                 held = guesterrors.runtimeError(ctx)
             end
-            intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("raised"), 0ULL)
-            intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("libraryRaised"), 0ULL)
-            intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("fault"), 0ULL)
+            native.store64(services, native.fieldOffset<guestscope.Services>("raised"), 0ULL)
+            native.store64(services, native.fieldOffset<guestscope.Services>("libraryRaised"), 0ULL)
+            native.store64(services, native.fieldOffset<guestscope.Services>("fault"), 0ULL)
 
             return of(ctx, nativestate.taken(ctx, held), level, position)
         elseif status > nativestate.DROPPED then
-            local place = intrinsics.load64(intrinsics.pointer(status), PLACE)
+            local place = native.load64(native.pointer(status), PLACE)
             if place == UNPLACED then
-                local text = intrinsics.load64(intrinsics.pointer(status), VALUE)
-                intrinsics.store64(intrinsics.pointer(status), VALUE, located(ctx, text, position))
-                intrinsics.store64(intrinsics.pointer(status), PLACE, position << CODE_BITS)
+                local text = native.load64(native.pointer(status), VALUE)
+                native.store64(native.pointer(status), VALUE, located(ctx, text, position))
+                native.store64(native.pointer(status), PLACE, position << CODE_BITS)
             elseif place >> CODE_BITS == 0ULL then
-                intrinsics.store64(intrinsics.pointer(status), PLACE, position << CODE_BITS | place)
+                native.store64(native.pointer(status), PLACE, position << CODE_BITS | place)
             end
         end
 

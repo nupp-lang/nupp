@@ -1,11 +1,12 @@
 @!internal
-import nupp.runtime.filesystem
-import nupp.runtime.files
-import nupp.runtime.filetransfers
-import nupp.runtime.fileglob
-import nupp.runtime.filepaths
-import nupp.runtime.filecalls
-import nupp.runtime.filesystemerror
+
+const filesystem = require("nupp.runtime.filesystem")
+const transfers = require("nupp.runtime.filetransfers")
+const globs = require("nupp.runtime.fileglob")
+const paths = require("nupp.runtime.filepaths")
+const files = require("nupp.runtime.files")
+const calls = require("nupp.runtime.filecalls")
+const errors = require("nupp.runtime.filesystemerror")
 
 const INVALID = -22
 const WRITE_MASK = 146
@@ -15,29 +16,29 @@ export const info = filesystem.info
 export const readLink = filesystem.readlink
 export const createDirectory = filesystem.mkdir
 export const list = filesystem.list
-export const glob = fileglob.expand
-export const read = filetransfers.read
-export const write = filetransfers.write
-export const append = filetransfers.append
-export const writeAtomic = filetransfers.writeatomic
-export const copy = filetransfers.copy
-export const open = filetransfers.open
-export const fileRead = filetransfers.fileread
-export const fileWrite = filetransfers.filewrite
-export const fileSeek = filetransfers.fileseek
-export const filePosition = filetransfers.fileposition
-export const fileSize = filetransfers.filesize
-export const fileFlush = filetransfers.fileflush
-export const fileClose = filetransfers.fileclose
-export const checkpointFiles = filetransfers.checkpointFiles
-export const restoreFiles = filetransfers.restoreFiles
-export const carryWholeTable = filetransfers.carryWholeTable
-export const describeFile = filetransfers.describeFile
-export const reopenFile = filetransfers.reopenFile
+export const glob = globs.expand
+export const read = transfers.read
+export const write = transfers.write
+export const append = transfers.append
+export const writeAtomic = transfers.writeatomic
+export const copy = transfers.copy
+export const open = transfers.open
+export const fileRead = transfers.fileread
+export const fileWrite = transfers.filewrite
+export const fileSeek = transfers.fileseek
+export const filePosition = transfers.fileposition
+export const fileSize = transfers.filesize
+export const fileFlush = transfers.fileflush
+export const fileClose = transfers.fileclose
+export const checkpointFiles = transfers.checkpointFiles
+export const restoreFiles = transfers.restoreFiles
+export const carryWholeTable = transfers.carryWholeTable
+export const describeFile = transfers.describeFile
+export const reopenFile = transfers.reopenFile
 export const currentDirectory = filesystem.cwd
 export const canonicalize = filesystem.canonicalize
-export const userFolder = filepaths.user
-export const applicationBase = filepaths.application
+export const userFolder = paths.user
+export const applicationBase = paths.application
 export const executablePath = filesystem.executable
 
 export function createSymlink(target: string, link: string, directory: boolean): (boolean, string?)
@@ -56,24 +57,24 @@ end
 
 export function remove(path: string, recursive: boolean): (boolean, string?)
     if path:find("\0", 1, true) then
-        return false, filesystemerror.reason(INVALID)
+        return false, errors.reason(INVALID)
     end
     if recursive then
         local status = files.removetree(path)
         if status == files.TOODEEP then
             return false, "the directory tree is deeper than " .. tostring(files.DEPTH) .. " levels"
         end
-        return status == 0, status ~= 0 and filesystemerror.reason(-status) or nil
+        return status == 0, status ~= 0 and errors.reason(-status) or nil
     end
 
-    return filesystemerror.done(filecalls.remove(path))
+    return errors.done(calls.remove(path))
 end
 
 export function rename(from: string, to: string): (boolean, string?)
     if from:find("\0", 1, true) or to:find("\0", 1, true) then
-        return false, filesystemerror.reason(INVALID)
+        return false, errors.reason(INVALID)
     end
-    return filesystemerror.done(filecalls.rename(from, to))
+    return errors.done(calls.rename(from, to))
 end
 
 -- Core clients prepare their affine TemporaryPath before admission through

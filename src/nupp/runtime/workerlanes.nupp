@@ -16,18 +16,17 @@ program's entry module (`nupp.compiler.backend.arm64.guestentry`), which `serve`
 ]]
 
 -- A program that starts workers carries the entry its workers run.
-import nupp.workers.internal.valuecodec
-import nupp.workers.progress
-import nupp.suspension.cancellation
-import nupp.runtime.hostcalls
-import bytes.span
-import nupp.runtime.storage
-import nupp.internal.metatable
-import nupp.runtime.coderecipe
-import nupp.runtime.luaload
-
 @allow("unused-binding")
 const _DYNAMIC_REQUIRES = "@requires-dynamically nupp.runtime.workerentry"
+
+local valuecodec = require("nupp.workers.internal.valuecodec")
+local progress = require("nupp.workers.progress")
+local cancellation = require("nupp.suspension.cancellation")
+local hostcalls = require("nupp.runtime.hostcalls")
+local admittedCode = require("nupp.runtime.coderecipe")
+const span = require("bytes.span")
+const storage = require("nupp.runtime.storage")
+local metatable = require("nupp.internal.metatable")
 
 -- Messages cross as counted bytes, so they carry any byte, NUL included: a
 -- string goes as a span over its own bytes, and what comes back is copied
@@ -129,11 +128,11 @@ export function request(
     end
 
     local copied: string? = nil
-    if sourceOutline ~= nil and coderecipe.sources[moduleName] == nil then
+    if sourceOutline ~= nil and admittedCode.sources[moduleName] == nil then
         copied = snapshotProvider().copyWorkerOutline(sourceOutline)
     end
-    local recipe = (copied ~= nil or includeAdmittedCode ~= false and next(coderecipe.sources) ~= nil)
-        and coderecipe.capture()
+    local recipe = (copied ~= nil or includeAdmittedCode ~= false and next(admittedCode.sources) ~= nil)
+        and admittedCode.capture()
         or nil
     local encoded = valuecodec.encode(
         {values = values, count = REQUEST_HEAD + captured.count + arguments.count},
@@ -163,7 +162,7 @@ export function decodeRequest(
             and (copied == nil or type(copied) == "string"),
             "nupp: a source worker request is malformed"
         )
-        luaload.replayRecipe(recipe)
+        require("nupp.runtime.luaload").replayRecipe(recipe)
         if copied ~= nil then
             callable = snapshotProvider().restoreWorkerOutline(copied)
         end
@@ -338,8 +337,8 @@ end
 -- the module defined as it loaded, or one of its exports.
 local function resolved(moduleName: string, member: string): any
     local loaded: any
-    if coderecipe.sources[moduleName] ~= nil then
-        loaded = luaload.functions.require(moduleName)
+    if admittedCode.sources[moduleName] ~= nil then
+        loaded = require("nupp.runtime.luaload").functions.require(moduleName)
     else
         loaded = _G.require(moduleName)
     end

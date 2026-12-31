@@ -5,7 +5,8 @@ The render-side ABI for the pinned wgpu-native library. The compute provider
 opens the library and checks its version. The render calls take the handles
 and descriptor memory prepared by their caller.
 ]]
-import nupp.runtime.provider.wgpu
+
+local wgpu = require("nupp.runtime.provider.wgpu")
 
 cdef function wgpuDeviceCreateTexture(borrows device: voidptr, borrows descriptor: voidptr): voidptr?
 cdef function wgpuTextureCreateView(borrows texture: voidptr, borrows descriptor: voidptr?): voidptr?

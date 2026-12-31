@@ -1,6 +1,6 @@
-import nupp.runtime.core.arena
-import nupp.runtime.core.frames
-import nupp.runtime.vm.intrinsics
+const native = require("nupp.runtime.vm.intrinsics")
+const arena = require("nupp.runtime.core.arena")
+const frames = require("nupp.runtime.core.frames")
 
 -- Pointer-free, trusted checked-layout metadata in the retained data mapping,
 -- borrowed immutably. Offsets are relative; no serialized address is used.
@@ -44,8 +44,8 @@ end
 -- storage word was zero and beginRoot refused without reserving or writing.
 local function rollback(storage: voidptr): uint64
     local at: uint64 = 0ULL
-    while at < intrinsics.sizeOf<Storage>() do
-        intrinsics.store64(storage, intrinsics.index(at), 0ULL)
+    while at < native.sizeOf<Storage>() do
+        native.store64(storage, native.index(at), 0ULL)
         at = at + 8ULL
     end
 
@@ -63,11 +63,11 @@ export function start(
     helper: voidptr,
     helperBytes: uint64
 ): uint64
-    local source, output = intrinsics.address(data), intrinsics.address(storage)
-    local base, spill = intrinsics.address(pool), intrinsics.address(helper)
-    local bytes = intrinsics.sizeOf<Storage>()
+    local source, output = native.address(data), native.address(storage)
+    local base, spill = native.address(pool), native.address(helper)
+    local bytes = native.sizeOf<Storage>()
     if range(source, dataBytes, 8ULL) == 0ULL
-        or dataBytes < intrinsics.sizeOf<Descriptor>()
+        or dataBytes < native.sizeOf<Descriptor>()
         or range(output, bytes, 8ULL) == 0ULL
         or range(base, poolBytes, 16ULL) == 0ULL
         or range(spill, helperBytes, 16ULL) == 0ULL
@@ -83,16 +83,16 @@ export function start(
     then
         return 0ULL
     end
-    local body = intrinsics.load64(data, intrinsics.fieldOffset<Descriptor>("bodyOffset"))
-    local count = intrinsics.load64(data, intrinsics.fieldOffset<Descriptor>("instructionCount"))
-    local table = intrinsics.load64(data, intrinsics.fieldOffset<Descriptor>("tableOffset"))
-    local handlers = intrinsics.load64(data, intrinsics.fieldOffset<Descriptor>("handlerCount"))
-    local nv = intrinsics.load64(data, intrinsics.fieldOffset<Descriptor>("valueCount"))
-    local ni = intrinsics.load64(data, intrinsics.fieldOffset<Descriptor>("integerCount"))
-    local nf = intrinsics.load64(data, intrinsics.fieldOffset<Descriptor>("floatCount"))
-    local nx = intrinsics.load64(data, intrinsics.fieldOffset<Descriptor>("vectorCount"))
-    if intrinsics.load64(data, intrinsics.fieldOffset<Descriptor>("version")) ~= 1ULL
-        or intrinsics.load64(data, intrinsics.fieldOffset<Descriptor>("functionId")) > 0xffffffffULL
+    local body = native.load64(data, native.fieldOffset<Descriptor>("bodyOffset"))
+    local count = native.load64(data, native.fieldOffset<Descriptor>("instructionCount"))
+    local table = native.load64(data, native.fieldOffset<Descriptor>("tableOffset"))
+    local handlers = native.load64(data, native.fieldOffset<Descriptor>("handlerCount"))
+    local nv = native.load64(data, native.fieldOffset<Descriptor>("valueCount"))
+    local ni = native.load64(data, native.fieldOffset<Descriptor>("integerCount"))
+    local nf = native.load64(data, native.fieldOffset<Descriptor>("floatCount"))
+    local nx = native.load64(data, native.fieldOffset<Descriptor>("vectorCount"))
+    if native.load64(data, native.fieldOffset<Descriptor>("version")) ~= 1ULL
+        or native.load64(data, native.fieldOffset<Descriptor>("functionId")) > 0xffffffffULL
         or count == 0ULL
         or count > 1048576ULL
         or handlers == 0ULL
@@ -102,7 +102,7 @@ export function start(
         or ni > 256ULL
         or nf > 256ULL
         or nx > 256ULL
-        or body < intrinsics.sizeOf<Descriptor>()
+        or body < native.sizeOf<Descriptor>()
         or (body & 7ULL) ~= 0ULL
         or body > dataBytes
         or count * 16ULL > dataBytes - body
@@ -117,15 +117,15 @@ export function start(
     if needed > poolBytes then
         return 0ULL
     end
-    local state = intrinsics.offset(storage, intrinsics.fieldOffset<Storage>("state"))
-    local segment = intrinsics.offset(storage, intrinsics.fieldOffset<Storage>("segment"))
-    local control = intrinsics.offset(storage, intrinsics.fieldOffset<Storage>("root"))
-    local info = intrinsics.offset(storage, intrinsics.fieldOffset<Storage>("info"))
-    local plan = intrinsics.offset(storage, intrinsics.fieldOffset<Storage>("plan"))
+    local state = native.offset(storage, native.fieldOffset<Storage>("state"))
+    local segment = native.offset(storage, native.fieldOffset<Storage>("segment"))
+    local control = native.offset(storage, native.fieldOffset<Storage>("root"))
+    local info = native.offset(storage, native.fieldOffset<Storage>("info"))
+    local plan = native.offset(storage, native.fieldOffset<Storage>("plan"))
     -- Refuse reuse before any stores, including uninitialized nonzero metadata.
     local at: uint64 = 0ULL
     while at < bytes do
-        if intrinsics.load64(storage, intrinsics.index(at)) ~= 0ULL then
+        if native.load64(storage, native.index(at)) ~= 0ULL then
             return 0ULL
         end
         at = at + 8ULL
@@ -133,23 +133,23 @@ export function start(
     if arena.initialize(segment, base, poolBytes) == 0ULL then
         return 0ULL
     end
-    intrinsics.store64(state, intrinsics.fieldOffset<frames.State>("segment"), intrinsics.address(segment))
-    intrinsics.store64(state, intrinsics.fieldOffset<frames.State>("limit"), 1ULL)
-    intrinsics.store64(state, intrinsics.fieldOffset<frames.State>("helperBase"), spill)
-    intrinsics.store64(state, intrinsics.fieldOffset<frames.State>("helperBytes"), helperBytes)
-    intrinsics.store64(info, intrinsics.fieldOffset<frames.FunctionInfo>("version"), 1ULL)
-    intrinsics.store64(
+    native.store64(state, native.fieldOffset<frames.State>("segment"), native.address(segment))
+    native.store64(state, native.fieldOffset<frames.State>("limit"), 1ULL)
+    native.store64(state, native.fieldOffset<frames.State>("helperBase"), spill)
+    native.store64(state, native.fieldOffset<frames.State>("helperBytes"), helperBytes)
+    native.store64(info, native.fieldOffset<frames.FunctionInfo>("version"), 1ULL)
+    native.store64(
         info,
-        intrinsics.fieldOffset<frames.FunctionInfo>("id"),
-        intrinsics.load64(data, intrinsics.fieldOffset<Descriptor>("functionId"))
+        native.fieldOffset<frames.FunctionInfo>("id"),
+        native.load64(data, native.fieldOffset<Descriptor>("functionId"))
     )
-    intrinsics.store64(info, intrinsics.fieldOffset<frames.FunctionInfo>("bodyOwner"), source)
-    intrinsics.store64(info, intrinsics.fieldOffset<frames.FunctionInfo>("code"), source + body)
-    intrinsics.store64(info, intrinsics.fieldOffset<frames.FunctionInfo>("instructionCount"), count)
-    intrinsics.store64(info, intrinsics.fieldOffset<frames.FunctionInfo>("valueCount"), nv)
-    intrinsics.store64(info, intrinsics.fieldOffset<frames.FunctionInfo>("integerCount"), ni)
-    intrinsics.store64(info, intrinsics.fieldOffset<frames.FunctionInfo>("floatCount"), nf)
-    intrinsics.store64(info, intrinsics.fieldOffset<frames.FunctionInfo>("vectorCount"), nx)
+    native.store64(info, native.fieldOffset<frames.FunctionInfo>("bodyOwner"), source)
+    native.store64(info, native.fieldOffset<frames.FunctionInfo>("code"), source + body)
+    native.store64(info, native.fieldOffset<frames.FunctionInfo>("instructionCount"), count)
+    native.store64(info, native.fieldOffset<frames.FunctionInfo>("valueCount"), nv)
+    native.store64(info, native.fieldOffset<frames.FunctionInfo>("integerCount"), ni)
+    native.store64(info, native.fieldOffset<frames.FunctionInfo>("floatCount"), nf)
+    native.store64(info, native.fieldOffset<frames.FunctionInfo>("vectorCount"), nx)
     -- The first scalar, closed root has no managed code owner or root map. Its
     -- bodyOwner is retained mapping identity, never a fabricated tagged object.
     if frames.planFixed(info, plan) == 0ULL then
@@ -166,11 +166,11 @@ end
 -- Entry invokes this only after handler return, using the actual root identity.
 -- The retained completion value is never taken from the handler's raw return.
 export function complete(storage: voidptr, frame: voidptr, serial: uint64): uint64
-    local state = intrinsics.offset(storage, intrinsics.fieldOffset<Storage>("state"))
-    local control = intrinsics.offset(storage, intrinsics.fieldOffset<Storage>("root"))
+    local state = native.offset(storage, native.fieldOffset<Storage>("state"))
+    local control = native.offset(storage, native.fieldOffset<Storage>("root"))
     -- Serial belongs to the original begin and is retained by the entry outside
     -- the pool. Never replace it with the latest token at this reused address.
-    if intrinsics.load64(control, intrinsics.fieldOffset<frames.RootControl>("phase")) == frames.ROOT_COMPLETE then
+    if native.load64(control, native.fieldOffset<frames.RootControl>("phase")) == frames.ROOT_COMPLETE then
         return frames.retireRoot(state, control, frame, serial)
     end
     -- Abort success still means execution failure. Entry suppresses output.

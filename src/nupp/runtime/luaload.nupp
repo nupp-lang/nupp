@@ -11,21 +11,22 @@ without, as the compiler's own `loadstring("return " .. token)` reads a
 literal's value. A compiled chunk's globals are fields of the environment
 `load` was given, as Lua's _ENV, else of the running program's `_G`.
 ]]
-import nupp.runtime.hostcalls
-import nupp.runtime.chunkcode
-import nupp.runtime.libraryvalues
-import nupp.runtime.chunkfiles
-import nupp.runtime.files
-import nupp.runtime.corecallvalues
-import nupp.runtime.coderecipe
-import nupp.runtime.provider.coresimd
+
+const hostcalls = require("nupp.runtime.hostcalls")
+const chunkcode = require("nupp.runtime.chunkcode")
+const admittedCode = require("nupp.runtime.coderecipe")
+const libraryvalues = require("nupp.runtime.libraryvalues")
+const chunkfiles = require("nupp.runtime.chunkfiles")
+const files = require("nupp.runtime.files")
+const corecallvalues = require("nupp.runtime.corecallvalues")
+const scalarSimd = require("nupp.runtime.provider.coresimd")
 
 --- The environment a chunk the compiler wrote reads its globals from, as it
 --- starts: the table `load` was given, else the running program's `_G`; and
 --- the library functions as the program started, which the chunk calls the
 --- core for directly while its environment holds them.
 export function environment(): (any, any)
-    return coderecipe.given() or libraryvalues.functions._G, libraryvalues.originals
+    return admittedCode.given() or libraryvalues.functions._G, libraryvalues.originals
 end
 
 -- The compiler a text chunk compiles with, required by a name the program
@@ -241,14 +242,14 @@ end
 -- put back after it. No protected call is made: an error would then have left the
 -- program before anything saw it (`failurereport`).
 export function startInstalled(entry: integer, env: table?): any
-    coderecipe.give(env)
+    admittedCode.give(env)
 
     return chunkcode.start(entry)
 end
 
-coderecipe.starters.chunk = startInstalled
+admittedCode.starters.chunk = startInstalled
 
-local function startSource(name: string, source: coderecipe.Source): any
+local function startSource(name: string, source: admittedCode.Source): any
     if source.module then
         return startInstalled(source.entry, libraryvalues.functions._G)
     end
@@ -258,21 +259,21 @@ local function startSource(name: string, source: coderecipe.Source): any
 end
 
 export function startSourceModule(name: string, path: string, entry: integer, module: boolean): any
-    local source: coderecipe.Source = {path = path, entry = entry, module = module}
-    coderecipe.sources[name] = source
+    local source: admittedCode.Source = {path = path, entry = entry, module = module}
+    admittedCode.sources[name] = source
 
     return startSource(name, source)
 end
 
-export function replayRecipe(recipe: coderecipe.Recipe): nil
-    coderecipe.replay(recipe)
+export function replayRecipe(recipe: admittedCode.Recipe): nil
+    admittedCode.replay(recipe)
     local sources = recipe.sources
     if sources == nil then
         return
     end
     local preload: any = libraryvalues.functions.package.preload
     for name, source in pairs(sources) do
-        coderecipe.sources[name] = source
+        admittedCode.sources[name] = source
         preload[name] = function(): any
             return startSource(name, source)
         end
@@ -558,7 +559,7 @@ local function startUnit(entry: integer, builtins: {string}, imports: any): any
     return startInstalled(entry, globals)
 end
 
-coderecipe.starters.instance = startUnit
+admittedCode.starters.instance = startUnit
 
 --- Installs the chunk of a compiled unit (nupp.compiler.vm.unit) and returns what
 --- starts a fresh instance of it with a table of imports. The instance sees those,
@@ -734,7 +735,7 @@ local function sourcemodule(name: string): (any, string?)
         -- A module instance publishes its exports as it starts (early
         -- publication); one that raised is not loaded.
         libraryvalues.functions.package.loaded[name] = nil
-        coderecipe.sources[name] = nil
+        admittedCode.sources[name] = nil
         error(value, 0)
     end
 
@@ -787,7 +788,7 @@ local function requirevalue(name: string): (any, any)
         -- A program whose image does not carry the SIMD library still
         -- answers its scalar capability guard: there are no vectors here.
         -- One that carries it but cannot start it says why.
-        return libraryvalues.settle(name, coresimd), nil
+        return libraryvalues.settle(name, scalarSimd), nil
     end
     local ambient: any = libraryvalues.functions.package
     local filename = type(value) == "string"

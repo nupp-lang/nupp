@@ -1,14 +1,15 @@
 @!internal
-import nupp.gpu.api
-import nupp.gpu.types
-import nupp.gpu.operations
-import nupp.gpu.limits
-import nupp.runtime.storage
-import nupp.array
-import nupp.runtime.restorepolicies
-import nupp.runtime.provider.gpudevice
-import bytes.span.{Span, WriteSpan}
-import nupp.array.{Scalar}
+
+local api = require("nupp.gpu.api")
+local types = require("nupp.gpu.types")
+local operations = require("nupp.gpu.operations")
+local limits = require("nupp.gpu.limits")
+local device = require("nupp.runtime.provider.gpudevice")
+local storage = require("nupp.runtime.storage")
+local array = require("nupp.array")
+local restorepolicies = require("nupp.runtime.restorepolicies")
+local {type Span, type WriteSpan} = require("bytes.span")
+local {type Scalar} = require("nupp.array")
 
 local function check(value: any, problem: string?): any
     if problem ~= nil then
@@ -17,10 +18,10 @@ local function check(value: any, problem: string?): any
     return value
 end
 
-local releaseBuffer = gpudevice.releasebuffer as @nosuspend function(any, any): (any, string?)
-local releaseKernel = gpudevice.releasekernel as @nosuspend function(any, any): (any, string?)
-local releaseBindings = gpudevice.releasebindings as @nosuspend function(any, any): (any, string?)
-local releaseContext = gpudevice.close as @nosuspend function(any): (any, string?)
+local releaseBuffer = device.releasebuffer as @nosuspend function(any, any): (any, string?)
+local releaseKernel = device.releasekernel as @nosuspend function(any, any): (any, string?)
+local releaseBindings = device.releasebindings as @nosuspend function(any, any): (any, string?)
+local releaseContext = device.close as @nosuspend function(any): (any, string?)
 
 local type ContextState = {@readonly _handle: any}
 
@@ -107,7 +108,7 @@ local function allocate<T>(
         _capacity = count,
         _state = types.Allocation(
             context = context,
-            handle = check(gpudevice.createbuffer(live(context), count * width)),
+            handle = check(device.createbuffer(live(context), count * width)),
             bytes = count * width,
             released = false,
             choice = nil
@@ -120,7 +121,7 @@ local function allocate<T>(
 end
 
 function Context.driver(borrows self: Context): string
-    return gpudevice.description(live(self))
+    return device.description(live(self))
 end
 
 function Context.buffer<T>(
@@ -154,17 +155,17 @@ function Context.upload<T>(borrows self: Context, borrows bufferValue: api.Buffe
     if count ~= buffer.count then
         error("nupp: GPU upload span length does not match its buffer", 2)
     end
-    check(gpudevice.upload(live(self), buffer._state.handle, offset, data, bytes))
+    check(device.upload(live(self), buffer._state.handle, offset, data, bytes))
 end
 
 function Context.enqueuedownload<T>(borrows self: Context, borrows value: api.Buffer<T>): nil
     local buffer = own.borrow(value as types.Buffer<T>)
     local offset, bytes = denseRange(self, buffer)
-    check(gpudevice.queuedownload(live(self), buffer._state.handle, offset, bytes))
+    check(device.queuedownload(live(self), buffer._state.handle, offset, bytes))
 end
 
 function Context.synchronize(borrows self: Context): nil
-    check(gpudevice.synchronize(live(self)))
+    check(device.synchronize(live(self)))
 end
 
 function Context.readdownloaded<T>(
@@ -178,7 +179,7 @@ function Context.readdownloaded<T>(
     if count ~= buffer.count then
         error("nupp: GPU download span length does not match its buffer", 2)
     end
-    check(gpudevice.readdownload(live(self), buffer._state.handle, offset, bytes, data))
+    check(device.readdownload(live(self), buffer._state.handle, offset, bytes, data))
 end
 
 function Context.download<T>(
@@ -203,7 +204,7 @@ local function compile(
     local layout = {threads, 1, 1}
     if artifacts.wgsl ~= nil then
         return check(
-            gpudevice.creategenerated(
+            device.creategenerated(
                 handle,
                 artifacts.wgsl as string,
                 artifacts.entrypoint,
@@ -216,7 +217,7 @@ local function compile(
     end
 
     return check(
-        gpudevice.createkernel(
+        device.createkernel(
             handle,
             assert(artifacts.spirv),
             artifacts.entrypoint,
@@ -264,7 +265,7 @@ function Context.bindkernel(
     return Binding(
         count = count,
         _context = self,
-        _handle = check(gpudevice.createbindings(live(self), kernel._handle)),
+        _handle = check(device.createbindings(live(self), kernel._handle)),
         _kernel = kernel as any as types.KernelView,
         _slots = {}
     )
@@ -282,7 +283,7 @@ local function bindSlot(
     state: types.Allocation
 ): nil
     local slot = position - 1 - (writable and readonlyBuffers or 0)
-    check(gpudevice.setbuffer(context, handle, writable, slot, state.handle, 0, state.bytes))
+    check(device.setbuffer(context, handle, writable, slot, state.handle, 0, state.bytes))
 end
 
 local function attach<T>(
@@ -362,10 +363,10 @@ end
 
 function Binding.dispatchpacked(borrows self: Binding, uniforms: any, uniformBytes: integer): nil
     local context, work = workItems(self)
-    check(gpudevice.dispatch(context, self._handle, work, uniforms, uniformBytes))
+    check(device.dispatch(context, self._handle, work, uniforms, uniformBytes))
 end
 
-local dispatchWords = gpudevice.dispatch as function(
+local dispatchWords = device.dispatch as function(
     context: any,
     bindings: any,
     work: {integer},
@@ -397,11 +398,11 @@ function Binding.dispatchwords(borrows self: Binding, scalars: {uint32}): nil
 end
 
 export function available(): boolean
-    local handle = gpudevice.open()
+    local handle = device.open()
     if handle == nil then
         return false
     end
-    gpudevice.close(handle)
+    device.close(handle)
 
     return true
 end
@@ -415,7 +416,7 @@ local function contextOver(handle: any): Context
 end
 
 export function open(): api.KernelContext
-    return contextOver(check(gpudevice.open()))
+    return contextOver(check(device.open()))
 end
 
 --- What a snapshot saves of a context: a restore opens a device again.
@@ -428,7 +429,7 @@ export const contextRestore = restorepolicies.policy<Context, DeviceOrigin>({
         return DeviceOrigin(closed = value._handle == nil)
     end,
     prepare = function(origin: DeviceOrigin, _: restorepolicies.Context): Context
-        return contextOver(not origin.closed and check(gpudevice.open()) or nil)
+        return contextOver(not origin.closed and check(device.open()) or nil)
     end,
     -- Releases what the restore made on the device with it.
     discard = function(value: Context): nil
@@ -456,9 +457,9 @@ end
 export const allocationRestore = restorepolicies.policy<types.Allocation, AllocationOrigin>({
     capture = function(value: types.Allocation): AllocationOrigin
         local handle = value.context._handle
-        local saved: gpudevice.SavedBuffer = {}
+        local saved: device.SavedBuffer = {}
         if handle ~= nil and not value.released then
-            saved = check(gpudevice.savebuffer(handle, value.handle, value.choice == nil))
+            saved = check(device.savebuffer(handle, value.handle, value.choice == nil))
         end
 
         return AllocationOrigin(
@@ -475,7 +476,7 @@ export const allocationRestore = restorepolicies.policy<types.Allocation, Alloca
         local handle: any = nil
         if context ~= nil and not origin.released then
             handle = check(
-                gpudevice.restorebuffer(context, origin.bytes, {
+                device.restorebuffer(context, origin.bytes, {
                     contents = origin.contents,
                     download = origin.download,
                     offset = origin.offset
@@ -570,7 +571,7 @@ export const bindingRestore = restorepolicies.policy<Binding, BindingOrigin>({
         local context, kernel = origin.context._handle, origin.kernel
         local handle: any = nil
         if context ~= nil and not origin.closed and not kernel._released then
-            handle = check(gpudevice.createbindings(context, kernel._handle))
+            handle = check(device.createbindings(context, kernel._handle))
             for position, attached in pairs(origin.slots) do
                 if not attached.state.released then
                     bindSlot(context, handle, kernel._readonlyBuffers, position, attached.writable, attached.state)

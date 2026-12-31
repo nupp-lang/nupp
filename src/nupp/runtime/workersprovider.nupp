@@ -1,5 +1,6 @@
 @!internal
-import nupp.workers.contracts
-import nupp.runtime.bindings.workers
 
-export const provider: contracts.Provider? = workers.provider
+local contracts = require("nupp.workers.contracts")
+local implementation = require("nupp.runtime.bindings.workers")
+
+export const provider: contracts.Provider? = implementation.provider

@@ -1,15 +1,15 @@
-import nupp.runtime.vm.os
-import nupp.runtime.core.hostpages
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.pagemappings
-import nupp.runtime.core.resourcejournal
-import nupp.runtime.core.hostfiles
-import nupp.runtime.core.hostclock
-import nupp.runtime.core.hostprocess
-import nupp.runtime.core.hostentropy
-import nupp.runtime.core.hostarguments
-import nupp.runtime.core.hostpoll
-import nupp.runtime.core.hostuv
+const native = require("nupp.runtime.vm.intrinsics")
+const pages = require("nupp.runtime.core.pagemappings")
+const os = require("nupp.runtime.vm.os")
+const journal = require("nupp.runtime.core.resourcejournal")
+const files = require("nupp.runtime.core.hostfiles")
+const clock = require("nupp.runtime.core.hostclock")
+const process = require("nupp.runtime.core.hostprocess")
+const hostpages = require("nupp.runtime.core.hostpages")
+const entropy = require("nupp.runtime.core.hostentropy")
+const arguments = require("nupp.runtime.core.hostarguments")
+const poll = require("nupp.runtime.core.hostpoll")
+const uv = require("nupp.runtime.core.hostuv")
 
 cdef function nupp_http_scope_attach(scope: voidptr): int32
 cdef function nupp_http_scope_detach(scope: voidptr): int32
@@ -34,7 +34,7 @@ end
 
 -- C retains the entry's mapped scope as reactor context until detach.
 export function attachHttp(scope: voidptr): int64
-    if intrinsics.load64(scope, intrinsics.fieldOffset<ServiceScope>("resourcephase")) == resourcejournal.CLOSED then
+    if native.load64(scope, native.fieldOffset<ServiceScope>("resourcephase")) == journal.CLOSED then
         return 0 - INVALID
     end
 
@@ -44,8 +44,8 @@ end
 -- All spans are borrowed mapped capabilities from the retained entry. This
 -- initialization does not infer safe memory from an integer address.
 export function initialize(scope: voidptr, scopeBytes: uint64, ledger: voidptr, ledgerBytes: uint64): uint64
-    local base, owner = intrinsics.address(scope), intrinsics.address(ledger)
-    local size, ledgerSize = intrinsics.sizeOf<ServiceScope>(), intrinsics.sizeOf<pagemappings.Scope>()
+    local base, owner = native.address(scope), native.address(ledger)
+    local size, ledgerSize = native.sizeOf<ServiceScope>(), native.sizeOf<pages.Scope>()
     local maximum: uint64 = 0xffffffffffffffffULL
     if base == 0ULL
         or owner == 0ULL
@@ -61,92 +61,89 @@ export function initialize(scope: voidptr, scopeBytes: uint64, ledger: voidptr, 
     if base < owner + ledgerSize and owner < base + size then
         return 0ULL
     end
-    if intrinsics.load64(ledger, intrinsics.fieldOffset<pagemappings.Scope>("phase")) ~= 1ULL
-        or intrinsics.load64(ledger, intrinsics.fieldOffset<pagemappings.Scope>("issued")) ~= 0ULL
-        or intrinsics.load64(ledger, intrinsics.fieldOffset<pagemappings.Scope>("live")) ~= 0ULL
-        or intrinsics.load64(ledger, intrinsics.fieldOffset<pagemappings.Scope>("cleanupFailed")) ~= 0ULL
+    if native.load64(ledger, native.fieldOffset<pages.Scope>("phase")) ~= 1ULL
+        or native.load64(ledger, native.fieldOffset<pages.Scope>("issued")) ~= 0ULL
+        or native.load64(ledger, native.fieldOffset<pages.Scope>("live")) ~= 0ULL
+        or native.load64(ledger, native.fieldOffset<pages.Scope>("cleanupFailed")) ~= 0ULL
     then
         return 0ULL
     end
-    local records = intrinsics.load64(ledger, intrinsics.fieldOffset<pagemappings.Scope>("records"))
-    local capacity = intrinsics.load64(ledger, intrinsics.fieldOffset<pagemappings.Scope>("capacity"))
-    if records == 0ULL or capacity == 0ULL or capacity > pagemappings.MAX_RECORDS then
+    local records = native.load64(ledger, native.fieldOffset<pages.Scope>("records"))
+    local capacity = native.load64(ledger, native.fieldOffset<pages.Scope>("capacity"))
+    if records == 0ULL or capacity == 0ULL or capacity > pages.MAX_RECORDS then
         return 0ULL
     end
-    local recordBytes = capacity * intrinsics.sizeOf<pagemappings.Mapping>()
+    local recordBytes = capacity * native.sizeOf<pages.Mapping>()
     if recordBytes > maximum - records or base < records + recordBytes and records < base + size then
         return 0ULL
     end
     local offset: uint64 = 0ULL
     while offset < size do
-        if intrinsics.load64(scope, intrinsics.index(offset)) ~= 0ULL then
+        if native.load64(scope, native.index(offset)) ~= 0ULL then
             return 0ULL
         end
         offset = offset + 8ULL
     end
-    intrinsics.store64(scope, intrinsics.fieldOffset<ServiceScope>("pages"), owner)
+    native.store64(scope, native.fieldOffset<ServiceScope>("pages"), owner)
 
     return 1ULL
 end
 
 export function okay(scope: voidptr): boolean
-    return intrinsics.load64(scope, intrinsics.fieldOffset<ServiceScope>("error")) == 0ULL
+    return native.load64(scope, native.fieldOffset<ServiceScope>("error")) == 0ULL
 end
 
 -- No allocation and no replacement of the original failure. Literal messages
 -- live in the retained source catalog indexed by owner/site, outside the heap.
 export function fail(scope: voidptr, code: uint64, owner: uint64, site: uint64): nil
     if code ~= 0ULL and okay(scope) then
-        intrinsics.store64(scope, intrinsics.fieldOffset<ServiceScope>("errorOwner"), owner)
-        intrinsics.store64(scope, intrinsics.fieldOffset<ServiceScope>("errorSite"), site)
-        intrinsics.store64(scope, intrinsics.fieldOffset<ServiceScope>("error"), code)
+        native.store64(scope, native.fieldOffset<ServiceScope>("errorOwner"), owner)
+        native.store64(scope, native.fieldOffset<ServiceScope>("errorSite"), site)
+        native.store64(scope, native.fieldOffset<ServiceScope>("error"), code)
     end
 end
 
 -- Reserve all metadata before an OS acquisition. Once acquired, publication
 -- into this record cannot allocate, charge work, suspend or call guest code.
 local function reserve(scope: voidptr): uint64
-    if intrinsics.load64(scope, intrinsics.fieldOffset<ServiceScope>("resourcephase")) == resourcejournal.CLOSED then
+    if native.load64(scope, native.fieldOffset<ServiceScope>("resourcephase")) == journal.CLOSED then
         return 0ULL
     end
-    local base = intrinsics.load64(scope, intrinsics.fieldOffset<ServiceScope>("resources"))
+    local base = native.load64(scope, native.fieldOffset<ServiceScope>("resources"))
     if base == 0ULL then
-        local size = resourcejournal.CAPACITY * intrinsics.sizeOf<resourcejournal.Record>()
-        local mapped = pagemappings.map(
-            intrinsics.loadPointer(scope, intrinsics.fieldOffset<ServiceScope>("pages")),
-            size
-        )
+        local size = journal.CAPACITY * native.sizeOf<journal.Record>()
+        local mapped = pages.map(native.loadPointer(scope, native.fieldOffset<ServiceScope>("pages")), size)
         if mapped == nil then
             return 0ULL
         end
-        base = intrinsics.address(mapped)
-        intrinsics.store64(scope, intrinsics.fieldOffset<ServiceScope>("resources"), base)
+        base = native.address(mapped)
+        native.store64(scope, native.fieldOffset<ServiceScope>("resources"), base)
     end
 
-    return resourcejournal.reserve(intrinsics.pointer(base))
+    return journal.reserve(native.pointer(base))
 end
 
 local function find(scope: voidptr, kind: uint64, value: uint64): uint64
-    local base = intrinsics.load64(scope, intrinsics.fieldOffset<ServiceScope>("resources"))
+    local base = native.load64(scope, native.fieldOffset<ServiceScope>("resources"))
     if base == 0ULL then
         return 0ULL
     end
 
-    return resourcejournal.find(intrinsics.pointer(base), kind, value)
+    return journal.find(native.pointer(base), kind, value)
 end
 
 local function consume(scope: voidptr, kind: uint64, value: uint64): nil
     local record = find(scope, kind, value)
     if record ~= 0ULL then
-        resourcejournal.put(intrinsics.pointer(record), resourcejournal.EMPTY, 0ULL, 0ULL)
+        journal.put(native.pointer(record), journal.EMPTY, 0ULL, 0ULL)
     end
 end
 
 local function acquired(record: uint64, kind: uint64, result: int64, operation: uint64): int64
     if result < 0 then
-        resourcejournal.put(intrinsics.pointer(record), resourcejournal.EMPTY, 0ULL, 0ULL)
+        journal.put(native.pointer(record), journal.EMPTY, 0ULL, 0ULL)
     else
-        resourcejournal.put(intrinsics.pointer(record), kind, intrinsics.word(result), operation)
+        journal.put(native.pointer(record), kind, native.word(result), operation)
     end
 
     return result
@@ -155,47 +152,47 @@ end
 -- No guest cleanup can run after work/cancellation refusal. The fallback
 -- settles native work first, then closes the descriptors it opened.
 local function drain(scope: voidptr): boolean
-    intrinsics.store64(scope, intrinsics.fieldOffset<ServiceScope>("resourcephase"), resourcejournal.CLOSED)
-    local base = intrinsics.load64(scope, intrinsics.fieldOffset<ServiceScope>("resources"))
+    native.store64(scope, native.fieldOffset<ServiceScope>("resourcephase"), journal.CLOSED)
+    local base = native.load64(scope, native.fieldOffset<ServiceScope>("resources"))
     if base == 0ULL then
         return true
     end
     local index: uint64 = 0ULL
-    while index < resourcejournal.CAPACITY do
-        local record = resourcejournal.entry(intrinsics.pointer(base), index)
-        local kind = resourcejournal.kind(record)
-        if kind == resourcejournal.JOB or kind == resourcejournal.TAKEN then
-            local ticket = resourcejournal.value(record)
-            local operation = resourcejournal.operation(record)
+    while index < journal.CAPACITY do
+        local record = journal.entry(native.pointer(base), index)
+        local kind = journal.kind(record)
+        if kind == journal.JOB or kind == journal.TAKEN then
+            local ticket = journal.value(record)
+            local operation = journal.operation(record)
             local canceled = os.poolCancel(ticket)
             if canceled ~= 1 then
                 local result = os.poolsettle(ticket)
-                if operation == resourcejournal.JOB_OPEN and result >= 0 then
-                    resourcejournal.closeDescriptor(intrinsics.word(result))
+                if operation == journal.JOB_OPEN and result >= 0 then
+                    journal.closeDescriptor(native.word(result))
                 end
             end
-            resourcejournal.put(record, resourcejournal.EMPTY, 0ULL, 0ULL)
+            journal.put(record, journal.EMPTY, 0ULL, 0ULL)
         end
         index = index + 1ULL
     end
     index = 0ULL
-    while index < resourcejournal.CAPACITY do
-        local record = resourcejournal.entry(intrinsics.pointer(base), index)
-        if resourcejournal.kind(record) == resourcejournal.POLLER then
-            if hostpoll.closePoller(resourcejournal.value(record)) ~= 0 then
+    while index < journal.CAPACITY do
+        local record = journal.entry(native.pointer(base), index)
+        if journal.kind(record) == journal.POLLER then
+            if poll.closePoller(journal.value(record)) ~= 0 then
                 return false
             end
-            resourcejournal.put(record, resourcejournal.EMPTY, 0ULL, 0ULL)
+            journal.put(record, journal.EMPTY, 0ULL, 0ULL)
         end
         index = index + 1ULL
     end
     index = 0ULL
-    while index < resourcejournal.CAPACITY do
-        local record = resourcejournal.entry(intrinsics.pointer(base), index)
-        if resourcejournal.kind(record) == resourcejournal.FILE then
-            local fd = resourcejournal.value(record)
-            resourcejournal.put(record, resourcejournal.EMPTY, 0ULL, 0ULL)
-            resourcejournal.closeDescriptor(fd)
+    while index < journal.CAPACITY do
+        local record = journal.entry(native.pointer(base), index)
+        if journal.kind(record) == journal.FILE then
+            local fd = journal.value(record)
+            journal.put(record, journal.EMPTY, 0ULL, 0ULL)
+            journal.closeDescriptor(fd)
         end
         index = index + 1ULL
     end
@@ -207,20 +204,16 @@ end
 -- within the private service unit. The ledger itself binds the three raw C
 -- imports. Source map failure remains nullable and does not itself raise.
 export function mapPages(scope: voidptr, bytes: uint64): voidptr?
-    return pagemappings.map(intrinsics.loadPointer(scope, intrinsics.fieldOffset<ServiceScope>("pages")), bytes)
+    return pages.map(native.loadPointer(scope, native.fieldOffset<ServiceScope>("pages")), bytes)
 end
 
 export function unmapPages(scope: voidptr, base: voidptr, bytes: uint64): nil
     -- A caller may still reach lexical arena.close after an inner root-close
     -- refusal. Retention blocks that path as well as the final ledger drain.
-    if intrinsics.load64(scope, intrinsics.fieldOffset<ServiceScope>("retainBacking")) ~= 0ULL then
+    if native.load64(scope, native.fieldOffset<ServiceScope>("retainBacking")) ~= 0ULL then
         return
     end
-    local status = pagemappings.unmap(
-        intrinsics.loadPointer(scope, intrinsics.fieldOffset<ServiceScope>("pages")),
-        base,
-        bytes
-    )
+    local status = pages.unmap(native.loadPointer(scope, native.fieldOffset<ServiceScope>("pages")), base, bytes)
     if status ~= 1ULL then
         fail(scope, 2ULL, 0ULL, 0ULL)
     end
@@ -263,32 +256,32 @@ end
 
 export function writeOutput(scope: voidptr, base: voidptr, bytes: uint64): int64
     local _ = scope
-    return hostfiles.writeOutput(base, bytes)
+    return files.writeOutput(base, bytes)
 end
 
 export function readInput(scope: voidptr, base: voidptr, bytes: uint64): int64
     local _ = scope
-    return hostfiles.readInput(base, bytes)
+    return files.readInput(base, bytes)
 end
 
 export function securefill(scope: voidptr, base: voidptr, bytes: uint64): int64
     local _ = scope
-    return hostentropy.securefill(base, bytes)
+    return entropy.securefill(base, bytes)
 end
 
 export function systemquery(scope: voidptr, field: uint64, base: voidptr, room: uint64): int64
     local _ = scope
-    return hostprocess.systemquery(field, base, room)
+    return process.systemquery(field, base, room)
 end
 
 export function monotonicNanos(scope: voidptr): uint64
     local _ = scope
-    return hostclock.monotonicNanos()
+    return clock.monotonicNanos()
 end
 
 export function argument(scope: voidptr, index: uint64, out: voidptr, room: uint64): int64
     local _ = scope
-    return hostarguments.argument(index, out, room)
+    return arguments.argument(index, out, room)
 end
 
 export function poolStart(scope: voidptr, threads: uint64): int64
@@ -303,20 +296,20 @@ export function pollOpen(scope: voidptr): int64
         return 0 - RESOURCE_REFUSAL
     end
 
-    return acquired(record, resourcejournal.POLLER, hostpoll.open(), 0ULL)
+    return acquired(record, journal.POLLER, poll.open(), 0ULL)
 end
 
 export function ownsPoller(scope: voidptr, token: uint64): boolean
-    return find(scope, resourcejournal.POLLER, token) ~= 0ULL
+    return find(scope, journal.POLLER, token) ~= 0ULL
 end
 
 export function pollClose(scope: voidptr, token: uint64): int64
     if not ownsPoller(scope, token) then
         return 0 - INVALID
     end
-    local status = hostpoll.closePoller(token)
+    local status = poll.closePoller(token)
     if status == 0 then
-        consume(scope, resourcejournal.POLLER, token)
+        consume(scope, journal.POLLER, token)
     end
 
     return status
@@ -324,9 +317,9 @@ end
 
 -- close spends the descriptor even on failure; retire its journal owner too.
 export function fileClose(scope: voidptr, descriptor: uint64): int64
-    hostuv.preserveFile(descriptor)
-    local status = hostfiles.closeFile(descriptor)
-    consume(scope, resourcejournal.FILE, descriptor)
+    uv.preserveFile(descriptor)
+    local status = files.closeFile(descriptor)
+    consume(scope, journal.FILE, descriptor)
 
     return status
 end
@@ -337,16 +330,16 @@ export function poolSubmit(scope: voidptr, kind: uint64, word: uint64, base: voi
         return (0 - RESOURCE_REFUSAL)
     end
 
-    return acquired(record, resourcejournal.JOB, os.poolSubmit(kind, word, base, bytes), kind)
+    return acquired(record, journal.JOB, os.poolSubmit(kind, word, base, bytes), kind)
 end
 
 export function poolTake(scope: voidptr): int64
     local ticket = os.poolTake()
     if ticket > 0 then
-        local record = find(scope, resourcejournal.JOB, intrinsics.word(ticket))
+        local record = find(scope, journal.JOB, native.word(ticket))
         if record ~= 0ULL then
-            local item = intrinsics.pointer(record)
-            resourcejournal.put(item, resourcejournal.TAKEN, intrinsics.word(ticket), resourcejournal.operation(item))
+            local item = native.pointer(record)
+            journal.put(item, journal.TAKEN, native.word(ticket), journal.operation(item))
         end
     end
 
@@ -354,17 +347,17 @@ export function poolTake(scope: voidptr): int64
 end
 
 export function poolFinish(scope: voidptr, ticket: uint64, out: voidptr, room: uint64): int64
-    local record = find(scope, resourcejournal.TAKEN, ticket)
+    local record = find(scope, journal.TAKEN, ticket)
     if record == 0ULL then
         return (0 - INVALID)
     end
-    local item = intrinsics.pointer(record)
-    local operation = resourcejournal.operation(item)
+    local item = native.pointer(record)
+    local operation = journal.operation(item)
     local result = os.poolFinish(ticket, out, room)
-    if operation == resourcejournal.JOB_OPEN then
-        return acquired(record, resourcejournal.FILE, result, 0ULL)
+    if operation == journal.JOB_OPEN then
+        return acquired(record, journal.FILE, result, 0ULL)
     end
-    resourcejournal.put(item, resourcejournal.EMPTY, 0ULL, 0ULL)
+    journal.put(item, journal.EMPTY, 0ULL, 0ULL)
 
     return result
 end
@@ -372,7 +365,7 @@ end
 export function poolCancel(scope: voidptr, ticket: uint64): int64
     local result = os.poolCancel(ticket)
     if result == 1 then
-        consume(scope, resourcejournal.JOB, ticket)
+        consume(scope, journal.JOB, ticket)
     end
 
     return result
@@ -381,7 +374,7 @@ end
 -- Root-registration close failure retains all backing. Entry must preserve
 -- this scope and ledger, never reset them or drain mappings under live roots.
 export function retain(scope: voidptr): nil
-    intrinsics.store64(scope, intrinsics.fieldOffset<ServiceScope>("retainBacking"), 1ULL)
+    native.store64(scope, native.fieldOffset<ServiceScope>("retainBacking"), 1ULL)
     fail(scope, 3ULL, 0ULL, 0ULL)
     @unsafe do
         nupp_core_retain_guest_backing()
@@ -389,7 +382,7 @@ export function retain(scope: voidptr): nil
 end
 
 export function beforeBackingClose(scope: voidptr): boolean
-    if intrinsics.load64(scope, intrinsics.fieldOffset<ServiceScope>("retainBacking")) ~= 0ULL then
+    if native.load64(scope, native.fieldOffset<ServiceScope>("retainBacking")) ~= 0ULL then
         return false
     end
     if @unsafe nupp_http_scope_detach(scope) ~= 0 then
@@ -411,14 +404,14 @@ export function close(scope: voidptr): uint64
         retain(scope)
         return 0ULL
     end
-    local status = pagemappings.close(intrinsics.loadPointer(scope, intrinsics.fieldOffset<ServiceScope>("pages")))
+    local status = pages.close(native.loadPointer(scope, native.fieldOffset<ServiceScope>("pages")))
     if status ~= 1ULL then
         fail(scope, 2ULL, 0ULL, 0ULL)
         retain(scope)
         return 0ULL
     end
 
-    intrinsics.store64(scope, intrinsics.fieldOffset<ServiceScope>("resources"), 0ULL)
+    native.store64(scope, native.fieldOffset<ServiceScope>("resources"), 0ULL)
 
     return 1ULL
 end

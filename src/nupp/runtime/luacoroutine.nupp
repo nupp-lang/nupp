@@ -1,12 +1,13 @@
 @!internal
-import nupp.suspension
-import nupp.suspension.cancellation
-import nupp.runtime.scheduler
-import nupp.runtime.coroutineconstructors
-import nupp.runtime.libraryvalues
 
-export const create = coroutineconstructors.create
-export const wrap = coroutineconstructors.wrap
+local constructors = require("nupp.runtime.coroutineconstructors")
+local suspension = require("nupp.suspension")
+local cancellation = require("nupp.suspension.cancellation")
+local libraries = require("nupp.runtime.libraryvalues")
+local scheduler = require("nupp.runtime.scheduler")
+
+export const create = constructors.create
+export const wrap = constructors.wrap
 export const Context = suspension.Context
 export const Source = suspension.Source
 export const source = suspension.source
@@ -22,7 +23,7 @@ end
 export const functions: {[string]: any} = {["coroutine.create"] = create, ["coroutine.wrap"] = wrap,}
 
 export const value: table = do
-    local original = libraryvalues.functions.coroutine
+    local original = libraries.functions.coroutine
     original.create = create
     original.wrap = wrap
     original.Context = Context
@@ -37,6 +38,6 @@ export const value: table = do
         original[name:sub(#"coroutine." + 1)] = member
     end
     scheduler.installCoroutineMetatable(original)
-    libraryvalues.publish("coroutine", original)
+    libraries.publish("coroutine", original)
     yield original
 end

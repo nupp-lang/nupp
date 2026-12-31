@@ -1,6 +1,7 @@
 @!internal
-import nupp.mem.span
-import nupp.compression.contracts
+
+const contract = require("nupp.compression.contracts")
+const span = require("nupp.mem.span")
 
 -- On the supported 64-bit targets size_t and each pointer occupy one word.
 -- The stream owns its history. These two descriptors borrow only for a step.
@@ -68,7 +69,7 @@ local function step(
         source.size, target.size = count as uint64, room as uint64
     end
     local status: uint64 = 0ULL
-    local progress: integer = contracts.needoutput
+    local progress: integer = contract.needoutput
     while target.pos < target.size do
         local before, prior = source.pos, target.pos
         if encoding then
@@ -80,14 +81,14 @@ local function step(
             return nil, nil, nil, "zstd: " .. tostring(ZSTD_getErrorName(status))
         end
         if status == 0ULL and (not encoding or mode == END_FRAME) then
-            progress = contracts.finished
+            progress = contract.finished
             break
         end
         if source.pos == source.size
             and (mode == CONTINUE or status == 0ULL)
             and (encoding or target.pos < target.size)
         then
-            progress = contracts.needinput
+            progress = contract.needinput
             break
         end
         if source.pos == before and target.pos == prior then
@@ -99,7 +100,7 @@ local function step(
     end
 end
 
-local record Encoder is contracts.Encoder
+local record Encoder is contract.Encoder
     @private handle: voidptr?
     function close(takes self): nil
         if self.handle ~= nil then
@@ -132,7 +133,7 @@ local record Encoder is contracts.Encoder
     end
 end
 
-local record Decoder is contracts.Decoder
+local record Decoder is contract.Decoder
     @private handle: voidptr?
     function close(takes self): nil
         if self.handle ~= nil then
@@ -158,9 +159,9 @@ local record Decoder is contracts.Decoder
     end
 end
 
-local record Format is contracts.Format
+local record Format is contract.Format
     @readonly name: string
-    function createencoder(self, options: contracts.FormatOptions?): contracts.Encoder
+    function createencoder(self, options: contract.FormatOptions?): contract.Encoder
         local level = options ~= nil and options.level or 3
         local state = Encoder(handle = nil)
         state.handle = ZSTD_createCCtx()
@@ -171,7 +172,7 @@ local record Format is contracts.Format
         return state
     end
 
-    function createdecoder(self, options: contracts.FormatOptions?): contracts.Decoder
+    function createdecoder(self, options: contract.FormatOptions?): contract.Decoder
         local state = Decoder(handle = nil)
         state.handle = ZSTD_createDCtx()
         assert(state.handle ~= nil, "zstd decoder allocation failed")
@@ -182,4 +183,4 @@ local record Format is contracts.Format
     end
 end
 
-export const format: contracts.Format = Format(name = "zstd")
+export const format: contract.Format = Format(name = "zstd")

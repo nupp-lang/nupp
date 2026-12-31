@@ -2,16 +2,17 @@
 Native code from Nupp's own backend (nupp.compiler.backend), which needs no other compiler.
 It holds no address: the same bytes run wherever they are put.
 ]]
-import nupp.compiler.pe.graphstage
-import nupp.core.lowering.own.assembly
-import nupp.core.optimize.encoding
-import nupp.core.optimize.entries
-import nupp.core.optimize.publish
-import nupp.runtime.core.context
-import nupp.core.lowering.own
-import nupp.core.transportbundle
-import nupp.core.lowering.{Function, Image, Lowering, Output}
-import nupp.core.lowering.own.piece.{Call, Compiled}
+
+local graphstage = require("nupp.compiler.pe.graphstage")
+const assembly = require("nupp.core.lowering.own.assembly")
+const pieces = require("nupp.core.lowering.own.piece")
+const encoding = require("nupp.core.optimize.encoding")
+const entries = require("nupp.core.optimize.entries")
+const publish = require("nupp.core.optimize.publish")
+const transport = require("nupp.core.transportbundle")
+local context = require("nupp.runtime.core.context")
+const {type Function, type Image, type Lowering, type Output} = require("nupp.core.lowering")
+const {type Call, type Compiled} = require("nupp.core.lowering.own.piece")
 
 --- The name of the file a program links.
 export const CODE = "code.s"
@@ -34,7 +35,7 @@ local function lower(fn: Function): Compiled
     if emitted.bytes ~= nil then
         bytes = emitted.bytes as string
     else
-        bytes = transportbundle.wordBytes(emitted.words as {integer})
+        bytes = transport.wordBytes(emitted.words as {integer})
     end
     local names, booleans = publish.calledBy(emitted, fn.graph)
     local calls: {Call} = {}
@@ -57,13 +58,13 @@ local function lower(fn: Function): Compiled
 end
 
 local function assemble(image: Image): Output
-    local piece = own.piece.assemble(image.target, image.made as {[integer]: Compiled}, image.count)
+    local piece = pieces.assemble(image.target, image.made as {[integer]: Compiled}, image.count)
     local files: {[string]: string} = {}
     if image.links then
         files[CODE] = assembly.text(piece, image.platform)
     end
 
-    return {section = own.piece.encode(piece), files = files, bytes = #piece.code}
+    return {section = pieces.encode(piece), files = files, bytes = #piece.code}
 end
 
 --- Nupp's own backend as a lowering.

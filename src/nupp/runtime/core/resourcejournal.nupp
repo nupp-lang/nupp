@@ -1,6 +1,6 @@
 -- Entry-owned records live in a mapped ledger allocation, outside guest
 -- frames and the collector. Only the raw service boundary mutates them.
-import nupp.runtime.vm.intrinsics
+const native = require("nupp.runtime.vm.intrinsics")
 
 cdef function close(fd: int64): int32
 
@@ -21,25 +21,25 @@ export const JOB_OPEN: uint64 = 1ULL
 export const CLOSED: uint64 = 2ULL
 
 export function entry(base: voidptr, index: uint64): voidptr
-    return intrinsics.offset(base, intrinsics.index(index * intrinsics.sizeOf<Record>()))
+    return native.offset(base, native.index(index * native.sizeOf<Record>()))
 end
 
 export function kind(record: voidptr): uint64
-    return intrinsics.load64(record, intrinsics.fieldOffset<Record>("kind"))
+    return native.load64(record, native.fieldOffset<Record>("kind"))
 end
 
 export function value(record: voidptr): uint64
-    return intrinsics.load64(record, intrinsics.fieldOffset<Record>("value"))
+    return native.load64(record, native.fieldOffset<Record>("value"))
 end
 
 export function operation(record: voidptr): uint64
-    return intrinsics.load64(record, intrinsics.fieldOffset<Record>("operation"))
+    return native.load64(record, native.fieldOffset<Record>("operation"))
 end
 
 export function put(record: voidptr, tag: uint64, word: uint64, op: uint64): nil
-    intrinsics.store64(record, intrinsics.fieldOffset<Record>("value"), word)
-    intrinsics.store64(record, intrinsics.fieldOffset<Record>("operation"), op)
-    intrinsics.store64(record, intrinsics.fieldOffset<Record>("kind"), tag)
+    native.store64(record, native.fieldOffset<Record>("value"), word)
+    native.store64(record, native.fieldOffset<Record>("operation"), op)
+    native.store64(record, native.fieldOffset<Record>("kind"), tag)
 end
 
 export function reserve(base: voidptr): uint64
@@ -48,7 +48,7 @@ export function reserve(base: voidptr): uint64
         local record = entry(base, index)
         if kind(record) == EMPTY then
             put(record, RESERVED, 0ULL, 0ULL)
-            return intrinsics.address(record)
+            return native.address(record)
         end
         index = index + 1ULL
     end
@@ -60,10 +60,10 @@ export function find(base: voidptr, tag: uint64, word: uint64): uint64
     local index: uint64 = 0ULL
     while index < CAPACITY do
         local record = entry(base, index)
-        if intrinsics.load64(record, intrinsics.fieldOffset<Record>("kind")) == tag
-            and intrinsics.load64(record, intrinsics.fieldOffset<Record>("value")) == word
+        if native.load64(record, native.fieldOffset<Record>("kind")) == tag
+            and native.load64(record, native.fieldOffset<Record>("value")) == word
         then
-            return intrinsics.address(record)
+            return native.address(record)
         end
         index = index + 1ULL
     end
@@ -74,5 +74,5 @@ end
 -- Closes descriptor `fd`, which a journaled job opened, for the fallback
 -- drain: it is gone whether or not C's close succeeds.
 export function closeDescriptor(fd: uint64): nil
-    local _: int64 = close(intrinsics.index(fd))
+    local _: int64 = close(native.index(fd))
 end

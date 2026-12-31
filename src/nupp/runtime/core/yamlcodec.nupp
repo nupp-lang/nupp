@@ -23,7 +23,8 @@ flushed. Events for the emitter come from libyaml's own initializers, which
 copy their strings, so no Nupp memory outlives a call. Every C allocation
 belongs to an owner that frees it on every path out, errors included.
 ]]
-import nupp.vm.storagebinding
+
+const storage = require("nupp.vm.storagebinding")
 
 -- RTLD_NOW, which is 2 on Darwin and Linux.
 const OPEN_NOW: int32 = 2
@@ -273,10 +274,10 @@ local function copied(pointer: voidptr?, count: integer?): string?
     if length == 0 then
         return ""
     end
-    local bytes: any = storagebinding.allocbytes(length)
+    local bytes: any = storage.allocbytes(length)
     local _ = memcpy(bytes, pointer, length as uint64)
 
-    return storagebinding.string(bytes, length)
+    return storage.string(bytes, length)
 end
 
 local function integer(value: uint64): integer

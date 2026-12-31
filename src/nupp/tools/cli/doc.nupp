@@ -5,16 +5,14 @@ What is produced is `--kind`, the same word `lsp artifact` uses, rather than a
 leading positional that a source path could be mistaken for. Everything else the
 manifest already configured; the options here override it for one run.
 ]]
-import nupp.compiler.packagemanifest
-import nupp.tools.cli.report
-import nupp.tools.doc
-import nupp.compiler.fs
-import nupp.tools.build.deps
-import io.cli
-import nupp.tools.cli.error
-import nupp.tools.cli.projectroot
-import nupp.tools.build.manifest
-import nupp.tools.build.manifest.{Config, Target}
+
+const {type Config} = require("nupp.tools.build.manifest")
+const {type Target} = require("nupp.tools.build.manifest")
+
+local cliModule = require("io.cli")
+
+local packagemanifest = require("nupp.compiler.packagemanifest")
+local report = require("nupp.tools.cli.report")
 
 local REPORT_SCHEMA = {
     type = "object",
@@ -48,21 +46,23 @@ local function run(options: any): integer
                 kind = values.kind or settings and settings.format or "",
             })
         end
-        io.stderr:write(error.message(problem) .. "\n")
+        io.stderr:write(require("nupp.tools.cli.error").message(problem) .. "\n")
 
         return 1
     end
 
-    local directory, rootProblem = projectroot.choose(values.root, asJson)
+    local doc = require("nupp.tools.doc")
+    local directory, rootProblem = require("nupp.tools.cli.projectroot").choose(values.root, asJson)
     if directory == nil then
-        return error.forCommand("doc")(tostring(rootProblem))
+        return require("nupp.tools.cli.error").forCommand("doc")(tostring(rootProblem))
     end
+    local fs = require("nupp.compiler.fs")
     -- A directory with no manifest documents with the defaults. One that has a
     -- manifest that does not load is an error, as it is for every other command,
     -- rather than a manifest nobody wrote.
     local config: any = {}
     if packagemanifest.located(directory) ~= nil then
-        local loaded, configErr = manifest.load(directory)
+        local loaded, configErr = require("nupp.tools.build.manifest").load(directory)
         if not loaded then
             return fail(report.MANIFEST, configErr, packagemanifest.named(directory))
         end
@@ -76,6 +76,7 @@ local function run(options: any): integer
     -- What the docs target depends on is installed before it renders, so a page
     -- that runs a rock's code on a fresh checkout finds it rather than reporting a
     -- library nobody was told to install.
+    local deps = require("nupp.tools.build.deps")
     local installed, depErr = deps.build(
         directory,
         settings.outDir or "build",
@@ -137,7 +138,7 @@ end
 ---     nupp doc --kind markdown -o docs/api.md
 ---     nupp doc --kind site --target library --output build/site
 @cli("doc")
-@derive(cli.command)
+@derive(cliModule.command)
 local record Doc
     --- Project directory, overriding manifest discovery.
     @cli(value = "DIR")

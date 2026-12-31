@@ -4,25 +4,26 @@ Lua's operators on two dynamic values, for native code
 where a call does, and answers its status. What the operands can't do is raised, which the
 caller makes an error of (`failure.caught`).
 ]]
-import nupp.runtime.vm.values
-import nupp.runtime.core.bitlibrary
-import nupp.runtime.core.dynamic.call
-import nupp.runtime.core.guestarith
-import nupp.runtime.core.guesterrors
-import nupp.runtime.core.guestmeta
-import nupp.runtime.core.guestscope
-import nupp.runtime.core.guestsetops
-import nupp.runtime.core.gueststrings
-import nupp.runtime.core.nativestate
-import nupp.runtime.setoperations
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.claims
-import nupp.runtime.core.dynamic
-import nupp.runtime.core.coreintegers
-import nupp.runtime.core.guestnumbers
+
+const native = require("nupp.runtime.vm.intrinsics")
+const values = require("nupp.runtime.vm.values")
+const nativeclaims = require("nupp.runtime.core.claims")
+const bitlibrary = require("nupp.runtime.core.bitlibrary")
+const call = require("nupp.runtime.core.dynamic.call")
+const dynamicvalues = require("nupp.runtime.core.dynamic")
+const wide = require("nupp.runtime.core.coreintegers")
+const guestarith = require("nupp.runtime.core.guestarith")
+const guesterrors = require("nupp.runtime.core.guesterrors")
+const guestmeta = require("nupp.runtime.core.guestmeta")
+const numbers = require("nupp.runtime.core.guestnumbers")
+const guestscope = require("nupp.runtime.core.guestscope")
+const guestsetops = require("nupp.runtime.core.guestsetops")
+const gueststrings = require("nupp.runtime.core.gueststrings")
+const nativestate = require("nupp.runtime.core.nativestate")
+const setoperations = require("nupp.runtime.setoperations")
 
 local function gives(ctx: voidptr, value: uint64): uint64
-    intrinsics.store64(ctx, nativestate.resultAt(0ULL), nativestate.taken(ctx, value))
+    native.store64(ctx, nativestate.resultAt(0ULL), nativestate.taken(ctx, value))
 
     return 0ULL
 end
@@ -45,22 +46,18 @@ end
 
 -- Runs the metamethod `callee` on the operands.
 local function asks(ctx: voidptr, callee: uint64, a: uint64, b: uint64): uint64
-    claims.claimAny(ctx, a)
-    claims.claimAny(ctx, b)
+    nativeclaims.claimAny(ctx, a)
+    nativeclaims.claimAny(ctx, b)
 
     return call.metamethod(ctx, callee, 2ULL, a, b, values.NIL)
 end
 
 local function arithmetic(ctx: voidptr, operation: uint64, left: uint64, right: uint64): uint64
-    local a, b = dynamic.plain(left), dynamic.plain(right)
+    local a, b = dynamicvalues.plain(left), dynamicvalues.plain(right)
     local result = guestarith.arithmetic(operation, a, b)
-    if result == values.NIL
-        and operation <= guestarith.MUL
-        and coreintegers.isInteger(a)
-        and coreintegers.isInteger(b)
-    then
+    if result == values.NIL and operation <= guestarith.MUL and wide.isInteger(a) and wide.isInteger(b) then
         -- One past the end fails, as it does for integers whose types are known.
-        return gives(ctx, guestnumbers.checkedArithmetic(ctx, operation, a, b))
+        return gives(ctx, numbers.checkedArithmetic(ctx, operation, a, b))
     elseif result == values.NIL then
         result = guestarith.wideresult(ctx, operation, a, b)
     end
@@ -94,12 +91,9 @@ end
 -- What two integers give in 64 bits, where a program's unsigned or Lua's own arithmetic
 -- goes on past the end. Anything else is as for `arithmetic`.
 local function wrapping(ctx: voidptr, operation: uint64, left: uint64, right: uint64): uint64
-    local a, b = dynamic.plain(left), dynamic.plain(right)
-    if coreintegers.isInteger(a) and coreintegers.isInteger(b) then
-        return gives(
-            ctx,
-            guestscope.integer(ctx, coreintegers.arithmetic(operation, coreintegers.bitsOf(a), coreintegers.bitsOf(b)))
-        )
+    local a, b = dynamicvalues.plain(left), dynamicvalues.plain(right)
+    if wide.isInteger(a) and wide.isInteger(b) then
+        return gives(ctx, guestscope.integer(ctx, wide.arithmetic(operation, wide.bitsOf(a), wide.bitsOf(b))))
     end
 
     return arithmetic(ctx, operation, left, right)
@@ -122,37 +116,37 @@ export function mod(ctx: voidptr, a: uint64, b: uint64): uint64
 end
 
 export function div(ctx: voidptr, left: uint64, right: uint64): uint64
-    local a, b = dynamic.plain(left), dynamic.plain(right)
+    local a, b = dynamicvalues.plain(left), dynamicvalues.plain(right)
     local callee = guestmeta.binaryMeta(ctx, guestmeta.META_DIV, a, b)
     if callee ~= 0ULL then
         return asks(ctx, callee, a, b)
     end
 
-    return gives(ctx, guestnumbers.divide(ctx, a, b))
+    return gives(ctx, numbers.divide(ctx, a, b))
 end
 
 export function idiv(ctx: voidptr, left: uint64, right: uint64): uint64
-    local a, b = dynamic.plain(left), dynamic.plain(right)
+    local a, b = dynamicvalues.plain(left), dynamicvalues.plain(right)
     local callee = guestmeta.binaryMeta(ctx, guestmeta.META_IDIV, a, b)
     if callee ~= 0ULL then
         return asks(ctx, callee, a, b)
     end
 
-    return gives(ctx, guestnumbers.floorDivide(ctx, a, b))
+    return gives(ctx, numbers.floorDivide(ctx, a, b))
 end
 
 export function pow(ctx: voidptr, left: uint64, right: uint64): uint64
-    local a, b = dynamic.plain(left), dynamic.plain(right)
+    local a, b = dynamicvalues.plain(left), dynamicvalues.plain(right)
     local callee = guestmeta.binaryMeta(ctx, guestmeta.META_POW, a, b)
     if callee ~= 0ULL then
         return asks(ctx, callee, a, b)
     end
 
-    return gives(ctx, guestnumbers.power(ctx, a, b))
+    return gives(ctx, numbers.power(ctx, a, b))
 end
 
 export function concat(ctx: voidptr, left: uint64, right: uint64): uint64
-    local a, b = dynamic.plain(left), dynamic.plain(right)
+    local a, b = dynamicvalues.plain(left), dynamicvalues.plain(right)
     local callee = guestmeta.binaryMeta(ctx, guestmeta.META_CONCAT, a, b)
     if callee ~= 0ULL then
         return asks(ctx, callee, a, b)
@@ -163,7 +157,7 @@ end
 
 -- `set` is what the operator does to two Sets, or 0.
 local function bitwise(ctx: voidptr, id: uint64, meta: uint64, set: uint64, left: uint64, right: uint64): uint64
-    local a, b = dynamic.plain(left), dynamic.plain(right)
+    local a, b = dynamicvalues.plain(left), dynamicvalues.plain(right)
     local route = values.NIL
     if set ~= 0ULL then
         route = guestsetops.route(ctx, set, a, b)
@@ -171,8 +165,8 @@ local function bitwise(ctx: voidptr, id: uint64, meta: uint64, set: uint64, left
     if route == values.TRUE then
         return gives(ctx, guestsetops.operate(ctx, set, a, b))
     elseif route ~= values.NIL then
-        claims.claimAny(ctx, a)
-        claims.claimAny(ctx, b)
+        nativeclaims.claimAny(ctx, a)
+        nativeclaims.claimAny(ctx, b)
 
         return call.metamethod(ctx, route, 3ULL, values.TAG_INTEGER | set, a, b)
     end
@@ -181,7 +175,7 @@ local function bitwise(ctx: voidptr, id: uint64, meta: uint64, set: uint64, left
         return asks(ctx, callee, a, b)
     end
 
-    return gives(ctx, guestnumbers.bitcall(ctx, id, a, b))
+    return gives(ctx, numbers.bitcall(ctx, id, a, b))
 end
 
 export function band(ctx: voidptr, a: uint64, b: uint64): uint64
@@ -206,14 +200,14 @@ end
 
 -- Runs the metamethod `callee` on the operands for whether what it gives is true.
 local function judges(ctx: voidptr, callee: uint64, a: uint64, b: uint64): uint64
-    claims.claimAny(ctx, a)
-    claims.claimAny(ctx, b)
+    nativeclaims.claimAny(ctx, a)
+    nativeclaims.claimAny(ctx, b)
 
     return call.truth(ctx, callee, a, b)
 end
 
 local function order(ctx: voidptr, orEqual: boolean, left: uint64, right: uint64): uint64
-    local a, b = dynamic.plain(left), dynamic.plain(right)
+    local a, b = dynamicvalues.plain(left), dynamicvalues.plain(right)
     local result = guestarith.compare(orEqual, a, b)
     if result > 1ULL then
         result = guestarith.wideorder(orEqual, a, b)
@@ -249,11 +243,11 @@ end
 
 --- Whether `left` and `right` are equal without asking a metamethod, as a word.
 export function same(ctx: voidptr, left: uint64, right: uint64): uint64
-    return guestarith.equal(dynamic.plain(left), dynamic.plain(right))
+    return guestarith.equal(dynamicvalues.plain(left), dynamicvalues.plain(right))
 end
 
 export function eq(ctx: voidptr, left: uint64, right: uint64): uint64
-    local a, b = dynamic.plain(left), dynamic.plain(right)
+    local a, b = dynamicvalues.plain(left), dynamicvalues.plain(right)
     if guestarith.equal(a, b) == 1ULL then
         return tells(ctx, true)
     elseif guestmeta.tableof(a) ~= 0ULL and guestmeta.tableof(b) ~= 0ULL then

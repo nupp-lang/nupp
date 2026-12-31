@@ -3,16 +3,16 @@
 -- `nupp: ` and the error's text, unless the text names the command line
 -- already (reportprefix), then a newline. guestuncaught decides which text.
 -- A finalizer's failure is warned of on the same stream (`finalizer`).
-import nupp.runtime.vm.heap
-import nupp.runtime.vm.values
-import nupp.runtime.core.hostfiles
-import nupp.runtime.core.guestvalues
-import nupp.runtime.core.guesterrors
-import nupp.runtime.core.guestscope
-import nupp.runtime.core.librarytexts
-import nupp.runtime.core.reportprefix
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.corestrings
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const hostfiles = require("nupp.runtime.core.hostfiles")
+const strings = require("nupp.runtime.core.corestrings")
+const guestvalues = require("nupp.runtime.core.guestvalues")
+const guesterrors = require("nupp.runtime.core.guesterrors")
+const guestscope = require("nupp.runtime.core.guestscope")
+const librarytexts = require("nupp.runtime.core.librarytexts")
+const reportprefix = require("nupp.runtime.core.reportprefix")
 
 const STANDARD_ERROR: uint64 = 2ULL
 -- "nupp: " and "\n" as little-endian byte words.
@@ -24,25 +24,25 @@ const NEWLINE_BYTES: uint64 = 1ULL
 -- Writes the `length` bytes at `base` to standard error, as far as it
 -- takes them.
 local function write(base: uint64, length: uint64): nil
-    local _ = hostfiles.writeAll(STANDARD_ERROR, intrinsics.pointer(base), length)
+    local _ = hostfiles.writeAll(STANDARD_ERROR, native.pointer(base), length)
 end
 
 -- Writes a report the builder holds, `nupp: ` first, then a newline: from
 -- past that prefix when the text names the command line already. Releases
 -- the builder.
-local function emit(h: heap.Heap*, borrows b: corestrings.Builder*): nil
+local function emit(h: heap.Heap*, borrows b: strings.Builder*): nil
     @unsafe do
-        if corestrings.appendWord(h, b, NEWLINE, NEWLINE_BYTES) == 0ULL then
+        if strings.appendWord(h, b, NEWLINE, NEWLINE_BYTES) == 0ULL then
             local from: uint64 = 0ULL
             if reportprefix.present(
-                corestrings.descriptor(b).base + PREFIX_BYTES,
-                corestrings.descriptor(b).len - PREFIX_BYTES - NEWLINE_BYTES
+                strings.descriptor(b).base + PREFIX_BYTES,
+                strings.descriptor(b).len - PREFIX_BYTES - NEWLINE_BYTES
             ) then
                 from = PREFIX_BYTES
             end
-            write(corestrings.descriptor(b).base + from, corestrings.descriptor(b).len - from)
+            write(strings.descriptor(b).base + from, strings.descriptor(b).len - from)
         end
-        corestrings.release(b)
+        strings.release(b)
     end
 end
 
@@ -51,21 +51,21 @@ end
 -- as the VM's report shows them. When there is no room to build it, a
 -- string's bytes are written as they are.
 export function plain(ctx: voidptr, value: uint64): nil
-    local state = corestrings.Builder(0ULL, 0ULL)
+    local state = strings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = guestvalues.guestheap(ctx)
         -- The value is held while the builder grows, which may collect.
         guestscope.hold(ctx, value)
-        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
-        local builder = state as corestrings.Builder*
-        if corestrings.appendWord(h, builder, PREFIX, PREFIX_BYTES) ~= 0ULL
+        local builderLifetime = strings.open(h, state as strings.Builder*)
+        local builder = state as strings.Builder*
+        if strings.appendWord(h, builder, PREFIX, PREFIX_BYTES) ~= 0ULL
             or guestvalues.appendtext(h, builder, value) ~= 0ULL
         then
             guestscope.release(ctx)
-            corestrings.release(builder)
-            local s = corestrings.header(value)
+            strings.release(builder)
+            local s = strings.header(value)
             if s ~= 0ULL then
-                write(corestrings.bytes(s), corestrings.length(s))
+                write(strings.bytes(s), strings.length(s))
             end
             return
         end
@@ -77,22 +77,22 @@ end
 -- Reports `value` as lua.c reports an error object whose __tostring gave
 -- no string: "(error object is a table value)".
 export function object(ctx: voidptr, value: uint64): nil
-    local state = corestrings.Builder(0ULL, 0ULL)
+    local state = strings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = guestvalues.guestheap(ctx)
-        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
-        local builder = state as corestrings.Builder*
+        local builderLifetime = strings.open(h, state as strings.Builder*)
+        local builder = state as strings.Builder*
         -- The name is held while the builder grows, which may collect.
         local name = guesterrors.typeName(ctx, value)
         guestscope.hold(ctx, name)
-        if corestrings.appendWord(h, builder, PREFIX, PREFIX_BYTES) ~= 0ULL
+        if strings.appendWord(h, builder, PREFIX, PREFIX_BYTES) ~= 0ULL
             or librarytexts.append(h, builder, librarytexts.TEXT_ERROR_OBJECT) ~= 0ULL
-            or corestrings.appendString(h, builder, corestrings.header(name)) ~= 0ULL
+            or strings.appendString(h, builder, strings.header(name)) ~= 0ULL
             or librarytexts.append(h, builder, librarytexts.TEXT_OBJECT_VALUE) ~= 0ULL
             or librarytexts.append(h, builder, librarytexts.TEXT_CLOSE) ~= 0ULL
         then
             guestscope.release(ctx)
-            corestrings.release(builder)
+            strings.release(builder)
             return
         end
         guestscope.release(ctx)
@@ -107,11 +107,11 @@ end
 -- (metamethod '__gc')". The line starts as `log`'s default formatter starts a warning,
 -- without its time: the core has no `warn` or `log` yet.
 export function finalizer(ctx: voidptr, value: uint64, uncallable: boolean): nil
-    local state = corestrings.Builder(0ULL, 0ULL)
+    local state = strings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = guestvalues.guestheap(ctx)
-        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
-        local builder = state as corestrings.Builder*
+        local builderLifetime = strings.open(h, state as strings.Builder*)
+        local builder = state as strings.Builder*
         local name = values.NIL
         if uncallable then
             -- The name is held while the builder grows, which may collect.
@@ -123,22 +123,22 @@ export function finalizer(ctx: voidptr, value: uint64, uncallable: boolean): nil
         if uncallable then
             refused = refused
                 | librarytexts.append(h, builder, librarytexts.TEXT_CALL_VALUE)
-                | corestrings.appendString(h, builder, corestrings.header(name))
+                | strings.appendString(h, builder, strings.header(name))
                 | librarytexts.append(h, builder, librarytexts.TEXT_OBJECT_VALUE)
                 | librarytexts.append(h, builder, librarytexts.TEXT_GC_METAMETHOD)
             guestscope.release(ctx)
-        elseif corestrings.header(value) ~= 0ULL then
-            refused = refused | corestrings.appendString(h, builder, corestrings.header(value))
+        elseif strings.header(value) ~= 0ULL then
+            refused = refused | strings.appendString(h, builder, strings.header(value))
         else
             refused = refused | librarytexts.append(h, builder, librarytexts.TEXT_NOT_STRING)
         end
         refused = refused
             | librarytexts.append(h, builder, librarytexts.TEXT_CLOSE)
-            | corestrings.appendWord(h, builder, NEWLINE, NEWLINE_BYTES)
+            | strings.appendWord(h, builder, NEWLINE, NEWLINE_BYTES)
         if refused == 0ULL then
-            write(corestrings.descriptor(builderLifetime).base, corestrings.descriptor(builderLifetime).len)
+            write(strings.descriptor(builderLifetime).base, strings.descriptor(builderLifetime).len)
         end
-        corestrings.release(builder)
+        strings.release(builder)
     end
 end
 
@@ -153,19 +153,19 @@ const WORD_BYTES: uint64 = 8ULL
 -- function `owner` at instruction `pc`, where its line is known:
 -- "nupp: chunk:line: core resource limit".
 export function resource(ctx: voidptr, owner: uint64, pc: uint64): nil
-    local state = corestrings.Builder(0ULL, 0ULL)
+    local state = strings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = guestvalues.guestheap(ctx)
-        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
-        local builder = state as corestrings.Builder*
-        if corestrings.appendWord(h, builder, RESOURCE_FIRST, WORD_BYTES) ~= 0ULL
-            or corestrings.appendWord(h, builder, RESOURCE_SECOND, WORD_BYTES) ~= 0ULL
-            or corestrings.appendWord(h, builder, RESOURCE_LAST, RESOURCE_LAST_BYTES) ~= 0ULL
+        local builderLifetime = strings.open(h, state as strings.Builder*)
+        local builder = state as strings.Builder*
+        if strings.appendWord(h, builder, RESOURCE_FIRST, WORD_BYTES) ~= 0ULL
+            or strings.appendWord(h, builder, RESOURCE_SECOND, WORD_BYTES) ~= 0ULL
+            or strings.appendWord(h, builder, RESOURCE_LAST, RESOURCE_LAST_BYTES) ~= 0ULL
         then
-            corestrings.release(builder)
+            strings.release(builder)
             return
         end
-        local text = values.TAG_OBJ | corestrings.finish(h, builder)
+        local text = values.TAG_OBJ | strings.finish(h, builder)
         guestscope.hold(ctx, text)
         local message = guesterrors.positioned(ctx, text, 1ULL, owner, pc)
         guestscope.release(ctx)

@@ -1,5 +1,6 @@
 @!internal
-import bytes.span
+
+const span = require("bytes.span")
 
 -- zlib's stream on LP64 targets (Linux, macOS), where uLong is 64 bits.
 cdef struct ZStream

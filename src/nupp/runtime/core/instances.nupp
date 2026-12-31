@@ -1,5 +1,5 @@
-import nupp.runtime.vm.values
-import nupp.runtime.vm.intrinsics
+const native = require("nupp.runtime.vm.intrinsics")
+const values = require("nupp.runtime.vm.values")
 
 -- Descriptors and embedded pointers are trusted entry-owned metadata, never
 -- wire data or guest-mutable input. The caller lends actual mapped storage;
@@ -66,8 +66,8 @@ local function regions(
     if capacity == 0ULL or capacity > MAX_ENTRIES or targets == 0ULL or targets > MAX_ENTRIES then
         return 0ULL
     end
-    local wb, rb = intrinsics.sizeOf<World>(), intrinsics.sizeOf<Registry>()
-    local eb = capacity * intrinsics.sizeOf<Instance>()
+    local wb, rb = native.sizeOf<World>(), native.sizeOf<Registry>()
+    local eb = capacity * native.sizeOf<Instance>()
     if range(world, wb) == 0ULL
         or range(registry, rb) == 0ULL
         or range(entries, eb) == 0ULL
@@ -92,16 +92,16 @@ end
 -- Only fresh zeroed storage may become a world. There is intentionally no reset.
 -- next == PAYLOAD + 1 is the exhausted sentinel, never a handle payload.
 export function initializeWorld(world: voidptr): uint64
-    if range(intrinsics.address(world), intrinsics.sizeOf<World>()) == 0ULL then
+    if range(native.address(world), native.sizeOf<World>()) == 0ULL then
         return 0ULL
     end
-    if intrinsics.load64(world, intrinsics.fieldOffset<World>("next")) ~= 0ULL
-        or intrinsics.load64(world, intrinsics.fieldOffset<World>("moduleValue")) ~= 0ULL
-        or intrinsics.load64(world, intrinsics.fieldOffset<World>("modulePhase")) ~= 0ULL
+    if native.load64(world, native.fieldOffset<World>("next")) ~= 0ULL
+        or native.load64(world, native.fieldOffset<World>("moduleValue")) ~= 0ULL
+        or native.load64(world, native.fieldOffset<World>("modulePhase")) ~= 0ULL
     then
         return 0ULL
     end
-    intrinsics.store64(world, intrinsics.fieldOffset<World>("next"), 1ULL)
+    native.store64(world, native.fieldOffset<World>("next"), 1ULL)
 
     return 1ULL
 end
@@ -118,19 +118,17 @@ export function initialize(
     catalogBytes: uint64,
     targetCount: uint64
 ): uint64
-    local w, r, e, c = intrinsics.address(
-        world
-    ), intrinsics.address(registry), intrinsics.address(entries), intrinsics.address(catalog)
+    local w, r, e, c = native.address(world), native.address(registry), native.address(entries), native.address(catalog)
     if regions(w, r, e, capacity, c, catalogBytes, targetCount) == 0ULL then
         return 0ULL
     end
-    local first = intrinsics.load64(world, intrinsics.fieldOffset<World>("next"))
+    local first = native.load64(world, native.fieldOffset<World>("next"))
     if first == 0ULL or first > values.PAYLOAD or capacity > values.PAYLOAD - first + 1ULL then
         return 0ULL
     end
     local at: uint64 = 0ULL
-    while at < intrinsics.sizeOf<Registry>() do
-        if intrinsics.load64(registry, intrinsics.index(at)) ~= 0ULL then
+    while at < native.sizeOf<Registry>() do
+        if native.load64(registry, native.index(at)) ~= 0ULL then
             return 0ULL
         end
         at = at + 8ULL
@@ -138,43 +136,43 @@ export function initialize(
     -- Every refusing check precedes reservation. Once reserved, even an aborted
     -- publication must burn the entire range; no rollback may decrement World.
     -- phase zero exposes nothing, and phase LIVE publishes the complete state.
-    intrinsics.store64(world, intrinsics.fieldOffset<World>("next"), first + capacity)
-    intrinsics.store64(registry, intrinsics.fieldOffset<Registry>("world"), w)
-    intrinsics.store64(registry, intrinsics.fieldOffset<Registry>("entries"), e)
-    intrinsics.store64(registry, intrinsics.fieldOffset<Registry>("capacity"), capacity)
-    intrinsics.store64(registry, intrinsics.fieldOffset<Registry>("first"), first)
-    intrinsics.store64(registry, intrinsics.fieldOffset<Registry>("catalog"), c)
-    intrinsics.store64(registry, intrinsics.fieldOffset<Registry>("catalogBytes"), catalogBytes)
-    intrinsics.store64(registry, intrinsics.fieldOffset<Registry>("targetCount"), targetCount)
-    intrinsics.store64(registry, intrinsics.fieldOffset<Registry>("phase"), LIVE)
+    native.store64(world, native.fieldOffset<World>("next"), first + capacity)
+    native.store64(registry, native.fieldOffset<Registry>("world"), w)
+    native.store64(registry, native.fieldOffset<Registry>("entries"), e)
+    native.store64(registry, native.fieldOffset<Registry>("capacity"), capacity)
+    native.store64(registry, native.fieldOffset<Registry>("first"), first)
+    native.store64(registry, native.fieldOffset<Registry>("catalog"), c)
+    native.store64(registry, native.fieldOffset<Registry>("catalogBytes"), catalogBytes)
+    native.store64(registry, native.fieldOffset<Registry>("targetCount"), targetCount)
+    native.store64(registry, native.fieldOffset<Registry>("phase"), LIVE)
 
     return 1ULL
 end
 
 local function valid(registry: voidptr, catalog: voidptr): uint64
-    local r = intrinsics.address(registry)
-    if range(r, intrinsics.sizeOf<Registry>()) == 0ULL then
+    local r = native.address(registry)
+    if range(r, native.sizeOf<Registry>()) == 0ULL then
         return 0ULL
     end
-    if intrinsics.load64(registry, intrinsics.fieldOffset<Registry>("phase")) ~= LIVE then
+    if native.load64(registry, native.fieldOffset<Registry>("phase")) ~= LIVE then
         return 0ULL
     end
-    local w = intrinsics.load64(registry, intrinsics.fieldOffset<Registry>("world"))
-    local e = intrinsics.load64(registry, intrinsics.fieldOffset<Registry>("entries"))
-    local capacity = intrinsics.load64(registry, intrinsics.fieldOffset<Registry>("capacity"))
-    local c = intrinsics.load64(registry, intrinsics.fieldOffset<Registry>("catalog"))
-    local cb = intrinsics.load64(registry, intrinsics.fieldOffset<Registry>("catalogBytes"))
-    local targets = intrinsics.load64(registry, intrinsics.fieldOffset<Registry>("targetCount"))
-    if c ~= intrinsics.address(catalog) or regions(w, r, e, capacity, c, cb, targets) == 0ULL then
+    local w = native.load64(registry, native.fieldOffset<Registry>("world"))
+    local e = native.load64(registry, native.fieldOffset<Registry>("entries"))
+    local capacity = native.load64(registry, native.fieldOffset<Registry>("capacity"))
+    local c = native.load64(registry, native.fieldOffset<Registry>("catalog"))
+    local cb = native.load64(registry, native.fieldOffset<Registry>("catalogBytes"))
+    local targets = native.load64(registry, native.fieldOffset<Registry>("targetCount"))
+    if c ~= native.address(catalog) or regions(w, r, e, capacity, c, cb, targets) == 0ULL then
         return 0ULL
     end
-    local first = intrinsics.load64(registry, intrinsics.fieldOffset<Registry>("first"))
-    local used = intrinsics.load64(registry, intrinsics.fieldOffset<Registry>("used"))
+    local first = native.load64(registry, native.fieldOffset<Registry>("first"))
+    local used = native.load64(registry, native.fieldOffset<Registry>("used"))
     if first == 0ULL or first > values.PAYLOAD or capacity > values.PAYLOAD - first + 1ULL or used > capacity then
         return 0ULL
     end
     -- w is a retained mapped World under the entry's trusted metadata contract.
-    local next = intrinsics.load64(intrinsics.pointer(w), intrinsics.fieldOffset<World>("next"))
+    local next = native.load64(native.pointer(w), native.fieldOffset<World>("next"))
     if next < first + capacity or next > values.PAYLOAD + 1ULL then
         return 0ULL
     end
@@ -188,25 +186,25 @@ export function create(registry: voidptr, catalog: voidptr, index: uint64): uint
     if valid(registry, catalog) == 0ULL then
         return 0ULL
     end
-    local used = intrinsics.load64(registry, intrinsics.fieldOffset<Registry>("used"))
-    local capacity = intrinsics.load64(registry, intrinsics.fieldOffset<Registry>("capacity"))
-    local count = intrinsics.load64(registry, intrinsics.fieldOffset<Registry>("targetCount"))
+    local used = native.load64(registry, native.fieldOffset<Registry>("used"))
+    local capacity = native.load64(registry, native.fieldOffset<Registry>("capacity"))
+    local count = native.load64(registry, native.fieldOffset<Registry>("targetCount"))
     if used == capacity or index >= count then
         return 0ULL
     end
-    local target = intrinsics.load64(catalog, intrinsics.index(index * 8ULL))
+    local target = native.load64(catalog, native.index(index * 8ULL))
     if target > MAX_TARGET then
         return 0ULL
     end
-    local first = intrinsics.load64(registry, intrinsics.fieldOffset<Registry>("first"))
-    local entries = intrinsics.load64(registry, intrinsics.fieldOffset<Registry>("entries"))
-    local entry = intrinsics.pointer(entries + used * intrinsics.sizeOf<Instance>())
+    local first = native.load64(registry, native.fieldOffset<Registry>("first"))
+    local entries = native.load64(registry, native.fieldOffset<Registry>("entries"))
+    local entry = native.pointer(entries + used * native.sizeOf<Instance>())
     local handle = values.TAG_FUNC | (first + used)
-    intrinsics.store64(entry, intrinsics.fieldOffset<Instance>("handle"), handle)
-    intrinsics.store64(entry, intrinsics.fieldOffset<Instance>("owner"), intrinsics.address(catalog))
-    intrinsics.store64(entry, intrinsics.fieldOffset<Instance>("index"), index)
-    intrinsics.store64(entry, intrinsics.fieldOffset<Instance>("target"), target)
-    intrinsics.store64(registry, intrinsics.fieldOffset<Registry>("used"), used + 1ULL)
+    native.store64(entry, native.fieldOffset<Instance>("handle"), handle)
+    native.store64(entry, native.fieldOffset<Instance>("owner"), native.address(catalog))
+    native.store64(entry, native.fieldOffset<Instance>("index"), index)
+    native.store64(entry, native.fieldOffset<Instance>("target"), target)
+    native.store64(registry, native.fieldOffset<Registry>("used"), used + 1ULL)
 
     return handle
 end
@@ -218,24 +216,24 @@ export function resolve(registry: voidptr, catalog: voidptr, handle: uint64): ui
         return 0ULL
     end
     local id = handle & values.PAYLOAD
-    local first = intrinsics.load64(registry, intrinsics.fieldOffset<Registry>("first"))
-    local used = intrinsics.load64(registry, intrinsics.fieldOffset<Registry>("used"))
+    local first = native.load64(registry, native.fieldOffset<Registry>("first"))
+    local used = native.load64(registry, native.fieldOffset<Registry>("used"))
     if id < first or id - first >= used then
         return 0ULL
     end
-    local entries = intrinsics.load64(registry, intrinsics.fieldOffset<Registry>("entries"))
-    local entry = intrinsics.pointer(entries + (id - first) * intrinsics.sizeOf<Instance>())
-    if intrinsics.load64(entry, intrinsics.fieldOffset<Instance>("handle")) ~= handle
-        or intrinsics.load64(entry, intrinsics.fieldOffset<Instance>("owner")) ~= intrinsics.address(catalog)
+    local entries = native.load64(registry, native.fieldOffset<Registry>("entries"))
+    local entry = native.pointer(entries + (id - first) * native.sizeOf<Instance>())
+    if native.load64(entry, native.fieldOffset<Instance>("handle")) ~= handle
+        or native.load64(entry, native.fieldOffset<Instance>("owner")) ~= native.address(catalog)
     then
         return 0ULL
     end
-    local index = intrinsics.load64(entry, intrinsics.fieldOffset<Instance>("index"))
-    local target = intrinsics.load64(entry, intrinsics.fieldOffset<Instance>("target"))
-    if index >= intrinsics.load64(registry, intrinsics.fieldOffset<Registry>("targetCount")) or target > MAX_TARGET then
+    local index = native.load64(entry, native.fieldOffset<Instance>("index"))
+    local target = native.load64(entry, native.fieldOffset<Instance>("target"))
+    if index >= native.load64(registry, native.fieldOffset<Registry>("targetCount")) or target > MAX_TARGET then
         return 0ULL
     end
-    if intrinsics.load64(catalog, intrinsics.index(index * 8ULL)) ~= target then
+    if native.load64(catalog, native.index(index * 8ULL)) ~= target then
         return 0ULL
     end
 
@@ -248,26 +246,23 @@ end
 -- Answers 1, or 0 when either is not as the registry needs, leaving it
 -- unchanged.
 export function rebind(registry: voidptr, catalog: voidptr, catalogBytes: uint64, targetCount: uint64): uint64
-    if valid(
-        registry,
-        intrinsics.pointer(intrinsics.load64(registry, intrinsics.fieldOffset<Registry>("catalog")))
-    ) == 0ULL
-        or targetCount < intrinsics.load64(registry, intrinsics.fieldOffset<Registry>("targetCount"))
+    if valid(registry, native.pointer(native.load64(registry, native.fieldOffset<Registry>("catalog")))) == 0ULL
+        or targetCount < native.load64(registry, native.fieldOffset<Registry>("targetCount"))
         or regions(
-            intrinsics.load64(registry, intrinsics.fieldOffset<Registry>("world")),
-            intrinsics.address(registry),
-            intrinsics.load64(registry, intrinsics.fieldOffset<Registry>("entries")),
-            intrinsics.load64(registry, intrinsics.fieldOffset<Registry>("capacity")),
-            intrinsics.address(catalog),
+            native.load64(registry, native.fieldOffset<Registry>("world")),
+            native.address(registry),
+            native.load64(registry, native.fieldOffset<Registry>("entries")),
+            native.load64(registry, native.fieldOffset<Registry>("capacity")),
+            native.address(catalog),
             catalogBytes,
             targetCount
         ) == 0ULL
     then
         return 0ULL
     end
-    intrinsics.store64(registry, intrinsics.fieldOffset<Registry>("catalog"), intrinsics.address(catalog))
-    intrinsics.store64(registry, intrinsics.fieldOffset<Registry>("catalogBytes"), catalogBytes)
-    intrinsics.store64(registry, intrinsics.fieldOffset<Registry>("targetCount"), targetCount)
+    native.store64(registry, native.fieldOffset<Registry>("catalog"), native.address(catalog))
+    native.store64(registry, native.fieldOffset<Registry>("catalogBytes"), catalogBytes)
+    native.store64(registry, native.fieldOffset<Registry>("targetCount"), targetCount)
 
     return 1ULL
 end
@@ -280,7 +275,7 @@ export function retire(registry: voidptr, catalog: voidptr): uint64
     if valid(registry, catalog) == 0ULL then
         return 0ULL
     end
-    intrinsics.store64(registry, intrinsics.fieldOffset<Registry>("phase"), RETIRED)
+    native.store64(registry, native.fieldOffset<Registry>("phase"), RETIRED)
 
     return 1ULL
 end

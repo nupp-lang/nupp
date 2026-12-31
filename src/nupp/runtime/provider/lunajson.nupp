@@ -1,13 +1,12 @@
 @!internal
-import nupp.codec.json.internal.writerprotocol
-import utf8
-import nupp.internal.metatable
-import serde.json.internal.contracts
-import nupp.codec.json.internal
-import nupp.codec.json.number
-import nupp.runtime.vendor.lunajson.decoder
-import nupp.runtime.vendor.lunajson.encoder
-import nupp.io.internal.bytes.{Buffer}
+
+local writerprotocol = require("nupp.codec.json.internal.writerprotocol")
+local recipes = require("nupp.codec.json.internal.recipe")
+
+local utf8 = require("utf8")
+
+local numberSyntax = require("nupp.codec.json.number")
+local metatable = require("nupp.internal.metatable")
 
 --[[
 Portable implementation of `data.json` API 2 using vendored Lunajson.
@@ -27,9 +26,13 @@ return the original table and preserve its ownership.
 Native serde compilation hooks are optional and are not supplied here. Portable
 encoding and decoding remain available without a native parser artifact.
 ]]
+const {type Buffer} = require("nupp.io.internal.bytes")
 
-local newDecoder = decoder as function(): function(string, integer?, any?, boolean?): any
-local newEncoder = encoder as function(): function(any, any?): string
+local newDecoder = require(
+    "nupp.runtime.vendor.lunajson.decoder"
+) as function(): function(string, integer?, any?, boolean?): any
+local newEncoder = require("nupp.runtime.vendor.lunajson.encoder") as function(): function(any, any?): string
+local contracts = require("serde.json.internal.contracts")
 local core = {decode = newDecoder(), encode = newEncoder(),}
 local json = {}
 
@@ -151,7 +154,7 @@ end
 -- A string as a JSON string token. Plain ASCII with nothing to escape, which
 -- most strings are, is wrapped in quotes as it stands.
 local function quote(text: string): string
-    if internal.recipe.plain(text, 1, #text) then
+    if recipes.plain(text, 1, #text) then
         return "\"" .. text .. "\""
     end
     if not utf8.isvalid(text) then
@@ -301,7 +304,7 @@ function json.encoded(value: any, nullvalue: any?): any
 end
 
 function json.numberToken(text: string): any
-    if not number.valid(text) then
+    if not numberSyntax.valid(text) then
         error("a JSON number token is required", 2)
     end
     return metatable.set({bytes = text}, ENCODED_VALUE)
@@ -498,7 +501,7 @@ local function decodeStringToken(token: string): string?
 end
 
 function json.compileSerde(recipe: any, unknownmembers: string): any
-    return internal.recipe.compile(recipe, unknownmembers, decodeStringToken)
+    return recipes.compile(recipe, unknownmembers, decodeStringToken)
 end
 
 -- Check every member against the canonical JSON provider contract.
@@ -523,7 +526,7 @@ local checked: contracts.Provider = {
     verifiedstring = json.verifiedString,
     fragment = json.fragment,
     compileserde = json.compileSerde,
-    decodeserde = internal.recipe.decode,
+    decodeserde = recipes.decode,
     newwriter = json.newWriter,
     NULL = json.NULL,
     EMPTY_ARRAY = json.EMPTY_ARRAY,

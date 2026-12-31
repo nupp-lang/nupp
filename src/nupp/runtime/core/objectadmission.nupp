@@ -67,16 +67,17 @@ each kept state, and joined with them.
 It runs after chunkadmission has held every register to its window and every
 branch to its function.
 ]]
-import nupp.runtime.core.datamarks
-import nupp.runtime.vm.os
-import nupp.runtime.core.landingchecks
-import nupp.runtime.core.ownershipadmission
-import nupp.runtime.core.ownershipclaims
-import nupp.runtime.core.librarylayouts
-import nupp.runtime.core.stringfills
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.guestcatalog
-import nupp.runtime.core.chunkopcodes
+
+const datamarks = require("nupp.runtime.core.datamarks")
+const native = require("nupp.runtime.vm.intrinsics")
+const os = require("nupp.runtime.vm.os")
+const catalog = require("nupp.runtime.core.guestcatalog")
+const opcodes = require("nupp.runtime.core.chunkopcodes")
+const landingchecks = require("nupp.runtime.core.landingchecks")
+const ownershipadmission = require("nupp.runtime.core.ownershipadmission")
+const ownershipclaims = require("nupp.runtime.core.ownershipclaims")
+const librarylayouts = require("nupp.runtime.core.librarylayouts")
+const stringfills = require("nupp.runtime.core.stringfills")
 
 const WORD: uint64 = 8ULL
 const INSTRUCTION_BYTES: uint64 = 16ULL
@@ -195,11 +196,11 @@ local struct Work
 end
 
 local function byteAt(d: voidptr, at: uint64, field: uint64): uint64
-    return intrinsics.word(intrinsics.load8(d, intrinsics.index(at + field))) & BYTE_MASK
+    return native.word(native.load8(d, native.index(at + field))) & BYTE_MASK
 end
 
 local function signedAt(d: voidptr, at: uint64): uint64
-    return intrinsics.word(intrinsics.load32(d, intrinsics.index(at + SIGNED_FIELD))) & SIGNED_MASK
+    return native.word(native.load32(d, native.index(at + SIGNED_FIELD))) & SIGNED_MASK
 end
 
 --- The object typed signature `signature` answers, as its references and raw words
@@ -251,10 +252,7 @@ end
 --- The size function `owner` of artifact `d` gives in its typed pool for object `index`
 --- of its signature, which chunkadmission has found there.
 export function passedSize(d: voidptr, owner: uint64, index: uint64): uint64
-    return intrinsics.load64(
-        d,
-        intrinsics.index(guestcatalog.descriptorPoolEntry(d, owner, index * PAIR + 1ULL) + WORD)
-    )
+    return native.load64(d, native.index(catalog.descriptorPoolEntry(d, owner, index * PAIR + 1ULL) + WORD))
 end
 
 -- The layout of the object a typed call gives function `owner`, of typed signature
@@ -281,17 +279,13 @@ local function targetOf(d: voidptr, at: uint64, pc: uint64): uint64
 end
 
 local function cellAt(w: voidptr, cell: uint64): uint64
-    local current = intrinsics.pointer(intrinsics.load64(w, intrinsics.fieldOffset<Work>("current")))
+    local current = native.pointer(native.load64(w, native.fieldOffset<Work>("current")))
 
-    return intrinsics.word(intrinsics.load8(current, intrinsics.index(cell))) & BYTE_MASK
+    return native.word(native.load8(current, native.index(cell))) & BYTE_MASK
 end
 
 local function setCell(w: voidptr, cell: uint64, value: uint64): nil
-    intrinsics.store8(
-        intrinsics.pointer(intrinsics.load64(w, intrinsics.fieldOffset<Work>("current"))),
-        intrinsics.index(cell),
-        value
-    )
+    native.store8(native.pointer(native.load64(w, native.fieldOffset<Work>("current"))), native.index(cell), value)
 end
 
 -- The cell of how many regions are known open, the cell of whether a typed call
@@ -301,7 +295,7 @@ const TYPED_CELL: uint64 = 1ULL
 const FIRST_SLOT: uint64 = 2ULL
 
 local function slotCount(w: voidptr): uint64
-    return intrinsics.load64(w, intrinsics.fieldOffset<Work>("slots"))
+    return native.load64(w, native.fieldOffset<Work>("slots"))
 end
 
 -- The cell of how many regions the object in value slot 0 is in.
@@ -346,38 +340,38 @@ end
 -- The kept state of instruction `pc`: its reached byte's address, or 0 when no
 -- branch goes there.
 local function keptAt(w: voidptr, pc: uint64): uint64
-    local targets = intrinsics.pointer(intrinsics.load64(w, intrinsics.fieldOffset<Work>("targets")))
-    local index = intrinsics.load64(targets, intrinsics.index(pc * WORD))
+    local targets = native.pointer(native.load64(w, native.fieldOffset<Work>("targets")))
+    local index = native.load64(targets, native.index(pc * WORD))
     if index == 0ULL then
         return 0ULL
     end
-    local integers = intrinsics.load64(w, intrinsics.fieldOffset<Work>("integers"))
+    local integers = native.load64(w, native.fieldOffset<Work>("integers"))
     local stride = cellCount(slotCount(w), integers) + 1ULL
-    if intrinsics.load64(w, intrinsics.fieldOffset<Work>("claims")) ~= 0ULL then
+    if native.load64(w, native.fieldOffset<Work>("claims")) ~= 0ULL then
         stride = stride + ownershipadmission.keptBytes(
-            intrinsics.pointer(intrinsics.load64(w, intrinsics.fieldOffset<Work>("claims")))
+            native.pointer(native.load64(w, native.fieldOffset<Work>("claims")))
         )
     end
 
-    return intrinsics.load64(w, intrinsics.fieldOffset<Work>("states")) + (index - 1ULL) * stride
+    return native.load64(w, native.fieldOffset<Work>("states")) + (index - 1ULL) * stride
 end
 
 -- Cell `cell` of the state at `kept`.
 local function keptCell(kept: uint64, cell: uint64): uint64
-    return intrinsics.word(intrinsics.load8(intrinsics.pointer(kept), intrinsics.index(cell + 1ULL))) & BYTE_MASK
+    return native.word(native.load8(native.pointer(kept), native.index(cell + 1ULL))) & BYTE_MASK
 end
 
 -- Writes `value` to cell `cell` of the state at `kept`, noting a change.
 local function keep(w: voidptr, kept: uint64, cell: uint64, value: uint64): nil
     if keptCell(kept, cell) ~= value then
-        intrinsics.store8(intrinsics.pointer(kept), intrinsics.index(cell + 1ULL), value)
-        intrinsics.store64(w, intrinsics.fieldOffset<Work>("changed"), 1ULL)
+        native.store8(native.pointer(kept), native.index(cell + 1ULL), value)
+        native.store64(w, native.fieldOffset<Work>("changed"), 1ULL)
     end
 end
 
 -- Whether a path reaches the state at `kept`.
 local function reachedAt(kept: uint64): boolean
-    return intrinsics.word(intrinsics.load8(intrinsics.pointer(kept), 0)) & BYTE_MASK ~= 0ULL
+    return native.word(native.load8(native.pointer(kept), 0)) & BYTE_MASK ~= 0ULL
 end
 
 -- Joins value slot `slot` into the state at `kept`, where `open` regions stay
@@ -405,16 +399,16 @@ end
 -- Joins the claims being followed, when there are any, into the state at `kept`, which
 -- a path has `reached` or not. Whether both have the same.
 local function joinClaims(w: voidptr, kept: uint64, reached: boolean): boolean
-    local claims = intrinsics.load64(w, intrinsics.fieldOffset<Work>("claims"))
+    local claims = native.load64(w, native.fieldOffset<Work>("claims"))
     if claims == 0ULL then
         return true
     end
-    local integers = intrinsics.load64(w, intrinsics.fieldOffset<Work>("integers"))
+    local integers = native.load64(w, native.fieldOffset<Work>("integers"))
     local into = kept + 1ULL + cellCount(slotCount(w), integers)
     if reached then
-        return ownershipadmission.join(intrinsics.pointer(claims), into)
+        return ownershipadmission.join(native.pointer(claims), into)
     end
-    ownershipadmission.keep(intrinsics.pointer(claims), into)
+    ownershipadmission.keep(native.pointer(claims), into)
 
     return true
 end
@@ -426,11 +420,11 @@ local function join(w: voidptr, kept: uint64): boolean
     end
     local slots = slotCount(w)
     local starts = startCells(w)
-    local cells = starts + intrinsics.load64(w, intrinsics.fieldOffset<Work>("integers"))
+    local cells = starts + native.load64(w, native.fieldOffset<Work>("integers"))
     local cell: uint64 = 0ULL
     if not reachedAt(kept) then
-        intrinsics.store8(intrinsics.pointer(kept), 0, 1ULL)
-        intrinsics.store64(w, intrinsics.fieldOffset<Work>("changed"), 1ULL)
+        native.store8(native.pointer(kept), 0, 1ULL)
+        native.store64(w, native.fieldOffset<Work>("changed"), 1ULL)
         while cell < cells do
             keep(w, kept, cell, cellAt(w, cell))
             cell = cell + 1ULL
@@ -468,15 +462,15 @@ local function resume(w: voidptr, kept: uint64): boolean
     if not reachedAt(kept) then
         return false
     end
-    local cells = cellCount(slotCount(w), intrinsics.load64(w, intrinsics.fieldOffset<Work>("integers")))
+    local cells = cellCount(slotCount(w), native.load64(w, native.fieldOffset<Work>("integers")))
     local cell: uint64 = 0ULL
     while cell < cells do
         setCell(w, cell, keptCell(kept, cell))
         cell = cell + 1ULL
     end
-    local claims = intrinsics.load64(w, intrinsics.fieldOffset<Work>("claims"))
+    local claims = native.load64(w, native.fieldOffset<Work>("claims"))
     if claims ~= 0ULL then
-        ownershipadmission.resume(intrinsics.pointer(claims), kept + 1ULL + cells)
+        ownershipadmission.resume(native.pointer(claims), kept + 1ULL + cells)
     end
 
     return true
@@ -485,11 +479,11 @@ end
 -- The state of an object laid out as `layout`, or PLAIN when the function uses
 -- more layouts than there are states for.
 local function stateOf(w: voidptr, layout: uint64): uint64
-    local layouts = intrinsics.pointer(intrinsics.load64(w, intrinsics.fieldOffset<Work>("layouts")))
-    local count = intrinsics.load64(w, intrinsics.fieldOffset<Work>("layoutCount"))
+    local layouts = native.pointer(native.load64(w, native.fieldOffset<Work>("layouts")))
+    local count = native.load64(w, native.fieldOffset<Work>("layoutCount"))
     local index: uint64 = 0ULL
     while index < count do
-        if intrinsics.load64(layouts, intrinsics.index(index * WORD)) == layout then
+        if native.load64(layouts, native.index(index * WORD)) == layout then
             return OBJECT + index
         end
         index = index + 1ULL
@@ -497,8 +491,8 @@ local function stateOf(w: voidptr, layout: uint64): uint64
     if count == LAYOUTS then
         return PLAIN
     end
-    intrinsics.store64(layouts, intrinsics.index(count * WORD), layout)
-    intrinsics.store64(w, intrinsics.fieldOffset<Work>("layoutCount"), count + 1ULL)
+    native.store64(layouts, native.index(count * WORD), layout)
+    native.store64(w, native.fieldOffset<Work>("layoutCount"), count + 1ULL)
 
     return OBJECT + count
 end
@@ -509,9 +503,9 @@ local function classIn(w: voidptr, slot: uint64): uint64
     if state < OBJECT then
         return 0ULL
     end
-    local layouts = intrinsics.pointer(intrinsics.load64(w, intrinsics.fieldOffset<Work>("layouts")))
+    local layouts = native.pointer(native.load64(w, native.fieldOffset<Work>("layouts")))
 
-    return intrinsics.load64(layouts, intrinsics.index((state - OBJECT) * WORD)) & BYTE_MASK
+    return native.load64(layouts, native.index((state - OBJECT) * WORD)) & BYTE_MASK
 end
 
 -- Whether slot `slot` holds a table in frame storage.
@@ -528,8 +522,8 @@ local function reaches(w: voidptr, slot: uint64, offset: uint64, raw: boolean, c
     if state < OBJECT then
         return false
     end
-    local layouts = intrinsics.pointer(intrinsics.load64(w, intrinsics.fieldOffset<Work>("layouts")))
-    local layout = intrinsics.load64(layouts, intrinsics.index((state - OBJECT) * WORD))
+    local layouts = native.pointer(native.load64(w, native.fieldOffset<Work>("layouts")))
+    local layout = native.load64(layouts, native.index((state - OBJECT) * WORD))
     local held = layout & BYTE_MASK
     -- An object some caller placed takes a collected one's stores, wherever it is.
     if held == CLASS_RESULT or held == CLASS_PARAMETER then
@@ -550,7 +544,7 @@ end
 -- by its shape's registers and the ones its rule defines, but for the one byte `lent`
 -- names, unless that is 0, and a string in frame storage its rule's `texts` allow.
 local function readsPlain(w: voidptr, d: voidptr, at: uint64, shape: uint64, rule: uint64, lent: uint64): boolean
-    local reads = shape & chunkopcodes.REGISTERS & ~(rule >> chunkopcodes.RULE_DEFINES_SHIFT)
+    local reads = shape & opcodes.REGISTERS & ~(rule >> opcodes.RULE_DEFINES_SHIFT)
     if lent ~= 0ULL then
         reads = reads & ~(1ULL << lent)
     end
@@ -558,8 +552,7 @@ local function readsPlain(w: voidptr, d: voidptr, at: uint64, shape: uint64, rul
     while field < REGISTER_BYTES do
         if (reads >> field) & 1ULL ~= 0ULL then
             local slot = byteAt(d, at, field)
-            local text = (rule >> (chunkopcodes.RULE_TEXTS_SHIFT + field)) & 1ULL ~= 0ULL
-                and classIn(w, slot) == CLASS_TEXT
+            local text = (rule >> (opcodes.RULE_TEXTS_SHIFT + field)) & 1ULL ~= 0ULL and classIn(w, slot) == CLASS_TEXT
             if heldIn(w, slot) ~= PLAIN and not text then
                 return false
             end
@@ -573,8 +566,8 @@ end
 -- Each value slot the instruction at `at` defines now holds a plain value, and
 -- each integer slot no region's start.
 local function definePlain(w: voidptr, d: voidptr, at: uint64, rule: uint64): nil
-    local values = (rule >> chunkopcodes.RULE_DEFINES_SHIFT) & BYTE_MASK
-    local integers = (rule >> chunkopcodes.RULE_INTEGERS_SHIFT) & BYTE_MASK
+    local values = (rule >> opcodes.RULE_DEFINES_SHIFT) & BYTE_MASK
+    local integers = (rule >> opcodes.RULE_INTEGERS_SHIFT) & BYTE_MASK
     local field: uint64 = 0ULL
     while field < REGISTER_BYTES do
         if (values >> field) & 1ULL ~= 0ULL then
@@ -590,7 +583,7 @@ end
 -- No integer slot from `first` on holds a region's start: a typed call's
 -- integer results land there.
 local function forgetStarts(w: voidptr, first: uint64): nil
-    local integers = intrinsics.load64(w, intrinsics.fieldOffset<Work>("integers"))
+    local integers = native.load64(w, native.fieldOffset<Work>("integers"))
     local slot = first
     while slot < integers do
         setCell(w, startCells(w) + slot, 0ULL)
@@ -628,7 +621,7 @@ local function closeRegion(w: voidptr, slot: uint64): boolean
         end
         at = at + 1ULL
     end
-    local integers = intrinsics.load64(w, intrinsics.fieldOffset<Work>("integers"))
+    local integers = native.load64(w, native.fieldOffset<Work>("integers"))
     at = 0ULL
     while at < integers do
         if cellAt(w, starts + at) > region then
@@ -643,7 +636,7 @@ end
 -- Whether the pack a protected call at `at` spreads, whose slot it names from one, is a
 -- plain value. True for any other opcode `op`.
 local function packsPlain(w: voidptr, d: voidptr, at: uint64, op: uint64): boolean
-    if op ~= chunkopcodes.P_CALL then
+    if op ~= opcodes.P_CALL then
         return true
     end
     local packed = byteAt(d, at, BYTE_E)
@@ -664,19 +657,19 @@ local function reachesPlain(
     borrowed: uint64
 ): boolean
     local count = slotCount(w)
-    local base = (rule >> chunkopcodes.RULE_BASE_SHIFT) & BYTE_MASK
-    if kind == chunkopcodes.RULE_STAGED then
+    local base = (rule >> opcodes.RULE_BASE_SHIFT) & BYTE_MASK
+    if kind == opcodes.RULE_STAGED then
         local first: uint64 = 0ULL
         if count > STAGED_SLOTS then
             first = count - STAGED_SLOTS
         end
 
         return plainRange(w, first, count)
-    elseif kind == chunkopcodes.RULE_ARRAY then
+    elseif kind == opcodes.RULE_ARRAY then
         local first = byteAt(d, at, base)
 
         return plainRange(w, first, first + byteAt(d, at, base + 1ULL))
-    elseif kind == chunkopcodes.RULE_WINDOW then
+    elseif kind == opcodes.RULE_WINDOW then
         if not packsPlain(w, d, at, op) then
             return false
         end
@@ -698,12 +691,12 @@ end
 -- storage.
 local function callsFramed(w: voidptr, d: voidptr, at: uint64, op: uint64): boolean
     return (
-        op == chunkopcodes.CALL_K
-        or op == chunkopcodes.CALL_V
-        or op == chunkopcodes.P_CALL
-        or op == chunkopcodes.TYPED_CALLT
-        or op == chunkopcodes.TYPED_CALL
-        or op == chunkopcodes.TYPED_CALLF
+        op == opcodes.CALL_K
+        or op == opcodes.CALL_V
+        or op == opcodes.P_CALL
+        or op == opcodes.TYPED_CALLT
+        or op == opcodes.TYPED_CALL
+        or op == opcodes.TYPED_CALLF
     )
         and classIn(w, byteAt(d, at, BYTE_A)) == CLASS_CLOSURE
 end
@@ -712,10 +705,10 @@ end
 -- storage the instruction reads, writes or measures, or a cell there it reads or writes
 -- through, or 0 when none does.
 local function lentByte(w: voidptr, d: voidptr, at: uint64, rule: uint64, kind: uint64): uint64
-    local base = (rule >> chunkopcodes.RULE_BASE_SHIFT) & BYTE_MASK
-    if kind == chunkopcodes.RULE_THROUGH and classIn(w, byteAt(d, at, base)) == CLASS_CELL then
+    local base = (rule >> opcodes.RULE_BASE_SHIFT) & BYTE_MASK
+    if kind == opcodes.RULE_THROUGH and classIn(w, byteAt(d, at, base)) == CLASS_CELL then
         return base
-    elseif kind ~= chunkopcodes.RULE_STAGED or base == 0ULL or not holdsTable(w, byteAt(d, at, base)) then
+    elseif kind ~= opcodes.RULE_STAGED or base == 0ULL or not holdsTable(w, byteAt(d, at, base)) then
         return 0ULL
     end
 
@@ -729,9 +722,9 @@ local function borrowedSlot(w: voidptr, d: voidptr, at: uint64, op: uint64, rule
     if op ~= librarylayouts.OPCODE_LIBCALL then
         return 0ULL
     end
-    local slot = byteAt(d, at, (rule >> chunkopcodes.RULE_BASE_SHIFT) & BYTE_MASK) + 1ULL
-    local id = intrinsics.word(intrinsics.load32(d, intrinsics.index(at + librarylayouts.ID_OFFSET))) & SIGNED_MASK
-    if slot >= slotCount(w) or not holdsTable(w, slot) or not chunkopcodes.borrows(id) then
+    local slot = byteAt(d, at, (rule >> opcodes.RULE_BASE_SHIFT) & BYTE_MASK) + 1ULL
+    local id = native.word(native.load32(d, native.index(at + librarylayouts.ID_OFFSET))) & SIGNED_MASK
+    if slot >= slotCount(w) or not holdsTable(w, slot) or not opcodes.borrows(id) then
         return 0ULL
     end
 
@@ -743,7 +736,7 @@ local function joinAt(d: voidptr, at: uint64, op: uint64): uint64
     if op ~= librarylayouts.OPCODE_LIBCALL then
         return 0ULL
     end
-    local id = intrinsics.word(intrinsics.load32(d, intrinsics.index(at + librarylayouts.ID_OFFSET))) & SIGNED_MASK
+    local id = native.word(native.load32(d, native.index(at + librarylayouts.ID_OFFSET))) & SIGNED_MASK
     if id == stringfills.STRING_JOIN or id == stringfills.STRING_JOIN_FRAME or id == stringfills.STRING_JOIN_REGION then
         return id
     end
@@ -759,7 +752,7 @@ end
 -- Whether library call `id` at `at`, which joins two strings, finds only them and plain
 -- values in its window, leaving what it makes in the slot it defines.
 local function joins(w: voidptr, d: voidptr, at: uint64, rule: uint64, id: uint64): boolean
-    local base = byteAt(d, at, (rule >> chunkopcodes.RULE_BASE_SHIFT) & BYTE_MASK)
+    local base = byteAt(d, at, (rule >> opcodes.RULE_BASE_SHIFT) & BYTE_MASK)
     local count = slotCount(w)
     local slot = base + 1ULL
     while slot < count and slot <= base + JOINED do
@@ -789,17 +782,14 @@ end
 
 -- The function in artifact `d` the typed call at `at` is of.
 local function calleeOf(d: voidptr, at: uint64, first: uint64): uint64
-    return intrinsics.load64(d, intrinsics.index(at + FUNCTION_FIELD)) - first
+    return native.load64(d, native.index(at + FUNCTION_FIELD)) - first
 end
 
 -- The typed signature of function `owner` of artifact `d`, which ENTER opens.
 local function signatureOf(d: voidptr, owner: uint64): uint64
-    local code = intrinsics.load64(
-        guestcatalog.functionRecord(d, owner),
-        intrinsics.fieldOffset<guestcatalog.Function>("code")
-    )
+    local code = native.load64(catalog.functionRecord(d, owner), native.fieldOffset<catalog.Function>("code"))
 
-    return intrinsics.load64(d, intrinsics.index(code + FUNCTION_FIELD))
+    return native.load64(d, native.index(code + FUNCTION_FIELD))
 end
 
 -- Whether a function of typed signature `signature` answers an integer. A call of one
@@ -825,17 +815,17 @@ local function passes(w: voidptr, slot: uint64, layout: uint64): boolean
     if layout == 0ULL then
         return state == PLAIN
     end
-    local layouts = intrinsics.pointer(intrinsics.load64(w, intrinsics.fieldOffset<Work>("layouts")))
+    local layouts = native.pointer(native.load64(w, native.fieldOffset<Work>("layouts")))
 
     return state >= OBJECT
         and classIn(w, slot) < CLASS_TABLE
-        and sizeOf(intrinsics.load64(layouts, intrinsics.index((state - OBJECT) * WORD))) == sizeOf(layout)
+        and sizeOf(native.load64(layouts, native.index((state - OBJECT) * WORD))) == sizeOf(layout)
 end
 
 -- Whether the typed call at `at` passes its callee the objects it takes and nothing
 -- else, from the slot after the callee's to the frame's end.
 local function lends(w: voidptr, d: voidptr, at: uint64): boolean
-    local callee = calleeOf(d, at, intrinsics.load64(w, intrinsics.fieldOffset<Work>("first")))
+    local callee = calleeOf(d, at, native.load64(w, native.fieldOffset<Work>("first")))
     local signature = signatureOf(d, callee)
     local first = byteAt(d, at, BYTE_A) + 1ULL
     local slot = first
@@ -854,7 +844,7 @@ end
 -- or an object in the storage the call names. Whether the function has room for its
 -- layout.
 local function takeResult(w: voidptr, d: voidptr, at: uint64): boolean
-    local signature = signatureOf(d, calleeOf(d, at, intrinsics.load64(w, intrinsics.fieldOffset<Work>("first"))))
+    local signature = signatureOf(d, calleeOf(d, at, native.load64(w, native.fieldOffset<Work>("first"))))
     local layout = resultLayout(signature)
     if layout == 0ULL then
         -- One of another class leaves the slot what the call passed in it.
@@ -884,33 +874,33 @@ end
 -- Whether value slot `slot` holds what the function's typed return gives: the
 -- object its signature says, or a plain value.
 local function returns(w: voidptr, slot: uint64): boolean
-    local result = intrinsics.load64(w, intrinsics.fieldOffset<Work>("result"))
+    local result = native.load64(w, native.fieldOffset<Work>("result"))
     if result == 0ULL then
         return heldIn(w, slot) == PLAIN
     end
     local state = heldIn(w, slot)
-    local layouts = intrinsics.pointer(intrinsics.load64(w, intrinsics.fieldOffset<Work>("layouts")))
+    local layouts = native.pointer(native.load64(w, native.fieldOffset<Work>("layouts")))
 
-    return state >= OBJECT and intrinsics.load64(layouts, intrinsics.index((state - OBJECT) * WORD)) == result
+    return state >= OBJECT and native.load64(layouts, native.index((state - OBJECT) * WORD)) == result
 end
 
 -- What `captures` keeps on function `target` of the artifact.
 local function closuresOf(w: voidptr, target: uint64): uint64
-    local captures = intrinsics.pointer(intrinsics.load64(w, intrinsics.fieldOffset<Work>("captures")))
+    local captures = native.pointer(native.load64(w, native.fieldOffset<Work>("captures")))
 
-    return intrinsics.load64(captures, intrinsics.index(target * WORD))
+    return native.load64(captures, native.index(target * WORD))
 end
 
 -- Keeps `word` in `captures` on function `target`.
 local function keepClosures(w: voidptr, target: uint64, word: uint64): nil
-    local captures = intrinsics.pointer(intrinsics.load64(w, intrinsics.fieldOffset<Work>("captures")))
-    intrinsics.store64(captures, intrinsics.index(target * WORD), word)
+    local captures = native.pointer(native.load64(w, native.fieldOffset<Work>("captures")))
+    native.store64(captures, native.index(target * WORD), word)
 end
 
 -- Whether the function the NewClosure at `at` is of may have a closure on the collected
 -- heap: no closure of it takes a cell in frame storage.
 local function collects(w: voidptr, d: voidptr, at: uint64): boolean
-    local target = calleeOf(d, at, intrinsics.load64(w, intrinsics.fieldOffset<Work>("first")))
+    local target = calleeOf(d, at, native.load64(w, native.fieldOffset<Work>("first")))
     local kept = closuresOf(w, target)
     keepClosures(w, target, kept | COLLECTED_CLOSURE)
 
@@ -940,11 +930,11 @@ local function closes(w: voidptr, d: voidptr, at: uint64, a: uint64, b: uint64, 
         end
         index = index + 1ULL
     end
-    local target = calleeOf(d, at, intrinsics.load64(w, intrinsics.fieldOffset<Work>("first")))
+    local target = calleeOf(d, at, native.load64(w, native.fieldOffset<Work>("first")))
     local kept = closuresOf(w, target)
     if kept & FRAMED_CLOSURE ~= 0ULL and kept >> FRAMED_CELLS_SHIFT ~= cells
         or kept & COLLECTED_CLOSURE ~= 0ULL and cells ~= 0ULL
-        or target <= intrinsics.load64(w, intrinsics.fieldOffset<Work>("owner"))
+        or target <= native.load64(w, native.fieldOffset<Work>("owner"))
     then
         return false
     end
@@ -971,8 +961,8 @@ end
 -- Slot `a` now holds capture `index` of the running closure, or that closure itself.
 -- One that is a cell in frame storage outlives the frame, and so does a closure there.
 local function takeCapture(w: voidptr, a: uint64, index: uint64): boolean
-    local closures = closuresOf(w, intrinsics.load64(w, intrinsics.fieldOffset<Work>("owner")))
-    if index == chunkopcodes.OWN_CLOSURE and closures & FRAMED_CLOSURE ~= 0ULL then
+    local closures = closuresOf(w, native.load64(w, native.fieldOffset<Work>("owner")))
+    if index == opcodes.OWN_CLOSURE and closures & FRAMED_CLOSURE ~= 0ULL then
         local running = stateOf(w, CLASS_CLOSURE)
         hold(w, a, running, 0ULL)
 
@@ -990,29 +980,29 @@ end
 -- Whether the instruction at `at` keeps its opcode's rule, leaving in the
 -- slots what it leaves there.
 local function follows(w: voidptr, d: voidptr, at: uint64, op: uint64): boolean
-    local rule = chunkopcodes.objects(op)
-    local kind = rule & chunkopcodes.RULE_MASK
-    local class = (rule >> chunkopcodes.RULE_CLASS_SHIFT) & BYTE_MASK
-    local raw = rule & chunkopcodes.RULE_RAW ~= 0ULL
+    local rule = opcodes.objects(op)
+    local kind = rule & opcodes.RULE_MASK
+    local class = (rule >> opcodes.RULE_CLASS_SHIFT) & BYTE_MASK
+    local raw = rule & opcodes.RULE_RAW ~= 0ULL
     local a = byteAt(d, at, BYTE_A)
     local b = byteAt(d, at, BYTE_B)
     local c = byteAt(d, at, BYTE_C)
-    if kind == chunkopcodes.RULE_COPY then
+    if kind == opcodes.RULE_COPY then
         local held = heldIn(w, b)
         hold(w, a, held, cellAt(w, insideCells(w) + b))
 
         return held ~= MIXED
-    elseif kind == chunkopcodes.RULE_START then
+    elseif kind == opcodes.RULE_START then
         setCell(w, startCells(w) + a, cellAt(w, startCells(w) + b))
 
         return true
-    elseif kind == chunkopcodes.RULE_OPEN then
+    elseif kind == opcodes.RULE_OPEN then
         openRegion(w, a)
 
         return true
-    elseif kind == chunkopcodes.RULE_CLOSE then
+    elseif kind == opcodes.RULE_CLOSE then
         return closeRegion(w, a)
-    elseif kind == chunkopcodes.RULE_TABLE then
+    elseif kind == opcodes.RULE_TABLE then
         local layout = CLASS_TABLE
         local inside: uint64 = 0ULL
         if class == CLASS_REGION then
@@ -1023,13 +1013,13 @@ local function follows(w: voidptr, d: voidptr, at: uint64, op: uint64): boolean
         hold(w, a, made, inside)
 
         return made ~= PLAIN
-    elseif kind == chunkopcodes.RULE_CLOSURE then
+    elseif kind == opcodes.RULE_CLOSURE then
         return closes(w, d, at, a, b, c)
-    elseif kind == chunkopcodes.RULE_CELL then
+    elseif kind == opcodes.RULE_CELL then
         return heldIn(w, b) == PLAIN and holdCell(w, a, c)
-    elseif kind == chunkopcodes.RULE_CAPTURE then
+    elseif kind == opcodes.RULE_CAPTURE then
         return takeCapture(w, a, signedAt(d, at))
-    elseif kind == chunkopcodes.RULE_NEW then
+    elseif kind == opcodes.RULE_NEW then
         local made = stateOf(w, class | (b << REFS_SHIFT) | (c << RAWS_SHIFT))
         local inside: uint64 = 0ULL
         if class == CLASS_REGION then
@@ -1038,25 +1028,25 @@ local function follows(w: voidptr, d: voidptr, at: uint64, op: uint64): boolean
         hold(w, a, made, inside)
 
         return made ~= PLAIN
-    elseif kind == chunkopcodes.RULE_LOAD then
+    elseif kind == opcodes.RULE_LOAD then
         if not reaches(w, b, c, raw, 0ULL) then
             return false
         end
         definePlain(w, d, at, rule)
 
         return true
-    elseif kind == chunkopcodes.RULE_STORE then
+    elseif kind == opcodes.RULE_STORE then
         return reaches(w, a, c, raw, class) and (raw or heldIn(w, b) == PLAIN)
-    elseif kind == 0ULL or kind >= chunkopcodes.RULE_REFUSED then
+    elseif kind == 0ULL or kind >= opcodes.RULE_REFUSED then
         return false
-    elseif op == chunkopcodes.TYPED_RET_V then
+    elseif op == opcodes.TYPED_RET_V then
         -- Only a frame today's call entered goes on.
         setCell(w, TYPED_CELL, 0ULL)
 
         return returns(w, a)
     elseif cellAt(w, TYPED_CELL) ~= 0ULL
-        and intrinsics.load64(w, intrinsics.fieldOffset<Work>("result")) ~= 0ULL
-        and (op == chunkopcodes.RET or op == chunkopcodes.RET_N or op == chunkopcodes.RET_V)
+        and native.load64(w, native.fieldOffset<Work>("result")) ~= 0ULL
+        and (op == opcodes.RET or op == opcodes.RET_N or op == opcodes.RET_V)
     then
         return false
     end
@@ -1071,16 +1061,16 @@ local function follows(w: voidptr, d: voidptr, at: uint64, op: uint64): boolean
     if framed then
         lent = BYTE_A
     end
-    if op == chunkopcodes.TYPED_CALLT then
+    if op == opcodes.TYPED_CALLT then
         reached = lends(w, d, at)
     elseif framed then
         reached = packsPlain(w, d, at, op) and plainRange(w, a + 1ULL, slotCount(w))
     else
         reached = reachesPlain(w, d, at, op, rule, kind, borrowed)
     end
-    if not reached or not readsPlain(w, d, at, chunkopcodes.shape(op), rule, lent) then
+    if not reached or not readsPlain(w, d, at, opcodes.shape(op), rule, lent) then
         return false
-    elseif op == chunkopcodes.NEW_CLOSURE and not collects(w, d, at) then
+    elseif op == opcodes.NEW_CLOSURE and not collects(w, d, at) then
         return false
     end
     if borrowed ~= 0ULL then
@@ -1090,10 +1080,8 @@ local function follows(w: voidptr, d: voidptr, at: uint64, op: uint64): boolean
     if framed then
         hold(w, a, MIXED, 0ULL)
     end
-    if op == chunkopcodes.TYPED_CALLT then
-        if givesInteger(
-            signatureOf(d, calleeOf(d, at, intrinsics.load64(w, intrinsics.fieldOffset<Work>("first"))))
-        ) then
+    if op == opcodes.TYPED_CALLT then
+        if givesInteger(signatureOf(d, calleeOf(d, at, native.load64(w, native.fieldOffset<Work>("first"))))) then
             forgetStarts(w, b)
         end
 
@@ -1106,26 +1094,26 @@ end
 -- Whether the function may go on after instruction `pc` though it failed: a check
 -- for an error follows it, or it may have waited on a call an error landed at.
 local function resumes(w: voidptr, pc: uint64, op: uint64, kind: uint64): boolean
-    if intrinsics.load64(w, intrinsics.fieldOffset<Work>("lands")) == 0ULL
+    if native.load64(w, native.fieldOffset<Work>("lands")) == 0ULL
         or landingchecks.copies(op)
-        or kind == chunkopcodes.RULE_CAPTURE
+        or kind == opcodes.RULE_CAPTURE
     then
         return false
     end
-    if kind == chunkopcodes.RULE_STAGED or kind == chunkopcodes.RULE_WINDOW then
+    if kind == opcodes.RULE_STAGED or kind == opcodes.RULE_WINDOW then
         return true
     end
-    local d = intrinsics.pointer(intrinsics.load64(w, intrinsics.fieldOffset<Work>("artifact")))
-    local code = intrinsics.load64(w, intrinsics.fieldOffset<Work>("code"))
-    local size = intrinsics.load64(w, intrinsics.fieldOffset<Work>("size"))
+    local d = native.pointer(native.load64(w, native.fieldOffset<Work>("artifact")))
+    local code = native.load64(w, native.fieldOffset<Work>("code"))
+    local size = native.load64(w, native.fieldOffset<Work>("size"))
 
-    return landingchecks.follows(intrinsics.offset(d, intrinsics.index(code)), size, pc)
+    return landingchecks.follows(native.offset(d, native.index(code)), size, pc)
 end
 
 -- The value slots the instruction at `at` defines that hold more than a plain value
 -- now, as a bit for each of its bytes.
 local function occupied(w: voidptr, d: voidptr, at: uint64, rule: uint64): uint64
-    local defined = (rule >> chunkopcodes.RULE_DEFINES_SHIFT) & BYTE_MASK
+    local defined = (rule >> opcodes.RULE_DEFINES_SHIFT) & BYTE_MASK
     local held: uint64 = 0ULL
     local field: uint64 = 0ULL
     while field < REGISTER_BYTES do
@@ -1141,7 +1129,7 @@ end
 -- After the typed call at `at` in a function that lands errors: its result slots that
 -- still hold an object may be nil instead. Whether what it answers is no object.
 local function forgetResults(w: voidptr, d: voidptr, at: uint64): boolean
-    local signature = signatureOf(d, calleeOf(d, at, intrinsics.load64(w, intrinsics.fieldOffset<Work>("first"))))
+    local signature = signatureOf(d, calleeOf(d, at, native.load64(w, native.fieldOffset<Work>("first"))))
     if resultLayout(signature) ~= 0ULL then
         return false
     end
@@ -1165,12 +1153,12 @@ end
 
 -- `follows`, for an instruction the function may go on after though it failed.
 local function followsFailing(w: voidptr, d: voidptr, at: uint64, op: uint64, rule: uint64, kind: uint64): boolean
-    if kind == chunkopcodes.RULE_TABLE
-        or kind == chunkopcodes.RULE_CLOSURE
-        or kind == chunkopcodes.RULE_CELL
-        or kind == chunkopcodes.RULE_NEW
-        or kind == chunkopcodes.RULE_OPEN
-        or kind == chunkopcodes.RULE_CLOSE
+    if kind == opcodes.RULE_TABLE
+        or kind == opcodes.RULE_CLOSURE
+        or kind == opcodes.RULE_CELL
+        or kind == opcodes.RULE_NEW
+        or kind == opcodes.RULE_OPEN
+        or kind == opcodes.RULE_CLOSE
         or framesText(d, at, op)
     then
         return false
@@ -1187,12 +1175,12 @@ local function followsFailing(w: voidptr, d: voidptr, at: uint64, op: uint64, ru
         field = field + 1ULL
     end
 
-    return op ~= chunkopcodes.TYPED_CALLT or forgetResults(w, d, at)
+    return op ~= opcodes.TYPED_CALLT or forgetResults(w, d, at)
 end
 
 -- Where the claims of function `owner` of artifact `d` are, or 0 when it has none.
 local function planOf(d: voidptr, owner: uint64): uint64
-    local claims = guestcatalog.descriptorClaims(d, owner)
+    local claims = catalog.descriptorClaims(d, owner)
     if claims == 0ULL then
         return 0ULL
     end
@@ -1203,9 +1191,9 @@ end
 -- Whether the instruction at `at`, number `pc`, does with the claims being followed
 -- only what it may, and brings where it branches what that expects.
 local function branches(w: voidptr, d: voidptr, at: uint64, pc: uint64, op: uint64): boolean
-    local claims = intrinsics.load64(w, intrinsics.fieldOffset<Work>("claims"))
-    local shape = chunkopcodes.shape(op)
-    local jumps = shape & chunkopcodes.BRANCH_OPERAND ~= 0ULL
+    local claims = native.load64(w, native.fieldOffset<Work>("claims"))
+    local shape = opcodes.shape(op)
+    local jumps = shape & opcodes.BRANCH_OPERAND ~= 0ULL
     local target: uint64 = 0ULL
     if jumps then
         target = keptAt(w, targetOf(d, at, pc))
@@ -1213,7 +1201,7 @@ local function branches(w: voidptr, d: voidptr, at: uint64, pc: uint64, op: uint
     if claims == 0ULL then
         return not jumps or join(w, target)
     end
-    local f = intrinsics.pointer(claims)
+    local f = native.pointer(claims)
     local parts = jumps and ownershipadmission.parts(op)
     if parts then
         if not ownershipadmission.leave(f, d, at, op) or not join(w, target) then
@@ -1222,24 +1210,24 @@ local function branches(w: voidptr, d: voidptr, at: uint64, pc: uint64, op: uint
         ownershipadmission.back(f)
     end
     local callee: uint64 = 0ULL
-    if op == chunkopcodes.TYPED_CALLT then
-        callee = planOf(d, calleeOf(d, at, intrinsics.load64(w, intrinsics.fieldOffset<Work>("first"))))
+    if op == opcodes.TYPED_CALLT then
+        callee = planOf(d, calleeOf(d, at, native.load64(w, native.fieldOffset<Work>("first"))))
     end
-    local lands = intrinsics.load64(w, intrinsics.fieldOffset<Work>("lands")) ~= 0ULL
+    local lands = native.load64(w, native.fieldOffset<Work>("lands")) ~= 0ULL
     if not ownershipadmission.follow(f, d, at, pc, op, callee, lands) then
         return false
     elseif jumps and not parts then
         return join(w, target)
     end
 
-    return jumps or shape & chunkopcodes.FALLS ~= 0ULL or ownershipadmission.finishes(f, op)
+    return jumps or shape & opcodes.FALLS ~= 0ULL or ownershipadmission.finishes(f, op)
 end
 
 -- One walk over the function's instructions: whether each keeps its rule.
 local function walk(w: voidptr): boolean
-    local d = intrinsics.pointer(intrinsics.load64(w, intrinsics.fieldOffset<Work>("artifact")))
-    local code = intrinsics.load64(w, intrinsics.fieldOffset<Work>("code"))
-    local size = intrinsics.load64(w, intrinsics.fieldOffset<Work>("size"))
+    local d = native.pointer(native.load64(w, native.fieldOffset<Work>("artifact")))
+    local code = native.load64(w, native.fieldOffset<Work>("code"))
+    local size = native.load64(w, native.fieldOffset<Work>("size"))
     local reached = false
     local pc: uint64 = 0ULL
     while pc < size do
@@ -1253,8 +1241,8 @@ local function walk(w: voidptr): boolean
         end
         if reached then
             local op = byteAt(d, at, 0ULL)
-            local rule = chunkopcodes.objects(op)
-            local kind = rule & chunkopcodes.RULE_MASK
+            local rule = opcodes.objects(op)
+            local kind = rule & opcodes.RULE_MASK
             local keeps = false
             if resumes(w, pc, op, kind) then
                 keeps = followsFailing(w, d, at, op, rule, kind)
@@ -1264,7 +1252,7 @@ local function walk(w: voidptr): boolean
             if not keeps or not branches(w, d, at, pc, op) then
                 return false
             end
-            reached = chunkopcodes.shape(op) & chunkopcodes.FALLS ~= 0ULL
+            reached = opcodes.shape(op) & opcodes.FALLS ~= 0ULL
         end
         pc = pc + 1ULL
     end
@@ -1275,9 +1263,9 @@ end
 -- The value slots from the first after a frame's callee now hold the objects a typed
 -- call lends the function. Whether it has room for their layouts.
 local function takeParameters(w: voidptr): boolean
-    local d = intrinsics.pointer(intrinsics.load64(w, intrinsics.fieldOffset<Work>("artifact")))
-    local owner = intrinsics.load64(w, intrinsics.fieldOffset<Work>("owner"))
-    local signature = intrinsics.load64(w, intrinsics.fieldOffset<Work>("signature"))
+    local d = native.pointer(native.load64(w, native.fieldOffset<Work>("artifact")))
+    local owner = native.load64(w, native.fieldOffset<Work>("owner"))
+    local signature = native.load64(w, native.fieldOffset<Work>("signature"))
     local parameter: uint64 = 0ULL
     while parameter < PARAMETERS do
         local layout = parameterLayout(d, owner, signature, parameter)
@@ -1296,16 +1284,13 @@ end
 
 -- How many arguments a call of anything gives the function.
 local function argumentsOf(w: voidptr): uint64
-    local d = intrinsics.pointer(intrinsics.load64(w, intrinsics.fieldOffset<Work>("artifact")))
-    local fn = guestcatalog.functionRecord(d, intrinsics.load64(w, intrinsics.fieldOffset<Work>("owner")))
-    local id = intrinsics.load64(fn, intrinsics.fieldOffset<guestcatalog.Function>("signature"))
-    local signatures = intrinsics.load64(d, intrinsics.fieldOffset<guestcatalog.Descriptor>("signatures"))
-    local signature = intrinsics.offset(
-        d,
-        intrinsics.index(signatures + id * intrinsics.sizeOf<guestcatalog.Signature>())
-    )
+    local d = native.pointer(native.load64(w, native.fieldOffset<Work>("artifact")))
+    local fn = catalog.functionRecord(d, native.load64(w, native.fieldOffset<Work>("owner")))
+    local id = native.load64(fn, native.fieldOffset<catalog.Function>("signature"))
+    local signatures = native.load64(d, native.fieldOffset<catalog.Descriptor>("signatures"))
+    local signature = native.offset(d, native.index(signatures + id * native.sizeOf<catalog.Signature>()))
 
-    return intrinsics.load64(signature, intrinsics.fieldOffset<guestcatalog.Signature>("parameterCount"))
+    return native.load64(signature, native.fieldOffset<catalog.Signature>("parameterCount"))
 end
 
 -- Walks the function until what its branches keep stops changing: whether
@@ -1313,11 +1298,11 @@ end
 -- names, start with plain values, since a frame's slots begin nil, but for the objects
 -- a typed call lends, and slot 0 of a frame whose closure may be in frame storage.
 local function settles(w: voidptr, entry: uint64): boolean
-    if closuresOf(w, intrinsics.load64(w, intrinsics.fieldOffset<Work>("owner"))) & FRAMED_CLOSURE ~= 0ULL then
+    if closuresOf(w, native.load64(w, native.fieldOffset<Work>("owner"))) & FRAMED_CLOSURE ~= 0ULL then
         hold(w, 0ULL, MIXED, 0ULL)
     end
-    local claims = intrinsics.load64(w, intrinsics.fieldOffset<Work>("claims"))
-    local f = intrinsics.pointer(claims)
+    local claims = native.load64(w, native.fieldOffset<Work>("claims"))
+    local f = native.pointer(claims)
     if claims ~= 0ULL then
         ownershipadmission.enter(f, false, argumentsOf(w))
     end
@@ -1335,14 +1320,14 @@ local function settles(w: voidptr, entry: uint64): boolean
     end
     local walks: uint64 = 0ULL
     while walks < WALKS do
-        intrinsics.store64(w, intrinsics.fieldOffset<Work>("changed"), 0ULL)
+        native.store64(w, native.fieldOffset<Work>("changed"), 0ULL)
         if claims ~= 0ULL then
             ownershipadmission.begin(f, false)
         end
         if not walk(w) then
             return false
         end
-        if intrinsics.load64(w, intrinsics.fieldOffset<Work>("changed")) == 0ULL
+        if native.load64(w, native.fieldOffset<Work>("changed")) == 0ULL
             and (claims == 0ULL or not ownershipadmission.changed(f))
         then
             if claims == 0ULL then
@@ -1383,10 +1368,10 @@ local function handles(d: voidptr, code: uint64, size: uint64, first: uint64): b
     while pc < size do
         local at = code + pc * INSTRUCTION_BYTES
         local op = byteAt(d, at, 0ULL)
-        local kind = chunkopcodes.objects(op) & chunkopcodes.RULE_MASK
-        if kind == 0ULL or kind >= chunkopcodes.RULE_TABLE or framesText(d, at, op) then
+        local kind = opcodes.objects(op) & opcodes.RULE_MASK
+        if kind == 0ULL or kind >= opcodes.RULE_TABLE or framesText(d, at, op) then
             return true
-        elseif op == chunkopcodes.TYPED_CALLT and objectCount(signatureOf(d, calleeOf(d, at, first))) ~= 0ULL then
+        elseif op == opcodes.TYPED_CALLT and objectCount(signatureOf(d, calleeOf(d, at, first))) ~= 0ULL then
             return true
         end
         pc = pc + 1ULL
@@ -1399,7 +1384,7 @@ end
 local function frames(d: voidptr, code: uint64, size: uint64): boolean
     local pc: uint64 = 0ULL
     while pc < size do
-        if byteAt(d, code + pc * INSTRUCTION_BYTES, 0ULL) == chunkopcodes.TYPED_NEWCLOSURE_FRAME then
+        if byteAt(d, code + pc * INSTRUCTION_BYTES, 0ULL) == opcodes.TYPED_NEWCLOSURE_FRAME then
             return true
         end
         pc = pc + 1ULL
@@ -1415,7 +1400,7 @@ local function callsUnclaimed(d: voidptr, code: uint64, size: uint64, first: uin
     local pc: uint64 = 0ULL
     while pc < size do
         local at = code + pc * INSTRUCTION_BYTES
-        if byteAt(d, at, 0ULL) == chunkopcodes.TYPED_CALLT and planOf(d, calleeOf(d, at, first)) ~= 0ULL then
+        if byteAt(d, at, 0ULL) == opcodes.TYPED_CALLT and planOf(d, calleeOf(d, at, first)) ~= 0ULL then
             return false
         end
         pc = pc + 1ULL
@@ -1427,20 +1412,20 @@ end
 -- Marks in `targets` the instructions a path starts at or branches to, each
 -- one more than its kept state's index, and answers how many there are.
 local function mark(d: voidptr, code: uint64, size: uint64, entry: uint64, targets: voidptr): uint64
-    intrinsics.store64(targets, 0, 1ULL)
+    native.store64(targets, 0, 1ULL)
     local count: uint64 = 1ULL
     if entry ~= 0ULL then
         count = 2ULL
-        intrinsics.store64(targets, intrinsics.index(entry * WORD), count)
+        native.store64(targets, native.index(entry * WORD), count)
     end
     local pc: uint64 = 0ULL
     while pc < size do
         local at = code + pc * INSTRUCTION_BYTES
-        if chunkopcodes.shape(byteAt(d, at, 0ULL)) & chunkopcodes.BRANCH_OPERAND ~= 0ULL then
-            local target = intrinsics.index(targetOf(d, at, pc) * WORD)
-            if intrinsics.load64(targets, target) == 0ULL then
+        if opcodes.shape(byteAt(d, at, 0ULL)) & opcodes.BRANCH_OPERAND ~= 0ULL then
+            local target = native.index(targetOf(d, at, pc) * WORD)
+            if native.load64(targets, target) == 0ULL then
                 count = count + 1ULL
-                intrinsics.store64(targets, target, count)
+                native.store64(targets, target, count)
             end
         end
         pc = pc + 1ULL
@@ -1452,20 +1437,20 @@ end
 -- Whether function `owner` of artifact `d`, whose functions join the catalog from
 -- `first`, keeps the rules. `captures` has a word per function.
 local function admits(d: voidptr, owner: uint64, first: uint64, captures: voidptr): boolean
-    local fn = guestcatalog.functionRecord(d, owner)
-    local code = intrinsics.load64(fn, intrinsics.fieldOffset<guestcatalog.Function>("code"))
-    local size = intrinsics.load64(fn, intrinsics.fieldOffset<guestcatalog.Function>("instructionCount"))
-    local slots = intrinsics.load64(fn, intrinsics.fieldOffset<guestcatalog.Function>("valueCount"))
+    local fn = catalog.functionRecord(d, owner)
+    local code = native.load64(fn, native.fieldOffset<catalog.Function>("code"))
+    local size = native.load64(fn, native.fieldOffset<catalog.Function>("instructionCount"))
+    local slots = native.load64(fn, native.fieldOffset<catalog.Function>("valueCount"))
     local signature: uint64 = 0ULL
-    if size > 0ULL and byteAt(d, code, 0ULL) == chunkopcodes.TYPED_ENTER then
+    if size > 0ULL and byteAt(d, code, 0ULL) == opcodes.TYPED_ENTER then
         signature = signatureOf(d, owner)
     end
-    local framed = intrinsics.load64(captures, intrinsics.index(owner * WORD)) & FRAMED_CLOSURE ~= 0ULL
+    local framed = native.load64(captures, native.index(owner * WORD)) & FRAMED_CLOSURE ~= 0ULL
     local plan = planOf(d, owner)
     if plan ~= 0ULL
         and not ownershipclaims.fits(
             plan,
-            intrinsics.load64(intrinsics.pointer(plan - WORD), 0),
+            native.load64(native.pointer(plan - WORD), 0),
             size,
             slots,
             signature & BYTE_MASK,
@@ -1484,7 +1469,7 @@ local function admits(d: voidptr, owner: uint64, first: uint64, captures: voidpt
     -- or it keeps a string there.
     local entry: uint64 = 0ULL
     local integers: uint64 = 0ULL
-    if byteAt(d, code, 0ULL) == chunkopcodes.TYPED_ENTER then
+    if byteAt(d, code, 0ULL) == opcodes.TYPED_ENTER then
         entry = signedAt(d, code)
         integers = byteAt(d, code, BYTE_A)
     end
@@ -1497,50 +1482,46 @@ local function admits(d: voidptr, owner: uint64, first: uint64, captures: voidpt
         following = (ownershipadmission.bytesFor(slots, framing) + WORD - 1ULL) & ~(WORD - 1ULL)
         claimed = ownershipadmission.stateBytes(slots, framing)
     end
-    local fixed = intrinsics.sizeOf<Work>() + (size + LAYOUTS) * WORD + following + cells
+    local fixed = native.sizeOf<Work>() + (size + LAYOUTS) * WORD + following + cells
     local mapped = os.mapPages(fixed)
     if mapped == nil then
         return false
     end
     local w = mapped as voidptr
-    local targets = intrinsics.address(w) + intrinsics.sizeOf<Work>()
-    local kept = mark(d, code, size, entry, intrinsics.pointer(targets)) * (cells + claimed + 1ULL)
+    local targets = native.address(w) + native.sizeOf<Work>()
+    local kept = mark(d, code, size, entry, native.pointer(targets)) * (cells + claimed + 1ULL)
     local admitted = false
     if kept <= STATES_LIMIT then
         local states = os.mapPages(kept)
         if states ~= nil then
-            intrinsics.store64(w, intrinsics.fieldOffset<Work>("artifact"), intrinsics.address(d))
-            intrinsics.store64(w, intrinsics.fieldOffset<Work>("code"), code)
-            intrinsics.store64(w, intrinsics.fieldOffset<Work>("size"), size)
-            intrinsics.store64(
+            native.store64(w, native.fieldOffset<Work>("artifact"), native.address(d))
+            native.store64(w, native.fieldOffset<Work>("code"), code)
+            native.store64(w, native.fieldOffset<Work>("size"), size)
+            native.store64(
                 w,
-                intrinsics.fieldOffset<Work>("lands"),
-                intrinsics.load64(fn, intrinsics.fieldOffset<guestcatalog.Function>("lands"))
+                native.fieldOffset<Work>("lands"),
+                native.load64(fn, native.fieldOffset<catalog.Function>("lands"))
             )
-            intrinsics.store64(w, intrinsics.fieldOffset<Work>("slots"), slots)
-            intrinsics.store64(w, intrinsics.fieldOffset<Work>("integers"), integers)
-            intrinsics.store64(w, intrinsics.fieldOffset<Work>("first"), first)
-            intrinsics.store64(w, intrinsics.fieldOffset<Work>("owner"), owner)
-            intrinsics.store64(w, intrinsics.fieldOffset<Work>("captures"), intrinsics.address(captures))
-            intrinsics.store64(w, intrinsics.fieldOffset<Work>("signature"), signature)
-            intrinsics.store64(w, intrinsics.fieldOffset<Work>("result"), resultLayout(signature))
-            intrinsics.store64(w, intrinsics.fieldOffset<Work>("targets"), targets)
-            intrinsics.store64(w, intrinsics.fieldOffset<Work>("states"), intrinsics.address(states as voidptr))
-            intrinsics.store64(w, intrinsics.fieldOffset<Work>("layouts"), targets + size * WORD)
-            intrinsics.store64(
-                w,
-                intrinsics.fieldOffset<Work>("current"),
-                targets + (size + LAYOUTS) * WORD + following
-            )
+            native.store64(w, native.fieldOffset<Work>("slots"), slots)
+            native.store64(w, native.fieldOffset<Work>("integers"), integers)
+            native.store64(w, native.fieldOffset<Work>("first"), first)
+            native.store64(w, native.fieldOffset<Work>("owner"), owner)
+            native.store64(w, native.fieldOffset<Work>("captures"), native.address(captures))
+            native.store64(w, native.fieldOffset<Work>("signature"), signature)
+            native.store64(w, native.fieldOffset<Work>("result"), resultLayout(signature))
+            native.store64(w, native.fieldOffset<Work>("targets"), targets)
+            native.store64(w, native.fieldOffset<Work>("states"), native.address(states as voidptr))
+            native.store64(w, native.fieldOffset<Work>("layouts"), targets + size * WORD)
+            native.store64(w, native.fieldOffset<Work>("current"), targets + (size + LAYOUTS) * WORD + following)
             if plan ~= 0ULL then
                 local claims = targets + (size + LAYOUTS) * WORD
                 ownershipadmission.open(
-                    intrinsics.pointer(claims),
+                    native.pointer(claims),
                     plan,
                     framing,
-                    intrinsics.load64(captures, intrinsics.index(owner * WORD)) >> FRAMED_CELLS_SHIFT
+                    native.load64(captures, native.index(owner * WORD)) >> FRAMED_CELLS_SHIFT
                 )
-                intrinsics.store64(w, intrinsics.fieldOffset<Work>("claims"), claims)
+                native.store64(w, native.fieldOffset<Work>("claims"), claims)
             end
             admitted = settles(w, entry)
             os.unmapPages(states as voidptr, kept)
@@ -1558,7 +1539,7 @@ end
 -- typed calls only of others that do. One without is checked as before, since the
 -- collector still frees what it holds.
 export function admitsObjects(d: voidptr, first: uint64, captures: voidptr): boolean
-    local owners = intrinsics.load64(d, intrinsics.fieldOffset<guestcatalog.Descriptor>("ownerCount"))
+    local owners = native.load64(d, native.fieldOffset<catalog.Descriptor>("ownerCount"))
     local owner: uint64 = 0ULL
     while owner < owners do
         if not admits(d, owner, first, captures) then
@@ -1570,10 +1551,10 @@ export function admitsObjects(d: voidptr, first: uint64, captures: voidptr): boo
     -- doesn't follow, so no closure of a generic with one goes in frame storage.
     owner = 0ULL
     while owner < owners do
-        local fn = guestcatalog.functionRecord(d, owner)
-        if intrinsics.load64(fn, intrinsics.fieldOffset<guestcatalog.Function>("kind")) == guestcatalog.VERSION then
-            local generic = intrinsics.load64(fn, intrinsics.fieldOffset<guestcatalog.Function>("parentPlusOne")) - 1ULL
-            if intrinsics.load64(captures, intrinsics.index(generic * WORD)) & FRAMED_CLOSURE ~= 0ULL then
+        local fn = catalog.functionRecord(d, owner)
+        if native.load64(fn, native.fieldOffset<catalog.Function>("kind")) == catalog.VERSION then
+            local generic = native.load64(fn, native.fieldOffset<catalog.Function>("parentPlusOne")) - 1ULL
+            if native.load64(captures, native.index(generic * WORD)) & FRAMED_CLOSURE ~= 0ULL then
                 return false
             end
         end

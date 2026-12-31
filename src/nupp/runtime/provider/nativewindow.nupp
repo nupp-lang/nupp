@@ -20,13 +20,14 @@ SDL3's queue is not drained and the platform may call the window unresponsive. A
 driver task of its own, and the choice of wait, are the window design's open
 questions; `device-window-run` records which wait this is.
 ]]
-import nupp.window.contracts
-import nupp.window.pump
-import nupp.runtime.provider.sdl
-import nupp.runtime.provider.sdlruntime
-import nupp.window.surfaces
-import nupp.window.types
-import nupp.runtime.provider.sdlvideo
+
+local contracts = require("nupp.window.contracts")
+local pump = require("nupp.window.pump")
+local sdl = require("nupp.runtime.provider.sdl")
+local sdlruntime = require("nupp.runtime.provider.sdlruntime")
+local surfaces = require("nupp.window.surfaces")
+local types = require("nupp.window.types")
+local video = require("nupp.runtime.provider.sdlvideo")
 
 const DEFAULT_WIDTH = 800
 const DEFAULT_HEIGHT = 600
@@ -98,8 +99,8 @@ local record Native is contracts.MutableWindow
 
     --- Reads the size and scale SDL3 reports now.
     function refresh(self): nil
-        local pixelWidth, pixelHeight = sdlvideo.pixelsize(self.handle)
-        local scale = sdlvideo.displayscale(self.handle)
+        local pixelWidth, pixelHeight = video.pixelsize(self.handle)
+        local scale = video.displayscale(self.handle)
         if pixelWidth ~= self.pixelWidth or pixelHeight ~= self.pixelHeight or scale ~= self.scale then
             self.pixelWidth = pixelWidth
             self.pixelHeight = pixelHeight
@@ -112,16 +113,16 @@ local record Native is contracts.MutableWindow
 
     --- Takes one SDL3 window event for this window.
     function handle_event(self, kind: integer): nil
-        if kind == sdlvideo.EVENT_WINDOW_PIXEL_SIZE_CHANGED or kind == sdlvideo.EVENT_WINDOW_DISPLAY_SCALE_CHANGED then
+        if kind == video.EVENT_WINDOW_PIXEL_SIZE_CHANGED or kind == video.EVENT_WINDOW_DISPLAY_SCALE_CHANGED then
             self.pump:post(|| -> self:refresh())
-        elseif kind == sdlvideo.EVENT_WINDOW_CLOSE_REQUESTED then
+        elseif kind == video.EVENT_WINDOW_CLOSE_REQUESTED then
             self.closing = true
             self.pump:post(|| -> do
                 self.closed = true
             end)
-        elseif kind == sdlvideo.EVENT_WINDOW_OCCLUDED or kind == sdlvideo.EVENT_WINDOW_MINIMIZED then
+        elseif kind == video.EVENT_WINDOW_OCCLUDED or kind == video.EVENT_WINDOW_MINIMIZED then
             self.hidden = true
-        elseif kind == sdlvideo.EVENT_WINDOW_RESTORED or kind == sdlvideo.EVENT_WINDOW_EXPOSED then
+        elseif kind == video.EVENT_WINDOW_RESTORED or kind == video.EVENT_WINDOW_EXPOSED then
             self.hidden = false
         end
     end
@@ -176,31 +177,31 @@ end
 -- The handle fields of the platform's surface source, as `surfaces.Source`.
 local function sourcefor(tag: integer, handle: voidptr, title: string): (surfaces.Source, voidptr?)
     if tag == surfaces.METAL then
-        local layer, view, viewhandle = sdlvideo.metalview(handle)
+        local layer, view, viewhandle = video.metalview(handle)
 
         return surfaces.Source(platform = tag, handle0 = layer, handle1 = view, window = 0, label = title), viewhandle
     elseif tag == surfaces.WIN32 then
         return surfaces.Source(
             platform = tag,
-            handle0 = sdlvideo.pointerproperty(handle, "SDL.window.win32.instance"),
-            handle1 = sdlvideo.pointerproperty(handle, "SDL.window.win32.hwnd"),
+            handle0 = video.pointerproperty(handle, "SDL.window.win32.instance"),
+            handle1 = video.pointerproperty(handle, "SDL.window.win32.hwnd"),
             window = 0,
             label = title
         ), nil
     elseif tag == surfaces.XLIB then
         return surfaces.Source(
             platform = tag,
-            handle0 = sdlvideo.pointerproperty(handle, "SDL.window.x11.display"),
+            handle0 = video.pointerproperty(handle, "SDL.window.x11.display"),
             handle1 = 0,
-            window = sdlvideo.numberproperty(handle, "SDL.window.x11.window"),
+            window = video.numberproperty(handle, "SDL.window.x11.window"),
             label = title
         ), nil
     end
 
     return surfaces.Source(
         platform = tag,
-        handle0 = sdlvideo.pointerproperty(handle, "SDL.window.wayland.display"),
-        handle1 = sdlvideo.pointerproperty(handle, "SDL.window.wayland.surface"),
+        handle0 = video.pointerproperty(handle, "SDL.window.wayland.display"),
+        handle1 = video.pointerproperty(handle, "SDL.window.wayland.surface"),
         window = 0,
         label = title
     ), nil
@@ -208,21 +209,21 @@ end
 
 -- Creates, reads and registers the window once video is running.
 local function build(options: types.OpenOptions): (Native?, any, boolean)
-    local tag = platformtag(sdlvideo.currentdriver())
+    local tag = platformtag(video.currentdriver())
     local title = options.title ?? "Nupp"
     -- On Windows and X11 SDL3's units are device pixels, so a logical request is
     -- multiplied by the content scale; on macOS and Wayland they are points.
-    local factor = (tag == surfaces.WIN32 or tag == surfaces.XLIB) and sdlvideo.primarycontentscale() or 1.0
+    local factor = (tag == surfaces.WIN32 or tag == surfaces.XLIB) and video.primarycontentscale() or 1.0
     local width = math.floor((options.width ?? DEFAULT_WIDTH) * factor + 0.5) as integer
     local height = math.floor((options.height ?? DEFAULT_HEIGHT) * factor + 0.5) as integer
-    local flags = sdlvideo.WINDOW_HIGH_PIXEL_DENSITY
+    local flags = video.WINDOW_HIGH_PIXEL_DENSITY
     if options.userResizable ~= false then
-        flags = flags | sdlvideo.WINDOW_RESIZABLE
+        flags = flags | video.WINDOW_RESIZABLE
     end
     if tag == surfaces.METAL then
-        flags = flags | sdlvideo.WINDOW_METAL
+        flags = flags | video.WINDOW_METAL
     end
-    local handle = sdlvideo.createwindow(title, width, height, flags)
+    local handle = video.createwindow(title, width, height, flags)
     if handle == nil then
         error("io.window: SDL3 could not create a window: " .. sdl.lasterror(), 0)
     end
@@ -230,9 +231,9 @@ local function build(options: types.OpenOptions): (Native?, any, boolean)
     local view: voidptr? = nil
     local registration: surfaces.Registration? = nil
     local ok, window = pcall(function(): Native
-        local pixelWidth, pixelHeight = sdlvideo.pixelsize(handle)
-        local scale = sdlvideo.displayscale(handle)
-        local hertz = sdlvideo.refreshrate(handle) ?? FALLBACK_HERTZ
+        local pixelWidth, pixelHeight = video.pixelsize(handle)
+        local scale = video.displayscale(handle)
+        local hertz = video.refreshrate(handle) ?? FALLBACK_HERTZ
         local now = os.monotonic()
         local made = Native(
             width = logicalsize(pixelWidth, scale),
@@ -244,7 +245,7 @@ local function build(options: types.OpenOptions): (Native?, any, boolean)
             closed = false,
             pump = pump.Pump(),
             handle = handle,
-            id = sdlvideo.windowid(handle),
+            id = video.windowid(handle),
             hidden = false,
             closing = false,
             period = 1000 / hertz,
@@ -254,9 +255,9 @@ local function build(options: types.OpenOptions): (Native?, any, boolean)
         local source, metal = sourcefor(tag, handle, title)
         view = metal
         registration = surfaces.register(source, {
-            destroyView = metal ~= nil and (|| -> sdlvideo.destroymetalview(metal)) or nil,
+            destroyView = metal ~= nil and (|| -> video.destroymetalview(metal)) or nil,
             destroyWindow = || -> do
-                sdlvideo.destroywindow(handle)
+                video.destroywindow(handle)
                 sdlruntime.release(sdl.INIT_VIDEO)
             end,
         })
@@ -278,9 +279,9 @@ local function build(options: types.OpenOptions): (Native?, any, boolean)
             return nil, window, true
         end
         if view ~= nil then
-            sdlvideo.destroymetalview(view)
+            video.destroymetalview(view)
         end
-        sdlvideo.destroywindow(handle)
+        video.destroywindow(handle)
         error(window, 0)
     end
 

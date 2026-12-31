@@ -11,18 +11,19 @@ asks first (`roomy`). Only the frame that made a table holds it, in its own valu
 (nupp.runtime.core.objectadmission), so moving it is a copy and a pass over those
 slots. The table of a loop's region is freed by the region's close either way.
 ]]
-import nupp.runtime.vm.heap
-import nupp.runtime.vm.values
-import nupp.runtime.vm.collector
-import nupp.runtime.core.context
-import nupp.runtime.core.frames
-import nupp.runtime.core.datamarks
-import nupp.runtime.core.guestscope
-import nupp.runtime.core.guestvalues
-import nupp.runtime.core.framedbacking
-import nupp.runtime.core.typedstorage
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.coretables
+
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const collector = require("nupp.runtime.vm.collector")
+const context = require("nupp.runtime.core.context")
+const frames = require("nupp.runtime.core.frames")
+const datamarks = require("nupp.runtime.core.datamarks")
+const guestscope = require("nupp.runtime.core.guestscope")
+const guestvalues = require("nupp.runtime.core.guestvalues")
+const tables = require("nupp.runtime.core.coretables")
+const framedbacking = require("nupp.runtime.core.framedbacking")
+const typedstorage = require("nupp.runtime.core.typedstorage")
 
 const WORD: uint64 = 8ULL
 
@@ -32,42 +33,42 @@ const GROWTH: uint64 = 4ULL
 const SMALLEST: uint64 = 64ULL
 
 local function stateOf(ctx: voidptr): voidptr
-    return intrinsics.pointer(intrinsics.load64(ctx, context.STATE))
+    return native.pointer(native.load64(ctx, context.STATE))
 end
 
 -- The bytes left on the running frame's values stack in `state`; 0 for a state with
 -- none.
 local function roomIn(state: voidptr): uint64
-    local data = intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("data"))
+    local data = native.load64(state, native.fieldOffset<frames.State>("data"))
     if data == 0ULL then
         return 0ULL
     end
     local own = datamarks.markedOwn(frames.activeMark(state))
-    local stack = intrinsics.pointer(data + own * intrinsics.sizeOf<frames.DataStack>())
-    if intrinsics.load64(stack, intrinsics.fieldOffset<frames.DataStack>("base")) == 0ULL then
+    local stack = native.pointer(data + own * native.sizeOf<frames.DataStack>())
+    if native.load64(stack, native.fieldOffset<frames.DataStack>("base")) == 0ULL then
         return frames.DATA_BYTES
     end
 
-    return intrinsics.load64(
+    return native.load64(
         stack,
-        intrinsics.fieldOffset<frames.DataStack>("limit")
-    ) - intrinsics.load64(stack, intrinsics.fieldOffset<frames.DataStack>("cursor"))
+        native.fieldOffset<frames.DataStack>("limit")
+    ) - native.load64(stack, native.fieldOffset<frames.DataStack>("cursor"))
 end
 
 -- A table on the collected heap of form `form` (coretables.createAt), with room for
 -- `sequence` elements and `entries` keyed ones.
 local function collected(ctx: voidptr, form: uint64, sequence: uint64, entries: uint64): uint64
     @unsafe do
-        local h = intrinsics.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
+        local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
         local made: uint64 = 0ULL
-        if form == coretables.FORM_SET then
-            made = coretables.createSet(h, entries)
-        elseif form ~= 0ULL and form <= coretables.PACKED_BOOLEAN then
-            made = coretables.createpacked(h, form, sequence)
+        if form == tables.FORM_SET then
+            made = tables.createSet(h, entries)
+        elseif form ~= 0ULL and form <= tables.PACKED_BOOLEAN then
+            made = tables.createpacked(h, form, sequence)
         else
-            made = coretables.createSized(h, sequence, entries)
+            made = tables.createSized(h, sequence, entries)
         end
-        coretables.drain(h)
+        tables.drain(h)
 
         return values.TAG_OBJ | made
     end
@@ -100,56 +101,54 @@ end
 
 -- The words of backing the table at `table` has or would need as a general one.
 local function wordsOf(table: uint64): uint64
-    local words = coretables.capacityOf(table, false)
-    local length = coretables.length(table)
+    local words = tables.capacityOf(table, false)
+    local length = tables.length(table)
     if length > words then
         words = length
     end
 
-    return words + coretables.capacityOf(table, true) * GROWTH
+    return words + tables.capacityOf(table, true) * GROWTH
 end
 
 --- Copies table `value`, in frame storage, to the collected heap and gives the copy to
 --- each slot of the running frame that held it.
 export function moved(ctx: voidptr, value: uint64): uint64
     local from = value & values.PAYLOAD
-    local form = coretables.packedkind(from)
-    if coretables.isSet(from) then
-        form = coretables.FORM_SET
+    local form = tables.packedkind(from)
+    if tables.isSet(from) then
+        form = tables.FORM_SET
     end
     @unsafe do
-        local h = intrinsics.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
-        local made = collected(ctx, form, coretables.capacityOf(from, false), coretables.capacityOf(from, true))
+        local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
+        local made = collected(ctx, form, tables.capacityOf(from, false), tables.capacityOf(from, true))
         local into = made & values.PAYLOAD
         local root = collector.scopeOpen(h)
         collector.scopePush(h, made)
-        local key = coretables.nextKey(from, values.NIL)
+        local key = tables.nextKey(from, values.NIL)
         while key ~= values.NIL do
             local item = collector.scopeOpen(h)
             collector.scopePush(h, key)
-            local held = coretables.lookup(h, from, key)
+            local held = tables.lookup(h, from, key)
             collector.scopePush(h, held)
-            if coretables.set(h, into, key, held) ~= coretables.OK then
+            if tables.set(h, into, key, held) ~= tables.OK then
                 collector.scopeClose(h, root)
                 error("not enough memory")
             end
-            key = coretables.nextKey(from, key)
+            key = tables.nextKey(from, key)
             collector.scopeClose(h, item)
         end
-        local frame = intrinsics.pointer(
-            intrinsics.load64(stateOf(ctx), intrinsics.fieldOffset<frames.State>("active"))
-        )
-        local slots = intrinsics.loadPointer(frame, intrinsics.fieldOffset<frames.Frame>("values"))
-        local count = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("valueCount"))
+        local frame = native.pointer(native.load64(stateOf(ctx), native.fieldOffset<frames.State>("active")))
+        local slots = native.loadPointer(frame, native.fieldOffset<frames.Frame>("values"))
+        local count = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
         local slot: uint64 = 0ULL
         while slot < count do
-            if intrinsics.load64(slots, intrinsics.index(slot * WORD)) == value then
-                intrinsics.store64(slots, intrinsics.index(slot * WORD), made)
+            if native.load64(slots, native.index(slot * WORD)) == value then
+                native.store64(slots, native.index(slot * WORD), made)
             end
             slot = slot + 1ULL
         end
-        coretables.vacate(from)
-        coretables.drain(h)
+        tables.vacate(from)
+        tables.drain(h)
         collector.scopeClose(h, root)
 
         return made
@@ -161,7 +160,7 @@ end
 --- the storage has no room for that. A value that is no table is answered as it is, for
 --- the library call to refuse.
 export function roomy(ctx: voidptr, value: uint64, more: uint64): uint64
-    if guestvalues.objkind(value) ~= heap.KIND_TABLE or not coretables.framed(value & values.PAYLOAD) then
+    if guestvalues.objkind(value) ~= heap.KIND_TABLE or not tables.framed(value & values.PAYLOAD) then
         return value
     end
     local words = wordsOf(value & values.PAYLOAD)

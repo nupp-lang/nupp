@@ -6,12 +6,13 @@ the providers, answered from the core's channel provider
 (`nupp.runtime.provider.corechannels`). An endpoint's handle is its
 identity in the bridge, and a pending message is the bytes it queues as.
 ]]
-import nupp.runtime.provider.corechannels
+
+local channels = require("nupp.runtime.provider.corechannels")
 
 --- 0 when an operation on endpoint `handle` costing `cost` would not wait,
 --- 1 when it would, or a negated error number.
 export function endpointReady(handle: integer, cost: integer): integer
-    return corechannels.ready(handle, cost)
+    return channels.ready(handle, cost)
 end
 
 --- 1 for an open sender, 0 for an open receiver, -1 for anything else.
@@ -20,22 +21,22 @@ export function endpointDirection(handle: unknown): integer
         return -1
     end
 
-    return corechannels.direction(handle as integer)
+    return channels.direction(handle as integer)
 end
 
 --- `value` as a message, which moves the owners it holds.
 export function messagePrepare(value: unknown): unknown
-    return corechannels.prepare(value)
+    return channels.prepare(value)
 end
 
 --- The value a pending message carries, made again here.
 export function messageValue(pending: unknown): unknown
-    return corechannels.received((pending as corechannels.Pending).bytes)
+    return channels.received((pending as channels.Pending).bytes)
 end
 
 --- The bytes a pending message queues as.
 export function messageSize(pending: unknown): integer?
-    return (pending as corechannels.Pending).cost
+    return (pending as channels.Pending).cost
 end
 
 --- Drops a pending message: what it carries is bytes, which nothing else
@@ -45,5 +46,5 @@ end
 
 --- Whether `value` is a fixed-width array.
 export function isArray(value: unknown): boolean
-    return corechannels.isarray(value)
+    return channels.isarray(value)
 end

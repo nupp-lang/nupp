@@ -6,24 +6,26 @@ has the name and signature of its `os` counterpart, except that `list` answers a
 directory it cannot open rather than raising, so code the pinned stage zero
 compiles can call these directly until that release knows the `os` members.
 ]]
-import nupp.io
-import io.internal.files.contracts
-import io.internal.files.messages
-import io.internal
-import io.internal.files
-import bytes.span.{Span}
+
+const {type Span} = require("bytes.span")
+
+const io = require("nupp.io")
+const paths = require("io.internal.path")
+const contracts = require("io.internal.files.contracts")
+const messages = require("io.internal.files.messages")
+const appPaths = require("io.internal.files.path")
 
 local provider: contracts.Provider = require("nupp.runtime.bindings.files")
 
 export type FileKind = messages.FileKind
 export type AppDir = messages.AppDir
 export type FsCaps = messages.FsCaps
-export type Path = files.path.Path
+export type Path = appPaths.Path
 export type TemporaryPath = contracts.TemporaryPath
 
 local organization: string?
 local app: string?
-local roots: {[string]: internal.path.Path} = {}
+local roots: {[string]: paths.Path} = {}
 
 -- The names app roots are stored under, which predate the shorter selectors.
 local STORED: {[string]: string} = {config = "configuration", data = "data", cache = "cache"}
@@ -55,8 +57,8 @@ local function shown(path: any): string
 end
 
 export function setappid(neworganization: string, newapp: string): nil
-    files.path.encodeid(neworganization, "organization")
-    files.path.encodeid(newapp, "app")
+    appPaths.encodeid(neworganization, "organization")
+    appPaths.encodeid(newapp, "app")
     if neworganization ~= organization or newapp ~= app then
         roots = {}
     end
@@ -68,7 +70,7 @@ export function appid(): (string?, string?)
     return organization, app
 end
 
-export function appdir(which: messages.AppDir): (internal.path.Path?, io.Error?)
+export function appdir(which: messages.AppDir): (paths.Path?, io.Error?)
     local stored = STORED[which]
     if stored == nil then
         error("bad argument #1 to 'appdir' (expected \"config\", \"data\" or \"cache\")", 2)
@@ -100,7 +102,7 @@ export function stat(path: Path, nofollow: boolean?): (messages.FileKind?, integ
     return described(provider.stat(path, nofollow ~= true))
 end
 
-export function readlink(path: Path): (internal.path.Path?, io.Error?)
+export function readlink(path: Path): (paths.Path?, io.Error?)
     return answered(provider.readLink(path))
 end
 
@@ -123,7 +125,7 @@ export function list(dir: Path): (contracts.Entries?, string?)
     return entries, nil
 end
 
-export function glob(pattern: string): ({internal.path.Path}?, io.Error?)
+export function glob(pattern: string): ({paths.Path}?, io.Error?)
     return answered(provider.glob(pattern))
 end
 

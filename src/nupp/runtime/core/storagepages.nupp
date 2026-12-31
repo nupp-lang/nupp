@@ -13,11 +13,12 @@ C may keep an address it was given and write there whenever it likes, and no sto
 the runtime sees that. So a buffer whose address C has been given counts as changed,
 all of it, at every capture until it is freed.
 ]]
-import nupp.runtime.vm.backing
-import nupp.runtime.vm.heap
-import nupp.runtime.core.storage
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.vm.snapshotcards
+
+const native = require("nupp.runtime.vm.intrinsics")
+const backing = require("nupp.runtime.vm.backing")
+const heap = require("nupp.runtime.vm.heap")
+const cards = require("nupp.runtime.vm.snapshotcards")
+const storage = require("nupp.runtime.core.storage")
 
 const WORD_BYTES: uint64 = 8ULL
 const PAGE_SHIFT: uint64 = 12ULL
@@ -56,15 +57,15 @@ export function mark(d: storage.Storage*, at: uint64, bytes: uint64): nil
         if d.pages == 0ULL or bytes == 0ULL then
             return
         end
-        local table = intrinsics.pointer(d.pages)
+        local table = native.pointer(d.pages)
         local page = at >> PAGE_SHIFT
         local last = (at + bytes - 1ULL) >> PAGE_SHIFT
-        if last < page or last >= intrinsics.load64(table, 0) then
+        if last < page or last >= native.load64(table, 0) then
             drop(d)
             return
         end
         while page <= last do
-            intrinsics.store8(table, intrinsics.index(WORD_BYTES + page), 1ULL)
+            native.store8(table, native.index(WORD_BYTES + page), 1ULL)
             page = page + 1ULL
         end
     end
@@ -79,11 +80,11 @@ local function track(h: heap.Heap*, d: storage.Storage*): nil
         if address == 0ULL then
             return
         end
-        local table = intrinsics.pointer(address)
-        intrinsics.store64(table, 0, count)
+        local table = native.pointer(address)
+        native.store64(table, 0, count)
         local i: uint64 = 1ULL
         while i < words do
-            intrinsics.store64(table, intrinsics.index(i * WORD_BYTES), 0ULL)
+            native.store64(table, native.index(i * WORD_BYTES), 0ULL)
             i = i + 1ULL
         end
         d.pages = address
@@ -91,7 +92,7 @@ local function track(h: heap.Heap*, d: storage.Storage*): nil
 end
 
 local function push(h: heap.Heap*, out: heap.Words*, o: heap.Header*, at: uint64, bytes: uint64): nil
-    heap.wordsPush(out, @unsafe intrinsics.address(o as voidptr))
+    heap.wordsPush(out, @unsafe native.address(o as voidptr))
     heap.wordsPush(out, heap.identityOf(h, o))
     heap.wordsPush(out, at)
     heap.wordsPush(out, bytes)
@@ -100,12 +101,12 @@ end
 -- Adds each run of marked pages of `d`, which `o` owns, up to its length.
 local function runs(h: heap.Heap*, out: heap.Words*, o: heap.Header*, d: storage.Storage*): nil
     @unsafe do
-        local table = intrinsics.pointer(d.pages)
+        local table = native.pointer(d.pages)
         local count = (d.len + PAGE_BYTES - 1ULL) >> PAGE_SHIFT
         local first: uint64 = 0ULL
         while first < count do
             local past = first
-            while past < count and intrinsics.load8(table, intrinsics.index(WORD_BYTES + past)) ~= 0 do
+            while past < count and native.load8(table, native.index(WORD_BYTES + past)) ~= 0 do
                 past = past + 1ULL
             end
             if past > first then
@@ -120,8 +121,8 @@ local function runs(h: heap.Heap*, out: heap.Words*, o: heap.Header*, d: storage
         -- Those past the length too: what is there is no part of the buffer until a
         -- write, which marks it again.
         local at: uint64 = 0ULL
-        while at < intrinsics.load64(table, 0) do
-            intrinsics.store8(table, intrinsics.index(WORD_BYTES + at), 0ULL)
+        while at < native.load64(table, 0) do
+            native.store8(table, native.index(WORD_BYTES + at), 0ULL)
             at = at + 1ULL
         end
     end
@@ -133,12 +134,12 @@ end
 --- the capture takes whole. Clears the marks it read.
 export function take(h: heap.Heap*, address: uint64, out: heap.Words*): nil
     @unsafe do
-        local o = intrinsics.pointer(address) as heap.Header*
+        local o = native.pointer(address) as heap.Header*
         local at = descriptorOf(o)
         if at == 0ULL then
             return
         end
-        local d = intrinsics.pointer(at) as storage.Storage*
+        local d = native.pointer(at) as storage.Storage*
         if d.mode == storage.FOREIGN then
             return
         end
@@ -146,7 +147,7 @@ export function take(h: heap.Heap*, address: uint64, out: heap.Words*): nil
             drop(d)
         elseif d.exposed == 0ULL
             and d.pages ~= 0ULL
-            and intrinsics.load64(intrinsics.pointer(d.pages), 0) << PAGE_SHIFT >= d.len
+            and native.load64(native.pointer(d.pages), 0) << PAGE_SHIFT >= d.len
         then
             runs(h, out, o, d)
         else
@@ -162,7 +163,7 @@ end
 -- Whether the object at `address` is live and still the one `identity` named.
 local function same(h: heap.Heap*, address: uint64, identity: uint64): boolean
     return heap.isLiveSlot(h, address)
-        and heap.identityOf(h, @unsafe intrinsics.pointer(address) as heap.Header*) == identity
+        and heap.identityOf(h, @unsafe native.pointer(address) as heap.Header*) == identity
 end
 
 --- Marks a range `take` answered again, for a capture that failed. The buffer's card
@@ -170,9 +171,9 @@ end
 export function restore(h: heap.Heap*, address: uint64, identity: uint64, at: uint64, bytes: uint64): nil
     if same(h, address, identity) then
         @unsafe do
-            local d = descriptorOf(intrinsics.pointer(address) as heap.Header*)
+            local d = descriptorOf(native.pointer(address) as heap.Header*)
             if d ~= 0ULL then
-                mark(intrinsics.pointer(d) as storage.Storage*, at, bytes)
+                mark(native.pointer(d) as storage.Storage*, at, bytes)
             end
         end
     end
@@ -186,13 +187,13 @@ export function expose(h: heap.Heap*, o: heap.Header*): nil
         if at == 0ULL then
             return
         end
-        local d = intrinsics.pointer(at) as storage.Storage*
+        local d = native.pointer(at) as storage.Storage*
         if d.exposed ~= 0ULL or d.mode == storage.FOREIGN then
             return
         end
-        if snapshotcards.on(h) then
-            local seen = (intrinsics.pointer(snapshotcards.tracked(h)) as heap.Tracking*).exposed
-            heap.wordsPush(seen, intrinsics.address(o as voidptr))
+        if cards.on(h) then
+            local seen = (native.pointer(cards.tracked(h)) as heap.Tracking*).exposed
+            heap.wordsPush(seen, native.address(o as voidptr))
             heap.wordsPush(seen, heap.identityOf(h, o))
         end
         d.exposed = 1ULL
@@ -205,9 +206,9 @@ local function prepare(h: heap.Heap*, seen: heap.Words*, o: heap.Header*): nil
         if at == 0ULL then
             return
         end
-        local d = intrinsics.pointer(at) as storage.Storage*
+        local d = native.pointer(at) as storage.Storage*
         if d.exposed ~= 0ULL then
-            heap.wordsPush(seen, intrinsics.address(o as voidptr))
+            heap.wordsPush(seen, native.address(o as voidptr))
             heap.wordsPush(seen, heap.identityOf(h, o))
         elseif d.mode ~= storage.FOREIGN and d.pages == 0ULL and d.len >= LARGE_BYTES then
             track(h, d)
@@ -220,16 +221,16 @@ end
 --- a page table, so that the capture after that has only the pages written since.
 export function start(h: heap.Heap*): nil
     @unsafe do
-        local seen = (intrinsics.pointer(snapshotcards.tracked(h)) as heap.Tracking*).exposed
+        local seen = (native.pointer(cards.tracked(h)) as heap.Tracking*).exposed
         seen.count = 0ULL
         local i: uint64 = 0ULL
         while i < h.chunks.count do
             local base = heap.wordAt(h.chunks, i)
-            local slotBytes = (intrinsics.pointer(base) as heap.ChunkHeader*).slotSize as uint64
+            local slotBytes = (native.pointer(base) as heap.ChunkHeader*).slotSize as uint64
             local at = base + heap.CHUNK_HEADER_BYTES
             local stop = at + heap.chunkUsed(h, base) * slotBytes
             while at < stop do
-                prepare(h, seen, intrinsics.pointer(at) as heap.Header*)
+                prepare(h, seen, native.pointer(at) as heap.Header*)
                 at = at + slotBytes
             end
             i = i + 1ULL
@@ -241,14 +242,14 @@ end
 --- about to take the cards has it, and forgets the freed ones.
 export function markExposed(h: heap.Heap*): nil
     @unsafe do
-        local seen = (intrinsics.pointer(snapshotcards.tracked(h)) as heap.Tracking*).exposed
+        local seen = (native.pointer(cards.tracked(h)) as heap.Tracking*).exposed
         local kept: uint64 = 0ULL
         local i: uint64 = 0ULL
         while i < seen.count do
             local address = heap.wordAt(seen, i)
             local identity = heap.wordAt(seen, i + 1ULL)
             if same(h, address, identity) then
-                heap.markCard(intrinsics.pointer(address) as heap.Header*)
+                heap.markCard(native.pointer(address) as heap.Header*)
                 heap.setWordAt(seen, kept, address)
                 heap.setWordAt(seen, kept + 1ULL, identity)
                 kept = kept + 2ULL

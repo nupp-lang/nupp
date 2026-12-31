@@ -1,22 +1,22 @@
 -- Where an error lands: a function owning affine values resumes at its
 -- landing check, a protected call at its frame; an entry that failed is
 -- recovered, the modules it was starting forgotten.
-import nupp.runtime.vm.heap
-import nupp.runtime.core.servicescope
-import nupp.runtime.core.context
-import nupp.runtime.vm.values
-import nupp.runtime.core.frames
-import nupp.runtime.core.librarylayouts
-import nupp.runtime.core.guestscope
-import nupp.runtime.core.guesterrors
-import nupp.runtime.core.failurereport
-import nupp.runtime.core.landingchecks
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.coretables
-import nupp.runtime.core.guestcatalog
-import nupp.runtime.core.frameaccess
-import nupp.runtime.core.corestrings
-import nupp.runtime.core.chunkopcodes
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const servicescope = require("nupp.runtime.core.servicescope")
+const context = require("nupp.runtime.core.context")
+const values = require("nupp.runtime.vm.values")
+const tables = require("nupp.runtime.core.coretables")
+const catalog = require("nupp.runtime.core.guestcatalog")
+const frames = require("nupp.runtime.core.frames")
+const access = require("nupp.runtime.core.frameaccess")
+const librarylayouts = require("nupp.runtime.core.librarylayouts")
+const guestscope = require("nupp.runtime.core.guestscope")
+const guesterrors = require("nupp.runtime.core.guesterrors")
+const strings = require("nupp.runtime.core.corestrings")
+const opcodes = require("nupp.runtime.core.chunkopcodes")
+const failurereport = require("nupp.runtime.core.failurereport")
+const landingchecks = require("nupp.runtime.core.landingchecks")
 
 const BYTE_MASK: uint64 = 255ULL
 -- The byte of a CALLT instruction naming its callee's slot.
@@ -64,18 +64,15 @@ const HANDLING_LAST_BYTES: uint64 = 7ULL
 -- lands errors).
 local function lands(ctx: voidptr, frame: uint64): boolean
     @unsafe do
-        local c = intrinsics.loadPointer(ctx, context.CATALOG)
-        local owner = intrinsics.load64(intrinsics.pointer(frame), intrinsics.fieldOffset<frames.Frame>("functionId"))
-        if owner >= intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("count")) then
+        local c = native.loadPointer(ctx, context.CATALOG)
+        local owner = native.load64(native.pointer(frame), native.fieldOffset<frames.Frame>("functionId"))
+        if owner >= native.load64(c, native.fieldOffset<catalog.Catalog>("count")) then
             return false
         end
-        local fn = intrinsics.pointer(
-            intrinsics.load64(
-                c,
-                intrinsics.fieldOffset<guestcatalog.Catalog>("records")
-            ) + owner * intrinsics.sizeOf<guestcatalog.Function>()
+        local fn = native.pointer(
+            native.load64(c, native.fieldOffset<catalog.Catalog>("records")) + owner * native.sizeOf<catalog.Function>()
         )
-        return intrinsics.load64(fn, intrinsics.fieldOffset<guestcatalog.Function>("lands")) == 1ULL
+        return native.load64(fn, native.fieldOffset<catalog.Function>("lands")) == 1ULL
     end
 end
 
@@ -100,40 +97,37 @@ end
 -- at that check, or 0 when the error does not land there.
 local function selfLanding(ctx: voidptr, state: voidptr, owner: uint64, index: uint64): uint64
     @unsafe do
-        local active = intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("active"))
+        local active = native.load64(state, native.fieldOffset<frames.State>("active"))
         if active == 0ULL or not lands(ctx, active) then
             return 0ULL
         end
-        local frame = intrinsics.pointer(active)
-        if intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("functionId")) ~= owner then
+        local frame = native.pointer(active)
+        if native.load64(frame, native.fieldOffset<frames.Frame>("functionId")) ~= owner then
             return 0ULL
         end
-        local count = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("instructionCount"))
-        local code = intrinsics.pointer(intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("code")))
+        local count = native.load64(frame, native.fieldOffset<frames.Frame>("instructionCount"))
+        local code = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("code")))
         if not landingchecks.follows(code, count, index) then
             return 0ULL
         end
         -- A call the failing instruction prepared and never published.
-        local child = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("child"))
+        local child = native.load64(frame, native.fieldOffset<frames.Frame>("child"))
         if child ~= 0ULL
-            and intrinsics.load64(
-                intrinsics.pointer(child),
-                intrinsics.fieldOffset<frames.Frame>("phase")
-            ) == frames.PREPARED
-            and frames.abortPrepared(state, frame, intrinsics.pointer(child)) ~= 1ULL
+            and native.load64(native.pointer(child), native.fieldOffset<frames.Frame>("phase")) == frames.PREPARED
+            and frames.abortPrepared(state, frame, native.pointer(child)) ~= 1ULL
         then
             return 0ULL
         end
         -- A typed call that never entered its callee leaves what it passed where
         -- its result goes, which may be an object the code after it doesn't expect.
-        local failed = intrinsics.offset(code, intrinsics.index(index * librarylayouts.INSTRUCTION_BYTES))
-        if intrinsics.word(intrinsics.load8(failed, 0)) & BYTE_MASK == chunkopcodes.TYPED_CALLT then
-            local base = intrinsics.word(intrinsics.load8(failed, CALL_BASE_BYTE)) & BYTE_MASK
-            local slots = intrinsics.loadPointer(frame, intrinsics.fieldOffset<frames.Frame>("values"))
-            intrinsics.store64(slots, intrinsics.index((base + 1ULL) * 8ULL), values.NIL)
+        local failed = native.offset(code, native.index(index * librarylayouts.INSTRUCTION_BYTES))
+        if native.word(native.load8(failed, 0)) & BYTE_MASK == opcodes.TYPED_CALLT then
+            local base = native.word(native.load8(failed, CALL_BASE_BYTE)) & BYTE_MASK
+            local slots = native.loadPointer(frame, native.fieldOffset<frames.Frame>("values"))
+            native.store64(slots, native.index((base + 1ULL) * 8ULL), values.NIL)
         end
         -- The copies before the check run, then the check.
-        intrinsics.store64(frame, intrinsics.fieldOffset<frames.Frame>("resumePC"), index + 1ULL)
+        native.store64(frame, native.fieldOffset<frames.Frame>("resumePC"), index + 1ULL)
 
         return active
     end
@@ -145,16 +139,14 @@ end
 -- the frame beneath it, which never resumes.
 local function landingFrame(ctx: voidptr, state: voidptr): uint64
     @unsafe do
-        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
-        local closing = intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("closing")) == 1ULL
-        local at = intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("active"))
+        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+        local closing = native.load64(services, native.fieldOffset<guestscope.Services>("closing")) == 1ULL
+        local at = native.load64(state, native.fieldOffset<frames.State>("active"))
         while at ~= 0ULL do
-            if (frames.isprotected(intrinsics.pointer(at)) or frames.ishandler(intrinsics.pointer(at)))
-                and not closing
-            then
+            if (frames.isprotected(native.pointer(at)) or frames.ishandler(native.pointer(at))) and not closing then
                 return 0ULL
             end
-            local parent = intrinsics.load64(intrinsics.pointer(at), intrinsics.fieldOffset<frames.Frame>("previous"))
+            local parent = native.load64(native.pointer(at), native.fieldOffset<frames.Frame>("previous"))
             if parent ~= 0ULL and landsWaiting(ctx, parent) then
                 return parent
             end
@@ -168,9 +160,9 @@ end
 -- error has landed there, else true.
 export function takeLanded(ctx: voidptr): uint64
     @unsafe do
-        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
-        if intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("landed")) == 1ULL then
-            intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("landed"), 0ULL)
+        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+        if native.load64(services, native.fieldOffset<guestscope.Services>("landed")) == 1ULL then
+            native.store64(services, native.fieldOffset<guestscope.Services>("landed"), 0ULL)
             return values.FALSE
         end
         return values.TRUE
@@ -182,33 +174,33 @@ end
 -- raise texts after its dispatch table (`guestartifact`), from v8.
 local function raiseText(ctx: voidptr, owner: uint64, site: uint64): uint64
     @unsafe do
-        local c = intrinsics.loadPointer(ctx, context.CATALOG)
-        local data = intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("data"))
-        local bytes = intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("dataBytes"))
-        local base = intrinsics.pointer(data)
-        if intrinsics.load64(base, intrinsics.fieldOffset<guestcatalog.Descriptor>("version")) < 8ULL then
+        local c = native.loadPointer(ctx, context.CATALOG)
+        local data = native.load64(c, native.fieldOffset<catalog.Catalog>("data"))
+        local bytes = native.load64(c, native.fieldOffset<catalog.Catalog>("dataBytes"))
+        local base = native.pointer(data)
+        if native.load64(base, native.fieldOffset<catalog.Descriptor>("version")) < 8ULL then
             return 0ULL
         end
-        local at = intrinsics.load64(
+        local at = native.load64(
             base,
-            intrinsics.fieldOffset<guestcatalog.Descriptor>("dispatch")
-        ) + intrinsics.load64(base, intrinsics.fieldOffset<guestcatalog.Descriptor>("handlerCount")) * 8ULL
+            native.fieldOffset<catalog.Descriptor>("dispatch")
+        ) + native.load64(base, native.fieldOffset<catalog.Descriptor>("handlerCount")) * 8ULL
         if at > bytes or bytes - at < 8ULL then
             return 0ULL
         end
-        local count = intrinsics.load64(intrinsics.pointer(data + at), 0)
+        local count = native.load64(native.pointer(data + at), 0)
         if count > (bytes - at - 8ULL) // 24ULL then
             return 0ULL
         end
         local i: uint64 = 0ULL
         while i < count do
-            local entry = intrinsics.pointer(data + at + 8ULL + i * 24ULL)
-            if intrinsics.load64(entry, 0) == owner and intrinsics.load64(entry, 8) == site then
-                local text = intrinsics.load64(entry, 16)
+            local entry = native.pointer(data + at + 8ULL + i * 24ULL)
+            if native.load64(entry, 0) == owner and native.load64(entry, 8) == site then
+                local text = native.load64(entry, 16)
                 if text > bytes or bytes - text < 8ULL then
                     return 0ULL
                 end
-                local length = intrinsics.load64(intrinsics.pointer(data + text), 0)
+                local length = native.load64(native.pointer(data + text), 0)
                 if length > bytes - text - 8ULL then
                     return 0ULL
                 end
@@ -229,12 +221,12 @@ end
 -- frame, or 0 when there is none.
 local function protectedFrame(state: voidptr): uint64
     @unsafe do
-        local at = intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("active"))
+        local at = native.load64(state, native.fieldOffset<frames.State>("active"))
         while at ~= 0ULL do
-            if frames.isprotected(intrinsics.pointer(at)) then
+            if frames.isprotected(native.pointer(at)) then
                 return at
             end
-            at = intrinsics.load64(intrinsics.pointer(at), intrinsics.fieldOffset<frames.Frame>("previous"))
+            at = native.load64(native.pointer(at), native.fieldOffset<frames.Frame>("previous"))
         end
         return 0ULL
     end
@@ -246,29 +238,25 @@ end
 -- table as it started.
 local function forgetModules(ctx: voidptr, state: voidptr, stop: uint64): nil
     @unsafe do
-        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
-        local loaded = intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("loaded"))
+        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+        local loaded = native.load64(services, native.fieldOffset<guestscope.Services>("loaded"))
         if loaded == 0ULL then
             return
         end
-        local h = intrinsics.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
-        local at = intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("active"))
+        local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
+        local at = native.load64(state, native.fieldOffset<frames.State>("active"))
         while at ~= 0ULL and at ~= stop do
-            local frame = intrinsics.pointer(at)
-            if intrinsics.load64(
-                frame,
-                intrinsics.fieldOffset<frames.Frame>("resultKind")
-            ) == frames.MODULE_DESTINATION then
-                local key = values.TAG_INTEGER
-                    | intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("functionId"))
+            local frame = native.pointer(at)
+            if native.load64(frame, native.fieldOffset<frames.Frame>("resultKind")) == frames.MODULE_DESTINATION then
+                local key = values.TAG_INTEGER | native.load64(frame, native.fieldOffset<frames.Frame>("functionId"))
                 -- Clearing a present key allocates nothing.
-                if coretables.get(loaded & values.PAYLOAD, key) ~= values.NIL then
-                    coretables.set(h, loaded & values.PAYLOAD, key, values.NIL)
+                if tables.get(loaded & values.PAYLOAD, key) ~= values.NIL then
+                    tables.set(h, loaded & values.PAYLOAD, key, values.NIL)
                 end
             end
-            at = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("previous"))
+            at = native.load64(frame, native.fieldOffset<frames.Frame>("previous"))
         end
-        coretables.drain(h)
+        tables.drain(h)
     end
 end
 
@@ -279,7 +267,7 @@ local function beneath(frame: uint64): uint64
         return 0ULL
     end
     @unsafe do
-        return intrinsics.load64(intrinsics.pointer(frame), intrinsics.fieldOffset<frames.Frame>("previous"))
+        return native.load64(native.pointer(frame), native.fieldOffset<frames.Frame>("previous"))
     end
 end
 
@@ -287,12 +275,12 @@ end
 -- protected call's or a message handler's, or 0 when there is none.
 local function boundaryFrame(state: voidptr): uint64
     @unsafe do
-        local at = intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("active"))
+        local at = native.load64(state, native.fieldOffset<frames.State>("active"))
         while at ~= 0ULL do
-            if frames.isprotected(intrinsics.pointer(at)) or frames.ishandler(intrinsics.pointer(at)) then
+            if frames.isprotected(native.pointer(at)) or frames.ishandler(native.pointer(at)) then
                 return at
             end
-            at = intrinsics.load64(intrinsics.pointer(at), intrinsics.fieldOffset<frames.Frame>("previous"))
+            at = native.load64(native.pointer(at), native.fieldOffset<frames.Frame>("previous"))
         end
         return 0ULL
     end
@@ -310,35 +298,29 @@ local function messageHandler(target: uint64): uint64
         if caller == 0ULL then
             return 0ULL
         end
-        local frame = intrinsics.pointer(caller)
-        local resume = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("resumePC"))
-        if resume >= intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("instructionCount")) then
+        local frame = native.pointer(caller)
+        local resume = native.load64(frame, native.fieldOffset<frames.Frame>("resumePC"))
+        if resume >= native.load64(frame, native.fieldOffset<frames.Frame>("instructionCount")) then
             return 0ULL
         end
-        local at = intrinsics.pointer(
-            intrinsics.load64(
-                frame,
-                intrinsics.fieldOffset<frames.Frame>("code")
-            ) + resume * librarylayouts.INSTRUCTION_BYTES
+        local at = native.pointer(
+            native.load64(frame, native.fieldOffset<frames.Frame>("code")) + resume * librarylayouts.INSTRUCTION_BYTES
         )
-        if intrinsics.word(intrinsics.load8(at, 0)) ~= chunkopcodes.XP_HANDLE then
+        if native.word(native.load8(at, 0)) ~= opcodes.XP_HANDLE then
             return 0ULL
         end
-        local slot = intrinsics.word(intrinsics.load8(at, intrinsics.index(HANDLER_SLOT_BYTE)))
-        if slot >= intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("valueCount")) then
+        local slot = native.word(native.load8(at, native.index(HANDLER_SLOT_BYTE)))
+        if slot >= native.load64(frame, native.fieldOffset<frames.Frame>("valueCount")) then
             return 0ULL
         end
-        local handler = intrinsics.load64(
-            intrinsics.pointer(intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("values"))),
-            intrinsics.index(slot * 8ULL)
+        local handler = native.load64(
+            native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("values"))),
+            native.index(slot * 8ULL)
         )
         if handler & values.TAG_MASK ~= values.TAG_OBJ
             or handler & values.PAYLOAD == 0ULL
-            or intrinsics.word(
-                intrinsics.load8(
-                    intrinsics.pointer(handler & values.PAYLOAD),
-                    intrinsics.fieldOffset<heap.Header>("kind")
-                )
+            or native.word(
+                native.load8(native.pointer(handler & values.PAYLOAD), native.fieldOffset<heap.Header>("kind"))
             ) ~= heap.KIND_CLOSURE
         then
             return 0ULL
@@ -350,7 +332,7 @@ end
 -- The message handler of the xpcall the error failing the entry unwinds
 -- to, when recoverEntry answered HANDLING.
 export function messagehandler(ctx: voidptr): uint64
-    return messageHandler(protectedFrame(intrinsics.loadPointer(ctx, context.STATE)))
+    return messageHandler(protectedFrame(native.loadPointer(ctx, context.STATE)))
 end
 
 -- A frame's key in Services.pending.
@@ -363,18 +345,18 @@ end
 -- (`unkept`), else the failure.
 local function kept(services: voidptr, frame: uint64): uint64
     @unsafe do
-        local pending = intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("pending"))
+        local pending = native.load64(services, native.fieldOffset<guestscope.Services>("pending"))
         if pending == 0ULL then
             return values.NIL
         end
-        return coretables.get(pending & values.PAYLOAD, pendingKey(frame))
+        return tables.get(pending & values.PAYLOAD, pendingKey(frame))
     end
 end
 
 -- The failure a present `kept` entry stands for.
 local function unkept(services: voidptr, entry: uint64): uint64
     @unsafe do
-        if entry == intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("pending")) then
+        if entry == native.load64(services, native.fieldOffset<guestscope.Services>("pending")) then
             return values.NIL
         end
         return entry
@@ -385,25 +367,25 @@ end
 -- `stop`, which keeps its own (0 for every frame): they are unwound.
 local function forgetPending(ctx: voidptr, state: voidptr, stop: uint64): nil
     @unsafe do
-        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
-        local pending = intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("pending"))
+        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+        local pending = native.load64(services, native.fieldOffset<guestscope.Services>("pending"))
         if pending == 0ULL then
             return
         end
-        local h = intrinsics.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
-        local at = intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("active"))
+        local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
+        local at = native.load64(state, native.fieldOffset<frames.State>("active"))
         while at ~= 0ULL and at ~= stop do
             -- Clearing a present key allocates nothing.
             local offset: uint64 = 0ULL
             while offset <= LANDING_KEY do
-                if coretables.get(pending & values.PAYLOAD, pendingKey(at + offset)) ~= values.NIL then
-                    coretables.set(h, pending & values.PAYLOAD, pendingKey(at + offset), values.NIL)
+                if tables.get(pending & values.PAYLOAD, pendingKey(at + offset)) ~= values.NIL then
+                    tables.set(h, pending & values.PAYLOAD, pendingKey(at + offset), values.NIL)
                 end
                 offset = offset + 1ULL
             end
-            at = intrinsics.load64(intrinsics.pointer(at), intrinsics.fieldOffset<frames.Frame>("previous"))
+            at = native.load64(native.pointer(at), native.fieldOffset<frames.Frame>("previous"))
         end
-        coretables.drain(h)
+        tables.drain(h)
     end
 end
 
@@ -412,30 +394,30 @@ end
 -- failure that is no string keeps its identity and drops `more`, as does
 -- one the core cannot phrase without calling a metamethod.
 local function suppressing(ctx: voidptr, primary: uint64, more: uint64): uint64
-    local state0 = corestrings.Builder(0ULL, 0ULL)
+    local state0 = strings.Builder(0ULL, 0ULL)
     @unsafe do
-        local first = corestrings.header(primary)
-        local second = corestrings.header(more)
+        local first = strings.header(primary)
+        local second = strings.header(more)
         if more == primary or first == 0ULL or second == 0ULL and not guesterrors.identified(more) then
             return primary
         end
-        local h = intrinsics.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
-        local builderLifetime = corestrings.open(h, state0 as corestrings.Builder*)
-        local builder = state0 as corestrings.Builder*
-        local refused = corestrings.appendString(h, builder, first)
-            | corestrings.appendWord(h, builder, CLEANUP_WORD, CLEANUP_WORD_BYTES)
-            | corestrings.appendWord(h, builder, SEPARATOR_WORD, SEPARATOR_WORD_BYTES)
+        local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
+        local builderLifetime = strings.open(h, state0 as strings.Builder*)
+        local builder = state0 as strings.Builder*
+        local refused = strings.appendString(h, builder, first)
+            | strings.appendWord(h, builder, CLEANUP_WORD, CLEANUP_WORD_BYTES)
+            | strings.appendWord(h, builder, SEPARATOR_WORD, SEPARATOR_WORD_BYTES)
         if second ~= 0ULL then
-            refused = refused | corestrings.appendString(h, builder, second)
+            refused = refused | strings.appendString(h, builder, second)
         else
             refused = refused | guesterrors.appendIdentity(h, builder, more)
         end
         if refused ~= 0ULL then
-            corestrings.release(builder)
+            strings.release(builder)
             return primary
         end
-        local result = corestrings.finish(h, builder)
-        coretables.drain(h)
+        local result = strings.finish(h, builder)
+        tables.drain(h)
         return values.TAG_OBJ | result
     end
 end
@@ -443,11 +425,11 @@ end
 -- Services.pending, made on first use.
 local function pendingTable(ctx: voidptr): uint64
     @unsafe do
-        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
-        local pending = intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("pending"))
+        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+        local pending = native.load64(services, native.fieldOffset<guestscope.Services>("pending"))
         if pending == 0ULL then
             pending = values.TAG_OBJ | guestscope.newTable(ctx)
-            intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("pending"), pending)
+            native.store64(services, native.fieldOffset<guestscope.Services>("pending"), pending)
         end
         return pending
     end
@@ -456,15 +438,15 @@ end
 -- Keeps `value` in Services.pending under `key`, or forgets it for nil.
 local function keep(ctx: voidptr, key: uint64, value: uint64): nil
     @unsafe do
-        local h = intrinsics.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
+        local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
         local pending = pendingTable(ctx)
-        if value == values.NIL and coretables.get(pending & values.PAYLOAD, key) == values.NIL then
+        if value == values.NIL and tables.get(pending & values.PAYLOAD, key) == values.NIL then
             return
         end
-        if coretables.set(h, pending & values.PAYLOAD, key, value) == coretables.NO_MEMORY then
+        if tables.set(h, pending & values.PAYLOAD, key, value) == tables.NO_MEMORY then
             error("not enough memory")
         end
-        coretables.drain(h)
+        tables.drain(h)
     end
 end
 
@@ -479,14 +461,14 @@ end
 -- failure now pending.
 local function remember(ctx: voidptr, frame: uint64, value: uint64, answered: boolean): nil
     @unsafe do
-        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
         local pending = pendingTable(ctx)
         local failure = value
         local before = kept(services, frame)
         if before ~= values.NIL then
             failure = suppressing(ctx, unkept(services, before), value)
         end
-        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("lastError"), failure)
+        native.store64(services, native.fieldOffset<guestscope.Services>("lastError"), failure)
         local stored = failure
         if stored == values.NIL then
             stored = pending
@@ -506,7 +488,7 @@ end
 -- `protected` answers for it (`deferLanding`), now forgotten, or 0.
 local function takeLanding(ctx: voidptr, protected: uint64): uint64
     @unsafe do
-        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
         local entry = kept(services, protected + LANDING_KEY)
         if entry == values.NIL then
             return 0ULL
@@ -520,43 +502,42 @@ end
 -- the one pending at it, now forgotten, else the last one recovered.
 export function takepending(ctx: voidptr, frame: uint64): uint64
     @unsafe do
-        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
         local entry = kept(services, frame)
         if entry == values.NIL then
-            return intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("lastError"))
+            return native.load64(services, native.fieldOffset<guestscope.Services>("lastError"))
         end
         local value = unkept(services, entry)
-        local h = intrinsics.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
-        local pending = intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("pending"))
-            & values.PAYLOAD
+        local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
+        local pending = native.load64(services, native.fieldOffset<guestscope.Services>("pending")) & values.PAYLOAD
         -- Clearing a present key allocates nothing; the caller raises the
         -- value, which roots it, before anything allocates.
-        coretables.set(h, pending, pendingKey(frame), values.NIL)
-        if coretables.get(pending, pendingKey(frame + ANSWERED_KEY)) == values.TRUE then
-            coretables.set(h, pending, pendingKey(frame + ANSWERED_KEY), values.NIL)
-            intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("answered"), 1ULL)
+        tables.set(h, pending, pendingKey(frame), values.NIL)
+        if tables.get(pending, pendingKey(frame + ANSWERED_KEY)) == values.TRUE then
+            tables.set(h, pending, pendingKey(frame + ANSWERED_KEY), values.NIL)
+            native.store64(services, native.fieldOffset<guestscope.Services>("answered"), 1ULL)
         end
-        coretables.drain(h)
+        tables.drain(h)
         return value
     end
 end
 
 -- Lua's answer for a message handler that raises, as a string.
 local function errorInHandling(ctx: voidptr): uint64
-    local state0 = corestrings.Builder(0ULL, 0ULL)
+    local state0 = strings.Builder(0ULL, 0ULL)
     @unsafe do
-        local h = intrinsics.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
-        local builderLifetime = corestrings.open(h, state0 as corestrings.Builder*)
-        local builder = state0 as corestrings.Builder*
-        if corestrings.appendWord(h, builder, HANDLING_WORD1, HANDLING_WORD_BYTES)
-            | corestrings.appendWord(h, builder, HANDLING_WORD2, HANDLING_WORD_BYTES)
-            | corestrings.appendWord(h, builder, HANDLING_WORD3, HANDLING_LAST_BYTES) ~= 0ULL
+        local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
+        local builderLifetime = strings.open(h, state0 as strings.Builder*)
+        local builder = state0 as strings.Builder*
+        if strings.appendWord(h, builder, HANDLING_WORD1, HANDLING_WORD_BYTES)
+            | strings.appendWord(h, builder, HANDLING_WORD2, HANDLING_WORD_BYTES)
+            | strings.appendWord(h, builder, HANDLING_WORD3, HANDLING_LAST_BYTES) ~= 0ULL
         then
-            corestrings.release(builder)
+            strings.release(builder)
             error("not enough memory")
         end
-        local result = corestrings.finish(h, builder)
-        coretables.drain(h)
+        local result = strings.finish(h, builder)
+        tables.drain(h)
         return values.TAG_OBJ | result
     end
 end
@@ -568,10 +549,10 @@ end
 -- caller resumes at, or 0 when the frames are not as expected.
 export function handled(ctx: voidptr, answer: uint64, answered: boolean): uint64
     @unsafe do
-        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
-        local state = intrinsics.loadPointer(ctx, context.STATE)
+        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+        local state = native.loadPointer(ctx, context.STATE)
         -- The answer stays rooted while its pack is made.
-        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("lastError"), answer)
+        native.store64(services, native.fieldOffset<guestscope.Services>("lastError"), answer)
         local destination = protectedFrame(state)
         if destination == 0ULL then
             return 0ULL
@@ -584,23 +565,23 @@ export function handled(ctx: voidptr, answer: uint64, answered: boolean): uint64
             forgetModules(ctx, state, target)
             forgetPending(ctx, state, target)
             local landed = target
-            if intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("active")) ~= target then
+            if native.load64(state, native.fieldOffset<frames.State>("active")) ~= target then
                 landed = frames.land(state, target)
             end
             if landed == 0ULL then
                 return 0ULL
             end
-            intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("landed"), 1ULL)
+            native.store64(services, native.fieldOffset<guestscope.Services>("landed"), 1ULL)
             remember(ctx, landed, answer, answered)
-            frameaccess.refresh(state, intrinsics.pointer(landed), ctx)
-            return frameaccess.pc(state, intrinsics.pointer(landed))
+            access.refresh(state, native.pointer(landed), ctx)
+            return access.pc(state, native.pointer(landed))
         end
         forgetModules(ctx, state, destination)
         forgetPending(ctx, state, beneath(destination))
         local result = answer
-        if intrinsics.load64(
-            intrinsics.pointer(destination),
-            intrinsics.fieldOffset<frames.Frame>("resultKind")
+        if native.load64(
+            native.pointer(destination),
+            native.fieldOffset<frames.Frame>("resultKind")
         ) == frames.PROTECTED_PACK_DESTINATION then
             result = guestscope.failedvalues(ctx, answer)
         end
@@ -609,11 +590,11 @@ export function handled(ctx: voidptr, answer: uint64, answered: boolean): uint64
             return 0ULL
         end
         if answered then
-            intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("handled"), 1ULL)
+            native.store64(services, native.fieldOffset<guestscope.Services>("handled"), 1ULL)
         end
-        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("lastError"), 0ULL)
-        frameaccess.refresh(state, intrinsics.pointer(parent), ctx)
-        return frameaccess.pc(state, intrinsics.pointer(parent))
+        native.store64(services, native.fieldOffset<guestscope.Services>("lastError"), 0ULL)
+        access.refresh(state, native.pointer(parent), ctx)
+        return access.pc(state, native.pointer(parent))
     end
 end
 
@@ -621,9 +602,9 @@ end
 -- answered for the error on the failing stack.
 export function takehandled(ctx: voidptr): boolean
     @unsafe do
-        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
-        if intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("handled")) == 1ULL then
-            intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("handled"), 0ULL)
+        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+        if native.load64(services, native.fieldOffset<guestscope.Services>("handled")) == 1ULL then
+            native.store64(services, native.fieldOffset<guestscope.Services>("handled"), 0ULL)
             return true
         end
         return false
@@ -637,54 +618,48 @@ end
 -- else a runtime error message.
 export function recoverEntry(ctx: voidptr): uint64
     @unsafe do
-        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
-        local status = intrinsics.load64(ctx, context.STATUS)
-        local scope = intrinsics.offset(services, intrinsics.fieldOffset<guestscope.Services>("scope"))
-        local raisedInScope = intrinsics.load64(
-            scope,
-            intrinsics.fieldOffset<servicescope.ServiceScope>("error")
-        ) ~= 0ULL
+        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+        local status = native.load64(ctx, context.STATUS)
+        local scope = native.offset(services, native.fieldOffset<guestscope.Services>("scope"))
+        local raisedInScope = native.load64(scope, native.fieldOffset<servicescope.ServiceScope>("error")) ~= 0ULL
         if not (status == context.GUEST_ERROR_STATUS or status == 0ULL and raisedInScope) then
             return 0ULL
         end
         -- A library leaf's raise is the scope's error, which every service
         -- call below would take for its own failure: hold it aside, and put it
         -- back when no protected call takes the error.
-        local scopeError = intrinsics.load64(scope, intrinsics.fieldOffset<servicescope.ServiceScope>("error"))
-        local scopeOwner = intrinsics.load64(scope, intrinsics.fieldOffset<servicescope.ServiceScope>("errorOwner"))
-        local scopeSite = intrinsics.load64(scope, intrinsics.fieldOffset<servicescope.ServiceScope>("errorSite"))
-        intrinsics.store64(scope, intrinsics.fieldOffset<servicescope.ServiceScope>("error"), 0ULL)
-        intrinsics.store64(scope, intrinsics.fieldOffset<servicescope.ServiceScope>("errorOwner"), 0ULL)
-        intrinsics.store64(scope, intrinsics.fieldOffset<servicescope.ServiceScope>("errorSite"), 0ULL)
-        local value = intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("raised"))
-        local level = intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("raisedLevel"))
+        local scopeError = native.load64(scope, native.fieldOffset<servicescope.ServiceScope>("error"))
+        local scopeOwner = native.load64(scope, native.fieldOffset<servicescope.ServiceScope>("errorOwner"))
+        local scopeSite = native.load64(scope, native.fieldOffset<servicescope.ServiceScope>("errorSite"))
+        native.store64(scope, native.fieldOffset<servicescope.ServiceScope>("error"), 0ULL)
+        native.store64(scope, native.fieldOffset<servicescope.ServiceScope>("errorOwner"), 0ULL)
+        native.store64(scope, native.fieldOffset<servicescope.ServiceScope>("errorSite"), 0ULL)
+        local value = native.load64(services, native.fieldOffset<guestscope.Services>("raised"))
+        local level = native.load64(services, native.fieldOffset<guestscope.Services>("raisedLevel"))
         -- Raised again with the message handler's answer already in its
         -- place (takepending).
-        local answered = intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("answered")) == 1ULL
-        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("answered"), 0ULL)
+        local answered = native.load64(services, native.fieldOffset<guestscope.Services>("answered")) == 1ULL
+        native.store64(services, native.fieldOffset<guestscope.Services>("answered"), 0ULL)
         -- Where the error was raised: a failing handler's pc, or a library
         -- call's when the library raised it.
-        local failedOwner = intrinsics.load64(ctx, context.ERROR_OWNER)
-        local failedIndex = intrinsics.load64(ctx, context.ERROR_PC)
+        local failedOwner = native.load64(ctx, context.ERROR_OWNER)
+        local failedIndex = native.load64(ctx, context.ERROR_PC)
         local located = status == context.GUEST_ERROR_STATUS
         if not located
-            and intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("libraryRaised")) == 1ULL
+            and native.load64(services, native.fieldOffset<guestscope.Services>("libraryRaised")) == 1ULL
         then
-            failedOwner = intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("libraryOwner"))
-            failedIndex = intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("libraryPc"))
+            failedOwner = native.load64(services, native.fieldOffset<guestscope.Services>("libraryOwner"))
+            failedIndex = native.load64(services, native.fieldOffset<guestscope.Services>("libraryPc"))
             located = true
         end
         -- The runtime's own error("..."): its text, positioned at the library
         -- call it raised in, as Lua positions a library's error.
-        local inLibrary = intrinsics.load64(
-            services,
-            intrinsics.fieldOffset<guestscope.Services>("libraryActive")
-        ) == 1ULL
-        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("libraryActive"), 0ULL)
+        local inLibrary = native.load64(services, native.fieldOffset<guestscope.Services>("libraryActive")) == 1ULL
+        native.store64(services, native.fieldOffset<guestscope.Services>("libraryActive"), 0ULL)
         local literal = false
         if value == 0ULL
             and scopeError == 1ULL
-            and intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("fault")) == 0ULL
+            and native.load64(services, native.fieldOffset<guestscope.Services>("fault")) == 0ULL
         then
             local text = raiseText(ctx, scopeOwner, scopeSite)
             if text ~= 0ULL then
@@ -692,14 +667,8 @@ export function recoverEntry(ctx: voidptr): uint64
                 if inLibrary then
                     level = 1ULL
                     if not located then
-                        failedOwner = intrinsics.load64(
-                            services,
-                            intrinsics.fieldOffset<guestscope.Services>("libraryOwner")
-                        )
-                        failedIndex = intrinsics.load64(
-                            services,
-                            intrinsics.fieldOffset<guestscope.Services>("libraryPc")
-                        )
+                        failedOwner = native.load64(services, native.fieldOffset<guestscope.Services>("libraryOwner"))
+                        failedIndex = native.load64(services, native.fieldOffset<guestscope.Services>("libraryPc"))
                         located = true
                     end
                 end
@@ -710,7 +679,7 @@ export function recoverEntry(ctx: voidptr): uint64
             level = 1ULL
         end
         -- A freshly phrased fault must survive positioning allocations.
-        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("lastError"), value)
+        native.store64(services, native.fieldOffset<guestscope.Services>("lastError"), value)
         -- A failure the handlers recorded names its owner and pc; one a
         -- library leaf raised does not.
         if status == context.GUEST_ERROR_STATUS then
@@ -718,36 +687,34 @@ export function recoverEntry(ctx: voidptr): uint64
                 ctx,
                 value,
                 level,
-                intrinsics.load64(ctx, context.ERROR_OWNER),
-                intrinsics.load64(ctx, context.ERROR_PC)
+                native.load64(ctx, context.ERROR_OWNER),
+                native.load64(ctx, context.ERROR_PC)
             )
-        elseif intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("libraryRaised")) == 1ULL
-            or literal
-        then
+        elseif native.load64(services, native.fieldOffset<guestscope.Services>("libraryRaised")) == 1ULL or literal then
             value = guesterrors.positioned(
                 ctx,
                 value,
                 level,
-                intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("libraryOwner")),
-                intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("libraryPc"))
+                native.load64(services, native.fieldOffset<guestscope.Services>("libraryOwner")),
+                native.load64(services, native.fieldOffset<guestscope.Services>("libraryPc"))
             )
         end
-        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("libraryRaised"), 0ULL)
+        native.store64(services, native.fieldOffset<guestscope.Services>("libraryRaised"), 0ULL)
         -- A library call in replay that raised left its entry, which the
         -- next one drops.
-        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("replay"), 0ULL)
-        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("replaysuspend"), 0ULL)
-        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("lastError"), value)
-        local state = intrinsics.loadPointer(ctx, context.STATE)
+        native.store64(services, native.fieldOffset<guestscope.Services>("replay"), 0ULL)
+        native.store64(services, native.fieldOffset<guestscope.Services>("replaysuspend"), 0ULL)
+        native.store64(services, native.fieldOffset<guestscope.Services>("lastError"), value)
+        local state = native.loadPointer(ctx, context.STATE)
         -- A frame that owns affine values and raised the error itself, or
         -- waits on a call nearer than any protected call, takes it first.
-        local closing = intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("closing")) == 1ULL
+        local closing = native.load64(services, native.fieldOffset<guestscope.Services>("closing")) == 1ULL
         -- A program run with --debug reports the error here if nothing in it
         -- takes it, while every frame still holds what it had. One a message
         -- handler answered was reported when it was raised.
         if not closing
             and not answered
-            and value ~= intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("workerCancellation"))
+            and value ~= native.load64(services, native.fieldOffset<guestscope.Services>("workerCancellation"))
         then
             failurereport.record(ctx, value, failedOwner, failedIndex, located)
         end
@@ -757,16 +724,13 @@ export function recoverEntry(ctx: voidptr): uint64
         end
         -- A wrapped thread's error at the call of its function: the frame
         -- that made the call resumes after it, as from any call.
-        local rethrown = intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("rethrown")) == 1ULL
-        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("rethrown"), 0ULL)
+        local rethrown = native.load64(services, native.fieldOffset<guestscope.Services>("rethrown")) == 1ULL
+        native.store64(services, native.fieldOffset<guestscope.Services>("rethrown"), 0ULL)
         if own == 0ULL and rethrown and not closing then
-            local active = intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("active"))
+            local active = native.load64(state, native.fieldOffset<frames.State>("active"))
             if active ~= 0ULL
                 and landsWaiting(ctx, active)
-                and intrinsics.load64(
-                    intrinsics.pointer(active),
-                    intrinsics.fieldOffset<frames.Frame>("functionId")
-                ) == failedOwner
+                and native.load64(native.pointer(active), native.fieldOffset<frames.Frame>("functionId")) == failedOwner
             then
                 own = active
             end
@@ -793,7 +757,7 @@ export function recoverEntry(ctx: voidptr): uint64
             if target == 0ULL then
                 if answered and messageHandler(boundary) ~= 0ULL then
                     handling = HANDLER_ANSWERED
-                elseif boundary ~= 0ULL and frames.ishandler(intrinsics.pointer(boundary)) then
+                elseif boundary ~= 0ULL and frames.ishandler(native.pointer(boundary)) then
                     handling = HANDLER_FAILED
                 elseif messageHandler(boundary) ~= 0ULL then
                     handling = HANDLER_STARTING
@@ -822,22 +786,22 @@ export function recoverEntry(ctx: voidptr): uint64
         end
         if own ~= 0ULL and deferred == 0ULL then
             parent = own
-            intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("landed"), 1ULL)
+            native.store64(services, native.fieldOffset<guestscope.Services>("landed"), 1ULL)
             remember(ctx, own, value, answered)
         elseif landing ~= 0ULL and deferred == 0ULL then
             parent = frames.land(state, landing)
             if parent ~= 0ULL then
-                intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("landed"), 1ULL)
+                native.store64(services, native.fieldOffset<guestscope.Services>("landed"), 1ULL)
                 remember(ctx, parent, value, answered)
             end
         elseif handling ~= NOT_HANDLING then
-            intrinsics.store64(ctx, context.STATUS, 0ULL)
-            intrinsics.store64(scope, intrinsics.fieldOffset<servicescope.ServiceScope>("error"), 0ULL)
-            intrinsics.store64(scope, intrinsics.fieldOffset<servicescope.ServiceScope>("errorOwner"), 0ULL)
-            intrinsics.store64(scope, intrinsics.fieldOffset<servicescope.ServiceScope>("errorSite"), 0ULL)
-            intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("raised"), 0ULL)
-            intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("raisedLevel"), 0ULL)
-            intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("fault"), 0ULL)
+            native.store64(ctx, context.STATUS, 0ULL)
+            native.store64(scope, native.fieldOffset<servicescope.ServiceScope>("error"), 0ULL)
+            native.store64(scope, native.fieldOffset<servicescope.ServiceScope>("errorOwner"), 0ULL)
+            native.store64(scope, native.fieldOffset<servicescope.ServiceScope>("errorSite"), 0ULL)
+            native.store64(services, native.fieldOffset<guestscope.Services>("raised"), 0ULL)
+            native.store64(services, native.fieldOffset<guestscope.Services>("raisedLevel"), 0ULL)
+            native.store64(services, native.fieldOffset<guestscope.Services>("fault"), 0ULL)
             if handling == HANDLER_FAILED or handling == HANDLER_ANSWERED then
                 local answer = value
                 if handling == HANDLER_FAILED then
@@ -845,39 +809,32 @@ export function recoverEntry(ctx: voidptr): uint64
                 end
                 local at = handled(ctx, answer, true)
                 if at == 0ULL then
-                    intrinsics.store64(ctx, context.STATUS, context.GUEST_ERROR_STATUS)
+                    native.store64(ctx, context.STATUS, context.GUEST_ERROR_STATUS)
                 end
                 return at
             end
             -- The failing frame waits at the instruction that failed, which
             -- the handler's tracebacks name; lastError holds the error until
             -- the handler's frame does.
-            local active = intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("active"))
+            local active = native.load64(state, native.fieldOffset<frames.State>("active"))
             if located
                 and active ~= 0ULL
-                and intrinsics.load64(
-                    intrinsics.pointer(active),
-                    intrinsics.fieldOffset<frames.Frame>("functionId")
-                ) == failedOwner
-                and failedIndex + 1ULL < intrinsics.load64(
-                    intrinsics.pointer(active),
-                    intrinsics.fieldOffset<frames.Frame>("instructionCount")
+                and native.load64(native.pointer(active), native.fieldOffset<frames.Frame>("functionId")) == failedOwner
+                and failedIndex + 1ULL < native.load64(
+                    native.pointer(active),
+                    native.fieldOffset<frames.Frame>("instructionCount")
                 )
             then
-                intrinsics.store64(
-                    intrinsics.pointer(active),
-                    intrinsics.fieldOffset<frames.Frame>("resumePC"),
-                    failedIndex + 1ULL
-                )
+                native.store64(native.pointer(active), native.fieldOffset<frames.Frame>("resumePC"), failedIndex + 1ULL)
             end
             return HANDLING
-        elseif intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("closing")) == 0ULL then
+        elseif native.load64(services, native.fieldOffset<guestscope.Services>("closing")) == 0ULL then
             local destination = protectedFrame(state)
             local result = value
             if destination ~= 0ULL
-                and intrinsics.load64(
-                    intrinsics.pointer(destination),
-                    intrinsics.fieldOffset<frames.Frame>("resultKind")
+                and native.load64(
+                    native.pointer(destination),
+                    native.fieldOffset<frames.Frame>("resultKind")
                 ) == frames.PROTECTED_PACK_DESTINATION
             then
                 result = guestscope.failedvalues(ctx, value)
@@ -889,29 +846,29 @@ export function recoverEntry(ctx: voidptr): uint64
         -- and position made above. A scope error left set would end every
         -- call after this one too, the report's included.
         if parent == 0ULL and status == 0ULL and raisedInScope and not closing then
-            intrinsics.store64(ctx, context.STATUS, context.GUEST_ERROR_STATUS)
+            native.store64(ctx, context.STATUS, context.GUEST_ERROR_STATUS)
             return 0ULL
         end
         if parent == 0ULL then
-            intrinsics.store64(scope, intrinsics.fieldOffset<servicescope.ServiceScope>("error"), scopeError)
-            intrinsics.store64(scope, intrinsics.fieldOffset<servicescope.ServiceScope>("errorOwner"), scopeOwner)
-            intrinsics.store64(scope, intrinsics.fieldOffset<servicescope.ServiceScope>("errorSite"), scopeSite)
+            native.store64(scope, native.fieldOffset<servicescope.ServiceScope>("error"), scopeError)
+            native.store64(scope, native.fieldOffset<servicescope.ServiceScope>("errorOwner"), scopeOwner)
+            native.store64(scope, native.fieldOffset<servicescope.ServiceScope>("errorSite"), scopeSite)
             return 0ULL
         end
-        intrinsics.store64(ctx, context.STATUS, 0ULL)
-        intrinsics.store64(scope, intrinsics.fieldOffset<servicescope.ServiceScope>("error"), 0ULL)
-        intrinsics.store64(scope, intrinsics.fieldOffset<servicescope.ServiceScope>("errorOwner"), 0ULL)
-        intrinsics.store64(scope, intrinsics.fieldOffset<servicescope.ServiceScope>("errorSite"), 0ULL)
-        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("raised"), 0ULL)
-        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("raisedLevel"), 0ULL)
-        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("fault"), 0ULL)
+        native.store64(ctx, context.STATUS, 0ULL)
+        native.store64(scope, native.fieldOffset<servicescope.ServiceScope>("error"), 0ULL)
+        native.store64(scope, native.fieldOffset<servicescope.ServiceScope>("errorOwner"), 0ULL)
+        native.store64(scope, native.fieldOffset<servicescope.ServiceScope>("errorSite"), 0ULL)
+        native.store64(services, native.fieldOffset<guestscope.Services>("raised"), 0ULL)
+        native.store64(services, native.fieldOffset<guestscope.Services>("raisedLevel"), 0ULL)
+        native.store64(services, native.fieldOffset<guestscope.Services>("fault"), 0ULL)
         if own == 0ULL and landing == 0ULL then
             -- Protected results now root the error, including xpcall's
             -- hidden error slot when only its status was requested.
-            intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("lastError"), 0ULL)
+            native.store64(services, native.fieldOffset<guestscope.Services>("lastError"), 0ULL)
         end
-        frameaccess.refresh(state, intrinsics.pointer(parent), ctx)
-        return frameaccess.pc(state, intrinsics.pointer(parent))
+        access.refresh(state, native.pointer(parent), ctx)
+        return access.pc(state, native.pointer(parent))
     end
 end
 
@@ -919,13 +876,10 @@ end
 -- recoverEntry recovers from.
 export function failing(ctx: voidptr): uint64
     @unsafe do
-        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
-        local status = intrinsics.load64(ctx, context.STATUS)
-        local scope = intrinsics.offset(services, intrinsics.fieldOffset<guestscope.Services>("scope"))
-        local raisedInScope = intrinsics.load64(
-            scope,
-            intrinsics.fieldOffset<servicescope.ServiceScope>("error")
-        ) ~= 0ULL
+        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+        local status = native.load64(ctx, context.STATUS)
+        local scope = native.offset(services, native.fieldOffset<guestscope.Services>("scope"))
+        local raisedInScope = native.load64(scope, native.fieldOffset<servicescope.ServiceScope>("error")) ~= 0ULL
         if status == context.GUEST_ERROR_STATUS or status == 0ULL and raisedInScope then
             return 1ULL
         end
@@ -938,19 +892,19 @@ end
 -- (`threads`) rather than to a frame.
 export function recovered(ctx: voidptr): nil
     @unsafe do
-        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
-        local scope = intrinsics.offset(services, intrinsics.fieldOffset<guestscope.Services>("scope"))
-        intrinsics.store64(ctx, context.STATUS, 0ULL)
-        intrinsics.store64(scope, intrinsics.fieldOffset<servicescope.ServiceScope>("error"), 0ULL)
-        intrinsics.store64(scope, intrinsics.fieldOffset<servicescope.ServiceScope>("errorOwner"), 0ULL)
-        intrinsics.store64(scope, intrinsics.fieldOffset<servicescope.ServiceScope>("errorSite"), 0ULL)
-        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("raised"), 0ULL)
-        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("raisedLevel"), 0ULL)
-        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("lastError"), 0ULL)
-        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("fault"), 0ULL)
-        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("libraryRaised"), 0ULL)
-        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("libraryActive"), 0ULL)
-        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("answered"), 0ULL)
+        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+        local scope = native.offset(services, native.fieldOffset<guestscope.Services>("scope"))
+        native.store64(ctx, context.STATUS, 0ULL)
+        native.store64(scope, native.fieldOffset<servicescope.ServiceScope>("error"), 0ULL)
+        native.store64(scope, native.fieldOffset<servicescope.ServiceScope>("errorOwner"), 0ULL)
+        native.store64(scope, native.fieldOffset<servicescope.ServiceScope>("errorSite"), 0ULL)
+        native.store64(services, native.fieldOffset<guestscope.Services>("raised"), 0ULL)
+        native.store64(services, native.fieldOffset<guestscope.Services>("raisedLevel"), 0ULL)
+        native.store64(services, native.fieldOffset<guestscope.Services>("lastError"), 0ULL)
+        native.store64(services, native.fieldOffset<guestscope.Services>("fault"), 0ULL)
+        native.store64(services, native.fieldOffset<guestscope.Services>("libraryRaised"), 0ULL)
+        native.store64(services, native.fieldOffset<guestscope.Services>("libraryActive"), 0ULL)
+        native.store64(services, native.fieldOffset<guestscope.Services>("answered"), 0ULL)
     end
 end
 
@@ -959,13 +913,13 @@ end
 -- the wrapped function was called, as Lua 5.5 raises it.
 export function reraise(ctx: voidptr, value: uint64, owner: uint64, pc: uint64): nil
     @unsafe do
-        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
-        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("rethrown"), 1ULL)
-        intrinsics.store64(ctx, context.ERROR_OWNER, owner)
-        intrinsics.store64(ctx, context.ERROR_PC, pc)
-        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("raised"), value)
-        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("raisedLevel"), 1ULL)
-        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("libraryRaised"), 0ULL)
-        intrinsics.store64(ctx, context.STATUS, context.GUEST_ERROR_STATUS)
+        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+        native.store64(services, native.fieldOffset<guestscope.Services>("rethrown"), 1ULL)
+        native.store64(ctx, context.ERROR_OWNER, owner)
+        native.store64(ctx, context.ERROR_PC, pc)
+        native.store64(services, native.fieldOffset<guestscope.Services>("raised"), value)
+        native.store64(services, native.fieldOffset<guestscope.Services>("raisedLevel"), 1ULL)
+        native.store64(services, native.fieldOffset<guestscope.Services>("libraryRaised"), 0ULL)
+        native.store64(ctx, context.STATUS, context.GUEST_ERROR_STATUS)
     end
 end

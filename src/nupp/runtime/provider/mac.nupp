@@ -8,16 +8,16 @@ and consuming cleanup. No keyed state, provider instance, or closure crosses a
 worker boundary; each Lua state loads this module independently. Operations use
 retained implementation functions without discovery.
 ]]
-import nupp.digest.internal.builtin
-import nupp.digest.internal.macprovider
-import nupp.digest.internal.digestprovider.{State}
 
-local record Algorithm is macprovider.Algorithm
+local contract = require("nupp.digest.internal.macprovider")
+local {type State} = require("nupp.digest.internal.digestprovider")
+local builtin = require("nupp.digest.internal.builtin")
+local record Algorithm is contract.Algorithm
     @readonly name: string = "hmac-sha256"
     @readonly digestsize: integer = 32
     function create(self, key: string): State
         return builtin.hmacSha256(key)
     end
 end
-local provider: macprovider.Provider = {algorithms = {["hmac-sha256"] = Algorithm()}}
+local provider: contract.Provider = {algorithms = {["hmac-sha256"] = Algorithm()}}
 return provider

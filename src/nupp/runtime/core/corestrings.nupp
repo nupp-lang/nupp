@@ -6,17 +6,17 @@
 --
 -- Callers keep the sources of a new string reachable: building one may run
 -- collector steps.
-import nupp.runtime.vm.heap
-import nupp.runtime.vm.collector
-import nupp.runtime.vm.claims
-import nupp.runtime.vm.values
-import nupp.runtime.vm.weakindex
-import nupp.runtime.core.corestorage
-import nupp.runtime.core.storage
-import nupp.runtime.vm.objecthash
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.sharedbacking
-import nupp.runtime.core.pagemappings
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const collector = require("nupp.runtime.vm.collector")
+const claims = require("nupp.runtime.vm.claims")
+const values = require("nupp.runtime.vm.values")
+const weakindex = require("nupp.runtime.vm.weakindex")
+const corestorage = require("nupp.runtime.core.corestorage")
+const storage = require("nupp.runtime.core.storage")
+const shared = require("nupp.runtime.core.sharedbacking")
+const pages = require("nupp.runtime.core.pagemappings")
+const objecthash = require("nupp.runtime.vm.objecthash")
 
 const MAXIMUM: uint64 = 0xffffffffffffffffULL
 -- The longest string kept inline in its heap slot. A shared allocation is at
@@ -33,10 +33,10 @@ export const READ_BUFFER: uint64 = 1ULL
 
 local function spareOffset(read: boolean): integer
     if read then
-        return intrinsics.fieldOffset<heap.Heap>("readBuilderSpare")
+        return native.fieldOffset<heap.Heap>("readBuilderSpare")
     end
 
-    return intrinsics.fieldOffset<heap.Heap>("builderSpare")
+    return native.fieldOffset<heap.Heap>("builderSpare")
 end
 
 -- A lexical handle roots one managed byte-storage owner. The common descriptor
@@ -49,7 +49,7 @@ end
 local function releaseToSpare(borrows b: Builder*, read: boolean): nil
     @unsafe do
         if b.handle ~= 0ULL then
-            local h = intrinsics.pointer(b.heap) as heap.Heap*
+            local h = native.pointer(b.heap) as heap.Heap*
             local index = b.handle
             -- This builder alone owns the backing. Release it now: pending
             -- file reads can otherwise exhaust the page ledger before the
@@ -62,10 +62,10 @@ local function releaseToSpare(borrows b: Builder*, read: boolean): nil
             -- enlarging the pool used for ordinary string construction.
             local d = corestorage.descriptor(owner)
             local offset = spareOffset(read)
-            local limit = intrinsics.chooseWord(read, READ_SPARE_LIMIT, INLINE_LIMIT)
-            if intrinsics.load64(h as voidptr, offset) == 0ULL and d.error == 0ULL and d.cap <= limit then
+            local limit = native.chooseWord(read, READ_SPARE_LIMIT, INLINE_LIMIT)
+            if native.load64(h as voidptr, offset) == 0ULL and d.error == 0ULL and d.cap <= limit then
                 storage.reset(d)
-                intrinsics.store64(h as voidptr, offset, values.TAG_OBJ | owner)
+                native.store64(h as voidptr, offset, values.TAG_OBJ | owner)
 
                 return
             end
@@ -73,7 +73,7 @@ local function releaseToSpare(borrows b: Builder*, read: boolean): nil
             -- On ordinary close, reclaim it immediately after unrooting.
             storage.release(corestorage.descriptor(owner))
             if h.claims ~= 0ULL then
-                claims.release(h, intrinsics.pointer(h.claims) as claims.Queue*, values.TAG_OBJ | owner)
+                claims.release(h, native.pointer(h.claims) as claims.Queue*, values.TAG_OBJ | owner)
             end
         end
     end
@@ -95,8 +95,8 @@ end
 local function dropSpareAt(h: heap.Heap*, read: boolean): nil
     @unsafe do
         local offset = spareOffset(read)
-        local owner = intrinsics.load64(h as voidptr, offset) & values.PAYLOAD
-        intrinsics.store64(h as voidptr, offset, 0ULL)
+        local owner = native.load64(h as voidptr, offset) & values.PAYLOAD
+        native.store64(h as voidptr, offset, 0ULL)
         if owner ~= 0ULL then
             storage.release(corestorage.descriptor(owner))
         end
@@ -126,8 +126,8 @@ export function open(h: heap.Heap*, b: Builder*): affine(Builder*, close)
         end
         heap.wordsreserve(h.handleFree, slots)
         local offset = spareOffset(read)
-        local spare = intrinsics.load64(h as voidptr, offset) & values.PAYLOAD
-        intrinsics.store64(h as voidptr, offset, 0ULL)
+        local spare = native.load64(h as voidptr, offset) & values.PAYLOAD
+        native.store64(h as voidptr, offset, 0ULL)
         local owner = spare
         if owner == 0ULL then
             owner = corestorage.newstorage(h, corestorage.UINT8, 0ULL)
@@ -138,10 +138,10 @@ export function open(h: heap.Heap*, b: Builder*): affine(Builder*, close)
         if h.claims ~= 0ULL and spare == 0ULL then
             -- The builder's claim, and that of the heap that keeps the owner for
             -- others.
-            claims.adopt(intrinsics.pointer(h.claims) as claims.Queue*, values.TAG_OBJ | owner)
+            claims.adopt(native.pointer(h.claims) as claims.Queue*, values.TAG_OBJ | owner)
         end
         local index = collector.handleRegister(h, values.TAG_OBJ | owner)
-        b.heap = intrinsics.address(h as voidptr)
+        b.heap = native.address(h as voidptr)
         b.handle = index
         return b
     end
@@ -151,29 +151,29 @@ end
 -- replace base, so callers derive a fresh raw pointer after every reserve.
 export function descriptor(borrows b: Builder*): storage.Storage* borrows (b)
     @unsafe do
-        local h = intrinsics.pointer(b.heap) as heap.Heap*
+        local h = native.pointer(b.heap) as heap.Heap*
         local owner = collector.handleValue(h, b.handle) & values.PAYLOAD
         return borrowFrom(corestorage.descriptor(owner), b)
     end
 end
 
 local function prefix(): uint64
-    return intrinsics.sizeOf<heap.Header>() + intrinsics.sizeOf<heap.StringBody>()
+    return native.sizeOf<heap.Header>() + native.sizeOf<heap.StringBody>()
 end
 
 -- Allocate before acquiring external ownership. An unsuccessful constructor
 -- leaves auxLen0 and an empty tail, so ordinary GC reclaims the unused header.
 local function emptylong(h: heap.Heap*): uint64
     @unsafe do
-        local payload = heap.corestringextent() - intrinsics.sizeOf<heap.Header>()
+        local payload = heap.corestringextent() - native.sizeOf<heap.Header>()
         local o = collector.allocate(h, heap.KIND_STR, payload)
-        local body = intrinsics.pointer(intrinsics.address(o as voidptr) + heap.HEADER_BYTES)
+        local body = native.pointer(native.address(o as voidptr) + heap.HEADER_BYTES)
         local at: uint64 = 0ULL
         while at < payload do
-            intrinsics.store64(body, intrinsics.index(at), 0ULL)
+            native.store64(body, native.index(at), 0ULL)
             at = at + 8ULL
         end
-        return intrinsics.address(o as voidptr)
+        return native.address(o as voidptr)
     end
 end
 
@@ -195,15 +195,15 @@ local function publish(
 ): uint64
     @unsafe do
         local tail = heap.corestringtail(o)
-        tail.block = intrinsics.address(block)
+        tail.block = native.address(block)
         tail.offset = offset
         tail.hashReady = 0ULL
         tail.charge = charge
         tail.ticket = ticket
-        o.auxPtr = intrinsics.address(sharedbacking.bytes(block)) + offset
+        o.auxPtr = native.address(shared.bytes(block)) + offset
         o.auxLen = count
         heap.accountResize(h, 0ULL, charge)
-        return intrinsics.address(o as voidptr)
+        return native.address(o as voidptr)
     end
 end
 
@@ -212,60 +212,60 @@ end
 export function makecounted(h: heap.Heap*, bytes: uint64, count: uint64, stats: storage.CopyStats*): uint64
     @unsafe do
         if count <= values.INTERN_LIMIT then
-            local found = weakindex.weakStringLookup(h, intrinsics.pointer(bytes), count, h.phase, h.stats.cycles)
+            local found = weakindex.weakStringLookup(h, native.pointer(bytes), count, h.phase, h.stats.cycles)
             if found ~= 0ULL then
                 return found
             end
-            local o = collector.allocate(h, heap.KIND_STR, intrinsics.sizeOf<heap.StringBody>() + count + 1ULL)
-            local base = intrinsics.address(o as voidptr) + prefix()
+            local o = collector.allocate(h, heap.KIND_STR, native.sizeOf<heap.StringBody>() + count + 1ULL)
+            local base = native.address(o as voidptr) + prefix()
             storage.copy(base, bytes, count, stats)
-            intrinsics.store8(intrinsics.pointer(base), intrinsics.index(count), 0ULL)
+            native.store8(native.pointer(base), native.index(count), 0ULL)
             o.auxPtr = base
             o.auxLen = count
             if weakindex.weakInsert(h, o) ~= 0ULL then
                 error("core strings: the intern table refused a string")
             end
-            return intrinsics.address(o as voidptr)
+            return native.address(o as voidptr)
         end
         if count <= INLINE_LIMIT then
-            local o = collector.allocate(h, heap.KIND_STR, intrinsics.sizeOf<heap.StringBody>() + count + 1ULL)
-            local base = intrinsics.address(o as voidptr) + prefix()
+            local o = collector.allocate(h, heap.KIND_STR, native.sizeOf<heap.StringBody>() + count + 1ULL)
+            local base = native.address(o as voidptr) + prefix()
             storage.copy(base, bytes, count, stats)
-            intrinsics.store8(intrinsics.pointer(base), intrinsics.index(count), 0ULL)
+            native.store8(native.pointer(base), native.index(count), 0ULL)
             o.auxPtr = base
             o.auxLen = count
-            intrinsics.store64(
-                intrinsics.pointer(intrinsics.address(o as voidptr) + heap.HEADER_BYTES),
-                intrinsics.fieldOffset<heap.StringBody>("hash"),
-                objecthash.stringHash(intrinsics.pointer(base), count, 0ULL)
+            native.store64(
+                native.pointer(native.address(o as voidptr) + heap.HEADER_BYTES),
+                native.fieldOffset<heap.StringBody>("hash"),
+                objecthash.stringHash(native.pointer(base), count, 0ULL)
             )
-            return intrinsics.address(o as voidptr)
+            return native.address(o as voidptr)
         end
         if count == MAXIMUM then
             error("core strings: string extent overflows")
         end
         local capacity = count + 1ULL
-        local charge = pagemappings.sharedextent(capacity)
+        local charge = pages.sharedextent(capacity)
         if charge == 0ULL then
             error("core strings: string extent overflows")
         end
-        local o = intrinsics.pointer(emptylong(h)) as heap.Header*
+        local o = native.pointer(emptylong(h)) as heap.Header*
         if not chargefits(h, charge) then
             error("core strings: string accounting overflows")
         end
-        local block = sharedbacking.create(capacity)
+        local block = shared.create(capacity)
         if block == nil then
             error("not enough memory")
         end
-        local base = intrinsics.address(sharedbacking.bytes(block))
+        local base = native.address(shared.bytes(block))
         storage.copy(base, bytes, count, stats)
-        intrinsics.store8(intrinsics.pointer(base), intrinsics.index(count), 0ULL)
+        native.store8(native.pointer(base), native.index(count), 0ULL)
         return publish(h, o, block, 0ULL, count, charge, 0ULL)
     end
 end
 
 export function make(h: heap.Heap*, bytes: uint64, count: uint64): uint64
-    return makecounted(h, bytes, count, intrinsics.pointer(0ULL) as storage.CopyStats*)
+    return makecounted(h, bytes, count, native.pointer(0ULL) as storage.CopyStats*)
 end
 
 -- The caller owns an active reference to immutable bytes throughout allocation.
@@ -274,30 +274,30 @@ end
 -- reference. Its tail block is an observer, never a second destruction path.
 -- No mutable Buffer sharing or writer admission is enabled here.
 export function fromshared(h: heap.Heap*, block: voidptr, offset: uint64, count: uint64): uint64
-    local result = sharedbacking.TicketResult(0ULL)
-    if intrinsics.address(block) == 0ULL then
+    local result = shared.TicketResult(0ULL)
+    if native.address(block) == 0ULL then
         return 0ULL
     end
-    local capacity = sharedbacking.capacity(block)
+    local capacity = shared.capacity(block)
     if offset > capacity or count > capacity - offset then
         return 0ULL
     end
     if count <= values.INTERN_LIMIT then
-        return make(h, intrinsics.address(sharedbacking.bytes(block)) + offset, count)
+        return make(h, native.address(shared.bytes(block)) + offset, count)
     end
-    local mapped = sharedbacking.mapped(block)
-    local control = pagemappings.sharedextent(intrinsics.sizeOf<pagemappings.RangeTicket>())
+    local mapped = shared.mapped(block)
+    local control = pages.sharedextent(native.sizeOf<pages.RangeTicket>())
     if control == 0ULL or mapped > MAXIMUM - control then
         return 0ULL
     end
     local charge = mapped + control
     @unsafe do
-        local o = intrinsics.pointer(emptylong(h)) as heap.Header*
+        local o = native.pointer(emptylong(h)) as heap.Header*
         if not chargefits(h, charge) then
             return 0ULL
         end
-        local out = result as sharedbacking.TicketResult*
-        if sharedbacking.ticketacquire(out, block, offset, count) ~= sharedbacking.TICKET_OK then
+        local out = result as shared.TicketResult*
+        if shared.ticketacquire(out, block, offset, count) ~= shared.TICKET_OK then
             return 0ULL
         end
         -- Acquisition succeeded. Everything through publication is now pure,
@@ -312,9 +312,7 @@ export function header(value: uint64): uint64
         return 0ULL
     end
     local address = value & values.PAYLOAD
-    if intrinsics.word(
-        intrinsics.load8(intrinsics.pointer(address), intrinsics.fieldOffset<heap.Header>("kind"))
-    ) ~= heap.KIND_STR then
+    if native.word(native.load8(native.pointer(address), native.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_STR then
         return 0ULL
     end
 
@@ -322,11 +320,11 @@ export function header(value: uint64): uint64
 end
 
 export function length(s: uint64): uint64
-    return intrinsics.load64(intrinsics.pointer(s), intrinsics.fieldOffset<heap.Header>("auxLen"))
+    return native.load64(native.pointer(s), native.fieldOffset<heap.Header>("auxLen"))
 end
 
 export function bytes(s: uint64): uint64
-    return intrinsics.load64(intrinsics.pointer(s), intrinsics.fieldOffset<heap.Header>("auxPtr"))
+    return native.load64(native.pointer(s), native.fieldOffset<heap.Header>("auxPtr"))
 end
 
 -- Hash preparation precedes every readonly table probe. Existing inline strings
@@ -337,14 +335,14 @@ export function prepare(key: uint64): nil
         if address == 0ULL then
             return
         end
-        local o = intrinsics.pointer(address) as heap.Header*
+        local o = native.pointer(address) as heap.Header*
         if heap.corestringexternal(o) then
             local tail = heap.corestringtail(o)
             if tail.hashReady == 0ULL then
-                local hash = objecthash.stringHash(intrinsics.pointer(o.auxPtr), o.auxLen, 0ULL)
-                intrinsics.store64(
-                    intrinsics.pointer(address + heap.HEADER_BYTES),
-                    intrinsics.fieldOffset<heap.StringBody>("hash"),
+                local hash = objecthash.stringHash(native.pointer(o.auxPtr), o.auxLen, 0ULL)
+                native.store64(
+                    native.pointer(address + heap.HEADER_BYTES),
+                    native.fieldOffset<heap.StringBody>("hash"),
                     hash
                 )
                 tail.hashReady = 1ULL
@@ -355,7 +353,7 @@ end
 
 local function hashready(address: uint64): boolean
     @unsafe do
-        local o = intrinsics.pointer(address) as heap.Header*
+        local o = native.pointer(address) as heap.Header*
         if (o.flags as uint64) & heap.F_INTERNED ~= 0ULL then
             return true
         end
@@ -375,13 +373,10 @@ export function equal(a: uint64, b: uint64): boolean
     end
     if hashready(a)
         and hashready(b)
-        and intrinsics.load64(
-            intrinsics.pointer(a + heap.HEADER_BYTES),
-            intrinsics.fieldOffset<heap.StringBody>("hash")
-        ) ~= intrinsics.load64(
-            intrinsics.pointer(b + heap.HEADER_BYTES),
-            intrinsics.fieldOffset<heap.StringBody>("hash")
-        )
+        and native.load64(
+            native.pointer(a + heap.HEADER_BYTES),
+            native.fieldOffset<heap.StringBody>("hash")
+        ) ~= native.load64(native.pointer(b + heap.HEADER_BYTES), native.fieldOffset<heap.StringBody>("hash"))
     then
         return false
     end
@@ -389,10 +384,7 @@ export function equal(a: uint64, b: uint64): boolean
     local y = bytes(b)
     local i: uint64 = 0ULL
     while i < count do
-        if intrinsics.load8(
-            intrinsics.pointer(x),
-            intrinsics.index(i)
-        ) ~= intrinsics.load8(intrinsics.pointer(y), intrinsics.index(i)) then
+        if native.load8(native.pointer(x), native.index(i)) ~= native.load8(native.pointer(y), native.index(i)) then
             return false
         end
         i = i + 1ULL
@@ -414,8 +406,8 @@ export function less(a: uint64, b: uint64, orEqual: boolean): boolean
     local y = bytes(b)
     local i: uint64 = 0ULL
     while i < count do
-        local c = intrinsics.word(intrinsics.load8(intrinsics.pointer(x), intrinsics.index(i)))
-        local d = intrinsics.word(intrinsics.load8(intrinsics.pointer(y), intrinsics.index(i)))
+        local c = native.word(native.load8(native.pointer(x), native.index(i)))
+        local d = native.word(native.load8(native.pointer(y), native.index(i)))
         if c ~= d then
             return c < d
         end
@@ -431,7 +423,7 @@ end
 -- Room for `more` bytes; answers 0, or 1 when backing is refused.
 export function reserve(h: heap.Heap*, borrows b: Builder*, more: uint64): uint64
     @unsafe do
-        local stats = intrinsics.pointer(0ULL) as storage.CopyStats*
+        local stats = native.pointer(0ULL) as storage.CopyStats*
         if storage.reserve(h, descriptor(b), more, stats) ~= storage.OK then
             return 1ULL
         end
@@ -442,7 +434,7 @@ end
 
 export function append(h: heap.Heap*, borrows b: Builder*, source: uint64, count: uint64): uint64
     @unsafe do
-        local stats = intrinsics.pointer(0ULL) as storage.CopyStats*
+        local stats = native.pointer(0ULL) as storage.CopyStats*
         if storage.append(h, descriptor(b), source, count, stats) ~= storage.OK then
             return 1ULL
         end
@@ -482,7 +474,7 @@ export function appendWord(h: heap.Heap*, borrows b: Builder*, word: uint64, cou
         local d = descriptor(b)
         local i: uint64 = 0ULL
         while i < count do
-            intrinsics.store8(intrinsics.pointer(d.base), intrinsics.index(d.len + i), (word >> (i * 8ULL)) & 255ULL)
+            native.store8(native.pointer(d.base), native.index(d.len + i), (word >> (i * 8ULL)) & 255ULL)
             i = i + 1ULL
         end
         return commit(b, count)
@@ -502,9 +494,9 @@ export function appendInteger(h: heap.Heap*, borrows b: Builder*, value: int64):
         end
         local d = descriptor(b)
         local start = d.len
-        local magnitude = intrinsics.word(value)
+        local magnitude = native.word(value)
         if value < 0 then
-            intrinsics.store8(intrinsics.pointer(d.base), intrinsics.index(start), 45ULL)
+            native.store8(native.pointer(d.base), native.index(start), 45ULL)
             start = start + 1ULL
             magnitude = 0ULL - magnitude
         end
@@ -520,7 +512,7 @@ export function appendInteger(h: heap.Heap*, borrows b: Builder*, value: int64):
         local at = start + digits
         while true do
             at = at - 1ULL
-            intrinsics.store8(intrinsics.pointer(d.base), intrinsics.index(at), 48ULL + magnitude % 10ULL)
+            native.store8(native.pointer(d.base), native.index(at), 48ULL + magnitude % 10ULL)
             magnitude = magnitude // 10ULL
             if magnitude == 0ULL then
                 break

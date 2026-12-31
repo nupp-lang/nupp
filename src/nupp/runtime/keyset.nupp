@@ -1,5 +1,4 @@
 @!internal
-import nupp.runtime.setoperators
 
 local function keyStep(view: any, previous: any): ((any, true) | (nil))
     local key = next(view.source, previous)
@@ -33,6 +32,7 @@ local record KeyView<K> is Set<K>
     end
 end
 
+local setoperators = require("nupp.runtime.setoperators")
 setoperators.install(KeyView as any, "nupp.runtime.keyset.KeyView")
 
 export function view<K, V>(source: {@readonly [K]: V}): Set<K>

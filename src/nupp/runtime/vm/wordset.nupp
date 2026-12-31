@@ -1,6 +1,6 @@
-import nupp.runtime.vm.objecthash
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.vm.heappages
+const native = require("nupp.runtime.vm.intrinsics")
+const pages = require("nupp.runtime.vm.heappages")
+const objecthash = require("nupp.runtime.vm.objecthash")
 
 const MAX_WORDS: uint64 = 0x1fffffffffffffffULL
 
@@ -20,13 +20,13 @@ end
 
 local function slotAt(s: WordSet*, i: uint64): uint64
     @unsafe do
-        return intrinsics.load64(intrinsics.pointer(s.table), intrinsics.index(i * 8))
+        return native.load64(native.pointer(s.table), native.index(i * 8))
     end
 end
 
 local function put(s: WordSet*, i: uint64, word: uint64): nil
     @unsafe do
-        intrinsics.store64(intrinsics.pointer(s.table), intrinsics.index(i * 8), word)
+        native.store64(native.pointer(s.table), native.index(i * 8), word)
     end
 end
 
@@ -83,17 +83,17 @@ local function rehash(s: WordSet*): nil
             end
             size = oldSize * 2
         end
-        s.table = heappages.mapOrFail(size * 8)
+        s.table = pages.mapOrFail(size * 8)
         s.mask = size - 1
         local i: uint64 = 0
         while i < oldSize do
-            local word = intrinsics.load64(intrinsics.pointer(oldTable), intrinsics.index(i * 8))
+            local word = native.load64(native.pointer(oldTable), native.index(i * 8))
             if word ~= 0 then
                 place(s, word)
             end
             i = i + 1
         end
-        heappages.unmapAt(oldTable, oldSize * 8)
+        pages.unmapAt(oldTable, oldSize * 8)
     end
 end
 
@@ -161,7 +161,7 @@ end
 export function clear(s: WordSet*): nil
     @unsafe do
         if s.table ~= 0 then
-            heappages.unmapAt(s.table, (s.mask + 1) * 8)
+            pages.unmapAt(s.table, (s.mask + 1) * 8)
         end
         s.table = 0
         s.mask = 0

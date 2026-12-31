@@ -9,10 +9,8 @@ to one MiB, and zero returns an empty string without calling the system. A
 system failure raises. This module is carried only by native targets and is
 selected by the private entropy service for `os.randombytes`.
 ]]
-import nupp.runtime.system
-import nupp.runtime.provider.windowsentropy
-import nupp.runtime.provider.linuxentropy
-import nupp.runtime.provider.darwinentropy
+
+const system = require("nupp.runtime.system")
 
 -- The most bytes one request may ask for.
 const MAX_BYTES = 1048576
@@ -26,12 +24,12 @@ end
 
 local function source(): Source
     if system.platform == "windows" then
-        return Source(fill = windowsentropy.fill, chunk = 65536)
+        return Source(fill = require("nupp.runtime.provider.windowsentropy").fill, chunk = 65536)
     elseif system.platform == "linux" then
-        return Source(fill = linuxentropy.fill, chunk = 65536)
+        return Source(fill = require("nupp.runtime.provider.linuxentropy").fill, chunk = 65536)
     end
 
-    return Source(fill = darwinentropy.fill, chunk = 256)
+    return Source(fill = require("nupp.runtime.provider.darwinentropy").fill, chunk = 256)
 end
 
 local selected: Source? = nil

@@ -4,7 +4,7 @@
 (`nupp.compiler.vm.graphcalls`' core modules): the core's worker provider,
 which `nupp.runtime.provider.workers` names there.
 ]]
-import nupp.workers.contracts
-import nupp.runtime.provider.workers
 
-export const provider: contracts.Provider? = workers as any
+local contracts = require("nupp.workers.contracts")
+
+export const provider: contracts.Provider? = require("nupp.runtime.provider.workers") as any

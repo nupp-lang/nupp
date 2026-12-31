@@ -12,13 +12,22 @@ instructions for every other one, which it otherwise goes on to.
 The low half of `w` is a signed number to add to the index, and the upper half says
 which field: its byte offset above its kind.
 ]]
-import nupp.runtime.typed.declare
-import nupp.runtime.vm.slots
-import nupp.runtime.core.corestorage
-import nupp.runtime.core.guestindex
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.typed.handlers.fields
-import nupp.runtime.typed.handlers.objects
+
+const declare = require("nupp.runtime.typed.declare")
+const native = require("nupp.runtime.vm.intrinsics")
+const slots = require("nupp.runtime.vm.slots")
+const corestorage = require("nupp.runtime.core.corestorage")
+const guestindex = require("nupp.runtime.core.guestindex")
+local {
+    fieldA,
+    fieldB,
+    fieldC,
+    fieldD,
+    fieldWInteger,
+    nextInstruction,
+    jumpTarget
+} = require("nupp.runtime.typed.handlers.fields")
+local {detail} = require("nupp.runtime.typed.handlers.objects")
 
 --- Typed slot `a` holding a field of struct `c` + `w` of the list in value slot `b`.
 export const LOADE = declare.family({
@@ -48,28 +57,24 @@ export function loadeI64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local index = slots.readInteger(frame, ints, fields.fieldC(pc))
-    local place = intrinsics.word(fields.fieldWInteger(pc))
-    local address = guestindex.fieldAddress(
-        slots.readValue(frame, regs, fields.fieldB(pc)),
-        intrinsics.word(index),
-        place
-    )
+    local index = slots.readInteger(frame, ints, fieldC(pc))
+    local place = native.word(fieldWInteger(pc))
+    local address = guestindex.fieldAddress(slots.readValue(frame, regs, fieldB(pc)), native.word(index), place)
     if address == 0ULL then
         -- The index, which the instructions after this one still read where `a` is its
         -- slot.
-        slots.writeIntegerBits(frame, ints, fields.fieldA(pc), intrinsics.word(index))
+        slots.writeIntegerBits(frame, ints, fieldA(pc), native.word(index))
 
-        return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+        return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
     end
-    local kind = objects.detail(fields.fieldWInteger(pc)) & corestorage.PLACE_KIND
+    local kind = detail(fieldWInteger(pc)) & corestorage.PLACE_KIND
     if kind == corestorage.INT64 then
-        slots.writeIntegerBits(frame, ints, fields.fieldA(pc), intrinsics.load64(intrinsics.pointer(address), 0))
+        slots.writeIntegerBits(frame, ints, fieldA(pc), native.load64(native.pointer(address), 0))
     else
-        slots.writeIntegerBits(frame, ints, fields.fieldA(pc), guestindex.fieldBits(kind, address))
+        slots.writeIntegerBits(frame, ints, fieldA(pc), guestindex.fieldBits(kind, address))
     end
 
-    return intrinsics.dispatch(fields.jumpTarget(pc, fields.fieldD(pc)), regs, ints, floats, ctx, frame)
+    return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
 end
 
 export function loadeF64(
@@ -80,31 +85,22 @@ export function loadeF64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local index = slots.readInteger(frame, ints, fields.fieldC(pc))
-    local place = intrinsics.word(fields.fieldWInteger(pc))
-    local address = guestindex.fieldAddress(
-        slots.readValue(frame, regs, fields.fieldB(pc)),
-        intrinsics.word(index),
-        place
-    )
+    local index = slots.readInteger(frame, ints, fieldC(pc))
+    local place = native.word(fieldWInteger(pc))
+    local address = guestindex.fieldAddress(slots.readValue(frame, regs, fieldB(pc)), native.word(index), place)
     if address == 0ULL then
-        slots.writeFloat(frame, floats, fields.fieldA(pc), intrinsics.fromBits(0ULL))
+        slots.writeFloat(frame, floats, fieldA(pc), native.fromBits(0ULL))
 
-        return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+        return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
     end
-    local kind = objects.detail(fields.fieldWInteger(pc)) & corestorage.PLACE_KIND
+    local kind = detail(fieldWInteger(pc)) & corestorage.PLACE_KIND
     if kind == corestorage.FLOAT64 then
-        slots.writeFloat(
-            frame,
-            floats,
-            fields.fieldA(pc),
-            intrinsics.fromBits(intrinsics.load64(intrinsics.pointer(address), 0))
-        )
+        slots.writeFloat(frame, floats, fieldA(pc), native.fromBits(native.load64(native.pointer(address), 0)))
     else
-        slots.writeFloat(frame, floats, fields.fieldA(pc), intrinsics.fromBits(guestindex.fieldBits(kind, address)))
+        slots.writeFloat(frame, floats, fieldA(pc), native.fromBits(guestindex.fieldBits(kind, address)))
     end
 
-    return intrinsics.dispatch(fields.jumpTarget(pc, fields.fieldD(pc)), regs, ints, floats, ctx, frame)
+    return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
 end
 
 export function storeeI64(
@@ -117,15 +113,15 @@ export function storeeI64(
 ): uint64
     if guestindex.storeField(
         ctx,
-        slots.readValue(frame, regs, fields.fieldA(pc)),
-        intrinsics.word(slots.readInteger(frame, ints, fields.fieldB(pc))),
-        intrinsics.word(fields.fieldWInteger(pc)),
-        slots.readIntegerBits(frame, ints, fields.fieldC(pc))
+        slots.readValue(frame, regs, fieldA(pc)),
+        native.word(slots.readInteger(frame, ints, fieldB(pc))),
+        native.word(fieldWInteger(pc)),
+        slots.readIntegerBits(frame, ints, fieldC(pc))
     ) then
-        return intrinsics.dispatch(fields.jumpTarget(pc, fields.fieldD(pc)), regs, ints, floats, ctx, frame)
+        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
     end
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function storeeF64(
@@ -138,13 +134,13 @@ export function storeeF64(
 ): uint64
     if guestindex.storeField(
         ctx,
-        slots.readValue(frame, regs, fields.fieldA(pc)),
-        intrinsics.word(slots.readInteger(frame, ints, fields.fieldB(pc))),
-        intrinsics.word(fields.fieldWInteger(pc)),
-        intrinsics.bits(slots.readFloat(frame, floats, fields.fieldC(pc)))
+        slots.readValue(frame, regs, fieldA(pc)),
+        native.word(slots.readInteger(frame, ints, fieldB(pc))),
+        native.word(fieldWInteger(pc)),
+        native.bits(slots.readFloat(frame, floats, fieldC(pc)))
     ) then
-        return intrinsics.dispatch(fields.jumpTarget(pc, fields.fieldD(pc)), regs, ints, floats, ctx, frame)
+        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
     end
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end

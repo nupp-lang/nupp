@@ -7,11 +7,11 @@ orders itself with `__cmp`. The keys stand in runs of a bounded length, each run
 and after the one before it. Finding a key is two binary searches, and adding or
 taking out one moves at most a run.
 ]]
-import nupp.runtime.setoperators
-import nupp.protocol
-import nupp.runtime.set
-import nupp.runtime.map.{Map, Order, Ordered, Steps}
-import nupp.runtime.set.{Set}
+
+const compare = require("nupp.protocol").compare
+local {type Map, type Order, type Ordered, type Steps} = require("nupp.runtime.map")
+local {type Set, type Steps as SetSteps, copyInto, copyWhere, hashOf, isWithin} = require("nupp.runtime.set")
+const setoperators = require("nupp.runtime.setoperators")
 
 -- The most keys of one run. A run that outgrows it becomes two.
 const LONGEST = 256
@@ -45,7 +45,7 @@ local function rank(keys: {any}, key: any, through: boolean): integer
     local low: integer, high: integer = 0, #keys
     while low < high do
         local middle = (low + high) // 2
-        local order = protocol.compare(keys[middle + 1], key)
+        local order = compare(keys[middle + 1], key)
         if order < 0 or through and order == 0 then
             low = middle + 1
         else
@@ -65,7 +65,7 @@ local function runOf(runs: Runs, key: any): integer
     end
     while low < high do
         local middle = (low + high + 1) // 2
-        if protocol.compare(list[middle].keys[1], key) <= 0 then
+        if compare(list[middle].keys[1], key) <= 0 then
             low = middle
         else
             high = middle - 1
@@ -95,7 +95,7 @@ local function find(runs: Runs, key: any): (Run?, integer, integer)
     end
     local run = runs.list[number]
     local at = rank(run.keys, key, false) + 1
-    if at > #run.keys or protocol.compare(run.keys[at], key) ~= 0 then
+    if at > #run.keys or compare(run.keys[at], key) ~= 0 then
         return nil, 0, 0
     end
 
@@ -129,7 +129,7 @@ local function put(runs: Runs, key: any, value: any, what: string): boolean
     local number = runOf(runs, key)
     if number == 0 then
         -- A key that can't be ordered at all is refused before it is the only one.
-        protocol.compare(key, key)
+        compare(key, key)
         number = 1
         runs.list[1] = Run(keys = {}, values = {})
     end
@@ -232,7 +232,7 @@ export record Entries<K, V> is Steps<K, V>
 end
 
 --- What a loop over a `SortedSet` steps. The loop may take elements out.
-export record Elements<T> is set.Steps<T>
+export record Elements<T> is SetSteps<T>
     @private cursor: Cursor
 
     function __next(self): T?
@@ -320,7 +320,7 @@ export record SortedSet<T> is Set<T>, Ordered
         return self.runs.count
     end
 
-    function __iter(self): set.Steps<T>
+    function __iter(self): SetSteps<T>
         return Elements<T>(cursor = start(self.runs))
     end
 
@@ -367,8 +367,8 @@ export record SortedSet<T> is Set<T>, Ordered
     --- The elements of either set.
     function __bor(self, other: SortedSet<T>): SortedSet<T>
         local result = SortedSet<T>(runs = empty())
-        set.copyInto(result, self)
-        set.copyInto(result, other)
+        copyInto(result, self)
+        copyInto(result, other)
 
         return result
     end
@@ -376,7 +376,7 @@ export record SortedSet<T> is Set<T>, Ordered
     --- The elements both sets hold.
     function __band(self, other: SortedSet<T>): SortedSet<T>
         local result = SortedSet<T>(runs = empty())
-        set.copyWhere(result, self, other, true)
+        copyWhere(result, self, other, true)
 
         return result
     end
@@ -384,7 +384,7 @@ export record SortedSet<T> is Set<T>, Ordered
     --- The elements `other` doesn't hold.
     function __sub(self, other: SortedSet<T>): SortedSet<T>
         local result = SortedSet<T>(runs = empty())
-        set.copyWhere(result, self, other, false)
+        copyWhere(result, self, other, false)
 
         return result
     end
@@ -392,26 +392,26 @@ export record SortedSet<T> is Set<T>, Ordered
     --- The elements only one of the sets holds.
     function __bxor(self, other: SortedSet<T>): SortedSet<T>
         local result = SortedSet<T>(runs = empty())
-        set.copyWhere(result, self, other, false)
-        set.copyWhere(result, other, self, false)
+        copyWhere(result, self, other, false)
+        copyWhere(result, other, self, false)
 
         return result
     end
 
     function __eq(self, other: SortedSet<T>): boolean
-        return #self == #other and set.isWithin(self, other)
+        return #self == #other and isWithin(self, other)
     end
 
     function __le(self, other: SortedSet<T>): boolean
-        return set.isWithin(self, other)
+        return isWithin(self, other)
     end
 
     function __lt(self, other: SortedSet<T>): boolean
-        return #self < #other and set.isWithin(self, other)
+        return #self < #other and isWithin(self, other)
     end
 
     function __hash(self): uint64
-        return set.hashOf(self)
+        return hashOf(self)
     end
 end
 

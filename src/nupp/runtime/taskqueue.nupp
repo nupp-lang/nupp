@@ -5,8 +5,9 @@ What the scheduler (`nupp.runtime.scheduler`) runs next: the tasks that are
 ready, the deadlines it waits for, and the waiters that make a task ready. A
 checkpoint captures both as they stand.
 ]]
-import nupp.runtime.operations
-import nupp.runtime.taskcalls
+
+local calls = require("nupp.runtime.taskcalls")
+local operations = require("nupp.runtime.operations")
 
 -- The tasks that may run, oldest first. A cancellation can remove a task
 -- that never started without keeping it until the driver next runs.
@@ -184,7 +185,7 @@ export function captureTimers(): any
         entries[index] = stale(entry) and {at = entry.at, seq = entry.seq, waiter = {done = true}} or entry
     end
 
-    return {entries = entries, sequence = sequence, now = taskcalls.now()}
+    return {entries = entries, sequence = sequence, now = calls.now()}
 end
 
 --- Sets a restored game's timers. A supervised game keeps its deadlines, since its
@@ -195,7 +196,7 @@ export function adoptTimers(saved: any): nil
     if timerWaits() then
         error("snapshot: a game with timers needs a scheduler with none", 0)
     end
-    local shift = operations.tracking() and 0 or (taskcalls.now() as number) - (saved.now as number)
+    local shift = operations.tracking() and 0 or (calls.now() as number) - (saved.now as number)
     for index = #timers, 1, -1 do
         timers[index] = nil
     end

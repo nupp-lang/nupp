@@ -8,16 +8,17 @@ the same program frees the same objects at the same places every time.
 What can't be made is 0, and the caller makes the error. Today the heap ends the program
 first when the system has no more memory.
 ]]
-import nupp.runtime.vm.arena
-import nupp.runtime.vm.heap
-import nupp.runtime.vm.claims
-import nupp.runtime.vm.nativeobjects
-import nupp.runtime.vm.weaklinks
-import nupp.runtime.core.claimtables
-import nupp.runtime.core.context
-import nupp.runtime.core.guestscope
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core
+
+const native = require("nupp.runtime.vm.intrinsics")
+const arena = require("nupp.runtime.vm.arena")
+const heap = require("nupp.runtime.vm.heap")
+const claims = require("nupp.runtime.vm.claims")
+const nativeobjects = require("nupp.runtime.vm.nativeobjects")
+const weaklinks = require("nupp.runtime.vm.weaklinks")
+const claimtables = require("nupp.runtime.core.claimtables")
+const context = require("nupp.runtime.core.context")
+const guestscope = require("nupp.runtime.core.guestscope")
+const nativeclaims = require("nupp.runtime.core.claims")
 
 const WORD_BYTES: uint64 = 8ULL
 const FIRST_ROOM: uint64 = 4ULL
@@ -29,46 +30,46 @@ const MOST_ROOM: uint64 = 0x1000000ULL
 --- `layouts` (nupp.runtime.vm.nativeobjects). Nothing else here works before.
 export function start(ctx: voidptr, layouts: uint64): nil
     @unsafe do
-        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
-        local a = intrinsics.pointer(
-            intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("arena"))
+        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+        local a = native.pointer(
+            native.load64(services, native.fieldOffset<guestscope.Services>("arena"))
         ) as arena.Arena*
-        local bytes: uint64 = intrinsics.sizeOf<claims.Queue>()
+        local bytes: uint64 = native.sizeOf<claims.Queue>()
         local room = arena.alloc(a, bytes, WORD_BYTES)
         if room == nil then
             error("objects: no room to count claims")
         end
-        local base = intrinsics.address(room)
+        local base = native.address(room)
         local at: uint64 = 0ULL
         while at < bytes do
-            intrinsics.store64(intrinsics.pointer(base + at), 0, 0ULL)
+            native.store64(native.pointer(base + at), 0, 0ULL)
             at = at + WORD_BYTES
         end
-        local q = intrinsics.pointer(base) as claims.Queue*
+        local q = native.pointer(base) as claims.Queue*
         q.layouts = layouts
         -- Nothing here searches for garbage, or lists what is young for that.
-        local h = intrinsics.pointer(core.claims.heapOf(ctx)) as heap.Heap*
+        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
         h.automatic = false
         h.generational = 0ULL
         h.claims = base
-        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("claims"), base)
+        native.store64(services, native.fieldOffset<guestscope.Services>("claims"), base)
     end
 end
 
 --- Says what the fields of the types are called, for code that reads them as dynamic
 --- values. `members` is the address of constant data (nupp.runtime.core.members).
 export function describe(ctx: voidptr, members: uint64): nil
-    @unsafe (intrinsics.pointer(core.claims.queueOf(ctx)) as claims.Queue*).members = members
+    @unsafe (native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*).members = members
 end
 
 --- Lets go of what `start` made, once no native code runs any more.
 export function stop(ctx: voidptr): nil
     @unsafe do
-        weaklinks.discard(claims.linksOf(intrinsics.pointer(core.claims.queueOf(ctx)) as claims.Queue*))
-        (intrinsics.pointer(core.claims.heapOf(ctx)) as heap.Heap*).claims = 0ULL
-        intrinsics.store64(
-            intrinsics.loadPointer(ctx, context.SERVICE_SCOPE),
-            intrinsics.fieldOffset<guestscope.Services>("claims"),
+        weaklinks.discard(claims.linksOf(native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*))
+        (native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*).claims = 0ULL
+        native.store64(
+            native.loadPointer(ctx, context.SERVICE_SCOPE),
+            native.fieldOffset<guestscope.Services>("claims"),
             0ULL
         )
     end
@@ -76,7 +77,7 @@ end
 
 -- Frees for having made something with `places` places.
 local function pay(h: heap.Heap*, q: claims.Queue*, places: uint64): nil
-    core.claims.settle(h, q, 2ULL * (places + 1ULL))
+    nativeclaims.settle(h, q, 2ULL * (places + 1ULL))
 end
 
 -- Gives list `o` room for `room` elements. Its weak places move, and what they name has
@@ -95,9 +96,9 @@ local function house(h: heap.Heap*, q: claims.Queue*, o: heap.Header*, room: uin
                 local at = place & 0xffffffffULL
                 local last = o.auxLen * stride
                 while at < last do
-                    local named = intrinsics.load64(intrinsics.pointer(before + at), 0)
+                    local named = native.load64(native.pointer(before + at), 0)
                     weaklinks.leaveAddress(links, before + at)
-                    intrinsics.store64(intrinsics.pointer(o.auxPtr + at), 0, 0ULL)
+                    native.store64(native.pointer(o.auxPtr + at), 0, 0ULL)
                     weaklinks.setAddress(h, links, o.auxPtr + at, named)
                     at = at + stride
                 end
@@ -113,8 +114,8 @@ end
 --- that is the caller's, and 0, or an error.
 export function make(ctx: voidptr, number: uint64): uint64
     @unsafe do
-        local h = intrinsics.pointer(core.claims.heapOf(ctx)) as heap.Heap*
-        local q = intrinsics.pointer(core.claims.queueOf(ctx)) as claims.Queue*
+        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
+        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
         local object = nativeobjects.make(h, q.layouts, number)
         pay(h, q, nativeobjects.placesOf(nativeobjects.layoutOf(q.layouts, number)))
 
@@ -126,11 +127,11 @@ end
 --- address, with one claim that is the caller's.
 export function makeList(ctx: voidptr, number: uint64, room: uint64): uint64
     @unsafe do
-        local h = intrinsics.pointer(core.claims.heapOf(ctx)) as heap.Heap*
-        local q = intrinsics.pointer(core.claims.queueOf(ctx)) as claims.Queue*
+        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
+        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
         local list = nativeobjects.make(h, q.layouts, number)
         if room ~= 0ULL then
-            house(h, q, intrinsics.pointer(list) as heap.Header*, room)
+            house(h, q, native.pointer(list) as heap.Header*, room)
         end
 
         return list
@@ -139,12 +140,8 @@ end
 
 -- Has the object at `made` be the function of `constant`.
 local function codeOf(made: uint64, constant: uint64): uint64
-    intrinsics.store64(
-        intrinsics.pointer(made + heap.HEADER_BYTES),
-        0,
-        intrinsics.load64(intrinsics.pointer(constant), 0)
-    )
-    @unsafe (intrinsics.pointer(made) as heap.Header*).auxLen = heap.FUNCTION_MARK
+    native.store64(native.pointer(made + heap.HEADER_BYTES), 0, native.load64(native.pointer(constant), 0))
+    @unsafe (native.pointer(made) as heap.Header*).auxLen = heap.FUNCTION_MARK
 
     return made
 end
@@ -153,12 +150,12 @@ end
 --- caller's. `constant` is where the unit has the address of the function's code and
 --- then the type number of its object, whose layout is what it captures.
 export function makeClosure(ctx: voidptr, constant: uint64): uint64
-    return codeOf(make(ctx, intrinsics.load64(intrinsics.pointer(constant), 8)), constant)
+    return codeOf(make(ctx, native.load64(native.pointer(constant), 8)), constant)
 end
 
 --- `makeClosure` for a function that `region` owns, so the caller has no claim on it.
 export function makeClosureWithin(ctx: voidptr, constant: uint64, region: uint64): uint64
-    return codeOf(makeWithin(ctx, intrinsics.load64(intrinsics.pointer(constant), 8), region), constant)
+    return codeOf(makeWithin(ctx, native.load64(native.pointer(constant), 8), region), constant)
 end
 
 --- Makes a table with room for `sequence` elements and `entries` others, or for the
@@ -171,8 +168,8 @@ export function makeTable(ctx: voidptr, sequence: uint64, entries: uint64): uint
         entries = MOST_ROOM
     end
     @unsafe do
-        local h = intrinsics.pointer(core.claims.heapOf(ctx)) as heap.Heap*
-        local q = intrinsics.pointer(core.claims.queueOf(ctx)) as claims.Queue*
+        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
+        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
         local table = claimtables.make(h, q, sequence, entries)
         pay(h, q, 0ULL)
 
@@ -184,8 +181,8 @@ end
 --- yet, and takes the claims on both. `key` is neither nil nor NaN.
 export function put(ctx: voidptr, table: uint64, key: uint64, value: uint64): nil
     @unsafe do
-        local h = intrinsics.pointer(core.claims.heapOf(ctx)) as heap.Heap*
-        local q = intrinsics.pointer(core.claims.queueOf(ctx)) as claims.Queue*
+        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
+        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
         local _ = claimtables.store(h, q, table, key, value)
         pay(h, q, 0ULL)
     end
@@ -194,8 +191,8 @@ end
 --- Opens a region, and gives its address, with one claim that is the caller's.
 export function openRegion(ctx: voidptr): uint64
     @unsafe do
-        local h = intrinsics.pointer(core.claims.heapOf(ctx)) as heap.Heap*
-        local q = intrinsics.pointer(core.claims.queueOf(ctx)) as claims.Queue*
+        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
+        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
         local region = nativeobjects.open(h)
         pay(h, q, 1ULL)
 
@@ -205,14 +202,14 @@ end
 
 --- Ends the claim of `openRegion`. Its members are freed with the last claim on any.
 export function closeRegion(ctx: voidptr, region: uint64): nil
-    core.claims.release(ctx, region)
+    nativeclaims.release(ctx, region)
 end
 
 --- `make` for an object that `region` owns, so the caller has no claim on it.
 export function makeWithin(ctx: voidptr, number: uint64, region: uint64): uint64
     @unsafe do
-        local h = intrinsics.pointer(core.claims.heapOf(ctx)) as heap.Heap*
-        local q = intrinsics.pointer(core.claims.queueOf(ctx)) as claims.Queue*
+        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
+        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
         local object = nativeobjects.makeWithin(h, q.layouts, number, region)
         pay(h, q, nativeobjects.placesOf(nativeobjects.layoutOf(q.layouts, number)))
 
@@ -223,11 +220,11 @@ end
 --- `makeList` for a list that `region` owns, so the caller has no claim on it.
 export function makeListWithin(ctx: voidptr, number: uint64, room: uint64, region: uint64): uint64
     @unsafe do
-        local h = intrinsics.pointer(core.claims.heapOf(ctx)) as heap.Heap*
-        local q = intrinsics.pointer(core.claims.queueOf(ctx)) as claims.Queue*
+        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
+        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
         local list = nativeobjects.makeWithin(h, q.layouts, number, region)
         if room ~= 0ULL then
-            house(h, q, intrinsics.pointer(list) as heap.Header*, room)
+            house(h, q, native.pointer(list) as heap.Header*, room)
         end
 
         return list
@@ -238,8 +235,8 @@ end
 --- until it goes.
 export function discard(ctx: voidptr, object: uint64): nil
     @unsafe do
-        if (intrinsics.pointer(object) as heap.Header*).epoch as uint64 ~= nativeobjects.ELSEWHERE then
-            core.claims.release(ctx, object)
+        if (native.pointer(object) as heap.Header*).epoch as uint64 ~= nativeobjects.ELSEWHERE then
+            nativeclaims.release(ctx, object)
         end
     end
 end
@@ -247,15 +244,15 @@ end
 --- Makes room for another element at the end of `list`, and gives how much it has.
 export function grow(ctx: voidptr, list: uint64): uint64
     @unsafe do
-        local room = intrinsics.load64(intrinsics.pointer(list + nativeobjects.ROOM), 0)
+        local room = native.load64(native.pointer(list + nativeobjects.ROOM), 0)
         local more = room * 2ULL
         if room == 0ULL then
             more = FIRST_ROOM
         end
         house(
-            intrinsics.pointer(core.claims.heapOf(ctx)) as heap.Heap*,
-            intrinsics.pointer(core.claims.queueOf(ctx)) as claims.Queue*,
-            intrinsics.pointer(list) as heap.Header*,
+            native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*,
+            native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*,
+            native.pointer(list) as heap.Header*,
             more
         )
 

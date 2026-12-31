@@ -1,6 +1,6 @@
 @!internal
-import nupp.runtime.hostcalls
 
+local calls = require("nupp.runtime.hostcalls")
 local MAX_RANDOM_BYTES = 1048576
 
 export function randombytes(count: any): string
@@ -12,5 +12,5 @@ export function randombytes(count: any): string
         return ""
     end
 
-    return hostcalls.randombytes(wanted)
+    return calls.randombytes(wanted)
 end

@@ -1,5 +1,6 @@
 @!internal
-import nupp.runtime.setoperators
+
+local setoperators = require("nupp.runtime.setoperators")
 
 local type Hash<T> = function(T): integer
 local type Buckets<T> = {[integer]: {[T]: T}}

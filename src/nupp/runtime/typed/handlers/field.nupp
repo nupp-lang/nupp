@@ -20,12 +20,13 @@ integer there.
 | `LOADF.T` | `a` defined from field `c` of the object in value slot `b` |
 | `STOREF.T.CLASS` | field `c` of the object in value slot `a` set to slot `b` |
 ]]
-import nupp.runtime.typed.declare
-import nupp.runtime.vm.slots
-import nupp.runtime.core.typedstorage
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.typed.handlers.fields
-import nupp.runtime.typed.handlers.objects
+
+const declare = require("nupp.runtime.typed.declare")
+const native = require("nupp.runtime.vm.intrinsics")
+const slots = require("nupp.runtime.vm.slots")
+const typedstorage = require("nupp.runtime.core.typedstorage")
+local {fieldA, fieldB, fieldC, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
+local {objectAt, wordOffset} = require("nupp.runtime.typed.handlers.objects")
 
 --- Typed slot `a` holding field `c` of the object in value slot `b`.
 export const LOADF = declare.family({
@@ -91,14 +92,11 @@ export function loadfI64(
     slots.writeIntegerBits(
         frame,
         ints,
-        fields.fieldA(pc),
-        intrinsics.load64(
-            objects.objectAt(slots.readValue(frame, regs, fields.fieldB(pc))),
-            objects.wordOffset(fields.fieldC(pc))
-        )
+        fieldA(pc),
+        native.load64(objectAt(slots.readValue(frame, regs, fieldB(pc))), wordOffset(fieldC(pc)))
     )
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function loadfF64(
@@ -112,16 +110,11 @@ export function loadfF64(
     slots.writeFloat(
         frame,
         floats,
-        fields.fieldA(pc),
-        intrinsics.fromBits(
-            intrinsics.load64(
-                objects.objectAt(slots.readValue(frame, regs, fields.fieldB(pc))),
-                objects.wordOffset(fields.fieldC(pc))
-            )
-        )
+        fieldA(pc),
+        native.fromBits(native.load64(objectAt(slots.readValue(frame, regs, fieldB(pc))), wordOffset(fieldC(pc))))
     )
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function loadfV(
@@ -135,14 +128,11 @@ export function loadfV(
     slots.writeValue(
         frame,
         regs,
-        fields.fieldA(pc),
-        intrinsics.load64(
-            objects.objectAt(slots.readValue(frame, regs, fields.fieldB(pc))),
-            objects.wordOffset(fields.fieldC(pc))
-        )
+        fieldA(pc),
+        native.load64(objectAt(slots.readValue(frame, regs, fieldB(pc))), wordOffset(fieldC(pc)))
     )
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function storefI64Gc(
@@ -153,13 +143,13 @@ export function storefI64Gc(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    intrinsics.store64(
-        objects.objectAt(slots.readValue(frame, regs, fields.fieldA(pc))),
-        objects.wordOffset(fields.fieldC(pc)),
-        slots.readIntegerBits(frame, ints, fields.fieldB(pc))
+    native.store64(
+        objectAt(slots.readValue(frame, regs, fieldA(pc))),
+        wordOffset(fieldC(pc)),
+        slots.readIntegerBits(frame, ints, fieldB(pc))
     )
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function storefF64Gc(
@@ -170,13 +160,13 @@ export function storefF64Gc(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    intrinsics.store64(
-        objects.objectAt(slots.readValue(frame, regs, fields.fieldA(pc))),
-        objects.wordOffset(fields.fieldC(pc)),
-        intrinsics.bits(slots.readFloat(frame, floats, fields.fieldB(pc)))
+    native.store64(
+        objectAt(slots.readValue(frame, regs, fieldA(pc))),
+        wordOffset(fieldC(pc)),
+        native.bits(slots.readFloat(frame, floats, fieldB(pc)))
     )
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function storefVGc(
@@ -189,12 +179,12 @@ export function storefVGc(
 ): uint64
     typedstorage.storeReference(
         ctx,
-        slots.readValue(frame, regs, fields.fieldA(pc)),
-        intrinsics.word(fields.fieldC(pc)),
-        slots.readValue(frame, regs, fields.fieldB(pc))
+        slots.readValue(frame, regs, fieldA(pc)),
+        native.word(fieldC(pc)),
+        slots.readValue(frame, regs, fieldB(pc))
     )
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function storefI64Frame(
@@ -205,13 +195,13 @@ export function storefI64Frame(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    intrinsics.store64(
-        objects.objectAt(slots.readValue(frame, regs, fields.fieldA(pc))),
-        objects.wordOffset(fields.fieldC(pc)),
-        slots.readIntegerBits(frame, ints, fields.fieldB(pc))
+    native.store64(
+        objectAt(slots.readValue(frame, regs, fieldA(pc))),
+        wordOffset(fieldC(pc)),
+        slots.readIntegerBits(frame, ints, fieldB(pc))
     )
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function storefF64Frame(
@@ -222,13 +212,13 @@ export function storefF64Frame(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    intrinsics.store64(
-        objects.objectAt(slots.readValue(frame, regs, fields.fieldA(pc))),
-        objects.wordOffset(fields.fieldC(pc)),
-        intrinsics.bits(slots.readFloat(frame, floats, fields.fieldB(pc)))
+    native.store64(
+        objectAt(slots.readValue(frame, regs, fieldA(pc))),
+        wordOffset(fieldC(pc)),
+        native.bits(slots.readFloat(frame, floats, fieldB(pc)))
     )
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function storefVFrame(
@@ -239,13 +229,13 @@ export function storefVFrame(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    intrinsics.store64(
-        objects.objectAt(slots.readValue(frame, regs, fields.fieldA(pc))),
-        objects.wordOffset(fields.fieldC(pc)),
-        slots.readValue(frame, regs, fields.fieldB(pc))
+    native.store64(
+        objectAt(slots.readValue(frame, regs, fieldA(pc))),
+        wordOffset(fieldC(pc)),
+        slots.readValue(frame, regs, fieldB(pc))
     )
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function storefI64Region(
@@ -256,13 +246,13 @@ export function storefI64Region(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    intrinsics.store64(
-        objects.objectAt(slots.readValue(frame, regs, fields.fieldA(pc))),
-        objects.wordOffset(fields.fieldC(pc)),
-        slots.readIntegerBits(frame, ints, fields.fieldB(pc))
+    native.store64(
+        objectAt(slots.readValue(frame, regs, fieldA(pc))),
+        wordOffset(fieldC(pc)),
+        slots.readIntegerBits(frame, ints, fieldB(pc))
     )
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function storefF64Region(
@@ -273,13 +263,13 @@ export function storefF64Region(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    intrinsics.store64(
-        objects.objectAt(slots.readValue(frame, regs, fields.fieldA(pc))),
-        objects.wordOffset(fields.fieldC(pc)),
-        intrinsics.bits(slots.readFloat(frame, floats, fields.fieldB(pc)))
+    native.store64(
+        objectAt(slots.readValue(frame, regs, fieldA(pc))),
+        wordOffset(fieldC(pc)),
+        native.bits(slots.readFloat(frame, floats, fieldB(pc)))
     )
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function storefVRegion(
@@ -290,13 +280,13 @@ export function storefVRegion(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    intrinsics.store64(
-        objects.objectAt(slots.readValue(frame, regs, fields.fieldA(pc))),
-        objects.wordOffset(fields.fieldC(pc)),
-        slots.readValue(frame, regs, fields.fieldB(pc))
+    native.store64(
+        objectAt(slots.readValue(frame, regs, fieldA(pc))),
+        wordOffset(fieldC(pc)),
+        slots.readValue(frame, regs, fieldB(pc))
     )
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function storefI64Owned(
@@ -307,13 +297,13 @@ export function storefI64Owned(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    intrinsics.store64(
-        objects.objectAt(slots.readValue(frame, regs, fields.fieldA(pc))),
-        objects.wordOffset(fields.fieldC(pc)),
-        slots.readIntegerBits(frame, ints, fields.fieldB(pc))
+    native.store64(
+        objectAt(slots.readValue(frame, regs, fieldA(pc))),
+        wordOffset(fieldC(pc)),
+        slots.readIntegerBits(frame, ints, fieldB(pc))
     )
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function storefF64Owned(
@@ -324,11 +314,11 @@ export function storefF64Owned(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    intrinsics.store64(
-        objects.objectAt(slots.readValue(frame, regs, fields.fieldA(pc))),
-        objects.wordOffset(fields.fieldC(pc)),
-        intrinsics.bits(slots.readFloat(frame, floats, fields.fieldB(pc)))
+    native.store64(
+        objectAt(slots.readValue(frame, regs, fieldA(pc))),
+        wordOffset(fieldC(pc)),
+        native.bits(slots.readFloat(frame, floats, fieldB(pc)))
     )
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end

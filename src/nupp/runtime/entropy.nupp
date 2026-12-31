@@ -1,6 +1,6 @@
 @!internal
-import nupp.runtime.contracts
 
+local contracts = require("nupp.runtime.contracts")
 local provider: contracts.EntropyProvider = require("nupp.runtime.bindings.entropy")
 
 --- Returns cryptographically secure random bytes from the selected host.

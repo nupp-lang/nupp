@@ -1,20 +1,20 @@
 -- The storage calls on the core (storagecalls): allocate and allocbytes,
 -- views, casts, copies, fills and texts of storage, and a storage value's
 -- elements read, written and stepped through.
-import nupp.runtime.vm.heap
-import nupp.runtime.vm.values
-import nupp.runtime.core.corestorage
-import nupp.runtime.core.storage
-import nupp.runtime.core.guestscope
-import nupp.runtime.core.librarycalls
-import nupp.runtime.core.librarytexts
-import nupp.runtime.core.guestvalues
-import nupp.runtime.core.guestmeta
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.coretables
-import nupp.runtime.core.coreintegers
-import nupp.runtime.core.corestrings
-import nupp.runtime.core.guesttexts
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const tables = require("nupp.runtime.core.coretables")
+const ints = require("nupp.runtime.core.coreintegers")
+const corestorage = require("nupp.runtime.core.corestorage")
+const storage = require("nupp.runtime.core.storage")
+const strings = require("nupp.runtime.core.corestrings")
+const guestscope = require("nupp.runtime.core.guestscope")
+const texts = require("nupp.runtime.core.guesttexts")
+const librarycalls = require("nupp.runtime.core.librarycalls")
+const librarytexts = require("nupp.runtime.core.librarytexts")
+const guestvalues = require("nupp.runtime.core.guestvalues")
+const guestmeta = require("nupp.runtime.core.guestmeta")
 
 -- No index: an error was raised instead.
 const NOINDEX: uint64 = 0xffffffffffffffffULL
@@ -27,18 +27,18 @@ const MAX_LIST: uint64 = 0x0000400000000000ULL
 -- "index out of range" is raised for a key that names none.
 local function storageindex(ctx: voidptr, object: uint64, key: uint64): uint64
     local index = NOINDEX
-    if coreintegers.isInteger(key) then
-        index = coreintegers.bitsOf(key)
+    if ints.isInteger(key) then
+        index = ints.bitsOf(key)
     elseif key & values.QNAN ~= values.QNAN then
         -- A float that is a whole number names that index.
-        local x = intrinsics.fromBits(key)
-        local whole = intrinsics.toInt(x)
-        if intrinsics.toFloat(whole) == x and whole >= 0 then
-            index = intrinsics.word(whole)
+        local x = native.fromBits(key)
+        local whole = native.toInt(x)
+        if native.toFloat(whole) == x and whole >= 0 then
+            index = native.word(whole)
         end
     end
     if index == NOINDEX or index >= corestorage.elementcount(object) then
-        guestscope.raise(ctx, guesttexts.textvalue(ctx, librarytexts.TEXT_INDEX_RANGE), 1ULL)
+        guestscope.raise(ctx, texts.textvalue(ctx, librarytexts.TEXT_INDEX_RANGE), 1ULL)
         return NOINDEX
     end
 
@@ -56,7 +56,7 @@ local function elementcopy(ctx: voidptr, object: uint64, index: uint64): uint64
         end
         corestorage.settypeid(made, corestorage.typeid(object))
         corestorage.copybytes(corestorage.storagebase(made), corestorage.storagebase(object) + index * width, width)
-        coretables.drain(h)
+        tables.drain(h)
 
         return values.TAG_OBJ | made
     end
@@ -82,7 +82,7 @@ export function storageget(ctx: voidptr, subject: uint64, key: uint64): uint64
             if made == 0ULL then
                 error("not enough memory")
             end
-            coretables.drain(h)
+            tables.drain(h)
             return values.TAG_OBJ | made
         end
     end
@@ -96,7 +96,7 @@ export function storageget(ctx: voidptr, subject: uint64, key: uint64): uint64
     @unsafe do
         local h = guestvalues.guestheap(ctx)
         local value = corestorage.readelement(h, object, index)
-        coretables.drain(h)
+        tables.drain(h)
         return value
     end
 end
@@ -115,25 +115,25 @@ local function pointerbits(ctx: voidptr, value: uint64): uint64
         return 0ULL
     end
 
-    return intrinsics.word(guestvalues.intarg(ctx, value, 0, 2ULL))
+    return native.word(guestvalues.intarg(ctx, value, 0, 2ULL))
 end
 
 -- Whether `value` is a number: an integer or a float.
 local function isnumber(value: uint64): boolean
-    return coreintegers.isInteger(value) or value & values.QNAN ~= values.QNAN or value == values.QNAN
+    return ints.isInteger(value) or value & values.QNAN ~= values.QNAN or value == values.QNAN
 end
 
 -- The bits a `kind` element stores for number `value`. A float stored as an
 -- integer kind is truncated toward zero, as C converts one.
 local function numberbits(kind: uint64, value: uint64): uint64
     local floating = kind == corestorage.FLOAT32 or kind == corestorage.FLOAT64
-    if coreintegers.isInteger(value) then
+    if ints.isInteger(value) then
         if floating then
-            return coreintegers.toFloatBits(coreintegers.bitsOf(value))
+            return ints.toFloatBits(ints.bitsOf(value))
         end
-        return coreintegers.bitsOf(value)
+        return ints.bitsOf(value)
     elseif not floating then
-        return intrinsics.word(intrinsics.toInt(intrinsics.fromBits(value)))
+        return native.word(native.toInt(native.fromBits(value)))
     end
 
     return value
@@ -143,7 +143,7 @@ local function booleanbits(ctx: voidptr, value: uint64, argument: uint64): uint6
     if value == values.TRUE then
         return 1ULL
     elseif value ~= values.FALSE then
-        guesttexts.argumentError(ctx, argument, librarytexts.TEXT_BOOLEAN, 0ULL, value)
+        texts.argumentError(ctx, argument, librarytexts.TEXT_BOOLEAN, 0ULL, value)
     end
 
     return 0ULL
@@ -154,7 +154,7 @@ end
 local function storeblock(ctx: voidptr, object: uint64, kind: uint64, index: uint64, value: uint64): uint64
     local width = corestorage.elementwidth(kind)
     if not corestorage.isstorage(value) then
-        guestscope.raise(ctx, guesttexts.textvalue(ctx, librarytexts.TEXT_STORAGE), 1ULL)
+        guestscope.raise(ctx, texts.textvalue(ctx, librarytexts.TEXT_STORAGE), 1ULL)
         return 1ULL
     end
     local source = value & values.PAYLOAD
@@ -170,7 +170,7 @@ end
 export function storageset(ctx: voidptr, subject: uint64, key: uint64, value: uint64): uint64
     local object = subject & values.PAYLOAD
     if not corestorage.iswritable(object) then
-        guesttexts.argumentError(ctx, 1ULL, librarytexts.TEXT_WRITABLE_STORAGE, 0ULL, subject)
+        texts.argumentError(ctx, 1ULL, librarytexts.TEXT_WRITABLE_STORAGE, 0ULL, subject)
     end
     local index = storageindex(ctx, object, key)
     if index == NOINDEX then
@@ -187,7 +187,7 @@ export function storageset(ctx: voidptr, subject: uint64, key: uint64, value: ui
         return storeblock(ctx, object, kind, index, value)
     end
     if not isnumber(value) then
-        guestscope.raise(ctx, guesttexts.textvalue(ctx, librarytexts.TEXT_NUMBER_EXPECTED), 1ULL)
+        guestscope.raise(ctx, texts.textvalue(ctx, librarytexts.TEXT_NUMBER_EXPECTED), 1ULL)
         return 1ULL
     end
     corestorage.writeelement(object, index, numberbits(kind, value))
@@ -198,7 +198,7 @@ end
 -- This predicate exposes no raw address. Managed storage may request wider
 -- alignment than a string's scalar views.
 export function aligned(ctx: voidptr, subject: uint64, offset: uint64, alignment: uint64): uint64
-    local object = corestrings.header(subject)
+    local object = strings.header(subject)
     local maximum = MAX_SCALAR_ALIGNMENT
     if object == 0ULL then
         if not corestorage.isstorage(subject) then
@@ -207,11 +207,11 @@ export function aligned(ctx: voidptr, subject: uint64, offset: uint64, alignment
         object = subject & values.PAYLOAD
         maximum = MAX_STORAGE_ALIGNMENT
     end
-    if not coreintegers.isInteger(offset) or not coreintegers.isInteger(alignment) then
+    if not ints.isInteger(offset) or not ints.isInteger(alignment) then
         return values.FALSE
     end
-    local by = coreintegers.bitsOf(offset)
-    local boundary = coreintegers.bitsOf(alignment)
+    local by = ints.bitsOf(offset)
+    local boundary = ints.bitsOf(alignment)
     if boundary == 0ULL
         or boundary > maximum
         or boundary & (boundary - 1ULL) ~= 0ULL
@@ -233,20 +233,20 @@ end
 
 -- New zeroed storage of `n` elements of `kind`, an integer value.
 export function allocate(ctx: voidptr, kind: uint64, n: uint64): uint64
-    local code = corestorage.elementwidth(coreintegers.bitsOf(kind))
-    if not coreintegers.isInteger(kind) or code == 0ULL or coreintegers.bitsOf(kind) == corestorage.POINTER then
-        guesttexts.argumentError(ctx, 1ULL, librarytexts.TEXT_NUMBER, 0ULL, kind)
+    local code = corestorage.elementwidth(ints.bitsOf(kind))
+    if not ints.isInteger(kind) or code == 0ULL or ints.bitsOf(kind) == corestorage.POINTER then
+        texts.argumentError(ctx, 1ULL, librarytexts.TEXT_NUMBER, 0ULL, kind)
     end
-    if not coreintegers.isInteger(n) or intrinsics.index(coreintegers.bitsOf(n)) < 0 then
-        guesttexts.argumentError(ctx, 2ULL, librarytexts.TEXT_NUMBER, 0ULL, n)
+    if not ints.isInteger(n) or native.index(ints.bitsOf(n)) < 0 then
+        texts.argumentError(ctx, 2ULL, librarytexts.TEXT_NUMBER, 0ULL, n)
     end
     @unsafe do
         local h = guestvalues.guestheap(ctx)
-        local made = corestorage.newstorage(h, coreintegers.bitsOf(kind), coreintegers.bitsOf(n))
+        local made = corestorage.newstorage(h, ints.bitsOf(kind), ints.bitsOf(n))
         if made == 0ULL then
             error("not enough memory")
         end
-        coretables.drain(h)
+        tables.drain(h)
         return values.TAG_OBJ | made
     end
 end
@@ -254,7 +254,7 @@ end
 -- Argument `position`, storage: its header address.
 local function storageargument(ctx: voidptr, value: uint64, position: uint64): uint64
     if not corestorage.isstorage(value) then
-        guesttexts.argumentError(ctx, position, librarytexts.TEXT_STORAGE, 0ULL, value)
+        texts.argumentError(ctx, position, librarytexts.TEXT_STORAGE, 0ULL, value)
     end
 
     return value & values.PAYLOAD
@@ -275,23 +275,20 @@ end
 
 -- Argument `position`, a count of no more than `limit`.
 local function countargument(ctx: voidptr, value: uint64, position: uint64, limit: uint64): uint64
-    if not coreintegers.isInteger(value)
-        or intrinsics.index(coreintegers.bitsOf(value)) < 0
-        or coreintegers.bitsOf(value) > limit
-    then
-        guesttexts.argumentError(ctx, position, 0ULL, librarytexts.TEXT_INDEX_RANGE, value)
+    if not ints.isInteger(value) or native.index(ints.bitsOf(value)) < 0 or ints.bitsOf(value) > limit then
+        texts.argumentError(ctx, position, 0ULL, librarytexts.TEXT_INDEX_RANGE, value)
     end
 
-    return coreintegers.bitsOf(value)
+    return ints.bitsOf(value)
 end
 
 -- The byte offset a struct field access names in storage `object`, for an
 -- element of `kind`: the offset, once it and the kind are checked against
 -- the storage's bytes.
 local function fieldoffset(ctx: voidptr, object: uint64, kind: uint64, offset: uint64): uint64
-    local width = corestorage.elementwidth(coreintegers.bitsOf(kind))
-    if not coreintegers.isInteger(kind) or width == 0ULL or corestorage.isblock(coreintegers.bitsOf(kind)) then
-        guesttexts.argumentError(ctx, 2ULL, librarytexts.TEXT_NUMBER, 0ULL, kind)
+    local width = corestorage.elementwidth(ints.bitsOf(kind))
+    if not ints.isInteger(kind) or width == 0ULL or corestorage.isblock(ints.bitsOf(kind)) then
+        texts.argumentError(ctx, 2ULL, librarytexts.TEXT_NUMBER, 0ULL, kind)
     end
     local at = countargument(ctx, offset, 3ULL, corestorage.bytelength(object))
     if not corestorage.readable(object, at, width) then
@@ -305,35 +302,35 @@ end
 -- fieldoffset checks it, or the integer address of a struct the source
 -- reached through a pointer under `@unsafe`, which nothing bounds.
 local function fieldaddress(ctx: voidptr, subject: uint64, kind: uint64, offset: uint64): uint64
-    if not coreintegers.isInteger(subject) then
+    if not ints.isInteger(subject) then
         local object = storageargument(ctx, subject, 1ULL)
         return corestorage.storagebase(object) + fieldoffset(ctx, object, kind, offset)
     end
-    local address = coreintegers.bitsOf(subject)
+    local address = ints.bitsOf(subject)
     if address == 0ULL then
         error("nupp: a struct field read or written through a null pointer")
     end
-    if not coreintegers.isInteger(kind)
-        or corestorage.elementwidth(coreintegers.bitsOf(kind)) == 0ULL
-        or corestorage.isblock(coreintegers.bitsOf(kind))
+    if not ints.isInteger(kind)
+        or corestorage.elementwidth(ints.bitsOf(kind)) == 0ULL
+        or corestorage.isblock(ints.bitsOf(kind))
     then
-        guesttexts.argumentError(ctx, 2ULL, librarytexts.TEXT_NUMBER, 0ULL, kind)
+        texts.argumentError(ctx, 2ULL, librarytexts.TEXT_NUMBER, 0ULL, kind)
     end
 
-    return address + coreintegers.bitsOf(offset)
+    return address + ints.bitsOf(offset)
 end
 
 -- The value of the element of `kind`, an integer, at `base`. A pointer's is its
 -- address.
 local function scalarat(ctx: voidptr, kind: uint64, base: uint64): uint64
-    local code = coreintegers.bitsOf(kind)
+    local code = ints.bitsOf(kind)
     if code == corestorage.POINTER then
         code = corestorage.UINT64
     end
     @unsafe do
         local h = guestvalues.guestheap(ctx)
         local value = corestorage.loadelement(h, code, base, 0ULL)
-        coretables.drain(h)
+        tables.drain(h)
         return value
     end
 end
@@ -341,15 +338,15 @@ end
 --- Whether `loadat` reads the element of `kind` at byte `offset` of `subject` from
 --- storage, and raises nothing but for want of memory.
 export function loadable(subject: uint64, kind: uint64, offset: uint64): boolean
-    if not corestorage.isstorage(subject) or not coreintegers.isInteger(kind) or not coreintegers.isInteger(offset) then
+    if not corestorage.isstorage(subject) or not ints.isInteger(kind) or not ints.isInteger(offset) then
         return false
     end
     local object = subject & values.PAYLOAD
-    local width = corestorage.elementwidth(coreintegers.bitsOf(kind))
+    local width = corestorage.elementwidth(ints.bitsOf(kind))
 
     return width ~= 0ULL
-        and not corestorage.isblock(coreintegers.bitsOf(kind))
-        and corestorage.readable(object, coreintegers.bitsOf(offset), width)
+        and not corestorage.isblock(ints.bitsOf(kind))
+        and corestorage.readable(object, ints.bitsOf(offset), width)
 end
 
 -- A struct field's value read in place (STORAGE_LOAD): the element of
@@ -361,25 +358,25 @@ end
 
 --- As `loadat`, where `loadable` is so.
 export function loadchecked(ctx: voidptr, subject: uint64, kind: uint64, offset: uint64): uint64
-    return scalarat(ctx, kind, corestorage.storagebase(subject & values.PAYLOAD) + coreintegers.bitsOf(offset))
+    return scalarat(ctx, kind, corestorage.storagebase(subject & values.PAYLOAD) + ints.bitsOf(offset))
 end
 
 -- Checks that a scalar can be written through `subject`, writable storage or an
 -- address.
 local function target(ctx: voidptr, subject: uint64): nil
-    if coreintegers.isInteger(subject) then
+    if ints.isInteger(subject) then
         return
     end
     local object = storageargument(ctx, subject, 1ULL)
     if not corestorage.iswritable(object) then
-        guesttexts.argumentError(ctx, 1ULL, librarytexts.TEXT_WRITABLE_STORAGE, 0ULL, subject)
+        texts.argumentError(ctx, 1ULL, librarytexts.TEXT_WRITABLE_STORAGE, 0ULL, subject)
     end
 end
 
 -- Marks as written the element of kind `code` at `base`, a place in `subject` that
 -- `target` allows.
 local function mark(ctx: voidptr, subject: uint64, code: uint64, base: uint64): nil
-    if not coreintegers.isInteger(subject) then
+    if not ints.isInteger(subject) then
         local object = subject & values.PAYLOAD
         corestorage.written(guestvalues.guestheap(ctx), object, base, corestorage.elementwidth(code))
     end
@@ -396,7 +393,7 @@ local function storescalar(ctx: voidptr, code: uint64, base: uint64, value: uint
         return values.NIL
     end
     if not isnumber(value) then
-        guesttexts.argumentError(ctx, 4ULL, librarytexts.TEXT_NUMBER, 0ULL, value)
+        texts.argumentError(ctx, 4ULL, librarytexts.TEXT_NUMBER, 0ULL, value)
     end
     corestorage.storeelement(code, base, 0ULL, numberbits(code, value))
 
@@ -409,21 +406,21 @@ end
 export function storeat(ctx: voidptr, subject: uint64, kind: uint64, offset: uint64, value: uint64): uint64
     target(ctx, subject)
     local base = fieldaddress(ctx, subject, kind, offset)
-    mark(ctx, subject, coreintegers.bitsOf(kind), base)
+    mark(ctx, subject, ints.bitsOf(kind), base)
 
-    return storescalar(ctx, coreintegers.bitsOf(kind), base, value)
+    return storescalar(ctx, ints.bitsOf(kind), base, value)
 end
 
 -- The element index `key` names from a pointer, a whole number that may be
 -- negative, as its two's complement.
 local function pointerindex(ctx: voidptr, key: uint64): uint64
-    if coreintegers.isInteger(key) then
-        return coreintegers.bitsOf(key)
+    if ints.isInteger(key) then
+        return ints.bitsOf(key)
     elseif key & values.QNAN ~= values.QNAN then
-        local x = intrinsics.fromBits(key)
-        local whole = intrinsics.toInt(x)
-        if intrinsics.toFloat(whole) == x then
-            return intrinsics.word(whole)
+        local x = native.fromBits(key)
+        local whole = native.toInt(x)
+        if native.toFloat(whole) == x then
+            return native.word(whole)
         end
     end
     error("nupp: a pointer index must be a whole number")
@@ -432,9 +429,9 @@ end
 -- The element kind of pointer `subject`: `kind`, or for 0, where the source
 -- does not know it, the storage's own.
 local function pointerkind(ctx: voidptr, subject: uint64, kind: uint64): uint64
-    local given = coreintegers.bitsOf(kind)
+    local given = ints.bitsOf(kind)
     if given == 0ULL then
-        if coreintegers.isInteger(subject) then
+        if ints.isInteger(subject) then
             error("nupp: the size of what this pointer points at isn't known here")
         end
         given = corestorage.elementkind(storageargument(ctx, subject, 1ULL))
@@ -461,11 +458,11 @@ end
 local function pointerplace(ctx: voidptr, subject: uint64, kind: uint64, index: uint64): uint64
     local at = pointerindex(ctx, index)
     local width = corestorage.elementwidth(kind)
-    if coreintegers.isInteger(subject) then
-        if coreintegers.bitsOf(subject) == 0ULL then
+    if ints.isInteger(subject) then
+        if ints.bitsOf(subject) == 0ULL then
             error("nupp: a null pointer was indexed")
         end
-        return coreintegers.bitsOf(subject) + at * width
+        return ints.bitsOf(subject) + at * width
     end
     local object = storageargument(ctx, subject, 1ULL)
     if reachesback(object, at, width) ~= 0ULL then
@@ -484,7 +481,7 @@ end
 -- `pointer[index]` read (POINTER_LOAD): the scalar element of `kind`, a
 -- pointer loaded as its address.
 export function pointerload(ctx: voidptr, subject: uint64, kind: uint64, index: uint64): uint64
-    local code = coreintegers.bitsOf(kind)
+    local code = ints.bitsOf(kind)
     local base = pointerplace(ctx, subject, code, index)
     if code == corestorage.POINTER then
         code = corestorage.UINT64
@@ -492,7 +489,7 @@ export function pointerload(ctx: voidptr, subject: uint64, kind: uint64, index: 
     @unsafe do
         local h = guestvalues.guestheap(ctx)
         local value = corestorage.loadelement(h, code, base, 0ULL)
-        coretables.drain(h)
+        tables.drain(h)
         return value
     end
 end
@@ -500,7 +497,7 @@ end
 -- `pointer[index] = value` for a scalar element of `kind` (POINTER_STORE).
 export function pointerstore(ctx: voidptr, subject: uint64, kind: uint64, index: uint64, value: uint64): uint64
     target(ctx, subject)
-    local code = coreintegers.bitsOf(kind)
+    local code = ints.bitsOf(kind)
     local base = pointerplace(ctx, subject, code, index)
     mark(ctx, subject, code, base)
 
@@ -513,9 +510,9 @@ export function pointerat(ctx: voidptr, subject: uint64, kind: uint64, index: ui
     local code = pointerkind(ctx, subject, kind)
     @unsafe do
         local h = guestvalues.guestheap(ctx)
-        if coreintegers.isInteger(subject) then
-            local value = coreintegers.make(h, pointerplace(ctx, subject, code, index))
-            coretables.drain(h)
+        if ints.isInteger(subject) then
+            local value = ints.make(h, pointerplace(ctx, subject, code, index))
+            tables.drain(h)
             return value
         end
         local object = storageargument(ctx, subject, 1ULL)
@@ -530,7 +527,7 @@ export function pointerat(ctx: voidptr, subject: uint64, kind: uint64, index: ui
             if moved == 0ULL then
                 error("nupp: pointer index out of range")
             end
-            coretables.drain(h)
+            tables.drain(h)
             return values.TAG_OBJ | moved
         end
         if width == 0ULL or at > corestorage.bytelength(object) // width then
@@ -541,7 +538,7 @@ export function pointerat(ctx: voidptr, subject: uint64, kind: uint64, index: ui
         if made == 0ULL then
             error("not enough memory")
         end
-        coretables.drain(h)
+        tables.drain(h)
         return values.TAG_OBJ | made
     end
 end
@@ -553,23 +550,18 @@ export function pointerblock(ctx: voidptr, subject: uint64, kind: uint64, count:
     @unsafe do
         local h = guestvalues.guestheap(ctx)
         local made: uint64 = 0ULL
-        if coreintegers.isInteger(subject) then
-            if coreintegers.bitsOf(subject) == 0ULL then
+        if ints.isInteger(subject) then
+            if ints.bitsOf(subject) == 0ULL then
                 error("nupp: a null pointer was read or written")
             end
-            made = corestorage.newforeign(
-                h,
-                coreintegers.bitsOf(kind),
-                coreintegers.bitsOf(count),
-                coreintegers.bitsOf(subject)
-            )
+            made = corestorage.newforeign(h, ints.bitsOf(kind), ints.bitsOf(count), ints.bitsOf(subject))
         else
             made = corestorage.newview(
                 h,
                 storageargument(ctx, subject, 1ULL),
-                coreintegers.bitsOf(kind),
+                ints.bitsOf(kind),
                 0ULL,
-                coreintegers.bitsOf(count)
+                ints.bitsOf(count)
             )
             if made == 0ULL then
                 error("nupp: pointer index out of range")
@@ -578,7 +570,7 @@ export function pointerblock(ctx: voidptr, subject: uint64, kind: uint64, count:
         if made == 0ULL then
             error("not enough memory")
         end
-        coretables.drain(h)
+        tables.drain(h)
         return values.TAG_OBJ | made
     end
 end
@@ -589,22 +581,22 @@ export function storagecall(ctx: voidptr, id: uint64, n: uint64, a: uint64, b: u
     @unsafe do
         local h = guestvalues.guestheap(ctx)
         if id == librarycalls.STORAGE_FROMSTRING then
-            local s = corestrings.header(a)
+            local s = strings.header(a)
             if s == 0ULL then
-                guesttexts.argumentError(ctx, 1ULL, librarytexts.TEXT_STRING, 0ULL, a)
+                texts.argumentError(ctx, 1ULL, librarytexts.TEXT_STRING, 0ULL, a)
             end
-            local length = corestrings.length(s)
+            local length = strings.length(s)
             local made = corestorage.newstorage(h, corestorage.UINT8, length)
             if made == 0ULL then
                 error("not enough memory")
             end
-            corestorage.copybytes(corestorage.storagebase(made), (intrinsics.pointer(s) as heap.Header*).auxPtr, length)
-            coretables.drain(h)
+            corestorage.copybytes(corestorage.storagebase(made), (native.pointer(s) as heap.Header*).auxPtr, length)
+            tables.drain(h)
             return values.TAG_OBJ | made
         end
         local object: uint64 = 0ULL
         if id == librarycalls.STORAGE_VIEW or id == librarycalls.STORAGE_CAST then
-            object = corestrings.header(a)
+            object = strings.header(a)
         end
         if object == 0ULL then
             object = storageargument(ctx, a, 1ULL)
@@ -616,12 +608,12 @@ export function storagecall(ctx: voidptr, id: uint64, n: uint64, a: uint64, b: u
             return values.TAG_INTEGER | corestorage.elementkind(object)
         elseif id == librarycalls.STORAGE_VIEW or id == librarycalls.STORAGE_CAST then
             local kind: uint64 = 0ULL
-            if coreintegers.isInteger(b) then
-                kind = coreintegers.bitsOf(b)
+            if ints.isInteger(b) then
+                kind = ints.bitsOf(b)
             end
             local width = corestorage.elementwidth(kind)
             if width == 0ULL or kind == corestorage.POINTER and id ~= librarycalls.STORAGE_VIEW then
-                guesttexts.argumentError(ctx, 2ULL, librarytexts.TEXT_NUMBER, 0ULL, b)
+                texts.argumentError(ctx, 2ULL, librarytexts.TEXT_NUMBER, 0ULL, b)
             end
             local offset: uint64 = 0ULL
             if id == librarycalls.STORAGE_VIEW then
@@ -635,20 +627,20 @@ export function storagecall(ctx: voidptr, id: uint64, n: uint64, a: uint64, b: u
             if made == 0ULL then
                 error("not enough memory")
             end
-            coretables.drain(h)
+            tables.drain(h)
             return values.TAG_OBJ | made
         elseif id == librarycalls.STORAGE_COPY then
             if not corestorage.iswritable(object) then
-                guesttexts.argumentError(ctx, 1ULL, librarytexts.TEXT_WRITABLE_STORAGE, 0ULL, a)
+                texts.argumentError(ctx, 1ULL, librarytexts.TEXT_WRITABLE_STORAGE, 0ULL, a)
             end
             -- The source is storage or a string.
-            local s = corestrings.header(b)
+            local s = strings.header(b)
             local from: uint64 = 0ULL
             local available: uint64 = 0ULL
             local source: uint64 = 0ULL
             if s ~= 0ULL then
-                from = (intrinsics.pointer(s) as heap.Header*).auxPtr
-                available = corestrings.length(s)
+                from = (native.pointer(s) as heap.Header*).auxPtr
+                available = strings.length(s)
             else
                 source = storageargument(ctx, b, 2ULL)
                 available = corestorage.bytelength(source)
@@ -670,12 +662,12 @@ export function storagecall(ctx: voidptr, id: uint64, n: uint64, a: uint64, b: u
             return values.NIL
         elseif id == librarycalls.STORAGE_FILL then
             if not corestorage.iswritable(object) then
-                guesttexts.argumentError(ctx, 1ULL, librarytexts.TEXT_WRITABLE_STORAGE, 0ULL, a)
+                texts.argumentError(ctx, 1ULL, librarytexts.TEXT_WRITABLE_STORAGE, 0ULL, a)
             end
             local count = countargument(ctx, b, 2ULL, size)
             local byte: uint64 = 0ULL
-            if coreintegers.isInteger(c) then
-                byte = coreintegers.bitsOf(c)
+            if ints.isInteger(c) then
+                byte = ints.bitsOf(c)
             end
             local base = corestorage.storagebase(object)
             corestorage.written(h, object, base, count)
@@ -687,8 +679,8 @@ export function storagecall(ctx: voidptr, id: uint64, n: uint64, a: uint64, b: u
         if not corestorage.readable(object, 0ULL, count) then
             error("nupp: stale, closed or uninitialized Buffer text")
         end
-        local made = corestrings.make(h, corestorage.storagebase(object), count)
-        coretables.drain(h)
+        local made = strings.make(h, corestorage.storagebase(object), count)
+        tables.drain(h)
         return values.TAG_OBJ | made
     end
 end
@@ -698,14 +690,11 @@ end
 export function storageoffset(ctx: voidptr, subject: uint64, step: uint64): uint64
     local object = subject & values.PAYLOAD
     local count = corestorage.elementcount(object)
-    if not coreintegers.isInteger(step)
-        or intrinsics.index(coreintegers.bitsOf(step)) < 0
-        or coreintegers.bitsOf(step) > count
-    then
-        guestscope.raise(ctx, guesttexts.textvalue(ctx, librarytexts.TEXT_INDEX_RANGE), 1ULL)
+    if not ints.isInteger(step) or native.index(ints.bitsOf(step)) < 0 or ints.bitsOf(step) > count then
+        guestscope.raise(ctx, texts.textvalue(ctx, librarytexts.TEXT_INDEX_RANGE), 1ULL)
         return values.TRUE
     end
-    local n = coreintegers.bitsOf(step)
+    local n = ints.bitsOf(step)
     local kind = corestorage.elementkind(object)
     @unsafe do
         local h = guestvalues.guestheap(ctx)
@@ -713,7 +702,7 @@ export function storageoffset(ctx: voidptr, subject: uint64, step: uint64): uint
         if made == 0ULL then
             error("not enough memory")
         end
-        coretables.drain(h)
+        tables.drain(h)
         return values.TAG_OBJ | made
     end
 end
@@ -725,10 +714,7 @@ const MAX_STRUCT_ID: uint64 = 0xffffffffULL
 -- one is named.
 local function structtypes(ctx: voidptr): uint64
     @unsafe do
-        local registry = intrinsics.load64(
-            guestscope.scopeof(ctx),
-            intrinsics.fieldOffset<guestscope.Services>("structtypes")
-        )
+        local registry = native.load64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("structtypes"))
         return registry & values.PAYLOAD
     end
 end
@@ -739,36 +725,36 @@ end
 -- from 1, so an id is the process's own, and the key is what stays the
 -- same from one build to the next.
 export function structid(ctx: voidptr, key: uint64): uint64
-    if corestrings.header(key) == 0ULL then
-        guesttexts.argumentError(ctx, 1ULL, librarytexts.TEXT_STRING, 0ULL, key)
+    if strings.header(key) == 0ULL then
+        texts.argumentError(ctx, 1ULL, librarytexts.TEXT_STRING, 0ULL, key)
     end
     @unsafe do
         local services = guestscope.scopeof(ctx)
-        local at = intrinsics.fieldOffset<guestscope.Services>("structtypes")
-        if intrinsics.load64(services, at) == 0ULL then
+        local at = native.fieldOffset<guestscope.Services>("structtypes")
+        if native.load64(services, at) == 0ULL then
             guestscope.keep(ctx, at, values.TAG_OBJ | guestscope.newTable(ctx))
         end
         local registry = structtypes(ctx)
-        local known = coretables.get(registry, key)
+        local known = tables.get(registry, key)
         if known ~= values.NIL then
-            return coreintegers.bitsOf(known)
+            return ints.bitsOf(known)
         end
         -- Integer 0 keeps the last id given.
-        local last = coretables.get(registry, values.TAG_INTEGER)
+        local last = tables.get(registry, values.TAG_INTEGER)
         local id: uint64 = 1ULL
         if last ~= values.NIL then
-            id = coreintegers.bitsOf(last) + 1ULL
+            id = ints.bitsOf(last) + 1ULL
         end
         if id > MAX_STRUCT_ID then
             error("nupp: too many struct types")
         end
         local h = guestvalues.guestheap(ctx)
-        if coretables.set(h, registry, key, values.TAG_INTEGER | id) ~= coretables.OK
-            or coretables.set(h, registry, values.TAG_INTEGER, values.TAG_INTEGER | id) ~= coretables.OK
+        if tables.set(h, registry, key, values.TAG_INTEGER | id) ~= tables.OK
+            or tables.set(h, registry, values.TAG_INTEGER, values.TAG_INTEGER | id) ~= tables.OK
         then
             error("not enough memory")
         end
-        coretables.drain(h)
+        tables.drain(h)
 
         return id
     end
@@ -798,7 +784,7 @@ end
 -- the type id beside its bytes is that declaration's. The bytes are not
 -- read, so two declarations of the same layout are told apart.
 export function istype(ctx: voidptr, value: uint64, key: uint64): uint64
-    if not corestorage.isstorage(value) or corestrings.header(key) == 0ULL then
+    if not corestorage.isstorage(value) or strings.header(key) == 0ULL then
         return values.FALSE
     end
     local id = corestorage.typeid(value & values.PAYLOAD)
@@ -806,8 +792,8 @@ export function istype(ctx: voidptr, value: uint64, key: uint64): uint64
     if id == 0ULL or registry == 0ULL then
         return values.FALSE
     end
-    local known = coretables.get(registry, key)
-    if known ~= values.NIL and coreintegers.bitsOf(known) == id then
+    local known = tables.get(registry, key)
+    if known ~= values.NIL and ints.bitsOf(known) == id then
         return values.TRUE
     end
 
@@ -820,18 +806,18 @@ end
 export function declarestruct(ctx: voidptr, key: uint64, meta: uint64): uint64
     @unsafe do
         if meta & values.TAG_MASK ~= values.TAG_OBJ
-            or (intrinsics.pointer(meta & values.PAYLOAD) as heap.Header*).kind as uint64 ~= heap.KIND_TABLE
+            or (native.pointer(meta & values.PAYLOAD) as heap.Header*).kind as uint64 ~= heap.KIND_TABLE
         then
-            guesttexts.argumentError(ctx, 2ULL, librarytexts.TEXT_TABLE, 0ULL, meta)
+            texts.argumentError(ctx, 2ULL, librarytexts.TEXT_TABLE, 0ULL, meta)
         end
     end
     local id = structid(ctx, key)
     @unsafe do
         local h = guestvalues.guestheap(ctx)
-        if coretables.set(h, structtypes(ctx), values.TAG_INTEGER | id, meta) ~= coretables.OK then
+        if tables.set(h, structtypes(ctx), values.TAG_INTEGER | id, meta) ~= tables.OK then
             error("not enough memory")
         end
-        coretables.drain(h)
+        tables.drain(h)
     end
 
     return values.NIL
@@ -861,7 +847,7 @@ export function newlist(ctx: voidptr, source: uint64, count: uint64): uint64
         if made == 0ULL then
             error("not enough memory")
         end
-        coretables.drain(h)
+        tables.drain(h)
 
         return values.TAG_OBJ | made
     end
@@ -884,17 +870,13 @@ local function listoffset(ctx: voidptr, list: uint64, position: uint64): uint64
     local object = listargument(ctx, list)
     -- Storage a loaded chunk made itself may lack even the spare block.
     local blocks = corestorage.elementcount(object)
-    if not coreintegers.isInteger(position) then
+    if not ints.isInteger(position) then
         error("nupp: an array's index is an integer")
-    elseif coreintegers.bitsOf(position) == 0ULL or coreintegers.bitsOf(position) >= blocks then
-        guesttexts.boundsError(
-            ctx,
-            intrinsics.index(coreintegers.bitsOf(position) - 1ULL),
-            intrinsics.index(blocks - 1ULL)
-        )
+    elseif ints.bitsOf(position) == 0ULL or ints.bitsOf(position) >= blocks then
+        texts.boundsError(ctx, native.index(ints.bitsOf(position) - 1ULL), native.index(blocks - 1ULL))
     end
 
-    return coreintegers.bitsOf(position) * corestorage.elementwidth(corestorage.elementkind(object))
+    return ints.bitsOf(position) * corestorage.elementwidth(corestorage.elementkind(object))
 end
 
 -- LIST_ELEMENT of an array of structs: a view of the element's bytes, which a field is
@@ -909,7 +891,7 @@ export function listelement(ctx: voidptr, list: uint64, position: uint64): uint6
         if made == 0ULL then
             error("not enough memory")
         end
-        coretables.drain(h)
+        tables.drain(h)
 
         return values.TAG_OBJ | made
     end
@@ -923,17 +905,13 @@ local function elementholder(ctx: voidptr, list: uint64, position: uint64): uint
         return list
     end
     local value = values.NIL
-    if coreintegers.isInteger(position) then
-        value = coretables.get(t, position)
+    if ints.isInteger(position) then
+        value = tables.get(t, position)
     else
         error("nupp: an array's index is an integer")
     end
     if value == values.NIL then
-        guesttexts.boundsError(
-            ctx,
-            intrinsics.index(coreintegers.bitsOf(position) - 1ULL),
-            intrinsics.index(coretables.length(t))
-        )
+        texts.boundsError(ctx, native.index(ints.bitsOf(position) - 1ULL), native.index(tables.length(t)))
     end
 
     return value
@@ -942,7 +920,7 @@ end
 -- The byte offset in `holder` of the field whose place in an element is `place`: its
 -- offset there times 16, plus its kind.
 local function elementoffset(ctx: voidptr, list: uint64, holder: uint64, position: uint64, place: uint64): uint64
-    local offset = coreintegers.bitsOf(place) >> corestorage.PLACE_SHIFT
+    local offset = ints.bitsOf(place) >> corestorage.PLACE_SHIFT
     if holder == list then
         offset = offset + listoffset(ctx, list, position)
     end
@@ -955,7 +933,7 @@ export function elementload(ctx: voidptr, list: uint64, position: uint64, place:
     local holder = elementholder(ctx, list, position)
     local offset = elementoffset(ctx, list, holder, position, place)
 
-    return loadat(ctx, holder, values.TAG_INTEGER | (coreintegers.bitsOf(place) & corestorage.PLACE_KIND), offset)
+    return loadat(ctx, holder, values.TAG_INTEGER | (ints.bitsOf(place) & corestorage.PLACE_KIND), offset)
 end
 
 -- A field of a struct in an array, written in place (ELEMENT_STORE).
@@ -963,13 +941,7 @@ export function elementstore(ctx: voidptr, list: uint64, position: uint64, place
     local holder = elementholder(ctx, list, position)
     local offset = elementoffset(ctx, list, holder, position, place)
 
-    return storeat(
-        ctx,
-        holder,
-        values.TAG_INTEGER | (coreintegers.bitsOf(place) & corestorage.PLACE_KIND),
-        offset,
-        value
-    )
+    return storeat(ctx, holder, values.TAG_INTEGER | (ints.bitsOf(place) & corestorage.PLACE_KIND), offset, value)
 end
 
 -- LIST_STORE of an array of structs: `value`'s bytes copied over the element's.
@@ -990,12 +962,12 @@ end
 
 -- New storage of `kind` with the elements of list `t`, numbers or booleans.
 local function copiedlist(ctx: voidptr, t: uint64, kind: uint64): uint64
-    local count = coretables.length(t)
+    local count = tables.length(t)
     local made = allocate(ctx, values.TAG_INTEGER | kind, values.TAG_INTEGER | count)
     guestscope.hold(ctx, made)
     local index: uint64 = 0ULL
     while index < count do
-        local value = coretables.get(t, values.TAG_INTEGER | (index + 1ULL))
+        local value = tables.get(t, values.TAG_INTEGER | (index + 1ULL))
         if storageset(ctx, made, values.TAG_INTEGER | index, value) ~= 0ULL then
             error("a span needs an array of numbers, booleans or structs")
         end
@@ -1021,9 +993,9 @@ export function lend(ctx: voidptr, list: uint64, given: uint64): uint64
             local count = corestorage.elementcount(object) - 1ULL
             made = corestorage.newview(h, object, corestorage.BLOCK + width, width, count)
         else
-            local kind = coreintegers.bitsOf(given)
+            local kind = ints.bitsOf(given)
             if given == values.NIL then
-                kind = coretables.packedkind(t)
+                kind = tables.packedkind(t)
                 if kind > corestorage.FLOAT64 then
                     kind = corestorage.BOOLEAN
                 end
@@ -1031,7 +1003,7 @@ export function lend(ctx: voidptr, list: uint64, given: uint64): uint64
             if kind == 0ULL then
                 error("a span needs an array of numbers, booleans or structs")
             end
-            made = coretables.lend(h, t, kind)
+            made = tables.lend(h, t, kind)
             if made == 0ULL then
                 return copiedlist(ctx, t, kind)
             end
@@ -1039,7 +1011,7 @@ export function lend(ctx: voidptr, list: uint64, given: uint64): uint64
         if made == 0ULL then
             error("not enough memory")
         end
-        coretables.drain(h)
+        tables.drain(h)
 
         return values.TAG_OBJ | made
     end

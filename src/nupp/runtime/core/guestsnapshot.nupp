@@ -1,153 +1,141 @@
-import nupp.runtime.vm.values
-import nupp.runtime.vm.heap
-import nupp.runtime.core.context
-import nupp.runtime.core.guestvalues
-import nupp.runtime.core.guesttables
-import nupp.runtime.core.storagelayout
-import nupp.runtime.core.typedstorage
-import nupp.runtime.snapshotobjects
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.guestcatalog
-import nupp.runtime.core.guestops
-import nupp.runtime.core.guestscope
-import nupp.runtime.core.guestloader
-import nupp.runtime.core.guesthash
-import nupp.runtime.core.guestreload
-import nupp.runtime.core.coretables
-import nupp.runtime.core.corestrings
-import nupp.runtime.core.snapshotscratch
+const native = require("nupp.runtime.vm.intrinsics")
+const values = require("nupp.runtime.vm.values")
+const heap = require("nupp.runtime.vm.heap")
+const context = require("nupp.runtime.core.context")
+const catalog = require("nupp.runtime.core.guestcatalog")
+const ops = require("nupp.runtime.core.guestops")
+const scope = require("nupp.runtime.core.guestscope")
+const loader = require("nupp.runtime.core.guestloader")
+const hash = require("nupp.runtime.core.guesthash")
+const reload = require("nupp.runtime.core.guestreload")
+const tables = require("nupp.runtime.core.coretables")
+const guestvalues = require("nupp.runtime.core.guestvalues")
+const guesttables = require("nupp.runtime.core.guesttables")
+const storagelayout = require("nupp.runtime.core.storagelayout")
+const typedstorage = require("nupp.runtime.core.typedstorage")
+const snapshotobjects = require("nupp.runtime.snapshotobjects")
+const strings = require("nupp.runtime.core.corestrings")
+const scratch = require("nupp.runtime.core.snapshotscratch")
 
 -- The catalog state an identity depends on: the original catalog, every
 -- admitted chunk's digest and the published routes. Admitting a chunk or
 -- publishing a route changes it.
 local function sameState(c: voidptr, known: voidptr): boolean
-    local digest = intrinsics.offset(c, intrinsics.fieldOffset<guestcatalog.Catalog>("chunkCodeDigest"))
+    local digest = native.offset(c, native.fieldOffset<catalog.Catalog>("chunkCodeDigest"))
 
-    return intrinsics.load64(known, intrinsics.fieldOffset<snapshotscratch.Identity>("known")) == 1ULL
-        and intrinsics.load64(
+    return native.load64(known, native.fieldOffset<scratch.Identity>("known")) == 1ULL
+        and native.load64(
             known,
-            intrinsics.fieldOffset<snapshotscratch.Identity>("data")
-        ) == intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("data"))
-        and intrinsics.load64(
+            native.fieldOffset<scratch.Identity>("data")
+        ) == native.load64(c, native.fieldOffset<catalog.Catalog>("data"))
+        and native.load64(
             known,
-            intrinsics.fieldOffset<snapshotscratch.Identity>("dataBytes")
-        ) == intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("dataBytes"))
-        and intrinsics.load64(
+            native.fieldOffset<scratch.Identity>("dataBytes")
+        ) == native.load64(c, native.fieldOffset<catalog.Catalog>("dataBytes"))
+        and native.load64(
             known,
-            intrinsics.fieldOffset<snapshotscratch.Identity>("count")
-        ) == intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("count"))
-        and intrinsics.load64(
+            native.fieldOffset<scratch.Identity>("count")
+        ) == native.load64(c, native.fieldOffset<catalog.Catalog>("count"))
+        and native.load64(
             known,
-            intrinsics.fieldOffset<snapshotscratch.Identity>("first")
-        ) == intrinsics.load64(digest, intrinsics.fieldOffset<guestcatalog.ChunkCodeDigest>("first"))
-        and intrinsics.load64(
+            native.fieldOffset<scratch.Identity>("first")
+        ) == native.load64(digest, native.fieldOffset<catalog.ChunkCodeDigest>("first"))
+        and native.load64(
             known,
-            intrinsics.fieldOffset<snapshotscratch.Identity>("second")
-        ) == intrinsics.load64(digest, intrinsics.fieldOffset<guestcatalog.ChunkCodeDigest>("second"))
-        and intrinsics.load64(
+            native.fieldOffset<scratch.Identity>("second")
+        ) == native.load64(digest, native.fieldOffset<catalog.ChunkCodeDigest>("second"))
+        and native.load64(
             known,
-            intrinsics.fieldOffset<snapshotscratch.Identity>("third")
-        ) == intrinsics.load64(digest, intrinsics.fieldOffset<guestcatalog.ChunkCodeDigest>("third"))
-        and intrinsics.load64(
+            native.fieldOffset<scratch.Identity>("third")
+        ) == native.load64(digest, native.fieldOffset<catalog.ChunkCodeDigest>("third"))
+        and native.load64(
             known,
-            intrinsics.fieldOffset<snapshotscratch.Identity>("fourth")
-        ) == intrinsics.load64(digest, intrinsics.fieldOffset<guestcatalog.ChunkCodeDigest>("fourth"))
-        and intrinsics.load64(
-            known,
-            intrinsics.fieldOffset<snapshotscratch.Identity>("recipe")
-        ) == guestreload.recipe(c)
-        and intrinsics.load64(
-            known,
-            intrinsics.fieldOffset<snapshotscratch.Identity>("recipeBytes")
-        ) == guestreload.recipeSize(c)
+            native.fieldOffset<scratch.Identity>("fourth")
+        ) == native.load64(digest, native.fieldOffset<catalog.ChunkCodeDigest>("fourth"))
+        and native.load64(known, native.fieldOffset<scratch.Identity>("recipe")) == reload.recipe(c)
+        and native.load64(known, native.fieldOffset<scratch.Identity>("recipeBytes")) == reload.recipeSize(c)
 end
 
 local function remember(c: voidptr, known: voidptr): nil
-    local digest = intrinsics.offset(c, intrinsics.fieldOffset<guestcatalog.Catalog>("chunkCodeDigest"))
-    intrinsics.store64(
+    local digest = native.offset(c, native.fieldOffset<catalog.Catalog>("chunkCodeDigest"))
+    native.store64(
         known,
-        intrinsics.fieldOffset<snapshotscratch.Identity>("data"),
-        intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("data"))
+        native.fieldOffset<scratch.Identity>("data"),
+        native.load64(c, native.fieldOffset<catalog.Catalog>("data"))
     )
-    intrinsics.store64(
+    native.store64(
         known,
-        intrinsics.fieldOffset<snapshotscratch.Identity>("dataBytes"),
-        intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("dataBytes"))
+        native.fieldOffset<scratch.Identity>("dataBytes"),
+        native.load64(c, native.fieldOffset<catalog.Catalog>("dataBytes"))
     )
-    intrinsics.store64(
+    native.store64(
         known,
-        intrinsics.fieldOffset<snapshotscratch.Identity>("count"),
-        intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("count"))
+        native.fieldOffset<scratch.Identity>("count"),
+        native.load64(c, native.fieldOffset<catalog.Catalog>("count"))
     )
-    intrinsics.store64(
+    native.store64(
         known,
-        intrinsics.fieldOffset<snapshotscratch.Identity>("first"),
-        intrinsics.load64(digest, intrinsics.fieldOffset<guestcatalog.ChunkCodeDigest>("first"))
+        native.fieldOffset<scratch.Identity>("first"),
+        native.load64(digest, native.fieldOffset<catalog.ChunkCodeDigest>("first"))
     )
-    intrinsics.store64(
+    native.store64(
         known,
-        intrinsics.fieldOffset<snapshotscratch.Identity>("second"),
-        intrinsics.load64(digest, intrinsics.fieldOffset<guestcatalog.ChunkCodeDigest>("second"))
+        native.fieldOffset<scratch.Identity>("second"),
+        native.load64(digest, native.fieldOffset<catalog.ChunkCodeDigest>("second"))
     )
-    intrinsics.store64(
+    native.store64(
         known,
-        intrinsics.fieldOffset<snapshotscratch.Identity>("third"),
-        intrinsics.load64(digest, intrinsics.fieldOffset<guestcatalog.ChunkCodeDigest>("third"))
+        native.fieldOffset<scratch.Identity>("third"),
+        native.load64(digest, native.fieldOffset<catalog.ChunkCodeDigest>("third"))
     )
-    intrinsics.store64(
+    native.store64(
         known,
-        intrinsics.fieldOffset<snapshotscratch.Identity>("fourth"),
-        intrinsics.load64(digest, intrinsics.fieldOffset<guestcatalog.ChunkCodeDigest>("fourth"))
+        native.fieldOffset<scratch.Identity>("fourth"),
+        native.load64(digest, native.fieldOffset<catalog.ChunkCodeDigest>("fourth"))
     )
-    intrinsics.store64(known, intrinsics.fieldOffset<snapshotscratch.Identity>("recipe"), guestreload.recipe(c))
-    intrinsics.store64(
-        known,
-        intrinsics.fieldOffset<snapshotscratch.Identity>("recipeBytes"),
-        guestreload.recipeSize(c)
-    )
-    intrinsics.store64(known, intrinsics.fieldOffset<snapshotscratch.Identity>("known"), 1ULL)
+    native.store64(known, native.fieldOffset<scratch.Identity>("recipe"), reload.recipe(c))
+    native.store64(known, native.fieldOffset<scratch.Identity>("recipeBytes"), reload.recipeSize(c))
+    native.store64(known, native.fieldOffset<scratch.Identity>("known"), 1ULL)
 end
 
 -- Code includes the immutable original catalog and every admitted chunk but
 -- compile-time code, in installation order, irrespective of virtual addresses.
 local function computeIdentity(ctx: voidptr, c: voidptr): uint64
-    local data = intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("data"))
-    local bytes = intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("dataBytes"))
-    if intrinsics.load64(
+    local data = native.loadPointer(c, native.fieldOffset<catalog.Catalog>("data"))
+    local bytes = native.load64(c, native.fieldOffset<catalog.Catalog>("dataBytes"))
+    if native.load64(
         c,
-        intrinsics.fieldOffset<guestcatalog.Catalog>("count")
-    ) - guestloader.compileTimeCount(
-        c
-    ) == intrinsics.load64(data, intrinsics.fieldOffset<guestcatalog.Descriptor>("ownerCount")) then
-        return guesthash.sha256Bytes(ctx, data, bytes)
+        native.fieldOffset<catalog.Catalog>("count")
+    ) - loader.compileTimeCount(c) == native.load64(data, native.fieldOffset<catalog.Descriptor>("ownerCount")) then
+        return hash.sha256Bytes(ctx, data, bytes)
     end
-    local chunks = intrinsics.offset(c, intrinsics.fieldOffset<guestcatalog.Catalog>("chunkCodeDigest"))
+    local chunks = native.offset(c, native.fieldOffset<catalog.Catalog>("chunkCodeDigest"))
 
-    return guesthash.sha256Catalog(ctx, data, bytes, chunks, guestreload.recipe(c), guestreload.recipeSize(c))
+    return hash.sha256Catalog(ctx, data, bytes, chunks, reload.recipe(c), reload.recipeSize(c))
 end
 
 -- The hex digits of the code identity, kept in the instance's scratch: they
 -- are hashed again only once the catalog admits a chunk or publishes a route.
 -- Answers their address.
 export function identityDigits(ctx: voidptr): uint64
-    local c = intrinsics.loadPointer(ctx, context.CATALOG)
-    local kept = intrinsics.pointer(guestscope.snapshotScratch(ctx))
-    local known = snapshotscratch.identity(kept)
-    local digits = snapshotscratch.identityHex(kept)
+    local c = native.loadPointer(ctx, context.CATALOG)
+    local kept = native.pointer(scope.snapshotScratch(ctx))
+    local known = scratch.identity(kept)
+    local digits = scratch.identityHex(kept)
     if not sameState(c, known) then
-        local text = corestrings.header(computeIdentity(ctx, c))
-        if text == 0ULL or corestrings.length(text) ~= snapshotscratch.IDENTITY_HEX then
+        local text = strings.header(computeIdentity(ctx, c))
+        if text == 0ULL or strings.length(text) ~= scratch.IDENTITY_HEX then
             error("snapshot: invalid code identity")
         end
-        snapshotscratch.copy(intrinsics.address(digits), corestrings.bytes(text), snapshotscratch.IDENTITY_HEX)
+        scratch.copy(native.address(digits), strings.bytes(text), scratch.IDENTITY_HEX)
         remember(c, known)
     end
 
-    return intrinsics.address(digits)
+    return native.address(digits)
 end
 
 export function codeIdentity(ctx: voidptr): uint64
-    local made = guestscope.makeString(ctx, identityDigits(ctx), snapshotscratch.IDENTITY_HEX)
+    local made = scope.makeString(ctx, identityDigits(ctx), scratch.IDENTITY_HEX)
     if made == 0ULL then
         error("snapshot: cannot copy the code identity")
     end
@@ -156,12 +144,12 @@ export function codeIdentity(ctx: voidptr): uint64
 end
 
 export function reloadRecipe(ctx: voidptr): uint64
-    local c = intrinsics.loadPointer(ctx, context.CATALOG)
-    local bytes = guestreload.recipeSize(c)
+    local c = native.loadPointer(ctx, context.CATALOG)
+    local bytes = reload.recipeSize(c)
     if bytes == 0ULL then
         return values.NIL
     end
-    local made = guestscope.makeString(ctx, guestreload.recipe(c), bytes)
+    local made = scope.makeString(ctx, reload.recipe(c), bytes)
     if made == 0ULL then
         error("snapshot: cannot copy the published routes")
     end
@@ -190,8 +178,8 @@ export function functionId(ctx: voidptr, value: uint64): uint64
     if kind ~= heap.KIND_CLOSURE and kind ~= heap.KIND_CELL then
         return values.NIL
     end
-    local header = intrinsics.pointer(value & values.PAYLOAD)
-    if intrinsics.load32(header, intrinsics.fieldOffset<heap.Header>("aux")) ~= 0 then
+    local header = native.pointer(value & values.PAYLOAD)
+    if native.load32(header, native.fieldOffset<heap.Header>("aux")) ~= 0 then
         error("snapshot: executable value is still being restored")
     end
     if kind == heap.KIND_CELL then
@@ -201,21 +189,21 @@ export function functionId(ctx: voidptr, value: uint64): uint64
 
         return values.TAG_INTEGER | values.PAYLOAD
     end
-    local target = guestops.heapTarget(value)
+    local target = ops.heapTarget(value)
     if target == 0ULL then
         error("snapshot: expected a core closure")
     end
     local id = target - 1ULL
-    if not guestcatalog.closureLayout(
-        intrinsics.loadPointer(ctx, context.CATALOG),
+    if not catalog.closureLayout(
+        native.loadPointer(ctx, context.CATALOG),
         id,
-        intrinsics.load64(header, intrinsics.fieldOffset<heap.Header>("auxLen")) - 1ULL,
+        native.load64(header, native.fieldOffset<heap.Header>("auxLen")) - 1ULL,
         false
     ) then
         error("snapshot: closure is not in the loaded program")
     end
 
-    return values.TAG_INTEGER | guestloader.savedId(intrinsics.loadPointer(ctx, context.CATALOG), id)
+    return values.TAG_INTEGER | loader.savedId(native.loadPointer(ctx, context.CATALOG), id)
 end
 
 -- Reference `key` of `value`, how many it has for 0, or for -1 the bytes of the
@@ -225,17 +213,17 @@ export function capture(ctx: voidptr, value: uint64, key: uint64): uint64
     if (kind ~= heap.KIND_CLOSURE and kind ~= heap.KIND_CELL) or key & values.TAG_MASK ~= values.TAG_INTEGER then
         error("snapshot: invalid capture source or index")
     end
-    local header = intrinsics.pointer(value & values.PAYLOAD)
-    local first = intrinsics.chooseWord(kind == heap.KIND_CLOSURE, 1ULL, 0ULL)
-    local count = intrinsics.load64(header, intrinsics.fieldOffset<heap.Header>("auxLen")) - first
+    local header = native.pointer(value & values.PAYLOAD)
+    local first = native.chooseWord(kind == heap.KIND_CLOSURE, 1ULL, 0ULL)
+    local count = native.load64(header, native.fieldOffset<heap.Header>("auxLen")) - first
     local index = key & values.PAYLOAD
     if index == 0ULL then
         return values.TAG_INTEGER | count
     end
     if index == values.PAYLOAD and kind == heap.KIND_CELL then
-        local made = guestscope.makeString(
+        local made = scope.makeString(
             ctx,
-            intrinsics.load64(header, intrinsics.fieldOffset<heap.Header>("auxPtr")) + count * WORD_BYTES,
+            native.load64(header, native.fieldOffset<heap.Header>("auxPtr")) + count * WORD_BYTES,
             storagelayout.rawWords(value & values.PAYLOAD) * WORD_BYTES
         )
         if made == 0ULL then
@@ -248,9 +236,9 @@ export function capture(ctx: voidptr, value: uint64, key: uint64): uint64
         error("snapshot: invalid capture index")
     end
 
-    return intrinsics.load64(
-        intrinsics.loadPointer(header, intrinsics.fieldOffset<heap.Header>("auxPtr")),
-        intrinsics.index((first + index - 1ULL) * 8ULL)
+    return native.load64(
+        native.loadPointer(header, native.fieldOffset<heap.Header>("auxPtr")),
+        native.index((first + index - 1ULL) * 8ULL)
     )
 end
 
@@ -266,11 +254,11 @@ export function newObject(ctx: voidptr, target: uint64, size: uint64): uint64
     end
     if id == TYPED_OBJECT then
         local made = typedstorage.collectedObject(ctx, count & WORDS_MASK, count >> snapshotobjects.RAW_SHIFT)
-        intrinsics.store32(intrinsics.pointer(made & values.PAYLOAD), intrinsics.fieldOffset<heap.Header>("aux"), 1)
+        native.store32(native.pointer(made & values.PAYLOAD), native.fieldOffset<heap.Header>("aux"), 1)
 
         return made
     end
-    local c = intrinsics.loadPointer(ctx, context.CATALOG)
+    local c = native.loadPointer(ctx, context.CATALOG)
     local kind, marker, length = heap.KIND_CLOSURE, 0ULL, count + 1ULL
     if target == (values.TAG_INTEGER | values.PAYLOAD) then
         if count ~= 1ULL then
@@ -278,15 +266,15 @@ export function newObject(ctx: voidptr, target: uint64, size: uint64): uint64
         end
         kind, marker, length = heap.KIND_CELL, 1ULL, 1ULL
     else
-        local restored = guestloader.restoredId(c, id)
-        if not guestcatalog.closureLayout(c, restored, count, false) then
+        local restored = loader.restoredId(c, id)
+        if not catalog.closureLayout(c, restored, count, false) then
             error("snapshot: invalid closure target or captures")
         end
         marker = restored + 1ULL
     end
-    local header = guestscope.allocate(ctx, kind, length)
-    intrinsics.store32(intrinsics.pointer(header), intrinsics.fieldOffset<heap.Header>("aux"), intrinsics.index(marker))
-    guestscope.initialized(ctx, header)
+    local header = scope.allocate(ctx, kind, length)
+    native.store32(native.pointer(header), native.fieldOffset<heap.Header>("aux"), native.index(marker))
+    scope.initialized(ctx, header)
 
     return values.TAG_OBJ | header
 end
@@ -298,15 +286,11 @@ local function fillRaw(at: uint64, bytes: uint64): nil
     if size == 0ULL then
         return
     end
-    local text = corestrings.header(bytes)
-    if text == 0ULL or corestrings.length(text) ~= size then
+    local text = strings.header(bytes)
+    if text == 0ULL or strings.length(text) ~= size then
         error("snapshot: an object's numbers do not fit it")
     end
-    snapshotscratch.copy(
-        at + heap.HEADER_BYTES + storagelayout.referenceWords(at) * WORD_BYTES,
-        corestrings.bytes(text),
-        size
-    )
+    scratch.copy(at + heap.HEADER_BYTES + storagelayout.referenceWords(at) * WORD_BYTES, strings.bytes(text), size)
 end
 
 export function fill(ctx: voidptr, object: uint64, packed: uint64): uint64
@@ -315,26 +299,26 @@ export function fill(ctx: voidptr, object: uint64, packed: uint64): uint64
         error("snapshot: invalid executable object")
     end
     local address = object & values.PAYLOAD
-    local header = intrinsics.pointer(address)
-    local marker = intrinsics.word(intrinsics.load32(header, intrinsics.fieldOffset<heap.Header>("aux")))
+    local header = native.pointer(address)
+    local marker = native.word(native.load32(header, native.fieldOffset<heap.Header>("aux")))
     if marker == 0ULL then
         error("snapshot: executable object is already initialized")
     end
     local source = guestvalues.tablearg(ctx, packed, 2ULL)
-    local length = intrinsics.load64(header, intrinsics.fieldOffset<heap.Header>("auxLen"))
-    local slot = intrinsics.chooseWord(kind == heap.KIND_CLOSURE, 1ULL, 0ULL)
+    local length = native.load64(header, native.fieldOffset<heap.Header>("auxLen"))
+    local slot = native.chooseWord(kind == heap.KIND_CLOSURE, 1ULL, 0ULL)
     local key: uint64 = 1ULL
     while slot < length do
-        guestscope.store(ctx, address, slot, coretables.get(source, values.TAG_INTEGER | key))
+        scope.store(ctx, address, slot, tables.get(source, values.TAG_INTEGER | key))
         slot = slot + 1ULL
         key = key + 1ULL
     end
     if kind == heap.KIND_CLOSURE then
-        guestscope.store(ctx, address, 0ULL, values.TAG_INTEGER | (marker - 1ULL))
+        scope.store(ctx, address, 0ULL, values.TAG_INTEGER | (marker - 1ULL))
     else
-        fillRaw(address, coretables.get(source, values.TAG_INTEGER))
+        fillRaw(address, tables.get(source, values.TAG_INTEGER))
     end
-    intrinsics.store32(header, intrinsics.fieldOffset<heap.Header>("aux"), 0)
+    native.store32(header, native.fieldOffset<heap.Header>("aux"), 0)
 
     return values.NIL
 end

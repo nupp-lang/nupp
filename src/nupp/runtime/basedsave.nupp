@@ -21,10 +21,11 @@ them again.
 Before its graph, a save has its base's id, each record type as the base's
 number for it, and that list.
 ]] @!internal
-import nupp.runtime.compactsave
-import nupp.digest.internal.sha256
-import nupp.runtime.storage
-import nupp.core.bytecode.varint
+
+const compactsave = require("nupp.runtime.compactsave")
+const varints = require("nupp.core.bytecode.varint")
+const sha256 = require("nupp.digest.internal.sha256")
+const storage = require("nupp.runtime.storage")
 
 -- How many digits of a base's SHA-256 its saves carry.
 const ID_DIGITS = 32
@@ -538,8 +539,8 @@ local function changes(now: Graph, base: Base): (string, string)
     local replacedCount: integer = 0
     for id in ipairs(now.items) do
         if standsIn[id] then
-            replaced[#replaced + 1] = varint.encode(numberOf(id) as uint64)
-            replaced[#replaced + 1] = varint.encode(matches.base[id] as uint64)
+            replaced[#replaced + 1] = varints.encode(numberOf(id) as uint64)
+            replaced[#replaced + 1] = varints.encode(matches.base[id] as uint64)
             replacedCount += 1
             write()
         end
@@ -554,7 +555,7 @@ local function changes(now: Graph, base: Base): (string, string)
             schemas[#schemas + 1] = schema.text
             kept[index] = #schemas
         end
-        shapes[index] = varint.encode(((known or 0) * 2 + (keeps and 1 or 0)) as uint64)
+        shapes[index] = varints.encode(((known or 0) * 2 + (keeps and 1 or 0)) as uint64)
     end
     for index, id in ipairs(order) do
         if not matches.unchanged[id] then
@@ -566,9 +567,9 @@ local function changes(now: Graph, base: Base): (string, string)
 
     local before = table.concat({
         base.id,
-        varint.encode(#shapes as uint64),
+        varints.encode(#shapes as uint64),
         table.concat(shapes),
-        varint.encode(replacedCount as uint64),
+        varints.encode(replacedCount as uint64),
         table.concat(replaced),
     })
 
@@ -596,7 +597,7 @@ local function readBody(body: string): Read
 
     local function number(what: string): integer
         local value: uint64
-        value, at = varint.decode(body, at, what, fail)
+        value, at = varints.decode(body, at, what, fail)
         if value > 0xffffffffULL then
             fail(what .. " is past 32 bits")
         end

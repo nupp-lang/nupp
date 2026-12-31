@@ -14,9 +14,9 @@ with the reasons the native provider gives. Parsing performs no network or
 effect request. [](io) retains the parser during module initialization
 and constructs its shared public URI values from the returned components.
 ]]
-import io.internal.contracts
-import nupp.io.uri.whatwg
 
+local contracts = require("io.internal.contracts")
+const whatwg = require("nupp.io.uri.whatwg")
 local browserHost: any = rawget(_G, "__nuppBrowser")
 local provider = {}
 

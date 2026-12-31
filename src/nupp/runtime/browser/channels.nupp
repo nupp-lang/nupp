@@ -1,16 +1,16 @@
 @!internal
-import nupp.runtime.browser.effects
-import nupp.suspension
-import nupp.suspension.cancellation
-import nupp.internal.metatable
-import nupp.workers.internal.valuecodec
-import nupp.workers.internal.channeltypes
 
+local effects = require("nupp.runtime.browser.effects")
+local suspension = require("nupp.suspension")
+local cancellation = require("nupp.suspension.cancellation")
 local byteapi = require("bytes")
+local codec = require("nupp.workers.internal.valuecodec")
+local contract = require("nupp.workers.internal.channeltypes")
+local metatable = require("nupp.internal.metatable")
 
 local endpoints: {[any]: any} = metatable.weak("k")
-local senderMT = {__index = channeltypes.Sender}
-local receiverMT = {__index = channeltypes.Receiver}
+local senderMT = {__index = contract.Sender}
+local receiverMT = {__index = contract.Receiver}
 local MAX_WIRE_BYTES: integer = 512 * 1024
 
 local function ignore(_: any): nil
@@ -98,8 +98,8 @@ end
 
 local function encode(value: any): string
     local packed = {values = {value}, count = 1}
-    valuecodec.validate({values = {}, count = 0}, packed)
-    local bytes = valuecodec.encode(packed)
+    codec.validate({values = {}, count = 0}, packed)
+    local bytes = codec.encode(packed)
     if #bytes > MAX_WIRE_BYTES then
         error("nupp: browser channel payload exceeds 512 KiB", 3)
     end
@@ -161,7 +161,7 @@ end
 local function tryReceive(endpoint: any): (string, any)
     local owner = state(endpoint, "receiver")
     if owner.staged ~= nil then
-        local packed = valuecodec.decode(owner.staged)
+        local packed = codec.decode(owner.staged)
         if packed.count ~= 1 then
             error("nupp: invalid channel message", 2)
         end

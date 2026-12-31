@@ -1,7 +1,7 @@
 @!internal
-import bytes._representation
 
-local provider = assert(_representation.storage, "nupp.runtime.storage: no implementation is available for the target")
+local representation = require("bytes._representation")
+local provider = assert(representation.storage, "nupp.runtime.storage: no implementation is available for the target")
 
 export const allocateBytes = provider.allocbytes
 export const borrowString = provider.borrowstring

@@ -1,8 +1,8 @@
-import nupp.runtime.vm.heap
-import nupp.runtime.vm.values
-import nupp.runtime.core.arena
-import nupp.runtime.core.frames
-import nupp.runtime.vm.intrinsics
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const arena = require("nupp.runtime.core.arena")
+const frames = require("nupp.runtime.core.frames")
 
 -- Entry lends mapped, mutually disjoint storage and exclusive Heap.ranges/tasks
 -- plus final frame topology for the whole allocating-service extent. No frame
@@ -68,68 +68,60 @@ export function rootRangeCount(
     bytes: uint64
 ): uint64
     if frames.validStorage(state) == 0ULL
-        or frames.range(intrinsics.address(control), intrinsics.sizeOf<frames.RootControl>(), 8ULL) == 0ULL
+        or frames.range(native.address(control), native.sizeOf<frames.RootControl>(), 8ULL) == 0ULL
         or frames.range(external, bytes, 8ULL) == 0ULL
         or serial == 0ULL
     then
         return 0ULL
     end
-    local segment = intrinsics.loadPointer(state, intrinsics.fieldOffset<frames.State>("segment"))
-    local base = intrinsics.load64(segment, intrinsics.fieldOffset<arena.Segment>("base"))
-    local limit = intrinsics.load64(segment, intrinsics.fieldOffset<arena.Segment>("limit"))
-    local controlAddress = intrinsics.address(control)
-    local controlBytes = intrinsics.sizeOf<frames.RootControl>()
+    local segment = native.loadPointer(state, native.fieldOffset<frames.State>("segment"))
+    local base = native.load64(segment, native.fieldOffset<arena.Segment>("base"))
+    local limit = native.load64(segment, native.fieldOffset<arena.Segment>("limit"))
+    local controlAddress = native.address(control)
+    local controlBytes = native.sizeOf<frames.RootControl>()
     if frames.overlaps(controlAddress, controlBytes, base, limit - base)
-        or frames.overlaps(controlAddress, controlBytes, intrinsics.address(state), intrinsics.sizeOf<frames.State>())
+        or frames.overlaps(controlAddress, controlBytes, native.address(state), native.sizeOf<frames.State>())
+        or frames.overlaps(controlAddress, controlBytes, native.address(segment), native.sizeOf<arena.Segment>())
         or frames.overlaps(
             controlAddress,
             controlBytes,
-            intrinsics.address(segment),
-            intrinsics.sizeOf<arena.Segment>()
-        )
-        or frames.overlaps(
-            controlAddress,
-            controlBytes,
-            intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("helperBase")),
-            intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("helperBytes"))
+            native.load64(state, native.fieldOffset<frames.State>("helperBase")),
+            native.load64(state, native.fieldOffset<frames.State>("helperBytes"))
         )
         or frames.overlaps(external, bytes, base, limit - base)
         or frames.overlaps(external, bytes, controlAddress, controlBytes)
-        or frames.overlaps(external, bytes, intrinsics.address(state), intrinsics.sizeOf<frames.State>())
-        or frames.overlaps(external, bytes, intrinsics.address(segment), intrinsics.sizeOf<arena.Segment>())
+        or frames.overlaps(external, bytes, native.address(state), native.sizeOf<frames.State>())
+        or frames.overlaps(external, bytes, native.address(segment), native.sizeOf<arena.Segment>())
         or frames.overlaps(
             external,
             bytes,
-            intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("helperBase")),
-            intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("helperBytes"))
+            native.load64(state, native.fieldOffset<frames.State>("helperBase")),
+            native.load64(state, native.fieldOffset<frames.State>("helperBytes"))
         )
     then
         return 0ULL
     end
-    local rootMark = intrinsics.offset(control, intrinsics.fieldOffset<frames.RootControl>("mark"))
-    if intrinsics.load64(control, intrinsics.fieldOffset<frames.RootControl>("state")) ~= intrinsics.address(state)
-        or intrinsics.load64(rootMark, intrinsics.fieldOffset<arena.Mark>("owner")) ~= intrinsics.address(segment)
-        or intrinsics.load64(rootMark, intrinsics.fieldOffset<arena.Mark>("serial")) ~= serial
-        or serial > intrinsics.load64(segment, intrinsics.fieldOffset<arena.Segment>("issued"))
+    local rootMark = native.offset(control, native.fieldOffset<frames.RootControl>("mark"))
+    if native.load64(control, native.fieldOffset<frames.RootControl>("state")) ~= native.address(state)
+        or native.load64(rootMark, native.fieldOffset<arena.Mark>("owner")) ~= native.address(segment)
+        or native.load64(rootMark, native.fieldOffset<arena.Mark>("serial")) ~= serial
+        or serial > native.load64(segment, native.fieldOffset<arena.Segment>("issued"))
     then
         return 0ULL
     end
-    local phase = intrinsics.load64(control, intrinsics.fieldOffset<frames.RootControl>("phase"))
-    local count = intrinsics.load64(control, intrinsics.fieldOffset<frames.RootControl>("count"))
-    local depth = intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("depth"))
-    local active = intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("active"))
+    local phase = native.load64(control, native.fieldOffset<frames.RootControl>("phase"))
+    local count = native.load64(control, native.fieldOffset<frames.RootControl>("count"))
+    local depth = native.load64(state, native.fieldOffset<frames.State>("depth"))
+    local active = native.load64(state, native.fieldOffset<frames.State>("active"))
     if count > 1ULL
-        or (
-            count == 0ULL
-            and intrinsics.load64(control, intrinsics.fieldOffset<frames.RootControl>("value")) ~= values.NIL
-        )
+        or (count == 0ULL and native.load64(control, native.fieldOffset<frames.RootControl>("value")) ~= values.NIL)
     then
         return 0ULL
     end
     if phase == frames.ROOT_RETIRED then
         if active ~= 0ULL
             or depth ~= 0ULL
-            or intrinsics.load64(control, intrinsics.fieldOffset<frames.RootControl>("frame")) ~= 0ULL
+            or native.load64(control, native.fieldOffset<frames.RootControl>("frame")) ~= 0ULL
         then
             return 0ULL
         end
@@ -140,37 +132,37 @@ export function rootRangeCount(
         or (phase == frames.ROOT_ACTIVE and count ~= 0ULL)
         or (phase == frames.ROOT_COMPLETE and count ~= 1ULL)
         or depth == 0ULL
-        or depth > intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("limit"))
+        or depth > native.load64(state, native.fieldOffset<frames.State>("limit"))
         or depth > 65536ULL
-        or depth > (limit - base) // intrinsics.sizeOf<frames.Frame>()
+        or depth > (limit - base) // native.sizeOf<frames.Frame>()
     then
         return 0ULL
     end
-    local cursor = intrinsics.load64(segment, intrinsics.fieldOffset<arena.Segment>("cursor"))
-    if active < base or active > cursor or intrinsics.sizeOf<frames.Frame>() > cursor - active then
+    local cursor = native.load64(segment, native.fieldOffset<arena.Segment>("cursor"))
+    if active < base or active > cursor or native.sizeOf<frames.Frame>() > cursor - active then
         return 0ULL
     end
-    local frame = intrinsics.pointer(active)
-    local prepared = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("child"))
+    local frame = native.pointer(active)
+    local prepared = native.load64(frame, native.fieldOffset<frames.Frame>("child"))
     local total = depth
     if prepared ~= 0ULL then
         total = total + 1ULL
-        frame = intrinsics.pointer(prepared)
+        frame = native.pointer(prepared)
     end
     if phase == frames.ROOT_COMPLETE and (depth ~= 1ULL or prepared ~= 0ULL) then
         return 0ULL
     end
-    local top = intrinsics.load64(segment, intrinsics.fieldOffset<arena.Segment>("top"))
-    if top > intrinsics.load64(segment, intrinsics.fieldOffset<arena.Segment>("issued")) then
+    local top = native.load64(segment, native.fieldOffset<arena.Segment>("top"))
+    if top > native.load64(segment, native.fieldOffset<arena.Segment>("issued")) then
         return 0ULL
     end
     local below: uint64 = 0ULL
     local visited: uint64 = 0ULL
     while visited < total do
-        local address = intrinsics.address(frame)
+        local address = native.address(frame)
         if address < base
             or address > cursor
-            or intrinsics.sizeOf<frames.Frame>() > cursor - address
+            or native.sizeOf<frames.Frame>() > cursor - address
             or frames.validFrame(state, frame) == 0ULL
         then
             return 0ULL
@@ -184,118 +176,94 @@ export function rootRangeCount(
         elseif address == active then
             expectedPhase = frames.ACTIVE
         end
-        if intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("phase")) ~= expectedPhase
-            or intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("child")) ~= below
+        if native.load64(frame, native.fieldOffset<frames.Frame>("phase")) ~= expectedPhase
+            or native.load64(frame, native.fieldOffset<frames.Frame>("child")) ~= below
         then
             return 0ULL
         end
-        local info = intrinsics.loadPointer(frame, intrinsics.fieldOffset<frames.Frame>("functionInfo"))
-        local plan = intrinsics.loadPointer(frame, intrinsics.fieldOffset<frames.Frame>("windowPlan"))
+        local info = native.loadPointer(frame, native.fieldOffset<frames.Frame>("functionInfo"))
+        local plan = native.loadPointer(frame, native.fieldOffset<frames.Frame>("windowPlan"))
         if frames.rootStorage(state, control, info, plan) == 0ULL
-            or frames.overlaps(external, bytes, intrinsics.address(info), intrinsics.sizeOf<frames.FunctionInfo>())
-            or frames.overlaps(external, bytes, intrinsics.address(plan), intrinsics.sizeOf<frames.WindowPlan>())
+            or frames.overlaps(external, bytes, native.address(info), native.sizeOf<frames.FunctionInfo>())
+            or frames.overlaps(external, bytes, native.address(plan), native.sizeOf<frames.WindowPlan>())
             or frames.overlaps(
                 external,
                 bytes,
-                intrinsics.load64(info, intrinsics.fieldOffset<frames.FunctionInfo>("code")),
-                intrinsics.load64(info, intrinsics.fieldOffset<frames.FunctionInfo>("instructionCount")) * 16ULL
+                native.load64(info, native.fieldOffset<frames.FunctionInfo>("code")),
+                native.load64(info, native.fieldOffset<frames.FunctionInfo>("instructionCount")) * 16ULL
             )
         then
             return 0ULL
         end
-        local previous = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("previous"))
+        local previous = native.load64(frame, native.fieldOffset<frames.Frame>("previous"))
         local mark = rootMark
         if previous ~= 0ULL then
-            if previous < base or previous > address or intrinsics.sizeOf<frames.Frame>() > address - previous then
+            if previous < base or previous > address or native.sizeOf<frames.Frame>() > address - previous then
                 return 0ULL
             end
-            local parent = intrinsics.pointer(previous)
-            mark = intrinsics.offset(parent, intrinsics.fieldOffset<frames.Frame>("childMark"))
-            if intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("resultKind")) ~= frames.CALLER_DESTINATION
-                and intrinsics.load64(
+            local parent = native.pointer(previous)
+            mark = native.offset(parent, native.fieldOffset<frames.Frame>("childMark"))
+            if native.load64(frame, native.fieldOffset<frames.Frame>("resultKind")) ~= frames.CALLER_DESTINATION
+                and native.load64(frame, native.fieldOffset<frames.Frame>("resultKind")) ~= frames.PROTECTED_DESTINATION
+                and native.load64(
                     frame,
-                    intrinsics.fieldOffset<frames.Frame>("resultKind")
-                ) ~= frames.PROTECTED_DESTINATION
-                and intrinsics.load64(
-                    frame,
-                    intrinsics.fieldOffset<frames.Frame>("resultKind")
+                    native.fieldOffset<frames.Frame>("resultKind")
                 ) ~= frames.PROTECTED_PACK_DESTINATION
-                and intrinsics.load64(
+                and native.load64(frame, native.fieldOffset<frames.Frame>("resultKind")) ~= frames.TRUTH_DESTINATION
+                and native.load64(frame, native.fieldOffset<frames.Frame>("resultKind")) ~= frames.PACK_DESTINATION
+                and native.load64(frame, native.fieldOffset<frames.Frame>("resultKind")) ~= frames.MODULE_DESTINATION
+                and native.load64(frame, native.fieldOffset<frames.Frame>("resultKind")) ~= frames.LIBRARY_DESTINATION
+                and native.load64(frame, native.fieldOffset<frames.Frame>("resultKind")) ~= frames.REPORT_DESTINATION
+                and native.load64(frame, native.fieldOffset<frames.Frame>("resultKind")) ~= frames.HANDLER_DESTINATION
+                or native.load64(frame, native.fieldOffset<frames.Frame>("resultOwner")) ~= previous
+                or native.load64(
                     frame,
-                    intrinsics.fieldOffset<frames.Frame>("resultKind")
-                ) ~= frames.TRUTH_DESTINATION
-                and intrinsics.load64(
-                    frame,
-                    intrinsics.fieldOffset<frames.Frame>("resultKind")
-                ) ~= frames.PACK_DESTINATION
-                and intrinsics.load64(
-                    frame,
-                    intrinsics.fieldOffset<frames.Frame>("resultKind")
-                ) ~= frames.MODULE_DESTINATION
-                and intrinsics.load64(
-                    frame,
-                    intrinsics.fieldOffset<frames.Frame>("resultKind")
-                ) ~= frames.LIBRARY_DESTINATION
-                and intrinsics.load64(
-                    frame,
-                    intrinsics.fieldOffset<frames.Frame>("resultKind")
-                ) ~= frames.REPORT_DESTINATION
-                and intrinsics.load64(
-                    frame,
-                    intrinsics.fieldOffset<frames.Frame>("resultKind")
-                ) ~= frames.HANDLER_DESTINATION
-                or intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("resultOwner")) ~= previous
-                or intrinsics.load64(
-                    frame,
-                    intrinsics.fieldOffset<frames.Frame>("resultSlot")
-                ) >= intrinsics.load64(parent, intrinsics.fieldOffset<frames.Frame>("valueCount"))
+                    native.fieldOffset<frames.Frame>("resultSlot")
+                ) >= native.load64(parent, native.fieldOffset<frames.Frame>("valueCount"))
             then
                 return 0ULL
             end
         elseif visited + 1ULL ~= total
-            or address ~= intrinsics.load64(control, intrinsics.fieldOffset<frames.RootControl>("frame"))
-            or intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("resultKind")) ~= frames.ROOT_DESTINATION
-            or intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("resultOwner")) ~= controlAddress
-            or intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("resultSlot")) ~= 0ULL
+            or address ~= native.load64(control, native.fieldOffset<frames.RootControl>("frame"))
+            or native.load64(frame, native.fieldOffset<frames.Frame>("resultKind")) ~= frames.ROOT_DESTINATION
+            or native.load64(frame, native.fieldOffset<frames.Frame>("resultOwner")) ~= controlAddress
+            or native.load64(frame, native.fieldOffset<frames.Frame>("resultSlot")) ~= 0ULL
         then
             return 0ULL
         end
-        local before = intrinsics.load64(mark, intrinsics.fieldOffset<arena.Mark>("before"))
-        local older = intrinsics.load64(mark, intrinsics.fieldOffset<arena.Mark>("previous"))
-        if intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("resultCount")) ~= 1ULL
-            or intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("frameMark")) ~= intrinsics.address(mark)
-            or intrinsics.load64(mark, intrinsics.fieldOffset<arena.Mark>("owner")) ~= intrinsics.address(segment)
-            or intrinsics.load64(mark, intrinsics.fieldOffset<arena.Mark>("serial")) ~= top
+        local before = native.load64(mark, native.fieldOffset<arena.Mark>("before"))
+        local older = native.load64(mark, native.fieldOffset<arena.Mark>("previous"))
+        if native.load64(frame, native.fieldOffset<frames.Frame>("resultCount")) ~= 1ULL
+            or native.load64(frame, native.fieldOffset<frames.Frame>("frameMark")) ~= native.address(mark)
+            or native.load64(mark, native.fieldOffset<arena.Mark>("owner")) ~= native.address(segment)
+            or native.load64(mark, native.fieldOffset<arena.Mark>("serial")) ~= top
             or top == 0ULL
             or older >= top
-            or intrinsics.load64(mark, intrinsics.fieldOffset<arena.Mark>("finish")) ~= cursor
-            or intrinsics.load64(mark, intrinsics.fieldOffset<arena.Mark>("payload")) ~= address
+            or native.load64(mark, native.fieldOffset<arena.Mark>("finish")) ~= cursor
+            or native.load64(mark, native.fieldOffset<arena.Mark>("payload")) ~= address
             or before < base
             or before > address
             or address >= cursor
-            or intrinsics.load64(mark, intrinsics.fieldOffset<arena.Mark>("bytes")) ~= cursor - address
-            or intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("reservationBytes")) ~= cursor - address
+            or native.load64(mark, native.fieldOffset<arena.Mark>("bytes")) ~= cursor - address
+            or native.load64(frame, native.fieldOffset<frames.Frame>("reservationBytes")) ~= cursor - address
             or (older == 0ULL and before ~= base)
         then
             return 0ULL
         end
         if previous ~= 0ULL then
-            local parent = intrinsics.pointer(previous)
+            local parent = native.pointer(previous)
             if previous > before
-                or intrinsics.load64(
-                    parent,
-                    intrinsics.fieldOffset<frames.Frame>("reservationBytes")
-                ) > before - previous
+                or native.load64(parent, native.fieldOffset<frames.Frame>("reservationBytes")) > before - previous
             then
                 return 0ULL
             end
         end
         below = address
-        frame = intrinsics.pointer(previous)
+        frame = native.pointer(previous)
         top, cursor = older, before
         visited = visited + 1ULL
     end
-    if intrinsics.address(frame) ~= 0ULL then
+    if native.address(frame) ~= 0ULL then
         return 0ULL
     end
 
@@ -309,43 +277,35 @@ export function rootRanges(state: voidptr, control: voidptr, serial: uint64, out
     if capacity == 0ULL or capacity > 0x0fffffffffffffffULL then
         return 0ULL
     end
-    local count = rootRangeCount(state, control, serial, intrinsics.address(output), capacity * 16ULL)
+    local count = rootRangeCount(state, control, serial, native.address(output), capacity * 16ULL)
     if count == 0ULL or count > capacity then
         return 0ULL
     end
-    intrinsics.store64(
-        output,
-        0,
-        intrinsics.address(control) + intrinsics.word(intrinsics.fieldOffset<frames.RootControl>("value"))
-    )
-    intrinsics.store64(output, 8, intrinsics.load64(control, intrinsics.fieldOffset<frames.RootControl>("count")))
-    local frame = intrinsics.loadPointer(state, intrinsics.fieldOffset<frames.State>("active"))
-    if intrinsics.address(frame) ~= 0ULL then
-        local child = intrinsics.loadPointer(frame, intrinsics.fieldOffset<frames.Frame>("child"))
-        if intrinsics.address(child) ~= 0ULL then
+    native.store64(output, 0, native.address(control) + native.word(native.fieldOffset<frames.RootControl>("value")))
+    native.store64(output, 8, native.load64(control, native.fieldOffset<frames.RootControl>("count")))
+    local frame = native.loadPointer(state, native.fieldOffset<frames.State>("active"))
+    if native.address(frame) ~= 0ULL then
+        local child = native.loadPointer(frame, native.fieldOffset<frames.Frame>("child"))
+        if native.address(child) ~= 0ULL then
             frame = child
         end
     end
     local at: uint64 = 16ULL
-    while intrinsics.address(frame) ~= 0ULL do
-        intrinsics.store64(
+    while native.address(frame) ~= 0ULL do
+        native.store64(output, native.index(at), native.load64(frame, native.fieldOffset<frames.Frame>("values")))
+        native.store64(
             output,
-            intrinsics.index(at),
-            intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("values"))
+            native.index(at + 8ULL),
+            native.load64(frame, native.fieldOffset<frames.Frame>("liveValues"))
         )
-        intrinsics.store64(
+        native.store64(
             output,
-            intrinsics.index(at + 8ULL),
-            intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("liveValues"))
+            native.index(at + 16ULL),
+            native.address(frame) + native.word(native.fieldOffset<frames.Frame>("closureRoot"))
         )
-        intrinsics.store64(
-            output,
-            intrinsics.index(at + 16ULL),
-            intrinsics.address(frame) + intrinsics.word(intrinsics.fieldOffset<frames.Frame>("closureRoot"))
-        )
-        intrinsics.store64(output, intrinsics.index(at + 24ULL), 1ULL)
+        native.store64(output, native.index(at + 24ULL), 1ULL)
         at = at + 32ULL
-        frame = intrinsics.loadPointer(frame, intrinsics.fieldOffset<frames.Frame>("previous"))
+        frame = native.loadPointer(frame, native.fieldOffset<frames.Frame>("previous"))
     end
 
     return count
@@ -358,21 +318,21 @@ end
 -- This explicit bound caps publication/refusal work and root-descriptor backing;
 -- it does not change Heap.Words or limit other frozen-runtime uses of that type.
 local function words(vector: voidptr): uint64
-    if range(intrinsics.address(vector), intrinsics.sizeOf<heap.Words>()) == 0ULL then
+    if range(native.address(vector), native.sizeOf<heap.Words>()) == 0ULL then
         return 0ULL
     end
-    local count = intrinsics.load64(vector, intrinsics.fieldOffset<heap.Words>("count"))
-    local capacity = intrinsics.load64(vector, intrinsics.fieldOffset<heap.Words>("capacity"))
+    local count = native.load64(vector, native.fieldOffset<heap.Words>("count"))
+    local capacity = native.load64(vector, native.fieldOffset<heap.Words>("capacity"))
     if count > capacity or capacity > MAX_WORDS then
         return 0ULL
     end
-    local base = intrinsics.load64(vector, intrinsics.fieldOffset<heap.Words>("base"))
+    local base = native.load64(vector, native.fieldOffset<heap.Words>("base"))
     if capacity == 0ULL then
         if base ~= 0ULL then
             return 0ULL
         end
     elseif range(base, capacity * 8ULL) == 0ULL
-        or overlaps(base, capacity * 8ULL, intrinsics.address(vector), intrinsics.sizeOf<heap.Words>())
+        or overlaps(base, capacity * 8ULL, native.address(vector), native.sizeOf<heap.Words>())
     then
         return 0ULL
     end
@@ -392,12 +352,12 @@ export function publish(
     inputCount: uint64,
     result: voidptr
 ): uint64
-    local sa, ha, ra = intrinsics.address(scope), intrinsics.address(h), intrinsics.address(result)
-    local sb, hb, rb = intrinsics.sizeOf<Scope>(), intrinsics.sizeOf<heap.Heap>(), intrinsics.sizeOf<Result>()
+    local sa, ha, ra = native.address(scope), native.address(h), native.address(result)
+    local sb, hb, rb = native.sizeOf<Scope>(), native.sizeOf<heap.Heap>(), native.sizeOf<Result>()
     if range(sa, sb) == 0ULL or range(ha, hb) == 0ULL or range(ra, rb) == 0ULL or inputCount > MAX_WORDS then
         return 0ULL
     end
-    local ia, ib = intrinsics.address(inputs), inputCount * 8ULL
+    local ia, ib = native.address(inputs), inputCount * 8ULL
     if (inputCount == 0ULL and ia ~= 0ULL)
         or (inputCount ~= 0ULL and range(ia, ib) == 0ULL)
         or overlaps(sa, sb, ha, hb)
@@ -409,44 +369,41 @@ export function publish(
     then
         return 0ULL
     end
-    local phase = intrinsics.load64(scope, intrinsics.fieldOffset<Scope>("phase"))
-    local token = intrinsics.load64(scope, intrinsics.fieldOffset<Scope>("serial"))
+    local phase = native.load64(scope, native.fieldOffset<Scope>("phase"))
+    local token = native.load64(scope, native.fieldOffset<Scope>("serial"))
     if phase == 0ULL then
         local at: uint64 = 0ULL
         while at < sb do
-            if intrinsics.load64(scope, intrinsics.index(at)) ~= 0ULL then
+            if native.load64(scope, native.index(at)) ~= 0ULL then
                 return 0ULL
             end
             at = at + 8ULL
         end
-    elseif phase ~= CLOSED
-        or intrinsics.load64(scope, intrinsics.fieldOffset<Scope>("heap")) ~= ha
-        or token == 0ULL
-    then
+    elseif phase ~= CLOSED or native.load64(scope, native.fieldOffset<Scope>("heap")) ~= ha or token == 0ULL then
         return 0ULL
     end
     if token == 0xffffffffffffffffULL
-        or intrinsics.load64(result, intrinsics.fieldOffset<Result>("value")) ~= values.NIL
-        or intrinsics.load64(result, intrinsics.fieldOffset<Result>("count")) ~= 0ULL
-        or intrinsics.load64(result, intrinsics.fieldOffset<Result>("ready")) ~= 0ULL
+        or native.load64(result, native.fieldOffset<Result>("value")) ~= values.NIL
+        or native.load64(result, native.fieldOffset<Result>("count")) ~= 0ULL
+        or native.load64(result, native.fieldOffset<Result>("ready")) ~= 0ULL
     then
         return 0ULL
     end
-    local ranges = intrinsics.loadPointer(h, intrinsics.fieldOffset<heap.Heap>("ranges"))
-    local tasks = intrinsics.loadPointer(h, intrinsics.fieldOffset<heap.Heap>("tasks"))
+    local ranges = native.loadPointer(h, native.fieldOffset<heap.Heap>("ranges"))
+    local tasks = native.loadPointer(h, native.fieldOffset<heap.Heap>("tasks"))
     if words(ranges) == 0ULL
         or words(tasks) == 0ULL
-        or intrinsics.load64(tasks, intrinsics.fieldOffset<heap.Words>("count")) ~= 0ULL
+        or native.load64(tasks, native.fieldOffset<heap.Words>("count")) ~= 0ULL
     then
         return 0ULL
     end
-    local va, ta, vb = intrinsics.address(ranges), intrinsics.address(tasks), intrinsics.sizeOf<heap.Words>()
-    local base = intrinsics.load64(ranges, intrinsics.fieldOffset<heap.Words>("base"))
-    local capacity = intrinsics.load64(ranges, intrinsics.fieldOffset<heap.Words>("capacity"))
-    local before = intrinsics.load64(ranges, intrinsics.fieldOffset<heap.Words>("count"))
+    local va, ta, vb = native.address(ranges), native.address(tasks), native.sizeOf<heap.Words>()
+    local base = native.load64(ranges, native.fieldOffset<heap.Words>("base"))
+    local capacity = native.load64(ranges, native.fieldOffset<heap.Words>("capacity"))
+    local before = native.load64(ranges, native.fieldOffset<heap.Words>("count"))
     local backing = capacity * 8ULL
-    local taskBase = intrinsics.load64(tasks, intrinsics.fieldOffset<heap.Words>("base"))
-    local taskCapacity = intrinsics.load64(tasks, intrinsics.fieldOffset<heap.Words>("capacity"))
+    local taskBase = native.load64(tasks, native.fieldOffset<heap.Words>("base"))
+    local taskCapacity = native.load64(tasks, native.fieldOffset<heap.Words>("capacity"))
     local taskBytes = taskCapacity * 8ULL
     if capacity == 0ULL
         or (before & 1ULL) ~= 0ULL
@@ -492,8 +449,8 @@ export function publish(
     -- writable adapter metadata/backing; do not overwrite an enclosing root.
     local index: uint64 = 0ULL
     while index < before do
-        local oldBase = intrinsics.load64(intrinsics.pointer(base), intrinsics.index(index * 8ULL))
-        local oldCount = intrinsics.load64(intrinsics.pointer(base), intrinsics.index((index + 1ULL) * 8ULL))
+        local oldBase = native.load64(native.pointer(base), native.index(index * 8ULL))
+        local oldCount = native.load64(native.pointer(base), native.index((index + 1ULL) * 8ULL))
         if oldCount > 0x1fffffffffffffffULL then
             return 0ULL
         end
@@ -512,85 +469,81 @@ export function publish(
         end
         index = index + 2ULL
     end
-    local output = intrinsics.pointer(base + before * 8ULL)
+    local output = native.pointer(base + before * 8ULL)
     if rootRanges(state, control, rootSerial, output, pairs) ~= pairs then
         return 0ULL
     end
     -- No fallible operation or safepoint follows rootRanges' first store.
-    intrinsics.store64(output, intrinsics.index(pairs * 16ULL), ia)
-    intrinsics.store64(output, intrinsics.index(pairs * 16ULL + 8ULL), inputCount)
-    intrinsics.store64(
-        output,
-        intrinsics.index(pairs * 16ULL + 16ULL),
-        ra + intrinsics.word(intrinsics.fieldOffset<Result>("value"))
-    )
-    intrinsics.store64(output, intrinsics.index(pairs * 16ULL + 24ULL), 1ULL)
+    native.store64(output, native.index(pairs * 16ULL), ia)
+    native.store64(output, native.index(pairs * 16ULL + 8ULL), inputCount)
+    native.store64(output, native.index(pairs * 16ULL + 16ULL), ra + native.word(native.fieldOffset<Result>("value")))
+    native.store64(output, native.index(pairs * 16ULL + 24ULL), 1ULL)
     local after = before + pairs * 2ULL + 4ULL
     token = token + 1ULL
-    intrinsics.store64(scope, intrinsics.fieldOffset<Scope>("heap"), ha)
-    intrinsics.store64(scope, intrinsics.fieldOffset<Scope>("ranges"), va)
-    intrinsics.store64(scope, intrinsics.fieldOffset<Scope>("base"), base)
-    intrinsics.store64(scope, intrinsics.fieldOffset<Scope>("capacity"), capacity)
-    intrinsics.store64(scope, intrinsics.fieldOffset<Scope>("before"), before)
-    intrinsics.store64(scope, intrinsics.fieldOffset<Scope>("after"), after)
-    intrinsics.store64(scope, intrinsics.fieldOffset<Scope>("tasks"), ta)
-    intrinsics.store64(scope, intrinsics.fieldOffset<Scope>("taskBase"), taskBase)
-    intrinsics.store64(scope, intrinsics.fieldOffset<Scope>("taskCapacity"), taskCapacity)
-    intrinsics.store64(scope, intrinsics.fieldOffset<Scope>("state"), intrinsics.address(state))
-    intrinsics.store64(scope, intrinsics.fieldOffset<Scope>("control"), intrinsics.address(control))
-    intrinsics.store64(scope, intrinsics.fieldOffset<Scope>("rootSerial"), rootSerial)
-    intrinsics.store64(scope, intrinsics.fieldOffset<Scope>("result"), ra)
-    intrinsics.store64(scope, intrinsics.fieldOffset<Scope>("serial"), token)
-    intrinsics.store64(scope, intrinsics.fieldOffset<Scope>("phase"), LIVE)
-    intrinsics.store64(ranges, intrinsics.fieldOffset<heap.Words>("count"), after)
+    native.store64(scope, native.fieldOffset<Scope>("heap"), ha)
+    native.store64(scope, native.fieldOffset<Scope>("ranges"), va)
+    native.store64(scope, native.fieldOffset<Scope>("base"), base)
+    native.store64(scope, native.fieldOffset<Scope>("capacity"), capacity)
+    native.store64(scope, native.fieldOffset<Scope>("before"), before)
+    native.store64(scope, native.fieldOffset<Scope>("after"), after)
+    native.store64(scope, native.fieldOffset<Scope>("tasks"), ta)
+    native.store64(scope, native.fieldOffset<Scope>("taskBase"), taskBase)
+    native.store64(scope, native.fieldOffset<Scope>("taskCapacity"), taskCapacity)
+    native.store64(scope, native.fieldOffset<Scope>("state"), native.address(state))
+    native.store64(scope, native.fieldOffset<Scope>("control"), native.address(control))
+    native.store64(scope, native.fieldOffset<Scope>("rootSerial"), rootSerial)
+    native.store64(scope, native.fieldOffset<Scope>("result"), ra)
+    native.store64(scope, native.fieldOffset<Scope>("serial"), token)
+    native.store64(scope, native.fieldOffset<Scope>("phase"), LIVE)
+    native.store64(ranges, native.fieldOffset<heap.Words>("count"), after)
 
     return token
 end
 
 local function current(scope: voidptr, serial: uint64): uint64
-    if range(intrinsics.address(scope), intrinsics.sizeOf<Scope>()) == 0ULL
+    if range(native.address(scope), native.sizeOf<Scope>()) == 0ULL
         or serial == 0ULL
-        or intrinsics.load64(scope, intrinsics.fieldOffset<Scope>("phase")) ~= LIVE
-        or intrinsics.load64(scope, intrinsics.fieldOffset<Scope>("serial")) ~= serial
+        or native.load64(scope, native.fieldOffset<Scope>("phase")) ~= LIVE
+        or native.load64(scope, native.fieldOffset<Scope>("serial")) ~= serial
     then
         return 0ULL
     end
-    local h = intrinsics.loadPointer(scope, intrinsics.fieldOffset<Scope>("heap"))
-    local vector = intrinsics.loadPointer(scope, intrinsics.fieldOffset<Scope>("ranges"))
-    local tasks = intrinsics.loadPointer(scope, intrinsics.fieldOffset<Scope>("tasks"))
-    if intrinsics.load64(h, intrinsics.fieldOffset<heap.Heap>("ranges")) ~= intrinsics.address(vector)
-        or intrinsics.load64(h, intrinsics.fieldOffset<heap.Heap>("tasks")) ~= intrinsics.address(tasks)
-        or intrinsics.load64(
+    local h = native.loadPointer(scope, native.fieldOffset<Scope>("heap"))
+    local vector = native.loadPointer(scope, native.fieldOffset<Scope>("ranges"))
+    local tasks = native.loadPointer(scope, native.fieldOffset<Scope>("tasks"))
+    if native.load64(h, native.fieldOffset<heap.Heap>("ranges")) ~= native.address(vector)
+        or native.load64(h, native.fieldOffset<heap.Heap>("tasks")) ~= native.address(tasks)
+        or native.load64(
             vector,
-            intrinsics.fieldOffset<heap.Words>("base")
-        ) ~= intrinsics.load64(scope, intrinsics.fieldOffset<Scope>("base"))
-        or intrinsics.load64(
+            native.fieldOffset<heap.Words>("base")
+        ) ~= native.load64(scope, native.fieldOffset<Scope>("base"))
+        or native.load64(
             vector,
-            intrinsics.fieldOffset<heap.Words>("capacity")
-        ) ~= intrinsics.load64(scope, intrinsics.fieldOffset<Scope>("capacity"))
-        or intrinsics.load64(
+            native.fieldOffset<heap.Words>("capacity")
+        ) ~= native.load64(scope, native.fieldOffset<Scope>("capacity"))
+        or native.load64(
             vector,
-            intrinsics.fieldOffset<heap.Words>("count")
-        ) ~= intrinsics.load64(scope, intrinsics.fieldOffset<Scope>("after"))
-        or intrinsics.load64(tasks, intrinsics.fieldOffset<heap.Words>("count")) ~= 0ULL
-        or intrinsics.load64(
+            native.fieldOffset<heap.Words>("count")
+        ) ~= native.load64(scope, native.fieldOffset<Scope>("after"))
+        or native.load64(tasks, native.fieldOffset<heap.Words>("count")) ~= 0ULL
+        or native.load64(
             tasks,
-            intrinsics.fieldOffset<heap.Words>("base")
-        ) ~= intrinsics.load64(scope, intrinsics.fieldOffset<Scope>("taskBase"))
-        or intrinsics.load64(
+            native.fieldOffset<heap.Words>("base")
+        ) ~= native.load64(scope, native.fieldOffset<Scope>("taskBase"))
+        or native.load64(
             tasks,
-            intrinsics.fieldOffset<heap.Words>("capacity")
-        ) ~= intrinsics.load64(scope, intrinsics.fieldOffset<Scope>("taskCapacity"))
+            native.fieldOffset<heap.Words>("capacity")
+        ) ~= native.load64(scope, native.fieldOffset<Scope>("taskCapacity"))
     then
         return 0ULL
     end
 
     return outsideFrames(
-        intrinsics.loadPointer(scope, intrinsics.fieldOffset<Scope>("state")),
-        intrinsics.loadPointer(scope, intrinsics.fieldOffset<Scope>("control")),
-        intrinsics.load64(scope, intrinsics.fieldOffset<Scope>("rootSerial")),
-        intrinsics.address(scope),
-        intrinsics.sizeOf<Scope>()
+        native.loadPointer(scope, native.fieldOffset<Scope>("state")),
+        native.loadPointer(scope, native.fieldOffset<Scope>("control")),
+        native.load64(scope, native.fieldOffset<Scope>("rootSerial")),
+        native.address(scope),
+        native.sizeOf<Scope>()
     )
 end
 
@@ -601,19 +554,19 @@ export function storeResult(scope: voidptr, serial: uint64, value: uint64, produ
     if produced > 1ULL or current(scope, serial) == 0ULL then
         return 0ULL
     end
-    local result = intrinsics.loadPointer(scope, intrinsics.fieldOffset<Scope>("result"))
-    if intrinsics.load64(result, intrinsics.fieldOffset<Result>("ready")) ~= 0ULL
-        or intrinsics.load64(result, intrinsics.fieldOffset<Result>("count")) ~= 0ULL
-        or intrinsics.load64(result, intrinsics.fieldOffset<Result>("value")) ~= values.NIL
+    local result = native.loadPointer(scope, native.fieldOffset<Scope>("result"))
+    if native.load64(result, native.fieldOffset<Result>("ready")) ~= 0ULL
+        or native.load64(result, native.fieldOffset<Result>("count")) ~= 0ULL
+        or native.load64(result, native.fieldOffset<Result>("value")) ~= values.NIL
     then
         return 0ULL
     end
     if produced == 0ULL then
         value = values.NIL
     end
-    intrinsics.store64(result, intrinsics.fieldOffset<Result>("value"), value)
-    intrinsics.store64(result, intrinsics.fieldOffset<Result>("count"), produced)
-    intrinsics.store64(result, intrinsics.fieldOffset<Result>("ready"), 1ULL)
+    native.store64(result, native.fieldOffset<Result>("value"), value)
+    native.store64(result, native.fieldOffset<Result>("count"), produced)
+    native.store64(result, native.fieldOffset<Result>("ready"), 1ULL)
 
     return 1ULL
 end
@@ -625,23 +578,23 @@ export function close(scope: voidptr, serial: uint64): uint64
     if current(scope, serial) == 0ULL then
         return 0ULL
     end
-    local result = intrinsics.loadPointer(scope, intrinsics.fieldOffset<Scope>("result"))
-    local count = intrinsics.load64(result, intrinsics.fieldOffset<Result>("count"))
-    local ready = intrinsics.load64(result, intrinsics.fieldOffset<Result>("ready"))
+    local result = native.loadPointer(scope, native.fieldOffset<Scope>("result"))
+    local count = native.load64(result, native.fieldOffset<Result>("count"))
+    local ready = native.load64(result, native.fieldOffset<Result>("ready"))
     if count > 1ULL
         or ready > 1ULL
         or (ready == 0ULL and count ~= 0ULL)
-        or (count == 0ULL and intrinsics.load64(result, intrinsics.fieldOffset<Result>("value")) ~= values.NIL)
+        or (count == 0ULL and native.load64(result, native.fieldOffset<Result>("value")) ~= values.NIL)
     then
         return 0ULL
     end
-    local vector = intrinsics.loadPointer(scope, intrinsics.fieldOffset<Scope>("ranges"))
-    intrinsics.store64(
+    local vector = native.loadPointer(scope, native.fieldOffset<Scope>("ranges"))
+    native.store64(
         vector,
-        intrinsics.fieldOffset<heap.Words>("count"),
-        intrinsics.load64(scope, intrinsics.fieldOffset<Scope>("before"))
+        native.fieldOffset<heap.Words>("count"),
+        native.load64(scope, native.fieldOffset<Scope>("before"))
     )
-    intrinsics.store64(scope, intrinsics.fieldOffset<Scope>("phase"), CLOSED)
+    native.store64(scope, native.fieldOffset<Scope>("phase"), CLOSED)
 
     return 1ULL
 end

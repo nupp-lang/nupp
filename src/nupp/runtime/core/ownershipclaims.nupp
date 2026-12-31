@@ -3,7 +3,8 @@ The words a function's claims come in, as nupp.core.bytecode.ownershipplan write
 whether they are well formed, and what they say. What the function's instructions do
 with them is nupp.runtime.core.ownershipadmission's to follow.
 ]]
-import nupp.runtime.vm.intrinsics
+
+const native = require("nupp.runtime.vm.intrinsics")
 
 const WORD: uint64 = 8ULL
 const HALF: uint64 = 4ULL
@@ -28,15 +29,15 @@ export const RESULT_CLAIM: uint64 = 0ULL
 export const RESULT_NONE: uint64 = 1ULL
 
 local function byteAt(d: voidptr, at: uint64, field: uint64): uint64
-    return intrinsics.word(intrinsics.load8(d, intrinsics.index(at + field))) & BYTE_MASK
+    return native.word(native.load8(d, native.index(at + field))) & BYTE_MASK
 end
 
 local function shortAt(plan: uint64, at: uint64): uint64
-    return (intrinsics.load64(intrinsics.pointer(plan), 0) >> (at * SHORT_BITS)) & SHORT_MASK
+    return (native.load64(native.pointer(plan), 0) >> (at * SHORT_BITS)) & SHORT_MASK
 end
 
 local function halfAt(address: uint64): uint64
-    return intrinsics.word(intrinsics.load32(intrinsics.pointer(address), 0)) & LOW_MASK
+    return native.word(native.load32(native.pointer(address), 0)) & LOW_MASK
 end
 
 --- How many values a typed call of a function with claims `plan` passes.
@@ -74,8 +75,7 @@ end
 
 --- Whether the set at `set` has slot `slot`.
 export function has(set: uint64, slot: uint64): boolean
-    return (intrinsics.load64(intrinsics.pointer(set + (slot >> SLOT_SHIFT) * WORD), 0) >> (slot & SLOT_LOW))
-        & 1ULL ~= 0ULL
+    return (native.load64(native.pointer(set + (slot >> SLOT_SHIFT) * WORD), 0) >> (slot & SLOT_LOW)) & 1ULL ~= 0ULL
 end
 
 -- Whether the set at `set` has no slot from `count` on, of the `stride` bytes it takes.
@@ -94,10 +94,7 @@ end
 local function same(left: uint64, right: uint64, bytes: uint64): boolean
     local at: uint64 = 0ULL
     while at < bytes do
-        if intrinsics.load64(
-            intrinsics.pointer(left + at),
-            0
-        ) ~= intrinsics.load64(intrinsics.pointer(right + at), 0) then
+        if native.load64(native.pointer(left + at), 0) ~= native.load64(native.pointer(right + at), 0) then
             return false
         end
         at = at + WORD
@@ -113,7 +110,7 @@ local function resultsFit(plan: uint64): boolean
     local first = resultsAt(plan)
     local stop = setsAt(plan) - first
     while at < stop do
-        local result = byteAt(intrinsics.pointer(first), at, 0ULL)
+        local result = byteAt(native.pointer(first), at, 0ULL)
         if at >= count and result ~= 0ULL or result > RESULT_NONE + parametersOf(plan) then
             return false
         end
@@ -201,7 +198,7 @@ end
 
 --- What result `index` is.
 export function resultOf(plan: uint64, index: uint64): uint64
-    return byteAt(intrinsics.pointer(resultsAt(plan)), index, 0ULL)
+    return byteAt(native.pointer(resultsAt(plan)), index, 0ULL)
 end
 
 --- Whether a typed call gives up its claim to parameter `index`, from 0.

@@ -9,24 +9,25 @@ metamethod's call (`CALLED`), whose result lands in the slot it was given. The
 handler then goes on in the frame that is active. A metamethod is staged in the
 frame's last four value slots, which the lowering keeps free.
 ]]
-import nupp.runtime.vm.heap
-import nupp.runtime.vm.values
-import nupp.runtime.core.context
-import nupp.runtime.core.frames
-import nupp.runtime.core.framedtables
-import nupp.runtime.core.framedtext
-import nupp.runtime.core.corestorage
-import nupp.runtime.core.gueststorage
-import nupp.runtime.core.guestscope
-import nupp.runtime.core.guestarith
-import nupp.runtime.core.guesterrors
-import nupp.runtime.core.guestmeta
-import nupp.runtime.core.guestsetops
-import nupp.runtime.setoperations
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.coretables
-import nupp.runtime.core.corestrings
-import nupp.runtime.core.guestops
+
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const context = require("nupp.runtime.core.context")
+const frames = require("nupp.runtime.core.frames")
+const tables = require("nupp.runtime.core.coretables")
+const framedtables = require("nupp.runtime.core.framedtables")
+const framedtext = require("nupp.runtime.core.framedtext")
+const strings = require("nupp.runtime.core.corestrings")
+const corestorage = require("nupp.runtime.core.corestorage")
+const gueststorage = require("nupp.runtime.core.gueststorage")
+const guestscope = require("nupp.runtime.core.guestscope")
+const guestarith = require("nupp.runtime.core.guestarith")
+const guesterrors = require("nupp.runtime.core.guesterrors")
+const guestmeta = require("nupp.runtime.core.guestmeta")
+const guestsetops = require("nupp.runtime.core.guestsetops")
+const setoperations = require("nupp.runtime.setoperations")
+const ops = require("nupp.runtime.core.guestops")
 
 --- What an operation answers in place of a value: an object's tag over an address
 --- no object has.
@@ -53,12 +54,12 @@ const WORD: uint64 = 8ULL
 -- declaration's metatable reads and writes (guestmeta.structmeta), not an
 -- element of its storage.
 local function structNamed(ctx: voidptr, subject: uint64, key: uint64): boolean
-    return corestrings.header(key) ~= 0ULL and guestmeta.structmeta(ctx, subject) ~= values.NIL
+    return strings.header(key) ~= 0ULL and guestmeta.structmeta(ctx, subject) ~= values.NIL
 end
 
 -- Records that `pc` raised an error and answers `FAILED`.
 local function raised(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
-    guestops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+    ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 
     return FAILED
 end
@@ -76,24 +77,24 @@ export const OPERATION_BITS: uint64 = 40ULL
 -- Puts `callee` and its first two arguments, `a` and `b`, where a metamethod's call
 -- is staged, and answers where the third goes, or zero for a frame with no room.
 local function staged(frame: voidptr, callee: uint64, a: uint64, b: uint64): uint64
-    local slots = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("valueCount"))
+    local slots = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
     if slots <= STAGED then
         return 0ULL
     end
-    local window = intrinsics.loadPointer(frame, intrinsics.fieldOffset<frames.Frame>("values"))
-    local top = intrinsics.offset(window, intrinsics.index((slots - STAGED) * WORD))
-    intrinsics.store64(top, 0, callee)
-    intrinsics.store64(top, 8, a)
-    intrinsics.store64(top, 16, b)
+    local window = native.loadPointer(frame, native.fieldOffset<frames.Frame>("values"))
+    local top = native.offset(window, native.index((slots - STAGED) * WORD))
+    native.store64(top, 0, callee)
+    native.store64(top, 8, a)
+    native.store64(top, 16, b)
 
-    return intrinsics.address(top) + 3ULL * WORD
+    return native.address(top) + 3ULL * WORD
 end
 
 -- Makes the staged call, of `count` arguments, for the instruction at `pc`: its
 -- result lands in slot `into`, as a boolean with `TRUTH` in it.
 local function started(ctx: voidptr, frame: voidptr, pc: voidptr, count: uint64, into: uint64): uint64
     -- It refuses a frame `staged` found no room in.
-    if guestops.metaCall(ctx, frame, pc, count, into & SLOT, into >> TRUTH_BITS & 1ULL) ~= 1ULL then
+    if ops.metaCall(ctx, frame, pc, count, into & SLOT, into >> TRUTH_BITS & 1ULL) ~= 1ULL then
         return FAILED
     end
 
@@ -144,7 +145,7 @@ export function routed(
 ): uint64
     local third = staged(frame, route, values.TAG_INTEGER | into >> OPERATION_BITS, left)
     if third ~= 0ULL then
-        intrinsics.store64(intrinsics.pointer(third), 0, right)
+        native.store64(native.pointer(third), 0, right)
     end
 
     return started(ctx, frame, pc, 3ULL, into)
@@ -167,18 +168,18 @@ export function direct(ctx: voidptr, pc: voidptr, subject: uint64, key: uint64):
     local site = guestscope.fieldSite(ctx, pc)
     local found = values.NIL
     if tag == values.TAG_OBJ and site ~= 0ULL then
-        found = coretables.listedAt(header, key, intrinsics.word(intrinsics.load8(intrinsics.pointer(site), 0)))
+        found = tables.listedAt(header, key, native.word(native.load8(native.pointer(site), 0)))
     end
     if found == values.NIL then
-        found = coretables.get(header, key)
+        found = tables.get(header, key)
         if found ~= values.NIL and tag == values.TAG_OBJ and site ~= 0ULL then
-            local position = coretables.listedPosition(header, key)
-            if position ~= coretables.LISTED_NONE then
-                intrinsics.store8(intrinsics.pointer(site), 0, position)
+            local position = tables.listedPosition(header, key)
+            if position ~= tables.LISTED_NONE then
+                native.store8(native.pointer(site), 0, position)
             end
         end
     end
-    if found == values.NIL and coretables.meta(header) ~= values.NIL then
+    if found == values.NIL and tables.meta(header) ~= values.NIL then
         return MISSING
     end
 
@@ -241,7 +242,7 @@ export function write(ctx: voidptr, frame: voidptr, pc: voidptr, subject: uint64
     local status = guestmeta.META_PENDING
     if header ~= 0ULL then
         status = guestmeta.tableSet(ctx, header, key, value)
-        if status == coretables.NO_MEMORY and coretables.framed(header) then
+        if status == tables.NO_MEMORY and tables.framed(header) then
             header = framedtables.moved(ctx, subject) & values.PAYLOAD
             status = guestmeta.tableSet(ctx, header, key, value)
         end
@@ -255,10 +256,10 @@ export function write(ctx: voidptr, frame: voidptr, pc: voidptr, subject: uint64
     if status == guestmeta.META_PENDING then
         -- A __newindex function, called with the table, key and value.
         local callee = guestmeta.takeMeta(ctx)
-        local last = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("valueCount")) - 1ULL
+        local last = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount")) - 1ULL
         local third = staged(frame, callee, guestmeta.metaSelf(ctx), key)
         if third ~= 0ULL then
-            intrinsics.store64(intrinsics.pointer(third), 0, value)
+            native.store64(native.pointer(third), 0, value)
         end
 
         return started(ctx, frame, pc, 3ULL, last)
@@ -266,12 +267,12 @@ export function write(ctx: voidptr, frame: voidptr, pc: voidptr, subject: uint64
         guesterrors.fault(ctx, guestscope.FAULT_READONLY, values.NIL, values.NIL)
 
         return raised(ctx, frame, pc)
-    elseif status == coretables.BAD_KEY then
+    elseif status == tables.BAD_KEY then
         guesterrors.fault(ctx, guestscope.FAULT_KEY, key, values.NIL)
 
         return raised(ctx, frame, pc)
-    elseif status ~= coretables.OK then
-        guestops.fail(ctx, frame, pc, guestops.RESOURCE)
+    elseif status ~= tables.OK then
+        ops.fail(ctx, frame, pc, ops.RESOURCE)
 
         return FAILED
     end
@@ -285,7 +286,7 @@ local function storable(subject: uint64): uint64
     local header = guestmeta.tableof(subject)
     if header == 0ULL then
         return 0ULL
-    elseif coretables.meta(header) ~= values.NIL or coretables.frozen(header) then
+    elseif tables.meta(header) ~= values.NIL or tables.frozen(header) then
         return 0ULL
     end
 
@@ -301,13 +302,13 @@ export function storeWord(ctx: voidptr, subject: uint64, form: uint64, index: ui
     local header = storable(subject)
     if header == 0ULL then
         return false
-    elseif coretables.packedkind(header) ~= form & KIND_MASK then
+    elseif tables.packedkind(header) ~= form & KIND_MASK then
         return false
-    elseif form & REPLACES ~= 0ULL and index - 1ULL >= coretables.length(header) then
+    elseif form & REPLACES ~= 0ULL and index - 1ULL >= tables.length(header) then
         return false
     end
     @unsafe do
-        return coretables.storePacked(intrinsics.pointer(guestscope.guestHeap(ctx)) as heap.Heap*, header, index, bits)
+        return tables.storePacked(native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*, header, index, bits)
     end
 end
 
@@ -318,16 +319,11 @@ export function storeElement(ctx: voidptr, subject: uint64, index: uint64, value
     local header = storable(subject)
     if header == 0ULL or value == values.NIL then
         return false
-    elseif coretables.packedkind(header) ~= 0ULL then
+    elseif tables.packedkind(header) ~= 0ULL then
         return false
     end
     @unsafe do
-        return coretables.replaceElement(
-            intrinsics.pointer(guestscope.guestHeap(ctx)) as heap.Heap*,
-            header,
-            index,
-            value
-        )
+        return tables.replaceElement(native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*, header, index, value)
     end
 end
 
@@ -364,7 +360,7 @@ export function storeField(ctx: voidptr, subject: uint64, index: uint64, place: 
     local kind = (place >> 32ULL) & corestorage.PLACE_KIND
     @unsafe do
         corestorage.written(
-            intrinsics.pointer(guestscope.guestHeap(ctx)) as heap.Heap*,
+            native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*,
             subject & values.PAYLOAD,
             address,
             corestorage.elementwidth(kind)
@@ -381,11 +377,11 @@ export function count(subject: uint64): uint64
     local header = guestmeta.tableof(subject)
     if header == 0ULL then
         return MISSING
-    elseif coretables.meta(header) ~= values.NIL then
+    elseif tables.meta(header) ~= values.NIL then
         return MISSING
     end
 
-    return coretables.length(header)
+    return tables.length(header)
 end
 
 --- `left == right` for the instruction at `pc`, a metamethod's result landing in

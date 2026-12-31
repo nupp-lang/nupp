@@ -16,10 +16,10 @@ The entropy and UUID services retain this module during initialization. Its
 values satisfy the private runtime contracts; no JavaScript function or
 provider instance is copied into a child Lua state.
 ]]
-import nupp.runtime.contracts
-import nupp.runtime.browser.response
 
 local byteapi = require("bytes")
+local contracts = require("nupp.runtime.contracts")
+local response = require("nupp.runtime.browser.response")
 
 local function invalid(kind: string): never
     error("nupp: browser crypto returned invalid " .. kind, 3)

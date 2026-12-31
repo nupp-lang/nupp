@@ -3,7 +3,8 @@ Code compiled ahead of time, as the runtime finds it in a program's image
 (nupp.core.native.section), and the bridge's export that maps it, `nupp_core_code` in
 native/corebridge/main.c. Nothing here is compiled while the program runs.
 ]]
-import nupp.runtime.vm.intrinsics
+
+const native = require("nupp.runtime.vm.intrinsics")
 
 cdef function nupp_core_code(operation: uint64, borrows code: voidptr, bytes: uint64): uint64
 
@@ -43,17 +44,17 @@ end
 --- The address of the handler of a site (native/corec/releasesites.c), or 0 where this
 --- runtime has none.
 export function handler(site: uint64): uint64
-    return nupp_core_code(HANDLER, intrinsics.pointer(0ULL), site)
+    return nupp_core_code(HANDLER, native.pointer(0ULL), site)
 end
 
 --- Runs the code of the native code section at `section`: the address of its pages, or
 --- 0 when it is for another runtime.
 export function runImage(section: uint64): uint64
-    return nupp_core_code(IMAGE, intrinsics.pointer(section), 0ULL)
+    return nupp_core_code(IMAGE, native.pointer(section), 0ULL)
 end
 
 --- Unmaps the pages at `at`, unless another entry of the program may run them.
 export function free(at: uint64): nil
-    local pages = intrinsics.pointer(at)
-    local _ = nupp_core_code(FREE, pages, intrinsics.load64(pages, intrinsics.fieldOffset<CodeRegion>("bytes")))
+    local pages = native.pointer(at)
+    local _ = nupp_core_code(FREE, pages, native.load64(pages, native.fieldOffset<CodeRegion>("bytes")))
 end

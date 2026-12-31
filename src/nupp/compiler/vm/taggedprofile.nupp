@@ -1,40 +1,38 @@
-import nupp.compiler.vm.graph
-import nupp.compiler.vm.imagebytes
-import nupp.compiler.vm.corelibrary
-import nupp.compiler.vm.graphcalls
-import nupp.compiler.syntax.cst
-import nupp.compiler.vm.outsidedefaults
-import nupp.compiler.syntax.lexer
-import nupp.compiler.types.indexedviews
-import nupp.compiler.vm.indexedaccess
-import nupp.compiler.vm.taggedvalues
-import nupp.compiler.vm.taggedcalls
-import nupp.compiler.vm.taggedstatements
-import nupp.compiler.vm.taggedsets
-import nupp.compiler.vm.scalartypeof
-import nupp.compiler.vm.ownedclosures
-import nupp.compiler.vm.construction
-import nupp.compiler.vm.constructionreuse
-import nupp.compiler.vm.setownership
-import nupp.compiler.vm.taggedstructs
-import nupp.compiler.vm.exportforwarders
-import nupp.compiler.vm.derivedmembers
-import nupp.compiler.vm.recordcallables
-import nupp.compiler.vm.taggedforeign
-import nupp.compiler.vm.taggedpredicate
-import nupp.compiler.vm.scalarcapabilities
-import nupp.compiler.vm.scalarlanes
-import nupp.compiler.vm.columnaraccess
-import nupp.compiler.vm.sendableoutline
-import nupp.compiler.vm.recordfacts
-import nupp.compiler.vm.localrecord
-import nupp.compiler.vm.recordscalars
-import nupp.compiler.coverage
-import nupp.core.bytecode.frozen
-import nupp.compiler.vm.frozenvalues
-import nupp.compiler.vm.corebytecode
-import nupp.compiler.vm.taggedprofile
-
+local graph = require("nupp.compiler.vm.graph")
+local imagebytes = require("nupp.compiler.vm.imagebytes")
+local corelibrary = require("nupp.compiler.vm.corelibrary")
+local graphcalls = require("nupp.compiler.vm.graphcalls")
+local cst = require("nupp.compiler.syntax.cst")
+local outsidedefaults = require("nupp.compiler.vm.outsidedefaults")
+local lexer = require("nupp.compiler.syntax.lexer")
+local indexedviews = require("nupp.compiler.types.indexedviews")
+local indexedaccess = require("nupp.compiler.vm.indexedaccess")
+local taggedvalues = require("nupp.compiler.vm.taggedvalues")
+local taggedcalls = require("nupp.compiler.vm.taggedcalls")
+local taggedstatements = require("nupp.compiler.vm.taggedstatements")
+local taggedsets = require("nupp.compiler.vm.taggedsets")
+local scalartypeof = require("nupp.compiler.vm.scalartypeof")
+local ownedclosures = require("nupp.compiler.vm.ownedclosures")
+local construction = require("nupp.compiler.vm.construction")
+local constructionreuse = require("nupp.compiler.vm.constructionreuse")
+local setownership = require("nupp.compiler.vm.setownership")
+local taggedstructs = require("nupp.compiler.vm.taggedstructs")
+local exportforwarders = require("nupp.compiler.vm.exportforwarders")
+local derivedmembers = require("nupp.compiler.vm.derivedmembers")
+local recordcallables = require("nupp.compiler.vm.recordcallables")
+local taggedforeign = require("nupp.compiler.vm.taggedforeign")
+local taggedpredicate = require("nupp.compiler.vm.taggedpredicate")
+local scalarcapabilities = require("nupp.compiler.vm.scalarcapabilities")
+local scalarlanes = require("nupp.compiler.vm.scalarlanes")
+local columnaraccess = require("nupp.compiler.vm.columnaraccess")
+local sendableoutline = require("nupp.compiler.vm.sendableoutline")
+local recordfacts = require("nupp.compiler.vm.recordfacts")
+local localrecord = require("nupp.compiler.vm.localrecord")
+local recordscalars = require("nupp.compiler.vm.recordscalars")
+local coverage = require("nupp.compiler.coverage")
+local frozen = require("nupp.core.bytecode.frozen")
+local bytecode = require("nupp.compiler.vm.corebytecode")
+local frozenvalues = require("nupp.compiler.vm.frozenvalues")
 local binding = taggedvalues.binding
 local catalog = taggedvalues.catalog
 local cleanupProfile = taggedstatements.cleanupProfile
@@ -673,7 +671,7 @@ end
 export function entryBindings(ctx: any, node: any): nil
     ordinaryCaptures(ctx.fn)
     for _, item in ipairs(ctx.fn.captures) do
-        local value = ctx.emit(node, "GetUpval", {item.own and corebytecode.OWN_CLOSURE or item.id}, "tagged")
+        local value = ctx.emit(node, "GetUpval", {item.own and bytecode.OWN_CLOSURE or item.id}, "tagged")
         if item.mode ~= "take" then
             ctx.bind(item.definition, value)
         end
@@ -1036,7 +1034,7 @@ end
 export function hooks(keepRecords: boolean?): any
     local profile = {}
     -- Every export of this module is a hook.
-    for name, member in pairs(taggedprofile) do
+    for name, member in pairs(require("nupp.compiler.vm.taggedprofile")) do
         profile[name] = member
     end
     profile.erasedStatement = function(ctx: any, stat: any): nil

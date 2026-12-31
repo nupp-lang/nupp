@@ -5,7 +5,8 @@ The core's answer to `nupp.digest.internal.sha256`: the same digest, computed
 by the core over the string's bytes (hashcalls, guesthash) rather than by the
 Nupp compression function, which guest code runs at kilobytes a second.
 ]]
-import nupp.runtime.hashcalls
+
+const hashcalls = require("nupp.runtime.hashcalls")
 
 -- The longest input the portable implementation addresses.
 const LONGEST = 0x7FFFFFFF

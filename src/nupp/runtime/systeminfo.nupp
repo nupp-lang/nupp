@@ -3,10 +3,11 @@
 --[[
 Cached system facts and filesystem capability metadata, independent of file I/O.
 ]]
-import nupp.runtime.system
-import nupp.runtime.target
-import io.internal.files.messages
-import nupp.internal.metatable
+
+const system = require("nupp.runtime.system")
+const target = require("nupp.runtime.target")
+const messages = require("io.internal.files.messages")
+local metatable = require("nupp.internal.metatable")
 
 const _SUSPENSION_REQUIRES = "@requires-dynamically nupp.suspension"
 const _EFFECTS_REQUIRES = "@requires-dynamically nupp.runtime.browser.effects"

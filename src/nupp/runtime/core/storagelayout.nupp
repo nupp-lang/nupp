@@ -12,9 +12,11 @@ has says where every one is. `referenceWords` and `rawWords` read them from an
 object of any class, a collected one's from its heap header, and everything that
 walks a typed object asks them.
 ]]
-import nupp.runtime.vm.values
-import nupp.runtime.vm.heap
-import nupp.runtime.vm.intrinsics
+
+const native = require("nupp.runtime.vm.intrinsics")
+
+const values = require("nupp.runtime.vm.values")
+const heap = require("nupp.runtime.vm.heap")
 
 --- A typed object its frame's return frees.
 export const CLASS_FRAME: uint64 = 1ULL
@@ -93,9 +95,9 @@ end
 --- The reference words of the typed object whose header is at `at`, whichever class
 --- holds it. They start heap.HEADER_BYTES past it.
 export function referenceWords(at: uint64): uint64
-    local word = intrinsics.load64(intrinsics.pointer(at), 0)
+    local word = native.load64(native.pointer(at), 0)
     if isCollected(word) then
-        return intrinsics.load64(intrinsics.pointer(at), intrinsics.fieldOffset<heap.Header>("auxLen"))
+        return native.load64(native.pointer(at), native.fieldOffset<heap.Header>("auxLen"))
     end
 
     return refsOf(word)
@@ -104,11 +106,9 @@ end
 --- The raw words of the typed object whose header is at `at`, which follow its
 --- references. 0 for a captured variable's cell.
 export function rawWords(at: uint64): uint64
-    local word = intrinsics.load64(intrinsics.pointer(at), 0)
+    local word = native.load64(native.pointer(at), 0)
     if isCollected(word) then
-        local bytes = intrinsics.word(
-            intrinsics.load32(intrinsics.pointer(at), intrinsics.fieldOffset<heap.Header>("size"))
-        )
+        local bytes = native.word(native.load32(native.pointer(at), native.fieldOffset<heap.Header>("size")))
 
         return (bytes - heap.HEADER_BYTES) // WORD_BYTES - referenceWords(at)
     end

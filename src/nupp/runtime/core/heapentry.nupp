@@ -1,13 +1,13 @@
-import nupp.runtime.vm.arena
-import nupp.runtime.vm.heap
-import nupp.runtime.vm.collector
-import nupp.runtime.vm.values
-import nupp.runtime.core.frames
-import nupp.runtime.core.rootentry
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core
-import nupp.runtime.core.frameroots
-import nupp.runtime.core.cellservice
+const native = require("nupp.runtime.vm.intrinsics")
+const arena = require("nupp.runtime.vm.arena")
+const heap = require("nupp.runtime.vm.heap")
+const collector = require("nupp.runtime.vm.collector")
+const values = require("nupp.runtime.vm.values")
+const frames = require("nupp.runtime.core.frames")
+const framearena = require("nupp.runtime.core.arena")
+const rootentry = require("nupp.runtime.core.rootentry")
+const roots = require("nupp.runtime.core.frameroots")
+const cells = require("nupp.runtime.core.cellservice")
 
 -- Entry receives actual retained mappings, never a Heap supplied by C. The
 -- checked entry-lifetime contract must bind its whole call tree to the original
@@ -29,23 +29,23 @@ end
 -- proved; a fresh service scope must not adopt the failed entry or its Heap.
 export struct Storage
     root: rootentry.Storage
-    outer: frameroots.Scope
-    inner: frameroots.Scope
-    outerResult: frameroots.Result
-    innerResult: frameroots.Result
+    outer: roots.Scope
+    inner: roots.Scope
+    outerResult: roots.Result
+    innerResult: roots.Result
     input: uint64
     entered: uint64
     completed: uint64
 end
 
 local function base(binding: voidptr, index: uint64): uint64
-    local stride = intrinsics.fieldOffset<Binding>("storage") - intrinsics.fieldOffset<Binding>("data")
-    return intrinsics.load64(binding, intrinsics.fieldOffset<Binding>("data") + intrinsics.index(index) * stride)
+    local stride = native.fieldOffset<Binding>("storage") - native.fieldOffset<Binding>("data")
+    return native.load64(binding, native.fieldOffset<Binding>("data") + native.index(index) * stride)
 end
 
 local function extent(binding: voidptr, index: uint64): uint64
-    local stride = intrinsics.fieldOffset<Binding>("storage") - intrinsics.fieldOffset<Binding>("data")
-    return intrinsics.load64(binding, intrinsics.fieldOffset<Binding>("dataBytes") + intrinsics.index(index) * stride)
+    local stride = native.fieldOffset<Binding>("storage") - native.fieldOffset<Binding>("data")
+    return native.load64(binding, native.fieldOffset<Binding>("dataBytes") + native.index(index) * stride)
 end
 
 local function range(address: uint64, bytes: uint64, alignment: uint64): boolean
@@ -64,12 +64,12 @@ end
 -- the frame slot that receives its result from the collector's roots.
 export function run(binding: voidptr): uint64
     @unsafe do
-        local address = intrinsics.address(binding)
-        if not range(address, intrinsics.sizeOf<Binding>(), 8ULL) then
+        local address = native.address(binding)
+        if not range(address, native.sizeOf<Binding>(), 8ULL) then
             return 1ULL
         end
-        local stress = intrinsics.load64(binding, intrinsics.fieldOffset<Binding>("stress"))
-        if stress > 1ULL or extent(binding, 1ULL) < intrinsics.sizeOf<Storage>() then
+        local stress = native.load64(binding, native.fieldOffset<Binding>("stress"))
+        if stress > 1ULL or extent(binding, 1ULL) < native.sizeOf<Storage>() then
             return 2ULL
         end
         local i: uint64 = 0ULL
@@ -79,7 +79,7 @@ export function run(binding: voidptr): uint64
                 alignment = 16ULL
             end
             if not range(base(binding, i), extent(binding, i), alignment)
-                or overlap(address, intrinsics.sizeOf<Binding>(), base(binding, i), extent(binding, i))
+                or overlap(address, native.sizeOf<Binding>(), base(binding, i), extent(binding, i))
             then
                 return 3ULL
             end
@@ -96,51 +96,51 @@ export function run(binding: voidptr): uint64
             end
             i = i + 1ULL
         end
-        local storage = intrinsics.pointer(base(binding, 1ULL))
+        local storage = native.pointer(base(binding, 1ULL))
         local offset: uint64 = 0ULL
-        while offset < intrinsics.sizeOf<Storage>() do
-            if intrinsics.load64(storage, intrinsics.index(offset)) ~= 0ULL then
+        while offset < native.sizeOf<Storage>() do
+            if native.load64(storage, native.index(offset)) ~= 0ULL then
                 return 5ULL
             end
             offset = offset + 8ULL
         end
-        intrinsics.store64(storage, intrinsics.fieldOffset<Storage>("entered"), 1ULL)
-        local rootStorage = intrinsics.offset(storage, intrinsics.fieldOffset<Storage>("root"))
-        local outer = intrinsics.offset(storage, intrinsics.fieldOffset<Storage>("outer"))
-        local inner = intrinsics.offset(storage, intrinsics.fieldOffset<Storage>("inner"))
-        local outerResult = intrinsics.offset(storage, intrinsics.fieldOffset<Storage>("outerResult"))
-        local innerResult = intrinsics.offset(storage, intrinsics.fieldOffset<Storage>("innerResult"))
-        local input = intrinsics.offset(storage, intrinsics.fieldOffset<Storage>("input"))
-        intrinsics.store64(outerResult, intrinsics.fieldOffset<frameroots.Result>("value"), values.NIL)
-        intrinsics.store64(innerResult, intrinsics.fieldOffset<frameroots.Result>("value"), values.NIL)
-        intrinsics.store64(input, 0, values.TRUE)
+        native.store64(storage, native.fieldOffset<Storage>("entered"), 1ULL)
+        local rootStorage = native.offset(storage, native.fieldOffset<Storage>("root"))
+        local outer = native.offset(storage, native.fieldOffset<Storage>("outer"))
+        local inner = native.offset(storage, native.fieldOffset<Storage>("inner"))
+        local outerResult = native.offset(storage, native.fieldOffset<Storage>("outerResult"))
+        local innerResult = native.offset(storage, native.fieldOffset<Storage>("innerResult"))
+        local input = native.offset(storage, native.fieldOffset<Storage>("input"))
+        native.store64(outerResult, native.fieldOffset<roots.Result>("value"), values.NIL)
+        native.store64(innerResult, native.fieldOffset<roots.Result>("value"), values.NIL)
+        native.store64(input, 0, values.TRUE)
         do
             local a = arena.open(131072ULL)
             local h = heap.create(a)
             h.stress = stress == 1ULL
             local initial = rootentry.start(
-                intrinsics.pointer(base(binding, 0ULL)),
+                native.pointer(base(binding, 0ULL)),
                 extent(binding, 0ULL),
                 rootStorage,
-                intrinsics.pointer(base(binding, 2ULL)),
+                native.pointer(base(binding, 2ULL)),
                 extent(binding, 2ULL),
-                intrinsics.pointer(base(binding, 3ULL)),
+                native.pointer(base(binding, 3ULL)),
                 extent(binding, 3ULL)
             )
             if initial == 0ULL then
                 error("heap entry: root initialization refused")
             end
-            local frame = intrinsics.pointer(initial)
-            local state = intrinsics.offset(rootStorage, intrinsics.fieldOffset<rootentry.Storage>("state"))
-            local control = intrinsics.offset(rootStorage, intrinsics.fieldOffset<rootentry.Storage>("root"))
-            local mark = intrinsics.offset(control, intrinsics.fieldOffset<frames.RootControl>("mark"))
-            local serial = intrinsics.load64(mark, intrinsics.fieldOffset<core.arena.Mark>("serial"))
-            local pairs = frameroots.rootRangeCount(
+            local frame = native.pointer(initial)
+            local state = native.offset(rootStorage, native.fieldOffset<rootentry.Storage>("state"))
+            local control = native.offset(rootStorage, native.fieldOffset<rootentry.Storage>("root"))
+            local mark = native.offset(control, native.fieldOffset<frames.RootControl>("mark"))
+            local serial = native.load64(mark, native.fieldOffset<framearena.Mark>("serial"))
+            local pairs = roots.rootRangeCount(
                 state,
                 control,
                 serial,
-                intrinsics.address(outer),
-                intrinsics.sizeOf<frameroots.Scope>()
+                native.address(outer),
+                native.sizeOf<roots.Scope>()
             )
             if pairs == 0ULL or pairs > (1048576ULL - 8ULL) // 4ULL then
                 error("heap entry: root descriptor capacity refused")
@@ -158,52 +158,52 @@ export function run(binding: voidptr): uint64
                 local _ = heap.wordsPop(h.ranges)
                 i = i + 1ULL
             end
-            local outerToken = frameroots.publish(
+            local outerToken = roots.publish(
                 outer,
                 h as voidptr,
                 state,
                 control,
                 serial,
-                intrinsics.pointer(0ULL),
+                native.pointer(0ULL),
                 0ULL,
                 outerResult
             )
             if outerToken == 0ULL then
                 error("heap entry: outer publication refused")
             end
-            if cellservice.construct(h, inner, state, control, serial, input, innerResult) ~= 0ULL then
+            if cells.construct(h, inner, state, control, serial, input, innerResult) ~= 0ULL then
                 error("heap entry: cell construction refused")
             end
-            if intrinsics.load64(innerResult, intrinsics.fieldOffset<frameroots.Result>("ready")) ~= 1ULL
-                or intrinsics.load64(innerResult, intrinsics.fieldOffset<frameroots.Result>("count")) ~= 1ULL
+            if native.load64(innerResult, native.fieldOffset<roots.Result>("ready")) ~= 1ULL
+                or native.load64(innerResult, native.fieldOffset<roots.Result>("count")) ~= 1ULL
             then
                 error("heap entry: missing cell result")
             end
             collector.fullCycle(h)
-            local value = intrinsics.load64(innerResult, intrinsics.fieldOffset<frameroots.Result>("value"))
+            local value = native.load64(innerResult, native.fieldOffset<roots.Result>("value"))
             local child = value & values.PAYLOAD
             if value & values.TAG_MASK ~= values.TAG_OBJ or not heap.isLiveSlot(h, child) then
                 error("heap entry: rooted cell did not survive")
             end
-            local slots = intrinsics.loadPointer(frame, intrinsics.fieldOffset<frames.Frame>("values"))
-            intrinsics.store64(slots, 0, value)
-            local innerToken = intrinsics.load64(inner, intrinsics.fieldOffset<frameroots.Scope>("serial"))
-            if frameroots.close(inner, innerToken) ~= 1ULL then
+            local slots = native.loadPointer(frame, native.fieldOffset<frames.Frame>("values"))
+            native.store64(slots, 0, value)
+            local innerToken = native.load64(inner, native.fieldOffset<roots.Scope>("serial"))
+            if roots.close(inner, innerToken) ~= 1ULL then
                 error("heap entry: inner close refused")
             end
             -- Result storage is no longer registered; no managed value escapes
             -- this entry after the frame's reference is removed below.
-            intrinsics.store64(innerResult, intrinsics.fieldOffset<frameroots.Result>("value"), values.NIL)
+            native.store64(innerResult, native.fieldOffset<roots.Result>("value"), values.NIL)
             collector.fullCycle(h)
             if not heap.isLiveSlot(h, child) then
                 error("heap entry: transferred cell did not survive")
             end
-            intrinsics.store64(slots, 0, values.NIL)
+            native.store64(slots, 0, values.NIL)
             collector.fullCycle(h)
             if heap.isLiveSlot(h, child) or h.liveCount ~= 0ULL then
                 error("heap entry: unrooted cell was not reclaimed")
             end
-            if frameroots.close(outer, outerToken) ~= 1ULL then
+            if roots.close(outer, outerToken) ~= 1ULL then
                 error("heap entry: outer close refused")
             end
             -- Frame topology changes only after both registrations retire.
@@ -216,7 +216,7 @@ export function run(binding: voidptr): uint64
             heap.destroy(h)
         end
         -- Lexical Arena cleanup completed before publishing scalar success.
-        intrinsics.store64(storage, intrinsics.fieldOffset<Storage>("completed"), 1ULL)
+        native.store64(storage, native.fieldOffset<Storage>("completed"), 1ULL)
         return 0ULL
     end
 end

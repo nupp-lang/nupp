@@ -4,13 +4,14 @@ The token kinds an editor colours by.
 The checker marks what it resolved; everything else is read from the token
 stream, so a file that does not check is still highlighted.
 ]]
-import nupp.compiler.syntax.cst
-import nupp.compiler.syntax.syntaxtree
-import nupp.tools.lsp.tree
-import nupp.tools.lsp
-import nupp.tools.lsp.wire
-import nupp.compiler.syntax.lexer
-import nupp.compiler.types
+
+local cst = require("nupp.compiler.syntax.cst")
+local syntaxtree = require("nupp.compiler.syntax.syntaxtree")
+local tree = require("nupp.tools.lsp.tree")
+local text = require("nupp.tools.lsp.text")
+local wire = require("nupp.tools.lsp.wire")
+local lexer = require("nupp.compiler.syntax.lexer")
+local T = require("nupp.compiler.types")
 
 local AnnotationApply = syntaxtree.AnnotationApply
 local BindingEntry = syntaxtree.BindingEntry
@@ -405,8 +406,8 @@ export function addSemanticSpan(
         if finish >= pos then
             local startOffset = offset + pos - 1
             local endOffset = offset + finish
-            local startPos = lsp.text.positionAtOffset(source, startOffset)
-            local endPos = lsp.text.positionAtOffset(source, endOffset)
+            local startPos = text.positionAtOffset(source, startOffset)
+            local endPos = text.positionAtOffset(source, endOffset)
             if endPos.character > startPos.character then
                 entries[
                     #entries + 1
@@ -463,7 +464,7 @@ export function install(s: Session): Api
             elseif tok.kind == "name" then
                 kind = syntaxKind
                     or semanticKindMap[tok.semanticKind]
-                    or (types.builtins[tok.text] and "type")
+                    or (T.builtins[tok.text] and "type")
                     or "variable"
             elseif syntaxKind and semanticIndex[syntaxKind] then
                 kind = syntaxKind

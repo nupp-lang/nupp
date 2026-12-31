@@ -23,15 +23,16 @@ program stops, and today's jumps do both.
 | `NOT.V` | `a` defined as whether slot `b` is false or nil |
 | `ISNIL.V` | `a` defined as whether slot `b` is nil |
 ]]
-import nupp.runtime.typed.declare
-import nupp.runtime.vm.slots
-import nupp.runtime.vm.values
-import nupp.runtime.vm.heap
-import nupp.runtime.core.guestscope
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.guestops
-import nupp.runtime.typed.handlers.fields
-import nupp.runtime.typed.handlers.objects
+
+const declare = require("nupp.runtime.typed.declare")
+const native = require("nupp.runtime.vm.intrinsics")
+const slots = require("nupp.runtime.vm.slots")
+const values = require("nupp.runtime.vm.values")
+const heap = require("nupp.runtime.vm.heap")
+const ops = require("nupp.runtime.core.guestops")
+const guestscope = require("nupp.runtime.core.guestscope")
+local {fieldA, fieldB, fieldD, nextInstruction, jumpTarget} = require("nupp.runtime.typed.handlers.fields")
+local {isFalse, plainValue, smallInteger} = require("nupp.runtime.typed.handlers.objects")
 
 --- Value slot `a` holding what the cell in slot `b` does.
 export const GETCELL = declare.family({
@@ -126,16 +127,16 @@ export function getcellV(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local cell = guestops.cellHeader(slots.readValue(frame, regs, fields.fieldB(pc)))
+    local cell = ops.cellHeader(slots.readValue(frame, regs, fieldB(pc)))
     if cell == 0ULL then
-        guestops.fail(ctx, frame, pc, guestops.INVALID)
+        ops.fail(ctx, frame, pc, ops.INVALID)
 
-        return intrinsics.fail()
+        return native.fail()
     end
-    local body = intrinsics.loadPointer(intrinsics.pointer(cell), intrinsics.fieldOffset<heap.Header>("auxPtr"))
-    slots.writeValue(frame, regs, fields.fieldA(pc), intrinsics.load64(body, 0))
+    local body = native.loadPointer(native.pointer(cell), native.fieldOffset<heap.Header>("auxPtr"))
+    slots.writeValue(frame, regs, fieldA(pc), native.load64(body, 0))
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function setcellV(
@@ -146,15 +147,15 @@ export function setcellV(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local cell = guestops.cellHeader(slots.readValue(frame, regs, fields.fieldA(pc)))
+    local cell = ops.cellHeader(slots.readValue(frame, regs, fieldA(pc)))
     if cell == 0ULL then
-        guestops.fail(ctx, frame, pc, guestops.INVALID)
+        ops.fail(ctx, frame, pc, ops.INVALID)
 
-        return intrinsics.fail()
+        return native.fail()
     end
-    guestscope.store(ctx, cell, 0ULL, slots.readValue(frame, regs, fields.fieldB(pc)))
+    guestscope.store(ctx, cell, 0ULL, slots.readValue(frame, regs, fieldB(pc)))
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function getupvalV(
@@ -165,15 +166,15 @@ export function getupvalV(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local captured = guestops.capture(frame, intrinsics.word(fields.fieldD(pc)))
+    local captured = ops.capture(frame, native.word(fieldD(pc)))
     if captured == 0ULL then
-        guestops.fail(ctx, frame, pc, guestops.INVALID)
+        ops.fail(ctx, frame, pc, ops.INVALID)
 
-        return intrinsics.fail()
+        return native.fail()
     end
-    slots.writeValue(frame, regs, fields.fieldA(pc), intrinsics.load64(intrinsics.pointer(captured), 0))
+    slots.writeValue(frame, regs, fieldA(pc), native.load64(native.pointer(captured), 0))
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function kv(
@@ -184,9 +185,9 @@ export function kv(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    slots.writeValue(frame, regs, fields.fieldA(pc), objects.plainValue(fields.fieldD(pc)))
+    slots.writeValue(frame, regs, fieldA(pc), plainValue(fieldD(pc)))
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function kbox(
@@ -197,9 +198,9 @@ export function kbox(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    slots.writeValue(frame, regs, fields.fieldA(pc), objects.smallInteger(fields.fieldD(pc)))
+    slots.writeValue(frame, regs, fieldA(pc), smallInteger(fieldD(pc)))
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function kstr(
@@ -210,14 +211,9 @@ export function kstr(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    slots.writeValue(
-        frame,
-        regs,
-        fields.fieldA(pc),
-        guestops.pooledString(ctx, frame, intrinsics.word(fields.fieldD(pc)))
-    )
+    slots.writeValue(frame, regs, fieldA(pc), ops.pooledString(ctx, frame, native.word(fieldD(pc))))
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function jtV(
@@ -228,11 +224,11 @@ export function jtV(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    if objects.isFalse(slots.readValue(frame, regs, fields.fieldA(pc))) then
-        return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    if isFalse(slots.readValue(frame, regs, fieldA(pc))) then
+        return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
     end
 
-    return intrinsics.dispatch(fields.jumpTarget(pc, fields.fieldD(pc)), regs, ints, floats, ctx, frame)
+    return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
 end
 
 export function jfV(
@@ -243,11 +239,11 @@ export function jfV(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    if objects.isFalse(slots.readValue(frame, regs, fields.fieldA(pc))) then
-        return intrinsics.dispatch(fields.jumpTarget(pc, fields.fieldD(pc)), regs, ints, floats, ctx, frame)
+    if isFalse(slots.readValue(frame, regs, fieldA(pc))) then
+        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
     end
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function notV(
@@ -261,15 +257,11 @@ export function notV(
     slots.writeValue(
         frame,
         regs,
-        fields.fieldA(pc),
-        intrinsics.chooseWord(
-            objects.isFalse(slots.readValue(frame, regs, fields.fieldB(pc))),
-            values.TRUE,
-            values.FALSE
-        )
+        fieldA(pc),
+        native.chooseWord(isFalse(slots.readValue(frame, regs, fieldB(pc))), values.TRUE, values.FALSE)
     )
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function isnilV(
@@ -283,9 +275,9 @@ export function isnilV(
     slots.writeValue(
         frame,
         regs,
-        fields.fieldA(pc),
-        intrinsics.chooseWord(slots.readValue(frame, regs, fields.fieldB(pc)) == values.NIL, values.TRUE, values.FALSE)
+        fieldA(pc),
+        native.chooseWord(slots.readValue(frame, regs, fieldB(pc)) == values.NIL, values.TRUE, values.FALSE)
     )
 
-    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end

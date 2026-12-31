@@ -1,5 +1,5 @@
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.pagemappings
+const native = require("nupp.runtime.vm.intrinsics")
+const pages = require("nupp.runtime.core.pagemappings")
 
 -- Private reference-counted byte allocation, not a mutable Storage descriptor.
 -- Every nonnull block argument must name acquireshared's original prefix, and the
@@ -15,29 +15,29 @@ export const FAILED: uint64 = 3ULL
 const MAXIMUM_REFERENCES: uint64 = 0xffffffffffffffffULL
 
 export function create(capacity: uint64): voidptr?
-    return pagemappings.acquireshared(capacity)
+    return pages.acquireshared(capacity)
 end
 
 export function bytes(block: voidptr): voidptr
-    return intrinsics.offset(block, intrinsics.index(intrinsics.sizeOf<pagemappings.SharedBacking>()))
+    return native.offset(block, native.index(native.sizeOf<pages.SharedBacking>()))
 end
 
 export function capacity(block: voidptr): uint64
-    return intrinsics.load64(block, intrinsics.fieldOffset<pagemappings.SharedBacking>("capacity"))
+    return native.load64(block, native.fieldOffset<pages.SharedBacking>("capacity"))
 end
 
 -- Immutable physical extent, readable only while the caller owns a reference.
 export function mapped(block: voidptr): uint64
-    return intrinsics.load64(block, intrinsics.fieldOffset<pagemappings.SharedBacking>("mapped"))
+    return native.load64(block, native.fieldOffset<pages.SharedBacking>("mapped"))
 end
 
 export function retain(block: voidptr): boolean
-    if intrinsics.address(block) == 0ULL then
+    if native.address(block) == 0ULL then
         return false
     end
-    local before = pagemappings.sharedreferences(block)
+    local before = pages.sharedreferences(block)
     while before ~= 0ULL and before ~= MAXIMUM_REFERENCES do
-        local actual = pagemappings.sharedcompare(block, before, before + 1ULL)
+        local actual = pages.sharedcompare(block, before, before + 1ULL)
         if actual == before then
             return true
         end
@@ -51,25 +51,25 @@ end
 -- INVALID retains the caller's reference. FAILED consumes the final reference
 -- but retains the mapping and terminal status; normal callers never retry it.
 export function release(statusScope: voidptr, block: voidptr): uint64
-    if intrinsics.address(block) == 0ULL or not pagemappings.sharedscopevalid(statusScope, block) then
+    if native.address(block) == 0ULL or not pages.sharedscopevalid(statusScope, block) then
         return INVALID
     end
-    local before = pagemappings.sharedreferences(block)
+    local before = pages.sharedreferences(block)
     while before ~= 0ULL do
         if before == 1ULL then
-            pagemappings.sharedlock(block)
-            local busy = intrinsics.load64(block, intrinsics.fieldOffset<pagemappings.SharedBacking>("writer")) ~= 0ULL
-            pagemappings.sharedunlock(block)
+            pages.sharedlock(block)
+            local busy = native.load64(block, native.fieldOffset<pages.SharedBacking>("writer")) ~= 0ULL
+            pages.sharedunlock(block)
             if busy then
                 return INVALID
             end
         end
-        local actual = pagemappings.sharedcompare(block, before, before - 1ULL)
+        local actual = pages.sharedcompare(block, before, before - 1ULL)
         if actual == before then
             if before > 1ULL then
                 return RETAINED
             end
-            if pagemappings.releaseshared(statusScope, block) == 1ULL then
+            if pages.releaseshared(statusScope, block) == 1ULL then
                 return RELEASED
             end
             return FAILED
@@ -82,7 +82,7 @@ end
 
 -- Exact nonescaping bridge for a caller-owned stack status record. The caller
 -- keeps its Scope pointee; only this reviewed formal view is erased.
-export function releaselocal(status: pagemappings.Scope*, block: voidptr): uint64
+export function releaselocal(status: pages.Scope*, block: voidptr): uint64
     @unsafe do
         return release(status as voidptr, block)
     end
@@ -114,19 +114,19 @@ export const WRITE_BUSY: uint64 = 2ULL
 export const WRITE_INVALID: uint64 = 3ULL
 
 local function control(ticket: uint64): uint64
-    return ticket - intrinsics.sizeOf<pagemappings.SharedBacking>()
+    return ticket - native.sizeOf<pages.SharedBacking>()
 end
 
 -- Called with the block mutex. Counts include constructing reservations;
 -- only actual linked intervals contribute to overlap, never history.
 local function link(block: voidptr, ticket: uint64): nil
     @unsafe do
-        local owner = intrinsics.pointer(intrinsics.address(block)) as pagemappings.SharedBacking*
-        local node = intrinsics.pointer(ticket) as pagemappings.RangeTicket*
+        local owner = native.pointer(native.address(block)) as pages.SharedBacking*
+        local node = native.pointer(ticket) as pages.RangeTicket*
         node.previous = 0ULL
         node.next = owner.tickets
         if owner.tickets ~= 0ULL then
-            local next = intrinsics.pointer(owner.tickets) as pagemappings.RangeTicket*
+            local next = native.pointer(owner.tickets) as pages.RangeTicket*
             next.previous = ticket
         end
         owner.tickets = ticket
@@ -135,16 +135,16 @@ end
 
 local function unlink(block: voidptr, ticket: uint64): nil
     @unsafe do
-        local owner = intrinsics.pointer(intrinsics.address(block)) as pagemappings.SharedBacking*
-        local node = intrinsics.pointer(ticket) as pagemappings.RangeTicket*
+        local owner = native.pointer(native.address(block)) as pages.SharedBacking*
+        local node = native.pointer(ticket) as pages.RangeTicket*
         if node.previous == 0ULL then
             owner.tickets = node.next
         else
-            local previous = intrinsics.pointer(node.previous) as pagemappings.RangeTicket*
+            local previous = native.pointer(node.previous) as pages.RangeTicket*
             previous.next = node.next
         end
         if node.next ~= 0ULL then
-            local next = intrinsics.pointer(node.next) as pagemappings.RangeTicket*
+            local next = native.pointer(node.next) as pages.RangeTicket*
             next.previous = node.previous
         end
         owner.ticketcount = owner.ticketcount - 1ULL
@@ -160,10 +160,10 @@ end
 -- The 4096 limit covers active plus constructing tickets; pending finalizers
 -- and consumed failed mappings remain explicit caller-owned cleanup states.
 export function ticketacquire(result: TicketResult*, block: voidptr, offset: uint64, count: uint64): uint64
-    local state = pagemappings.Scope(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
+    local state = pages.Scope(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
     @unsafe do
         result.ticket = 0ULL
-        if intrinsics.address(block) == 0ULL then
+        if native.address(block) == 0ULL then
             return TICKET_INVALID
         end
         local extent = capacity(block)
@@ -173,30 +173,30 @@ export function ticketacquire(result: TicketResult*, block: voidptr, offset: uin
         if not retain(block) then
             return TICKET_REFERENCES
         end
-        local status = state as pagemappings.Scope*
-        pagemappings.sharedlock(block)
-        local owner = intrinsics.pointer(intrinsics.address(block)) as pagemappings.SharedBacking*
+        local status = state as pages.Scope*
+        pages.sharedlock(block)
+        local owner = native.pointer(native.address(block)) as pages.SharedBacking*
         local busy = owner.writer ~= 0ULL
         local full = owner.ticketcount >= MAXIMUM_TICKETS
         if not busy and not full then
             owner.ticketcount = owner.ticketcount + 1ULL
         end
-        pagemappings.sharedunlock(block)
+        pages.sharedunlock(block)
         local failure = TICKET_LIMIT
         if busy then
             failure = TICKET_BUSY
         end
         if not busy and not full then
-            local allocation = create(intrinsics.sizeOf<pagemappings.RangeTicket>())
+            local allocation = create(native.sizeOf<pages.RangeTicket>())
             if allocation == nil then
-                pagemappings.sharedlock(block)
+                pages.sharedlock(block)
                 owner.ticketcount = owner.ticketcount - 1ULL
-                pagemappings.sharedunlock(block)
+                pages.sharedunlock(block)
                 failure = TICKET_MEMORY
             else
-                local ticket = intrinsics.address(bytes(allocation))
-                local node = intrinsics.pointer(ticket) as pagemappings.RangeTicket*
-                node.block = intrinsics.address(block)
+                local ticket = native.address(bytes(allocation))
+                local node = native.pointer(ticket) as pages.RangeTicket*
+                node.block = native.address(block)
                 node.offset = offset
                 node.count = count
                 node.previous = 0ULL
@@ -205,9 +205,9 @@ export function ticketacquire(result: TicketResult*, block: voidptr, offset: uin
                 node.phase = TICKET_LIVE
                 node.error = 0ULL
                 node.failed = 0ULL
-                pagemappings.sharedlock(block)
+                pages.sharedlock(block)
                 link(block, ticket)
-                pagemappings.sharedunlock(block)
+                pages.sharedunlock(block)
                 result.ticket = ticket
                 return TICKET_OK
             end
@@ -227,9 +227,9 @@ export function ticketretain(ticket: uint64): boolean
     if ticket == 0ULL then
         return false
     end
-    local before = pagemappings.ticketreferences(ticket)
+    local before = pages.ticketreferences(ticket)
     while before ~= 0ULL and before ~= MAXIMUM_REFERENCES do
-        local actual = pagemappings.ticketcompare(ticket, before, before + 1ULL)
+        local actual = pages.ticketcompare(ticket, before, before + 1ULL)
         if actual == before then
             return true
         end
@@ -249,21 +249,21 @@ export function ticketdrop(ticket: uint64): uint64
         return INVALID
     end
     @unsafe do
-        local node = intrinsics.pointer(ticket) as pagemappings.RangeTicket*
+        local node = native.pointer(ticket) as pages.RangeTicket*
         if node.phase ~= TICKET_LIVE then
             return INVALID
         end
-        local before = pagemappings.ticketreferences(ticket)
+        local before = pages.ticketreferences(ticket)
         while before ~= 0ULL do
-            local actual = pagemappings.ticketcompare(ticket, before, before - 1ULL)
+            local actual = pages.ticketcompare(ticket, before, before - 1ULL)
             if actual == before then
                 if before > 1ULL then
                     return RETAINED
                 end
-                local block = intrinsics.pointer(node.block)
-                pagemappings.sharedlock(block)
+                local block = native.pointer(node.block)
+                pages.sharedlock(block)
                 unlink(block, ticket)
-                pagemappings.sharedunlock(block)
+                pages.sharedunlock(block)
                 return TICKET_LAST
             end
             before = actual
@@ -278,29 +278,29 @@ end
 -- control cleanup. First real terminal status survives a later cleanup.
 -- FAILED consumes this ticket despite the failed mapping staying retained;
 -- neither its token nor a released block may be read or retried afterward.
-export function ticketfinish(borrows status: pagemappings.Scope*, ticket: uint64): uint64
-    local cleanup = pagemappings.Scope(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
+export function ticketfinish(borrows status: pages.Scope*, ticket: uint64): uint64
+    local cleanup = pages.Scope(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
     @unsafe do
-        local out = cleanup as pagemappings.Scope*
+        local out = cleanup as pages.Scope*
         if ticket == 0ULL then
             return INVALID
         end
-        local node = intrinsics.pointer(ticket) as pagemappings.RangeTicket*
-        if pagemappings.ticketreferences(ticket) ~= 0ULL
+        local node = native.pointer(ticket) as pages.RangeTicket*
+        if pages.ticketreferences(ticket) ~= 0ULL
             or (node.phase ~= TICKET_DETACHED and node.phase ~= TICKET_BLOCK_DONE)
         then
             return INVALID
         end
-        local allocation = intrinsics.pointer(control(ticket))
-        local statusAddress = intrinsics.address(status as voidptr)
-        if not pagemappings.sharedstatusvalid(statusAddress, allocation) then
+        local allocation = native.pointer(control(ticket))
+        local statusAddress = native.address(status as voidptr)
+        if not pages.sharedstatusvalid(statusAddress, allocation) then
             return INVALID
         end
         local first = node.error
         local failed = node.failed ~= 0ULL
         if node.phase == TICKET_DETACHED then
-            local block = intrinsics.pointer(node.block)
-            if not pagemappings.sharedstatusvalid(statusAddress, block) then
+            local block = native.pointer(node.block)
+            if not pages.sharedstatusvalid(statusAddress, block) then
                 return INVALID
             end
             local released = releaselocal(out, block)
@@ -340,12 +340,12 @@ end
 
 -- Convenience ownership step; INVALID leaves the same token as a pending
 -- finalizer when its last alias was already detached. No hidden scope escape.
-export function ticketrelease(borrows status: pagemappings.Scope*, ticket: uint64): uint64
+export function ticketrelease(borrows status: pages.Scope*, ticket: uint64): uint64
     if ticket == 0ULL then
         return INVALID
     end
     @unsafe do
-        local node = intrinsics.pointer(ticket) as pagemappings.RangeTicket*
+        local node = native.pointer(ticket) as pages.RangeTicket*
         if node.phase == TICKET_LIVE then
             local result = ticketdrop(ticket)
             if result ~= TICKET_LAST then
@@ -357,9 +357,9 @@ export function ticketrelease(borrows status: pagemappings.Scope*, ticket: uint6
 end
 
 export function ticketcount(block: voidptr): uint64
-    pagemappings.sharedlock(block)
-    local count = intrinsics.load64(block, intrinsics.fieldOffset<pagemappings.SharedBacking>("ticketcount"))
-    pagemappings.sharedunlock(block)
+    pages.sharedlock(block)
+    local count = native.load64(block, native.fieldOffset<pages.SharedBacking>("ticketcount"))
+    pages.sharedunlock(block)
     return count
 end
 
@@ -369,9 +369,9 @@ local function overlaplocked(block: voidptr, offset: uint64, count: uint64): uin
         return RANGE_CLEAR
     end
     @unsafe do
-        local token = (intrinsics.pointer(intrinsics.address(block)) as pagemappings.SharedBacking*).tickets
+        local token = (native.pointer(native.address(block)) as pages.SharedBacking*).tickets
         while token ~= 0ULL do
-            local node = intrinsics.pointer(token) as pagemappings.RangeTicket*
+            local node = native.pointer(token) as pages.RangeTicket*
             if offset < node.offset + node.count and node.offset < offset + count then
                 return RANGE_OVERLAP
             end
@@ -384,16 +384,16 @@ end
 
 -- Observation only, never permission to write after unlocking.
 export function ticketoverlap(block: voidptr, offset: uint64, count: uint64): uint64
-    if intrinsics.address(block) == 0ULL then
+    if native.address(block) == 0ULL then
         return RANGE_INVALID
     end
     local extent = capacity(block)
     if offset > extent or count > extent - offset then
         return RANGE_INVALID
     end
-    pagemappings.sharedlock(block)
+    pages.sharedlock(block)
     local answer = overlaplocked(block, offset, count)
-    pagemappings.sharedunlock(block)
+    pages.sharedunlock(block)
 
     return answer
 end
@@ -403,17 +403,17 @@ end
 -- the mutex is released before payload work, IO, callbacks or suspension.
 -- GC may still unlink tickets. The owner keeps its block reference until end.
 export function writebegin(block: voidptr, offset: uint64, count: uint64): uint64
-    if intrinsics.address(block) == 0ULL then
+    if native.address(block) == 0ULL then
         return WRITE_INVALID
     end
     local extent = capacity(block)
     if offset > extent or count > extent - offset then
         return WRITE_INVALID
     end
-    pagemappings.sharedlock(block)
+    pages.sharedlock(block)
     local answer = WRITE_READY
     @unsafe do
-        local owner = intrinsics.pointer(intrinsics.address(block)) as pagemappings.SharedBacking*
+        local owner = native.pointer(native.address(block)) as pages.SharedBacking*
         if owner.writer ~= 0ULL then
             answer = WRITE_BUSY
         elseif overlaplocked(block, offset, count) == RANGE_OVERLAP then
@@ -422,26 +422,26 @@ export function writebegin(block: voidptr, offset: uint64, count: uint64): uint6
             owner.writer = 1ULL
         end
     end
-    pagemappings.sharedunlock(block)
+    pages.sharedunlock(block)
 
     return answer
 end
 
 -- The one admitted writer owns this step; no reference is consumed here.
 export function writeend(block: voidptr): boolean
-    if intrinsics.address(block) == 0ULL then
+    if native.address(block) == 0ULL then
         return false
     end
-    pagemappings.sharedlock(block)
+    pages.sharedlock(block)
     local ended = false
     @unsafe do
-        local owner = intrinsics.pointer(intrinsics.address(block)) as pagemappings.SharedBacking*
+        local owner = native.pointer(native.address(block)) as pages.SharedBacking*
         if owner.writer == 1ULL then
             owner.writer = 0ULL
             ended = true
         end
     end
-    pagemappings.sharedunlock(block)
+    pages.sharedunlock(block)
 
     return ended
 end

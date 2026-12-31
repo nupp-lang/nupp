@@ -4,7 +4,8 @@ stacks held when it was called, and where its result goes. A return pops the sta
 back to it (`frames.restoreData`). Nothing here reads memory, so a checkpoint's marks
 are checked with the same functions.
 ]]
-import nupp.runtime.vm.intrinsics
+
+const native = require("nupp.runtime.vm.intrinsics")
 
 -- The depths of the frame's own values stack and of the raw stack when it was
 -- called, in 16-byte units of 23 bits each, which values stack is its own, the
@@ -79,7 +80,7 @@ end
 export function markedStorage(mark: uint64): uint64
     local storage = (mark >> STORAGE_SHIFT) & STORAGE_MASK
 
-    return intrinsics.chooseWord(storage == MARKED_HELD, RESULT_HELD, storage)
+    return native.chooseWord(storage == MARKED_HELD, RESULT_HELD, storage)
 end
 
 -- The values stack `mark`'s frame puts its result on, when that is not the heap.

@@ -10,8 +10,9 @@ byte 0, the byte `native.dispatch` indexes by; registers and small numbers
 are bytes 1 to 3 (`a`, `b`, `c`); `d` is the signed 32 bits at 4, a jump's
 displacement in instructions or a 32-bit number; and `w` is the 64 bits at 8.
 ]]
-import nupp.runtime.vm.program
-import nupp.runtime.vm.intrinsics
+
+const native = require("nupp.runtime.vm.intrinsics")
+const program = require("nupp.runtime.vm.program")
 
 --- The bytes of one instruction.
 export const INSTRUCTION_BYTES: uint64 = 16ULL
@@ -48,17 +49,17 @@ end
 
 --- The instruction after the one at `pc`.
 export function nextInstruction(pc: voidptr): voidptr
-    return intrinsics.offset(pc, intrinsics.index(INSTRUCTION_BYTES))
+    return native.offset(pc, native.index(INSTRUCTION_BYTES))
 end
 
 --- The instruction `count` instructions after the one after `pc`: a jump's
 --- target.
 export function jumpTarget(pc: voidptr, count: int64): voidptr
-    return intrinsics.offset(pc, (count + 1) * intrinsics.index(INSTRUCTION_BYTES))
+    return native.offset(pc, (count + 1) * native.index(INSTRUCTION_BYTES))
 end
 
 --- The results today's call asks for: `wanted`, and one when it wants none,
 --- whose slot the call writes anyway.
 export function resultCount(wanted: int64): uint64
-    return intrinsics.chooseWord(wanted == 0, 1ULL, intrinsics.word(wanted))
+    return native.chooseWord(wanted == 0, 1ULL, native.word(wanted))
 end

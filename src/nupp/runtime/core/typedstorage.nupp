@@ -62,21 +62,22 @@ A region's start is a depth, not an address: it is kept in an integer register,
 which a checkpoint saves as the number it is and may restore onto a stack
 somewhere else.
 ]]
-import nupp.runtime.vm.values
-import nupp.runtime.vm.heap
-import nupp.runtime.vm.collector
-import nupp.runtime.core.context
-import nupp.runtime.core.frames
-import nupp.runtime.core.datamarks
-import nupp.runtime.core.datastacks
-import nupp.runtime.core.guestscope
-import nupp.runtime.core.storagelayout
-import nupp.runtime.core.framedbacking
-import nupp.runtime.vm.regionpages
-import nupp.runtime.core.dataarrayaccess
-import nupp.runtime.vm.objecthash
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.coretables
+
+const native = require("nupp.runtime.vm.intrinsics")
+const values = require("nupp.runtime.vm.values")
+const heap = require("nupp.runtime.vm.heap")
+const collector = require("nupp.runtime.vm.collector")
+const context = require("nupp.runtime.core.context")
+const frames = require("nupp.runtime.core.frames")
+const datamarks = require("nupp.runtime.core.datamarks")
+const datastacks = require("nupp.runtime.core.datastacks")
+const guestscope = require("nupp.runtime.core.guestscope")
+const tables = require("nupp.runtime.core.coretables")
+const storagelayout = require("nupp.runtime.core.storagelayout")
+const framedbacking = require("nupp.runtime.core.framedbacking")
+const regionpages = require("nupp.runtime.vm.regionpages")
+const dataarrayaccess = require("nupp.runtime.core.dataarrayaccess")
+const objecthash = require("nupp.runtime.vm.objecthash")
 
 cdef function calloc(count: uint64, size: uint64): voidptr
 cdef function free(borrows block: voidptr)
@@ -91,16 +92,16 @@ end
 -- The running frame's own values stack in `state` (frames.DataStack), or 0 for
 -- a state without data stacks.
 local function valuesStack(state: voidptr): uint64
-    local data = intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("data"))
+    local data = native.load64(state, native.fieldOffset<frames.State>("data"))
     if data == 0ULL then
         return 0ULL
     end
 
-    return data + datamarks.markedOwn(frames.activeMark(state)) * intrinsics.sizeOf<frames.DataStack>()
+    return data + datamarks.markedOwn(frames.activeMark(state)) * native.sizeOf<frames.DataStack>()
 end
 
 local function cursorOf(stack: uint64): uint64
-    return intrinsics.load64(intrinsics.pointer(stack), intrinsics.fieldOffset<frames.DataStack>("cursor"))
+    return native.load64(native.pointer(stack), native.fieldOffset<frames.DataStack>("cursor"))
 end
 
 -- A `class` object of `refs` and `raws` words on values stack `which` of
@@ -110,13 +111,13 @@ local function stacked(state: voidptr, which: uint64, class: uint64, refs: uint6
     if address == 0ULL then
         return 0ULL
     end
-    intrinsics.store64(intrinsics.pointer(address), 0, storagelayout.layoutWord(class, refs, raws))
+    native.store64(native.pointer(address), 0, storagelayout.layoutWord(class, refs, raws))
 
     return values.TAG_OBJ | address
 end
 
 local function stateOf(ctx: voidptr): voidptr
-    return intrinsics.pointer(intrinsics.load64(ctx, context.STATE))
+    return native.pointer(native.load64(ctx, context.STATE))
 end
 
 --- A frame object of `refs` reference words, each nil, and `raws` raw words
@@ -128,7 +129,7 @@ end
 
 --- The bytes a table takes on a values stack, without its backing.
 export function tableBytes(): uint64
-    return storagelayout.reservedBytes(coretables.bytesAt() // WORD_BYTES)
+    return storagelayout.reservedBytes(tables.bytesAt() // WORD_BYTES)
 end
 
 --- A table on the values stack of `state`, whose heap is `h`, in the frame or, with
@@ -142,23 +143,23 @@ export function tableIn(
     sequence: uint64,
     entries: uint64
 ): uint64
-    local class = intrinsics.chooseWord(region, storagelayout.CLASS_REGION_TABLE, storagelayout.CLASS_TABLE)
+    local class = native.chooseWord(region, storagelayout.CLASS_REGION_TABLE, storagelayout.CLASS_TABLE)
     local made = stacked(
         state,
         datamarks.markedOwn(frames.activeMark(state)),
         class,
         0ULL,
-        coretables.bytesAt() // WORD_BYTES
+        tables.bytesAt() // WORD_BYTES
     )
     if made == 0ULL then
         return 0ULL
     end
     local prefix = made & values.PAYLOAD
-    intrinsics.store64(intrinsics.pointer(prefix), framedbacking.STATE, intrinsics.address(state))
-    intrinsics.store64(intrinsics.pointer(prefix), framedbacking.HEAP, h)
-    intrinsics.store64(intrinsics.pointer(prefix), framedbacking.COUNTED, 0ULL)
+    native.store64(native.pointer(prefix), framedbacking.STATE, native.address(state))
+    native.store64(native.pointer(prefix), framedbacking.HEAP, h)
+    native.store64(native.pointer(prefix), framedbacking.COUNTED, 0ULL)
     local table = prefix + framedbacking.PREFIX_BYTES
-    coretables.createAt(@unsafe intrinsics.pointer(h) as heap.Heap*, table, form, sequence, entries)
+    tables.createAt(@unsafe native.pointer(h) as heap.Heap*, table, form, sequence, entries)
 
     return values.TAG_OBJ | table
 end
@@ -177,8 +178,8 @@ export const FRAMED_WORDS: uint64 = 4ULL
 --- the class that has no snapshot card.
 export function describeFramed(header: uint64, body: uint64, kind: uint64, words: uint64): nil
     @unsafe do
-        intrinsics.store64(intrinsics.pointer(header), 0, 0ULL)
-        local o = intrinsics.pointer(header) as heap.Header*
+        native.store64(native.pointer(header), 0, 0ULL)
+        local o = native.pointer(header) as heap.Header*
         o.kind = kind
         o.sizeClass = heap.CLASS_STACKED
         o.size = heap.HEADER_BYTES + words * WORD_BYTES
@@ -192,7 +193,7 @@ end
 -- in its frame or, with `region`, the region open around it; 0 when the stack has no
 -- room. The body is the `words` words before the header.
 local function framedIn(state: voidptr, region: boolean, kind: uint64, words: uint64): uint64
-    local class = intrinsics.chooseWord(region, storagelayout.CLASS_REGION_FRAMED, storagelayout.CLASS_FRAMED)
+    local class = native.chooseWord(region, storagelayout.CLASS_REGION_FRAMED, storagelayout.CLASS_FRAMED)
     local made = stacked(state, datamarks.markedOwn(frames.activeMark(state)), class, words, FRAMED_WORDS)
     if made == 0ULL then
         return 0ULL
@@ -213,16 +214,16 @@ export function framedClosure(ctx: voidptr, base: uint64, count: uint64, region:
     if header == 0ULL then
         return 0ULL
     end
-    local body = intrinsics.pointer(header - (count + 1ULL) * WORD_BYTES)
-    intrinsics.store64(body, 0, values.TAG_INTEGER | target)
-    local frame = intrinsics.pointer(intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("active")))
-    local slots = intrinsics.loadPointer(frame, intrinsics.fieldOffset<frames.Frame>("values"))
+    local body = native.pointer(header - (count + 1ULL) * WORD_BYTES)
+    native.store64(body, 0, values.TAG_INTEGER | target)
+    local frame = native.pointer(native.load64(state, native.fieldOffset<frames.State>("active")))
+    local slots = native.loadPointer(frame, native.fieldOffset<frames.Frame>("values"))
     local index: uint64 = 1ULL
     while index <= count do
-        intrinsics.store64(
+        native.store64(
             body,
-            intrinsics.index(index * WORD_BYTES),
-            intrinsics.load64(slots, intrinsics.index((base + index) * WORD_BYTES))
+            native.index(index * WORD_BYTES),
+            native.load64(slots, native.index((base + index) * WORD_BYTES))
         )
         index = index + 1ULL
     end
@@ -236,12 +237,12 @@ export const TEXT_LIMIT: uint64 = 1024ULL
 --- The raw words of a string of `count` bytes on a stack: its heap header, its hash and
 --- its bytes.
 export function textWords(count: uint64): uint64
-    return FRAMED_WORDS + intrinsics.sizeOf<heap.StringBody>() // WORD_BYTES + (count + WORD_BYTES - 1ULL) // WORD_BYTES
+    return FRAMED_WORDS + native.sizeOf<heap.StringBody>() // WORD_BYTES + (count + WORD_BYTES - 1ULL) // WORD_BYTES
 end
 
 --- Where the bytes of the string on a stack whose heap header is at `header` start.
 export function textBytes(header: uint64): uint64
-    return header + heap.HEADER_BYTES + intrinsics.sizeOf<heap.StringBody>()
+    return header + heap.HEADER_BYTES + native.sizeOf<heap.StringBody>()
 end
 
 --- Makes the words at `header` the heap header and hash of the string whose `count`
@@ -250,12 +251,12 @@ export function describeText(header: uint64, count: uint64): nil
     @unsafe do
         local bytes = textBytes(header)
         describeFramed(header, bytes, heap.KIND_STR, textWords(count) - FRAMED_WORDS)
-        local o = intrinsics.pointer(header) as heap.Header*
+        local o = native.pointer(header) as heap.Header*
         o.auxLen = count
-        intrinsics.store64(
-            intrinsics.pointer(header + heap.HEADER_BYTES),
-            intrinsics.fieldOffset<heap.StringBody>("hash"),
-            objecthash.stringHash(intrinsics.pointer(bytes), count, 0ULL)
+        native.store64(
+            native.pointer(header + heap.HEADER_BYTES),
+            native.fieldOffset<heap.StringBody>("hash"),
+            objecthash.stringHash(native.pointer(bytes), count, 0ULL)
         )
     end
 end
@@ -265,7 +266,7 @@ end
 --- bytes, then describes it.
 export function framedText(ctx: voidptr, count: uint64, region: uint64): uint64
     local state = stateOf(ctx)
-    local class = intrinsics.chooseWord(region ~= 0ULL, storagelayout.CLASS_REGION_FRAMED, storagelayout.CLASS_FRAMED)
+    local class = native.chooseWord(region ~= 0ULL, storagelayout.CLASS_REGION_FRAMED, storagelayout.CLASS_FRAMED)
     local made = stacked(state, datamarks.markedOwn(frames.activeMark(state)), class, 0ULL, textWords(count))
     if made == 0ULL then
         return 0ULL
@@ -273,11 +274,7 @@ export function framedText(ctx: voidptr, count: uint64, region: uint64): uint64
     local header = (made & values.PAYLOAD) + heap.HEADER_BYTES
     -- What follows the last byte is part of a checkpoint.
     if count ~= 0ULL then
-        intrinsics.store64(
-            intrinsics.pointer(textBytes(header)),
-            intrinsics.index((count - 1ULL) // WORD_BYTES * WORD_BYTES),
-            0ULL
-        )
+        native.store64(native.pointer(textBytes(header)), native.index((count - 1ULL) // WORD_BYTES * WORD_BYTES), 0ULL)
     end
 
     return header
@@ -289,7 +286,7 @@ export function framedCell(ctx: voidptr, value: uint64, region: uint64): uint64
     if header == 0ULL then
         return 0ULL
     end
-    intrinsics.store64(intrinsics.pointer(header - WORD_BYTES), 0, value)
+    native.store64(native.pointer(header - WORD_BYTES), 0, value)
 
     return values.TAG_OBJ | header
 end
@@ -303,16 +300,14 @@ export function openRegionIn(state: voidptr): uint64
         return 0ULL
     end
 
-    return cursorOf(
-        stack
-    ) - intrinsics.load64(intrinsics.pointer(stack), intrinsics.fieldOffset<frames.DataStack>("base"))
+    return cursorOf(stack) - native.load64(native.pointer(stack), native.fieldOffset<frames.DataStack>("base"))
 end
 
 --- The bytes of the object, table, backing or data array at `at`, on a values stack
 --- whose cursor is `top`, and at most what the stack holds; 8 for a word that opens
 --- none.
 export function extentAt(at: uint64, top: uint64): uint64
-    local word = intrinsics.load64(intrinsics.pointer(at), 0)
+    local word = native.load64(native.pointer(at), 0)
     local class = storagelayout.classOf(word)
     local length = dataarrayaccess.lengthIn(word)
     local bytes = WORD_BYTES
@@ -339,31 +334,25 @@ local function freedBy(base: uint64, start: uint64, at: uint64, word: uint64): b
         local refs = storagelayout.refsOf(word)
         local index: uint64 = 0ULL
         while index < refs do
-            intrinsics.store64(
-                intrinsics.pointer(at),
-                intrinsics.index(heap.HEADER_BYTES + index * WORD_BYTES),
-                values.NIL
-            )
+            native.store64(native.pointer(at), native.index(heap.HEADER_BYTES + index * WORD_BYTES), values.NIL)
             index = index + 1ULL
         end
         if class == storagelayout.CLASS_REGION_FRAMED then
             -- Its heap header reads as a freed object's from here on.
-            intrinsics.store64(intrinsics.pointer(at), intrinsics.index(heap.HEADER_BYTES + refs * WORD_BYTES), 0ULL)
+            native.store64(native.pointer(at), native.index(heap.HEADER_BYTES + refs * WORD_BYTES), 0ULL)
         end
 
         return true
     elseif class == storagelayout.CLASS_REGION_TABLE then
         -- Its header reads as a freed object's from here on.
-        intrinsics.store64(intrinsics.pointer(at), intrinsics.index(framedbacking.PREFIX_BYTES), 0ULL)
+        native.store64(native.pointer(at), native.index(framedbacking.PREFIX_BYTES), 0ULL)
 
         return true
     elseif class == storagelayout.CLASS_STORE then
         -- It goes when its table does.
-        local table = intrinsics.load64(intrinsics.pointer(at), framedbacking.STORE_TABLE) & values.PAYLOAD
+        local table = native.load64(native.pointer(at), framedbacking.STORE_TABLE) & values.PAYLOAD
         if table < start
-            or storagelayout.classOf(
-                intrinsics.load64(intrinsics.pointer(base + table), 0)
-            ) ~= storagelayout.CLASS_REGION_TABLE
+            or storagelayout.classOf(native.load64(native.pointer(base + table), 0)) ~= storagelayout.CLASS_REGION_TABLE
         then
             return false
         end
@@ -384,10 +373,10 @@ end
 export function closeRegionIn(state: voidptr, start: uint64): uint64
     local stack = valuesStack(state)
     if stack == 0ULL then
-        return intrinsics.chooseWord(start == 0ULL, 1ULL, 0ULL)
+        return native.chooseWord(start == 0ULL, 1ULL, 0ULL)
     end
     local cursor = cursorOf(stack)
-    local base = intrinsics.load64(intrinsics.pointer(stack), intrinsics.fieldOffset<frames.DataStack>("base"))
+    local base = native.load64(native.pointer(stack), native.fieldOffset<frames.DataStack>("base"))
     if start > cursor - base then
         return 0ULL
     end
@@ -396,7 +385,7 @@ export function closeRegionIn(state: voidptr, start: uint64): uint64
     local keep = base + start
     local at = base + start
     while at < cursor do
-        local word = intrinsics.load64(intrinsics.pointer(at), 0)
+        local word = native.load64(native.pointer(at), 0)
         if storagelayout.classOf(word) == 0ULL and dataarrayaccess.lengthIn(word) == 0ULL then
             keep = cursor
             at = cursor
@@ -408,14 +397,14 @@ export function closeRegionIn(state: voidptr, start: uint64): uint64
             at = at + bytes
         end
     end
-    frames.popStack(intrinsics.pointer(stack), keep)
+    frames.popStack(native.pointer(stack), keep)
 
     return 1ULL
 end
 
 --- The words of what is at `at` before its raw ones, or 0 for what has none.
 export function firstRaw(at: uint64): uint64
-    local word = intrinsics.load64(intrinsics.pointer(at), 0)
+    local word = native.load64(native.pointer(at), 0)
     local class = storagelayout.classOf(word)
     if class == storagelayout.CLASS_TABLE or class == storagelayout.CLASS_REGION_TABLE then
         return 1ULL
@@ -450,21 +439,21 @@ end
 --- result, which may be on a values stack: only a collected one takes the barrier.
 export function storeReference(ctx: voidptr, object: uint64, word: uint64, value: uint64): nil
     local address = object & values.PAYLOAD
-    if intrinsics.word(intrinsics.load8(intrinsics.pointer(address), 0)) & 0xffULL == heap.KIND_CELL then
+    if native.word(native.load8(native.pointer(address), 0)) & 0xffULL == heap.KIND_CELL then
         guestscope.store(ctx, address, word, value)
         return
     end
-    intrinsics.store64(intrinsics.pointer(address), intrinsics.index(heap.HEADER_BYTES + word * WORD_BYTES), value)
+    native.store64(native.pointer(address), native.index(heap.HEADER_BYTES + word * WORD_BYTES), value)
 end
 
 -- Fills the words of the object of `refs` reference and `raws` raw words past `first`.
 local function clearWords(first: uint64, refs: uint64, raws: uint64): nil
     local at: uint64 = 0ULL
     while at < refs + raws do
-        intrinsics.store64(
-            intrinsics.pointer(first),
-            intrinsics.index(at * WORD_BYTES),
-            intrinsics.chooseWord(at < refs, values.NIL, 0ULL)
+        native.store64(
+            native.pointer(first),
+            native.index(at * WORD_BYTES),
+            native.chooseWord(at < refs, values.NIL, 0ULL)
         )
         at = at + 1ULL
     end
@@ -474,7 +463,7 @@ end
 --- number for 0; 0 when the limit is under a block or the system refuses one.
 export function regionIn(h: uint64, limit: uint64): uint64
     @unsafe do
-        local owner = intrinsics.pointer(h) as heap.Heap*
+        local owner = native.pointer(h) as heap.Heap*
         if owner.programRegions == 0ULL then
             owner.programRegions = regionpages.open()
         end
@@ -501,7 +490,7 @@ export function namedRegion(named: uint64): uint64
     if named & values.TAG_MASK ~= values.TAG_OBJ or address == 0ULL then
         return 0ULL
     end
-    local class = storagelayout.classOf(intrinsics.load64(intrinsics.pointer(address), 0))
+    local class = storagelayout.classOf(native.load64(native.pointer(address), 0))
     if class == storagelayout.CLASS_HANDLE then
         return address
     elseif class == storagelayout.CLASS_HELD then
@@ -524,7 +513,7 @@ export function heldObject(named: uint64, refs: uint64, raws: uint64): uint64
         return 0ULL
     end
     clearWords(address, heap.HEADER_BYTES // WORD_BYTES, 0ULL)
-    intrinsics.store64(intrinsics.pointer(address), 0, storagelayout.layoutWord(storagelayout.CLASS_HELD, refs, raws))
+    native.store64(native.pointer(address), 0, storagelayout.layoutWord(storagelayout.CLASS_HELD, refs, raws))
     clearWords(address + heap.HEADER_BYTES, refs, raws)
 
     return values.TAG_OBJ | address
@@ -547,8 +536,8 @@ end
 --- about to be stored into, when it is a collected one. Only while stores mark.
 export function markStored(object: uint64): nil
     local address = object & values.PAYLOAD
-    if intrinsics.word(intrinsics.load8(intrinsics.pointer(address), 0)) & 0xffULL == heap.KIND_CELL then
-        @unsafe heap.markCard(intrinsics.pointer(address) as heap.Header*)
+    if native.word(native.load8(native.pointer(address), 0)) & 0xffULL == heap.KIND_CELL then
+        @unsafe heap.markCard(native.pointer(address) as heap.Header*)
     end
 end
 
@@ -556,15 +545,11 @@ end
 --- own; 0 when the host refuses it.
 export function ownedObject(ctx: voidptr, raws: uint64): uint64
     @unsafe do
-        local block = intrinsics.address(calloc(1ULL, objectBytes(raws)))
+        local block = native.address(calloc(1ULL, objectBytes(raws)))
         if block == 0ULL then
             return 0ULL
         end
-        intrinsics.store64(
-            intrinsics.pointer(block),
-            0,
-            storagelayout.layoutWord(storagelayout.CLASS_OWNED, 0ULL, raws)
-        )
+        native.store64(native.pointer(block), 0, storagelayout.layoutWord(storagelayout.CLASS_OWNED, 0ULL, raws))
 
         return values.TAG_OBJ | block
     end
@@ -574,11 +559,11 @@ end
 --- that is the region, with the ones it owns.
 export function releaseOwned(ctx: voidptr, object: uint64): nil
     local address = object & values.PAYLOAD
-    if storagelayout.classOf(intrinsics.load64(intrinsics.pointer(address), 0)) == storagelayout.CLASS_HANDLE then
+    if storagelayout.classOf(native.load64(native.pointer(address), 0)) == storagelayout.CLASS_HANDLE then
         regionpages.drop(address)
         return
     end
-    @unsafe free(intrinsics.pointer(object & values.PAYLOAD))
+    @unsafe free(native.pointer(object & values.PAYLOAD))
 end
 
 -- `o`, a cell of `h` just allocated, as an object of `refs` reference words, each nil,
@@ -589,7 +574,7 @@ local function cleared(h: heap.Heap*, o: heap.Header*, refs: uint64, raws: uint6
         clearWords(o.auxPtr, refs, raws)
         collector.initialized(h, o)
 
-        return values.TAG_OBJ | intrinsics.address(o as voidptr)
+        return values.TAG_OBJ | native.address(o as voidptr)
     end
 end
 
@@ -597,7 +582,7 @@ end
 --- words, each zero, on heap `h`: a cell whose traced words are the references.
 export function collectedObjectIn(h: heap.Heap*, refs: uint64, raws: uint64): uint64
     @unsafe do
-        coretables.drain(h)
+        tables.drain(h)
 
         return cleared(h, collector.allocate(h, heap.KIND_CELL, (refs + raws) * WORD_BYTES), refs, raws)
     end
@@ -605,7 +590,7 @@ end
 
 --- A collected object on the heap of the task `ctx` runs.
 export function collectedObject(ctx: voidptr, refs: uint64, raws: uint64): uint64
-    return collectedObjectIn(@unsafe intrinsics.pointer(guestscope.guestHeap(ctx)) as heap.Heap*, refs, raws)
+    return collectedObjectIn(@unsafe native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*, refs, raws)
 end
 
 --- `collectedObject` for compiled code that put the allocation off
@@ -613,7 +598,7 @@ end
 --- collects nothing.
 export function laterObject(ctx: voidptr, refs: uint64, raws: uint64): uint64
     @unsafe do
-        local h = intrinsics.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
+        local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
 
         return cleared(h, heap.allocRaw(h, heap.KIND_CELL, (refs + raws) * WORD_BYTES), refs, raws)
     end
@@ -622,8 +607,8 @@ end
 --- Collects as an allocation would, where compiled code put one off.
 export function pay(ctx: voidptr): nil
     @unsafe do
-        local h = intrinsics.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
-        coretables.drain(h)
+        local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
+        tables.drain(h)
         collector.safepoint(h)
     end
 end

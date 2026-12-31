@@ -1,6 +1,6 @@
 @!internal
-import nupp.runtime.filesystem
 
+const filesystem = require("nupp.runtime.filesystem")
 const MAX_WALK_DEPTH = 512
 
 local function classend(pattern: string, at: integer): integer?

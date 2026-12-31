@@ -14,7 +14,8 @@ leaves, each a mapping made when its first chunk is, and a leaf holds a word for
 each chunk: 0 for memory that is no chunk of this heap, TRACED, or the address of the
 chunk's states.
 ]]
-import nupp.runtime.vm.intrinsics
+
+const native = require("nupp.runtime.vm.intrinsics")
 
 --- A chunk's word when its objects keep their marks in their headers.
 export const TRACED: uint64 = 1
@@ -56,12 +57,12 @@ export function chunkWord(map: uint64, address: uint64): uint64
         if map == 0ULL then
             return 0ULL
         end
-        local leaf = intrinsics.load64(intrinsics.pointer(leafAt(map, address)), 0)
+        local leaf = native.load64(native.pointer(leafAt(map, address)), 0)
         if leaf == 0ULL then
             return 0ULL
         end
 
-        return intrinsics.load64(intrinsics.pointer(wordAt(leaf, address)), 0)
+        return native.load64(native.pointer(wordAt(leaf, address)), 0)
     end
 end
 
@@ -81,9 +82,9 @@ export function stateAt(map: uint64, address: uint64): uint64
 end
 
 export function load(state: uint64): uint64
-    return @unsafe intrinsics.word(intrinsics.load8(intrinsics.pointer(state), 0))
+    return @unsafe native.word(native.load8(native.pointer(state), 0))
 end
 
 export function store(state: uint64, bits: uint64): nil
-    @unsafe intrinsics.store8(intrinsics.pointer(state), 0, bits)
+    @unsafe native.store8(native.pointer(state), 0, bits)
 end

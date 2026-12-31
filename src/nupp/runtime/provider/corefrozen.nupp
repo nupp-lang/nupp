@@ -4,7 +4,8 @@
 -- regions its image holds (nupp.core.bytecode.frozen). A block's value is read
 -- where it is first wanted and kept: every later evaluation of the block
 -- answers the same frozen table.
-import nupp.core.bytecode.frozen
+
+const frozen = require("nupp.core.bytecode.frozen")
 
 -- A region is one string constant, or several where it is longer than one
 -- constant may be, so the values are kept in a tree with a step for each part.

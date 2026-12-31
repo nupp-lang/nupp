@@ -20,13 +20,14 @@ A value that leads back to its own weak key keeps the key alive for as long as t
 table lives. A collection would free both, and a count can't see it. Such a value has
 to belong to the key itself instead.
 ]]
-import nupp.runtime.vm.heap
-import nupp.runtime.vm.values
-import nupp.runtime.vm.backing
-import nupp.runtime.vm.objecthash
-import nupp.runtime.vm.objecttable
-import nupp.runtime.vm.nativeobjects
-import nupp.runtime.vm.intrinsics
+
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const backing = require("nupp.runtime.vm.backing")
+const objecthash = require("nupp.runtime.vm.objecthash")
+const objecttable = require("nupp.runtime.vm.objecttable")
+const nativeobjects = require("nupp.runtime.vm.nativeobjects")
 
 export const WEAK_KEYS: uint64 = 1ULL
 export const WEAK_VALUES: uint64 = 2ULL
@@ -59,19 +60,19 @@ export struct Links
 end
 
 local function word(links: Links*, bucket: uint64, at: uint64): uint64
-    return @unsafe intrinsics.load64(intrinsics.pointer(links.base), intrinsics.index(bucket * LINK_BYTES + at * 8ULL))
+    return @unsafe native.load64(native.pointer(links.base), native.index(bucket * LINK_BYTES + at * 8ULL))
 end
 
 local function put(base: uint64, bucket: uint64, target: uint64, holder: uint64, key: uint64): nil
-    local at = intrinsics.pointer(base + bucket * LINK_BYTES)
-    intrinsics.store64(at, 0, target)
-    intrinsics.store64(at, 8, holder)
-    intrinsics.store64(at, 16, key)
+    local at = native.pointer(base + bucket * LINK_BYTES)
+    native.store64(at, 0, target)
+    native.store64(at, 8, holder)
+    native.store64(at, 16, key)
 end
 
 local function firstEmpty(base: uint64, mask: uint64, target: uint64): uint64
     local bucket = objecthash.slotHash(target) & mask
-    while intrinsics.load64(intrinsics.pointer(base + bucket * LINK_BYTES), 0) ~= 0ULL do
+    while native.load64(native.pointer(base + bucket * LINK_BYTES), 0) ~= 0ULL do
         bucket = (bucket + 1ULL) & mask
     end
 
@@ -90,7 +91,7 @@ local function grow(h: heap.Heap*, links: Links*): nil
         end
         local i: uint64 = 0ULL
         while i < capacity do
-            intrinsics.store64(intrinsics.pointer(fresh + i * LINK_BYTES), 0, 0ULL)
+            native.store64(native.pointer(fresh + i * LINK_BYTES), 0, 0ULL)
             i = i + 1ULL
         end
         i = 0ULL
@@ -168,7 +169,7 @@ local function link(h: heap.Heap*, links: Links*, value: uint64, holder: uint64,
             grow(h, links)
         end
         local o = nativeobjects.counted(heap.objectHeader(value))
-        local target = intrinsics.address(o as voidptr)
+        local target = native.address(o as voidptr)
         put(links.base, firstEmpty(links.base, links.mask, target), target, holder, key)
         links.count = links.count + 1ULL
         o.color = LINKED
@@ -182,7 +183,7 @@ local function unlink(links: Links*, value: uint64, holder: uint64, key: uint64)
         if links.base == 0ULL then
             return false
         end
-        local target = intrinsics.address(nativeobjects.counted(heap.objectHeader(value)) as voidptr)
+        local target = native.address(nativeobjects.counted(heap.objectHeader(value)) as voidptr)
         local bucket = objecthash.slotHash(target) & links.mask
         local found = word(links, bucket, 0ULL)
         while found ~= 0ULL do
@@ -221,10 +222,10 @@ end
 --- Drops the link of the weak field at `slot`, which holds a bare address or 0 and is
 --- about to be freed or stored again.
 export function leaveAddress(links: Links*, slot: uint64): nil
-    local address = intrinsics.load64(intrinsics.pointer(slot), 0)
+    local address = native.load64(native.pointer(slot), 0)
     if address ~= 0ULL then
         @unsafe do
-            leave(links, slot, heap.objectValue(intrinsics.pointer(address) as heap.Header*), ADDRESS_HOLDER)
+            leave(links, slot, heap.objectValue(native.pointer(address) as heap.Header*), ADDRESS_HOLDER)
         end
     end
 end
@@ -233,10 +234,10 @@ end
 --- `slot`, and claims nothing.
 export function setAddress(h: heap.Heap*, links: Links*, slot: uint64, address: uint64): nil
     leaveAddress(links, slot)
-    intrinsics.store64(intrinsics.pointer(slot), 0, address)
+    native.store64(native.pointer(slot), 0, address)
     if address ~= 0ULL then
         @unsafe do
-            link(h, links, heap.objectValue(intrinsics.pointer(address) as heap.Header*), ADDRESS_HOLDER, slot)
+            link(h, links, heap.objectValue(native.pointer(address) as heap.Header*), ADDRESS_HOLDER, slot)
         end
     end
 end
@@ -244,8 +245,8 @@ end
 --- Stores a value the caller borrows, or nil, in the weak field at `slot`, and claims
 --- nothing. The slot stays where it is until `leaveField`.
 export function setField(h: heap.Heap*, links: Links*, slot: uint64, value: uint64): nil
-    leaveField(links, slot, intrinsics.load64(intrinsics.pointer(slot), 0))
-    intrinsics.store64(intrinsics.pointer(slot), 0, value)
+    leaveField(links, slot, native.load64(native.pointer(slot), 0))
+    native.store64(native.pointer(slot), 0, value)
     if heap.isObject(value) then
         link(h, links, value, FIELD_HOLDER, slot)
     end
@@ -256,7 +257,7 @@ end
 export function bind(h: heap.Heap*, links: Links*, o: heap.Header*, key: uint64, value: uint64): nil
     @unsafe do
         local mode = o.aux as uint64
-        local holder = intrinsics.address(o as voidptr)
+        local holder = native.address(o as voidptr)
         if mode & WEAK_KEYS ~= 0ULL and weakly(key) then
             link(h, links, key, holder, key)
         end
@@ -271,7 +272,7 @@ end
 export function unbind(links: Links*, o: heap.Header*, key: uint64, value: uint64): nil
     @unsafe do
         local mode = o.aux as uint64
-        local holder = intrinsics.address(o as voidptr)
+        local holder = native.address(o as voidptr)
         if mode & WEAK_KEYS ~= 0ULL and weakly(key) then
             unlink(links, key, holder, key)
         end
@@ -287,7 +288,7 @@ end
 export function forget(links: Links*, o: heap.Header*, side: uint64, key: uint64, value: uint64): boolean
     @unsafe do
         if (o.aux as uint64) & side ~= 0ULL and weakly(value) then
-            unlink(links, value, intrinsics.address(o as voidptr), key)
+            unlink(links, value, native.address(o as voidptr), key)
             return false
         end
 
@@ -297,13 +298,10 @@ end
 
 local function clearArray(o: heap.Header*, t: heap.TableBody*, index: uint64): nil
     @unsafe do
-        intrinsics.store64(intrinsics.pointer(t.arrayPtr), intrinsics.index(index * 8ULL), values.NIL)
+        native.store64(native.pointer(t.arrayPtr), native.index(index * 8ULL), values.NIL)
         local kept = t.arrayLen
         while kept > 0ULL
-            and intrinsics.load64(
-                intrinsics.pointer(t.arrayPtr),
-                intrinsics.index((kept - 1ULL) * 8ULL)
-            ) == values.NIL do
+            and native.load64(native.pointer(t.arrayPtr), native.index((kept - 1ULL) * 8ULL)) == values.NIL do
             kept = kept - 1ULL
         end
         t.arrayLen = kept
@@ -315,23 +313,20 @@ end
 --- @raises string When the table has no such entry.
 local function clearHashed(h: heap.Heap*, links: Links*, o: heap.Header*, t: heap.TableBody*, key: uint64): nil
     @unsafe do
-        local hash = intrinsics.offset(
-            t as voidptr,
-            intrinsics.fieldOffset<heap.TableBody>("hashPtr")
-        ) as heap.ValueTable*
+        local hash = native.offset(t as voidptr, native.fieldOffset<heap.TableBody>("hashPtr")) as heap.ValueTable*
         local bucket = objecttable.corebucket(hash, key)
         if bucket == 0xffffffffffffffffULL then
             error("weak links: a link names no entry")
         end
-        local slot = intrinsics.pointer(t.hashPtr + bucket * 16ULL)
-        local value = intrinsics.load64(slot, 8)
-        intrinsics.store64(slot, 8, values.NIL)
+        local slot = native.pointer(t.hashPtr + bucket * 16ULL)
+        local value = native.load64(slot, 8)
+        native.store64(slot, 8, values.NIL)
         -- The key's bits stay for a traversal that stopped here, marked so that nothing
         -- reads the object they named.
         objecttable.coredeadkeys(h, o, bucket, bucket + 1ULL)
         if (o.aux as uint64) & heap.TABLE_SET ~= 0ULL then
             local live = heap.tableSetCount(o)
-            intrinsics.store64(live, 0, intrinsics.load64(live, 0) - 1ULL)
+            native.store64(live, 0, native.load64(live, 0) - 1ULL)
         end
         if forget(links, o, WEAK_KEYS, key, key) then
             heap.wordsPush(h.weak, key)
@@ -345,7 +340,7 @@ end
 --- Clears the entry of table `o` that a link names by `key`.
 local function clearEntry(h: heap.Heap*, links: Links*, o: heap.Header*, key: uint64): nil
     @unsafe do
-        local t = intrinsics.pointer(intrinsics.address(o as voidptr) + heap.HEADER_BYTES) as heap.TableBody*
+        local t = native.pointer(native.address(o as voidptr) + heap.HEADER_BYTES) as heap.TableBody*
         if key & values.TAG_MASK == ARRAY_ENTRY then
             clearArray(o, t, key & values.PAYLOAD)
         else
@@ -365,7 +360,7 @@ export function clear(h: heap.Heap*, links: Links*, o: heap.Header*): nil
         if links.base == 0ULL then
             return
         end
-        local target = intrinsics.address(o as voidptr)
+        local target = native.address(o as voidptr)
         local bucket = objecthash.slotHash(target) & links.mask
         local found = word(links, bucket, 0ULL)
         while found ~= 0ULL do
@@ -374,11 +369,11 @@ export function clear(h: heap.Heap*, links: Links*, o: heap.Header*): nil
                 local key = word(links, bucket, 2ULL)
                 eraseAt(links, bucket)
                 if holder == FIELD_HOLDER then
-                    intrinsics.store64(intrinsics.pointer(key), 0, values.NIL)
+                    native.store64(native.pointer(key), 0, values.NIL)
                 elseif holder == ADDRESS_HOLDER then
-                    intrinsics.store64(intrinsics.pointer(key), 0, 0ULL)
+                    native.store64(native.pointer(key), 0, 0ULL)
                 else
-                    clearEntry(h, links, intrinsics.pointer(holder) as heap.Header*, key)
+                    clearEntry(h, links, native.pointer(holder) as heap.Header*, key)
                 end
                 -- Erasing moved other links, so start this object's search again.
                 bucket = objecthash.slotHash(target) & links.mask

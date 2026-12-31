@@ -2,7 +2,4 @@
 
 -- The VM's clocks behind the shared timer implementation. `nupp.time` reaches it
 -- through `nupp.runtime.bindings.clock`, which binds it on native targets.
-import nupp.time.internal.timers
-import nupp.vm.clock
-
-return timers.create(clock) as {[string]: any}
+return require("nupp.time.internal.timers").create(require("nupp.vm.clock")) as {[string]: any}

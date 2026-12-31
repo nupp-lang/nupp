@@ -12,25 +12,25 @@
 -- The report is a header and then records, each a tag, its bytes and its words, so a
 -- reader (nupp.tools.debug.report) skips what it doesn't know. A string is a length
 -- word and its bytes, padded to a word. Objects are named by their value words.
-import nupp.runtime.vm.heap
-import nupp.runtime.vm.values
-import nupp.runtime.vm.regionpages
-import nupp.runtime.core.context
-import nupp.runtime.core.frames
-import nupp.runtime.core.guesterrors
-import nupp.runtime.core.guestscope
-import nupp.runtime.core.corestorage
-import nupp.runtime.core.debugrows
-import nupp.runtime.core.framedbacking
-import nupp.runtime.core.storagelayout
-import nupp.runtime.core.hostreports
-import nupp.runtime.core.datastacks
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.vm.objecttable
-import nupp.runtime.core.guestcatalog
-import nupp.runtime.core.corestrings
-import nupp.runtime.core.coretables
-import nupp.runtime.core.coreintegers
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const regionpages = require("nupp.runtime.vm.regionpages")
+const hashes = require("nupp.runtime.vm.objecttable")
+const context = require("nupp.runtime.core.context")
+const frames = require("nupp.runtime.core.frames")
+const guesterrors = require("nupp.runtime.core.guesterrors")
+const catalog = require("nupp.runtime.core.guestcatalog")
+const guestscope = require("nupp.runtime.core.guestscope")
+const strings = require("nupp.runtime.core.corestrings")
+const tables = require("nupp.runtime.core.coretables")
+const ints = require("nupp.runtime.core.coreintegers")
+const corestorage = require("nupp.runtime.core.corestorage")
+const debugrows = require("nupp.runtime.core.debugrows")
+const framedbacking = require("nupp.runtime.core.framedbacking")
+const storagelayout = require("nupp.runtime.core.storagelayout")
+const hostreports = require("nupp.runtime.core.hostreports")
+const datastacks = require("nupp.runtime.core.datastacks")
 
 -- "NUPPFAIL" as a little-endian byte word, and the format's version.
 const REPORT_MAGIC: uint64 = 0x4c4941465050554eULL
@@ -163,16 +163,16 @@ local struct Writer
 end
 
 local function load(at: uint64): uint64
-    return intrinsics.load64(intrinsics.pointer(at), 0)
+    return native.load64(native.pointer(at), 0)
 end
 
 local function byteAt(at: uint64): uint64
-    return intrinsics.word(intrinsics.load8(intrinsics.pointer(at), 0))
+    return native.word(native.load8(native.pointer(at), 0))
 end
 
 local function store(at: uint64, value: uint64): nil
     @unsafe do
-        intrinsics.store64(intrinsics.pointer(at), 0, value)
+        native.store64(native.pointer(at), 0, value)
     end
 end
 
@@ -181,7 +181,7 @@ local function padded(count: uint64): uint64
 end
 
 local function least(a: uint64, b: uint64): uint64
-    return intrinsics.chooseWord(a < b, a, b)
+    return native.chooseWord(a < b, a, b)
 end
 
 -- The next string after the one at `at`.
@@ -223,7 +223,7 @@ local function putBytes(w: Writer*, from: uint64, count: uint64): nil
     @unsafe do
         local index: uint64 = 0ULL
         while index < count do
-            intrinsics.store8(intrinsics.pointer(w.at), intrinsics.index(index), byteAt(from + index))
+            native.store8(native.pointer(w.at), native.index(index), byteAt(from + index))
             index = index + 1ULL
         end
         w.at = w.at + padded(count)
@@ -414,13 +414,13 @@ end
 -- ---- objects ---------------------------------------------------------------
 
 local function kindOf(address: uint64): uint64
-    return intrinsics.word(intrinsics.load8(intrinsics.pointer(address), intrinsics.fieldOffset<heap.Header>("kind")))
+    return native.word(native.load8(native.pointer(address), native.fieldOffset<heap.Header>("kind")))
 end
 
 -- Whether an object value's address is an object of the heap.
 local function live(w: Writer*, value: uint64): boolean
     @unsafe do
-        return heap.isLiveSlot(intrinsics.pointer(w.heap) as heap.Heap*, value & values.PAYLOAD)
+        return heap.isLiveSlot(native.pointer(w.heap) as heap.Heap*, value & values.PAYLOAD)
     end
 end
 
@@ -434,13 +434,13 @@ local function onstack(w: Writer*, value: uint64): boolean
         local address = value & values.PAYLOAD
         local which: uint64 = 0ULL
         while which < datastacks.VALUE_STACKS do
-            local stack = intrinsics.pointer(w.data + which * intrinsics.sizeOf<frames.DataStack>())
-            local base = intrinsics.load64(stack, intrinsics.fieldOffset<frames.DataStack>("base"))
-            local cursor = intrinsics.load64(stack, intrinsics.fieldOffset<frames.DataStack>("cursor"))
+            local stack = native.pointer(w.data + which * native.sizeOf<frames.DataStack>())
+            local base = native.load64(stack, native.fieldOffset<frames.DataStack>("base"))
+            local cursor = native.load64(stack, native.fieldOffset<frames.DataStack>("cursor"))
             if base ~= 0ULL
                 and address & 7ULL == 0ULL
                 and address >= base + framedbacking.PREFIX_BYTES
-                and address + coretables.bytesAt() <= cursor
+                and address + tables.bytesAt() <= cursor
             then
                 local class = storagelayout.classOf(load(address - framedbacking.PREFIX_BYTES))
                 return class == storagelayout.CLASS_TABLE or class == storagelayout.CLASS_REGION_TABLE
@@ -459,9 +459,9 @@ local function stacked(w: Writer*, address: uint64, bytes: uint64): boolean
         end
         local which: uint64 = 0ULL
         while which < datastacks.VALUE_STACKS do
-            local stack = intrinsics.pointer(w.data + which * intrinsics.sizeOf<frames.DataStack>())
-            local base = intrinsics.load64(stack, intrinsics.fieldOffset<frames.DataStack>("base"))
-            local cursor = intrinsics.load64(stack, intrinsics.fieldOffset<frames.DataStack>("cursor"))
+            local stack = native.pointer(w.data + which * native.sizeOf<frames.DataStack>())
+            local base = native.load64(stack, native.fieldOffset<frames.DataStack>("base"))
+            local cursor = native.load64(stack, native.fieldOffset<frames.DataStack>("cursor"))
             if base ~= 0ULL and address >= base and address <= cursor and bytes <= cursor - address then
                 return true
             end
@@ -484,13 +484,13 @@ local function typed(w: Writer*, value: uint64, row: uint64): boolean
     local bytes = heap.HEADER_BYTES + (refs + raws) * 8ULL
     if live(w, value) then
         @unsafe do
-            local o = intrinsics.pointer(address) as heap.Header*
+            local o = native.pointer(address) as heap.Header*
             return o.kind as uint64 == heap.KIND_CELL and o.auxLen == refs and o.size as uint64 >= bytes
         end
     end
     local onto = stacked(w, address, bytes)
     @unsafe do
-        local h = intrinsics.pointer(w.heap) as heap.Heap*
+        local h = native.pointer(w.heap) as heap.Heap*
         if not onto and (address & 7ULL ~= 0ULL or not regionpages.holds(h.programRegions, address, bytes)) then
             return false
         end
@@ -522,41 +522,41 @@ local function pooled(w: Writer*, id: uint64, word: uint64): uint64
         return 0ULL
     end
     @unsafe do
-        return guestcatalog.base(intrinsics.pointer(w.catalog), id) + (word & values.PAYLOAD)
+        return catalog.base(native.pointer(w.catalog), id) + (word & values.PAYLOAD)
     end
 end
 
 local function functionOf(w: Writer*, id: uint64): voidptr
     @unsafe do
-        return intrinsics.pointer(
-            intrinsics.load64(
-                intrinsics.pointer(w.catalog),
-                intrinsics.fieldOffset<guestcatalog.Catalog>("records")
-            ) + id * intrinsics.sizeOf<guestcatalog.Function>()
+        return native.pointer(
+            native.load64(
+                native.pointer(w.catalog),
+                native.fieldOffset<catalog.Catalog>("records")
+            ) + id * native.sizeOf<catalog.Function>()
         )
     end
 end
 
 local function functions(w: Writer*): uint64
     @unsafe do
-        return intrinsics.load64(intrinsics.pointer(w.catalog), intrinsics.fieldOffset<guestcatalog.Catalog>("count"))
+        return native.load64(native.pointer(w.catalog), native.fieldOffset<catalog.Catalog>("count"))
     end
 end
 
 -- The debug block that describes function `id`, or 0.
 local function blockOf(w: Writer*, id: uint64): uint64
     @unsafe do
-        return guestcatalog.descriptorDebug(intrinsics.pointer(guestcatalog.base(intrinsics.pointer(w.catalog), id)))
+        return catalog.descriptorDebug(native.pointer(catalog.base(native.pointer(w.catalog), id)))
     end
 end
 
 -- Function `id`'s place in its own artifact, which its debug block counts by.
 local function ownerOf(w: Writer*, id: uint64): uint64
     @unsafe do
-        local c = intrinsics.pointer(w.catalog)
-        local base = guestcatalog.base(c, id)
+        local c = native.pointer(w.catalog)
+        local base = catalog.base(c, id)
         local first = id
-        while first > 0ULL and guestcatalog.base(c, first - 1ULL) == base do
+        while first > 0ULL and catalog.base(c, first - 1ULL) == base do
             first = first - 1ULL
         end
         return id - first
@@ -574,14 +574,8 @@ local function putFunction(w: Writer*, id: uint64): nil
             putName(w, debugrows.functionPath(block, owner))
             return
         end
-        putName(
-            w,
-            pooled(w, id, guestcatalog.identityWord(intrinsics.pointer(w.catalog), id, guestcatalog.IDENTITY_SYMBOL))
-        )
-        putName(
-            w,
-            pooled(w, id, intrinsics.load64(functionOf(w, id), intrinsics.fieldOffset<guestcatalog.Function>("chunk")))
-        )
+        putName(w, pooled(w, id, catalog.identityWord(native.pointer(w.catalog), id, catalog.IDENTITY_SYMBOL)))
+        putName(w, pooled(w, id, native.load64(functionOf(w, id), native.fieldOffset<catalog.Function>("chunk"))))
     end
 end
 
@@ -589,18 +583,13 @@ end
 local function lineOf(w: Writer*, id: uint64, index: uint64): uint64
     @unsafe do
         local fn = functionOf(w, id)
-        local lines = intrinsics.load64(fn, intrinsics.fieldOffset<guestcatalog.Function>("lines"))
-        if lines == 0ULL
-            or index >= intrinsics.load64(fn, intrinsics.fieldOffset<guestcatalog.Function>("instructionCount"))
-        then
+        local lines = native.load64(fn, native.fieldOffset<catalog.Function>("lines"))
+        if lines == 0ULL or index >= native.load64(fn, native.fieldOffset<catalog.Function>("instructionCount")) then
             return 0ULL
         end
         -- Counted from the program's data for every function: a chunk's own table is
         -- moved as the chunk joins the program.
-        local data = intrinsics.load64(
-            intrinsics.pointer(w.catalog),
-            intrinsics.fieldOffset<guestcatalog.Catalog>("data")
-        )
+        local data = native.load64(native.pointer(w.catalog), native.fieldOffset<catalog.Catalog>("data"))
 
         return load(data + lines + index * 8ULL)
     end
@@ -625,8 +614,8 @@ end
 -- A string: how long it is, then as much as is kept. One that holds a secret keeps
 -- neither.
 local function stringObject(w: Writer*, value: uint64, address: uint64): nil
-    local count = corestrings.length(address)
-    local bytes = corestrings.bytes(address)
+    local count = strings.length(address)
+    local bytes = strings.bytes(address)
     local kept = least(count, TEXT_KEPT)
     if not room(w, 56ULL + kept) then
         return
@@ -643,13 +632,13 @@ end
 
 -- Element `index` of a packed array part, as a state and a word.
 local function putElement(w: Writer*, kind: uint64, base: uint64, index: uint64): nil
-    local at = intrinsics.pointer(base)
-    if kind == coretables.PACKED_BOOLEAN or kind == corestorage.BOOLEAN then
+    local at = native.pointer(base)
+    if kind == tables.PACKED_BOOLEAN or kind == corestorage.BOOLEAN then
         put(w, STATE_VALUE)
         put(
             w,
-            intrinsics.chooseWord(
-                intrinsics.word(intrinsics.load8(at, intrinsics.index(index))) & 255ULL ~= 0ULL,
+            native.chooseWord(
+                native.word(native.load8(at, native.index(index))) & 255ULL ~= 0ULL,
                 values.TRUE,
                 values.FALSE
             )
@@ -657,41 +646,33 @@ local function putElement(w: Writer*, kind: uint64, base: uint64, index: uint64)
         return
     elseif kind == corestorage.FLOAT64 then
         put(w, STATE_FLOAT)
-        put(w, intrinsics.load64(at, intrinsics.index(index * 8ULL)))
+        put(w, native.load64(at, native.index(index * 8ULL)))
         return
     elseif kind == corestorage.FLOAT32 then
         put(w, STATE_FLOAT)
-        put(
-            w,
-            corestorage.widen(intrinsics.word(intrinsics.load32(at, intrinsics.index(index * 4ULL))) & 0xffffffffULL)
-        )
+        put(w, corestorage.widen(native.word(native.load32(at, native.index(index * 4ULL))) & 0xffffffffULL))
         return
     end
     put(w, STATE_INTEGER)
     if kind == corestorage.UINT8 then
-        put(w, intrinsics.word(intrinsics.load8(at, intrinsics.index(index))) & 0xffULL)
+        put(w, native.word(native.load8(at, native.index(index))) & 0xffULL)
     elseif kind == corestorage.INT8 then
-        put(w, ((intrinsics.word(intrinsics.load8(at, intrinsics.index(index))) & 0xffULL) ~ 0x80ULL) - 0x80ULL)
+        put(w, ((native.word(native.load8(at, native.index(index))) & 0xffULL) ~ 0x80ULL) - 0x80ULL)
     elseif kind == corestorage.UINT16 then
-        put(w, intrinsics.word(intrinsics.load16(at, intrinsics.index(index * 2ULL))) & 0xffffULL)
+        put(w, native.word(native.load16(at, native.index(index * 2ULL))) & 0xffffULL)
     elseif kind == corestorage.INT16 then
-        put(
-            w,
-            (
-                (intrinsics.word(intrinsics.load16(at, intrinsics.index(index * 2ULL))) & 0xffffULL) ~ 0x8000ULL
-            ) - 0x8000ULL
-        )
+        put(w, ((native.word(native.load16(at, native.index(index * 2ULL))) & 0xffffULL) ~ 0x8000ULL) - 0x8000ULL)
     elseif kind == corestorage.UINT32 then
-        put(w, intrinsics.word(intrinsics.load32(at, intrinsics.index(index * 4ULL))) & 0xffffffffULL)
+        put(w, native.word(native.load32(at, native.index(index * 4ULL))) & 0xffffffffULL)
     elseif kind == corestorage.INT32 then
         put(
             w,
             (
-                (intrinsics.word(intrinsics.load32(at, intrinsics.index(index * 4ULL))) & 0xffffffffULL) ~ 0x80000000ULL
+                (native.word(native.load32(at, native.index(index * 4ULL))) & 0xffffffffULL) ~ 0x80000000ULL
             ) - 0x80000000ULL
         )
     else
-        put(w, intrinsics.load64(at, intrinsics.index(index * 8ULL)))
+        put(w, native.load64(at, native.index(index * 8ULL)))
     end
 end
 
@@ -699,23 +680,21 @@ end
 -- and `rest` hold, or 0. Found by its bytes, since making the key would allocate.
 local function fieldOf(owner: uint64, first: uint64, rest: uint64, count: uint64): uint64
     @unsafe do
-        local t = intrinsics.pointer(
-            owner + heap.HEADER_BYTES + intrinsics.word(intrinsics.fieldOffset<heap.TableBody>("hashPtr"))
+        local t = native.pointer(
+            owner + heap.HEADER_BYTES + native.word(native.fieldOffset<heap.TableBody>("hashPtr"))
         ) as heap.ValueTable*
         if t.ptr == 0ULL then
             return 0ULL
         end
-        local position = objecttable.tableOwnedNextPosition(t, 0ULL)
+        local position = hashes.tableOwnedNextPosition(t, 0ULL)
         while position ~= NO_ENTRY do
-            local entry = t.ptr + objecttable.tableOwnedEntryBucket(t, position) * 16ULL
-            local key = corestrings.header(load(entry))
-            if key ~= 0ULL and corestrings.length(key) == count then
-                local bytes = corestrings.bytes(key)
+            local entry = t.ptr + hashes.tableOwnedEntryBucket(t, position) * 16ULL
+            local key = strings.header(load(entry))
+            if key ~= 0ULL and strings.length(key) == count then
+                local bytes = strings.bytes(key)
                 local index: uint64 = 0ULL
                 while index < count
-                    and byteAt(
-                        bytes + index
-                    ) == intrinsics.chooseWord(index < 8ULL, first, rest) >> (index & 7ULL) * 8ULL
+                    and byteAt(bytes + index) == native.chooseWord(index < 8ULL, first, rest) >> (index & 7ULL) * 8ULL
                     & 255ULL do
                     index = index + 1ULL
                 end
@@ -723,7 +702,7 @@ local function fieldOf(owner: uint64, first: uint64, rest: uint64, count: uint64
                     return load(entry + 8ULL)
                 end
             end
-            position = objecttable.tableOwnedNextPosition(t, position + 1ULL)
+            position = hashes.tableOwnedNextPosition(t, position + 1ULL)
         end
         return 0ULL
     end
@@ -744,11 +723,11 @@ end
 -- What a table's metatable calls it: the string address of its `__name`, or of the name
 -- its record type is declared by, or 0.
 local function className(w: Writer*, address: uint64): uint64
-    local meta = tableOf(w, coretables.meta(address))
+    local meta = tableOf(w, tables.meta(address))
     if meta == 0ULL then
         return 0ULL
     end
-    local name = corestrings.header(fieldOf(meta, NAME_KEY, 0ULL, NAME_KEY_BYTES))
+    local name = strings.header(fieldOf(meta, NAME_KEY, 0ULL, NAME_KEY_BYTES))
     if name ~= 0ULL then
         return name
     end
@@ -757,7 +736,7 @@ local function className(w: Writer*, address: uint64): uint64
         return 0ULL
     end
 
-    return corestrings.header(fieldOf(declaration, TYPE_KEY, 0ULL, TYPE_KEY_BYTES))
+    return strings.header(fieldOf(declaration, TYPE_KEY, 0ULL, TYPE_KEY_BYTES))
 end
 
 -- A table: its class's name, how many elements and other entries it has, then how
@@ -774,16 +753,16 @@ local function tableObject(w: Writer*, value: uint64, address: uint64): nil
         if name == 0ULL then
             put(w, 0ULL)
         else
-            putBytes(w, corestrings.bytes(name), least(corestrings.length(name), NAME_KEPT))
+            putBytes(w, strings.bytes(name), least(strings.length(name), NAME_KEPT))
         end
-        local body = intrinsics.pointer(address + heap.HEADER_BYTES)
-        local t = intrinsics.pointer(
-            address + heap.HEADER_BYTES + intrinsics.word(intrinsics.fieldOffset<heap.TableBody>("hashPtr"))
+        local body = native.pointer(address + heap.HEADER_BYTES)
+        local t = native.pointer(
+            address + heap.HEADER_BYTES + native.word(native.fieldOffset<heap.TableBody>("hashPtr"))
         ) as heap.ValueTable*
-        local kind = coretables.packedkind(address)
+        local kind = tables.packedkind(address)
         local elements: uint64 = 0ULL
-        if not coretables.isSet(address) then
-            elements = coretables.length(address)
+        if not tables.isSet(address) then
+            elements = tables.length(address)
         end
         local kept = least(elements, ENTRIES_KEPT)
         put(w, elements)
@@ -792,9 +771,9 @@ local function tableObject(w: Writer*, value: uint64, address: uint64): nil
         put(w, kept)
         put(w, 0ULL)
         local index: uint64 = 0ULL
-        local base = intrinsics.load64(body, intrinsics.fieldOffset<heap.TableBody>("arrayPtr"))
+        local base = native.load64(body, native.fieldOffset<heap.TableBody>("arrayPtr"))
         if kind ~= 0ULL then
-            base = coretables.packedbase(address)
+            base = tables.packedbase(address)
         end
         while index < kept do
             if kind == 0ULL then
@@ -807,15 +786,15 @@ local function tableObject(w: Writer*, value: uint64, address: uint64): nil
         local total: uint64 = 0ULL
         local entries: uint64 = 0ULL
         if t.ptr ~= 0ULL then
-            local position = objecttable.tableOwnedNextPosition(t, 0ULL)
+            local position = hashes.tableOwnedNextPosition(t, 0ULL)
             while position ~= NO_ENTRY and total < WALK_LIMIT do
                 if kept + entries < ENTRIES_KEPT then
-                    local entry = t.ptr + objecttable.tableOwnedEntryBucket(t, position) * 16ULL
+                    local entry = t.ptr + hashes.tableOwnedEntryBucket(t, position) * 16ULL
                     local key = load(entry)
                     local item = load(entry + 8ULL)
                     putValue(w, key)
-                    local text = corestrings.header(key)
-                    if text ~= 0ULL and withheld(w, corestrings.bytes(text), corestrings.length(text)) then
+                    local text = strings.header(key)
+                    if text ~= 0ULL and withheld(w, strings.bytes(text), strings.length(text)) then
                         put(w, STATE_WITHHELD)
                         put(w, 0ULL)
                         hide(w, item)
@@ -825,7 +804,7 @@ local function tableObject(w: Writer*, value: uint64, address: uint64): nil
                     entries = entries + 1ULL
                 end
                 total = total + 1ULL
-                position = objecttable.tableOwnedNextPosition(t, position + 1ULL)
+                position = hashes.tableOwnedNextPosition(t, position + 1ULL)
             end
         end
         store(counts, total)
@@ -870,7 +849,7 @@ local function typedObject(w: Writer*, value: uint64, row: uint64): nil
                 elseif kind == debugrows.WORD_VALUE then
                     putValue(w, item)
                 else
-                    put(w, intrinsics.chooseWord(kind == debugrows.WORD_INTEGER, STATE_INTEGER, STATE_FLOAT))
+                    put(w, native.chooseWord(kind == debugrows.WORD_INTEGER, STATE_INTEGER, STATE_FLOAT))
                     put(w, item)
                 end
                 entries = entries + 1ULL
@@ -912,9 +891,9 @@ end
 
 -- The value of a cell, or nil for one that has none.
 local function cellValue(address: uint64): uint64
-    local header = intrinsics.pointer(address)
-    local slots = intrinsics.load64(header, intrinsics.fieldOffset<heap.Header>("auxPtr"))
-    if slots == 0ULL or intrinsics.load64(header, intrinsics.fieldOffset<heap.Header>("auxLen")) == 0ULL then
+    local header = native.pointer(address)
+    local slots = native.load64(header, native.fieldOffset<heap.Header>("auxPtr"))
+    if slots == 0ULL or native.load64(header, native.fieldOffset<heap.Header>("auxLen")) == 0ULL then
         return values.NIL
     end
 
@@ -942,7 +921,7 @@ local function write(w: Writer*, value: uint64, framed: boolean): nil
         elseif kind == heap.KIND_TABLE then
             tableObject(w, value, address)
         elseif kind == heap.KIND_CLOSURE then
-            local slots = intrinsics.load64(intrinsics.pointer(address), intrinsics.fieldOffset<heap.Header>("auxPtr"))
+            local slots = native.load64(native.pointer(address), native.fieldOffset<heap.Header>("auxPtr"))
             functionObject(w, value, load(slots) & values.PAYLOAD)
         elseif kind == heap.KIND_CELL then
             local start = object(w, value, OBJECT_CELL)
@@ -950,7 +929,7 @@ local function write(w: Writer*, value: uint64, framed: boolean): nil
             close(w, start)
         elseif kind == heap.KIND_INTEGER then
             local start = object(w, value, OBJECT_INTEGER)
-            put(w, coreintegers.bitsOf(value))
+            put(w, ints.bitsOf(value))
             close(w, start)
         elseif kind == heap.KIND_CORE_STORAGE or kind == heap.KIND_CORE_VIEW then
             storageObject(w, value, address)
@@ -993,7 +972,7 @@ end
 -- ---- frames ----------------------------------------------------------------
 
 local function word(at: uint64, offset: int64): uint64
-    return intrinsics.load64(intrinsics.pointer(at), offset)
+    return native.load64(native.pointer(at), offset)
 end
 
 -- The body of the walk's thread (heap.ThreadBody).
@@ -1008,13 +987,13 @@ local function wrapper(w: Writer*, frame: uint64, within: uint64): uint64
         local at = frame
         local left = within
         while at ~= 0ULL and w.wrapping ~= 0ULL do
-            if word(at, intrinsics.fieldOffset<frames.Frame>("functionId")) + 1ULL == w.wrapping then
+            if word(at, native.fieldOffset<frames.Frame>("functionId")) + 1ULL == w.wrapping then
                 return at
             end
-            if left == 0ULL or frames.isprotected(intrinsics.pointer(at)) then
+            if left == 0ULL or frames.isprotected(native.pointer(at)) then
                 return 0ULL
             end
-            at = word(at, intrinsics.fieldOffset<frames.Frame>("previous"))
+            at = word(at, native.fieldOffset<frames.Frame>("previous"))
             left = left - 1ULL
         end
         return 0ULL
@@ -1026,15 +1005,15 @@ local function follows(value: uint64, ended: uint64): boolean
     if value == ended then
         return true
     end
-    local text, original = corestrings.header(value), corestrings.header(ended)
+    local text, original = strings.header(value), strings.header(ended)
     if text == 0ULL or original == 0ULL then
         return false
     end
-    local count, longer = corestrings.length(original), corestrings.length(text)
+    local count, longer = strings.length(original), strings.length(text)
     if count > longer then
         return false
     end
-    local bytes, from = corestrings.bytes(original), corestrings.bytes(text) + longer - count
+    local bytes, from = strings.bytes(original), strings.bytes(text) + longer - count
     local index: uint64 = 0ULL
     while index < count and byteAt(bytes + index) == byteAt(from + index) do
         index = index + 1ULL
@@ -1054,13 +1033,13 @@ local function rethrown(w: Writer*, value: uint64): boolean
         if frame == 0ULL then
             return false
         end
-        local closure = word(frame, intrinsics.fieldOffset<frames.Frame>("closureRoot"))
+        local closure = word(frame, native.fieldOffset<frames.Frame>("closureRoot"))
         if closure & values.TAG_MASK ~= values.TAG_OBJ or not live(w, closure) then
             return false
         end
         local header = closure & values.PAYLOAD
-        local count = word(header, intrinsics.fieldOffset<heap.Header>("auxLen"))
-        local captured = word(header, intrinsics.fieldOffset<heap.Header>("auxPtr"))
+        local count = word(header, native.fieldOffset<heap.Header>("auxLen"))
+        local captured = word(header, native.fieldOffset<heap.Header>("auxPtr"))
         local index: uint64 = 0ULL
         while index < count do
             local held = load(captured + index * 8ULL)
@@ -1075,8 +1054,8 @@ local function rethrown(w: Writer*, value: uint64): boolean
                 and kindOf(held & values.PAYLOAD) == heap.KIND_THREAD
             then
                 local body = threadBody(held)
-                return word(body, intrinsics.fieldOffset<heap.ThreadBody>("resumerstate")) ~= 0ULL
-                    and follows(value, word(body, intrinsics.fieldOffset<heap.ThreadBody>("transfer")))
+                return word(body, native.fieldOffset<heap.ThreadBody>("resumerstate")) ~= 0ULL
+                    and follows(value, word(body, native.fieldOffset<heap.ThreadBody>("transfer")))
             end
             index = index + 1ULL
         end
@@ -1088,10 +1067,10 @@ end
 -- raises again what its coroutine did; false where the error would stop.
 local function beneath(w: Writer*): boolean
     @unsafe do
-        if frames.isprotected(intrinsics.pointer(w.frame)) then
+        if frames.isprotected(native.pointer(w.frame)) then
             return false
         end
-        local previous = word(w.frame, intrinsics.fieldOffset<frames.Frame>("previous"))
+        local previous = word(w.frame, native.fieldOffset<frames.Frame>("previous"))
         if previous ~= 0ULL then
             w.frame = previous
             return true
@@ -1100,8 +1079,8 @@ local function beneath(w: Writer*): boolean
             return false
         end
         local body = threadBody(w.thread)
-        local waiting = word(body, intrinsics.fieldOffset<heap.ThreadBody>("resumerframe"))
-        local mode = word(body, intrinsics.fieldOffset<heap.ThreadBody>("mode"))
+        local waiting = word(body, native.fieldOffset<heap.ThreadBody>("resumerframe"))
+        local mode = word(body, native.fieldOffset<heap.ThreadBody>("mode"))
         if waiting == 0ULL then
             return false
         end
@@ -1110,14 +1089,14 @@ local function beneath(w: Writer*): boolean
         if mode ~= MODE_CALL and (mode ~= MODE_PACK or wrapper(w, waiting, 1ULL) == 0ULL) then
             return false
         end
-        w.thread = word(body, intrinsics.fieldOffset<heap.ThreadBody>("resumer"))
+        w.thread = word(body, native.fieldOffset<heap.ThreadBody>("resumer"))
         if w.thread & values.TAG_MASK ~= values.TAG_OBJ then
             w.thread = 0ULL
         end
-        local state = word(body, intrinsics.fieldOffset<heap.ThreadBody>("resumerstate"))
+        local state = word(body, native.fieldOffset<heap.ThreadBody>("resumerstate"))
         w.data = 0ULL
         if state ~= 0ULL then
-            w.data = word(state, intrinsics.fieldOffset<frames.State>("data"))
+            w.data = word(state, native.fieldOffset<frames.State>("data"))
         end
         w.frame = waiting
         w.ordinal = w.ordinal + 1ULL
@@ -1128,13 +1107,13 @@ end
 -- Starts the walk at the running thread's nearest frame; false when it has none.
 local function restart(w: Writer*, ctx: voidptr): boolean
     @unsafe do
-        w.thread = intrinsics.load64(
-            intrinsics.loadPointer(ctx, context.SERVICE_SCOPE),
-            intrinsics.fieldOffset<guestscope.Services>("running")
+        w.thread = native.load64(
+            native.loadPointer(ctx, context.SERVICE_SCOPE),
+            native.fieldOffset<guestscope.Services>("running")
         )
-        local state = intrinsics.loadPointer(ctx, context.STATE)
-        w.data = intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("data"))
-        w.frame = intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("active"))
+        local state = native.loadPointer(ctx, context.STATE)
+        w.data = native.load64(state, native.fieldOffset<frames.State>("data"))
+        w.frame = native.load64(state, native.fieldOffset<frames.State>("active"))
         w.ordinal = 0ULL
         return w.frame ~= 0ULL
     end
@@ -1176,15 +1155,11 @@ local function boundary(w: Writer*, frame: uint64): boolean
         if w.marks == 0ULL then
             return false
         end
-        local id = word(frame, intrinsics.fieldOffset<frames.Frame>("functionId"))
+        local id = word(frame, native.fieldOffset<frames.Frame>("functionId"))
         if id >= functions(w) then
             return false
         end
-        local path = pooled(
-            w,
-            id,
-            intrinsics.load64(functionOf(w, id), intrinsics.fieldOffset<guestcatalog.Function>("chunk"))
-        )
+        local path = pooled(w, id, native.load64(functionOf(w, id), native.fieldOffset<catalog.Function>("chunk")))
         if path == 0ULL then
             return false
         end
@@ -1205,19 +1180,19 @@ end
 -- Whether nothing in the program takes the error, with the walk at its last frame.
 local function untaken(w: Writer*): boolean
     @unsafe do
-        if frames.isprotected(intrinsics.pointer(w.frame)) then
-            return boundary(w, word(w.frame, intrinsics.fieldOffset<frames.Frame>("previous")))
+        if frames.isprotected(native.pointer(w.frame)) then
+            return boundary(w, word(w.frame, native.fieldOffset<frames.Frame>("previous")))
         end
         if w.thread == 0ULL then
             return true
         end
         local body = threadBody(w.thread)
-        local mode = word(body, intrinsics.fieldOffset<heap.ThreadBody>("mode"))
+        local mode = word(body, native.fieldOffset<heap.ThreadBody>("mode"))
         -- A task's error is the scheduler's to hand on.
         if mode == MODE_DRIVE or mode == MODE_STEP then
             return true
         end
-        return boundary(w, word(body, intrinsics.fieldOffset<heap.ThreadBody>("resumerframe")))
+        return boundary(w, word(body, native.fieldOffset<heap.ThreadBody>("resumerframe")))
     end
 end
 
@@ -1315,34 +1290,34 @@ local function putVariable(w: Writer*, block: uint64, owner: uint64, index: uint
         local name = debugrows.variableName(block, owner, index)
         putName(w, name)
         putName(w, debugrows.variableType(block, owner, index))
-        local frame = intrinsics.pointer(w.frame)
+        local frame = native.pointer(w.frame)
         local place, slot = debugrows.place(range), debugrows.slot(range)
         local incell = debugrows.incell(block, owner, index)
         if place == debugrows.IN_VALUE then
             putSlot(
                 w,
-                intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("values")),
-                intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("valueCount")),
+                native.load64(frame, native.fieldOffset<frames.Frame>("values")),
+                native.load64(frame, native.fieldOffset<frames.Frame>("valueCount")),
                 slot,
                 incell
             )
         elseif place == debugrows.IN_OBJECT then
             putObject(
                 w,
-                intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("values")),
-                intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("valueCount")),
+                native.load64(frame, native.fieldOffset<frames.Frame>("values")),
+                native.load64(frame, native.fieldOffset<frames.Frame>("valueCount")),
                 slot,
                 debugrows.layout(block, range)
             )
         elseif place == debugrows.IN_CAPTURE then
             -- The closure's first slot is its function.
-            local closure = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("closureRoot"))
+            local closure = native.load64(frame, native.fieldOffset<frames.Frame>("closureRoot"))
             if closure & values.TAG_MASK == values.TAG_OBJ and live(w, closure) then
-                local header = intrinsics.pointer(closure & values.PAYLOAD)
+                local header = native.pointer(closure & values.PAYLOAD)
                 putSlot(
                     w,
-                    intrinsics.load64(header, intrinsics.fieldOffset<heap.Header>("auxPtr")),
-                    intrinsics.load64(header, intrinsics.fieldOffset<heap.Header>("auxLen")),
+                    native.load64(header, native.fieldOffset<heap.Header>("auxPtr")),
+                    native.load64(header, native.fieldOffset<heap.Header>("auxLen")),
                     slot + 1ULL,
                     incell
                 )
@@ -1351,15 +1326,15 @@ local function putVariable(w: Writer*, block: uint64, owner: uint64, index: uint
                 put(w, 0ULL)
             end
         elseif place == debugrows.IN_INTEGER
-            and slot < intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("integerCount"))
+            and slot < native.load64(frame, native.fieldOffset<frames.Frame>("integerCount"))
         then
             put(w, STATE_INTEGER)
-            put(w, load(intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("integers")) + slot * 8ULL))
+            put(w, load(native.load64(frame, native.fieldOffset<frames.Frame>("integers")) + slot * 8ULL))
         elseif place == debugrows.IN_FLOAT
-            and slot < intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("floatCount"))
+            and slot < native.load64(frame, native.fieldOffset<frames.Frame>("floatCount"))
         then
             put(w, STATE_FLOAT)
-            put(w, load(intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("floats")) + slot * 8ULL))
+            put(w, load(native.load64(frame, native.fieldOffset<frames.Frame>("floats")) + slot * 8ULL))
         elseif place == debugrows.IS_CONSTANT then
             putConstant(w, block, range)
         else
@@ -1374,31 +1349,28 @@ end
 -- own: the string the call that made it is recorded with, or 0 where there is none.
 local function calledAs(w: Writer*, id: uint64): uint64
     @unsafe do
-        local frame = intrinsics.pointer(w.frame)
-        local own = intrinsics.load64(functionOf(w, id), intrinsics.fieldOffset<guestcatalog.Function>("lines"))
-        local parent = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("previous"))
+        local frame = native.pointer(w.frame)
+        local own = native.load64(functionOf(w, id), native.fieldOffset<catalog.Function>("lines"))
+        local parent = native.load64(frame, native.fieldOffset<frames.Frame>("previous"))
         if own ~= 0ULL or parent == 0ULL or frames.isprotected(frame) or frames.ishandler(frame) then
             return 0ULL
         end
-        local caller = word(parent, intrinsics.fieldOffset<frames.Frame>("functionId"))
+        local caller = word(parent, native.fieldOffset<frames.Frame>("functionId"))
         if caller >= functions(w)
-            or intrinsics.load64(functionOf(w, caller), intrinsics.fieldOffset<guestcatalog.Function>("lines")) == 0ULL
+            or native.load64(functionOf(w, caller), native.fieldOffset<catalog.Function>("lines")) == 0ULL
         then
             return 0ULL
         end
-        local row = guesterrors.waitingrow(intrinsics.pointer(w.catalog), parent)
+        local row = guesterrors.waitingrow(native.pointer(w.catalog), parent)
         if row == 0ULL then
             return 0ULL
         end
-        local name = word(row, intrinsics.fieldOffset<guestcatalog.CallDiagnostic>("name"))
+        local name = word(row, native.fieldOffset<catalog.CallDiagnostic>("name"))
         if name == 0ULL then
             return 0ULL
         end
 
-        return intrinsics.load64(
-            intrinsics.pointer(w.catalog),
-            intrinsics.fieldOffset<guestcatalog.Catalog>("data")
-        ) + name
+        return native.load64(native.pointer(w.catalog), native.fieldOffset<catalog.Catalog>("data")) + name
     end
 end
 
@@ -1409,7 +1381,7 @@ local function putFrame(w: Writer*, instruction: uint64, placed: boolean): nil
             w.cut = w.cut | CUT_FRAMES
             return
         end
-        local id = word(w.frame, intrinsics.fieldOffset<frames.Frame>("functionId"))
+        local id = word(w.frame, native.fieldOffset<frames.Frame>("functionId"))
         if id >= functions(w) then
             return
         end
@@ -1418,7 +1390,7 @@ local function putFrame(w: Writer*, instruction: uint64, placed: boolean): nil
         if not placed then
             flags = flags | FRAME_UNPLACED
         end
-        if frames.ishandler(intrinsics.pointer(w.frame)) then
+        if frames.ishandler(native.pointer(w.frame)) then
             flags = flags | FRAME_HANDLER
         end
         if block == 0ULL then
@@ -1475,15 +1447,11 @@ local function putFrames(w: Writer*, ctx: voidptr, total: uint64, owner: uint64,
         local index: uint64 = 0ULL
         while index < total do
             if index < FRAMES_KEPT or total - index <= FRAMES_KEPT then
-                local resume = word(w.frame, intrinsics.fieldOffset<frames.Frame>("resumePC"))
+                local resume = word(w.frame, native.fieldOffset<frames.Frame>("resumePC"))
                 if index ~= 0ULL then
                     putFrame(w, resume - 1ULL, resume ~= 0ULL)
                 else
-                    putFrame(
-                        w,
-                        pc,
-                        located and word(w.frame, intrinsics.fieldOffset<frames.Frame>("functionId")) == owner
-                    )
+                    putFrame(w, pc, located and word(w.frame, native.fieldOffset<frames.Frame>("functionId")) == owner)
                 end
             elseif index == FRAMES_KEPT and room(w, 24ULL) then
                 local start = open(w, RECORD_GAP)
@@ -1524,7 +1492,7 @@ local function prepare(w: Writer*): nil
             index = 0ULL
             while index < load(w.marks + 16ULL) do
                 if load(at) ~= 0ULL then
-                    intrinsics.store8(intrinsics.pointer(w.work + STARTS_AT), intrinsics.index(byteAt(at + 8ULL)), 1ULL)
+                    native.store8(native.pointer(w.work + STARTS_AT), native.index(byteAt(at + 8ULL)), 1ULL)
                 end
                 at = past(at)
                 index = index + 1ULL
@@ -1534,9 +1502,9 @@ local function prepare(w: Writer*): nil
         local before: uint64 = 0ULL
         local count = functions(w)
         while id < count do
-            local base = guestcatalog.base(intrinsics.pointer(w.catalog), id)
+            local base = catalog.base(native.pointer(w.catalog), id)
             if base ~= before then
-                local block = guestcatalog.descriptorDebug(intrinsics.pointer(base))
+                local block = catalog.descriptorDebug(native.pointer(base))
                 if block ~= 0ULL then
                     local more = debugrows.withheld(block, w.work + NAMES_AT + w.names * 8ULL, NAMES_ROOM - w.names)
                     if more > NAMES_ROOM - w.names then
@@ -1555,12 +1523,12 @@ end
 
 -- What tells a string error from another with the same address later.
 local function digest(value: uint64): uint64
-    local text = corestrings.header(value)
+    local text = strings.header(value)
     if text == 0ULL then
         return 0ULL
     end
-    local count = least(corestrings.length(text), TEXT_KEPT)
-    local bytes = corestrings.bytes(text)
+    local count = least(strings.length(text), TEXT_KEPT)
+    local bytes = strings.bytes(text)
     local hash = FNV_OFFSET
     local index: uint64 = 0ULL
     while index < count do
@@ -1597,13 +1565,13 @@ local function take(ctx: voidptr, value: uint64, owner: uint64, pc: uint64, loca
     @unsafe do
         local w = state as Writer*
         w.heap = guestscope.guestHeap(ctx)
-        w.catalog = intrinsics.address(intrinsics.loadPointer(ctx, context.CATALOG))
+        w.catalog = native.address(native.loadPointer(ctx, context.CATALOG))
         if hostreports.marksize() >= 24ULL then
             w.marks = hostreports.marks()
         end
-        w.wrapping = intrinsics.load64(
-            intrinsics.loadPointer(ctx, context.SERVICE_SCOPE),
-            intrinsics.fieldOffset<guestscope.Services>("wrapping")
+        w.wrapping = native.load64(
+            native.loadPointer(ctx, context.SERVICE_SCOPE),
+            native.fieldOffset<guestscope.Services>("wrapping")
         )
         if not restart(w, ctx) or rethrown(w, value) then
             return
@@ -1653,18 +1621,13 @@ end
 --- `reportcalls.start`: 0, or a negated error number.
 export function start(ctx: voidptr, folder: uint64, marks: uint64): uint64
     local answer = INVALID
-    local path, listed = corestrings.header(folder), corestrings.header(marks)
-    if path ~= 0ULL and listed ~= 0ULL and corestrings.length(listed) >= 24ULL then
-        answer = intrinsics.word(
-            hostreports.start(
-                corestrings.bytes(path),
-                corestrings.length(path),
-                corestrings.bytes(listed),
-                corestrings.length(listed)
-            )
+    local path, listed = strings.header(folder), strings.header(marks)
+    if path ~= 0ULL and listed ~= 0ULL and strings.length(listed) >= 24ULL then
+        answer = native.word(
+            hostreports.start(strings.bytes(path), strings.length(path), strings.bytes(listed), strings.length(listed))
         )
     end
     @unsafe do
-        return coreintegers.make(intrinsics.pointer(guestscope.guestHeap(ctx)) as heap.Heap*, answer)
+        return ints.make(native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*, answer)
     end
 end

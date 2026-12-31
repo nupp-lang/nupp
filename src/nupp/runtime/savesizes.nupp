@@ -7,8 +7,9 @@ counted once, at the path the walk first met it by, which is a shortest one. A
 path stands for every entry of a sequence and every key that is no string, so
 `world.actors[].name` is the name of any actor.
 ]] @!internal
-import nupp.runtime.compactsave
-import nupp.runtime.provider.corereflection
+
+const compactsave = require("nupp.runtime.compactsave")
+const reflection = require("nupp.runtime.provider.corereflection")
 
 --- What some of a save takes: `count` objects and, before the save is
 --- compressed, `bytes` bytes. `name` is a root's name, a record type's or a kind
@@ -63,13 +64,13 @@ local function nameTypes(types: {Size}): nil
     local named: {string} = {}
     local having: {[string]: integer} = {}
     for index, size in ipairs(types) do
-        local declared = corereflection.declaredBy(size.name)
+        local declared = reflection.declaredBy(size.name)
         local name = declared == nil and size.name or declared.name or "record"
         named[index] = name
         having[name] = (having[name] or 0) + 1
     end
     for index, size in ipairs(types) do
-        local declared = corereflection.declaredBy(size.name)
+        local declared = reflection.declaredBy(size.name)
         local name = named[index]
         if declared ~= nil and (declared.name == nil or having[name] > 1) then
             name = name .. " (" .. declared.key:gsub("%z.*", "") .. ")"

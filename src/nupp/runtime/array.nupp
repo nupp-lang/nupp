@@ -14,8 +14,9 @@ method works on both.
 `a[i]` and `#a` in an edition 2 module read `items`, `count` and `place` directly
 (nupp.compiler.check.editioncollections).
 ]]
-import nupp.runtime.storagecalls
-import nupp.protocol
+
+const compare = require("nupp.protocol").compare
+const storagecalls = require("nupp.runtime.storagecalls")
 
 -- What an element of structs' storage is counted in: a byte. A struct's own kind has
 -- its size in the bits below `SIZE`.
@@ -264,7 +265,7 @@ export record Array<T>
                         if before ~= nil then
                             fromRight = before(items[right], items[left])
                         else
-                            fromRight = protocol.compare(items[right] as any, items[left] as any) < 0
+                            fromRight = compare(items[right] as any, items[left] as any) < 0
                         end
                     end
                     if fromRight then

@@ -13,10 +13,11 @@ making a second file or device buffer would be wrong. A covered value crosses
 as a stand-in: a table of the same type with none of its fields, which saves as
 the descriptor taken from the live value.
 ]] @!internal
-import nupp.internal.metatable
-import nupp.runtime.restorepolicies
-import nupp.compiler.project.plaincodec
-import nupp.runtime.provider.corereflection
+
+local codec = require("nupp.compiler.project.plaincodec")
+local metatable = require("nupp.internal.metatable")
+local reflection = require("nupp.runtime.provider.corereflection")
+local restorepolicies = require("nupp.runtime.restorepolicies")
 
 const SAVED = "policy:"
 const STANDIN = "policy-standin:"
@@ -35,7 +36,7 @@ local standins = metatable.weak("k") as {[any]: Standin}
 -- Stand-ins made by the restore in progress, before their type is ready.
 local undressed: {any} = {}
 
-local function schemaNamed(name: string, chosen: boolean): plaincodec.RecordSchema
+local function schemaNamed(name: string, chosen: boolean): codec.RecordSchema
     return {
         name = name,
         fields = chosen and {"descriptor", "choice"} or {"descriptor"},
@@ -47,14 +48,14 @@ end
 --- What a walk asks of every table and userdata it meets: the schema and
 --- slots of a covered one. `crossing` says the graph is a copy for the
 --- hooks' VM.
-export function capturer(run: RunHook, crossing: boolean): function(any): (plaincodec.RecordSchema?, {any}?)
-    local plain: {[string]: plaincodec.RecordSchema} = {}
-    local choosing: {[string]: plaincodec.RecordSchema} = {}
-    local shapes = corereflection.snapshotShapes()
+export function capturer(run: RunHook, crossing: boolean): function(any): (codec.RecordSchema?, {any}?)
+    local plain: {[string]: codec.RecordSchema} = {}
+    local choosing: {[string]: codec.RecordSchema} = {}
+    local shapes = reflection.snapshotShapes()
 
     -- A walk names one schema for every value of a type, so its index in the
     -- save is found by identity.
-    local function saved(name: string, descriptor: any, choice: any): (plaincodec.RecordSchema, {any})
+    local function saved(name: string, descriptor: any, choice: any): (codec.RecordSchema, {any})
         local known = choice ~= nil and choosing or plain
         local schema = known[name]
         if schema == nil then
@@ -65,11 +66,11 @@ export function capturer(run: RunHook, crossing: boolean): function(any): (plain
         return schema, {descriptor, choice}
     end
 
-    return function(value: any): (plaincodec.RecordSchema?, {any}?)
+    return function(value: any): (codec.RecordSchema?, {any}?)
         local subject = restorepolicies.subject(value)
         local owner = metatable.get(subject)
         local shape = owner ~= nil and shapes[owner] or nil
-        local key = shape ~= nil and shape.key or corereflection.declarationKey(owner)
+        local key = shape ~= nil and shape.key or reflection.declarationKey(owner)
         if shape == nil and key == nil then
             return nil, nil
         end
@@ -95,11 +96,11 @@ end
 --- record. `stage` is told each value made, with the policy's `discard`.
 --- @raises string when this program has no such policy
 export function binding(
-    saved: plaincodec.RecordSchema,
+    saved: codec.RecordSchema,
     run: RunHook,
     stage: (function(any, any): nil)?,
     mode: restorepolicies.Mode?
-): plaincodec.RecordBinding?
+): codec.RecordBinding?
     local crossing = saved.name:sub(1, #STANDIN) == STANDIN
     if not crossing and saved.name:sub(1, #SAVED) ~= SAVED then
         return nil
@@ -142,7 +143,7 @@ export function binding(
                 descriptor
             )
             local owner = metatable.get(restorepolicies.subject(made))
-            local shape = owner ~= nil and corereflection.snapshotShapes()[owner] or nil
+            local shape = owner ~= nil and reflection.snapshotShapes()[owner] or nil
             assert(
                 shape ~= nil and shape.key == policy.key,
                 "snapshot: the restore policy " .. name .. " prepared another type at " .. path

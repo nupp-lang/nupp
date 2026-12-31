@@ -1,8 +1,8 @@
-import nupp.runtime.core.frames
-import nupp.runtime.vm.values
-import nupp.runtime.core.debugrows
-import nupp.runtime.vm.intrinsics
-import nupp.runtime.core.chunkopcodes
+const native = require("nupp.runtime.vm.intrinsics")
+const frames = require("nupp.runtime.core.frames")
+const values = require("nupp.runtime.vm.values")
+const opcodes = require("nupp.runtime.core.chunkopcodes")
+const debugrows = require("nupp.runtime.core.debugrows")
 
 const INSTRUCTION_BYTES: uint64 = 16ULL
 
@@ -442,7 +442,7 @@ local function pooled(data: voidptr, bytes: uint64, word: uint64): boolean
     return word & 0xffff000000000000ULL == STRING_CONSTANT
         and at % 8ULL == 0ULL
         and at + 8ULL <= bytes
-        and intrinsics.load64(data, intrinsics.index(at)) <= bytes - at - 8ULL
+        and native.load64(data, native.index(at)) <= bytes - at - 8ULL
 end
 
 export function scalar(kind: uint64, value: uint64): uint64
@@ -461,7 +461,7 @@ export function scalar(kind: uint64, value: uint64): uint64
         return 1ULL
     elseif kind == NUMBER
         and value & values.TAG_MASK == values.TAG_OBJ
-        and intrinsics.word(intrinsics.load8(intrinsics.pointer(value & values.PAYLOAD), 0)) == 12ULL
+        and native.word(native.load8(native.pointer(value & values.PAYLOAD), 0)) == 12ULL
     then
         -- A boxed integer (heap.KIND_INTEGER; the kind is the header's first byte).
         return 1ULL
@@ -472,11 +472,9 @@ end
 
 -- The record of function `id` in the validated artifact at `d`.
 export function functionRecord(d: voidptr, id: uint64): voidptr
-    return intrinsics.offset(
+    return native.offset(
         d,
-        intrinsics.index(
-            intrinsics.load64(d, intrinsics.fieldOffset<Descriptor>("records")) + id * intrinsics.sizeOf<Function>()
-        )
+        native.index(native.load64(d, native.fieldOffset<Descriptor>("records")) + id * native.sizeOf<Function>())
     )
 end
 
@@ -484,8 +482,8 @@ export function storageBytes(count: uint64): uint64
     if count == 0ULL or count > ownerbound then
         return 0ULL
     end
-    return intrinsics.sizeOf<Catalog>() + count * (
-        intrinsics.sizeOf<frames.FunctionInfo>() + intrinsics.sizeOf<frames.WindowPlan>()
+    return native.sizeOf<Catalog>() + count * (
+        native.sizeOf<frames.FunctionInfo>() + native.sizeOf<frames.WindowPlan>()
     )
 end
 
@@ -503,7 +501,7 @@ local function layoutBytes(data: voidptr, start: uint64, limit: uint64): uint64
     if start % 8ULL ~= 0ULL or start + 8ULL > limit then
         return 0ULL
     end
-    local count = intrinsics.load64(data, intrinsics.index(start))
+    local count = native.load64(data, native.index(start))
     if count > LAYOUT_SLOT_BOUND then
         return 0ULL
     end
@@ -514,7 +512,7 @@ local function layoutBytes(data: voidptr, start: uint64, limit: uint64): uint64
     end
     local slot: uint64 = 0ULL
     while slot < count do
-        local packed = intrinsics.load64(data, intrinsics.index(cursor + (slot // LAYOUT_KINDS_PER_WORD) * 8ULL))
+        local packed = native.load64(data, native.index(cursor + (slot // LAYOUT_KINDS_PER_WORD) * 8ULL))
         local kind = (packed >> ((slot % LAYOUT_KINDS_PER_WORD) * 8ULL)) & 0xffULL
         if kind == 0ULL or kind > LAYOUT_KIND_LAST then
             return 0ULL
@@ -525,15 +523,15 @@ local function layoutBytes(data: voidptr, start: uint64, limit: uint64): uint64
     if cursor + 8ULL > limit then
         return 0ULL
     end
-    local structs = intrinsics.load64(data, intrinsics.index(cursor))
+    local structs = native.load64(data, native.index(cursor))
     cursor = cursor + 8ULL
     if structs > count or cursor + structs * 24ULL > limit then
         return 0ULL
     end
     local index: uint64 = 0ULL
     while index < structs do
-        local first = intrinsics.load64(data, intrinsics.index(cursor + index * 24ULL))
-        local width = intrinsics.load64(data, intrinsics.index(cursor + index * 24ULL + 8ULL))
+        local first = native.load64(data, native.index(cursor + index * 24ULL))
+        local width = native.load64(data, native.index(cursor + index * 24ULL + 8ULL))
         if width == 0ULL or first >= count or width > count - first then
             return 0ULL
         end
@@ -543,7 +541,7 @@ local function layoutBytes(data: voidptr, start: uint64, limit: uint64): uint64
     if cursor + 8ULL > limit then
         return 0ULL
     end
-    local points = intrinsics.load64(data, intrinsics.index(cursor))
+    local points = native.load64(data, native.index(cursor))
     cursor = cursor + 8ULL
     local pointWords = 1ULL + (count + LAYOUT_BITS_PER_WORD - 1ULL) // LAYOUT_BITS_PER_WORD
     if points > instructionbound or points * pointWords > (limit - cursor) // 8ULL then
@@ -553,15 +551,15 @@ local function layoutBytes(data: voidptr, start: uint64, limit: uint64): uint64
     if cursor + 8ULL > limit then
         return 0ULL
     end
-    local cleanups = intrinsics.load64(data, intrinsics.index(cursor))
+    local cleanups = native.load64(data, native.index(cursor))
     cursor = cursor + 8ULL
     if cleanups > count or cursor + cleanups * 16ULL > limit then
         return 0ULL
     end
     index = 0ULL
     while index < cleanups do
-        local kind = intrinsics.load64(data, intrinsics.index(cursor + index * 16ULL + 8ULL))
-        if intrinsics.load64(data, intrinsics.index(cursor + index * 16ULL)) >= count
+        local kind = native.load64(data, native.index(cursor + index * 16ULL + 8ULL))
+        if native.load64(data, native.index(cursor + index * 16ULL)) >= count
             or kind ~= CLEANUP_DEFER and kind ~= CLEANUP_AFFINE
         then
             return 0ULL
@@ -569,7 +567,7 @@ local function layoutBytes(data: voidptr, start: uint64, limit: uint64): uint64
         index = index + 1ULL
     end
     cursor = cursor + cleanups * 16ULL
-    if cursor + 8ULL > limit or intrinsics.load64(data, intrinsics.index(cursor)) > 1ULL then
+    if cursor + 8ULL > limit or native.load64(data, native.index(cursor)) > 1ULL then
         return 0ULL
     end
 
@@ -588,10 +586,10 @@ local function csigsValid(data: voidptr, at: uint64, csigs: uint64, first: uint6
     local index: uint64 = 0ULL
     while index < csigs do
         local row = at + (TYPED_HEADER_WORDS + index * CSIG_WORDS) * 8ULL
-        local parameters = intrinsics.load64(data, intrinsics.index(row + CSIG_PARAMETERS * 8ULL))
-        local results = intrinsics.load64(data, intrinsics.index(row + CSIG_RESULTS * 8ULL))
-        local classes = intrinsics.load64(data, intrinsics.index(row + CSIG_CLASSES * 8ULL))
-        if intrinsics.load64(data, intrinsics.index(row + CSIG_DESCRIPTOR * 8ULL)) == 0ULL
+        local parameters = native.load64(data, native.index(row + CSIG_PARAMETERS * 8ULL))
+        local results = native.load64(data, native.index(row + CSIG_RESULTS * 8ULL))
+        local classes = native.load64(data, native.index(row + CSIG_CLASSES * 8ULL))
+        if native.load64(data, native.index(row + CSIG_DESCRIPTOR * 8ULL)) == 0ULL
             or parameters > CSIG_ARITY_BOUND
             or results > CSIG_ARITY_BOUND
         then
@@ -606,7 +604,7 @@ local function csigsValid(data: voidptr, at: uint64, csigs: uint64, first: uint6
         else
             local k: uint64 = 0ULL
             while k < parameters + results do
-                local class = intrinsics.load64(data, intrinsics.index(classes + k * 8ULL))
+                local class = native.load64(data, native.index(classes + k * 8ULL))
                 if class == 0ULL or class > CLASS_LAST then
                     return false
                 end
@@ -625,9 +623,9 @@ local function typesValid(data: voidptr, at: uint64, csigs: uint64, types: uint6
     local index: uint64 = 0ULL
     while index < types do
         local row = at + (TYPED_HEADER_WORDS + csigs * CSIG_WORDS + index * TYPE_WORDS) * 8ULL
-        local kind = intrinsics.load64(data, intrinsics.index(row + TYPE_KIND * 8ULL))
-        local digest = intrinsics.load64(data, intrinsics.index(row + TYPE_DIGEST * 8ULL))
-        local symbol = intrinsics.load64(data, intrinsics.index(row + TYPE_SYMBOL * 8ULL))
+        local kind = native.load64(data, native.index(row + TYPE_KIND * 8ULL))
+        local digest = native.load64(data, native.index(row + TYPE_DIGEST * 8ULL))
+        local symbol = native.load64(data, native.index(row + TYPE_SYMBOL * 8ULL))
         if kind == 0ULL or kind > TYPE_STRUCT then
             return false
         end
@@ -645,7 +643,7 @@ local function claimsWithin(data: voidptr, at: uint64, first: uint64, limit: uin
     if not within(at, 1ULL, first, limit) then
         return false
     end
-    local size = intrinsics.load64(data, intrinsics.index(at))
+    local size = native.load64(data, native.index(at))
 
     return size <= limit - at and within(at + 8ULL, (size + 7ULL) // 8ULL, first, limit)
 end
@@ -664,8 +662,8 @@ local function poolValid(
 ): boolean
     local index: uint64 = 0ULL
     while index < count do
-        local kind = intrinsics.load64(data, intrinsics.index(pool + index * POOL_ENTRY_WORDS * 8ULL))
-        local value = intrinsics.load64(data, intrinsics.index(pool + (index * POOL_ENTRY_WORDS + 1ULL) * 8ULL))
+        local kind = native.load64(data, native.index(pool + index * POOL_ENTRY_WORDS * 8ULL))
+        local value = native.load64(data, native.index(pool + (index * POOL_ENTRY_WORDS + 1ULL) * 8ULL))
         if kind == 0ULL
             or kind > POOL_CLAIMS
             or kind == POOL_CLAIMS and (index + 1ULL ~= count or not claimsWithin(data, value, first, limit))
@@ -688,9 +686,9 @@ local function typedValid(data: voidptr, bytes: uint64, at: uint64, owners: uint
     if contains(bytes, at, TYPED_HEADER_WORDS, 8ULL) == 0ULL then
         return 0ULL
     end
-    local blockBytes = intrinsics.load64(data, intrinsics.index(at + TYPED_BYTES * 8ULL))
-    local csigs = intrinsics.load64(data, intrinsics.index(at + TYPED_CSIGS * 8ULL))
-    local types = intrinsics.load64(data, intrinsics.index(at + TYPED_TYPES * 8ULL))
+    local blockBytes = native.load64(data, native.index(at + TYPED_BYTES * 8ULL))
+    local csigs = native.load64(data, native.index(at + TYPED_CSIGS * 8ULL))
+    local types = native.load64(data, native.index(at + TYPED_TYPES * 8ULL))
     if blockBytes % 8ULL ~= 0ULL or blockBytes > bytes - at or csigs > signaturebound or types > TYPE_BOUND then
         return 0ULL
     end
@@ -707,9 +705,9 @@ local function typedValid(data: voidptr, bytes: uint64, at: uint64, owners: uint
     local owner: uint64 = 0ULL
     while owner < owners do
         local row = rows + owner * TYPED_ROW_WORDS * 8ULL
-        local pool = intrinsics.load64(data, intrinsics.index(row + TYPED_POOL * 8ULL))
-        local count = intrinsics.load64(data, intrinsics.index(row + TYPED_POOL_COUNT * 8ULL))
-        local layout = intrinsics.load64(data, intrinsics.index(row + TYPED_LAYOUT * 8ULL))
+        local pool = native.load64(data, native.index(row + TYPED_POOL * 8ULL))
+        local count = native.load64(data, native.index(row + TYPED_POOL_COUNT * 8ULL))
+        local layout = native.load64(data, native.index(row + TYPED_LAYOUT * 8ULL))
         if pool == 0ULL and count ~= 0ULL
             or pool ~= 0ULL
             and (
@@ -731,12 +729,12 @@ end
 -- `payload`: its C signatures' descriptors, its types' identities and its
 -- pools' string entries.
 local function typedStrings(data: voidptr, bytes: uint64, at: uint64, owners: uint64, payload: uint64): boolean
-    local csigs = intrinsics.load64(data, intrinsics.index(at + TYPED_CSIGS * 8ULL))
-    local types = intrinsics.load64(data, intrinsics.index(at + TYPED_TYPES * 8ULL))
+    local csigs = native.load64(data, native.index(at + TYPED_CSIGS * 8ULL))
+    local types = native.load64(data, native.index(at + TYPED_TYPES * 8ULL))
     local words = csigs * CSIG_WORDS + types * TYPE_WORDS
     local index: uint64 = 0ULL
     while index < words do
-        local named = intrinsics.load64(data, intrinsics.index(at + (TYPED_HEADER_WORDS + index) * 8ULL))
+        local named = native.load64(data, native.index(at + (TYPED_HEADER_WORDS + index) * 8ULL))
         local string = index < csigs * CSIG_WORDS and index % CSIG_WORDS == CSIG_DESCRIPTOR
             or index >= csigs * CSIG_WORDS and (index - csigs * CSIG_WORDS) % TYPE_WORDS ~= TYPE_KIND
         if string and (not pooled(data, bytes, named) or named ~= 0ULL and named & values.PAYLOAD < payload) then
@@ -748,12 +746,12 @@ local function typedStrings(data: voidptr, bytes: uint64, at: uint64, owners: ui
     local owner: uint64 = 0ULL
     while owner < owners do
         local row = rows + owner * TYPED_ROW_WORDS * 8ULL
-        local pool = intrinsics.load64(data, intrinsics.index(row + TYPED_POOL * 8ULL))
-        local count = intrinsics.load64(data, intrinsics.index(row + TYPED_POOL_COUNT * 8ULL))
+        local pool = native.load64(data, native.index(row + TYPED_POOL * 8ULL))
+        local count = native.load64(data, native.index(row + TYPED_POOL_COUNT * 8ULL))
         local entry: uint64 = 0ULL
         while entry < count do
-            local kind = intrinsics.load64(data, intrinsics.index(pool + entry * POOL_ENTRY_WORDS * 8ULL))
-            local named = intrinsics.load64(data, intrinsics.index(pool + (entry * POOL_ENTRY_WORDS + 1ULL) * 8ULL))
+            local kind = native.load64(data, native.index(pool + entry * POOL_ENTRY_WORDS * 8ULL))
+            local named = native.load64(data, native.index(pool + (entry * POOL_ENTRY_WORDS + 1ULL) * 8ULL))
             if kind == POOL_STRING
                 and (named == 0ULL or not pooled(data, bytes, named) or named & values.PAYLOAD < payload)
             then
@@ -771,30 +769,30 @@ end
 -- its descriptor's size: room for a debug block, for the typed image's tables,
 -- its functions' identities, and room for diagnostics.
 local function debugEnvelope(records: uint64): boolean
-    return records == intrinsics.sizeOf<DescriptorV6>() or records == intrinsics.sizeOf<DescriptorV7>()
+    return records == native.sizeOf<DescriptorV6>() or records == native.sizeOf<DescriptorV7>()
 end
 
 local function typedEnvelope(records: uint64): boolean
-    return records == intrinsics.sizeOf<DescriptorV5>() or debugEnvelope(records)
+    return records == native.sizeOf<DescriptorV5>() or debugEnvelope(records)
 end
 
 local function identityEnvelope(records: uint64): boolean
-    return records == intrinsics.sizeOf<DescriptorV4>() or typedEnvelope(records)
+    return records == native.sizeOf<DescriptorV4>() or typedEnvelope(records)
 end
 
 local function diagnosticEnvelope(records: uint64): boolean
-    return records == intrinsics.sizeOf<DescriptorV3>() or identityEnvelope(records)
+    return records == native.sizeOf<DescriptorV3>() or identityEnvelope(records)
 end
 
 -- The bytes of the native code section at `at`, or 0 when it is not one that
 -- lies in the artifact.
 local function nativeBytes(data: voidptr, bytes: uint64, at: uint64): uint64
     if contains(bytes, at, NATIVE_HEADER_WORDS, 8ULL) == 0ULL
-        or intrinsics.load64(data, intrinsics.index(at)) ~= NATIVE_MAGIC
+        or native.load64(data, native.index(at)) ~= NATIVE_MAGIC
     then
         return 0ULL
     end
-    local size = intrinsics.load64(data, intrinsics.index(at + NATIVE_BYTES * 8ULL))
+    local size = native.load64(data, native.index(at + NATIVE_BYTES * 8ULL))
     if size < NATIVE_HEADER_WORDS * 8ULL or size % 8ULL ~= 0ULL or contains(bytes, at, size, 1ULL) == 0ULL then
         return 0ULL
     end
@@ -813,17 +811,17 @@ end
 -- All embedded addresses below are formed only inside the actual borrowed data
 -- range. Canonical packed ordering also proves metadata/payload disjointness.
 local function valid(data: voidptr, bytes: uint64): uint64
-    if range(intrinsics.address(data), bytes) == 0ULL or bytes < intrinsics.sizeOf<DescriptorV1>() then
+    if range(native.address(data), bytes) == 0ULL or bytes < native.sizeOf<DescriptorV1>() then
         return 0ULL
     end
-    local version = intrinsics.load64(data, intrinsics.fieldOffset<DescriptorV1>("version"))
-    local headerBytes = intrinsics.sizeOf<DescriptorV1>()
+    local version = native.load64(data, native.fieldOffset<DescriptorV1>("version"))
+    local headerBytes = native.sizeOf<DescriptorV1>()
     if version >= 2ULL and version <= 8ULL then
-        headerBytes = intrinsics.sizeOf<Descriptor>()
+        headerBytes = native.sizeOf<Descriptor>()
     elseif version ~= 1ULL then
         return 0ULL
     end
-    if bytes < headerBytes or intrinsics.load64(data, intrinsics.fieldOffset<DescriptorV1>("bytes")) ~= bytes then
+    if bytes < headerBytes or native.load64(data, native.fieldOffset<DescriptorV1>("bytes")) ~= bytes then
         return 0ULL
     end
     -- Canonical record offsets discriminate the profile-8 envelopes.
@@ -832,21 +830,21 @@ local function valid(data: voidptr, bytes: uint64): uint64
     local identified = false
     local typed = false
     local debugged = false
-    local recordsAt = intrinsics.load64(data, intrinsics.fieldOffset<Descriptor>("records"))
+    local recordsAt = native.load64(data, native.fieldOffset<Descriptor>("records"))
     local compiled = false
     if version == 8ULL and diagnosticEnvelope(recordsAt) then
         debugged = debugEnvelope(recordsAt)
         typed = typedEnvelope(recordsAt)
         identified = identityEnvelope(recordsAt)
-        compiled = recordsAt == intrinsics.sizeOf<DescriptorV7>()
+        compiled = recordsAt == native.sizeOf<DescriptorV7>()
         if bytes < recordsAt then
             return 0ULL
         end
         if debugged then
-            typed = intrinsics.load64(data, intrinsics.fieldOffset<DescriptorV6>("typed")) ~= 0ULL
-            debugged = not compiled or intrinsics.load64(data, intrinsics.fieldOffset<DescriptorV6>("debug")) ~= 0ULL
+            typed = native.load64(data, native.fieldOffset<DescriptorV6>("typed")) ~= 0ULL
+            debugged = not compiled or native.load64(data, native.fieldOffset<DescriptorV6>("debug")) ~= 0ULL
         end
-        diagnosticFormat = intrinsics.load64(data, intrinsics.fieldOffset<DescriptorV3>("format"))
+        diagnosticFormat = native.load64(data, native.fieldOffset<DescriptorV3>("format"))
         if diagnosticFormat ~= DIAGNOSTIC_FORMAT
             and diagnosticFormat ~= LEGACY_DIAGNOSTIC_FORMAT
             and not (identified and diagnosticFormat == 0ULL)
@@ -854,18 +852,18 @@ local function valid(data: voidptr, bytes: uint64): uint64
             return 0ULL
         end
         headerBytes = recordsAt
-        diagnosticOffset = intrinsics.load64(data, intrinsics.fieldOffset<DescriptorV3>("diagnostics"))
+        diagnosticOffset = native.load64(data, native.fieldOffset<DescriptorV3>("diagnostics"))
     end
     local diagnosed = diagnosticFormat ~= 0ULL
-    local count = intrinsics.load64(data, intrinsics.fieldOffset<Descriptor>("ownerCount"))
-    local entry = intrinsics.load64(data, intrinsics.fieldOffset<Descriptor>("entry"))
-    local ns = intrinsics.load64(data, intrinsics.fieldOffset<Descriptor>("signatureCount"))
-    local nc = intrinsics.load64(data, intrinsics.fieldOffset<Descriptor>("contractCount"))
+    local count = native.load64(data, native.fieldOffset<Descriptor>("ownerCount"))
+    local entry = native.load64(data, native.fieldOffset<Descriptor>("entry"))
+    local ns = native.load64(data, native.fieldOffset<Descriptor>("signatureCount"))
+    local nc = native.load64(data, native.fieldOffset<Descriptor>("contractCount"))
     local nm: uint64 = 1ULL
     if version ~= 1ULL then
-        nm = intrinsics.load64(data, intrinsics.fieldOffset<Descriptor>("moduleCount"))
+        nm = native.load64(data, native.fieldOffset<Descriptor>("moduleCount"))
     end
-    local depth = intrinsics.load64(data, intrinsics.fieldOffset<Descriptor>("frameDepth"))
+    local depth = native.load64(data, native.fieldOffset<Descriptor>("frameDepth"))
     if count == 0ULL
         or count > ownerbound
         or entry >= count
@@ -878,45 +876,44 @@ local function valid(data: voidptr, bytes: uint64): uint64
         or nm > count
         or depth == 0ULL
         or depth > count and (version < 7ULL or depth > depthbound)
-        or intrinsics.load64(data, intrinsics.fieldOffset<Descriptor>("instanceBound")) > 1048576ULL
+        or native.load64(data, native.fieldOffset<Descriptor>("instanceBound")) > 1048576ULL
     then
         return 0ULL
     end
     local cursor = headerBytes
-    local records = intrinsics.load64(data, intrinsics.fieldOffset<Descriptor>("records"))
-    if records ~= cursor or contains(bytes, cursor, count, intrinsics.sizeOf<Function>()) == 0ULL then
+    local records = native.load64(data, native.fieldOffset<Descriptor>("records"))
+    if records ~= cursor or contains(bytes, cursor, count, native.sizeOf<Function>()) == 0ULL then
         return 0ULL
     end
-    cursor = cursor + count * intrinsics.sizeOf<Function>()
-    local signatures = intrinsics.load64(data, intrinsics.fieldOffset<Descriptor>("signatures"))
-    if signatures ~= cursor or contains(bytes, cursor, ns, intrinsics.sizeOf<Signature>()) == 0ULL then
+    cursor = cursor + count * native.sizeOf<Function>()
+    local signatures = native.load64(data, native.fieldOffset<Descriptor>("signatures"))
+    if signatures ~= cursor or contains(bytes, cursor, ns, native.sizeOf<Signature>()) == 0ULL then
         return 0ULL
     end
-    cursor = cursor + ns * intrinsics.sizeOf<Signature>()
-    local calls = intrinsics.load64(data, intrinsics.fieldOffset<Descriptor>("contracts"))
-    if calls ~= cursor or contains(bytes, cursor, nc, intrinsics.sizeOf<Callsite>()) == 0ULL then
+    cursor = cursor + ns * native.sizeOf<Signature>()
+    local calls = native.load64(data, native.fieldOffset<Descriptor>("contracts"))
+    if calls ~= cursor or contains(bytes, cursor, nc, native.sizeOf<Callsite>()) == 0ULL then
         return 0ULL
     end
-    cursor = cursor + nc * intrinsics.sizeOf<Callsite>()
+    cursor = cursor + nc * native.sizeOf<Callsite>()
     if diagnosed then
         if diagnosticOffset ~= cursor
-            or intrinsics.load64(data, intrinsics.fieldOffset<DescriptorV3>("diagnosticCount")) ~= nc
-            or contains(bytes, cursor, nc, intrinsics.sizeOf<CallDiagnostic>()) == 0ULL
+            or native.load64(data, native.fieldOffset<DescriptorV3>("diagnosticCount")) ~= nc
+            or contains(bytes, cursor, nc, native.sizeOf<CallDiagnostic>()) == 0ULL
         then
             return 0ULL
         end
-        cursor = cursor + nc * intrinsics.sizeOf<CallDiagnostic>()
+        cursor = cursor + nc * native.sizeOf<CallDiagnostic>()
     elseif identified
         and (
-            diagnosticOffset ~= 0ULL
-            or intrinsics.load64(data, intrinsics.fieldOffset<DescriptorV3>("diagnosticCount")) ~= 0ULL
+            diagnosticOffset ~= 0ULL or native.load64(data, native.fieldOffset<DescriptorV3>("diagnosticCount")) ~= 0ULL
         )
     then
         return 0ULL
     end
     local identities: uint64 = 0ULL
     if identified then
-        identities = intrinsics.load64(data, intrinsics.fieldOffset<DescriptorV4>("identities"))
+        identities = native.load64(data, native.fieldOffset<DescriptorV4>("identities"))
         if identities ~= cursor or contains(bytes, cursor, count, IDENTITY_WORDS * 8ULL) == 0ULL then
             return 0ULL
         end
@@ -924,7 +921,7 @@ local function valid(data: voidptr, bytes: uint64): uint64
     end
     local typedAt: uint64 = 0ULL
     if typed then
-        typedAt = intrinsics.load64(data, intrinsics.fieldOffset<DescriptorV5>("typed"))
+        typedAt = native.load64(data, native.fieldOffset<DescriptorV5>("typed"))
         if typedAt ~= cursor then
             return 0ULL
         end
@@ -936,18 +933,18 @@ local function valid(data: voidptr, bytes: uint64): uint64
     end
     local debugAt: uint64 = 0ULL
     if debugged then
-        debugAt = intrinsics.load64(data, intrinsics.fieldOffset<DescriptorV6>("debug"))
+        debugAt = native.load64(data, native.fieldOffset<DescriptorV6>("debug"))
         if debugAt ~= cursor then
             return 0ULL
         end
-        local blockBytes = debugrows.admitted(intrinsics.address(data) + debugAt, bytes - debugAt, count)
+        local blockBytes = debugrows.admitted(native.address(data) + debugAt, bytes - debugAt, count)
         if blockBytes == 0ULL then
             return 0ULL
         end
         cursor = cursor + blockBytes
     end
     if compiled then
-        if intrinsics.load64(data, intrinsics.fieldOffset<DescriptorV7>("native")) ~= cursor then
+        if native.load64(data, native.fieldOffset<DescriptorV7>("native")) ~= cursor then
             return 0ULL
         end
         local size = nativeBytes(data, bytes, cursor)
@@ -956,21 +953,21 @@ local function valid(data: voidptr, bytes: uint64): uint64
         end
         cursor = cursor + size
     end
-    local targets = intrinsics.load64(data, intrinsics.fieldOffset<Descriptor>("targets"))
+    local targets = native.load64(data, native.fieldOffset<Descriptor>("targets"))
     if targets ~= cursor or contains(bytes, cursor, count, 8ULL) == 0ULL then
         return 0ULL
     end
     cursor = cursor + count * 8ULL
     local modules: uint64 = 0ULL
     if version ~= 1ULL then
-        modules = intrinsics.load64(data, intrinsics.fieldOffset<Descriptor>("modules"))
+        modules = native.load64(data, native.fieldOffset<Descriptor>("modules"))
         if modules ~= cursor or contains(bytes, cursor, nm, 8ULL) == 0ULL then
             return 0ULL
         end
         local previous: uint64 = 0ULL
         local m: uint64 = 0ULL
         while m < nm do
-            local owner = intrinsics.load64(data, intrinsics.index(modules + m * 8ULL))
+            local owner = native.load64(data, native.index(modules + m * 8ULL))
             if owner >= count or (m ~= 0ULL and owner <= previous) then
                 return 0ULL
             end
@@ -984,10 +981,10 @@ local function valid(data: voidptr, bytes: uint64): uint64
     end
     local i: uint64 = 0ULL
     while i < ns do
-        local signature = intrinsics.offset(data, intrinsics.index(signatures + i * intrinsics.sizeOf<Signature>()))
-        local parameters = intrinsics.load64(signature, intrinsics.fieldOffset<Signature>("parameterCount"))
-        local result = intrinsics.load64(signature, intrinsics.fieldOffset<Signature>("resultKind"))
-        local variadic = intrinsics.load64(signature, intrinsics.fieldOffset<Signature>("variadic"))
+        local signature = native.offset(data, native.index(signatures + i * native.sizeOf<Signature>()))
+        local parameters = native.load64(signature, native.fieldOffset<Signature>("parameterCount"))
+        local result = native.load64(signature, native.fieldOffset<Signature>("resultKind"))
+        local variadic = native.load64(signature, native.fieldOffset<Signature>("variadic"))
         if parameters > 63ULL
             or variadic > 1ULL
             or variadic == 1ULL and (version < 8ULL or parameters == 0ULL)
@@ -997,14 +994,14 @@ local function valid(data: voidptr, bytes: uint64): uint64
                 and (version < 3ULL or result ~= NUMBER)
                 and (version < 8ULL or result ~= VALUE)
             )
-            or intrinsics.load64(signature, intrinsics.fieldOffset<Signature>("parameters")) ~= cursor
+            or native.load64(signature, native.fieldOffset<Signature>("parameters")) ~= cursor
             or contains(bytes, cursor, parameters, 8ULL) == 0ULL
         then
             return 0ULL
         end
         local p: uint64 = 0ULL
         while p < parameters do
-            local kind = intrinsics.load64(data, intrinsics.index(cursor + p * 8ULL))
+            local kind = native.load64(data, native.index(cursor + p * 8ULL))
             if kind ~= BOOLEAN
                 and kind ~= NIL
                 and (version < 3ULL or kind ~= NUMBER)
@@ -1022,28 +1019,28 @@ local function valid(data: voidptr, bytes: uint64): uint64
     local total: uint64 = 0ULL
     local nextModule: uint64 = 0ULL
     while i < count do
-        local fn = intrinsics.offset(data, intrinsics.index(records + i * intrinsics.sizeOf<Function>()))
-        local signatureId = intrinsics.load64(fn, intrinsics.fieldOffset<Function>("signature"))
-        local kind = intrinsics.load64(fn, intrinsics.fieldOffset<Function>("kind"))
-        local parent = intrinsics.load64(fn, intrinsics.fieldOffset<Function>("parentPlusOne"))
-        local size = intrinsics.load64(fn, intrinsics.fieldOffset<Function>("instructionCount"))
-        local nv = intrinsics.load64(fn, intrinsics.fieldOffset<Function>("valueCount"))
-        local constants = intrinsics.load64(fn, intrinsics.fieldOffset<Function>("constantCount"))
-        local callCount = intrinsics.load64(fn, intrinsics.fieldOffset<Function>("callCount"))
-        if intrinsics.load64(fn, intrinsics.fieldOffset<Function>("id")) ~= i
+        local fn = native.offset(data, native.index(records + i * native.sizeOf<Function>()))
+        local signatureId = native.load64(fn, native.fieldOffset<Function>("signature"))
+        local kind = native.load64(fn, native.fieldOffset<Function>("kind"))
+        local parent = native.load64(fn, native.fieldOffset<Function>("parentPlusOne"))
+        local size = native.load64(fn, native.fieldOffset<Function>("instructionCount"))
+        local nv = native.load64(fn, native.fieldOffset<Function>("valueCount"))
+        local constants = native.load64(fn, native.fieldOffset<Function>("constantCount"))
+        local callCount = native.load64(fn, native.fieldOffset<Function>("callCount"))
+        if native.load64(fn, native.fieldOffset<Function>("id")) ~= i
             or signatureId >= ns
-            or intrinsics.load64(fn, intrinsics.fieldOffset<Function>("effect")) > 1ULL
+            or native.load64(fn, native.fieldOffset<Function>("effect")) > 1ULL
             or size == 0ULL
             or size > 1048576ULL
             or total > instructionbound - size
             or nv == 0ULL
-            or nv > chunkopcodes.REGISTER_CAPACITY
-            or debugged and not debugMatches(intrinsics.address(data) + debugAt, i, size)
+            or nv > opcodes.REGISTER_CAPACITY
+            or debugged and not debugMatches(native.address(data) + debugAt, i, size)
             or constants > 65536ULL
             or nextCall > nc
             or callCount > nc - nextCall
-            or intrinsics.load64(fn, intrinsics.fieldOffset<Function>("firstCall")) ~= nextCall
-            or intrinsics.load64(data, intrinsics.index(targets + i * 8ULL)) ~= i
+            or native.load64(fn, native.fieldOffset<Function>("firstCall")) ~= nextCall
+            or native.load64(data, native.index(targets + i * 8ULL)) ~= i
         then
             return 0ULL
         end
@@ -1051,7 +1048,7 @@ local function valid(data: voidptr, bytes: uint64): uint64
         if nextModule < nm then
             initializer = i == entry
             if version ~= 1ULL then
-                initializer = i == intrinsics.load64(data, intrinsics.index(modules + nextModule * 8ULL))
+                initializer = i == native.load64(data, native.index(modules + nextModule * 8ULL))
             end
         end
         if initializer then
@@ -1064,39 +1061,33 @@ local function valid(data: voidptr, bytes: uint64): uint64
         elseif kind == VERSION then
             -- A call checks the generic's signature, and its closure stands for the
             -- version.
-            local generic = intrinsics.offset(
-                data,
-                intrinsics.index(records + (parent - 1ULL) * intrinsics.sizeOf<Function>())
-            )
-            if intrinsics.load64(generic, intrinsics.fieldOffset<Function>("kind")) ~= FUNCTION
-                or intrinsics.load64(generic, intrinsics.fieldOffset<Function>("signature")) ~= signatureId
+            local generic = native.offset(data, native.index(records + (parent - 1ULL) * native.sizeOf<Function>()))
+            if native.load64(generic, native.fieldOffset<Function>("kind")) ~= FUNCTION
+                or native.load64(generic, native.fieldOffset<Function>("signature")) ~= signatureId
             then
                 return 0ULL
             end
         end
-        local signature = intrinsics.offset(
-            data,
-            intrinsics.index(signatures + signatureId * intrinsics.sizeOf<Signature>())
-        )
-        local nparams = intrinsics.load64(signature, intrinsics.fieldOffset<Signature>("parameterCount"))
+        local signature = native.offset(data, native.index(signatures + signatureId * native.sizeOf<Signature>()))
+        local nparams = native.load64(signature, native.fieldOffset<Signature>("parameterCount"))
         if nparams >= nv or (initializer and nparams ~= 0ULL) then
             return 0ULL
         end
-        if intrinsics.load64(fn, intrinsics.fieldOffset<Function>("constants")) ~= cursor
+        if native.load64(fn, native.fieldOffset<Function>("constants")) ~= cursor
             or contains(bytes, cursor, constants, 8ULL) == 0ULL
         then
             return 0ULL
         end
         local k: uint64 = 0ULL
         while k < constants do
-            local value = intrinsics.load64(data, intrinsics.index(cursor + k * 8ULL))
+            local value = native.load64(data, native.index(cursor + k * 8ULL))
             -- A v8 string constant names a length word and its bytes in data.
             local pooled = value & 0xffff000000000000ULL == STRING_CONSTANT and version >= 8ULL
             if pooled then
                 local at = value & values.PAYLOAD
                 if at % 8ULL ~= 0ULL
                     or at + 8ULL > bytes
-                    or intrinsics.load64(data, intrinsics.index(at)) > bytes - at - 8ULL
+                    or native.load64(data, native.index(at)) > bytes - at - 8ULL
                 then
                     return 0ULL
                 end
@@ -1124,32 +1115,28 @@ local function valid(data: voidptr, bytes: uint64): uint64
             k = k + 1ULL
         end
         cursor = cursor + constants * 8ULL
-        if intrinsics.load64(fn, intrinsics.fieldOffset<Function>("code")) ~= cursor
+        if native.load64(fn, native.fieldOffset<Function>("code")) ~= cursor
             or contains(bytes, cursor, size, INSTRUCTION_BYTES) == 0ULL
         then
             return 0ULL
         end
         cursor = cursor + size * INSTRUCTION_BYTES
-        local lines = intrinsics.load64(fn, intrinsics.fieldOffset<Function>("lines"))
+        local lines = native.load64(fn, native.fieldOffset<Function>("lines"))
         if lines ~= 0ULL
             and (
                 version < 8ULL
                 or lines % 8ULL ~= 0ULL
                 or contains(bytes, lines, size + LINE_TRAILER, 8ULL) == 0ULL
-                or not pooled(
-                    data,
-                    bytes,
-                    intrinsics.load64(data, intrinsics.index(lines + (size + LINE_SOURCE) * 8ULL))
-                )
+                or not pooled(data, bytes, native.load64(data, native.index(lines + (size + LINE_SOURCE) * 8ULL)))
             )
         then
             return 0ULL
         end
-        local lands = intrinsics.load64(fn, intrinsics.fieldOffset<Function>("lands"))
+        local lands = native.load64(fn, native.fieldOffset<Function>("lands"))
         if lands > 1ULL or lands == 1ULL and version < 8ULL then
             return 0ULL
         end
-        local chunk = intrinsics.load64(fn, intrinsics.fieldOffset<Function>("chunk"))
+        local chunk = native.load64(fn, native.fieldOffset<Function>("chunk"))
         if chunk ~= 0ULL and (version < 8ULL or not pooled(data, bytes, chunk)) then
             return 0ULL
         end
@@ -1157,46 +1144,43 @@ local function valid(data: voidptr, bytes: uint64): uint64
         local previousPC: uint64 = 0ULL
         while call < callCount do
             local index = nextCall + call
-            local site = intrinsics.offset(data, intrinsics.index(calls + index * intrinsics.sizeOf<Callsite>()))
-            local pc = intrinsics.load64(site, intrinsics.fieldOffset<Callsite>("pc"))
-            local target = intrinsics.load64(site, intrinsics.fieldOffset<Callsite>("target"))
-            local base = intrinsics.load64(site, intrinsics.fieldOffset<Callsite>("argumentBase"))
-            local nargs = intrinsics.load64(site, intrinsics.fieldOffset<Callsite>("argumentCount"))
+            local site = native.offset(data, native.index(calls + index * native.sizeOf<Callsite>()))
+            local pc = native.load64(site, native.fieldOffset<Callsite>("pc"))
+            local target = native.load64(site, native.fieldOffset<Callsite>("target"))
+            local base = native.load64(site, native.fieldOffset<Callsite>("argumentBase"))
+            local nargs = native.load64(site, native.fieldOffset<Callsite>("argumentCount"))
             -- A v8 dynamic call has no target; its callee is checked when it runs.
             local dynamic = target == 0xffffffffULL and version >= 8ULL
             -- From v8 a call may want up to sixteen results, all in the window.
-            local wanted = intrinsics.load64(site, intrinsics.fieldOffset<Callsite>("wanted"))
+            local wanted = native.load64(site, native.fieldOffset<Callsite>("wanted"))
             local results: uint64 = 1ULL
             if version >= 8ULL then
-                results = chunkopcodes.CALL_RESULTS
+                results = opcodes.CALL_RESULTS
             end
-            if intrinsics.load64(site, intrinsics.fieldOffset<Callsite>("id")) ~= index
-                or intrinsics.load64(site, intrinsics.fieldOffset<Callsite>("owner")) ~= i
+            if native.load64(site, native.fieldOffset<Callsite>("id")) ~= index
+                or native.load64(site, native.fieldOffset<Callsite>("owner")) ~= i
                 or pc >= size - 1ULL
                 or (call ~= 0ULL and pc <= previousPC)
-                or intrinsics.load64(site, intrinsics.fieldOffset<Callsite>("resumePC")) ~= pc + 1ULL
+                or native.load64(site, native.fieldOffset<Callsite>("resumePC")) ~= pc + 1ULL
                 or target >= count and not dynamic
-                or nargs > chunkopcodes.CALL_ARGUMENTS
+                or nargs > opcodes.CALL_ARGUMENTS
                 or base >= nv - 1ULL
                 or nargs > nv - base - 1ULL
                 or wanted == 0ULL
                 or wanted > results
                 or wanted > nv - base - 1ULL
-                or intrinsics.load64(site, intrinsics.fieldOffset<Callsite>("spread")) > 1ULL
-                or intrinsics.load64(site, intrinsics.fieldOffset<Callsite>("spread")) == 1ULL
-                and (version < 8ULL or base + chunkopcodes.CALL_WINDOW > nv)
-                or intrinsics.load64(site, intrinsics.fieldOffset<Callsite>("resultSlot")) ~= base + 1ULL
+                or native.load64(site, native.fieldOffset<Callsite>("spread")) > 1ULL
+                or native.load64(site, native.fieldOffset<Callsite>("spread")) == 1ULL
+                and (version < 8ULL or base + opcodes.CALL_WINDOW > nv)
+                or native.load64(site, native.fieldOffset<Callsite>("resultSlot")) ~= base + 1ULL
             then
                 return 0ULL
             end
-            local calleeSignature = intrinsics.load64(site, intrinsics.fieldOffset<Callsite>("signature"))
+            local calleeSignature = native.load64(site, native.fieldOffset<Callsite>("signature"))
             if not dynamic then
-                local callee = intrinsics.offset(
-                    data,
-                    intrinsics.index(records + target * intrinsics.sizeOf<Function>())
-                )
-                if intrinsics.load64(callee, intrinsics.fieldOffset<Function>("kind")) == INITIALIZER
-                    or intrinsics.load64(callee, intrinsics.fieldOffset<Function>("signature")) ~= calleeSignature
+                local callee = native.offset(data, native.index(records + target * native.sizeOf<Function>()))
+                if native.load64(callee, native.fieldOffset<Function>("kind")) == INITIALIZER
+                    or native.load64(callee, native.fieldOffset<Function>("signature")) ~= calleeSignature
                 then
                     return 0ULL
                 end
@@ -1204,14 +1188,11 @@ local function valid(data: voidptr, bytes: uint64): uint64
             if calleeSignature >= ns then
                 return 0ULL
             end
-            local cs = intrinsics.offset(
-                data,
-                intrinsics.index(signatures + calleeSignature * intrinsics.sizeOf<Signature>())
-            )
+            local cs = native.offset(data, native.index(signatures + calleeSignature * native.sizeOf<Signature>()))
             -- A spread call's count is known only when it runs; prepare checks it.
-            local fixed = intrinsics.load64(cs, intrinsics.fieldOffset<Signature>("parameterCount"))
-            local spread = intrinsics.load64(site, intrinsics.fieldOffset<Callsite>("spread")) == 1ULL
-            if intrinsics.load64(cs, intrinsics.fieldOffset<Signature>("variadic")) == 1ULL then
+            local fixed = native.load64(cs, native.fieldOffset<Signature>("parameterCount"))
+            local spread = native.load64(site, native.fieldOffset<Callsite>("spread")) == 1ULL
+            if native.load64(cs, native.fieldOffset<Signature>("variadic")) == 1ULL then
                 if nargs + 1ULL < fixed and not spread then
                     return 0ULL
                 end
@@ -1225,12 +1206,12 @@ local function valid(data: voidptr, bytes: uint64): uint64
         nextCall = nextCall + callCount
         i = i + 1ULL
     end
-    local handlers = intrinsics.load64(data, intrinsics.fieldOffset<Descriptor>("handlerCount"))
+    local handlers = native.load64(data, native.fieldOffset<Descriptor>("handlerCount"))
     if nextModule ~= nm
         or nextCall ~= nc
         or handlers == 0ULL
         or handlers > 256ULL
-        or intrinsics.load64(data, intrinsics.fieldOffset<Descriptor>("dispatch")) ~= cursor
+        or native.load64(data, native.fieldOffset<Descriptor>("dispatch")) ~= cursor
         or contains(bytes, cursor, handlers, 8ULL) == 0ULL
         or cursor + handlers * 8ULL ~= bytes and (version < 8ULL or cursor + handlers * 8ULL > bytes)
     then
@@ -1240,7 +1221,7 @@ local function valid(data: voidptr, bytes: uint64): uint64
     -- Each identity word is 0 or a string pooled past the dispatch table.
     local word: uint64 = 0ULL
     while word < count * IDENTITY_WORDS and identified do
-        local named = intrinsics.load64(data, intrinsics.index(identities + word * 8ULL))
+        local named = native.load64(data, native.index(identities + word * 8ULL))
         if not pooled(data, bytes, named) or named ~= 0ULL and named & values.PAYLOAD < cursor + handlers * 8ULL then
             return 0ULL
         end
@@ -1253,22 +1234,19 @@ local function valid(data: voidptr, bytes: uint64): uint64
         local index: uint64 = 0ULL
         local payload = cursor + handlers * 8ULL
         while index < nc do
-            local row = intrinsics.offset(
-                data,
-                intrinsics.index(diagnosticOffset + index * intrinsics.sizeOf<CallDiagnostic>())
-            )
-            local method = intrinsics.load64(row, intrinsics.fieldOffset<CallDiagnostic>("method"))
-            local name = intrinsics.load64(row, intrinsics.fieldOffset<CallDiagnostic>("name"))
-            local forward = intrinsics.load64(row, intrinsics.fieldOffset<CallDiagnostic>("forward"))
+            local row = native.offset(data, native.index(diagnosticOffset + index * native.sizeOf<CallDiagnostic>()))
+            local method = native.load64(row, native.fieldOffset<CallDiagnostic>("method"))
+            local name = native.load64(row, native.fieldOffset<CallDiagnostic>("name"))
+            local forward = native.load64(row, native.fieldOffset<CallDiagnostic>("forward"))
             if forward > FORWARD_RECEIVER
                 or forward ~= FORWARD_NONE and name == 0ULL
                 or forward == FORWARD_RECEIVER and method & CALL_METHOD ~= CALL_METHOD
                 or method > CALL_FLAGS
                 or diagnosticFormat == LEGACY_DIAGNOSTIC_FORMAT and method > CALL_METHOD
                 or method & CALL_METHOD == CALL_METHOD
-                and intrinsics.load64(
-                    intrinsics.offset(data, intrinsics.index(calls + index * intrinsics.sizeOf<Callsite>())),
-                    intrinsics.fieldOffset<Callsite>("argumentCount")
+                and native.load64(
+                    native.offset(data, native.index(calls + index * native.sizeOf<Callsite>())),
+                    native.fieldOffset<Callsite>("argumentCount")
                 ) == 0ULL
             then
                 return 0ULL
@@ -1277,11 +1255,11 @@ local function valid(data: voidptr, bytes: uint64): uint64
                 if name < payload or name % 8ULL ~= 0ULL or name > bytes or bytes - name < 9ULL then
                     return 0ULL
                 end
-                local length = intrinsics.load64(data, intrinsics.index(name))
+                local length = native.load64(data, native.index(name))
                 if length == 0ULL
                     or length > DIAGNOSTIC_NAME_LIMIT
                     or length > bytes - name - 9ULL
-                    or intrinsics.load8(data, intrinsics.index(name + 8ULL + length)) ~= 0
+                    or native.load8(data, native.index(name + 8ULL + length)) ~= 0
                 then
                     return 0ULL
                 end
@@ -1297,15 +1275,15 @@ end
 -- zero. Admission keeps a function's callsites in increasing pc order, so
 -- this is a binary search.
 export function callsite(c: voidptr, fn: voidptr, index: uint64): uint64
-    local records = intrinsics.loadPointer(c, intrinsics.fieldOffset<Catalog>("contracts"))
-    local low = intrinsics.load64(fn, intrinsics.fieldOffset<Function>("firstCall"))
-    local high = low + intrinsics.load64(fn, intrinsics.fieldOffset<Function>("callCount"))
+    local records = native.loadPointer(c, native.fieldOffset<Catalog>("contracts"))
+    local low = native.load64(fn, native.fieldOffset<Function>("firstCall"))
+    local high = low + native.load64(fn, native.fieldOffset<Function>("callCount"))
     while low < high do
         local middle = low + ((high - low) >> 1ULL)
-        local candidate = intrinsics.offset(records, intrinsics.index(middle * intrinsics.sizeOf<Callsite>()))
-        local at = intrinsics.load64(candidate, intrinsics.fieldOffset<Callsite>("pc"))
+        local candidate = native.offset(records, native.index(middle * native.sizeOf<Callsite>()))
+        local at = native.load64(candidate, native.fieldOffset<Callsite>("pc"))
         if at == index then
-            return intrinsics.address(candidate)
+            return native.address(candidate)
         elseif at < index then
             low = middle + 1ULL
         else
@@ -1319,24 +1297,24 @@ end
 -- The diagnostic rows of the validated artifact at `d`, or zero when it
 -- carries none.
 export function descriptorDiagnostics(d: voidptr): uint64
-    local records = intrinsics.load64(d, intrinsics.fieldOffset<Descriptor>("records"))
-    if intrinsics.load64(d, intrinsics.fieldOffset<Descriptor>("version")) ~= 8ULL
+    local records = native.load64(d, native.fieldOffset<Descriptor>("records"))
+    if native.load64(d, native.fieldOffset<Descriptor>("version")) ~= 8ULL
         or not diagnosticEnvelope(records)
-        or intrinsics.load64(d, intrinsics.fieldOffset<DescriptorV3>("format")) == 0ULL
+        or native.load64(d, native.fieldOffset<DescriptorV3>("format")) == 0ULL
     then
         return 0ULL
     end
 
-    return intrinsics.address(d) + intrinsics.load64(d, intrinsics.fieldOffset<DescriptorV3>("diagnostics"))
+    return native.address(d) + native.load64(d, native.fieldOffset<DescriptorV3>("diagnostics"))
 end
 
 -- The envelope's validated diagnostic rows, or zero for a legacy catalog.
 export function diagnostics(c: voidptr): uint64
-    local rows = intrinsics.load64(c, intrinsics.fieldOffset<Catalog>("rows"))
+    local rows = native.load64(c, native.fieldOffset<Catalog>("rows"))
     if rows ~= 0ULL then
         return rows
     end
-    local data = intrinsics.loadPointer(c, intrinsics.fieldOffset<Catalog>("data"))
+    local data = native.loadPointer(c, native.fieldOffset<Catalog>("data"))
 
     return descriptorDiagnostics(data)
 end
@@ -1344,22 +1322,22 @@ end
 -- The identity rows of the validated artifact at `d`, or zero when it
 -- carries none.
 export function descriptorIdentities(d: voidptr): uint64
-    local records = intrinsics.load64(d, intrinsics.fieldOffset<Descriptor>("records"))
-    if intrinsics.load64(d, intrinsics.fieldOffset<Descriptor>("version")) ~= 8ULL or not identityEnvelope(records) then
+    local records = native.load64(d, native.fieldOffset<Descriptor>("records"))
+    if native.load64(d, native.fieldOffset<Descriptor>("version")) ~= 8ULL or not identityEnvelope(records) then
         return 0ULL
     end
 
-    return intrinsics.address(d) + intrinsics.load64(d, intrinsics.fieldOffset<DescriptorV4>("identities"))
+    return native.address(d) + native.load64(d, native.fieldOffset<DescriptorV4>("identities"))
 end
 
 -- The program's identity rows by function id, or zero when it carries none.
 export function identities(c: voidptr): uint64
-    local rows = intrinsics.load64(c, intrinsics.fieldOffset<Catalog>("identities"))
+    local rows = native.load64(c, native.fieldOffset<Catalog>("identities"))
     if rows ~= 0ULL then
         return rows
     end
 
-    return descriptorIdentities(intrinsics.loadPointer(c, intrinsics.fieldOffset<Catalog>("data")))
+    return descriptorIdentities(native.loadPointer(c, native.fieldOffset<Catalog>("data")))
 end
 
 -- Word `part` (IDENTITY_DIGEST or IDENTITY_SYMBOL) of function `id`'s
@@ -1371,74 +1349,74 @@ export function identityWord(c: voidptr, id: uint64, part: uint64): uint64
         return 0ULL
     end
 
-    return intrinsics.load64(intrinsics.pointer(rows), intrinsics.index((id * IDENTITY_WORDS + part) * 8ULL))
+    return native.load64(native.pointer(rows), native.index((id * IDENTITY_WORDS + part) * 8ULL))
 end
 
 -- The address function `id`'s tagged constant words name offsets from.
 export function base(c: voidptr, id: uint64): uint64
-    local bases = intrinsics.load64(c, intrinsics.fieldOffset<Catalog>("bases"))
+    local bases = native.load64(c, native.fieldOffset<Catalog>("bases"))
     if bases == 0ULL then
-        return intrinsics.load64(c, intrinsics.fieldOffset<Catalog>("data"))
+        return native.load64(c, native.fieldOffset<Catalog>("data"))
     end
 
-    return intrinsics.load64(intrinsics.pointer(bases), intrinsics.index(id * 8ULL))
+    return native.load64(native.pointer(bases), native.index(id * 8ULL))
 end
 
 -- The address of function `id`'s native code section, or zero when it has
 -- none. A chunk `load` read has none, whatever it carries: its bytes can come
 -- from anywhere, and nothing can check compiled code.
 export function nativeSection(c: voidptr, id: uint64): uint64
-    local data = intrinsics.load64(c, intrinsics.fieldOffset<Catalog>("data"))
-    local d = intrinsics.pointer(data)
+    local data = native.load64(c, native.fieldOffset<Catalog>("data"))
+    local d = native.pointer(data)
     if base(c, id) ~= data
-        or intrinsics.load64(d, intrinsics.fieldOffset<Descriptor>("version")) ~= 8ULL
-        or intrinsics.load64(d, intrinsics.fieldOffset<Descriptor>("records")) ~= intrinsics.sizeOf<DescriptorV7>()
+        or native.load64(d, native.fieldOffset<Descriptor>("version")) ~= 8ULL
+        or native.load64(d, native.fieldOffset<Descriptor>("records")) ~= native.sizeOf<DescriptorV7>()
     then
         return 0ULL
     end
 
-    return data + intrinsics.load64(d, intrinsics.fieldOffset<DescriptorV7>("native"))
+    return data + native.load64(d, native.fieldOffset<DescriptorV7>("native"))
 end
 
 -- The address of function `id`'s line table, or zero when it has none.
 export function lines(c: voidptr, id: uint64): uint64
-    local record = intrinsics.offset(
-        intrinsics.loadPointer(c, intrinsics.fieldOffset<Catalog>("records")),
-        intrinsics.index(id * intrinsics.sizeOf<Function>())
+    local record = native.offset(
+        native.loadPointer(c, native.fieldOffset<Catalog>("records")),
+        native.index(id * native.sizeOf<Function>())
     )
-    local at = intrinsics.load64(record, intrinsics.fieldOffset<Function>("lines"))
+    local at = native.load64(record, native.fieldOffset<Function>("lines"))
     if at == 0ULL then
         return 0ULL
     end
 
-    return intrinsics.load64(c, intrinsics.fieldOffset<Catalog>("data")) + at
+    return native.load64(c, native.fieldOffset<Catalog>("data")) + at
 end
 
 -- The typed block of the validated artifact at `d`, or zero when it carries
 -- none.
 local function descriptorTyped(d: voidptr): uint64
-    local records = intrinsics.load64(d, intrinsics.fieldOffset<Descriptor>("records"))
-    if intrinsics.load64(d, intrinsics.fieldOffset<Descriptor>("version")) ~= 8ULL
+    local records = native.load64(d, native.fieldOffset<Descriptor>("records"))
+    if native.load64(d, native.fieldOffset<Descriptor>("version")) ~= 8ULL
         or not typedEnvelope(records)
-        or intrinsics.load64(d, intrinsics.fieldOffset<DescriptorV5>("typed")) == 0ULL
+        or native.load64(d, native.fieldOffset<DescriptorV5>("typed")) == 0ULL
     then
         return 0ULL
     end
 
-    return intrinsics.address(d) + intrinsics.load64(d, intrinsics.fieldOffset<DescriptorV5>("typed"))
+    return native.address(d) + native.load64(d, native.fieldOffset<DescriptorV5>("typed"))
 end
 
 --- The debug block of the validated artifact at `d` (nupp.runtime.core.debugrows),
 --- or zero when it carries none.
 export function descriptorDebug(d: voidptr): uint64
-    if intrinsics.load64(d, intrinsics.fieldOffset<Descriptor>("version")) ~= 8ULL
-        or not debugEnvelope(intrinsics.load64(d, intrinsics.fieldOffset<Descriptor>("records")))
-        or intrinsics.load64(d, intrinsics.fieldOffset<DescriptorV6>("debug")) == 0ULL
+    if native.load64(d, native.fieldOffset<Descriptor>("version")) ~= 8ULL
+        or not debugEnvelope(native.load64(d, native.fieldOffset<Descriptor>("records")))
+        or native.load64(d, native.fieldOffset<DescriptorV6>("debug")) == 0ULL
     then
         return 0ULL
     end
 
-    return intrinsics.address(d) + intrinsics.load64(d, intrinsics.fieldOffset<DescriptorV6>("debug"))
+    return native.address(d) + native.load64(d, native.fieldOffset<DescriptorV6>("debug"))
 end
 
 -- The typed rows by function id of the validated artifact at `d`, or zero
@@ -1448,8 +1426,8 @@ export function descriptorTypedRows(d: voidptr): uint64
     if block == 0ULL then
         return 0ULL
     end
-    local csigs = intrinsics.load64(intrinsics.pointer(block), intrinsics.index(TYPED_CSIGS * 8ULL))
-    local types = intrinsics.load64(intrinsics.pointer(block), intrinsics.index(TYPED_TYPES * 8ULL))
+    local csigs = native.load64(native.pointer(block), native.index(TYPED_CSIGS * 8ULL))
+    local types = native.load64(native.pointer(block), native.index(TYPED_TYPES * 8ULL))
 
     return block + (TYPED_HEADER_WORDS + csigs * CSIG_WORDS + types * TYPE_WORDS) * 8ULL
 end
@@ -1461,12 +1439,12 @@ export function descriptorPoolEntry(d: voidptr, owner: uint64, index: uint64): u
     if rows == 0ULL then
         return 0ULL
     end
-    local row = intrinsics.offset(intrinsics.pointer(rows), intrinsics.index(owner * TYPED_ROW_WORDS * 8ULL))
-    if index >= intrinsics.load64(row, intrinsics.index(TYPED_POOL_COUNT * 8ULL)) then
+    local row = native.offset(native.pointer(rows), native.index(owner * TYPED_ROW_WORDS * 8ULL))
+    if index >= native.load64(row, native.index(TYPED_POOL_COUNT * 8ULL)) then
         return 0ULL
     end
 
-    return intrinsics.load64(row, intrinsics.index(TYPED_POOL * 8ULL)) + index * POOL_ENTRY_WORDS * 8ULL
+    return native.load64(row, native.index(TYPED_POOL * 8ULL)) + index * POOL_ENTRY_WORDS * 8ULL
 end
 
 --- The address of the word before function `owner`'s claims in the artifact at `d`,
@@ -1476,29 +1454,26 @@ export function descriptorClaims(d: voidptr, owner: uint64): uint64
     if rows == 0ULL then
         return 0ULL
     end
-    local count = intrinsics.load64(
-        intrinsics.pointer(rows),
-        intrinsics.index((owner * TYPED_ROW_WORDS + TYPED_POOL_COUNT) * 8ULL)
-    )
+    local count = native.load64(native.pointer(rows), native.index((owner * TYPED_ROW_WORDS + TYPED_POOL_COUNT) * 8ULL))
     if count == 0ULL then
         return 0ULL
     end
-    local last = intrinsics.offset(d, intrinsics.index(descriptorPoolEntry(d, owner, count - 1ULL)))
-    if intrinsics.load64(last, 0) ~= POOL_CLAIMS then
+    local last = native.offset(d, native.index(descriptorPoolEntry(d, owner, count - 1ULL)))
+    if native.load64(last, 0) ~= POOL_CLAIMS then
         return 0ULL
     end
 
-    return intrinsics.address(d) + intrinsics.load64(last, 8)
+    return native.address(d) + native.load64(last, 8)
 end
 
 -- The program's typed rows by function id, or zero when it carries none.
 export function typedRows(c: voidptr): uint64
-    local rows = intrinsics.load64(c, intrinsics.fieldOffset<Catalog>("typed"))
+    local rows = native.load64(c, native.fieldOffset<Catalog>("typed"))
     if rows ~= 0ULL then
         return rows
     end
 
-    return descriptorTypedRows(intrinsics.loadPointer(c, intrinsics.fieldOffset<Catalog>("data")))
+    return descriptorTypedRows(native.loadPointer(c, native.fieldOffset<Catalog>("data")))
 end
 
 -- The address of entry `index` of function `id`'s typed pool, whose words
@@ -1508,20 +1483,20 @@ export function poolEntry(c: voidptr, id: uint64, index: uint64): uint64
     if rows == 0ULL then
         return 0ULL
     end
-    local row = intrinsics.offset(intrinsics.pointer(rows), intrinsics.index(id * TYPED_ROW_WORDS * 8ULL))
-    if index >= intrinsics.load64(row, intrinsics.index(TYPED_POOL_COUNT * 8ULL)) then
+    local row = native.offset(native.pointer(rows), native.index(id * TYPED_ROW_WORDS * 8ULL))
+    if index >= native.load64(row, native.index(TYPED_POOL_COUNT * 8ULL)) then
         return 0ULL
     end
 
-    return base(c, id) + intrinsics.load64(row, intrinsics.index(TYPED_POOL * 8ULL)) + index * POOL_ENTRY_WORDS * 8ULL
+    return base(c, id) + native.load64(row, native.index(TYPED_POOL * 8ULL)) + index * POOL_ENTRY_WORDS * 8ULL
 end
 
 -- The address of the type row a typed pool entry of function `id` names by
 -- `typeId`. Its table is the one of the artifact that holds the function, so a
 -- loaded chunk's ids are its own.
 export function typeRow(c: voidptr, id: uint64, typeId: uint64): uint64
-    local block = descriptorTyped(intrinsics.pointer(base(c, id)))
-    local csigs = intrinsics.load64(intrinsics.pointer(block), intrinsics.index(TYPED_CSIGS * 8ULL))
+    local block = descriptorTyped(native.pointer(base(c, id)))
+    local csigs = native.load64(native.pointer(block), native.index(TYPED_CSIGS * 8ULL))
 
     return block + (TYPED_HEADER_WORDS + csigs * CSIG_WORDS + typeId * TYPE_WORDS) * 8ULL
 end
@@ -1530,7 +1505,7 @@ end
 -- its table.
 local function csigRow(d: voidptr, index: uint64): uint64
     local block = descriptorTyped(d)
-    if block == 0ULL or index >= intrinsics.load64(intrinsics.pointer(block), intrinsics.index(TYPED_CSIGS * 8ULL)) then
+    if block == 0ULL or index >= native.load64(native.pointer(block), native.index(TYPED_CSIGS * 8ULL)) then
         return 0ULL
     end
 
@@ -1541,10 +1516,10 @@ end
 -- `id`'s typed pool names (nupp.runtime.core.guestforeign). A chunk's check keeps the
 -- index at an entry of that kind.
 export function csigDescriptor(c: voidptr, id: uint64, index: uint64): uint64
-    local named = intrinsics.load64(intrinsics.pointer(poolEntry(c, id, index)), 8)
-    local row = csigRow(intrinsics.pointer(base(c, id)), named)
+    local named = native.load64(native.pointer(poolEntry(c, id, index)), 8)
+    local row = csigRow(native.pointer(base(c, id)), named)
 
-    return intrinsics.load64(intrinsics.pointer(row), intrinsics.index(CSIG_DESCRIPTOR * 8ULL))
+    return native.load64(native.pointer(row), native.index(CSIG_DESCRIPTOR * 8ULL))
 end
 
 -- Whether C signature `index` of the validated artifact at `d` takes `count` values and
@@ -1552,18 +1527,18 @@ end
 export function csigTakes(d: voidptr, index: uint64, count: uint64): boolean
     local row = csigRow(d, index)
     if row == 0ULL
-        or intrinsics.load64(intrinsics.pointer(row), intrinsics.index(CSIG_PARAMETERS * 8ULL)) ~= count
-        or intrinsics.load64(intrinsics.pointer(row), intrinsics.index(CSIG_RESULTS * 8ULL)) ~= 1ULL
+        or native.load64(native.pointer(row), native.index(CSIG_PARAMETERS * 8ULL)) ~= count
+        or native.load64(native.pointer(row), native.index(CSIG_RESULTS * 8ULL)) ~= 1ULL
     then
         return false
     end
-    local classes = intrinsics.offset(
+    local classes = native.offset(
         d,
-        intrinsics.index(intrinsics.load64(intrinsics.pointer(row), intrinsics.index(CSIG_CLASSES * 8ULL)))
+        native.index(native.load64(native.pointer(row), native.index(CSIG_CLASSES * 8ULL)))
     )
     local at: uint64 = 0ULL
     while at <= count do
-        if intrinsics.load64(classes, intrinsics.index(at * 8ULL)) ~= CLASS_VALUE then
+        if native.load64(classes, native.index(at * 8ULL)) ~= CLASS_VALUE then
             return false
         end
         at = at + 1ULL
@@ -1575,11 +1550,11 @@ end
 -- The instruction index of the typed entry of the function whose code is at
 -- `code`, which its ENTER names, or 0 for a function without one.
 export function typedEntry(code: voidptr): uint64
-    if intrinsics.word(intrinsics.load8(code, 0)) ~= chunkopcodes.TYPED_ENTER then
+    if native.word(native.load8(code, 0)) ~= opcodes.TYPED_ENTER then
         return 0ULL
     end
 
-    return intrinsics.word(intrinsics.load32(code, 4)) & 0xffffffffULL
+    return native.word(native.load32(code, 4)) & 0xffffffffULL
 end
 
 -- Fills fresh `info` and `plan` for function `id` from its record at
@@ -1593,52 +1568,48 @@ export function describe(
     code: uint64,
     nparams: uint64
 ): uint64
-    local fn = intrinsics.pointer(record)
-    intrinsics.store64(info, intrinsics.fieldOffset<frames.FunctionInfo>("version"), 1ULL)
-    intrinsics.store64(info, intrinsics.fieldOffset<frames.FunctionInfo>("id"), id)
-    intrinsics.store64(info, intrinsics.fieldOffset<frames.FunctionInfo>("bodyOwner"), record)
-    intrinsics.store64(info, intrinsics.fieldOffset<frames.FunctionInfo>("code"), code)
-    intrinsics.store64(
+    local fn = native.pointer(record)
+    native.store64(info, native.fieldOffset<frames.FunctionInfo>("version"), 1ULL)
+    native.store64(info, native.fieldOffset<frames.FunctionInfo>("id"), id)
+    native.store64(info, native.fieldOffset<frames.FunctionInfo>("bodyOwner"), record)
+    native.store64(info, native.fieldOffset<frames.FunctionInfo>("code"), code)
+    native.store64(
         info,
-        intrinsics.fieldOffset<frames.FunctionInfo>("instructionCount"),
-        intrinsics.load64(fn, intrinsics.fieldOffset<Function>("instructionCount"))
+        native.fieldOffset<frames.FunctionInfo>("instructionCount"),
+        native.load64(fn, native.fieldOffset<Function>("instructionCount"))
     )
-    intrinsics.store64(info, intrinsics.fieldOffset<frames.FunctionInfo>("nparams"), nparams)
-    intrinsics.store64(
+    native.store64(info, native.fieldOffset<frames.FunctionInfo>("nparams"), nparams)
+    native.store64(
         info,
-        intrinsics.fieldOffset<frames.FunctionInfo>("valueCount"),
-        intrinsics.load64(fn, intrinsics.fieldOffset<Function>("valueCount"))
+        native.fieldOffset<frames.FunctionInfo>("valueCount"),
+        native.load64(fn, native.fieldOffset<Function>("valueCount"))
     )
     -- A typed function's first instruction holds its integer, float and
     -- vector slot counts (chunkadmission checks its registers against them).
-    if intrinsics.load64(fn, intrinsics.fieldOffset<Function>("instructionCount")) > 0ULL
-        and intrinsics.word(intrinsics.load8(intrinsics.pointer(code), 0)) == chunkopcodes.TYPED_ENTER
+    if native.load64(fn, native.fieldOffset<Function>("instructionCount")) > 0ULL
+        and native.word(native.load8(native.pointer(code), 0)) == opcodes.TYPED_ENTER
     then
-        intrinsics.store64(
+        native.store64(
             info,
-            intrinsics.fieldOffset<frames.FunctionInfo>("integerCount"),
-            intrinsics.word(intrinsics.load8(intrinsics.pointer(code), 1))
+            native.fieldOffset<frames.FunctionInfo>("integerCount"),
+            native.word(native.load8(native.pointer(code), 1))
         )
-        intrinsics.store64(
+        native.store64(
             info,
-            intrinsics.fieldOffset<frames.FunctionInfo>("floatCount"),
-            intrinsics.word(intrinsics.load8(intrinsics.pointer(code), 2))
+            native.fieldOffset<frames.FunctionInfo>("floatCount"),
+            native.word(native.load8(native.pointer(code), 2))
         )
-        intrinsics.store64(
+        native.store64(
             info,
-            intrinsics.fieldOffset<frames.FunctionInfo>("vectorCount"),
-            intrinsics.word(intrinsics.load8(intrinsics.pointer(code), 3))
+            native.fieldOffset<frames.FunctionInfo>("vectorCount"),
+            native.word(native.load8(native.pointer(code), 3))
         )
         -- One with a typed entry says what typed calls pass it and what it
         -- answers them.
-        local signature = intrinsics.load64(intrinsics.pointer(code), 8)
-        if typedEntry(intrinsics.pointer(code)) ~= 0ULL then
-            intrinsics.store64(
-                info,
-                intrinsics.fieldOffset<frames.FunctionInfo>("parameterClass"),
-                signature & 0xffffffffULL
-            )
-            intrinsics.store64(info, intrinsics.fieldOffset<frames.FunctionInfo>("resultClass"), signature >> 32ULL)
+        local signature = native.load64(native.pointer(code), 8)
+        if typedEntry(native.pointer(code)) ~= 0ULL then
+            native.store64(info, native.fieldOffset<frames.FunctionInfo>("parameterClass"), signature & 0xffffffffULL)
+            native.store64(info, native.fieldOffset<frames.FunctionInfo>("resultClass"), signature >> 32ULL)
         end
     end
 
@@ -1652,9 +1623,9 @@ export function initialize(data: voidptr, bytes: uint64, storage: voidptr, avail
     if valid(data, bytes) == 0ULL then
         return 0ULL
     end
-    local count = intrinsics.load64(data, intrinsics.fieldOffset<Descriptor>("ownerCount"))
+    local count = native.load64(data, native.fieldOffset<Descriptor>("ownerCount"))
     local needed = storageBytes(count)
-    local source, output = intrinsics.address(data), intrinsics.address(storage)
+    local source, output = native.address(data), native.address(storage)
     if needed > available
         or range(output, available) == 0ULL
         or (source < output + available and output < source + bytes)
@@ -1663,81 +1634,78 @@ export function initialize(data: voidptr, bytes: uint64, storage: voidptr, avail
     end
     local at: uint64 = 0ULL
     while at < needed do
-        if intrinsics.load64(storage, intrinsics.index(at)) ~= 0ULL then
+        if native.load64(storage, native.index(at)) ~= 0ULL then
             return 0ULL
         end
         at = at + 8ULL
     end
-    local records = source + intrinsics.load64(data, intrinsics.fieldOffset<Descriptor>("records"))
-    local signatures = source + intrinsics.load64(data, intrinsics.fieldOffset<Descriptor>("signatures"))
-    local infos = output + intrinsics.sizeOf<Catalog>()
-    local plans = infos + count * intrinsics.sizeOf<frames.FunctionInfo>()
+    local records = source + native.load64(data, native.fieldOffset<Descriptor>("records"))
+    local signatures = source + native.load64(data, native.fieldOffset<Descriptor>("signatures"))
+    local infos = output + native.sizeOf<Catalog>()
+    local plans = infos + count * native.sizeOf<frames.FunctionInfo>()
     local i: uint64 = 0ULL
     while i < count do
-        local fn = intrinsics.pointer(records + i * intrinsics.sizeOf<Function>())
-        local info = intrinsics.pointer(infos + i * intrinsics.sizeOf<frames.FunctionInfo>())
-        local plan = intrinsics.pointer(plans + i * intrinsics.sizeOf<frames.WindowPlan>())
-        local signature = intrinsics.pointer(
-            signatures + intrinsics.load64(
-                fn,
-                intrinsics.fieldOffset<Function>("signature")
-            ) * intrinsics.sizeOf<Signature>()
+        local fn = native.pointer(records + i * native.sizeOf<Function>())
+        local info = native.pointer(infos + i * native.sizeOf<frames.FunctionInfo>())
+        local plan = native.pointer(plans + i * native.sizeOf<frames.WindowPlan>())
+        local signature = native.pointer(
+            signatures + native.load64(fn, native.fieldOffset<Function>("signature")) * native.sizeOf<Signature>()
         )
         if describe(
             info,
             plan,
             i,
-            records + i * intrinsics.sizeOf<Function>(),
-            source + intrinsics.load64(fn, intrinsics.fieldOffset<Function>("code")),
-            intrinsics.load64(signature, intrinsics.fieldOffset<Signature>("parameterCount"))
+            records + i * native.sizeOf<Function>(),
+            source + native.load64(fn, native.fieldOffset<Function>("code")),
+            native.load64(signature, native.fieldOffset<Signature>("parameterCount"))
         ) == 0ULL then
             return 0ULL
         end
         i = i + 1ULL
     end
-    local capacity = intrinsics.load64(data, intrinsics.fieldOffset<Descriptor>("instanceBound"))
+    local capacity = native.load64(data, native.fieldOffset<Descriptor>("instanceBound"))
     if capacity == 0ULL then
         capacity = 1ULL
     end
-    intrinsics.store64(storage, intrinsics.fieldOffset<Catalog>("data"), source)
-    intrinsics.store64(storage, intrinsics.fieldOffset<Catalog>("dataBytes"), bytes)
-    intrinsics.store64(storage, intrinsics.fieldOffset<Catalog>("records"), records)
-    intrinsics.store64(storage, intrinsics.fieldOffset<Catalog>("count"), count)
-    intrinsics.store64(storage, intrinsics.fieldOffset<Catalog>("signatures"), signatures)
-    intrinsics.store64(
+    native.store64(storage, native.fieldOffset<Catalog>("data"), source)
+    native.store64(storage, native.fieldOffset<Catalog>("dataBytes"), bytes)
+    native.store64(storage, native.fieldOffset<Catalog>("records"), records)
+    native.store64(storage, native.fieldOffset<Catalog>("count"), count)
+    native.store64(storage, native.fieldOffset<Catalog>("signatures"), signatures)
+    native.store64(
         storage,
-        intrinsics.fieldOffset<Catalog>("signatureCount"),
-        intrinsics.load64(data, intrinsics.fieldOffset<Descriptor>("signatureCount"))
+        native.fieldOffset<Catalog>("signatureCount"),
+        native.load64(data, native.fieldOffset<Descriptor>("signatureCount"))
     )
-    intrinsics.store64(
+    native.store64(
         storage,
-        intrinsics.fieldOffset<Catalog>("contracts"),
-        source + intrinsics.load64(data, intrinsics.fieldOffset<Descriptor>("contracts"))
+        native.fieldOffset<Catalog>("contracts"),
+        source + native.load64(data, native.fieldOffset<Descriptor>("contracts"))
     )
-    intrinsics.store64(
+    native.store64(
         storage,
-        intrinsics.fieldOffset<Catalog>("contractCount"),
-        intrinsics.load64(data, intrinsics.fieldOffset<Descriptor>("contractCount"))
+        native.fieldOffset<Catalog>("contractCount"),
+        native.load64(data, native.fieldOffset<Descriptor>("contractCount"))
     )
-    intrinsics.store64(storage, intrinsics.fieldOffset<Catalog>("infos"), infos)
-    intrinsics.store64(storage, intrinsics.fieldOffset<Catalog>("plans"), plans)
-    intrinsics.store64(
+    native.store64(storage, native.fieldOffset<Catalog>("infos"), infos)
+    native.store64(storage, native.fieldOffset<Catalog>("plans"), plans)
+    native.store64(
         storage,
-        intrinsics.fieldOffset<Catalog>("targets"),
-        source + intrinsics.load64(data, intrinsics.fieldOffset<Descriptor>("targets"))
+        native.fieldOffset<Catalog>("targets"),
+        source + native.load64(data, native.fieldOffset<Descriptor>("targets"))
     )
-    intrinsics.store64(
+    native.store64(
         storage,
-        intrinsics.fieldOffset<Catalog>("entry"),
-        intrinsics.load64(data, intrinsics.fieldOffset<Descriptor>("entry"))
+        native.fieldOffset<Catalog>("entry"),
+        native.load64(data, native.fieldOffset<Descriptor>("entry"))
     )
-    intrinsics.store64(storage, intrinsics.fieldOffset<Catalog>("instanceCapacity"), capacity)
-    intrinsics.store64(
+    native.store64(storage, native.fieldOffset<Catalog>("instanceCapacity"), capacity)
+    native.store64(
         storage,
-        intrinsics.fieldOffset<Catalog>("frameDepth"),
-        intrinsics.load64(data, intrinsics.fieldOffset<Descriptor>("frameDepth"))
+        native.fieldOffset<Catalog>("frameDepth"),
+        native.load64(data, native.fieldOffset<Descriptor>("frameDepth"))
     )
-    intrinsics.store64(storage, intrinsics.fieldOffset<Catalog>("phase"), 1ULL)
+    native.store64(storage, native.fieldOffset<Catalog>("phase"), 1ULL)
 
     return 1ULL
 end
@@ -1747,63 +1715,58 @@ export function validate(data: voidptr, bytes: uint64): uint64
 end
 
 export function initialOwners(c: voidptr): uint64
-    local program = intrinsics.loadPointer(c, intrinsics.fieldOffset<Catalog>("data"))
+    local program = native.loadPointer(c, native.fieldOffset<Catalog>("data"))
 
-    return intrinsics.load64(program, intrinsics.fieldOffset<DescriptorV1>("ownerCount"))
+    return native.load64(program, native.fieldOffset<DescriptorV1>("ownerCount"))
 end
 
 -- Whether function `id` is a version of a generic. Its frames hold the closure it was
 -- called by: its generic's, or what replaced that.
 export function isVersion(c: voidptr, id: uint64): boolean
-    local fn = intrinsics.offset(
-        intrinsics.loadPointer(c, intrinsics.fieldOffset<Catalog>("records")),
-        intrinsics.index(id * intrinsics.sizeOf<Function>())
+    local fn = native.offset(
+        native.loadPointer(c, native.fieldOffset<Catalog>("records")),
+        native.index(id * native.sizeOf<Function>())
     )
 
-    return intrinsics.load64(fn, intrinsics.fieldOffset<Function>("kind")) == VERSION
+    return native.load64(fn, native.fieldOffset<Function>("kind")) == VERSION
 end
 
 -- Whether function `id` is a version of the generic that `resolved` is one more than.
 export function versionOf(c: voidptr, id: uint64, resolved: uint64): boolean
-    local fn = intrinsics.offset(
-        intrinsics.loadPointer(c, intrinsics.fieldOffset<Catalog>("records")),
-        intrinsics.index(id * intrinsics.sizeOf<Function>())
+    local fn = native.offset(
+        native.loadPointer(c, native.fieldOffset<Catalog>("records")),
+        native.index(id * native.sizeOf<Function>())
     )
 
-    return intrinsics.load64(fn, intrinsics.fieldOffset<Function>("kind")) == VERSION
-        and intrinsics.load64(fn, intrinsics.fieldOffset<Function>("parentPlusOne")) == resolved
+    return native.load64(fn, native.fieldOffset<Function>("kind")) == VERSION
+        and native.load64(fn, native.fieldOffset<Function>("parentPlusOne")) == resolved
 end
 
 -- A snapshot needs one admitted construction of its closure. Replacement
 -- needs every existing closure of the function to have that layout.
 export function closureLayout(c: voidptr, id: uint64, captures: uint64, uniform: boolean): boolean
-    local count = intrinsics.load64(c, intrinsics.fieldOffset<Catalog>("count"))
+    local count = native.load64(c, native.fieldOffset<Catalog>("count"))
     if id >= count then
         return false
     end
-    local records = intrinsics.loadPointer(c, intrinsics.fieldOffset<Catalog>("records"))
-    local stride = intrinsics.sizeOf<Function>()
-    local fn = intrinsics.offset(records, intrinsics.index(id * stride))
-    local parent = intrinsics.load64(fn, intrinsics.fieldOffset<Function>("parentPlusOne"))
-    if intrinsics.load64(fn, intrinsics.fieldOffset<Function>("kind")) ~= FUNCTION
-        or parent == 0ULL
-        or parent > count
-    then
+    local records = native.loadPointer(c, native.fieldOffset<Catalog>("records"))
+    local stride = native.sizeOf<Function>()
+    local fn = native.offset(records, native.index(id * stride))
+    local parent = native.load64(fn, native.fieldOffset<Function>("parentPlusOne"))
+    if native.load64(fn, native.fieldOffset<Function>("kind")) ~= FUNCTION or parent == 0ULL or parent > count then
         return false
     end
-    local owner = intrinsics.offset(records, intrinsics.index((parent - 1ULL) * stride))
-    local start = intrinsics.load64(owner, intrinsics.fieldOffset<Function>("code"))
-    local instructions = intrinsics.load64(owner, intrinsics.fieldOffset<Function>("instructionCount"))
-    local data = intrinsics.load64(c, intrinsics.fieldOffset<Catalog>("data"))
+    local owner = native.offset(records, native.index((parent - 1ULL) * stride))
+    local start = native.load64(owner, native.fieldOffset<Function>("code"))
+    local instructions = native.load64(owner, native.fieldOffset<Function>("instructionCount"))
+    local data = native.load64(c, native.fieldOffset<Catalog>("data"))
     local index: uint64 = 0ULL
     local found = false
     while index < instructions do
-        local pc = intrinsics.pointer(data + start + index * INSTRUCTION_BYTES)
-        local op = intrinsics.word(intrinsics.load8(pc, 0))
-        if (op == chunkopcodes.NEW_CLOSURE or op == chunkopcodes.TYPED_NEWCLOSURE_FRAME)
-            and intrinsics.load64(pc, 8) == id
-        then
-            if intrinsics.word(intrinsics.load8(pc, 3)) == captures then
+        local pc = native.pointer(data + start + index * INSTRUCTION_BYTES)
+        local op = native.word(native.load8(pc, 0))
+        if (op == opcodes.NEW_CLOSURE or op == opcodes.TYPED_NEWCLOSURE_FRAME) and native.load64(pc, 8) == id then
+            if native.word(native.load8(pc, 3)) == captures then
                 if not uniform then
                     return true
                 end

@@ -15,10 +15,10 @@ computes the remaining interval using the same monotonic clock.
 [](coroutine) binds these operations at require-time. Timer handles and callbacks
 belong to the current browser state and are not carried into worker lanes.
 ]]
-import nupp.runtime.browser.response
-import nupp.runtime.contracts
-import nupp.runtime.browser.effects
 
+local response = require("nupp.runtime.browser.response")
+local contracts = require("nupp.runtime.contracts")
+local effects = require("nupp.runtime.browser.effects")
 local time = {}
 local browserHost = rawget(_G, "__nuppBrowser")
 

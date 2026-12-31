@@ -7,12 +7,12 @@ independent affine contexts; updates keep bounded state and do not retain spans.
 The public facade selects and validates this catalog during module initialization.
 Calls through retained descriptors perform no service resolution.
 ]]
-import nupp.checksum.internal.builtin
-import nupp.digest.internal.checksumprovider
 
-local algorithms: {[string]: checksumprovider.Algorithm} = {}
+local contract = require("nupp.digest.internal.checksumprovider")
+local builtin = require("nupp.checksum.internal.builtin")
+local algorithms: {[string]: contract.Algorithm} = {}
 for _, name in ipairs(builtin.names()) do
     algorithms[name] = assert(builtin.lookup(name))
 end
-local provider: checksumprovider.Provider = {algorithms = algorithms}
+local provider: contract.Provider = {algorithms = algorithms}
 return provider
