@@ -18,33 +18,29 @@ The child owns its pipes. `asreader` and `aswriter` return borrowed views whose
 lifetimes are bounded by their stream. See
 [ownership.md](docs/learn/runtime/ownership/borrowing.md) for the contract.
 ]]
+import nupp.runtime.target
+import nupp.suspension
+import bytes.span
+import nupp.internal.metatable
+import nupp.runtime.restorepolicies
+import io.internal.process.restored
+import assert
+import nupp
+import nupp.io.internal
+import nupp.runtime.storage
+import io.internal.process.contracts
+import io.internal.fileformat
+import io.internal.process.types
+import nupp.io.internal.bytes.{Buffer}
 
 local valueType: function(borrows value: any): string = type as any
 
-const assert2 = require("assert")
+local spanStringValue: function(borrows source: const uint8[?], count: integer): string = storage.string as any
 
-local target = require("nupp.runtime.target")
-
-const byteio = require("nupp.io")
-const {type Reader as Reader2} = require("nupp.io")
-const {type Buffer, copyStringToSpan} = require("nupp.io.internal.bytes")
-const {type Writer as Writer2} = require("nupp.io")
-
-local suspension = require("nupp.suspension")
-local physical = require("nupp.runtime.storage")
-local span = require("bytes.span")
-local spanStringValue: function(borrows source: const uint8[?], count: integer): string = physical.string as any
-
-const contract = require("io.internal.process.contracts")
-local metatable = require("nupp.internal.metatable")
-local provider: contract.Provider = do
-    assert2(target.host == "native", "io.popen: no implementation is available")
-    yield _G.require("nupp.runtime.provider.nativeprocess") as contract.Provider
+local provider: contracts.Provider = do
+    assert(target.host == "native", "io.popen: no implementation is available")
+    yield _G.require("nupp.runtime.provider.nativeprocess") as contracts.Provider
 end
-local file = require("io.internal.fileformat")
-const shared = require("io.internal.process.types")
-local restorepolicies = require("nupp.runtime.restorepolicies")
-local restored = require("io.internal.process.restored")
 
 ----------------------------------------------------------------------------
 -- What a process is described by
@@ -52,24 +48,24 @@ local restored = require("io.internal.process.restored")
 
 --- Where a stream goes: a pipe this process reads or writes, the parent's own
 --- stream, or nothing at all.
-export type StreamMode = shared.StreamMode
+export type StreamMode = types.StreamMode
 
 --- Where standard error goes, which adds the option to join standard output.
-export type ErrorMode = shared.ErrorMode
+export type ErrorMode = types.ErrorMode
 
 --- How a child was asked to be started.
-export type Options = shared.Options
+export type Options = types.Options
 
 --- Controls a complete duplex exchange.
-export type CommunicateOptions = shared.CommunicateOptions
+export type CommunicateOptions = types.CommunicateOptions
 
 --- How a child ended.
-export type Exit = shared.Exit
+export type Exit = types.Exit
 
 --- A completed duplex exchange.
-export type Result = shared.Result
+export type Result = types.Result
 
-export const Result = shared.Result
+export const Result = types.Result
 
 -- Declared ahead of the records, whose method bodies reach them.
 -- How many bytes one read asks for. Large enough that a busy pipe empties in a pass or
@@ -112,13 +108,13 @@ local await: function(
     self: any,
     operation: string,
     borrows ready: function(): boolean,
-    scoped interest: function(): shared.Interest,
+    scoped interest: function(): types.Interest,
     stopAt: number?
 ): boolean
 -- Typed where it is declared, because `communicate` hands it a local function that
 -- borrows the child's streams, and a borrow may not cross an untyped call.
-local awaitTick: function(self: any, operation: string, scoped interest: function(): shared.Interest): nil
-local validateOptions: function(options: shared.SpawnOptions): nil
+local awaitTick: function(self: any, operation: string, scoped interest: function(): types.Interest): nil
+local validateOptions: function(options: types.SpawnOptions): nil
 local releaseStream: function(borrows stream: Reader | Writer | nil): nil
 local takeNow: function(borrows self: Reader, wanted: integer): (string?, boolean)
 local pollUntil: function(borrows self: Reader, wanted: integer, timeoutms: integer): (string?, boolean)
@@ -145,7 +141,7 @@ local closeFile: function(borrows self: Process): (boolean?, string?, integer?)
 ---
 --- Borrowing the record through `asreader` keeps a single owner and makes its lifetime
 --- a question about Nupp values, which the checker can answer.
-export record Reader is byteio.Reader
+export record Reader is nupp.io.Reader
     @private owner: any
     @private handle: any
     @private closed: boolean
@@ -233,14 +229,14 @@ function Reader.readspan(exclusive self, exclusive destination: span.ByteWriteSp
     if self.closed then
         return nil, "the process reader is closed"
     end
-    local backend = self.owner.backend as contract.Provider
+    local backend = self.owner.backend as contracts.Provider
     local readInto = backend.readspan
     if #self.pending > 0 or readInto == nil then
         local chunk, reason = self:read(wanted)
         if chunk == nil then
             return nil, reason
         end
-        copyStringToSpan(destination, chunk)
+        internal.bytes.copyStringToSpan(destination, chunk)
         return #chunk
     end
     if self.eof then
@@ -265,8 +261,8 @@ function Reader.readspan(exclusive self, exclusive destination: span.ByteWriteSp
         return got > 0
     end
 
-    local function interest(): shared.Interest
-        return shared.Interest(child = self.owner.handle, read = {self.handle}, write = {})
+    local function interest(): types.Interest
+        return types.Interest(child = self.owner.handle, read = {self.handle}, write = {})
     end
 
     while true do
@@ -281,7 +277,7 @@ function Reader.readspan(exclusive self, exclusive destination: span.ByteWriteSp
 end
 
 --- Borrows this stream through the shared completion-oriented contract.
-function Reader.asreader(borrows self): Reader2 borrows (self)
+function Reader.asreader(borrows self): nupp.io.Reader borrows (self)
     return self
 end
 
@@ -302,7 +298,7 @@ end
 --- prelude's `io.Writer.write` writes the whole value, which a drain loop serving
 --- three pipes cannot afford to wait for. The completion-oriented `write` remains the
 --- ordinary `io.Writer` operation; `offer` is concrete and additional.
-export record Writer is byteio.Writer
+export record Writer is nupp.io.Writer
     @private owner: any
     @private handle: any
     @private closed: boolean
@@ -345,7 +341,7 @@ function Writer.offer(self, borrows data: string | span.Span<uint8>): integer
             return 0
         end
     end
-    local backend = self.owner.backend as contract.Provider
+    local backend = self.owner.backend as contracts.Provider
     -- A provider in plain Lua may answer a fraction, which the check answers for.
     local sent: number
     local gone: boolean
@@ -401,10 +397,10 @@ function Writer.send(
     local sent: integer = 0
     local before: integer = 0
 
-    local function interest(): shared.Interest
+    local function interest(): types.Interest
         -- Room in this pipe, and the child: a child that exits makes every
         -- remaining write impossible, which is an answer too.
-        return shared.Interest(child = self.owner.handle, read = {}, write = {self.handle})
+        return types.Interest(child = self.owner.handle, read = {}, write = {self.handle})
     end
 
     -- Both of these are written above the loop rather than in it, so the loop holds
@@ -526,7 +522,7 @@ function Writer.flush(self): (boolean, string?)
 end
 
 --- Borrows this stream through the shared completion-oriented contract.
-function Writer.aswriter(borrows self): Writer2 borrows (self)
+function Writer.aswriter(borrows self): nupp.io.Writer borrows (self)
     return self
 end
 
@@ -546,7 +542,7 @@ function Writer.close(takes self): nil
     end
 end
 
-require("nupp.io.internal.bytes").readercompat(Reader as table)
+internal.bytes.readercompat(Reader as table)
 
 function Reader.unread(self, bytes: string): nil
     self.pending = bytes .. self.pending
@@ -567,9 +563,9 @@ function pollUntil(borrows self: Reader, wanted: integer, timeoutms: integer): (
 
             return got ~= nil or over
         end,
-        function(): shared.Interest
+        function(): types.Interest
             -- The child ending can wake a read even if the pipe has no data.
-            return shared.Interest(child = self.owner.handle, read = {self.handle}, write = {})
+            return types.Interest(child = self.owner.handle, read = {self.handle}, write = {})
         end,
         self.owner.backend:now() + timeoutms
     )
@@ -654,7 +650,7 @@ local newWriter: function(owner: any, handle: any): Writer?
 -- handle and where its teardown has got to. Kept apart from the owner so a stream
 -- can reach it without holding a second reference to the owner.
 local record Child
-    backend: contract.Provider
+    backend: contracts.Provider
     handle: any
     deadline: number?
     exit: Exit?
@@ -716,16 +712,16 @@ end
 --- suspends under a scheduler.
 export record Process is io.File, own.Affine<self._drop>
     --- Options for starting a child process.
-    type Options = shared.Options
+    type Options = types.Options
 
     --- Options for a complete duplex exchange.
-    type CommunicateOptions = shared.CommunicateOptions
+    type CommunicateOptions = types.CommunicateOptions
 
     --- The result of a complete duplex exchange.
-    type Result = shared.Result
+    type Result = types.Result
 
     --- The settled exit status of a child process.
-    type Exit = shared.Exit
+    type Exit = types.Exit
 
     --- A readable child-process pipe.
     type Reader = Reader
@@ -734,13 +730,13 @@ export record Process is io.File, own.Affine<self._drop>
     type Writer = Writer
 
     --- Readiness interests passed to a process provider.
-    type Interest = shared.Interest
+    type Interest = types.Interest
 
     --- Routes a process stream to a pipe, its parent, or nothing.
-    type StreamMode = shared.StreamMode
+    type StreamMode = types.StreamMode
 
     --- The interface implemented by process transports.
-    type Provider = contract.Provider
+    type Provider = contracts.Provider
 
     @private state: Child
 
@@ -760,51 +756,51 @@ export record Process is io.File, own.Affine<self._drop>
 end
 
 --- Borrows stdout through the shared byte-reader contract.
-function Process.reader(exclusive self): affine(Reader2) borrows (self)
+function Process.reader(exclusive self): affine(nupp.io.Reader) borrows (self)
     local create: function(
         exclusive file: any
-    ): affine(Reader2) borrows (file) = require("io.internal.fileviews").reader
+    ): affine(nupp.io.Reader) borrows (file) = require("io.internal.fileviews").reader
     return create(self)
 end
 
 --- Borrows stdin through the shared byte-writer contract.
-function Process.writer(exclusive self): affine(Writer2) borrows (self)
+function Process.writer(exclusive self): affine(nupp.io.Writer) borrows (self)
     local create: function(
         exclusive file: any
-    ): affine(Writer2) borrows (file) = require("io.internal.fileviews").writer
+    ): affine(nupp.io.Writer) borrows (file) = require("io.internal.fileviews").writer
     return create(self)
 end
 
 --- Reads stdout using file formats and EOF conventions.
 function Process.read(self, ...: any): ...any
-    return file.read(self, ...)
+    return fileformat.read(self, ...)
 end
 
 --- Iterates over stdout using file formats.
 --- A step that waits for output suspends under a scheduler, as `read` does,
 --- and blocks without one.
 function Process.lines(self, ...: any): function(): ...any
-    return file.lines(self, ...)
+    return fileformat.lines(self, ...)
 end
 
 --- Writes strings and numbers to stdin and returns this process.
 function Process.write(self, ...: any): (io.File?, string?)
-    return file.write(self, ...)
+    return fileformat.write(self, ...)
 end
 
 --- Flushes buffered writes to stdin.
 function Process.flush(self): (boolean?, string?)
-    return file.flush(self)
+    return fileformat.flush(self)
 end
 
 --- Reports that a process pipe cannot seek.
 function Process.seek(self, whence: string?, offset: number?): (number?, string?)
-    return file.seek(self, whence, offset)
+    return fileformat.seek(self, whence, offset)
 end
 
 --- Sets buffering for the process's writable pipe.
 function Process.setvbuf(self, mode: string, size: number?): (boolean?, string?)
-    return file.setvbuf(self, mode, size)
+    return fileformat.setvbuf(self, mode, size)
 end
 
 --- Whether it is still running, enforcing an elapsed process deadline first.
@@ -827,12 +823,12 @@ function Process.wait(self): Exit
         function(): boolean
             return self.state.exit ~= nil
         end,
-        function(): shared.Interest
+        function(): types.Interest
             -- The child alone. Its streams are deliberately left out: output nobody
             -- is reading stays ready forever, so asking about it here would turn
             -- this sleep into a spin. The cost is that waiting without draining can
             -- fill a pipe and stall, which is exactly what `communicate` is for.
-            return shared.Interest(child = self.state.handle, read = {}, write = {})
+            return types.Interest(child = self.state.handle, read = {}, write = {})
         end
     )
     if self.state.timedOut and self.state.exit ~= nil then
@@ -845,7 +841,7 @@ end
 --- Asks the direct child to end; `force` insists. Descendants keep their
 --- ordinary operating-system lifetime. Returns whether the request was
 --- made.
-function Process.kill(self, force: boolean?): (boolean, byteio.Error?)
+function Process.kill(self, force: boolean?): (boolean, nupp.io.Error?)
     if self.state.exit ~= nil then
         return true
     end
@@ -853,7 +849,7 @@ function Process.kill(self, force: boolean?): (boolean, byteio.Error?)
         self.state.backend:kill(self.state.handle, force == true)
     end)
     if not ok then
-        return false, byteio.toError(problem == nil and "the process could not be terminated" or tostring(problem))
+        return false, nupp.io.toError(problem == nil and "the process could not be terminated" or tostring(problem))
     end
 
     return true
@@ -865,7 +861,7 @@ end
 ---
 --- One combined step per pass: offer some input, take whatever each output has,
 --- suspend only when none of the three moved.
-function Process.communicate(self, options: CommunicateOptions?): (Result?, byteio.Error?)
+function Process.communicate(self, options: CommunicateOptions?): (Result?, nupp.io.Error?)
     local ok, answer = pcall(function(): Result
         local given = options or {}
         local input = given.input
@@ -926,7 +922,7 @@ function Process.communicate(self, options: CommunicateOptions?): (Result?, byte
         -- Written here rather than at the wait it belongs to, because that wait is
         -- inside the loop, and a function built inside a loop is one LuaJIT never
         -- compiles. It reads what varies through names the loop shares with it.
-        local function interest(): shared.Interest
+        local function interest(): types.Interest
             local read: {any} = {}
             if stdout ~= nil and not stdout.eof and not stdout.closed then
                 read[#read + 1] = stdout.handle
@@ -943,7 +939,7 @@ function Process.communicate(self, options: CommunicateOptions?): (Result?, byte
                 write[#write + 1] = stdin.handle
             end
 
-            return shared.Interest(child = self.state.handle, read = read, write = write)
+            return types.Interest(child = self.state.handle, read = read, write = write)
         end
 
         while not (inputDone() and outputDone()) do
@@ -1009,7 +1005,7 @@ function Process.communicate(self, options: CommunicateOptions?): (Result?, byte
         return Result(output = table.concat(out), erroroutput = table.concat(err), exit = self:wait())
     end)
     if not ok then
-        return nil, byteio.toError(
+        return nil, nupp.io.toError(
             answer == nil and "process communication failed without saying why" or tostring(answer)
         )
     end
@@ -1112,8 +1108,8 @@ function teardown(borrows self: Process): nil
             function(): boolean
                 return not state.closing
             end,
-            function(): shared.Interest
-                return shared.Interest(child = state.handle, read = {}, write = {})
+            function(): types.Interest
+                return types.Interest(child = state.handle, read = {}, write = {})
             end
         )
         if state.reaped then
@@ -1177,8 +1173,8 @@ function teardown(borrows self: Process): nil
                 function(): boolean
                     return state.exit ~= nil
                 end,
-                function(): shared.Interest
-                    return shared.Interest(child = state.handle, read = {}, write = {})
+                function(): types.Interest
+                    return types.Interest(child = state.handle, read = {}, write = {})
                 end
             )
         end)
@@ -1341,7 +1337,7 @@ local BLOCKING_WAIT_MS = 20
 -- Bounded rather than indefinite, because a deadline has to be reached even when the
 -- child never speaks again, and never overshooting it: a wait longer than what is left
 -- would report the timeout late by however much it overslept.
-local function blockOnce(self: any, interest: shared.Interest, stopAt: number?): nil
+local function blockOnce(self: any, interest: types.Interest, stopAt: number?): nil
     local budget = BLOCKING_WAIT_MS
     -- Only until it fires. Once `timedOut` is set the deadline is in the past and
     -- what remains of it is negative forever, so clamping to it would pin every
@@ -1363,7 +1359,7 @@ local function blockOnce(self: any, interest: shared.Interest, stopAt: number?):
     pumpOnce(self)
 end
 
-awaitTick = function(self: any, operation: string, scoped interest: function(): shared.Interest): nil
+awaitTick = function(self: any, operation: string, scoped interest: function(): types.Interest): nil
     if self.forceBlocking or not suspension.handled() then
         blockOnce(self, interest())
 
@@ -1417,10 +1413,10 @@ await = function(
     self: any,
     operation: string,
     borrows ready: function(): boolean,
-    scoped interest: function(): shared.Interest,
+    scoped interest: function(): types.Interest,
     stopAt: number?
 ): boolean
-    local held = require("nupp.io.internal.bytes").waitCallback(ready)
+    local held = internal.bytes.waitCallback(ready)
     local state = @unsafe own.release(held)
     local pollReady = state.callback
     if pollReady() then
@@ -1447,7 +1443,7 @@ await = function(
 
     -- What the wait sleeps on, taken afresh before each park: the streams a wait is
     -- interested in change as they end.
-    local wanted: shared.Interest? = nil
+    local wanted: types.Interest? = nil
     local satisfied = false
 
     -- Built once rather than per pass: this is already the slow path.
@@ -1547,7 +1543,7 @@ end
 -- Public callers include plain Lua, so the type declaration is not the runtime
 -- boundary. Reject programmer mistakes before allocating a native spawn request;
 -- platform failures remain the nil-and-reason result of `spawn`.
-validateOptions = function(options: shared.SpawnOptions): nil
+validateOptions = function(options: types.SpawnOptions): nil
     local given: any = options
     if type(given) ~= "table" then
         error("nupp: process options must be a table", 3)
@@ -1610,7 +1606,7 @@ validateOptions = function(options: shared.SpawnOptions): nil
     end
 end
 
-local function launchOptions(command: any, options: any): shared.SpawnOptions
+local function launchOptions(command: any, options: any): types.SpawnOptions
     local given: any = options
     if given ~= nil and type(given) ~= "table" and type(given) ~= "string" then
         error("bad argument #2 to 'popen' (table or string expected)", 3)
@@ -1644,9 +1640,9 @@ local function launchOptions(command: any, options: any): shared.SpawnOptions
     else
         error("bad argument #1 to 'popen' (string or argument array expected)", 3)
     end
-    validateOptions(result as shared.SpawnOptions)
+    validateOptions(result as types.SpawnOptions)
 
-    return result as shared.SpawnOptions
+    return result as types.SpawnOptions
 end
 
 local processHandles: any = rawget(_G, "__nuppProcessHandles")

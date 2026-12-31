@@ -58,32 +58,28 @@ then, in FIFO order, up to a bounded number of activations per host turn.
 Nesting divides that bound rather than multiplying it, because the token belongs
 to the turn.
 ]]
+import nupp.workers.inspection
+import nupp.workers.progress
+import nupp.suspension
+import nupp.suspension.internal.coroutines
+import nupp.runtime.taskownership
+import nupp.internal.metatable
+import nupp.suspension.host
+import nupp.runtime.workersprovider
+import nupp.runtime.timeprovider
+import nupp.workers.contracts.{Status, Task, Worker}
+import nupp.workers.internal.channeltypes.{Receiver, Sender}
 
-const {type Task as Task2} = require("nupp.workers.contracts")
-const {type Status as Status2} = require("nupp.workers.contracts")
-local inspection = require("nupp.workers.inspection")
-local progress = require("nupp.workers.progress")
-local {type Sender, type Receiver} = require("nupp.workers.internal.channeltypes")
-
-local suspension = require("nupp.suspension")
 -- A scope is a driver: it installs a handler in front of whoever hosts the frame.
-local suspensionHost = require("nupp.suspension.host")
-local coroutines = require("nupp.suspension.internal.coroutines")
-local {type Worker} = require("nupp.workers.contracts")
-local workerModule = require("nupp.runtime.workersprovider").provider
-local taskownership = require("nupp.runtime.taskownership")
 -- The canonical state-local cancellation identity, taken from the module that owns
 -- it. A worker lane raises the same value at `checkpoint`, which is why neither side
 -- may invent its own.
-local runtimeCancellation = require("nupp.suspension.cancellation")
-local metatable = require("nupp.internal.metatable")
-local loadedTime = require("nupp.runtime.timeprovider").provider
 
 local function missingTime(): never
     error("nupp: a task scope timeout requires a clock provider", 2)
 end
 
-local timeModule: any = loadedTime or {now = missingTime, wakeat = missingTime}
+local timeModule: any = timeprovider.provider or {now = missingTime, wakeat = missingTime}
 
 local tasks = {}
 
@@ -114,7 +110,7 @@ record tasks.Cancellation
 end
 
 local function cancellation(operation: string, reason: string?): tasks.Cancellation
-    return runtimeCancellation.create(operation, reason) as tasks.Cancellation
+    return suspension.cancellation.create(operation, reason) as tasks.Cancellation
 end
 
 --- Reports whether a caught value is a task cancellation.
@@ -133,7 +129,7 @@ end
 --- @param value whatever was caught
 --- @return whether this is a cancellation
 function tasks.isCancelled<E>(borrows value: E): boolean
-    return runtimeCancellation.is(value) == true
+    return suspension.cancellation.is(value) == true
 end
 
 ----------------------------------------------------------------------------
@@ -143,7 +139,7 @@ end
 local type Child = {
     continuation: boolean?,
     continuationParent: any,
-    parked: suspensionHost.Waiting?,
+    parked: host.Waiting?,
     waitingFor: any,
     inspectionId: integer?,
     times: inspection.Times?,
@@ -208,7 +204,7 @@ local type ScopeState = {
     failedUnwinding: boolean,
     cancellation: tasks.Cancellation?,
     deadline: number?,
-    handler: suspensionHost.Handler,
+    handler: host.Handler,
     wakers: {function(boolean)},
     settling: boolean,
     workerScope: any,
@@ -231,12 +227,12 @@ local type ScopeState = {
 --- Its `await` result pack is the body's, which is why this is derived from the
 --- function type rather than declared once over `any`. The worker contract
 --- declares it, so a coroutine child and a worker child return the same type.
-type tasks.Task<F> = Task2<F>
+type tasks.Task<F> = Task<F>
 
 --- Where a task is, as its `status` returns: `queued`, `running`, `done`,
 --- `failed`, or `cancelled`. A closed union, so a `switch` over it needs no
 --- `else`.
-type tasks.Status = Status2
+type tasks.Status = Status
 
 --- The arguments a child's function takes, once none of them is an owner or a borrow.
 ---
@@ -743,7 +739,7 @@ end
 -- The driver
 ----------------------------------------------------------------------------
 
-local function parkContinuation(waiting: suspensionHost.Waiting, ready: function(): nil): nil
+local function parkContinuation(waiting: host.Waiting, ready: function(): nil): nil
     while not waiting:ready() do
         waiting:onresume(ready)
         if not waiting:ready() then
@@ -764,7 +760,7 @@ local function resumeChild(owner: ScopeState, child: Child): nil
             inspection.start(child.times)
         end
     end
-    suspensionHost.consumeturn()
+    host.consumeturn()
     const previousScope = taskState.scope
     const previousChild = taskState.child
     taskState.scope = owner
@@ -827,7 +823,7 @@ local function takeRunnable(owner: ScopeState): Child?
     return nil
 end
 
-local function parkInherited(owner: ScopeState, waiting: suspensionHost.Waiting, parent: Child?): nil
+local function parkInherited(owner: ScopeState, waiting: host.Waiting, parent: Child?): nil
     const current = coroutine.running() as thread
     const continuation: Child = {
         continuation = true,
@@ -925,7 +921,7 @@ end
 local function pump(owner: ScopeState, operation: string, settled: function(): boolean): nil
     while not settled() do
         deadlinePassed(owner)
-        if suspensionHost.turnavailable() then
+        if host.turnavailable() then
             const child = takeRunnable(owner)
             if child ~= nil then
                 resumeChild(owner, child)
@@ -935,7 +931,7 @@ local function pump(owner: ScopeState, operation: string, settled: function(): b
                 suspension.suspend(parkedOperation(owner, operation), parkScope(owner))
             end
         elseif owner.ready > 0 then
-            suspensionHost.deferturn()
+            host.deferturn()
         elseif owner.live == 0 then
             return
         else
@@ -954,12 +950,12 @@ end
 --- child's failure cancels the block's wait, exactly as a child's park would be
 --- cancelled, so the block learns of it where it is waiting rather than at its next
 --- task operation.
-local function frameHandler(owner: ScopeState): suspensionHost.Handler
-    const outerCanPark = suspensionHost.delegatedcanpark()
-    const parkOutward = suspensionHost.delegatedpark()
+local function frameHandler(owner: ScopeState): host.Handler
+    const outerCanPark = host.delegatedcanpark()
+    const parkOutward = host.delegatedpark()
 
-    return suspensionHost.Handler(
-        park = function(_: suspensionHost.Handler, waiting: suspensionHost.Waiting, cancel: function(): nil): nil
+    return host.Handler(
+        park = function(_: host.Handler, waiting: host.Waiting, cancel: function(): nil): nil
             if rootKey() ~= owner.driverThread then
                 parkInherited(owner, waiting, taskState.child as Child?)
                 return
@@ -980,12 +976,12 @@ local function frameHandler(owner: ScopeState): suspensionHost.Handler
                 if owner.settling then
                     -- Draining: what the scope owns is raised once every child has
                     -- settled, not here.
-                    return owner.ready > 0 and suspensionHost.turnavailable()
+                    return owner.ready > 0 and host.turnavailable()
                 end
                 const deadline = owner.deadline
                 const expired = deadline ~= nil and timeModule.now() >= deadline
 
-                return (owner.ready > 0 and suspensionHost.turnavailable())
+                return (owner.ready > 0 and host.turnavailable())
                 or owner.failed
                 or expired
                 or (owner.cancellation ~= nil and not owner.deliberate)
@@ -1014,7 +1010,7 @@ local function frameHandler(owner: ScopeState): suspensionHost.Handler
                 end
             end
 
-            const combined = suspensionHost.derive(waiting, scopeReady, armScope)
+            const combined = host.derive(waiting, scopeReady, armScope)
             while not waiting:ready() do
                 deadlinePassed(owner)
                 -- While the scope is settling, the wait parked here is the draining
@@ -1032,7 +1028,7 @@ local function frameHandler(owner: ScopeState): suspensionHost.Handler
                         error(cancelled as any, 0)
                     end
                 end
-                const child = suspensionHost.turnavailable() and takeRunnable(owner) or nil
+                const child = host.turnavailable() and takeRunnable(owner) or nil
                 if child ~= nil then
                     resumeChild(owner, child)
                 else
@@ -1065,10 +1061,10 @@ local function frameHandler(owner: ScopeState): suspensionHost.Handler
                 error(cancelled as any, 0)
             end
         end,
-        canpark = function(_: suspensionHost.Handler): boolean
+        canpark = function(_: host.Handler): boolean
             return outerCanPark()
         end,
-        shutdown = function(_: suspensionHost.Handler): nil
+        shutdown = function(_: host.Handler): nil
             drainInherited(owner)
         end
     )
@@ -1466,7 +1462,7 @@ local function spawnRaw(owner: ScopeState, name: string, body: any, arguments: P
         releaseUncalled(child)
         error(lends, 0)
     end
-    const co = suspensionHost.create(function(): Packed
+    const co = host.create(function(): Packed
         -- Cancelled between being spawned and first being resumed: there is no
         -- installation to undo and no body to call, so this unwinds before either.
         if child.requested then
@@ -1476,7 +1472,7 @@ local function spawnRaw(owner: ScopeState, name: string, body: any, arguments: P
         child.release = nil
         local produced: Packed
         do
-            const handling = suspensionHost.install(owner.handler)
+            const handling = host.install(owner.handler)
             child.entered = true
             if arguments ~= nil then
                 produced = pack(body(table.unpack(arguments.values, 1, arguments.count)))
@@ -1518,7 +1514,7 @@ end
 
 local function workersImpl(owner: ScopeState): any
     if owner.workerScope == nil then
-        if workerModule == nil then
+        if workersprovider.provider == nil then
             error("nupp: a task scope cannot fork: no worker provider is available", 2)
         end
         local observer = {
@@ -1535,8 +1531,8 @@ local function workersImpl(owner: ScopeState): any
                 wakeSlots(owner)
             end,
         }
-        owner.settleHook = workerModule.settle
-        owner.workerScope = workerModule.openscope(owner.deadline, observer)
+        owner.settleHook = workersprovider.provider.settle
+        owner.workerScope = workersprovider.provider.openscope(owner.deadline, observer)
         owner.workerScope._channelOwner = owner.channelOwner
         owner.workerScope._inspectTimes = owner.inspectTimes
         owner.workerScope._observationms = owner.observationms
@@ -1629,11 +1625,14 @@ local function dispatchWorker(scope: any, dedicated: boolean, fn: any, ...: any)
     if select("#", ...) <= 1 and type((...)) ~= "table" then
         return startWorker(scope, dedicated, fn, ...)
     end
-    if workerModule ~= nil and workerModule.ownsarguments ~= nil and workerModule.ownsarguments(...) then
+    if workersprovider.provider ~= nil
+        and workersprovider.provider.ownsarguments ~= nil
+        and workersprovider.provider.ownsarguments(...)
+    then
         local ok, task = pcall(startWorker, scope, dedicated, fn, ...)
         if not ok then
-            if workerModule.cleanuparguments ~= nil then
-                workerModule.cleanuparguments(...)
+            if workersprovider.provider.cleanuparguments ~= nil then
+                workersprovider.provider.cleanuparguments(...)
             end
             error(task, 0)
         end
@@ -1657,7 +1656,7 @@ local function channelImpl(scope: any, messages: integer, bytes: integer): (any,
         error("nupp: the task scope is closed", 2)
     end
     settleAgainstScope(owner)
-    if workerModule == nil or workerModule.channel == nil then
+    if workersprovider.provider == nil or workersprovider.provider.channel == nil then
         error("nupp: no channel provider is available", 2)
     end
     if owner.channelOwner == nil then
@@ -1667,7 +1666,7 @@ local function channelImpl(scope: any, messages: integer, bytes: integer): (any,
         end
     end
 
-    return workerModule.channel(owner.channelOwner, messages, bytes)
+    return workersprovider.provider.channel(owner.channelOwner, messages, bytes)
 end
 
 local function cancelImpl(owner: ScopeState, reason: string?): nil
@@ -1967,9 +1966,9 @@ local function newState(deadline: number?, limit: integer?, inspect: boolean?, o
     -- A private handler so a child's park returns to this driver rather than
     -- blocking it. Scheduling only: `canpark` delegates outward, so a host barrier
     -- stays visible however deeply scopes nest inside it.
-    const outerCanPark = suspensionHost.delegatedcanpark()
-    owner.handler = suspensionHost.Handler(
-        park = function(_: suspensionHost.Handler, waiting: suspensionHost.Waiting, cancel: function(): nil): nil
+    const outerCanPark = host.delegatedcanpark()
+    owner.handler = host.Handler(
+        park = function(_: host.Handler, waiting: host.Waiting, cancel: function(): nil): nil
             const current = coroutine.running()
             const candidate = taskState.child as Child?
             if candidate == nil or candidate.thread ~= current or taskState.scope ~= owner then
@@ -2000,10 +1999,10 @@ local function newState(deadline: number?, limit: integer?, inspect: boolean?, o
                 end
             end
         end,
-        canpark = function(_: suspensionHost.Handler): boolean
+        canpark = function(_: host.Handler): boolean
             return outerCanPark()
         end,
-        shutdown = function(_: suspensionHost.Handler): nil
+        shutdown = function(_: host.Handler): nil
             drainInherited(owner)
         end
     )
@@ -2031,8 +2030,11 @@ local function settle(owner: ScopeState): nil
             ownFailure(owner, problem)
         end
     end
-    if owner.channelOwner ~= nil and workerModule ~= nil and workerModule.closechannels ~= nil then
-        local ok, problem = pcall(workerModule.closechannels, owner.channelOwner)
+    if owner.channelOwner ~= nil
+        and workersprovider.provider ~= nil
+        and workersprovider.provider.closechannels ~= nil
+    then
+        local ok, problem = pcall(workersprovider.provider.closechannels, owner.channelOwner)
         owner.channelOwner = nil
         if not ok and not owner.failed then
             ownFailure(owner, problem)
@@ -2189,7 +2191,7 @@ local function openState(limit: integer?, timeoutMs: number?, inspect: boolean?,
     -- The block's own waits drive the children. Installed transparently: a driver in
     -- front of the host, not a host, so where nothing hosts the frame the turn stays
     -- unbounded as it is for any unhosted frame.
-    local handling = suspensionHost.installdriver(frameHandler(owner))
+    local handling = host.installdriver(frameHandler(owner))
     owner.frame = @unsafe own.release(handling)
 
     return owner
@@ -2361,7 +2363,7 @@ local function familyScope(): ScopeState
     owner.soft = true
     registerOpen(owner)
     -- The call's own frame drives the branches, exactly as a block's does.
-    local handling = suspensionHost.installdriver(frameHandler(owner))
+    local handling = host.installdriver(frameHandler(owner))
     owner.frame = @unsafe own.release(handling)
 
     return owner
@@ -2570,7 +2572,8 @@ local function lifecycle(scope: any): {[string]: integer}
         child = child.after as Child?
     end
     const workerScope = owner.workerScope
-    const registered = workerModule ~= nil and rawget(workerModule as any, "__registered") or nil
+    const registered = workersprovider.provider ~= nil and rawget(workersprovider.provider as any, "__registered")
+        or nil
     const pending = workerScope ~= nil and registered ~= nil and (registered as function(any): integer)(workerScope)
         or 0
 
