@@ -49,7 +49,7 @@ function M.overlappingDestinationsAreRefused(): nil
     for _, diagnostic in ipairs(diagnostics) do
         lines[diagnostic.range.start.line] = true
     end
-    for _, line in ipairs({9, 10, 13, 16}) do
+    for _, line in ipairs({8, 9, 12, 15}) do
         assert.truthy(lines[line], "no NUPP2607 on line " .. line)
     end
 end

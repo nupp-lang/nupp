@@ -142,7 +142,7 @@ export function aKindIsItsFileAndALine(): nil
     const written = assert(after[queries.DISPATCH_PATH])
     assert(assert(after[queries.NUMBERS_PATH]):find("export const WIDTH: integer = 2", 1, true) ~= nil)
     for _, part in ipairs({"compute(e, key)", "encode(value)", "decode(text)"}) do
-        assert(written:find("widthKind." .. part, 1, true) ~= nil, written)
+        assert(written:find("width." .. part, 1, true) ~= nil, written)
     end
 end
 

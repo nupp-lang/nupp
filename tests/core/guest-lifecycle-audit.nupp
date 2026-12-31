@@ -122,14 +122,14 @@ export function failedPrefix(ctx: voidptr, later: voidptr, expectedOwner: uint64
     local descriptor = intrinsics.loadPointer(ctx, context.CATALOG)
     local owner = intrinsics.load64(ctx, context.ERROR_OWNER)
     local pc = intrinsics.load64(ctx, context.ERROR_PC)
-    if owner >= intrinsics.load64(descriptor, intrinsics.fieldOffset<catalog.Catalog>("count")) then
+    if owner >= intrinsics.load64(descriptor, intrinsics.fieldOffset<guestcatalog.Catalog>("count")) then
         return 3ULL
     end
     local fn = intrinsics.offset(
-        intrinsics.loadPointer(descriptor, intrinsics.fieldOffset<catalog.Catalog>("records")),
-        intrinsics.index(owner * intrinsics.sizeOf<catalog.Function>())
+        intrinsics.loadPointer(descriptor, intrinsics.fieldOffset<guestcatalog.Catalog>("records")),
+        intrinsics.index(owner * intrinsics.sizeOf<guestcatalog.Function>())
     )
-    if pc >= intrinsics.load64(fn, intrinsics.fieldOffset<catalog.Function>("instructionCount")) then
+    if pc >= intrinsics.load64(fn, intrinsics.fieldOffset<guestcatalog.Function>("instructionCount")) then
         return 4ULL
     end
     if owner ~= expectedOwner or pc ~= expectedPC then
@@ -159,13 +159,13 @@ export function stale(
     -- The primary entry closed its host services. These synthetic roots
     -- have no backing registrations to retain when an old token is refused.
     intrinsics.store64(ctx, context.SERVICE_SCOPE, 0ULL)
-    local id = intrinsics.load64(descriptor, intrinsics.fieldOffset<catalog.Catalog>("entry"))
+    local id = intrinsics.load64(descriptor, intrinsics.fieldOffset<guestcatalog.Catalog>("entry"))
     local info = intrinsics.offset(
-        intrinsics.loadPointer(descriptor, intrinsics.fieldOffset<catalog.Catalog>("infos")),
+        intrinsics.loadPointer(descriptor, intrinsics.fieldOffset<guestcatalog.Catalog>("infos")),
         intrinsics.index(id * intrinsics.sizeOf<frames.FunctionInfo>())
     )
     local plan = intrinsics.offset(
-        intrinsics.loadPointer(descriptor, intrinsics.fieldOffset<catalog.Catalog>("plans")),
+        intrinsics.loadPointer(descriptor, intrinsics.fieldOffset<guestcatalog.Catalog>("plans")),
         intrinsics.index(id * intrinsics.sizeOf<frames.WindowPlan>())
     )
     intrinsics.store64(state, intrinsics.fieldOffset<frames.State>("helperBase"), intrinsics.address(helper))
@@ -263,8 +263,8 @@ export function failedStart(
     helper: voidptr,
     helperBytes: uint64
 ): uint64
-    local storageBytes = intrinsics.load64(binding, intrinsics.fieldOffset<entry.Binding>("storageBytes"))
-    local bindingBytes = (intrinsics.sizeOf<entry.Binding>() + 15ULL) & 0xfffffffffffffff0ULL
+    local storageBytes = intrinsics.load64(binding, intrinsics.fieldOffset<guestentry.Binding>("storageBytes"))
+    local bindingBytes = (intrinsics.sizeOf<guestentry.Binding>() + 15ULL) & 0xfffffffffffffff0ULL
     local contextBytes = (intrinsics.word(context.SIZE) + 15ULL) & 0xfffffffffffffff0ULL
     local storageOffset = bindingBytes + contextBytes
     local poolOffset = (storageOffset + storageBytes + 15ULL) & 0xfffffffffffffff0ULL
@@ -278,18 +278,22 @@ export function failedStart(
         end
         at = at + 8ULL
     end
-    copy(workspace, binding, intrinsics.sizeOf<entry.Binding>())
+    copy(workspace, binding, intrinsics.sizeOf<guestentry.Binding>())
     local ctx = intrinsics.offset(workspace, intrinsics.index(bindingBytes))
     local storage = intrinsics.offset(workspace, intrinsics.index(storageOffset))
     local pool = intrinsics.offset(workspace, intrinsics.index(poolOffset))
-    intrinsics.store64(workspace, intrinsics.fieldOffset<entry.Binding>("context"), intrinsics.address(ctx))
-    intrinsics.store64(workspace, intrinsics.fieldOffset<entry.Binding>("contextBytes"), intrinsics.word(context.SIZE))
-    intrinsics.store64(workspace, intrinsics.fieldOffset<entry.Binding>("storage"), intrinsics.address(storage))
-    intrinsics.store64(workspace, intrinsics.fieldOffset<entry.Binding>("pool"), intrinsics.address(pool))
-    intrinsics.store64(workspace, intrinsics.fieldOffset<entry.Binding>("poolBytes"), 16ULL)
-    intrinsics.store64(workspace, intrinsics.fieldOffset<entry.Binding>("helper"), intrinsics.address(helper))
-    intrinsics.store64(workspace, intrinsics.fieldOffset<entry.Binding>("helperBytes"), helperBytes)
-    local world = intrinsics.loadPointer(binding, intrinsics.fieldOffset<entry.Binding>("world"))
+    intrinsics.store64(workspace, intrinsics.fieldOffset<guestentry.Binding>("context"), intrinsics.address(ctx))
+    intrinsics.store64(
+        workspace,
+        intrinsics.fieldOffset<guestentry.Binding>("contextBytes"),
+        intrinsics.word(context.SIZE)
+    )
+    intrinsics.store64(workspace, intrinsics.fieldOffset<guestentry.Binding>("storage"), intrinsics.address(storage))
+    intrinsics.store64(workspace, intrinsics.fieldOffset<guestentry.Binding>("pool"), intrinsics.address(pool))
+    intrinsics.store64(workspace, intrinsics.fieldOffset<guestentry.Binding>("poolBytes"), 16ULL)
+    intrinsics.store64(workspace, intrinsics.fieldOffset<guestentry.Binding>("helper"), intrinsics.address(helper))
+    intrinsics.store64(workspace, intrinsics.fieldOffset<guestentry.Binding>("helperBytes"), helperBytes)
+    local world = intrinsics.loadPointer(binding, intrinsics.fieldOffset<guestentry.Binding>("world"))
     local before = intrinsics.load64(world, intrinsics.fieldOffset<instances.World>("next"))
     if guestentry.start(workspace, 1ULL) ~= 0ULL
         or intrinsics.load64(world, intrinsics.fieldOffset<instances.World>("next")) ~= before
@@ -299,9 +303,9 @@ export function failedStart(
     if guestentry.start(workspace, 0ULL) ~= 0ULL then
         return 22ULL
     end
-    local registry = intrinsics.offset(storage, intrinsics.fieldOffset<entry.Storage>("registry"))
+    local registry = intrinsics.offset(storage, intrinsics.fieldOffset<guestentry.Storage>("registry"))
     local capacity = intrinsics.load64(registry, intrinsics.fieldOffset<instances.Registry>("capacity"))
-    local state = intrinsics.offset(storage, intrinsics.fieldOffset<entry.Storage>("state"))
+    local state = intrinsics.offset(storage, intrinsics.fieldOffset<guestentry.Storage>("state"))
     if capacity == 0ULL
         or intrinsics.load64(world, intrinsics.fieldOffset<instances.World>("next")) ~= before + capacity
         or intrinsics.load64(registry, intrinsics.fieldOffset<instances.Registry>("first")) ~= before

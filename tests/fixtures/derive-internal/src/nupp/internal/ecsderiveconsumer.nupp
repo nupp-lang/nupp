@@ -8,20 +8,20 @@ const __nuppDerived = "caller recipe"
 const __nuppDerivedEntry = "caller entry"
 const __nuppT1 = "caller temporary"
 
-@derive(provider.Component)
+@derive(ecsderiveprovider.Component)
 @ecsname(name = "declared")
 local struct Position
     x: float64 = 7
 end
 
-@derive(provider.Component)
+@derive(ecsderiveprovider.Component)
 local record Label
     text: string = "label"
 end
 
 local names: {Type<ecsderiveprovider.Value>} = {Position, Label}
-local native: provider.Column(Position) = nil as any
-local managed: provider.Column(Label) = {}
+local native: ecsderiveprovider.Column(Position) = nil as any
+local managed: ecsderiveprovider.Column(Label) = {}
 
 local function nativeType(value: Position[?]?): nil
     assert(value == nil)

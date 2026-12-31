@@ -3,7 +3,7 @@
 -- export sits inside the annotation, as the compiler CLI's commands do.
 import nupp.core.catalogderiveprovider
 
-@derive(provider.deriveGreeting)
+@derive(catalogderiveprovider.deriveGreeting)
 export record Friend
     name: string
     mood: string = "calm"

@@ -101,9 +101,11 @@ local function unansweredhost(name: string): boolean
         return graph.coremodule(module) ~= module or graph.corecallmodule(module)
     end
 
-    local host = name:match("^(.*)%.[^.]+$")
+    local host = assert(name:match("^(.*)%.[^.]+$")) as string
+    -- `nupp.vm` holds the hosts and is one too, so its name says nothing of theirs.
+    local member = #host > #VM_HOST_PREFIX
 
-    return not answered(name) and not (host ~= nil and answered(host))
+    return not answered(name) and not (member and answered(host))
 end
 
 -- The modules the compiler CLI's image carries beside what its entry requires,

@@ -13,6 +13,7 @@
 -- is unknown, down to which of its values need closing.
 local loader: any = require
 local lexer: any = loader("nupp.compiler.syntax.lexer")
+local namedmodules: any = loader("nupp.compiler.syntax.namedmodules")
 local fs: any = loader("nupp.compiler.fs")
 local builtins: any = loader("nupp.compiler.project.builtins")
 local libraries: any = loader("nupp.compiler.project.libraries")
@@ -287,23 +288,13 @@ local function uncarried(implementations: {[string]: string}, root: string): {[s
     for _, file in ipairs(files) do
         local path = root .. "/src" .. file
         if fs.exists(path) then
-            local tokens = lexer.lex(read(path), path)
-            for index, token in ipairs(tokens) do
-                local previous, following = tokens[index - 1], tokens[index + 1]
-                if token.kind == "name"
-                    and token.text == "require"
-                    and following ~= nil
-                    and not (previous and previous.text == ".")
+            for _, name in ipairs(namedmodules.inText(read(path))) do
+                local source = root .. "/src/" .. name:gsub("%.", "/")
+                if implementations[name] == nil
+                    and found[name] == nil
+                    and (fs.exists(source .. ".nupp") or fs.exists(source .. "/init.nupp"))
                 then
-                    local name = literal(following.text == "(" and tokens[index + 2] or following)
-                    local source = name and root .. "/src/" .. name:gsub("%.", "/")
-                    if name
-                        and implementations[name] == nil
-                        and found[name] == nil
-                        and (fs.exists(source .. ".nupp") or fs.exists(source .. "/init.nupp"))
-                    then
-                        found[name] = file
-                    end
+                    found[name] = file
                 end
             end
         end

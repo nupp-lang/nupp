@@ -2366,7 +2366,9 @@ local function declareMember(st: any, stat: any): nil
     if outsidedefaults.isMember(stat) then
         local record = st.records[st.byDefinition[stat.ownerDeclaration.name.definition]]
         if record ~= nil and stat.kind == "inlineMethod" and not stat.inlineStatic then
-            fn.var = temp(st, nil)
+            -- Under its name, as one in the block is, so a call finds the function.
+            fn.var = declare(st, stat.name)
+            st.bodies[stat.name.definition] = stat.body
             record.methods[stat.name.text] = fn.var
         end
         return

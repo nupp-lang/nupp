@@ -1,6 +1,5 @@
-import seededbuiltin.reader
-
 local seeded = require("seededbuiltin")
+local reader = require("seededbuiltin.reader")
 
 export function read(): integer
     return seededbuiltin.reader.offset() + seeded.version() + reader.offset()

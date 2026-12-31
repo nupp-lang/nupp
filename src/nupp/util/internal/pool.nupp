@@ -67,10 +67,11 @@ export record Pool<T>
     @private leases: table
 
     constructor(self, witness: Type<T>, size: integer?)
-        local initial = size ?? 32
-        if not iscount(initial) then
+        -- Asked of what was passed, which an untyped caller can make any number.
+        if size ~= nil and not iscount(size) then
             error("nupp: pool size must be a nonnegative integer", 2)
         end
+        local initial = size ?? 32
         local backend: any = nil
         local layout = type(witness) == "table" and rawget(witness as any, "\0nupp:structLayout") or nil
         if layout ~= nil or isstruct(witness) then

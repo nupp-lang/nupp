@@ -1,12 +1,12 @@
 import tests.fixtures.ecsderiveprovider
 import tests.fixtures.ecsderivetable
 
-@derive(provider.Component)
+@derive(ecsderiveprovider.Component)
 local struct Position
     x: float64 = 7
 end
 
-@derive(provider.Component)
+@derive(ecsderiveprovider.Component)
 local record Label
     text: string = "label"
 end

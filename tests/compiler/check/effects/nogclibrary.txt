@@ -5,12 +5,14 @@ compiler.edit.ir evaluate
 compiler.edit.limits budget
 compiler.edit.limits workers
 compiler.edit.task compute
+debug.bench FrameSession:more
 debug.log callback
 debug.log level
 debug.log levelname
 debug.log modulelevel
 debug.log timestampformat
 debug.log writersink
+events MessageBus:count
 os.host Pump:parked
 region Region:close
 serde.xml Reader:depth

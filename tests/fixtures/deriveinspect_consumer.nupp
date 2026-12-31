@@ -7,7 +7,7 @@ const self = "caller receiver"
 --- Credentials used to authenticate.
 ---
 --- Kept as a typed record.
-@derive(inspect.derive, types.debug)
+@derive(deriveinspect.derive, types.debug)
 local record Credentials
     --- The public account name.
     username: string
@@ -28,12 +28,12 @@ assert(
     credentials:documentation() == "Credentials used to authenticate.\n\nKept as a typed record.\n-- fields --\nThe public account name.\nA secret value."
 )
 
-@derive(inspect.derive)
+@derive(deriveinspect.derive)
 local record Child
     name: string
 end
 
-@derive(inspect.derive)
+@derive(deriveinspect.derive)
 local record Parent
     child: Child
 end
@@ -46,12 +46,12 @@ assert(parent:documentation() == "<none>\n-- fields --\n<none>")
 -- Both providers have to observe the other's declaration-time claim before
 -- either provider body has completed. The fields are intentionally not
 -- instantiated: only the mutually recursive planning boundary is under test.
-@derive(inspect.derive)
+@derive(deriveinspect.derive)
 local record Left
     right: Right
 end
 
-@derive(inspect.derive)
+@derive(deriveinspect.derive)
 local record Right
     left: Left
 end
@@ -60,7 +60,7 @@ local leftInspect: deriveinspect.Inspect = nil as any as Left
 local rightInspect: deriveinspect.Inspect = nil as any as Right
 assert(leftInspect ~= nil or rightInspect == nil)
 
-@derive(inspect.derive)
+@derive(deriveinspect.derive)
 local record WrittenClaim is deriveinspect.Inspect
     value: string
 end

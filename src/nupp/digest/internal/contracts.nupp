@@ -1,5 +1,4 @@
 @!internal
-import nupp.io.internal.scalars
 import bytes.span.{ByteWriteSpan}
 
 export interface Stream is io.Writer
@@ -10,7 +9,7 @@ end
 @default
 @override
 function Stream.scalar(takes self): affine(io.ScalarWriter)
-    return scalars.writer(self)
+    return require("nupp.io.internal.scalars").writer(self)
 end
 
 --- A running checksum. As a writer it accepts every byte it is given, so `write`

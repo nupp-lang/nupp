@@ -63,12 +63,15 @@ local function gather(module: string, parsed: any, found: {string}): integer
     end
     local named: integer = 0
 
-    local function visit(node: any, owner: string?): nil
+    local function visit(node: any, within: string?): nil
         if node == nil or cst.isToken(node) then
             return
         end
         local summary = facts[node]
         if summary ~= nil then
+            -- A method stands after its type, and is named with it all the same.
+            local outside = node.ownerDeclaration
+            local owner = outside and outside.exported and nameOf(outside) or within
             if node.name and (node.exported or owner ~= nil) then
                 named += 1
                 local fact = summary.heap
@@ -79,7 +82,7 @@ local function gather(module: string, parsed: any, found: {string}): integer
             end
             return
         end
-        local inner = owner
+        local inner = within
         if node.exported and node.name then
             inner = nameOf(node)
         end

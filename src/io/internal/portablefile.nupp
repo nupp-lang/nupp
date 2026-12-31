@@ -2,7 +2,6 @@
 import io.internal.files.messages
 import nupp.internal.metatable
 import io.internal.fileformat
-import io.internal.fileviews
 import io.internal.files.contracts.{Provider}
 import nupp.io.internal.bytes.{Reader, Writer}
 
@@ -191,10 +190,10 @@ local function wrap(backend: any, mode: string): any
         return true
     end
     data.reader = function(exclusive self: any): affine(Reader) borrows (self)
-        return fileviews.reader(self)
+        return require("io.internal.fileviews").reader(self)
     end
     data.writer = function(exclusive self: any): affine(Writer) borrows (self)
-        return fileviews.writer(self)
+        return require("io.internal.fileviews").writer(self)
     end
     local makeProxy: any = (_G as any).newproxy
     if makeProxy == nil then

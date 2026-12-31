@@ -1,16 +1,16 @@
 import tests.fixtures.derivewitness
 
-@inspectWitness(witness.CompletionProvider)
-@derive(witness.derive)
+@inspectWitness(derivewitness.CompletionProvider)
+@derive(derivewitness.derive)
 local record Command
 end
 
 local command = Command()
 assert(command:witness() == derivewitness.CompletionProvider)
 
-@derive(witness.derive)
+@derive(derivewitness.derive)
 local record FieldCommand
-    @inspectWitness(witness.CompletionProvider)
+    @inspectWitness(derivewitness.CompletionProvider)
     pattern: string
 end
 

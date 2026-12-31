@@ -116,8 +116,8 @@ local function assertChain(directory: any, report: any, headline: any): any
     assert(diagnostic.docs == "docs/learn/projects/builtins.md#stripping-a-builtin", tostring(diagnostic.docs))
     local message = diagnostic.message
     assert(message:find(headline, 1, true), message)
-    assert(message:find("src/main.nupp:1          local checksum = require(\"app.checksum\")", 1, true), message)
-    assert(message:find("src/app/checksum.nupp:1  local crcfixture = require(\"crcfixture\")", 1, true), message)
+    assert(message:find("src/main.nupp:1          import app.checksum", 1, true), message)
+    assert(message:find("src/app/checksum.nupp:1  import crcfixture", 1, true), message)
     assert(diagnostic.file:match("src/app/checksum%.nupp$"), diagnostic.file)
     assert(diagnostic.range.start.line == 1, json.encode(diagnostic.range))
     local related = diagnostic.related
