@@ -1431,6 +1431,26 @@ roots compile after capture migration, seven without code. The 31
 distinct functions use 5,176 ARM64 bytes and 5,038 x64 bytes. Neither
 top-level root compiles yet.
 
+### Calling a two-result helper
+
+A caller can bind both results of a synchronous unary helper in one
+statement, as the literal decoder does with `utf8encode.pack`. Resolve
+the argument and callee before introducing either local. Lower to
+PAIR_CALL and UNPACK in the same block. The verifier rejects an
+intervening operation, a mismatched signature or a second read.
+
+The callee returns its first value in the result register. Check the
+frame status before loading the second from the saved slot. An unused
+second result costs no load. Even if both values are dead the call can
+still fail. When the failure crosses a frame, increment the high half
+of the site word. The low half retains the offset in the failing body.
+The current representation allows one distinct failing helper per
+caller. The diagnostic follows that chain in the current revision.
+
+Signed ARM64 and Rosetta x64 probes exercise two calls with the first
+length still live, both results discarded and a failure two calls deep.
+The last case returns the same assertion offset as a direct call.
+
 ## Evidence from the loop
 
 ### What the original listings establish

@@ -30,6 +30,7 @@ export type Region = {
     finish: integer
 }
 export type Action = {
+    unpack: tokens.Token?,
     second: tokens.Token?,
     constructor: tokens.Token?,
     span: boolean?,
@@ -357,6 +358,22 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
     if binding then
         if not key.text:match("^[%a_][%w_]*$") then
             reject(c.source, key.at, "expected a local name")
+        end
+        if take(c, ",") then
+            local second = name(c)
+            if second.text == key.text then
+                reject(c.source, second.at, "expected two distinct local names")
+            end
+            expect(c, "=")
+            local callee = name(c)
+            if take(c, ".") then
+                callee = {text = callee.text .. "." .. name(c).text, at = callee.at}
+            end
+            expect(c, "(")
+            local argument = expression(c)
+            expect(c, ")")
+
+            return {kind = "bind", key = key, unpack = second, callee = callee, fields = {}, args = {argument}}
         end
         local annotated = take(c, ":")
         scalar = annotated and take(c, "i64")

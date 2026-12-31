@@ -3,6 +3,7 @@
 import bench.arrayprobes
 import bench.realmodules
 import compiler.edit.binary
+import compiler.edit.control
 import compiler.edit.link
 import compiler.edit.literals
 import compiler.edit.macho
@@ -507,10 +508,11 @@ local function scalarUtf8(target: native.Target): nil
     local name = root .. ".pack"
     local path = ".nupp/source_" .. target .. "_scalar_utf8"
     local sources = realmodules.capture(root)
-    local work = workspace.open(root, target, 1)
+    sources.app = realmodules.PAIR_CLIENT
+    local work = workspace.open("app", target, 1)
     local revision = assert(workspace.refresh(work, sources))
     local entry = revision.entries[1]
-    assert(#revision.entries == 1 and entry.name == name and entry.arity == 1 and entry.pairResult)
+    assert(#revision.entries == 6 and entry.name == name and entry.arity == 1 and entry.pairResult)
     local program = assert(sources[root])
     local start = assert(program:find("export function pack", 1, true))
     local probes: {macho.Probe} = {}
@@ -546,6 +548,56 @@ local function scalarUtf8(target: native.Target): nil
     check(0xdfff, 0, 0, "code > 57343")
     check(0x110000, 0, 0, "code <= 1114111")
     run("_failures")
+
+    local negative = assert(program:find("assert(code >= 0)", start, true)) - start + 1
+    local surrogate = assert(program:find("assert(code > 57343)", start, true)) - start + 1
+    assert(
+        session.failure(
+            revision,
+            "app.sum",
+            control.BORROW_SITE + negative
+        ) == session.failure(revision, name, negative)
+    )
+    assert(
+        session.failure(
+            revision,
+            "app.twice",
+            control.BORROW_SITE + surrogate
+        ) == session.failure(revision, name, surrogate)
+    )
+    probes = {
+        {name = "app.sum", x = 0xe9, y = 0, mode = "finish", report = true},
+        {name = "app.twice", x = 0xe9, y = 0x41, mode = "finish", report = true},
+        {name = "app.sum", x = -1, y = 0, mode = "finish", report = true},
+        {name = "app.twice", x = 0x41, y = 0xd800, mode = "finish", report = true}
+    }
+    reference = record(
+        0xa9c5,
+        0
+    ) .. record(
+        0xaa07,
+        0
+    ) .. record(
+        0,
+        control.BORROW_SITE + negative,
+        task.ASSERTION
+    ) .. record(0, control.BORROW_SITE + surrogate, task.ASSERTION)
+    run("_unpack")
+    probes = {
+        {name = "app.discard", x = 0, y = 0, mode = "finish", report = true},
+        {name = "app.discard", x = -1, y = 0, mode = "finish", report = true},
+        {name = "app.width", x = 0x1f30d, y = 0, mode = "finish", report = true},
+        {name = "app.width", x = -1, y = 0, mode = "finish", report = true}
+    }
+    reference = record(
+        42,
+        0
+    ) .. record(
+        0,
+        control.BORROW_SITE + negative,
+        task.ASSERTION
+    ) .. record(4, 0) .. record(0, 2 * control.BORROW_SITE + negative, task.ASSERTION)
+    run("_nested")
 
     local wrong: macho.Probe = {name = name, x = 0, y = 0, mode = "finish"}
     local accepted, reason = pcall(link.update, path .. "_invalid", revision, {wrong}, nil)

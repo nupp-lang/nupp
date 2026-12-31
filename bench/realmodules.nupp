@@ -437,3 +437,36 @@ export function capture(root: string): modules.Sources
 
     return files
 end
+
+-- Both the portable evaluator and the signed probes use this caller.
+export const PAIR_CLIENT: string = [[import compiler.edit.utf8encode
+const encode = utf8encode.pack
+
+export function sum(code: i64): i64
+    local packed, size = utf8encode.pack(code)
+    return packed + size
+end
+
+export function twice(code: i64, other: i64): i64
+    local first, size = utf8encode.pack(code)
+    local saved = size
+    local second, length = encode(other)
+    local combined = first + second
+    combined += saved
+    return combined + length
+end
+
+export function discard(code: i64): i64
+    local packed, length = encode(code)
+    return 42
+end
+
+local function relay(code: i64): (i64, i64)
+    local packed, size = encode(code)
+    return size, packed
+end
+
+export function width(code: i64): i64
+    local size, ignored = relay(code)
+    return size
+end]]

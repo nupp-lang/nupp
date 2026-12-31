@@ -221,7 +221,7 @@ local function bind(
             if d.structured and #d.parameters + (d.byteSpan and 1 or 0) > 2 then
                 tokens.reject(d.source, t.at, "a wide scalar graph cannot forward a frame to a span helper")
             end
-            if not action or action.kind ~= "bind" then
+            if not action or action.kind ~= "bind" or action.unpack then
                 tokens.reject(d.source, t.at, "expected a borrowed span call in a local binding")
             end
             local argument = action.args[1].left
@@ -318,6 +318,13 @@ local function bind(
                         and action.args[1].op == ""
                         and array(action.args[1].left.text)
                     locals[action.key.text] = (kind == "list" or alias) and "array" or "value"
+                end
+                local extra = action.unpack
+                if extra then
+                    if parameters[extra.text] or locals[extra.text] then
+                        tokens.reject(d.source, extra.at, "duplicate local " .. extra.text)
+                    end
+                    added[#added + 1], locals[extra.text] = extra.text, "value"
                 end
                 i += 1
             end

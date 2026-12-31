@@ -185,7 +185,8 @@ the timing loops. It also checks both return values from the
 [Unicode scanner](../../src/compiler/edit/literals.nupp), including
 the first bad byte in malformed escapes.
 Use `SCALAR_UTF8=1` instead to check the encoder's packed bytes,
-lengths and assertion sites for invalid scalars.
+lengths and assertion sites for invalid scalars. The same run checks
+imported calls, discarded results and nested failure locations.
 
 The [bootstrap census](bootstrap.nupp) tries every replacement module
 as a root, first verbatim and then after capture-time migration. The

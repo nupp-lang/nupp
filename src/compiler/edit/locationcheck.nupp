@@ -167,7 +167,14 @@ export function check(f: machine.Function, p: allocation.Plan): nil
             elseif ins.kind == ir.RETURN then
                 assert((g.pairResult == true) == (j > 1 and block[j - 1].kind == flow.SECOND))
             end
-            if ins.kind == ir.CALL or ins.kind == ir.RETURN then
+            if ins.kind == flow.PAIR_CALL then
+                assert(not g.waits and ins.x >= 0 and g.body.types[ins.x + 1] == ir.I64)
+                assert(ins.y == -1 and ins.result >= 0 and g.body.types[ins.result + 1] == ir.I64)
+            elseif ins.kind == flow.UNPACK then
+                assert(j > 1 and block[j - 1].kind == flow.PAIR_CALL)
+                assert(ins.x == -1 and ins.y == -1 and ins.result >= 0 and g.body.types[ins.result + 1] == ir.I64)
+            end
+            if machine.scalarCall(ins.kind) or ins.kind == ir.RETURN then
                 assert(s.left == A)
             end
             if ins.kind == flow.BORROW then

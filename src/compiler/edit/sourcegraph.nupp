@@ -253,12 +253,12 @@ export function lower(d: source.Declaration): control.Graph
         return flip and no or yes, flip and yes or no
     end
 
-    local function call(s: Scope, callee: tokens.Token, argument: integer): integer
+    local function call(s: Scope, callee: tokens.Token, argument: integer, kind: integer?): integer
         if s.values[callee.text] ~= nil or s.arrays[callee.text] ~= nil then
             tokens.reject(d.source, callee.at, "cannot call a local value")
         end
 
-        return emit(ir.CALL, argument, 1, callee.text, callee.at)
+        return emit(kind or ir.CALL, argument, 1, callee.text, callee.at)
     end
 
     local function statement(s: Scope, a: source.Action, top: boolean): nil
@@ -310,7 +310,17 @@ export function lower(d: source.Declaration): control.Graph
         elseif kind == "bind" or kind == "alias" then
             local e, callee = a.args[1], a.callee
             local alias = e.op == "" and not callee and s.arrays[e.left.text] or nil
-            if a.span then
+            local extra = a.unpack
+            if extra then
+                if s.values[extra.text] ~= nil or s.arrays[extra.text] ~= nil then
+                    tokens.reject(d.source, extra.at, "duplicate local " .. extra.text)
+                end
+                local argument = evaluate(s, e)
+                local first = call(s, assert(callee), argument, flow.PAIR_CALL)
+                local second = emit(flow.UNPACK, -1, -1, "", extra.at, ir.I64)
+                s.order[#s.order + 1], s.values[key] = key, first
+                s.order[#s.order + 1], s.values[extra.text] = extra.text, second
+            elseif a.span then
                 local target = assert(callee)
                 if e.op ~= "" or e.left.bracket or s.values[target.text] or s.arrays[target.text] then
                     tokens.reject(d.source, target.at, "expected a borrowed array argument")
