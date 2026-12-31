@@ -201,18 +201,6 @@ local ENTRIES: {any} = {
         docs = "docs/reference/diagnostics.md#failures-outside-source",
     },
     {
-        code = "NUPP0005",
-        summary = "A type dependency's declaration file was not imported",
-        rule = "A `kind = \"types\"` dependency is somebody else's source, pinned "
-        .. "at a revision this project chose but did not write. A file in that tree "
-        .. "the importer cannot read, parse, or check is skipped and named here; the "
-        .. "declarations beside it are still imported, so one unreadable corner of an "
-        .. "API does not cost the project the rest of it. Pin a revision this "
-        .. "compiler can read, or report the construct that stopped it.",
-        related = {"NUPP1006"},
-        docs = "docs/learn/projects/build.md#type-dependencies",
-    },
-    {
         code = "NUPP0006",
         summary = "A build reaches a builtin it is built without",
         rule = "`nupp build --without NAME` and a target's `without = {...}` strip a "

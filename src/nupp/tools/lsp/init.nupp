@@ -196,7 +196,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
         send({jsonrpc = "2.0", method = method, params = params})
     end
 
-    -- Whether a root's type dependencies have been resolved in this session, so a
+    -- Whether a root's compile dependencies have been resolved in this session, so a
     -- graph rebuilt after an edit does not go back to the network, and a fetch that
     -- failed is reported once rather than retried on every keystroke.
     local resolvedDeps: {[string]: boolean} = {}
@@ -205,18 +205,13 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
     -- Projects and roots
     ---------------------------------------------------------------------
 
-    --- Resolves the pinned type-only dependencies of a project.
+    --- Resolves the dependencies a project's target names as visible while
+    --- compiling.
     ---
-    --- A `kind = "types"` dependency names an exact commit, so resolving one is
-    --- fetching a tree the project already chose rather than deciding anything: the
-    --- answer is the same whether a build asks for it or an editor does. An editor
-    --- that would not ask is an editor that types the project differently from the
-    --- build, which is the one thing a language server must not do.
-    ---
-    --- The cost is paid once per project. A checkout already at the pinned revision
-    --- is confirmed locally and nothing is fetched, so this is a directory read on
-    --- every open after the first.
-    local function resolveTypeDependencies(root: string): nil
+    --- An editor that would not ask is an editor that types the project differently
+    --- from the build, which is the one thing a language server must not do. The cost
+    --- is paid once per project.
+    local function resolveCompileDependencies(root: string): nil
         if resolvedDeps[root] then
             return
         end
@@ -230,34 +225,9 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             return
         end
         local selectedTarget = (require("nupp.tools.build.tasks") as any).targetConfig(config)
-        local selected = {}
-        if selectedTarget and selectedTarget.compileDependencies ~= nil then
-            for _, name in ipairs(selectedTarget.compileDependencies) do
-                selected[name] = true
-            end
-        else
-            for name, dep in pairs(config.dependencies or {}) do
-                if type(dep) == "table" and (dep as any).kind == "types" then
-                    selected[name] = true
-                end
-            end
-        end
-        local pending = {}
-        for name, dep in pairs(config.dependencies or {}) do
-            if selected[name] and type(dep) == "table" and (dep as any).kind == "types" then
-                if not fs.exists(fs.join(root, ".nupp/deps/" .. name .. "/.git/HEAD")) then
-                    pending[#pending + 1] = name
-                end
-            end
-        end
-        table.sort(pending)
-        if #pending > 0 then
-            -- Sent before the fetch rather than after it, because the fetch is the
-            -- part that takes the time: this is what says the server is working.
-            notify("window/logMessage", {
-                type = 3,
-                message = "nupp: fetching type dependencies for " .. root .. ": " .. table.concat(pending, ", "),
-            })
+        local names = selectedTarget and selectedTarget.compileDependencies or {}
+        if #names == 0 then
+            return
         end
         local outDir = config.build and config.build.outDir or "build"
         local compileConfig = {}
@@ -265,10 +235,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             compileConfig[key] = value
         end
         compileConfig.generators = {}
-        compileConfig._target = {
-            dependencies = {},
-            compileDependencies = selectedTarget and selectedTarget.compileDependencies or nil,
-        }
+        compileConfig._target = {dependencies = {}, compileDependencies = names,}
         local ok, built, err = pcall(
             (require("nupp.tools.build.deps") as any).build,
             root,
@@ -281,8 +248,6 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             notify("window/logMessage", {type = 1, message = "nupp: " .. tostring(built)})
         elseif not built then
             notify("window/logMessage", {type = 1, message = "nupp: " .. tostring(err)})
-        elseif #pending > 0 then
-            notify("window/logMessage", {type = 3, message = "nupp: type dependencies ready for " .. root,})
         end
     end
 
@@ -323,7 +288,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
     -- named in.
     local function graphFor(entry)
         if not entry.inc then
-            resolveTypeDependencies(entry.root)
+            resolveCompileDependencies(entry.root)
             local others = {}
             for _, other in ipairs(s.roots) do
                 if identityRoot(other) ~= identityRoot(entry) then
@@ -339,20 +304,6 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
                 headerParses = false
             })
             inc.env.host = host
-            -- A declaration file a type dependency carries that the importer could not
-            -- take. The build reports these as warnings against the file; an editor
-            -- says it in the log, because a project's Problems list is about the source
-            -- the project owns and these files are not that. Silence would be the wrong
-            -- answer either way: an API this compiler did not import is an API whose
-            -- absence is otherwise indistinguishable from a typo.
-            for _, problem in ipairs(inc.env.ambientTypeProblems or {}) do
-                notify("window/logMessage", {
-                    type = 2,
-                    message = "nupp: type dependency declaration not imported: " .. problem.path .. ":" .. tostring(
-                        (lineAndColumn(fs.readFile(problem.path) or "", problem.offset))
-                    ) .. ": " .. problem.message,
-                })
-            end
             -- What the editor is showing is what every folder reads. A buffer open in
             -- one folder can be the module another folder requires, and a graph that
             -- read that file off disk would be answering from text nobody has.

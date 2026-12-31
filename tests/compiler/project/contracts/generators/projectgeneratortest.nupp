@@ -11,40 +11,6 @@ local remove: any = fixture.remove
 
 local M = {}
 
-function M.compileDependenciesOptInWithoutChangingOldTypeManifests(): nil
-    local legacyDir = tempProject({
-        [
-            "nupp.lua"
-        ] = [[
-return {dependencies = {types = {kind = "types", format = "luacats",
- source = {git = "https://example.invalid/types", rev = string.rep("a", 40)}}},
- build = {entries = {"main"}}}
-]],
-        ["main.nupp"] = "return true\n",
-    })
-    local legacy = assert(project.loadManifest(legacyDir))
-    testAssert.eq(legacy.build.compileDependencies, nil, "omission preserves ambient type dependency compatibility")
-    remove(legacyDir)
-
-    local explicitDir = tempProject({
-        [
-            "nupp.lua"
-        ] = [[
-return {dependencies = {types = {kind = "types", format = "luacats",
- source = {git = "https://example.invalid/types", rev = string.rep("a", 40)}}},
- build = {entries = {"main"}, compileDependencies = {}}}
-]],
-        ["main.nupp"] = "return true\n",
-    })
-    local explicit = assert(project.loadManifest(explicitDir))
-    testAssert.eq(
-        #explicit.build.compileDependencies,
-        0,
-        "an explicit empty list opts out of ambient type dependencies"
-    )
-    remove(explicitDir)
-end
-
 function M.aFailingGeneratorReportsWhatItPrinted(): nil
     local rockspec = [[
 rockspec_format = "3.0"

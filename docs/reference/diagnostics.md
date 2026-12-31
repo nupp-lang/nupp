@@ -94,7 +94,6 @@ entry of its own can still be resolved this far.
 | `NUPP0002` | The project manifest could not be used. |
 | `NUPP0003` | A name the command was given names nothing here. |
 | `NUPP0004` | A tool the command depends on failed. |
-| `NUPP0005` | A type dependency's declaration file was not imported. |
 | `NUPP0006` | A build reaches a builtin it is built without. |
 | `NUPP0007` | A project dependency names no usable project. |
 | `NUPP0008` | Project dependencies form a cycle. |

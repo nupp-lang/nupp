@@ -367,47 +367,6 @@ return {dependencies = {native = {kind = "c", staticOutput = "native.a"}},
     remove(strayOutput)
 end
 
-function M.manifestValidatesTypeDependenciesSeparatelyFromTargets(): nil
-    local valid = tempProject({
-        [
-            "nupp.lua"
-        ] = [[
-return {
-   dependencies = {
-      host = {
-         kind = "types",
-         format = "luacats",
-         source = {
-            git = "https://example.invalid/host.git",
-            rev = "0123456789012345678901234567890123456789",
-         },
-         path = "library",
-      },
-   },
-   build = {entries = {"main"}},
-}
-]],
-        ["main.nupp"] = "local value = 1\n"
-    })
-    assert(project.loadManifest(valid), "a pinned LuaCATS dependency is valid")
-    remove(valid)
-
-    local invalid = tempProject({
-        [
-            "nupp.lua"
-        ] = [[
-return {
-   dependencies = {
-      host = {kind = "types", format = "teal", source = {git = "https://example.invalid/host.git", rev = "short"}},
-   },
-}
-]]
-    })
-    local _, err = project.loadManifest(invalid)
-    assert(err and err:find("format", 1, true), "the importer format is validated")
-    remove(invalid)
-end
-
 function M.manifestValidatesTheCompileTimeLayoutTarget(): nil
     local valid = tempProject({
         ["nupp.lua"] = [[
@@ -618,7 +577,7 @@ function M.retiredManifestKeysFailAsUnknownKeys(): nil
     )
     reject(
         "return {include = {\"src\"}, dependencies = {native = {kind = \"rust\"}}}\n",
-        "kind must be \"c\", \"luarocks\", \"types\", or \"project\""
+        "kind must be \"c\", \"luarocks\", or \"project\""
     )
     reject(
         "return {include = {\"src\"}, build = {targets = {site = {kind = \"docs\", sources = {\"src\"}, all = true}}}}\n",

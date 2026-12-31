@@ -340,9 +340,8 @@ dependencies = {
 }
 ```
 
-Each kind has its own keys: see [C dependencies](#c-dependencies),
-[rock dependencies](#rock-dependencies), and
-[type dependencies](#type-dependencies). Dependency acquisition and usage are
+Each kind has its own keys: see [C dependencies](#c-dependencies)
+and [rock dependencies](#rock-dependencies). Dependency acquisition and usage are
 separate: target dependencies ship with the target, `compileDependencies` are visible
 only while compiling, and a dependency selected by `generators.*.using` is a host
 tool. See [code generators](code-generators.md) for build-time generation.
@@ -698,37 +697,6 @@ script is as quiet as it has always been. `--progress=always` reports anyway,
 `-q` reports nothing, and `NUPP_PROGRESS` says the same thing with `always`,
 `never` or `auto` for the builds nothing passes a flag to. `nupp build --json` carries the same
 numbers in a `timing` object rather than writing a report.
-
-## Type dependencies
-
-`kind = "types"` supplies checker-only declarations. A type dependency is
-ambient for the whole project, rather than named by a build target: Nupp reads
-it while checking, but never executes it, adds it to `package.path`, or copies
-it to the output.
-
-```lua
-host_api = {
-   kind = "types",
-   format = "luacats",
-   source = {
-      git = "https://example.com/host-api.git",
-      rev = "<full commit id>",
-   },
-   path = "library",
-}
-```
-
-The first supported format is `luacats`. Its Lua files are parsed as annotated
-declarations, so a definition of a global becomes available to Nupp source
-without a local adapter. The Git revision is mandatory and must be
-a full commit id. Nupp caches the checkout under `.nupp/deps/<name>`, and
-`nupp check`, `nupp build` and the language server all resolve the pinned
-revision before checking, so an editor and a build agree about what the project
-declares.
-
-Future type providers use the same `kind = "types"` lifecycle and choose their
-reader through `format`, so a Teal importer does not need a separate dependency
-system.
 
 ## C dependencies
 

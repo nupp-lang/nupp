@@ -651,30 +651,6 @@ local function buildC(root, outDir, name, dep, previous, childResults, target)
     }
 end
 
---- Fetches a type-only source and records the directory the checker may read. Nothing
---- from this tree is generated, required, copied, or put on Lua's runtime paths.
-local function buildTypes(root, _, name, dep)
-    local checkout, fetchErr = fetchGit(root, name, dep.source)
-    if not checkout then
-        return nil, fetchErr
-    end
-    local typesRoot = join(checkout, dep.path or ".")
-    if not exists(typesRoot) then
-        return nil, "type dependency " .. name .. " names a path that is not there: " .. (dep.path or ".")
-    end
-    local files = {}
-    for _, path in ipairs(listFiles(typesRoot)) do
-        if path:match("%.lua$") then
-            files[#files + 1] = path
-        end
-    end
-    if #files == 0 then
-        return nil, "type dependency " .. name .. " has no Lua declaration files under " .. (dep.path or ".")
-    end
-
-    return {key = hash.digest(stable(dep) .. "\0" .. hashFiles(files)), typesRoot = typesRoot}
-end
-
 --[[
 Rocks are not built into anything. They are installed, into a tree that belongs
 to the project rather than to whoever is logged in, and what the provider hands
@@ -996,7 +972,7 @@ export function rockModules(root: string, config: Config, target: Target?): {Roc
     return selected
 end
 
-local PROVIDERS = {c = buildC, luarocks = buildRock, types = buildTypes}
+local PROVIDERS = {c = buildC, luarocks = buildRock}
 
 -- The target is passed rather than read off the config for the one caller that has no
 -- build to hang it on: `nupp doc` renders straight from the manifest, and the docs
@@ -1056,16 +1032,7 @@ local function buildDependencies(
 
     local selected = target or config._target or {}
     local targetDeps = selected.dependencies or {}
-    local compileDeps = selected.compileDependencies
-    if compileDeps == nil then
-        compileDeps = {}
-        for name, dep in pairs(config.dependencies or {}) do
-            if dep.kind == "types" then
-                compileDeps[#compileDeps + 1] = name
-            end
-        end
-        table.sort(compileDeps)
-    end
+    local compileDeps = selected.compileDependencies or {}
     local targetSet = {}
     for _, name in ipairs(targetDeps) do
         targetSet[name] = true
@@ -1106,5 +1073,4 @@ end
 
 export const build = buildDependencies
 export const rockPaths = projectconfig.rockPaths
-export const typeRoots = projectconfig.typeRoots
 export const record = dependencyRecord

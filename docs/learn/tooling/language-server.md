@@ -178,11 +178,6 @@ that project a question. Buffers the editor has open are overlays in all of
 them: a file open in one folder is the module another folder requires, and both
 read what you are typing rather than what is saved.
 
-Building one resolves the project's pinned [type
-dependencies](../projects/build.md#type-dependencies), so a `kind = "types"`
-tree an editor has never fetched is fetched once and the project types the way
-its build does.
-
 Which project answered travels with the answer. `nupp/inspect` names it in
 `root`, and a `workspace/symbol` result carries the folder its declaration is
 in as `data.root`:

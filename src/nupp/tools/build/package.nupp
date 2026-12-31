@@ -576,7 +576,6 @@ export function coreBinary(root: string, config: Config, target: Target, outDir:
         config = inc.env.config,
         nativeCompilerServices = true,
         typeRoots = inc.env.typeRoots,
-        ambientTypeRoots = inc.env.ambientTypeRoots,
     })
     local workspace = options and options.workspace
     if workspace ~= nil then

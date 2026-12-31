@@ -298,7 +298,6 @@ local function openSession(root: string, outDir: string, config: Config, target:
         envConfig.include[#envConfig.include + 1] = join(outDir, "generated/" .. name)
     end
     local rocks = deps.rockPaths(root, config, target, dependencies)
-    local ambientTypeRoots = deps.typeRoots(root, config, dependencies)
     local checkMs: {[string]: number} = {}
     local stagedRoot = join(root, join(outDir, "cache/runtime-source"))
     local stagedReady = false
@@ -348,7 +347,6 @@ local function openSession(root: string, outDir: string, config: Config, target:
         settleRefused = true,
         nativeCompilerServices = true,
         typeRoots = rocks and rocks.typeRoots or {},
-        ambientTypeRoots = ambientTypeRoots,
         runtimeSourceRoots = {stagedRoot},
         observe = observer,
         projectNominals = projectNominals,
@@ -740,30 +738,6 @@ local function buildModules(root: string, outDir: string, config: Config, target
     local authoredLints: {[string]: {any}} = {}
     for path, diagnostics in pairs(authoredUnused or {}) do
         authoredLints[normalize(path)] = diagnostics
-    end
-
-    -- A declaration file a type dependency carries that the importer could not take.
-    -- Reported once, as a warning against the file itself, because that is where the
-    -- reader can see what was skipped; the API the rest of the tree declares is
-    -- checked either way.
-    for _, problem in ipairs(inc.env.ambientTypeProblems or {}) do
-        local diagnostic = diagnosticMod.at(
-            problem.path,
-            problem.offset,
-            1,
-            "NUPP0005",
-            "type dependency declaration not imported: " .. problem.message,
-            {
-                severity = "warning",
-                help = "the declarations beside it were imported; pin a revision this "
-                .. "compiler can read, or report the construct",
-            }
-        )
-        if diagnostics ~= nil then
-            diagnostics[#diagnostics + 1] = diagnostic
-        else
-            require("nupp.compiler.diagnostics").report({diagnostic})
-        end
     end
 
     local linkedModules: {[string]: boolean} = {}

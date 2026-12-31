@@ -239,44 +239,4 @@ local function dependencyRecord(records: {[string]: DependencyRecord}?, name: st
     return records and records[scopeKey(name, usage or "target")] or nil
 end
 
---- The checked-only declaration roots configured by the project. This lookup never
---- fetches: editors can use a previous checkout immediately, while build/check resolve
---- the pinned revision through `buildDependencies` first.
-export function typeRoots(root: string, config: Config, records: {[string]: DependencyRecord}?): {string}
-    local roots = {}
-    local target = config._target or {}
-    local names = target.compileDependencies
-    if names == nil then
-        names = {}
-        for name, dep in pairs(config.dependencies or {}) do
-            if dep.kind == "types" then
-                names[#names + 1] = name
-            end
-        end
-    end
-    local selected: {[string]: boolean} = {}
-    for _, name in ipairs(names) do
-        selected[name] = true
-    end
-    for _, name in ipairs(targetNames(config, target)) do
-        selected[name] = true
-    end
-    for name in pairs(selected) do
-        local dep = (config.dependencies or {})[name]
-        if dep then
-            local record = dependencyRecord(records, name, "compile") or dependencyRecord(records, name, "target")
-            local checkout = join(root, ".nupp/deps/" .. name)
-            local path = record and (record.typesRoot or record.typeRoot)
-                or dep.kind == "types" and join(checkout, dep.path or ".")
-                or nil
-            if path and exists(path) then
-                roots[#roots + 1] = path as string
-            end
-        end
-    end
-    table.sort(roots)
-
-    return roots
-end
-
 export const record = dependencyRecord
