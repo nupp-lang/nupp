@@ -1,6 +1,5 @@
 @!internal
-
-local metatable = require("nupp.internal.metatable")
+import nupp.internal.metatable
 
 -- Canonical core representation of main's consuming callable protocol.
 -- A successful call hands captures to the body's checked lexical owners.

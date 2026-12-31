@@ -1,4 +1,4 @@
-const reflect = require("types.reflect")
+import types.reflect
 
 local record User
     name: string

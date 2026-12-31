@@ -1,14 +1,16 @@
-const native = require("nupp.runtime.vm.intrinsics")
-const pages = require("nupp.runtime.core.pagemappings")
-const servicescope = require("nupp.runtime.core.servicescope")
-const entry = require("nupp.core.unitentry")
+import nupp.runtime.core.servicescope
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.pagemappings
+import nupp.core.unitentry
 
 export function prepare(base: voidptr, bytes: uint64): uint64
-    if bytes < 256ULL + 256ULL * native.sizeOf<pages.Mapping>() + native.sizeOf<servicescope.ServiceScope>() + 8ULL then
+    if bytes < 256ULL + 256ULL * intrinsics.sizeOf<
+        pagemappings.Mapping
+    >() + intrinsics.sizeOf<servicescope.ServiceScope>() + 8ULL then
         return 0ULL
     end
-    local scope = entry.prepare(base, bytes)
-    if scope == 0ULL or pages.enableGrowth(base, 256ULL) ~= 1ULL then
+    local scope = unitentry.prepare(base, bytes)
+    if scope == 0ULL or pagemappings.enableGrowth(base, 256ULL) ~= 1ULL then
         return 0ULL
     end
 
@@ -16,14 +18,18 @@ export function prepare(base: voidptr, bytes: uint64): uint64
 end
 
 export function finish(scope: voidptr): uint64
-    local wrong = native.load64(scope, native.index(native.sizeOf<servicescope.ServiceScope>()))
-    local ledger = native.loadPointer(scope, native.fieldOffset<servicescope.ServiceScope>("pages"))
-    local grew = native.load64(ledger, native.fieldOffset<pages.Scope>("capacity")) > 256ULL
-    wrong += native.asWord(servicescope.close(scope) ~= 1ULL)
-    wrong += native.asWord(native.load64(ledger, native.fieldOffset<pages.Scope>("phase")) ~= 2ULL)
+    local wrong = intrinsics.load64(scope, intrinsics.index(intrinsics.sizeOf<servicescope.ServiceScope>()))
+    local ledger = intrinsics.loadPointer(scope, intrinsics.fieldOffset<servicescope.ServiceScope>("pages"))
+    local grew = intrinsics.load64(ledger, intrinsics.fieldOffset<pagemappings.Scope>("capacity")) > 256ULL
+    wrong += intrinsics.asWord(servicescope.close(scope) ~= 1ULL)
+    wrong += intrinsics.asWord(intrinsics.load64(ledger, intrinsics.fieldOffset<pagemappings.Scope>("phase")) ~= 2ULL)
     if grew then
-        wrong += native.asWord(native.load64(ledger, native.fieldOffset<pages.Scope>("capacity")) ~= 0ULL)
-        wrong += native.asWord(native.load64(ledger, native.index(native.sizeOf<pages.Scope>() + 8ULL)) ~= 0ULL)
+        wrong += intrinsics.asWord(
+            intrinsics.load64(ledger, intrinsics.fieldOffset<pagemappings.Scope>("capacity")) ~= 0ULL
+        )
+        wrong += intrinsics.asWord(
+            intrinsics.load64(ledger, intrinsics.index(intrinsics.sizeOf<pagemappings.Scope>() + 8ULL)) ~= 0ULL
+        )
     end
 
     return wrong

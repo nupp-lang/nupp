@@ -1,6 +1,5 @@
 --[[Lays an answer out for a reader rather than a program.]]
-
-local view = require("nupp.tools.debug.view")
+import nupp.tools.debug.view
 
 local function failure(item: any, into: {string}): nil
     if item.problem ~= nil then

@@ -1,7 +1,8 @@
 -- The storage facades take the members of the representation the VM's storage
 -- binding selects, fall back to table structs when it has none, and refuse a
 -- representation the target cannot use before anything reads it.
-local test = require("assert")
+import assert
+
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 local fixtures: any = loader("tests.helpers.providerstate")
@@ -25,23 +26,23 @@ function M.facadesRetainSelectedRepresentationMembers(): nil
     local storage: any = {representation = "native", structs = structs, allocbytes = allocateBytes}
     local load = runtime(storage)
 
-    test(legacy.rawequal(load("nupp.runtime.storage").allocateBytes, allocateBytes), "the facade keeps the allocator")
-    test(storage.allocateBytes == nil, "the implementation has no preceding public allocation key")
-    test(legacy.rawequal(load("nupp.runtime.structvalue"), structs), "the facade keeps the structs")
+    assert(legacy.rawequal(load("nupp.runtime.storage").allocateBytes, allocateBytes), "the facade keeps the allocator")
+    assert(storage.allocateBytes == nil, "the implementation has no preceding public allocation key")
+    assert(legacy.rawequal(load("nupp.runtime.structvalue"), structs), "the facade keeps the structs")
 end
 
 -- base-passes: moved from `spirepresentationtest.lua`, with this suite's helpers.
 function M.missingStorageStructsUseTheTableFallback(): nil
     local load = runtime({representation = "native"})
-    test(load("nupp.runtime.structvalue").referencevalued, "a missing struct provider uses tables")
+    assert(load("nupp.runtime.structvalue").referencevalued, "a missing struct provider uses tables")
 end
 
 -- base-passes: moved from `spirepresentationtest.lua`, with this suite's helpers.
 function M.incompatibleStorageIsRejectedBeforeUse(): nil
     local load = runtime({representation = "linear32"})
     local ok, problem = pcall(load, "bytes._representation")
-    test(not ok, "a linear32 representation is refused")
-    test(tostring(problem):find("target requires native pointer storage", 1, true) ~= nil, tostring(problem))
+    assert(not ok, "a linear32 representation is refused")
+    assert(tostring(problem):find("target requires native pointer storage", 1, true) ~= nil, tostring(problem))
 end
 
 -- base-passes: byte storage and arrays already share these private span constructors.
@@ -58,8 +59,8 @@ function M.spanKeepsItsPrivateStorageHooks(): nil
         "__sharedRef"
     }) do
         local hook = legacy.rawget(span, name)
-        test(type(hook) == "function", name)
-        test(legacy.rawequal(legacy.rawget(loader("nupp.mem.span"), name), hook), name)
+        assert(type(hook) == "function", name)
+        assert(legacy.rawequal(legacy.rawget(loader("nupp.mem.span"), name), hook), name)
     end
 end
 

@@ -6,10 +6,23 @@ follow LuaJIT's primitive families rather than the grammar's precedence levels,
 because what matters here is which operands an operator accepts, not how tightly
 it binds.
 ]]
-
-local apiidentity = require("nupp.compiler.apiidentity")
-local consteval = require("nupp.compiler.types.consteval")
-local settypes = require("nupp.compiler.types.settypes")
+import nupp.compiler.apiidentity
+import nupp.compiler.types.consteval
+import nupp.compiler.types.settypes
+import nupp.compiler.types.relations
+import nupp.compiler.types.narrowing
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.lexer
+import nupp.compiler.check.state
+import nupp.compiler.check.protocolmethods
+import nupp.compiler.check.protocolrewrite
+import nupp.compiler.check.repeated
+import nupp.compiler.check.editionwidths
+import nupp.compiler.capabilities
+import nupp.compiler.types
+import nupp.compiler.syntax.syntaxfields
+import nupp.compiler.types.fixedwidth
+import nupp.compiler.types.indexedviews
 
 --- A set of operator tokens.
 local type Set = {[string]: boolean}
@@ -121,26 +134,11 @@ export const runtimeMetamethod = {
     __bxor = true,
 } as Set
 
-local T = require("nupp.compiler.types")
-local relations = require("nupp.compiler.types.relations")
-local narrowing = require("nupp.compiler.types.narrowing")
-local cst = require("nupp.compiler.syntax.cst")
-local lexer = require("nupp.compiler.syntax.lexer")
-local state = require("nupp.compiler.check.state")
-local protocolmethods = require("nupp.compiler.check.protocolmethods")
-local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
-local repeated = require("nupp.compiler.check.repeated")
-local F = require("nupp.compiler.syntax.syntaxfields")
-local fixedWidth = require("nupp.compiler.types.fixedwidth")
-local editionwidths = require("nupp.compiler.check.editionwidths")
-local indexedViews = require("nupp.compiler.types.indexedviews")
-local capabilities = require("nupp.compiler.capabilities")
-
 local isA = relations.isA
 local subtract = narrowing.subtract
 
 --- A type, as nupp.compiler.types builds them.
-local type Type = T.Type
+local type Type = types.Type
 
 --- A node of the tree being checked.
 local type Node = cst.Node
@@ -163,15 +161,15 @@ local type Token = lexer.Token
 local FIXED_ARITHMETIC: {[string]: string} = {["+"] = "add", ["-"] = "sub", ["*"] = "mul"}
 
 local function integral(t: Type): boolean
-    if fixedWidth.isValue(t) then
-        return fixedWidth.widenedName(t) == "integer"
+    if fixedwidth.isValue(t) then
+        return fixedwidth.widenedName(t) == "integer"
     end
 
-    return t ~= T.any and isA(t, T.integer)
+    return t ~= types.any and isA(t, types.integer)
 end
 
 local function floating(t: Type): boolean
-    t = T.unwrapOwnership(t)
+    t = types.unwrapOwnership(t)
     if t.tag == "literal" then
         return floating(t.base)
     elseif t.tag == "const" then
@@ -196,7 +194,7 @@ local function simdFamily(t: Type): string?
     if t.tag ~= "nominal" then
         return nil
     end
-    local origin = (t.origin or t) as T.Nominal
+    local origin = (t.origin or t) as types.Nominal
     if apiidentity.canonical(apiidentity.declaring(origin)) ~= "simd" then
         return nil
     end
@@ -227,10 +225,10 @@ local function simdIntegerElement(t: Type): boolean
     if element == nil then
         return false
     end
-    element = T.unwrapOwnership(element)
+    element = types.unwrapOwnership(element)
 
-    return fixedWidth.isValue(element) and fixedWidth.widenedName(element) == "integer"
-        or fixedWidth.isStorageOnly(element)
+    return fixedwidth.isValue(element) and fixedwidth.widenedName(element) == "integer"
+        or fixedwidth.isStorageOnly(element)
         or element.tag == "int64"
         or element.tag == "uint64"
 end
@@ -242,21 +240,21 @@ end
 export function install(c: state.Checker): state.ExprHandlers
 
     local function orderingFamily(t)
-        if t == T.any then
+        if t == types.any then
             return "any"
         end
-        if isA(t, T.number) or t.tag == "int64" or t.tag == "uint64" then
+        if isA(t, types.number) or t.tag == "int64" or t.tag == "uint64" then
             -- LuaJIT orders a boxed 64-bit integer against a Lua number or the
             -- other box, converting to compare.
             return "number"
         end
-        if isA(t, T.string) then
+        if isA(t, types.string) then
             return "string"
         end
         if t.tag == "union" then
             local family = nil
             for _, member in ipairs(t.members) do
-                if member ~= T.nil_ then
+                if member ~= types.nil_ then
                     local found = orderingFamily(member)
                     if not found or found == "any" then
                         return found
@@ -288,33 +286,33 @@ export function install(c: state.Checker): state.ExprHandlers
     --- the signed reading, so an `int32` carry accumulates bytes as the
     --- wrapping signed add would.
     local function fixedArithmeticTarget(lt: Type, rt: Type, lhs: any, rhs: any): Type?
-        local left = T.unwrapOwnership(lt)
-        local right = T.unwrapOwnership(rt)
+        local left = types.unwrapOwnership(lt)
+        local right = types.unwrapOwnership(rt)
         local leftTag = left.tag
         local rightTag = right.tag
         if leftTag == "int64" or leftTag == "uint64" or rightTag == "int64" or rightTag == "uint64" then
             return nil
         end
-        local target = (leftTag == "uint32" or rightTag == "uint32") and T.uint32
-            or (leftTag == "int32" or rightTag == "int32") and T.int32
+        local target = (leftTag == "uint32" or rightTag == "uint32") and types.uint32
+            or (leftTag == "int32" or rightTag == "int32") and types.int32
             or nil
         if target == nil then
             return nil
         end
         for _, operand in ipairs({left, right}) do
             if operand.tag == "literal"
-                and ((operand as T.Literal).base == T.number or (operand as T.Literal).base == T.float)
+                and ((operand as types.Literal).base == types.number or (operand as types.Literal).base == types.float)
             then
                 return nil
             end
         end
-        local other = target == T.uint32 and "int32" or "uint32"
+        local other = target == types.uint32 and "int32" or "uint32"
         if leftTag == other or rightTag == other then
             local body = c.functionBody
             if body == nil or body.gpuKernel ~= true then
                 return nil
             end
-            for _, width in ipairs({T.int32, T.uint32}) do
+            for _, width in ipairs({types.int32, types.uint32}) do
                 if c.fixedWidth.established(lhs, width) and c.fixedWidth.established(rhs, width) then
                     return width
                 end
@@ -364,8 +362,8 @@ export function install(c: state.Checker): state.ExprHandlers
                 return value.value as integer
             end
         end
-        if F.NumberLit.is(c.view, node) and F.NumberLit.token(c.view, node) then
-            local text = F.NumberLit.token(c.view, node).text:gsub("_", ""):gsub("[uUlL]+$", "")
+        if syntaxfields.NumberLit.is(c.view, node) and syntaxfields.NumberLit.token(c.view, node) then
+            local text = syntaxfields.NumberLit.token(c.view, node).text:gsub("_", ""):gsub("[uUlL]+$", "")
             local wide = node.inferredType and (node.inferredType.tag == "int64" or node.inferredType.tag == "uint64")
             if wide and text:match("^%d+$") then
                 local word: uint64 = 0ULL
@@ -375,32 +373,34 @@ export function install(c: state.Checker): state.ExprHandlers
                 return word as integer
             end
             return tonumber(text)
-        elseif F.Paren.is(c.view, node) then
-            return constantNumber(F.Paren.expr(c.view, node))
-        elseif F.Unop.is(c.view, node) and F.Unop.op(c.view, node) then
-            local value = constantNumber(F.Unop.operand(c.view, node))
+        elseif syntaxfields.Paren.is(c.view, node) then
+            return constantNumber(syntaxfields.Paren.expr(c.view, node))
+        elseif syntaxfields.Unop.is(c.view, node) and syntaxfields.Unop.op(c.view, node) then
+            local value = constantNumber(syntaxfields.Unop.operand(c.view, node))
             if value == nil then
                 return nil
             end
-            if F.Unop.op(c.view, node).kind == "-" then
+            if syntaxfields.Unop.op(c.view, node).kind == "-" then
                 return math.type(value) == "integer" and wrapped("-", 0, value as integer) or -value
-            elseif F.Unop.op(c.view, node).kind == "+" then
+            elseif syntaxfields.Unop.op(c.view, node).kind == "+" then
                 return value
-            elseif F.Unop.op(c.view, node).kind == "~" then
+            elseif syntaxfields.Unop.op(c.view, node).kind == "~" then
                 local ok, result = pcall(function(): integer
                     return ~(value as integer)
                 end)
                 return ok and result or nil
             end
-        elseif F.Binop.is(c.view, node) and F.Binop.op(c.view, node) then
-            local left, right = constantNumber(F.Binop.lhs(c.view, node)), constantNumber(F.Binop.rhs(c.view, node))
+        elseif syntaxfields.Binop.is(c.view, node) and syntaxfields.Binop.op(c.view, node) then
+            local left, right = constantNumber(
+                syntaxfields.Binop.lhs(c.view, node)
+            ), constantNumber(syntaxfields.Binop.rhs(c.view, node))
             if left == nil or right == nil then
                 return nil
             end
-            local op = F.Binop.op(c.view, node).kind
+            local op = syntaxfields.Binop.op(c.view, node).kind
             local leftType, rightType = (
-                F.Binop.lhs(c.view, node) as any
-            ).inferredType, (F.Binop.rhs(c.view, node) as any).inferredType
+                syntaxfields.Binop.lhs(c.view, node) as any
+            ).inferredType, (syntaxfields.Binop.rhs(c.view, node) as any).inferredType
             local ok, value = pcall(function(): number?
                 local integers = math.type(left) == "integer" and math.type(right) == "integer"
                 local floatLeft, floatRight = left, right
@@ -457,13 +457,16 @@ export function install(c: state.Checker): state.ExprHandlers
     --- A constant shift must fit the explicit operand width. Literal range
     --- evidence alone never chooses a width: `1 << 64` is integer arithmetic.
     local function checkShiftCount(node: cst.Binop, left: Type, right: Type): nil
-        local op = F.Binop.op(c.view, node) and F.Binop.op(c.view, node).kind
+        local op = syntaxfields.Binop.op(c.view, node) and syntaxfields.Binop.op(c.view, node).kind
         if op ~= "<<" and op ~= ">>" and op ~= "~>>" then
             return
         end
         local width = 0
-        for _, pair in ipairs({{left, F.Binop.lhs(c.view, node)}, {right, F.Binop.rhs(c.view, node)}}) do
-            local t = T.unwrapOwnership(pair[1] as Type)
+        for _, pair in ipairs({
+            {left, syntaxfields.Binop.lhs(c.view, node)},
+            {right, syntaxfields.Binop.rhs(c.view, node)}
+        }) do
+            local t = types.unwrapOwnership(pair[1] as Type)
             if (t.tag == "int32" or t.tag == "uint32") and c.fixedWidth.established(pair[2], t) then
                 width = 32
                 break
@@ -474,15 +477,15 @@ export function install(c: state.Checker): state.ExprHandlers
         if width == 0 then
             return
         end
-        local value = constantNumber(F.Binop.rhs(c.view, node))
+        local value = constantNumber(syntaxfields.Binop.rhs(c.view, node))
         if value == nil then
             return
         end
-        local unsigned = T.unwrapOwnership(right).tag == "uint64"
+        local unsigned = types.unwrapOwnership(right).tag == "uint64"
         if value >= width or value <= -width or (unsigned and value < 0) then
             c.diag(
                 "NUPP2003",
-                F.Binop.rhs(c.view, node),
+                syntaxfields.Binop.rhs(c.view, node),
                 (
                     "constant shift count must be between %d and %d for a %d-bit operand"
                 ):format(1 - width, width - 1, width)
@@ -491,10 +494,10 @@ export function install(c: state.Checker): state.ExprHandlers
     end
 
     handlers.unop = function(node: cst.Unop): Type
-        local operand = F.Unop.operand(c.view, node)
-        local opTok = F.Unop.op(c.view, node)
+        local operand = syntaxfields.Unop.operand(c.view, node)
+        local opTok = syntaxfields.Unop.op(c.view, node)
         if not operand or not opTok then
-            return T.any
+            return types.any
         end
         local t = c.infer(operand)
         if t.tag == "const" then
@@ -516,7 +519,7 @@ export function install(c: state.Checker): state.ExprHandlers
                 return c.applyContract(mm, {t}, {operand}, node, "__unm")
             end
             if c.dynamicOperand(t) then
-                return T.any
+                return types.any
             end
             c.numericOperand(t, node, op)
             local held = c.edition == 2 and editionwidths.unary(c, node, t) or nil
@@ -531,13 +534,13 @@ export function install(c: state.Checker): state.ExprHandlers
             if t.tag == "literal" and type(t.constant) == "number" then
                 local value = -(t.constant as number)
                 c.fixedWidth.markLiteral(node, value)
-                return T.literal(value, t.base)
+                return types.literal(value, t.base)
             end
-            if t == T.any then
+            if t == types.any then
                 -- Edition 2 has no `number` to say the result is some number.
-                return c.edition == 2 and T.any or T.number
+                return c.edition == 2 and types.any or types.number
             end
-            return fixedWidth.isValue(t) and T.number or t
+            return fixedwidth.isValue(t) and types.number or t
         elseif op == "~" then
             local family = simdFamily(t)
             if family == "Vector" or family == "Mask" then
@@ -563,7 +566,7 @@ export function install(c: state.Checker): state.ExprHandlers
             end
             if not wide and (t.tag == "int32" or t.tag == "uint32") and c.fixedWidth.established(operand, t) then
                 local target = t
-                if target == T.uint32 then
+                if target == types.uint32 then
                     node.fixedArithmetic = "u32.notBits"
                 end
                 c.fixedWidth.mark(node, target)
@@ -571,24 +574,24 @@ export function install(c: state.Checker): state.ExprHandlers
                 return target
             end
 
-            return wide and t or T.integer
+            return wide and t or types.integer
         elseif op == "#" then
-            local view = indexedViews.describe(t)
-            if indexedViews.unknownLayout(t) then
+            local view = indexedviews.describe(t)
+            if indexedviews.unknownLayout(t) then
                 c.diag("NUPP2403", node, "indexed spans require a concrete packed or columnar layout")
-                return T.integer
+                return types.integer
             end
             if view then
-                local receiverDefinition = F.NameExpr.is(c.view, operand)
-                    and F.NameExpr.token(c.view, operand)
-                    and F.NameExpr.token(c.view, operand).definition
+                local receiverDefinition = syntaxfields.NameExpr.is(c.view, operand)
+                    and syntaxfields.NameExpr.token(c.view, operand)
+                    and syntaxfields.NameExpr.token(c.view, operand).definition
                     or nil
                 node.indexedLength = {
                     adapter = view.adapter,
                     descriptor = view,
                     receiverDefinition = receiverDefinition,
                 }
-                return view.fixedCount or T.integer
+                return view.fixedCount or types.integer
             end
             if protocolrewrite.length(c, node, t) then
                 return c.infer(node)
@@ -597,12 +600,12 @@ export function install(c: state.Checker): state.ExprHandlers
             if mm then
                 return c.applyContract(mm, {t}, {operand}, node, "__len")
             end
-            if not (t == T.any or isA(t, T.string) or isA(t, T.table_)) then
-                c.diag("NUPP2003", node, ("cannot apply '#' to %s"):format(T.tostring(t)))
+            if not (t == types.any or isA(t, types.string) or isA(t, types.table_)) then
+                c.diag("NUPP2003", node, ("cannot apply '#' to %s"):format(types.tostring(t)))
             end
-            return T.integer
+            return types.integer
         else -- not
-            return T.boolean
+            return types.boolean
         end
     end
 
@@ -610,37 +613,37 @@ export function install(c: state.Checker): state.ExprHandlers
     --- width proof. A false intermediate in `flag and u32 or 0` never reaches
     --- the result, whereas an erased cast on either selected arm still does.
     local function selectedWidth(node: any, target: Type, truthyOnly: boolean?): boolean
-        if F.Paren.is(c.view, node) then
-            return selectedWidth(F.Paren.expr(c.view, node), target, truthyOnly)
+        if syntaxfields.Paren.is(c.view, node) then
+            return selectedWidth(syntaxfields.Paren.expr(c.view, node), target, truthyOnly)
         end
         local inferred = node.inferredType
         if inferred == nil then
             return false
         end
         local truthy, falsy = narrowing.truthiness(inferred)
-        if truthyOnly == true and (truthy == nil or truthy == T.never)
-            or truthyOnly == false and (falsy == nil or falsy == T.never)
+        if truthyOnly == true and (truthy == nil or truthy == types.never)
+            or truthyOnly == false and (falsy == nil or falsy == types.never)
         then
             return true
         end
-        if F.Binop.is(c.view, node)
-            and F.Binop.op(c.view, node)
-            and (F.Binop.op(c.view, node).kind == "and" or F.Binop.op(c.view, node).kind == "or")
+        if syntaxfields.Binop.is(c.view, node)
+            and syntaxfields.Binop.op(c.view, node)
+            and (syntaxfields.Binop.op(c.view, node).kind == "and" or syntaxfields.Binop.op(c.view, node).kind == "or")
         then
-            local leftTruthy, leftFalsy = narrowing.truthiness(F.Binop.lhs(c.view, node).inferredType)
-            local isAnd = F.Binop.op(c.view, node).kind == "and"
+            local leftTruthy, leftFalsy = narrowing.truthiness(syntaxfields.Binop.lhs(c.view, node).inferredType)
+            local isAnd = syntaxfields.Binop.op(c.view, node).kind == "and"
             local selectedLeft, reachesRight = leftTruthy, leftFalsy
             if isAnd then
                 selectedLeft, reachesRight = leftFalsy, leftTruthy
             end
             local leftNeeded = selectedLeft ~= nil
-                and selectedLeft ~= T.never
+                and selectedLeft ~= types.never
                 and (truthyOnly == nil or truthyOnly ~= isAnd)
-            return (not leftNeeded or selectedWidth(F.Binop.lhs(c.view, node), target, not isAnd))
+            return (not leftNeeded or selectedWidth(syntaxfields.Binop.lhs(c.view, node), target, not isAnd))
                 and (
                     reachesRight == nil
-                    or reachesRight == T.never
-                    or selectedWidth(F.Binop.rhs(c.view, node), target, truthyOnly)
+                    or reachesRight == types.never
+                    or selectedWidth(syntaxfields.Binop.rhs(c.view, node), target, truthyOnly)
                 )
         end
 
@@ -653,27 +656,30 @@ export function install(c: state.Checker): state.ExprHandlers
     local function rightOperator(node: cst.Binop, op: string, lt: Type, rt: Type): Type?
         local name = protocolmethods.operator(op)
         local method = name and protocolmethods.method(rt, name) or nil
-        if name == nil or method == nil or lt == T.any or c.metamethodOf(lt, name) ~= nil then
+        if name == nil or method == nil or lt == types.any or c.metamethodOf(lt, name) ~= nil then
             return nil
         end
         if not protocolmethods.COMMUTATIVE[name] then
             c.diag(
                 "NUPP2003",
                 node,
-                ("%s has no %s for %q with %s on its right"):format(T.tostring(lt), name, op, T.tostring(rt)),
+                ("%s has no %s for %q with %s on its right"):format(types.tostring(lt), name, op, types.tostring(rt)),
                 nil,
                 {help = ("a %s method takes the operand on its right; put its value on the left"):format(name)}
             )
-            return T.any
+            return types.any
         end
 
         return c.applyContract(c.metamethodOf(rt, name), {rt, lt}, {node.rhs, node.lhs}, node, name)
     end
 
     handlers.binop = function(node: cst.Binop): Type
-        local opTok, lhs, rhs = F.Binop.op(c.view, node), F.Binop.lhs(c.view, node), F.Binop.rhs(c.view, node)
+        local opTok, lhs, rhs = syntaxfields.Binop.op(
+            c.view,
+            node
+        ), syntaxfields.Binop.lhs(c.view, node), syntaxfields.Binop.rhs(c.view, node)
         if not opTok or not lhs or not rhs then
-            return T.any
+            return types.any
         end
         local op = opTok.kind
         local lt, rt
@@ -704,13 +710,13 @@ export function install(c: state.Checker): state.ExprHandlers
             local contract = globals and globals.Set
             local left, right = settypes.element(lt, contract), settypes.element(rt, contract)
             if left ~= nil or right ~= nil then
-                local element = left or right or T.any
-                if (left == nil and lt ~= T.any)
-                    or (right == nil and rt ~= T.any)
+                local element = left or right or types.any
+                if (left == nil and lt ~= types.any)
+                    or (right == nil and rt ~= types.any)
                     or (left ~= nil and right ~= nil and not (isA(left, right) and isA(right, left)))
                 then
                     c.diag("NUPP2003", node, "set operators require sets with the same element type")
-                    return T.any
+                    return types.any
                 end
                 local typed = node as any
                 local leftCounted, rightCounted = settypes.counted(lt), settypes.counted(rt)
@@ -724,11 +730,11 @@ export function install(c: state.Checker): state.ExprHandlers
                         local operands = reverse and {rt, lt} or {lt, rt}
                         local sites = reverse and {rhs, lhs} or {lhs, rhs}
                         local result = c.applyContract(override, operands, sites, node, setMethod)
-                        return compare[op] and T.boolean or result
+                        return compare[op] and types.boolean or result
                     end
                 end
                 if compare[op] then
-                    return T.boolean
+                    return types.boolean
                 end
                 if leftCounted
                     or rightCounted
@@ -741,11 +747,11 @@ export function install(c: state.Checker): state.ExprHandlers
                 end
 
                 return settypes.instance(contract, element)
-            elseif lt == T.any and rt == T.any and (bitops[op] or op == "-") then
+            elseif lt == types.any and rt == types.any and (bitops[op] or op == "-") then
                 local typed = node as any
                 typed.setBitwise = bitops[op] == true
                 typed.effectUnknownOperation = true
-                return T.any
+                return types.any
             end
         end
         local fromRight = rightOperator(node, op, lt, rt)
@@ -770,8 +776,8 @@ export function install(c: state.Checker): state.ExprHandlers
                 end
                 return c.applyContract(mm, {lt, rt}, {lhs, rhs}, node, mmName as string)
             end
-            local leftPayload = T.unwrapOwnership(lt)
-            if (op == "+" or op == "-") and leftPayload.tag == "ptr" and isA(rt, T.integer) then
+            local leftPayload = types.unwrapOwnership(lt)
+            if (op == "+" or op == "-") and leftPayload.tag == "ptr" and isA(rt, types.integer) then
                 if c.ownershipKind(lt) ~= "borrowed" then
                     c.diag("NUPP2604", node, "pointer arithmetic requires a rooted borrowed pointer")
                     return leftPayload
@@ -786,7 +792,7 @@ export function install(c: state.Checker): state.ExprHandlers
                         node,
                         "unchecked pointer arithmetic requires @unsafe (pointer + offset); use a span for bounds"
                     )
-                    return T.borrowed(leftPayload)
+                    return types.borrowed(leftPayload)
                 end
                 -- Unsafe made the bounds assertion; borrowFrom can immediately attach
                 -- the resulting raw address to the span/root chosen by the caller.
@@ -794,7 +800,7 @@ export function install(c: state.Checker): state.ExprHandlers
                 return leftPayload
             end
             if c.dynamicOperand(lt) or c.dynamicOperand(rt) then
-                return T.any
+                return types.any
             end
             c.numericOperand(lt, lhs, op)
             c.numericOperand(rt, rhs, op)
@@ -802,14 +808,14 @@ export function install(c: state.Checker): state.ExprHandlers
             if held then
                 return held
             end
-            if lt == T.any or rt == T.any then
+            if lt == types.any or rt == types.any then
                 -- Arithmetic over a gradual operand may dispatch a metamethod whose
                 -- result is not numeric. Keep the useful numeric approximation, but
                 -- do not later treat it as proof that a colon receiver is primitive.
                 (node as any).primitiveUntrusted = true
             end
             if op == "/" or op == "^" then
-                return T.float
+                return types.float
             end
             local fixedTarget = fixedArithmeticTarget(lt, rt, lhs, rhs)
             local fixedOperation = FIXED_ARITHMETIC[op]
@@ -828,18 +834,18 @@ export function install(c: state.Checker): state.ExprHandlers
             local leftInteger = integral(lt) or lt.tag == "uint64"
             local rightInteger = integral(rt) or rt.tag == "uint64"
             if leftInteger and rightInteger then
-                local result = (lt.tag == "uint64" or rt.tag == "uint64") and T.uint64 or T.integer
+                local result = (lt.tag == "uint64" or rt.tag == "uint64") and types.uint64 or types.integer
                 capabilities.demand(c, "int64", opTok)
                 node.wideArithmetic = true
                 return result
             end
             if floating(lt) or floating(rt) then
-                return T.float
+                return types.float
             end
-            if c.edition == 2 and (lt == T.any or rt == T.any) then
-                return T.any
+            if c.edition == 2 and (lt == types.any or rt == types.any) then
+                return types.any
             end
-            return T.number
+            return types.number
 
         elseif op == ".." then
             local mm = c.metamethodOf(lt, "__concat") or c.metamethodOf(rt, "__concat")
@@ -854,29 +860,34 @@ export function install(c: state.Checker): state.ExprHandlers
             -- must allow it.
             if c.dynamicOperand(lt) or c.dynamicOperand(rt) then
                 node.plainConcat = false
-                return T.any
+                return types.any
             end
             local plain = true
             for _, pair in ipairs({{lt, lhs}, {rt, rhs}}) do
                 -- Each pair holds a type beside the expression it came from, which is
                 -- one list of two kinds of thing rather than two lists.
                 local t = pair[1] as Type
-                if not (t == T.any or isA(t, T.number) or T.unwrapOwnership(t).tag == "uint64" or isA(t, T.string)) then
-                    c.diag("NUPP2003", pair[2] as Node, ("cannot concatenate %s"):format(T.tostring(t)))
+                if not (
+                    t == types.any
+                    or isA(t, types.number)
+                    or types.unwrapOwnership(t).tag == "uint64"
+                    or isA(t, types.string)
+                ) then
+                    c.diag("NUPP2003", pair[2] as Node, ("cannot concatenate %s"):format(types.tostring(t)))
                     plain = false
-                elseif t == T.any then
+                elseif t == types.any then
                     plain = false
                 end
             end
             node.plainConcat = plain
-            return T.string
+            return types.string
         elseif bitops[op] then
             local leftFamily, rightFamily = simdFamily(lt), simdFamily(rt)
             if leftFamily == "Vector" or leftFamily == "Mask" then
                 if leftFamily == "Vector" and rightFamily == nil then
                     -- A scalar beside a vector splats, as it does for `+`: `bytes & 15`
                     -- and `bytes >> 4` are the nibble split, not a type error.
-                    if not (isA(rt, T.number) or rt.tag == "int64" or rt.tag == "uint64") then
+                    if not (isA(rt, types.number) or rt.tag == "int64" or rt.tag == "uint64") then
                         c.diag("NUPP2003", node, "explicit SIMD bitwise operands need a vector or a numeric scalar")
                     end
                 elseif leftFamily ~= rightFamily or not isA(lt, rt) or not isA(rt, lt) then
@@ -889,7 +900,7 @@ export function install(c: state.Checker): state.ExprHandlers
                 return lt
             elseif rightFamily ~= nil then
                 c.diag("NUPP2003", node, "explicit SIMD bitwise operands need the vector or mask on the left")
-                return T.any
+                return types.any
             end
             local bitName = BITWISE_METHOD[op]
             local bitContract = bitName and (c.metamethodOf(lt, bitName) or c.metamethodOf(rt, bitName)) or nil
@@ -921,27 +932,27 @@ export function install(c: state.Checker): state.ExprHandlers
                     ["<<"] = "shiftLeft",
                     [">>"] = "shiftRightLogical",
                 })[op]
-                if target == T.uint32 and intrinsic ~= nil then
+                if target == types.uint32 and intrinsic ~= nil then
                     node.fixedArithmetic = "u32." .. intrinsic
-                    c.fixedWidth.mark(node, T.uint32)
-                    return T.uint32
+                    c.fixedWidth.mark(node, types.uint32)
+                    return types.uint32
                 end
                 c.fixedWidth.mark(node, target as Type)
                 return target as Type
             end
 
-            return wide or T.integer
+            return wide or types.integer
         elseif compare[op] then
             local leftFamily, rightFamily = simdFamily(lt), simdFamily(rt)
             if leftFamily == "Mask" or rightFamily == "Mask" then
                 if (op ~= "==" and op ~= "~=") or leftFamily ~= "Mask" or rightFamily ~= "Mask" then
                     c.diag("NUPP2003", node, "explicit SIMD masks support equality with a compatible mask")
-                    return T.any
+                    return types.any
                 end
                 local mm = c.metamethodOf(lt, "__eq")
                 if mm == nil then
                     c.diag("NUPP2003", node, "explicit SIMD mask comparison needs compatible operands")
-                    return T.any
+                    return types.any
                 end
                 (node as any).simdIntrinsic = op
                 return c.applyContract(mm, {lt, rt}, {lhs, rhs}, node, "__eq")
@@ -949,14 +960,14 @@ export function install(c: state.Checker): state.ExprHandlers
             if leftFamily == "Vector" or rightFamily == "Vector" then
                 if leftFamily ~= "Vector" then
                     c.diag("NUPP2003", node, "an explicit SIMD comparison needs the vector on the left")
-                    return T.any
+                    return types.any
                 end
                 -- Every lane-wise comparison takes what `==` takes and answers a
                 -- mask, so one contract types all six.
                 local mm = c.metamethodOf(lt, "__eq")
                 if mm == nil then
                     c.diag("NUPP2003", node, "explicit SIMD comparison needs compatible vector operands")
-                    return T.any
+                    return types.any
                 end
                 (node as any).simdIntrinsic = op
                 return c.applyContract(mm, {lt, rt}, {lhs, rhs}, node, "__eq")
@@ -987,28 +998,28 @@ export function install(c: state.Checker): state.ExprHandlers
                     if not (
                         lf == "any" or rf == "any" or (lf and lf == rf) or c.dynamicOperand(lt) or c.dynamicOperand(rt)
                     ) then
-                        local empty = (lt == T.nil_ or rt == T.nil_)
+                        local empty = (lt == types.nil_ or rt == types.nil_)
                             and {help = "a value here is always nil, so this comparison would always raise if it ran"}
                             or nil
                         c.diag(
                             "NUPP2003",
                             node,
-                            ("cannot compare %s and %s with '%s'"):format(T.tostring(lt), T.tostring(rt), op),
+                            ("cannot compare %s and %s with '%s'"):format(types.tostring(lt), types.tostring(rt), op),
                             nil,
                             empty
                         )
                     end
                 end
             end
-            return T.boolean
+            return types.boolean
         elseif op == "??" then
             -- yields the left unless it is nil, so nil drops out of it; a left that
             -- is only nil contributes nothing but the right
-            local present = subtract(lt, T.nil_)
-            if present == T.nil_ then
-                present = T.never
+            local present = subtract(lt, types.nil_)
+            if present == types.nil_ then
+                present = types.never
             end
-            return T.union({present, rt})
+            return types.union({present, rt})
         elseif logical[op] then
             -- These operators select an operand value rather than producing a
             -- boolean. The left contributes its falsy possibilities to `and` and
@@ -1016,35 +1027,37 @@ export function install(c: state.Checker): state.ExprHandlers
             -- opposite side. Keep `never` out of the union because it describes an
             -- unreachable side rather than a value the expression can produce.
             local truthy, falsy = narrowing.truthiness(lt)
-            if lt == T.any then
-                return T.any
+            if lt == types.any then
+                return types.any
             end
             local parts: {Type} = {}
             if op == "and" then
-                if truthy and truthy ~= T.never then
+                if truthy and truthy ~= types.never then
                     parts[#parts + 1] = rt
                 end
-                if falsy and falsy ~= T.never then
+                if falsy and falsy ~= types.never then
                     parts[#parts + 1] = falsy
                 end
             else -- or
-                if truthy and truthy ~= T.never then
+                if truthy and truthy ~= types.never then
                     parts[#parts + 1] = truthy
                 end
-                if falsy and falsy ~= T.never then
+                if falsy and falsy ~= types.never then
                     parts[#parts + 1] = rt
                 end
             end
             if op == "or" then
                 c.falseDefault.selection(node, lt, rt)
             end
-            local result = #parts == 0 and T.never or T.union(parts)
-            local members = result.tag == "union" and (result as T.Union).members or {result}
+            local result = #parts == 0 and types.never or types.union(parts)
+            local members = result.tag == "union" and (result as types.Union).members or {result}
             local facts: {[string]: boolean} = {}
             local established: Type? = nil
             -- The current node has not been memoized by infer yet.
             (node as any).inferredType = result
-            for _, target in ipairs(c.edition == 2 and fixedWidth.TRACKED or {T.uint32, T.int32, T.float32}) do
+            for _, target in ipairs(
+                c.edition == 2 and fixedwidth.TRACKED or {types.uint32, types.int32, types.float32}
+            ) do
                 local hasWidth = false
                 for _, member in ipairs(members) do
                     hasWidth = hasWidth or member.tag == target.tag
@@ -1060,7 +1073,7 @@ export function install(c: state.Checker): state.ExprHandlers
             return established or result
         end
 
-        return T.any
+        return types.any
     end
 
     return handlers

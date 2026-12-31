@@ -1,11 +1,12 @@
-local values = require("nupp.compiler.vm.taggedvalues")
-local calls = require("nupp.compiler.vm.graphcalls")
-local library = require("nupp.compiler.vm.corelibrary")
-local callables = require("nupp.compiler.vm.ownedcallables")
-local need = values.need
+import nupp.compiler.vm.taggedvalues
+import nupp.compiler.vm.graphcalls
+import nupp.compiler.vm.corelibrary
+import nupp.compiler.vm.ownedcallables
+
+local need = taggedvalues.need
 
 local function literal(ctx: any, node: any, kind: string, text: string): integer
-    return ctx.emit(node, "K", {values.pool(ctx, kind, text)}, "tagged")
+    return ctx.emit(node, "K", {taggedvalues.pool(ctx, kind, text)}, "tagged")
 end
 
 local function field(ctx: any, node: any, table: any, name: string, value: integer): nil
@@ -32,7 +33,7 @@ local function row(ctx: any, node: any, capture: any): integer
             local class = ctx.expression({kind = "name", token = plan.token, plan.token}, "tagged")
             field(ctx, node, result, "class", class)
         elseif plan.token then
-            local class = ctx.emit(node, "LibCall", {library.id("GETMETATABLE"), ctx.readHeld(held)}, "tagged")
+            local class = ctx.emit(node, "LibCall", {corelibrary.id("GETMETATABLE"), ctx.readHeld(held)}, "tagged")
             field(ctx, node, result, "class", class)
         end
     else
@@ -41,7 +42,7 @@ local function row(ctx: any, node: any, capture: any): integer
             local value = ctx.emit(
                 node,
                 "LibCall",
-                {library.id("CLEANUP_GET"), literal(ctx, node, "str", name)},
+                {corelibrary.id("CLEANUP_GET"), literal(ctx, node, "str", name)},
                 "tagged"
             )
             ctx.emit(node, "SetIdx", {ctx.readHeld(list), key, value}, nil)
@@ -57,9 +58,9 @@ local function row(ctx: any, node: any, capture: any): integer
 end
 
 export function wrap(ctx: any, node: any, closure: integer): integer
-    local p = values.catalog(ctx)
+    local p = taggedvalues.catalog(ctx)
     local plan = need(p.callables[node], "taking closure lacks its checked factory")
-    callables.verify(p, plan)
+    ownedcallables.verify(p, plan)
     need(plan.owner == ctx.fn.id, "taking closure belongs to another creator")
     local body = ctx.hold(closure)
     local captured = ctx.hold(ctx.emit(node, "NewTable", {}, "tagged"))
@@ -74,15 +75,15 @@ export function wrap(ctx: any, node: any, closure: integer): integer
     local module: integer? = nil
     local contract: any = nil
     if p.chunk then
-        local name = literal(ctx, node, "str", callables.MODULE)
-        module = ctx.emit(node, "LibCall", {library.id("MODULE_REQUIRE"), name}, "tagged")
-        contract = calls.dynamicInvokeContract(plan.call, 1)
+        local name = literal(ctx, node, "str", ownedcallables.MODULE)
+        module = ctx.emit(node, "LibCall", {corelibrary.id("MODULE_REQUIRE"), name}, "tagged")
+        contract = graphcalls.dynamicInvokeContract(plan.call, 1)
     else
-        module = ctx.emit(node, "Require", {values.pool(ctx, "str", callables.MODULE)}, "tagged")
-        contract = calls.invokeContract(plan.target, plan.call)
+        module = ctx.emit(node, "Require", {taggedvalues.pool(ctx, "str", ownedcallables.MODULE)}, "tagged")
+        contract = graphcalls.invokeContract(plan.target, plan.call)
     end
-    local callee = ctx.emit(node, "GetIdx", {module, literal(ctx, node, "str", callables.MEMBER)}, "tagged")
-    local answer = values.landed(
+    local callee = ctx.emit(node, "GetIdx", {module, literal(ctx, node, "str", ownedcallables.MEMBER)}, "tagged")
+    local answer = taggedvalues.landed(
         ctx,
         node,
         ctx.invoke(node, callee, {ctx.readHeld(body), ctx.readHeld(captured)}, contract, true)

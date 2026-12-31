@@ -2,6 +2,11 @@
 
 -- Runtime witnesses resolve application declarations. These are dependencies
 -- of the compiled application, not of the compiler implementation.
+import nupp.compiler.runtime.extensions
+import nupp.runtime.reflectionshape
+import nupp.internal.metatable
+import nupp.compiler.runtime.typewitness
+
 @allow("unused-binding")
 const _DYNAMIC_REQUIRES = "@requires-dynamically nothing"
 
@@ -23,10 +28,6 @@ ordinary writes cannot replace a descriptor field.
 
 See [reflection.md](docs/learn/language/reflection.md) for what a program does with a descriptor.
 ]]
-
-local extensions = require("nupp.compiler.runtime.extensions")
-local reflectionshape = require("nupp.runtime.reflectionshape")
-local metatable = require("nupp.internal.metatable")
 
 --- Reads a namespace member, installing a default when nothing is there yet.
 ---
@@ -99,7 +100,7 @@ end
 --- Installs the reflection registry and the descriptor protocol.
 --- @export
 export function install(namespace: any): any
-    require("nupp.compiler.runtime.typewitness").install(namespace)
+    typewitness.install(namespace)
     local api = claim(namespace, "__reflectionApi", {})
     api.extensionKey = extensions.key
     local reflect = claim(namespace, "__reflect", {})

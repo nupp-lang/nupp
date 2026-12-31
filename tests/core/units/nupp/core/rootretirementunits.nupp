@@ -2,16 +2,16 @@
 -- pressure, on the owned backend. Each case answers 0 when every check holds,
 -- else the sum of the weights of the checks that failed, plus a billion for
 -- every disagreement the collector's own reachability oracle reports.
-const native = require("nupp.runtime.vm.intrinsics")
-const arena = require("nupp.runtime.vm.arena")
-const heap = require("nupp.runtime.vm.heap")
-const collector = require("nupp.runtime.vm.collector")
-const values = require("nupp.runtime.vm.values")
-const framearena = require("nupp.runtime.core.arena")
-const frames = require("nupp.runtime.core.frames")
-const rootentry = require("nupp.runtime.core.rootentry")
-const frameroots = require("nupp.runtime.core.frameroots")
-const cellservice = require("nupp.runtime.core.cellservice")
+import nupp.runtime.vm.arena
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.collector
+import nupp.runtime.vm.values
+import nupp.runtime.core.frames
+import nupp.runtime.core.rootentry
+import nupp.runtime.core.frameroots
+import nupp.runtime.core.cellservice
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core
 
 const ORACLE: uint64 = 1000000000ULL
 
@@ -22,7 +22,7 @@ local function node(h: heap.Heap*, slots: uint64): uint64
         o.auxLen = slots
         local i: uint64 = 0ULL
         while i < slots do
-            native.store64(native.pointer(o.auxPtr), native.index(i * 8ULL), values.NIL)
+            intrinsics.store64(intrinsics.pointer(o.auxPtr), intrinsics.index(i * 8ULL), values.NIL)
             i = i + 1ULL
         end
         collector.initialized(h, o)
@@ -40,7 +40,7 @@ local function link(h: heap.Heap*, parent: uint64, slot: uint64, child: uint64):
     @unsafe do
         local o = heap.objectHeader(parent)
         collector.barrier(h, o, child)
-        native.store64(native.pointer(o.auxPtr), native.index(slot * 8ULL), child)
+        intrinsics.store64(intrinsics.pointer(o.auxPtr), intrinsics.index(slot * 8ULL), child)
     end
 end
 
@@ -51,10 +51,10 @@ local function rootsIn(borrows a: arena.Arena*, words: uint64): uint64
         if raw == nil then
             error("root retirement: no room for the roots")
         end
-        local base = native.address(raw)
+        local base = intrinsics.address(raw)
         local i: uint64 = 0ULL
         while i < words do
-            native.store64(native.pointer(base + i * 8ULL), 0, values.NIL)
+            intrinsics.store64(intrinsics.pointer(base + i * 8ULL), 0, values.NIL)
             i = i + 1ULL
         end
 
@@ -63,11 +63,11 @@ local function rootsIn(borrows a: arena.Arena*, words: uint64): uint64
 end
 
 local function setRoot(base: uint64, i: uint64, value: uint64): nil
-    native.store64(native.pointer(base + i * 8ULL), 0, value)
+    intrinsics.store64(intrinsics.pointer(base + i * 8ULL), 0, value)
 end
 
 local function getRoot(base: uint64, i: uint64): uint64
-    return native.load64(native.pointer(base + i * 8ULL), 0)
+    return intrinsics.load64(intrinsics.pointer(base + i * 8ULL), 0)
 end
 
 -- `weight` when the check failed.
@@ -96,28 +96,28 @@ local struct FrameFixture
 end
 
 local function startFrame(fixture: voidptr, pool: voidptr, helper: voidptr): uint64
-    local offset = native.fieldOffset<FrameFixture>("descriptor")
-    local data = native.offset(fixture, offset)
-    native.store64(data, native.fieldOffset<rootentry.Descriptor>("version"), 1ULL)
-    native.store64(
+    local offset = intrinsics.fieldOffset<FrameFixture>("descriptor")
+    local data = intrinsics.offset(fixture, offset)
+    intrinsics.store64(data, intrinsics.fieldOffset<rootentry.Descriptor>("version"), 1ULL)
+    intrinsics.store64(
         data,
-        native.fieldOffset<rootentry.Descriptor>("bodyOffset"),
-        native.word(native.fieldOffset<FrameFixture>("body") - offset)
+        intrinsics.fieldOffset<rootentry.Descriptor>("bodyOffset"),
+        intrinsics.word(intrinsics.fieldOffset<FrameFixture>("body") - offset)
     )
-    native.store64(data, native.fieldOffset<rootentry.Descriptor>("instructionCount"), 1ULL)
-    native.store64(data, native.fieldOffset<rootentry.Descriptor>("valueCount"), 1ULL)
-    native.store64(data, native.fieldOffset<rootentry.Descriptor>("integerCount"), 1ULL)
-    native.store64(
+    intrinsics.store64(data, intrinsics.fieldOffset<rootentry.Descriptor>("instructionCount"), 1ULL)
+    intrinsics.store64(data, intrinsics.fieldOffset<rootentry.Descriptor>("valueCount"), 1ULL)
+    intrinsics.store64(data, intrinsics.fieldOffset<rootentry.Descriptor>("integerCount"), 1ULL)
+    intrinsics.store64(
         data,
-        native.fieldOffset<rootentry.Descriptor>("tableOffset"),
-        native.word(native.fieldOffset<FrameFixture>("handlers") - offset)
+        intrinsics.fieldOffset<rootentry.Descriptor>("tableOffset"),
+        intrinsics.word(intrinsics.fieldOffset<FrameFixture>("handlers") - offset)
     )
-    native.store64(data, native.fieldOffset<rootentry.Descriptor>("handlerCount"), 1ULL)
+    intrinsics.store64(data, intrinsics.fieldOffset<rootentry.Descriptor>("handlerCount"), 1ULL)
 
     return rootentry.start(
         data,
-        native.sizeOf<FrameFixture>() - native.word(offset),
-        native.offset(fixture, native.fieldOffset<FrameFixture>("entry")),
+        intrinsics.sizeOf<FrameFixture>() - intrinsics.word(offset),
+        intrinsics.offset(fixture, intrinsics.fieldOffset<FrameFixture>("entry")),
         pool,
         4096ULL,
         helper,
@@ -132,36 +132,36 @@ export function frameSafepoint(): uint64
     do
         local a = arena.open(16777216ULL)
         @unsafe do
-            local mapped = arena.alloc(a, native.sizeOf<FrameFixture>(), 16ULL)
+            local mapped = arena.alloc(a, intrinsics.sizeOf<FrameFixture>(), 16ULL)
             local pool = arena.alloc(a, 4096ULL, 16ULL)
             local helper = arena.alloc(a, 4096ULL, 16ULL)
             if mapped == nil or pool == nil or helper == nil then
                 error("frame safepoint: fixture storage")
             end
             -- The entry borrows raw mapped extents until its frame retires.
-            local fixture = native.pointer(native.address(mapped))
+            local fixture = intrinsics.pointer(intrinsics.address(mapped))
             local initial = startFrame(fixture, pool, helper)
             if initial == 0ULL then
                 error("frame safepoint: root entry start")
             end
-            local entry = native.offset(fixture, native.fieldOffset<FrameFixture>("entry"))
-            local control = native.offset(entry, native.fieldOffset<rootentry.Storage>("root"))
-            local state = native.offset(entry, native.fieldOffset<rootentry.Storage>("state"))
-            local mark = native.offset(control, native.fieldOffset<frames.RootControl>("mark"))
-            local serial = native.load64(mark, native.fieldOffset<framearena.Mark>("serial"))
-            local frame = native.pointer(initial)
-            local scope = native.offset(fixture, native.fieldOffset<FrameFixture>("scope"))
-            local result = native.offset(fixture, native.fieldOffset<FrameFixture>("result"))
-            local input = native.offset(fixture, native.fieldOffset<FrameFixture>("input"))
-            local slot = native.loadPointer(frame, native.fieldOffset<frames.Frame>("values"))
-            local integers = native.loadPointer(frame, native.fieldOffset<frames.Frame>("integers"))
+            local entry = intrinsics.offset(fixture, intrinsics.fieldOffset<FrameFixture>("entry"))
+            local control = intrinsics.offset(entry, intrinsics.fieldOffset<rootentry.Storage>("root"))
+            local state = intrinsics.offset(entry, intrinsics.fieldOffset<rootentry.Storage>("state"))
+            local mark = intrinsics.offset(control, intrinsics.fieldOffset<frames.RootControl>("mark"))
+            local serial = intrinsics.load64(mark, intrinsics.fieldOffset<core.arena.Mark>("serial"))
+            local frame = intrinsics.pointer(initial)
+            local scope = intrinsics.offset(fixture, intrinsics.fieldOffset<FrameFixture>("scope"))
+            local result = intrinsics.offset(fixture, intrinsics.fieldOffset<FrameFixture>("result"))
+            local input = intrinsics.offset(fixture, intrinsics.fieldOffset<FrameFixture>("input"))
+            local slot = intrinsics.loadPointer(frame, intrinsics.fieldOffset<frames.Frame>("values"))
+            local integers = intrinsics.loadPointer(frame, intrinsics.fieldOffset<frames.Frame>("integers"))
             local h = heap.create(a)
             local pairs = frameroots.rootRangeCount(
                 state,
                 control,
                 serial,
-                native.address(scope),
-                native.sizeOf<frameroots.Scope>()
+                intrinsics.address(scope),
+                intrinsics.sizeOf<frameroots.Scope>()
             )
             if pairs ~= 3ULL then
                 error("frame safepoint: root range verification")
@@ -177,32 +177,32 @@ export function frameSafepoint(): uint64
                 count = count - 1ULL
             end
             local value, closure, wanted, raw = node(h, 1ULL), node(h, 1ULL), node(h, 1ULL), node(h, 8ULL)
-            setRoot(native.address(slot), 0ULL, value)
-            native.store64(frame, native.fieldOffset<frames.Frame>("closureRoot"), closure)
-            native.store64(input, 0, wanted)
-            native.store64(integers, 0, raw)
-            native.store64(result, native.fieldOffset<frameroots.Result>("value"), values.NIL)
+            setRoot(intrinsics.address(slot), 0ULL, value)
+            intrinsics.store64(frame, intrinsics.fieldOffset<frames.Frame>("closureRoot"), closure)
+            intrinsics.store64(input, 0, wanted)
+            intrinsics.store64(integers, 0, raw)
+            intrinsics.store64(result, intrinsics.fieldOffset<frameroots.Result>("value"), values.NIL)
 
             h.stress = true
             local stale = cellservice.construct(h, scope, state, control, serial + 1ULL, input, result)
             failures = miss(stale == 1ULL and h.liveCount == 4ULL and h.ranges.count == 0ULL, 1ULL)
-            local offset = native.fieldOffset<frames.Frame>("resultOwner")
-            local owner = native.load64(frame, offset)
-            native.store64(frame, offset, native.address(state))
+            local offset = intrinsics.fieldOffset<frames.Frame>("resultOwner")
+            local owner = intrinsics.load64(frame, offset)
+            intrinsics.store64(frame, offset, intrinsics.address(state))
             local wrongOwner = cellservice.construct(h, scope, state, control, serial, input, result)
-            native.store64(frame, offset, owner)
+            intrinsics.store64(frame, offset, owner)
             failures = failures + miss(wrongOwner == 1ULL and h.liveCount == 4ULL and h.ranges.count == 0ULL, 16ULL)
             if cellservice.construct(h, scope, state, control, serial, input, result) ~= 0ULL then
                 error("frame safepoint: verified constructor refused")
             end
-            local made = native.load64(result, native.fieldOffset<frameroots.Result>("value"))
+            local made = intrinsics.load64(result, intrinsics.fieldOffset<frameroots.Result>("value"))
             failures = failures + miss(
                 alive(h, value) and alive(h, closure) and alive(h, wanted) and alive(h, made),
                 2ULL
             )
             failures = failures + miss(not alive(h, raw) and h.liveCount == 4ULL and h.tasks.count == 0ULL, 4ULL)
 
-            local token = native.load64(scope, native.fieldOffset<frameroots.Scope>("serial"))
+            local token = intrinsics.load64(scope, intrinsics.fieldOffset<frameroots.Scope>("serial"))
             if frameroots.close(scope, token) ~= 1ULL then
                 error("frame safepoint: roots close")
             end
@@ -408,8 +408,10 @@ export function retirement(count: uint64, slots: uint64, stress: uint64): uint64
             -- `heap.enableAllocationMetrics`, from a borrow of the arena.
             local block = arena.alloc(
                 a,
-                native.sizeOf<heap.AllocationMetrics>() + heap.OBJECT_KIND_COUNT * native.sizeOf<heap.AllocationKind>(),
-                native.alignmentOf<heap.AllocationMetrics>()
+                intrinsics.sizeOf<
+                    heap.AllocationMetrics
+                >() + heap.OBJECT_KIND_COUNT * intrinsics.sizeOf<heap.AllocationKind>(),
+                intrinsics.alignmentOf<heap.AllocationMetrics>()
             )
             if block == nil then
                 error("root retirement: no metrics")

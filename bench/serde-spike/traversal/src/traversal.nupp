@@ -1,4 +1,5 @@
-local json = require("serde.json")
+import serde.json
+
 -- serde's JSON cursor is internal, and measuring it directly is this
 -- benchmark's point, so it is loaded past the checked import boundary.
 local syntax: any = _G.require("nupp.serde.internal.json.syntax")

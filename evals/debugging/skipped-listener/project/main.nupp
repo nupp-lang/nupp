@@ -1,4 +1,4 @@
-local screens = require("screens")
+import screens
 
 local app = screens.start()
 app:follow("editor", "a.txt")

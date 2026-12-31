@@ -35,10 +35,9 @@ A sequence that holds only integers, or only floats, is a column. An integer in
 a column is its difference from the one before it. Numeric storage is a column
 too, when that is shorter than its bytes.
 ]] @!internal
-
-const varints = require("nupp.core.bytecode.varint")
-const storage = require("nupp.runtime.storage")
-const compression = require("nupp.compression")
+import nupp.runtime.storage
+import nupp.compression
+import nupp.core.bytecode.varint
 
 const MAGIC = "NUPPSAV2"
 const STORED = 0
@@ -272,11 +271,11 @@ export function encode(graph: string, trace: Trace?, based: boolean?): string
     end
 
     local function put(value: integer): nil
-        parts[#parts + 1] = varints.encode(value as uint64)
+        parts[#parts + 1] = varint.encode(value as uint64)
     end
 
     local function signed(value: uint64): nil
-        parts[#parts + 1] = varints.encode(varints.zigzag(value))
+        parts[#parts + 1] = varint.encode(varint.zigzag(value))
     end
 
     local strings: {[string]: integer} = {}
@@ -292,7 +291,7 @@ export function encode(graph: string, trace: Trace?, based: boolean?): string
         local id = stringCount
         strings[value] = id
         stringCount += 1
-        stringParts[#stringParts + 1] = varints.encode(#value as uint64)
+        stringParts[#stringParts + 1] = varint.encode(#value as uint64)
         stringParts[#stringParts + 1] = value
 
         return id, true
@@ -314,7 +313,7 @@ export function encode(graph: string, trace: Trace?, based: boolean?): string
 
     local function putObject(id: integer, step: string): nil
         if id < named then
-            parts[#parts + 1] = varints.encode((id as uint64) << CLASS_BITS | OBJECT)
+            parts[#parts + 1] = varint.encode((id as uint64) << CLASS_BITS | OBJECT)
             return
         elseif id > named then
             fail("numbers its objects out of order")
@@ -330,7 +329,7 @@ export function encode(graph: string, trace: Trace?, based: boolean?): string
     local function putBits(bits: uint64): nil
         if bits >> TAG_SHIFT == INTEGER_TAG then
             local value = ((bits & PAYLOAD_BITS) ~ PAYLOAD_SIGN) - PAYLOAD_SIGN
-            parts[#parts + 1] = varints.encode(varints.zigzag(value) << 1ULL)
+            parts[#parts + 1] = varint.encode(varint.zigzag(value) << 1ULL)
             return
         end
         local code = bits == NIL_BITS and VALUE_NIL
@@ -525,7 +524,7 @@ export function encode(graph: string, trace: Trace?, based: boolean?): string
         if plain then
             at += 2 * CHECKSUM_BYTES
         else
-            parts[tagAt] = varints.encode((TAG_RECORD + shape * 2 + 1) as uint64)
+            parts[tagAt] = varint.encode((TAG_RECORD + shape * 2 + 1) as uint64)
             sequence()
             entries()
         end
@@ -561,7 +560,7 @@ export function encode(graph: string, trace: Trace?, based: boolean?): string
             if kind == KIND_SET then
                 fail("has a set with a metatable")
             end
-            parts[tagAt] = varints.encode(TAG_META_TABLE)
+            parts[tagAt] = varint.encode(TAG_META_TABLE)
             value("<metatable>")
         end
 
@@ -686,7 +685,7 @@ export function encode(graph: string, trace: Trace?, based: boolean?): string
 
     return table.concat(
         head
-    ) .. varints.encode(stringCount as uint64) .. table.concat(stringParts) .. table.concat(parts)
+    ) .. varint.encode(stringCount as uint64) .. table.concat(stringParts) .. table.concat(parts)
 end
 
 --- The graph `encode` made `bytes` of. A count makes this allocate no more than
@@ -718,7 +717,7 @@ export function decode(bytes: string, based: boolean?): string
 
     local function wide(what: string): uint64
         local value: uint64
-        value, at = varints.decode(bytes, at, what, fail)
+        value, at = varint.decode(bytes, at, what, fail)
 
         return value
     end
@@ -802,7 +801,7 @@ export function decode(bytes: string, based: boolean?): string
     local function value(): nil
         local saved = wide("a value")
         if saved & 1ULL == 0ULL then
-            putBits(columnBits(COLUMN_INTEGERS, varints.unzigzag(saved >> 1ULL)))
+            putBits(columnBits(COLUMN_INTEGERS, varint.unzigzag(saved >> 1ULL)))
             return
         end
         local rest = saved >> CLASS_BITS
@@ -823,7 +822,7 @@ export function decode(bytes: string, based: boolean?): string
         elseif rest == VALUE_FLOAT then
             put("\0" .. take(BITS_REF_BYTES - 1))
         elseif rest == VALUE_WHOLE then
-            putBits(columnBits(COLUMN_WHOLES, varints.unzigzag(wide("a float"))))
+            putBits(columnBits(COLUMN_WHOLES, varint.unzigzag(wide("a float"))))
         else
             fail("has a value of no known kind")
         end
@@ -846,7 +845,7 @@ export function decode(bytes: string, based: boolean?): string
             elseif column == COLUMN_FLOATS then
                 put("\0" .. take(BITS_REF_BYTES - 1))
             else
-                before = before + varints.unzigzag(wide("a column's value"))
+                before = before + varint.unzigzag(wide("a column's value"))
                 putBits(columnBits(column, before))
             end
         end
@@ -874,7 +873,7 @@ export function decode(bytes: string, based: boolean?): string
         end
         local before = 0ULL
         for _ = 1, length // width do
-            before = before + varints.unzigzag(wide("a column's value"))
+            before = before + varint.unzigzag(wide("a column's value"))
             put(elementBytes(before, width))
         end
     end
@@ -929,7 +928,7 @@ export function decode(bytes: string, based: boolean?): string
             putText()
         elseif tag == TAG_INTEGER then
             put(string.char(KIND_INTEGER))
-            putBits(varints.unzigzag(wide("an integer")))
+            putBits(varint.unzigzag(wide("an integer")))
         elseif tag == TAG_STORAGE then
             local elementKind = number("a kind of storage") & 0xff
             put(string.char(KIND_TYPED_STORAGE, elementKind))
@@ -960,7 +959,7 @@ export function decode(bytes: string, based: boolean?): string
             local words = count("a count of numbers")
             put(u32bytes(words * WORD_BYTES))
             for _ = 1, words do
-                put(elementBytes(varints.unzigzag(wide("a number")), WORD_BYTES))
+                put(elementBytes(varint.unzigzag(wide("a number")), WORD_BYTES))
             end
         elseif tag == TAG_THREAD then
             put(string.char(KIND_THREAD))
@@ -968,7 +967,7 @@ export function decode(bytes: string, based: boolean?): string
         elseif tag == TAG_MAIN then
             put(string.char(KIND_MAIN))
         elseif tag == TAG_BASE and based then
-            local id = (expected as uint64) + varints.unzigzag(wide("a base's object"))
+            local id = (expected as uint64) + varint.unzigzag(wide("a base's object"))
             if id > MOST then
                 fail("names an object its base does not have")
             end

@@ -3,9 +3,10 @@ The lowering of checked programs to the portable typed IR (nupp.compiler.ir): th
 verifier takes every function of small programs, which between them have each kind of way
 out, and what some of their operations are.
 ]]
+import tests.helpers.typedir
+
 local loader: any = require
 local test = require("assert")
-local typedir = require("tests.helpers.typedir")
 local check: any = loader("nupp.compiler.check")
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local across: any = loader("nupp.compiler.ir.across")

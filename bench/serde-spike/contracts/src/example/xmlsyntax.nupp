@@ -1,9 +1,9 @@
-local core = require("serde")
-local utf8 = require("utf8")
+import utf8
+import serde
 
 -- This fixture accepts ASCII qualified names and UTF-8 content. It deliberately
 -- refuses DTDs and processing instructions; it never fetches external entities.
-export record Field is core.WireField
+export record Field is serde.WireField
     @readonly namespaceUri: string
     @readonly localName: string
     @readonly role: "attribute" | "element"
@@ -284,7 +284,7 @@ export function reader(input: string): Reader
     return Reader(input = input, position = 1, frames = {}, pendingEnd = false, roots = 0, events = 0)
 end
 
-export function identity(value: core.WireField): Field
+export function identity(value: serde.WireField): Field
     if not (value is Field) then
         error("not an XML field identity", 2)
     end

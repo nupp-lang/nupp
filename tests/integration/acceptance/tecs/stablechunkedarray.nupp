@@ -5,8 +5,8 @@ stable even when ids are recycled.
 
 Ported from tecs `src/tecs/internal/ffi/StableChunkedArray.tl`.
 ]=]
+import ffi
 
-const ffi = require("ffi")
 const floor = math.floor
 
 local M = {}

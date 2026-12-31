@@ -1,7 +1,6 @@
 @!internal
-
-local suspension = require("nupp.suspension")
-local operations = require("nupp.runtime.operations")
+import nupp.suspension
+import nupp.runtime.operations
 
 export function create(clock: any): any
     local time = {}

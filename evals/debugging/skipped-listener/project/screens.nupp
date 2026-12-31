@@ -1,7 +1,6 @@
 -- The app's screens. Each follows which document is open, and one that shows a
 -- document closes when another opens.
-
-const signals = require("signal")
+import signal
 
 export record Screen
     name: string
@@ -9,7 +8,7 @@ export record Screen
 end
 
 export record App
-    opened: signals.Signal
+    opened: signal.Signal
     screens: {Screen}
 
     --- Adds a screen that always shows the document that is open.
@@ -27,14 +26,14 @@ export record App
     function preview(self, document: string): Screen
         local screen = Screen(name = "preview of " .. document, document = document)
         self.screens[#self.screens + 1] = screen
-        local listener: signals.Listener? = nil
+        local listener: signal.Listener? = nil
         listener = function(now: string): nil
             if now ~= document then
                 self:close(screen)
-                self.opened:disconnect(listener as signals.Listener)
+                self.opened:disconnect(listener as signal.Listener)
             end
         end
-        self.opened:connect(listener as signals.Listener)
+        self.opened:connect(listener as signal.Listener)
 
         return screen
     end
@@ -59,5 +58,5 @@ export record App
 end
 
 export function start(): App
-    return App(opened = signals.create(), screens = {})
+    return App(opened = signal.create(), screens = {})
 end

@@ -1,15 +1,16 @@
-local core = require("serde")
+import serde
+
 local record Resource is own.Closeable
     function close(takes self): nil
     end
 end
-local record Member is core.Member
+local record Member is serde.Member
     @readonly name: string
     @readonly index: integer?
 end
 
-local function invalid(adapter: core.Adapter<Resource, Member>): core.Binding<Resource>
-    return core.Bound<Resource, Member>(adapter = adapter)
+local function invalid(adapter: serde.Adapter<Resource, Member>): serde.Binding<Resource>
+    return serde.Bound<Resource, Member>(adapter = adapter)
 end
 
 return invalid

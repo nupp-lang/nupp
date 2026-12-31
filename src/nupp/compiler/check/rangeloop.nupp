@@ -7,13 +7,12 @@ loop over it becomes `for i = 0, n - 1` in the tree before either is typed, so t
 checker, every lowering and the vectorizer see the plain counting loop and
 nothing is called.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local T = require("nupp.compiler.types")
-local relations = require("nupp.compiler.types.relations")
-local state = require("nupp.compiler.check.state")
-local syntax = require("nupp.compiler.check.editionsyntax")
-local metatable = require("nupp.internal.metatable")
+import nupp.compiler.syntax.cst
+import nupp.compiler.types.relations
+import nupp.compiler.check.state
+import nupp.internal.metatable
+import nupp.compiler.types
+import nupp.compiler.check.editionsyntax
 
 -- The `range(...)` call `stat` counts over, or nil when it iterates something else.
 local function header(c: state.Checker, stat: any): any
@@ -45,13 +44,13 @@ export function rewrite(c: state.Checker, stat: any): boolean
         c.diag("NUPP2002", call, "range takes one count, as in range(n)", nil, {
             help = "write for i = first, last to start anywhere else"
         })
-        limit = syntax.numberNode(at, 0)
+        limit = editionsyntax.numberNode(at, 0)
     end
     if #stat.names ~= 1 then
         c.diag("NUPP2002", stat.names[2], "a loop over range has one variable")
     end
-    local start = syntax.numberNode(at, 0)
-    local stop = syntax.binop(limit, "-", syntax.numberNode(at, 1), at)
+    local start = editionsyntax.numberNode(at, 0)
+    local stop = editionsyntax.binop(limit, "-", editionsyntax.numberNode(at, 1), at)
     for index, child in ipairs(stat) do
         if child == call then
             stat[index] = start
@@ -80,16 +79,16 @@ end
 export function checkCount(c: state.Checker, stat: any): nil
     local count = stat.rangeCount
     local counted = count and count.inferredType or nil
-    if not counted or counted == T.any then
+    if not counted or counted == types.any then
         return
     end
-    local raw = T.unwrapOwnership(counted)
-    local fraction = raw.tag == "literal" and relations.isA(raw, T.number) and not relations.isA(raw, T.integer)
+    local raw = types.unwrapOwnership(counted)
+    local fraction = raw.tag == "literal" and relations.isA(raw, types.number) and not relations.isA(raw, types.integer)
     if fraction or raw.tag == "uint64" then
         c.diag(
             "NUPP2001",
             cst.firstToken(count),
-            ("range counts to an integer, not %s"):format(T.tostring(counted)),
+            ("range counts to an integer, not %s"):format(types.tostring(counted)),
             nil,
             {help = "convert the count to an integer first"}
         )

@@ -9,10 +9,10 @@ none. Otherwise a source checkout runs `scripts/markdown-library`, which builds
 the library once per machine and prints its path. A compiler with no checkout
 behind it has no library, and says so rather than writing a site without one.
 ]]
-const library = require("nupp.runtime.provider.markdownlibrary")
-const envMod = require("nupp.compiler.project.env")
-const fs = require("nupp.compiler.fs")
-const process = require("nupp.compiler.process")
+import nupp.compiler.fs
+import nupp.compiler.process
+import nupp.runtime.provider.markdownlibrary
+import nupp.compiler.project.env
 
 const windows = package.config:sub(1, 1) == "\\"
 
@@ -21,11 +21,11 @@ local problem: string? = nil
 
 local function provision(): string?
     if os.getenv("NUPP_MARKDOWN_LIBRARY") ~= nil then
-        return library.unavailable
+        return markdownlibrary.unavailable
     end
-    local root = envMod.compilerRoot()
+    local root = env.compilerRoot()
     if root == nil then
-        return library.unavailable
+        return markdownlibrary.unavailable
     end
     local script = fs.join(root, "scripts/markdown-library")
     local code, text = process.capture({windows and "sh.exe" or "sh", script})
@@ -40,14 +40,14 @@ local function provision(): string?
     if code ~= 0 or answer == nil then
         return "cannot build the Markdown library HTML site generation needs:\n" .. text
     end
-    library.open(answer)
+    markdownlibrary.open(answer)
 
     return nil
 end
 
 --- Why HTML cannot be rendered, or nil when it can.
 export function unavailable(): string?
-    if library.available() then
+    if markdownlibrary.available() then
         return nil
     end
     if not settled then
@@ -64,5 +64,5 @@ export function render(text: string): (string?, string?)
         return nil, reason
     end
 
-    return library.render(text)
+    return markdownlibrary.render(text)
 end

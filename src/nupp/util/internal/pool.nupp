@@ -24,8 +24,7 @@ Record instances are ordinary tables, cleared on release. Struct rows are
 zero-filled on acquisition and occupy pages that never move. Record pools
 work on every backend; struct pools require C storage.
 ]]
-
-local metatable = require("nupp.internal.metatable")
+import nupp.internal.metatable
 
 -- Struct pages are selected at their call site; record pools need no storage.
 const _DYNAMIC_REQUIRES = "@requires-dynamically nupp.util.internal.structpool"

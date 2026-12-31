@@ -1,5 +1,6 @@
+import bytes.span
+
 local gpu = io.gpu
-local span = require("bytes.span")
 
 const BLOCK = 256
 

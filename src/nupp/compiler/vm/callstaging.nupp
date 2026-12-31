@@ -1,7 +1,6 @@
 -- Which values a function computes straight into the slots its calls take
 -- them from (nupp.compiler.vm.coregraphexecutable).
-
-local typedbranches = require("nupp.compiler.vm.typedbranches")
+import nupp.compiler.vm.typedbranches
 
 -- Operations that may stage a call in the call window as they run: a library
 -- call or a capturing closure stages its operands there, and an operation

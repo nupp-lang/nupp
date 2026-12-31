@@ -1,8 +1,8 @@
 -- Packages a core compiler and its C bridge as a release-ready seed.
-
-local fs = require("nupp.compiler.fs")
-local process = require("nupp.compiler.process")
-local hash = require("nupp.compiler.hash")
+import nupp.compiler.fs
+import nupp.compiler.process
+import nupp.compiler.hash
+import nupp.tools.vm.fixpoint
 
 --- What a packaged core seed is.
 export type CoreSeed = {
@@ -77,7 +77,6 @@ export function coreSeed(
     revision: string,
     directory: string
 ): (CoreSeed?, string?)
-    local fixpoint = require("nupp.tools.vm.fixpoint")
     if not revision:match("^[%w._-]+$") then
         return nil, "the source revision must be a plain name: " .. revision
     end

@@ -7,14 +7,13 @@ call of a function value passes the object after everything else. A function tha
 something takes it there, and any other doesn't look, so both have one way to be called,
 and a call by name passes nothing more.
 ]]
-
-const calls = require("nupp.core.lowering.own.typed.calls")
-const objects = require("nupp.core.lowering.own.typed.objects")
-const reading = require("nupp.core.lowering.own.typed.reading")
-const shapes = require("nupp.core.lowering.own.typed.shapes")
-const state = require("nupp.core.lowering.own.typed.state")
-const {type Lowering} = require("nupp.core.lowering.own.typed.state")
-const {type Place} = require("nupp.core.lowering.own.typed.objects")
+import nupp.core.lowering.own.typed.calls
+import nupp.core.lowering.own.typed.objects
+import nupp.core.lowering.own.typed.reading
+import nupp.core.lowering.own.typed.shapes
+import nupp.core.lowering.own.typed.state
+import nupp.core.lowering.own.typed.state.{Lowering}
+import nupp.core.lowering.own.typed.objects.{Place}
 
 --- Makes the object of a function from its `closure` constant, with every capture 0,
 --- and gives it with one claim, or an error.

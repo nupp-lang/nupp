@@ -9,9 +9,8 @@ slot for a pad added later. A provider calls [](Table.add), [](Table.remove),
 [](Table.press) and [](Table.move) as the platform reports; each changes the
 table and emits the typed event at the slot's address on [](Table.events).
 ]]
-
-local events = require("events")
-local types = require("nupp.gamepad.types")
+import events
+import nupp.gamepad.types
 
 --- One pad in its slot. Its level queries ask the provider.
 export record Entry is types.Pad

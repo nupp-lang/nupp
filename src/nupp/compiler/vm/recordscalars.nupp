@@ -1,8 +1,8 @@
-local graph = require("nupp.compiler.vm.graph")
-local signatures = require("nupp.compiler.vm.graphsignatures")
-local recordplan = require("nupp.compiler.vm.recordplan")
-local variablerows = require("nupp.compiler.vm.variablerows")
-local {type Block, type Edits, type Fields, type Layout} = require("nupp.compiler.vm.recordplan")
+import nupp.compiler.vm.graph
+import nupp.compiler.vm.recordplan
+import nupp.compiler.vm.variablerows
+import nupp.compiler.vm.graphsignatures
+import nupp.compiler.vm.recordplan.{Block, Edits, Fields, Layout}
 
 local type Flow = {
     entries: {[integer]: Block},
@@ -151,10 +151,10 @@ local function carryFields(g: any, rewrites: any, flow: Flow): any
 end
 
 local function replaceOperands(op: string, args: any, aliases: any, value: integer): nil
-    local sig = signatures.parsed[op]
+    local sig = graphsignatures.parsed[op]
     for index, operand in ipairs(args) do
-        local class = signatures.operandClass(sig, index)
-        if (signatures.classes[class] ~= nil or class == "a") and aliases[operand] then
+        local class = graphsignatures.operandClass(sig, index)
+        if (graphsignatures.classes[class] ~= nil or class == "a") and aliases[operand] then
             args[index] = value
         end
     end

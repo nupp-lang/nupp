@@ -19,10 +19,9 @@ words:
 A string is a length word, its bytes and zeros to a whole word, and a zero
 offset is none.
 ]]
-
-local debugranges = require("nupp.compiler.vm.debugranges")
-local imagebytes = require("nupp.compiler.vm.imagebytes")
-local variablerows = require("nupp.compiler.vm.variablerows")
+import nupp.compiler.vm.debugranges
+import nupp.compiler.vm.imagebytes
+import nupp.compiler.vm.variablerows
 
 --- A function's debug rows, as the lowering gathers them.
 export type Function = {

@@ -1,6 +1,6 @@
-local unit = require("nupp.compiler.vm.nativeunit")
-local sink = require("nupp.compiler.backend.nativegraph")
-local finalframe = require("nupp.compiler.vm.nativeframecontract")
+import nupp.compiler.vm.nativeunit
+import nupp.compiler.backend.nativegraph
+import nupp.compiler.vm.nativeframecontract
 
 const TARGET = "x86_64-pc-windows-msvc"
 
@@ -14,13 +14,13 @@ export function buildCall(
     calleeName: string,
     target: string?
 ): (string, integer, string)
-    local checked = unit.session(root, {{moduleName = moduleName, path = path}}, target or TARGET, include)
+    local checked = nativeunit.session(root, {{moduleName = moduleName, path = path}}, target or TARGET, include)
     local exports = checked.module(moduleName).exports
     local entry = assert(exports[entryName], "x64 call: expected an exported entry")
     local callee = assert(exports[calleeName], "x64 call: expected an exported callee")
-    local issued = finalframe.buildX64Call(entry, callee)
+    local issued = nativeframecontract.buildX64Call(entry, callee)
 
-    return sink.x64Call(issued)
+    return nativegraph.x64Call(issued)
 end
 
 -- Explicit Win64 startup proof using the existing one-word packet entry.
@@ -31,8 +31,8 @@ export function buildPageSize(
     path: string,
     name: string
 ): (string, integer, string)
-    local checked = unit.session(root, {{moduleName = moduleName, path = path}}, TARGET, include)
+    local checked = nativeunit.session(root, {{moduleName = moduleName, path = path}}, TARGET, include)
     local owner = assert(checked.module(moduleName).exports[name], "Win64 startup: expected an exported function")
 
-    return sink.win64PageSize(finalframe.buildWin64Foreign(owner))
+    return nativegraph.win64PageSize(nativeframecontract.buildWin64Foreign(owner))
 end

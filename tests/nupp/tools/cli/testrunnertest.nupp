@@ -1,7 +1,8 @@
 -- The worker command the carried test runner hands its parallel children
 -- (nupp.tools.cli.testrunner), built from a compiler root that needs quoting,
 -- and the argument table it forwards.
-local test = require("assert")
+import assert
+
 -- Untyped, so loading the suite does not check the whole runner again.
 local loader: any = require
 local runner: any = loader("nupp.tools.cli.testrunner")
@@ -10,20 +11,20 @@ local M = {}
 -- base-passes: moved from `testrunnertest.lua`, with this suite's helpers.
 function M.workerCommandQuotesShellMetacharactersInTheCompilerPath(): nil
     local program = runner.executable("/tmp/compiler's $HOME `false`", "nupp")
-    test.eq(program, "/tmp/compiler's $HOME `false`/bin/nupp")
-    test.eq(runner.workerCommand(program), "'/tmp/compiler'\\''s $HOME `false`/bin/nupp' test --internal-runner")
+    assert.eq(program, "/tmp/compiler's $HOME `false`/bin/nupp")
+    assert.eq(runner.workerCommand(program), "'/tmp/compiler'\\''s $HOME `false`/bin/nupp' test --internal-runner")
 end
 
 function M.withoutACompilerRootTheWorkerRunsWhatThisProcessWasStartedAs(): nil
-    test.eq(runner.executable(nil, "/usr/local/bin/nupp"), "/usr/local/bin/nupp")
+    assert.eq(runner.executable(nil, "/usr/local/bin/nupp"), "/usr/local/bin/nupp")
 end
 
 function M.theRunnerReadsItsArgumentsBehindTheProgram(): nil
     local arguments = runner.forwarded("nupp", {"--json", "--worker-report=/tmp/report path.json"})
-    test.eq(arguments[0], "nupp")
-    test.eq(arguments[1], "--json")
-    test.eq(arguments[2], "--worker-report=/tmp/report path.json")
-    test.eq(#arguments, 2)
+    assert.eq(arguments[0], "nupp")
+    assert.eq(arguments[1], "--json")
+    assert.eq(arguments[2], "--worker-report=/tmp/report path.json")
+    assert.eq(#arguments, 2)
 end
 
 return M

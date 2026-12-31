@@ -71,6 +71,9 @@ raw DEFLATE has no checksum at all. Trailing bytes are rejected in every case.
 
 The `deflateraw` options key configures the `deflate-raw` format.
 ]]
+import nupp.internal.metatable
+import nupp.io.internal.bytes
+import nupp.compression
 
 export bytes.internal.bytestypes.{SharedBytes}
 export nupp.compression.{
@@ -91,14 +94,11 @@ export nupp.util.internal.bitset.{Bitset}
 export nupp.util.internal.encoding.{base64decode, base64encode, hexencode}
 export nupp.util.internal.hash.{fnv1a64}
 
-const {type Buffer as StorageBuffer, type BufferWriteLease as WriteLease} = require("nupp.io.internal.bytes")
-local metatable = require("nupp.internal.metatable")
-
 --- An exclusive prepared region of a buffer. Its span may be written, then the
 --- lease is committed with the number of bytes that actually landed. Dropping a
 --- lease aborts it without changing the buffer's logical length.
 --- @export
-export type BufferWriteLease = WriteLease
+export type BufferWriteLease = bytes.BufferWriteLease
 
 --- Growable byte storage.
 ---
@@ -124,18 +124,16 @@ export type BufferWriteLease = WriteLease
 --- its writer is dropped and the lease is committed.
 ---
 --- @export
-export type Buffer = StorageBuffer
+export type Buffer = bytes.Buffer
 
 --- @internal
 export const Buffer = metatable.set({}, {
     __index = function(self: table, key: string): any
-        local member = (require("nupp.io.internal.bytes").Buffer as any)[key]
+        local member = (bytes.Buffer as any)[key]
         rawset(self, key, member)
         return member
     end,
-}) as metatable<StorageBuffer>
-
-local compressionapi = require("nupp.compression")
+}) as metatable<bytes.Buffer>
 
 local checksumapi = require("nupp.digest.checksum")
 
@@ -158,7 +156,7 @@ export function formats(kind: FormatKind): {string}
     elseif kind == "mac" then
         return macapi.formats()
     elseif kind == "compression" then
-        return compressionapi.formats()
+        return compression.formats()
     end
     error("unknown bytes format kind " .. tostring(kind), 2)
 end

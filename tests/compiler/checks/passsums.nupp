@@ -8,12 +8,12 @@ in the forms a compiler gives them: tested at the top or at the bottom, in one
 block or two, of either kind of word, with bounds that are constants or are not,
 over memory as it is or over a span that is counted.
 ]]
+import tests.compiler.checks.passgraphs
+import tests.compiler.checks.passspans
 
 local loader: any = require
 local flat: any = loader("nupp.compiler.vm.graphflat")
 local flatverify: any = loader("nupp.compiler.vm.graphflatverify")
-local graphs = require("tests.compiler.checks.passgraphs")
-local spans = require("tests.compiler.checks.passspans")
 
 const WORD = 8
 
@@ -99,7 +99,7 @@ end
 --- @raises string when the graph is not a valid one
 export function loop(shape: Shape): any
     local kind = shape.kind or "int64"
-    local g = flat.new(graphs.PARAMETERS, "uint64")
+    local g = flat.new(passgraphs.PARAMETERS, "uint64")
     local entry, header, body, last = flat.block(g), flat.block(g), flat.block(g), flat.block(g)
 
     -- The index, the bound and the total, which each block takes.
@@ -158,11 +158,11 @@ export function loop(shape: Shape): any
 end
 
 --- A loop over a span one time in three, and over memory otherwise.
-export function generate(next_: graphs.Random): any
+export function generate(next_: passgraphs.Random): any
     if next_(3) == 1 then
         local kind = next_(6)
 
-        return spans.loop({
+        return passspans.loop({
             checked = true,
             sum = true,
             count = next_(WORDS + 1) - 1,

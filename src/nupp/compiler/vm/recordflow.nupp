@@ -1,16 +1,16 @@
-local signatures = require("nupp.compiler.vm.graphsignatures")
-local recordfacts = require("nupp.compiler.vm.recordfacts")
-local {type Suspensions} = require("nupp.compiler.vm.recordfacts")
-local recordplan = require("nupp.compiler.vm.recordplan")
-local {type Block} = require("nupp.compiler.vm.recordplan")
-local library = require("nupp.compiler.vm.corelibrary")
+import nupp.compiler.vm.recordfacts
+import nupp.compiler.vm.recordplan
+import nupp.compiler.vm.graphsignatures
+import nupp.compiler.vm.corelibrary
+import nupp.compiler.vm.recordfacts.{Suspensions}
+import nupp.compiler.vm.recordplan.{Block}
 
 const ATTACH_CLASS = recordplan.ATTACH_CLASS
 local identityCalls = {
     [ATTACH_CLASS] = true,
-    [library.id("GETMETATABLE")] = true,
-    [library.id("RAWEQUAL")] = true,
-    [library.id("RECORD_IS")] = true
+    [corelibrary.id("GETMETATABLE")] = true,
+    [corelibrary.id("RAWEQUAL")] = true,
+    [corelibrary.id("RECORD_IS")] = true
 }
 
 local function staticEdges(term: any): boolean
@@ -146,15 +146,15 @@ local function proveBlock(
         if not suspension and suspensions and recordfacts.isSuspension(b, suspensions, at) then
             suspension = at
         end
-        local signature = signatures.parsed[op]
+        local signature = graphsignatures.parsed[op]
         for index, value in ipairs(args) do
-            local class = signatures.operandClass(signature, index)
-            if (signatures.classes[class] ~= nil or class == "a") and aliases[value] then
+            local class = graphsignatures.operandClass(signature, index)
+            if (graphsignatures.classes[class] ~= nil or class == "a") and aliases[value] then
                 if op == "Eq"
                     or op == "Lt"
                     or op == "Le"
                     or op == "Destroy"
-                    or op == "LibCall" and identityCalls[library.split(args[1])]
+                    or op == "LibCall" and identityCalls[corelibrary.split(args[1])]
                     or (op == "GetIdx" or op == "SetIdx") and aliases[args[2]]
                     or op == "SetIdx" and aliases[args[1]] and aliases[args[3]]
                 then

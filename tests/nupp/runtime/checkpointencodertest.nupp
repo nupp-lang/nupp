@@ -2,9 +2,11 @@
 -- writes the bytes the plain codec writes for the same checkpoint. Each case
 -- suspends a coroutine holding a graph and saves it both ways: by the walk
 -- alone, which refuses the codec's fallback, and by the codec.
+import nupp.runtime.provider.coresnapshot
+import nupp.runtime.storage
+import nupp.runtime.scheduler
+
 local legacy: any = require("tests.helpers.legacymetatables")
-local coresnapshot = require("nupp.runtime.provider.coresnapshot")
-local storage = require("nupp.runtime.storage")
 -- The suspended closures reach the library through these upvalues rather
 -- than the suite's environment, which holds the runner's open files.
 local yield = coroutine.yield
@@ -206,7 +208,6 @@ function M.plainDataMatchesTheCodec(): nil
 end
 
 function M.aSaveNamesOnlyWhatTheRuntimeHadBeforeTheProgramRan(): nil
-    local scheduler = require("nupp.runtime.scheduler")
     coresnapshot.bindRuntime()
 
     @nosuspend

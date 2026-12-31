@@ -1,11 +1,10 @@
 -- A relocatable, plain-data view of one parsed module: its path, its name, and the
 -- project modules it depends on. Workers emit these without checker identities, and
 -- the coordinator links them into the components it schedules.
-
-local componentsOf = require("nupp.compiler.components")
-local cst = require("nupp.compiler.syntax.cst")
-local docblock = require("nupp.compiler.syntax.docblock")
-local builtinExtensions = require("nupp.compiler.builtinextensions")
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.docblock
+import nupp.compiler
+import nupp.compiler.builtinextensions
 
 local function dottedPath(node): {string}?
     local parts = {}
@@ -99,7 +98,7 @@ export function emit(path: string, parsed: any, header: any, index: any): any
 
     for _, name in ipairs(header.dependencies or {}) do
         depend(name)
-        builtinExtensions.dependencies(name, depend)
+        builtinextensions.dependencies(name, depend)
     end
     if not supported or supported[header.moduleName] ~= false then
         for _, declaration in ipairs(header.declarations or {}) do
@@ -119,9 +118,9 @@ export function emit(path: string, parsed: any, header: any, index: any): any
             return
         end
         if node.kind == "name" and node.token then
-            builtinExtensions.dependencies(node.token.text, depend)
+            builtinextensions.dependencies(node.token.text, depend)
         elseif node.kind == "tname" and node.base and node[2] and node[2].kind == "." then
-            builtinExtensions.dependencies(node.base.text, depend)
+            builtinextensions.dependencies(node.base.text, depend)
         end
         if (node.kind == "pragmaStmt" or node.kind == "annotationApply") and node.name then
             annotationUses[node.name.text] = true
@@ -140,7 +139,7 @@ export function emit(path: string, parsed: any, header: any, index: any): any
                 )
             then
                 depend(required as string)
-                builtinExtensions.dependencies(required as string, depend)
+                builtinextensions.dependencies(required as string, depend)
             end
         end
         if node.kind == "dotIndex" and not insideDot then
@@ -310,7 +309,7 @@ export function link(objects: {any}, dependencyOnly: {[string]: boolean}?): any
         edges[path] = targets
     end
 
-    local components = componentsOf.find(paths, edges)
+    local components = compiler.components.find(paths, edges)
     local componentOf: {[string]: integer} = {}
     for index, component in ipairs(components) do
         table.sort(component)

@@ -15,14 +15,13 @@ value builds both sides, one after the other.
 The runtime's modules are read as text for the constants and the signatures a
 handler names: they are the runtime's, which the compiler does not load.
 ]]
-
-const parser = require("nupp.compiler.syntax.parser")
-const cst = require("nupp.compiler.syntax.cst")
-const bindingtimes = require("nupp.build.declarations.bindingtimes")
-const nativegraph = require("nupp.compiler.vm.nativegraph")
-const oracle = require("nupp.compiler.backend.oracle")
-const ir = require("nupp.compiler.backend.ir")
-const layouts = require("nupp.build.declarations.layouts")
+import nupp.compiler.syntax.parser
+import nupp.compiler.syntax.cst
+import nupp.build.declarations.bindingtimes
+import nupp.compiler.vm.nativegraph
+import nupp.compiler.backend.oracle
+import nupp.compiler.backend.ir
+import nupp.build.declarations.layouts
 
 --- A handler to compile: its opcode, and the number its arm tests for.
 export type Arm = {

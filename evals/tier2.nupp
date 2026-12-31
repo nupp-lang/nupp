@@ -1,6 +1,6 @@
-local harness = require("harness")
-local tier2 = require("tier2eval")
-local json = require("serde.json")
+import harness
+import serde.json
+import tier2eval
 
 local arguments = {...} as {string}
 
@@ -74,7 +74,7 @@ local function main(): integer
     repo = harness.absolute(repo)
     out = harness.absolute(out)
     if candidates ~= nil then
-        for _, candidate in ipairs(tier2.candidates(repo, candidates)) do
+        for _, candidate in ipairs(tier2eval.candidates(repo, candidates)) do
             print(
                 (
                     "%s  src=%d suites=%d  %s"
@@ -90,7 +90,7 @@ local function main(): integer
     if not harness.commandAvailable("claude") then
         error("the `claude` CLI is not on PATH", 0)
     end
-    commit = tier2.git(repo, {"rev-parse", "--short", commit}):match("^%s*(.-)%s*$")
+    commit = tier2eval.git(repo, {"rev-parse", "--short", commit}):match("^%s*(.-)%s*$")
     if commit == nil or commit == "" then
         error("cannot resolve the commit", 0)
     end
@@ -100,23 +100,31 @@ local function main(): integer
     end
     local at = harness.temporaryDirectory("nupp-eval-t2-" .. commit .. "-")
     local ok, status = pcall(function(): integer
-        local prepared = tier2.prepare(repo, commit, at)
-        local names = tier2.suiteNames(prepared.suites)
-        local spec = tier2.digests(at, prepared.suites)
+        local prepared = tier2eval.prepare(repo, commit, at)
+        local names = tier2eval.suiteNames(prepared.suites)
+        local spec = tier2eval.digests(at, prepared.suites)
         print(
             (
                 "replaying %s: %d file(s) left at the parent, carrying %s"
             ):format(commit, #prepared.reverted, table.concat(names, ", "))
         )
-        local passed, before = tier2.runSuites(at, names)
+        local passed, before = tier2eval.runSuites(at, names)
         if passed then
             error(table.concat(names, ", ") .. " already passes with " .. commit .. " reverted; not a task", 0)
         end
         local transcript = harness.join(out, commit .. "-transcript.jsonl")
-        local agent = harness.runAgent(at, tier2.prompt(names), transcript, model, harness.join(at, "bin"), nil, nil)
-        local edited = tier2.touchedTests(at, spec)
-        local afterPassed, after = tier2.runSuites(at, names)
-        local subject = tier2.git(repo, {"log", "-1", "--format=%s", commit}):match("^%s*(.-)%s*$") or ""
+        local agent = harness.runAgent(
+            at,
+            tier2eval.prompt(names),
+            transcript,
+            model,
+            harness.join(at, "bin"),
+            nil,
+            nil
+        )
+        local edited = tier2eval.touchedTests(at, spec)
+        local afterPassed, after = tier2eval.runSuites(at, names)
+        local subject = tier2eval.git(repo, {"log", "-1", "--format=%s", commit}):match("^%s*(.-)%s*$") or ""
         local record = {
             task = {
                 tier = 2,
@@ -133,7 +141,7 @@ local function main(): integer
                 reportAfter = after,
                 reportBefore = before,
             },
-            diff = tier2.repairDiff(repo, commit, at, prepared.reverted),
+            diff = tier2eval.repairDiff(repo, commit, at, prepared.reverted),
             transcript = transcript,
         }
         local recordPath = harness.join(out, commit .. "-run.json")

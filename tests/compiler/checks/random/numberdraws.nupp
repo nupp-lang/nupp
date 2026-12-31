@@ -9,18 +9,9 @@ as the checker has it. `Names.known` holds those names, and `Names.gone` the one
 tests say are nil, which nothing asks about again. A loop's body starts with no
 known ones, since it may assign any of them before it comes around.
 ]]
-
-const numbers = require("tests.compiler.checks.random.numbers")
-const words = require("tests.compiler.checks.random.words")
-const {
-    type Draw,
-    type Expression,
-    type Function,
-    type Kind,
-    type Statement,
-    type Unit,
-    type Value
-} = require("tests.compiler.checks.random.numbers")
+import tests.compiler.checks.random.numbers
+import tests.compiler.checks.random.words
+import tests.compiler.checks.random.numbers.{Draw, Expression, Function, Kind, Statement, Unit, Value}
 
 -- Where the shapes read digits: numbers around the largest integer and text that is
 -- none.

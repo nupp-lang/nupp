@@ -6,17 +6,16 @@ the LuaJIT provider, written over the VM's `nupp.vm.net` primitives. Sessions
 take the stream handles of [](nupp.runtime.provider.nativenet), whose readiness
 pump also drives them, and destroying a session closes the stream it owns.
 ]]
-
-local contract = require("io.net.internal.contracts")
-const host = require("nupp.vm.net")
+import io.net.internal.contracts
+import nupp.vm.net
 
 local function reason(prefix: string, problem: string?): string
     return prefix .. ": " .. (problem or "unknown error")
 end
 
-local provider: contract.TlsProvider = {
+local provider: contracts.TlsProvider = {
     wrap = function(
-        self: contract.TlsProvider,
+        self: contracts.TlsProvider,
         handle: any,
         server: boolean,
         hostname: string,
@@ -26,7 +25,7 @@ local provider: contract.TlsProvider = {
         protocols: string,
         verify: boolean
     ): (any?, string?)
-        local session, problem = host.tlsWrap(
+        local session, problem = net.tlsWrap(
             handle as integer,
             server,
             hostname,
@@ -43,8 +42,8 @@ local provider: contract.TlsProvider = {
         return session
     end,
 
-    handshake = function(self: contract.TlsProvider, session: any): (boolean?, string?)
-        local ready, problem = host.tlsHandshake(session as integer)
+    handshake = function(self: contracts.TlsProvider, session: any): (boolean?, string?)
+        local ready, problem = net.tlsHandshake(session as integer)
         if ready == nil then
             return nil, reason("nupp: the handshake failed", problem)
         end
@@ -52,16 +51,16 @@ local provider: contract.TlsProvider = {
         return ready
     end,
 
-    verified = function(self: contract.TlsProvider, session: any): boolean
-        return host.tlsVerified(session as integer)
+    verified = function(self: contracts.TlsProvider, session: any): boolean
+        return net.tlsVerified(session as integer)
     end,
 
-    resumed = function(self: contract.TlsProvider, session: any): boolean
-        return host.tlsResumed(session as integer)
+    resumed = function(self: contracts.TlsProvider, session: any): boolean
+        return net.tlsResumed(session as integer)
     end,
 
-    read = function(self: contract.TlsProvider, session: any, wanted: integer): (string?, string?)
-        local bytes, problem = host.tlsRead(session as integer, wanted)
+    read = function(self: contracts.TlsProvider, session: any, wanted: integer): (string?, string?)
+        local bytes, problem = net.tlsRead(session as integer, wanted)
         if problem ~= nil then
             return nil, reason("nupp: could not read", problem)
         end
@@ -69,8 +68,8 @@ local provider: contract.TlsProvider = {
         return bytes
     end,
 
-    write = function(self: contract.TlsProvider, session: any, bytes: string): (integer?, string?)
-        local count, problem = host.tlsWrite(session as integer, bytes)
+    write = function(self: contracts.TlsProvider, session: any, bytes: string): (integer?, string?)
+        local count, problem = net.tlsWrite(session as integer, bytes)
         if problem ~= nil then
             return nil, reason("nupp: could not write", problem)
         end
@@ -78,8 +77,8 @@ local provider: contract.TlsProvider = {
         return count
     end,
 
-    flushed = function(self: contract.TlsProvider, session: any): (boolean, string?)
-        local done, problem = host.tlsFlushed(session as integer)
+    flushed = function(self: contracts.TlsProvider, session: any): (boolean, string?)
+        local done, problem = net.tlsFlushed(session as integer)
         if problem ~= nil then
             return false, reason("nupp: could not flush", problem)
         end
@@ -87,8 +86,8 @@ local provider: contract.TlsProvider = {
         return done
     end,
 
-    closenotify = function(self: contract.TlsProvider, session: any): (boolean, string?)
-        local done, problem = host.tlsCloseNotify(session as integer)
+    closenotify = function(self: contracts.TlsProvider, session: any): (boolean, string?)
+        local done, problem = net.tlsCloseNotify(session as integer)
         if problem ~= nil then
             return false, reason("nupp: could not send close_notify", problem)
         end
@@ -96,16 +95,16 @@ local provider: contract.TlsProvider = {
         return done
     end,
 
-    destroy = function(self: contract.TlsProvider, session: any): nil
-        host.tlsDestroy(session as integer)
+    destroy = function(self: contracts.TlsProvider, session: any): nil
+        net.tlsDestroy(session as integer)
     end,
 
-    connected = function(self: contract.TlsProvider, session: any): boolean
-        return host.tlsConnected(session as integer)
+    connected = function(self: contracts.TlsProvider, session: any): boolean
+        return net.tlsConnected(session as integer)
     end,
 
-    protocol = function(self: contract.TlsProvider, session: any): string?
-        return host.tlsProtocol(session as integer)
+    protocol = function(self: contracts.TlsProvider, session: any): string?
+        return net.tlsProtocol(session as integer)
     end,
 }
 

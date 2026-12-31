@@ -7,17 +7,16 @@ package's own files and every module its suites reach. Those are found with the
 compiler's parser and dependency headers: a dependency is never learned from an
 earlier run.
 ]]
-
-const cst = require("nupp.compiler.syntax.cst")
-const environment = require("nupp.compiler.project.env")
-const files = require("io.internal.files")
-const fingerprint = require("nupp.compiler.project.fingerprint")
-const fs = require("nupp.compiler.fs")
-const header = require("nupp.compiler.project.header")
-const parser = require("nupp.compiler.syntax.parser")
-const shell = require("nupp.tools.test.shell")
-const stores = require("nupp.compiler.project.store")
-const {type Suite} = require("nupp.tools.test.suites")
+import nupp.compiler.syntax.cst
+import io.internal.files
+import nupp.compiler.project.fingerprint
+import nupp.compiler.fs
+import nupp.compiler.project.header
+import nupp.compiler.syntax.parser
+import nupp.tools.test.shell
+import nupp.compiler.project.env
+import nupp.compiler.project
+import nupp.tools.test.suites.{Suite}
 
 -- Read through the library tables at each call, where a suite can replace them.
 const system: any = os
@@ -132,7 +131,7 @@ export function new(root: string, build: string, store: string, catalog: {Suite}
         catalog = catalog,
         directories = directories,
         base = base,
-        analyses = stores.open(store .. "/sources.buf", digest(readers)),
+        analyses = project.store.open(store .. "/sources.buf", digest(readers)),
         facts = {},
         environment = nil,
         reads = unread(),
@@ -392,9 +391,9 @@ local function moduleSource(keyer: Keyer, name: string): string?
     elseif name:match("^helpers%.") ~= nil then
         return keyer.root .. "/" .. name:gsub("%.", "/") .. ".lua"
     end
-    keyer.environment = keyer.environment or environment.new(".")
+    keyer.environment = keyer.environment or env.new(".")
 
-    return environment.findRuntimeModulePath(keyer.environment, name)
+    return env.findRuntimeModulePath(keyer.environment, name)
 end
 
 -- Adds the built module `name` when the loader would run one in its source's

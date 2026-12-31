@@ -1,5 +1,5 @@
-local book = require("book")
-local edits = require("edits")
+import book
+import edits
 
 local people = book.open()
 for line in edits.TEXT:gmatch("[^\n]+") do

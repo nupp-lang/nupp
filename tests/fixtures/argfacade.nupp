@@ -1,7 +1,6 @@
-const assert2 = require("assert")
-
-local cli = require("io.cli")
-const {type TokenKind, type DecodeError} = require("io.cli")
+import io
+import assert
+import io.cli.{DecodeError, TokenKind}
 
 @derive(cli.arguments)
 local record Options
@@ -9,18 +8,17 @@ local record Options
     name: string
 end
 
-local options: Options?, problem: DecodeError? = cli.parse(Options, {"--name", "Ada"})
-assert2(problem == nil, problem and problem.message)
-assert2(options ~= nil)
-assert2(options.name == "Ada")
-assert2(cli.args == _G["arg"])
-assert2(cli ~= cli.args)
+local options: Options?, problem: DecodeError? = io.cli.parse(Options, {"--name", "Ada"})
+assert(problem == nil, problem and problem.message)
+assert(options ~= nil)
+assert(options.name == "Ada")
+assert(io.cli.args == _G["arg"])
+assert(io.cli ~= io.cli.args)
 
-local alias = require("io.cli")
-local parser = alias.optparser({"--flag"})
+local parser = io.cli.optparser({"--flag"})
 local kind: TokenKind? = parser:next()
-assert2(kind == alias.longoption)
-assert2(parser:key() == "flag")
+assert(kind == io.cli.longoption)
+assert(parser:key() == "flag")
 
 local localArg = {
     parse = function(): integer
@@ -32,5 +30,5 @@ local function ordinary(arg: {parse: function(): integer}): integer
     return arg.parse()
 end
 
-assert2(ordinary(localArg) == 42)
+assert(ordinary(localArg) == 42)
 print("arg facade ok")

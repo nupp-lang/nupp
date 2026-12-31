@@ -1,4 +1,4 @@
-local span = require("bytes.span")
+import bytes.span
 
 local function signed(first: int32, last: int32): (number, number)
     local low = first

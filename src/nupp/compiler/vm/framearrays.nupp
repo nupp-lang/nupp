@@ -1,13 +1,13 @@
-local signatures = require("nupp.compiler.vm.graphsignatures")
-local library = require("nupp.compiler.vm.corelibrary")
-local bytecode = require("nupp.compiler.vm.corebytecode")
+import nupp.compiler.vm.graphsignatures
+import nupp.compiler.vm.corelibrary
+import nupp.compiler.vm.corebytecode
 
 export const enabled = os.getenv("NUPP_FRAME_ARRAYS") ~= "0"
 -- NUPP_TASK_STACKS=0 keeps a proven array too long for frame slots on the
 -- heap; otherwise it goes on the running task's data stack (DataNew).
 export const taskStacks = os.getenv("NUPP_TASK_STACKS") ~= "0"
-export const arrayLibrary = library.id("TABLE_NEWARRAY")
-local int64Array = assert(library.packedkind("int64"))
+export const arrayLibrary = corelibrary.id("TABLE_NEWARRAY")
+local int64Array = assert(corelibrary.packedkind("int64"))
 
 export type Layout = {
     start: integer,
@@ -119,13 +119,13 @@ export function prove(g: any, block: any, at: integer, packed: boolean, limit: i
                 end
             end
         elseif index > at then
-            local sig = signatures.parsed[op]
+            local sig = graphsignatures.parsed[op]
             for operand, value in ipairs(args) do
                 if value ~= allocation then
                     continue
                 end
-                local class = signatures.operandClass(sig, operand)
-                if signatures.classes[class] == nil and class ~= "a" then
+                local class = graphsignatures.operandClass(sig, operand)
+                if graphsignatures.classes[class] == nil and class ~= "a" then
                     continue
                 end
                 if operand ~= 1 then
@@ -161,18 +161,18 @@ export function find(g: any, allowed: boolean): (Layout?, Layout?)
     end
     for _, block in ipairs(g.blocks) do
         for at, op in ipairs(block.op) do
-            local packed = op == "LibCall" and library.split(block.args[at][1]) == arrayLibrary
+            local packed = op == "LibCall" and corelibrary.split(block.args[at][1]) == arrayLibrary
             if not packed and op ~= "NewTable" then
                 continue
             end
             local proven: Layout? = nil
             if enabled and array == nil then
-                proven = prove(g, block, at, packed, bytecode.FRAME_ARRAY_LIMIT)
+                proven = prove(g, block, at, packed, corebytecode.FRAME_ARRAY_LIMIT)
                 array = proven
             end
             if proven == nil and taskStacks and stacked == nil then
-                local long = prove(g, block, at, packed, bytecode.DATA_ARRAY_LIMIT)
-                if long ~= nil and long.size > bytecode.FRAME_ARRAY_LIMIT then
+                local long = prove(g, block, at, packed, corebytecode.DATA_ARRAY_LIMIT)
+                if long ~= nil and long.size > corebytecode.FRAME_ARRAY_LIMIT then
                     stacked = long
                 end
             end

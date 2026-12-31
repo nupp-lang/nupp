@@ -1,45 +1,44 @@
-local __serdeJson = require("serde.json")
-local core = require("serde")
-local documents = require("serde.document")
-local bridge = require("serde.document")
-local model = require("example.richmodel")
-local contexts = require("serde.codec")
+import serde.json
+import serde
+import serde.document
+import example.richmodel
+import serde.codec
 
-local schema = model.newModel()
-local packetBinding, indexedBinding, documentBinding = model.binding(
+local schema = richmodel.newModel()
+local packetBinding, indexedBinding, documentBinding = richmodel.binding(
     schema
-), model.indexed(schema), model.documentBinding(schema)
-local context = contexts.contextbuilder({}, {}):freeze()
-local packet = model.Packet(
+), richmodel.indexed(schema), richmodel.documentBinding(schema)
+local context = codec.contextbuilder({}, {}):freeze()
+local packet = richmodel.Packet(
     id = "outer",
-    created = core.Timestamp(seconds = "-1", nanos = 1),
+    created = serde.Timestamp(seconds = "-1", nanos = 1),
     labels = {[7] = "seven"},
-    document = documents.boundary(documents.list({documents.null(), documents.string("value")})),
-    next = model.Packet(id = "inner", created = core.Timestamp(seconds = "0", nanos = 999999999)),
-    choice = model.knownChoice("ok")
+    document = document.boundary(document.list({document.null(), document.string("value")})),
+    next = richmodel.Packet(id = "inner", created = serde.Timestamp(seconds = "0", nanos = 999999999)),
+    choice = richmodel.knownChoice("ok")
 )
-local logical = bridge.from(packetBinding, packet, context)
+local logical = document.from(packetBinding, packet, context)
 assert(logical:get("identifier") == nil and assert(logical:get("id")):string() == "outer")
 assert(assert(logical:get("created")):timestamp().nanos == 1)
 assert(assert(logical:get("labels")):entry(1).key:integer().decimal == "7")
 assert(assert(logical:get("document")).kind == "document")
 assert(assert(logical:get("document")):document().kind == "document")
-local indexed = bridge.into(indexedBinding, logical)
-local typed = bridge.into(documentBinding, bridge.from(indexedBinding, indexed, context))
+local indexed = document.into(indexedBinding, logical)
+local typed = document.into(documentBinding, document.from(indexedBinding, indexed, context))
 assert(typed:schema() == schema)
 assert(assert(typed:get("created")):timestamp().seconds == "-1")
-local restored = bridge.into(packetBinding, bridge.from(documentBinding, typed, context))
+local restored = document.into(packetBinding, document.from(documentBinding, typed, context))
 assert(restored.id == packet.id and restored.created.nanos == 1)
 assert(assert(restored.next).created.nanos == 999999999)
 assert(assert(restored.labels)[7] == "seven")
 assert(assert(restored.document):document():at(1).kind == "null")
-local nullNote = documents.object({
-    documents.Entry(name = "id", value = documents.string("null")),
-    documents.Entry(name = "created", value = documents.timestamp(packet.created)),
-    documents.Entry(name = "note", value = documents.null())
+local nullNote = document.object({
+    document.Entry(name = "id", value = document.string("null")),
+    document.Entry(name = "created", value = document.timestamp(packet.created)),
+    document.Entry(name = "note", value = document.null())
 })
-local retainedNull = bridge.into(indexedBinding, nullNote)
-assert(assert(bridge.from(indexedBinding, retainedNull):get("note")).kind == "null")
-assert(not pcall(bridge.into, packetBinding, nullNote))
-assert(not pcall(bridge.into, packetBinding, documents.string("wrong kind")))
+local retainedNull = document.into(indexedBinding, nullNote)
+assert(assert(document.from(indexedBinding, retainedNull):get("note")).kind == "null")
+assert(not pcall(document.into, packetBinding, nullNote))
+assert(not pcall(document.into, packetBinding, document.string("wrong kind")))
 print("direct cross-binding reconstruction retains exact values, typed keys, boundaries, and presence")

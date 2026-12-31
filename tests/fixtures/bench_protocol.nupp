@@ -1,4 +1,4 @@
-local bench = require("debug.bench")
+import debug.bench
 
 print("application started")
 

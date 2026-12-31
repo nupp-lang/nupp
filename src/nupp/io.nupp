@@ -6,7 +6,7 @@ Implements the reader and writer contracts exposed by [](io).
 
 -- Public names are direct aliases; calls reach the implementation without
 -- adapters.
-const bytes = require("nupp.io.internal.bytes")
+import nupp.io.internal.bytes
 
 --- A forward-only byte source.
 ---

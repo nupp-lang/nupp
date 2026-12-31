@@ -17,12 +17,11 @@ no file, no clock and no environment, and why reading one costs a parse.
 `nupp.lua`, a Lua program that returns the same table, is read where there is
 no `package.nupp`. `nupp.tools.build.manifest` checks what either one says.
 ]]
-
-const {lineAndColumn} = require("nupp.compiler.diagnosticsource")
-local edition = require("nupp.compiler.edition")
-local fs = require("nupp.compiler.fs")
-local lexer = require("nupp.compiler.syntax.lexer")
-local parser = require("nupp.compiler.syntax.parser")
+import nupp.compiler.edition
+import nupp.compiler.fs
+import nupp.compiler.syntax.lexer
+import nupp.compiler.syntax.parser
+import nupp.compiler.diagnosticsource
 
 --- The manifest's file name.
 export const FILE = "package.nupp"
@@ -117,7 +116,7 @@ export function described(path: string, message: string, source: string, at: Pos
         return path .. ": " .. message
     end
 
-    local line, column = lineAndColumn(source, at.offset)
+    local line, column = diagnosticsource.lineAndColumn(source, at.offset)
 
     return ("%s:%d:%d: %s"):format(path, line, column, message)
 end

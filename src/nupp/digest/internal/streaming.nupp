@@ -25,8 +25,7 @@ The module resolves that optional implementation during initialization.
 Public callers use [](bytes.Digest) or [](bytes.Mac); these snapshot
 engines are private implementation details of their consuming provider contexts.
 ]]
-
-local span = require("bytes.span")
+import bytes.span
 
 --- A mutable incremental digest. Final reads snapshot the current state.
 export interface Hasher

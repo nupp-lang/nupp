@@ -12,24 +12,23 @@ Requirements carry identity. A name cannot tell "the same contract reached twice
 through a diamond" from "two contracts chose the same name", and those differ in
 whether one answer is owed or two, and in what it has to satisfy.
 ]]
+import nupp.compiler.types.generics
+import nupp.compiler.types.equalities
+import nupp.compiler.types
 
-local T = require("nupp.compiler.types")
-local generics = require("nupp.compiler.types.generics")
-local equalities = require("nupp.compiler.types.equalities")
-
-local type Type = T.Type
+local type Type = types.Type
 
 --- The result types live in `nupp.compiler.types`, so that `relations` can name them
 --- without reaching this module: `associated` is loaded through `generics`, which
 --- `relations` is reached from, and a type-level reference the other way closes that
 --- circle. Aliased here so callers read them as this module's vocabulary.
-local type Reached = T.AssociatedReached
+local type Reached = types.AssociatedReached
 
-local type Lookup = T.AssociatedLookup
+local type Lookup = types.AssociatedLookup
 
 --- The answer's type as the head reads it. `= self` means whatever answered, so the
 --- binder travels with the answer and is rebound here.
-local function resolvedType(answer: T.AssociatedAnswer, head: Type): Type
+local function resolvedType(answer: types.AssociatedAnswer, head: Type): Type
     if not answer.selfBinder then
         return answer.type
     end
@@ -41,18 +40,18 @@ end
 ---
 --- Deduplicated by requirement identity, so a diamond contributes one entry and two
 --- contracts that chose the same name contribute two.
-local function reachRequirements(head: Type, name: string, into: {T.AssociatedReached}, seen: {[any]: boolean}): nil
+local function reachRequirements(head: Type, name: string, into: {types.AssociatedReached}, seen: {[any]: boolean}): nil
     if head.tag ~= "nominal" or seen[head] then
         return
     end
     seen[head] = true
-    for _, requirement in ipairs((head as T.Nominal).associatedRequirements or {}) do
+    for _, requirement in ipairs((head as types.Nominal).associatedRequirements or {}) do
         if requirement.name == name and not seen[requirement] then
             seen[requirement] = true
-            into[#into + 1] = T.AssociatedReached(requirement = requirement, from = head)
+            into[#into + 1] = types.AssociatedReached(requirement = requirement, from = head)
         end
     end
-    for _, super in ipairs((head as T.Nominal).supertypes or {}) do
+    for _, super in ipairs((head as types.Nominal).supertypes or {}) do
         reachRequirements(super, name, into, seen)
     end
 end
@@ -61,16 +60,16 @@ end
 local function reachAnswers(
     head: Type,
     name: string,
-    explicit: {T.AssociatedAnswer},
-    defaults: {T.AssociatedAnswer},
-    fixed: {T.AssociatedAnswer},
+    explicit: {types.AssociatedAnswer},
+    defaults: {types.AssociatedAnswer},
+    fixed: {types.AssociatedAnswer},
     seen: {[any]: boolean}
 ): nil
     if head.tag ~= "nominal" or seen[head] then
         return
     end
     seen[head] = true
-    local answers = (head as T.Nominal).associatedAnswers
+    local answers = (head as types.Nominal).associatedAnswers
     local entry = answers and answers[name] or nil
     if entry and not seen[entry] then
         seen[entry] = true
@@ -83,14 +82,14 @@ local function reachAnswers(
             explicit[#explicit + 1] = entry
         end
     end
-    for _, super in ipairs((head as T.Nominal).supertypes or {}) do
+    for _, super in ipairs((head as types.Nominal).supertypes or {}) do
         reachAnswers(super, name, explicit, defaults, fixed, seen)
     end
 end
 
 --- The bound every reached requirement agrees on: all of them at once, since one
 --- answer has to satisfy every contract that asked.
-local function intersectBounds(reached: {T.AssociatedReached}, head: Type): Type?
+local function intersectBounds(reached: {types.AssociatedReached}, head: Type): Type?
     local bounds: {Type} = {}
     for _, one in ipairs(reached) do
         local bound = one.requirement.bound
@@ -108,7 +107,7 @@ local function intersectBounds(reached: {T.AssociatedReached}, head: Type): Type
         return bounds[1]
     end
 
-    return T.intersection(bounds)
+    return types.intersection(bounds)
 end
 
 local lookupInto: function(head: Type, name: string): Lookup
@@ -122,7 +121,7 @@ local lookupInto: function(head: Type, name: string): Lookup
 --- `record R is I` answering `integer`, would otherwise let an `I` expose a `string`
 --- that no `R` has. Through an interface the projection stays opaque at its bound.
 local function concreteDeclaration(head: Type): boolean
-    return head.tag == "nominal" and (head as T.Nominal).declKind ~= "interface"
+    return head.tag == "nominal" and (head as types.Nominal).declKind ~= "interface"
 end
 
 --- Settles the answer once requirements and candidates are in hand.
@@ -190,8 +189,8 @@ export function lookup(head: Type, name: string): Lookup
 end
 
 lookupInto = function(head: Type, name: string): Lookup
-    local result: Lookup = T.AssociatedLookup(requirements = {}, defaults = {}, fixed = {})
-    if head == T.any then
+    local result: Lookup = types.AssociatedLookup(requirements = {}, defaults = {}, fixed = {})
+    if head == types.any then
         -- Gradual rather than invalid. A projection reaches this only by having been
         -- valid where it was written and then losing its head to inference.
         result.gradual = true
@@ -199,7 +198,7 @@ lookupInto = function(head: Type, name: string): Lookup
         return result
     end
     if head.tag == "typevar" then
-        local bound = (head as T.TypeVar).bound
+        local bound = (head as types.TypeVar).bound
         if not bound then
             -- Nothing to project through. An unbounded binder is the source-level
             -- mistake this exists to catch, and it is not the gradual case above.
@@ -213,7 +212,7 @@ lookupInto = function(head: Type, name: string): Lookup
     if head.tag == "projection" then
         -- Chained. What the first projection is bounded by is what the second is
         -- allowed to name.
-        local inner = lookupInto((head as T.Projection).of, (head as T.Projection).name)
+        local inner = lookupInto((head as types.Projection).of, (head as types.Projection).name)
         if inner.resolved then
             return lookupInto(inner.resolved, name)
         end
@@ -228,12 +227,12 @@ lookupInto = function(head: Type, name: string): Lookup
         -- Every constituent's contracts apply at once, so their requirements coalesce
         -- exactly as two supertypes of one declaration would.
         local seen: {[any]: boolean} = {}
-        local explicit: {T.AssociatedAnswer} = {}
-        for _, member in ipairs((head as T.Intersection).members) do
+        local explicit: {types.AssociatedAnswer} = {}
+        for _, member in ipairs((head as types.Intersection).members) do
             reachRequirements(member, name, result.requirements, seen)
         end
         local answerSeen: {[any]: boolean} = {}
-        for _, member in ipairs((head as T.Intersection).members) do
+        for _, member in ipairs((head as types.Intersection).members) do
             reachAnswers(member, name, explicit, result.defaults, result.fixed, answerSeen)
         end
         result.answer = explicit[1]
@@ -252,7 +251,7 @@ lookupInto = function(head: Type, name: string): Lookup
         local bounds: {Type} = {}
         local resolvedArms: {Type} = {}
         local settled = true
-        for _, member in ipairs((head as T.Union).members) do
+        for _, member in ipairs((head as types.Union).members) do
             local arm = lookupInto(member, name)
             if #arm.requirements == 0 and not arm.gradual then
                 result.reason = "incomplete"
@@ -282,7 +281,7 @@ lookupInto = function(head: Type, name: string): Lookup
             end
         end
         if #bounds > 0 then
-            result.bound = T.union(bounds)
+            result.bound = types.union(bounds)
         end
         if result.gradual then
             return result
@@ -290,7 +289,7 @@ lookupInto = function(head: Type, name: string): Lookup
         -- An alternative that is merely opaque -- an interface, say -- leaves the
         -- whole projection opaque rather than wrong: nothing resolves.
         if settled and #resolvedArms > 0 then
-            result.resolved = T.union(resolvedArms)
+            result.resolved = types.union(resolvedArms)
         end
 
         return result
@@ -302,7 +301,7 @@ lookupInto = function(head: Type, name: string): Lookup
     end
     local seen: {[any]: boolean} = {}
     reachRequirements(head, name, result.requirements, seen)
-    local explicit: {T.AssociatedAnswer} = {}
+    local explicit: {types.AssociatedAnswer} = {}
     reachAnswers(head, name, explicit, result.defaults, result.fixed, {})
     result.answer = explicit[1]
     result.bound = intersectBounds(result.requirements, head)
@@ -311,7 +310,7 @@ lookupInto = function(head: Type, name: string): Lookup
 end
 
 --- The bounds shared by equal projections under the current function's clause.
-export function effectiveBound(projection: T.Projection): Type?
+export function effectiveBound(projection: types.Projection): Type?
     const peers = equalities.projectionsOf(projection)
     if peers == nil then
         return lookup(projection.of, projection.name).bound
@@ -324,7 +323,7 @@ export function effectiveBound(projection: T.Projection): Type?
         end
     end
 
-    return #bounds > 0 and T.intersection(bounds) or nil
+    return #bounds > 0 and types.intersection(bounds) or nil
 end
 
 --- Every associated name a declaration is owed an answer for, deduplicated.
@@ -341,13 +340,13 @@ export function requirementNames(head: Type): {string}
         if current.tag ~= "nominal" then
             return
         end
-        for _, requirement in ipairs((current as T.Nominal).associatedRequirements or {}) do
+        for _, requirement in ipairs((current as types.Nominal).associatedRequirements or {}) do
             if not seen[requirement.name] then
                 seen[requirement.name] = true
                 names[#names + 1] = requirement.name
             end
         end
-        for _, super in ipairs((current as T.Nominal).supertypes or {}) do
+        for _, super in ipairs((current as types.Nominal).supertypes or {}) do
             visit(super)
         end
     end
@@ -365,7 +364,7 @@ local function declaresTransitively(head: Type, contract: Type, seen: {[any]: bo
         return false
     end
     seen[head] = true
-    for _, super in ipairs((head as T.Nominal).supertypes or {}) do
+    for _, super in ipairs((head as types.Nominal).supertypes or {}) do
         if declaresTransitively(super, contract, seen) then
             return true
         end

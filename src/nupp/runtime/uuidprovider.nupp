@@ -3,9 +3,9 @@
 --[[UUID operations use the implementation bound for the selected target.
 
 Public utilities use the same retained functions.]]
+import nupp.runtime.target
+import nupp.runtime.contracts
 
-local target = require("nupp.runtime.target")
-local contracts = require("nupp.runtime.contracts")
 local provider: contracts.UuidProvider = do
     if target.host == "native" then
         yield _G.require("nupp.runtime.provider.osuuid") as contracts.UuidProvider

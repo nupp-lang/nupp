@@ -10,10 +10,12 @@ is under `--json`, where a reader is a program that asked for a shape.
 The number itself is `nupp.tools.version`, which is a string and nothing else,
 so this returns without loading the compiler it is the version of.
 ]]
+import nupp.tools.version
+import io.cli
+import nupp.tools.cli.error
+import nupp.tools.cli.report
 
-local usageError = require("nupp.tools.cli.error").forCommand("version")
-local versionMod = require("nupp.tools.version")
-local cliModule = require("io.cli")
+local usageError = error.forCommand("version")
 
 local REPORT_SCHEMA = {
     type = "object",
@@ -36,15 +38,11 @@ local function run(options: any): integer
         return usageError("unexpected argument " .. positional[1])
     end
     if options.format == "json" then
-        require("nupp.tools.cli.report").write({
-            ok = true,
-            version = versionMod.VERSION,
-            runtime = versionMod.runtime()
-        })
+        report.write({ok = true, version = version.VERSION, runtime = version.runtime()})
 
         return 0
     end
-    io.write(versionMod.line() .. "\n")
+    io.write(version.line() .. "\n")
 
     return 0
 end
@@ -60,7 +58,7 @@ end
 ---     nupp --version
 ---     nupp version --json
 @cli("version")
-@derive(cliModule.command)
+@derive(cli.command)
 local record Version
     --- Select the report representation.
     @cli(value = "FORMAT", constantaliases = {json = "json", text = "text"})

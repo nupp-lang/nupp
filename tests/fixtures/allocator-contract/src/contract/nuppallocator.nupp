@@ -1,13 +1,14 @@
-local contract = require("contract.allocator")
-local span = require("bytes.span")
+import bytes.span
+import contract.allocator
+
 -- The fixture uses the native core's synchronous array storage provider.
 local allocateStorage = table.Array.bytes as @nosuspend function(count: integer): table.Array<uint8>
 
-local record Block is contract.Block
+local record Block is allocator.Block
     @readonly size: integer
     @readonly alignment: integer
     @private data: table.Array<uint8>
-    @private counters: contract.Counters
+    @private counters: allocator.Counters
 
     function read(borrows self): span.Span<uint8> borrows (self)
         return self.data:read()
@@ -23,12 +24,12 @@ local record Block is contract.Block
     end
 end
 
-export function new(counters: contract.Counters): contract.Allocator
+export function new(counters: allocator.Counters): allocator.Allocator
     local allocate: @nosuspend function(
-        self: contract.Allocator,
+        self: allocator.Allocator,
         bytes: integer,
         alignment: integer
-    ): contract.Block = function(_: contract.Allocator, bytes: integer, alignment: integer): contract.Block
+    ): allocator.Block = function(_: allocator.Allocator, bytes: integer, alignment: integer): allocator.Block
         if alignment ~= 1 then
             error("the fixture provides byte alignment")
         end

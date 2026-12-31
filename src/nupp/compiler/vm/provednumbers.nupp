@@ -13,9 +13,8 @@ one by `ANYCAST` where today's operation would check its tag:
 A graph's values never change, so nothing ends what a test proved. `ANYCAST` checks the
 tag itself, so a mistake here raises an error and never misreads a value.
 ]]
-
-local corelibrary = require("nupp.compiler.vm.corelibrary")
-local metatable = require("nupp.internal.metatable")
+import nupp.compiler.vm.corelibrary
+import nupp.internal.metatable
 
 const TYPE = corelibrary.id("TYPE")
 const MATH_TYPE = corelibrary.id("MATH_TYPE")

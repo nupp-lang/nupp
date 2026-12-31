@@ -2,6 +2,8 @@
 -- (nupp.runtime.core.breakpoints): a stop at a breakpoint and the marking of a snapshot
 -- card. Neither needs code compiled at run time, and a loaded chunk's compiled code is
 -- checked and never run.
+import tests.helpers.typedchunks
+
 local loader: any = require
 local test = require("assert")
 local writer: any = loader("nupp.compiler.vm.coreartifact")
@@ -9,7 +11,6 @@ local native: any = loader("nupp.core.native.section")
 local calls: any = loader("nupp.runtime.codecalls")
 local system: any = loader("nupp.runtime.system")
 local transport: any = loader("nupp.core.transportbundle")
-local typedchunks = require("tests.helpers.typedchunks")
 local writes: any = loader("tests.helpers.snapshotwrites")
 
 const INSTRUCTION_BYTES = 16

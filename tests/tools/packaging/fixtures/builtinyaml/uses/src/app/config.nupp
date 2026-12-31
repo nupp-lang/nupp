@@ -1,4 +1,4 @@
-local yaml = require("serde.yaml")
+import serde.yaml
 
 --- The port a YAML configuration names, through the yaml builtin.
 export function port(text: string): integer

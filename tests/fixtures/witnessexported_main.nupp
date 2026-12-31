@@ -1,6 +1,5 @@
-const types = require("types")
-
-local exported = require("tests.fixtures.witnessexported")
+import types
+import tests.fixtures.witnessexported
 
 @comptime
 local function Construction(E: type): typepack
@@ -11,12 +10,16 @@ local function count<E>(event: Type<E>, ...: unpackof Construction(E)): integer
     return select("#", ...)
 end
 
-local witness: Type<exported.Spawned> = exported.Spawned
-print(witness == exported.Spawned, count(exported.Spawned, entity = 7), count(exported.Sized, 1, 2))
+local witness: Type<witnessexported.Spawned> = witnessexported.Spawned
+print(
+    witness == witnessexported.Spawned,
+    count(witnessexported.Spawned, entity = 7),
+    count(witnessexported.Sized, 1, 2)
+)
 
 -- An `is` against an alias of an exported record tests the declaration it
 -- names, from another module.
-local type Spawn = exported.Spawned
+local type Spawn = witnessexported.Spawned
 
 local function describe(event: Spawn | integer): string
     if event is Spawn then
@@ -25,4 +28,4 @@ local function describe(event: Spawn | integer): string
     return "number"
 end
 
-print(describe(exported.Spawned(entity = 3)), describe(4))
+print(describe(witnessexported.Spawned(entity = 3)), describe(4))

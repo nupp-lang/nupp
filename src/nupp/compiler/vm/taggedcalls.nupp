@@ -2,18 +2,19 @@
 -- record construction, protected calls, ownership intrinsics, and the core's
 -- library calls (corelibrary), the ones that step through a function value
 -- included.
-local graph = require("nupp.compiler.vm.graph")
-local functioncleanup = require("nupp.compiler.vm.functioncleanup")
-local imagebytes = require("nupp.compiler.vm.imagebytes")
-local corelibrary = require("nupp.compiler.vm.corelibrary")
-local graphcalls = require("nupp.compiler.vm.graphcalls")
-local lexer = require("nupp.compiler.syntax.lexer")
-local taggedstructs = require("nupp.compiler.vm.taggedstructs")
-local taggedvalues = require("nupp.compiler.vm.taggedvalues")
-local taggedforeign = require("nupp.compiler.vm.taggedforeign")
-local managedcells = require("nupp.compiler.vm.managedcells")
-local scalarlanes = require("nupp.compiler.vm.scalarlanes")
-local recordfacts = require("nupp.compiler.vm.recordfacts")
+import nupp.compiler.vm.graph
+import nupp.compiler.vm.functioncleanup
+import nupp.compiler.vm.imagebytes
+import nupp.compiler.vm.corelibrary
+import nupp.compiler.vm.graphcalls
+import nupp.compiler.syntax.lexer
+import nupp.compiler.vm.taggedstructs
+import nupp.compiler.vm.taggedvalues
+import nupp.compiler.vm.taggedforeign
+import nupp.compiler.vm.managedcells
+import nupp.compiler.vm.scalarlanes
+import nupp.compiler.vm.recordfacts
+
 local catalog = taggedvalues.catalog
 local cleanupGraphs = taggedvalues.cleanupGraphs
 local landed = taggedvalues.landed

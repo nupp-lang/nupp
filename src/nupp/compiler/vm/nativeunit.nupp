@@ -1,15 +1,23 @@
-const assert2 = require("assert")
+import nupp.compiler.packagemanifest
+import nupp.compiler.syntax.cst
+import nupp.compiler.vm.construction
+import nupp.compiler.project.incremental
+import nupp.compiler.stable
+import nupp.compiler.syntax.lexer
+import nupp.compiler
+import nupp.compiler.types.generics
+import assert
+import nupp.compiler.vm.nativephysical
+import nupp.internal.metatable
+import nupp.compiler.syntax.triviaarena
+import nupp.compiler.syntax.triviaarena.table
+import nupp.compiler.project.checkinputs
 
-local packagemanifest = require("nupp.compiler.packagemanifest")
-local physical = require("nupp.compiler.vm.nativephysical")
-local cst = require("nupp.compiler.syntax.cst")
-local construction = require("nupp.compiler.vm.construction")
-local metatables = require("nupp.internal.metatable")
-local owners: any = metatables.weak("k")
-local options: any = metatables.weak("k")
+local owners: any = metatable.weak("k")
+local options: any = metatable.weak("k")
 
 local function need(ok: any, message: string): any
-    assert2(ok, "native unit: " .. message)
+    assert(ok, "native unit: " .. message)
     return ok
 end
 
@@ -149,7 +157,7 @@ local function token(fn: any): any
 end
 
 local function mapSame(actual: any, held: any): boolean
-    if type(actual) ~= "table" or metatables.get(actual) ~= nil then
+    if type(actual) ~= "table" or metatable.get(actual) ~= nil then
         return false
     end
     for key, value in pairs(held) do
@@ -184,11 +192,11 @@ local function copyRecord(source: any): any
         fields[key] = value
     end
 
-    return {metatable = metatables.get(source), fields = fields}
+    return {metatable = metatable.get(source), fields = fields}
 end
 
 local function recordSame(actual: any, held: any): boolean
-    if type(actual) ~= "table" or metatables.get(actual) ~= held.metatable then
+    if type(actual) ~= "table" or metatable.get(actual) ~= held.metatable then
         return false
     end
     for key, value in next, held.fields do
@@ -252,17 +260,17 @@ local function validate(state: any, source: boolean): nil
             end
         end
     end
-    physical.validateContext(state.context)
+    nativephysical.validateContext(state.context)
     need(mapSame(state.modules, state.moduleMap), "module map changed")
     for _, saved in ipairs(state.scopes) do
         local scope = saved.scope
         need(
-            metatables.get(scope) == nil and scope.name == saved.name and scope.path == saved.path,
+            metatable.get(scope) == nil and scope.name == saved.name and scope.path == saved.path,
             "module identity changed"
         )
         need(mapSame(scope.functions, saved.functions) and mapSame(scope.exports, saved.exports), "owner map changed")
         need(
-            scope.checkedExports == saved.checkedExports and metatables.get(scope.checkedExports) == nil,
+            scope.checkedExports == saved.checkedExports and metatable.get(scope.checkedExports) == nil,
             "checked export record changed"
         )
         need(
@@ -288,7 +296,7 @@ local function validate(state: any, source: boolean): nil
     end
     for fn, held in pairs(state.owners) do
         need(
-            metatables.get(fn) == nil and fn.node == held.node and fn.body == held.body and fn.scope == held.scope,
+            metatable.get(fn) == nil and fn.node == held.node and fn.body == held.body and fn.scope == held.scope,
             "owner identity changed"
         )
         need(fn.definition == held.definition and token(fn).definition == held.definition, "owner definition changed")
@@ -353,9 +361,7 @@ export function session(
     closed: boolean?
 ): any
     -- Lazy imports avoid native profile -> unit -> checker -> profile loading.
-    local incremental = require("nupp.compiler.project.incremental")
-    local trivia = require("nupp.compiler.syntax.triviaarena")
-    trivia.installDefault(require("nupp.compiler.syntax.triviaarena.table"))
+    triviaarena.installDefault(table)
     require("nupp.compiler.project.projectconfig")
     require("nupp.compiler.hash")
     need(type(requested) == "table" and #requested > 0, "nonempty module batch required")
@@ -372,7 +378,7 @@ export function session(
     local state: any = {
         projectRoot = projectRoot,
         errorDefinition = project.env.globals.error.definition,
-        context = physical.new(target),
+        context = nativephysical.new(target),
         sources = {},
         checked = {},
         modules = {},
@@ -621,8 +627,7 @@ export function session(
             for path in pairs(state.checked) do
                 paths[#paths + 1] = path
             end
-            local stable = require("nupp.compiler.stable")
-            local digest, sources = require("nupp.compiler.project.checkinputs").digest(
+            local digest, sources = checkinputs.digest(
                 project,
                 paths,
                 stable({
@@ -902,7 +907,7 @@ export function x64StartupProgram(fn: any, context: any): any
     need(scope and scope.exports.prepareOwned == fn, "x64 startup owner differs")
     need(
         state.context == context
-        and physical.validateContext(context)
+        and nativephysical.validateContext(context)
         and (context.target == "x86_64-pc-windows-msvc" or context.target == "x86_64-unknown-linux-gnu"),
         "x64 startup context differs"
     )
@@ -1031,16 +1036,14 @@ export function literalRaise(fn: any, callsite: any): any
         and source:sub(token.offset, token.offset + #token.text - 1) == token.text,
         "service error literal token changed: " .. location
     )
-    local lexer = require("nupp.compiler.syntax.lexer")
     local literal = lexer.stringValue(token.text)
     local checked = held.occurrences[argument].inferredType
-    local types = require("nupp.compiler.types")
     need(
         literal ~= nil
         and checked
         and checked == argument.inferredType
         and checked.tag == "literal"
-        and checked.base == types.string
+        and checked.base == compiler.types.string
         and checked.constant == literal,
         "service error requires a checked literal string: " .. location
     )
@@ -1090,13 +1093,11 @@ local function externalDeclaration(fn: any, callsite: any, moduleName: string, f
         memberDefinition = record.fieldDefs and record.fieldDefs[name]
     end
     need(member and memberDefinition == definition, label .. " checked member identity differs")
-    local generics = require("nupp.compiler.types.generics")
     local resolved = generics.specializeSelf(record, member, record)
-    local types = require("nupp.compiler.types")
     -- Imported dot members retain resolvedType before the checker applies its
     -- interned sendable callable view. Both identities must still agree.
     need(
-        callsite.obj.resolvedType == resolved and types.withSendable(resolved) == actual,
+        callsite.obj.resolvedType == resolved and compiler.types.withSendable(resolved) == actual,
         label .. " checked member signature differs"
     )
 
@@ -1126,11 +1127,11 @@ end
 -- original imported occurrence. There is no cached permission or skip flag.
 export function externalDeclarations(entry: any, sites: any): any
     local held = need(owners[entry], "external batch entry is outside sealed unit")
-    need(type(sites) == "table" and metatables.get(sites) == nil, "plain external site batch required")
+    need(type(sites) == "table" and metatable.get(sites) == nil, "plain external site batch required")
     validate(held.state, true)
     local result = {}
     for _, site in ipairs(sites) do
-        need(type(site) == "table" and metatables.get(site) == nil, "plain external site required")
+        need(type(site) == "table" and metatable.get(site) == nil, "plain external site required")
         local caller = need(owners[site.owner], "external batch caller is outside sealed unit")
         need(caller.state == held.state, "external batch caller belongs to another unit")
         need(result[site.call] == nil, "external batch occurrence repeated")

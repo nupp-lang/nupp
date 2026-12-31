@@ -12,10 +12,9 @@ until it is built.
 
 Run: bench/snapshot-baseline/run.sh
 ]]
-
-const vm = require("nupp.vm")
-const data = require("nupp.snapshot")
-const clock = require("nupp.vm.clock")
+import nupp.vm
+import nupp.vm.clock
+import nupp.snapshot
 
 const ENTITIES = tonumber(os.getenv("SNAPSHOT_BASELINE_ENTITIES") or "10000") as integer
 const SCRIPTS = tonumber(os.getenv("SNAPSHOT_BASELINE_SCRIPTS") or "200") as integer
@@ -151,7 +150,7 @@ local function awaitFrame(borrows running: any, generation: string, now: number)
     for _ = 1, 100000 do
         local status, payload = running:poll(generation)
         if status ~= nil then
-            assert(status == "active", payload and tostring(data.loadData(payload)) or status)
+            assert(status == "active", payload and tostring(snapshot.loadData(payload)) or status)
             return
         end
         clock.sleep(0)

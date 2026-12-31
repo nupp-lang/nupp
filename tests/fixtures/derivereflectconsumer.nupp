@@ -1,5 +1,5 @@
-local provider = require("tests.fixtures.ecsderiveprovider")
-local tablemodule = require("tests.fixtures.ecsderivetable")
+import tests.fixtures.ecsderiveprovider
+import tests.fixtures.ecsderivetable
 
 @derive(provider.Component)
 local struct Position
@@ -17,7 +17,7 @@ end
 
 -- A file that is run directly is the module `main`.
 assert(types.reflect.derived(Position, "ecs").name == "main.Position")
-assert(types.reflect.derived(tablemodule.Position, "ecs").name == "tests.fixtures.ecsderivetable.Position")
+assert(types.reflect.derived(ecsderivetable.Position, "ecs").name == "tests.fixtures.ecsderivetable.Position")
 assert(types.reflect.derived(Label, "other") == nil)
 assert(types.reflect.derived(Plain, "ecs") == nil)
 

@@ -39,6 +39,7 @@ implements [](Writer) and [](Reader). Neither imports the other, and the erased
 Failures are raised as an [](Error) carrying the logical path to the value, the
 byte offset when a decoder has one, and the original cause.
 ]]
+import nupp.serde.internal.declaration
 
 export nupp.serde.internal.accessors.{Access, access}
 export nupp.serde.internal.declaration.{FieldOptions, FieldView, Options, binding}
@@ -80,8 +81,6 @@ export nupp.serde.internal.value.{
     Writer,
 }
 
-local declarations = require("nupp.serde.internal.declaration")
-
 --- The representation that writes an integer field of epoch seconds as an
 --- RFC 3339 timestamp, and reads one back.
 ---
@@ -96,4 +95,4 @@ local declarations = require("nupp.serde.internal.declaration")
 --- assert(json.encode(events, Event(at = 0)) == [[{"at":"1970-01-01T00:00:00Z"}]])
 --- assert(json.decode(events, [[{"at":"1970-01-01T00:01:00Z"}]]).at == 60)
 --- ```
-export const iso8601seconds = declarations.iso8601seconds
+export const iso8601seconds = declaration.iso8601seconds

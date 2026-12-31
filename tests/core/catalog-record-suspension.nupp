@@ -1,4 +1,4 @@
-const hostcalls = require("nupp.runtime.hostcalls")
+import nupp.runtime.hostcalls
 
 local record Sample
     first: string

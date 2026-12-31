@@ -1,4 +1,4 @@
-local inspect = require("tests.fixtures.deriveinspect")
+import tests.fixtures.deriveinspect
 
 @derive(inspect.derive)
 local record InvalidInspect

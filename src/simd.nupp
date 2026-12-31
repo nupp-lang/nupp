@@ -37,13 +37,11 @@ See
 [simd-programming.md](docs/learn/performance/ahead-of-time/simd-programming.md)
 for the complete SIMD contract.
 ]]
-
-const {type Span, type WriteSpan} = require("nupp.mem.span")
-
-const storageWitnesses = require("nupp.array")
-const {type Scalar as StorageWitness} = require("nupp.array")
-local scalarCapabilities = require("nupp.runtime.provider.scalarvectors")
-local metatable = require("nupp.internal.metatable")
+import nupp.internal.metatable
+import nupp.array
+import nupp.runtime.provider.scalarvectors
+import nupp.mem.span.{Span, WriteSpan}
+import nupp.array.{Scalar}
 
 ----------------------------------------------------------------------------
 -- Vectors as ordinary Lua
@@ -173,65 +171,56 @@ end
 --- @export
 local reducers: {
     orderedsum: function(initial: number): OrderedSum<float64>
-    & function<T is float32 | float64>(element: StorageWitness<T>, initial: number): OrderedSum<T>,
+    & function<T is float32 | float64>(element: Scalar<T>, initial: number): OrderedSum<T>,
     pairwisesum: function(initial: number): PairwiseSum<float64>
-    & function<T is float32 | float64>(element: StorageWitness<T>, initial: number): PairwiseSum<T>,
+    & function<T is float32 | float64>(element: Scalar<T>, initial: number): PairwiseSum<T>,
     compensatedsum: function(initial: number): CompensatedSum<float64>
-    & function<T is float32 | float64>(element: StorageWitness<T>, initial: number): CompensatedSum<T>,
+    & function<T is float32 | float64>(element: Scalar<T>, initial: number): CompensatedSum<T>,
     algebraicsum: function(initial: number): AlgebraicSum<float64>
-    & function<T is float32 | float64>(element: StorageWitness<T>, initial: number): AlgebraicSum<T>,
+    & function<T is float32 | float64>(element: Scalar<T>, initial: number): AlgebraicSum<T>,
     orderedproduct: function(initial: number): OrderedProduct<float64>
-    & function<T is float32 | float64>(element: StorageWitness<T>, initial: number): OrderedProduct<T>,
+    & function<T is float32 | float64>(element: Scalar<T>, initial: number): OrderedProduct<T>,
     pairwiseproduct: function(initial: number): PairwiseProduct<float64>
-    & function<T is float32 | float64>(element: StorageWitness<T>, initial: number): PairwiseProduct<T>,
+    & function<T is float32 | float64>(element: Scalar<T>, initial: number): PairwiseProduct<T>,
     algebraicproduct: function(initial: number): AlgebraicProduct<float64>
-    & function<T is float32 | float64>(element: StorageWitness<T>, initial: number): AlgebraicProduct<T>,
+    & function<T is float32 | float64>(element: Scalar<T>, initial: number): AlgebraicProduct<T>,
     ordereddot: function(initial: number): OrderedDot<float64>
-    & function<T is float32 | float64>(element: StorageWitness<T>, initial: number): OrderedDot<T>,
+    & function<T is float32 | float64>(element: Scalar<T>, initial: number): OrderedDot<T>,
     pairwisedot: function(initial: number): PairwiseDot<float64>
-    & function<T is float32 | float64>(element: StorageWitness<T>, initial: number): PairwiseDot<T>,
+    & function<T is float32 | float64>(element: Scalar<T>, initial: number): PairwiseDot<T>,
     algebraicdot: function(initial: number): AlgebraicDot<float64>
-    & function<T is float32 | float64>(element: StorageWitness<T>, initial: number): AlgebraicDot<T>,
-    wrappingsum: function<T is int32 | uint32 | int64 | uint64>(
-        element: StorageWitness<T>,
-        initial: Given(T)
-    ): WrappingSum<T>,
+    & function<T is float32 | float64>(element: Scalar<T>, initial: number): AlgebraicDot<T>,
+    wrappingsum: function<T is int32 | uint32 | int64 | uint64>(element: Scalar<T>, initial: Given(T)): WrappingSum<T>,
     wrappingproduct: function<T is int32 | uint32 | int64 | uint64>(
-        element: StorageWitness<T>,
+        element: Scalar<T>,
         initial: Given(T)
     ): WrappingProduct<T>,
-    andbits: function<T is int32 | uint32 | int64 | uint64>(element: StorageWitness<T>, initial: Given(T)): AndBits<T>,
-    orbits: function<T is int32 | uint32 | int64 | uint64>(element: StorageWitness<T>, initial: Given(T)): OrBits<T>,
-    xorbits: function<T is int32 | uint32 | int64 | uint64>(element: StorageWitness<T>, initial: Given(T)): XorBits<T>,
+    andbits: function<T is int32 | uint32 | int64 | uint64>(element: Scalar<T>, initial: Given(T)): AndBits<T>,
+    orbits: function<T is int32 | uint32 | int64 | uint64>(element: Scalar<T>, initial: Given(T)): OrBits<T>,
+    xorbits: function<T is int32 | uint32 | int64 | uint64>(element: Scalar<T>, initial: Given(T)): XorBits<T>,
     any: function(): Any,
     all: function(): All,
     count: function(): Count,
-    integermin: function<T is int32 | uint32 | int64 | uint64>(
-        element: StorageWitness<T>,
-        initial: Given(T)
-    ): IntegerMin<T>,
-    integermax: function<T is int32 | uint32 | int64 | uint64>(
-        element: StorageWitness<T>,
-        initial: Given(T)
-    ): IntegerMax<T>,
-    integerargmin: function<T is int32 | uint32 | int64 | uint64>(element: StorageWitness<T>): IntegerArgMin<T>,
-    integerargmax: function<T is int32 | uint32 | int64 | uint64>(element: StorageWitness<T>): IntegerArgMax<T>,
+    integermin: function<T is int32 | uint32 | int64 | uint64>(element: Scalar<T>, initial: Given(T)): IntegerMin<T>,
+    integermax: function<T is int32 | uint32 | int64 | uint64>(element: Scalar<T>, initial: Given(T)): IntegerMax<T>,
+    integerargmin: function<T is int32 | uint32 | int64 | uint64>(element: Scalar<T>): IntegerArgMin<T>,
+    integerargmax: function<T is int32 | uint32 | int64 | uint64>(element: Scalar<T>): IntegerArgMax<T>,
     propagatingmin: function(initial: number): PropagatingMin<float64>
-    & function<T is float32 | float64>(element: StorageWitness<T>, initial: number): PropagatingMin<T>,
+    & function<T is float32 | float64>(element: Scalar<T>, initial: number): PropagatingMin<T>,
     propagatingmax: function(initial: number): PropagatingMax<float64>
-    & function<T is float32 | float64>(element: StorageWitness<T>, initial: number): PropagatingMax<T>,
+    & function<T is float32 | float64>(element: Scalar<T>, initial: number): PropagatingMax<T>,
     propagatingargmin: function(): PropagatingArgMin<float64>
-    & function<T is float32 | float64>(element: StorageWitness<T>): PropagatingArgMin<T>,
+    & function<T is float32 | float64>(element: Scalar<T>): PropagatingArgMin<T>,
     propagatingargmax: function(): PropagatingArgMax<float64>
-    & function<T is float32 | float64>(element: StorageWitness<T>): PropagatingArgMax<T>,
+    & function<T is float32 | float64>(element: Scalar<T>): PropagatingArgMax<T>,
     numbermin: function(initial: number): NumberMin<float64>
-    & function<T is float32 | float64>(element: StorageWitness<T>, initial: number): NumberMin<T>,
+    & function<T is float32 | float64>(element: Scalar<T>, initial: number): NumberMin<T>,
     numbermax: function(initial: number): NumberMax<float64>
-    & function<T is float32 | float64>(element: StorageWitness<T>, initial: number): NumberMax<T>,
+    & function<T is float32 | float64>(element: Scalar<T>, initial: number): NumberMax<T>,
     numberargmin: function(): NumberArgMin<float64>
-    & function<T is float32 | float64>(element: StorageWitness<T>): NumberArgMin<T>,
+    & function<T is float32 | float64>(element: Scalar<T>): NumberArgMin<T>,
     numberargmax: function(): NumberArgMax<float64>
-    & function<T is float32 | float64>(element: StorageWitness<T>): NumberArgMax<T>
+    & function<T is float32 | float64>(element: Scalar<T>): NumberArgMax<T>
 } = {} as any
 
 --- Converts a numeric value to binary64, preserving signed zero.
@@ -241,9 +230,7 @@ end
 
 --- The rounding each floating-point element applies after every operation,
 --- keyed by its storage witness: binary64 for `float64`, binary32 for `float32`.
-const ROUNDING: {
-    [any]: function(number): number
-} = {[storageWitnesses.number] = keep, [storageWitnesses.float] = math.f32.narrow,}
+const ROUNDING: {[any]: function(number): number} = {[array.number] = keep, [array.float] = math.f32.narrow,}
 
 --- The rounding and the rounded seed a floating-point reducer was constructed
 --- with: `(initial)` accumulates in `float64`, and `(element, initial)` in the
@@ -1079,7 +1066,7 @@ const EXACT: {
     [any]: {[string]: any}
 } = {
     [
-        storageWitnesses.int32
+        array.int32
     ] = {
         sum = i32WrappingSum,
         product = i32WrappingProduct,
@@ -1088,7 +1075,7 @@ const EXACT: {
         xorBits = i32XorBits,
     },
     [
-        storageWitnesses.uint32
+        array.uint32
     ] = {
         sum = u32WrappingSum,
         product = u32WrappingProduct,
@@ -1097,7 +1084,7 @@ const EXACT: {
         xorBits = u32XorBits,
     },
     [
-        storageWitnesses.int64
+        array.int64
     ] = {
         sum = i64WrappingSum,
         product = i64WrappingProduct,
@@ -1106,7 +1093,7 @@ const EXACT: {
         xorBits = i64XorBits,
     },
     [
-        storageWitnesses.uint64
+        array.uint64
     ] = {
         sum = u64WrappingSum,
         product = u64WrappingProduct,
@@ -1118,7 +1105,7 @@ const EXACT: {
 
 --- The operation an exact reducer over `element` folds with.
 --- @raises string when the witness names no integer element
-local function exact<T>(element: StorageWitness<T>, operation: string): function(T, T): T
+local function exact<T>(element: Scalar<T>, operation: string): function(T, T): T
     local operations = EXACT[element]
     if operations == nil then
         error("nupp: an integer reducer takes the int32, uint32, int64 or uint64 array witness", 3)
@@ -1130,7 +1117,7 @@ end
 --- Constructs a wrapping sum over `element`, including the supplied initial value.
 --- @export
 function reducers.wrappingsum<T is int32 | uint32 | int64 | uint64>(
-    element: StorageWitness<T>,
+    element: Scalar<T>,
     initial: Given(T)
 ): WrappingSum<T>
     return WrappingSum(total = initial as T, operation = exact(element, "sum")) as WrappingSum<T>
@@ -1139,7 +1126,7 @@ end
 --- Constructs a wrapping product over `element`, including the supplied initial value.
 --- @export
 function reducers.wrappingproduct<T is int32 | uint32 | int64 | uint64>(
-    element: StorageWitness<T>,
+    element: Scalar<T>,
     initial: Given(T)
 ): WrappingProduct<T>
     return WrappingProduct(total = initial as T, operation = exact(element, "product")) as WrappingProduct<T>
@@ -1147,26 +1134,20 @@ end
 
 --- Constructs a bitwise and over `element`, including the supplied initial value.
 --- @export
-function reducers.andbits<T is int32 | uint32 | int64 | uint64>(
-    element: StorageWitness<T>,
-    initial: Given(T)
-): AndBits<T>
+function reducers.andbits<T is int32 | uint32 | int64 | uint64>(element: Scalar<T>, initial: Given(T)): AndBits<T>
     return AndBits(total = initial as T, operation = exact(element, "andBits")) as AndBits<T>
 end
 
 --- Constructs a bitwise or over `element`, including the supplied initial value.
 --- @export
-function reducers.orbits<T is int32 | uint32 | int64 | uint64>(element: StorageWitness<T>, initial: Given(T)): OrBits<T>
+function reducers.orbits<T is int32 | uint32 | int64 | uint64>(element: Scalar<T>, initial: Given(T)): OrBits<T>
     return OrBits(total = initial as T, operation = exact(element, "orBits")) as OrBits<T>
 end
 
 --- Constructs a bitwise exclusive or over `element`, including the supplied initial
 --- value.
 --- @export
-function reducers.xorbits<T is int32 | uint32 | int64 | uint64>(
-    element: StorageWitness<T>,
-    initial: Given(T)
-): XorBits<T>
+function reducers.xorbits<T is int32 | uint32 | int64 | uint64>(element: Scalar<T>, initial: Given(T)): XorBits<T>
     return XorBits(total = initial as T, operation = exact(element, "xorBits")) as XorBits<T>
 end
 
@@ -1313,10 +1294,7 @@ end
 
 --- Constructs an integer min reducer.
 --- @export
-function reducers.integermin<T is int32 | uint32 | int64 | uint64>(
-    element: StorageWitness<T>,
-    initial: Given(T)
-): IntegerMin<T>
+function reducers.integermin<T is int32 | uint32 | int64 | uint64>(element: Scalar<T>, initial: Given(T)): IntegerMin<T>
     exact(element, "sum")
     return IntegerMin(best = initial as T) as IntegerMin<T>
 end
@@ -1361,7 +1339,7 @@ end
 
 --- Constructs an integer argmin reducer.
 --- @export
-function reducers.integerargmin<T is int32 | uint32 | int64 | uint64>(element: StorageWitness<T>): IntegerArgMin<T>
+function reducers.integerargmin<T is int32 | uint32 | int64 | uint64>(element: Scalar<T>): IntegerArgMin<T>
     exact(element, "sum")
     return IntegerArgMin(best = nil as any, position = 0, count = 0) as IntegerArgMin<T>
 end
@@ -1400,10 +1378,7 @@ end
 
 --- Constructs an integer max reducer.
 --- @export
-function reducers.integermax<T is int32 | uint32 | int64 | uint64>(
-    element: StorageWitness<T>,
-    initial: Given(T)
-): IntegerMax<T>
+function reducers.integermax<T is int32 | uint32 | int64 | uint64>(element: Scalar<T>, initial: Given(T)): IntegerMax<T>
     exact(element, "sum")
     return IntegerMax(best = initial as T) as IntegerMax<T>
 end
@@ -1448,7 +1423,7 @@ end
 
 --- Constructs an integer argmax reducer.
 --- @export
-function reducers.integerargmax<T is int32 | uint32 | int64 | uint64>(element: StorageWitness<T>): IntegerArgMax<T>
+function reducers.integerargmax<T is int32 | uint32 | int64 | uint64>(element: Scalar<T>): IntegerArgMax<T>
     exact(element, "sum")
     return IntegerArgMax(best = nil as any, position = 0, count = 0) as IntegerArgMax<T>
 end
@@ -2091,14 +2066,14 @@ export sealed interface Species<T, S>
     --- differ. Nothing is wider than 64 bits: widening a 64-bit species is
     --- refused where the function is lowered, as is a witness that is not the
     --- next wider element.
-    widen: function<W>(borrows self: Species<T, S>, wider: StorageWitness<W>): Species<W, S>
+    widen: function<W>(borrows self: Species<T, S>, wider: Scalar<W>): Species<W, S>
 
     --- The species of the next narrower element with this species' lane
     --- count, the inverse of `widen`: a widened species narrows back to the
     --- species it came from, and a `Preferred` species narrows to one holding
     --- half the lanes the narrower element's own register does. Nothing is
     --- narrower than 8 bits.
-    narrow: function<W>(borrows self: Species<T, S>, narrower: StorageWitness<W>): Species<W, S>
+    narrow: function<W>(borrows self: Species<T, S>, narrower: Scalar<W>): Species<W, S>
 
     splat: function(borrows self: Species<T, S>, value: T): Vector<T, S>
     iota: function(borrows self: Species<T, S>, first: T, step: T): Vector<T, S>
@@ -2341,16 +2316,16 @@ too.
 local ELEMENT_OF: {
     [any]: string
 } = {
-    [storageWitnesses.uint8] = "uint8",
-    [storageWitnesses.int8] = "int8",
-    [storageWitnesses.uint16] = "uint16",
-    [storageWitnesses.int16] = "int16",
-    [storageWitnesses.uint32] = "uint32",
-    [storageWitnesses.int32] = "int32",
-    [storageWitnesses.uint64] = "uint64",
-    [storageWitnesses.int64] = "int64",
-    [storageWitnesses.float] = "float",
-    [storageWitnesses.number] = "number",
+    [array.uint8] = "uint8",
+    [array.int8] = "int8",
+    [array.uint16] = "uint16",
+    [array.int16] = "int16",
+    [array.uint32] = "uint32",
+    [array.int32] = "int32",
+    [array.uint64] = "uint64",
+    [array.int64] = "int64",
+    [array.float] = "float",
+    [array.number] = "number",
 }
 
 const BITS: {
@@ -3500,8 +3475,8 @@ end
 export const species = (function(element: any, lanes: any): any
     return scalarSpecies(element, lanes)
 end) as(
-    function<T>(element: StorageWitness<T>): Species<T, Preferred>
-    & function<T, const N: integer>(element: StorageWitness<T>, lanes: N): Species<T, Fixed<N>>
+    function<T>(element: Scalar<T>): Species<T, Preferred>
+    & function<T, const N: integer>(element: Scalar<T>, lanes: N): Species<T, Fixed<N>>
 )
 
 --- Returns a vector species when available, or nil on the scalar path.
@@ -3522,9 +3497,9 @@ end) as(
 --- that assert is refused at compile time rather than left to fail at run
 --- time; `simd.species` is the form that needs no assert.
 --- @export
-export const vectors = scalarCapabilities.vectors as(
-    function<T>(element: StorageWitness<T>): Species<T, Preferred>?
-    & function<T, const N: integer>(element: StorageWitness<T>, lanes: N): Species<T, Fixed<N>>?
+export const vectors = scalarvectors.vectors as(
+    function<T>(element: Scalar<T>): Species<T, Preferred>?
+    & function<T, const N: integer>(element: Scalar<T>, lanes: N): Species<T, Fixed<N>>?
 )
 
 @comptime

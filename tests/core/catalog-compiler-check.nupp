@@ -2,7 +2,7 @@
 -- (`nupp.tools.vm.root`, what bin/nupp starts), over a clean file and one
 -- with a deliberate type error. Its exit status answers here; the diagnostic
 -- it prints is checked as this case's output.
-const root = require("nupp.tools.vm.root")
+import nupp.tools.vm.root
 
 -- A project's nupp.lua is a text chunk, which the core compiles with the
 -- compiler the program carries.

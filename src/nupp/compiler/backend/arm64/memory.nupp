@@ -1,9 +1,8 @@
 -- Loads and stores, and the vector operations.
-
-const ir = require("nupp.compiler.backend.ir")
-const arm = require("nupp.compiler.backend.arm64.encode")
-const shape = require("nupp.compiler.backend.arm64.shape")
-const state = require("nupp.compiler.backend.arm64.state")
+import nupp.compiler.backend.ir
+import nupp.compiler.backend.arm64.shape
+import nupp.compiler.backend.arm64.state
+import nupp.compiler.backend.arm64
 
 const IMUL: 5 = ir.OP_IMUL as 5
 const LOAD: 23 = ir.OP_LOAD as 23
@@ -23,19 +22,19 @@ const LANE_ENCODERS: {
     [
         ir.SHAPE_I64X2
     ] = {
-        [ir.VECTOR_ADD] = arm.add_2d,
-        [ir.VECTOR_SUB] = arm.sub_2d,
-        [ir.VECTOR_AND] = arm.and_16b,
-        [ir.VECTOR_OR] = arm.orr_16b,
-        [ir.VECTOR_XOR] = arm.eor_16b
+        [ir.VECTOR_ADD] = arm64.encode.add_2d,
+        [ir.VECTOR_SUB] = arm64.encode.sub_2d,
+        [ir.VECTOR_AND] = arm64.encode.and_16b,
+        [ir.VECTOR_OR] = arm64.encode.orr_16b,
+        [ir.VECTOR_XOR] = arm64.encode.eor_16b
     },
     [
         ir.SHAPE_F64X2
     ] = {
-        [ir.VECTOR_ADD] = arm.fadd_2d,
-        [ir.VECTOR_SUB] = arm.fsub_2d,
-        [ir.VECTOR_MUL] = arm.fmul_2d,
-        [ir.VECTOR_DIV] = arm.fdiv_2d
+        [ir.VECTOR_ADD] = arm64.encode.fadd_2d,
+        [ir.VECTOR_SUB] = arm64.encode.fsub_2d,
+        [ir.VECTOR_MUL] = arm64.encode.fmul_2d,
+        [ir.VECTOR_DIV] = arm64.encode.fdiv_2d
     }
 }
 
@@ -64,7 +63,7 @@ local function paired(
         return false
     end
     local lo, hi = at < offset and before or rt, at < offset and rt or before
-    words[last] = wide and arm.ldp_q(lo, hi, rn, lower) or arm.ldp(64, lo, hi, rn, lower, 0)
+    words[last] = wide and arm64.encode.ldp_q(lo, hi, rn, lower) or arm64.encode.ldp(64, lo, hi, rn, lower, 0)
 
     return true
 end
@@ -88,27 +87,27 @@ export function access(s: state.State, i: state.Instruction): nil
             if offset < 0 or offset % bytes ~= 0 or offset // bytes >= 4096 then
                 local temp = state.temporary(s, false)
                 state.constant(s, temp, offset, 64);
-                state.emit(s, arm.add_reg(64, temp, address, temp, 0));
+                state.emit(s, arm64.encode.add_reg(64, temp, address, temp, 0));
                 address, offset = temp, 0
             end
             if recipe and recipe[1] == IMUL then
-                state.emit(s, arm.memory64(store, value, address, store and z or y))
+                state.emit(s, arm64.encode.memory64(store, value, address, store and z or y))
             elseif ir.isFloat(valueKind) then
-                local transfer = store and arm.str_fp or arm.ldr_fp
+                local transfer = store and arm64.encode.str_fp or arm64.encode.ldr_fp
                 state.emit(s, transfer(shape.bits(valueKind), value, address, offset))
             elseif store then
-                state.emit(s, arm.str(bytes, value, address, offset))
+                state.emit(s, arm64.encode.str(bytes, value, address, offset))
             elseif op == SLOAD and bytes == 4 and shape.machine(valueKind) == 64 then
-                state.emit(s, arm.ldrsw(value, address, offset))
+                state.emit(s, arm64.encode.ldrsw(value, address, offset))
             elseif op == LOAD
                 and bytes == 8
                 and paired(code.words, code.blockWord[block], value, address, offset, 8)
             then
                 s.extended = true
             else
-                state.emit(s, arm.ldr(bytes, value, address, offset))
+                state.emit(s, arm64.encode.ldr(bytes, value, address, offset))
                 if op == SLOAD then
-                    state.emit(s, arm.sbfm(shape.machine(valueKind), value, value, 0, bytes * 8 - 1))
+                    state.emit(s, arm64.encode.sbfm(shape.machine(valueKind), value, value, 0, bytes * 8 - 1))
                 else
                     s.extended = bytes * 8 <= shape.bits(valueKind)
                 end
@@ -128,12 +127,12 @@ end
 -- values are held in.
 local function pair(s: state.State, lanes: integer, rd: integer, low: integer, high: integer): nil
     if lanes == ir.SHAPE_F64X2 then
-        state.emit(s, arm.zip1_2d(rd, low, high))
+        state.emit(s, arm64.encode.zip1_2d(rd, low, high))
     elseif low == high then
-        state.emit(s, arm.dup_2d(rd, low))
+        state.emit(s, arm64.encode.dup_2d(rd, low))
     else
-        state.emit(s, arm.fmov_from_int(64, rd, low))
-        state.emit(s, arm.ins_high(rd, high))
+        state.emit(s, arm64.encode.fmov_from_int(64, rd, low))
+        state.emit(s, arm64.encode.ins_high(rd, high))
     end
 end
 
@@ -147,19 +146,19 @@ export function vector(s: state.State, i: state.Instruction): nil
         case VLOAD -> do
             local offset = f.imm[at]
             if nargs == 2 then
-                state.emit(s, arm.ldr_q_reg(rd, x, y))
+                state.emit(s, arm64.encode.ldr_q_reg(rd, x, y))
             elseif not encodable(offset) then
                 local temp = state.temporary(s, false)
                 state.constant(s, temp, offset, 64);
-                state.emit(s, arm.ldr_q_reg(rd, x, temp))
+                state.emit(s, arm64.encode.ldr_q_reg(rd, x, temp))
             elseif not paired(code.words, code.blockWord[block], rd, x, offset, 16) then
-                state.emit(s, arm.ldr_q(rd, x, offset))
+                state.emit(s, arm64.encode.ldr_q(rd, x, offset))
             end
             yield true
         end
         case VSPLAT -> do
             assert(f.imm[at] == 0, "S0 select: vsplat of a nonzero literal unsupported")
-            state.emit(s, arm.movi_zero(rd))
+            state.emit(s, arm64.encode.movi_zero(rd))
             yield true
         end
         case VBIN -> do
@@ -170,18 +169,18 @@ export function vector(s: state.State, i: state.Instruction): nil
         end
         case VREDUCE -> do
             local sum = state.temporary(s, true)
-            state.emit(s, arm.addp_d(sum, x));
-            state.emit(s, arm.fmov_to_int(64, rd, sum))
+            state.emit(s, arm64.encode.addp_d(sum, x));
+            state.emit(s, arm64.encode.fmov_to_int(64, rd, sum))
             yield true
         end
         case VSTORE -> do
             local offset = f.imm[at]
             if encodable(offset) then
-                state.emit(s, arm.str_q(x, y, offset))
+                state.emit(s, arm64.encode.str_q(x, y, offset))
             else
                 local temp = state.temporary(s, false)
                 state.constant(s, temp, offset, 64)
-                state.emit(s, arm.str_q_reg(x, y, temp))
+                state.emit(s, arm64.encode.str_q_reg(x, y, temp))
             end
             yield true
         end

@@ -6,16 +6,16 @@ the core bridge.
 The entry loads a run's arguments and memory from the bundle's input, calls,
 and stores the answer and the memory as the run left it in the output.
 ]]
+import tests.compiler.checks.passgraphs
+import tests.compiler.checks.passgraphs.{Outcome}
 
 local loader: any = require
 local arm: any = loader("nupp.compiler.backend.arm64.encode")
 local code: any = loader("nupp.compiler.backend.x64.code")
 local entry: any = loader("nupp.compiler.backend.x64.entry")
-local graphs = require("tests.compiler.checks.passgraphs")
 local process: any = loader("nupp.compiler.process")
 local transport: any = loader("nupp.core.transportbundle")
 local x64: any = loader("nupp.compiler.backend.x64.encode")
-const {type Outcome} = require("tests.compiler.checks.passgraphs")
 
 --- One call: the piece of code, by its place in the list, its arguments
 --- after the memory's address, and the memory.
@@ -26,7 +26,7 @@ export type Call = {
 }
 
 const WORD = 8
-const ARGUMENTS = #graphs.PARAMETERS - 1
+const ARGUMENTS = #passgraphs.PARAMETERS - 1
 
 -- The scratch: the memory, the entry's own words below the arena, then the
 -- arena the code spills in.

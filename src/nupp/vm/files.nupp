@@ -1,3 +1,4 @@
 @!internal
+import nupp.runtime.provider.corefiles
 
-return require("nupp.runtime.provider.corefiles")
+return corefiles

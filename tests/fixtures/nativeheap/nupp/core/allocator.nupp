@@ -4,11 +4,11 @@
 -- through the free lists, tombstones under quarantine, and the accounting.
 -- Each function opens the arena the heap's own state lives in and answers a
 -- count the suite compares with what it computes.
-const native = require("nupp.runtime.vm.intrinsics")
-const arena = require("nupp.runtime.vm.arena")
-const heap = require("nupp.runtime.vm.heap")
-const wordset = require("nupp.runtime.vm.wordset")
-const os = require("nupp.runtime.vm.os")
+import nupp.runtime.vm.arena
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.wordset
+import nupp.runtime.vm.os
+import nupp.runtime.vm.intrinsics
 
 -- One header written through its fields and read back at its byte
 -- offsets: the number of fields that disagree.
@@ -18,7 +18,7 @@ export function headerLayout(): int64
             local a = arena.openGrowable(65536);
             local h = heap.create(a)
             local o = heap.allocRaw(h, heap.KIND_CLOSURE, 16)
-            local base = native.address(o as voidptr)
+            local base = intrinsics.address(o as voidptr)
             local p = o as voidptr
             local wrong: int64 = 0
             o.color = 2
@@ -26,39 +26,42 @@ export function headerLayout(): int64
             o.epoch = 70000
             o.aux = 123456
             o.auxLen = 0x1122334455667788ULL
-            if native.load8(p, 0) ~= 5 then
+            if intrinsics.load8(p, 0) ~= 5 then
                 wrong = wrong + 1
             end
-            if native.load8(p, 1) ~= 2 then
+            if intrinsics.load8(p, 1) ~= 2 then
                 wrong = wrong + 1
             end
-            if native.load8(p, 2) ~= 1 then
+            if intrinsics.load8(p, 2) ~= 1 then
                 wrong = wrong + 1
             end
-            if native.load8(p, 3) ~= 5 then
+            if intrinsics.load8(p, 3) ~= 5 then
                 wrong = wrong + 1
             end
-            if native.load32(p, 4) ~= 70000 then
+            if intrinsics.load32(p, 4) ~= 70000 then
                 wrong = wrong + 1
             end
-            if native.load32(p, 8) ~= 48 then
+            if intrinsics.load32(p, 8) ~= 48 then
                 wrong = wrong + 1
             end
-            if native.load32(p, 12) ~= 123456 then
+            if intrinsics.load32(p, 12) ~= 123456 then
                 wrong = wrong + 1
             end
-            if native.load64(p, 16) ~= base + 32 then
+            if intrinsics.load64(p, 16) ~= base + 32 then
                 wrong = wrong + 1
             end
-            if native.load64(p, 24) ~= 0x1122334455667788ULL then
+            if intrinsics.load64(p, 24) ~= 0x1122334455667788ULL then
                 wrong = wrong + 1
             end
             -- The chunk header's first four fields at `ChunkHeader`'s offsets.
-            local chunk = native.pointer(base & ~heap.CHUNK_MASK)
-            if native.load8(chunk, 0) ~= 1 or native.load32(chunk, 4) ~= 48 or native.load32(chunk, 8) ~= 5460 then
+            local chunk = intrinsics.pointer(base & ~heap.CHUNK_MASK)
+            if intrinsics.load8(chunk, 0) ~= 1
+                or intrinsics.load32(chunk, 4) ~= 48
+                or intrinsics.load32(chunk, 8) ~= 5460
+            then
                 wrong = wrong + 1
             end
-            if native.load32(chunk, 12) ~= 0 then
+            if intrinsics.load32(chunk, 12) ~= 0 then
                 wrong = wrong + 1
             end
             heap.destroy(h)
@@ -75,12 +78,12 @@ export function minimumObjects(): int64
         do
             local a = arena.openGrowable(65536);
             local h = heap.create(a)
-            local stats = native.address(h.stats as voidptr)
+            local stats = intrinsics.address(h.stats as voidptr)
             h.stats.cycles = 19
             local first = heap.allocRaw(h, heap.KIND_INTEGER, 0)
             local second = heap.allocRaw(h, heap.KIND_INTEGER, 0)
             local wrong: int64 = 0
-            if native.address(h.stats as voidptr) ~= stats then
+            if intrinsics.address(h.stats as voidptr) ~= stats then
                 wrong = wrong + 1
             end
             if h.stats.allocated ~= 2 or h.stats.cycles ~= 19 then
@@ -89,7 +92,7 @@ export function minimumObjects(): int64
             if first.epoch ~= 19 or second.epoch ~= 19 or first == second then
                 wrong = wrong + 1
             end
-            if not heap.isLiveSlot(h, native.address(first as voidptr)) then
+            if not heap.isLiveSlot(h, intrinsics.address(first as voidptr)) then
                 wrong = wrong + 1
             end
             heap.reclaim(h, first)
@@ -112,7 +115,7 @@ export function arenaMetadataSurvivesAllocation(): int64
             if first == nil then
                 return 100
             end
-            native.store8(first, 0, 0)
+            intrinsics.store8(first, 0, 0)
             local wrong: int64 = 0
             if not a.growable then
                 wrong = wrong + 1
@@ -180,7 +183,7 @@ export function liveSlots(count: int64, inline: uint64): int64
             local i: int64 = 0
             while i < count do
                 local o = heap.allocRaw(h, heap.KIND_STR, inline)
-                heap.wordsPush(seen, native.address(o as voidptr))
+                heap.wordsPush(seen, intrinsics.address(o as voidptr))
                 i = i + 1
             end
             local live: int64 = 0
@@ -213,7 +216,7 @@ export function notSlots(): int64
         do
             local a = arena.openGrowable(65536);
             local h = heap.create(a)
-            local first = native.address(heap.allocRaw(h, heap.KIND_STR, 16) as voidptr)
+            local first = intrinsics.address(heap.allocRaw(h, heap.KIND_STR, 16) as voidptr)
             local second = heap.allocRaw(h, heap.KIND_STR, 16)
             heap.reclaim(h, second)
             local wrong: int64 = 0
@@ -224,10 +227,10 @@ export function notSlots(): int64
             if heap.isLiveSlot(h, first + 96) then
                 wrong = wrong + 1
             end
-            if heap.isLiveSlot(h, native.address(h as voidptr)) then
+            if heap.isLiveSlot(h, intrinsics.address(h as voidptr)) then
                 wrong = wrong + 1
             end
-            if heap.isLiveSlot(h, native.address(second as voidptr)) then
+            if heap.isLiveSlot(h, intrinsics.address(second as voidptr)) then
                 wrong = wrong + 1
             end
             if heap.isLiveSlot(h, 4096) or heap.isLiveSlot(h, 0) then
@@ -254,27 +257,27 @@ export function reuse(count: int64): int64
             local made = h.oracleStack
             local i: int64 = 0
             while i < count do
-                heap.wordsPush(made, native.address(heap.allocRaw(h, heap.KIND_STR, 16) as voidptr))
+                heap.wordsPush(made, intrinsics.address(heap.allocRaw(h, heap.KIND_STR, 16) as voidptr))
                 i = i + 1
             end
             local freed = h.seen
             local j: uint64 = 0
             while j < made.count do
                 local address = heap.wordAt(made, j)
-                heap.reclaim(h, native.pointer(address) as heap.Header*)
+                heap.reclaim(h, intrinsics.pointer(address) as heap.Header*)
                 wordset.add(freed, address)
                 j = j + 2
             end
             local landed: int64 = 0
             local k: int64 = 0
             while k < (count + 1) // 2 do
-                local address = native.address(heap.allocRaw(h, heap.KIND_STR, 16) as voidptr)
+                local address = intrinsics.address(heap.allocRaw(h, heap.KIND_STR, 16) as voidptr)
                 if wordset.has(freed, address) then
                     landed = landed + 1
                 end
                 k = k + 1
             end
-            local extra = native.index(h.stats.chunks) - 1
+            local extra = intrinsics.index(h.stats.chunks) - 1
             heap.destroy(h)
 
             return landed + extra * 1000000
@@ -293,14 +296,14 @@ export function quarantined(count: int64): int64
             local i: int64 = 0
             while i < count do
                 local o = heap.allocRaw(h, heap.KIND_STR, 16)
-                heap.wordsPush(made, native.address(o as voidptr))
+                heap.wordsPush(made, intrinsics.address(o as voidptr))
                 heap.reclaim(h, o)
                 i = i + 1
             end
             local tombs: int64 = 0
             local j: uint64 = 0
             while j < made.count do
-                local o = native.pointer(heap.wordAt(made, j)) as heap.Header*
+                local o = intrinsics.pointer(heap.wordAt(made, j)) as heap.Header*
                 if o.flags as uint64 == heap.F_TOMBSTONE and o.kind as uint64 == heap.KIND_FREED then
                     tombs = tombs + 1
                 end
@@ -332,8 +335,8 @@ export function largeObjects(count: int64, inline: uint64): int64
                     return -1
                 end
                 -- The last byte of the payload is writable.
-                native.store32(native.pointer(native.address(o as voidptr) + 32 + inline - 4), 0, 7)
-                heap.wordsPush(made, native.address(o as voidptr))
+                intrinsics.store32(intrinsics.pointer(intrinsics.address(o as voidptr) + 32 + inline - 4), 0, 7)
+                heap.wordsPush(made, intrinsics.address(o as voidptr))
                 i = i + 1
             end
             local before: int64 = 0
@@ -346,7 +349,7 @@ export function largeObjects(count: int64, inline: uint64): int64
             end
             j = 0
             while j < made.count do
-                heap.reclaim(h, native.pointer(heap.wordAt(made, j)) as heap.Header*)
+                heap.reclaim(h, intrinsics.pointer(heap.wordAt(made, j)) as heap.Header*)
                 j = j + 1
             end
             local after: int64 = 0
@@ -371,7 +374,7 @@ export function accounting(): uint64
         do
             local a = arena.openGrowable(65536);
             local h = heap.create(a)
-            local one = heap.allocRaw(h, heap.KIND_TABLE, native.sizeOf<heap.TableBody>())
+            local one = heap.allocRaw(h, heap.KIND_TABLE, intrinsics.sizeOf<heap.TableBody>())
             heap.allocRaw(h, heap.KIND_STR, 9)
             local three = heap.allocRaw(h, heap.KIND_STR, 50000)
             heap.accountResize(h, 0, 64)
@@ -440,7 +443,7 @@ local function allocFreeNanos(count: int64, inline: uint64): uint64
             local elapsed = os.monotonicNanos() - started
             heap.destroy(h)
 
-            return elapsed // native.word(count)
+            return elapsed // intrinsics.word(count)
         end
     end
 end

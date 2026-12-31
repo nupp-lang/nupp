@@ -4,12 +4,11 @@ What typed calls enter a function with and get from it
 program have a typed entry, which of its calls can take one, and the word and the pool
 entries that say so in its code.
 ]]
-
-const corelibrary = require("nupp.compiler.vm.corelibrary")
-const genericversions = require("nupp.compiler.vm.genericversions")
-const objectsignatures = require("nupp.compiler.vm.objectsignatures")
-const typedrecords = require("nupp.compiler.vm.typedrecords")
-const sections = require("nupp.compiler.vm.typedsections")
+import nupp.compiler.vm.corelibrary
+import nupp.compiler.vm.genericversions
+import nupp.compiler.vm.objectsignatures
+import nupp.compiler.vm.typedrecords
+import nupp.compiler.vm.typedsections
 
 --- What a function's typed entry takes and gives, a class each: `i`, `f` or
 --- `v` (specs/todo/compiler/core-interpreter.md#typed-calls-and-returns). `objects`
@@ -245,15 +244,15 @@ end
 
 --- Adds the pairs of entries for the objects `signature` names, of a function of
 --- `parameters` parameters, to its typed `pool`.
-export function name(pool: {sections.Entry}, signature: typedrecords.Signature, parameters: integer): nil
+export function name(pool: {typedsections.Entry}, signature: typedrecords.Signature, parameters: integer): nil
     local result = signature.result
     if result ~= nil then
-        sections.passed(pool, result.fields, result.refs, result.raws)
+        typedsections.passed(pool, result.fields, result.refs, result.raws)
     end
     for index = 1, parameters do
         local object = signature.params[index]
         if object ~= nil then
-            sections.passed(pool, object.fields, object.refs, object.raws)
+            typedsections.passed(pool, object.fields, object.refs, object.raws)
         end
     end
 end

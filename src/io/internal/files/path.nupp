@@ -1,11 +1,10 @@
 @!internal
+import io.internal.path
 
-const paths = require("io.internal.path")
+export type Path = string | path.Path
 
-export type Path = string | paths.Path
-
-export const encodeid = paths.encodeid
-export const native = paths.native
-export const browser = paths.browser
-export const is = paths.isapplication
-export const descriptor = paths.descriptor
+export const encodeid = path.encodeid
+export const native = path.native
+export const browser = path.browser
+export const is = path.isapplication
+export const descriptor = path.descriptor

@@ -1,7 +1,8 @@
 -- End-to-end SoA lowering smoke fixture.
+import bytes.span
+import ffi
+
 local soa = table.Array
-local span = require("bytes.span")
-local ffi = require("ffi")
 
 local struct Particle
     x: float

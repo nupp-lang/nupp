@@ -18,10 +18,8 @@ closed pipe. waitReady services the requested read/write interests and child
 completion for a bounded interval; now supplies its monotonic millisecond clock.
 Process cleanup must remain valid after cancellation, kill, and partial spawn.
 ]]
-
-local span = require("bytes.span")
-
-local {type SpawnOptions, type Exit, type Interest} = require("io.internal.process.types")
+import bytes.span
+import io.internal.process.types.{Exit, Interest, SpawnOptions}
 
 export interface Provider
 

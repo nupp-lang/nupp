@@ -1,8 +1,7 @@
 -- Running many evaluation tasks at once, and counting what came of them.
-
-local harness = require("harness")
-local tasks = require("coroutine")
-local json = require("serde.json")
+import harness
+import serde.json
+import coroutine
 
 --- What `body` answers for each of `values`, in their order, with `jobs` at once.
 --- `completed` is told of each as it ends.
@@ -34,7 +33,7 @@ export function parallel(
     end
 
     do
-        const scope = tasks.scope()
+        const scope = coroutine.scope()
         for _ = 1, math.min(jobs, #values) do
             scope:spawn(worker)
         end

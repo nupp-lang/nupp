@@ -1,4 +1,4 @@
-const provider = require("nupp.runtime.provider.coreprocesshost")
+import nupp.runtime.provider.coreprocesshost
 
 -- Repeated small process reads exercise short reads, readiness retries and
 -- EOF while each read's builder is opened and released independently.
@@ -31,7 +31,7 @@ end
 do
     local collecting = collectgarbage("isrunning")
     collectgarbage("stop")
-    local child, _, output = provider.spawn({
+    local child, _, output = coreprocesshost.spawn({
         args = {"sh", "-c", "sleep 1; printf late"},
         stdin = "null",
         stdout = "pipe",
@@ -42,12 +42,12 @@ do
     local ok, problem = pcall(function(): nil
         for _ = 1, 400 do
             attempts = attempts + 1
-            provider.read(output, 65536)
+            coreprocesshost.read(output, 65536)
         end
     end)
-    provider.kill(child, true)
-    provider.closeStream(output)
-    provider.reap(child)
+    coreprocesshost.kill(child, true)
+    coreprocesshost.closeStream(output)
+    coreprocesshost.reap(child)
     if collecting then
         collectgarbage("restart")
     end

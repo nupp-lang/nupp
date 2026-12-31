@@ -2,7 +2,8 @@
 -- frames on its way destroy the affine values they own, as Lua calls it
 -- before the stack unwinds; the frames then destroy them, and the protected
 -- call answers what the handler made of the error.
-local test = require("assert")
+import assert
+
 local M = {}
 
 local events: {string} = {}
@@ -61,32 +62,32 @@ end
 function M.theHandlerRunsBeforeTheOwnersAreDestroyed(): nil
     events = {}
     local ok, answer = xpcall(owning, handler)
-    test.eq(ok, false)
-    test.eq(answer, "handled: boom")
-    test.eq(#events, 2)
-    test.eq(events[1], "handler boom")
-    test.eq(events[2], "destroy inner")
+    assert.eq(ok, false)
+    assert.eq(answer, "handled: boom")
+    assert.eq(#events, 2)
+    assert.eq(events[1], "handler boom")
+    assert.eq(events[2], "destroy inner")
 end
 
 function M.everyOwnerOnTheWayIsDestroyedAfterTheHandlerOnce(): nil
     events = {}
     local ok, answer = xpcall(owningTwice, handler)
-    test.eq(ok, false)
-    test.eq(answer, "handled: boom")
-    test.eq(#events, 3)
-    test.eq(events[1], "handler boom")
-    test.eq(events[2], "destroy inner")
-    test.eq(events[3], "destroy outer")
+    assert.eq(ok, false)
+    assert.eq(answer, "handled: boom")
+    assert.eq(#events, 3)
+    assert.eq(events[1], "handler boom")
+    assert.eq(events[2], "destroy inner")
+    assert.eq(events[3], "destroy outer")
 end
 
 function M.anErrorAnOwnerRaisesItselfMeetsTheHandlerFirst(): nil
     events = {}
     local ok, answer = xpcall(raisingItself, handler)
-    test.eq(ok, false)
-    test.eq(answer, "handled: raised here")
-    test.eq(#events, 2)
-    test.eq(events[1], "handler raised here")
-    test.eq(events[2], "destroy self")
+    assert.eq(ok, false)
+    assert.eq(answer, "handled: raised here")
+    assert.eq(#events, 2)
+    assert.eq(events[1], "handler raised here")
+    assert.eq(events[2], "destroy self")
 end
 
 function M.theHandlerSeesTheFailingFrame(): nil
@@ -103,10 +104,10 @@ function M.theHandlerSeesTheFailingFrame(): nil
 
         return message
     end)
-    test.eq(ok, false)
-    test.eq(seen, true)
-    test.eq(#events, 1)
-    test.eq(events[1], "destroy inner")
+    assert.eq(ok, false)
+    assert.eq(seen, true)
+    assert.eq(#events, 1)
+    assert.eq(events[1], "destroy inner")
 end
 
 function M.aHandlerThatRaisesStillLetsTheOwnersBeDestroyed(): nil
@@ -114,10 +115,10 @@ function M.aHandlerThatRaisesStillLetsTheOwnersBeDestroyed(): nil
     local ok, answer = xpcall(owning, function(message: any): any
         error("again", 0)
     end)
-    test.eq(ok, false)
-    test.eq(answer, "error in error handling")
-    test.eq(#events, 1)
-    test.eq(events[1], "destroy inner")
+    assert.eq(ok, false)
+    assert.eq(answer, "error in error handling")
+    assert.eq(#events, 1)
+    assert.eq(events[1], "destroy inner")
 end
 
 -- A body failure that is no string keeps its identity through a cleanup's
@@ -131,10 +132,10 @@ function M.aNonStringFailureSurvivesACleanupFailure(): nil
         error(body)
         events[#events + 1] = tostring(held)
     end)
-    test.eq(ok, false)
-    test.eq(events[1], "destroy breaking")
+    assert.eq(ok, false)
+    assert.eq(events[1], "destroy breaking")
     local kept = problem == body or type(problem) == "table" and (problem as any).primary == body
-    test.eq(kept, true)
+    assert.eq(kept, true)
 end
 
 function M.aCleanupFailureMeetsNoSecondHandler(): nil
@@ -147,22 +148,22 @@ function M.aCleanupFailureMeetsNoSecondHandler(): nil
         end,
         handler
     )
-    test.eq(ok, false)
-    test.eq(events[1], "handler boom")
-    test.eq(events[2], "destroy breaking")
-    test.eq(#events, 2)
+    assert.eq(ok, false)
+    assert.eq(events[1], "handler boom")
+    assert.eq(events[2], "destroy breaking")
+    assert.eq(#events, 2)
     local text = tostring(answer)
-    test.eq(text:sub(1, #"handled: boom"), "handled: boom")
+    assert.eq(text:sub(1, #"handled: boom"), "handled: boom")
 end
 
 function M.pcallSeesTheErrorAfterTheOwnersAreDestroyed(): nil
     events = {}
     local ok, problem = pcall(owningTwice)
-    test.eq(ok, false)
-    test.eq(problem, "boom")
-    test.eq(#events, 2)
-    test.eq(events[1], "destroy inner")
-    test.eq(events[2], "destroy outer")
+    assert.eq(ok, false)
+    assert.eq(problem, "boom")
+    assert.eq(#events, 2)
+    assert.eq(events[1], "destroy inner")
+    assert.eq(events[2], "destroy outer")
 end
 
 return M

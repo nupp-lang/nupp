@@ -1,5 +1,5 @@
-local _fused = require("nupp.codec.json.internal.decoder.fused")
-local {type Buffer} = require("nupp.io.internal.bytes")
+import nupp.codec.json.internal.decoder.fused
+import nupp.io.internal.bytes.{Buffer}
 
 export const OK = 0
 export const SYNTAX = 1
@@ -16,7 +16,7 @@ export const TAPE = 5
 --- through Lua.
 --- @raises string when the native builder cannot be loaded, value allocation
 --- fails, or the builder rejects a malformed escaped string
-export const decode = _fused.decodeSerde as function(
+export const decode = fused.decodeSerde as function(
     borrows source: string | Buffer,
     unknown,
     unknown?,

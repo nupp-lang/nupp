@@ -1,9 +1,10 @@
-local test = require("assert")
+import assert
+
 local library = require("${moduleName}")
 local suite = {}
 
 function suite.greeting(): nil
-    test.eq(library.greet("Nupp"), "Hello, Nupp!")
+    assert.eq(library.greet("Nupp"), "Hello, Nupp!")
 end
 
 return suite

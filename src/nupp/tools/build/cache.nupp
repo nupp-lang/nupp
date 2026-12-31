@@ -12,11 +12,10 @@ which is what the canonical encoding here is for: a table's keys are visited in
 sorted order, so two runs that disagree about `pairs` order still agree about
 the digest.
 ]]
-
-local hash = require("nupp.compiler.hash")
-local json = require("serde.json")
-local fs = require("nupp.compiler.fs")
-local fingerprint = require("nupp.compiler.project.fingerprint")
+import nupp.compiler.hash
+import serde.json
+import nupp.compiler.fs
+import nupp.compiler.project.fingerprint
 
 local readFile, writeFile = fs.readFile, fs.writeFile
 

@@ -7,8 +7,8 @@
 -- build/self-build-host, which no build writes any longer and which nothing
 -- here ever produced. That the compiler rebuilds itself to the same bytes is
 -- what `nupp fixpoint` checks, and the `fixpointcompiler` guest on the core.
-const cli = require("nupp.tools.vm.root")
-const {readFile} = require("nupp.compiler.fs")
+import nupp.tools.vm.root
+import nupp.compiler.fs
 
 @allow("unused-binding")
 const _DYNAMIC_REQUIRES = [[
@@ -27,19 +27,19 @@ end
 -- test caches. Removing the prior core output forces this run to compile.
 os.execute("rm -rf " .. CORE_OUTPUT)
 mark("compiler target dist: start core build")
-local status = cli.main({"build", "--target", "dist", "--output", CORE_OUTPUT, "--json", "--progress=always"})
+local status = root.main({"build", "--target", "dist", "--output", CORE_OUTPUT, "--json", "--progress=always"})
 mark("compiler target dist: finished with status " .. tostring(status))
 local score = 0
 if status == 0 then
     score = score + 1
 end
 -- The launcher names its generation as `bundle="$here"/'nupp.core/DIGEST'`.
-local launcher = readFile(LAUNCHER)
+local launcher = fs.readFile(LAUNCHER)
 local generation = launcher and launcher:match("bundle=\"%$here\"/'?([^'\n]+)'?")
 if generation ~= nil then
     score = score + 2
 end
-local bundle = generation and readFile(CORE_OUTPUT .. "/" .. generation .. "/nupp.bundle")
+local bundle = generation and fs.readFile(CORE_OUTPUT .. "/" .. generation .. "/nupp.bundle")
 if bundle ~= nil and bundle:sub(1, 8) == "NUPPCORE" then
     score = score + 4
 end

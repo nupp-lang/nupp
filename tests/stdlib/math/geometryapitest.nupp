@@ -3,7 +3,8 @@
 -- spec's types, families, returned and destination forms and alias rules,
 -- reads back their layouts, and runs the worked examples of its conventions
 -- and exceptional inputs against their expected results.
-local test = require("assert")
+import assert
+
 local loader: any = require
 local contractproject: any = loader("tests.helpers.contractproject")
 local ROOT: string = loader("tests.helpers.paths").root
@@ -25,12 +26,12 @@ end
 
 local function checksClean(project: any, sources: {string}): nil
     local ok, diagnostics = project.check(sources)
-    test.truthy(ok and #diagnostics == 0, diagnostics[1] and diagnostics[1].message)
+    assert.truthy(ok and #diagnostics == 0, diagnostics[1] and diagnostics[1].message)
 end
 
 local function refusedAsOverlap(diagnostics: any): nil
     for _, diagnostic in ipairs(diagnostics) do
-        test.eq(diagnostic.code, "NUPP2607", diagnostic.message)
+        assert.eq(diagnostic.code, "NUPP2607", diagnostic.message)
     end
 end
 
@@ -42,14 +43,14 @@ end
 -- base-passes: moved from `geometryapitest.lua`, with this suite's helpers.
 function M.overlappingDestinationsAreRefused(): nil
     local ok, diagnostics = open("geometry-api").check({"refused/overlap.nupp"})
-    test.falsy(ok, "an overlapping destination checks clean")
+    assert.falsy(ok, "an overlapping destination checks clean")
     refusedAsOverlap(diagnostics)
     local lines: {[integer]: boolean} = {}
     for _, diagnostic in ipairs(diagnostics) do
         lines[diagnostic.range.start.line] = true
     end
     for _, line in ipairs({9, 10, 13, 16}) do
-        test.truthy(lines[line], "no NUPP2607 on line " .. line)
+        assert.truthy(lines[line], "no NUPP2607 on line " .. line)
     end
 end
 
@@ -68,8 +69,8 @@ end
 -- base-passes: moved from `geometryapitest.lua`, with this suite's helpers.
 function M.standardOperationsRejectOverlappingDestinations(): nil
     local ok, diagnostics = open("geometry-operations").check({"refused/overlap.nupp"})
-    test.falsy(ok, "an overlapping destination checks clean")
-    test.eq(#diagnostics, 6, diagnostics[1] and diagnostics[1].message)
+    assert.falsy(ok, "an overlapping destination checks clean")
+    assert.eq(#diagnostics, 6, diagnostics[1] and diagnostics[1].message)
     refusedAsOverlap(diagnostics)
 end
 

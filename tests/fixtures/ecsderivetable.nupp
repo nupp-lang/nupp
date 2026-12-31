@@ -1,4 +1,5 @@
-local provider = require("tests.fixtures.ecsderiveprovider")
+import tests.fixtures.ecsderiveprovider
+
 local M = {}
 
 @derive(provider.Component)

@@ -1,5 +1,6 @@
+import io
+
 local byteapi = require("bytes")
-local io = require("io")
 local test = require("assert")
 local M = {}
 

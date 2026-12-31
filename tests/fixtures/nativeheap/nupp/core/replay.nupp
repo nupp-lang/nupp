@@ -13,14 +13,14 @@
 -- The replay then frees what Rust freed, so the two heaps stay one heap, and
 -- lets go of what each dead object owned when the collector releases it. It
 -- writes its counts to standard output and answers the disagreements.
-const native = require("nupp.runtime.vm.intrinsics")
-const os = require("nupp.runtime.vm.os")
-const arena = require("nupp.runtime.vm.arena")
-const heap = require("nupp.runtime.vm.heap")
-const chunkmap = require("nupp.runtime.vm.chunkmap")
-const collector = require("nupp.runtime.vm.collector")
-const gcweak = require("nupp.runtime.vm.gcweak")
-const values = require("nupp.runtime.vm.values")
+import nupp.runtime.vm.os
+import nupp.runtime.vm.arena
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.chunkmap
+import nupp.runtime.vm.collector
+import nupp.runtime.vm.gcweak
+import nupp.runtime.vm.values
+import nupp.runtime.vm.intrinsics
 
 -- The replay's state, in the arena it opens.
 local struct Replay
@@ -64,15 +64,15 @@ const REFERENCE_RECORD_TAIL_BYTES: uint64 = 32
 local function nextByte(r: Replay*): uint64
     @unsafe do
         if r.position == r.length then
-            local got = os.readInput(native.pointer(r.input), INPUT_BYTES)
+            local got = os.readInput(intrinsics.pointer(r.input), INPUT_BYTES)
             if got <= 0 then
                 r.ended = true
                 return 0
             end
-            r.length = native.word(got)
+            r.length = intrinsics.word(got)
             r.position = 0
         end
-        local byte = native.word(native.load8(native.pointer(r.input), native.index(r.position)))
+        local byte = intrinsics.word(intrinsics.load8(intrinsics.pointer(r.input), intrinsics.index(r.position)))
         r.position = r.position + 1
         return byte
     end
@@ -100,10 +100,10 @@ local function writeCount(r: Replay*, label: uint64, labelBytes: uint64, count: 
     @unsafe do
         -- The label's bytes, packed little-endian in a word, then a space, the
         -- decimal count and a newline.
-        local out = native.pointer(r.input)
-        native.store64(out, 0, label)
+        local out = intrinsics.pointer(r.input)
+        intrinsics.store64(out, 0, label)
         local at = labelBytes
-        native.store32(out, native.index(at), 32)
+        intrinsics.store32(out, intrinsics.index(at), 32)
         at = at + 1
         local digits: uint64 = 1
         local scale: uint64 = 1
@@ -112,11 +112,11 @@ local function writeCount(r: Replay*, label: uint64, labelBytes: uint64, count: 
             digits = digits + 1
         end
         while scale > 0 do
-            native.store32(out, native.index(at), native.index((count // scale) % 10 + 48))
+            intrinsics.store32(out, intrinsics.index(at), intrinsics.index((count // scale) % 10 + 48))
             at = at + 1
             scale = scale // 10
         end
-        native.store32(out, native.index(at), 10)
+        intrinsics.store32(out, intrinsics.index(at), 10)
         local _ = os.writeOutput(out, at + 1)
     end
 end
@@ -142,18 +142,22 @@ local function bufferTake(r: Replay*, words: uint64): uint64
             if mapped == nil then
                 error("replay: no room for a buffer")
             end
-            return native.address(mapped)
+            return intrinsics.address(mapped)
         end
-        local head = native.load64(native.pointer(r.buffers), native.index(class * 8))
+        local head = intrinsics.load64(intrinsics.pointer(r.buffers), intrinsics.index(class * 8))
         if head ~= 0 then
-            native.store64(native.pointer(r.buffers), native.index(class * 8), native.load64(native.pointer(head), 0))
+            intrinsics.store64(
+                intrinsics.pointer(r.buffers),
+                intrinsics.index(class * 8),
+                intrinsics.load64(intrinsics.pointer(head), 0)
+            )
             return head
         end
         local raw = arena.alloc(r.buffersArena, (1ULL << class) * 8, 8)
         if raw == nil then
             error("replay: no room for a buffer")
         end
-        return native.address(raw)
+        return intrinsics.address(raw)
     end
 end
 
@@ -164,11 +168,15 @@ local function bufferGive(r: Replay*, buffer: uint64, words: uint64): nil
         end
         local class = classOfWords(words)
         if class >= BUFFER_CLASSES then
-            os.unmapPages(native.pointer(buffer), (1ULL << class) * 8)
+            os.unmapPages(intrinsics.pointer(buffer), (1ULL << class) * 8)
             return
         end
-        native.store64(native.pointer(buffer), 0, native.load64(native.pointer(r.buffers), native.index(class * 8)))
-        native.store64(native.pointer(r.buffers), native.index(class * 8), buffer)
+        intrinsics.store64(
+            intrinsics.pointer(buffer),
+            0,
+            intrinsics.load64(intrinsics.pointer(r.buffers), intrinsics.index(class * 8))
+        )
+        intrinsics.store64(intrinsics.pointer(r.buffers), intrinsics.index(class * 8), buffer)
     end
 end
 
@@ -176,9 +184,9 @@ end
 -- record's array part, an iterator's keys.
 local function releaseBuffers(r: Replay*, o: heap.Header*, kind: uint64): nil
     @unsafe do
-        local body = native.address(o as voidptr) + heap.HEADER_BYTES
+        local body = intrinsics.address(o as voidptr) + heap.HEADER_BYTES
         if kind == heap.KIND_TABLE then
-            local t = native.pointer(body) as heap.TableBody*
+            local t = intrinsics.pointer(body) as heap.TableBody*
             bufferGive(r, t.arrayPtr, t.arrayCap)
             bufferGive(r, t.hashPtr, t.hashCap * 2)
             bufferGive(r, t.hashOrder, (t.hashCap + 1ULL) // 2ULL)
@@ -193,7 +201,7 @@ local function releaseBuffers(r: Replay*, o: heap.Header*, kind: uint64): nil
             o.auxPtr = 0
             o.auxLen = 0
         elseif kind == heap.KIND_RECORD then
-            local tail = native.pointer(o.auxPtr + o.auxLen * 8) as heap.RecordTail*
+            local tail = intrinsics.pointer(o.auxPtr + o.auxLen * 8) as heap.RecordTail*
             bufferGive(r, tail.arrayPtr, tail.arrayCap)
             tail.arrayPtr = 0
             tail.arrayLen = 0
@@ -239,7 +247,7 @@ end
 local function fillNil(base: uint64, words: uint64): nil
     local i: uint64 = 0
     while i < words do
-        native.store64(native.pointer(base), native.index(i * 8), values.NIL)
+        intrinsics.store64(intrinsics.pointer(base), intrinsics.index(i * 8), values.NIL)
         i = i + 1
     end
 end
@@ -257,17 +265,17 @@ local function allocateAgain(r: Replay*, kind: uint64, size: uint64): nil
         -- Reserve the current layout before writing any of its fields.
         local slots: uint64 = 0
         if kind == heap.KIND_TABLE then
-            inline = native.sizeOf<heap.TableBody>()
+            inline = intrinsics.sizeOf<heap.TableBody>()
         elseif kind == heap.KIND_RECORD then
             if inline >= REFERENCE_RECORD_TAIL_BYTES then
                 slots = (inline - REFERENCE_RECORD_TAIL_BYTES) // 8
             end
-            inline = slots * 8 + native.sizeOf<heap.RecordTail>()
+            inline = slots * 8 + intrinsics.sizeOf<heap.RecordTail>()
         end
         local o = heap.allocRaw(h, kind, inline)
-        local body = native.address(o as voidptr) + heap.HEADER_BYTES
+        local body = intrinsics.address(o as voidptr) + heap.HEADER_BYTES
         if kind == heap.KIND_TABLE then
-            local t = native.pointer(body) as heap.TableBody*
+            local t = intrinsics.pointer(body) as heap.TableBody*
             t.arrayOwner = 0ULL
             t.arrayPtr = 0
             t.arrayLen = 0
@@ -284,7 +292,7 @@ local function allocateAgain(r: Replay*, kind: uint64, size: uint64): nil
         elseif kind == heap.KIND_RECORD then
             o.auxLen = slots
             fillNil(body, slots)
-            local tail = native.pointer(body + slots * 8) as heap.RecordTail*
+            local tail = intrinsics.pointer(body + slots * 8) as heap.RecordTail*
             tail.arrayOwner = 0
             tail.arrayPtr = 0
             tail.arrayLen = 0
@@ -302,7 +310,7 @@ local function allocateAgain(r: Replay*, kind: uint64, size: uint64): nil
             o.auxPtr = body + 8
             o.auxLen = inline - 9
         end
-        heap.wordsPush(r.objects, native.address(o as voidptr))
+        heap.wordsPush(r.objects, intrinsics.address(o as voidptr))
         r.allocations = r.allocations + 1
     end
 end
@@ -312,7 +320,7 @@ local function childrenInto(r: Replay*, buffer: uint64, count: uint64): nil
     @unsafe do
         local i: uint64 = 0
         while i < count do
-            native.store64(native.pointer(buffer), native.index(i * 8), childValue(r, number(r)))
+            intrinsics.store64(intrinsics.pointer(buffer), intrinsics.index(i * 8), childValue(r, number(r)))
             i = i + 1
         end
     end
@@ -340,12 +348,12 @@ local function setChildren(r: Replay*): nil
             skipChildren(r, count)
             return
         end
-        local o = native.pointer(address) as heap.Header*
+        local o = intrinsics.pointer(address) as heap.Header*
         local kind = o.kind as uint64
         local body = address + heap.HEADER_BYTES
         if kind == heap.KIND_TABLE then
             releaseBuffers(r, o, kind)
-            local t = native.pointer(body) as heap.TableBody*
+            local t = intrinsics.pointer(body) as heap.TableBody*
             local left = count
             t.meta = values.NIL
             if info & 4 ~= 0 then
@@ -374,7 +382,11 @@ local function setChildren(r: Replay*): nil
                 t.hashOrder = bufferTake(r, (pairs + 1ULL) // 2ULL)
                 local position: uint64 = 0ULL
                 while position < pairs do
-                    native.store32(native.pointer(t.hashOrder), native.index(position * 4ULL), native.index(position))
+                    intrinsics.store32(
+                        intrinsics.pointer(t.hashOrder),
+                        intrinsics.index(position * 4ULL),
+                        intrinsics.index(position)
+                    )
                     position = position + 1ULL
                 end
             end
@@ -387,7 +399,7 @@ local function setChildren(r: Replay*): nil
             end
             fillNil(body, slots)
             childrenInto(r, body, inSlots)
-            local tail = native.pointer(body + slots * 8) as heap.RecordTail*
+            local tail = intrinsics.pointer(body + slots * 8) as heap.RecordTail*
             bufferGive(r, tail.arrayPtr, tail.arrayCap)
             tail.arrayPtr = 0
             tail.arrayLen = 0
@@ -453,7 +465,7 @@ end
 -- Gives a live object the color the replayed collector gave it, black or white.
 local function recolor(h: heap.Heap*, o: heap.Header*, color: uint64): nil
     @unsafe do
-        local state = chunkmap.stateAt(h.chunkMap, native.address(o as voidptr))
+        local state = chunkmap.stateAt(h.chunkMap, intrinsics.address(o as voidptr))
         if state == 0ULL then
             o.color = color
         elseif color == heap.COLOR_BLACK then
@@ -483,7 +495,7 @@ local function compareAndSweep(r: Replay*): nil
             if address == 0 then
                 r.missing = r.missing + 1
             else
-                local o = native.pointer(address) as heap.Header*
+                local o = intrinsics.pointer(address) as heap.Header*
                 o.flags = (o.flags as uint64) | RUST_DEAD
                 heap.setWordAt(dead, id - 1, 0)
             end
@@ -497,7 +509,7 @@ local function compareAndSweep(r: Replay*): nil
             local used: uint64 = 1
             if c < h.chunks.count then
                 base = heap.wordAt(h.chunks, c)
-                slot = (native.pointer(base) as heap.ChunkHeader*).slotSize as uint64
+                slot = (intrinsics.pointer(base) as heap.ChunkHeader*).slotSize as uint64
                 used = heap.chunkUsed(h, base)
             end
             local k: uint64 = 0
@@ -509,7 +521,7 @@ local function compareAndSweep(r: Replay*): nil
                     address = heap.wordAt(h.large, c - h.chunks.count)
                 end
                 if address ~= 0 then
-                    local o = native.pointer(address) as heap.Header*
+                    local o = intrinsics.pointer(address) as heap.Header*
                     if o.kind as uint64 ~= heap.KIND_FREED then
                         r.compared = r.compared + 1
                         local rustDead = (o.flags as uint64) & RUST_DEAD ~= 0
@@ -541,7 +553,7 @@ local function compareAndSweep(r: Replay*): nil
             if address == 0 then
                 break
             end
-            local o = native.pointer(address) as heap.Header*
+            local o = intrinsics.pointer(address) as heap.Header*
             releaseBuffers(r, o, o.aux as uint64)
             gcweak.recycleReleased(h, address)
         end
@@ -613,8 +625,8 @@ export function replayTrace(): int64
                 local r = raw as Replay*
                 attachHeap(r, heap.create(a))
                 r.h.automatic = false
-                r.input = native.address(input)
-                r.buffers = native.address(lists)
+                r.input = intrinsics.address(input)
+                r.buffers = intrinsics.address(lists)
                 buffersArena(r, small)
                 local objectsRaw = arena.alloc(a, 24, 8)
                 local rootsRaw = arena.alloc(a, 24, 8)
@@ -658,7 +670,7 @@ export function replayTrace(): int64
                 heap.wordsRelease(r.objects)
                 heap.destroy(r.h)
                 os.unmapPages(input, INPUT_BYTES)
-                return native.index(answer)
+                return intrinsics.index(answer)
             end
         end
     end

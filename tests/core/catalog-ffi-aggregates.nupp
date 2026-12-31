@@ -6,7 +6,7 @@
 -- side is ffiaggregates.c, which the guest runner builds; div and ldiv are
 -- the C library's. Last, the core's collector, a C visitor, keeps what a
 -- C walk shows it. Each check is a bit of the score.
-const hostcalls = require("nupp.runtime.hostcalls")
+import nupp.runtime.hostcalls
 
 local score = 0
 local bit = 1

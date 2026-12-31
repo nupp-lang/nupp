@@ -1,13 +1,11 @@
 @!internal
+import nupp.io.uri.provider
+import nupp.internal.metatable
+import io.internal.uritypes
+import io.internal.boundedcache
 
-local uriTypes = require("io.internal.uritypes")
-local provider = require("nupp.io.uri.provider")
-
-local bounded = require("io.internal.boundedcache")
-local metatable = require("nupp.internal.metatable")
-
-export type URI = uriTypes.URI
-export const URI = uriTypes.URI
+export type URI = uritypes.URI
+export const URI = uritypes.URI
 
 local function fromComponents(components: any): (string?, string?)
     if type(components) ~= "table" then
@@ -75,7 +73,7 @@ local function fromComponents(components: any): (string?, string?)
 end
 
 const URI_CACHE_CAPACITY = 1024
-local uriCache = bounded.create<URI>(URI_CACHE_CAPACITY)
+local uriCache = boundedcache.create<URI>(URI_CACHE_CAPACITY)
 
 local function adopt(value: URI): URI
     local text = value:tostring()

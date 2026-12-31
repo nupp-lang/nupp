@@ -8,10 +8,9 @@ restored process keeps its pid, what was read from it and how it ended if it
 had, and otherwise fails on first use with an error that says why. Killing it
 settles it as killed, which is what lets its owner drop it.
 ]]
-
-local contract = require("io.internal.process.contracts")
-local taskcalls = require("nupp.runtime.taskcalls")
-local {type Exit} = require("io.internal.process.types")
+import nupp.runtime.taskcalls
+import io.internal.process.contracts
+import io.internal.process.types.{Exit}
 
 const LOST = "the child process did not survive a snapshot restore"
 
@@ -19,17 +18,17 @@ const LOST = "the child process did not survive a snapshot restore"
 export type Handle = {killed: boolean}
 
 --- Answers every operation on a restored child and its pipes.
-export const provider: contract.Provider = {
+export const provider: contracts.Provider = {
     spawn = function(): (any?, any?, any?, any?, integer, string?, integer?)
         return nil, nil, nil, nil, -1, LOST, nil
     end,
-    poll = function(_: contract.Provider, child: any): Exit?
+    poll = function(_: contracts.Provider, child: any): Exit?
         if (child as Handle).killed then
             return {exitcode = 0, killed = true, timedout = false}
         end
         error(LOST, 0)
     end,
-    kill = function(_: contract.Provider, child: any, _: boolean): nil
+    kill = function(_: contracts.Provider, child: any, _: boolean): nil
         local handle = child as Handle
         handle.killed = true
     end,

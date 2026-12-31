@@ -1,8 +1,7 @@
 @!internal
-
-local syntax = require("nupp.serde.internal.json.syntax")
-local errors = require("nupp.serde.internal.errors")
-local numbers = require("nupp.serde.internal.numbers")
+import nupp.serde.internal.json.syntax
+import nupp.serde.internal.errors
+import nupp.serde.internal.numbers
 
 -- This failure-only walk reads syntax and scalar constraints. It never calls
 -- a binding, getter, setter, conversion, default factory, or constructor.

@@ -8,12 +8,11 @@ module some module it loads loads back (itself included) publishes them. Each
 is made by one checked call of the core's factory, issued here against the
 factory's declaration and never written into the checked tree.
 ]]
-
-local componentsOf = require("nupp.compiler.components")
-local cst = require("nupp.compiler.syntax.cst")
-local graph = require("nupp.compiler.vm.graph")
-local graphcalls = require("nupp.compiler.vm.graphcalls")
-local ownedcallables = require("nupp.compiler.vm.ownedcallables")
+import nupp.compiler.syntax.cst
+import nupp.compiler.vm.graph
+import nupp.compiler.vm.graphcalls
+import nupp.compiler.vm.ownedcallables
+import nupp.compiler.components
 
 export const MODULE = "nupp.runtime.provider.coreforward"
 
@@ -123,7 +122,7 @@ export function cyclic(modules: {any}): {[string]: boolean}
         edges[name] = targets
     end
     local found: {[string]: boolean} = {}
-    for _, component in ipairs(componentsOf.find(names, edges)) do
+    for _, component in ipairs(components.find(names, edges)) do
         for _, name in ipairs(component) do
             if exporting[name] and (#component > 1 or selfLoads[name]) then
                 found[name] = true

@@ -1,4 +1,4 @@
 -- serde.json and serde, which carry no YAML: serde does not require serde.yaml.
-local json = require("serde.json")
+import serde.json
 
 print(json.encodevalue({hello = "world"}))

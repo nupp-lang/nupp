@@ -2,13 +2,13 @@
 -- collection, a large object mapped again where a collected one was, two
 -- worker heaps, and a reuse count at its limit. Each builds fresh heaps in
 -- its own arena and answers a count the driver states.
-const native = require("nupp.runtime.vm.intrinsics")
-const arena = require("nupp.runtime.vm.arena")
-const heap = require("nupp.runtime.vm.heap")
-const cards = require("nupp.runtime.vm.snapshotcards")
-const collector = require("nupp.runtime.vm.collector")
-const objects = require("nupp.runtime.vm.objectconstruct")
-const values = require("nupp.runtime.vm.values")
+import nupp.runtime.vm.arena
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.collector
+import nupp.runtime.vm.values
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.vm.snapshotcards
+import nupp.runtime.vm.objectconstruct
 
 -- Payload bytes past the largest slot, so the cell is a large object.
 const LARGE_BYTES: uint64 = 65536
@@ -18,12 +18,12 @@ const LARGE_BYTES: uint64 = 65536
 local function cell(h: heap.Heap*, inlineBytes: uint64): uint64
     @unsafe do
         local o = collector.allocate(h, heap.KIND_CELL, inlineBytes)
-        if objects.cellInitialize(o as voidptr, values.NIL) ~= 0ULL then
+        if objectconstruct.cellInitialize(o as voidptr, values.NIL) ~= 0ULL then
             error("identity units: cell initialization refused")
         end
         collector.initialized(h, o)
 
-        return native.address(o as voidptr)
+        return intrinsics.address(o as voidptr)
     end
 end
 
@@ -31,14 +31,14 @@ end
 -- is a large object with a mapping of its own.
 local function large(h: heap.Heap*): uint64
     @unsafe do
-        return native.address(collector.allocate(h, heap.KIND_STR, LARGE_BYTES) as voidptr)
+        return intrinsics.address(collector.allocate(h, heap.KIND_STR, LARGE_BYTES) as voidptr)
     end
 end
 
 -- The identity count of the object whose header is at `at`.
 local function countOf(h: heap.Heap*, at: uint64): uint64
     @unsafe do
-        return heap.identityOf(h, native.pointer(at) as heap.Header*)
+        return heap.identityOf(h, intrinsics.pointer(at) as heap.Header*)
     end
 end
 
@@ -61,12 +61,12 @@ export function reuse(): uint64
         local a = arena.open(4194304ULL)
         @unsafe do
             local h = heap.create(a)
-            cards.enableIdentity(h, a, 1ULL)
-            local first = cell(h, native.sizeOf<heap.CellBody>())
+            snapshotcards.enableIdentity(h, a, 1ULL)
+            local first = cell(h, intrinsics.sizeOf<heap.CellBody>())
             local before = first
             local count = countOf(h, first)
             collector.fullCycle(h)
-            local second = cell(h, native.sizeOf<heap.CellBody>())
+            local second = cell(h, intrinsics.sizeOf<heap.CellBody>())
             if second == before and countOf(h, second) == count + 1ULL then
                 answer = 1ULL
             end
@@ -87,7 +87,7 @@ export function remapped(rounds: uint64): uint64
         local a = arena.open(4194304ULL)
         @unsafe do
             local h = heap.create(a)
-            cards.enableIdentity(h, a, 1ULL)
+            snapshotcards.enableIdentity(h, a, 1ULL)
             local first = large(h)
             local lastAddress = first
             local lastSerial = countOf(h, first)
@@ -121,11 +121,11 @@ export function workers(): uint64
         local a = arena.open(4194304ULL)
         @unsafe do
             local one = heap.create(a)
-            cards.enableIdentity(one, a, 7ULL)
+            snapshotcards.enableIdentity(one, a, 7ULL)
             local two = heap.create(a)
-            cards.enableIdentity(two, a, 9ULL)
-            local left = cell(one, native.sizeOf<heap.CellBody>())
-            local right = cell(two, native.sizeOf<heap.CellBody>())
+            snapshotcards.enableIdentity(two, a, 9ULL)
+            local left = cell(one, intrinsics.sizeOf<heap.CellBody>())
+            local right = cell(two, intrinsics.sizeOf<heap.CellBody>())
             local first = one.identity
             local second = two.identity
             if first == nil or second == nil or left == right then
@@ -149,13 +149,13 @@ export function rollover(): uint64
         local a = arena.open(4194304ULL)
         @unsafe do
             local h = heap.create(a)
-            cards.enableIdentity(h, a, 1ULL)
-            local first = cell(h, native.sizeOf<heap.CellBody>())
+            snapshotcards.enableIdentity(h, a, 1ULL)
+            local first = cell(h, intrinsics.sizeOf<heap.CellBody>())
             local before = first
-            heap.setIdentityCount(h, native.pointer(first) as heap.Header*, 0xffffffffULL)
+            heap.setIdentityCount(h, intrinsics.pointer(first) as heap.Header*, 0xffffffffULL)
             local start = epoch(h)
             collector.fullCycle(h)
-            local second = cell(h, native.sizeOf<heap.CellBody>())
+            local second = cell(h, intrinsics.sizeOf<heap.CellBody>())
             if second ~= before then
                 error("identity units: the slot was not reused")
             end

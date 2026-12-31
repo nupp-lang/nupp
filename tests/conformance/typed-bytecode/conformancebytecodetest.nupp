@@ -2,8 +2,8 @@
 -- (specs/design/planning/rewrite-core/typed-bytecode.md), a case or more for
 -- each of its sections, read from the opcodes the core lowering writes and
 -- from the bytecode sources the core interpreter adds.
-local test = require("assert")
-local conformance = require("tests.helpers.conformance")
+import tests.helpers.conformance
+import assert
 
 local TYPES = {pending = "edition-two-types", edition = 2}
 
@@ -27,7 +27,7 @@ return build
         true
     )
     for _, retired in ipairs({"Add", "NewTable", "GetIdx", "SetIdx", "PCall", "Len"}) do
-        test(counts[retired] == nil, retired .. " is a retired opcode")
+        assert(counts[retired] == nil, retired .. " is a retired opcode")
     end
 end)
 
@@ -50,13 +50,13 @@ return mixed as function(n: unknown, boxed: unknown): unknown
 ]],
         true
     )
-    test(counts["ANYCAST.I64"] == 1, "the any is narrowed once")
-    test(counts["BOX.I"] == 1, "only the answer to an untyped caller is boxed")
+    assert(counts["ANYCAST.I64"] == 1, "the any is narrowed once")
+    assert(counts["BOX.I"] == 1, "only the answer to an untyped caller is boxed")
 end)
 
 conformance.case("typed-bytecode#typed-opcodes", "an opcode names its operand types", function(): nil
     local counts = conformance.opcodes(ADD, true)
-    test(counts["ADD.I64"] == 1, "integer addition is ADD.I64")
+    assert(counts["ADD.I64"] == 1, "integer addition is ADD.I64")
 end)
 
 conformance.case(
@@ -78,7 +78,7 @@ return sum
 ]],
             true
         )
-        test(counts["CALL"] ~= nil, "the operator is a direct call to its method")
+        assert(counts["CALL"] ~= nil, "the operator is a direct call to its method")
     end,
     TYPES
 )
@@ -105,10 +105,10 @@ local function mixed(n: int64, x: float64): float64
 end
 return mixed(5, 0.25)
 ]]
-    test.eq(conformance.run(source, true), 28.5)
+    assert.eq(conformance.run(source, true), 28.5)
     local counts = conformance.opcodes(source, true)
-    test.eq(counts["RET.I"], 2, "both integer calls share one body")
-    test.eq(counts["RET.F"], 3, "both float calls share another")
+    assert.eq(counts["RET.I"], 2, "both integer calls share one body")
+    assert.eq(counts["RET.F"], 3, "both float calls share another")
 end)
 
 conformance.case("typed-bytecode#placement-in-the-bytecode", "an allocation opcode names its storage class", function(): nil
@@ -130,8 +130,8 @@ return total
 ]],
         true
     )
-    test(counts["NEW.FRAME"] == 1, "the pair lives in its frame")
-    test(counts["NEW.GC"] == nil, "a pair that never escapes is not collected")
+    assert(counts["NEW.FRAME"] == 1, "the pair lives in its frame")
+    assert(counts["NEW.GC"] == nil, "a pair that never escapes is not collected")
 end)
 
 conformance.case("typed-bytecode#suspension", "a block that may not suspend is refused a yield", function(): nil
@@ -155,7 +155,7 @@ return plain, stepper
 ]],
         true
     )
-    test(counts["YIELD.V"] == 1, "the one suspending function yields")
+    assert(counts["YIELD.V"] == 1, "the one suspending function yields")
 end)
 
 conformance.case("typed-bytecode#constants-and-source-positions", "each instruction maps to its source line", function(): nil
@@ -167,7 +167,7 @@ end
 return join("a", "b")
 ]]
     )
-    test(lines[2] and lines[4], "the concatenation and the call keep their lines")
+    assert(lines[2] and lines[4], "the concatenation and the call keep their lines")
 end)
 
 conformance.case("typed-bytecode#image-format", "an image carries a frozen region section", function(): nil
@@ -209,9 +209,9 @@ conformance.case("typed-bytecode#verification-and-trust", "the loader verifies e
         return out
     end
 
-    test.eq(#codesection.load(codes, section({{position = 6, live = {0}}})).functions, 1)
+    assert.eq(#codesection.load(codes, section({{position = 6, live = {0}}})).functions, 1)
     local ok, problem = pcall(codesection.load, codes, section({}))
-    test(
+    assert(
         not ok and tostring(problem):find("verify: 0@6: BOX.I has no safepoint record", 1, true) ~= nil,
         tostring(problem)
     )

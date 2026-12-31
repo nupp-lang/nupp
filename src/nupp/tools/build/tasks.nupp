@@ -6,11 +6,10 @@ the same question asked three ways: which targets does this manifest define,
 which is the default, and what does each one produce. Nothing here builds
 anything -- it answers about the manifest.
 ]]
-
-local json = require("serde.json")
-local cache = require("nupp.tools.build.cache")
-local manifest = require("nupp.tools.build.manifest")
-local projectconfig = require("nupp.compiler.project.projectconfig")
+import serde.json
+import nupp.tools.build.cache
+import nupp.tools.build.manifest
+import nupp.compiler.project.projectconfig
 
 @allow("unused-binding")
 const _DYNAMIC_REQUIRES = "@requires-dynamically nupp.tools.doc"

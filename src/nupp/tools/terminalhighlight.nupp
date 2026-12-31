@@ -23,8 +23,7 @@ Nothing here decides whether to colour. A palette is asked for with the answer,
 which the CLI takes from `io.cli`, so redirected output is plain by the same
 rule every other command follows.
 ]]
-
-local syntaxstyle = require("nupp.tools.syntaxstyle")
+import nupp.tools.syntaxstyle
 
 --- Paints a run of text in a style.
 export type Paint = function(string): string

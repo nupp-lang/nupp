@@ -3,8 +3,7 @@ Martin Richards's operating-system task scheduler. Ported from Are We Fast
 Yet's Richards, derived from Mario Wolczko's Smalltalk and Java versions (see
 bench/awfy/notices/).
 ]]
-
-local benchmark = require("awfy.benchmark")
+import awfy.benchmark
 
 local IDLER: integer = 1
 local WORKER: integer = 2

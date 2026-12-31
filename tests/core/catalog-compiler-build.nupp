@@ -4,7 +4,7 @@
 -- as a library, which checks its modules and records them, then as a
 -- packaged core executable that runs for its answer. Each check is a bit
 -- of the score.
-const root = require("nupp.tools.vm.root")
+import nupp.tools.vm.root
 
 -- A project's nupp.lua is a text chunk, which the core compiles with the
 -- compiler the program carries.

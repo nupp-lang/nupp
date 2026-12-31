@@ -1,37 +1,33 @@
 @!internal
 
 --[[Private TLS transport implementation for `io.net`.]]
+import nupp.runtime.target
+import nupp.io
+import nupp.io.net
+import nupp.suspension
+import bytes.span
+import assert
+import nupp.io.internal.scalars
+import nupp.runtime.storage
+import io.net.internal.contracts
+import io.net.internal.tlstypes
+import nupp.io.internal
+import nupp.io.{Reader, Writer}
+import nupp.io.internal.bytes.{Buffer}
 
-const assert2 = require("assert")
-
-local target = require("nupp.runtime.target")
-
-const io = require("nupp.io")
-local scalarAdapters = require("nupp.io.internal.scalars")
-const {type Reader} = require("nupp.io")
-const {type Writer} = require("nupp.io")
-const {type Buffer} = require("nupp.io.internal.bytes")
-
-local net = require("nupp.io.net")
 local takeStreamHandle: function(takes source: net.Stream): any = require("nupp.io.net.internal").takeStreamHandle
-local suspension = require("nupp.suspension")
-local span = require("bytes.span")
-local physical = require("nupp.runtime.storage")
-local spanStringValue: function(borrows source: const uint8[?], count: integer): string = physical.string as any
+local spanStringValue: function(borrows source: const uint8[?], count: integer): string = storage.string as any
 
-const contract = require("io.net.internal.contracts")
-local provider: contract.TlsProvider = do
-    assert2(target.host == "native", "io.net: no implementation is available")
-    yield _G.require("nupp.runtime.provider.nativetls") as contract.TlsProvider
+local provider: contracts.TlsProvider = do
+    assert(target.host == "native", "io.net: no implementation is available")
+    yield _G.require("nupp.runtime.provider.nativetls") as contracts.TlsProvider
 end
 
-const shared = require("io.net.internal.tlstypes")
-
 --- How a client session is opened.
-export type TlsClientOptions = shared.ClientOptions
+export type TlsClientOptions = tlstypes.ClientOptions
 
 --- How a server session is opened.
-export type TlsServerOptions = shared.ServerOptions
+export type TlsServerOptions = tlstypes.ServerOptions
 
 --- The smallest set of operations a platform has to answer for this module.
 
@@ -77,7 +73,7 @@ local function await(operation: string, borrows ready: function(): boolean): nil
     -- The suspension contract unregisters its sources before returning or raising.
     -- Keep the actual closure and its captured span roots; only the scheduler's
     -- temporary callback registration lies outside lexical borrow tracking.
-    local held = require("nupp.io.internal.bytes").waitCallback(ready)
+    local held = internal.bytes.waitCallback(ready)
     local state = @unsafe own.release(held)
     local pollReady = state.callback
     if pollReady() then
@@ -122,10 +118,10 @@ end
 export record TlsSession is io.Reader, io.Writer
     --- Takes both directions as one owned scalar stream.
     function scalar(takes self): affine(io.ScalarStream)
-        return scalarAdapters.duplex(self)
+        return scalars.duplex(self)
     end
 
-    @private _provider: contract.TlsProvider
+    @private _provider: contracts.TlsProvider
     @private _session: any
 
     @private _closed: boolean
@@ -549,7 +545,7 @@ export record TlsSession is io.Reader, io.Writer
     end
 end
 
-require("nupp.io.internal.bytes").readercompat(TlsSession as table)
+internal.bytes.readercompat(TlsSession as table)
 
 --- Encrypts a connection as the client.
 ---

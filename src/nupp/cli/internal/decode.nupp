@@ -1,10 +1,8 @@
 @!internal
-
-const {type Entry} = require("nupp.derive")
-
-local parser = require("nupp.cli.internal.optparser")
-local derive = require("nupp.derive")
-local metatable = require("nupp.internal.metatable")
+import nupp.derive
+import nupp.internal.metatable
+import nupp.cli.internal.optparser
+import nupp.derive.{Entry}
 
 export type DecodeError = {
     @readonly kind: string,
@@ -16,11 +14,11 @@ export type DecodeError = {
     @readonly destination: string?
 }
 
-local function failure(kind: string, message: string, token: parser.OptParser?, field: any?): DecodeError
+local function failure(kind: string, message: string, token: optparser.OptParser?, field: any?): DecodeError
     local option: string? = nil
     if token ~= nil then
         local tokenKind = token:kind()
-        if tokenKind == parser.shortOption or tokenKind == parser.longOption then
+        if tokenKind == optparser.shortOption or tokenKind == optparser.longOption then
             option = token:key()
         end
     end
@@ -63,7 +61,7 @@ local function prepared(entry: Entry): any
     return plan
 end
 
-local function converted(text: string, field: any, token: parser.OptParser?): any, DecodeError?
+local function converted(text: string, field: any, token: optparser.OptParser?): any, DecodeError?
     local kind = field.conversion
     if kind == "string" then
         return text, nil
@@ -114,7 +112,7 @@ local function assign(
     seen: {[integer]: boolean},
     field: any,
     text: string,
-    token: parser.OptParser?
+    token: optparser.OptParser?
 ): DecodeError?
     local value, problem = converted(text, field, token)
     if problem ~= nil then
@@ -150,7 +148,7 @@ export function fromCLI(argv: {string}, entry: Entry): any, DecodeError?
     local seen = {}
     local positionals = schema.positionals
     local positionalIndex = 1
-    local stream = parser.optParser(argv, {
+    local stream = optparser.optParser(argv, {
         arity = plan.arity,
         patterns = plan.patterns,
         stopatfirstargument = schema.stopatfirstargument,
@@ -168,8 +166,8 @@ export function fromCLI(argv: {string}, entry: Entry): any, DecodeError?
             }
         elseif tokenKind == nil then
             break
-        elseif tokenKind == parser.terminator then
-        elseif tokenKind == parser.shortOption or tokenKind == parser.longOption then
+        elseif tokenKind == optparser.terminator then
+        elseif tokenKind == optparser.shortOption or tokenKind == optparser.longOption then
             local key = stream:key()
             local field = stream:pattern() and plan.byPattern[key] or plan.byName[key]
             if field == nil then

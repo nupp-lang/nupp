@@ -3,12 +3,12 @@
 -- (nupp.compiler.vm.nativeservice), so the two agree on which functions take
 -- the service scope, where each raise is numbered and what every call
 -- reaches. On top of it, the C names and conventions the emitter uses.
-local service = require("nupp.compiler.vm.nativeservice")
-local guestbuild = require("nupp.core.guestbuild")
-local guestlayout = require("nupp.core.guestlayout")
-local names = require("nupp.compiler.cemit.names")
-local handlers = require("nupp.compiler.pe.handlers")
-local types = require("nupp.compiler.cemit.types")
+import nupp.core.guestbuild
+import nupp.core.guestlayout
+import nupp.compiler.cemit
+import nupp.compiler.pe.handlers
+import nupp.compiler.cemit.types
+import nupp.compiler.vm.nativeservice
 
 const HANDLER_PARAMETERS = 6
 
@@ -94,8 +94,8 @@ end
 -- state every other part of the emitter reads.
 export function load(root: string): (any, any)
     local fixtures, roots, handlerRoots = guestbuild.runtimeUnits(root, false)
-    local units = service.buildUnits(fixtures, roots, handlerRoots)
-    local closure = service.closure(units.catalog)
+    local units = nativeservice.buildUnits(fixtures, roots, handlerRoots)
+    local closure = nativeservice.closure(units.catalog)
     local state: any = {
         root = root,
         session = units.session,
@@ -124,7 +124,7 @@ export function load(root: string): (any, any)
         end
     end
     state.moduleNames = requiredModules(state, moduleNames)
-    state.prefixes = names.prefixes(state.moduleNames)
+    state.prefixes = cemit.names.prefixes(state.moduleNames)
     for _, name in ipairs(state.moduleNames) do
         state.modules[
             name
@@ -162,7 +162,7 @@ export function load(root: string): (any, any)
         if m.scope.exports[fn.name] then
             state.functionC[fn] = m.prefix .. "_" .. fn.name
         else
-            state.functionC[fn] = names.localName(fn.name)
+            state.functionC[fn] = cemit.names.localName(fn.name)
         end
     end
     -- The C name of every function by its qualified name, for the calls a

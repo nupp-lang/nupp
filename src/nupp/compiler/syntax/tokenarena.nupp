@@ -1,6 +1,5 @@
 @!internal
-
-local metatable = require("nupp.internal.metatable")
+import nupp.internal.metatable
 
 const ROW = {}
 const OFFSET = 1

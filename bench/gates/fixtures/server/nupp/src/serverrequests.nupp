@@ -3,8 +3,7 @@ The server fixture's requests, from bytes to replies: what `server` does
 between a read and a write. It touches no socket, so the collector fallback
 profile (`bench/gates/fixtures/fallbacks`) runs the same code without one.
 ]]
-
-local json = require("serde.json")
+import serde.json
 
 local counts: {[string]: integer} = {}
 local size: integer = 0

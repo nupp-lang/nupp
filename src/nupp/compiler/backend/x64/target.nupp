@@ -1,6 +1,5 @@
 -- Registers shared by the x86-64 interpreter entry and compiled code.
-
-local allocate = require("nupp.compiler.backend.allocate")
+import nupp.compiler.backend.allocate
 
 -- These are hardware numbers. Allocator IDs add 1 for a general register
 -- and 65 for an XMM register.

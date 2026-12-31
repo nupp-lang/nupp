@@ -17,10 +17,8 @@ failures through the declared error result rather than disguising them as
 pending work. A TLS provider wrapping these streams must understand their handle
 representation; selection cannot make unrelated transport handles interoperable.
 ]]
-
-local span = require("bytes.span")
-
-local {type Address} = require("nupp.io.net.types")
+import bytes.span
+import nupp.io.net.types.{Address}
 
 export interface Provider
 

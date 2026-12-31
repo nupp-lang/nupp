@@ -1,14 +1,14 @@
-const native = require("nupp.runtime.vm.intrinsics")
-const arena = require("nupp.runtime.vm.arena")
-const heap = require("nupp.runtime.vm.heap")
-const collector = require("nupp.runtime.vm.collector")
-const backing = require("nupp.runtime.vm.backing")
-const values = require("nupp.runtime.vm.values")
-const corestorage = require("nupp.runtime.core.corestorage")
-const storage = require("nupp.runtime.core.storage")
-const tables = require("nupp.runtime.core.coretables")
-const shared = require("nupp.runtime.core.sharedbacking")
-const pages = require("nupp.runtime.core.pagemappings")
+import nupp.runtime.vm.arena
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.collector
+import nupp.runtime.vm.backing
+import nupp.runtime.vm.values
+import nupp.runtime.core.corestorage
+import nupp.runtime.core.storage
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.coretables
+import nupp.runtime.core.sharedbacking
+import nupp.runtime.core.pagemappings
 
 const ARENA_BYTES: uint64 = 67108864ULL
 const MAXIMUM: uint64 = 0xffffffffffffffffULL
@@ -49,7 +49,7 @@ export function accounting(): uint64
             local h = heap.create(a)
             h.automatic = false
             local object = owner(h)
-            local o = native.pointer(object) as heap.Header*
+            local o = intrinsics.pointer(object) as heap.Header*
             local d = corestorage.descriptor(object)
             local live = h.liveBytes
             local debt = h.debt
@@ -60,7 +60,7 @@ export function accounting(): uint64
                     d,
                     0ULL,
                     97ULL,
-                    native.pointer(0ULL) as storage.CopyStats*,
+                    intrinsics.pointer(0ULL) as storage.CopyStats*,
                     0ULL
                 ) == storage.NO_MEMORY
             )
@@ -73,27 +73,27 @@ export function accounting(): uint64
                     d,
                     0ULL,
                     97ULL,
-                    native.pointer(0ULL) as storage.CopyStats*,
+                    intrinsics.pointer(0ULL) as storage.CopyStats*,
                     corestorage.bufferlimit(h, object)
                 ) == storage.OK
             )
             wrong = wrong + miss(corestorage.buffercharge(h, object) == storage.OK)
-            local mapped = shared.mapped(native.pointer(d.block))
+            local mapped = sharedbacking.mapped(intrinsics.pointer(d.block))
             wrong = wrong + miss(o.auxLen == mapped and h.liveBytes == live + mapped and h.debt == debt + mapped)
             wrong = wrong + miss(storage.buffercommit(d, d.writer, 0ULL, 97ULL, 97ULL) == storage.OK)
             wrong = wrong + miss(corestorage.buffercharge(h, object) == storage.OK and o.auxLen == mapped)
             -- A post-publication refusal can leave a second independent owned
             -- reference pending. Preflight that exact ownership before taking it.
-            local extra = pages.sharedextent(256ULL)
+            local extra = pagemappings.sharedextent(256ULL)
             local limit = corestorage.bufferlimit(h, object)
             if extra == 0ULL or mapped > limit or extra > limit - mapped then
                 error("buffer retirement: no pending budget")
             end
-            local pending = shared.create(256ULL)
+            local pending = sharedbacking.create(256ULL)
             if pending == nil then
                 error("buffer retirement: no pending block")
             end
-            d.pending = native.address(pending)
+            d.pending = intrinsics.address(pending)
             wrong = wrong + miss(corestorage.buffercharge(h, object) == storage.OK)
             wrong = wrong + miss(o.auxLen == mapped + extra and h.liveBytes == live + mapped + extra)
             wrong = wrong + miss(storage.bufferfinish(d) == storage.OK)
@@ -103,7 +103,7 @@ export function accounting(): uint64
             wrong = wrong + miss(corestorage.buffercharge(h, object) == storage.OK)
             wrong = wrong + miss(o.auxLen == 0ULL and h.liveBytes == live and d.cap == 128ULL and d.base == 0ULL)
             collector.fullCycle(h)
-            tables.drain(h)
+            coretables.drain(h)
             wrong = wrong + miss(h.liveBytes == 0ULL and h.liveCount == 0ULL)
             heap.destroy(h)
         end
@@ -123,7 +123,7 @@ local function collect(h: heap.Heap*, minor: uint64): uint64
 end
 
 export function reclamation(empty: uint64, minor: uint64, active: uint64): uint64
-    local status = pages.Scope(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
+    local status = pagemappings.Scope(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
     local wrong: uint64 = 0ULL
     do
         local a = arena.open(ARENA_BYTES)
@@ -135,13 +135,13 @@ export function reclamation(empty: uint64, minor: uint64, active: uint64): uint6
             if slot == nil then
                 error("buffer retirement: no root")
             end
-            native.store64(slot, 0, values.NIL)
-            collector.register(h, native.address(slot), 1ULL)
+            intrinsics.store64(slot, 0, values.NIL)
+            collector.register(h, intrinsics.address(slot), 1ULL)
             local object = owner(h)
-            local o = native.pointer(object) as heap.Header*
-            native.store64(slot, 0, values.TAG_OBJ | object)
+            local o = intrinsics.pointer(object) as heap.Header*
+            intrinsics.store64(slot, 0, values.TAG_OBJ | object)
             local d = corestorage.descriptor(object)
-            local address = native.address(d as voidptr)
+            local address = intrinsics.address(d as voidptr)
             local block: uint64 = 0ULL
             if empty == 0ULL then
                 wrong = wrong + miss(
@@ -149,13 +149,13 @@ export function reclamation(empty: uint64, minor: uint64, active: uint64): uint6
                         d,
                         0ULL,
                         97ULL,
-                        native.pointer(0ULL) as storage.CopyStats*,
+                        intrinsics.pointer(0ULL) as storage.CopyStats*,
                         corestorage.bufferlimit(h, object)
                     ) == storage.OK
                 )
                 wrong = wrong + miss(corestorage.buffercharge(h, object) == storage.OK)
                 block = d.block
-                wrong = wrong + miss(shared.retain(native.pointer(block)))
+                wrong = wrong + miss(sharedbacking.retain(intrinsics.pointer(block)))
                 if active == 0ULL then
                     wrong = wrong + miss(storage.buffercommit(d, d.writer, 0ULL, 97ULL, 97ULL) == storage.OK)
                 else
@@ -166,7 +166,7 @@ export function reclamation(empty: uint64, minor: uint64, active: uint64): uint6
             wrong = wrong + miss(corestorage.releasestorage(o) == storage.INVALID)
             wrong = wrong + collect(h, minor)
             wrong = wrong + miss(heap.isLiveSlot(h, object) and h.released.count == 0ULL)
-            native.store64(slot, 0, values.NIL)
+            intrinsics.store64(slot, 0, values.NIL)
             wrong = wrong + collect(h, minor)
             wrong = wrong + miss(
                 o.kind as uint64 == heap.KIND_FREED
@@ -177,17 +177,21 @@ export function reclamation(empty: uint64, minor: uint64, active: uint64): uint6
                 and h.liveCount == 0ULL
                 and h.released.count == 1ULL
             )
-            tables.drain(h)
+            coretables.drain(h)
             wrong = wrong + miss(not heap.isLiveSlot(h, object) and h.released.count == 0ULL)
-            local words = (native.sizeOf<storage.Storage>() + 7ULL) // 8ULL
+            local words = (intrinsics.sizeOf<storage.Storage>() + 7ULL) // 8ULL
             local first = backing.wordBackingTake(h, words)
             local second = backing.wordBackingTake(h, words)
             wrong = wrong + miss(first == address and second ~= 0ULL and second ~= first)
             if block ~= 0ULL then
-                local observer = native.pointer(block)
-                wrong = wrong + miss(pages.sharedreferences(observer) == 1ULL)
-                wrong = wrong + miss(native.load64(observer, native.fieldOffset<pages.SharedBacking>("writer")) == 0ULL)
-                wrong = wrong + miss(shared.releaselocal(status as pages.Scope*, observer) == shared.RELEASED)
+                local observer = intrinsics.pointer(block)
+                wrong = wrong + miss(pagemappings.sharedreferences(observer) == 1ULL)
+                wrong = wrong + miss(
+                    intrinsics.load64(observer, intrinsics.fieldOffset<pagemappings.SharedBacking>("writer")) == 0ULL
+                )
+                wrong = wrong + miss(
+                    sharedbacking.releaselocal(status as pagemappings.Scope*, observer) == sharedbacking.RELEASED
+                )
             end
             backing.wordBackingRelease(first)
             backing.wordBackingRelease(second)

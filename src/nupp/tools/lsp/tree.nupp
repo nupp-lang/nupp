@@ -12,13 +12,12 @@ records, because the checker leaves what it found on them, and a node the
 checker or its analyses handed over is still a record, which `nodeBounds`
 measures.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local cstflat = require("nupp.compiler.syntax.cstflat")
-local lexer = require("nupp.compiler.syntax.lexer")
-local postorder = require("nupp.compiler.syntax.postorder")
-local syntaxtree = require("nupp.compiler.syntax.syntaxtree")
-local metatable = require("nupp.internal.metatable")
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.cstflat
+import nupp.compiler.syntax.lexer
+import nupp.compiler.syntax.postorder
+import nupp.compiler.syntax.syntaxtree
+import nupp.internal.metatable
 
 local Chunk = syntaxtree.Chunk
 local ComptimeExpr = syntaxtree.ComptimeExpr

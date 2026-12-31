@@ -13,11 +13,10 @@ match. With the span this small, following one path and undoing its
 captures is much cheaper than carrying every thread's captures as the Pike
 VM does.
 ]]
-
-const looks = require("regex.internal.looks")
-const text = require("regex.internal.text")
-const {type Program} = require("regex.internal.program")
-const {MATCH, TRANS, SPLIT, SAVE, LOOK, EMPTY} = require("regex.internal.program")
+import regex.internal.looks
+import regex.internal.text
+import regex.internal.program
+import regex.internal.program.{Program}
 
 --- The most pairs of state and position a search may visit.
 export const MAXVISITS = 262144
@@ -86,13 +85,13 @@ export function search(
             end
             visited[index] = gen
             local kind = op[pc]
-            if kind == MATCH then
+            if kind == program.MATCH then
                 for k = 1, slots do
                     out[k] = caps[k]
                 end
                 out[2] = at
                 return true
-            elseif kind == TRANS then
+            elseif kind == program.TRANS then
                 local byte = string.byte(s, at)
                 if byte == nil then
                     break
@@ -114,12 +113,12 @@ export function search(
                 end
                 pc = target
                 at += 1
-            elseif kind == SPLIT then
+            elseif kind == program.SPLIT then
                 depth += 1
                 stackpc[depth] = b[pc]
                 stackat[depth] = at
                 pc = a[pc]
-            elseif kind == SAVE then
+            elseif kind == program.SAVE then
                 local slot = b[pc]
                 if slot <= slots then
                     depth += 1
@@ -128,9 +127,9 @@ export function search(
                     caps[slot] = at
                 end
                 pc = a[pc]
-            elseif kind == EMPTY then
+            elseif kind == program.EMPTY then
                 pc = a[pc]
-            elseif kind == LOOK then
+            elseif kind == program.LOOK then
                 if not looks.holds(b[pc], s, at) then
                     break
                 end

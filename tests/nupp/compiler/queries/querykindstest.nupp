@@ -1,13 +1,12 @@
 -- The compiler's query kinds: the generated numbers and dispatch are what the
 -- kind files and kinds.list give, every kind has its parts, and the generator
 -- refuses one that does not (nupp.build.declarations.queries).
-
-const queries = require("nupp.build.declarations.queries")
-const dispatch = require("nupp.compiler.queries.dispatch")
-const engine = require("nupp.compiler.queries.engine")
-const fs = require("nupp.compiler.fs")
-const numbers = require("nupp.compiler.queries.kindnumbers")
-const {type Sources} = require("nupp.build.declarations.queries")
+import nupp.build.declarations.queries
+import nupp.compiler.queries.dispatch
+import nupp.compiler.queries.engine
+import nupp.compiler.fs
+import nupp.compiler.queries.kindnumbers
+import nupp.build.declarations.queries.{Sources}
 
 -- A kind that lowers runs again when what its module shares moves, and not when another
 -- function does.
@@ -19,13 +18,13 @@ local function lowersOnce(kind: integer)
         return "code of " .. key
     end)
     for _, name in ipairs({"", "f", "g"}) do
-        engine.setInput(e, numbers.PREPARED, "a\0" .. name, "1")
+        engine.setInput(e, kindnumbers.PREPARED, "a\0" .. name, "1")
     end
     assert(engine.get(e, kind, "a\0f") == "code of a\0f")
-    engine.setInput(e, numbers.PREPARED, "a\0g", "2")
+    engine.setInput(e, kindnumbers.PREPARED, "a\0g", "2")
     engine.get(e, kind, "a\0f")
     assert(ran == 1, "another function's edit lowered it again")
-    engine.setInput(e, numbers.PREPARED, "a\0", "2")
+    engine.setInput(e, kindnumbers.PREPARED, "a\0", "2")
     engine.get(e, kind, "a\0f")
     assert(ran == 2, "what the module shares moved and it was not lowered again")
 end
@@ -35,13 +34,13 @@ end
 const CASES: {[string]: function()} = {
     source = function()
         const e = engine.new(dispatch.KINDS, nil)
-        engine.setInput(e, numbers.SOURCE, "a", "s-a")
-        assert(engine.get(e, numbers.SOURCE, "a") == "s-a")
+        engine.setInput(e, kindnumbers.SOURCE, "a", "s-a")
+        assert(engine.get(e, kindnumbers.SOURCE, "a") == "s-a")
     end,
     checkcache = function()
         const e = engine.new(dispatch.KINDS, nil)
-        engine.setInput(e, numbers.CHECKCACHE, "a", "held")
-        assert(engine.get(e, numbers.CHECKCACHE, "a") == "held")
+        engine.setInput(e, kindnumbers.CHECKCACHE, "a", "held")
+        assert(engine.get(e, kindnumbers.CHECKCACHE, "a") == "held")
     end,
     module = function()
         const current = {
@@ -50,28 +49,28 @@ const CASES: {[string]: function()} = {
         }
         const e = engine.new(dispatch.KINDS, {current = current, asked = {a = true, b = true}})
         for _, name in ipairs({"a", "b"}) do
-            engine.setInput(e, numbers.SOURCE, name, "s-" .. name)
-            engine.setInput(e, numbers.CHECKCACHE, name, "held")
+            engine.setInput(e, kindnumbers.SOURCE, name, "s-" .. name)
+            engine.setInput(e, kindnumbers.CHECKCACHE, name, "held")
         end
-        assert(engine.get(e, numbers.MODULE, "a") == "i-a")
-        assert(engine.get(e, numbers.MODULE, "b") == "i-b")
+        assert(engine.get(e, kindnumbers.MODULE, "a") == "i-a")
+        assert(engine.get(e, kindnumbers.MODULE, "b") == "i-b")
     end,
     prepared = function()
         const e = engine.new(dispatch.KINDS, nil)
-        engine.setInput(e, numbers.PREPARED, "a\0f", "d-f")
-        assert(engine.get(e, numbers.PREPARED, "a\0f") == "d-f")
+        engine.setInput(e, kindnumbers.PREPARED, "a\0f", "d-f")
+        assert(engine.get(e, kindnumbers.PREPARED, "a\0f") == "d-f")
     end,
     lowering = function()
-        lowersOnce(numbers.LOWERING)
+        lowersOnce(kindnumbers.LOWERING)
     end,
     instantiation = function()
-        lowersOnce(numbers.INSTANTIATION)
+        lowersOnce(kindnumbers.INSTANTIATION)
     end,
     comptime = function()
         const e = engine.new(dispatch.KINDS, function(text: string): (string?, string?)
             return "code of " .. text, nil
         end)
-        assert(engine.get(e, numbers.COMPTIME, "return 1").bytes == "code of return 1")
+        assert(engine.get(e, kindnumbers.COMPTIME, "return 1").bytes == "code of return 1")
     end
 }
 

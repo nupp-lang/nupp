@@ -58,12 +58,11 @@ the lookup needs for the three bytes before each byte it judges, is read again
 instead of carried; before the first vector that load is out of range and
 returns zeros, which is what a scan that has seen nothing needs.
 ]]
-
-local _valueBuilder = require("serde.valuebuilder")
-local _jsonBuilder = require("nupp.codec.json.internal.builder")
-local array = require("nupp.array")
-local simd = require("simd")
-local {type Buffer} = require("nupp.io.internal.bytes")
+import nupp.array
+import simd
+import serde.valuebuilder
+import nupp.codec.json.internal.builder
+import nupp.io.internal.bytes.{Buffer}
 
 --- A sixteen-entry nibble table, as the vector `swizzle` looks up in.
 ---
@@ -130,12 +129,12 @@ local function decodeFused<const Variant: integer>(
     arrayShapeMarker: any?,
     serdeMarkers: any?
 ): (any, uint32, uint32)
-    local sourceCount = _valueBuilder.len(source)
+    local sourceCount = valuebuilder.len(source)
     if sourceCount > 0x7FFFFFFF then
         return nullValue, 5, 1
     end
 
-    local tape = _valueBuilder.newwordscratch(sourceCount)
+    local tape = valuebuilder.newwordscratch(sourceCount)
     local scanCursor: uint32 = 0
     local tapeCount: uint32 = 0
     local inString = false
@@ -175,7 +174,7 @@ local function decodeFused<const Variant: integer>(
         local width: uint32 = 0
         if species = simd.vectors(array.uint8) then
             if not vectorsOff and scanCursor + species.lanes <= sourceCount then
-                local bytes = _valueBuilder.bytes(source)
+                local bytes = valuebuilder.bytes(source)
                 local block = species:load(bytes, scanCursor + 1)
                 local structural = (block == 123) | (block == 125) | (block == 91) | (block == 93)
                 local separators = (block == 58) | (block == 44)
@@ -291,7 +290,7 @@ local function decodeFused<const Variant: integer>(
             local back: uint32 = 1
             local walking = true
             while walking and back <= 3 and back <= scanCursor do
-                local earlier: uint32 = _valueBuilder.byte(source, scanCursor - back)
+                local earlier: uint32 = valuebuilder.byte(source, scanCursor - back)
                 if earlier < 128 then
                     walking = false
                 elseif earlier >= 192 then
@@ -335,7 +334,7 @@ local function decodeFused<const Variant: integer>(
             -- a target without vectors. Here a non-ASCII byte is an event,
             -- because here the drain is what validates it.
             if scanCursor < sourceCount then
-                local byte: uint32 = _valueBuilder.byteat(source, scanCursor)
+                local byte: uint32 = valuebuilder.byteat(source, scanCursor)
                 if byte == 34
                     or byte == 92
                     or byte < 32
@@ -358,7 +357,7 @@ local function decodeFused<const Variant: integer>(
             events = events & (events - 1)
             local position: uint32 = scanCursor + lane
             if position < sourceCount then
-                local byte: uint32 = _valueBuilder.byteat(source, position)
+                local byte: uint32 = valuebuilder.byteat(source, position)
                 -- A scalar left unfinished by the last non-ASCII byte must be
                 -- continued by the very next byte; an event anywhere later
                 -- means that byte was not a continuation.
@@ -429,10 +428,10 @@ local function decodeFused<const Variant: integer>(
                             if stringEscaped then
                                 word = position | 0x80000000
                             end
-                            _valueBuilder.setscratchword(tape, tapeCount, word)
+                            valuebuilder.setscratchword(tape, tapeCount, word)
                             inString = false
                         else
-                            _valueBuilder.setscratchword(tape, tapeCount, position)
+                            valuebuilder.setscratchword(tape, tapeCount, position)
                             inString = true
                             stringEscaped = false
                         end
@@ -445,7 +444,7 @@ local function decodeFused<const Variant: integer>(
                     elseif not inString then
                         -- Every remaining event byte outside a string is one
                         -- of the six structural characters.
-                        _valueBuilder.setscratchword(tape, tapeCount, position)
+                        valuebuilder.setscratchword(tape, tapeCount, position)
                         tapeCount = tapeCount + 1
                     end
                     haveSlash = false
@@ -468,7 +467,7 @@ local function decodeFused<const Variant: integer>(
         builderDepth = 16
     end
     local values = switch variant as integer do
-        case 0 -> _jsonBuilder.newPull(
+        case 0 -> builder.newPull(
             nullValue,
             builderDepth,
             sourceCount,
@@ -478,7 +477,7 @@ local function decodeFused<const Variant: integer>(
             arrayShapeMarker,
             serdeMarkers
         )
-        case 1 -> _jsonBuilder.newSerde(
+        case 1 -> builder.newSerde(
             nullValue,
             builderDepth,
             sourceCount,
@@ -488,10 +487,10 @@ local function decodeFused<const Variant: integer>(
             arrayShapeMarker,
             serdeMarkers
         )
-        else -> _valueBuilder.newsized(nullValue, builderDepth, sourceCount, arrayMarker, objectMarker)
+        else -> valuebuilder.newsized(nullValue, builderDepth, sourceCount, arrayMarker, objectMarker)
     end
     local cursor: uint32 = 0
-    tapeCount = _valueBuilder.scratchlen(tape)
+    tapeCount = valuebuilder.scratchlen(tape)
     local tapeCursor: uint32 = 0
     local needValue = true
     local done = false
@@ -505,7 +504,7 @@ local function decodeFused<const Variant: integer>(
         local skipping = true
         pending = 0
         while skipping and cursor < sourceCount do
-            pending = _valueBuilder.byteat(source, cursor)
+            pending = valuebuilder.byteat(source, cursor)
             if pending == 32 or pending == 9 or pending == 10 or pending == 13 then
                 cursor = cursor + 1
             else
@@ -528,7 +527,7 @@ local function decodeFused<const Variant: integer>(
             if byte == 34 then
                 tag = 4
                 if tapeCursor < tapeCount then
-                    local opening = _valueBuilder.scratchword(tape, tapeCursor)
+                    local opening = valuebuilder.scratchword(tape, tapeCursor)
                     if opening ~= cursor then
                         return nullValue, 5, cursor + 1
                     end
@@ -537,7 +536,7 @@ local function decodeFused<const Variant: integer>(
                     return nullValue, 5, cursor + 1
                 end
                 if tapeCursor < tapeCount then
-                    local closingWord = _valueBuilder.scratchword(tape, tapeCursor)
+                    local closingWord = valuebuilder.scratchword(tape, tapeCursor)
                     local closing = closingWord & 0x7FFFFFFF
                     if closingWord & 0x80000000 ~= 0 then
                         flags = 1
@@ -553,7 +552,7 @@ local function decodeFused<const Variant: integer>(
                     return nullValue, 1, cursor + 1
                 end
             elseif byte == 91 or byte == 123 then
-                if _valueBuilder.depth(values) >= builderDepth then
+                if valuebuilder.depth(values) >= builderDepth then
                     return nullValue, 1, cursor + 1
                 end
                 if byte == 91 then
@@ -567,7 +566,7 @@ local function decodeFused<const Variant: integer>(
                         -- Four fields covers the record-heavy common case and
                         -- bounds an inaccurate hint to a few hash slots.
                         containerCapacity = 4
-                    elseif _valueBuilder.depth(values) == 0 then
+                    elseif valuebuilder.depth(values) == 0 then
                         -- Top-level arrays scale with the document instead of
                         -- repeatedly growing from zero. Cap the estimate at
                         -- 2 MiB of 64-bit slots so one huge element cannot turn
@@ -589,7 +588,7 @@ local function decodeFused<const Variant: integer>(
                 while matched < 4 do
                     local at: uint32 = cursor + matched
                     if at < sourceCount then
-                        local actual = _valueBuilder.byteat(source, at)
+                        local actual = valuebuilder.byteat(source, at)
                         local expected: uint32 = switch matched do
                             case 0 -> 116
                             case 1 -> 114
@@ -612,7 +611,7 @@ local function decodeFused<const Variant: integer>(
                 while matched < 5 do
                     local at: uint32 = cursor + matched
                     if at < sourceCount then
-                        local actual = _valueBuilder.byteat(source, at)
+                        local actual = valuebuilder.byteat(source, at)
                         local expected: uint32 = switch matched do
                             case 0 -> 102
                             case 1 -> 97
@@ -636,7 +635,7 @@ local function decodeFused<const Variant: integer>(
                 while matched < 4 do
                     local at: uint32 = cursor + matched
                     if at < sourceCount then
-                        local actual = _valueBuilder.byteat(source, at)
+                        local actual = valuebuilder.byteat(source, at)
                         local expected: uint32 = switch matched do
                             case 0 -> 110
                             case 1 -> 117
@@ -654,7 +653,7 @@ local function decodeFused<const Variant: integer>(
                 cursor = cursor + 4
             elseif byte == 45 or byte >= 48 and byte <= 57 then
                 tag = 3
-                local parsed = _jsonBuilder.numberToken(values, source, cursor, sourceCount)
+                local parsed = builder.numberToken(values, source, cursor, sourceCount)
                 if parsed < 2147483648 then
                     return nullValue, 1, parsed
                 end
@@ -665,20 +664,20 @@ local function decodeFused<const Variant: integer>(
             end
 
             if tag == 0 then
-                _valueBuilder.null(values)
+                valuebuilder.null(values)
             elseif tag == 1 then
-                _valueBuilder.bool(values, true)
+                valuebuilder.bool(values, true)
             elseif tag == 2 then
-                _valueBuilder.bool(values, false)
+                valuebuilder.bool(values, false)
             elseif tag == 4 then
-                _valueBuilder.string(values, source, start, length, flags == 1)
+                valuebuilder.string(values, source, start, length, flags == 1)
             elseif tag == 5 then
-                _valueBuilder.openarray(values, containerCapacity)
+                valuebuilder.openarray(values, containerCapacity)
             elseif tag == 6 then
-                _valueBuilder.openobject(values, containerCapacity)
+                valuebuilder.openobject(values, containerCapacity)
             end
             needValue = false
-        elseif _valueBuilder.depth(values) == 0 then
+        elseif valuebuilder.depth(values) == 0 then
             if cursor < sourceCount then
                 return nullValue, 1, cursor + 1
             end
@@ -687,18 +686,18 @@ local function decodeFused<const Variant: integer>(
             if cursor >= sourceCount then
                 return nullValue, 1, cursor + 1
             end
-            local builderState = _valueBuilder.state(values)
+            local builderState = valuebuilder.state(values)
             local byte = pending
             local kind = builderState & 0xFF
             local hasValue = builderState & 0x100 ~= 0
             local closing = kind == 5 and byte == 93 or kind == 6 and byte == 125
             if closing then
-                if tapeCursor >= tapeCount or _valueBuilder.scratchword(tape, tapeCursor) ~= cursor then
+                if tapeCursor >= tapeCount or valuebuilder.scratchword(tape, tapeCursor) ~= cursor then
                     return nullValue, 5, cursor + 1
                 end
                 tapeCursor = tapeCursor + 1
                 cursor = cursor + 1
-                _valueBuilder.close(values)
+                valuebuilder.close(values)
             elseif kind == 5 then
                 if not hasValue then
                     needValue = true
@@ -724,7 +723,7 @@ local function decodeFused<const Variant: integer>(
                     tapeCursor = tapeCursor + 1
                     local keySkipping = true
                     while keySkipping and cursor < sourceCount do
-                        local keyByte = _valueBuilder.byteat(source, cursor)
+                        local keyByte = valuebuilder.byteat(source, cursor)
                         if keyByte == 32 or keyByte == 9 or keyByte == 10 or keyByte == 13 then
                             cursor = cursor + 1
                         else
@@ -732,38 +731,38 @@ local function decodeFused<const Variant: integer>(
                         end
                     end
                 end
-                if cursor >= sourceCount or _valueBuilder.byte(source, cursor) ~= 34 then
+                if cursor >= sourceCount or valuebuilder.byte(source, cursor) ~= 34 then
                     return nullValue, 1, cursor + 1
                 end
                 local opening = cursor
-                if tapeCursor >= tapeCount or _valueBuilder.scratchword(tape, tapeCursor) ~= opening then
+                if tapeCursor >= tapeCount or valuebuilder.scratchword(tape, tapeCursor) ~= opening then
                     return nullValue, 5, cursor + 1
                 end
                 tapeCursor = tapeCursor + 1
                 if tapeCursor >= tapeCount then
                     return nullValue, 1, cursor + 1
                 end
-                local closingWord = _valueBuilder.scratchword(tape, tapeCursor)
+                local closingWord = valuebuilder.scratchword(tape, tapeCursor)
                 local closingQuote = closingWord & 0x7FFFFFFF
                 local escaped = closingWord & 0x80000000 ~= 0
                 tapeCursor = tapeCursor + 1
                 local keyStart = opening + 1
                 local keyLength = closingQuote - keyStart
-                _valueBuilder.key(values, source, keyStart, keyLength, escaped)
+                valuebuilder.key(values, source, keyStart, keyLength, escaped)
                 cursor = closingQuote + 1
                 local colonSkipping = true
                 while colonSkipping and cursor < sourceCount do
-                    local colonByte = _valueBuilder.byteat(source, cursor)
+                    local colonByte = valuebuilder.byteat(source, cursor)
                     if colonByte == 32 or colonByte == 9 or colonByte == 10 or colonByte == 13 then
                         cursor = cursor + 1
                     else
                         colonSkipping = false
                     end
                 end
-                if cursor >= sourceCount or _valueBuilder.byte(source, cursor) ~= 58 then
+                if cursor >= sourceCount or valuebuilder.byte(source, cursor) ~= 58 then
                     return nullValue, 1, cursor + 1
                 end
-                if tapeCursor >= tapeCount or _valueBuilder.scratchword(tape, tapeCursor) ~= cursor then
+                if tapeCursor >= tapeCount or valuebuilder.scratchword(tape, tapeCursor) ~= cursor then
                     return nullValue, 5, cursor + 1
                 end
                 cursor = cursor + 1
@@ -773,7 +772,7 @@ local function decodeFused<const Variant: integer>(
         end
     end
 
-    return _valueBuilder.finish(values), 0, 0
+    return valuebuilder.finish(values), 0, 0
 end
 
 --- The pull entry `nupp.codec.json.internal.decode` exports.

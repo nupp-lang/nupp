@@ -3,9 +3,10 @@
 -- what the CST and the token stream actually are could not be said without them.
 -- These are its declarations: hoisting, nested and qualified types, methods
 -- and per-kind nodes.
+import tests.helpers.selfhostcheck
+
 local testAssert = require("assert")
 local loader: any = require
-local {parse, diagsOf} = require("tests.helpers.selfhostcheck")
 local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 local HERE: any = loader("tests.helpers.paths").tests
@@ -14,7 +15,7 @@ local M = {}
 
 function M.declarationsAreHoisted(): nil
     testAssert.eq(
-        diagsOf(
+        selfhostcheck.diagsOf(
             table.concat(
                 {
                     "local record Array",
@@ -43,11 +44,13 @@ end
 -- does not leak out beside it.
 function M.aQualifiedDeclarationNamesItselfInItsOwnBody(): nil
     testAssert.eq(
-        diagsOf(table.concat({"local m = {}", "record m.Node", "    parent: Node?", "end", "return m",}, "\n")),
+        selfhostcheck.diagsOf(
+            table.concat({"local m = {}", "record m.Node", "    parent: Node?", "end", "return m",}, "\n")
+        ),
         ""
     )
     testAssert.eq(
-        diagsOf(
+        selfhostcheck.diagsOf(
             table.concat(
                 {"local m = {}", "record m.Node", "    kind: string", "end", "local stray: Node", "return m",},
                 "\n"
@@ -62,7 +65,7 @@ end
 -- off its owner's, and without that path `is` had no runtime identity at all.
 function M.nestedTypesResolveThroughTheirOwnersTable(): nil
     testAssert.eq(
-        diagsOf(
+        selfhostcheck.diagsOf(
             table.concat(
                 {
                     "local m = {}",
@@ -88,7 +91,7 @@ end
 -- matters when an earlier declaration describes a value using a nested type.
 function M.nestedRecordsResolveBeforeTheirOwnersBody(): nil
     testAssert.eq(
-        diagsOf(
+        selfhostcheck.diagsOf(
             table.concat(
                 {
                     "local m: {factory: m.Container.Factory}",
@@ -112,7 +115,7 @@ function M.hoistedNestedAliasesDoNotResolveAsModules(): nil
         attempted[#attempted + 1] = moduleName .. "." .. typeName
         return nil
     end
-    local result = parse(
+    local result = selfhostcheck.parse(
         [[
 local interface Store
     type Step = function(integer): integer
@@ -147,7 +150,7 @@ function M.missingNestedTypesDoNotFallThroughToModules(): nil
             {tableSource, "box.Store.Missing"},
         } as any
     ) do
-        local result = parse(case[1] .. "local value: " .. case[2] .. "\n")
+        local result = selfhostcheck.parse(case[1] .. "local value: " .. case[2] .. "\n")
         local diags = check.check(result, "test.nupp", localEnv)
         testAssert.eq(#diags, 1, case[2])
         testAssert.eq(diags[1].code, "NUPP2101", case[2])
@@ -161,7 +164,7 @@ end
 -- nil metatable.
 function M.aDeclarationAttachesToOneTable(): nil
     testAssert.eq(
-        diagsOf(
+        selfhostcheck.diagsOf(
             table.concat(
                 {"local m = {}", "m.sub = {}", "record m.sub.Deep", "    id: uint32", "end", "return m",},
                 "\n"
@@ -174,7 +177,7 @@ end
 -- Methods attach through the whole path, the way the declaration was written.
 function M.methodsAttachToAQualifiedRecord(): nil
     testAssert.eq(
-        diagsOf(
+        selfhostcheck.diagsOf(
             table.concat(
                 {
                     "local m = {}",
@@ -197,14 +200,14 @@ end
 
 -- Hoisting must not make mutually recursive aliases loop forever.
 function M.anAliasDefinedInTermsOfItselfIsReported(): nil
-    testAssert.eq(diagsOf("local type A = B\nlocal type B = A\nlocal x: A = 1"), "NUPP2133")
+    testAssert.eq(selfhostcheck.diagsOf("local type A = B\nlocal type B = A\nlocal x: A = 1"), "NUPP2133")
 end
 
 -- Methods are hoisted too: their signatures are published before any body
 -- is checked, so two that call each other can both be written plainly.
 function M.methodsAreHoisted(): nil
     testAssert.eq(
-        diagsOf(
+        selfhostcheck.diagsOf(
             table.concat(
                 {
                     "local record Walker",
@@ -227,7 +230,7 @@ function M.methodsAreHoisted(): nil
     )
     -- and the signature published is the one the annotations give
     testAssert.eq(
-        diagsOf(
+        selfhostcheck.diagsOf(
             table.concat(
                 {
                     "local record W",
@@ -252,7 +255,7 @@ end
 -- function in the block, while the runtime assignments remain in source order.
 function M.moduleFunctionsAreHoisted(): nil
     testAssert.eq(
-        diagsOf(
+        selfhostcheck.diagsOf(
             table.concat(
                 {
                     "local m = {}",
@@ -272,7 +275,7 @@ function M.moduleFunctionsAreHoisted(): nil
         ""
     )
     testAssert.eq(
-        diagsOf(
+        selfhostcheck.diagsOf(
             table.concat(
                 {
                     "local m = {}",
@@ -293,7 +296,7 @@ function M.moduleFunctionsAreHoisted(): nil
     -- Resolving every signature at the block's initial declaration pre-pass would turn
     -- both uses of Type into any here.
     testAssert.eq(
-        diagsOf(
+        selfhostcheck.diagsOf(
             table.concat(
                 {
                     "local T = require(\"nupp.compiler.types\")",
@@ -313,7 +316,7 @@ function M.moduleFunctionsAreHoisted(): nil
         ""
     )
     testAssert.eq(
-        diagsOf(
+        selfhostcheck.diagsOf(
             table.concat(
                 {
                     "local m = {}",
@@ -338,7 +341,7 @@ end
 -- to its own body, but a separate local declaration below it is not.
 function M.localFunctionsRemainFlowSensitive(): nil
     testAssert.eq(
-        diagsOf(
+        selfhostcheck.diagsOf(
             table.concat(
                 {
                     "local function first(): integer",
@@ -362,7 +365,7 @@ end
 function M.perKindNodesAreADiscriminatedUnion(): nil
     local cstModule = "local cst = require(\"nupp.compiler.syntax.cst\")\n"
     testAssert.eq(
-        diagsOf(
+        selfhostcheck.diagsOf(
             cstModule .. table.concat(
                 {
                     "local function describe(n: cst.Node): string",
@@ -385,7 +388,7 @@ function M.perKindNodesAreADiscriminatedUnion(): nil
     )
     -- a field that belongs to another kind is not there at all
     testAssert.eq(
-        diagsOf(
+        selfhostcheck.diagsOf(
             cstModule .. table.concat(
                 {
                     "local function describe(n: cst.Node): string",
@@ -403,7 +406,7 @@ function M.perKindNodesAreADiscriminatedUnion(): nil
     )
     -- and the array part is still every child, in source order
     testAssert.eq(
-        diagsOf(
+        selfhostcheck.diagsOf(
             cstModule .. table.concat(
                 {
                     "local function count(n: cst.Node): integer",

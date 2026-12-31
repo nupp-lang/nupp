@@ -14,12 +14,11 @@ can pick its branch, so one is refused unless C itself settles it. Headers that
 pull in a system include closure, or branch, need `cc -E` first, which the caller
 asks for explicitly.
 ]]
-
-local T = require("nupp.compiler.types")
-local cdecl = require("nupp.compiler.cinterop.cdecl")
-local ccompiler = require("nupp.compiler.cinterop.ccompiler")
-local hash = require("nupp.compiler.hash")
-local revisions = require("nupp.compiler.types.revisions")
+import nupp.compiler.cinterop.cdecl
+import nupp.compiler.cinterop.ccompiler
+import nupp.compiler.hash
+import nupp.compiler.types.revisions
+import nupp.compiler.types
 
 -- C type inspection only needs LuaJIT. File and preprocessor operations resolve
 -- their host services lazily so the browser can use the same declaration model.
@@ -29,7 +28,7 @@ end
 
 --- What a struct tag already stands for in the program being checked, so a header met
 --- twice keeps one identity. Nil when nothing has declared it yet.
-export type Resolver = function(tag: string): T.Type?
+export type Resolver = function(tag: string): types.Type?
 
 --- How a header is read. `preprocess` runs the system compiler first, for headers whose
 --- declarations are written in a vocabulary their includes define.
@@ -46,7 +45,7 @@ export type Options = {
 --- A header as the checker takes it: what it declares, and the text to hand the
 --- program's own FFI so the declarations exist at run time too.
 export type Header = {
-    exports: {[string]: T.Type},
+    exports: {[string]: types.Type},
 
     --- The value of each enum member among the exports.
     constants: {[string]: number}?,
@@ -73,10 +72,10 @@ export type Provenance = {
 }
 
 local INT_BY_BITS = {
-    [8] = {T.int8, T.uint8},
-    [16] = {T.int16, T.uint16},
-    [32] = {T.int32, T.uint32},
-    [64] = {T.int64, T.uint64},
+    [8] = {types.int8, types.uint8},
+    [16] = {types.int16, types.uint16},
+    [32] = {types.int32, types.uint32},
+    [64] = {types.int64, types.uint64},
 }
 
 local modelFunction -- defined below; a pointer may be to a function
@@ -95,7 +94,7 @@ end
 -- through `cheader` or through a type string: two identities for one tag made the
 -- checker answer "Hfa is not a Hfa" to a program passing a struct it built with
 -- `ffi.new` to the header's own function.
-local adoptedById: {[integer]: T.Type} = {}
+local adoptedById: {[integer]: types.Type} = {}
 
 -- A neutral C declaration type, as the Nupp type that stands for it.
 local function nuppType(model, structs, resolver)
@@ -103,13 +102,13 @@ local function nuppType(model, structs, resolver)
     if kind == "void" then
         return nil -- no value
     elseif kind == "boolean" then
-        return T.boolean
+        return types.boolean
     elseif kind == "float" then
-        return model.bits == 32 and T.float32 or T.float
+        return model.bits == 32 and types.float32 or types.float
     elseif kind == "integer" then
         local pair = INT_BY_BITS[model.bits]
         if not pair then
-            return T.number
+            return types.number
         end
         return model.unsigned and pair[2] or pair[1]
     elseif kind == "pointer" then
@@ -120,14 +119,14 @@ local function nuppType(model, structs, resolver)
             -- one straight from a Lua string. A writable one is a buffer LuaJIT will
             -- not fill from an immutable string, so it stays a byte pointer below, as
             -- import-c renders it. Unsigned character pointers are byte pointers too.
-            return T.optional(T.cstring)
+            return types.optional(types.cstring)
         end
         -- Every C pointer may be NULL, and the header does not say which ones are, so
         -- an imported pointer is nullable. A cdef written by hand keeps whatever it
         -- says.
         if pointee and pointee.kind == "function" then
             -- a C function pointer: the shape a callback must match
-            return T.optional(modelFunction(pointee, structs, resolver))
+            return types.optional(modelFunction(pointee, structs, resolver))
         end
         if pointee and (pointee.kind == "struct" or pointee.kind == "union") then
             local named = structs and structs[pointee.id]
@@ -143,24 +142,24 @@ local function nuppType(model, structs, resolver)
             if named then
                 -- the header said whether it writes through this pointer
                 if readOnly then
-                    named = T.constOf(named)
+                    named = types.constOf(named)
                 end
-                return T.optional(T.ptr(named))
+                return types.optional(types.ptr(named))
             end
         end
         if pointee and pointee.kind ~= "void" then
             local element = nuppType(pointee, structs, resolver)
-            if element and element ~= T.any then
+            if element and element ~= types.any then
                 if readOnly then
-                    element = T.constOf(element)
+                    element = types.constOf(element)
                 end
-                return T.optional(T.ptr(element))
+                return types.optional(types.ptr(element))
             end
         end
         if readOnly then
-            return T.optional(T.constOf(T.voidptr))
+            return types.optional(types.constOf(types.voidptr))
         end
-        return T.optional(T.voidptr)
+        return types.optional(types.voidptr)
     elseif kind == "struct" or kind == "union" then
         local named = structs and structs[model.id]
         if not named and resolver and model.name then
@@ -175,28 +174,28 @@ local function nuppType(model, structs, resolver)
         if named then
             return named
         end
-        return T.voidptr
+        return types.voidptr
     elseif kind == "enum" then
         local pair = INT_BY_BITS[model.bits]
         if not pair then
-            return T.any
+            return types.any
         end
         return model.unsigned and pair[2] or pair[1]
     elseif kind == "array" then
         local element = nuppType(model.of, structs, resolver)
         if element and model.count then
-            return T.carray(element, model.count)
+            return types.carray(element, model.count)
         end
-        return T.any
+        return types.any
     end
 
-    return T.any
+    return types.any
 end
 
 modelFunction = function(fn, structs, resolver)
     local params = {}
     for _, param in ipairs(fn.params or {}) do
-        params[#params + 1] = nuppType(param.type, structs, resolver) or T.any
+        params[#params + 1] = nuppType(param.type, structs, resolver) or types.any
     end
     local rets = {}
     local ret = nuppType(fn.returns, structs, resolver)
@@ -204,7 +203,7 @@ modelFunction = function(fn, structs, resolver)
         rets[1] = ret
     end
 
-    return T.func(
+    return types.func(
         params,
         rets,
         fn.vararg,
@@ -604,7 +603,7 @@ adoptStruct = function(model)
         return nil
     end
     local tag, aggregateKind = declaration.name, declaration.kind
-    local nominal = T.nominal(
+    local nominal = types.nominal(
         tag,
         "struct",
         cDeclarationKey(aggregateKind, declaration.typedefName and "typedef" or "tag", tag)
@@ -615,7 +614,7 @@ adoptStruct = function(model)
     -- before decoding, so a self-reference terminates
     adoptedById[declaration.id] = nominal
     for _, field in ipairs(declaration.fields) do
-        local fieldType = nuppType(field.type) or T.any
+        local fieldType = nuppType(field.type) or types.any
         nominal.byname[field.name] = fieldType
         nominal.writeByname[field.name] = fieldType
         nominal.fieldOrder[#nominal.fieldOrder + 1] = field.name
@@ -625,7 +624,7 @@ adoptStruct = function(model)
     return nominal
 end
 
-export function typeFromString(spec: string, resolver: Resolver?): T.Type?, string?
+export function typeFromString(spec: string, resolver: Resolver?): types.Type?, string?
     local model, err = cdecl.typeFromString(spec)
     if not model then
         return nil, err
@@ -638,7 +637,7 @@ end
 -- ffi.load hold. `only` is the set the checked program declared; without it the
 -- answer would be the whole process, which is every other program the compiler
 -- happened to check and the compiler's own bindings besides.
-export function declaredFunctions(resolver: Resolver?, only: {[string]: boolean}?): {[string]: T.Type}
+export function declaredFunctions(resolver: Resolver?, only: {[string]: boolean}?): {[string]: types.Type}
     local out = {}
     for name, fn in pairs(cdecl.declaredFunctions(only)) do
         out[name] = modelFunction(fn, nil, resolver)
@@ -703,7 +702,7 @@ export function load(path: string, opts: Options?): (Header?, string?, boolean?)
     for _, declaration in ipairs(parsed.structs) do
         local nominal = adoptedById[declaration.id]
         if not nominal then
-            nominal = T.nominal(
+            nominal = types.nominal(
                 declaration.name,
                 "struct",
                 cDeclarationKey(declaration.kind, declaration.typedefName and "typedef" or "tag", declaration.name)
@@ -719,7 +718,7 @@ export function load(path: string, opts: Options?): (Header?, string?, boolean?)
     for _, declaration in ipairs(parsed.structs) do
         local nominal = structs[declaration.id]
         for _, field in ipairs(fresh[declaration.id] and declaration.fields or {}) do
-            local fieldType = nuppType(field.type, structs) or T.any
+            local fieldType = nuppType(field.type, structs) or types.any
             nominal.byname[field.name] = fieldType
             nominal.writeByname[field.name] = fieldType
             nominal.fieldOrder[#nominal.fieldOrder + 1] = field.name
@@ -739,7 +738,7 @@ export function load(path: string, opts: Options?): (Header?, string?, boolean?)
     for _, declaration in ipairs(parsed.enums) do
         for _, member in ipairs(declaration.values) do
             if exports[member.name] == nil then
-                exports[member.name] = T.int32
+                exports[member.name] = types.int32
                 constants[member.name] = member.value
             end
         end

@@ -1,4 +1,4 @@
-const assert2 = require("assert")
+import assert
 
 -- Region annotations name existing blocks. Walking them never builds another
 -- statement tree. One traversal validates the annotations and records the
@@ -33,7 +33,7 @@ export function events(g: any): any
                 visit("continue", loopHeader, nil)
                 return
             end
-            local b = assert2(g.blocks[id], "invalid region block")
+            local b = assert(g.blocks[id], "invalid region block")
             if not (not seen[id]) then
                 error("region crosses another region or has an unmarked cycle", 0)
             end
@@ -43,8 +43,8 @@ export function events(g: any): any
                 if not (t.kind == "branch" and t.edges[2].target == r.merge) then
                     error("loop exit differs from its merge", 0)
                 end
-                local continuing = assert2(g.blocks[r.continuing], "loop has no continue block")
-                assert2(
+                local continuing = assert(g.blocks[r.continuing], "loop has no continue block")
+                assert(
                     continuing.term.kind == "jump" and continuing.term.edges[1].target == id,
                     "invalid loop back edge"
                 )

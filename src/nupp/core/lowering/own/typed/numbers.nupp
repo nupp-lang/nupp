@@ -1,11 +1,10 @@
 -- The typed IR's operations on numbers: arithmetic, comparisons and conversions.
-
-const division = require("nupp.compiler.backend.division")
-const ir = require("nupp.compiler.backend.ir")
-const scalars = require("nupp.core.ir.scalars")
-const reading = require("nupp.core.lowering.own.typed.reading")
-const state = require("nupp.core.lowering.own.typed.state")
-const {type Lowering} = require("nupp.core.lowering.own.typed.state")
+import nupp.compiler.backend.division
+import nupp.compiler.backend.ir
+import nupp.core.ir.scalars
+import nupp.core.lowering.own.typed.reading
+import nupp.core.lowering.own.typed.state
+import nupp.core.lowering.own.typed.state.{Lowering}
 
 -- The machine conditions of each order: of signed words, of the rest and of floats.
 const SIGNED_ORDERS: {

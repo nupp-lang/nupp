@@ -2,15 +2,15 @@
 -- made, written and freed, what a failed one gives back, and what a minor collection
 -- leaves alone. Each builds a fresh heap in its own arena and answers a count the
 -- driver states.
-const native = require("nupp.runtime.vm.intrinsics")
-const arena = require("nupp.runtime.vm.arena")
-const cards = require("nupp.runtime.vm.snapshotcards")
-const collector = require("nupp.runtime.vm.collector")
-const heap = require("nupp.runtime.vm.heap")
-const objects = require("nupp.runtime.vm.objectconstruct")
-const values = require("nupp.runtime.vm.values")
-const corestorage = require("nupp.runtime.core.corestorage")
-const storagepages = require("nupp.runtime.core.storagepages")
+import nupp.runtime.vm.arena
+import nupp.runtime.vm.collector
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.values
+import nupp.runtime.core.corestorage
+import nupp.runtime.core.storagepages
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.vm.snapshotcards
+import nupp.runtime.vm.objectconstruct
 
 -- Payload bytes past the largest slot, so a string of them is a large object.
 const LARGE_BYTES: uint64 = 65536
@@ -19,7 +19,7 @@ const LARGE_BYTES: uint64 = 65536
 local function tracked(borrows a: arena.Arena*): heap.Heap* borrows (a)
     @unsafe do
         local h = heap.create(a)
-        cards.enableIdentity(h, a, 1ULL)
+        snapshotcards.enableIdentity(h, a, 1ULL)
 
         return h
     end
@@ -28,11 +28,11 @@ end
 local function cell(h: heap.Heap*, inlineBytes: uint64): uint64
     @unsafe do
         local o = collector.allocate(h, heap.KIND_CELL, inlineBytes)
-        if objects.cellInitialize(o as voidptr, values.NIL) ~= 0ULL then
+        if objectconstruct.cellInitialize(o as voidptr, values.NIL) ~= 0ULL then
             error("card units: cell initialization refused")
         end
         collector.initialized(h, o)
-        local address = native.address(o as voidptr)
+        local address = intrinsics.address(o as voidptr)
         collector.scopePush(h, values.TAG_OBJ | address)
 
         return address
@@ -40,11 +40,11 @@ local function cell(h: heap.Heap*, inlineBytes: uint64): uint64
 end
 
 local function small(h: heap.Heap*): uint64
-    return cell(h, native.sizeOf<heap.CellBody>())
+    return cell(h, intrinsics.sizeOf<heap.CellBody>())
 end
 
 local function headerAt(address: uint64): heap.Header*
-    return @unsafe native.pointer(address) as heap.Header*
+    return @unsafe intrinsics.pointer(address) as heap.Header*
 end
 
 -- Whether the pairs of `words` name the object at `address` as it is now.
@@ -65,7 +65,7 @@ local function names(h: heap.Heap*, words: heap.Words*, address: uint64): boolea
 end
 
 local function bit(held: boolean, place: uint64): uint64
-    return native.chooseWord(held, 1ULL << place, 0ULL)
+    return intrinsics.chooseWord(held, 1ULL << place, 0ULL)
 end
 
 -- Bits, all set when all hold: the first take is a full one, a new object is taken,
@@ -79,7 +79,7 @@ export function stores(): uint64
             local h = tracked(a)
             local mark = collector.scopeOpen(h)
             local out = heap.zeroWords(a)
-            cards.trackStores(h, a, true)
+            snapshotcards.trackStores(h, a, true)
             local written = small(h)
             -- Two cards on, so that the first cell's never covers it.
             local quiet: uint64 = 0ULL
@@ -88,17 +88,17 @@ export function stores(): uint64
                 quiet = small(h)
                 i = i + 1ULL
             end
-            answer = bit(cards.take(h, out), 0ULL) | bit(names(h, out, written), 1ULL)
+            answer = bit(snapshotcards.take(h, out), 0ULL) | bit(names(h, out, written), 1ULL)
             out.count = 0ULL
-            answer = answer | bit(not cards.take(h, out) and out.count == 0ULL, 2ULL)
+            answer = answer | bit(not snapshotcards.take(h, out) and out.count == 0ULL, 2ULL)
             collector.barrier(h, headerAt(written), values.NIL)
-            local _ = cards.take(h, out)
+            local _ = snapshotcards.take(h, out)
             answer = answer | bit(names(h, out, written), 3ULL) | bit(not names(h, out, quiet), 4ULL)
-            cards.trackStores(h, a, false)
+            snapshotcards.trackStores(h, a, false)
             collector.barrier(h, headerAt(written), values.NIL)
-            cards.trackStores(h, a, true)
+            snapshotcards.trackStores(h, a, true)
             out.count = 0ULL
-            answer = answer | bit(cards.take(h, out) and out.count == 0ULL, 5ULL)
+            answer = answer | bit(snapshotcards.take(h, out) and out.count == 0ULL, 5ULL)
             collector.scopeClose(h, mark)
             heap.wordsRelease(out)
             heap.destroy(h)
@@ -119,17 +119,17 @@ export function givenBack(): uint64
             local mark = collector.scopeOpen(h)
             local first, second = heap.zeroWords(a), heap.zeroWords(a)
             local one = small(h)
-            local wide = native.address(collector.allocate(h, heap.KIND_STR, LARGE_BYTES) as voidptr)
+            local wide = intrinsics.address(collector.allocate(h, heap.KIND_STR, LARGE_BYTES) as voidptr)
             collector.scopePush(h, values.TAG_OBJ | wide)
-            cards.trackStores(h, a, true)
-            local _ = cards.take(h, first)
+            snapshotcards.trackStores(h, a, true)
+            local _ = snapshotcards.take(h, first)
             first.count = 0ULL
             collector.barrier(h, headerAt(one), values.NIL)
             collector.written(h, headerAt(wide))
-            _ = cards.take(h, first)
+            _ = snapshotcards.take(h, first)
             answer = bit(names(h, first, one) and names(h, first, wide), 0ULL)
-            cards.restore(h, first.base, first.count, true)
-            answer = answer | bit(cards.take(h, second), 1ULL)
+            snapshotcards.restore(h, first.base, first.count, true)
+            answer = answer | bit(snapshotcards.take(h, second), 1ULL)
             answer = answer | bit(names(h, second, one) and names(h, second, wide), 2ULL)
             answer = answer | bit(names(h, first, one) and names(h, first, wide), 3ULL)
             collector.scopeClose(h, mark)
@@ -154,12 +154,12 @@ export function collected(): uint64
             local mark = collector.scopeOpen(h)
             local out = heap.zeroWords(a)
             local kept = small(h)
-            cards.trackStores(h, a, true)
-            local _ = cards.take(h, out)
+            snapshotcards.trackStores(h, a, true)
+            local _ = snapshotcards.take(h, out)
             out.count = 0ULL
             collector.barrier(h, headerAt(kept), values.NIL)
             collector.minorcycle(h)
-            _ = cards.take(h, out)
+            _ = snapshotcards.take(h, out)
             answer = bit(names(h, out, kept), 0ULL)
 
             local inner = collector.scopeOpen(h)
@@ -167,7 +167,7 @@ export function collected(): uint64
             local count = heap.identityOf(h, headerAt(dead))
             collector.scopeClose(h, inner)
             collector.fullCycle(h)
-            local freed = native.pointer(cards.freed(h)) as heap.Words*
+            local freed = intrinsics.pointer(snapshotcards.freed(h)) as heap.Words*
             local seen: uint64 = 0ULL
             local i: uint64 = 0ULL
             while i < freed.count do
@@ -177,8 +177,8 @@ export function collected(): uint64
                 i = i + 2ULL
             end
             answer = answer | bit(seen == 1ULL, 1ULL)
-            cards.forgetFreed(h, freed.count)
-            answer = answer | bit((native.pointer(cards.freed(h)) as heap.Words*).count == 0ULL, 2ULL)
+            snapshotcards.forgetFreed(h, freed.count)
+            answer = answer | bit((intrinsics.pointer(snapshotcards.freed(h)) as heap.Words*).count == 0ULL, 2ULL)
             collector.scopeClose(h, mark)
             heap.wordsRelease(out)
             heap.destroy(h)
@@ -234,7 +234,7 @@ export function ranges(): uint64
             local h = tracked(a)
             local mark = collector.scopeOpen(h)
             local out = heap.zeroWords(a)
-            cards.trackStores(h, a, true)
+            snapshotcards.trackStores(h, a, true)
             const BYTES: uint64 = 100000ULL
             local buffer = corestorage.newstorage(h, corestorage.UINT8, BYTES)
             collector.scopePush(h, values.TAG_OBJ | buffer)
@@ -247,30 +247,30 @@ export function ranges(): uint64
             answer = answer | bit(both and rangeIs(out, 1ULL, 98304ULL, 1696ULL), 2ULL)
             storagepages.restore(h, buffer, heap.identityOf(h, headerAt(buffer)), 98304ULL, 1696ULL)
             answer = answer | bit(takesOne(h, out, buffer, 98304ULL, 1696ULL), 3ULL)
-            cards.trackStores(h, a, false)
+            snapshotcards.trackStores(h, a, false)
             corestorage.written(h, buffer, base, 1ULL)
-            cards.trackStores(h, a, true)
+            snapshotcards.trackStores(h, a, true)
             answer = answer | bit(takes(h, out, buffer, 0ULL), 4ULL)
 
             local lent = corestorage.lentbase(h, buffer) == base
             local whole = lent and takesOne(h, out, buffer, 0ULL, BYTES)
             answer = answer | bit(whole and takesOne(h, out, buffer, 0ULL, BYTES), 5ULL)
             out.count = 0ULL
-            local _ = cards.take(h, out)
+            local _ = snapshotcards.take(h, out)
             storagepages.start(h)
             storagepages.markExposed(h)
             out.count = 0ULL
-            _ = cards.take(h, out)
+            _ = snapshotcards.take(h, out)
             answer = answer | bit(names(h, out, buffer), 6ULL)
 
             local narrow = corestorage.newstorage(h, corestorage.UINT8, 1000ULL)
             collector.scopePush(h, values.TAG_OBJ | narrow)
             answer = answer | bit(takes(h, out, narrow, 0ULL), 7ULL)
 
-            cards.trackStores(h, a, false)
+            snapshotcards.trackStores(h, a, false)
             local before = corestorage.newstorage(h, corestorage.UINT8, BYTES)
             collector.scopePush(h, values.TAG_OBJ | before)
-            cards.trackStores(h, a, true)
+            snapshotcards.trackStores(h, a, true)
             storagepages.start(h)
             corestorage.written(h, before, corestorage.storagebase(before) + 8192ULL, 1ULL)
             answer = answer | bit(takesOne(h, out, before, 8192ULL, 4096ULL), 8ULL)
@@ -307,20 +307,20 @@ export function madeBefore(): uint64
             end
             local still = corestorage.newstorage(h, corestorage.UINT8, 100000ULL)
             collector.scopePush(h, values.TAG_OBJ | still)
-            cards.trackStores(h, a, true)
-            local _ = cards.take(h, out)
+            snapshotcards.trackStores(h, a, true)
+            local _ = snapshotcards.take(h, out)
             out.count = 0ULL
             storagepages.take(h, large, out)
 
             corestorage.written(h, narrow, corestorage.storagebase(narrow) + 10ULL, 1ULL)
             corestorage.written(h, large, corestorage.storagebase(large) + 8192ULL, 1ULL)
             out.count = 0ULL
-            _ = cards.take(h, out)
+            _ = snapshotcards.take(h, out)
             answer = bit(names(h, out, narrow), 0ULL) | bit(names(h, out, large), 1ULL)
             answer = answer | bit(not names(h, out, still), 2ULL)
             answer = answer | bit(takesOne(h, out, large, 8192ULL, 4096ULL), 3ULL)
             out.count = 0ULL
-            _ = cards.take(h, out)
+            _ = snapshotcards.take(h, out)
             answer = answer | bit(not names(h, out, narrow) and not names(h, out, large), 4ULL)
             collector.scopeClose(h, mark)
             heap.wordsRelease(out)

@@ -1,6 +1,5 @@
 @!internal
-
-local plain = require("nupp.compiler.project.plaincodec")
+import nupp.compiler.project.plaincodec
 
 cdef function crc32_z(seed: uint64, bytes: string, count: uint64): uint32 from"nuppzlib"
 
@@ -9,13 +8,13 @@ local function checksum(bytes: string): integer
 end
 
 -- The native checksum gives the same bytes as the portable codec.
-local native: plain.Options = {strict = false, checksum = checksum}
+local native: plaincodec.Options = {strict = false, checksum = checksum}
 local options = pcall(checksum, "") and native or nil
 
 export function encode(value: any, ordered: boolean?): string
-    return plain.encode(value, ordered, options)
+    return plaincodec.encode(value, ordered, options)
 end
 
 export function decode(bytes: string): any
-    return plain.decode(bytes, options)
+    return plaincodec.decode(bytes, options)
 end

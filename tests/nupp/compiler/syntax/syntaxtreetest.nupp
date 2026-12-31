@@ -2,20 +2,20 @@
 -- incr-syntax): the accessors generated from the production files read back every
 -- named child the record tree holds, a subtree is the contiguous range that ends
 -- at its node, and an accessor refuses a node of another kind.
+import nupp.compiler.fs
+import nupp.tools.fmt
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.lexer
+import nupp.compiler.syntax.parser
+import nupp.compiler.syntax.postorder
+import nupp.compiler.syntax.cstflat
+import nupp.compiler.syntax.syntaxtree
+import nupp.compiler.syntax.productions
+import nupp.compiler.syntax.productions.generate
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.syntax.syntaxfields
 
 local test = require("assert")
-local fs = require("nupp.compiler.fs")
-local fmt = require("nupp.tools.fmt")
-local cst = require("nupp.compiler.syntax.cst")
-local lexer = require("nupp.compiler.syntax.lexer")
-local parser = require("nupp.compiler.syntax.parser")
-local postorder = require("nupp.compiler.syntax.postorder")
-local cstflat = require("nupp.compiler.syntax.cstflat")
-local syntaxtree = require("nupp.compiler.syntax.syntaxtree")
-local productions = require("nupp.compiler.syntax.productions")
-local generate = require("nupp.compiler.syntax.productions.generate")
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
-local syntaxfields = require("nupp.compiler.syntax.syntaxfields")
 
 -- Constructs the compiler's own files rarely spell, so every production is read
 -- back at least once.

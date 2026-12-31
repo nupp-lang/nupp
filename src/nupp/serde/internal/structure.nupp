@@ -1,6 +1,5 @@
-const assert2 = require("assert")
-
-local core = require("nupp.serde.internal.value")
+import assert
+import nupp.serde.internal.value
 
 --- Decides whether a field is written for a value.
 export type Has<T> = function(borrows value: T): boolean
@@ -64,7 +63,7 @@ export interface Construction<T, S is own.Closeable>
 end
 
 --- Visits one field of a structure with its value type recovered.
-export interface FieldConsumer<T, S is own.Closeable, M is core.Member, R>
+export interface FieldConsumer<T, S is own.Closeable, M is value.Member, R>
     --- Receives one field's parts with its value type `V` in scope.
     ---
     --- @param member the member the field sits at
@@ -82,13 +81,13 @@ export interface FieldConsumer<T, S is own.Closeable, M is core.Member, R>
         has: Has<T>,
         get: Get<T, V>,
         set: Set<S, V>,
-        adapter: core.Adapter<V, M>,
+        adapter: value.Adapter<V, M>,
         fallback: (function(): V)?
     ): R
 end
 
 --- A field built by [](field), with the operations a codec needs to plan it.
-export interface Field<T, S is own.Closeable, M is core.Member> is core.Child<M>
+export interface Field<T, S is own.Closeable, M is value.Member> is value.Child<M>
     --- Writes the field of a value, or nothing when the value leaves it out.
     ---
     --- The structure adapter asks `writer:include` first and calls this only
@@ -96,13 +95,13 @@ export interface Field<T, S is own.Closeable, M is core.Member> is core.Child<M>
     ---
     --- @param source the value the field is read from
     --- @param writer the writer the field is written to
-    write: function(self, borrows source: T, exclusive writer: core.Writer<M>): nil
+    write: function(self, borrows source: T, exclusive writer: value.Writer<M>): nil
 
     --- Reads the field's value and stores it into the draft.
     ---
     --- @param state the draft being constructed
     --- @param reader the reader positioned at the field's value
-    read: function(self, exclusive state: S, exclusive reader: core.Reader<M>): nil
+    read: function(self, exclusive state: S, exclusive reader: value.Reader<M>): nil
 
     --- Hands the field's parts to a consumer with the field's value type
     --- recovered.
@@ -112,19 +111,19 @@ export interface Field<T, S is own.Closeable, M is core.Member> is core.Child<M>
     accept: function<R>(self, consumer: FieldConsumer<T, S, M, R>): R
 end
 
-local record Projected<T, S is own.Closeable, V is own.Copyable, M is core.Member> is Field<T, S, M>
+local record Projected<T, S is own.Closeable, V is own.Copyable, M is value.Member> is Field<T, S, M>
     @readonly member: M
     @readonly required: boolean
     @readonly hasdefault: boolean
     @readonly get: Get<T, V>
     @readonly present: Has<T>?
     @readonly set: Set<S, V>
-    @readonly adapter: core.Adapter<V, M>
-    function describe(self, direction: core.Direction): core.Description<M>
+    @readonly adapter: value.Adapter<V, M>
+    function describe(self, direction: value.Direction): value.Description<M>
         return self.adapter:describe(direction)
     end
 
-    function write(self, borrows source: T, exclusive writer: core.Writer<M>): nil
+    function write(self, borrows source: T, exclusive writer: value.Writer<M>): nil
         local present = self.present
         if present ~= nil and not present(source) then
             return
@@ -137,7 +136,7 @@ local record Projected<T, S is own.Closeable, V is own.Copyable, M is core.Membe
         end
     end
 
-    function read(self, exclusive state: S, exclusive reader: core.Reader<M>): nil
+    function read(self, exclusive state: S, exclusive reader: value.Reader<M>): nil
         self.set(state, self.adapter:read(reader))
     end
 
@@ -171,11 +170,11 @@ end
 --- @param hasdefault whether construction supplies a default
 --- @param present decides whether to write the field; nil always writes it
 --- @return the field
-export function field<T, S is own.Closeable, V is own.Copyable, M is core.Member>(
+export function field<T, S is own.Closeable, V is own.Copyable, M is value.Member>(
     member: M,
     get: BorrowGet<T, V>,
     set: Set<S, V>,
-    adapter: core.Adapter<V, M>,
+    adapter: value.Adapter<V, M>,
     required: boolean,
     hasdefault: boolean,
     present: Has<T>?
@@ -192,7 +191,7 @@ export function field<T, S is own.Closeable, V is own.Copyable, M is core.Member
 end
 
 --- Visits a structure adapter's fields and construction. See [](inspect).
-export interface StructureConsumer<T, M is core.Member, R>
+export interface StructureConsumer<T, M is value.Member, R>
     --- Receives a structure adapter's parts with its draft type `S` in scope.
     ---
     --- @param member the member the structure sits at
@@ -207,29 +206,29 @@ export interface StructureConsumer<T, M is core.Member, R>
         member: M,
         fields: const{Field<T, S, M>},
         construction: Construction<T, S>,
-        unknown: core.UnknownConsumer<S>,
-        additional: core.Members<M, T>?
+        unknown: value.UnknownConsumer<S>,
+        additional: value.Members<M, T>?
     ): R
 end
 
-local interface Operations<T, M is core.Member>
+local interface Operations<T, M is value.Member>
     inspect: function<R>(self, consumer: StructureConsumer<T, M, R>): R
 end
 
-local record Description<M is core.Member> is core.Description<M>
-    @readonly kind: core.Kind = "structure"
+local record Description<M is value.Member> is value.Description<M>
+    @readonly kind: value.Kind = "structure"
     @readonly member: M
     @readonly nullable: boolean = false
     @readonly width: integer?
     @readonly signed: boolean?
     @readonly canread: boolean = true
-    @readonly children: const{core.Child<M>}
+    @readonly children: const{value.Child<M>}
 end
 
-local record Emit<T, S is own.Closeable, M is core.Member> is core.Members<M, T>
+local record Emit<T, S is own.Closeable, M is value.Member> is value.Members<M, T>
     @readonly fields: const{Field<T, S, M>}
-    @readonly additional: core.Members<M, T>?
-    function apply(self, borrows source: T, exclusive writer: core.Writer<M>): nil
+    @readonly additional: value.Members<M, T>?
+    function apply(self, borrows source: T, exclusive writer: value.Writer<M>): nil
         for _, item in ipairs(self.fields) do
             if writer:include(item.member) then
                 item:write(source, writer)
@@ -242,41 +241,41 @@ local record Emit<T, S is own.Closeable, M is core.Member> is core.Members<M, T>
     end
 end
 
-local record Read<T, S is own.Closeable, M is core.Member> is core.MemberConsumer<M, S>
+local record Read<T, S is own.Closeable, M is value.Member> is value.MemberConsumer<M, S>
     @readonly byMember: {[M]: Field<T, S, M>}
-    function apply(self, exclusive state: S, member: M, exclusive reader: core.Reader<M>): nil
-        assert2(self.byMember[member], "foreign structure member"):read(state, reader)
+    function apply(self, exclusive state: S, member: M, exclusive reader: value.Reader<M>): nil
+        assert(self.byMember[member], "foreign structure member"):read(state, reader)
     end
 end
 
-local record Reject<S is own.Closeable> is core.UnknownConsumer<S>
-    function apply<F is core.WireField>(
+local record Reject<S is own.Closeable> is value.UnknownConsumer<S>
+    function apply<F is value.WireField>(
         self,
         exclusive state: S,
         identity: F,
-        exclusive reader: core.UnknownReader
+        exclusive reader: value.UnknownReader
     ): nil
         error("unknown member: " .. identity:diagnosticlabel(), 2)
     end
 end
 
-local record Adapter<T, S is own.Closeable, M is core.Member> is core.Adapter<T, M>, Operations<T, M>
+local record Adapter<T, S is own.Closeable, M is value.Member> is value.Adapter<T, M>, Operations<T, M>
     @readonly description: Description<M>
     @readonly deferredConstruction: boolean
     @readonly fields: const{Field<T, S, M>}
     @readonly construction: Construction<T, S>
     @readonly emit: Emit<T, S, M>
     @readonly consume: Read<T, S, M>
-    @readonly unknown: core.UnknownConsumer<S>
-    function describe(self, direction: core.Direction): core.Description<M>
+    @readonly unknown: value.UnknownConsumer<S>
+    function describe(self, direction: value.Direction): value.Description<M>
         return self.description
     end
 
-    function write(self, borrows source: T, exclusive writer: core.Writer<M>): nil
+    function write(self, borrows source: T, exclusive writer: value.Writer<M>): nil
         writer:writestruct(self.description.member, source, self.emit)
     end
 
-    function read(self, exclusive reader: core.Reader<M>): T
+    function read(self, exclusive reader: value.Reader<M>): T
         local state = self.construction:begin()
         reader:readstruct(self.description.member, state, self.consume, self.unknown)
         return self.construction:finish(state)
@@ -311,19 +310,19 @@ end
 ---     field order
 --- @return the adapter
 --- @raises string when two fields share a member
-export function structure<T, S is own.Closeable, M is core.Member>(
+export function structure<T, S is own.Closeable, M is value.Member>(
     member: M,
     fields: const{Field<T, S, M>},
     construction: Construction<T, S>,
-    unknown: core.UnknownConsumer<S>?,
-    additional: core.Members<M, T>?,
+    unknown: value.UnknownConsumer<S>?,
+    additional: value.Members<M, T>?,
     deferredconstruction: boolean?
-): core.Adapter<T, M>
+): value.Adapter<T, M>
     local ordered: {Field<T, S, M>} = {}
     local byMember: {[M]: Field<T, S, M>} = {}
-    local children: {core.Child<M>} = {}
+    local children: {value.Child<M>} = {}
     for index, item in ipairs(fields) do
-        assert2(byMember[item.member] == nil, "duplicate structure member")
+        assert(byMember[item.member] == nil, "duplicate structure member")
         ordered[index] = item
         byMember[item.member] = item
         children[index] = item
@@ -346,7 +345,10 @@ end
 --- @param adapter any adapter
 --- @param consumer what to apply to the structure's fields
 --- @return the consumer's result, or nil when the adapter is not a structure
-export function inspect<T, M is core.Member, R>(selected: core.Adapter<T, M>, consumer: StructureConsumer<T, M, R>): R?
+export function inspect<T, M is value.Member, R>(
+    selected: value.Adapter<T, M>,
+    consumer: StructureConsumer<T, M, R>
+): R?
     if not (selected is Adapter<any, any, any>) then
         return nil
     end
@@ -355,10 +357,10 @@ end
 
 -- Opting in promises that field setters can run after syntax validation, in
 -- declaration order. The default retains the visitor's immediate callbacks.
-export function canDefer<T, M is core.Member>(selected: core.Adapter<T, M>): boolean
+export function canDefer<T, M is value.Member>(selected: value.Adapter<T, M>): boolean
     return selected is Adapter<any, any, any> and (selected as Adapter<T, own.Closeable, M>).deferredConstruction
 end
 
-export function rejectsUnknown<S is own.Closeable>(consumer: core.UnknownConsumer<S>): boolean
+export function rejectsUnknown<S is own.Closeable>(consumer: value.UnknownConsumer<S>): boolean
     return consumer is Reject<any>
 end

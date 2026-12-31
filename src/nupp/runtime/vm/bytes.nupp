@@ -4,8 +4,7 @@ traps on an index outside the span and unchecked access that trusts its caller.
 A span is a struct value the caller builds, `bytes.Span(base, count)`, so it
 lives in the caller's frame and is passed as the memory it is.
 ]]
-
-const native = require("nupp.runtime.vm.intrinsics")
+import nupp.runtime.vm.intrinsics
 
 --- One byte of the span, as the struct field it is loaded and stored through.
 export struct Byte
@@ -18,7 +17,7 @@ export struct Span
 end
 
 local function slot(s: Span, index: uint64): Byte*
-    return native.offset(s.base as voidptr, native.index(index)) as Byte*
+    return intrinsics.offset(s.base as voidptr, intrinsics.index(index)) as Byte*
 end
 
 --- The byte at `index`, which must be inside the span: an index outside it

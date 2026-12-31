@@ -1,5 +1,5 @@
-local bytes = require("bytes")
-local http = require("io.http")
+import bytes
+import io.http
 
 local gzip = bytes.compress("gzip")
 print(gzip:decompress(gzip:compress("hello")))

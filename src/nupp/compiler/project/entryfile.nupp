@@ -16,8 +16,7 @@ The index holds a slot for each compiler stamp that wrote the file, newest first
 An entry has a seal of its own, checked when it is read, so a damaged one is a miss
 and the rest still answer. A file that does not read as this is empty.
 ]]
-
-const mappedfile = require("nupp.compiler.project.mappedfile")
+import nupp.compiler.project.mappedfile
 
 const MAGIC = "NUPPIDX1"
 const SEAL = 32

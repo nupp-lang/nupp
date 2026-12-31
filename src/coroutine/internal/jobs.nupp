@@ -29,8 +29,7 @@ specs/todo/runtime/parallel-game-storage.md), and publishes the module as
 `coroutine.jobs`. Until then a job runs on the calling thread when it starts, which
 is one order the contract allows.
 ]]
-
-local span = require("bytes.span")
+import bytes.span
 
 --- How a job ended. A batch's `cancel` cancels the jobs that have not started;
 --- a cancelled job wrote nothing if it never started, and may have written part

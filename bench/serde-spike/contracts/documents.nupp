@@ -1,50 +1,47 @@
-local __serdeJson = require("serde.json")
-const util = require("types")
+import serde.json
+import types
+import serde
+import serde.document
+import example.richmodel
 
-local core = require("serde")
-local documents = require("serde.document")
-local readers = require("serde.document")
-local contexts = require("serde.codec")
-local json = require("serde.json")
-local model = require("example.richmodel")
-local richJson = json.codec(model.policy(true))
+local richJson = json.codec(richmodel.policy(true))
 
-local record Custom is core.Atom
+local record Custom is serde.Atom
     @readonly family: table
     @readonly payload: string
-    function snapshot(borrows self): core.Atom
+    function snapshot(borrows self): serde.Atom
         return Custom(family = self.family, payload = self.payload)
     end
 end
 local family: table = {}
 local atom = Custom(family = family, payload = "custom")
 local codec, profile = {}, {}
-local key = util.Key<string>()
-local builder = contexts.contextbuilder(codec, profile)
+local key = types.Key<string>()
+local builder = serde.codec.contextbuilder(codec, profile)
 builder:set(key, "retained")
 local context = builder:freeze()
-local original = documents.withcontext(
-    documents.tuple({
-        documents.null(),
-        documents.integer(core.Integer(decimal = "18446744073709551615", width = 64, signed = false)),
-        documents.decimal(core.Decimal(coefficient = "-0", exponent = -2)),
-        documents.float(core.Float(value = 1.5, width = 32)),
-        documents.biginteger("123456789012345678901234567890"),
-        documents.bytes("\0\255blob"),
-        documents.timestamp(core.Timestamp(seconds = "-1", nanos = 500000000)),
-        documents.union("ok", documents.bool(true)),
-        documents.map({
-            documents.MapEntry(
-                key = documents.integer(core.Integer(decimal = "7", width = 32, signed = true)),
-                value = documents.null()
+local original = document.withcontext(
+    document.tuple({
+        document.null(),
+        document.integer(serde.Integer(decimal = "18446744073709551615", width = 64, signed = false)),
+        document.decimal(serde.Decimal(coefficient = "-0", exponent = -2)),
+        document.float(serde.Float(value = 1.5, width = 32)),
+        document.biginteger("123456789012345678901234567890"),
+        document.bytes("\0\255blob"),
+        document.timestamp(serde.Timestamp(seconds = "-1", nanos = 500000000)),
+        document.union("ok", document.bool(true)),
+        document.map({
+            document.MapEntry(
+                key = document.integer(serde.Integer(decimal = "7", width = 32, signed = true)),
+                value = document.null()
             )
         }),
-        documents.atom(atom),
-        documents.null(),
+        document.atom(atom),
+        document.null(),
     }),
     context
 )
-local snapshot = readers.snapshot(original)
+local snapshot = document.snapshot(original)
 assert(snapshot ~= original and snapshot.kind == "tuple" and snapshot:size() == 11)
 assert(snapshot:at(1).kind == "null" and snapshot:at(11).kind == "null")
 assert(snapshot:at(2):integer().decimal == "18446744073709551615")
@@ -58,33 +55,33 @@ assert(snapshot:at(9):entry(1).key:integer().decimal == "7")
 assert(snapshot:at(9):entry(1).value.kind == "null")
 assert(snapshot:at(10):atom().family == atom.family)
 assert(assert(snapshot:at(9):entry(1).value:context()):get(key) == "retained")
-local jsonValue = documents.tuple({snapshot:at(2), snapshot:at(3), snapshot:at(6), snapshot:at(9), documents.null()})
-local bytes = richJson:encode(documents.adapter():contents(), jsonValue)
+local jsonValue = document.tuple({snapshot:at(2), snapshot:at(3), snapshot:at(6), snapshot:at(9), document.null()})
+local bytes = richJson:encode(document.adapter():contents(), jsonValue)
 assert(bytes == "[18446744073709551615,-0e-2,\"AP9ibG9i\",{\"7\":null},null]")
 assert(
     not pcall(function(): string
-        return richJson:encode(documents.adapter():contents(), snapshot)
+        return richJson:encode(document.adapter():contents(), snapshot)
     end)
 )
 print("rich documents snapshot exact values, typed keys, nulls, atoms, and context without wire serialization")
 
-local boundary = documents.boundary(documents.boundary(documents.string("nested")))
-local copied = readers.snapshot(boundary)
+local boundary = document.boundary(document.boundary(document.string("nested")))
+local copied = document.snapshot(boundary)
 assert(copied.kind == "document" and copied:document().kind == "document")
 assert(copied:document():document():string() == "nested")
-assert(richJson:encode(documents.adapter():contents(), copied) == "\"nested\"")
+assert(richJson:encode(document.adapter():contents(), copied) == "\"nested\"")
 
-local record Mutable is core.Atom
+local record Mutable is serde.Atom
     @readonly family: table
     payload: string
-    function snapshot(borrows self): core.Atom
+    function snapshot(borrows self): serde.Atom
         return Mutable(family = self.family, payload = self.payload)
     end
 end
 local mutable = Mutable(family = family, payload = "original")
-local retained = documents.atom(mutable)
+local retained = document.atom(mutable)
 mutable.payload = "changed"
 local exported = retained:atom() as Mutable
 assert(exported.payload == "original")
 exported.payload = "changed again"
-assert((readers.snapshot(retained):atom() as Mutable).payload == "original")
+assert((document.snapshot(retained):atom() as Mutable).payload == "original")

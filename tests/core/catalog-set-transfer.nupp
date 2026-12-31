@@ -1,5 +1,5 @@
-local snapshot = require("nupp.snapshot")
-local channels = require("nupp.runtime.provider.corechannels")
+import nupp.snapshot
+import nupp.runtime.provider.corechannels
 
 local original = table.createset("second", "first")
 local shared = {first = original, second = original, ordinary = {first = true}}
@@ -19,8 +19,8 @@ local fullWithMeta = snapshot.load(snapshot.save(setmetatable({}, meta as any)))
 local restoredMeta: any = getmetatable(fullWithMeta)
 assert(#restoredMeta == 1 and restoredMeta.enabled)
 
-local wire = channels.prepare(shared.first)
-local copied: any = channels.received(wire.bytes)
+local wire = corechannels.prepare(shared.first)
+local copied: any = corechannels.received(wire.bytes)
 assert(not rawequal(copied, original) and copied.first and copied.second and #copied == 2)
 copied.second = nil
 assert(#copied == 1 and original.second == true)

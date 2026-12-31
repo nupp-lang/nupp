@@ -1,5 +1,10 @@
-local cliModule = require("io.cli")
-local usageError = require("nupp.tools.cli.error").forCommand("duplicates")
+import nupp.tools.duplicates
+import nupp.compiler.fs
+import io.cli
+import nupp.compiler.project.env
+import nupp.tools.cli.error
+
+local usageError = error.forCommand("duplicates")
 
 local cliReport = require("nupp.tools.cli.report")
 
@@ -73,7 +78,6 @@ local REPORT_SCHEMA = {
 }
 
 local function run(values: any): integer
-    local duplicates = require("nupp.tools.duplicates")
     local options, problem = duplicates.options(values)
     if not options then
         if values.format == "json" then
@@ -84,11 +88,9 @@ local function run(values: any): integer
         end
         return usageError(problem)
     end
-    local fs = require("nupp.compiler.fs")
-    local envMod = require("nupp.compiler.project.env")
     local sources, paths = {}, values.files
     if #paths == 0 then
-        paths = envMod.listSourceFiles(envMod.new("."))
+        paths = env.listSourceFiles(env.new("."))
     end
     for _, path in ipairs(paths) do
         local source, err
@@ -167,7 +169,7 @@ end
 ---     nupp duplicates --json --min-tokens=60 --min-lines=6
 ---     nupp duplicates --mode=exact src/first.nupp src/second.nupp
 @cli("duplicates")
-@derive(cliModule.command)
+@derive(cli.command)
 local record Duplicates
     --- Matching policy for local bindings.
     mode: "exact" | "renamed" = "renamed"

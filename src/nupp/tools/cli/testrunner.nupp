@@ -1,9 +1,9 @@
 --[[Runs the test runner the compiler carries.]]
-
-local metatable = require("nupp.internal.metatable")
-const session = require("nupp.tools.debug.session")
-const runner = require("nupp.tools.test.runner")
-const shell = require("nupp.tools.test.shell")
+import nupp.internal.metatable
+import nupp.tools.debug.session
+import nupp.tools.test.runner
+import nupp.tools.test.shell
+import assert
 
 -- Where a project's suites are, below the directory the command runs in.
 const TESTS = "tests"
@@ -52,7 +52,7 @@ export function run(args: {string}): integer
     rawset(_G, "__NUPP_TEST_RUNNER_COMMAND", workerCommand(program))
 
     -- A suite that requires the assertion module reaches this instance.
-    package.loaded["assert"] = require("assert")
+    package.loaded["assert"] = assert
 
     local status = runner.run(TESTS, args)
     -- The run is over whatever its cases left waiting or registered.

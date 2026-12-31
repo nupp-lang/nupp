@@ -1,5 +1,5 @@
-local graphsignatures = require("nupp.compiler.vm.graphsignatures")
-local opcodes = require("nupp.compiler.vm.opcodes")
+import nupp.compiler.vm.graphsignatures
+import nupp.compiler.vm.opcodes
 
 -- Program-size bounds: the one source the contracts, codec, verifier, budget,
 -- executable and the generated native policies read. Each stays finite and

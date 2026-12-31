@@ -2,7 +2,8 @@
 -- chains, and batch point and bounds transforms, written as game code writes
 -- them today and run against their current outputs. The geometry library is
 -- measured against these, so they stay as they are while the library changes.
-local test = require("assert")
+import assert
+
 local loader: any = require
 local M = {}
 
@@ -15,7 +16,7 @@ end
 -- Checks `files` in one project and raises with the first diagnostic.
 local function checks(controls: any, files: {string}): nil
     local ok, diagnostics = controls.check(files)
-    test(ok, tostring(diagnostics[1] and diagnostics[1].message))
+    assert(ok, tostring(diagnostics[1] and diagnostics[1].message))
 end
 
 -- base-passes: moved from `geometrycontrolstest.lua`, with this suite's helpers.

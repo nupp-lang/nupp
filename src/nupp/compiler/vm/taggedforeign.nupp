@@ -8,14 +8,15 @@
 -- the library ("" for the program's own symbols), a NUL and the symbol. A
 -- struct passed or answered by value is its full recursive member type
 -- description (taggedstructs) in place of a letter.
-const taggedvalues = require("nupp.compiler.vm.taggedvalues")
-const taggedstructs = require("nupp.compiler.vm.taggedstructs")
-const nativeos = require("nupp.compiler.vm.nativeos")
-const libraries = require("nupp.compiler.project.libraries")
-const layouts = require("nupp.compiler.targetlayout")
-const data = require("nupp.compiler.vm.derivedmembers")
-const calls = require("nupp.compiler.vm.graphcalls")
-const corelibrary = require("nupp.compiler.vm.corelibrary")
+import nupp.compiler.vm.taggedvalues
+import nupp.compiler.vm.taggedstructs
+import nupp.compiler.vm.nativeos
+import nupp.compiler.project.libraries
+import nupp.compiler.vm.corelibrary
+import nupp.compiler.targetlayout
+import nupp.compiler.vm.derivedmembers
+import nupp.compiler.vm.graphcalls
+
 export const FACTORY = "nupp.runtime.provider.coreforeignvalue"
 const need = taggedvalues.need
 const refuseUnless = taggedvalues.refuseUnless
@@ -57,7 +58,7 @@ local function libraryFile(library: string): string
     if library:sub(1, 1) == "@" or library:find("[./\\\\]") then
         return library
     end
-    local target = layouts.hostKey()
+    local target = targetlayout.hostKey()
     if target == nil or not target:find("windows", 1, true) then
         library = library:gsub("^lib", "")
     end
@@ -165,8 +166,8 @@ local function outputSlot(output: any): any
     end
     local declared = taggedstructs.origin(value)
     if declared ~= nil then
-        local target = refuseUnless(layouts.hostKey(), "the core host's C layout is unavailable")
-        local measured, reason = layouts.of(declared, target)
+        local target = refuseUnless(targetlayout.hostKey(), "the core host's C layout is unavailable")
+        local measured, reason = targetlayout.of(declared, target)
         local extent = refuseUnless(measured, "a C output struct has no layout: " .. tostring(reason))
 
         return {index = output.cIndex, kind = 1, count = extent.size, key = taggedstructs.declarationkey(declared)}
@@ -248,14 +249,14 @@ local function runtimeSpec(signature: any, library: string?, symbol: string, cou
 end
 
 local function factory(ctx: any, node: any, member: string, spec: any): integer
-    local payload = ctx.hold(data.plainData(ctx, node, spec))
-    local name = data.plainData(ctx, node, FACTORY)
+    local payload = ctx.hold(derivedmembers.plainData(ctx, node, spec))
+    local name = derivedmembers.plainData(ctx, node, FACTORY)
     local module = ctx.emit(node, "LibCall", {corelibrary.id("MODULE_REQUIRE"), name}, "tagged")
-    local key = data.plainData(ctx, node, member)
+    local key = derivedmembers.plainData(ctx, node, member)
     local callee = ctx.emit(node, "GetIdx", {module, key}, "tagged")
     local site = need(taggedvalues.catalog(ctx).foreignFactories[node], "foreign factory call is missing")
     local call = site.node
-    local answer = ctx.invoke(node, callee, {ctx.readHeld(payload)}, calls.dynamicInvokeContract(call, 1), true)
+    local answer = ctx.invoke(node, callee, {ctx.readHeld(payload)}, graphcalls.dynamicInvokeContract(call, 1), true)
     ctx.release(payload)
 
     return taggedvalues.landed(ctx, node, answer)
@@ -292,7 +293,7 @@ export function declare(ctx: any, stat: any): integer
         )
     )
     for _, registration in ipairs(stat.name.cleanupRegistrations or {}) do
-        local key = data.plainData(ctx, stat, registration.cleanup.key)
+        local key = derivedmembers.plainData(ctx, stat, registration.cleanup.key)
         ctx.emit(stat, "LibCall", {corelibrary.id("CLEANUP_SET"), key, ctx.readHeld(value)}, "tagged")
     end
     local made = ctx.readHeld(value)

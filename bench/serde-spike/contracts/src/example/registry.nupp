@@ -1,13 +1,10 @@
-const assert2 = require("assert")
-
-local __serdeJson = require("serde.json")
-
-local core = require("serde")
-local documents = require("serde.document")
-local bridge = require("serde.document")
+import assert
+import serde.json
+import serde
+import serde.document
 
 export interface Consumer<R>
-    apply: function<T is own.Copyable>(self, identity: string, binding: core.Binding<T>, borrows value: T): R
+    apply: function<T is own.Copyable>(self, identity: string, binding: serde.Binding<T>, borrows value: T): R
 end
 export interface Value
     identity: function(self): string
@@ -15,7 +12,7 @@ export interface Value
 end
 local record Selected<T is own.Copyable> is Value
     @readonly id: string
-    @readonly binding: core.Binding<T>
+    @readonly binding: serde.Binding<T>
     @readonly value: T
     function identity(self): string
         return self.id
@@ -26,13 +23,13 @@ local record Selected<T is own.Copyable> is Value
     end
 end
 local interface Entry
-    read: function(self, value: documents.Document): Value
+    read: function(self, value: document.Document): Value
 end
 local record Bound<T is own.Copyable> is Entry
     @readonly id: string
-    @readonly binding: core.Binding<T>
-    function read(self, value: documents.Document): Value
-        return Selected<T>(id = self.id, binding = self.binding, value = bridge.into(self.binding, value))
+    @readonly binding: serde.Binding<T>
+    function read(self, value: document.Document): Value
+        return Selected<T>(id = self.id, binding = self.binding, value = document.into(self.binding, value))
     end
 end
 
@@ -40,8 +37,8 @@ end
 -- request to load executable code, and resolution does not use global state.
 export record Registry
     @private @readonly entries: {[string]: Entry} = {}
-    function register<T is own.Copyable>(self, identity: string, binding: core.Binding<T>): nil
-        assert2(identity ~= "" and self.entries[identity] == nil, "duplicate or empty type identity")
+    function register<T is own.Copyable>(self, identity: string, binding: serde.Binding<T>): nil
+        assert(identity ~= "" and self.entries[identity] == nil, "duplicate or empty type identity")
         self.entries[identity] = Bound<T>(id = identity, binding = binding)
     end
 
@@ -49,22 +46,22 @@ export record Registry
         return self.entries[identity] ~= nil
     end
 
-    function reconstruct(self, identity: string, value: documents.Document): Value
-        return assert2(self.entries[identity], "unknown type discriminator: " .. identity):read(value)
+    function reconstruct(self, identity: string, value: document.Document): Value
+        return assert(self.entries[identity], "unknown type discriminator: " .. identity):read(value)
     end
 end
 
-local record Project is Consumer<documents.Document>
+local record Project is Consumer<document.Document>
     function apply<T is own.Copyable>(
         self,
         identity: string,
-        binding: core.Binding<T>,
+        binding: serde.Binding<T>,
         borrows value: T
-    ): documents.Document
-        return bridge.from(binding, value)
+    ): document.Document
+        return document.from(binding, value)
     end
 end
-export function project(value: Value): documents.Document
+export function project(value: Value): document.Document
     return value:accept(Project())
 end
 

@@ -1,16 +1,12 @@
-const assert2 = require("assert")
-
-local __serdeJson = require("serde.json")
-local core = require("serde")
-local smithy = require("example.smithy")
-local scalar = require("serde.adapters")
-local structures = require("serde.adapters")
-local indexed = require("serde.adapters")
-local documents = require("serde.document")
-local bridge = require("serde.document")
-local json = require("serde.json")
-local protocol = require("example.smithyprotocol")
-local routing = require("example.routing")
+import example.smithy
+import serde.json
+import example.routing
+import assert
+import serde
+import serde.adapters
+import example.smithyprotocol
+import example
+import example.openapi
 
 local model = smithy.parse(
     [[{"smithy":"2.0","shapes":{
@@ -24,24 +20,24 @@ local model = smithy.parse(
 )
 local shape = model:shape("example#Request")
 local root = smithy.root(shape)
-local name, token = assert2(shape:member("name")), assert2(shape:member("token"))
-local created, payload = assert2(shape:member("created")), assert2(shape:member("payload"))
+local name, token = assert(shape:member("name")), assert(shape:member("token"))
+local created, payload = assert(shape:member("created")), assert(shape:member("payload"))
 local record Request
     name: string
     token: string
-    created: core.Timestamp
-    payload: documents.Document
+    created: serde.Timestamp
+    payload: serde.document.Document
 end
 local record Builder is own.Closeable
     name: string?
     token: string?
-    created: core.Timestamp?
-    payload: documents.Document?
+    created: serde.Timestamp?
+    payload: serde.document.Document?
     function close(takes self): nil
         self.name, self.token, self.created, self.payload = nil, nil, nil, nil
     end
 end
-local record Construction is structures.Construction<Request, Builder>
+local record Construction is adapters.Construction<Request, Builder>
     function begin(self): Builder
         return Builder()
     end
@@ -49,20 +45,20 @@ local record Construction is structures.Construction<Request, Builder>
     function finish(self, takes state: Builder): Request
         local owned: Builder = state
         local value = Request(
-            name = assert2(owned.name),
-            token = assert2(owned.token),
-            created = assert2(owned.created),
-            payload = assert2(owned.payload)
+            name = assert(owned.name),
+            token = assert(owned.token),
+            created = assert(owned.created),
+            payload = assert(owned.payload)
         )
         owned:close()
 
         return value
     end
 end
-local textName, textToken = scalar.text(name), scalar.text(token)
-local time, document = scalar.timestamp(created), smithy.memberAdapter(payload)
-local fields: {structures.Field<Request, Builder, smithy.Member>} = {
-    structures.field<Request, Builder, string, smithy.Member>(
+local textName, textToken = adapters.text(name), adapters.text(token)
+local time, document = adapters.timestamp(created), smithy.memberAdapter(payload)
+local fields: {adapters.Field<Request, Builder, smithy.Member>} = {
+    adapters.field<Request, Builder, string, smithy.Member>(
         name,
         function(borrows value: Request): string borrows (value)
             return value.name
@@ -74,7 +70,7 @@ local fields: {structures.Field<Request, Builder, smithy.Member>} = {
         false,
         false
     ),
-    structures.field<Request, Builder, string, smithy.Member>(
+    adapters.field<Request, Builder, string, smithy.Member>(
         token,
         function(borrows value: Request): string borrows (value)
             return value.token
@@ -86,24 +82,24 @@ local fields: {structures.Field<Request, Builder, smithy.Member>} = {
         false,
         false
     ),
-    structures.field<Request, Builder, core.Timestamp, smithy.Member>(
+    adapters.field<Request, Builder, serde.Timestamp, smithy.Member>(
         created,
-        function(borrows value: Request): core.Timestamp borrows (value)
+        function(borrows value: Request): serde.Timestamp borrows (value)
             return value.created
         end,
-        function(exclusive state: Builder, value: core.Timestamp): nil
+        function(exclusive state: Builder, value: serde.Timestamp): nil
             state.created = value
         end,
         time,
         false,
         false
     ),
-    structures.field<Request, Builder, documents.Document, smithy.Member>(
+    adapters.field<Request, Builder, serde.document.Document, smithy.Member>(
         payload,
-        function(borrows value: Request): documents.Document borrows (value)
+        function(borrows value: Request): serde.document.Document borrows (value)
             return value.payload
         end,
-        function(exclusive state: Builder, value: documents.Document): nil
+        function(exclusive state: Builder, value: serde.document.Document): nil
             state.payload = value
         end,
         document,
@@ -111,8 +107,8 @@ local fields: {structures.Field<Request, Builder, smithy.Member>} = {
         false
     )
 }
-local typed = core.Bound<Request, smithy.Member>(adapter = structures.structure(root, fields, Construction(), nil, nil))
-local layout = indexed.layout(root)
+local typed = serde.Bound<Request, smithy.Member>(adapter = adapters.structure(root, fields, Construction(), nil, nil))
+local layout = adapters.layout(root)
 local nameSlot = layout:add(name, textName, false)
 local tokenSlot = layout:add(token, textToken, false)
 local timeSlot = layout:add(created, time, false)
@@ -125,68 +121,66 @@ local source = "{\"Name\":\"Ada & Bob\",\"token\":\"secret\",\"created\":\"1970-
 local value = dates:decode(typed, source)
 local slots = dates:decode(dynamic, source)
 local doc = dates:decode(documentBinding, source)
-assert2(value.name == slots:get(nameSlot) and slots:get(tokenSlot) == "secret")
-assert2(assert2(slots:get(timeSlot)).seconds == "2")
-assert2(assert2(slots:get(payloadSlot)):document():at(1).kind == "null")
-assert2(epochs:encode(typed, value) == epochs:encode(dynamic, slots))
-assert2(epochs:encode(typed, value) == epochs:encode(documentBinding, doc))
-local restored = bridge.into(typed, doc)
-assert2(restored.created.seconds == value.created.seconds)
-local restoredSlots = bridge.into(dynamic, bridge.from(typed, value))
-assert2(restoredSlots:get(nameSlot) == value.name)
-local parameters = routing.codec(protocol.parameters(shape))
-local body = json.codec(protocol.body(smithy.policy(true, false)))
-assert2(routing.query(parameters:encode(typed, value)) == "name=Ada%20%26%20Bob")
-assert2(routing.query(parameters:encode(dynamic, slots)) == "name=Ada%20%26%20Bob")
-assert2(routing.query(parameters:encode(documentBinding, doc)) == "name=Ada%20%26%20Bob")
+assert(value.name == slots:get(nameSlot) and slots:get(tokenSlot) == "secret")
+assert(assert(slots:get(timeSlot)).seconds == "2")
+assert(assert(slots:get(payloadSlot)):document():at(1).kind == "null")
+assert(epochs:encode(typed, value) == epochs:encode(dynamic, slots))
+assert(epochs:encode(typed, value) == epochs:encode(documentBinding, doc))
+local restored = serde.document.into(typed, doc)
+assert(restored.created.seconds == value.created.seconds)
+local restoredSlots = serde.document.into(dynamic, serde.document.from(typed, value))
+assert(restoredSlots:get(nameSlot) == value.name)
+local parameters = routing.codec(smithyprotocol.parameters(shape))
+local body = json.codec(smithyprotocol.body(smithy.policy(true, false)))
+assert(routing.query(parameters:encode(typed, value)) == "name=Ada%20%26%20Bob")
+assert(routing.query(parameters:encode(dynamic, slots)) == "name=Ada%20%26%20Bob")
+assert(routing.query(parameters:encode(documentBinding, doc)) == "name=Ada%20%26%20Bob")
 local bodyBytes = body:encode(typed, value)
-assert2(bodyBytes == "{\"created\":2,\"payload\":[null,true]}")
-assert2(body:encode(dynamic, slots) == bodyBytes and body:encode(documentBinding, doc) == bodyBytes)
-assert2(
+assert(bodyBytes == "{\"created\":2,\"payload\":[null,true]}")
+assert(body:encode(dynamic, slots) == bodyBytes and body:encode(documentBinding, doc) == bodyBytes)
+assert(
     not pcall(function(): nil
         layout:add(name, textName, false)
     end),
     "sealed layouts cannot change"
 )
-local foreign = indexed.layout(root):value()
-assert2(
+local foreign = adapters.layout(root):value()
+assert(
     not pcall(function(): nil
         foreign:get(nameSlot)
     end)
 )
 slots:remove(nameSlot)
-assert2(not slots:has(nameSlot) and slots:get(nameSlot) == nil)
+assert(not slots:has(nameSlot) and slots:get(nameSlot) == nil)
 
-local registries = require("example.registry")
-local registry = registries.registry()
+local registry = example.registry.registry()
 registry:register("example#Request", typed)
-local alternate = registries.registry()
+local alternate = example.registry.registry()
 alternate:register("urn:example:Request", typed)
 local selected = registry:reconstruct("example#Request", doc)
-assert2(selected:identity() == "example#Request")
-local projected = registries.project(selected)
-assert2(assert2(projected:get("created")):timestamp().seconds == "2")
+assert(selected:identity() == "example#Request")
+local projected = example.registry.project(selected)
+assert(assert(projected:get("created")):timestamp().seconds == "2")
 local destination = alternate:reconstruct("urn:example:Request", projected)
-assert2(destination:identity() == "urn:example:Request")
-assert2(not pcall(registry.reconstruct, registry, "example#Future", doc))
-assert2(
+assert(destination:identity() == "urn:example:Request")
+assert(not pcall(registry.reconstruct, registry, "example#Future", doc))
+assert(
     not pcall(function(): nil
         registry:register("example#Request", dynamic)
     end)
 )
-assert2(not alternate:contains("example#Request"))
+assert(not alternate:contains("example#Request"))
 
-local api = require("example.openapi")
-local apiModel = api.model()
-local apiBinding = api.binding(apiModel)
-local apiJson = json.codec(api.policy("request"))
+local apiModel = openapi.model()
+local apiBinding = openapi.binding(apiModel)
+local apiJson = json.codec(openapi.policy("request"))
 for iteration = 1, 2 do
     local ordinary = apiJson:decode(
         apiBinding,
         "{\"name\":\"other\",\"secret\":\"hidden\",\"payload\":7,\"extra\":true}"
     )
-    assert2(ordinary.name == "other" and ordinary.additional.extra ~= nil)
-    assert2(dates:encode(typed, value) == source)
-    assert2(apiJson:encode(apiBinding, ordinary):find("\"extra\":true", 1, true))
-    assert2(epochs:decode(dynamic, epochs:encode(typed, value)):get(nameSlot) == value.name)
+    assert(ordinary.name == "other" and ordinary.additional.extra ~= nil)
+    assert(dates:encode(typed, value) == source)
+    assert(apiJson:encode(apiBinding, ordinary):find("\"extra\":true", 1, true))
+    assert(epochs:decode(dynamic, epochs:encode(typed, value)):get(nameSlot) == value.name)
 end

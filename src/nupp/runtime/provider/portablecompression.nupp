@@ -3,17 +3,17 @@
 -- Portable decoding for the repository's compression provider contract.
 -- A catalog takes its encoders separately so the decoder depends on no target
 -- library and the existing encoder can drive the same facade for comparison.
-
-const contract = require("nupp.compression.contracts")
-const inflate = require("nupp.compression.deflate.inflate")
-const wrapper = require("nupp.compression.deflate.wrapper")
-local {fromstring, type Span, type ByteWriteSpan} = require("bytes.span")
+import nupp.compression.deflate.inflate
+import nupp.compression.deflate.wrapper
+import nupp.compression.contracts
+import bytes.span
+import bytes.span.{ByteWriteSpan, Span}
 
 const CORRUPT = "compression decode failed: invalid or corrupt compressed data"
 const TRAILING = "compression decode failed: compressed stream has trailing bytes that are not a complete member"
 const EMPTY = ""
 
-local record Decoder is contract.Decoder
+local record Decoder is contracts.Decoder
     @private format: string
     @private concatenated: boolean
     @private frame: wrapper.Frame
@@ -42,7 +42,7 @@ local record Decoder is contract.Decoder
         if failure ~= nil then
             return nil, nil, nil, failure
         elseif self.ended then
-            return 0, 0, contract.finished
+            return 0, 0, contracts.finished
         end
         local at: integer = 1
         local out: integer = 1
@@ -77,7 +77,7 @@ local record Decoder is contract.Decoder
                     frame:output(output[index] as integer)
                 end
                 at, out = nextInput, nextOutput
-                self.bodyDone = status == contract.finished
+                self.bodyDone = status == contracts.finished
                 if not self.bodyDone then
                     break
                 end
@@ -95,12 +95,12 @@ local record Decoder is contract.Decoder
             self.completedMember = true
             if not self.concatenated then
                 self.ended = true
-                return at - 1, out - 1, contract.finished
+                return at - 1, out - 1, contracts.finished
             end
             self.memberEnded = true
         end
 
-        return at - 1, out - 1, out > #output and contract.needoutput or contract.needinput
+        return at - 1, out - 1, out > #output and contracts.needoutput or contracts.needinput
     end
 
     function finishinput(exclusive self, exclusive output: ByteWriteSpan): (integer?, integer?, string?)
@@ -108,8 +108,8 @@ local record Decoder is contract.Decoder
             self.ended = true
         end
         const empty = EMPTY
-        local _, written, status, why = self:read(fromstring(empty), output)
-        if status == contract.needinput and self.completedMember and written == 0 then
+        local _, written, status, why = self:read(span.fromstring(empty), output)
+        if status == contracts.needinput and self.completedMember and written == 0 then
             self.failure = TRAILING
             return nil, nil, TRAILING
         end
@@ -119,8 +119,8 @@ local record Decoder is contract.Decoder
 end
 
 --- Creates portable decoder state for a known compression format.
-export function decoder(name: string, options: contract.FormatOptions?): contract.Decoder
-    if contract.formatids[name] == nil then
+export function decoder(name: string, options: contracts.FormatOptions?): contracts.Decoder
+    if contracts.formatids[name] == nil then
         error("unknown compression format " .. name, 2)
     end
     local concatenated = name == "gzip" and (options == nil or options.concatenatedmembers ~= false)
@@ -128,24 +128,24 @@ export function decoder(name: string, options: contract.FormatOptions?): contrac
     return Decoder(format = name, concatenated = concatenated, frame = wrapper.create(name), stream = inflate.create())
 end
 
-local record Format is contract.Format
+local record Format is contracts.Format
     @readonly name: string
-    @private encoding: contract.Format
+    @private encoding: contracts.Format
 
-    function createencoder(self, options: contract.FormatOptions?): contract.Encoder
+    function createencoder(self, options: contracts.FormatOptions?): contracts.Encoder
         return self.encoding:createencoder(options)
     end
 
-    function createdecoder(self, options: contract.FormatOptions?): contract.Decoder
+    function createdecoder(self, options: contracts.FormatOptions?): contracts.Decoder
         return decoder(self.name, options)
     end
 end
 
 --- Pairs the portable decoder with the supplied catalog's encoders.
-export function withEncoders(encoding: contract.Provider): contract.Provider
-    local formats: {[string]: contract.Format} = {}
+export function withEncoders(encoding: contracts.Provider): contracts.Provider
+    local formats: {[string]: contracts.Format} = {}
     for name, format in pairs(encoding.formats) do
-        if contract.formatids[name] ~= nil then
+        if contracts.formatids[name] ~= nil then
             formats[name] = Format(name = name, encoding = format)
         end
     end

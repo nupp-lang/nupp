@@ -10,15 +10,14 @@ rest are validated and recorded for whatever reads them later.
 Nesting is allowed, so a statement may carry several, and the walk recurs
 through the chain to reach the declaration underneath.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local F = require("nupp.compiler.syntax.syntaxfields")
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
-local generics = require("nupp.compiler.types.generics")
-local indexedViews = require("nupp.compiler.types.indexedviews")
-local lints = require("nupp.compiler.lints")
-local state = require("nupp.compiler.check.state")
-local T = require("nupp.compiler.types")
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.types.generics
+import nupp.compiler.lints
+import nupp.compiler.check.state
+import nupp.compiler.syntax.syntaxfields
+import nupp.compiler.types.indexedviews
+import nupp.compiler.types
 
 --- A node of the tree being checked.
 local type Node = cst.Node
@@ -37,21 +36,21 @@ export function install(c: state.Checker): state.StatHandlers
 
     local handlers = {}
 
-    local function nominalValue(value: T.Type?): T.Nominal?
+    local function nominalValue(value: types.Type?): types.Nominal?
         if value ~= nil then
-            value = T.unwrapOwnership(value as T.Type)
+            value = types.unwrapOwnership(value as types.Type)
         end
         if value ~= nil and (value.tag == "typeobject" or value.tag == "metatable") then
             value = value.of
         end
         if value ~= nil and value.tag == "genericAlias" then
-            value = T.unwrapOwnership(value.body)
+            value = types.unwrapOwnership(value.body)
             if value.tag == "nominal" then
                 value = value.origin or value
             end
         end
 
-        return value ~= nil and value.tag == "nominal" and value as T.Nominal or nil
+        return value ~= nil and value.tag == "nominal" and value as types.Nominal or nil
     end
 
     -- The source checker sees the same typed object surface the linking overlay
@@ -79,25 +78,25 @@ export function install(c: state.Checker): state.StatHandlers
 
         local suffix = nameToken.text .. "@" .. tostring(nameToken.offset or 0)
         local identity = (c.filename or "?") .. "\0gpu\0" .. suffix
-        local spec = T.nominal("GpuSpec<" .. suffix .. ">", "record", identity .. "\0spec")
-        local kernel = T.nominal("GpuKernel<" .. suffix .. ">", "record", identity .. "\0kernel")
-        local binding = T.nominal("GpuBinding<" .. suffix .. ">", "record", identity .. "\0binding")
+        local spec = types.nominal("GpuSpec<" .. suffix .. ">", "record", identity .. "\0spec")
+        local kernel = types.nominal("GpuKernel<" .. suffix .. ">", "record", identity .. "\0kernel")
+        local binding = types.nominal("GpuBinding<" .. suffix .. ">", "record", identity .. "\0binding")
         -- The generated kernel and binding are closeable children, as the
         -- context's own are: a kernel borrows the context and a binding borrows
         -- the kernel, and each is released by its close.
-        local close = T.methodCleanup("close")
+        local close = types.methodCleanup("close")
         for _, child in ipairs({kernel, binding}) do
             child.inherentCleanup = close
-            child.byname.close = T.func({child}, {T.nil_}, false, {"takes"})
+            child.byname.close = types.func({child}, {types.nil_}, false, {"takes"})
         end
-        local bindParams: {T.Type} = {kernel}
+        local bindParams: {types.Type} = {kernel}
         local bindModes: {string} = {"borrows"}
         local bindNames: {string} = {"self"}
-        local uniformParams: {T.Type} = {binding}
+        local uniformParams: {types.Type} = {binding}
         local uniformModes: {string} = {"borrows"}
         local uniformNames: {string} = {"self"}
         for position, paramType in ipairs(functionType.params) do
-            local element = indexedViews.spanElement(paramType)
+            local element = indexedviews.spanElement(paramType)
             if element ~= nil then
                 local map: {[any]: any} = {[buffer.typeParams[1]] = element}
                 bindParams[#bindParams + 1] = generics.instantiate(buffer, map)
@@ -109,10 +108,10 @@ export function install(c: state.Checker): state.StatHandlers
                 uniformNames[#uniformNames + 1] = functionType.paramNames[position] or ""
             end
         end
-        spec.byname.compile = T.func(
+        spec.byname.compile = types.func(
             {spec, context},
             {
-                T.affine(kernel, {
+                types.affine(kernel, {
                     close
                 })
             },
@@ -135,10 +134,10 @@ export function install(c: state.Checker): state.StatHandlers
             nil,
             {"self", "context"}
         )
-        kernel.byname.bind = T.func(
+        kernel.byname.bind = types.func(
             bindParams,
             {
-                T.affine(binding, {
+                types.affine(binding, {
                     close
                 })
             },
@@ -161,7 +160,7 @@ export function install(c: state.Checker): state.StatHandlers
             nil,
             bindNames
         )
-        binding.byname.dispatch = T.func(
+        binding.byname.dispatch = types.func(
             uniformParams,
             {},
             false,
@@ -232,7 +231,7 @@ export function install(c: state.Checker): state.StatHandlers
             external = false,
         }
         local seen = {}
-        for _, arg in ipairs(F.PragmaStmt.annotationArgs(view, application) or {}) do
+        for _, arg in ipairs(syntaxfields.PragmaStmt.annotationArgs(view, application) or {}) do
             local nameToken = field(view, arg, "name")
             local name = nameToken and nameToken.text or nil
             -- The analysis records suspension under its older internal name.
@@ -242,11 +241,13 @@ export function install(c: state.Checker): state.StatHandlers
             elseif listMembers[name] then
                 seen[semanticName] = true
                 local expr = field(view, arg, "expr")
-                if not expr or not F.TableExpr.is(view, expr) then
+                if not expr or not syntaxfields.TableExpr.is(view, expr) then
                     c.diag("NUPP2112", arg, ("@effects.%s must be an array of strings"):format(name))
                 else
-                    for _, entry in ipairs(F.TableExpr.fields(view, expr) or {}) do
-                        local value = F.FieldItem.is(view, entry) and stringValue(F.FieldItem.value(view, entry)) or nil
+                    for _, entry in ipairs(syntaxfields.TableExpr.fields(view, expr) or {}) do
+                        local value = syntaxfields.FieldItem.is(view, entry)
+                            and stringValue(syntaxfields.FieldItem.value(view, entry))
+                            or nil
                         if not value then
                             c.diag("NUPP2112", entry, ("@effects.%s entries must be strings"):format(name))
                         else
@@ -257,10 +258,12 @@ export function install(c: state.Checker): state.StatHandlers
             else
                 seen[semanticName] = true
                 local expr = field(view, arg, "expr")
-                if not expr or (not F.TrueExpr.is(view, expr) and not F.FalseExpr.is(view, expr)) then
+                if not expr
+                    or (not syntaxfields.TrueExpr.is(view, expr) and not syntaxfields.FalseExpr.is(view, expr))
+                then
                     c.diag("NUPP2112", arg, ("@effects.%s must be true or false"):format(name))
                 else
-                    contract[semanticName] = F.TrueExpr.is(view, expr)
+                    contract[semanticName] = syntaxfields.TrueExpr.is(view, expr)
                 end
             end
         end
@@ -269,17 +272,17 @@ export function install(c: state.Checker): state.StatHandlers
     end
 
     handlers.pragmaStmt = function(stat: cst.PragmaStmt)
-        local annotationName = F.PragmaStmt.name(view, stat)
+        local annotationName = syntaxfields.PragmaStmt.name(view, stat)
         if not annotationName then
             return
         end
         local written = annotationName.text
-        local decorated = F.PragmaStmt.stat(view, stat)
+        local decorated = syntaxfields.PragmaStmt.stat(view, stat)
         local target = decorated
         -- A stacked annotation and an `export` are both wrappers around the
         -- declaration the annotation decorates: `@derive(...) export record R`
         -- attaches to R, as it would without the visibility.
-        while target and (F.PragmaStmt.is(view, target) or F.ExportStmt.is(view, target)) do
+        while target and (syntaxfields.PragmaStmt.is(view, target) or syntaxfields.ExportStmt.is(view, target)) do
             target = field(view, target, "stat")
         end
         -- What the annotation decorates, and the body it carries when the decorated
@@ -315,13 +318,13 @@ export function install(c: state.Checker): state.StatHandlers
             end
 
             if targetKind == "localStmt" then
-                for _, name in ipairs(F.LocalStmt.names(view, target) or {}) do
+                for _, name in ipairs(syntaxfields.LocalStmt.names(view, target) or {}) do
                     deprecate(name)
                 end
-            elseif targetKind == "funcStmt" and F.FuncStmt.name(view, target) then
-                local funcname = F.FuncStmt.name(view, target)
+            elseif targetKind == "funcStmt" and syntaxfields.FuncStmt.name(view, target) then
+                local funcname = syntaxfields.FuncStmt.name(view, target)
                 local _, member = c.funcOwner(funcname)
-                deprecate(member or F.Funcname.base(view, funcname))
+                deprecate(member or syntaxfields.Funcname.base(view, funcname))
             else
                 deprecate(field(view, target, "name"))
             end
@@ -489,7 +492,7 @@ export function install(c: state.Checker): state.StatHandlers
 
         elseif written == "derive" then
             if valid and target and targetKind == "recordDecl" then
-                local applications = F.RecordDecl.deriveApplications(view, target)
+                local applications = syntaxfields.RecordDecl.deriveApplications(view, target)
                 syntaxview.detach(view, target)
                 target.deriveApplications = applications or {}
                 local seen = false
@@ -520,7 +523,7 @@ export function install(c: state.Checker): state.StatHandlers
                 c.checkStat(decorated)
             end
             if valid and target and targetKind == "localStmt" and target.effectContract then
-                for _, name in ipairs(F.LocalStmt.names(view, target) or {}) do
+                for _, name in ipairs(syntaxfields.LocalStmt.names(view, target) or {}) do
                     if name.definition then
                         name.definition.effectContract = target.effectContract
                     end
@@ -530,7 +533,7 @@ export function install(c: state.Checker): state.StatHandlers
 
         elseif written == "relax" then
             local relaxed = {}
-            for _, arg in ipairs(F.PragmaStmt.annotationArgs(view, stat) or {}) do
+            for _, arg in ipairs(syntaxfields.PragmaStmt.annotationArgs(view, stat) or {}) do
                 local expr = field(view, arg, "expr")
                 local value = nameText(expr) or stringValue(expr)
                 if not value or not RELAXATIONS[value] then
@@ -567,7 +570,7 @@ export function install(c: state.Checker): state.StatHandlers
                 local token = field(view, target, "name")
                 if targetKind == "funcStmt" then
                     local _, member = c.funcOwner(token)
-                    token = member or F.Funcname.base(view, token)
+                    token = member or syntaxfields.Funcname.base(view, token)
                 end
                 if token and token.definition then
                     token.definition.annotations = targetAny.semanticAnnotations
@@ -581,17 +584,17 @@ export function install(c: state.Checker): state.StatHandlers
         --     everything there, which is blunt on purpose: it should look like what
         --     it is.
         local set = {}
-        local allowArgs = F.PragmaStmt.annotationArgs(view, stat)
+        local allowArgs = syntaxfields.PragmaStmt.annotationArgs(view, stat)
         if not allowArgs or #allowArgs == 0 then
             set["*"] = true
         else
             for _, arg in ipairs(allowArgs) do
-                local isArg = F.AnnotationArg.is(view, arg)
-                local expr = isArg and F.AnnotationArg.expr(view, arg) or nil
-                local named = isArg and F.AnnotationArg.name(view, arg) or nil
+                local isArg = syntaxfields.AnnotationArg.is(view, arg)
+                local expr = isArg and syntaxfields.AnnotationArg.expr(view, arg) or nil
+                local named = isArg and syntaxfields.AnnotationArg.name(view, arg) or nil
                 local spelled = nil
-                if expr and F.NameExpr.is(view, expr) then
-                    local tok = F.NameExpr.token(view, expr)
+                if expr and syntaxfields.NameExpr.is(view, expr) then
+                    local tok = syntaxfields.NameExpr.token(view, expr)
                     spelled = tok and tok.text or nil
                 end
                 local name = spelled or stringValue(expr)

@@ -1,10 +1,10 @@
 @!internal
 
 -- The VM uses the wake generation shared by its native host providers.
-const host = require("nupp.vm.net")
+import nupp.vm.net
 
-export const snapshot = host.snapshot
-export const sleep = host.sleep
+export const snapshot = net.snapshot
+export const sleep = net.sleep
 
 -- The VM's shared generation does not require per-client source tracking.
 export function watchClient(_client: integer, _watching: boolean): nil

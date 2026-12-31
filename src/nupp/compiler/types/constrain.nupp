@@ -10,9 +10,8 @@ So this validates and constructs, and reports by returning a sentence rather
 than raising a diagnostic: the resolver has a source position to attach one to
 and the blueprint decoder has a node, and neither wants the other's.
 ]]
-
-local T = require("nupp.compiler.types")
-local predicate = require("nupp.compiler.types.predicate")
+import nupp.compiler.types.predicate
+import nupp.compiler.types
 
 local MAX_EXACT_INTEGER = 9007199254740991
 
@@ -28,16 +27,16 @@ local RANGE_DOMAIN: {
 --- Whether `base` can carry a range or a length constraint, and why not when it
 --- cannot. A constrained alias of an admissible base is admissible: narrowing one
 --- intersects rather than replaces.
-export function admits(base: T.Type, lengthwise: boolean): boolean, string?
-    local underlying = T.unconstrained(base)
+export function admits(base: types.Type, lengthwise: boolean): boolean, string?
+    local underlying = types.unconstrained(base)
     if lengthwise then
-        if underlying ~= T.string then
-            return false, ("a length constraint needs a string base, got %s"):format(T.tostring(base))
+        if underlying ~= types.string then
+            return false, ("a length constraint needs a string base, got %s"):format(types.tostring(base))
         end
         return true
     end
     if not RANGE_DOMAIN[underlying.tag] then
-        return false, ("a range constraint needs an integer, int32 or uint32 base, got %s"):format(T.tostring(base))
+        return false, ("a range constraint needs an integer, int32 or uint32 base, got %s"):format(types.tostring(base))
     end
 
     return true
@@ -55,12 +54,12 @@ end
 --- @param high the highest admitted value or length
 --- @param lengthwise whether the bounds describe byte length rather than value
 --- @return the constrained type, or nil and the reason it was refused
-export function build(base: T.Type, low: number, high: number, lengthwise: boolean): T.Type?, string?
+export function build(base: types.Type, low: number, high: number, lengthwise: boolean): types.Type?, string?
     local admissible, why = admits(base, lengthwise)
     if not admissible then
         return nil, why
     end
-    local underlying = T.unconstrained(base)
+    local underlying = types.unconstrained(base)
     if low % 1 ~= 0 or high % 1 ~= 0 or math.abs(low) > MAX_EXACT_INTEGER or math.abs(high) > MAX_EXACT_INTEGER then
         return nil, "a bound must be an exact integer"
     end
@@ -71,7 +70,7 @@ export function build(base: T.Type, low: number, high: number, lengthwise: boole
     local floor = lengthwise and 0 or (limits as {number})[1]
     local ceiling = lengthwise and math.huge or (limits as {number})[2]
     if low < floor or high > ceiling then
-        return nil, ("the bounds %d..%d leave what %s admits"):format(low, high, T.tostring(underlying))
+        return nil, ("the bounds %d..%d leave what %s admits"):format(low, high, types.tostring(underlying))
     end
     local comparison = predicate.Node(
         op = "and",
@@ -85,14 +84,14 @@ export function build(base: T.Type, low: number, high: number, lengthwise: boole
         -- and so would an infinity once a bound was open.
         node = predicate.Node(op = "and", a = predicate.Node(op = "integral", path = {}), b = node)
     end
-    local existing = T.constraintOf(base)
+    local existing = types.constraintOf(base)
     if existing then
         if predicate.disjoint(existing, node) then
-            return nil, ("%d..%d admits nothing %s does"):format(low, high, T.tostring(base))
+            return nil, ("%d..%d admits nothing %s does"):format(low, high, types.tostring(base))
         end
         node = predicate.Node(op = "and", a = existing, b = node)
     end
     local normalized = predicate.normalize(node)
 
-    return T.constrained(underlying, normalized, predicate.key(normalized))
+    return types.constrained(underlying, normalized, predicate.key(normalized))
 end

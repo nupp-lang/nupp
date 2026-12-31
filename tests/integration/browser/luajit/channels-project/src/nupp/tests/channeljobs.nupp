@@ -1,4 +1,4 @@
-local {type Sender, type Receiver} = require("coroutine")
+import coroutine.{Receiver, Sender}
 
 export function producer(
     takes start: Receiver<boolean>,

@@ -3,8 +3,8 @@ Reads a save's sections (nupp.core.ir.wire). The bytes can be
 anything. Every count is held to the bytes that are left before room is made for what it
 counts, and every number to what it numbers.
 ]]
-local graphs = require("nupp.core.ir.graph")
-local wire = require("nupp.core.ir.wire")
+import nupp.core.ir.wire
+import nupp.core.ir.graph
 
 --- Bytes that are being read, and what they have named so far.
 export record Reader
@@ -99,13 +99,13 @@ end
 
 const HOLDINGS: {[string]: boolean} = {plain = true, own = true, inner = true, weak = true}
 
-local function holding(r: Reader): graphs.Holding
+local function holding(r: Reader): graph.Holding
     local value = text(r)
     if not HOLDINGS[value] then
         refuse(r, "holds a value as " .. value)
     end
 
-    return value as graphs.Holding
+    return value as graph.Holding
 end
 
 -- How many types each kind is made of. The kinds that aren't here are made of none.
@@ -119,7 +119,7 @@ for kind in (
     KINDS[kind as string] = true
 end
 
-local function typeRow(r: Reader, index: integer): graphs.Type
+local function typeRow(r: Reader, index: integer): graph.Type
     local kind, name, lanes, holds = text(r), text(r), number(r), holding(r)
     if not KINDS[kind] then
         refuse(r, "has a type of the kind " .. kind)
@@ -134,11 +134,11 @@ local function typeRow(r: Reader, index: integer): graphs.Type
     if kind ~= "function" and kind ~= "record" and kind ~= "struct" and #of ~= (MADE_OF[kind] or 0) then
         refuse(r, ("has a %s made of %d types"):format(kind, #of))
     end
-    local fields: {graphs.Field} = {}
+    local fields: {graph.Field} = {}
     local seen: {[integer]: boolean} = {}
     for each = 1, count(r, 4) do
-        local field: graphs.Field = {id = number(r), name = text(r), type = typeNumber(r), holds = holding(r)}
-        if field.id == graphs.AT or seen[field.id] then
+        local field: graph.Field = {id = number(r), name = text(r), type = typeNumber(r), holds = holding(r)}
+        if field.id == graph.AT or seen[field.id] then
             refuse(r, ("has a type with field %d twice"):format(field.id))
         end
         seen[field.id], fields[each] = true, field
@@ -151,7 +151,7 @@ local function typeRow(r: Reader, index: integer): graphs.Type
 end
 
 -- Refuses a struct that holds itself, which would have no size.
-local function sized(r: Reader, all: graphs.Types): nil
+local function sized(r: Reader, all: graph.Types): nil
     -- 1 for one being looked at, and 2 for one that is known to end.
     local state: {[integer]: integer} = {}
 
@@ -179,10 +179,10 @@ local function sized(r: Reader, all: graphs.Types): nil
 end
 
 --- The section of types, which are added to `all`, where there are none.
-export function types(r: Reader, all: graphs.Types): nil
+export function types(r: Reader, all: graph.Types): nil
     r.typeCount = count(r, 6)
     for index = 1, r.typeCount do
-        if graphs.intern(all, typeRow(r, index)) ~= index then
+        if graph.intern(all, typeRow(r, index)) ~= index then
             refuse(r, ("have type %d twice"):format(index))
         end
     end

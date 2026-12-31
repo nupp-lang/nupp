@@ -27,8 +27,12 @@ running included, so what it emits follows from the sources and that compiler
 alone: a rebuild emits the bytes a cold build does
 (tests/core/guests/incremental.nupp).
 ]]
-const fs = require("nupp.compiler.fs")
-const process = require("nupp.compiler.process")
+import nupp.compiler.fs
+import nupp.compiler.process
+import nupp.core.guestbuild
+import nupp.build.declarations
+import nupp.core.guestprogramproducer
+import nupp.compiler.project.libraries
 
 -- The scratch a unit-built guest maps: its collector's call chain spills there.
 const SCRATCH = 1048576
@@ -49,7 +53,7 @@ local function stageMarkdown(root: string, status: integer, built: string): nil
     assert(status == 0, "the Markdown library did not build: " .. built)
     local named = assert(built:match("([^\r\n]+)\r?\n?$"), "scripts/toolchain cmark named no library")
     local prefix = fs.fromShell(named)
-    local filename = require("nupp.compiler.project.libraries").filename("nupp_markdown")
+    local filename = libraries.filename("nupp_markdown")
     local directory = fs.join(root, MARKDOWN_DIRECTORY)
     assert(fs.exists(directory) or fs.mkdir(directory), "cannot create " .. directory)
     local destination = fs.join(directory, filename)
@@ -110,11 +114,8 @@ export function main(argv: {string}): integer
         return fail("__core-compiler builds the checkout NUPP_COMPILER_ROOT names, and none is named", FAILURE_STATUS)
     end
     local ok, problem = pcall(function(): nil
-        local guestbuild = require("nupp.core.guestbuild")
-        local producer = require("nupp.core.guestprogramproducer")
         -- The build's workers read every source under the checkout, and give up
         -- where one changes meanwhile, so the generated ones come first.
-        local declarations = require("nupp.build.declarations")
         declarations.write(root as string, {declarations.STEP_PATH, declarations.BUILDERS_PATH})
         local caseName, name = COMPILER_CASE, COMPILER_BUNDLE
         -- Each lookup takes a second or more even when its library is built.
@@ -138,7 +139,7 @@ export function main(argv: {string}): integer
             local base = fs.basename(fixture)
             caseName, name = guestbuild.declareProgram(fixture), base .. ".bundle"
         end
-        local bytes = producer.bundle(caseName, SCRATCH)
+        local bytes = guestprogramproducer.bundle(caseName, SCRATCH)
         assert(fs.exists(output as string) or fs.mkdir(output as string), "cannot create " .. output)
         local path = fs.join(output, name)
         local written, why = fs.writeFile(path, bytes)

@@ -14,8 +14,7 @@ test of whether it is nil. The runtime checks the same of a loaded chunk
 A table may grow, on the stack it is on, until its frame returns. One made in a loop
 goes in a region the loop closes each pass (nupp.compiler.vm.loopregions).
 ]]
-
-const corelibrary = require("nupp.compiler.vm.corelibrary")
+import nupp.compiler.vm.corelibrary
 
 --- The form the runtime gives a set (nupp.runtime.core.coretables.FORM_SET); a packed
 --- array's is its element kind, and any other table's is 0.

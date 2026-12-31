@@ -2,8 +2,8 @@
 -- marking flag, a worker handoff and the scheduler's queues use them. One
 -- thread here, so the answers are the sequential ones; the instructions are
 -- the atomic ones.
-const native = require("nupp.runtime.vm.intrinsics")
-const atomic = require("nupp.runtime.vm.atomic")
+import nupp.runtime.vm.atomic
+import nupp.runtime.vm.intrinsics
 
 local function counter(base: voidptr, rounds: int64): uint64
     atomic.store(base, 0, 10)

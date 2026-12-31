@@ -3,16 +3,15 @@ What a release needs beside a function's graph: the generated builders and the
 runtime's layout (`Kit`), what each function its calls run is, and what its code calls
 (specs/todo/compiler/native-code.md).
 ]]
-
-const compile = require("nupp.core.optimize.compile")
-const construct = require("nupp.core.optimize.construct")
-const entries = require("nupp.core.optimize.entries")
-const encoding = require("nupp.core.optimize.encoding")
-const source = require("nupp.core.optimize.source")
-const bytecode = require("nupp.compiler.vm.corebytecode")
-const {type Graph} = require("nupp.compiler.vm.graphflat")
-const {type Builders} = require("nupp.core.optimize.construct")
-const {type Refusals} = require("nupp.core.optimize.compile")
+import nupp.core.optimize.compile
+import nupp.core.optimize.construct
+import nupp.core.optimize.entries
+import nupp.core.optimize.encoding
+import nupp.core.optimize.source
+import nupp.compiler.vm.corebytecode
+import nupp.compiler.vm.graphflat.{Graph}
+import nupp.core.optimize.construct.{Builders}
+import nupp.core.optimize.compile.{Refusals}
 
 --- A function that one to make code of calls: its body's id, its bytecode's words, the
 --- classes of its parameters and results as nupp.runtime.core.frames's FunctionInfo has
@@ -127,7 +126,7 @@ export function inlinedOf(called: Called): construct.Inlined?
     end)
     for _, instruction in ipairs(instructions) do
         -- What a scope reads its captures through has no frame to find the closure in.
-        if OWN_READS[instruction[1] as string] and instruction[3] == bytecode.OWN_CLOSURE then
+        if OWN_READS[instruction[1] as string] and instruction[3] == corebytecode.OWN_CLOSURE then
             return nil
         end
     end

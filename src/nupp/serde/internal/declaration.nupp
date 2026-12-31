@@ -1,17 +1,15 @@
-const assert2 = require("assert")
-
-const reflect = require("types.reflect")
-
-local core = require("nupp.serde.internal.value")
-local access = require("nupp.serde.internal.accessors")
-local structure = require("nupp.serde.internal.structure")
-local plans = require("nupp.serde.internal.json.plan")
-local json = require("nupp.serde.internal.json.values")
-local numbers = require("nupp.serde.internal.numbers")
-local timestamps = require("nupp.serde.internal.timestamps")
-local lowering = require("nupp.serde.internal.json.lower")
-local carrier = require("nupp.serde.internal.carrier")
-local metatable = require("nupp.internal.metatable")
+import types.reflect
+import nupp.serde.internal.structure
+import nupp.serde.internal.numbers
+import nupp.serde.internal.timestamps
+import nupp.serde.internal.carrier
+import nupp.internal.metatable
+import nupp.serde.internal.errors
+import assert
+import nupp.serde.internal
+import nupp.serde.internal.accessors
+import nupp.serde.internal.json
+import nupp.serde.internal.json.lower
 
 --- Chooses an adapter in place of the one a declared type implies.
 ---
@@ -34,12 +32,12 @@ export interface FieldView
     --- @param index the type's position in `info.types`
     --- @param member the member the type sits at
     --- @return the adapter, or nil for the default
-    resolve: function<M is core.Member>(
+    resolve: function<M is internal.value.Member>(
         self,
         info: types.reflect.Info,
         index: integer,
         member: M
-    ): core.Adapter<unknown, M>?
+    ): internal.value.Adapter<unknown, M>?
 end
 
 export const iso8601seconds: "iso8601seconds" = "iso8601seconds"
@@ -129,7 +127,7 @@ local sources: {[any]: {
     options: Options?
 }} = metatable.weak("k")
 
-local record Member is core.Member
+local record Member is internal.value.Member
     @readonly annotations: const{types.reflect.Annotation} = {}
     @readonly label: string?
     @readonly wireName: string?
@@ -138,28 +136,28 @@ local record Member is core.Member
     @readonly index: integer?
 end
 
-local record Description is core.Description<Member>
+local record Description is internal.value.Description<Member>
     @readonly member: Member
-    @readonly kind: core.Kind
+    @readonly kind: internal.value.Kind
     @readonly nullable: boolean = false
     @readonly width: integer?
     @readonly signed: boolean?
     @readonly canread: boolean = true
-    @readonly children: const{core.Child<Member>} = {}
+    @readonly children: const{internal.value.Child<Member>} = {}
 end
 
-local record Scalar is core.Adapter<unknown, Member>
+local record Scalar is internal.value.Adapter<unknown, Member>
     @readonly description: Description
     @readonly integer: boolean = false
 
-    function describe(self, direction: core.Direction): core.Description<Member>
+    function describe(self, direction: internal.value.Direction): internal.value.Description<Member>
         if self.description.kind == "integer" and self.description.width == 64 then
             carrier.require64()
         end
         return self.description
     end
 
-    function write(self, borrows value: unknown, exclusive writer: core.Writer<Member>): nil
+    function write(self, borrows value: unknown, exclusive writer: internal.value.Writer<Member>): nil
         local member = self.description.member
         local kind = self.description.kind
         if kind == "string" then
@@ -170,7 +168,7 @@ local record Scalar is core.Adapter<unknown, Member>
             writer:writefloat(member, (value as number) * 1, self.description.width as(32 | 64))
         elseif kind == "numbertoken" then
             local number = (value as number) + 0
-            assert2(
+            assert(
                 number == number and number ~= math.huge and number ~= -math.huge and number % 1 == 0,
                 "expected a finite integer"
             )
@@ -184,7 +182,7 @@ local record Scalar is core.Adapter<unknown, Member>
             end
             writer:writeinteger(
                 member,
-                core.Integer(
+                internal.value.Integer(
                     decimal = decimal,
                     width = self.description.width as(8 | 16 | 32 | 64),
                     signed = self.description.signed == true
@@ -197,7 +195,7 @@ local record Scalar is core.Adapter<unknown, Member>
         end
     end
 
-    function read(self, exclusive reader: core.Reader<Member>): unknown
+    function read(self, exclusive reader: internal.value.Reader<Member>): unknown
         local member = self.description.member
         local kind = self.description.kind
         if kind == "string" then
@@ -208,7 +206,7 @@ local record Scalar is core.Adapter<unknown, Member>
             return reader:readfloat(member, self.description.width as(32 | 64))
         elseif kind == "numbertoken" then
             local number = tonumber(reader:readnumbertoken(member))
-            assert2(
+            assert(
                 number ~= nil and number == number and number ~= math.huge and number ~= -math.huge and number % 1 == 0,
                 "expected a finite integer"
             )
@@ -232,25 +230,28 @@ local record Scalar is core.Adapter<unknown, Member>
     end
 end
 
-local record EpochSeconds is core.Adapter<unknown, Member>
+local record EpochSeconds is internal.value.Adapter<unknown, Member>
     @readonly description: Description
-    function describe(self, direction: core.Direction): core.Description<Member>
+    function describe(self, direction: internal.value.Direction): internal.value.Description<Member>
         return self.description
     end
 
-    function write(self, borrows value: unknown, exclusive writer: core.Writer<Member>): nil
+    function write(self, borrows value: unknown, exclusive writer: internal.value.Writer<Member>): nil
         local seconds = (value as number) + 0
-        assert2(
+        assert(
             seconds == seconds and seconds % 1 == 0 and math.abs(seconds) <= 9007199254740991,
             "expected exact integer epoch seconds"
         )
-        writer:writetimestamp(self.description.member, core.Timestamp(seconds = ("%.0f"):format(seconds), nanos = 0))
+        writer:writetimestamp(
+            self.description.member,
+            internal.value.Timestamp(seconds = ("%.0f"):format(seconds), nanos = 0)
+        )
     end
 
-    function read(self, exclusive reader: core.Reader<Member>): unknown
+    function read(self, exclusive reader: internal.value.Reader<Member>): unknown
         local timestamp = reader:readtimestamp(self.description.member)
         local seconds = tonumber(timestamp.seconds)
-        assert2(
+        assert(
             timestamp.nanos == 0 and seconds ~= nil and math.abs(seconds) <= 9007199254740991,
             "timestamp does not fit integer epoch seconds"
         )
@@ -259,46 +260,46 @@ local record EpochSeconds is core.Adapter<unknown, Member>
     end
 end
 
-local record Link is core.Adapter<unknown, Member>
-    target: core.Adapter<unknown, Member>?
-    function describe(self, direction: core.Direction): core.Description<Member>
-        return assert2(self.target, "incomplete declaration graph"):describe(direction)
+local record Link is internal.value.Adapter<unknown, Member>
+    target: internal.value.Adapter<unknown, Member>?
+    function describe(self, direction: internal.value.Direction): internal.value.Description<Member>
+        return assert(self.target, "incomplete declaration graph"):describe(direction)
     end
 
-    function write(self, borrows value: unknown, exclusive writer: core.Writer<Member>): nil
-        assert2(self.target, "incomplete declaration graph"):write(value, writer)
+    function write(self, borrows value: unknown, exclusive writer: internal.value.Writer<Member>): nil
+        assert(self.target, "incomplete declaration graph"):write(value, writer)
     end
 
-    function read(self, exclusive reader: core.Reader<Member>): unknown
-        return assert2(self.target, "incomplete declaration graph"):read(reader)
+    function read(self, exclusive reader: internal.value.Reader<Member>): unknown
+        return assert(self.target, "incomplete declaration graph"):read(reader)
     end
 end
 
-local record LiteralSet is core.Adapter<unknown, Member>
-    @readonly target: core.Adapter<unknown, Member>
+local record LiteralSet is internal.value.Adapter<unknown, Member>
+    @readonly target: internal.value.Adapter<unknown, Member>
     @readonly values: {[unknown]: boolean}
-    function describe(self, direction: core.Direction): core.Description<Member>
+    function describe(self, direction: internal.value.Direction): internal.value.Description<Member>
         return self.target:describe(direction)
     end
 
-    function write(self, borrows value: unknown, exclusive writer: core.Writer<Member>): nil
-        assert2(self.values[value], "value is outside the declaration's literals")
+    function write(self, borrows value: unknown, exclusive writer: internal.value.Writer<Member>): nil
+        assert(self.values[value], "value is outside the declaration's literals")
         self.target:write(value, writer)
     end
 
-    function read(self, exclusive reader: core.Reader<Member>): unknown
+    function read(self, exclusive reader: internal.value.Reader<Member>): unknown
         local value = self.target:read(reader)
-        assert2(self.values[value], "value is outside the declaration's literals")
+        assert(self.values[value], "value is outside the declaration's literals")
         return value
     end
 end
 
-local record Nullable is core.Adapter<unknown, Member>
+local record Nullable is internal.value.Adapter<unknown, Member>
     @readonly member: Member
-    @readonly target: core.Adapter<unknown, Member>
+    @readonly target: internal.value.Adapter<unknown, Member>
     writeDescription: Description?
     readDescription: Description?
-    function describe(self, direction: core.Direction): core.Description<Member>
+    function describe(self, direction: internal.value.Direction): internal.value.Description<Member>
         local prior: Description?
         if direction == "write" then
             prior = self.writeDescription
@@ -327,7 +328,7 @@ local record Nullable is core.Adapter<unknown, Member>
         return result
     end
 
-    function write(self, borrows value: unknown, exclusive writer: core.Writer<Member>): nil
+    function write(self, borrows value: unknown, exclusive writer: internal.value.Writer<Member>): nil
         if value == nil then
             writer:writenull(self.member)
         else
@@ -335,7 +336,7 @@ local record Nullable is core.Adapter<unknown, Member>
         end
     end
 
-    function read(self, exclusive reader: core.Reader<Member>): unknown
+    function read(self, exclusive reader: internal.value.Reader<Member>): unknown
         if reader:isnull() then
             reader:readnull(self.member)
             return nil
@@ -345,44 +346,44 @@ local record Nullable is core.Adapter<unknown, Member>
     end
 end
 
-local record Construction is structure.Construction<unknown, access.Builder<unknown>>
-    @readonly selected: access.Access<unknown>
-    function begin(self): access.Builder<unknown>
+local record Construction is structure.Construction<unknown, accessors.Builder<unknown>>
+    @readonly selected: accessors.Access<unknown>
+    function begin(self): accessors.Builder<unknown>
         return self.selected:begin()
     end
 
-    function finish(self, takes state: access.Builder<unknown>): unknown
+    function finish(self, takes state: accessors.Builder<unknown>): unknown
         return self.selected:finish(state)
     end
 end
 
-local record Checked is core.Adapter<unknown, Member>
-    @readonly declarationAccess: access.Access<unknown>?
-    @readonly target: core.Adapter<unknown, Member>
+local record Checked is internal.value.Adapter<unknown, Member>
+    @readonly declarationAccess: accessors.Access<unknown>?
+    @readonly target: internal.value.Adapter<unknown, Member>
     @readonly problem: string?
-    function describe(self, direction: core.Direction): core.Description<Member>
+    function describe(self, direction: internal.value.Direction): internal.value.Description<Member>
         if direction == "read" and self.problem ~= nil then
             error(self.problem, 2)
         end
         return self.target:describe(direction)
     end
 
-    function write(self, borrows value: unknown, exclusive writer: core.Writer<Member>): nil
+    function write(self, borrows value: unknown, exclusive writer: internal.value.Writer<Member>): nil
         self.target:write(value, writer)
     end
 
-    function read(self, exclusive reader: core.Reader<Member>): unknown
-        assert2(self.problem == nil, self.problem)
+    function read(self, exclusive reader: internal.value.Reader<Member>): unknown
+        assert(self.problem == nil, self.problem)
         return self.target:read(reader)
     end
 end
 
-local record Child is core.Child<Member>
+local record Child is internal.value.Child<Member>
     @readonly member: Member
     @readonly required: boolean = true
     @readonly hasdefault: boolean = false
-    @readonly adapter: core.Adapter<unknown, Member>
-    function describe(self, direction: core.Direction): core.Description<Member>
+    @readonly adapter: internal.value.Adapter<unknown, Member>
+    function describe(self, direction: internal.value.Direction): internal.value.Description<Member>
         return self.adapter:describe(direction)
     end
 end
@@ -392,10 +393,10 @@ local record SequenceState
     count: integer = 0
 end
 
-local record EmitElements is core.Members<Member, unknown>
-    @readonly adapters: {core.Adapter<unknown, Member>}
+local record EmitElements is internal.value.Members<Member, unknown>
+    @readonly adapters: {internal.value.Adapter<unknown, Member>}
     @readonly tuple: boolean
-    function apply(self, borrows source: unknown, exclusive writer: core.Writer<Member>): nil
+    function apply(self, borrows source: unknown, exclusive writer: internal.value.Writer<Member>): nil
         local count = self.tuple and #self.adapters or #(source as {unknown})
         for index = 1, count do
             self.adapters[self.tuple and index or 1]:write((source as {unknown})[index], writer)
@@ -403,13 +404,18 @@ local record EmitElements is core.Members<Member, unknown>
     end
 end
 
-local record ReadElements is core.ElementConsumer<Member, SequenceState>
-    @readonly adapters: {core.Adapter<unknown, Member>}
+local record ReadElements is internal.value.ElementConsumer<Member, SequenceState>
+    @readonly adapters: {internal.value.Adapter<unknown, Member>}
     @readonly tuple: boolean
-    function apply(self, exclusive state: SequenceState, index: integer, exclusive reader: core.Reader<Member>): nil
-        assert2(index == state.count + 1, "nonsequential element")
+    function apply(
+        self,
+        exclusive state: SequenceState,
+        index: integer,
+        exclusive reader: internal.value.Reader<Member>
+    ): nil
+        assert(index == state.count + 1, "nonsequential element")
         local value = self.adapters[self.tuple and index or 1]:read(reader)
-        assert2(
+        assert(
             self.tuple or value ~= nil,
             "a Nupp array cannot retain a null element; use a document or explicit mapping"
         )
@@ -418,15 +424,15 @@ local record ReadElements is core.ElementConsumer<Member, SequenceState>
     end
 end
 
-local record Sequence is core.Adapter<unknown, Member>
+local record Sequence is internal.value.Adapter<unknown, Member>
     @readonly description: Description
     @readonly elements: EmitElements
     @readonly consume: ReadElements
-    function describe(self, direction: core.Direction): core.Description<Member>
+    function describe(self, direction: internal.value.Direction): internal.value.Description<Member>
         return self.description
     end
 
-    function write(self, borrows value: unknown, exclusive writer: core.Writer<Member>): nil
+    function write(self, borrows value: unknown, exclusive writer: internal.value.Writer<Member>): nil
         if self.elements.tuple then
             writer:writetuple(self.description.member, #self.elements.adapters, value, self.elements)
         else
@@ -434,7 +440,7 @@ local record Sequence is core.Adapter<unknown, Member>
         end
     end
 
-    function read(self, exclusive reader: core.Reader<Member>): unknown
+    function read(self, exclusive reader: internal.value.Reader<Member>): unknown
         local state = SequenceState()
         if self.elements.tuple then
             reader:readtuple(self.description.member, #self.elements.adapters, state, self.consume)
@@ -446,9 +452,9 @@ local record Sequence is core.Adapter<unknown, Member>
     end
 end
 
-local record One is core.Members<Member, unknown>
-    @readonly adapter: core.Adapter<unknown, Member>
-    function apply(self, borrows source: unknown, exclusive writer: core.Writer<Member>): nil
+local record One is internal.value.Members<Member, unknown>
+    @readonly adapter: internal.value.Adapter<unknown, Member>
+    function apply(self, borrows source: unknown, exclusive writer: internal.value.Writer<Member>): nil
         self.adapter:write(source, writer)
     end
 end
@@ -458,48 +464,48 @@ local record MapState
     @readonly seen: {[unknown]: boolean} = {}
 end
 
-local record EmitEntries is core.Members<Member, unknown>
+local record EmitEntries is internal.value.Members<Member, unknown>
     @readonly key: One
     @readonly value: One
-    function apply(self, borrows source: unknown, exclusive writer: core.Writer<Member>): nil
+    function apply(self, borrows source: unknown, exclusive writer: internal.value.Writer<Member>): nil
         for key, value in pairs(source as {[unknown]: unknown}) do
             writer:writeentry(key, self.key, value, self.value)
         end
     end
 end
 
-local record ReadEntries is core.EntryConsumer<Member, MapState>
+local record ReadEntries is internal.value.EntryConsumer<Member, MapState>
     @readonly key: One
     @readonly value: One
     function apply(
         self,
         exclusive state: MapState,
-        exclusive key: core.Reader<Member>,
-        exclusive value: core.Reader<Member>
+        exclusive key: internal.value.Reader<Member>,
+        exclusive value: internal.value.Reader<Member>
     ): nil
         local name = self.key.adapter:read(key)
-        assert2(name ~= nil and name == name, "invalid map key")
-        assert2(not state.seen[name], "duplicate map key")
+        assert(name ~= nil and name == name, "invalid map key")
+        assert(not state.seen[name], "duplicate map key")
         local item = self.value.adapter:read(value)
-        assert2(item ~= nil, "a Nupp map cannot retain a null value; use a document or explicit mapping")
+        assert(item ~= nil, "a Nupp map cannot retain a null value; use a document or explicit mapping")
         state.seen[name] = true
         state.values[name] = item
     end
 end
 
-local record Map is core.Adapter<unknown, Member>
+local record Map is internal.value.Adapter<unknown, Member>
     @readonly description: Description
     @readonly entries: EmitEntries
     @readonly consume: ReadEntries
-    function describe(self, direction: core.Direction): core.Description<Member>
+    function describe(self, direction: internal.value.Direction): internal.value.Description<Member>
         return self.description
     end
 
-    function write(self, borrows value: unknown, exclusive writer: core.Writer<Member>): nil
+    function write(self, borrows value: unknown, exclusive writer: internal.value.Writer<Member>): nil
         writer:writemap(self.description.member, nil, value, self.entries)
     end
 
-    function read(self, exclusive reader: core.Reader<Member>): unknown
+    function read(self, exclusive reader: internal.value.Reader<Member>): unknown
         local state = MapState()
         reader:readmap(self.description.member, state, self.consume)
         return state.values
@@ -508,13 +514,13 @@ end
 
 local record Graph
     @readonly options: Options
-    @readonly root: access.Access<unknown>
+    @readonly root: accessors.Access<unknown>
     @readonly nodes: {[Member]: {[integer]: Link}} = {}
     @readonly members: {[integer]: {Member}} = {}
-    @readonly accesses: {[integer]: access.Access<unknown>} = {}
+    @readonly accesses: {[integer]: accessors.Access<unknown>} = {}
 end
 
-local resolve: function(graph: Graph, index: integer, member: Member): core.Adapter<unknown, Member>
+local resolve: function(graph: Graph, index: integer, member: Member): internal.value.Adapter<unknown, Member>
 
 local function typeLabel(info: types.reflect.Info, index: integer, seen: {[integer]: boolean}): string?
     if seen[index] then
@@ -554,13 +560,18 @@ local function wireName(name: string, naming: "identity" | "snakecase" | "camelc
     end
 end
 
-local record Ignore<S> is core.UnknownConsumer<S>
-    function apply<F is core.WireField>(self, exclusive state: S, field: F, exclusive reader: core.UnknownReader): nil
+local record Ignore<S> is internal.value.UnknownConsumer<S>
+    function apply<F is internal.value.WireField>(
+        self,
+        exclusive state: S,
+        field: F,
+        exclusive reader: internal.value.UnknownReader
+    ): nil
         reader:skipvalue()
     end
 end
 
-local function recordAdapter(graph: Graph, index: integer, member: Member): core.Adapter<unknown, Member>
+local function recordAdapter(graph: Graph, index: integer, member: Member): internal.value.Adapter<unknown, Member>
     local selected = graph.accesses[index]
     if selected == nil then
         selected = graph.root:nested(index)
@@ -587,17 +598,17 @@ local function recordAdapter(graph: Graph, index: integer, member: Member): core
         end
         if whitelist ~= nil then
             for name in pairs(whitelist) do
-                assert2(known[name], "unknown declaration field: " .. name)
+                assert(known[name], "unknown declaration field: " .. name)
             end
         end
         graph.members[index] = members
     end
-    local parameters: {[string]: const access.Parameter} = {}
+    local parameters: {[string]: const accessors.Parameter} = {}
     for _, parameter in ipairs(selected.parameters) do
         parameters[parameter.name] = parameter
     end
     local matched: {[string]: boolean} = {}
-    local fields: {structure.Field<unknown, access.Builder<unknown>, Member>} = {}
+    local fields: {structure.Field<unknown, accessors.Builder<unknown>, Member>} = {}
     local whitelist = index == graph.root.typeindex and graph.options.fields or nil
     for position, field in ipairs(selected.fields) do
         if whitelist == nil or whitelist[field.name] ~= nil then
@@ -607,7 +618,7 @@ local function recordAdapter(graph: Graph, index: integer, member: Member): core
                 matched[field.name] = true
             end
             local child = resolve(graph, field.typeindex, members[position])
-            local target: core.Adapter<unknown, Member> = Checked(
+            local target: internal.value.Adapter<unknown, Member> = Checked(
                 target = child,
                 problem = not compatible and ("field " .. field.name .. " requires an explicit construction mapping")
                 or nil
@@ -630,13 +641,13 @@ local function recordAdapter(graph: Graph, index: integer, member: Member): core
                     return true
                 end
             end
-            fields[#fields + 1] = structure.field<unknown, access.Builder<unknown>, unknown, Member>(
+            fields[#fields + 1] = structure.field<unknown, accessors.Builder<unknown>, unknown, Member>(
                 members[position],
                 function(borrows value: unknown): unknown borrows (value)
                     return selected:get(value, field)
                 end,
-                function(exclusive state: access.Builder<unknown>, value: unknown): nil
-                    state:set(assert2(parameter, "field has no construction parameter"), value)
+                function(exclusive state: accessors.Builder<unknown>, value: unknown): nil
+                    state:set(assert(parameter, "field has no construction parameter"), value)
                 end,
                 target,
                 parameter ~= nil and not parameter.optional,
@@ -657,7 +668,7 @@ local function recordAdapter(graph: Graph, index: integer, member: Member): core
             member,
             fields,
             Construction(selected = selected),
-            graph.options.unknownmembers == "ignore" and Ignore<access.Builder<unknown>>() or nil,
+            graph.options.unknownmembers == "ignore" and Ignore<accessors.Builder<unknown>>() or nil,
             nil,
             true
         ),
@@ -683,9 +694,9 @@ local record ShapeConstruction is structure.Construction<unknown, ShapeState>
     end
 
     function finish(self, takes state: ShapeState): unknown
-        assert2(not state.closed, "shape construction is closed")
+        assert(not state.closed, "shape construction is closed")
         for _, name in ipairs(self.required) do
-            assert2(state.present[name], "missing construction field: " .. name)
+            assert(state.present[name], "missing construction field: " .. name)
         end
         local result = state.values
         state:close()
@@ -713,13 +724,13 @@ local function nullable(info: types.reflect.Info, index: integer): boolean
     return false
 end
 
-local function shapeAdapter(graph: Graph, index: integer, member: Member): core.Adapter<unknown, Member>
+local function shapeAdapter(graph: Graph, index: integer, member: Member): internal.value.Adapter<unknown, Member>
     local node: any = graph.root.info.types[index]
-    assert2(node.index == nil or next(node.index) == nil, "shape indexers require an explicit binding")
+    assert(node.index == nil or next(node.index) == nil, "shape indexers require an explicit binding")
     local fields: {structure.Field<unknown, ShapeState, Member>} = {}
     local required: {string} = {}
     for position, field in ipairs(node.fields) do
-        assert2(field.read ~= nil, "shape field is not readable")
+        assert(field.read ~= nil, "shape field is not readable")
         local name: string = field.name
         local child = Member(
             name = name,
@@ -737,7 +748,7 @@ local function shapeAdapter(graph: Graph, index: integer, member: Member): core.
                 return (value as {[string]: unknown})[name]
             end,
             function(exclusive state: ShapeState, value: unknown): nil
-                assert2(not state.closed and not state.present[name], "shape field was already assigned")
+                assert(not state.closed and not state.present[name], "shape field was already assigned")
                 state.present[name] = true
                 state.values[name] = value
             end,
@@ -755,7 +766,7 @@ local function shapeAdapter(graph: Graph, index: integer, member: Member): core.
     )
 end
 
-resolve = function(graph: Graph, index: integer, member: Member): core.Adapter<unknown, Member>
+resolve = function(graph: Graph, index: integer, member: Member): internal.value.Adapter<unknown, Member>
     local slots = graph.nodes[member]
     if slots == nil then
         slots = {}
@@ -778,7 +789,7 @@ resolve = function(graph: Graph, index: integer, member: Member): core.Adapter<u
         end
     end
     if member.representation == "iso8601seconds" then
-        assert2(
+        assert(
             kind == "const"
             or kind == "literal"
             or kind == "union"
@@ -798,8 +809,8 @@ resolve = function(graph: Graph, index: integer, member: Member): core.Adapter<u
     elseif kind == "shape" then
         link.target = shapeAdapter(graph, index, member)
     elseif kind == "array" or kind == "tuple" then
-        local adapters: {core.Adapter<unknown, Member>} = {}
-        local children: {core.Child<Member>} = {}
+        local adapters: {internal.value.Adapter<unknown, Member>} = {}
+        local children: {internal.value.Child<Member>} = {}
         local elements: {integer} = kind == "array" and {node.element} or node.members
         for position, element in ipairs(elements) do
             local child = Member(
@@ -877,7 +888,7 @@ resolve = function(graph: Graph, index: integer, member: Member): core.Adapter<u
                 end
             end
             if supported and base ~= nil then
-                local literals: core.Adapter<unknown, Member> = LiteralSet(
+                local literals: internal.value.Adapter<unknown, Member> = LiteralSet(
                     target = resolve(graph, base, member),
                     values = values
                 )
@@ -887,7 +898,7 @@ resolve = function(graph: Graph, index: integer, member: Member): core.Adapter<u
             end
         end
     else
-        local scalar: core.Kind = "opaque"
+        local scalar: internal.value.Kind = "opaque"
         local width: integer? = nil
         local signed: boolean? = nil
         if kind == "string" or kind == "boolean" then
@@ -910,7 +921,7 @@ resolve = function(graph: Graph, index: integer, member: Member): core.Adapter<u
             scalar, width, signed = "integer", tonumber(kind:match("%d+")) as integer, kind:sub(1, 1) == "i"
         end
         if member.representation == "iso8601seconds" then
-            assert2(
+            assert(
                 kind == "integer" or kind == "int64" or scalar == "integer" and width ~= 64,
                 "ISO epoch-seconds mapping requires a Lua integer carrier"
             )
@@ -931,17 +942,17 @@ resolve = function(graph: Graph, index: integer, member: Member): core.Adapter<u
     return link
 end
 
-local record Root<T is own.Copyable> is core.Adapter<T, Member>
-    @readonly target: core.Adapter<unknown, Member>
-    function describe(self, direction: core.Direction): core.Description<Member>
+local record Root<T is own.Copyable> is internal.value.Adapter<T, Member>
+    @readonly target: internal.value.Adapter<unknown, Member>
+    function describe(self, direction: internal.value.Direction): internal.value.Description<Member>
         return self.target:describe(direction)
     end
 
-    function write(self, borrows value: T, exclusive writer: core.Writer<Member>): nil
+    function write(self, borrows value: T, exclusive writer: internal.value.Writer<Member>): nil
         self.target:write(value as unknown, writer)
     end
 
-    function read(self, exclusive reader: core.Reader<Member>): T
+    function read(self, exclusive reader: internal.value.Reader<Member>): T
         return self.target:read(reader) as T
     end
 end
@@ -972,13 +983,13 @@ end
 --- @return the binding
 --- @raises string when a field's type has no declaration adapter, or when options name
 ---     a missing field
-export function binding<T is own.Copyable>(target: Type<T>, options: Options?): core.Binding<T>
-    local selected = access.access(target)
+export function binding<T is own.Copyable>(target: Type<T>, options: Options?): internal.value.Binding<T>
+    local selected = accessors.access(target)
     local cached = rawget(selected.info, cacheKey)
     if options == nil and cached ~= nil then
-        return cached as core.Binding<T>
+        return cached as internal.value.Binding<T>
     end
-    local root = selected as access.Access<unknown>
+    local root = selected as accessors.Access<unknown>
     local whitelist: {[string]: FieldOptions}?
     if options ~= nil and options.fields ~= nil then
         whitelist = {}
@@ -997,7 +1008,7 @@ export function binding<T is own.Copyable>(target: Type<T>, options: Options?): 
     local graph = Graph(root = root, options = snapshot)
     graph.accesses[selected.typeindex] = root
     local member = Member(name = selected.info.name, label = selected.info.name)
-    local result: core.Binding<T> = core.Bound<T, Member>(
+    local result: internal.value.Binding<T> = internal.value.Bound<T, Member>(
         adapter = Root<T>(target = resolve(graph, selected.typeindex, member))
     )
     if options == nil then
@@ -1022,56 +1033,56 @@ export function source(bound: any): (any, Options?)
     return found.target, found.options
 end
 
-local record Policy<M is core.Member> is plans.Policy<M>
+local record Policy<M is internal.value.Member> is json.plan.Policy<M>
     function name(self, member: M): string
-        assert2(member is Member, "declaration policy requires declaration members")
+        assert(member is Member, "declaration policy requires declaration members")
         return (member as Member).wireName or member.name
     end
 
-    function select(self, member: M, direction: core.Direction): plans.Selection
-        assert2(member is Member, "declaration policy requires declaration members")
+    function select(self, member: M, direction: internal.value.Direction): json.plan.Selection
+        assert(member is Member, "declaration policy requires declaration members")
         return "traverse"
     end
 
-    function timestamp(self, member: M, borrows value: core.Timestamp): json.EncodedValue
-        assert2(
+    function timestamp(self, member: M, borrows value: internal.value.Timestamp): json.values.EncodedValue
+        assert(
             member is Member and (member as Member).representation == "iso8601seconds",
             "a timestamp requires an explicit declaration mapping"
         )
 
-        return json.encoded(timestamps.formatdatetime(value))
+        return json.values.encoded(timestamps.formatdatetime(value))
     end
 
-    function parsetimestamp(self, member: M, text: string, kind: "string" | "number"): core.Timestamp
-        assert2(
+    function parsetimestamp(self, member: M, text: string, kind: "string" | "number"): internal.value.Timestamp
+        assert(
             member is Member and (member as Member).representation == "iso8601seconds",
             "a timestamp requires an explicit declaration mapping"
         )
-        assert2(kind == "string", "ISO timestamp requires a JSON string")
+        assert(kind == "string", "ISO timestamp requires a JSON string")
 
         return timestamps.parsedatetime(text)
     end
 end
 
-local record Factory is plans.PolicyFactory
-    function policy<M is core.Member>(self, member: M): plans.Policy<M>
-        assert2(member is Member, "declaration policy requires a declaration binding")
+local record Factory is json.plan.PolicyFactory
+    function policy<M is internal.value.Member>(self, member: M): json.plan.Policy<M>
+        assert(member is Member, "declaration policy requires a declaration binding")
         return Policy<M>()
     end
 end
 
-export function policy(): plans.PolicyFactory
+export function policy(): json.plan.PolicyFactory
     return Factory()
 end
 
-export function annotations<M is core.Member>(member: M): const{types.reflect.Annotation}?
+export function annotations<M is internal.value.Member>(member: M): const{types.reflect.Annotation}?
     if not (member is Member) then
         return nil
     end
     return (member as Member).annotations
 end
 
-export function label<M is core.Member>(member: M): string?
+export function label<M is internal.value.Member>(member: M): string?
     if not (member is Member) then
         return nil
     end
@@ -1148,7 +1159,7 @@ local function nativeCarrier(info: types.reflect.Info, index: integer, syntax: a
         or kind == "uint16"
         or kind == "uint32"
     then
-        local width = assert2(tonumber(kind:match("%d+")))
+        local width = assert(tonumber(kind:match("%d+")))
         local signed = kind:sub(1, 1) == "i"
         local limit = 2 ^ (width - (signed and 1 or 0))
         return (syntax.kind == "integer" or syntax.kind == "unsigned")
@@ -1161,7 +1172,7 @@ local function nativeCarrier(info: types.reflect.Info, index: integer, syntax: a
     return false
 end
 
-local function directRecord<T>(selected: access.Access<unknown>, recipe: lowering.Recipe<T>): nil
+local function directRecord<T>(selected: accessors.Access<unknown>, recipe: lower.Recipe<T>): nil
     local node: any = selected.info.types[selected.typeindex]
     if node.kind ~= "record"
         or node.construction == nil
@@ -1205,7 +1216,7 @@ local function directRecord<T>(selected: access.Access<unknown>, recipe: lowerin
         field.defaultValue = stored.defaultvalue
     end
     recipe.syntax.access = "record"
-    recipe.syntax.typeObject = assert2(reflect.runtimetype(selected.info, selected.typeindex))
+    recipe.syntax.typeObject = assert(reflect.runtimetype(selected.info, selected.typeindex))
     recipe.syntax.factory = nil
 end
 
@@ -1241,23 +1252,23 @@ end
 
 --- Whether the adapter only forwards to another one, so a nullable plan passes
 --- through it to the adapter that reads or writes the null.
-export function transparent<T, M is core.Member>(adapter: core.Adapter<T, M>): boolean
+export function transparent<T, M is internal.value.Member>(adapter: internal.value.Adapter<T, M>): boolean
     local identity = metatable.get(adapter)
     return identity == Root or identity == Checked or identity == Link or identity == Nullable
 end
 
 -- The private adapter identities prove that unwrapping preserves operations.
 -- Custom views and conversions have different identities and are declined.
-export function nativeRecipe<T, M is core.Member>(
-    adapter: core.Adapter<T, M>,
-    plan: plans.Plan<M>,
-    resolver: lowering.Resolver<M>,
+export function nativeRecipe<T, M is internal.value.Member>(
+    adapter: internal.value.Adapter<T, M>,
+    plan: json.plan.Plan<M>,
+    resolver: lower.Resolver<M>,
     path: string,
     present: boolean?
-): lowering.Recipe<T>?
+): lower.Recipe<T>?
     local identity = metatable.get(adapter)
     if identity == Root or identity == Checked or identity == Link then
-        local wrapper = adapter as unknown as {target: core.Adapter<unknown, M>}
+        local wrapper = adapter as unknown as {target: internal.value.Adapter<unknown, M>}
         local result = resolver:resolve(wrapper.target, plan, path, present)
         if result ~= nil and identity == Checked then
             local selected = (adapter as unknown as Checked).declarationAccess
@@ -1265,47 +1276,47 @@ export function nativeRecipe<T, M is core.Member>(
                 directRecord(selected, result)
             end
         end
-        return result as unknown as lowering.Recipe<T>?
+        return result as unknown as lower.Recipe<T>?
     elseif identity == Sequence then
         local sequence = adapter as unknown as Sequence
         local items: {any} = {}
         for index, child in ipairs(sequence.description.children) do
-            local nested = assert2(plan:child(child.member as unknown as M))
-            local target = sequence.elements.adapters[index] as unknown as core.Adapter<unknown, M>
+            local nested = assert(plan:child(child.member as unknown as M))
+            local target = sequence.elements.adapters[index] as unknown as internal.value.Adapter<unknown, M>
             local recipe = resolver:resolve(target, nested, path)
             if recipe == nil or not inertRecipe(recipe.syntax) then
                 return nil
             end
             items[index] = recipe.syntax
         end
-        return lowering.Recipe<T>(
+        return lower.Recipe<T>(
             syntax = sequence.elements.tuple and {kind = "tuple", items = items} or {kind = "list", element = items[1]}
         )
     elseif identity == Map then
         local mapping = adapter as unknown as Map
         local children = mapping.description.children
         local key = resolver:resolve(
-            mapping.entries.key.adapter as unknown as core.Adapter<unknown, M>,
-            assert2(plan:child(children[1].member as unknown as M)),
+            mapping.entries.key.adapter as unknown as internal.value.Adapter<unknown, M>,
+            assert(plan:child(children[1].member as unknown as M)),
             path
         )
         if key == nil or key.syntax.kind ~= "string" then
             return nil
         end
         local value = resolver:resolve(
-            mapping.entries.value.adapter as unknown as core.Adapter<unknown, M>,
-            assert2(plan:child(children[2].member as unknown as M)),
+            mapping.entries.value.adapter as unknown as internal.value.Adapter<unknown, M>,
+            assert(plan:child(children[2].member as unknown as M)),
             path
         )
         if value == nil or not inertRecipe(value.syntax) then
             return nil
         end
-        return lowering.Recipe<T>(syntax = {kind = "map", value = value.syntax})
+        return lower.Recipe<T>(syntax = {kind = "map", value = value.syntax})
     elseif identity == Nullable then
         -- `completeHint` keeps the compiled native decoder declining these, as
         -- it did before they lowered; the portable schema decoder reads them.
         local inner = resolver:resolve(
-            (adapter as unknown as Nullable).target as unknown as core.Adapter<unknown, M>,
+            (adapter as unknown as Nullable).target as unknown as internal.value.Adapter<unknown, M>,
             plan,
             path,
             true
@@ -1313,11 +1324,11 @@ export function nativeRecipe<T, M is core.Member>(
         if inner == nil then
             return nil
         end
-        return lowering.Recipe<T>(syntax = {kind = "optional", element = inner.syntax, completeHint = false})
+        return lower.Recipe<T>(syntax = {kind = "optional", element = inner.syntax, completeHint = false})
     elseif identity == LiteralSet then
         local set = adapter as unknown as LiteralSet
         local inner = resolver:resolve(
-            set.target as unknown as core.Adapter<unknown, M>,
+            set.target as unknown as internal.value.Adapter<unknown, M>,
             plan,
             path,
             plan.description.nullable
@@ -1325,7 +1336,7 @@ export function nativeRecipe<T, M is core.Member>(
         if inner == nil then
             return nil
         end
-        return lowering.Recipe<T>(
+        return lower.Recipe<T>(
             syntax = {kind = "literals", target = inner.syntax, values = set.values, completeHint = false}
         )
     elseif identity == Scalar then
@@ -1333,19 +1344,19 @@ export function nativeRecipe<T, M is core.Member>(
         local description = scalar.description
         local kind = description.kind
         if kind == "integer" and description.width == 64 and description.signed == true then
-            return lowering.Recipe<T>(
+            return lower.Recipe<T>(
                 syntax = {kind = "integer", strictInteger = true, width = 64, signed = true, completeHint = false}
             )
         end
         if kind == "string" or kind == "bool" or kind == "float" and description.width == 64 then
-            return lowering.Recipe<T>(
+            return lower.Recipe<T>(
                 syntax = {kind = kind == "float" and "number" or kind == "bool" and "boolean" or kind}
             )
         elseif kind == "integer" and description.width ~= 64 then
             local width = description.width as integer
             local signed = description.signed == true
             local limit = 2 ^ (width - (signed and 1 or 0))
-            return lowering.Recipe<T>(
+            return lower.Recipe<T>(
                 syntax = {
                     kind = signed and "integer" or "unsigned",
                     minimum = signed and -limit or 0,
@@ -1356,7 +1367,7 @@ export function nativeRecipe<T, M is core.Member>(
                 }
             )
         elseif kind == "numbertoken" then
-            return lowering.Recipe<T>(syntax = {kind = "integer"})
+            return lower.Recipe<T>(syntax = {kind = "integer"})
         end
     end
 
@@ -1392,7 +1403,7 @@ local function exactInteger(borrows value: unknown, description: Description): s
     return tostring(number)
 end
 
-local record ScalarEncoding is lowering.Encoding<unknown>
+local record ScalarEncoding is lower.Encoding<unknown>
     @readonly dynamic: boolean = false
     @readonly path: string
     @readonly description: Description
@@ -1418,14 +1429,14 @@ local record ScalarEncoding is lowering.Encoding<unknown>
     function token(self, borrows value: unknown): string
         local kind = self.description.kind
         if kind == "string" then
-            return json.quote(value as string)
+            return json.values.quote(value as string)
         elseif kind == "bool" then
             return value == true and "true" or "false"
         elseif kind == "float" then
-            return json.number(numbers.float((value as number) * 1, self.description.width as(32 | 64)))
+            return json.values.number(numbers.float((value as number) * 1, self.description.width as(32 | 64)))
         elseif kind == "numbertoken" then
             local number = (value as number) + 0
-            assert2(
+            assert(
                 number == number and number ~= math.huge and number ~= -math.huge and number % 1 == 0,
                 "expected a finite integer"
             )
@@ -1435,7 +1446,7 @@ local record ScalarEncoding is lowering.Encoding<unknown>
         return self:decimal(value)
     end
 
-    function write(self, borrows value: unknown, exclusive sink: json.Writer, budget: lowering.Budget?): nil
+    function write(self, borrows value: unknown, exclusive sink: json.values.Writer, budget: lower.Budget?): nil
         if budget ~= nil then
             budget:step(self.path)
         end
@@ -1447,11 +1458,11 @@ local record ScalarEncoding is lowering.Encoding<unknown>
         elseif kind == "float" then
             sink:write(numbers.float((value as number) * 1, self.description.width as(32 | 64)))
         else
-            sink:write(json.numbertoken(self:token(value)))
+            sink:write(json.values.numbertoken(self:token(value)))
         end
     end
 
-    function emit(self, borrows value: unknown, out: lowering.Out, budget: lowering.Budget?): nil
+    function emit(self, borrows value: unknown, out: lower.Out, budget: lower.Budget?): nil
         if budget ~= nil then
             budget:step(self.path)
         end
@@ -1459,11 +1470,11 @@ local record ScalarEncoding is lowering.Encoding<unknown>
     end
 end
 
-local record NullableEncoding is lowering.Encoding<unknown>
+local record NullableEncoding is lower.Encoding<unknown>
     @readonly dynamic: boolean
-    @readonly target: lowering.Encoding<unknown>
+    @readonly target: lower.Encoding<unknown>
 
-    function write(self, borrows value: unknown, exclusive sink: json.Writer, budget: lowering.Budget?): nil
+    function write(self, borrows value: unknown, exclusive sink: json.values.Writer, budget: lower.Budget?): nil
         if value == nil then
             sink:null()
         else
@@ -1471,7 +1482,7 @@ local record NullableEncoding is lowering.Encoding<unknown>
         end
     end
 
-    function emit(self, borrows value: unknown, out: lowering.Out, budget: lowering.Budget?): nil
+    function emit(self, borrows value: unknown, out: lower.Out, budget: lower.Budget?): nil
         if value == nil then
             out:put("null")
         else
@@ -1480,30 +1491,29 @@ local record NullableEncoding is lowering.Encoding<unknown>
     end
 end
 
-local record LiteralEncoding is lowering.Encoding<unknown>
+local record LiteralEncoding is lower.Encoding<unknown>
     @readonly dynamic: boolean
-    @readonly target: lowering.Encoding<unknown>
+    @readonly target: lower.Encoding<unknown>
     @readonly values: {[unknown]: boolean}
 
-    function write(self, borrows value: unknown, exclusive sink: json.Writer, budget: lowering.Budget?): nil
-        assert2(self.values[value], "value is outside the declaration's literals")
+    function write(self, borrows value: unknown, exclusive sink: json.values.Writer, budget: lower.Budget?): nil
+        assert(self.values[value], "value is outside the declaration's literals")
         self.target:write(value, sink, budget)
     end
 
-    function emit(self, borrows value: unknown, out: lowering.Out, budget: lowering.Budget?): nil
-        assert2(self.values[value], "value is outside the declaration's literals")
+    function emit(self, borrows value: unknown, out: lower.Out, budget: lower.Budget?): nil
+        assert(self.values[value], "value is outside the declaration's literals")
         self.target:emit(value, out, budget)
     end
 end
 
-local errors = require("nupp.serde.internal.errors")
-local record SequenceEncoding is lowering.Encoding<unknown>
+local record SequenceEncoding is lower.Encoding<unknown>
     @readonly dynamic: boolean = true
     @readonly path: string
-    @readonly items: {lowering.Encoding<unknown>}
+    @readonly items: {lower.Encoding<unknown>}
     @readonly tuple: boolean
-    function write(self, borrows value: unknown, exclusive sink: json.Writer, budget: lowering.Budget?): nil
-        assert2(budget):step(self.path)
+    function write(self, borrows value: unknown, exclusive sink: json.values.Writer, budget: lower.Budget?): nil
+        assert(budget):step(self.path)
         local values = value as {unknown}
         local count = self.tuple and #self.items or #values
         sink:startarray()
@@ -1517,8 +1527,8 @@ local record SequenceEncoding is lowering.Encoding<unknown>
         sink:endarray()
     end
 
-    function emit(self, borrows value: unknown, out: lowering.Out, budget: lowering.Budget?): nil
-        assert2(budget):step(self.path)
+    function emit(self, borrows value: unknown, out: lower.Out, budget: lower.Budget?): nil
+        assert(budget):step(self.path)
         local values = value as {unknown}
         local count = self.tuple and #self.items or #values
         out:put("[")
@@ -1531,25 +1541,25 @@ local record SequenceEncoding is lowering.Encoding<unknown>
         out:put("]")
     end
 end
-local record MapEncoding is lowering.Encoding<unknown>
+local record MapEncoding is lower.Encoding<unknown>
     @readonly dynamic: boolean = true
     @readonly path: string
-    @readonly item: lowering.Encoding<unknown>
-    function write(self, borrows value: unknown, exclusive sink: json.Writer, budget: lowering.Budget?): nil
-        assert2(budget):step(self.path)
+    @readonly item: lower.Encoding<unknown>
+    function write(self, borrows value: unknown, exclusive sink: json.values.Writer, budget: lower.Budget?): nil
+        assert(budget):step(self.path)
         sink:startobject()
         for key, item in pairs(value as {[string]: unknown}) do
             sink:key(key)
             local ok, problem = pcall(self.item.write, self.item, item, sink, budget)
             if not ok then
-                error(errors.prefixerror(problem, self.path .. "[" .. json.encodevalue(key) .. "]"), 0)
+                error(errors.prefixerror(problem, self.path .. "[" .. json.values.encodevalue(key) .. "]"), 0)
             end
         end
         sink:endobject()
     end
 
-    function emit(self, borrows value: unknown, out: lowering.Out, budget: lowering.Budget?): nil
-        assert2(budget):step(self.path)
+    function emit(self, borrows value: unknown, out: lower.Out, budget: lower.Budget?): nil
+        assert(budget):step(self.path)
         out:put("{")
         local empty = true
         for key, item in pairs(value as {[string]: unknown}) do
@@ -1557,7 +1567,7 @@ local record MapEncoding is lowering.Encoding<unknown>
                 error("JSON object keys must be strings", 0)
             end
             out:put(empty and "" or ",")
-            out:put(json.quote(key))
+            out:put(json.values.quote(key))
             out:put(":")
             empty = false
             self.item:emit(item, out, budget)
@@ -1566,33 +1576,33 @@ local record MapEncoding is lowering.Encoding<unknown>
     end
 end
 
-local function stringKey(adapter: core.Adapter<unknown, Member>): boolean
+local function stringKey(adapter: internal.value.Adapter<unknown, Member>): boolean
     local identity = metatable.get(adapter)
     if identity == Checked or identity == Link then
-        return stringKey((adapter as unknown as {target: core.Adapter<unknown, Member>}).target)
+        return stringKey((adapter as unknown as {target: internal.value.Adapter<unknown, Member>}).target)
     end
 
     return identity == Scalar and (adapter as Scalar).description.kind == "string"
 end
 
-export function nativeEncoding<T, M is core.Member>(
-    adapter: core.Adapter<T, M>,
-    plan: plans.Plan<M>,
-    resolver: lowering.EncodeResolver<M>,
+export function nativeEncoding<T, M is internal.value.Member>(
+    adapter: internal.value.Adapter<T, M>,
+    plan: json.plan.Plan<M>,
+    resolver: lower.EncodeResolver<M>,
     path: string,
     present: boolean?
-): lowering.Encoding<T>?
+): lower.Encoding<T>?
     local identity = metatable.get(adapter)
     if identity == Root or identity == Checked or identity == Link then
-        local wrapper = adapter as unknown as {target: core.Adapter<unknown, M>}
-        return resolver:resolve(wrapper.target, plan, path, present) as unknown as lowering.Encoding<T>?
+        local wrapper = adapter as unknown as {target: internal.value.Adapter<unknown, M>}
+        return resolver:resolve(wrapper.target, plan, path, present) as unknown as lower.Encoding<T>?
     elseif identity == Sequence then
         local sequence = adapter as unknown as Sequence
-        local items: {lowering.Encoding<unknown>} = {}
+        local items: {lower.Encoding<unknown>} = {}
         for index, child in ipairs(sequence.description.children) do
-            local nested = assert2(plan:child(child.member as unknown as M))
+            local nested = assert(plan:child(child.member as unknown as M))
             local item = resolver:resolve(
-                sequence.elements.adapters[index] as unknown as core.Adapter<unknown, M>,
+                sequence.elements.adapters[index] as unknown as internal.value.Adapter<unknown, M>,
                 nested,
                 "$"
             )
@@ -1605,21 +1615,25 @@ export function nativeEncoding<T, M is core.Member>(
             items = items,
             tuple = sequence.elements.tuple,
             path = path
-        ) as unknown as lowering.Encoding<T>
+        ) as unknown as lower.Encoding<T>
     elseif identity == Map then
         local mapping = adapter as unknown as Map
         if not stringKey(mapping.entries.key.adapter) then
             return nil
         end
-        local nested = assert2(plan:child(mapping.description.children[2].member as unknown as M))
-        local item = resolver:resolve(mapping.entries.value.adapter as unknown as core.Adapter<unknown, M>, nested, "$")
+        local nested = assert(plan:child(mapping.description.children[2].member as unknown as M))
+        local item = resolver:resolve(
+            mapping.entries.value.adapter as unknown as internal.value.Adapter<unknown, M>,
+            nested,
+            "$"
+        )
         if item == nil then
             return nil
         end
-        return MapEncoding(item = item, path = path) as unknown as lowering.Encoding<T>
+        return MapEncoding(item = item, path = path) as unknown as lower.Encoding<T>
     elseif identity == Nullable then
         local inner = resolver:resolve(
-            (adapter as unknown as Nullable).target as unknown as core.Adapter<unknown, M>,
+            (adapter as unknown as Nullable).target as unknown as internal.value.Adapter<unknown, M>,
             plan,
             path,
             true
@@ -1628,13 +1642,13 @@ export function nativeEncoding<T, M is core.Member>(
             return nil
         end
         return NullableEncoding(
-            target = inner as unknown as lowering.Encoding<unknown>,
+            target = inner as unknown as lower.Encoding<unknown>,
             dynamic = inner.dynamic
-        ) as unknown as lowering.Encoding<T>
+        ) as unknown as lower.Encoding<T>
     elseif identity == LiteralSet then
         local set = adapter as unknown as LiteralSet
         local inner = resolver:resolve(
-            set.target as unknown as core.Adapter<unknown, M>,
+            set.target as unknown as internal.value.Adapter<unknown, M>,
             plan,
             path,
             plan.description.nullable
@@ -1643,15 +1657,15 @@ export function nativeEncoding<T, M is core.Member>(
             return nil
         end
         return LiteralEncoding(
-            target = inner as unknown as lowering.Encoding<unknown>,
+            target = inner as unknown as lower.Encoding<unknown>,
             values = set.values,
             dynamic = inner.dynamic
-        ) as unknown as lowering.Encoding<T>
+        ) as unknown as lower.Encoding<T>
     elseif identity == Scalar then
         local scalar = adapter as unknown as Scalar
         local kind = scalar.description.kind
         if kind == "string" or kind == "bool" or kind == "float" or kind == "numbertoken" or kind == "integer" then
-            return ScalarEncoding(description = scalar.description, path = path) as unknown as lowering.Encoding<T>
+            return ScalarEncoding(description = scalar.description, path = path) as unknown as lower.Encoding<T>
         end
     end
 

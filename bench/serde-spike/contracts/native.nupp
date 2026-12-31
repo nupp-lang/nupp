@@ -1,17 +1,16 @@
-local __serdeJson = require("serde.json")
-local native = require("serde.native")
-local declaration = require("serde")
-local core = require("serde")
-local documents = require("serde.document")
-local numbers = require("serde.codec")
-local persistence = require("serde.document")
-local util = require("types")
+import serde.native
+import serde.json
+import serde
+import serde.codec
+import types
+import example.richmodel
+import serde.adapters
 
 local record Save
     name: string
     score: uint64
 end
-local binding = declaration.binding(Save)
+local binding = serde.binding(Save)
 local saved = Save(name = "game", score = 18446744073709551615ULL)
 local bytes = native.encode(binding, saved)
 local restored = native.decode(binding, bytes)
@@ -21,7 +20,7 @@ local record Evolved
     name: string
     lives: integer = 3
 end
-local evolved = native.decode(declaration.binding(Evolved), bytes)
+local evolved = native.decode(serde.binding(Evolved), bytes)
 assert(evolved.name == "game" and evolved.score == saved.score and evolved.lives == 3)
 assert(not pcall(native.decode, binding, bytes .. "\0"))
 assert(not pcall(native.decode, binding, bytes:sub(1, #bytes - 1)))
@@ -35,7 +34,7 @@ local record Pair
     second: Child
 end
 local shared = Child(value = 7)
-local pairBinding = declaration.binding(Pair)
+local pairBinding = serde.binding(Pair)
 local pair = native.decode(pairBinding, native.encode(pairBinding, Pair(first = shared, second = shared)))
 assert(pair.first.value == 7 and pair.second.value == 7 and pair.first ~= pair.second)
 local record Node
@@ -44,22 +43,25 @@ local record Node
 end
 local cycle = Node(value = 1)
 cycle.next = cycle
-assert(not pcall(native.encode, declaration.binding(Node), cycle))
-local document = documents.tuple({
-    documents.null(),
-    documents.integer(numbers.integer("-9223372036854775808", 64, true)),
-    documents.bytes("\0\255blob"),
-    documents.decimal(core.Decimal(coefficient = "-0", exponent = -5)),
-    documents.float(core.Float(value = 1.5, width = 32)),
-    documents.biginteger("123456789012345678901234567890"),
-    documents.timestamp(core.Timestamp(seconds = "-1", nanos = 123456789)),
-    documents.boundary(documents.null()),
-    documents.union("choice", documents.bool(false)),
-    documents.map({
-        documents.MapEntry(key = documents.integer(numbers.integer("7", 8, false)), value = documents.null())
+assert(not pcall(native.encode, serde.binding(Node), cycle))
+local document = serde.document.tuple({
+    serde.document.null(),
+    serde.document.integer(codec.integer("-9223372036854775808", 64, true)),
+    serde.document.bytes("\0\255blob"),
+    serde.document.decimal(serde.Decimal(coefficient = "-0", exponent = -5)),
+    serde.document.float(serde.Float(value = 1.5, width = 32)),
+    serde.document.biginteger("123456789012345678901234567890"),
+    serde.document.timestamp(serde.Timestamp(seconds = "-1", nanos = 123456789)),
+    serde.document.boundary(serde.document.null()),
+    serde.document.union("choice", serde.document.bool(false)),
+    serde.document.map({
+        serde.document.MapEntry(
+            key = serde.document.integer(codec.integer("7", 8, false)),
+            value = serde.document.null()
+        )
     })
 })
-local adapter = documents.adapter()
+local adapter = serde.document.adapter()
 local dynamic = native.decodedocument(adapter, native.encodedocument(adapter, document))
 assert(dynamic.kind == "tuple" and dynamic:size() == 10 and dynamic:at(1).kind == "null")
 assert(dynamic:at(2):integer().decimal == "-9223372036854775808" and dynamic:at(3):bytes() == "\0\255blob")
@@ -68,24 +70,24 @@ assert(dynamic:at(5):float().width == 32 and dynamic:at(6):biginteger() == docum
 assert(dynamic:at(7):timestamp().nanos == 123456789 and dynamic:at(8):document().kind == "null")
 assert(dynamic:at(9).kind == "union" and not assert(dynamic:at(9):get("choice")):bool())
 assert(dynamic:at(10):entry(1).key:integer().decimal == "7" and dynamic:at(10):entry(1).value.kind == "null")
-local record Atom is core.Atom
+local record Atom is serde.Atom
     @readonly family: table = {}
-    function snapshot(borrows self): core.Atom
+    function snapshot(borrows self): serde.Atom
         return Atom(family = self.family)
     end
 end
-assert(not pcall(native.encodedocument, adapter, documents.atom(Atom())))
+assert(not pcall(native.encodedocument, adapter, serde.document.atom(Atom())))
 
-local key: util.Key<Save> = util.Key()
-local localKey: util.Key<string> = util.Key()
-local registry = persistence.storeregistry()
+local key: types.Key<Save> = types.Key()
+local localKey: types.Key<string> = types.Key()
+local registry = serde.document.storeregistry()
 registry:register("game", key, binding, 1)
-local store = util.Store.create()
+local store = types.Store.create()
 store:set(key, saved)
 store:set(localKey, "transient")
 local snapshot = registry:save(store)
 assert(#snapshot.entries == 1 and snapshot.entries[1].name == "game")
-local stateBinding = persistence.storebinding()
+local stateBinding = serde.document.storebinding()
 local snapshotBytes = native.encode(stateBinding, snapshot)
 local loaded = registry:load(native.decode(stateBinding, snapshotBytes), "reject")
 assert(assert(loaded:get(key)).score == saved.score and loaded:get(localKey) == nil)
@@ -94,8 +96,8 @@ assert(
         registry:register("game", key, binding, 1)
     end)
 )
-local future = persistence.StoreEntry(name = "future", version = 1, value = documents.null())
-local mixed = persistence.StoreSnapshot(entries = {snapshot.entries[1], future})
+local future = serde.document.StoreEntry(name = "future", version = 1, value = serde.document.null())
+local mixed = serde.document.StoreSnapshot(entries = {snapshot.entries[1], future})
 assert(not pcall(registry.load, registry, mixed, "reject"))
 assert(assert(registry:load(mixed, "skip"):get(key)).name == saved.name)
 assert(store:get(localKey) == "transient" and store:get(key) == saved)
@@ -103,31 +105,34 @@ assert(
     not pcall(
         registry.load,
         registry,
-        persistence.StoreSnapshot(entries = {snapshot.entries[1], snapshot.entries[1]}),
+        serde.document.StoreSnapshot(entries = {snapshot.entries[1], snapshot.entries[1]}),
         "skip"
     )
 )
-local record Upgrade is persistence.Migration
-    function apply(self, version: integer, value: documents.Document): documents.Document
+local record Upgrade is serde.document.Migration
+    function apply(self, version: integer, value: serde.document.Document): serde.document.Document
         assert(version == 1)
-        return documents.object({
-            documents.Entry(name = "score", value = assert(value:get("score"))),
-            documents.Entry(name = "name", value = documents.string(assert(value:get("name")):string() .. " upgraded"))
+        return serde.document.object({
+            serde.document.Entry(name = "score", value = assert(value:get("score"))),
+            serde.document.Entry(
+                name = "name",
+                value = serde.document.string(assert(value:get("name")):string() .. " upgraded")
+            )
         })
     end
 end
-local versionTwo = persistence.storeregistry()
+local versionTwo = serde.document.storeregistry()
 versionTwo:register("game", key, binding, 2, Upgrade())
 assert(assert(versionTwo:load(snapshot, "reject"):get(key)).name == "game upgraded")
-local wrongVersion = persistence.StoreSnapshot(
-    entries = {persistence.StoreEntry(name = "game", version = 3, value = snapshot.entries[1].value)}
+local wrongVersion = serde.document.StoreSnapshot(
+    entries = {serde.document.StoreEntry(name = "game", version = 3, value = snapshot.entries[1].value)}
 )
 assert(not pcall(versionTwo.load, versionTwo, wrongVersion, "reject"))
 
-local nonfinite = documents.list({
-    documents.float(core.Float(value = math.huge, width = 64)),
-    documents.float(core.Float(value = -math.huge, width = 32)),
-    documents.float(core.Float(value = 0 / 0, width = 64))
+local nonfinite = serde.document.list({
+    serde.document.float(serde.Float(value = math.huge, width = 64)),
+    serde.document.float(serde.Float(value = -math.huge, width = 32)),
+    serde.document.float(serde.Float(value = 0 / 0, width = 64))
 })
 local preserved = native.decodedocument(adapter, native.encodedocument(adapter, nonfinite))
 assert(preserved:at(1):float().value == math.huge and preserved:at(2):float().value == -math.huge)
@@ -139,35 +144,32 @@ assert(hot:decode(binding, hot:encode(binding, saved)).score == saved.score)
 assert(hot:cachedbindings() == 1)
 hot:clear()
 assert(hot:cachedbindings() == 0)
-local json = require("serde.json")
-local model = require("example.richmodel")
 assert(
     not pcall(function(): string
-        return json.codec(model.policy(false)):encode(adapter:contents(), nonfinite)
+        return json.codec(richmodel.policy(false)):encode(adapter:contents(), nonfinite)
     end)
 )
 
 local record Floating
     value: number
 end
-local floating = declaration.binding(Floating)
+local floating = serde.binding(Floating)
 local negativeZero = -1 / math.huge
 assert(1 / native.decode(floating, native.encode(floating, Floating(value = negativeZero))).value == -math.huge)
 
-local record DocumentMember is core.Member
+local record DocumentMember is serde.Member
     @readonly name: string = "document"
     @readonly index: integer?
 end
-local scalar = require("serde.adapters")
-local documentBinding = core.Bound<documents.Document, DocumentMember>(
-    adapter = scalar.document(DocumentMember(), adapter)
+local documentBinding = serde.Bound<serde.document.Document, DocumentMember>(
+    adapter = adapters.document(DocumentMember(), adapter)
 )
 local boundDocument = native.decode(
     documentBinding,
     native.encode(
         documentBinding,
-        documents.object({
-            documents.Entry(name = "child", value = documents.bytes("bytes"))
+        serde.document.object({
+            serde.document.Entry(name = "child", value = serde.document.bytes("bytes"))
         })
     )
 )

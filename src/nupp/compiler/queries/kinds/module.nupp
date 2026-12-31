@@ -3,10 +3,9 @@ A module's interface hash. It reads the module's `source` and `checkcache` and
 the `module` of each dependency this run also asks for, so an equal interface
 stops invalidation there. The engine's context is a `States`.
 ]]
-
-const engine = require("nupp.compiler.queries.engine")
-const numbers = require("nupp.compiler.queries.kindnumbers")
-const {type Engine} = require("nupp.compiler.queries.engine")
+import nupp.compiler.queries.engine
+import nupp.compiler.queries.kindnumbers
+import nupp.compiler.queries.engine.{Engine}
 
 --- The check cache's records are what is written, until declarations replace
 --- the module as the unit.
@@ -36,12 +35,12 @@ end
 --- The interface hash the check cache holds for the module.
 export function compute(e: Engine, key: string): any
     const states = e.context as States
-    engine.get(e, numbers.SOURCE, key)
-    engine.get(e, numbers.CHECKCACHE, key)
+    engine.get(e, kindnumbers.SOURCE, key)
+    engine.get(e, kindnumbers.CHECKCACHE, key)
     const state = states.current[key]
     for _, dep in ipairs(state and state.dependencies or {}) do
         if states.asked[dep] then
-            engine.get(e, numbers.MODULE, dep)
+            engine.get(e, kindnumbers.MODULE, dep)
         end
     end
 

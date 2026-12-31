@@ -25,25 +25,27 @@ A listener and a connection are owners. See
 [ownership.md](docs/learn/runtime/ownership/borrowing.md) for the contract they are handed
 out under.
 ]]
+import nupp.runtime.target
+import nupp.io
+import nupp.suspension
+import nupp.runtime.operations
+import bytes.span
+import nupp.runtime.restorepolicies
+import nupp.io.net.restored
+import assert
+import nupp.io.internal.scalars
+import nupp.io.internal
+import nupp.runtime.storage
+import nupp.io.net.contracts
+import nupp.io.net.types
+import nupp.io.net
+import nupp.io.{Reader, Writer}
+import nupp.io.internal.bytes.{Buffer}
+import io.internal.files.path.{Path}
 
 local valueType: function(borrows value: any): string = type as any
 
-const assert2 = require("assert")
-
-local target = require("nupp.runtime.target")
-
-const io = require("nupp.io")
-local scalarAdapters = require("nupp.io.internal.scalars")
-const {type Reader} = require("nupp.io")
-const {type Writer} = require("nupp.io")
-const {type Buffer, copyStringToSpan} = require("nupp.io.internal.bytes")
-const {type Path} = require("io.internal.files.path")
-
-local suspension = require("nupp.suspension")
-const operations = require("nupp.runtime.operations")
-local span = require("bytes.span")
-local physical = require("nupp.runtime.storage")
-local spanStringValue: function(borrows source: const uint8[?], count: integer): string = physical.string as any
+local spanStringValue: function(borrows source: const uint8[?], count: integer): string = storage.string as any
 
 --- The bytes a shared span addresses, without copying them twice.
 local function spanString(borrows source: span.Span<uint8>): string
@@ -52,16 +54,10 @@ local function spanString(borrows source: span.Span<uint8>): string
     return spanStringValue(pointer, #source)
 end
 
-const contract = require("nupp.io.net.contracts")
-local provider: contract.Provider = do
-    assert2(target.host == "native", "nupp.io.net: no implementation is available")
-    yield _G.require("nupp.runtime.provider.nativenet") as contract.Provider
+local provider: contracts.Provider = do
+    assert(target.host == "native", "nupp.io.net: no implementation is available")
+    yield _G.require("nupp.runtime.provider.nativenet") as contracts.Provider
 end
-
-const shared = require("nupp.io.net.types")
-local layering = require("nupp.io.net.internal")
-local restorepolicies = require("nupp.runtime.restorepolicies")
-local restored = require("nupp.io.net.restored")
 
 ----------------------------------------------------------------------------
 -- What a socket is described by
@@ -143,7 +139,7 @@ export type DatagramOptions = {
 }
 
 --- Where a datagram came from, and where one may be sent.
-export type Address = shared.Address
+export type Address = types.Address
 
 --- What a
 ---
@@ -223,7 +219,7 @@ local function await(operation: string, borrows ready: function(): boolean, aban
     -- The suspension contract unregisters its sources before returning or raising.
     -- Keep the actual closure and its captured span roots; only the scheduler's
     -- temporary callback registration lies outside lexical borrow tracking.
-    local held = require("nupp.io.internal.bytes").waitCallback(ready)
+    local held = internal.bytes.waitCallback(ready)
     local state = @unsafe own.release(held)
     local pollReady = state.callback
     if pollReady() then
@@ -269,7 +265,7 @@ end
 --- The three states live here, and both faces of a connection share them: bytes,
 --- a park because none have arrived yet, or empty because the peer closed its
 --- sending half. Empty is only ever the end.
-local function readOnce(chosen: contract.Provider, handle: any, wanted: integer): (string?, string?)
+local function readOnce(chosen: contracts.Provider, handle: any, wanted: integer): (string?, string?)
     local chunk: string? = nil
     local failure: string? = nil
     await("nupp.io.net read", function(): boolean
@@ -300,7 +296,7 @@ local function readOnce(chosen: contract.Provider, handle: any, wanted: integer)
 end
 
 local function readSpanOnce(
-    chosen: contract.Provider,
+    chosen: contracts.Provider,
     handle: any,
     exclusive destination: span.ByteWriteSpan
 ): (integer?, string?)
@@ -311,7 +307,7 @@ local function readSpanOnce(
         if chunk == nil then
             return nil, why
         end
-        copyStringToSpan(destination, chunk)
+        internal.bytes.copyStringToSpan(destination, chunk)
         return #chunk
     end
     local landed: integer = 0
@@ -343,7 +339,7 @@ end
 --- sent, so an input larger than it proceeds rather than waiting for room it
 --- will never have.
 local function writeAll(
-    chosen: contract.Provider,
+    chosen: contracts.Provider,
     handle: any,
     highWater: integer,
     borrows bytes: string | span.Span<uint8>
@@ -417,7 +413,7 @@ end
 --- An empty queue is not by itself success: a write that failed leaves nothing
 --- pending either, so the failure has to be asked about separately or a caller
 --- sees success at the moment its bytes were lost.
-local function drain(chosen: contract.Provider, handle: any): (boolean, string?)
+local function drain(chosen: contracts.Provider, handle: any): (boolean, string?)
     await("nupp.io.net flush", function(): boolean
         return (chosen:pending(handle) == 0 and not chosen:shuttingdown(handle)) or chosen:writefailed(handle)
     end)
@@ -440,13 +436,13 @@ end
 export record DirectionView is io.Reader, io.Writer
     --- Takes both directions as one owned scalar stream.
     function scalar(takes self): affine(io.ScalarStream)
-        return scalarAdapters.duplex(self)
+        return scalars.duplex(self)
     end
 
     --- The same platform and handle the connection has. Not the connection
     --- itself: a view that held one would own it, and closing the view would
     --- release a socket somebody else is still using.
-    @private @readonly _provider: contract.Provider
+    @private @readonly _provider: contracts.Provider
 
     @private @readonly _handle: any
     @private @readonly _writing: boolean
@@ -562,10 +558,10 @@ end
 export record Stream is io.Reader, io.Writer
     --- Takes both directions as one owned scalar stream.
     function scalar(takes self): affine(io.ScalarStream)
-        return scalarAdapters.duplex(self)
+        return scalars.duplex(self)
     end
 
-    @private _provider: contract.Provider
+    @private _provider: contracts.Provider
     @private _handle: any
     @private _closed: boolean
     @private _shutdown: boolean
@@ -843,7 +839,7 @@ end
 --- A listening socket.
 --- @export
 export record Listener is own.Closeable
-    @private _provider: contract.Provider
+    @private _provider: contracts.Provider
     @private _handle: any
     @private _closed: boolean
     @private _highWater: integer
@@ -924,7 +920,7 @@ end
 --- into a run, because the boundaries between them are the protocol.
 --- @export
 export record Datagram is own.Closeable
-    @private _provider: contract.Provider
+    @private _provider: contracts.Provider
     @private _handle: any
     @private _closed: boolean
 
@@ -1003,7 +999,7 @@ export record Datagram is own.Closeable
         const landed = #(bytes or "") as integer
         if landed > 0 then
             const input = span.fromstring(bytes or "")
-            const lease = require("nupp.io.internal.bytes").reserveAt(destination, 0, landed)
+            const lease = internal.bytes.reserveAt(destination, 0, landed)
             do
                 const output = lease:span()
                 for index = 1, landed do
@@ -1279,10 +1275,10 @@ local function takeStreamHandle(takes source: Stream): any
     return stream._handle
 end
 
-require("nupp.io.internal.bytes").readercompat(DirectionView as table)
-require("nupp.io.internal.bytes").readercompat(Stream as table)
+internal.bytes.readercompat(DirectionView as table)
+internal.bytes.readercompat(Stream as table)
 
-layering.takeStreamHandle = takeStreamHandle
+net.internal.takeStreamHandle = takeStreamHandle
 
 ----------------------------------------------------------------------------
 -- Snapshots

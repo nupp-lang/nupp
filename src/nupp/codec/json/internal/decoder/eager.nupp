@@ -1,4 +1,4 @@
-local _fused = require("nupp.codec.json.internal.decoder.fused")
+import nupp.codec.json.internal.decoder.fused
 
 export const OK = 0
 export const SYNTAX = 1
@@ -14,7 +14,7 @@ export const TAPE = 5
 --- escapes as it does.
 --- @raises string when the native builder cannot be loaded, value allocation
 --- fails, or the builder rejects a malformed escaped string
-export const decode = _fused.decodeEager as function(
+export const decode = fused.decodeEager as function(
     string,
     unknown,
     unknown?,

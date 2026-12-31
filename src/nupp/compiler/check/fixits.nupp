@@ -10,10 +10,9 @@ guess between them.
 None of this reads the checker's scopes, only the parse and the project index,
 so it is built once per file and asked, rather than threaded through the walk.
 ]]
-
-local F = require("nupp.compiler.syntax.syntaxfields")
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
-local state = require("nupp.compiler.check.state")
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.check.state
+import nupp.compiler.syntax.syntaxfields
 
 --- The edits a file's diagnostics can offer. Built once per file and asked, since
 --- none of it reads the walk's scopes, only the parse and the project index.
@@ -238,19 +237,24 @@ export function new(result: state.Parse, env: state.Env?, view: syntaxview.View)
     --- has already written, which is true whether or not the module resolves.
     local function topLevelRequires(): {any}
         local found = {}
-        for _, block in ipairs(F.Chunk.blocks(view, result.root) or {}) do
-            for _, stat in ipairs(F.Block.stats(view, block) or {}) do
-                local local_ = F.LocalStmt.is(view, stat)
-                local names = local_ and F.LocalStmt.names(view, stat) or nil
-                local exprs = local_ and F.LocalStmt.exprs(view, stat) or nil
+        for _, block in ipairs(syntaxfields.Chunk.blocks(view, result.root) or {}) do
+            for _, stat in ipairs(syntaxfields.Block.stats(view, block) or {}) do
+                local local_ = syntaxfields.LocalStmt.is(view, stat)
+                local names = local_ and syntaxfields.LocalStmt.names(view, stat) or nil
+                local exprs = local_ and syntaxfields.LocalStmt.exprs(view, stat) or nil
                 local expr = local_ and #(names or {}) == 1 and exprs and #exprs == 1 and exprs[1] or nil
-                local callee = expr and F.Call.is(view, expr) and F.Call.obj(view, expr) or nil
-                local token = callee and F.NameExpr.is(view, callee) and F.NameExpr.token(view, callee) or nil
+                local callee = expr and syntaxfields.Call.is(view, expr) and syntaxfields.Call.obj(view, expr) or nil
+                local token = callee
+                    and syntaxfields.NameExpr.is(view, callee)
+                    and syntaxfields.NameExpr.token(view, callee)
+                    or nil
                 if token and token.text == "require" then
-                    local args = F.Call.args(view, expr)
+                    local args = syntaxfields.Call.args(view, expr)
                     local argExprs = args and syntaxview.field(view, args, "exprs") or nil
                     local arg = argExprs and argExprs[1]
-                    local strTok = arg and F.StringLit.is(view, arg) and F.StringLit.token(view, arg)
+                    local strTok = arg
+                        and syntaxfields.StringLit.is(view, arg)
+                        and syntaxfields.StringLit.token(view, arg)
                         or args and syntaxview.field(view, args, "str")
                         or nil
                     local text = strTok and strTok.text or ""
@@ -278,8 +282,8 @@ export function new(result: state.Parse, env: state.Env?, view: syntaxview.View)
             end
             return {offset = tok.offset + #tok.text, length = 0, newText = "\n" .. line}
         end
-        local firstBlock = (F.Chunk.blocks(view, result.root) or {})[1]
-        local firstStat = firstBlock and (F.Block.stats(view, firstBlock) or {})[1]
+        local firstBlock = (syntaxfields.Chunk.blocks(view, result.root) or {})[1]
+        local firstStat = firstBlock and (syntaxfields.Block.stats(view, firstBlock) or {})[1]
         local tok = firstStat and syntaxview.firstToken(view, firstStat)
         if not tok then
             return nil

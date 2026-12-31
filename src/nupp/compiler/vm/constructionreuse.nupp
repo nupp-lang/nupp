@@ -1,10 +1,11 @@
-local graph = require("nupp.compiler.vm.graph")
-local library = require("nupp.compiler.vm.corelibrary")
-local recordplan = require("nupp.compiler.vm.recordplan")
-local recordkinds = require("nupp.compiler.vm.recordkinds")
-local variablerows = require("nupp.compiler.vm.variablerows")
-const RAW_SET = library.id("RAWSET")
-local {type Layout} = require("nupp.compiler.vm.recordplan")
+import nupp.compiler.vm.graph
+import nupp.compiler.vm.recordplan
+import nupp.compiler.vm.recordkinds
+import nupp.compiler.vm.variablerows
+import nupp.compiler.vm.corelibrary
+import nupp.compiler.vm.recordplan.{Layout}
+
+const RAW_SET = corelibrary.id("RAWSET")
 
 -- Both constructions must replace the entire layout. A field omitted from
 -- the new construction could otherwise keep the old value alive.

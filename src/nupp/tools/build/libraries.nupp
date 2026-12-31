@@ -1,7 +1,7 @@
-local fs = require("nupp.compiler.fs")
-local cst = require("nupp.compiler.syntax.cst")
-local stable = require("nupp.compiler.stable")
-const {type Binding} = require("nupp.compiler.project.libraries")
+import nupp.compiler.fs
+import nupp.compiler.syntax.cst
+import nupp.compiler.stable
+import nupp.compiler.project.libraries.{Binding}
 
 export type Sidecar = {
     name: string,

@@ -31,13 +31,12 @@ one the caller owns instead. `bus:clear(address)` removes registrations at one
 address; `bus:reset()` removes every registration while retaining storage and
 allocator configuration. `bus:count()` returns the number of live registrations.
 ]]
+import nupp.derive
+import nupp.util.internal.pool
+import nupp.internal.metatable
 
 const derive2 = require("types.derive")
 const types2 = require("types")
-
-local derive = require("nupp.derive")
-local pool = require("nupp.util.internal.pool")
-local metatable = require("nupp.internal.metatable")
 
 ----------------------------------------------------------------------------
 -- Declarations

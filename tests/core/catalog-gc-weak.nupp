@@ -6,7 +6,7 @@
 -- naming a held object, a string, a number or a boolean never goes. A
 -- storage view is a collectable object here, not a string (the core numbers
 -- it as the VM numbers a string slice).
-local calls = require("nupp.runtime.storagecalls")
+import nupp.runtime.storagecalls
 
 local function count(t: any): integer
     local n: integer = 0
@@ -89,7 +89,7 @@ local function views(block: any): any
     local t: any = setmetatable({}, {__mode = "v"})
     -- The view is stored for the collector to clear, not used after.
     @unsafe do
-        t[1] = calls.cast(block, 1)
+        t[1] = storagecalls.cast(block, 1)
     end
     t[2] = block
 
@@ -119,7 +119,7 @@ local holder: any = {}
 local links = chain(holder, 20)
 local own = selfish()
 local sides = both(held)
-local block: any = calls.allocbytes(8)
+local block: any = storagecalls.allocbytes(8)
 local viewed = views(block)
 local marked = lettered()
 local strong = strengthened()

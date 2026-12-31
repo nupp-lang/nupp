@@ -1,4 +1,5 @@
 @!internal
+import nupp.cli.internal.terminalhost
 
 --- How terminal styling is selected.
 export type ColorMode = "auto" | "always" | "never"
@@ -42,8 +43,6 @@ local CODES = {
     heading = "1;35",
 }
 local RESET = "\27[0m"
-
-local terminalHost = require("nupp.cli.internal.terminalhost")
 
 local function plain(text: string): string
     return text
@@ -116,7 +115,7 @@ local function capable(fd: integer): boolean
         return false
     end
 
-    return terminalHost.isTerminal(fd)
+    return terminalhost.isTerminal(fd)
 end
 
 local mode: ColorMode = "auto"
@@ -170,7 +169,7 @@ end
 export function isTerminal(stream: io.File): boolean
     local known = terminals[stream]
     if known == nil then
-        known = terminalHost.isTerminal(DESCRIPTOR[stream] or 1)
+        known = terminalhost.isTerminal(DESCRIPTOR[stream] or 1)
         terminals[stream] = known
     end
 
@@ -183,7 +182,7 @@ end
 --- that is usually not exported and is stale whenever it is: a window resized
 --- after the shell started still reports the width it had at login.
 export function columns(stream: io.File): integer?
-    local measured = terminalHost.columns(DESCRIPTOR[stream] or 1)
+    local measured = terminalhost.columns(DESCRIPTOR[stream] or 1)
     if measured ~= nil then
         return measured
     end

@@ -1,14 +1,13 @@
 -- The backend records (nupp.compiler.backend.backend): each listed one lowers a
 -- graph through its fields alone, and selects every operation family.
-
-const {type Backend} = require("nupp.compiler.backend.backend")
-const backends = require("nupp.compiler.backend.list")
-const coverage = require("nupp.compiler.backend.coverage")
-const family = require("nupp.compiler.backend.family")
-const graph = require("nupp.compiler.vm.graph")
-const ir = require("nupp.compiler.backend.ir")
-const sink = require("nupp.compiler.backend.nativegraph")
-const transport = require("nupp.core.transportbundle")
+import nupp.compiler.backend.coverage
+import nupp.compiler.backend.family
+import nupp.compiler.vm.graph
+import nupp.compiler.backend.ir
+import nupp.compiler.backend.list
+import nupp.compiler.backend.nativegraph
+import nupp.core.transportbundle
+import nupp.compiler.backend.backend.{Backend}
 
 const CALLEE = "nupp.runtime.core.guestops.charge"
 const DISPATCH_OFFSET = 64
@@ -46,7 +45,7 @@ end
 local function lowers(backend: Backend, triple: string): nil
     local name = backend.target.name
     local options = {windows = triple:find("windows", 1, true) ~= nil}
-    local f = sink.derivedHandler(handler(), "probe", DISPATCH_OFFSET, triple).machine
+    local f = nativegraph.derivedHandler(handler(), "probe", DISPATCH_OFFSET, triple).machine
     local code = backend.encode.run(f, backend.allocate.run(f, options), options)
     assert(code.machine == name, "the code names its machine")
     assert(code.frameBytes >= 0 and code.frameBytes % 16 == 0, name .. ": an aligned arena frame")
@@ -64,22 +63,22 @@ local function lowers(backend: Backend, triple: string): nil
     assert(not pcall(backend.write.place, code, CODE_AT, {}), name .. ": an unbound callee is refused")
 
     if code.bytes == nil then
-        code.bytes = transport.wordBytes(code.words as {integer})
+        code.bytes = transportbundle.wordBytes(code.words as {integer})
     end
     local joined = backend.write.join(code, CODE_AT, {[CALLEE] = NEAR})
-    assert(joined == transport.wordBytes(near), name .. ": bytes are placed as words are")
+    assert(joined == transportbundle.wordBytes(near), name .. ": bytes are placed as words are")
     assert(not pcall(backend.write.join, code, CODE_AT, {}), name .. ": an unbound callee is refused")
 end
 
 export function eachBackendLowersAGraph(): string
-    for _, backend in ipairs(backends.backends) do
-        assert(backends.find(backend.target.name) == backend)
+    for _, backend in ipairs(list.backends) do
+        assert(list.find(backend.target.name) == backend)
         for _, triple in ipairs(backend.target.triples) do
             assert(backend.registers.conventions[triple] ~= nil, triple .. " has no C convention")
             lowers(backend, triple)
         end
     end
-    assert(backends.find("riscv64") == nil)
+    assert(list.find("riscv64") == nil)
 
     return "one graph lowered through every listed backend"
 end
@@ -88,7 +87,7 @@ export function eachBackendSelectsEveryFamily(): string
     for op, name in ipairs(ir.opNames) do
         assert(family.names[family.of[op]] ~= nil, name .. " is in no family")
     end
-    for _, backend in ipairs(backends.backends) do
+    for _, backend in ipairs(list.backends) do
         local missing = coverage.missing(backend)
         assert(#missing == 0, backend.target.name .. " does not select " .. table.concat(missing, ", "))
     end
@@ -116,8 +115,8 @@ local function altered(backend: Backend, id: integer, selected: any): Backend
 end
 
 export function aFamilyIsSelectedOrLeftToHandlerCalls(): string
-    local f = sink.derivedHandler(handler(), "probe", DISPATCH_OFFSET, nil).machine
-    for _, backend in ipairs(backends.backends) do
+    local f = nativegraph.derivedHandler(handler(), "probe", DISPATCH_OFFSET, nil).machine
+    for _, backend in ipairs(list.backends) do
         assert(coverage.left(backend, f) == nil)
         for id, name in ipairs(family.names) do
             local dropped = coverage.missing(altered(backend, id, nil))

@@ -1,8 +1,6 @@
 @!internal
-
-const {type Arena} = require("nupp.compiler.syntax.triviaarena")
-
-local ffi = require("ffi")
+import ffi
+import nupp.compiler.syntax.triviaarena.{Arena}
 
 const STRIDE = 5
 

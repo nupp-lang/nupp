@@ -1,8 +1,8 @@
---- The flat graph's verifier.
-local graphflat = require("nupp.compiler.vm.graphflat")
+import nupp.compiler.vm.graphflat
+import nupp.compiler.vm.graphsignatures
+import nupp.compiler.vm.graphflat.{Graph}
 
-local graphsignatures = require("nupp.compiler.vm.graphsignatures")
-const {type Graph} = require("nupp.compiler.vm.graphflat")
+--- The flat graph's verifier.
 
 local function fail(at: integer, message: string): never
     error(("flat graph: block %d: %s"):format(at, message), 0)

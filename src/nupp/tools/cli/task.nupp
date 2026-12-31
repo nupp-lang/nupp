@@ -13,14 +13,14 @@ Like `test`, arguments past the task's name are not this command's to read:
 they are appended to the task's own argv and belong to whatever ends up
 running.
 ]]
+import nupp.compiler.packagemanifest
+import nupp.tools.cli.report
+import nupp.tools.build.project
+import io.cli
+import nupp.tools.cli.error
+import nupp.tools.cli.projectroot
 
-const terminal = require("io.cli")
-
-local usageError = require("nupp.tools.cli.error").forCommand("task")
-local cliModule = require("io.cli")
-
-local packagemanifest = require("nupp.compiler.packagemanifest")
-local report = require("nupp.tools.cli.report")
+local usageError = error.forCommand("task")
 
 local TASK_PROPERTIES: {
     [string]: any
@@ -159,7 +159,6 @@ local function writeTask(out: {string}, style: any, task: any)
 end
 
 local function list(directory: string, name: string?, format: string?): integer
-    local project = require("nupp.tools.build.project")
     local info, err, code = project.describeTasks(directory, name)
     if not info then
         if format == "json" then
@@ -176,7 +175,7 @@ local function list(directory: string, name: string?, format: string?): integer
         io.write(project.encode(document) .. "\n")
         return 0
     end
-    local style = terminal.style(io.stdout)
+    local style = cli.style(io.stdout)
     if name then
         local out: {string} = {}
         writeTask(out, style, info)
@@ -188,7 +187,7 @@ local function list(directory: string, name: string?, format: string?): integer
     end
     -- `kind` earns its column: the listing is build targets and configured actions
     -- together, and which one a name is decides what running it does.
-    local output = terminal.table(io.stdout):style(style):column("task"):column("kind"):column("description")
+    local output = cli.table(io.stdout):style(style):column("task"):column("kind"):column("description")
     local kindColors: {
         [string]: function(string): string
     } = {
@@ -226,7 +225,7 @@ end
 ---     nupp task --list app
 ---     nupp task serve --port 8080
 @cli(name = "task", stopatfirstargument = true)
-@derive(cliModule.command)
+@derive(cli.command)
 local record Task
     --- Project directory, overriding manifest discovery.
     @cli(value = "DIR")
@@ -252,7 +251,7 @@ local record Task
     arguments: {string} = {}
 
     function run(self): integer
-        local directory, rootProblem = require("nupp.tools.cli.projectroot").choose(self.root, self.format == "json")
+        local directory, rootProblem = projectroot.choose(self.root, self.format == "json")
         if directory == nil then
             return usageError(tostring(rootProblem))
         end
@@ -268,7 +267,7 @@ local record Task
             return usageError("a task name or --list is required")
         end
 
-        return require("nupp.tools.build.project").runTask(directory, self.name, self.arguments)
+        return project.runTask(directory, self.name, self.arguments)
     end
 end
 

@@ -1,23 +1,21 @@
+import nupp.core.optimize.arithmetic
+import nupp.core.optimize.cleanup
+import nupp.core.optimize.escape
+import nupp.core.optimize.hoisting
+import nupp.core.optimize.joining
+import nupp.core.optimize.loopvectors
+import nupp.core.optimize.numbering
+import nupp.core.optimize.ranges
+import nupp.core.optimize.superwords
+import nupp.core.optimize.turns
+import nupp.core.optimize.phases
+import nupp.core.optimize.liveness.{Living}
+import nupp.core.optimize.phases.{Phases}
+import nupp.compiler.vm.graphflat.{Graph}
+
 --- The passes the release backend runs, in order. The check on random graphs
 --- (`tests/compiler/checks/passes.nupp`) runs each one in this list alone, so
 --- a pass joins the check by joining the list.
-const arithmetic = require("nupp.core.optimize.arithmetic")
-
-const cleanup = require("nupp.core.optimize.cleanup")
-
-const escape = require("nupp.core.optimize.escape")
-const hoisting = require("nupp.core.optimize.hoisting")
-const joining = require("nupp.core.optimize.joining")
-const loopvectors = require("nupp.core.optimize.loopvectors")
-const numbering = require("nupp.core.optimize.numbering")
-const ranges = require("nupp.core.optimize.ranges")
-const superwords = require("nupp.core.optimize.superwords")
-const turns = require("nupp.core.optimize.turns")
-const phases = require("nupp.core.optimize.phases")
-
-const {type Living} = require("nupp.core.optimize.liveness")
-const {type Phases} = require("nupp.core.optimize.phases")
-const {type Graph} = require("nupp.compiler.vm.graphflat")
 
 export type Pass = {
     name: string,

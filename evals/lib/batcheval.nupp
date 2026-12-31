@@ -1,10 +1,8 @@
 -- Tier-1 corpus scheduling and scoreboard construction.
-
-local harness = require("harness")
-local tier1 = require("tier1eval")
-local sweep = require("sweep")
-
-local json = require("serde.json")
+import harness
+import sweep
+import serde.json
+import tier1eval
 
 local batch = {}
 
@@ -57,7 +55,7 @@ end
 function batch.one(options: batch.Options, code: string): any
     local started = os.monotonic()
     local ok, record = pcall(
-        tier1.evaluate,
+        tier1eval.evaluate,
         options.nupp,
         code,
         options.out,

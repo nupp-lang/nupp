@@ -1,8 +1,8 @@
 -- A private syntax graph for closed borrowed-view helpers. Only audited operations
 -- enter it. Definitions use artifact-local slots; no compiler object crosses a cache.
-local cst = require("nupp.compiler.syntax.cst")
-local T = require("nupp.compiler.types")
-local indexed = require("nupp.compiler.types.indexedviews")
+import nupp.compiler.syntax.cst
+import nupp.compiler.types
+import nupp.compiler.types.indexedviews
 
 local MAX_NODES = 256
 local KINDS = {
@@ -108,7 +108,7 @@ export function infer(body: any): any
         local def = token.definition
         if not bindings[def] then
             local t = token.inferredType or def.type
-            local view = t and indexed.describe(t)
+            local view = t and indexedviews.describe(t)
             if view and (view.adapter ~= "span" or view.writable or not PRIMITIVES[view.element.tag]) then
                 return false
             end
@@ -446,7 +446,7 @@ export function instantiate(
     local location = placement or at
     local definitions, nodes = {}, {}
     for i, item in ipairs(artifact.definitions or {}) do
-        local t = item.type and (T as any)[item.type]
+        local t = item.type and (types as any)[item.type]
         if item.view then
             local arg = args[item.view.parameter]
             t = arg
@@ -454,7 +454,7 @@ export function instantiate(
                     arg.resolvedType
                     or arg.token and (arg.token.inferredType or arg.token.definition and arg.token.definition.type)
                 )
-            local view = t and indexed.describe(t)
+            local view = t and indexedviews.describe(t)
             if not view or view.adapter ~= "span" or view.writable or view.element.tag ~= item.view.element then
                 return nil
             end
@@ -488,7 +488,7 @@ export function instantiate(
                 kind = item.kind,
                 isConst = item.isConst,
                 fixedArithmetic = item.fixedArithmetic,
-                resolvedType = item.type and (T as any)[item.type],
+                resolvedType = item.type and (types as any)[item.type],
                 usesIndexContract = item.usesIndexContract,
                 importedCallAt = at
             }
@@ -519,7 +519,7 @@ export function instantiate(
             end
             if item.length then
                 local def = definitions[item.length]
-                local descriptor = def and indexed.describe(def.type)
+                local descriptor = def and indexedviews.describe(def.type)
                 if not descriptor then
                     return nil
                 end
@@ -527,7 +527,7 @@ export function instantiate(
             end
             if item.access then
                 local view, index = definitions[item.access.view], definitions[item.access.index]
-                local descriptor = view and indexed.describe(view.type)
+                local descriptor = view and indexedviews.describe(view.type)
                 if not descriptor then
                     return nil
                 end

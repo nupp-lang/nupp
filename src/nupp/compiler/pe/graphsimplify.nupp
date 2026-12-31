@@ -3,11 +3,10 @@ The simplifications of a native graph (nupp.compiler.pe.graphstage): the passes
 that feed each other to a fixed point. Each makes a graph that computes
 what it did with fewer blocks, parameters, instructions or branches.
 ]]
-
-local graph = require("nupp.compiler.vm.graph")
-local graphsignatures = require("nupp.compiler.vm.graphsignatures")
-local graphcommon = require("nupp.compiler.pe.graphcommon")
-local graphrules = require("nupp.compiler.pe.graphrules")
+import nupp.compiler.vm.graph
+import nupp.compiler.vm.graphsignatures
+import nupp.compiler.pe.graphcommon
+import nupp.compiler.pe.graphrules
 
 local PURE: {[string]: boolean} = graphcommon.PURE
 local READS: {[string]: boolean} = graphcommon.READS

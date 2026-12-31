@@ -9,22 +9,24 @@ on identity pairs.
 The doctrine is structural for shape and nominal for provenance. It is gradual:
 `any` is compatible in both directions.
 ]]
+import nupp.compiler.apiidentity
+import nupp.compiler.types.members
+import nupp.compiler.types.equalities
+import nupp.internal.metatable
+import nupp.compiler.types.revisions
+import nupp.compiler.types.predicate
+import nupp.compiler.types.associated
+import nupp.compiler.types
+import nupp.compiler.types.fixedwidth
+import nupp.compiler.types.flat
+import nupp.compiler.types.generics
 
-local apiidentity = require("nupp.compiler.apiidentity")
-local T = require("nupp.compiler.types")
-local members = require("nupp.compiler.types.members")
-local fixedWidth = require("nupp.compiler.types.fixedwidth")
-local equalities = require("nupp.compiler.types.equalities")
-local metatable = require("nupp.internal.metatable")
-local flatTypes = require("nupp.compiler.types.flat")
-local revisions = require("nupp.compiler.types.revisions")
-
-local rigidBinders: {[T.Type]: boolean} = metatable.weak("k") as {[T.Type]: boolean}
+local rigidBinders: {[types.Type]: boolean} = metatable.weak("k") as {[types.Type]: boolean}
 
 --- A type, as nupp.compiler.types builds them.
-local type Type = T.Type
+local type Type = types.Type
 
-local function channelEndpoint(origin: T.Nominal): boolean
+local function channelEndpoint(origin: types.Nominal): boolean
     return apiidentity.declaring(origin) == "nupp.workers.internal.channeltypes"
         and (origin.name == "Sender" or origin.name == "Receiver")
 end
@@ -37,7 +39,7 @@ end
 --- shape field of such a type need not be present at all. `never` admits nothing, nil
 --- included: there is no value of that type to leave out.
 local function admitsNil(t: Type): boolean
-    if t == T.nil_ or t == T.any or t == T.unknown then
+    if t == types.nil_ or t == types.any or t == types.unknown then
         return true
     end
     return t.tag == "union" and t.hasNil or false
@@ -124,10 +126,16 @@ end
 --- A finite proof that no value can inhabit both types. No answer means unknown, not
 --- overlap: this deliberately does not use gradual compatibility.
 export function disjoint(a: Type, b: Type): string?
-    if a == T.never or b == T.never then
+    if a == types.never or b == types.never then
         return "one member is never"
     end
-    if a == T.any or b == T.any or a == T.unknown or b == T.unknown or a.tag == "typevar" or b.tag == "typevar" then
+    if a == types.any
+        or b == types.any
+        or a == types.unknown
+        or b == types.unknown
+        or a.tag == "typevar"
+        or b.tag == "typevar"
+    then
         return nil
     end
     if a == b then
@@ -160,14 +168,13 @@ export function disjoint(a: Type, b: Type): string?
         return disjoint(b, a)
     end
     if a.tag == "constrained" or b.tag == "constrained" then
-        local predicate = require("nupp.compiler.types.predicate")
         if a.tag == "constrained"
             and b.tag == "constrained"
-            and predicate.disjoint((a as T.Constrained).predicate, (b as T.Constrained).predicate)
+            and predicate.disjoint((a as types.Constrained).predicate, (b as types.Constrained).predicate)
         then
             return "constraints that admit nothing in common"
         end
-        return disjoint(T.unconstrained(a), T.unconstrained(b))
+        return disjoint(types.unconstrained(a), types.unconstrained(b))
     end
     if a.tag == "literal" and b.tag == "literal" then
         if a.base == b.base and a.constant ~= b.constant then
@@ -221,7 +228,7 @@ end
 local cache: {[integer]: boolean | string} = {}
 
 -- The process's flat types, whose IDs key the answers.
-local flatSession = flatTypes.session()
+local flatSession = flat.session()
 local flatIds = flatSession.byTable
 
 ----------------------------------------------------------------------------
@@ -269,7 +276,7 @@ revisions.afterRelease(function(): nil
     if gone - renewedAt >= STALE_TYPES and (gone - renewedAt) * 2 >= flatSession.count then
         renewedAt = gone
         cache = {}
-        flatSession = flatTypes.renew()
+        flatSession = flat.renew()
         flatIds = flatSession.byTable
     end
 end)
@@ -324,7 +331,7 @@ local function declaresContract(a: Type, b: Type, seen: {[Type]: boolean}?): boo
         return false
     end
     seen[a] = true
-    for _, parent in ipairs((a as T.Nominal).supertypes or {}) do
+    for _, parent in ipairs((a as types.Nominal).supertypes or {}) do
         if sameSealedDeclaration(parent, b) or declaresContract(parent, b, seen) then
             return true
         end
@@ -332,7 +339,7 @@ local function declaresContract(a: Type, b: Type, seen: {[Type]: boolean}?): boo
     -- A generic application can be instantiated while its declaration is still
     -- being checked, before the `is` list has been filled. The declaration's
     -- later non-generic contracts are still contracts of that application.
-    local origin = (a as T.Nominal).origin as T.Nominal?
+    local origin = (a as types.Nominal).origin as types.Nominal?
     if origin then
         for _, parent in ipairs(origin.supertypes or {}) do
             if sameSealedDeclaration(parent, b) or declaresContract(parent, b, seen) then
@@ -349,8 +356,8 @@ local function hasAffineClaim(t: Type, seen: {[Type]: boolean}?): boolean
     if t.tag ~= "nominal" then
         return false
     end
-    local nominal = t as T.Nominal
-    if ((nominal.origin or nominal) as T.Nominal).intrinsicAffine then
+    local nominal = t as types.Nominal
+    if ((nominal.origin or nominal) as types.Nominal).intrinsicAffine then
         return true
     end
     seen = seen or {}
@@ -367,7 +374,7 @@ local function hasAffineClaim(t: Type, seen: {[Type]: boolean}?): boolean
     return false
 end
 
-local function affineTermCleanupId(term: T.ConstTerm?): string?
+local function affineTermCleanupId(term: types.ConstTerm?): string?
     if not term then
         return nil
     end
@@ -391,7 +398,6 @@ end
 --- Required lazily, as the generic path below is: `associated` reaches this module
 --- through `generics`.
 local function associatedAnswersFit(a: Type, b: Type): boolean, string?
-    local associated = require("nupp.compiler.types.associated")
     local owed = associated.requirementNames(b)
     if #owed == 0 then
         return true, nil
@@ -399,9 +405,9 @@ local function associatedAnswersFit(a: Type, b: Type): boolean, string?
     if a.tag ~= "nominal" then
         return false, (
             "%s is not a %s (it declares associated types, which a structural value cannot answer)"
-        ):format(T.tostring(a), T.tostring(b))
+        ):format(types.tostring(a), types.tostring(b))
     end
-    if (a as T.Nominal).declKind == "interface" then
+    if (a as types.Nominal).declKind == "interface" then
         -- An interface answers nothing itself. It stands for one by taking its
         -- contract, and its implementors are the ones held to the answers.
         if associated.declares(a, b) then
@@ -410,7 +416,7 @@ local function associatedAnswersFit(a: Type, b: Type): boolean, string?
 
         return false, (
             "%s is not a %s (it does not declare that contract, and an interface answers nothing itself)"
-        ):format(T.tostring(a), T.tostring(b))
+        ):format(types.tostring(a), types.tostring(b))
     end
     for _, name in ipairs(owed) do
         local found = associated.lookup(a, name)
@@ -418,12 +424,18 @@ local function associatedAnswersFit(a: Type, b: Type): boolean, string?
             if not found.resolved then
                 return false, (
                     "%s is not a %s (%s is %s)"
-                ):format(T.tostring(a), T.tostring(b), name, found.reason or "unanswered")
+                ):format(types.tostring(a), types.tostring(b), name, found.reason or "unanswered")
             end
             if found.bound and not isAssignable(found.resolved, found.bound) then
                 return false, (
                     "%s is not a %s (%s = %s does not fit %s)"
-                ):format(T.tostring(a), T.tostring(b), name, T.tostring(found.resolved), T.tostring(found.bound))
+                ):format(
+                    types.tostring(a),
+                    types.tostring(b),
+                    name,
+                    types.tostring(found.resolved),
+                    types.tostring(found.bound)
+                )
             end
         end
     end
@@ -452,7 +464,7 @@ end
 --- The plain form of a negative answer, when no detail helps. Two types of
 --- one name are told apart by where each is declared.
 local function fail(a: Type, b: Type): boolean, string?
-    local left, right = T.tostring(a), T.tostring(b)
+    local left, right = types.tostring(a), types.tostring(b)
     if left == right then
         local here, there = declaredAt(a), declaredAt(b)
         if here ~= nil and there ~= nil then
@@ -472,7 +484,7 @@ local surfaceOwner: {[Type]: Type} = metatable.weak("kv") as {[Type]: Type}
 --- typed as the declaration that owns the member (which is what a bare `self` in a
 --- field type resolves to), as an application of the same generic, or, for the
 --- composed surface of an intersection, as one of its members.
-export function hasReceiver(ft: T.Func, owner: Type?): boolean
+export function hasReceiver(ft: types.Func, owner: Type?): boolean
     if #ft.params < 1 then
         return false
     end
@@ -482,7 +494,7 @@ export function hasReceiver(ft: T.Func, owner: Type?): boolean
     if not owner then
         return false
     end
-    local first = T.unwrapOwnership(ft.params[1])
+    local first = types.unwrapOwnership(ft.params[1])
     if first.tag == "const" then
         first = first.inner
     end
@@ -526,7 +538,7 @@ end
 --- The borrow relation a callable states, spelled so two callables that state the
 --- same one compare equal, and "" for none: which parameters the borrowed result
 --- reads, and which result slot it lands on.
-local function borrowRelation(ft: T.Func): string
+local function borrowRelation(ft: types.Func): string
     local sources: {integer} = {}
     if ft.borrowsParam then
         sources[#sources + 1] = ft.borrowsParam
@@ -608,8 +620,8 @@ export function memberIsA(have: Type, want: Type, haveOwner: Type?, wantOwner: T
 
         -- Keep method binders and guarantees when comparing the remaining
         -- parameters. Each generic method quantifies its own type variables.
-        local function withoutReceiver(ft: T.Func, params: {Type}, modes: {string}, names: {string}): Type
-            return T.funcWith(ft, {
+        local function withoutReceiver(ft: types.Func, params: {Type}, modes: {string}, names: {string}): Type
+            return types.funcWith(ft, {
                 params = params,
                 paramModes = modes,
                 predicate = false,
@@ -619,7 +631,7 @@ export function memberIsA(have: Type, want: Type, haveOwner: Type?, wantOwner: T
                 borrowsResult = false,
                 ffiOut = false,
                 noreturn = false,
-                paramPack = T.pack(params, ft.paramPack.tail, modes),
+                paramPack = types.pack(params, ft.paramPack.tail, modes),
                 paramNames = names,
                 preservesResults = shiftedPreserves(ft) or false,
                 foreign = false,
@@ -643,12 +655,18 @@ const PRELUDE = "nupp.globals"
 --- equality, a hash and an order, and a record or struct that defines no `__eq`
 --- has the first two.
 local function satisfiesUnaided(a: any, b: any): boolean
-    local wanted = (b.origin or b) as T.Nominal
+    local wanted = (b.origin or b) as types.Nominal
     local name = wanted.name
     if wanted.moduleName ~= PRELUDE or (name ~= "Eq" and name ~= "Hash" and name ~= "Ord") then
         return false
     end
-    if a == T.string or a == T.boolean or a == T.number or WIDENS[a.tag] ~= nil or CDATA_NUM[a.tag] or BOXED[a.tag] then
+    if a == types.string
+        or a == types.boolean
+        or a == types.number
+        or WIDENS[a.tag] ~= nil
+        or CDATA_NUM[a.tag]
+        or BOXED[a.tag]
+    then
         return true
     end
 
@@ -658,7 +676,7 @@ local function satisfiesUnaided(a: any, b: any): boolean
         and (a.byname == nil or a.byname.__eq == nil)
 end
 
-local function metamethodsFit(source: Type, target: T.Nominal): (boolean, string?)
+local function metamethodsFit(source: Type, target: types.Nominal): (boolean, string?)
     local methods = target.metamethods or {}
     for name, want in pairs(methods) do
         local have = source.tag == "nominal"
@@ -675,7 +693,7 @@ local function metamethodsFit(source: Type, target: T.Nominal): (boolean, string
         if not matches then
             return false, (
                 "%s is not a %s (metamethod %q does not match)"
-            ):format(T.tostring(source), T.tostring(target), name)
+            ):format(types.tostring(source), types.tostring(target), name)
         end
     end
 
@@ -687,19 +705,19 @@ end
 local function tupleReadsAs(elems: {Type}, b: Type): boolean, string?
     if b.tag == "tuple" then
         if #elems ~= #b.elems then
-            return false, ("%d positions are not a %s"):format(#elems, T.tostring(b))
+            return false, ("%d positions are not a %s"):format(#elems, types.tostring(b))
         end
         for j, e in ipairs(elems) do
             if not isAssignable(e, b.elems[j]) then
-                return false, ("position %d: %s is not a %s"):format(j, T.tostring(e), T.tostring(b.elems[j]))
+                return false, ("position %d: %s is not a %s"):format(j, types.tostring(e), types.tostring(b.elems[j]))
             end
         end
         return true
     end
-    local elem = (b as T.Array).elem
+    local elem = (b as types.Array).elem
     for j, e in ipairs(elems) do
         if not isAssignable(e, elem) then
-            return false, ("position %d: %s is not a %s"):format(j, T.tostring(e), T.tostring(elem))
+            return false, ("position %d: %s is not a %s"):format(j, types.tostring(e), types.tostring(elem))
         end
     end
 
@@ -732,14 +750,13 @@ local function affine(t)
 end
 
 --- Covariant compatibility between complete result packs.
-export function packIsA(have: T.Pack, want: T.Pack): boolean, string?
+export function packIsA(have: types.Pack, want: types.Pack): boolean, string?
     if have == want then
         return true
     end
     if (have.tail and have.tail.kind == "computed") or (want.tail and want.tail.kind == "computed") then
-        local generic = require("nupp.compiler.types.generics")
-        local expandedHave, haveError = generic.expandComputedPack(have)
-        local expandedWant, wantError = generic.expandComputedPack(want)
+        local expandedHave, haveError = generics.expandComputedPack(have)
+        local expandedWant, wantError = generics.expandComputedPack(want)
         if haveError or wantError then
             return false, haveError or wantError
         end
@@ -762,20 +779,20 @@ export function packIsA(have: T.Pack, want: T.Pack): boolean, string?
                 return true
             end
         end
-        return false, ("pack %s fits no alternative of %s"):format(T.tostringPack(have), T.tostringPack(want))
+        return false, ("pack %s fits no alternative of %s"):format(types.tostringPack(have), types.tostringPack(want))
     end
     for j, expected in ipairs(want.head) do
         -- A slot read out of a homogeneous tail may be absent, so it is an optional
         -- of the element here: `function(): ...string` does not promise a string.
-        local actual = T.packAt(have, j) or T.nil_
+        local actual = types.packAt(have, j) or types.nil_
         if not have.head[j] and have.tail and have.tail.kind == "homogeneous" then
-            actual = T.optional(actual)
+            actual = types.optional(actual)
         end
         if affine(actual) and not affine(expected) then
             return false, ("pack slot %d would erase an ownership obligation"):format(j)
         end
         if not isAssignable(actual, expected) then
-            return false, ("pack slot %d: %s is not a %s"):format(j, T.tostring(actual), T.tostring(expected))
+            return false, ("pack slot %d: %s is not a %s"):format(j, types.tostring(actual), types.tostring(expected))
         end
     end
     if want.tail and want.tail.kind == "homogeneous" then
@@ -784,7 +801,7 @@ export function packIsA(have: T.Pack, want: T.Pack): boolean, string?
                 return false, ("pack tail slot %d would erase an ownership obligation"):format(j)
             end
             if not isAssignable(have.head[j], want.tail.type) then
-                return false, ("pack tail slot %d is not a %s"):format(j, T.tostring(want.tail.type))
+                return false, ("pack tail slot %d is not a %s"):format(j, types.tostring(want.tail.type))
             end
         end
         if have.tail
@@ -818,21 +835,21 @@ end
 -- Properties
 ----------------------------------------------------------------------------
 
-local type PropertyType = T.Shape | T.Nominal
+local type PropertyType = types.Shape | types.Nominal
 
-local function intersectionSurface(t: T.Intersection): T.Shape
+local function intersectionSurface(t: types.Intersection): types.Shape
     local surface = members.view(t)
     local fields = {}
     for _, entry in ipairs(surface.ordered) do
         fields[#fields + 1] = {name = entry.name, read = entry.readType, write = entry.writeType}
     end
 
-    local shape = T.shape(fields, {
+    local shape = types.shape(fields, {
         readKey = surface.readIndexer and surface.readIndexer.keyType or nil,
         readValue = surface.readIndexer and surface.readIndexer.valueType or nil,
         writeKey = surface.writeIndexer and surface.writeIndexer.keyType or nil,
         writeValue = surface.writeIndexer and surface.writeIndexer.valueType or nil,
-    }) as T.Shape
+    }) as types.Shape
     surfaceOwner[shape] = t
 
     return shape
@@ -849,28 +866,27 @@ local function mayOmit(a: PropertyType, owner: Type, fresh: boolean, want: Type)
     -- A `type?` member belongs to a comptime descriptor, which exists only while
     -- compiling and which the builder reading it validates, so what it lacks cannot
     -- reach run time; the guide lets a descriptor shape leave `write` out.
-    if want == T.optional(T.type_) then
+    if want == types.optional(types.type_) then
         return true
     end
     if owner.tag == "nominal" then
-        local kind = (owner as T.Nominal).declKind
+        local kind = (owner as types.Nominal).declKind
         if kind == "record" or kind == "struct" then
             return true
         end
     end
 
-    return a.indexReadValue ~= nil and optionalIsA(T.string, a.indexReadKey) and optionalIsA(a.indexReadValue, want)
+    return a.indexReadValue ~= nil and optionalIsA(types.string, a.indexReadKey) and optionalIsA(a.indexReadValue, want)
 end
 
 --- Whether a member answers an interface's own with the interface's `self` read as
 --- the type that satisfies it, as `is` reads it in a declaration. `self` past the
 --- receiver, as in `Eq`'s `other: self`, names that type.
 local function memberFitsSelf(have: Type, want: Type, source: PropertyType, owner: Type?, target: Type): boolean
-    if target.tag ~= "nominal" or (target as T.Nominal).selfType == nil then
+    if target.tag ~= "nominal" or (target as types.Nominal).selfType == nil then
         return false
     end
-    local generic = require("nupp.compiler.types.generics")
-    local specialized = generic.specializeSelf(target, want, source)
+    local specialized = generics.specializeSelf(target, want, source)
 
     return specialized ~= want and memberIsA(have, specialized, owner, target)
 end
@@ -888,14 +904,18 @@ local function propertiesFit(a: PropertyType, b: PropertyType): boolean, string?
         local have = aReads[name]
         if not have then
             if not admitsNil(want) then
-                return false, ("%s is not a %s (no readable member %q)"):format(T.tostring(a), T.tostring(b), name)
+                return false, (
+                    "%s is not a %s (no readable member %q)"
+                ):format(types.tostring(a), types.tostring(b), name)
             elseif not mayOmit(a, aOwner, fresh, want) then
                 return false, (
                     "%s is not a %s (no readable member %q; only a fresh table, a record or a struct may omit an optional member)"
-                ):format(T.tostring(a), T.tostring(b), name)
+                ):format(types.tostring(a), types.tostring(b), name)
             end
         elseif not memberIsA(have, want, aOwner, bOwner) and not memberFitsSelf(have, want, a, aOwner, bOwner) then
-            return false, ("%s is not a %s (read member %q does not match)"):format(T.tostring(a), T.tostring(b), name)
+            return false, (
+                "%s is not a %s (read member %q does not match)"
+            ):format(types.tostring(a), types.tostring(b), name)
         end
     end
     for name, want in pairs(b.writeByname or {}) do
@@ -905,12 +925,14 @@ local function propertiesFit(a: PropertyType, b: PropertyType): boolean, string?
         if not fresh and not declared then
             local have = aWrites[name]
             if not have then
-                return false, ("%s is not a %s (no writable member %q)"):format(T.tostring(a), T.tostring(b), name)
+                return false, (
+                    "%s is not a %s (no writable member %q)"
+                ):format(types.tostring(a), types.tostring(b), name)
             end
             if not memberIsA(want, have, bOwner, aOwner) then
                 return false, (
                     "%s is not a %s (write member %q does not match)"
-                ):format(T.tostring(a), T.tostring(b), name)
+                ):format(types.tostring(a), types.tostring(b), name)
             end
         end
     end
@@ -943,9 +965,9 @@ local function indexersFit(a: PropertyType, b: PropertyType): boolean, boolean
     return readOk, writeOk
 end
 
-local function sameCleanups(a: {T.Cleanup}?, b: {T.Cleanup}?): boolean
-    local left: {T.Cleanup} = a or {}
-    local right: {T.Cleanup} = b or {}
+local function sameCleanups(a: {types.Cleanup}?, b: {types.Cleanup}?): boolean
+    local left: {types.Cleanup} = a or {}
+    local right: {types.Cleanup} = b or {}
     if #left ~= #right then
         return false
     end
@@ -1004,7 +1026,7 @@ local function symbolicMappedView(t: Type): Type?
         return nil
     end
 
-    return T.shape(fields)
+    return types.shape(fields)
 end
 
 ----------------------------------------------------------------------------
@@ -1096,11 +1118,11 @@ local function check(a: Type, b: Type): boolean, string?
         return true
     end
     local atag, btag = a.tag, b.tag
-    if btag == "nominal" and T.hasCopyableBound(b) then
+    if btag == "nominal" and types.hasCopyableBound(b) then
         if not copyable(a, {}) then
-            return false, ("%s carries ownership or a scoped borrow and is not Copyable"):format(T.tostring(a))
+            return false, ("%s carries ownership or a scoped borrow and is not Copyable"):format(types.tostring(a))
         end
-        if ((b.origin or b) as T.Nominal).intrinsicCopyable then
+        if ((b.origin or b) as types.Nominal).intrinsicCopyable then
             return true
         end
     end
@@ -1109,9 +1131,9 @@ local function check(a: Type, b: Type): boolean, string?
     -- through would let a `never` function return, and every guard clause that
     -- trusted it to leave the block would lie.
     if btag == "never" then
-        return false, ("%s is not never; no value is"):format(T.tostring(a))
+        return false, ("%s is not never; no value is"):format(types.tostring(a))
     end
-    if (btag == "any" or btag == "unknown" or btag == "table") and T.hasSelfContainedInput(a) then
+    if (btag == "any" or btag == "unknown" or btag == "table") and types.hasSelfContainedInput(a) then
         return false, "a self-contained input contract cannot be erased into " .. btag
     end
     if atag == "any" or btag == "any" then
@@ -1122,9 +1144,8 @@ local function check(a: Type, b: Type): boolean, string?
         -- reducible. Generic declarations commonly retain binders while their keys
         -- and aggregate shape are already closed, so normalize before deciding that a
         -- term is genuinely blocked.
-        local generic = require("nupp.compiler.types.generics")
-        local reducedA = atag == "neutral" and generic.normalize(a).type or a
-        local reducedB = btag == "neutral" and generic.normalize(b).type or b
+        local reducedA = atag == "neutral" and generics.normalize(a).type or a
+        local reducedB = btag == "neutral" and generics.normalize(b).type or b
         if reducedA ~= a or reducedB ~= b then
             return isAssignable(reducedA, reducedB)
         end
@@ -1134,17 +1155,19 @@ local function check(a: Type, b: Type): boolean, string?
             return isAssignable(reducedA, reducedB)
         end
         -- A const parameter's value is not known yet, but its domain is.
-        local parameter = atag == "neutral" and (a as T.Neutral).op == "singleton" and (a as T.Neutral).constTerm
+        local parameter = atag == "neutral"
+            and (a as types.Neutral).op == "singleton"
+            and (a as types.Neutral).constTerm
         if parameter and parameter.tag == "constVar" and btag ~= "neutral" then
             local domain = parameter.domain
-            local base = domain == "integer" and T.integer
-                or domain == "string" and T.string
-                or domain == "boolean" and T.boolean
+            local base = domain == "integer" and types.integer
+                or domain == "string" and types.string
+                or domain == "boolean" and types.boolean
             if base and isAssignable(base, b) then
                 return true
             end
         end
-        return false, ("blocked type term %s is not identical to %s"):format(T.tostring(a), T.tostring(b))
+        return false, ("blocked type term %s is not identical to %s"):format(types.tostring(a), types.tostring(b))
     end
     -- `never` is uninhabited, so a value of it (there being none) fits anywhere.
     -- `unknown` is the reverse: everything fits into it, but it fits nowhere else on
@@ -1186,8 +1209,8 @@ local function check(a: Type, b: Type): boolean, string?
     -- wrapper. For an Affine bound, that wrapper describes the claim itself;
     -- the implementing value can have a different erased representation.
     if btag == "affine" and b.inner.tag == "nominal" then
-        local target = b.inner as T.Nominal
-        if ((target.origin or target) as T.Nominal).intrinsicAffine then
+        local target = b.inner as types.Nominal
+        if ((target.origin or target) as types.Nominal).intrinsicAffine then
             return isAssignable(a, target)
         end
     end
@@ -1195,14 +1218,16 @@ local function check(a: Type, b: Type): boolean, string?
     -- An ownership claim is made by a declared edge, even though ordinary
     -- interface members are structural. The cleanup identity must also agree.
     if btag == "nominal" and b.declKind == "interface" and hasAffineClaim(b) then
-        local source = atag == "affine" and (a as T.Affine).inner or atag == "borrowed" and (a as T.Borrowed).inner or a
-        local sourceNominal = source.tag == "nominal" and source as T.Nominal or nil
-        local target = b as T.Nominal
-        local cleanup = atag == "affine" and (a as T.Affine).cleanups[1] or nil
+        local source = atag == "affine" and (a as types.Affine).inner
+            or atag == "borrowed" and (a as types.Borrowed).inner
+            or a
+        local sourceNominal = source.tag == "nominal" and source as types.Nominal or nil
+        local target = b as types.Nominal
+        local cleanup = atag == "affine" and (a as types.Affine).cleanups[1] or nil
         if atag ~= "affine" then
             cleanup = sourceNominal and sourceNominal.inherentCleanup or nil
         end
-        if ((target.origin or target) as T.Nominal).intrinsicAffine then
+        if ((target.origin or target) as types.Nominal).intrinsicAffine then
             local wanted = affineTermCleanupId(target.constArgs and target.constArgs[1] or nil)
             if not cleanup
                 or not wanted
@@ -1261,7 +1286,7 @@ local function check(a: Type, b: Type): boolean, string?
         end
         return fail(a, b)
     end
-    if btag == "affine" and a == T.nil_ then
+    if btag == "affine" and a == types.nil_ then
         local inner = b.inner
         if inner.tag == "union" and inner.hasNil then
             return true
@@ -1278,7 +1303,7 @@ local function check(a: Type, b: Type): boolean, string?
             if not ok then
                 return false, (
                     "%s is not a %s (member %s does not fit)"
-                ):format(T.tostring(a), T.tostring(b), T.tostring(m))
+                ):format(types.tostring(a), types.tostring(b), types.tostring(m))
             end
         end
         return true
@@ -1289,8 +1314,8 @@ local function check(a: Type, b: Type): boolean, string?
         if atag == "number" then
             local integer, floating = false, false
             for _, member in ipairs(b.members) do
-                integer = integer or isAssignable(T.integer, member)
-                floating = floating or isAssignable(T.float64, member)
+                integer = integer or isAssignable(types.integer, member)
+                floating = floating or isAssignable(types.float64, member)
             end
             if integer and floating then
                 return true
@@ -1312,7 +1337,7 @@ local function check(a: Type, b: Type): boolean, string?
             if not ok then
                 return false, (
                     "%s is not a %s (intersection member %s: %s)"
-                ):format(T.tostring(a), T.tostring(b), T.tostring(m), why or "")
+                ):format(types.tostring(a), types.tostring(b), types.tostring(m), why or "")
             end
         end
         return true
@@ -1328,43 +1353,42 @@ local function check(a: Type, b: Type): boolean, string?
     -- prove is refused here and the source says so with `types.admit`. That is the
     -- whole reason this answers false instead of widening the way a literal does.
     if atag == "constrained" or btag == "constrained" then
-        local predicate = require("nupp.compiler.types.predicate")
         if atag == "constrained" and btag == "constrained" then
-            local fits, why = isAssignable((a as T.Constrained).base, (b as T.Constrained).base)
+            local fits, why = isAssignable((a as types.Constrained).base, (b as types.Constrained).base)
             if not fits then
                 return false, why
             end
-            if predicate.implies((a as T.Constrained).predicate, (b as T.Constrained).predicate) then
+            if predicate.implies((a as types.Constrained).predicate, (b as types.Constrained).predicate) then
                 return true
             end
-            return false, ("%s is not established as %s"):format(T.tostring(a), T.tostring(b))
+            return false, ("%s is not established as %s"):format(types.tostring(a), types.tostring(b))
         end
         if atag == "constrained" then
-            return isAssignable((a as T.Constrained).base, b)
+            return isAssignable((a as types.Constrained).base, b)
         end
 
         -- A value the compiler holds is decided rather than admitted: the constraint
         -- is run against it here, and a literal that passes needs nothing written. One
         -- that fails is refused as a violation, which is a different thing from being
         -- unproved and reads differently at the use.
-        local constraint = (b as T.Constrained).predicate
-        local into = (b as T.Constrained).base
-        if atag == "literal" and predicate.satisfiedByValue(constraint, (a as T.Literal).constant) == true then
+        local constraint = (b as types.Constrained).predicate
+        local into = (b as types.Constrained).base
+        if atag == "literal" and predicate.satisfiedByValue(constraint, (a as types.Literal).constant) == true then
             -- A proved value establishes the fixed-width fact as well: inside the
             -- base's own domain `wrap` is the identity, so a bound the value already
             -- satisfies is strictly the stronger claim. Without this a constrained
             -- `int32` would need a `wrap` before every bound it already passes.
-            if isAssignable(a.base or T.string, into) then
+            if isAssignable(a.base or types.string, into) then
                 return true
             end
-            if type((a as T.Literal).constant) == "number"
-                and fixedWidth.literalFits((a as T.Literal).constant as number, into)
+            if type((a as types.Literal).constant) == "number"
+                and fixedwidth.literalFits((a as types.Literal).constant as number, into)
             then
                 return true
             end
         end
 
-        return false, ("%s is not established as %s"):format(T.tostring(a), T.tostring(b))
+        return false, ("%s is not established as %s"):format(types.tostring(a), types.tostring(b))
     end
     if atag == "intersection" then
         for _, m in ipairs(a.members) do
@@ -1413,7 +1437,7 @@ local function check(a: Type, b: Type): boolean, string?
                     write = owner.staticWriteByname and owner.staticWriteByname[name] or nil,
                 }
             end
-            return isAssignable(T.shape(fields), b)
+            return isAssignable(types.shape(fields), b)
         end
     end
 
@@ -1425,9 +1449,9 @@ local function check(a: Type, b: Type): boolean, string?
     -- value is still not one.
     if atag == "literal"
         and type(a.constant) == "number"
-        and (fixedWidth.isValue(b) or BOXED[btag])
-        and not (BOXED[btag] and a.base == T.float)
-        and fixedWidth.literalFits(a.constant, b)
+        and (fixedwidth.isValue(b) or BOXED[btag])
+        and not (BOXED[btag] and a.base == types.float)
+        and fixedwidth.literalFits(a.constant, b)
     then
         return true
     end
@@ -1447,7 +1471,7 @@ local function check(a: Type, b: Type): boolean, string?
     -- checker fact handled at value boundaries. The two boxed widths are excluded as
     -- well: outside a physical store nothing converts a Lua number into one.
     if CDATA_NUM[btag]
-        and not fixedWidth.isValue(b)
+        and not fixedwidth.isValue(b)
         and not BOXED[btag]
         and btag ~= "float64"
         and (atag == "number" or atag == "integer" or widensFrom)
@@ -1459,22 +1483,22 @@ local function check(a: Type, b: Type): boolean, string?
     -- implicitly takes a struct's address for T* parameters. `nil` is NULL, and NULL
     -- belongs to a nullable pointer only: keeping it out of T* is the whole reason both
     -- spellings exist.
-    if a == T.nil_ and (btag == "ptr" or btag == "voidptr" or btag == "cstring") then
+    if a == types.nil_ and (btag == "ptr" or btag == "voidptr" or btag == "cstring") then
         return false, (
             "nil is not a %s; write %s? for a pointer that may be " .. "NULL"
-        ):format(T.tostring(b), T.tostring(b))
+        ):format(types.tostring(b), types.tostring(b))
     end
     if btag == "ptr"
         and atag == "nominal"
         and a.declKind == "struct"
-        and (b.elem == a or b.elem.tag == "const" and (b.elem as T.Const).inner == a)
+        and (b.elem == a or b.elem.tag == "const" and (b.elem as types.Const).inner == a)
     then
         return true
     end
 
     -- C boundary: Lua strings convert to "const char *" arguments; any pointer degrades
     -- to void *. Neither converts back implicitly.
-    if btag == "cstring" and a == T.string then
+    if btag == "cstring" and a == types.string then
         return true
     end
     if btag == "voidptr" and (atag == "ptr" or atag == "cstring" or (atag == "nominal" and a.declKind == "struct")) then
@@ -1484,8 +1508,7 @@ local function check(a: Type, b: Type): boolean, string?
     -- A generic declaration's own `self` is the bare declaration, and is the
     -- application to its own binders that its body writes out.
     if atag == "nominal" and btag == "nominal" and (a.origin == b or b.origin == a) then
-        local generic = require("nupp.compiler.types.generics")
-        if a.origin == b and generic.ownInstance(b) == a or b.origin == a and generic.ownInstance(a) == b then
+        if a.origin == b and generics.ownInstance(b) == a or b.origin == a and generics.ownInstance(a) == b then
             return true
         end
     end
@@ -1499,10 +1522,12 @@ local function check(a: Type, b: Type): boolean, string?
         local aConsts, bConsts = a.constArgs or {}, b.constArgs or {}
         for j, value in ipairs(aConsts) do
             if bConsts[j] ~= value then
-                return false, ("%s and %s have different const argument %d"):format(T.tostring(a), T.tostring(b), j)
+                return false, (
+                    "%s and %s have different const argument %d"
+                ):format(types.tostring(a), types.tostring(b), j)
             end
         end
-        local origin = a.origin as T.Nominal
+        local origin = a.origin as types.Nominal
         -- A queue's payload type travels with its capability. In particular,
         -- Receiver<Owned> must not become Receiver<any> and erase the cleanup
         -- obligation of received values.
@@ -1534,7 +1559,9 @@ local function check(a: Type, b: Type): boolean, string?
             for j, have in ipairs(aArgs) do
                 local want = bArgs[j]
                 if want == nil or not isAssignable(have, want) or not isAssignable(want, have) then
-                    return false, ("%s is not a %s (invariant argument %d)"):format(T.tostring(a), T.tostring(b), j)
+                    return false, (
+                        "%s is not a %s (invariant argument %d)"
+                    ):format(types.tostring(a), types.tostring(b), j)
                 end
             end
             return true
@@ -1561,7 +1588,7 @@ local function check(a: Type, b: Type): boolean, string?
         for j, at in ipairs(aArgs) do
             local bt = bArgs[j]
             if bt and not isAssignable(at, bt) then
-                return false, ("%s is not a %s (argument %d)"):format(T.tostring(a), T.tostring(b), j)
+                return false, ("%s is not a %s (argument %d)"):format(types.tostring(a), types.tostring(b), j)
             end
         end
         local aPacks, bPacks = a.packArgs or {}, b.packArgs or {}
@@ -1572,7 +1599,7 @@ local function check(a: Type, b: Type): boolean, string?
                 if not ok then
                     return false, (
                         "%s is not a %s (pack argument %d: %s)"
-                    ):format(T.tostring(a), T.tostring(b), j, why or "incompatible pack")
+                    ):format(types.tostring(a), types.tostring(b), j, why or "incompatible pack")
                 end
             end
         end
@@ -1595,7 +1622,7 @@ local function check(a: Type, b: Type): boolean, string?
         return isAssignable(source, inner)
     end
     if atag == "const" then
-        return false, ("%s is read-only; %s is not"):format(T.tostring(a), T.tostring(b))
+        return false, ("%s is read-only; %s is not"):format(types.tostring(a), types.tostring(b))
     end
 
     -- every FFI value is a cdata; going the other way needs a cast
@@ -1613,10 +1640,10 @@ local function check(a: Type, b: Type): boolean, string?
 
     -- a string literal is a string; otherwise it behaves exactly as its base type does
     if atag == "literal" then
-        if b == (a.base or T.string) then
+        if b == (a.base or types.string) then
             return true
         end
-        return isAssignable(a.base or T.string, b)
+        return isAssignable(a.base or types.string, b)
     end
 
     -- An opaque projection stands for a concrete type nobody here knows. It fits what
@@ -1629,16 +1656,14 @@ local function check(a: Type, b: Type): boolean, string?
         -- rebinding `self` to a concrete receiver is what makes one reducible, so this
         -- is the first point that can know: `Lines.Item` is `string` here, not an
         -- opaque name.
-        local generic = require("nupp.compiler.types.generics")
-        local reducedA = atag == "projection" and generic.normalize(a).type or a
-        local reducedB = btag == "projection" and generic.normalize(b).type or b
+        local reducedA = atag == "projection" and generics.normalize(a).type or a
+        local reducedB = btag == "projection" and generics.normalize(b).type or b
         if reducedA ~= a or reducedB ~= b then
             return isAssignable(reducedA, reducedB)
         end
     end
     if atag == "projection" then
-        local associated = require("nupp.compiler.types.associated")
-        local bound = associated.effectiveBound(a as T.Projection)
+        local bound = associated.effectiveBound(a as types.Projection)
         if bound and isAssignable(bound, b) then
             return true
         end
@@ -1659,7 +1684,7 @@ local function check(a: Type, b: Type): boolean, string?
         -- Compiler-owned SIMD families are invariant in every type and const
         -- argument. Their public interfaces intentionally carry no runtime
         -- witness, so structural conformance must not erase species identity.
-        local bOrigin = (b.origin or b) as T.Nominal
+        local bOrigin = (b.origin or b) as types.Nominal
         local invariant = apiidentity.canonical(apiidentity.declaring(bOrigin)) == "simd"
             and (
                 bOrigin.name == "Vector"
@@ -1693,7 +1718,7 @@ local function check(a: Type, b: Type): boolean, string?
         if b.sealedModule and not declaresContract(a, b) then
             return false, (
                 "%s is not a %s (the interface is sealed by module %q)"
-            ):format(T.tostring(a), T.tostring(b), b.sealedModule)
+            ):format(types.tostring(a), types.tostring(b), b.sealedModule)
         end
         local answersFit, answersWhy = associatedAnswersFit(a, b)
         if not answersFit then
@@ -1706,10 +1731,14 @@ local function check(a: Type, b: Type): boolean, string?
             end
             local readOk, writeOk = indexersFit(a, b)
             if not readOk then
-                return false, ("%s is not a %s (read indexer does not match)"):format(T.tostring(a), T.tostring(b))
+                return false, (
+                    "%s is not a %s (read indexer does not match)"
+                ):format(types.tostring(a), types.tostring(b))
             end
             if not writeOk then
-                return false, ("%s is not a %s (write indexer does not match)"):format(T.tostring(a), T.tostring(b))
+                return false, (
+                    "%s is not a %s (write indexer does not match)"
+                ):format(types.tostring(a), types.tostring(b))
             end
             return metamethodsFit(a, b)
         end
@@ -1818,7 +1847,7 @@ local function check(a: Type, b: Type): boolean, string?
     -- the map writes; a literal being checked in place takes the map's type instead.
     if b.tag == "map" and a.tag == "shape" then
         if b.readable then
-            if not isAssignable(T.string, b.key) then
+            if not isAssignable(types.string, b.key) then
                 return fail(a, b)
             end
             if a.indexReadValue then
@@ -1830,7 +1859,13 @@ local function check(a: Type, b: Type): boolean, string?
                     if f.read and not isAssignable(f.read, b.value) then
                         return false, (
                             "%s is not a %s (field %q: %s is not a %s)"
-                        ):format(T.tostring(a), T.tostring(b), f.name, T.tostring(f.read), T.tostring(b.value))
+                        ):format(
+                            types.tostring(a),
+                            types.tostring(b),
+                            f.name,
+                            types.tostring(f.read),
+                            types.tostring(b.value)
+                        )
                     end
                 end
             end
@@ -1841,7 +1876,7 @@ local function check(a: Type, b: Type): boolean, string?
         then
             return fail(a, b)
         elseif b.writeValue and not a.indexWriteValue then
-            if not optionalIsA(T.string, b.writeKey) then
+            if not optionalIsA(types.string, b.writeKey) then
                 return fail(a, b)
             end
             if not a.fresh then
@@ -1849,7 +1884,7 @@ local function check(a: Type, b: Type): boolean, string?
                     if not f.write or not isAssignable(b.writeValue, f.write) then
                         return false, (
                             "%s is not a %s (field %q is not writable as %s)"
-                        ):format(T.tostring(a), T.tostring(b), f.name, T.tostring(b.writeValue))
+                        ):format(types.tostring(a), types.tostring(b), f.name, types.tostring(b.writeValue))
                     end
                 end
             end
@@ -1862,12 +1897,14 @@ local function check(a: Type, b: Type): boolean, string?
     -- what the array's readers then find. A tuple is read the same way, as a map to
     -- any of its positions, and written through no map, since its positions differ.
     if (atag == "array" or atag == "tuple") and btag == "map" then
-        local element = atag == "array" and (a as T.Array).elem or T.union((a as T.Tuple).elems)
-        if b.readable and (not isAssignable(T.integer, b.key) or not isAssignable(element, b.value)) then
+        local element = atag == "array" and (a as types.Array).elem or types.union((a as types.Tuple).elems)
+        if b.readable and (not isAssignable(types.integer, b.key) or not isAssignable(element, b.value)) then
             return fail(a, b)
         end
         if b.writeValue
-            and (atag == "tuple" or not optionalIsA(b.writeKey, T.integer) or not isAssignable(b.writeValue, element))
+            and (
+                atag == "tuple" or not optionalIsA(b.writeKey, types.integer) or not isAssignable(b.writeValue, element)
+            )
         then
             return fail(a, b)
         end
@@ -1880,7 +1917,7 @@ local function check(a: Type, b: Type): boolean, string?
             and origin.runtimePath == "table.Set"
             and (origin.declarationKey or ""):match("^nupp:globals%.nupp%z")
         then
-            return isAssignable(T.indexer(a.indexReadKey, a.indexReadValue, a.indexWriteKey, a.indexWriteValue), b)
+            return isAssignable(types.indexer(a.indexReadKey, a.indexReadValue, a.indexWriteKey, a.indexWriteValue), b)
         end
     end
 
@@ -1942,7 +1979,7 @@ local function check(a: Type, b: Type): boolean, string?
     end
     if atag == "carray"
         and btag == "ptr"
-        and (b.elem == a.elem or b.elem.tag == "const" and (b.elem as T.Const).inner == a.elem)
+        and (b.elem == a.elem or b.elem.tag == "const" and (b.elem as types.Const).inner == a.elem)
     then
         return true
     end
@@ -1951,7 +1988,7 @@ local function check(a: Type, b: Type): boolean, string?
     -- function, and a function's name is how a native program takes its
     -- address. The pointee is read through `const` as any pointer's is.
     if atag == "func" and btag == "ptr" then
-        local pointee = b.elem.tag == "const" and (b.elem as T.Const).inner or b.elem
+        local pointee = b.elem.tag == "const" and (b.elem as types.Const).inner or b.elem
         if pointee.tag == "func" then
             return isAssignable(a, pointee)
         end
@@ -1964,7 +2001,7 @@ local function check(a: Type, b: Type): boolean, string?
             return true
         end
         -- C's one implicit pointer conversion: to a pointer that only reads.
-        local readOnly = b.elem.tag == "const" and (b.elem as T.Const).inner or nil
+        local readOnly = b.elem.tag == "const" and (b.elem as types.Const).inner or nil
         if readOnly and a.elem.tag ~= "const" and isAssignable(a.elem, readOnly) and isAssignable(readOnly, a.elem) then
             return true
         end
@@ -1979,12 +2016,11 @@ local function check(a: Type, b: Type): boolean, string?
                 or #(a.typeParams or {}) ~= #(b.typeParams or {})
                 or #(a.constParams or {}) ~= #(b.constParams or {})
             then
-                return false, ("%s is not a %s (generic parameter count)"):format(T.tostring(a), T.tostring(b))
+                return false, ("%s is not a %s (generic parameter count)"):format(types.tostring(a), types.tostring(b))
             end
-            local generic = require("nupp.compiler.types.generics")
             local map = {}
             for index, variable in ipairs(a.packParams or {}) do
-                map[variable] = T.pack({}, {kind = "generic", var = (b.packParams or {})[index]})
+                map[variable] = types.pack({}, {kind = "generic", var = (b.packParams or {})[index]})
             end
             for index, variable in ipairs(a.typeParams or {}) do
                 map[variable] = (b.typeParams or {})[index]
@@ -1994,26 +2030,26 @@ local function check(a: Type, b: Type): boolean, string?
             end
             for index, bound in ipairs(a.typeBounds or {}) do
                 local expected = b.typeBounds and b.typeBounds[index]
-                if bound and (expected == nil or not isAssignable(expected, generic.rebind(bound, map))) then
-                    return false, ("%s is not a %s (generic bound)"):format(T.tostring(a), T.tostring(b))
+                if bound and (expected == nil or not isAssignable(expected, generics.rebind(bound, map))) then
+                    return false, ("%s is not a %s (generic bound)"):format(types.tostring(a), types.tostring(b))
                 end
             end
-            local aligned = generic.rebind(a, map) as T.Func
+            local aligned = generics.rebind(a, map) as types.Func
             -- A quantified variable denotes one arbitrary fixed type. Give both
             -- signatures the same rigid witnesses before comparing their bodies.
             local witnesses = {}
             for _, variable in ipairs(b.typeParams or {}) do
-                local witness = T.typevar(
+                local witness = types.typevar(
                     variable.name,
                     "quantified:" .. a.id .. ":" .. b.id .. ":" .. variable.id
-                ) as T.TypeVar
+                ) as types.TypeVar
                 rigidBinders[witness] = true
                 witnesses[variable] = witness
             end
             for index, variable in ipairs(b.typeParams or {}) do
                 local bound = b.typeBounds and b.typeBounds[index]
                 if bound then
-                    (witnesses[variable] as T.TypeVar).bound = generic.rebind(bound, witnesses)
+                    (witnesses[variable] as types.TypeVar).bound = generics.rebind(bound, witnesses)
                 end
             end
             local closed = {
@@ -2024,8 +2060,8 @@ local function check(a: Type, b: Type): boolean, string?
                 paramKinds = false
             }
             return isAssignable(
-                T.funcWith(generic.rebind(aligned, witnesses) as T.Func, closed),
-                T.funcWith(generic.rebind(b, witnesses) as T.Func, closed)
+                types.funcWith(generics.rebind(aligned, witnesses) as types.Func, closed),
+                types.funcWith(generics.rebind(b, witnesses) as types.Func, closed)
             )
         end
         -- A generic function value is universally quantified: it can stand where one
@@ -2036,33 +2072,33 @@ local function check(a: Type, b: Type): boolean, string?
             and #(b.typeParams or {}) == 0
             and #(b.packParams or {}) == 0
         then
-            local generic = require("nupp.compiler.types.generics")
             local map = {}
-            generic.unifyPack(a.paramPack, b.paramPack, map)
+            generics.unifyPack(a.paramPack, b.paramPack, map)
             for j, tv in ipairs(a.typeParams or {}) do
                 local bound = a.typeBounds and a.typeBounds[j]
                 local actual = map[tv]
-                if bound and actual and not isAssignable(actual, generic.materialize(bound, map)) then
-                    return false, ("type argument %s does not satisfy %s"):format(T.tostring(actual), T.tostring(bound))
+                if bound and actual and not isAssignable(actual, generics.materialize(bound, map)) then
+                    return false, (
+                        "type argument %s does not satisfy %s"
+                    ):format(types.tostring(actual), types.tostring(bound))
                 end
             end
-            local concrete, problem = generic.instantiateFunction(a, map)
+            local concrete, problem = generics.instantiateFunction(a, map)
             if problem ~= nil then
                 return false, problem
             end
             return isAssignable(concrete, b)
         end
         if a.equalities ~= nil or b.equalities ~= nil then
-            const generic = require("nupp.compiler.types.generics")
             const groups, conflict = equalities.extend(equalities.current(), b.equalities or {})
             if conflict ~= nil then
                 return fail(a, b)
             end
             const scope = assume(groups)
-            const problem = generic.typeEqualityFailure(a.equalities)
+            const problem = generics.typeEqualityFailure(a.equalities)
             local ok, why = false, problem
             if problem == nil then
-                ok, why = isAssignable(T.funcWith(a, {equalities = false}), T.funcWith(b, {equalities = false}))
+                ok, why = isAssignable(types.funcWith(a, {equalities = false}), types.funcWith(b, {equalities = false}))
             end
             restore(scope)
 
@@ -2075,9 +2111,8 @@ local function check(a: Type, b: Type): boolean, string?
         -- from that way.
         local aParamTail, bParamTail = a.paramPack.tail, b.paramPack.tail
         if (aParamTail and aParamTail.kind == "computed") or (bParamTail and bParamTail.kind == "computed") then
-            local generic = require("nupp.compiler.types.generics")
-            local expandedA, aWhy = generic.expandFunctionPacks(a)
-            local expandedB, bWhy = generic.expandFunctionPacks(b)
+            local expandedA, aWhy = generics.expandFunctionPacks(a)
+            local expandedB, bWhy = generics.expandFunctionPacks(b)
             if not aWhy and not bWhy and (expandedA ~= a or expandedB ~= b) then
                 return isAssignable(expandedA, expandedB)
             end
@@ -2086,23 +2121,25 @@ local function check(a: Type, b: Type): boolean, string?
         -- suspend satisfies a slot that permits suspension; one that may suspend does
         -- not satisfy a slot that forbids it, which is the whole point of asking.
         if b.noYield and not a.noYield then
-            return false, ("%s is not a %s (it may suspend)"):format(T.tostring(a), T.tostring(b))
+            return false, ("%s is not a %s (it may suspend)"):format(types.tostring(a), types.tostring(b))
         end
         if b.noGc and not a.noGc then
             return false, (
                 "%s is not a %s (it may allocate on the collected heap)"
-            ):format(T.tostring(a), T.tostring(b))
+            ):format(types.tostring(a), types.tostring(b))
         end
         -- Needing `@unsafe` to call is the reverse: a slot that does not ask for it
         -- would let a caller reach the function without writing `@unsafe`.
         if a.unsafeCall and not b.unsafeCall then
-            return false, ("%s is not a %s (calling it requires @unsafe)"):format(T.tostring(a), T.tostring(b))
+            return false, ("%s is not a %s (calling it requires @unsafe)"):format(types.tostring(a), types.tostring(b))
         end
         -- Reproducibility is a guarantee on the same footing. A module member or an
         -- outlined closure satisfies an ordinary function slot; a local-only closure
         -- cannot satisfy a slot another Lua state must be able to reconstruct.
         if b.sendable and not a.sendable then
-            return false, ("%s is not %s (another Lua state cannot reproduce it)"):format(T.tostring(a), T.tostring(b))
+            return false, (
+                "%s is not %s (another Lua state cannot reproduce it)"
+            ):format(types.tostring(a), types.tostring(b))
         end
         -- Ignoring arguments is ordinary Lua: a callback that takes the value and not
         -- the key is usable wherever both are passed. Wanting more than will ever be
@@ -2128,11 +2165,13 @@ local function check(a: Type, b: Type): boolean, string?
             -- slot is never handed an owner, so a callee that keeps nothing fits
             -- it, and `tostring` may stand in a `function(self: T): string` field.
             if am ~= bm and not ((am == "scoped" or am == "borrows") and bm == "plain") then
-                return false, ("%s is not a %s (parameter %d ownership mode)"):format(T.tostring(a), T.tostring(b), j)
+                return false, (
+                    "%s is not a %s (parameter %d ownership mode)"
+                ):format(types.tostring(a), types.tostring(b), j)
             end
             -- contravariant parameters
             if not isAssignable(b.params[j], a.params[j]) then
-                return false, ("%s is not a %s (parameter %d)"):format(T.tostring(a), T.tostring(b), j)
+                return false, ("%s is not a %s (parameter %d)"):format(types.tostring(a), types.tostring(b), j)
             end
         end
         local bExtra = b.paramPack.tail
@@ -2141,37 +2180,37 @@ local function check(a: Type, b: Type): boolean, string?
             if b.vararg then
                 -- An untyped `...` is read as `unknown`: only a parameter that
                 -- accepts anything can stand where anything may arrive.
-                local element = bExtra and bExtra.kind == "homogeneous" and bExtra.type or T.unknown
+                local element = bExtra and bExtra.kind == "homogeneous" and bExtra.type or types.unknown
                 -- A mode says what the callee does with an owner. Nothing owned ever
                 -- reaches a slot typed `any` or left untyped -- a capability cannot
                 -- disappear into any -- so against such a tail the mode is moot, and
                 -- `@sendable function(...: any): any` admits a body that takes its
                 -- arguments the way it admits one that borrows them.
-                local moot = element == T.any or element == T.unknown
+                local moot = element == types.any or element == types.unknown
                 if not moot and am ~= (bExtra and bExtra.mode or "plain") then
                     return false, (
                         "%s is not a %s (parameter %d ownership mode)"
-                    ):format(T.tostring(a), T.tostring(b), j)
+                    ):format(types.tostring(a), types.tostring(b), j)
                 end
                 if not isAssignable(element, a.params[j]) then
-                    return false, ("%s is not a %s (parameter %d)"):format(T.tostring(a), T.tostring(b), j)
+                    return false, ("%s is not a %s (parameter %d)"):format(types.tostring(a), types.tostring(b), j)
                 end
             elseif not admitsNil(a.params[j]) then
                 return false, (
                     "%s is not a %s (parameter count %d vs %d)"
-                ):format(T.tostring(a), T.tostring(b), #a.params, #b.params)
+                ):format(types.tostring(a), types.tostring(b), #a.params, #b.params)
             end
         end
         -- Never returning is a promise, so it may be kept where an ordinary function is
         -- wanted but not the other way round.
         if b.noreturn and not a.noreturn then
-            return false, ("%s is not a %s (it can return)"):format(T.tostring(a), T.tostring(b))
+            return false, ("%s is not a %s (it can return)"):format(types.tostring(a), types.tostring(b))
         end
         -- The extra arguments are a parameter position too, so what a declared element
         -- accepts is compared contravariantly. An untyped `...` on either side accepts
         -- anything and says nothing.
         if a.varargType and b.varargType and not isAssignable(b.varargType, a.varargType) then
-            return false, ("%s is not a %s (extra arguments)"):format(T.tostring(a), T.tostring(b))
+            return false, ("%s is not a %s (extra arguments)"):format(types.tostring(a), types.tostring(b))
         end
         -- A pack tail's mode is part of the contract, except where the slot's extra
         -- arguments are plain `any` or `unknown`: nothing owned reaches such a slot,
@@ -2182,7 +2221,7 @@ local function check(a: Type, b: Type): boolean, string?
         local aTailMode = aTail and aTail.mode or "plain"
         local bTailMode = bTail and bTail.mode or "plain"
         local bTailType = bTail and bTail.kind == "homogeneous" and bTail.type or nil
-        local mootTail = (bTailType == T.any or bTailType == T.unknown)
+        local mootTail = (bTailType == types.any or bTailType == types.unknown)
             and (aTailMode == "scoped" or aTailMode == "borrows")
             and bTailMode == "plain"
         if aTail
@@ -2192,7 +2231,9 @@ local function check(a: Type, b: Type): boolean, string?
             and aTailMode ~= bTailMode
             and not mootTail
         then
-            return false, ("%s is not a %s (extra argument ownership mode)"):format(T.tostring(a), T.tostring(b))
+            return false, (
+                "%s is not a %s (extra argument ownership mode)"
+            ):format(types.tostring(a), types.tostring(b))
         end
         local rn = #a.rets
         if #b.rets < rn then
@@ -2201,21 +2242,21 @@ local function check(a: Type, b: Type): boolean, string?
         for j = 1, rn do
             -- covariant returns
             if not isAssignable(a.rets[j], b.rets[j]) then
-                return false, ("%s is not a %s (return %d)"):format(T.tostring(a), T.tostring(b), j)
+                return false, ("%s is not a %s (return %d)"):format(types.tostring(a), types.tostring(b), j)
             end
         end
         local packsOk, packsWhy = packIsA(a.retPack, b.retPack)
         if not packsOk then
-            return false, ("%s is not a %s (%s)"):format(T.tostring(a), T.tostring(b), packsWhy)
+            return false, ("%s is not a %s (%s)"):format(types.tostring(a), types.tostring(b), packsWhy)
         end
         if b.yieldPack then
             if not a.yieldPack then
-                return false, ("%s is not a %s (missing yield protocol)"):format(T.tostring(a), T.tostring(b))
+                return false, ("%s is not a %s (missing yield protocol)"):format(types.tostring(a), types.tostring(b))
             end
             local yieldOk = packIsA(a.yieldPack, b.yieldPack)
             local resumeOk = a.resumePack and b.resumePack and packIsA(b.resumePack, a.resumePack)
             if not yieldOk or not resumeOk then
-                return false, ("%s is not a %s (coroutine protocol)"):format(T.tostring(a), T.tostring(b))
+                return false, ("%s is not a %s (coroutine protocol)"):format(types.tostring(a), types.tostring(b))
             end
         end
         -- A preservation relation is linear flow information, not a covariant return
@@ -2228,14 +2269,14 @@ local function check(a: Type, b: Type): boolean, string?
             if as ~= bs then
                 return false, (
                     "%s is not a %s (return %d preservation relation)"
-                ):format(T.tostring(a), T.tostring(b), result)
+                ):format(types.tostring(a), types.tostring(b), result)
             end
         end
         -- A borrow relation is the same kind of information. A slot that forgets
         -- one lets its caller drop the source while the result still reads it, so
         -- the relation is kept exactly as well.
         if borrowRelation(a) ~= borrowRelation(b) then
-            return false, ("%s is not a %s (result borrow relation)"):format(T.tostring(a), T.tostring(b))
+            return false, ("%s is not a %s (result borrow relation)"):format(types.tostring(a), types.tostring(b))
         end
         return true
     end
@@ -2275,8 +2316,8 @@ isAssignable = function(a: Type, b: Type): boolean, string?
     -- share. A type the factory has not published yet has no ID and is not cached.
     local cacheKey: integer? = nil
     if a.id ~= "" and b.id ~= "" then
-        local ia = flatIds[a] or flatTypes.id(flatSession, a)
-        local ib = flatIds[b] or flatTypes.id(flatSession, b)
+        local ia = flatIds[a] or flat.id(flatSession, a)
+        local ib = flatIds[b] or flat.id(flatSession, b)
         cacheKey = ia * 4294967296 + ib
     end
     local hit: (boolean | string)? = nil
@@ -2338,7 +2379,7 @@ end
 
 export const isA = isAssignable
 
-local function containsBinder(t: Type, binder: T.TypeVar): boolean
+local function containsBinder(t: Type, binder: types.TypeVar): boolean
     if t == binder or t.id == binder.id then
         return true
     end
@@ -2362,7 +2403,7 @@ end
 --- some record that is Named would hand a caller who passed a different record the
 --- wrong type. `never` fits, having no values, and a binder declared `U is T` fits T.
 export function typevarMismatch(actual: Type, expected: Type): boolean
-    actual, expected = T.unwrapOwnership(actual), T.unwrapOwnership(expected)
+    actual, expected = types.unwrapOwnership(actual), types.unwrapOwnership(expected)
     if actual.tag == "typevar" then
         if containsBinder(expected, actual) then
             return false
@@ -2370,7 +2411,7 @@ export function typevarMismatch(actual: Type, expected: Type): boolean
         if expected.tag == "typevar" then
             return not (actual.bound and not typevarMismatch(actual.bound, expected))
         end
-        if expected == T.any or expected == T.unknown then
+        if expected == types.any or expected == types.unknown then
             return false
         end
         return not (actual.bound and isAssignable(actual.bound, expected))
@@ -2397,7 +2438,7 @@ export function typevarMismatch(actual: Type, expected: Type): boolean
         return typevarMismatch(actual.elem, expected.elem)
     end
     if expected.tag == "typevar" then
-        if actual == expected or actual.id == expected.id or actual == T.never then
+        if actual == expected or actual.id == expected.id or actual == types.never then
             return false
         end
         local tag = actual.tag
@@ -2405,7 +2446,7 @@ export function typevarMismatch(actual: Type, expected: Type): boolean
             -- `T?` still fits: a binder admits nil, so a T narrowed against nil rejoins
             -- as `T?` and is the same value it was.
             for _, member in ipairs(actual.members) do
-                if member ~= T.nil_ and typevarMismatch(member, expected) then
+                if member ~= types.nil_ and typevarMismatch(member, expected) then
                     return true
                 end
             end
@@ -2421,8 +2462,8 @@ export function typevarMismatch(actual: Type, expected: Type): boolean
             -- Inside a declaration's own methods `self` carries the declaration's
             -- type, and a record inherits from nothing but interfaces, so a value of
             -- the declaration is exactly what its `self` binder stands for.
-            local owner = actual as T.Nominal
-            local binder = owner.selfType or owner.origin and (owner.origin as T.Nominal).selfType or nil
+            local owner = actual as types.Nominal
+            local binder = owner.selfType or owner.origin and (owner.origin as types.Nominal).selfType or nil
             return not (binder and (binder == expected or binder.id == expected.id))
         elseif tag == "array"
             or tag == "map"
@@ -2434,7 +2475,7 @@ export function typevarMismatch(actual: Type, expected: Type): boolean
             -- Built around a binder, perhaps, but not the binder.
             return true
         end
-        return not T.hasTypevar(actual)
+        return not types.hasTypevar(actual)
     end
 
     return false
@@ -2461,8 +2502,7 @@ end
 ---
 --- @param head what the projection is reached through
 --- @param name the associated member
-export function associatedLookup(head: T.Type, name: string): T.AssociatedLookup
-    local associated = require("nupp.compiler.types.associated")
+export function associatedLookup(head: types.Type, name: string): types.AssociatedLookup
     local found = associated.lookup(head, name)
     if found.reason == nil and found.resolved and found.bound and not isAssignable(found.resolved, found.bound) then
         found.reason = "unfit"

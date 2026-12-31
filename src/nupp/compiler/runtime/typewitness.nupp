@@ -1,6 +1,6 @@
 @!internal
-
-local metatable = require("nupp.internal.metatable")
+import nupp.internal.metatable
+import nupp.compiler.runtime
 
 -- What the cell of a declaration has.
 local WEAK: any = {__mode = "v"}
@@ -88,7 +88,7 @@ export function install(namespace: any): nil
             local declared = metatable.reference(typeObject)
             rawset(typeObject, "reflect", function(): any
                 if reflect.get == nil then
-                    require("nupp.compiler.runtime.reflect").install(namespace)
+                    runtime.reflect.install(namespace)
                 end
                 return reflect.get(declared[1])
             end)

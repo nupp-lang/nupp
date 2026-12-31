@@ -1,15 +1,18 @@
-local functioncleanup = require("nupp.compiler.vm.functioncleanup")
-local outsidemembers = require("nupp.compiler.syntax.outsidemembers")
+import nupp.compiler.vm.functioncleanup
+import nupp.compiler.syntax.outsidemembers
+import nupp.compiler.vm.graph
+import nupp.compiler.vm.graphcalls
+import nupp.compiler.vm.corelibrary
+import nupp.compiler.vm.taggedvalues
+import nupp.compiler.vm.taggedcalls
+import nupp.compiler.vm.taggedstructs
+import nupp.compiler.vm.imagebytes
+import nupp.runtime.setoperations
+import nupp.runtime.core.integerrecipe
 
 -- Statements in the tagged profile: binary operators, checked conditions,
 -- numeric loops, and the cleanup protocol of a function owning affine
 -- values.
-local graph = require("nupp.compiler.vm.graph")
-local graphcalls = require("nupp.compiler.vm.graphcalls")
-local corelibrary = require("nupp.compiler.vm.corelibrary")
-local taggedvalues = require("nupp.compiler.vm.taggedvalues")
-local taggedcalls = require("nupp.compiler.vm.taggedcalls")
-local taggedstructs = require("nupp.compiler.vm.taggedstructs")
 local arithmetic = taggedvalues.arithmetic
 local catalog = taggedvalues.catalog
 local cleanupGraphs = taggedvalues.cleanupGraphs
@@ -21,10 +24,7 @@ local numberType = taggedvalues.numberType
 local numericType = taggedvalues.numericType
 local ordering = taggedvalues.ordering
 local pool = taggedvalues.pool
-local imagebytes = require("nupp.compiler.vm.imagebytes")
-local recipe = require("nupp.runtime.core.integerrecipe")
 local typeKind = taggedvalues.typeKind
-local setoperations = require("nupp.runtime.setoperations")
 
 local setBits: {
     [string]: uint64
@@ -118,21 +118,21 @@ end
 local exactOperators: {
     [string]: integer
 } = {
-    ["+"] = recipe.ADD as integer,
-    ["-"] = recipe.SUB as integer,
-    ["*"] = recipe.MUL as integer,
-    ["%"] = recipe.MOD as integer,
-    ["//"] = recipe.DIV as integer,
-    ["&"] = recipe.BAND as integer,
-    ["|"] = recipe.BOR as integer,
-    ["~"] = recipe.BXOR as integer,
-    ["<<"] = recipe.SHL as integer,
-    [">>"] = recipe.SHR as integer,
-    ["~>>"] = recipe.SAR as integer
+    ["+"] = integerrecipe.ADD as integer,
+    ["-"] = integerrecipe.SUB as integer,
+    ["*"] = integerrecipe.MUL as integer,
+    ["%"] = integerrecipe.MOD as integer,
+    ["//"] = integerrecipe.DIV as integer,
+    ["&"] = integerrecipe.BAND as integer,
+    ["|"] = integerrecipe.BOR as integer,
+    ["~"] = integerrecipe.BXOR as integer,
+    ["<<"] = integerrecipe.SHL as integer,
+    [">>"] = integerrecipe.SHR as integer,
+    ["~>>"] = integerrecipe.SAR as integer
 }
 local exactCalls: {
     [string]: integer
-} = {["scalarcalls.u64andbits"] = recipe.BAND as integer, ["scalarcalls.u64sub"] = recipe.SUB as integer}
+} = {["scalarcalls.u64andbits"] = integerrecipe.BAND as integer, ["scalarcalls.u64sub"] = integerrecipe.SUB as integer}
 
 local function exactWidth(node: any): boolean
     local kind = typeKind(node.inferredType)
@@ -164,7 +164,7 @@ local function exactOperator(node: any): (integer?, any, any)
     end
     local operation = node.op.kind or node.op.text
     if unsignedOperation(node, operation) == "division" then
-        return (operation == "%" and recipe.UMOD or recipe.UDIV) as integer, node.lhs, node.rhs
+        return (operation == "%" and integerrecipe.UMOD or integerrecipe.UDIV) as integer, node.lhs, node.rhs
     end
 
     return exactOperators[operation], node.lhs, node.rhs
@@ -212,7 +212,7 @@ local function exactPlan(ctx: any, node: any): ({any}?, integer?)
         if inner == nil then
             return nil, nil
         end
-        side = recipe.RIGHT as integer
+        side = integerrecipe.RIGHT as integer
         leaves = {left, unparen(first), unparen(second)}
     end
     for _, leaf in ipairs(leaves) do
@@ -221,7 +221,7 @@ local function exactPlan(ctx: any, node: any): ({any}?, integer?)
         end
     end
 
-    return leaves, side | outer << (recipe.OP_SHIFT as integer) | inner
+    return leaves, side | outer << (integerrecipe.OP_SHIFT as integer) | inner
 end
 
 local function exactChain(

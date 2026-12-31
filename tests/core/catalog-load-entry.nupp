@@ -4,7 +4,8 @@
 -- module, and nothing else the chunk holds starts as one. The initializer
 -- of a module it carries, which only the entry's requires start, ends the
 -- program as invalid (STATUS).
-const hostcalls = require("nupp.runtime.hostcalls")
+import nupp.runtime.hostcalls
+
 const path = (os.getenv("NUPP_GUEST_TEMP") or "/tmp") .. "/catalog-load-entry-chunk.chunk"
 
 -- The chunk's header of three words, then its artifact's descriptor words

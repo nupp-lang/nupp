@@ -7,9 +7,8 @@ The suite's class tree becomes interfaces with default methods:
 `AbstractConstraint` above `UnaryConstraint` and `BinaryConstraint`, each of
 which the concrete constraints take.
 ]]
-
-local {type Runnable} = require("awfy.benchmark")
-local som = require("awfy.som")
+import awfy.som
+import awfy.benchmark.{Runnable}
 
 --- Which way a binary constraint propagates.
 export type Direction = "forward" | "backward"

@@ -6,21 +6,41 @@ The persistent child process for cold semantic checking.
 One frame in is one request and one frame out is its answer, carrying the request's
 id back so the coordinator can tell an answer from a stale one.
 ]]
-
-local envMod = require("nupp.compiler.project.env")
-local fingerprint = require("nupp.compiler.project.fingerprint")
-local fs = require("nupp.compiler.fs")
-local modules = require("nupp.tools.build.modules")
-local protocol = require("nupp.tools.build.parallelcheckprotocol")
-local workerchannel = require("nupp.compiler.workerchannel")
+import nupp.compiler.project.fingerprint
+import nupp.compiler.fs
+import nupp.tools.build.modules
+import nupp.compiler.workerchannel
+import nupp.core.guestbuild
+import nupp.compiler.syntax.parser
+import nupp.compiler.project.header
+import nupp.tools.build.moduleobject
+import nupp.compiler.project.libraries
+import nupp.compiler.project.incremental
+import nupp.core.keptcatalog
+import nupp.compiler.vm.stubmodules
+import nupp.compiler.vm.corepiece
+import nupp.core.piecestore
+import nupp.compiler.project.checkinputs
+import nupp.compiler.vm.programgraph
+import nupp.compiler.project.interfacetext
+import nupp.compiler.project.interfaceimage
+import nupp.compiler.project.env
+import nupp.tools.build.parallelcheckprotocol
+import nupp.compiler.vm.derivedrecipes
+import nupp.compiler.vm.managedcalls
+import nupp.compiler.vm.ownedcallables
+import nupp.compiler.vm.recordcallables
+import nupp.compiler.vm.forwardedexports
+import nupp.compiler.vm.scalartypeof
+import nupp.tools.build.catalogsupport
+import nupp.compiler.types
+import coroutine
 
 local normalize, join = fs.normalize, fs.join
 local readFile = fs.readFile
 
 -- Required lazily so ordinary check workers need no core lowering modules.
 local function catalogModule(name: string, path: string, result: any): any
-    local guestbuild = require("nupp.core.guestbuild")
-
     return guestbuild.catalogModule(
         name,
         path,
@@ -45,9 +65,6 @@ local scannedParses: {[string]: any} = {}
 
 --- Parses independent sources into the plain-data objects the coordinator links.
 local function scanBatch(request: any): any
-    local parser = require("nupp.compiler.syntax.parser")
-    local header = require("nupp.compiler.project.header")
-    local moduleobject = require("nupp.tools.build.moduleobject")
     local contentDigest = fingerprint.contentDigest(true)
     local objects: {any} = {}
     local index = {declaredModules = request.declaredModules, supportedModules = request.supportedModules,}
@@ -63,7 +80,6 @@ local function scanBatch(request: any): any
         object.moduleName = source.name
         object.header, object.sourceHash = declared, contentDigest(text as string)
         if request.coreRoot ~= nil then
-            local guestbuild = require("nupp.core.guestbuild")
             object.syntaxRequests = guestbuild.syntaxRequests(request.coreRoot, request.coreVersion, parsed)
         end
         objects[#objects + 1] = object
@@ -154,10 +170,8 @@ local function openContext(init: any): any
 
     if init.coreProgram ~= nil then
         if init.coreProgram.packagedLibraries then
-            local libraries = require("nupp.compiler.project.libraries")
             init.config._nativeLibraryBindings = libraries.resolve(init.root, init.config, {packaged = true}).bindings
         end
-        local incremental = require("nupp.compiler.project.incremental")
         local inc = incremental.new(init.root, {
             cache = true,
             cacheReadOnly = true,
@@ -197,7 +211,7 @@ local function openContext(init: any): any
     end
     scannedParses = {}
     if init.headerBytes ~= nil then
-        local decoded, problem = protocol.decode(init.headerBytes)
+        local decoded, problem = parallelcheckprotocol.decode(init.headerBytes)
         assert(decoded, problem)
         for _, scanned in ipairs(decoded.headers) do
             if context.session.inc.rememberHeader(scanned.header, scanned.sourceHash) then
@@ -218,8 +232,6 @@ local function startDescription(
     moved: {string}?
 ): function(): (any?, integer, integer)
     local program = context.coreProgram
-    local keptcatalog = require("nupp.core.keptcatalog")
-    local stubmodules = require("nupp.compiler.vm.stubmodules")
     local support: {[string]: any} = context.coreSupport or {}
     context.coreSupport = support
     local byName, namesByPath = {}, {} as {[string]: string}
@@ -281,16 +293,15 @@ local function startDescription(
 
     local nextGroup: (function(): boolean)? = nil
     if program.discovery then
-        local graph = require("nupp.compiler.vm.programgraph")
         local wanted: {[string]: boolean} = {}
         -- The graph issues these factory calls after checking, so their
         -- declarations do not appear in the authored call sites above.
-        wanted[require("nupp.compiler.vm.derivedrecipes").MODULE] = true
-        wanted[require("nupp.compiler.vm.managedcalls").MODULE] = true
-        wanted[require("nupp.compiler.vm.ownedcallables").MODULE] = true
-        wanted[require("nupp.compiler.vm.recordcallables").MODULE] = true
-        wanted[require("nupp.compiler.vm.forwardedexports").MODULE] = true
-        wanted[require("nupp.compiler.vm.scalartypeof").MODULE] = true
+        wanted[derivedrecipes.MODULE] = true
+        wanted[managedcalls.MODULE] = true
+        wanted[ownedcallables.MODULE] = true
+        wanted[recordcallables.MODULE] = true
+        wanted[forwardedexports.MODULE] = true
+        wanted[scalartypeof.MODULE] = true
 
         local function want(filename: string): nil
             local from = namesByPath[filename]
@@ -299,17 +310,11 @@ local function startDescription(
             end
         end
 
-        nextGroup = require("nupp.tools.build.catalogsupport").steps(
-            program.modules,
-            moved or {},
-            checked,
-            support,
-            wanted,
-            include,
-            function(module: any): nil
-                graph.callDeclarationFiles(module, want)
-            end
-        )
+        nextGroup = catalogsupport.steps(program.modules, moved or {}, checked, support, wanted, include, function(
+            module: any
+        ): nil
+            programgraph.callDeclarationFiles(module, want)
+        end)
     end
 
     return function(): (any?, integer, integer)
@@ -348,9 +353,6 @@ local function lowerCoreGroup(
     dependencies: {[string]: string}
 ): any
     local program = context.coreProgram
-    local corepiece = require("nupp.compiler.vm.corepiece")
-    local keptcatalog = require("nupp.core.keptcatalog")
-    local piecestore = require("nupp.core.piecestore")
     local kinds: {[string]: string} = {}
     for name, kind in pairs(program.ready) do
         kinds[name] = kind
@@ -399,9 +401,6 @@ end
 
 -- Checks that a live tree still fits the retained program before lowering it.
 local function coreRecord(context: any, source: any, module: any): (any?, string?)
-    local checkinputs = require("nupp.compiler.project.checkinputs")
-    local guestbuild = require("nupp.core.guestbuild")
-    local keptcatalog = require("nupp.core.keptcatalog")
     local inc = context.session.inc
     local program = context.coreProgram
     local name = module.name
@@ -421,12 +420,11 @@ local function coreRecord(context: any, source: any, module: any): (any?, string
         if record.source ~= source.hash then
             return nil, "source"
         end
-        local programgraph = require("nupp.compiler.vm.programgraph")
         record.witnesses = programgraph.prepareWitnesses(module)
         -- A build that keeps pieces keys them by what this check read.
         if program.keyFacts then
             if context.checkedFacts == nil then
-                context.checkedFacts = require("nupp.core.piecestore").checkedFacts(inc)
+                context.checkedFacts = piecestore.checkedFacts(inc)
             end
             record.keyFacts = context.checkedFacts(name, module.path)
             -- The piece names its module by this, as a serial build's does.
@@ -436,8 +434,6 @@ local function coreRecord(context: any, source: any, module: any): (any?, string
         return record, nil
     end
     if context.coreInterface == nil then
-        local piecestore = require("nupp.core.piecestore")
-
         -- Keeps the image for a later build's workers to import, and says
         -- whether it reads as the one the record kept.
         local function compareImage(_: string, image: any): nil
@@ -445,7 +441,6 @@ local function coreRecord(context: any, source: any, module: any): (any?, string
             if pending ~= nil then
                 pending.key = piecestore.keepInterface(image)
                 local old = pending.previous and piecestore.recallInterface(pending.previous)
-                local interfacetext = require("nupp.compiler.project.interfacetext")
                 pending.same = old ~= nil
                     and interfacetext.text(old, pending.path, true) == interfacetext.text(image, pending.path, true)
             end
@@ -487,10 +482,9 @@ end
 -- digest and the key its image is kept under, and whether the retained
 -- images that read it may still be imported.
 local function outsideFacts(context: any, source: any, name: string, path: string): any
-    local keptcatalog = require("nupp.core.keptcatalog")
     local inc = context.session.inc
     if context.outsideFacts == nil then
-        context.outsideFacts = require("nupp.core.piecestore").checkedFacts(inc)
+        context.outsideFacts = piecestore.checkedFacts(inc)
     end
     local facts = context.outsideFacts(name, path)
     facts.source = source.hash
@@ -547,7 +541,6 @@ local function checkBatch(request: any): any
     context.checkedOutside = nil
     local session = context.session
     local reusedParses = session.inc.reusedParses()
-    local interfaceimage = require("nupp.compiler.project.interfaceimage")
     local contentDigest = fingerprint.contentDigest(true)
 
     local newlyImported: {[string]: any} = {}
@@ -598,7 +591,7 @@ local function checkBatch(request: any): any
         local bytes = session.inc.fileText(saved.path)
         local image = bytes ~= nil
             and (saved.declares or contentDigest(bytes) == saved.source)
-            and require("nupp.core.piecestore").recallInterface(saved.key)
+            and piecestore.recallInterface(saved.key)
             or nil
         if image == nil then
             if trace then
@@ -630,7 +623,7 @@ local function checkBatch(request: any): any
     end
 
     for _, import in ipairs(request.imports or {}) do
-        local image, problem = protocol.decode(import.bytes or "")
+        local image, problem = parallelcheckprotocol.decode(import.bytes or "")
         if image == nil or image.fingerprint ~= import.fingerprint then
             return {ok = false, problem = "interface bundle: " .. tostring(problem or "fingerprint mismatch")}
         end
@@ -740,7 +733,7 @@ local function checkBatch(request: any): any
                     config = context.config,
                     target = context.target,
                     checkOnly = not context.build,
-                    external = envMod.isDependencyTypePath(session.inc.env, path) and not context.linked[name],
+                    external = env.isDependencyTypePath(session.inc.env, path) and not context.linked[name],
                     constSelection = context.constSelection,
                     specializationHash = emptySpecializationHash,
                     rewritten = false,
@@ -806,12 +799,12 @@ local function checkBatch(request: any): any
             end
         end
         table.sort(prerequisites)
-        local bytes = protocol.encode(bundle)
+        local bytes = parallelcheckprotocol.encode(bundle)
         if os.getenv("NUPP_TEST_PARALLEL_CHECK_FAILURE") == "interface" then
             bytes = bytes .. "\0injected damage"
             -- Whether another worker ever imports this bundle is up to the schedule,
             -- so the damage is also put through the decode an import would use.
-            local image, problem = protocol.decode(bytes)
+            local image, problem = parallelcheckprotocol.decode(bytes)
             if image == nil then
                 return {ok = false, problem = "interface bundle: " .. tostring(problem)}
             end
@@ -949,7 +942,6 @@ local function lowerPendingCore(kept: {string}): any
     local lowered, pieces = pcall(lowerCoreGroup, context, pending.sources, pending.records, {})
     context.guardQueued = nil
     if not lowered then
-        local stubmodules = require("nupp.compiler.vm.stubmodules")
         local needed = stubmodules.needed(tostring(pieces))
         local queued = context.coreProgram.queued
         if needed == nil or queued == nil or not queued[needed] then
@@ -1038,7 +1030,6 @@ end
 -- rescanning entries from earlier batches. Keep dependencies until the
 -- last reply so the coordinator still sees one result for the lane.
 local function prepareColdCore(context: any, request: any): any
-    local corepiece = require("nupp.compiler.vm.corepiece")
     local catalog = context.catalog
     if context.state == nil then
         catalog.dynamicRequires = request.dynamic
@@ -1075,7 +1066,6 @@ local function prepareColdCore(context: any, request: any): any
 end
 
 local function settleColdCore(context: any, request: any): any
-    local corepiece = require("nupp.compiler.vm.corepiece")
     local state = assert(context.coldState)
     local kinds: {[string]: string} = {}
     for _, module in ipairs(request.modules) do
@@ -1087,8 +1077,6 @@ local function settleColdCore(context: any, request: any): any
 end
 
 local function emitColdCore(context: any, request: any): any
-    local corepiece = require("nupp.compiler.vm.corepiece")
-    local piecestore = require("nupp.core.piecestore")
     local state = assert(context.coldState)
     local pieces: {[string]: string} = {}
     local durations: {[string]: number}? = os.getenv("NUPP_PARALLEL_CHECK_TRACE") ~= nil and {} or nil
@@ -1120,7 +1108,7 @@ local function readFacts(request: any): any
     local context = assert(workerContext)
     local inc = context.session.inc
     if context.checkedFacts == nil then
-        context.checkedFacts = require("nupp.core.piecestore").checkedFacts(inc)
+        context.checkedFacts = piecestore.checkedFacts(inc)
     end
     local facts: {[string]: any} = {}
     for _, name in ipairs(request.names) do
@@ -1136,7 +1124,7 @@ end
 local function serve(request: any): any
     local lane = request.initializer
     if identityLane == nil and type(lane) == "number" then
-        require("nupp.compiler.types").setIdentityNamespace("cold", lane as integer)
+        types.setIdentityNamespace("cold", lane as integer)
         identityLane = lane as integer
     end
     if request.kind == "scan" then
@@ -1180,12 +1168,12 @@ local function serve(request: any): any
 end
 
 local function encoded(value: any): string
-    local ok, answer = pcall(protocol.encode, value)
+    local ok, answer = pcall(parallelcheckprotocol.encode, value)
     if ok then
         return answer
     end
 
-    return protocol.encode({
+    return parallelcheckprotocol.encode({
         schema = 1,
         requestId = value.requestId,
         ok = false,
@@ -1199,7 +1187,7 @@ local function note(path: string?): nil
     end
     local file = io.open(path as string, "ab")
     if file ~= nil then
-        file:write(tostring(require("nupp.compiler.fs").processId() or 0), "\n")
+        file:write(tostring(fs.processId() or 0), "\n")
         file:close()
     end
 end
@@ -1223,11 +1211,11 @@ export function main(): integer
     if failure == "exit" then
         return 86
     elseif failure == "hang" then
-        require("coroutine").sleep(1000)
+        coroutine.sleep(1000)
     end
 
     local function handle(text: string): string
-        local request, problem = protocol.decode(text)
+        local request, problem = parallelcheckprotocol.decode(text)
         if request == nil
             or request.schema ~= 1
             or type(request.requestId) ~= "number"
@@ -1247,7 +1235,7 @@ export function main(): integer
         local pause = tonumber(os.getenv("NUPP_TEST_PARALLEL_CHECK_PAUSE_MS") or "")
         if pause ~= nil and pause > 0 then
             note(os.getenv("NUPP_TEST_PARALLEL_CHECK_ACTIVE_FILE"))
-            require("coroutine").sleep(pause)
+            coroutine.sleep(pause)
         end
         local ok, result = pcall(serve, request)
         local answer = ok and result or {ok = false, problem = tostring(result)}
@@ -1256,13 +1244,13 @@ export function main(): integer
         answer.compiler = failure == "compiler" and "another" or fingerprint.runningCompiler()
         -- A lane that describes core modules closes its checker session.
         if answer.ok and workerContext ~= nil and workerContext.session ~= nil then
-            answer.typeFunctions = envMod.takeTypeFunctions(workerContext.session.inc.env)
+            answer.typeFunctions = env.takeTypeFunctions(workerContext.session.inc.env)
         end
 
         return encoded(answer)
     end
 
-    workerchannel.serve(handle, protocol.MAX_FRAME, function(): string
+    workerchannel.serve(handle, parallelcheckprotocol.MAX_FRAME, function(): string
         return encoded({schema = 1, requestId = 0, ok = false, problem = "parallel check request is too large"})
     end)
 

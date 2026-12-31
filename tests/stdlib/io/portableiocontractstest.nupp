@@ -1,14 +1,15 @@
+import io.http
+import bytes.span
+import io
+
 local byteapi = require("bytes")
 
 const assert2 = require("assert")
 
-local standard = require("io")
-local http = require("io.http")
-local span = require("bytes.span")
 local tests = {}
 
 function tests.uploadBodiesUseTheSharedReaderContract(): nil
-    local body = http.reader(standard.Reader.of("abcdef"), 6)
+    local body = http.reader(io.Reader.of("abcdef"), 6)
     local destination = byteapi.Buffer.create()
     assert2(body.reader:readinto(destination, 0, 3) == 3)
     assert2(destination:tostring() == "abc")
@@ -40,13 +41,13 @@ end
 function tests.byteReadersBorrowBuffersAndSpans(): nil
     local buffer = byteapi.Buffer.create("before")
     do
-        local reader = standard.Reader.of(buffer)
+        local reader = io.Reader.of(buffer)
         assert2(reader:read(2) == "be")
     end
     assert2(buffer:tostring() == "fore")
     do
         local view = buffer:span()
-        local reader = standard.Reader.of(view)
+        local reader = io.Reader.of(view)
         assert2(reader:read(4) == "fore")
     end
     assert2(buffer:tostring() == "fore")
@@ -56,14 +57,14 @@ end
 function tests.byteWriterExclusivelyBorrowsAndAppendsToItsBuffer(): nil
     local buffer = byteapi.Buffer.create("old")
     do
-        local writer = standard.Writer.of(buffer)
+        local writer = io.Writer.of(buffer)
         assert2(writer:write("new"))
         assert2(writer:flush())
     end
     assert2(buffer:tostring() == "oldnew")
 end
 
-local record CustomReader is standard.Reader
+local record CustomReader is io.Reader
     state: any
 
     function read(exclusive self, count: integer): (string?, string?)
@@ -125,7 +126,7 @@ function tests.customReadersFillBuffersAndWritableSpans(): nil
 end
 
 function tests.stringReadersFillWritableSpans(): nil
-    local reader = standard.Reader.of("abc")
+    local reader = io.Reader.of("abc")
     local destination = byteapi.Buffer.create(3)
     local lease = destination:reserve(3)
     do

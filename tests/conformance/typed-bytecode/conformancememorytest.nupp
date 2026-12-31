@@ -6,8 +6,8 @@
 -- (src/nupp/runtime/typed/handlers), each a program the lowering writes that
 -- opcode for and the answer it gives. Those marked pending wait
 -- for the lowering to write their opcode (`interp-conformance-run`).
-local conformance = require("tests.helpers.conformance")
-local test = require("assert")
+import tests.helpers.conformance
+import assert
 
 -- For a case whose program is edition 2.
 local EDITION_TWO = {edition = 2}
@@ -371,7 +371,7 @@ end
 -- knows, so these three write the opcodes themselves.
 conformance.case("placement-and-collector#storage-classes", "NEW.GC a collected object outlives a collection", function(): nil
     local code = holding({{"LOADF.I64", 0, 2, 1}, {"BOX.I", 1, 0}, {"Ret", 1}})
-    test.eq(conformance.runCode(code, COLLECTED .. "return answer as int64\n"), 41)
+    assert.eq(conformance.runCode(code, COLLECTED .. "return answer as int64\n"), 41)
 end)
 
 conformance.case(
@@ -379,7 +379,7 @@ conformance.case(
     "STOREF.V.GC a reference field of a collected object keeps what it holds",
     function(): nil
         local code = holding({{"LOADF.V", 1, 2, 0}, {"Ret", 1}})
-        test.eq(conformance.runCode(code, COLLECTED .. "return (answer as {string})[1]\n"), "held")
+        assert.eq(conformance.runCode(code, COLLECTED .. "return (answer as {string})[1]\n"), "held")
     end
 )
 
@@ -392,7 +392,7 @@ conformance.case("typed-bytecode#typed-opcodes", "STOREF.I64.GC an integer field
         {"BOX.I", 1, 0},
         {"Ret", 1}
     })
-    test.eq(conformance.runCode(code, COLLECTED .. "return answer as int64\n"), 7)
+    assert.eq(conformance.runCode(code, COLLECTED .. "return answer as int64\n"), 7)
 end)
 
 conformance.case(
@@ -455,8 +455,8 @@ local function scale(values: {float64}, by: float64): float64
 end
 return scale({1.0, 2.5, -4.0}, 0.5)
 ]]
-    test.eq(agrees("LISTGET.F64", source), -0.25)
-    test.eq(agrees("LISTSET.F64", source), -0.25)
+    assert.eq(agrees("LISTGET.F64", source), -0.25)
+    assert.eq(agrees("LISTSET.F64", source), -0.25)
 end)
 
 conformance.case(
@@ -469,7 +469,7 @@ local function at(values: {int64}, index: int64): int64
 end
 return at({1, 2, 3}, %d)
 ]]
-        test.eq(agrees("LISTGET.I64", source:format(3)), 4)
+        assert.eq(agrees("LISTGET.I64", source:format(3)), 4)
         for _, index in ipairs({0, 4, -1}) do
             conformance.trapsIn("LISTGET.I64", source:format(index), "attempt to perform arithmetic on a nil value")
         end
@@ -489,10 +489,10 @@ local function reversed(names: {string}): string
 end
 return reversed({"a", "b", "c", "d", "e"})
 ]]
-    test.eq(agrees("LISTGET.V", source), "e d c b a")
-    test.eq(agrees("LISTSET.V", source), "e d c b a")
+    assert.eq(agrees("LISTGET.V", source), "e d c b a")
+    assert.eq(agrees("LISTSET.V", source), "e d c b a")
     -- The row a list of lists answers takes the list's own slot.
-    test.eq(
+    assert.eq(
         agrees(
             "LISTGET.V",
             [[
@@ -528,8 +528,8 @@ local function grown(values: {int64}, count: int64): int64
 end
 return grown({1, 2}, 500)
 ]]
-        test.eq(agrees("LISTSET.I64", source) % 10000, 500)
-        test.eq(agrees("LISTGET.I64", source) % 10000, 500)
+        assert.eq(agrees("LISTSET.I64", source) % 10000, 500)
+        assert.eq(agrees("LISTGET.I64", source) % 10000, 500)
     end
 )
 
@@ -608,7 +608,7 @@ end
 collectgarbage("collect")
 return names[1] .. ", " .. names[200]
 ]]
-    test.eq(agrees("LISTSET.V", source), "name 20001, name 20200")
+    assert.eq(agrees("LISTSET.V", source), "name 20001, name 20200")
 end)
 
 conformance.case("typed-bytecode#typed-opcodes", "a list instruction adds a constant to its index", function(): nil
@@ -679,7 +679,7 @@ return tostring(values[1] == NUMBER + NUMBER) .. " " .. stops .. " " .. #values
 ]]
         for kind, number in pairs({i64 = "7", f64 = "2.5"} as {[string]: string}) do
             local op = kind == "i64" and "LISTSET.I64" or "LISTSET.F64"
-            test.eq(agrees(op, (source:gsub("KIND", kind):gsub("NUMBER", number))), "true 3 2")
+            assert.eq(agrees(op, (source:gsub("KIND", kind):gsub("NUMBER", number))), "true 3 2")
         end
     end,
     EDITION_TWO
@@ -723,7 +723,7 @@ local text = part .. " " .. each.g .. " " .. cells[2].i .. " " .. cells[2].g .. 
 return text .. " " .. each.f .. " " .. each.h .. " " .. each.i
 ]]
         for _, op in ipairs({"LOADE.I64", "LOADE.F64", "STOREE.I64", "STOREE.F64"}) do
-            test.eq(agrees(op, source), "-0.5 -10000000000 -0.5 -5000000000 -5000000000 4294967295 0.5 -0.25")
+            assert.eq(agrees(op, source), "-0.5 -10000000000 -0.5 -5000000000 -5000000000 4294967295 0.5 -0.25")
         end
     end,
     EDITION_TWO
@@ -789,8 +789,8 @@ for _, at in outside do
 end
 return stops .. " " .. cells[0].g .. " " .. cells[1].g
 ]]
-        test.eq(agrees("LOADE.I64", source), "10 -5000000000 -5000000000")
-        test.eq(agrees("STOREE.I64", source), "10 -5000000000 -5000000000")
+        assert.eq(agrees("LOADE.I64", source), "10 -5000000000 -5000000000")
+        assert.eq(agrees("STOREE.I64", source), "10 -5000000000 -5000000000")
     end,
     EDITION_TWO
 )

@@ -9,9 +9,8 @@ cleanups the checker described and the value's policy. Main's
 `own.recoveralias` is the ownership runtime's `__recoverAlias`; the core calls
 the same factory module's `recover`, which answers it.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local ownedcallables = require("nupp.compiler.vm.ownedcallables")
+import nupp.compiler.syntax.cst
+import nupp.compiler.vm.ownedcallables
 
 export const MODULE = "nupp.runtime.provider.coremanaged"
 export const MEMBER = "create"

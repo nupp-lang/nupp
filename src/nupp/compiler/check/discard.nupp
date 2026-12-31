@@ -41,11 +41,10 @@ candidate where the walk finds it, which is also where its `@allow` is still
 in scope, and the sweep runs after the fixpoint. See
 [lints.md](docs/reference/lints.md#discarded-result).
 ]]
-
-local T = require("nupp.compiler.types")
-local state = require("nupp.compiler.check.state")
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
-local F = require("nupp.compiler.syntax.syntaxfields")
+import nupp.compiler.check.state
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.types
+import nupp.compiler.syntax.syntaxfields
 
 local type View = syntaxview.View
 local isToken = syntaxview.isToken
@@ -70,7 +69,7 @@ local EFFECTFUL = {"yields", "raises", "writes", "shapes", "metatables", "escape
 local INDEXES: {{
     is: function(View, any): boolean,
     obj: function(View, any): any
-}} = {F.DotIndex, F.BracketIndex, F.SafeIndex, F.SafeBracket}
+}} = {syntaxfields.DotIndex, syntaxfields.BracketIndex, syntaxfields.SafeIndex, syntaxfields.SafeBracket}
 
 -- What `node` indexes when it is an index, or nil.
 local function indexed(view: View, node: any): any
@@ -102,10 +101,10 @@ local function returnsAValue(view: View, body: any): boolean
     if not body or isToken(body) then
         return false
     end
-    if F.Funcbody.is(view, body) or F.Shortfn.is(view, body) then
+    if syntaxfields.Funcbody.is(view, body) or syntaxfields.Shortfn.is(view, body) then
         return false
     end
-    if F.ReturnStmt.is(view, body) and #(F.ReturnStmt.exprs(view, body) or {}) > 0 then
+    if syntaxfields.ReturnStmt.is(view, body) and #(syntaxfields.ReturnStmt.exprs(view, body) or {}) > 0 then
         return true
     end
     for _, child in ipairs(syntaxview.items(view, body)) do
@@ -121,18 +120,18 @@ end
 
 -- The block a function body runs, for a `funcbody` or a block-bodied `shortfn`.
 local function block(view: View, body: any): any
-    if F.Shortfn.is(view, body) then
-        return F.Shortfn.body(view, body)
+    if syntaxfields.Shortfn.is(view, body) then
+        return syntaxfields.Shortfn.body(view, body)
     end
-    if F.Funcbody.is(view, body) then
-        return F.Funcbody.body(view, body)
+    if syntaxfields.Funcbody.is(view, body) then
+        return syntaxfields.Funcbody.body(view, body)
     end
 
     return nil
 end
 
 local function functionReturnsAValue(view: View, body: any): boolean
-    if body and F.Shortfn.is(view, body) and F.Shortfn.expr(view, body) then
+    if body and syntaxfields.Shortfn.is(view, body) and syntaxfields.Shortfn.expr(view, body) then
         return true
     end
 
@@ -140,8 +139,8 @@ local function functionReturnsAValue(view: View, body: any): boolean
 end
 
 local function bodyContents(view: View, body: any): any
-    if body and F.Shortfn.is(view, body) then
-        return F.Shortfn.body(view, body) or F.Shortfn.expr(view, body)
+    if body and syntaxfields.Shortfn.is(view, body) then
+        return syntaxfields.Shortfn.body(view, body) or syntaxfields.Shortfn.expr(view, body)
     end
 
     return body and block(view, body) or nil
@@ -156,7 +155,7 @@ local function signatureAdmitsAValue(ft: any): boolean
         return true
     end
     for _, ret in ipairs(ft.rets or {}) do
-        if ret ~= T.nil_ then
+        if ret ~= types.nil_ then
             return true
         end
     end
@@ -194,20 +193,20 @@ local function ownBindings(view: View, body: any): any
         if not node or isToken(node) then
             return
         end
-        if F.Funcbody.is(view, node) then
-            rememberParams(F.Funcbody.params(view, node) or {})
-        elseif F.Shortfn.is(view, node) then
-            rememberParams(F.Shortfn.params(view, node) or {})
-        elseif F.LocalStmt.is(view, node) then
-            for _, name in ipairs(F.LocalStmt.names(view, node) or {}) do
+        if syntaxfields.Funcbody.is(view, node) then
+            rememberParams(syntaxfields.Funcbody.params(view, node) or {})
+        elseif syntaxfields.Shortfn.is(view, node) then
+            rememberParams(syntaxfields.Shortfn.params(view, node) or {})
+        elseif syntaxfields.LocalStmt.is(view, node) then
+            for _, name in ipairs(syntaxfields.LocalStmt.names(view, node) or {}) do
                 remember(name)
             end
-        elseif F.LocalFuncStmt.is(view, node) then
-            remember(F.LocalFuncStmt.name(view, node))
-        elseif F.FornumStmt.is(view, node) then
-            remember(F.FornumStmt.var(view, node))
-        elseif F.ForinStmt.is(view, node) then
-            for _, name in ipairs(F.ForinStmt.names(view, node) or {}) do
+        elseif syntaxfields.LocalFuncStmt.is(view, node) then
+            remember(syntaxfields.LocalFuncStmt.name(view, node))
+        elseif syntaxfields.FornumStmt.is(view, node) then
+            remember(syntaxfields.FornumStmt.var(view, node))
+        elseif syntaxfields.ForinStmt.is(view, node) then
+            for _, name in ipairs(syntaxfields.ForinStmt.names(view, node) or {}) do
                 remember(name)
             end
         end
@@ -244,11 +243,11 @@ local function writesOutward(view: View, body: any): boolean
             found = true
             return
         end
-        if not F.NameExpr.is(view, base) then
+        if not syntaxfields.NameExpr.is(view, base) then
             found = true
             return
         end
-        local tok = F.NameExpr.token(view, base)
+        local tok = syntaxfields.NameExpr.token(view, base)
         if not tok or not tok.definition or not own[tok.definition] then
             found = true
         end
@@ -258,12 +257,12 @@ local function writesOutward(view: View, body: any): boolean
         if found or not node or isToken(node) then
             return
         end
-        if F.AssignStmt.is(view, node) then
-            for _, target in ipairs(F.AssignStmt.targets(view, node) or {}) do
+        if syntaxfields.AssignStmt.is(view, node) then
+            for _, target in ipairs(syntaxfields.AssignStmt.targets(view, node) or {}) do
                 judge(target)
             end
-        elseif F.CompoundAssign.is(view, node) then
-            judge(F.CompoundAssign.target(view, node))
+        elseif syntaxfields.CompoundAssign.is(view, node) then
+            judge(syntaxfields.CompoundAssign.target(view, node))
         end
         for _, child in ipairs(syntaxview.items(view, node)) do
             if not syntaxview.isToken(child) then

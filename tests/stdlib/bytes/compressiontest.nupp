@@ -1,9 +1,9 @@
-const {type CompressionWriterOptions} = require("bytes")
+import io
+import bytes.span
+import assert
+import bytes.{CompressionWriterOptions}
 
 local byteapi = require("bytes")
-local io = require("io")
-local span = require("bytes.span")
-local test = require("assert")
 local M = {}
 
 local function writerOptions(name: string, workspace: integer?): CompressionWriterOptions
@@ -20,21 +20,21 @@ end
 
 function M.rootNamespaceRetainsFactoryReferences(): nil
     local lookup = byteapi.compress
-    test(lookup("gzip") == byteapi.compress("gzip"))
-    test(byteapi.compress("gzip") == byteapi.compress("gzip"))
+    assert(lookup("gzip") == byteapi.compress("gzip"))
+    assert(byteapi.compress("gzip") == byteapi.compress("gzip"))
     local byteapi = {compress = "local"}
-    test(byteapi.compress == "local")
+    assert(byteapi.compress == "local")
 end
 
 function M.builtinFormatsRoundTripBinaryInput(): nil
-    test(table.concat(byteapi.formats("compression"), ",") == "deflate-raw,gzip,zlib,zstd")
+    assert(table.concat(byteapi.formats("compression"), ",") == "deflate-raw,gzip,zlib,zstd")
     local bytes = string.rep("abc\0\255", 2000)
     for _, name in ipairs(byteapi.formats("compression")) do
         local format = byteapi.compress(name)
-        test(format.name == name)
+        assert(format.name == name)
         local compressed = format:compress(bytes, writerOptions(name, 17))
-        test(#compressed < #bytes)
-        test(format:decompress(compressed, {workspacebytes = 13}) == bytes)
+        assert(#compressed < #bytes)
+        assert(format:decompress(compressed, {workspacebytes = 13}) == bytes)
     end
 end
 
@@ -42,7 +42,7 @@ function M.emptyStreamsRoundTripAtOneByteBoundaries(): nil
     for _, name in ipairs(byteapi.formats("compression")) do
         local format = byteapi.compress(name)
         local compressed = format:compress("", writerOptions(name, 1))
-        test(format:decompress(compressed, {workspacebytes = 1}) == "")
+        assert(format:decompress(compressed, {workspacebytes = 1}) == "")
     end
 end
 
@@ -51,45 +51,45 @@ const ZSTD_FRAME = "\40\181\47\253\4\88\81\0\0Nupp\0zstd\255\85\245\34\38"
 
 function M.zstdReadsIndependentFramesAndRejectsInvalidInput(): nil
     local zstd = byteapi.compress("zstd")
-    test(zstd:decompress(ZSTD_FRAME, {workspacebytes = 1}) == "Nupp\0zstd\255")
-    test.raises(
+    assert(zstd:decompress(ZSTD_FRAME, {workspacebytes = 1}) == "Nupp\0zstd\255")
+    assert.raises(
         function(): nil
             zstd:decompress(ZSTD_FRAME:sub(1, -2))
         end,
         "before its trailer"
     )
-    test.raises(
+    assert.raises(
         function(): nil
             zstd:decompress(ZSTD_FRAME:sub(1, -2) .. "\0")
         end,
         "zstd:"
     )
-    test.raises(
+    assert.raises(
         function(): nil
             zstd:decompress(ZSTD_FRAME .. ZSTD_FRAME, {workspacebytes = 1})
         end,
         "trailing bytes"
     )
     -- A window descriptor of 112 requests a 16 MiB history.
-    test.raises(
+    assert.raises(
         function(): nil
             zstd:decompress(ZSTD_FRAME:sub(1, 5) .. "\112" .. ZSTD_FRAME:sub(7), {workspacebytes = 1})
         end,
         "zstd:"
     )
-    test.raises(
+    assert.raises(
         function(): nil
             zstd:decompress(ZSTD_FRAME, {maxoutputbytes = 9})
         end,
         "maxoutputbytes"
     )
-    test.raises(
+    assert.raises(
         function(): nil
             zstd:compress("text", {zstd = {level = 0}})
         end,
         "zstd level"
     )
-    test.raises(
+    assert.raises(
         function(): nil
             zstd:compress("text", {gzip = {level = 6}})
         end,
@@ -101,21 +101,21 @@ function M.zstdFlushDrainsWithOneByteOfRoom(): nil
     local zstd = byteapi.compress("zstd")
     local encoded = byteapi.Buffer.create()
     local writer = zstd:writer(encoded:writer(), {workspacebytes = 1})
-    test(writer:write("one"))
-    test(writer:flush())
-    test(writer:write("two"))
-    test(writer:finish())
+    assert(writer:write("one"))
+    assert(writer:flush())
+    assert(writer:write("two"))
+    assert(writer:finish())
     local frame = encoded:tostring()
     encoded:close()
-    test(frame:sub(1, 4) == "\40\181\47\253")
-    test(zstd:decompress(frame, {workspacebytes = 1}) == "onetwo")
+    assert(frame:sub(1, 4) == "\40\181\47\253")
+    assert(zstd:decompress(frame, {workspacebytes = 1}) == "onetwo")
 end
 
 function M.gzipUsesTheStandardWrapper(): nil
     local gzip = byteapi.compress("gzip")
     local compressed = gzip:compress("hello")
-    test(compressed:sub(1, 3) == "\31\139\8")
-    test(gzip:decompress(compressed) == "hello")
+    assert(compressed:sub(1, 3) == "\31\139\8")
+    assert(gzip:decompress(compressed) == "hello")
 end
 
 function M.encoderLevelReachesTheFormatProvider(): nil
@@ -123,7 +123,7 @@ function M.encoderLevelReachesTheFormatProvider(): nil
     local input = string.rep("compression-level", 1000)
     local stored = gzip:compress(input, {gzip = {level = 0}})
     local compressed = gzip:compress(input, {gzip = {level = 9}})
-    test(#compressed < #stored)
+    assert(#compressed < #stored)
 end
 
 function M.writerAndReaderComposeWithByteIo(): nil
@@ -131,18 +131,18 @@ function M.writerAndReaderComposeWithByteIo(): nil
     local encoded = byteapi.Buffer.create()
     local sink = encoded:writer()
     local writer = gzip:writer(sink, {workspacebytes = 2, gzip = {level = 6}})
-    test(writer:write("hello "))
-    test(writer:write("world"))
-    test(writer:finish())
+    assert(writer:write("hello "))
+    assert(writer:write("world"))
+    assert(writer:finish())
 
     local source = io.Reader.of(encoded:tostring())
     local reader = gzip:reader(source, {workspacebytes = 3})
     local decoded = byteapi.Buffer.create()
     local destination = decoded:writer()
-    test(reader:transferto(destination) == 11)
+    assert(reader:transferto(destination) == 11)
     reader:close()
     destination:close()
-    test(decoded:tostring() == "hello world")
+    assert(decoded:tostring() == "hello world")
     decoded:close()
     encoded:close()
 end
@@ -155,11 +155,11 @@ function M.aFlushFinishesWithOneOrTwoWorkspaceBytes(): nil
         local encoded = byteapi.Buffer.create()
         local sink = encoded:writer()
         local writer = gzip:writer(sink, {workspacebytes = workspace, gzip = {level = 6}})
-        test(writer:write("hello"))
-        test(writer:flush())
-        test(writer:write(" world"))
-        test(writer:finish())
-        test(gzip:decompress(encoded:tostring()) == "hello world")
+        assert(writer:write("hello"))
+        assert(writer:flush())
+        assert(writer:write(" world"))
+        assert(writer:finish())
+        assert(gzip:decompress(encoded:tostring()) == "hello world")
         encoded:close()
     end
 end
@@ -170,8 +170,8 @@ function M.bytesAfterACompleteGzipMemberAreReportedAsTrailing(): nil
     local ok, problem = pcall(function(): string
         return gzip:decompress(compressed .. "\31")
     end)
-    test(not ok)
-    test(tostring(problem):find("trailing bytes", 1, true) ~= nil, tostring(problem))
+    assert(not ok)
+    assert(tostring(problem):find("trailing bytes", 1, true) ~= nil, tostring(problem))
 end
 
 function M.spanAndDestinationOverloadsReuseStorage(): nil
@@ -185,7 +185,7 @@ function M.spanAndDestinationOverloadsReuseStorage(): nil
         local compressed = encoded:span()
         gzip:decompress(compressed, decoded)
     end
-    test(decoded:tostring() == text)
+    assert(decoded:tostring() == text)
     decoded:close()
     encoded:close()
 end
@@ -193,8 +193,8 @@ end
 function M.gzipConcatenatedMembersAreExplicitlyConfigurable(): nil
     local gzip = byteapi.compress("gzip")
     local joined = gzip:compress("hello") .. gzip:compress(" world")
-    test(gzip:decompress(joined) == "hello world")
-    test.raises(
+    assert(gzip:decompress(joined) == "hello world")
+    assert.raises(
         function(): nil
             gzip:decompress(joined, {gzip = {concatenatedmembers = false}})
         end,
@@ -205,25 +205,25 @@ end
 function M.invalidStreamsLimitsAndParameterMismatchesFail(): nil
     local gzip = byteapi.compress("gzip")
     local compressed = gzip:compress(string.rep("a", 4096))
-    test.raises(
+    assert.raises(
         function(): nil
             gzip:decompress(compressed:sub(1, #compressed - 1))
         end,
         "before its trailer"
     )
-    test.raises(
+    assert.raises(
         function(): nil
             gzip:decompress(compressed, {maxoutputbytes = 32})
         end,
         "maxoutputbytes"
     )
-    test.raises(
+    assert.raises(
         function(): nil
             gzip:decompress(compressed, {maxexpansionratio = 1})
         end,
         "maxexpansionratio"
     )
-    test.raises(
+    assert.raises(
         function(): nil
             gzip:decompress(compressed, {unbounded = true, maxoutputbytes = 4096})
         end,
@@ -231,27 +231,27 @@ function M.invalidStreamsLimitsAndParameterMismatchesFail(): nil
     )
     local zlib = byteapi.compress("zlib")
     local zlibBytes = zlib:compress("checksum")
-    local final = test(zlibBytes:byte(#zlibBytes))
+    local final = assert(zlibBytes:byte(#zlibBytes))
     local damaged = zlibBytes:sub(1, #zlibBytes - 1) .. string.char((final + 1) % 256)
-    test.raises(
+    assert.raises(
         function(): nil
             zlib:decompress(damaged)
         end,
         "compression decode failed"
     )
-    test.raises(
+    assert.raises(
         function(): nil
             gzip:compress("hello", {zlib = {level = 6}})
         end,
         "cannot configure gzip"
     )
-    test.raises(
+    assert.raises(
         function(): nil
             gzip:compress("hello", {gzip = {levle = 6}})
         end,
         "unknown gzip writer option levle"
     )
-    test.raises(
+    assert.raises(
         function(): nil
             byteapi.compress("unknown")
         end,
@@ -261,7 +261,7 @@ end
 
 function M.closingAnUnfinishedWriterFails(): nil
     local gzip = byteapi.compress("gzip")
-    test.raises(
+    assert.raises(
         function(): nil
             local destination = byteapi.Buffer.create()
             local sink = destination:writer()

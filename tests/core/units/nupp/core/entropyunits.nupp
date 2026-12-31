@@ -1,13 +1,13 @@
-const native = require("nupp.runtime.vm.intrinsics")
-const os = require("nupp.runtime.vm.os")
-const arena = require("nupp.runtime.vm.arena")
-const heap = require("nupp.runtime.vm.heap")
-const collector = require("nupp.runtime.vm.collector")
-const strings = require("nupp.runtime.core.corestrings")
-const trip = require("nupp.core.stringroundtrip")
+import nupp.runtime.vm.os
+import nupp.runtime.vm.arena
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.collector
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.corestrings
+import nupp.core.stringroundtrip
 
 export function roundtrip(count: uint64, minorFirst: uint64): uint64
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     local score: uint64 = 0ULL
     do
         local a = arena.open(16777216ULL)
@@ -15,26 +15,26 @@ export function roundtrip(count: uint64, minorFirst: uint64): uint64
             local h = heap.create(a)
             h.automatic = false
             h.generational = collector.GENERATIONAL
-            local before = trip.handles(h)
+            local before = stringroundtrip.handles(h)
             do
-                local lifetime = strings.open(h, state as strings.Builder*)
-                if strings.reserve(h, lifetime, count) ~= 0ULL then
+                local lifetime = corestrings.open(h, state as corestrings.Builder*)
+                if corestrings.reserve(h, lifetime, count) ~= 0ULL then
                     error("entropy units: no room")
                 end
-                local d = strings.descriptor(lifetime)
-                if os.securefill(native.pointer(d.base), count) == 0 then
+                local d = corestrings.descriptor(lifetime)
+                if os.securefill(intrinsics.pointer(d.base), count) == 0 then
                     score = score | 1ULL
                 end
                 if d.len == 0ULL then
                     score = score | 2ULL
                 end
-                if strings.commit(lifetime, count) == 0ULL then
+                if corestrings.commit(lifetime, count) == 0ULL then
                     score = score | 4ULL
                 end
-                local made = strings.finish(h, lifetime)
-                score = score | trip.kept(h, made, count, minorFirst, before)
+                local made = corestrings.finish(h, lifetime)
+                score = score | stringroundtrip.kept(h, made, count, minorFirst, before)
             end
-            score = score | trip.settled(h, before)
+            score = score | stringroundtrip.settled(h, before)
         end
     end
 

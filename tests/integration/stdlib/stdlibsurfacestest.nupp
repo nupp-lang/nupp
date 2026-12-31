@@ -1,5 +1,7 @@
 -- The bundled standard surfaces: the random generator, pure libraries,
 -- bitsets, keysets, open files, buffers and UTF-8.
+import tests.helpers.stdlibcheck
+
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 local byteapi: any = loader("bytes")
@@ -7,7 +9,6 @@ local testAssert = require("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
-local stdlibcheck = require("tests.helpers.stdlibcheck")
 local diagsOf = stdlibcheck.diagsOf
 local assertClean = stdlibcheck.assertClean
 local runClean = stdlibcheck.runClean

@@ -6,11 +6,10 @@ through semantic fields (`block.stats`, `local.types`, `param.type`, and funcbod
 returns) without adding them to the CST's ordered children. The checker therefore
 sees them while formatting and code generation continue to reproduce the Lua source.
 ]]
-
-local parser = require("nupp.compiler.syntax.parser")
-local cst = require("nupp.compiler.syntax.cst")
-local lexer = require("nupp.compiler.syntax.lexer")
-local diagnostic = require("nupp.compiler.diagnostic")
+import nupp.compiler.syntax.parser
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.lexer
+import nupp.compiler.diagnostic
 
 export record Tag
     name: string

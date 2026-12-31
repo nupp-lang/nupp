@@ -1,17 +1,11 @@
 -- The compiler matches a changed module's functions to their running
 -- definitions. These run the watch command in a child compiler, and the
 -- session cases that need a C preprocessor.
+import tests.helpers.hotreload
+
 local loader: any = require
 
 local testAssert = require("assert")
-local {
-    temporaryProject,
-    write,
-    readFile,
-    makeDirectory,
-    loadedCompilerSession,
-    guard
-} = require("tests.helpers.hotreload")
 
 local M = {}
 
@@ -30,7 +24,7 @@ local function runCli(nupp: any, directory: any, option: any)
     local command = process.command(argv, {cwd = directory})
     local status = os.execute(command .. " >" .. process.quote(output) .. " 2>" .. process.quote(errors))
 
-    return status, readFile(output):gsub("\r\n", "\n"), readFile(errors)
+    return status, hotreload.readFile(output):gsub("\r\n", "\n"), hotreload.readFile(errors)
 end
 
 local function runWatch(nupp: any, directory: any)
@@ -53,7 +47,7 @@ local function watchCommand()
 end
 
 local function withProject(files: any, callback: any)
-    return callback(temporaryProject(files))
+    return callback(hotreload.temporaryProject(files))
 end
 
 local WRITER = [[
@@ -348,7 +342,7 @@ function M.cliWatchRequiresRestartForMappedNativeReplacement(): nil
             local extension = darwin and ".dylib" or ".so"
             local current = "mapped/original" .. extension
             local replacement = "mapped/replacement" .. extension
-            makeDirectory(dir .. "/mapped")
+            hotreload.makeDirectory(dir .. "/mapped")
             local flags = darwin and "-dynamiclib" or "-shared -fPIC"
             assert(
                 os.execute(("cc %s -o '%s/%s' '%s/first.c'"):format(flags, dir, current, dir)),
@@ -358,8 +352,11 @@ function M.cliWatchRequiresRestartForMappedNativeReplacement(): nil
                 os.execute(("cc %s -o '%s/%s' '%s/second.c'"):format(flags, dir, replacement, dir)),
                 "compile replacement library"
             )
-            write(dir .. "/nupp.lua", ("return { hotreload = { libraries = { mini = %q } } }\n"):format(current))
-            write(
+            hotreload.write(
+                dir .. "/nupp.lua",
+                ("return { hotreload = { libraries = { mini = %q } } }\n"):format(current)
+            )
+            hotreload.write(
                 dir .. "/main.nupp",
                 table.concat(
                     {
@@ -386,7 +383,7 @@ function M.sessionTracksPreprocessedHeaderClosure(): nil
     if os.execute("cc --version >/dev/null 2>&1") ~= 0 then
         return loader("assert").suite.skip("cc is unavailable")
     end
-    local dir = temporaryProject({
+    local dir = hotreload.temporaryProject({
         ["nested.h"] = "typedef int hot_nested_value;\n",
         ["api.h"] = "#include \"nested.h\"\nhot_nested_value hot_nested(void);\n",
         [
@@ -402,7 +399,7 @@ function M.sessionTracksPreprocessedHeaderClosure(): nil
     })
     local sourcePath = dir .. "/main.nupp"
     local nestedPath = loader("nupp.compiler.fs").canonical(dir .. "/nested.h")
-    local session = loadedCompilerSession(dir, sourcePath)
+    local session = hotreload.loadedCompilerSession(dir, sourcePath)
     local found = false
     for _, input in ipairs(session:watchedInputs()) do
         if input.path == nestedPath then
@@ -410,7 +407,7 @@ function M.sessionTracksPreprocessedHeaderClosure(): nil
         end
     end
     assert(found, "nested preprocessor input joins the watch set")
-    write(nestedPath, "typedef long hot_nested_value;\n")
+    hotreload.write(nestedPath, "typedef long hot_nested_value;\n")
     session:diskChanged(nestedPath, 2)
     local result = session:prepare({nestedPath})
     testAssert.eq(result.kind, "restart-required")
@@ -422,7 +419,7 @@ function M.headerDependencyClosureGrowsAndShrinksAfterNoChange(): nil
         return loader("assert").suite.skip("cc is unavailable")
     end
     local withInclude = "#include \"nested.h\"\nint hot_closure(void);\n"
-    local dir = temporaryProject({
+    local dir = hotreload.temporaryProject({
         ["nested.h"] = "/* contributes no declarations */\n",
         ["api.h"] = withInclude,
         ["main.nupp"] = "local api = cheader(\"api.h\", nil, \"preprocess\")\nreturn api.hot_closure\n",
@@ -431,7 +428,7 @@ function M.headerDependencyClosureGrowsAndShrinksAfterNoChange(): nil
     local fs = loader("nupp.compiler.fs")
     local apiPath = fs.canonical(dir .. "/api.h")
     local nestedPath = fs.canonical(dir .. "/nested.h")
-    local session = loadedCompilerSession(dir, sourcePath)
+    local session = hotreload.loadedCompilerSession(dir, sourcePath)
 
     local function isWatched(path: any)
         for _, input in ipairs(session:watchedInputs()) do
@@ -444,16 +441,16 @@ function M.headerDependencyClosureGrowsAndShrinksAfterNoChange(): nil
     end
 
     assert(isWatched(nestedPath), "initial include is watched")
-    write(apiPath, "int hot_closure(void);\n")
+    hotreload.write(apiPath, "int hot_closure(void);\n")
     session:diskChanged(apiPath, 2)
     testAssert.eq(session:prepare({apiPath}).kind, "no-change")
     assert(not isWatched(nestedPath), "removed include leaves the dynamic watch set")
-    write(apiPath, withInclude)
+    hotreload.write(apiPath, withInclude)
     session:diskChanged(apiPath, 2)
     testAssert.eq(session:prepare({apiPath}).kind, "no-change")
     assert(isWatched(nestedPath), "new include joins the dynamic watch set")
 end
 
-guard(M)
+hotreload.guard(M)
 
 return M

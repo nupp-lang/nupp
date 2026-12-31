@@ -1,9 +1,10 @@
 -- Runs against tests/fixtures/http_server.mjs with its port in NUPP_HTTP_PORT.
 -- The core HTTP bundle must carry the native adapter and URI provider.
-local http = require("io.http")
-local io = require("io")
+import io.http
+import io
+import nupp.io.http.internal.transport
+
 local host = require("coroutine.host")
-local transport = require("nupp.io.http.internal.transport")
 local port = assert(os.getenv("NUPP_HTTP_PORT"))
 
 local function endpoint(path: string): io.URI

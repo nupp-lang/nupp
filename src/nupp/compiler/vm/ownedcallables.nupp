@@ -1,5 +1,6 @@
-local cst = require("nupp.compiler.syntax.cst")
-local stubmodules = require("nupp.compiler.vm.stubmodules")
+import nupp.compiler.syntax.cst
+import nupp.compiler.vm.stubmodules
+
 export const MODULE = "nupp.runtime.provider.corecallable"
 export const MEMBER = "create"
 

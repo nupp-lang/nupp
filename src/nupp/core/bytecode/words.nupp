@@ -25,8 +25,7 @@ The 16-byte form today's instructions share with typed ones
 (nupp.compiler.vm.corebytecode) runs until today's are deleted; these words
 replace it then.
 ]]
-
-const opcodes = require("nupp.core.bytecode.opcodes")
+import nupp.core.bytecode.opcodes
 
 --- The opcode that selects the extended space.
 export const EXT = 243

@@ -1,5 +1,6 @@
-local {type Block} = require("bytes.internal.allocatorcontract")
-local span = require("bytes.span")
+import bytes.span
+import bytes.internal.allocatorcontract.{Block}
+
 local closeWriter = span.destroywritespan as @nosuspend function(takes writer: span.Writable<uint8>): nil
 
 -- The page owns both the backing block and its writable view. Its leases

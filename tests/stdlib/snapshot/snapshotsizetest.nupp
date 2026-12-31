@@ -1,6 +1,7 @@
 -- Where a save's bytes go (`nupp.snapshot.sizes`).
-local snapshot = require("nupp.snapshot")
-local channelpolicy = require("tests.stdlib.snapshot.channelpolicy")
+import nupp.snapshot
+import tests.stdlib.snapshot.channelpolicy
+
 local test = require("assert")
 
 local M = {}

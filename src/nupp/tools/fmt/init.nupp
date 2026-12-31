@@ -64,17 +64,16 @@ generated accessors, with indent inputs, bracket groups and statement spans;
 flatten tokens and trivia into items; group items into lines; iterate computing
 indents and breaking one over-long line until that reaches a fixpoint; render.
 ]]
-
-local diagnosticMod = require("nupp.compiler.diagnostic")
-local parser = require("nupp.compiler.syntax.parser")
-local lexer = require("nupp.compiler.syntax.lexer")
-local cstflat = require("nupp.compiler.syntax.cstflat")
-local fileDirectives = require("nupp.compiler.syntax.filedirectives")
-local postorder = require("nupp.compiler.syntax.postorder")
-local syntaxtree = require("nupp.compiler.syntax.syntaxtree")
-local displayWidth = require("nupp.tools.fmt.displaywidth").displayWidth
-local comments = require("nupp.tools.fmt.comments")
-local spacing = require("nupp.tools.fmt.spacing")
+import nupp.compiler.syntax.parser
+import nupp.compiler.syntax.lexer
+import nupp.compiler.syntax.cstflat
+import nupp.compiler.syntax.postorder
+import nupp.compiler.syntax.syntaxtree
+import nupp.tools.fmt.comments
+import nupp.tools.fmt.spacing
+import nupp.compiler.diagnostic
+import nupp.compiler.syntax.filedirectives
+import nupp.tools.fmt.displaywidth
 
 local INDENT = "    "
 local WIDTH: integer = 120
@@ -1131,7 +1130,7 @@ local function computeIndents(lines)
 end
 
 local function lineWidth(line)
-    return line.indent * displayWidth(INDENT) + displayWidth(renderItems(line.items))
+    return line.indent * displaywidth.displayWidth(INDENT) + displaywidth.displayWidth(renderItems(line.items))
 end
 
 local function indexOfToken(items, tok)
@@ -1406,7 +1405,7 @@ local function spreadListGroups(lines, width)
             part[#part + 1] = line.items[idx]
         end
 
-        return line.indent * displayWidth(INDENT) + displayWidth(renderItems(part))
+        return line.indent * displaywidth.displayWidth(INDENT) + displaywidth.displayWidth(renderItems(part))
     end
 
     for lineIdx, line in ipairs(lines) do
@@ -1805,7 +1804,7 @@ local function formatDisabled(root: integer): boolean
     local inner = syntaxtree.Chunk.innerAnnotations(tree, root)
     for index = 3, #inner, 3 do
         local name = tokenAt(inner[index])
-        local directive = name and fileDirectives[name.text]
+        local directive = name and filedirectives[name.text]
         if directive and directive.formatDisabled then
             return true
         end
@@ -1873,7 +1872,7 @@ function Formatter:format(source: string, filename: string?): string, {any}
     local outputTokens = lexer.lex(text, filename)
     if fingerprintTokens(outputTokens) ~= fingerprintTokens(result.tokens, true) then
         return source, {
-            diagnosticMod.at(
+            diagnostic.at(
                 filename,
                 1,
                 1,

@@ -27,15 +27,15 @@ raises, and so does `open` when no provider can start the subsystem.
 
 import nupp.gamepad.types.{Pads}
 
-export nupp.gamepad.types.{Axis, AxisMoved, Button, ButtonDown, ButtonUp, Connected, Disconnected, Pad, Pads}
+import nupp.gamepad.registry
+import nupp.runtime.workerlanes
 
-local registry = require("nupp.gamepad.registry")
-local lanes = require("nupp.runtime.workerlanes")
+export nupp.gamepad.types.{Axis, AxisMoved, Button, ButtonDown, ButtonUp, Connected, Disconnected, Pad, Pads}
 
 --- Starts the gamepad subsystem.
 --- @raises string when no provider can start it, or off the main thread
 export function open(): affine(Pads)
-    if lanes.inworker() then
+    if workerlanes.inworker() then
         error("io.gamepad.open must run on the process main thread, not on a worker", 2)
     end
     local provider = registry.select()

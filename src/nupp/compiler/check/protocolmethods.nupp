@@ -12,11 +12,10 @@ from `__cmp`.
 The rules are the language core's method protocol
 (specs/design/planning/rewrite-core/language-core.md#method-protocol).
 ]]
-
-local T = require("nupp.compiler.types")
-local cst = require("nupp.compiler.syntax.cst")
-local outsidemembers = require("nupp.compiler.syntax.outsidemembers")
-local relations = require("nupp.compiler.types.relations")
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.outsidemembers
+import nupp.compiler.types.relations
+import nupp.compiler.types
 
 --- How each method's signature is held, after its receiver.
 local SHAPES: {
@@ -123,30 +122,30 @@ export function isProtocol(name: string): boolean
     return SHAPES[name] ~= nil or name == "__literal"
 end
 
-local function functionOf(t: T.Type?): T.Func?
+local function functionOf(t: types.Type?): types.Func?
     if t == nil then
         return nil
     end
-    local bare = T.unwrapOwnership(t as T.Type)
+    local bare = types.unwrapOwnership(t as types.Type)
 
-    return bare.tag == "func" and (bare as T.Func) or nil
+    return bare.tag == "func" and (bare as types.Func) or nil
 end
 
-local function returnsNothing(ft: T.Func): boolean
-    return ft.retPack.tail == nil and (#ft.rets == 0 or #ft.rets == 1 and ft.rets[1] == T.nil_)
+local function returnsNothing(ft: types.Func): boolean
+    return ft.retPack.tail == nil and (#ft.rets == 0 or #ft.rets == 1 and ft.rets[1] == types.nil_)
 end
 
-local function accepts(t: T.Type, wanted: T.Type): boolean
-    return relations.isA(t, wanted) and t ~= T.any
+local function accepts(t: types.Type, wanted: types.Type): boolean
+    return relations.isA(t, wanted) and t ~= types.any
 end
 
-local function signed(t: T.Type): boolean
-    return accepts(t, T.integer) or t.tag == "int64" or t.tag == "int32"
+local function signed(t: types.Type): boolean
+    return accepts(t, types.integer) or t.tag == "int64" or t.tag == "int32"
 end
 
 --- Whether `ft`, a method of the record whose values are `self`, fits the
 --- protocol method `name`.
-local function fits(name: string, ft: T.Func, self: T.Type): boolean
+local function fits(name: string, ft: types.Func, self: types.Type): boolean
     local shape = SHAPES[name] as string
     if shape == "call" then
         return true
@@ -156,7 +155,7 @@ local function fits(name: string, ft: T.Func, self: T.Type): boolean
     local operands = #ft.params - 1
     local nothing = returnsNothing(ft)
     local answers = not nothing and #ft.rets == 1 and ft.retPack.tail == nil
-    local answer = answers and ft.rets[1] or T.nil_
+    local answer = answers and ft.rets[1] or types.nil_
     local like = operands == 1 and relations.isA(self, ft.params[2])
 
     return switch shape do
@@ -166,18 +165,18 @@ local function fits(name: string, ft: T.Func, self: T.Type): boolean
         case "step" -> operands == 0 and not nothing
         case "binary", "read" -> operands == 1 and answers
         case "unary", "iterate" -> operands == 0 and answers
-        case "equal" -> like and accepts(answer, T.boolean)
+        case "equal" -> like and accepts(answer, types.boolean)
         case "order" -> like and signed(answer)
         case "length" -> operands == 0 and signed(answer)
         case "hash" -> operands == 0 and answer.tag == "uint64"
-        else -> operands == 0 and accepts(answer, T.string)
+        else -> operands == 0 and accepts(answer, types.string)
     end
 end
 
 --- The contract the use named `name` resolves through for a value of `n`, a
 --- record with protocol methods or an interface that asks for them, or nil.
 --- `<` and `<=` are `__cmp`'s.
-export function contract(n: T.Nominal, name: string): T.Type?
+export function contract(n: types.Nominal, name: string): types.Type?
     local source = DERIVED[name] and "__cmp" or name
     if SHAPES[source] == nil or n.byname == nil then
         return nil
@@ -189,19 +188,19 @@ export function contract(n: T.Nominal, name: string): T.Type?
     elseif source == name then
         return method
     end
-    local found = ft as T.Func
+    local found = ft as types.Func
     if #found.params ~= 2 then
         return nil
     end
 
-    return T.func({found.params[1], found.params[2]}, {T.boolean})
+    return types.func({found.params[1], found.params[2]}, {types.boolean})
 end
 
 --- The method `name` that the binary operator's right operand, of type `t`, has
 --- from its declaration or its bound, or nil. A `metamethod` contract takes its
 --- operands in the order written, and is not one.
-export function method(t: T.Type, name: string): T.Type?
-    local bare: any = T.unwrapOwnership(t)
+export function method(t: types.Type, name: string): types.Type?
+    local bare: any = types.unwrapOwnership(t)
     if bare.tag == "const" then
         return method(bare.inner, name)
     elseif bare.tag == "typevar" then
@@ -226,7 +225,7 @@ export function mixed(n: any): {string}
     local names: {string} = {}
     for _, name in pairs(OPERATORS) do
         local ft: any = functionOf(n.byname and n.byname[name])
-        local other: any = ft and ft.params[2] and T.unwrapOwnership(ft.params[2]) or nil
+        local other: any = ft and ft.params[2] and types.unwrapOwnership(ft.params[2]) or nil
         if other ~= nil and (other.origin or other) ~= (n.origin or n) then
             names[#names + 1] = name
         end
@@ -236,7 +235,7 @@ export function mixed(n: any): {string}
     return names
 end
 
-local function sameType(a: T.Type, b: T.Type): boolean
+local function sameType(a: types.Type, b: types.Type): boolean
     return relations.isA(a, b) and relations.isA(b, a)
 end
 
@@ -286,16 +285,16 @@ end
 
 --- `ft` taking `self` as its receiver, which an inline method names as the bare
 --- declaration. An application of a generic declaration then substitutes it.
-export function received(ft: T.Func, self: T.Type): T.Type
-    if self.tag ~= "nominal" or (self as T.Nominal).origin == nil then
+export function received(ft: types.Func, self: types.Type): types.Type
+    if self.tag ~= "nominal" or (self as types.Nominal).origin == nil then
         return ft
     end
-    local params: {T.Type} = {ft.params[1].tag == "const" and T.constOf(self) or self}
+    local params: {types.Type} = {ft.params[1].tag == "const" and types.constOf(self) or self}
     for index = 2, #ft.params do
         params[index] = ft.params[index]
     end
 
-    return T.funcWith(ft, {params = params, paramPack = T.pack(params, ft.paramPack.tail, ft.paramModes)})
+    return types.funcWith(ft, {params = params, paramPack = types.pack(params, ft.paramPack.tail, ft.paramModes)})
 end
 
 --- Holds a record's protocol methods to the protocol, and publishes them as its
@@ -310,7 +309,7 @@ export function publish(
     c: any,
     stat: any,
     n: any,
-    self: T.Type,
+    self: types.Type,
     signatures: {[string]: {any}},
     declarations: {[string]: any},
     statics: {[string]: {any}},
@@ -336,18 +335,18 @@ export function publish(
         local at = declarations[name].name
         if DERIVED[name] and c.standardLibrary then
             -- A set's `<` is proper inclusion, which is no total order.
-            n.metamethods[name] = received(group[1] as T.Func, self)
+            n.metamethods[name] = received(group[1] as types.Func, self)
         elseif DERIVED[name] then
             refuseDerived(c, stat, name, declarations[name], signatures.__lt ~= nil)
         elseif #group ~= 1 then
             c.diag("NUPP2118", at, ("protocol method %s cannot be overloaded"):format(name))
         else
             local ft = functionOf(group[1])
-            if ft ~= nil and fits(name, ft as T.Func, self) then
-                n.metamethods[name] = received(ft as T.Func, self)
+            if ft ~= nil and fits(name, ft as types.Func, self) then
+                n.metamethods[name] = received(ft as types.Func, self)
             else
                 local wanted = WANTED[SHAPES[name] as string] as string
-                c.diag("NUPP2118", at, (("protocol method %s must " .. wanted):format(name, T.tostring(self))))
+                c.diag("NUPP2118", at, (("protocol method %s must " .. wanted):format(name, types.tostring(self))))
             end
         end
     end
@@ -363,9 +362,9 @@ export function publish(
         and signatures.__index ~= nil
         and signatures.__newindex ~= nil
         and (
-            not sameType((read as T.Func).params[2], (write as T.Func).params[2])
-            or not sameType((read as T.Func).rets[1], (write as T.Func).params[3])
-            and not sameType((read as T.Func).rets[1], T.optional((write as T.Func).params[3]))
+            not sameType((read as types.Func).params[2], (write as types.Func).params[2])
+            or not sameType((read as types.Func).rets[1], (write as types.Func).params[3])
+            and not sameType((read as types.Func).rets[1], types.optional((write as types.Func).params[3]))
         )
     then
         c.diag("NUPP2118", declarations.__newindex.name, "__newindex must take the key and value types __index has")
@@ -377,15 +376,17 @@ export function publish(
         if entry.kind == "inlineMethod" and entry.name and entry.name.text == "__literal" then
             local literal = functionOf(statics.__literal and statics.__literal[1])
             if literal == nil
-                or #(literal as T.Func).params ~= 1
-                or not signed((literal as T.Func).params[1])
-                or #(literal as T.Func).rets ~= 1
-                or not relations.isA((literal as T.Func).rets[1], self)
+                or #(literal as types.Func).params ~= 1
+                or not signed((literal as types.Func).params[1])
+                or #(literal as types.Func).rets ~= 1
+                or not relations.isA((literal as types.Func).rets[1], self)
             then
                 c.diag(
                     "NUPP2118",
                     entry.name,
-                    ("protocol method __literal must be static, take a count and return %s"):format(T.tostring(self))
+                    (
+                        "protocol method __literal must be static, take a count and return %s"
+                    ):format(types.tostring(self))
                 )
             elseif signatures.__push == nil and signatures.__newindex == nil then
                 c.diag("NUPP2118", entry.name, "__literal needs __push or __newindex to take the literal's entries")

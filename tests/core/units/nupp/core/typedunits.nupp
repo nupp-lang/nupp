@@ -1,15 +1,15 @@
 -- The heap and the context that the programs of typed.nupp run in. Their code comes
 -- from the portable typed IR (nupp.core.nativeprogram), and typed.nupp puts what calls
 -- each in place of `program`.
-const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
-const claims = require("nupp.runtime.vm.claims")
-const continuation = require("nupp.runtime.core.continuation")
-const failure = require("nupp.runtime.core.failure")
-const nativeclaims = require("nupp.runtime.core.claims")
-const nativestate = require("nupp.runtime.core.nativestate")
-const nativetasks = require("nupp.runtime.core.nativetasks")
-const waits = require("nupp.core.typedwaits")
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.claims
+import nupp.runtime.core.continuation
+import nupp.runtime.core.failure
+import nupp.runtime.core.nativestate
+import nupp.runtime.core.nativetasks
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core
+import nupp.core.typedwaits
 
 -- What `run` answers, as typed.nupp asks for it.
 const STATUS: uint64 = 1ULL
@@ -28,7 +28,7 @@ end
 -- Runs program `which` to its end, leaves its status in the context and answers its
 -- result.
 local function finished(ctx: voidptr, which: uint64, a: uint64, b: uint64, polls: uint64): uint64
-    native.store64(ctx, waits.POLLS, polls)
+    intrinsics.store64(ctx, typedwaits.POLLS, polls)
     local answer = program(ctx, which, a, b)
     while nativestate.statusOf(ctx) == nativestate.SUSPENDED do
         answer = nativetasks.resume(ctx, continuation.take(ctx), 0ULL, 0ULL)
@@ -42,8 +42,8 @@ local function ended(ctx: voidptr): uint64
     @unsafe do
         local status = nativestate.statusOf(ctx)
         if status > nativestate.DROPPED then
-            local code = native.load64(native.pointer(status), failure.PLACE) & CODE_MASK
-            nativeclaims.release(ctx, status)
+            local code = intrinsics.load64(intrinsics.pointer(status), failure.PLACE) & CODE_MASK
+            core.claims.release(ctx, status)
             status = FAILED + code
         end
 
@@ -55,8 +55,8 @@ end
 local function living(ctx: voidptr): uint64
     @unsafe do
         nativetasks.unwind(ctx)
-        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
-        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+        local h = intrinsics.pointer(core.claims.heapOf(ctx)) as heap.Heap*
+        local q = intrinsics.pointer(core.claims.queueOf(ctx)) as claims.Queue*
         while claims.drain(h, q, DRAINED) do
         end
 

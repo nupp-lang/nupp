@@ -1,18 +1,20 @@
-const jobs = require("nupp.internal.taskqueuejobs")
+import nupp.internal.taskqueuejobs
+import nupp.runtime.provider.corewakes
+import nupp.runtime
 
 local type WakeSource = {
     descriptor: function(): integer,
     listen: function(function(): boolean, function(): nil): nil,
     rearm: function(): nil
 }
-const wakes = require("nupp.runtime.provider.corewakes") as WakeSource
-const reactor = require("nupp.runtime.reactor") as {wait: function(number): integer}
+const wakes = corewakes as WakeSource
+const reactor = runtime.reactor as {wait: function(number): integer}
 
 local type Observation = {
     tenant: integer,
     submitted: number,
     observed: number,
-    timing: jobs.Timing
+    timing: taskqueuejobs.Timing
 }
 
 const args = io.cli.args
@@ -68,7 +70,7 @@ local function parentActivity(borrows scope: coroutine.Scope): nil
                 reactor.wait(os.monotonic())
                 coroutine.checkpoint()
             else
-                checksum = (checksum ~ jobs.cpu(checksum, SHORT).checksum) as integer
+                checksum = (checksum ~ taskqueuejobs.cpu(checksum, SHORT).checksum) as integer
             end
         end
     end
@@ -77,7 +79,7 @@ local function parentActivity(borrows scope: coroutine.Scope): nil
     parentWakeups = (wakeups - previousWakes) as integer
 end
 
-local function observe(result: jobs.Timing, id: integer, tenant: integer, submitted: number): nil
+local function observe(result: taskqueuejobs.Timing, id: integer, tenant: integer, submitted: number): nil
     const observed = os.monotonic()
     assert(result.id == id and result.entered >= submitted)
     assert(observed >= result.finished and result.finished >= result.entered)
@@ -95,7 +97,7 @@ end
 local function runJob(id: integer, tenant: integer, iterations: integer): nil
     local scope = coroutine.scope()
     const submitted = os.monotonic()
-    const worker = scope:work(id, iterations, jobs.cpu)
+    const worker = scope:work(id, iterations, taskqueuejobs.cpu)
     submittedJobs = submittedJobs + 1
     observe(worker:await(), id, tenant, submitted)
 end
@@ -117,9 +119,9 @@ local function oneRequest(id: integer): nil
     const firstId = id * 2 - 1
     const secondId = id * 2
     const firstSubmitted = os.monotonic()
-    const first = scope:work(firstId, LONG, jobs.cpu)
+    const first = scope:work(firstId, LONG, taskqueuejobs.cpu)
     const secondSubmitted = os.monotonic()
-    const second = scope:work(secondId, SHORT, jobs.cpu)
+    const second = scope:work(secondId, SHORT, taskqueuejobs.cpu)
     submittedJobs = submittedJobs + 2
     observe(first:await(), firstId, id, firstSubmitted)
     observe(second:await(), secondId, id, secondSubmitted)
@@ -137,19 +139,19 @@ end
 local function holdSlot(id: integer): nil
     local scope = coroutine.scope()
     const submitted = os.monotonic()
-    const worker = scope:work(id, HOLD_MS, jobs.hold)
+    const worker = scope:work(id, HOLD_MS, taskqueuejobs.hold)
     submittedJobs = submittedJobs + 1
     observe(worker:await(), id, 1, submitted)
 end
 
 local function stopWorkers(): nil
     local scope = coroutine.scope(nil, nil, true)
-    const first = scope:work(1, HOLD_MS, jobs.hold)
+    const first = scope:work(1, HOLD_MS, taskqueuejobs.hold)
     for id = 2, count - 1 do
         scope:spawn(id, holdSlot)
     end
     waitForSubmissions(count - 2)
-    const last = scope:work(count, HOLD_MS, jobs.hold)
+    const last = scope:work(count, HOLD_MS, taskqueuejobs.hold)
     assert(first:status() == "running", "first worker must occupy a slot")
     assert(last:status() == "queued", "last worker must wait for a slot; increase the job count")
     assert(last:cancel("queue benchmark"))

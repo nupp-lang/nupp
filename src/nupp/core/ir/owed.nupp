@@ -18,18 +18,16 @@ Any other way out names its block.
 - An error that an object's drop raises joins the one on its way too, or is noted as lost.
   The runtime does so as it ends the object, so no release here fails, and none waits.
 ]]
-
-const graphs = require("nupp.core.ir.graph")
-const modules = require("nupp.core.ir.module")
-const view = require("nupp.core.ir.view")
-
-const {type Immediates, type Passed, type Signature, type Type} = require("nupp.core.ir.graph")
-const {ROWS} = require("nupp.core.ir.rows")
+import nupp.core.ir.view
+import nupp.core.ir.graph
+import nupp.core.ir.module
+import nupp.core.ir.rows
+import nupp.core.ir.graph.{Immediates, Passed, Signature, Type}
 
 local type Graph = view.View
-local type Types = modules.Types
+local type Types = module.Types
 
-const OWN: integer = graphs.OWN
+const OWN: integer = graph.OWN
 
 --- One way out: the claims to end, in that order, and the fields each of them that is
 --- an unfinished object has, by ID from the least. `error` is the block's own error
@@ -56,7 +54,7 @@ local function holdsInner(types: Types, number: integer, path: {integer}): boole
         row = types.rows[row.of[1]]
     end
     for _, step in ipairs(path) do
-        if step == graphs.AT then
+        if step == graph.AT then
             holds = row.holds
             row = types.rows[row.of[1]]
         else
@@ -76,7 +74,7 @@ end
 --- Calls `visit` with each claim operation `at` takes.
 export function taken(g: Graph, at: integer, visit: function(integer): nil): nil
     local types = g.module.types
-    local row = ROWS[view.kindOf(g, at)]
+    local row = rows.ROWS[view.kindOf(g, at)]
     local count = view.operandCount(g, at)
     if count == 0 then
         return
@@ -204,7 +202,7 @@ export function starting(g: Graph): {[integer]: {[integer]: boolean}}
         local first, last = view.operationsOf(g, block)
         for at = first, last do
             local edge, edges = view.edgesOf(g, at)
-            if edges > 0 and ROWS[view.kindOf(g, at)].effects.keeps then
+            if edges > 0 and rows.ROWS[view.kindOf(g, at)].effects.keeps then
                 -- Its one edge is its failure's, which leaves what it was given.
                 arrive(g, held, edge, starts)
                 edges = 0
@@ -235,7 +233,7 @@ export function of(g: Graph, block: integer, wanted: {[integer]: boolean}?): {[i
     gain(g, held, view.parametersOf(g, block))
     local first, last = view.operationsOf(g, block)
     for at = first, last do
-        local row = ROWS[view.kindOf(g, at)]
+        local row = rows.ROWS[view.kindOf(g, at)]
         local asked = wanted ~= nil and (wanted as {[integer]: boolean})[at] == true
         if wanted == nil then
             local edge, edges = view.edgesOf(g, at)

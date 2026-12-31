@@ -1,7 +1,7 @@
-local harness = require("harness")
-local sweep = require("sweep")
-local tier3 = require("tier3eval")
-local json = require("serde.json")
+import harness
+import sweep
+import serde.json
+import tier3eval
 
 local arguments = {...} as {string}
 
@@ -24,11 +24,11 @@ Options:
   -h, --help        show this help]]
 
 const TASKS = "evals/debugging"
-const BOTH: {tier3.Condition} = {"debugger" as tier3.Condition, "plain" as tier3.Condition}
+const BOTH: {tier3eval.Condition} = {"debugger" as tier3eval.Condition, "plain" as tier3eval.Condition}
 
 local type Run = {
     name: string,
-    condition: tier3.Condition,
+    condition: tier3eval.Condition,
     attempt: integer
 }
 
@@ -62,7 +62,7 @@ end
 local function verify(nupp: string, names: {string}, jobs: integer): integer
     local wrong = 0
     local problems = sweep.parallel(names, jobs, function(name: string): any
-        return tier3.verify(nupp, TASKS, name) or json.NULL
+        return tier3eval.verify(nupp, TASKS, name) or json.NULL
     end)
     for index, name in ipairs(names) do
         local problem = problems[index]
@@ -157,7 +157,7 @@ local function main(): integer
                 if value ~= "debugger" and value ~= "plain" then
                     error("--condition is debugger or plain", 0)
                 end
-                conditions = {value as tier3.Condition}
+                conditions = {value as tier3eval.Condition}
             else
                 error("unknown option " .. argument, 0)
             end
@@ -172,7 +172,7 @@ local function main(): integer
         error("no compiler at " .. nupp, 0)
     end
     if #names == 0 then
-        names = tier3.names(TASKS)
+        names = tier3eval.names(TASKS)
     end
     for _, name in ipairs(names) do
         if not os.exists(harness.join(TASKS, name, "check.nupp")) then
@@ -203,7 +203,7 @@ local function main(): integer
         end
     end
     print(("%d run(s), %d at a time, model %s, at most $%.2f each"):format(#order, jobs, model or "default", budget))
-    local options: tier3.Options = {
+    local options: tier3eval.Options = {
         nupp = nupp,
         tasks = TASKS,
         out = out,
@@ -219,7 +219,7 @@ local function main(): integer
         jobs,
         function(key: string): any
             local run = planned[key] as Run
-            local ok, record = pcall(tier3.evaluate, options, run.name, run.condition, run.attempt)
+            local ok, record = pcall(tier3eval.evaluate, options, run.name, run.condition, run.attempt)
             if ok then
                 records[#records + 1] = record
             else
@@ -233,7 +233,7 @@ local function main(): integer
             io.stdout:flush()
         end
     )
-    local summary = tier3.summarize(records)
+    local summary = tier3eval.summarize(records)
     summary.model = model or "default"
     summary.budgetUsd = budget
     summary.runs = runs

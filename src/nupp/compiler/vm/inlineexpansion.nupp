@@ -27,11 +27,10 @@ owner it makes) still does. Its fields as a block:
 - `body`, the copied block;
 - `inlineWidth`, how many values the place it stands in takes, where that is not one.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local tokenarena = require("nupp.compiler.syntax.tokenarena")
-local namedarguments = require("nupp.compiler.vm.namedarguments")
-local metatable = require("nupp.internal.metatable")
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.tokenarena
+import nupp.compiler.vm.namedarguments
+import nupp.internal.metatable
 
 -- How far an annotation is followed to find whether it names what is copied.
 const REACH = 3

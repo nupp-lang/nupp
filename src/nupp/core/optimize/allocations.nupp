@@ -3,14 +3,13 @@ Where a graph allocates objects that can be followed, and what is done to it bef
 they are (nupp.core.optimize.escape): the slots that keep a dead object alive are
 cleared, and the ways between blocks where one may be made get blocks of their own.
 ]]
-
-const cleanup = require("nupp.core.optimize.cleanup")
-const flat = require("nupp.compiler.vm.graphflat")
-const numbering = require("nupp.core.optimize.numbering")
-const words = require("nupp.core.optimize.words")
-const {type Flow} = require("nupp.core.optimize.flow")
-const {type Graph} = require("nupp.compiler.vm.graphflat")
-const {type Living} = require("nupp.core.optimize.liveness")
+import nupp.core.optimize.cleanup
+import nupp.core.optimize.numbering
+import nupp.core.optimize.words
+import nupp.compiler.vm.graphflat
+import nupp.core.optimize.flow.{Flow}
+import nupp.compiler.vm.graphflat.{Graph}
+import nupp.core.optimize.liveness.{Living}
 
 --- The module of the runtime functions that make and fill objects.
 export const STORAGE = "nupp.runtime.core.typedstorage"
@@ -93,7 +92,7 @@ export function windowsOf(g: Graph, flow: Flow): {[integer]: boolean}
     local given: {[integer]: boolean} = {[REGS] = g.parameterCount >= REGS}
     for _, at in ipairs(flow.order) do
         for index = 1, g.parameterCounts[at] do
-            local id = flat.parameterOf(g, at, index)
+            local id = graphflat.parameterOf(g, at, index)
             parameters[id] = true
             if flow.resumed[at] then
                 given[id], other[id] = index == REGS, index ~= REGS
@@ -105,9 +104,9 @@ export function windowsOf(g: Graph, flow: Flow): {[integer]: boolean}
         settled = true
         for _, at in ipairs(flow.order) do
             for index = 1, flow.resumed[at] and 0 or g.parameterCounts[at] do
-                local id = flat.parameterOf(g, at, index)
+                local id = graphflat.parameterOf(g, at, index)
                 for _, edge in ipairs(flow.edges[at]) do
-                    local carried = flat.carriedOf(g, edge, index)
+                    local carried = graphflat.carriedOf(g, edge, index)
                     if not other[id] and not given[carried] and (not parameters[carried] or other[carried]) then
                         other[id], settled = true, false
                     end
@@ -129,11 +128,11 @@ export function sitesOf(g: Graph, flow: Flow): {Site}
     for _, at in ipairs(flow.order) do
         local id = g.heads[at]
         while id ~= 0 do
-            local callee = g.operations[id] == "RuntimeCall" and flat.argument(g, id, 1) or nil
+            local callee = g.operations[id] == "RuntimeCall" and graphflat.argument(g, id, 1) or nil
             local allocator = callee ~= nil and callee.module == STORAGE and ALLOCATORS[callee.name as string] or nil
             if allocator ~= nil then
-                local refs = words.known(g, flat.argument(g, id, allocator.refs) as integer)
-                local raws = words.known(g, flat.argument(g, id, allocator.refs + 1) as integer)
+                local refs = words.known(g, graphflat.argument(g, id, allocator.refs) as integer)
+                local raws = words.known(g, graphflat.argument(g, id, allocator.refs + 1) as integer)
                 if refs ~= nil
                     and raws ~= nil
                     and (refs as integer) + (raws as integer) <= MOST_WORDS
@@ -145,7 +144,7 @@ export function sitesOf(g: Graph, flow: Flow): {Site}
                         call = id,
                         refs = refs as integer,
                         words = (refs as integer) + (raws as integer),
-                        context = flat.argument(g, id, 2) as integer,
+                        context = graphflat.argument(g, id, 2) as integer,
                         later = allocator.later,
                         kept = false,
                         made = false,
@@ -172,9 +171,9 @@ local function carriers(g: Graph, flow: Flow, sites: {Site}): {[integer]: boolea
         settled = true
         for _, at in ipairs(flow.order) do
             for index = 1, flow.resumed[at] and 0 or g.parameterCounts[at] do
-                local id = flat.parameterOf(g, at, index)
+                local id = graphflat.parameterOf(g, at, index)
                 for _, edge in ipairs(flow.edges[at]) do
-                    if not found[id] and found[flat.carriedOf(g, edge, index)] then
+                    if not found[id] and found[graphflat.carriedOf(g, edge, index)] then
                         found[id], settled = true, false
                     end
                 end
@@ -183,7 +182,7 @@ local function carriers(g: Graph, flow: Flow, sites: {Site}): {[integer]: boolea
             while id ~= 0 do
                 local name = g.operations[id]
                 if (name == "ValueOf" or name == "ValueBits")
-                    and found[flat.argument(g, id, 1) as integer]
+                    and found[graphflat.argument(g, id, 1) as integer]
                     and not found[g.results[id]]
                 then
                     found[g.results[id]], settled = true, false
@@ -223,15 +222,15 @@ export function clearDead(g: Graph, flow: Flow, sites: {Site}, living: Living): 
     local windows = windowsOf(g, flow)
 
     local function clear(id: integer, place: integer, window: integer, slot: integer): nil
-        local value = flat.argument(g, id, place) as integer
+        local value = graphflat.argument(g, id, place) as integer
         local position = g.positions[id]
         local entering = isEarlier(g, flow, value, position)
         if found[value] and windows[window] and not living(position, slot, entering) then
-            local bits = g.results[flat.insert(g, id, "NativeConstant", "uint64", g.positions[id], NIL_BITS)]
+            local bits = g.results[graphflat.insert(g, id, "NativeConstant", "uint64", g.positions[id], NIL_BITS)]
             if g.kinds[value] == "value" then
-                bits = g.results[flat.insert(g, id, "ValueOf", "value", g.positions[id], bits)]
+                bits = g.results[graphflat.insert(g, id, "ValueOf", "value", g.positions[id], bits)]
             end
-            flat.setArgument(g, id, place, bits)
+            graphflat.setArgument(g, id, place, bits)
         end
     end
 
@@ -239,7 +238,7 @@ export function clearDead(g: Graph, flow: Flow, sites: {Site}, living: Living): 
         local id = g.heads[at]
         while id ~= 0 do
             if g.operations[id] == "SlotStore" then
-                clear(id, 2, flat.argument(g, id, 1) as integer, flat.argument(g, id, 3) as integer)
+                clear(id, 2, graphflat.argument(g, id, 1) as integer, graphflat.argument(g, id, 3) as integer)
             end
             id = g.nexts[id]
         end
@@ -252,13 +251,13 @@ end
 export function splitEdges(g: Graph, flow: Flow): nil
     for _, at in ipairs(flow.order) do
         for index = 1, g.terminators[at] == "branch" and g.edgeCounts[at] or 0 do
-            local edge = flat.edgeOf(g, at, index)
+            local edge = graphflat.edgeOf(g, at, index)
             local target = g.targets[edge]
             if #flow.edges[target] > 1 and not flow.resumed[target] then
-                local between = flat.block(g)
-                flat.terminate(g, between, "jump", {}, {target}, positionOf(g, target))
+                local between = graphflat.block(g)
+                graphflat.terminate(g, between, "jump", {}, {target}, positionOf(g, target))
                 for place = 1, g.carriedCounts[edge] do
-                    flat.carry(g, flat.edgeOf(g, between, 1), flat.carriedOf(g, edge, place))
+                    graphflat.carry(g, graphflat.edgeOf(g, between, 1), graphflat.carriedOf(g, edge, place))
                 end
                 g.targets[edge], g.carriedCounts[edge] = between, 0
             end

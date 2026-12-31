@@ -20,10 +20,12 @@ reads an ordinary call, of a function in `nupp.internal.editiontwo`:
 - a call of a C function whose result is a `cstring` is passed to `checkedc`,
   which passes a NULL one, nil.
 ]]
-
-local T = require("nupp.compiler.types")
-local state = require("nupp.compiler.check.state")
-local members = require("nupp.compiler.types.members")
+import nupp.compiler.check.state
+import nupp.compiler.types.members
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.types
+import nupp.compiler.check.editionsyntax
+import nupp.compiler.check.syntaxreads
 
 --- The module whose functions check a made string.
 const MODULE = "\"nupp.internal.editiontwo\""
@@ -47,27 +49,23 @@ const BYTES = "bytes"
 --- The module `bytes.Buffer` is declared in.
 const BUFFER_MODULE = "nupp.io.internal.bytes"
 
-local syntax = require("nupp.compiler.check.editionsyntax")
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
-local S = require("nupp.compiler.check.syntaxreads")
-
 local type View = syntaxview.View
 
-local globalNamed = syntax.globalNamed
+local globalNamed = editionsyntax.globalNamed
 
 --- Make `node` the call `require("nupp.internal.editiontwo").check(made)`, where `made`
 --- is the call `node` was, typed as it would have been.
 local function wrap(view: View, node: any, check: string): nil
-    syntax.wrap(view, node, MODULE, check, "editionUtf8")
+    editionsyntax.wrap(view, node, MODULE, check, "editionUtf8")
 end
 
 --- Whether every value of `t` is a C string or nil.
-local function cString(t: T.Type?): boolean
+local function cString(t: types.Type?): boolean
     if t == nil then
         return false
     end
-    local raw = T.unwrapOwnership(t as T.Type)
-    if raw == T.cstring then
+    local raw = types.unwrapOwnership(t as types.Type)
+    if raw == types.cstring then
         return true
     end
     if raw.tag ~= "union" then
@@ -75,10 +73,10 @@ local function cString(t: T.Type?): boolean
     end
     local found = false
     for _, member in ipairs((raw as any).members) do
-        local inner = T.unwrapOwnership(member)
-        if inner == T.cstring then
+        local inner = types.unwrapOwnership(member)
+        if inner == types.cstring then
             found = true
-        elseif inner ~= T.nil_ then
+        elseif inner ~= types.nil_ then
             return false
         end
     end
@@ -87,11 +85,11 @@ local function cString(t: T.Type?): boolean
 end
 
 --- Whether a value of type `t` is a C function whose one result is a C string.
-local function returnsCString(t: T.Type?): boolean
+local function returnsCString(t: types.Type?): boolean
     if t == nil then
         return false
     end
-    local raw = T.unwrapOwnership(t)
+    local raw = types.unwrapOwnership(t)
     if raw.tag ~= "func" then
         return false
     end
@@ -103,25 +101,25 @@ end
 --- The type a callee's binding already holds: a name's, or a field of a bound
 --- name's. It reads bindings rather than inferring the callee, which the call
 --- handler goes on to do, so an unknown name is reported once.
-local function boundType(c: state.Checker, callee: any): T.Type?
+local function boundType(c: state.Checker, callee: any): types.Type?
     local view = c.view
-    local kind = S.kind(view, callee)
+    local kind = syntaxreads.kind(view, callee)
     if kind == "name" then
-        local token = S.field(view, callee, "token")
+        local token = syntaxreads.field(view, callee, "token")
         local entry = token and c.lookupEntry(token.text)
         return entry and entry.t or nil
     end
-    local name = kind == "dotIndex" and S.field(view, callee, "name") or nil
+    local name = kind == "dotIndex" and syntaxreads.field(view, callee, "name") or nil
     if not name then
         return nil
     end
-    local base = S.field(view, callee, "obj")
-    local token = base and S.kind(view, base) == "name" and S.field(view, base, "token") or nil
+    local base = syntaxreads.field(view, callee, "obj")
+    local token = base and syntaxreads.kind(view, base) == "name" and syntaxreads.field(view, base, "token") or nil
     local entry = token and c.lookupEntry(token.text)
     if not entry or not entry.t then
         return nil
     end
-    local member = members.lookup(T.unwrapOwnership(entry.t), name.text)
+    local member = members.lookup(types.unwrapOwnership(entry.t), name.text)
 
     return member and member.readType or nil
 end
@@ -135,13 +133,13 @@ export function rewriteCall(c: state.Checker, node: any): nil
     end
     node.editionUtf8 = true
     local view = c.view
-    local callee = S.field(view, node, "obj")
+    local callee = syntaxreads.field(view, node, "obj")
     if not callee then
         return
     end
-    local name = S.kind(view, callee) == "dotIndex" and S.field(view, callee, "name") or nil
+    local name = syntaxreads.kind(view, callee) == "dotIndex" and syntaxreads.field(view, callee, "name") or nil
     if name then
-        local library = globalNamed(c, S.field(view, callee, "obj"))
+        local library = globalNamed(c, syntaxreads.field(view, callee, "obj"))
         local calls = library and CALLS[library as string]
         local check = calls and calls[name.text]
         if check ~= nil then
@@ -156,12 +154,12 @@ end
 
 --- The nominal type `t` is, through ownership and an optional: an open file
 --- arrives as `affine(io.File, ...)?`.
-local function nominalOf(t: T.Type): any
-    local raw: any = T.unwrapOwnership(t)
+local function nominalOf(t: types.Type): any
+    local raw: any = types.unwrapOwnership(t)
     if raw.tag == "union" then
         for _, member in ipairs(raw.members) do
-            local inner = T.unwrapOwnership(member)
-            if inner ~= T.nil_ then
+            local inner = types.unwrapOwnership(member)
+            if inner ~= types.nil_ then
                 return nominalOf(inner)
             end
         end
@@ -174,8 +172,8 @@ end
 --- Rewrite an edition 2 method call that makes a string, once its receiver of
 --- type `receiver` is typed: what it answers is checked where it is made.
 --- Answers whether it rewrote `node`, which is then a call to be typed as one.
-export function rewriteMethod(c: state.Checker, node: any, receiver: T.Type): boolean
-    local name = S.field(c.view, node, "name")
+export function rewriteMethod(c: state.Checker, node: any, receiver: types.Type): boolean
+    local name = syntaxreads.field(c.view, node, "name")
     if node.editionUtf8 or not name then
         return false
     end

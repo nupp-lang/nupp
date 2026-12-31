@@ -1,6 +1,6 @@
 @!internal
+import ffi
 
-local ffi = require("ffi")
 ffi.declare(
     [[
 int32_t nuppGuestCrcUpdate(uint32_t, int32_t, uint64_t *, const uint8_t *, size_t);

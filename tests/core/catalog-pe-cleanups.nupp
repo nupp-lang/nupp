@@ -8,27 +8,27 @@
 -- the closure's, a file taken out of a box is no longer the box's, and a
 -- protected call's file is owned only where the call succeeded. The
 -- initializer, lowered as any other, checks the order the files closed in.
-const files = require("nupp.core.catalogpecleanupsfiles")
+import nupp.core.catalogpecleanupsfiles
 
 -- Written by `ended`.
 local seen: integer = 0
 
 -- Released as the function returns.
 local function held(id: integer): integer
-    local f = files.open(id)
+    local f = catalogpecleanupsfiles.open(id)
     return f.id * 10
 end
 
 -- Released last first as the body ends.
 local function ended(id: integer): nil
-    local a = files.open(id)
-    local b = files.open(id + 1)
+    local a = catalogpecleanupsfiles.open(id)
+    local b = catalogpecleanupsfiles.open(id + 1)
     seen = a.id + b.id
 end
 
 -- Released on the failure edge of an error the function raises itself.
 local function raising(id: integer): integer
-    local f = files.open(id)
+    local f = catalogpecleanupsfiles.open(id)
     if id > 2 then
         error("too big", 0)
     end
@@ -38,28 +38,28 @@ end
 
 -- Released on the failure edge after a call that raises.
 local function failing(id: integer): integer
-    local f = files.open(id)
-    local g = files.open(id + 1)
-    local n = files.check(f.id + g.id)
+    local f = catalogpecleanupsfiles.open(id)
+    local g = catalogpecleanupsfiles.open(id + 1)
+    local n = catalogpecleanupsfiles.check(f.id + g.id)
     return n
 end
 
 -- A fresh file a call borrows is its statement's temporary, released as the
 -- statement ends, before the next one runs.
 local function temporary(id: integer): integer
-    local n = files.idOf(files.open(id))
-    local first = files.closed()
-    local m = files.idOf(files.open(id + 1))
-    return n * 1000 + first * 100 + m * 10 + files.closed() % 10
+    local n = catalogpecleanupsfiles.idOf(catalogpecleanupsfiles.open(id))
+    local first = catalogpecleanupsfiles.closed()
+    local m = catalogpecleanupsfiles.idOf(catalogpecleanupsfiles.open(id + 1))
+    return n * 1000 + first * 100 + m * 10 + catalogpecleanupsfiles.closed() % 10
 end
 
 -- An owner made before a loop is released after it, and the loop's calls
 -- each fail through its release.
 local function looping(id: integer): integer
-    local f = files.open(id)
+    local f = catalogpecleanupsfiles.open(id)
     local total: integer = 0
     for i = 0, id - 5 do
-        total = total + files.check(i)
+        total = total + catalogpecleanupsfiles.check(i)
     end
 
     return total + f.id
@@ -67,25 +67,25 @@ end
 
 -- The owner of a call's first result.
 local function both(id: integer): integer
-    local f, twice = files.paired(id)
+    local f, twice = catalogpecleanupsfiles.paired(id)
     return f.id + twice
 end
 
 -- The owner of a call's second result, released before the first.
 local function second(id: integer): integer
-    local f, g = files.two(id)
+    local f, g = catalogpecleanupsfiles.two(id)
     return f.id + g.id
 end
 
 -- The file `assert` answers is the one it was given, which closes once.
 local function asserted(id: integer): integer
-    local f = assert(files.found(id))
+    local f = assert(catalogpecleanupsfiles.found(id))
     return f.id
 end
 
 -- A release that raises raises from the function's return.
 local function leaving(id: integer): integer
-    local f = files.faulty(id)
+    local f = catalogpecleanupsfiles.faulty(id)
     return f.id
 end
 
@@ -94,7 +94,7 @@ end
 local function iterating(id: integer): integer
     local total: integer = 0
     for i = id, id + 5 do
-        local f = files.open(i)
+        local f = catalogpecleanupsfiles.open(i)
         if i == id + 1 then
             continue
         end
@@ -102,7 +102,7 @@ local function iterating(id: integer): integer
             break
         end
         do
-            local g = files.open(i + 5)
+            local g = catalogpecleanupsfiles.open(i + 5)
             total = total + g.id
         end
         total = total + f.id
@@ -114,14 +114,14 @@ end
 -- A `break` from an `if` arm closes the arm's file, then the iteration's;
 -- the file made before the loop closes as the function returns.
 local function whiling(id: integer, n: integer): integer
-    local f = files.open(id)
+    local f = catalogpecleanupsfiles.open(id)
     local i: integer = 0
     while i < n do
         i = i + 1
-        local g = files.open(i)
-        files.check(g.id)
+        local g = catalogpecleanupsfiles.open(i)
+        catalogpecleanupsfiles.check(g.id)
         if i == 2 then
-            local h = files.open(7)
+            local h = catalogpecleanupsfiles.open(7)
             i = h.id
             break
         end
@@ -134,7 +134,7 @@ end
 local function repeating(id: integer): integer
     local n: integer = 0
     repeat
-        local f = files.open(id + n)
+        local f = catalogpecleanupsfiles.open(id + n)
         n = n + 1
     until f.id >= id + 1
 
@@ -148,12 +148,12 @@ end
 local function skipping(id: integer): integer
     local n: integer = 0
     repeat
-        local f = files.open(id + n)
+        local f = catalogpecleanupsfiles.open(id + n)
         n = n + 1
         if n == 1 then
             continue
         end
-        local g = files.open(id + 5)
+        local g = catalogpecleanupsfiles.open(id + 5)
         n = n + g.id - id - 5
     until f.id >= id + 1
 
@@ -164,16 +164,16 @@ end
 local function branching(id: integer): integer
     local n: integer = 0
     if id > 5 then
-        local f = files.open(1)
+        local f = catalogpecleanupsfiles.open(1)
         n = f.id
     elseif id > 2 then
-        local f = files.open(id)
+        local f = catalogpecleanupsfiles.open(id)
         n = f.id * 10
-        local g = files.open(id + 1)
+        local g = catalogpecleanupsfiles.open(id + 1)
         n = n + g.id
     end
 
-    return n + files.closed()
+    return n + catalogpecleanupsfiles.closed()
 end
 
 -- A `repeat` body that opens with a `do` block, whose first statement leaves
@@ -186,11 +186,11 @@ local function leadblock(id: integer): integer
             if n > 3 then
                 break
             end
-            local f = files.open(n)
+            local f = catalogpecleanupsfiles.open(n)
             n = f.id + 1
         end
-        n = n + files.closed()
-    until files.closed() > 5
+        n = n + catalogpecleanupsfiles.closed()
+    until catalogpecleanupsfiles.closed() > 5
 
     return n
 end
@@ -204,14 +204,14 @@ local function leadnested(id: integer): integer
                 if n > 3 then
                     break
                 end
-                local f = files.open(n)
+                local f = catalogpecleanupsfiles.open(n)
                 n = f.id + 1
             end
-            local g = files.open(n + 4)
+            local g = catalogpecleanupsfiles.open(n + 4)
             n = n + g.id
         end
-        n = n + files.closed() % 10
-    until files.closed() > 100
+        n = n + catalogpecleanupsfiles.closed() % 10
+    until catalogpecleanupsfiles.closed() > 100
 
     return n
 end
@@ -224,10 +224,10 @@ local function whilelead(id: integer): integer
             if n > 3 then
                 break
             end
-            local f = files.open(n)
+            local f = catalogpecleanupsfiles.open(n)
             n = f.id + 2
         end
-        n = n + files.closed() % 10
+        n = n + catalogpecleanupsfiles.closed() % 10
     end
 
     return n
@@ -235,108 +235,108 @@ end
 
 -- A call that raises in an iteration closes its file, then the function's.
 local function failingLoop(id: integer): integer
-    local f = files.open(id)
+    local f = catalogpecleanupsfiles.open(id)
     for i = id - 3, id - 1 do
-        local g = files.open(i)
-        files.check(g.id)
+        local g = catalogpecleanupsfiles.open(i)
+        catalogpecleanupsfiles.check(g.id)
     end
 
     return f.id
 end
 
 -- A returned file is the caller's, and closes as the caller's scope ends.
-local function returned(id: integer): files.File
-    return files.open(id)
+local function returned(id: integer): catalogpecleanupsfiles.File
+    return catalogpecleanupsfiles.open(id)
 end
 
 -- A local file returned, after the function's other file closed.
-local function kept(id: integer): files.File
-    local f = files.open(id)
-    local g = files.open(id + 1)
+local function kept(id: integer): catalogpecleanupsfiles.File
+    local f = catalogpecleanupsfiles.open(id)
+    local g = catalogpecleanupsfiles.open(id + 1)
     seen = g.id
     return f
 end
 
 -- A file moved to another local closes once, as that local's.
 local function moved(id: integer): integer
-    local f = files.open(id)
+    local f = catalogpecleanupsfiles.open(id)
     local g = f
-    local h = files.open(id + 1)
+    local h = catalogpecleanupsfiles.open(id + 1)
     return g.id + h.id
 end
 
 -- Files a call takes, moved or fresh, and a fresh one a taking method's
 -- receiver is, close as those calls close them.
 local function given(id: integer): integer
-    local f = files.open(id)
-    local n = files.consume(f)
-    local m = files.consume(files.open(id + 1))
-    return n * 100 + m * 10 + files.open(id + 2):finish()
+    local f = catalogpecleanupsfiles.open(id)
+    local n = catalogpecleanupsfiles.consume(f)
+    local m = catalogpecleanupsfiles.consume(catalogpecleanupsfiles.open(id + 1))
+    return n * 100 + m * 10 + catalogpecleanupsfiles.open(id + 2):finish()
 end
 
 -- A file a call takes on one path only closes as the function returns or
 -- fails where that path was not taken, and only there.
 local function maybe(id: integer, limit: integer): integer
-    local f = files.open(id)
+    local f = catalogpecleanupsfiles.open(id)
     local n: integer = 0
     if id > 1 then
-        n = files.consume(f)
+        n = catalogpecleanupsfiles.consume(f)
     end
-    files.check(limit)
+    catalogpecleanupsfiles.check(limit)
 
     return n
 end
 
 -- A file moved into a call in a loop, which then leaves it.
 local function looped(id: integer): integer
-    local f = files.open(id)
+    local f = catalogpecleanupsfiles.open(id)
     local n: integer = 0
     for i = id - 1, id + 1 do
         if i == 2 then
-            n = files.consume(f)
+            n = catalogpecleanupsfiles.consume(f)
             break
         end
     end
 
-    return n * 10 + files.closed()
+    return n * 10 + catalogpecleanupsfiles.closed()
 end
 
 -- A record takes the fresh file its field is given.
 local function wrapped(id: integer): integer
-    local h = files.Holder(inner = files.open(id))
+    local h = catalogpecleanupsfiles.Holder(inner = catalogpecleanupsfiles.open(id))
     return h.inner.id
 end
 
 -- A dropped file closes at the drop, once, and one dropped on one path only
 -- closes there or as the function returns.
 local function dropped(id: integer): integer
-    local f = files.open(id)
-    local g = files.open(id + 1)
+    local f = catalogpecleanupsfiles.open(id)
+    local g = catalogpecleanupsfiles.open(id + 1)
     own.drop(g)
-    local n = files.closed()
+    local n = catalogpecleanupsfiles.closed()
     if id > 1 then
         own.drop(f)
     end
 
-    return n * 10 + files.closed() % 10
+    return n * 10 + catalogpecleanupsfiles.closed() % 10
 end
 
 -- A call that raises after a drop closes the files still open.
 local function droppedFailing(id: integer): integer
-    local f = files.open(id)
-    local g = files.open(id + 1)
+    local f = catalogpecleanupsfiles.open(id)
+    local g = catalogpecleanupsfiles.open(id + 1)
     own.drop(f)
-    return files.check(g.id)
+    return catalogpecleanupsfiles.check(g.id)
 end
 
 -- A file moved out and refilled, from a fresh file and from another
 -- local's, closes as its new value.
 local function refilled(id: integer): integer
-    local f = files.open(id)
-    local n = files.consume(f)
-    f = files.open(id + 1)
-    local g = files.open(id + 2)
-    local m = files.consume(f)
+    local f = catalogpecleanupsfiles.open(id)
+    local n = catalogpecleanupsfiles.consume(f)
+    f = catalogpecleanupsfiles.open(id + 1)
+    local g = catalogpecleanupsfiles.open(id + 2)
+    local m = catalogpecleanupsfiles.consume(f)
     f = g
 
     return n * 100 + m * 10 + f.id
@@ -345,19 +345,19 @@ end
 -- A do expression returned: each yield returns its value, read before the
 -- file closes, and a file the do expression opens closes first.
 local function picked(id: integer): integer
-    local f = files.open(id)
+    local f = catalogpecleanupsfiles.open(id)
     return do
         if id > 1 then
             yield f.id * 10
         end
-        local g = files.open(id + 1)
+        local g = catalogpecleanupsfiles.open(id + 1)
         yield f.id * 10 + g.id
     end
 end
 
 -- A switch returned: each arm returns its value the same way.
 local function selected(id: integer): integer
-    local f = files.open(id)
+    local f = catalogpecleanupsfiles.open(id)
     return switch id do
         case 1 -> f.id * 10
         else -> f.id
@@ -366,9 +366,9 @@ end
 
 -- A file refilled in an assignment among several closes as its new value.
 local function several(id: integer): integer
-    local f = files.open(id)
-    local n = files.consume(f)
-    f, n = files.open(id + 1), n + 1
+    local f = catalogpecleanupsfiles.open(id)
+    local n = catalogpecleanupsfiles.consume(f)
+    f, n = catalogpecleanupsfiles.open(id + 1), n + 1
 
     return n * 10 + f.id
 end
@@ -376,21 +376,21 @@ end
 -- A file refilled from a call's results, spread over the targets, closes
 -- as the call's file.
 local function respread(id: integer): integer
-    local f = files.open(id)
-    local n = files.consume(f)
-    f, n = files.paired(id + 1)
+    local f = catalogpecleanupsfiles.open(id)
+    local n = catalogpecleanupsfiles.consume(f)
+    f, n = catalogpecleanupsfiles.paired(id + 1)
 
     return n * 10 + f.id
 end
 
 -- Files an iterator hands out, one an iteration.
-local function opening(n: integer): (function(any, integer): (integer?, files.File?), any, integer)
-    return function(_: any, i: integer): (integer?, files.File?)
+local function opening(n: integer): (function(any, integer): (integer?, catalogpecleanupsfiles.File?), any, integer)
+    return function(_: any, i: integer): (integer?, catalogpecleanupsfiles.File?)
         if i >= n then
             return nil, nil
         end
 
-        return i + 1, files.open(i + 1)
+        return i + 1, catalogpecleanupsfiles.open(i + 1)
     end, nil, 0
 end
 
@@ -403,7 +403,7 @@ local function iterated(id: integer, stop: integer): integer
             break
         end
         if f ~= nil then
-            total = total * 10 + files.check(f.id)
+            total = total * 10 + catalogpecleanupsfiles.check(f.id)
         end
     end
 
@@ -447,15 +447,15 @@ end
 -- The first of a table's fresh owners is released where making the second
 -- raises.
 local function bundling(id: integer): integer
-    return consumeall({hold(id), hold(files.check(id))})
+    return consumeall({hold(id), hold(catalogpecleanupsfiles.check(id))})
 end
 
 -- A file refilled in each iteration closes as the last one's.
 local function cycling(id: integer): integer
-    local f = files.open(id)
+    local f = catalogpecleanupsfiles.open(id)
     for i = id + 1, id + 2 do
-        files.consume(f)
-        f = files.open(i)
+        catalogpecleanupsfiles.consume(f)
+        f = catalogpecleanupsfiles.open(i)
     end
 
     return f.id
@@ -463,60 +463,60 @@ end
 
 -- A file lent through a borrow closes as the function returns.
 local function lent(id: integer): integer
-    local f = files.open(id)
-    return files.idOf(own.borrow(f))
+    local f = catalogpecleanupsfiles.open(id)
+    return catalogpecleanupsfiles.idOf(own.borrow(f))
 end
 
 -- A closure that takes the file it captures closes it as it runs; one that
 -- never runs closes it as the closure is released.
 local function captured(id: integer): integer
-    local f = files.open(id)
+    local f = catalogpecleanupsfiles.open(id)
 
     local function run(): integer takes (f)
-        return files.consume(f)
+        return catalogpecleanupsfiles.consume(f)
     end
 
-    local g = files.open(id + 1)
+    local g = catalogpecleanupsfiles.open(id + 1)
 
     local function skipped(): integer takes (g)
-        return files.consume(g)
+        return catalogpecleanupsfiles.consume(g)
     end
 
-    return run() * 10 + files.closed()
+    return run() * 10 + catalogpecleanupsfiles.closed()
 end
 
 -- A file made an owner again from what it was released into closes as the
 -- function returns.
 local function adopted(id: integer): integer
-    local raw = @unsafe own.release(files.open(id))
-    local f = @unsafe own.adopt<files.File>(raw)
-    return f.id * 10 + files.closed()
+    local raw = @unsafe own.release(catalogpecleanupsfiles.open(id))
+    local f = @unsafe own.adopt<catalogpecleanupsfiles.File>(raw)
+    return f.id * 10 + catalogpecleanupsfiles.closed()
 end
 
 -- A box whose file may be taken out of it, which then closes without it.
 local record Box is own.Closeable
-    inner: files.File?
+    inner: catalogpecleanupsfiles.File?
     id: integer
 
     function close(takes self): nil
         local inner = self.inner
         self.inner = nil
         if inner ~= nil then
-            files.consume(inner)
+            catalogpecleanupsfiles.consume(inner)
         end
         local state = @unsafe own.release(self)
-        files.consume(files.open(state.id))
+        catalogpecleanupsfiles.consume(catalogpecleanupsfiles.open(state.id))
     end
 end
 
 -- The box's file taken out into a local, which a call then takes, before
 -- the box closes.
 local function unboxed(id: integer): integer
-    local b = Box(inner = files.open(id), id = id + 1)
+    local b = Box(inner = catalogpecleanupsfiles.open(id), id = id + 1)
     local f = b.inner
     local n: integer = 0
     if f ~= nil then
-        n = files.consume(f)
+        n = catalogpecleanupsfiles.consume(f)
     end
 
     return n * 10 + b.id
@@ -525,64 +525,64 @@ end
 -- The box's file taken out by a call and the box given another, which it
 -- closes.
 local function reboxed(id: integer): integer
-    local b = Box(inner = files.open(id), id = id + 1)
+    local b = Box(inner = catalogpecleanupsfiles.open(id), id = id + 1)
     if b.inner == nil then
         return 0
     end
-    local n = files.consume(b.inner)
-    b.inner = files.open(id + 2)
+    local n = catalogpecleanupsfiles.consume(b.inner)
+    b.inner = catalogpecleanupsfiles.open(id + 2)
 
-    return n * 100 + b.id * 10 + files.closed()
+    return n * 100 + b.id * 10 + catalogpecleanupsfiles.closed()
 end
 
 -- A file a do expression yields is the local's it binds, fresh or one the
 -- do expression declared; its other files close as it ends.
 local function yielded(id: integer): integer
     local f = do
-        yield files.open(id)
+        yield catalogpecleanupsfiles.open(id)
     end
-    files.mark(f)
+    catalogpecleanupsfiles.mark(f)
 
     return f.id
 end
 
 local function chosen(id: integer): integer
     local f = do
-        local g = files.open(id)
-        local h = files.open(id + 2)
+        local g = catalogpecleanupsfiles.open(id)
+        local h = catalogpecleanupsfiles.open(id + 2)
         if id > 1 then
             yield h
         end
         yield g
     end
-    files.mark(f)
+    catalogpecleanupsfiles.mark(f)
 
     return f.id
 end
 
 -- A file a returned do expression yields, or a returned switch gives, is
 -- the caller's.
-local function giving(id: integer): files.File
+local function giving(id: integer): catalogpecleanupsfiles.File
     local n = id + 1
     return do
-        local g = files.open(id)
-        yield files.open(n)
+        local g = catalogpecleanupsfiles.open(id)
+        yield catalogpecleanupsfiles.open(n)
     end
 end
 
-local function choosing(id: integer): files.File
-    local f = files.open(id + 4)
+local function choosing(id: integer): catalogpecleanupsfiles.File
+    local f = catalogpecleanupsfiles.open(id + 4)
     return switch id do
-        case 1 -> files.open(1)
+        case 1 -> catalogpecleanupsfiles.open(1)
         case 2 -> f
-        else -> files.open(3)
+        else -> catalogpecleanupsfiles.open(3)
     end
 end
 
 local function received(id: integer): integer
     local f = giving(id)
     local g = choosing(id)
-    files.mark(g)
+    catalogpecleanupsfiles.mark(g)
 
     return f.id * 10 + g.id
 end
@@ -590,17 +590,17 @@ end
 -- A file a switch gives is the local's it binds, an arm's fresh file, a
 -- `do` arm's or a local moved.
 local function switched(id: integer): integer
-    local spare = files.open(7)
+    local spare = catalogpecleanupsfiles.open(7)
     local f = switch id do
-        case 1 -> files.open(1)
+        case 1 -> catalogpecleanupsfiles.open(1)
         case 2 -> do
-            local g = files.open(2)
-            files.mark(g)
+            local g = catalogpecleanupsfiles.open(2)
+            catalogpecleanupsfiles.mark(g)
             yield g
         end
         else -> spare
     end
-    files.mark(f)
+    catalogpecleanupsfiles.mark(f)
 
     return f.id
 end
@@ -608,15 +608,15 @@ end
 -- A moved file refilled from a switch and from a do expression closes as
 -- its new value.
 local function rechosen(id: integer): integer
-    local f = files.open(id)
-    local n = files.consume(f)
+    local f = catalogpecleanupsfiles.open(id)
+    local n = catalogpecleanupsfiles.consume(f)
     f = switch id do
-        case 1 -> files.open(4)
-        else -> files.open(5)
+        case 1 -> catalogpecleanupsfiles.open(4)
+        else -> catalogpecleanupsfiles.open(5)
     end
-    local m = files.consume(f)
+    local m = catalogpecleanupsfiles.consume(f)
     f = do
-        yield files.open(id + 5)
+        yield catalogpecleanupsfiles.open(id + 5)
     end
 
     return n * 100 + m * 10 + f.id
@@ -625,16 +625,16 @@ end
 -- The box's file taken out and the box given the file a do expression
 -- yields, which it closes.
 local function reboxing(id: integer): integer
-    local b = Box(inner = files.open(id), id = id + 1)
+    local b = Box(inner = catalogpecleanupsfiles.open(id), id = id + 1)
     if b.inner == nil then
         return 0
     end
-    local n = files.consume(b.inner)
+    local n = catalogpecleanupsfiles.consume(b.inner)
     b.inner = do
-        yield files.open(id + 2)
+        yield catalogpecleanupsfiles.open(id + 2)
     end
 
-    return n * 100 + b.id * 10 + files.closed()
+    return n * 100 + b.id * 10 + catalogpecleanupsfiles.closed()
 end
 
 -- A file a numeric for's bound makes closes after the loop, one a
@@ -642,8 +642,8 @@ end
 -- makes after the loop.
 local function bounded(id: integer): integer
     local n: integer = 0
-    for i = 1, files.idOf(files.open(id)) do
-        n = n + files.closed() + i
+    for i = 1, catalogpecleanupsfiles.idOf(catalogpecleanupsfiles.open(id)) do
+        n = n + catalogpecleanupsfiles.closed() + i
     end
 
     return n
@@ -653,7 +653,7 @@ local function tested(id: integer): integer
     local n: integer = 0
     repeat
         n = n + 1
-    until files.idOf(files.open(n)) >= id
+    until catalogpecleanupsfiles.idOf(catalogpecleanupsfiles.open(n)) >= id
 
     return n
 end
@@ -670,8 +670,8 @@ end
 
 local function listed(id: integer): integer
     local n: integer = 0
-    for i in upto(files.idOf(files.open(id))) do
-        n = n + files.closed() + i
+    for i in upto(catalogpecleanupsfiles.idOf(catalogpecleanupsfiles.open(id))) do
+        n = n + catalogpecleanupsfiles.closed() + i
     end
 
     return n
@@ -680,12 +680,12 @@ end
 -- A moved file assigned nil among several values, the last of which is
 -- only evaluated.
 local function emptied(id: integer): integer
-    local f: files.File? = files.open(id)
+    local f: catalogpecleanupsfiles.File? = catalogpecleanupsfiles.open(id)
     local n: integer = 0
     if f ~= nil then
-        n = files.consume(f)
+        n = catalogpecleanupsfiles.consume(f)
     end
-    f, n = nil, n + 1, files.check(id)
+    f, n = nil, n + 1, catalogpecleanupsfiles.check(id)
 
     return n
 end
@@ -693,275 +693,285 @@ end
 -- A file a protected call answers is owned only where the call succeeded,
 -- and closes as the function returns.
 local function answered(id: integer): integer
-    local ok, f = pcall(files.open, id)
+    local ok, f = pcall(catalogpecleanupsfiles.open, id)
     if ok then
-        return f.id * 10 + files.closed()
+        return f.id * 10 + catalogpecleanupsfiles.closed()
     end
 
     return 0
 end
 
 -- An `own.attemptall` step that raises when the file is past 2.
-local function verify(borrows f: files.File): nil
-    files.check(f.id)
+local function verify(borrows f: catalogpecleanupsfiles.File): nil
+    catalogpecleanupsfiles.check(f.id)
 end
 
-local function mark(borrows f: files.File): nil
-    files.mark(f)
+local function mark(borrows f: catalogpecleanupsfiles.File): nil
+    catalogpecleanupsfiles.mark(f)
 end
 
 -- `own.attemptall` takes f and runs every step on it, logging it after one
 -- raised, then raises the first step's error again; g closes after it, as
 -- the function returns or fails.
 local function attempted(id: integer): integer
-    local g = files.open(id + 5)
-    local f = files.open(id)
+    local g = catalogpecleanupsfiles.open(id + 5)
+    local f = catalogpecleanupsfiles.open(id)
     own.attemptall(f, verify, mark)
     return g.id
 end
 
 -- A file kept for the caller while the function's other file raises as it
 -- closes: the kept file closes on that failure edge.
-local function retained(id: integer): files.File
-    local f = files.open(id)
-    local b = files.faulty(id + 1)
+local function retained(id: integer): catalogpecleanupsfiles.File
+    local f = catalogpecleanupsfiles.open(id)
+    local b = catalogpecleanupsfiles.faulty(id + 1)
     seen = b.id
     return f
 end
 
 local score = 0
-if held(1) == 10 and files.closed() == 1 then
+if held(1) == 10 and catalogpecleanupsfiles.closed() == 1 then
     score = score + 1
 end
-files.reset()
+catalogpecleanupsfiles.reset()
 ended(2)
-if seen == 5 and files.closed() == 32 then
+if seen == 5 and catalogpecleanupsfiles.closed() == 32 then
     score = score + 2
 end
-files.reset()
+catalogpecleanupsfiles.reset()
 local ok, problem = pcall(raising, 4)
-if not ok and problem == "too big" and files.closed() == 4 and raising(1) == 1 and files.closed() == 41 then
+if not ok
+    and problem == "too big"
+    and catalogpecleanupsfiles.closed() == 4
+    and raising(1) == 1
+    and catalogpecleanupsfiles.closed() == 41
+then
     score = score + 4
 end
-files.reset()
+catalogpecleanupsfiles.reset()
 ok, problem = pcall(failing, 2)
-if not ok and problem == "too big" and files.closed() == 32 then
+if not ok and problem == "too big" and catalogpecleanupsfiles.closed() == 32 then
     score = score + 8
 end
-files.reset()
-if temporary(5) == 5566 and files.closed() == 56 then
+catalogpecleanupsfiles.reset()
+if temporary(5) == 5566 and catalogpecleanupsfiles.closed() == 56 then
     score = score + 16
 end
-files.reset()
+catalogpecleanupsfiles.reset()
 ok, problem = pcall(looping, 7)
-if ok and problem == 10 and files.closed() == 7 then
+if ok and problem == 10 and catalogpecleanupsfiles.closed() == 7 then
     score = score + 32
 end
-files.reset()
+catalogpecleanupsfiles.reset()
 ok, problem = pcall(leaving, 9)
-if not ok and problem == "faulty" and files.closed() == 9 then
+if not ok and problem == "faulty" and catalogpecleanupsfiles.closed() == 9 then
     score = score + 64
 end
-files.reset()
-if both(2) == 6 and files.closed() == 2 then
+catalogpecleanupsfiles.reset()
+if both(2) == 6 and catalogpecleanupsfiles.closed() == 2 then
     score = score + 128
 end
-files.reset()
-if asserted(3) == 3 and files.closed() == 3 then
+catalogpecleanupsfiles.reset()
+if asserted(3) == 3 and catalogpecleanupsfiles.closed() == 3 then
     score = score + 256
 end
-files.reset()
-if second(3) == 7 and files.closed() == 43 then
+catalogpecleanupsfiles.reset()
+if second(3) == 7 and catalogpecleanupsfiles.closed() == 43 then
     score = score + 512
 end
-files.reset()
-if iterating(1) == 18 and files.closed() == 612834 then
+catalogpecleanupsfiles.reset()
+if iterating(1) == 18 and catalogpecleanupsfiles.closed() == 612834 then
     score = score + 1024
 end
-files.reset()
-if whiling(9, 4) == 9 and files.closed() == 1729 then
+catalogpecleanupsfiles.reset()
+if whiling(9, 4) == 9 and catalogpecleanupsfiles.closed() == 1729 then
     score = score + 2048
 end
-files.reset()
-if repeating(3) == 2 and files.closed() == 34 then
+catalogpecleanupsfiles.reset()
+if repeating(3) == 2 and catalogpecleanupsfiles.closed() == 34 then
     score = score + 4096
 end
-files.reset()
-if branching(3) == 77 and files.closed() == 43 then
+catalogpecleanupsfiles.reset()
+if branching(3) == 77 and catalogpecleanupsfiles.closed() == 43 then
     score = score + 8192
 end
-files.reset()
+catalogpecleanupsfiles.reset()
 ok, problem = pcall(failingLoop, 5)
-if not ok and problem == "too big" and files.closed() == 235 then
+if not ok and problem == "too big" and catalogpecleanupsfiles.closed() == 235 then
     score = score + 16384
 end
-files.reset()
-if leadblock(1) == 17 and files.closed() == 13 then
+catalogpecleanupsfiles.reset()
+if leadblock(1) == 17 and catalogpecleanupsfiles.closed() == 13 then
     score = score + 32768
 end
-files.reset()
-if leadnested(1) == 14 and files.closed() == 16 then
+catalogpecleanupsfiles.reset()
+if leadnested(1) == 14 and catalogpecleanupsfiles.closed() == 16 then
     score = score + 65536
 end
-files.reset()
-if whilelead(1) == 4 and files.closed() == 1 then
+catalogpecleanupsfiles.reset()
+if whilelead(1) == 4 and catalogpecleanupsfiles.closed() == 1 then
     score = score + 131072
 end
-files.reset()
+catalogpecleanupsfiles.reset()
 do
     local r = returned(4)
-    if files.closed() == 0 and r.id == 4 then
+    if catalogpecleanupsfiles.closed() == 0 and r.id == 4 then
         score = score + 262144
     end
 end
 do
     local k = kept(5)
-    if files.closed() == 46 and k.id == 5 and seen == 6 then
+    if catalogpecleanupsfiles.closed() == 46 and k.id == 5 and seen == 6 then
         score = score + 524288
     end
 end
-files.reset()
-if moved(1) == 3 and files.closed() == 21 then
+catalogpecleanupsfiles.reset()
+if moved(1) == 3 and catalogpecleanupsfiles.closed() == 21 then
     score = score + 1048576
 end
-files.reset()
-if given(1) == 123 and files.closed() == 123 then
+catalogpecleanupsfiles.reset()
+if given(1) == 123 and catalogpecleanupsfiles.closed() == 123 then
     score = score + 2097152
 end
-files.reset()
+catalogpecleanupsfiles.reset()
 ok, problem = pcall(maybe, 3, 3)
 local skipped, why = pcall(maybe, 1, 3)
 if not ok
     and problem == "too big"
     and not skipped
     and why == "too big"
-    and files.closed() == 31
+    and catalogpecleanupsfiles.closed() == 31
     and maybe(1, 1) == 0
-    and files.closed() == 311
+    and catalogpecleanupsfiles.closed() == 311
 then
     score = score + 4194304
 end
-files.reset()
-if looped(2) == 22 and looped(5) == 2 and files.closed() == 25 then
+catalogpecleanupsfiles.reset()
+if looped(2) == 22 and looped(5) == 2 and catalogpecleanupsfiles.closed() == 25 then
     score = score + 8388608
 end
-files.reset()
-if wrapped(3) == 3 and files.closed() == 3 then
+catalogpecleanupsfiles.reset()
+if wrapped(3) == 3 and catalogpecleanupsfiles.closed() == 3 then
     score = score + 16777216
 end
-files.reset()
-if dropped(1) == 22 and files.closed() == 21 then
-    files.reset()
-    if dropped(3) == 43 and files.closed() == 43 then
+catalogpecleanupsfiles.reset()
+if dropped(1) == 22 and catalogpecleanupsfiles.closed() == 21 then
+    catalogpecleanupsfiles.reset()
+    if dropped(3) == 43 and catalogpecleanupsfiles.closed() == 43 then
         score = score + 33554432
     end
 end
-files.reset()
+catalogpecleanupsfiles.reset()
 ok, problem = pcall(droppedFailing, 2)
-if not ok and problem == "too big" and files.closed() == 23 then
+if not ok and problem == "too big" and catalogpecleanupsfiles.closed() == 23 then
     score = score + 67108864
 end
-files.reset()
-if refilled(1) == 123 and files.closed() == 123 then
+catalogpecleanupsfiles.reset()
+if refilled(1) == 123 and catalogpecleanupsfiles.closed() == 123 then
     score = score + 134217728
 end
-files.reset()
-if cycling(1) == 3 and files.closed() == 123 then
+catalogpecleanupsfiles.reset()
+if cycling(1) == 3 and catalogpecleanupsfiles.closed() == 123 then
     score = score + 268435456
 end
-files.reset()
-if lent(5) == 5 and files.closed() == 5 then
+catalogpecleanupsfiles.reset()
+if lent(5) == 5 and catalogpecleanupsfiles.closed() == 5 then
     score = score + 536870912
 end
-files.reset()
-if captured(1) == 11 and files.closed() == 12 then
+catalogpecleanupsfiles.reset()
+if captured(1) == 11 and catalogpecleanupsfiles.closed() == 12 then
     score = score + 1073741824
 end
-files.reset()
-if adopted(2) == 20 and files.closed() == 2 then
+catalogpecleanupsfiles.reset()
+if adopted(2) == 20 and catalogpecleanupsfiles.closed() == 2 then
     score = score + 2147483648
 end
-files.reset()
-if unboxed(1) == 12 and files.closed() == 12 then
+catalogpecleanupsfiles.reset()
+if unboxed(1) == 12 and catalogpecleanupsfiles.closed() == 12 then
     score = score + 4294967296
 end
-files.reset()
-if reboxed(1) == 121 and files.closed() == 132 then
+catalogpecleanupsfiles.reset()
+if reboxed(1) == 121 and catalogpecleanupsfiles.closed() == 132 then
     score = score + 8589934592
 end
-files.reset()
-if answered(4) == 40 and files.closed() == 4 then
+catalogpecleanupsfiles.reset()
+if answered(4) == 40 and catalogpecleanupsfiles.closed() == 4 then
     score = score + 17179869184
 end
-files.reset()
+catalogpecleanupsfiles.reset()
 ok, problem = pcall(attempted, 3)
-if not ok and problem == "too big" and files.closed() == 38 and attempted(1) == 6 and files.closed() == 3816 then
+if not ok
+    and problem == "too big"
+    and catalogpecleanupsfiles.closed() == 38
+    and attempted(1) == 6
+    and catalogpecleanupsfiles.closed() == 3816
+then
     score = score + 34359738368
 end
-files.reset()
+catalogpecleanupsfiles.reset()
 ok, problem = pcall(retained, 3)
-if not ok and problem == "faulty" and files.closed() == 43 then
+if not ok and problem == "faulty" and catalogpecleanupsfiles.closed() == 43 then
     score = score + 68719476736
 end
-files.reset()
-if skipping(1) == 2 and files.closed() == 162 then
+catalogpecleanupsfiles.reset()
+if skipping(1) == 2 and catalogpecleanupsfiles.closed() == 162 then
     score = score + 137438953472
 end
-files.reset()
-if several(1) == 22 and files.closed() == 12 then
+catalogpecleanupsfiles.reset()
+if several(1) == 22 and catalogpecleanupsfiles.closed() == 12 then
     score = score + 274877906944
 end
 -- The last bit the result holds: past it, the score times 100 needs a
 -- 48th bit, which the tagged result does not have.
-files.reset()
-local respreads = respread(1) == 42 and files.closed() == 12
-files.reset()
-local loopedClosed = iterated(5, 2) == 12 and files.closed() == 123
-files.reset()
+catalogpecleanupsfiles.reset()
+local respreads = respread(1) == 42 and catalogpecleanupsfiles.closed() == 12
+catalogpecleanupsfiles.reset()
+local loopedClosed = iterated(5, 2) == 12 and catalogpecleanupsfiles.closed() == 123
+catalogpecleanupsfiles.reset()
 ok, problem = pcall(iterated, 5, 9)
-local spread = not ok and problem == "too big" and files.closed() == 123
-files.reset()
+local spread = not ok and problem == "too big" and catalogpecleanupsfiles.closed() == 123
+catalogpecleanupsfiles.reset()
 local bundles = bundled(1) == 12 and spent == 0
 ok, problem = pcall(bundling, 3)
 bundles = bundles and not ok and problem == "too big" and spent == 3
-files.reset()
-local returnedClosed = picked(2) == 20 and files.closed() == 2
-files.reset()
-returnedClosed = returnedClosed and picked(1) == 12 and files.closed() == 21
-files.reset()
-returnedClosed = returnedClosed and selected(1) == 10 and selected(3) == 3 and files.closed() == 13
-files.reset()
-local passed = yielded(3) == 3 and files.closed() == 33
-files.reset()
-passed = passed and chosen(1) == 1 and files.closed() == 311
-files.reset()
-passed = passed and chosen(2) == 4 and files.closed() == 244
-files.reset()
-passed = passed and received(1) == 21 and files.closed() == 15112
-files.reset()
-passed = passed and received(2) == 36 and files.closed() == 2663
-files.reset()
-passed = passed and received(3) == 43 and files.closed() == 37334
-files.reset()
-passed = passed and switched(1) == 1 and files.closed() == 117
-files.reset()
-passed = passed and switched(2) == 2 and files.closed() == 2227
-files.reset()
-passed = passed and switched(3) == 7 and files.closed() == 77
-files.reset()
-passed = passed and rechosen(1) == 146 and files.closed() == 146
-files.reset()
-passed = passed and rechosen(2) == 257 and files.closed() == 257
-files.reset()
-passed = passed and reboxing(1) == 121 and files.closed() == 132
-files.reset()
-passed = passed and bounded(2) == 3 and files.closed() == 2
-files.reset()
-passed = passed and tested(3) == 3 and files.closed() == 123
-files.reset()
-passed = passed and listed(2) == 3 and files.closed() == 2
-files.reset()
-passed = passed and emptied(2) == 3 and files.closed() == 2
+catalogpecleanupsfiles.reset()
+local returnedClosed = picked(2) == 20 and catalogpecleanupsfiles.closed() == 2
+catalogpecleanupsfiles.reset()
+returnedClosed = returnedClosed and picked(1) == 12 and catalogpecleanupsfiles.closed() == 21
+catalogpecleanupsfiles.reset()
+returnedClosed = returnedClosed and selected(1) == 10 and selected(3) == 3 and catalogpecleanupsfiles.closed() == 13
+catalogpecleanupsfiles.reset()
+local passed = yielded(3) == 3 and catalogpecleanupsfiles.closed() == 33
+catalogpecleanupsfiles.reset()
+passed = passed and chosen(1) == 1 and catalogpecleanupsfiles.closed() == 311
+catalogpecleanupsfiles.reset()
+passed = passed and chosen(2) == 4 and catalogpecleanupsfiles.closed() == 244
+catalogpecleanupsfiles.reset()
+passed = passed and received(1) == 21 and catalogpecleanupsfiles.closed() == 15112
+catalogpecleanupsfiles.reset()
+passed = passed and received(2) == 36 and catalogpecleanupsfiles.closed() == 2663
+catalogpecleanupsfiles.reset()
+passed = passed and received(3) == 43 and catalogpecleanupsfiles.closed() == 37334
+catalogpecleanupsfiles.reset()
+passed = passed and switched(1) == 1 and catalogpecleanupsfiles.closed() == 117
+catalogpecleanupsfiles.reset()
+passed = passed and switched(2) == 2 and catalogpecleanupsfiles.closed() == 2227
+catalogpecleanupsfiles.reset()
+passed = passed and switched(3) == 7 and catalogpecleanupsfiles.closed() == 77
+catalogpecleanupsfiles.reset()
+passed = passed and rechosen(1) == 146 and catalogpecleanupsfiles.closed() == 146
+catalogpecleanupsfiles.reset()
+passed = passed and rechosen(2) == 257 and catalogpecleanupsfiles.closed() == 257
+catalogpecleanupsfiles.reset()
+passed = passed and reboxing(1) == 121 and catalogpecleanupsfiles.closed() == 132
+catalogpecleanupsfiles.reset()
+passed = passed and bounded(2) == 3 and catalogpecleanupsfiles.closed() == 2
+catalogpecleanupsfiles.reset()
+passed = passed and tested(3) == 3 and catalogpecleanupsfiles.closed() == 123
+catalogpecleanupsfiles.reset()
+passed = passed and listed(2) == 3 and catalogpecleanupsfiles.closed() == 2
+catalogpecleanupsfiles.reset()
+passed = passed and emptied(2) == 3 and catalogpecleanupsfiles.closed() == 2
 ok, problem = pcall(emptied, 3)
 passed = passed and not ok and problem == "too big"
 if respreads and loopedClosed and spread and bundles and returnedClosed and passed then

@@ -1,4 +1,5 @@
 @!internal
+import nupp.gpu.layoutfacts
 
 local function copied(values: {integer}): {integer}
     local out: {integer} = {}
@@ -9,8 +10,6 @@ local function copied(values: {integer}): {integer}
     return out
 end
 
-local facts = require("nupp.gpu.layoutfacts").layoutFacts
-
 export record Layout
     --- Validates a layout and copies its shape and strides.
     --- @raises string when shape, strides, or offset do not describe a valid layout
@@ -19,7 +18,7 @@ export record Layout
         if type(offset) ~= "number" or math.tointeger(offset) == nil or offset < 0 or offset > 4294967295 then
             error("nupp: GPU tensor layout offset exceeds uint32", 2)
         end
-        local count, extent, dense, injective = facts(shape, strides, 2)
+        local count, extent, dense, injective = layoutfacts.layoutFacts(shape, strides, 2)
         self._offset = offset
         self._shape = copied(shape)
         self._strides = copied(strides)

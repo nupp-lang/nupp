@@ -2,8 +2,8 @@
 -- way out of its scope, newest first, and not once it has been moved out.
 -- Each owner is a tally's address with its digit in the low bits; releasing
 -- it appends the digit to the tally's order and counts the release.
-const native = require("nupp.runtime.vm.intrinsics")
-const arena = require("nupp.runtime.vm.arena")
+import nupp.runtime.vm.arena
+import nupp.runtime.vm.intrinsics
 
 local struct Tally
     order: uint64
@@ -12,14 +12,14 @@ end
 
 local function release(takes v: uint64): nil
     @unsafe do
-        local t = native.pointer(v & ~7ULL) as Tally*
+        local t = intrinsics.pointer(v & ~7ULL) as Tally*
         t.order = t.order * 10ULL + (v & 7ULL)
         t.released = t.released + 1ULL
     end
 end
 
 local function acquire(borrows t: Tally*, digit: uint64): affine(uint64, release)
-    return @unsafe native.address(t) | digit
+    return @unsafe intrinsics.address(t) | digit
 end
 
 -- The order and the release count of a tally, as one number.

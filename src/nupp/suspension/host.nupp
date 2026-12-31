@@ -33,24 +33,23 @@ its host a turn.
 See [suspension.md](docs/learn/runtime/concurrency/suspension.md) for the handler
 contract and a worked frame handler.
 ]]
-
-local contract = require("nupp.suspension.contracts")
-local selected = require("nupp.suspension.selected")
+import nupp.suspension.selected
+import nupp.suspension.contracts
 
 local provider = selected.provider
 
 --- What a host installs to answer suspensions.
-export type Handler = contract.Handler
+export type Handler = contracts.Handler
 
 --- What a park exposes to the handler driving it.
-export type Waiting = contract.Waiting
+export type Waiting = contracts.Waiting
 
 --- An installed handler, and the obligation to put back what it displaced.
-export type Installed = contract.Installed
+export type Installed = contracts.Installed
 
-export const Handler = contract.Handler
-export const Waiting = contract.Waiting
-export const Installed = contract.Installed
+export const Handler = contracts.Handler
+export const Waiting = contracts.Waiting
+export const Installed = contracts.Installed
 
 --- Installs a handler for suspensions performed on this coroutine.
 export const install = provider.install

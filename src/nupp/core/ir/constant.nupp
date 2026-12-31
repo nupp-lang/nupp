@@ -1,9 +1,8 @@
+import nupp.core.ir.layout
+import nupp.core.ir.scalars
+
 --- The constants a variable of the source can always be, as two numbers: what it is,
 --- one of the `LABEL` numbers of nupp.core.ir.layout, and a word of 64 bits.
-
-local layout = require("nupp.core.ir.layout")
-
-local scalars = require("nupp.core.ir.scalars")
 
 --- What `value` is and its word. `text` gives the number of a string.
 --- @raises string where no variable is always such a value

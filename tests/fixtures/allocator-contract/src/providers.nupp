@@ -1,5 +1,5 @@
-local allocator = require("bytes.allocator")
-local span = require("bytes.span")
+import bytes.allocator
+import bytes.span
 
 local function refuses(operation: function(): nil, message: string): nil
     local ok, reason = pcall(operation)

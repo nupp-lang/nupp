@@ -39,8 +39,7 @@ assert(buffer:freeze():tostring() == "ABCDE!")
 `bytes.SharedBytes` is transitional. Shared long strings replace it when workers can
 share string storage; use strings for immutable bytes that stay in one lane.
 ]]
-
-local span = require("bytes.span")
+import bytes.span
 
 const _FACTORY_REQUIRES = "@requires-dynamically bytes.internal.sharedbytes"
 local factory: any = nil

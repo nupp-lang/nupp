@@ -6,13 +6,12 @@ The lock is a file created exclusively rather than a directory whose existence i
 checked. Making a directory is deliberately idempotent on every provider, so it
 cannot say which worker won.
 ]]
-
-const files = require("io.internal.files")
-const fingerprint = require("nupp.compiler.project.fingerprint")
-const fs = require("nupp.compiler.fs")
-const host = require("nupp.tools.test.host")
-const json = require("nupp.tools.test.json")
-const tempnames = require("nupp.tools.test.tempnames")
+import io.internal.files
+import nupp.compiler.project.fingerprint
+import nupp.compiler.fs
+import nupp.tools.test.host
+import nupp.tools.test.json
+import nupp.tools.test.tempnames
 
 const METADATA = ".nupp-fixture.json"
 const METADATA_VERSION = 1

@@ -13,16 +13,17 @@ A run is a folder in the user's state folder, never in the project:
 The folders are their owner's alone. A deleted run's name goes in the project's `names`
 file first, so asking for it answers that it expired and it is never given out again.
 ]]
-
-const json = require("serde.json")
-local calls = require("nupp.runtime.filesystemcalls")
-local entropy = require("nupp.runtime.entropy")
-local files = require("nupp.runtime.filesystem")
-local fs = require("nupp.compiler.fs")
-local hash = require("nupp.compiler.hash")
-local processcalls = require("nupp.runtime.processcalls")
-local report = require("nupp.tools.cli.report")
-local reporting = require("nupp.tools.debug.reporting")
+import serde.json
+import nupp.runtime.entropy
+import nupp.compiler.fs
+import nupp.compiler.hash
+import nupp.runtime.processcalls
+import nupp.tools.cli.report
+import nupp.tools.debug.reporting
+import nupp.runtime.filesystemcalls
+import nupp.runtime.filesystem
+import nupp.runtime.standardos
+import nupp.runtime.systeminfo
 
 --- How a run stands. `passed` and `exited` say what its exit status was with no
 --- failure to report; `interrupted` is one whose starter never said how it ended, and
@@ -128,13 +129,13 @@ local function private(path: string): boolean
         return false
     end
 
-    return calls.mkdir(path, PRIVATE_FOLDER) == 0 or fs.exists(path)
+    return filesystemcalls.mkdir(path, PRIVATE_FOLDER) == 0 or fs.exists(path)
 end
 
 local function folderSize(folder: string): number
     local total = 0.0
     for _, path in ipairs(fs.listFiles(folder)) do
-        local info = files.info(path, false)
+        local info = filesystem.info(path, false)
         if info ~= nil then
             total = total + info.size
         end
@@ -188,7 +189,7 @@ export record Store
         local path = fs.join(self:folderOf(run.name), RECORD)
         local wrote, problem = fs.writeFile(path, report.encodePretty(run) .. "\n")
         if wrote then
-            files.chmod(path, PRIVATE_FILE)
+            filesystem.chmod(path, PRIVATE_FILE)
         end
 
         return wrote == true, problem
@@ -200,7 +201,7 @@ export record Store
         if not private(fs.dirname(full)) or not fs.writeFile(full, text) then
             return false
         end
-        files.chmod(full, PRIVATE_FILE)
+        filesystem.chmod(full, PRIVATE_FILE)
 
         return true
     end
@@ -214,7 +215,7 @@ export record Store
         local spent = self:spent()
         for _ = 1, NAME_TRIES do
             local name = drawName()
-            if not spent[name] and calls.mkdir(self:folderOf(name), PRIVATE_FOLDER) == 0 then
+            if not spent[name] and filesystemcalls.mkdir(self:folderOf(name), PRIVATE_FOLDER) == 0 then
                 run.name = name
                 run.version = VERSION
                 run.root = self.root
@@ -312,8 +313,8 @@ export record Store
         end
         names:write(name, "\n")
         names:close()
-        files.chmod(path, PRIVATE_FILE)
-        local removed, removeProblem = require("nupp.runtime.standardos").remove(self:folderOf(name), true)
+        filesystem.chmod(path, PRIVATE_FILE)
+        local removed, removeProblem = standardos.remove(self:folderOf(name), true)
 
         return removed == true, removeProblem
     end
@@ -352,7 +353,7 @@ export record Store
             local number = tostring(child):match("^%d+%-(%d+)%.report$")
             if kind == "file" and number ~= nil then
                 local path = fs.join(folder, child as string)
-                local info = files.info(path, false)
+                local info = filesystem.info(path, false)
                 found[
                     #found + 1
                 ] = {path = path, at = info ~= nil and info.modified or 0.0, number = tonumber(number) as integer}
@@ -390,7 +391,7 @@ export record Store
         if log ~= nil then
             log:write(reply, "\n")
             log:close()
-            files.chmod(path, PRIVATE_FILE)
+            filesystem.chmod(path, PRIVATE_FILE)
         end
     end
 end
@@ -413,7 +414,7 @@ end
 
 --- The runs of the project at `root` in this user's state folder.
 export function user(root: string): (Store?, string?)
-    local platform = require("nupp.runtime.systeminfo").get().platform
+    local platform = systeminfo.get().platform
     local state = stateFolder(platform, function(name: string): string?
         return os.getenv(name)
     end)

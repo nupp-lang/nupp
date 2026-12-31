@@ -3,7 +3,7 @@
 -- preload that answers nothing there, and the list falls through to the
 -- checkout NUPP_COMPILER_ROOT names, as reading one file does. Each check
 -- is a bit of the score.
-const resources = require("nupp.compiler.bundledlist")
+import nupp.compiler.bundledlist
 
 local score = 0
 local bit = 1
@@ -18,13 +18,13 @@ end
 package.preload["nupp.embedded"] = function(): any
     return nil
 end
-local listed, found = pcall(resources.list, "/prelude")
+local listed, found = pcall(bundledlist.list, "/prelude")
 check(listed)
 local prelude = false
 for _, path in ipairs(listed and found as {string} or {}) do
     prelude = prelude or path == "/prelude/namespaces.nupp"
 end
 check(prelude)
-check(prelude and resources.source("/prelude/namespaces.nupp") ~= nil)
+check(prelude and bundledlist.source("/prelude/namespaces.nupp") ~= nil)
 
 export const result = score

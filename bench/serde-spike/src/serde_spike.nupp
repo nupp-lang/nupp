@@ -1,15 +1,12 @@
-local byteapi = require("bytes")
-
-const assert2 = require("assert")
-
-const {type EncodedString} = require("serde.json")
+import serde.json
+import serde
+import bytes
+import assert
+import serde.debug
+import serde.json.{EncodedString}
 
 local m = {}
 
-local json = require("serde.json")
-local serde = require("serde")
-local typedJSON = require("serde.json")
-local rendering = require("serde.debug")
 local native: any = require("serde_spike_native")
 
 local type FieldKind = "string" | "integer" | "number" | "boolean"
@@ -86,7 +83,7 @@ local function schema(members: {Member}): Schema
 end
 
 local function serializer(): JsonSerializer
-    local out: any = @unsafe own.release(byteapi.Buffer.create())
+    local out: any = @unsafe own.release(bytes.Buffer.create())
     return JsonSerializer(out = out, writer = @unsafe own.release(json.Writer.of(out)))
 end
 
@@ -308,12 +305,12 @@ local constantMediumValue = ConstantMedium(
     cached = true
 )
 
-local productionCodec = typedJSON.codec()
+local productionCodec = json.codec()
 local preparedSmall = serde.binding(Small, serde.Options(unknownmembers = "ignore"))
 local preparedMedium = serde.binding(Medium, serde.Options(unknownmembers = "ignore"))
 local preparedConstantMedium = serde.binding(ConstantMedium, serde.Options(unknownmembers = "ignore"))
-local preparedDebugSmall = rendering.binding(Small)
-local preparedDebugMedium = rendering.binding(Medium)
+local preparedDebugSmall = debug.binding(Small)
+local preparedDebugMedium = debug.binding(Medium)
 local scalarString = {kind = "string"}
 local scalarInteger = {kind = "integer"}
 local scalarNumber = {kind = "number"}
@@ -375,7 +372,7 @@ local nestedValue = NestedEnvelope(
     labels = {region = "us-east-1", owner = "example"}
 )
 local preparedNested = serde.binding(NestedEnvelope, serde.Options(unknownmembers = "ignore"))
-local preparedDebugNested = rendering.binding(NestedEnvelope)
+local preparedDebugNested = debug.binding(NestedEnvelope)
 local nestedJson = productionCodec:encode(preparedNested, nestedValue)
 local legacyNestedChild: any = {
     kind = "record",
@@ -405,12 +402,12 @@ function m.derivedDebugSmall(): string
 end
 
 function m.preparedDebugSmall(): string
-    return rendering.render(preparedDebugSmall, smallValue)
+    return debug.render(preparedDebugSmall, smallValue)
 end
 
-function m.bufferedDebugSmall(exclusive output: byteapi.Buffer): integer
+function m.bufferedDebugSmall(exclusive output: bytes.Buffer): integer
     output:reset()
-    rendering.write(preparedDebugSmall, smallValue, output)
+    debug.write(preparedDebugSmall, smallValue, output)
     return output:len()
 end
 
@@ -423,12 +420,12 @@ function m.derivedDebugMedium(): string
 end
 
 function m.preparedDebugMedium(): string
-    return rendering.render(preparedDebugMedium, mediumValue)
+    return debug.render(preparedDebugMedium, mediumValue)
 end
 
-function m.bufferedDebugMedium(exclusive output: byteapi.Buffer): integer
+function m.bufferedDebugMedium(exclusive output: bytes.Buffer): integer
     output:reset()
-    rendering.write(preparedDebugMedium, mediumValue, output)
+    debug.write(preparedDebugMedium, mediumValue, output)
     return output:len()
 end
 
@@ -441,18 +438,18 @@ function m.derivedDebugNested(): string
 end
 
 function m.preparedDebugNested(): string
-    return rendering.render(preparedDebugNested, nestedValue)
+    return debug.render(preparedDebugNested, nestedValue)
 end
 
-function m.bufferedDebugNested(exclusive output: byteapi.Buffer): integer
+function m.bufferedDebugNested(exclusive output: bytes.Buffer): integer
     output:reset()
-    rendering.write(preparedDebugNested, nestedValue, output)
+    debug.write(preparedDebugNested, nestedValue, output)
     return output:len()
 end
 
 -- The public embedding path, with a caller-owned syntax writer.
 local function embeddedEncode<T>(binding: serde.Binding<T>, value: T): string
-    local out = byteapi.Buffer.create()
+    local out = bytes.Buffer.create()
     local writer = json.Writer.of(out)
     productionCodec:writevalue(binding, value, writer)
     writer:close()
@@ -506,13 +503,13 @@ function m.preparedEncodeSmall(): string
     return productionCodec:encode(preparedSmall, smallValue)
 end
 
-function m.preparedWriteSmall(exclusive output: byteapi.Buffer): integer
+function m.preparedWriteSmall(exclusive output: bytes.Buffer): integer
     output:reset()
     productionCodec:encodeinto(preparedSmall, smallValue, output)
     return output:len()
 end
 
-function m.preparedWriterSmall(exclusive output: byteapi.Buffer): integer
+function m.preparedWriterSmall(exclusive output: bytes.Buffer): integer
     output:reset()
     local writer = json.Writer.of(output)
     productionCodec:writevalue(preparedSmall, smallValue, writer)
@@ -522,10 +519,10 @@ function m.preparedWriterSmall(exclusive output: byteapi.Buffer): integer
 end
 
 function m.coldPreparedEncodeSmall(): string
-    return typedJSON.codec():encode(serde.binding(Small, serde.Options(unknownmembers = "ignore")), smallValue)
+    return json.codec():encode(serde.binding(Small, serde.Options(unknownmembers = "ignore")), smallValue)
 end
 
-function m.preparedCopiedWriteSmall(exclusive output: byteapi.Buffer): integer
+function m.preparedCopiedWriteSmall(exclusive output: bytes.Buffer): integer
     output:reset()
     output:put(productionCodec:encode(preparedSmall, smallValue))
     return output:len()
@@ -569,13 +566,13 @@ function m.preparedEncodeConstantMedium(): string
     return productionCodec:encode(preparedConstantMedium, constantMediumValue)
 end
 
-function m.preparedWriteMedium(exclusive output: byteapi.Buffer): integer
+function m.preparedWriteMedium(exclusive output: bytes.Buffer): integer
     output:reset()
     productionCodec:encodeinto(preparedMedium, mediumValue, output)
     return output:len()
 end
 
-function m.preparedCopiedWriteMedium(exclusive output: byteapi.Buffer): integer
+function m.preparedCopiedWriteMedium(exclusive output: bytes.Buffer): integer
     output:reset()
     output:put(productionCodec:encode(preparedMedium, mediumValue))
     return output:len()
@@ -589,13 +586,13 @@ function m.preparedEncodePayload4KiB(): string
     return productionCodec:encode(preparedPayload, payload4KiB)
 end
 
-function m.preparedCopiedWritePayload4KiB(exclusive output: byteapi.Buffer): integer
+function m.preparedCopiedWritePayload4KiB(exclusive output: bytes.Buffer): integer
     output:reset()
     output:put(productionCodec:encode(preparedPayload, payload4KiB))
     return output:len()
 end
 
-function m.preparedWritePayload4KiB(exclusive output: byteapi.Buffer): integer
+function m.preparedWritePayload4KiB(exclusive output: bytes.Buffer): integer
     output:reset()
     productionCodec:encodeinto(preparedPayload, payload4KiB, output)
     return output:len()
@@ -609,19 +606,19 @@ function m.preparedEncodePayload64KiB(): string
     return productionCodec:encode(preparedPayload, payload64KiB)
 end
 
-function m.preparedCopiedWritePayload64KiB(exclusive output: byteapi.Buffer): integer
+function m.preparedCopiedWritePayload64KiB(exclusive output: bytes.Buffer): integer
     output:reset()
     output:put(productionCodec:encode(preparedPayload, payload64KiB))
     return output:len()
 end
 
-function m.preparedWritePayload64KiB(exclusive output: byteapi.Buffer): integer
+function m.preparedWritePayload64KiB(exclusive output: bytes.Buffer): integer
     output:reset()
     productionCodec:encodeinto(preparedPayload, payload64KiB, output)
     return output:len()
 end
 
-function m.preparedWriterPayload64KiB(exclusive output: byteapi.Buffer): integer
+function m.preparedWriterPayload64KiB(exclusive output: bytes.Buffer): integer
     output:reset()
     local writer = json.Writer.of(output)
     productionCodec:writevalue(preparedPayload, payload64KiB, writer)
@@ -638,13 +635,13 @@ function m.preparedEncodeNested(): string
     return productionCodec:encode(preparedNested, nestedValue)
 end
 
-function m.preparedWriteNested(exclusive output: byteapi.Buffer): integer
+function m.preparedWriteNested(exclusive output: bytes.Buffer): integer
     output:reset()
     productionCodec:encodeinto(preparedNested, nestedValue, output)
     return output:len()
 end
 
-function m.preparedWriterNested(exclusive output: byteapi.Buffer): integer
+function m.preparedWriterNested(exclusive output: bytes.Buffer): integer
     output:reset()
     local writer = json.Writer.of(output)
     productionCodec:writevalue(preparedNested, nestedValue, writer)
@@ -654,13 +651,11 @@ function m.preparedWriterNested(exclusive output: byteapi.Buffer): integer
 end
 
 function m.currentDecodeNested(): NestedEnvelope
-    return assert2(
-        typedJSON.decode(serde.binding(NestedEnvelope, serde.Options(unknownmembers = "ignore")), nestedJson)
-    )
+    return assert(json.decode(serde.binding(NestedEnvelope, serde.Options(unknownmembers = "ignore")), nestedJson))
 end
 
 function m.preparedDecodeNested(): NestedEnvelope
-    return assert2(productionCodec:decode(preparedNested, nestedJson))
+    return assert(productionCodec:decode(preparedNested, nestedJson))
 end
 
 local smallJson = m.nativeEncodeSmall()
@@ -670,11 +665,11 @@ local mediumReverseJson = [[{"cached":true,"retries":3,"owner":"example-owner","
 local mediumUnknownJson = [[{"ignored":{"nested":[1,2,3]},"id":41,"active":true,"name":"Ada","count":1701,"score":98.25,"region":"us-east-1","enabled":false,"version":7,"ratio":0.625,"owner":"example-owner","retries":3,"cached":true}]]
 
 function m.currentDecodeSmall(): Small
-    return assert2(typedJSON.decode(serde.binding(Small, serde.Options(unknownmembers = "ignore")), smallJson))
+    return assert(json.decode(serde.binding(Small, serde.Options(unknownmembers = "ignore")), smallJson))
 end
 
 function m.documentDecodeSmall(): unknown
-    return (assert2(json.decodevalue(smallJson)))
+    return (assert(json.decodevalue(smallJson)))
 end
 
 function m.nativeDecodeSmall(): Small
@@ -686,19 +681,19 @@ function m.nativeDynamicDecodeSmall(): unknown
 end
 
 function m.preparedDecodeSmall(): Small
-    return assert2(productionCodec:decode(preparedSmall, smallJson))
+    return assert(productionCodec:decode(preparedSmall, smallJson))
 end
 
-function m.preparedDecodeSmallBuffer(borrows input: byteapi.Buffer): Small
-    return assert2(productionCodec:decode(preparedSmall, input:tostring()))
+function m.preparedDecodeSmallBuffer(borrows input: bytes.Buffer): Small
+    return assert(productionCodec:decode(preparedSmall, input:tostring()))
 end
 
 function m.currentDecodeMedium(): Medium
-    return assert2(typedJSON.decode(serde.binding(Medium, serde.Options(unknownmembers = "ignore")), mediumJson))
+    return assert(json.decode(serde.binding(Medium, serde.Options(unknownmembers = "ignore")), mediumJson))
 end
 
 function m.documentDecodeMedium(): unknown
-    return (assert2(json.decodevalue(mediumJson)))
+    return (assert(json.decodevalue(mediumJson)))
 end
 
 function m.nativeDecodeMedium(): Medium
@@ -710,27 +705,27 @@ function m.nativeDynamicDecodeMedium(): unknown
 end
 
 function m.preparedDecodeMedium(): Medium
-    return assert2(productionCodec:decode(preparedMedium, mediumJson))
+    return assert(productionCodec:decode(preparedMedium, mediumJson))
 end
 
-function m.preparedDecodeMediumBuffer(borrows input: byteapi.Buffer): Medium
-    return assert2(productionCodec:decode(preparedMedium, input:tostring()))
+function m.preparedDecodeMediumBuffer(borrows input: bytes.Buffer): Medium
+    return assert(productionCodec:decode(preparedMedium, input:tostring()))
 end
 
-function m.preparedDecodeNestedBuffer(borrows input: byteapi.Buffer): NestedEnvelope
-    return assert2(productionCodec:decode(preparedNested, input:tostring()))
+function m.preparedDecodeNestedBuffer(borrows input: bytes.Buffer): NestedEnvelope
+    return assert(productionCodec:decode(preparedNested, input:tostring()))
 end
 
 function m.currentDecodePayload64KiB(): Payload
-    return assert2(typedJSON.decode(serde.binding(Payload, serde.Options(unknownmembers = "ignore")), payload64KiBJson))
+    return assert(json.decode(serde.binding(Payload, serde.Options(unknownmembers = "ignore")), payload64KiBJson))
 end
 
 function m.preparedDecodePayload64KiB(): Payload
-    return assert2(productionCodec:decode(preparedPayload, payload64KiBJson))
+    return assert(productionCodec:decode(preparedPayload, payload64KiBJson))
 end
 
-function m.preparedDecodePayload64KiBBuffer(borrows input: byteapi.Buffer): Payload
-    return assert2(productionCodec:decode(preparedPayload, input:tostring()))
+function m.preparedDecodePayload64KiBBuffer(borrows input: bytes.Buffer): Payload
+    return assert(productionCodec:decode(preparedPayload, input:tostring()))
 end
 
 function m.nativeDecodeMediumReverse(): Medium
@@ -738,7 +733,7 @@ function m.nativeDecodeMediumReverse(): Medium
 end
 
 function m.preparedDecodeMediumReverse(): Medium
-    return assert2(productionCodec:decode(preparedMedium, mediumReverseJson))
+    return assert(productionCodec:decode(preparedMedium, mediumReverseJson))
 end
 
 function m.nativeDecodeMediumUnknown(): Medium
@@ -746,15 +741,15 @@ function m.nativeDecodeMediumUnknown(): Medium
 end
 
 function m.preparedDecodeMediumUnknown(): Medium
-    return assert2(productionCodec:decode(preparedMedium, mediumUnknownJson))
+    return assert(productionCodec:decode(preparedMedium, mediumUnknownJson))
 end
 
 function m.currentDecodeMediumReverse(): Medium
-    return assert2(typedJSON.decode(serde.binding(Medium, serde.Options(unknownmembers = "ignore")), mediumReverseJson))
+    return assert(json.decode(serde.binding(Medium, serde.Options(unknownmembers = "ignore")), mediumReverseJson))
 end
 
 function m.currentDecodeMediumUnknown(): Medium
-    return assert2(typedJSON.decode(serde.binding(Medium, serde.Options(unknownmembers = "ignore")), mediumUnknownJson))
+    return assert(json.decode(serde.binding(Medium, serde.Options(unknownmembers = "ignore")), mediumUnknownJson))
 end
 
 function m.smallJson(): string

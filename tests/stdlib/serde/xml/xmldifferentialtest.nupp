@@ -5,10 +5,10 @@
 --
 -- NUPP_XML_FUZZ_ITERATIONS raises the iteration count; a failure prints the
 -- input so it can be added to the corpus.
+import tests.stdlib.serde.xml.leniencies
+import serde.xml
+import assert
 
-local leniencies = require("tests.stdlib.serde.xml.leniencies")
-local xml = require("serde.xml")
-local test = require("assert")
 local M = {}
 
 const DEFAULT_ITERATIONS = 400
@@ -229,8 +229,8 @@ function M.theDefaultAgreesWithStrictOutsideTheListedLeniencies(): nil
             )
         end
     end
-    test(#failures == 0, table.concat(failures, "\n"))
-    test(diverged > 0, "the mutations never exercised a leniency")
+    assert(#failures == 0, table.concat(failures, "\n"))
+    assert(diverged > 0, "the mutations never exercised a leniency")
 end
 
 function M.everyLeniencyHasAnInputThatExercisesIt(): nil
@@ -251,12 +251,12 @@ function M.everyLeniencyHasAnInputThatExercisesIt(): nil
         local lenient = number == 1 and decoded(defaultCodec, input) or tokens(input, false)
         -- Normalization changes a value rather than refusing a document.
         local diverges = number == 4 and strict ~= lenient or (strict == nil and lenient ~= nil)
-        test(diverges, "leniency " .. tostring(number) .. " is not exercised by its example")
+        assert(diverges, "leniency " .. tostring(number) .. " is not exercised by its example")
         local found = false
         for _, exercised in ipairs(leniencies.exercised(input)) do
             found = found or exercised == number
         end
-        test(found, "leniency " .. tostring(number) .. "'s detector misses its example")
+        assert(found, "leniency " .. tostring(number) .. "'s detector misses its example")
     end
 end
 

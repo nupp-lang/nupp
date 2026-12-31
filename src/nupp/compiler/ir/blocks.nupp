@@ -2,35 +2,21 @@
 The blocks and edges the lowering to the typed IR writes (nupp.compiler.ir.lower): what a
 block is passed, where an error and a drop go, and jumps and branches between blocks.
 ]]
+import nupp.compiler.ir.places
+import nupp.compiler.vm.corelibrary
+import nupp.compiler.ir.facts
+import nupp.compiler.ir.ownedblocks
+import nupp.compiler.ir.variables
+import nupp.core.ir.graph
+import nupp.compiler.ir.ownedblocks.{Open, Ways}
+import nupp.core.ir.graph.{Defined, Edge, Label, Passed, Signature}
+import nupp.compiler.ir.standing.{Making}
+import nupp.compiler.ir.variables.{Names}
+import nupp.compiler.ir.places.{Place, Scope}
 
-const places = require("nupp.compiler.ir.places")
-const corelibrary = require("nupp.compiler.vm.corelibrary")
-const facts = require("nupp.compiler.ir.facts")
-const ownedblocks = require("nupp.compiler.ir.ownedblocks")
-const {type Open, type Ways} = require("nupp.compiler.ir.ownedblocks")
-const graphs = require("nupp.core.ir.graph")
-const {type Defined, type Edge, type Label, type Passed, type Signature} = require("nupp.core.ir.graph")
-const {type Making} = require("nupp.compiler.ir.standing")
-const variables = require("nupp.compiler.ir.variables")
-const {type Names} = require("nupp.compiler.ir.variables")
-const {
-    LANDED,
-    absent,
-    type Place,
-    type Scope,
-    convert,
-    defined,
-    held,
-    literal,
-    operate,
-    sourceOf,
-    sweep,
-    typeOf
-} = require("nupp.compiler.ir.places")
-
-const PLAIN = graphs.PLAIN
-const REF = graphs.REF
-const OWN = graphs.OWN
+const PLAIN = graph.PLAIN
+const REF = graph.REF
+const OWN = graph.OWN
 
 --- What a block to write is passed: the values standing for those `needed`, what else
 --- the block has to end, and the error on its way.
@@ -191,7 +177,7 @@ local function blockFor(sc: Scope, id: integer, mode: string, passes: {integer})
             if mode == "error" then
                 s.pending = made[1]
             end
-            sweep(p)
+            places.sweep(p)
             sc.run(p, 1)
         end)
         sc.blocks[key] = number as integer
@@ -202,12 +188,12 @@ end
 
 -- What stands for `value`, which an edge gives `parameter`: 0 where nothing is passed.
 local function given(p: Place, value: integer, parameter: integer): integer
-    return p.of.standing[parameter] ~= nil and 0 or held(p, value)
+    return p.of.standing[parameter] ~= nil and 0 or places.held(p, value)
 end
 
 --- Has `items` go on with what `edge` gives the last parameters of its block.
 export function passOn(p: Place, edge: any, items: {integer}): nil
-    local params = sourceOf(p).blocks[edge.target].params
+    local params = places.sourceOf(p).blocks[edge.target].params
     local before: integer = #params - #edge.args
     for index, value in ipairs(edge.args) do
         items[before + index] = given(p, value, params[before + index])
@@ -229,15 +215,15 @@ export function goTo(p: Place, items: {integer}, id: integer, mode: string): nil
     end
     for index, item in ipairs(items) do
         if sc.standing[params[index]] == nil then
-            local want = typeOf(p, params[index])
+            local want = places.typeOf(p, params[index])
             left[item] = (left[item] as integer) - 1
-            local passed = item == 0 and absent(p, want) or convert(p, item, want, true, left[item] == 0)
+            local passed = item == 0 and places.absent(p, want) or places.convert(p, item, want, true, left[item] == 0)
             passes[#passes + 1] = passed
             sameTruth(sc, item, passed)
         end
     end
     for _, value in ipairs(sc.live[id]) do
-        passes[#passes + 1] = held(p, value)
+        passes[#passes + 1] = places.held(p, value)
     end
     local kept: {[integer]: boolean} = {}
     for _, value in ipairs(passes) do
@@ -245,7 +231,7 @@ export function goTo(p: Place, items: {integer}, id: integer, mode: string): nil
     end
     ownedblocks.releaseAll(sc.w, p.s, kept)
     local to = blockFor(sc, id, mode, passes)
-    graphs.emit(sc.w.g, "jump", 0, {}, {}, nil, {{to = to, passes = passes}})
+    graph.emit(sc.w.g, "jump", 0, {}, {}, nil, {{to = to, passes = passes}})
     p.stopped = true
 end
 
@@ -264,7 +250,7 @@ local type Landing = {
 const QUIET: {[string]: boolean} = {K = true, Nil = true}
 
 local function landingOf(p: Place): Landing?
-    local g = sourceOf(p)
+    local g = places.sourceOf(p)
     local id = p.id
     local block = g.blocks[id]
     local after: {[integer]: integer} = {}
@@ -284,7 +270,7 @@ local function landingOf(p: Place): Landing?
     local there: integer = 0
     local quiet = true
     for at = from, #block.op do
-        if asked == nil and block.op[at] == "LibCall" and corelibrary.split(block.args[at][1]) == LANDED then
+        if asked == nil and block.op[at] == "LibCall" and corelibrary.split(block.args[at][1]) == places.LANDED then
             asked, there = block.dst[at], at
         else
             quiet = quiet and QUIET[block.op[at]] == true
@@ -331,7 +317,7 @@ local function landingWithin(p: Place, found: Landing, mode: string): Edge
         for _, value in ipairs(params) do
             local there = was[found.after[value] as integer]
             if there ~= nil and (last[value] or 0) > found.at and sc.standing[value] == nil then
-                q.at[value] = convert(q, there as integer, typeOf(q, value), true, false)
+                q.at[value] = places.convert(q, there as integer, places.typeOf(q, value), true, false)
             end
         end
         sc.run(q, found.at)
@@ -363,7 +349,7 @@ local function landing(p: Place, found: Landing, mode: string): Edge
         local q, raised = resume(p, carried, mode == "error", mode, p.now)
         q.s.pending = raised
         local items: {integer} = {}
-        local params = sourceOf(p).blocks[edge.target].params
+        local params = places.sourceOf(p).blocks[edge.target].params
         for index, value in ipairs(wanted) do
             local there = q.at[value]
             if there == nil and sc.standing[value] ~= nil then
@@ -419,7 +405,7 @@ local function label(p: Place, at: integer): nil
         local making = p.of.standing[its.value]
         if making ~= nil and making.op ~= "GetUpval" then
             there, its.constant = 0, {
-                value = making.op == "K" and literal(sourceOf(p).constants[making.args[1] + 1]) or nil
+                value = making.op == "K" and places.literal(places.sourceOf(p).constants[making.args[1] + 1]) or nil
             }
         end
         if there ~= nil then
@@ -455,10 +441,10 @@ export function call(
     end
     local gives: {Defined} = {}
     for index, passed in ipairs(signature.results) do
-        gives[index] = defined(p, passed.type, passed.mode, 0)
+        gives[index] = places.defined(p, passed.type, passed.mode, 0)
     end
 
-    local results = operate(
+    local results = places.operate(
         p,
         name,
         0,
@@ -491,7 +477,7 @@ end
 export function branchTo(p: Place, edge: any): Edge
     local sc = p.of
     local g = sc.w.g
-    local params = sourceOf(p).blocks[edge.target].params
+    local params = places.sourceOf(p).blocks[edge.target].params
     local passes: {integer} = {}
     if p.mode == "error" then
         passes[1] = p.s.pending
@@ -501,15 +487,18 @@ export function branchTo(p: Place, edge: any): Edge
     local fits = true
     for index, value in ipairs(edge.args) do
         if sc.standing[params[index]] == nil then
-            local there = held(p, value)
-            fits = fits and not seen[there] and g.types[there] == typeOf(p, params[index]) and g.modes[there] ~= REF
+            local there = places.held(p, value)
+            fits = fits
+                and not seen[there]
+                and g.types[there] == places.typeOf(p, params[index])
+                and g.modes[there] ~= REF
             seen[there] = g.modes[there] ~= PLAIN
             claims += g.modes[there] == OWN and 1 or 0
             passes[#passes + 1] = there
         end
     end
     for _, value in ipairs(sc.live[edge.target]) do
-        passes[#passes + 1] = held(p, value)
+        passes[#passes + 1] = places.held(p, value)
     end
     if fits and claims == #p.s.owed then
         return {to = blockFor(sc, edge.target, p.mode, passes), passes = passes}

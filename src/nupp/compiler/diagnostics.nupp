@@ -19,17 +19,16 @@ reader only ever sees the finished report anyway.
 See `docs/reference/diagnostics.md` for the shape of what is being rendered, and
 `nupp check --json` for the form meant for programs.
 ]]
+import nupp.compiler.diagnosticreport
+import io.cli
+import nupp.compiler.diagnosticsource
+import nupp.compiler.diagnosticpolicy
+import nupp.compiler.diagnostic
+import nupp.compiler.diagnosticsource.{Source}
 
-const terminal = require("io.cli")
-const {type Source, lineAndColumn, placeIn, sourceReader} = require("nupp.compiler.diagnosticsource")
+export const isFatal = diagnosticpolicy.isFatal
 
-local policy = require("nupp.compiler.diagnosticpolicy")
-local diagnosticMod = require("nupp.compiler.diagnostic")
-local diagnosticreport = require("nupp.compiler.diagnosticreport")
-
-export const isFatal = policy.isFatal
-
-export const severityOf = policy.severityOf
+export const severityOf = diagnosticpolicy.severityOf
 
 --- Render one report without writing it or changing the diagnostics.
 ---
@@ -37,8 +36,8 @@ export const severityOf = policy.severityOf
 --- @param style how to color it
 --- @param read the text of a file, or nil to read each from disk
 export function render(
-    values: {diagnosticMod.Diagnostic},
-    style: terminal.Style,
+    values: {diagnostic.Diagnostic},
+    style: cli.Style,
     read: (function(string?): Source?)?
 ): string, boolean
     return diagnosticreport.render(values, style, read)
@@ -48,12 +47,16 @@ end
 ---
 --- @param value the diagnostic
 --- @param source the file's text, or nil to read it from disk
-export function where(value: diagnosticMod.Diagnostic, source: string?): string
+export function where(value: diagnostic.Diagnostic, source: string?): string
     local line, column = 0, 0
     if source ~= nil then
-        line, column = lineAndColumn(source, value.span.offset)
+        line, column = diagnosticsource.lineAndColumn(source, value.span.offset)
     else
-        local at = placeIn(sourceReader()(value.span.file), value.span.file, value.span.offset)
+        local at = diagnosticsource.placeIn(
+            diagnosticsource.sourceReader()(value.span.file),
+            value.span.file,
+            value.span.offset
+        )
         line, column = at.line, at.column
     end
 
@@ -62,10 +65,10 @@ end
 
 --- The steps of a loop over a list.
 export record Steps
-    held: {diagnosticMod.Diagnostic}
+    held: {diagnostic.Diagnostic}
     at: integer
 
-    function __next(self): diagnosticMod.Diagnostic?
+    function __next(self): diagnostic.Diagnostic?
         self.at += 1
 
         return self.held[self.at]
@@ -75,7 +78,7 @@ end
 -- What reads the files a list's diagnostics are in, made when it is first asked.
 local function textOf(held: any): function(string?): Source?
     if held.read == nil then
-        held.read = sourceReader(held.texts)
+        held.read = diagnosticsource.sourceReader(held.texts)
     end
 
     return held.read
@@ -84,7 +87,7 @@ end
 --- What a check or a compile said, with the text it said it about. The text of a
 --- file is indexed when something first asks for a line in it.
 export record Diagnostics
-    held: {diagnosticMod.Diagnostic}
+    held: {diagnostic.Diagnostic}
 
     --- The text of files that are not on disk as they were checked.
     texts: {[string]: string}
@@ -95,7 +98,7 @@ export record Diagnostics
         return #self.held
     end
 
-    function __index(self, index: integer): diagnosticMod.Diagnostic?
+    function __index(self, index: integer): diagnostic.Diagnostic?
         return self.held[index]
     end
 
@@ -110,14 +113,14 @@ export record Diagnostics
 
     --- The 1-based line and byte column a span starts at, or two zeros for one
     --- with no place in source.
-    function position(self, span: diagnosticMod.Span): (integer, integer)
-        local at = placeIn(textOf(self)(span.file), span.file, span.offset)
+    function position(self, span: diagnostic.Span): (integer, integer)
+        local at = diagnosticsource.placeIn(textOf(self)(span.file), span.file, span.offset)
 
         return at.line, at.column
     end
 
     --- The source a span covers.
-    function text(self, span: diagnosticMod.Span): string
+    function text(self, span: diagnostic.Span): string
         local source = textOf(self)(span.file)
         if source == nil or span.offset < 1 then
             return ""
@@ -131,16 +134,16 @@ end
 ---
 --- @param values the diagnostics
 --- @param texts the text of each file by name, for files not read from disk
-export function list(values: {diagnosticMod.Diagnostic}, texts: {[string]: string}?): Diagnostics
+export function list(values: {diagnostic.Diagnostic}, texts: {[string]: string}?): Diagnostics
     return Diagnostics(held = values, texts = texts or {}, read = nil)
 end
 
 --- Writes diagnostics and returns whether an error was present.
-export function report(values: {diagnosticMod.Diagnostic}): boolean
+export function report(values: {diagnostic.Diagnostic}): boolean
     if #values == 0 then
         return false
     end
-    local text, failed = render(values, terminal.style(io.stderr))
+    local text, failed = render(values, cli.style(io.stderr))
     io.stderr:write(text)
 
     return failed

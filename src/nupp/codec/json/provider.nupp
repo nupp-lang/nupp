@@ -1,6 +1,5 @@
 @!internal
-
-local contracts = require("serde.json.internal.contracts")
+import serde.json.internal.contracts
 
 local provider: contracts.Provider = require("nupp.runtime.provider.lunajson")
 

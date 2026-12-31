@@ -1,9 +1,8 @@
 @!internal
-
-local bytes = require("nupp.io.internal.bytes")
-local storage = require("nupp.runtime.storage")
-local system = require("nupp.runtime.system")
-local metatable = require("nupp.internal.metatable")
+import nupp.io.internal.bytes
+import nupp.runtime.storage
+import nupp.runtime.system
+import nupp.internal.metatable
 
 -- Version 1 of serde.native uses the string.buffer wire tags for its
 -- dense arrays and primitive leaves. Dictionary and foreign value tags

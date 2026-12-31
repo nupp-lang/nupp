@@ -1,10 +1,9 @@
 -- Tier 3: give an agent a program with a planted bug and what a person says of
 -- it, and grade the repair by a check it never saw. Half the runs have the
 -- debugger, and nothing else differs between them.
-
-local harness = require("harness")
-local sweep = require("sweep")
-local json = require("serde.json")
+import harness
+import sweep
+import serde.json
 
 local tier3 = {}
 

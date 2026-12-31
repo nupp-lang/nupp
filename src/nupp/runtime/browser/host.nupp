@@ -21,15 +21,15 @@ releases a result when its last byte is fetched, or when the guest abandons it;
 until then it is the page's. A caller cancelled before that point never
 received its result, so the page releases it rather than `late`.
 ]]
-
-local effects = require("nupp.runtime.browser.effects")
-local suspension = require("nupp.suspension")
-local suspensionHost = require("coroutine.host")
-local suspensionContract = require("nupp.suspension.contracts")
-local values = require("nupp.host.internal.values")
-local wire = require("nupp.runtime.browser.hostwire")
-local json = require("nupp.runtime.provider.lunajson")
-local ffi = require("ffi")
+import nupp.runtime.browser.effects
+import nupp.suspension
+import nupp.host.internal.values
+import ffi
+import coroutine.host
+import nupp.suspension.contracts
+import nupp.runtime.browser.hostwire
+import nupp.runtime.provider.lunajson
+import nupp.runtime.browser
 
 local unpackValues: any = rawget(_G, "unpack") or (table as any).unpack
 
@@ -49,7 +49,7 @@ local memoryModule: any = nil
 
 local function memory(): any
     if memoryModule == nil then
-        memoryModule = require("nupp.runtime.browser.memory")
+        memoryModule = browser.memory
     end
 
     return memoryModule
@@ -59,7 +59,7 @@ local function report(kind: string, problem: any): nil
     io.stderr:write("nupp: host " .. kind .. ": " .. tostring(problem) .. "\n")
 end
 
-local refusingHandler = suspensionContract.Handler(
+local refusingHandler = contracts.Handler(
     park = function(_: any, _: any, _: any): nil
         error("nupp: a host late handler cannot suspend; release with host.post", 0)
     end,
@@ -72,7 +72,7 @@ local refusingHandler = suspensionContract.Handler(
 
 -- Runs `late` where nothing may park, so a call that would wait raises instead.
 local function runLate(kind: string, late: any, ...: any): nil
-    local installed = suspensionHost.install(refusingHandler)
+    local installed = host.install(refusingHandler)
     local ok, problem = pcall(late, ...)
     installed:close()
     if not ok then
@@ -121,44 +121,44 @@ local ensureFrame: function(): nil
 -- pointer, which a call's suspended caller or a post's own copy keeps alive.
 local function writeValues(writer: any, list: any): nil
     local count = list.n as integer
-    wire.u16(writer, count)
+    hostwire.u16(writer, count)
     for position = 1, count do
         local value = list[position]
         local tag = list.tags[position]
         if tag == "nil" then
-            wire.u8(writer, wire.NIL)
+            hostwire.u8(writer, hostwire.NIL)
         elseif tag == "boolean" then
-            wire.u8(writer, value and wire.TRUE or wire.FALSE)
+            hostwire.u8(writer, value and hostwire.TRUE or hostwire.FALSE)
         elseif tag == "number" then
-            wire.u8(writer, wire.NUMBER)
-            wire.f64(writer, value)
+            hostwire.u8(writer, hostwire.NUMBER)
+            hostwire.f64(writer, value)
         elseif tag == "string" then
-            wire.u8(writer, wire.STRING)
-            wire.sized(writer, value, #value)
+            hostwire.u8(writer, hostwire.STRING)
+            hostwire.sized(writer, value, #value)
         elseif tag == "bytes" then
-            wire.u8(writer, wire.BYTES)
-            wire.sized(writer, value.pointer, value.size)
+            hostwire.u8(writer, hostwire.BYTES)
+            hostwire.sized(writer, value.pointer, value.size)
         else
-            wire.u8(writer, wire.UPLOAD)
-            wire.u32(writer, value.transfer)
+            hostwire.u8(writer, hostwire.UPLOAD)
+            hostwire.u32(writer, value.transfer)
         end
     end
 end
 
 local function writeRecord(writer: any, record: any): nil
-    wire.u8(writer, record.op)
-    wire.u32(writer, record.id)
+    hostwire.u8(writer, record.op)
+    hostwire.u32(writer, record.id)
     local op = record.op
-    if op == wire.CALL or op == wire.POST or op == wire.SEND then
-        wire.u16(writer, #record.kind)
-        wire.raw(writer, record.kind, #record.kind)
+    if op == hostwire.CALL or op == hostwire.POST or op == hostwire.SEND then
+        hostwire.u16(writer, #record.kind)
+        hostwire.raw(writer, record.kind, #record.kind)
         writeValues(writer, record.values)
-    elseif op == wire.ABANDON then
-        wire.u32(writer, record.result)
-    elseif op == wire.ABORT then
-        wire.u32(writer, record.transfer)
-    elseif op == wire.ROUTES then
-        wire.sized(writer, record.text, #record.text)
+    elseif op == hostwire.ABANDON then
+        hostwire.u32(writer, record.result)
+    elseif op == hostwire.ABORT then
+        hostwire.u32(writer, record.transfer)
+    elseif op == hostwire.ROUTES then
+        hostwire.sized(writer, record.text, #record.text)
     end
 end
 
@@ -173,9 +173,9 @@ local function prepareFrame(): boolean
     local writer: any = nil
     if unanswered == 0 and spareWriter ~= nil then
         writer = spareWriter
-        wire.reset(writer)
+        hostwire.reset(writer)
     else
-        writer = wire.writer(1024)
+        writer = hostwire.writer(1024)
     end
     local kept: {any} = {}
     local shipped: {any} = {}
@@ -192,7 +192,7 @@ local function prepareFrame(): boolean
     pending = kept
     for _, record in ipairs(shipped) do
         record.shipped = true
-        if record.op == wire.POST then
+        if record.op == hostwire.POST then
             pendingPosts = pendingPosts - 1
         end
     end
@@ -202,8 +202,8 @@ local function prepareFrame(): boolean
     local records = writer.length
     local size = math.max(records, inboxBytes) as integer
     if writer.capacity < size then
-        local grown = wire.writer(size)
-        wire.raw(grown, writer.buffer, records)
+        local grown = hostwire.writer(size)
+        hostwire.raw(grown, writer.buffer, records)
         writer = grown
     end
     current.writer = writer
@@ -231,22 +231,22 @@ local function readValues(reader: any, count: integer): (any, any)
     local decoded: any = {}
     local fetches: any = nil
     for position = 1, count do
-        local tag = wire.readU8(reader)
-        if tag == wire.FALSE then
+        local tag = hostwire.readU8(reader)
+        if tag == hostwire.FALSE then
             decoded[position] = false
-        elseif tag == wire.TRUE then
+        elseif tag == hostwire.TRUE then
             decoded[position] = true
-        elseif tag == wire.NUMBER then
-            decoded[position] = wire.readF64(reader)
-        elseif tag == wire.STRING then
-            decoded[position] = wire.readString(reader, wire.readU32(reader))
-        elseif tag == wire.BYTES then
-            local text = wire.readString(reader, wire.readU32(reader))
+        elseif tag == hostwire.NUMBER then
+            decoded[position] = hostwire.readF64(reader)
+        elseif tag == hostwire.STRING then
+            decoded[position] = hostwire.readString(reader, hostwire.readU32(reader))
+        elseif tag == hostwire.BYTES then
+            local text = hostwire.readString(reader, hostwire.readU32(reader))
             decoded[position] = values.byteSpan(text, ffi.cast("const uint8_t *", text), #text)
-        elseif tag == wire.FETCH then
+        elseif tag == hostwire.FETCH then
             fetches = fetches or {}
-            fetches[#fetches + 1] = {index = position, size = wire.readU32(reader)}
-        elseif tag ~= wire.NIL then
+            fetches[#fetches + 1] = {index = position, size = hostwire.readU32(reader)}
+        elseif tag ~= hostwire.NIL then
             error("nupp: a host answer carried an unknown value tag " .. tostring(tag), 0)
         end
     end
@@ -266,7 +266,7 @@ local function deliverLate(entry: any, answer: any): nil
         return
     end
     if answer.result ~= 0 then
-        local record = newRecord(wire.ABANDON)
+        local record = newRecord(hostwire.ABANDON)
         record.result = answer.result
         control(record)
         return
@@ -329,35 +329,35 @@ local function deliverMessages(messages: any): nil
 end
 
 -- Held untyped, so closing it is a call and not a scoped cleanup.
-local installRefusing: any = suspensionHost.install
+local installRefusing: any = host.install
 
 -- Reads the page's records out of a frame's inbox: answers to calls, routed
 -- messages, and what each route's policy dropped where the messages start.
 local function readInbox(current: any, written: integer): nil
-    local reader = wire.reader(current.inbox, written)
+    local reader = hostwire.reader(current.inbox, written)
     local messages: any = nil
-    while wire.remaining(reader) > 0 do
-        local op = wire.readU8(reader)
-        if op == wire.ANSWER then
-            local id = wire.readU32(reader)
-            local ok = wire.readU8(reader) == 1
+    while hostwire.remaining(reader) > 0 do
+        local op = hostwire.readU8(reader)
+        if op == hostwire.ANSWER then
+            local id = hostwire.readU32(reader)
+            local ok = hostwire.readU8(reader) == 1
             if ok then
-                local result = wire.readU32(reader)
-                local count = wire.readU16(reader)
+                local result = hostwire.readU32(reader)
+                local count = hostwire.readU16(reader)
                 local decoded, fetches = readValues(reader, count)
                 deliverAnswer(id, {ok = true, result = result, count = count, values = decoded, fetches = fetches})
             else
-                deliverAnswer(id, {ok = false, error = wire.readString(reader, wire.readU32(reader))})
+                deliverAnswer(id, {ok = false, error = hostwire.readString(reader, hostwire.readU32(reader))})
             end
-        elseif op == wire.MESSAGE then
-            local kind = wire.readString(reader, wire.readU16(reader))
-            local count = wire.readU16(reader)
+        elseif op == hostwire.MESSAGE then
+            local kind = hostwire.readString(reader, hostwire.readU16(reader))
+            local count = hostwire.readU16(reader)
             local decoded = readValues(reader, count)
             messages = messages or {}
             messages[#messages + 1] = {kind = kind, values = decoded, count = count}
-        elseif op == wire.DROPPED then
-            local kind = wire.readString(reader, wire.readU16(reader))
-            local count = wire.readU32(reader)
+        elseif op == hostwire.DROPPED then
+            local kind = hostwire.readString(reader, hostwire.readU16(reader))
+            local count = hostwire.readU32(reader)
             local route = routes[kind]
             if route ~= nil then
                 route.dropped = route.dropped + count
@@ -552,7 +552,7 @@ local function admit(kind: string, size: integer): nil
 end
 
 local function abandon(result: integer): nil
-    local record = newRecord(wire.ABANDON)
+    local record = newRecord(hostwire.ABANDON)
     record.result = result
     control(record)
 end
@@ -665,7 +665,7 @@ end
 
 export function call(kind: string, late: any, ...: any): ...any
     local list, size, uploads = argumentList(kind, false, ...)
-    local record = newRecord(wire.CALL, kind)
+    local record = newRecord(hostwire.CALL, kind)
     record.values = list
     record.size = size
     local uploadCancels: any = nil
@@ -702,7 +702,7 @@ export function call(kind: string, late: any, ...: any): ...any
                 end
             else
                 entry.cancelled = true
-                local cancel = newRecord(wire.CANCEL)
+                local cancel = newRecord(hostwire.CANCEL)
                 cancel.id = record.id
                 control(cancel)
             end
@@ -715,7 +715,7 @@ export function call(kind: string, late: any, ...: any): ...any
                 end
                 if anyShipped then
                     for _, upload in ipairs(uploads) do
-                        local abort = newRecord(wire.ABORT)
+                        local abort = newRecord(hostwire.ABORT)
                         abort.transfer = upload.transfer
                         control(abort)
                     end
@@ -750,7 +750,7 @@ export function post(kind: string, ...: any): nil
         error("nupp: host " .. kind .. " cannot be posted: 1024 posts are already waiting to ship", 0)
     end
     local list, size = argumentList(kind, true, ...)
-    local record = newRecord(wire.POST, kind)
+    local record = newRecord(hostwire.POST, kind)
     record.values = list
     record.size = size
     pendingPosts = pendingPosts + 1
@@ -766,7 +766,7 @@ export function send(kind: string, policy: string, limit: integer, ...: any): ni
     local held: integer = 0
     local oldest: integer? = nil
     for index, record in ipairs(pending) do
-        if record.op == wire.SEND and record.kind == kind then
+        if record.op == hostwire.SEND and record.kind == kind then
             held = held + 1
             oldest = oldest or index
         end
@@ -792,7 +792,7 @@ export function send(kind: string, policy: string, limit: integer, ...: any): ni
         end
     end
     local list, size = argumentList(kind, true, ...)
-    local record = newRecord(wire.SEND, kind)
+    local record = newRecord(hostwire.SEND, kind)
     record.values = list
     record.size = size
     pending[#pending + 1] = record
@@ -805,8 +805,8 @@ local function routesRecord(): any
     for kind, route in pairs(routes) do
         policies[kind] = {p = route.policy == "dropoldest" and "dropOldest" or route.policy, l = route.limit}
     end
-    local record = newRecord(wire.ROUTES)
-    record.text = json.encode(json.asobject(policies))
+    local record = newRecord(hostwire.ROUTES)
+    record.text = lunajson.encode(lunajson.asobject(policies))
     record.size = 64 + #record.text
 
     return record

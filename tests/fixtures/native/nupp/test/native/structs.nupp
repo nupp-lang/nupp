@@ -1,6 +1,6 @@
 -- Structs reached through raw pointers, with the compiler's own layout model
 -- deciding field offsets, and the private memory intrinsics beside them.
-const native = require("nupp.runtime.vm.intrinsics")
+import nupp.runtime.vm.intrinsics
 
 local struct Node
     value: int64
@@ -11,7 +11,7 @@ local struct Node
 end
 
 local function at(base: voidptr, index: int64): Node*
-    return native.offset(base, index * 32) as Node*
+    return intrinsics.offset(base, index * 32) as Node*
 end
 
 local function build(base: voidptr, count: int64): Node*
@@ -83,13 +83,13 @@ end
 local function words(base: voidptr, count: int64): uint64
     local i: int64 = 0
     while i < count do
-        native.store64(base, i * 8, native.load64(base, i * 8) + 3ULL)
+        intrinsics.store64(base, i * 8, intrinsics.load64(base, i * 8) + 3ULL)
         i = i + 1
     end
     local sum: uint64 = 0
     i = 0
     while i < count do
-        sum = sum + native.load64(base, i * 8)
+        sum = sum + intrinsics.load64(base, i * 8)
         i = i + 1
     end
 

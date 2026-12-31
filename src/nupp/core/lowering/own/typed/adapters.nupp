@@ -8,14 +8,14 @@ they are in any other function.
 One adapter serves every function object of its signature. What builds an image finds it
 by the object's layout number.
 ]]
-const graphs = require("nupp.core.ir.graph")
-const operations = require("nupp.core.ir.operations")
-const owned = require("nupp.compiler.ir.ownedblocks")
-const units = require("nupp.core.ir.unit")
-const {type Defined, type Graph, type Passed, type Signature, type Types} = require("nupp.core.ir.graph")
-const {type Open, type Ways, type Writer} = require("nupp.compiler.ir.ownedblocks")
+import nupp.core.ir.operations
+import nupp.core.ir.graph
+import nupp.compiler.ir.ownedblocks
+import nupp.core.ir
+import nupp.core.ir.graph.{Defined, Graph, Passed, Signature, Types}
+import nupp.compiler.ir.ownedblocks.{Open, Ways, Writer}
 
-const PLAIN, OWN, REF = graphs.PLAIN, graphs.OWN, graphs.REF
+const PLAIN, OWN, REF = graph.PLAIN, graph.OWN, graph.REF
 const CLOSURE, CONSTANT = operations.numberOf("closure"), operations.numberOf("const.function")
 
 --- What an adapter's name starts with, which no function of a program has.
@@ -41,7 +41,7 @@ local function one(
     immediates: any?,
     ways: Ways?
 ): integer
-    local _, results = owned.operate(
+    local _, results = ownedblocks.operate(
         to.w,
         to.s,
         name,
@@ -49,7 +49,7 @@ local function one(
         operands,
         taken,
         {gives},
-        immediates as graphs.Immediates?,
+        immediates as graph.Immediates?,
         ways
     )
 
@@ -57,7 +57,7 @@ local function one(
 end
 
 local function place(to: Writing, index: integer): integer
-    return one(to, "const", to.i64, {}, {}, owned.defined(to.w, to.i64, PLAIN), {constant = index})
+    return one(to, "const", to.i64, {}, {}, ownedblocks.defined(to.w, to.i64, PLAIN), {constant = index})
 end
 
 -- The argument the pack `pack` has at `index` as a function takes it: a claim, or
@@ -65,9 +65,9 @@ end
 local function argument(to: Writing, pack: integer, index: integer, passed: Passed): integer
     local w, s = to.w, to.s
     if passed.type == to.pack then
-        local all = owned.claim(w, s, pack)
+        local all = ownedblocks.claim(w, s, pack)
 
-        return one(to, "pack.rest", 0, {all, place(to, index)}, {all}, owned.defined(w, to.pack, OWN), {
+        return one(to, "pack.rest", 0, {all, place(to, index)}, {all}, ownedblocks.defined(w, to.pack, OWN), {
             owner = "shared"
         })
     end
@@ -77,7 +77,7 @@ local function argument(to: Writing, pack: integer, index: integer, passed: Pass
         0,
         {pack, place(to, index)},
         {},
-        owned.defined(w, to.any, REF, to.w.g.origins[pack])
+        ownedblocks.defined(w, to.any, REF, to.w.g.origins[pack])
     )
     if passed.type ~= to.any then
         held = one(
@@ -86,52 +86,54 @@ local function argument(to: Writing, pack: integer, index: integer, passed: Pass
             passed.type,
             {held},
             {},
-            owned.defined(w, passed.type, REF, to.w.g.origins[pack]),
+            ownedblocks.defined(w, passed.type, REF, to.w.g.origins[pack]),
             nil,
             {fails = to.ways.fails, drops = nil}
         )
     end
 
-    return w.g.modes[held] == REF and passed.mode == OWN and owned.claim(w, s, held) or held
+    return w.g.modes[held] == REF and passed.mode == OWN and ownedblocks.claim(w, s, held) or held
 end
 
 --- `given`, of which `passed` says what it is, as a dynamic value with a claim.
 export function dynamic(w: Writer, s: Open, given: integer, passed: Passed): integer
-    local any_ = graphs.typeOf(w.types, "any")
-    local mine = w.g.modes[given] == REF and owned.claim(w, s, given) or given
+    local any_ = graph.typeOf(w.types, "any")
+    local mine = w.g.modes[given] == REF and ownedblocks.claim(w, s, given) or given
     if passed.type == any_ then
         return mine
     end
 
-    return owned.one(w, s, "any.of", passed.type, {mine}, {mine}, owned.defined(w, any_, OWN), {owner = "shared"})
+    return ownedblocks.one(w, s, "any.of", passed.type, {mine}, {mine}, ownedblocks.defined(w, any_, OWN), {
+        owner = "shared"
+    })
 end
 
 --- The adapter called `name` for functions with `signature`.
 export function adapter(types: Types, name: string, signature: Signature): Graph
-    local closure = graphs.typeOf(types, "function")
-    local pack, any_ = graphs.typeOf(types, "pack"), graphs.typeOf(types, "any")
-    local g = graphs.new(name, {
+    local closure = graph.typeOf(types, "function")
+    local pack, any_ = graph.typeOf(types, "pack"), graph.typeOf(types, "any")
+    local g = graph.new(name, {
         parameters = {{type = closure, mode = REF, from = 0}, {type = pack, mode = REF, from = 0}},
         results = {{type = pack, mode = OWN, from = 0}},
         fails = false,
         suspends = false,
         frees = true
     })
-    local w = owned.writer(g, types)
-    owned.reserve(w, function(): nil
-        local s, p = owned.open(w, {
+    local w = ownedblocks.writer(g, types)
+    ownedblocks.reserve(w, function(): nil
+        local s, p = ownedblocks.open(w, {
             {type = closure, mode = REF, origin = -1, loaned = false},
             {type = pack, mode = REF, origin = -2, loaned = false}
         })
         local ways: Ways = {
-            fails = function(open: Open): graphs.Edge
-                return owned.failing(w, open)
+            fails = function(open: Open): graph.Edge
+                return ownedblocks.failing(w, open)
             end,
-            drops = function(open: Open): graphs.Edge
-                return owned.dropping(w, open)
+            drops = function(open: Open): graph.Edge
+                return ownedblocks.dropping(w, open)
             end
         }
-        local to: Writing = {w = w, s = s, ways = ways, any = any_, pack = pack, i64 = graphs.typeOf(types, "i64")}
+        local to: Writing = {w = w, s = s, ways = ways, any = any_, pack = pack, i64 = graph.typeOf(types, "i64")}
         local operands: {integer}, taken: {integer} = {p[1]}, {}
         for index, passed in ipairs(signature.parameters) do
             local given = argument(to, p[2], index - 1, passed)
@@ -144,9 +146,9 @@ export function adapter(types: Types, name: string, signature: Signature): Graph
         for index, passed in ipairs(signature.results) do
             local from = passed.from > 0 and operands[passed.from + 1] or 0
             local origin = from > 0 and g.modes[from] == REF and g.origins[from] or from
-            gives[index] = owned.defined(w, passed.type, passed.mode, origin)
+            gives[index] = ownedblocks.defined(w, passed.type, passed.mode, origin)
         end
-        local _, results = owned.operate(
+        local _, results = ownedblocks.operate(
             w,
             s,
             "call.value",
@@ -154,32 +156,32 @@ export function adapter(types: Types, name: string, signature: Signature): Graph
             operands,
             taken,
             gives,
-            {signature = signature, point = signature.suspends and owned.point(w) or nil},
-            owned.waysOf(w, signature, ways)
+            {signature = signature, point = signature.suspends and ownedblocks.point(w) or nil},
+            ownedblocks.waysOf(w, signature, ways)
         )
 
         -- A pack is the last result, and the values before it go ahead of what it has.
         local ahead: {integer}, last: integer = {}, 0
         for index, passed in ipairs(signature.results) do
             if passed.type == pack then
-                last = passed.mode == OWN and results[index] or owned.claim(w, s, results[index])
+                last = passed.mode == OWN and results[index] or ownedblocks.claim(w, s, results[index])
             else
                 ahead[#ahead + 1] = dynamic(w, s, results[index], passed)
             end
         end
         local answer = last
         if last == 0 or #ahead > 0 then
-            answer = one(to, "pack.make", 0, ahead, ahead, owned.defined(w, pack, OWN), {owner = "shared"})
+            answer = one(to, "pack.make", 0, ahead, ahead, ownedblocks.defined(w, pack, OWN), {owner = "shared"})
             if last > 0 then
-                answer = one(to, "pack.join", 0, {answer, last}, {answer, last}, owned.defined(w, pack, OWN), {
+                answer = one(to, "pack.join", 0, {answer, last}, {answer, last}, ownedblocks.defined(w, pack, OWN), {
                     owner = "shared"
                 })
             end
         end
-        owned.releaseAll(w, s, {[answer] = true})
-        owned.operate(w, s, "return", 0, {answer}, {answer}, {})
+        ownedblocks.releaseAll(w, s, {[answer] = true})
+        ownedblocks.operate(w, s, "return", 0, {answer}, {answer}, {})
     end)
-    owned.write(w)
+    ownedblocks.write(w)
     g.signature.fails, g.signature.suspends = w.doing.fails, w.doing.suspends
 
     return g
@@ -202,7 +204,7 @@ end
 
 --- Adds to `unit` an adapter for each signature of the functions it makes objects of.
 --- Gives the adapter's name for each of those functions.
-export function add(unit: units.Unit): {[string]: string}
+export function add(unit: ir.unit.Unit): {[string]: string}
     local signatures: {[string]: Signature} = {}
     for _, g in ipairs(unit.functions) do
         signatures[g.name] = g.signature

@@ -6,9 +6,8 @@ A checkpoint may leave the machine, and what a user set may be private, so no
 argument or environment variable is kept: only a 32-bit checksum of its value,
 which tells that it changed and not what it was.
 ]] @!internal
-
-const systeminfo = require("nupp.runtime.systeminfo")
-const clock = require("nupp.runtime.clockcalls")
+import nupp.runtime.systeminfo
+import nupp.runtime.clockcalls
 
 cdef function crc32_z(seed: uint64, bytes: string, count: uint64): uint32 from"nuppzlib"
 
@@ -61,7 +60,7 @@ export function read(): Facts
         fixed = values
     end
 
-    return {walltime = clock.walltime(), values = values as Values}
+    return {walltime = clockcalls.walltime(), values = values as Values}
 end
 
 --- The names of the facts that differ between `before` and `after`, in order.

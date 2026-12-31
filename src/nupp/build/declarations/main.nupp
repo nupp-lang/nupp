@@ -2,9 +2,8 @@
 -- this file from the repository root, optionally naming the root.
 --
 --     nupp run src/nupp/build/declarations/main.nupp [ROOT]
-
-local declarations = require("nupp.build.declarations")
-local queries = require("nupp.build.declarations.queries")
+import nupp.build.declarations
+import nupp.build.declarations.queries
 
 local arguments: {string} = {...}
 local root = arguments[1] or "."

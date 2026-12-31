@@ -1,9 +1,9 @@
-const native = require("nupp.runtime.vm.intrinsics")
-const values = require("nupp.runtime.vm.values")
-const arena = require("nupp.runtime.core.arena")
-const frames = require("nupp.runtime.core.frames")
-const access = require("nupp.runtime.core.frameaccess")
-const context = require("nupp.runtime.core.context")
+import nupp.runtime.vm.values
+import nupp.runtime.core.arena
+import nupp.runtime.core.frames
+import nupp.runtime.core.context
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.frameaccess
 
 -- Snapshot words follow the RootControl copy at800 (at most128 bytes).
 -- All are aligned and end at968, inside setup's cleared1024-byte metadata.
@@ -14,14 +14,14 @@ const CHILD_ISSUED: int64 = 952
 const ENTRY_PC: int64 = 960
 
 local function info(target: voidptr, code: uint64, identity: uint64, count: uint64): uint64
-    native.store64(target, native.fieldOffset<frames.FunctionInfo>("version"), 1ULL)
-    native.store64(target, native.fieldOffset<frames.FunctionInfo>("id"), identity)
-    native.store64(target, native.fieldOffset<frames.FunctionInfo>("bodyOwner"), code)
-    native.store64(target, native.fieldOffset<frames.FunctionInfo>("code"), code)
-    native.store64(target, native.fieldOffset<frames.FunctionInfo>("instructionCount"), count)
-    native.store64(target, native.fieldOffset<frames.FunctionInfo>("valueCount"), 8ULL)
-    native.store64(target, native.fieldOffset<frames.FunctionInfo>("integerCount"), 8ULL)
-    native.store64(target, native.fieldOffset<frames.FunctionInfo>("floatCount"), 8ULL)
+    intrinsics.store64(target, intrinsics.fieldOffset<frames.FunctionInfo>("version"), 1ULL)
+    intrinsics.store64(target, intrinsics.fieldOffset<frames.FunctionInfo>("id"), identity)
+    intrinsics.store64(target, intrinsics.fieldOffset<frames.FunctionInfo>("bodyOwner"), code)
+    intrinsics.store64(target, intrinsics.fieldOffset<frames.FunctionInfo>("code"), code)
+    intrinsics.store64(target, intrinsics.fieldOffset<frames.FunctionInfo>("instructionCount"), count)
+    intrinsics.store64(target, intrinsics.fieldOffset<frames.FunctionInfo>("valueCount"), 8ULL)
+    intrinsics.store64(target, intrinsics.fieldOffset<frames.FunctionInfo>("integerCount"), 8ULL)
+    intrinsics.store64(target, intrinsics.fieldOffset<frames.FunctionInfo>("floatCount"), 8ULL)
 
     return 1ULL
 end
@@ -32,7 +32,7 @@ end
 -- the first window; the second is the logical frame arena. Neither is a root
 -- solely because it was passed through the diagnostic shim's six arguments.
 export function setup(state: voidptr, pc: voidptr, pool: voidptr, helper: voidptr, helperBytes: uint64): uint64
-    local first, second, spill = native.address(state), native.address(pool), native.address(helper)
+    local first, second, spill = intrinsics.address(state), intrinsics.address(pool), intrinsics.address(helper)
     if first == 0ULL
         or second == 0ULL
         or spill == 0ULL
@@ -43,32 +43,32 @@ export function setup(state: voidptr, pc: voidptr, pool: voidptr, helper: voidpt
         or (first < second + 2048ULL and second < first + 2048ULL)
         or (first < spill + helperBytes and spill < first + 2048ULL)
         or (second < spill + helperBytes and spill < second + 2048ULL)
-        or native.sizeOf<frames.State>() > 64ULL
-        or native.sizeOf<arena.Segment>() > 64ULL
-        or native.sizeOf<frames.RootControl>() > 128ULL
-        or native.sizeOf<frames.FunctionInfo>() > 128ULL
-        or native.sizeOf<frames.WindowPlan>() > 128ULL
+        or intrinsics.sizeOf<frames.State>() > 64ULL
+        or intrinsics.sizeOf<arena.Segment>() > 64ULL
+        or intrinsics.sizeOf<frames.RootControl>() > 128ULL
+        or intrinsics.sizeOf<frames.FunctionInfo>() > 128ULL
+        or intrinsics.sizeOf<frames.WindowPlan>() > 128ULL
     then
         return 0ULL
     end
     local at: uint64 = 0ULL
     while at < 1024ULL do
-        native.store64(state, native.index(at), 0ULL)
+        intrinsics.store64(state, intrinsics.index(at), 0ULL)
         at = at + 8ULL
     end
-    local segment = native.offset(state, 64)
-    local control = native.offset(state, 128)
-    local rootInfo, rootPlan = native.offset(state, 256), native.offset(state, 384)
-    local childInfo, childPlan = native.offset(state, 512), native.offset(state, 640)
+    local segment = intrinsics.offset(state, 64)
+    local control = intrinsics.offset(state, 128)
+    local rootInfo, rootPlan = intrinsics.offset(state, 256), intrinsics.offset(state, 384)
+    local childInfo, childPlan = intrinsics.offset(state, 512), intrinsics.offset(state, 640)
     if arena.initialize(segment, second, 2048ULL) ~= 1ULL then
         return 0ULL
     end
-    native.store64(state, native.fieldOffset<frames.State>("limit"), 4ULL)
-    native.store64(state, native.fieldOffset<frames.State>("segment"), native.address(segment))
-    native.store64(state, native.fieldOffset<frames.State>("helperBase"), spill)
-    native.store64(state, native.fieldOffset<frames.State>("helperBytes"), helperBytes)
-    local rootFields = info(rootInfo, native.address(pc), 1ULL, 2ULL)
-    local childFields = info(childInfo, native.address(pc) + 32ULL, 2ULL, 1ULL)
+    intrinsics.store64(state, intrinsics.fieldOffset<frames.State>("limit"), 4ULL)
+    intrinsics.store64(state, intrinsics.fieldOffset<frames.State>("segment"), intrinsics.address(segment))
+    intrinsics.store64(state, intrinsics.fieldOffset<frames.State>("helperBase"), spill)
+    intrinsics.store64(state, intrinsics.fieldOffset<frames.State>("helperBytes"), helperBytes)
+    local rootFields = info(rootInfo, intrinsics.address(pc), 1ULL, 2ULL)
+    local childFields = info(childInfo, intrinsics.address(pc) + 32ULL, 2ULL, 1ULL)
     if frames.planFixed(rootInfo, rootPlan) ~= 1ULL or frames.planFixed(childInfo, childPlan) ~= 1ULL then
         return 0ULL
     end
@@ -80,41 +80,53 @@ export function setup(state: voidptr, pc: voidptr, pool: voidptr, helper: voidpt
     -- Save the original root/control immediately after begin, before preparation
     -- or publication can change anything. This entry-owned copy outlives both
     -- logical reservations and includes the root serial and zero result count.
-    native.store64(state, 768, root)
-    native.store64(state, ENTRY_PC, native.address(pc))
+    intrinsics.store64(state, 768, root)
+    intrinsics.store64(state, ENTRY_PC, intrinsics.address(pc))
     at = 0ULL
-    while at < native.sizeOf<frames.RootControl>() do
-        native.store64(state, native.index(800ULL + at), native.load64(control, native.index(at)))
+    while at < intrinsics.sizeOf<frames.RootControl>() do
+        intrinsics.store64(state, intrinsics.index(800ULL + at), intrinsics.load64(control, intrinsics.index(at)))
         at = at + 8ULL
     end
-    local rootValues = native.loadPointer(native.pointer(root), native.fieldOffset<frames.Frame>("values"))
-    native.store64(rootValues, 0, values.FALSE)
-    native.store64(rootValues, 8, values.TRUE)
-    native.store64(rootValues, 16, values.FALSE)
-    native.store64(rootValues, 24, values.FALSE)
+    local rootValues = intrinsics.loadPointer(intrinsics.pointer(root), intrinsics.fieldOffset<frames.Frame>("values"))
+    intrinsics.store64(rootValues, 0, values.FALSE)
+    intrinsics.store64(rootValues, 8, values.TRUE)
+    intrinsics.store64(rootValues, 16, values.FALSE)
+    intrinsics.store64(rootValues, 24, values.FALSE)
     -- Capture the root-only reservation, before the child advances the arena.
-    native.store64(state, ROOT_CURSOR, native.load64(segment, native.fieldOffset<arena.Segment>("cursor")))
-    native.store64(state, ROOT_TOP, native.load64(segment, native.fieldOffset<arena.Segment>("top")))
-    native.store64(state, ROOT_ISSUED, native.load64(segment, native.fieldOffset<arena.Segment>("issued")))
-    local child = frames.prepareFixed(state, native.pointer(root), childInfo, values.NIL, 0ULL, 0ULL, 2ULL, childPlan)
+    intrinsics.store64(state, ROOT_CURSOR, intrinsics.load64(segment, intrinsics.fieldOffset<arena.Segment>("cursor")))
+    intrinsics.store64(state, ROOT_TOP, intrinsics.load64(segment, intrinsics.fieldOffset<arena.Segment>("top")))
+    intrinsics.store64(state, ROOT_ISSUED, intrinsics.load64(segment, intrinsics.fieldOffset<arena.Segment>("issued")))
+    local child = frames.prepareFixed(
+        state,
+        intrinsics.pointer(root),
+        childInfo,
+        values.NIL,
+        0ULL,
+        0ULL,
+        2ULL,
+        childPlan
+    )
     if child == 0ULL then
         return 0ULL
     end
-    native.store64(state, CHILD_ISSUED, native.load64(segment, native.fieldOffset<arena.Segment>("issued")))
+    intrinsics.store64(state, CHILD_ISSUED, intrinsics.load64(segment, intrinsics.fieldOffset<arena.Segment>("issued")))
     local selected: uint64 = values.TRUE
-    if native.load8(pc, 1) == 1 then
+    if intrinsics.load8(pc, 1) == 1 then
         selected = values.NIL
     end
-    local childValues = native.loadPointer(native.pointer(child), native.fieldOffset<frames.Frame>("values"))
-    native.store64(childValues, 24, selected)
-    native.store64(state, 776, child)
-    native.store64(state, 784, selected)
+    local childValues = intrinsics.loadPointer(
+        intrinsics.pointer(child),
+        intrinsics.fieldOffset<frames.Frame>("values")
+    )
+    intrinsics.store64(childValues, 24, selected)
+    intrinsics.store64(state, 776, child)
+    intrinsics.store64(state, 784, selected)
 
     return child
 end
 
 local function touch(state: voidptr): nil
-    native.store64(state, native.fieldOffset<frames.State>("lastResultCount"), 0ULL)
+    intrinsics.store64(state, intrinsics.fieldOffset<frames.State>("lastResultCount"), 0ULL)
 end
 
 export function CoreReturnContract(
@@ -125,34 +137,34 @@ export function CoreReturnContract(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local extent = native.word(native.load32(pc, 4))
-    local offset = native.load64(pc, 8)
-    local helper = native.offset(ctx, native.index(offset))
+    local extent = intrinsics.word(intrinsics.load32(pc, 4))
+    local offset = intrinsics.load64(pc, 8)
+    local helper = intrinsics.offset(ctx, intrinsics.index(offset))
     local child = setup(ints, pc, floats, helper, extent)
     if child == 0ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local caller = native.pointer(access.active(ints))
-    local published = frames.publish(ints, caller, native.pointer(child), 1ULL)
+    local caller = intrinsics.pointer(frameaccess.active(ints))
+    local published = frames.publish(ints, caller, intrinsics.pointer(child), 1ULL)
     if published ~= 1ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local current = native.pointer(access.active(ints))
-    local currentValues = native.pointer(access.values(ints, current))
+    local current = intrinsics.pointer(frameaccess.active(ints))
+    local currentValues = intrinsics.pointer(frameaccess.values(ints, current))
     -- Select before retirement: no callee address is dereferenced afterward.
-    local selected = native.load64(currentValues, 24)
+    local selected = intrinsics.load64(currentValues, 24)
     local returned = frames.returnScalar(ints, current, selected)
     if returned ~= 1ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local parent = native.pointer(access.active(ints))
-    local parentPC = native.pointer(access.pc(ints, parent))
-    local parentValues = native.pointer(access.values(ints, parent))
-    local parentIntegers = native.pointer(access.integers(ints, parent))
-    local parentFloats = native.pointer(access.floats(ints, parent))
-    access.refresh(ints, parent, ctx)
+    local parent = intrinsics.pointer(frameaccess.active(ints))
+    local parentPC = intrinsics.pointer(frameaccess.pc(ints, parent))
+    local parentValues = intrinsics.pointer(frameaccess.values(ints, parent))
+    local parentIntegers = intrinsics.pointer(frameaccess.integers(ints, parent))
+    local parentFloats = intrinsics.pointer(frameaccess.floats(ints, parent))
+    frameaccess.refresh(ints, parent, ctx)
 
-    return native.dispatch(parentPC, parentValues, parentIntegers, parentFloats, ctx, parent)
+    return intrinsics.dispatch(parentPC, parentValues, parentIntegers, parentFloats, ctx, parent)
 end
 
 export function CoreReturnTrue(
@@ -163,33 +175,33 @@ export function CoreReturnTrue(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local extent = native.word(native.load32(pc, 4))
-    local offset = native.load64(pc, 8)
-    local helper = native.offset(ctx, native.index(offset))
+    local extent = intrinsics.word(intrinsics.load32(pc, 4))
+    local offset = intrinsics.load64(pc, 8)
+    local helper = intrinsics.offset(ctx, intrinsics.index(offset))
     local child = setup(ints, pc, floats, helper, extent)
     if child == 0ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local caller = native.pointer(access.active(ints))
-    local published = frames.publish(ints, caller, native.pointer(child), 1ULL)
+    local caller = intrinsics.pointer(frameaccess.active(ints))
+    local published = frames.publish(ints, caller, intrinsics.pointer(child), 1ULL)
     if published ~= 1ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local current = native.pointer(access.active(ints))
-    local currentValues = native.pointer(access.values(ints, current))
+    local current = intrinsics.pointer(frameaccess.active(ints))
+    local currentValues = intrinsics.pointer(frameaccess.values(ints, current))
     -- Select before retirement: no callee address is dereferenced afterward.
-    local selected = native.load64(currentValues, 24)
+    local selected = intrinsics.load64(currentValues, 24)
     local returned = frames.returnScalar(ints, current, selected)
     if returned == 1ULL then
-        local parent = native.pointer(access.active(ints))
-        local parentPC = native.pointer(access.pc(ints, parent))
-        local parentValues = native.pointer(access.values(ints, parent))
-        local parentIntegers = native.pointer(access.integers(ints, parent))
-        local parentFloats = native.pointer(access.floats(ints, parent))
-        access.refresh(ints, parent, ctx)
-        return native.dispatch(parentPC, parentValues, parentIntegers, parentFloats, ctx, parent)
+        local parent = intrinsics.pointer(frameaccess.active(ints))
+        local parentPC = intrinsics.pointer(frameaccess.pc(ints, parent))
+        local parentValues = intrinsics.pointer(frameaccess.values(ints, parent))
+        local parentIntegers = intrinsics.pointer(frameaccess.integers(ints, parent))
+        local parentFloats = intrinsics.pointer(frameaccess.floats(ints, parent))
+        frameaccess.refresh(ints, parent, ctx)
+        return intrinsics.dispatch(parentPC, parentValues, parentIntegers, parentFloats, ctx, parent)
     else
-        return native.fail()
+        return intrinsics.fail()
     end
 end
 
@@ -203,61 +215,75 @@ export function CoreReturnCapture(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local control = native.loadPointer(frame, native.fieldOffset<frames.Frame>("resultOwner"))
-    local state = native.loadPointer(control, native.fieldOffset<frames.RootControl>("state"))
-    local code = native.load64(frame, native.fieldOffset<frames.Frame>("code"))
-    local entryPC = native.load64(state, ENTRY_PC)
-    local rootInfo = native.offset(state, 256)
+    local control = intrinsics.loadPointer(frame, intrinsics.fieldOffset<frames.Frame>("resultOwner"))
+    local state = intrinsics.loadPointer(control, intrinsics.fieldOffset<frames.RootControl>("state"))
+    local code = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("code"))
+    local entryPC = intrinsics.load64(state, ENTRY_PC)
+    local rootInfo = intrinsics.offset(state, 256)
     if code ~= entryPC
-        or native.load64(rootInfo, native.fieldOffset<frames.FunctionInfo>("code")) ~= entryPC
-        or native.load64(frame, native.fieldOffset<frames.Frame>("functionInfo")) ~= native.address(rootInfo)
+        or intrinsics.load64(rootInfo, intrinsics.fieldOffset<frames.FunctionInfo>("code")) ~= entryPC
+        or intrinsics.load64(
+            frame,
+            intrinsics.fieldOffset<frames.Frame>("functionInfo")
+        ) ~= intrinsics.address(rootInfo)
     then
         return 93ULL
     end
-    local segment = native.loadPointer(state, native.fieldOffset<frames.State>("segment"))
-    local issued = native.load64(state, CHILD_ISSUED)
-    local helperOffset = native.load64(native.pointer(entryPC), 8)
+    local segment = intrinsics.loadPointer(state, intrinsics.fieldOffset<frames.State>("segment"))
+    local issued = intrinsics.load64(state, CHILD_ISSUED)
+    local helperOffset = intrinsics.load64(intrinsics.pointer(entryPC), 8)
     local expected: uint64 = values.TRUE
-    if native.load8(native.pointer(entryPC), 1) == 1 then
+    if intrinsics.load8(intrinsics.pointer(entryPC), 1) == 1 then
         expected = values.NIL
     end
-    if native.load64(state, 768) ~= native.address(frame)
-        or native.load64(state, 776) == native.address(frame)
-        or native.load64(segment, native.fieldOffset<arena.Segment>("cursor")) ~= native.load64(state, ROOT_CURSOR)
-        or native.load64(segment, native.fieldOffset<arena.Segment>("top")) ~= native.load64(state, ROOT_TOP)
-        or native.load64(state, ROOT_TOP) == 0ULL
-        or native.load64(state, ROOT_ISSUED) == 0ULL
-        or issued ~= native.load64(state, ROOT_ISSUED) + 1ULL
-        or native.load64(segment, native.fieldOffset<arena.Segment>("issued")) ~= issued
-        or native.load64(state, native.fieldOffset<frames.State>("active")) ~= native.address(frame)
-        or native.load64(state, native.fieldOffset<frames.State>("depth")) ~= 1ULL
-        or native.load64(state, native.fieldOffset<frames.State>("lastResultCount")) ~= 1ULL
-        or native.load64(frame, native.fieldOffset<frames.Frame>("phase")) ~= frames.ACTIVE
-        or native.load64(frame, native.fieldOffset<frames.Frame>("child")) ~= 0ULL
-        or native.load64(frame, native.fieldOffset<frames.Frame>("previous")) ~= 0ULL
-        or native.load64(frame, native.fieldOffset<frames.Frame>("resumePC")) ~= 1ULL
-        or native.load64(control, native.fieldOffset<frames.RootControl>("phase")) ~= frames.ROOT_ACTIVE
-        or native.load64(control, native.fieldOffset<frames.RootControl>("count")) ~= 0ULL
-        or native.load64(control, native.fieldOffset<frames.RootControl>("value")) ~= values.NIL
-        or native.address(pc) ~= entryPC + 16ULL
-        or native.address(regs) ~= native.load64(frame, native.fieldOffset<frames.Frame>("values"))
-        or native.address(ints) ~= native.load64(frame, native.fieldOffset<frames.Frame>("integers"))
-        or native.address(floats) ~= native.load64(frame, native.fieldOffset<frames.Frame>("floats"))
-        or native.address(ctx) + helperOffset ~= native.load64(state, native.fieldOffset<frames.State>("helperBase"))
-        or native.load64(ctx, context.CODE_START) ~= entryPC
-        or native.address(frame) == native.address(regs) - 32ULL
-        or native.address(frame) == native.load64(ctx, context.DISPATCH_TABLE)
-        or native.load64(regs, 0) ~= values.FALSE
-        or native.load64(regs, 8) ~= values.TRUE
-        or native.load64(state, 784) ~= expected
-        or native.load64(regs, 16) ~= expected
-        or native.load64(regs, 24) ~= values.FALSE
+    if intrinsics.load64(state, 768) ~= intrinsics.address(frame)
+        or intrinsics.load64(state, 776) == intrinsics.address(frame)
+        or intrinsics.load64(
+            segment,
+            intrinsics.fieldOffset<arena.Segment>("cursor")
+        ) ~= intrinsics.load64(state, ROOT_CURSOR)
+        or intrinsics.load64(
+            segment,
+            intrinsics.fieldOffset<arena.Segment>("top")
+        ) ~= intrinsics.load64(state, ROOT_TOP)
+        or intrinsics.load64(state, ROOT_TOP) == 0ULL
+        or intrinsics.load64(state, ROOT_ISSUED) == 0ULL
+        or issued ~= intrinsics.load64(state, ROOT_ISSUED) + 1ULL
+        or intrinsics.load64(segment, intrinsics.fieldOffset<arena.Segment>("issued")) ~= issued
+        or intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("active")) ~= intrinsics.address(frame)
+        or intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("depth")) ~= 1ULL
+        or intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("lastResultCount")) ~= 1ULL
+        or intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("phase")) ~= frames.ACTIVE
+        or intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("child")) ~= 0ULL
+        or intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("previous")) ~= 0ULL
+        or intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("resumePC")) ~= 1ULL
+        or intrinsics.load64(control, intrinsics.fieldOffset<frames.RootControl>("phase")) ~= frames.ROOT_ACTIVE
+        or intrinsics.load64(control, intrinsics.fieldOffset<frames.RootControl>("count")) ~= 0ULL
+        or intrinsics.load64(control, intrinsics.fieldOffset<frames.RootControl>("value")) ~= values.NIL
+        or intrinsics.address(pc) ~= entryPC + 16ULL
+        or intrinsics.address(regs) ~= intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("values"))
+        or intrinsics.address(ints) ~= intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("integers"))
+        or intrinsics.address(floats) ~= intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("floats"))
+        or intrinsics.address(
+            ctx
+        ) + helperOffset ~= intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("helperBase"))
+        or intrinsics.load64(ctx, context.CODE_START) ~= entryPC
+        or intrinsics.address(frame) == intrinsics.address(regs) - 32ULL
+        or intrinsics.address(frame) == intrinsics.load64(ctx, context.DISPATCH_TABLE)
+        or intrinsics.load64(regs, 0) ~= values.FALSE
+        or intrinsics.load64(regs, 8) ~= values.TRUE
+        or intrinsics.load64(state, 784) ~= expected
+        or intrinsics.load64(regs, 16) ~= expected
+        or intrinsics.load64(regs, 24) ~= values.FALSE
     then
         return 91ULL
     end
     local at: uint64 = 0ULL
-    while at < native.sizeOf<frames.RootControl>() do
-        if native.load64(control, native.index(at)) ~= native.load64(state, native.index(800ULL + at)) then
+    while at < intrinsics.sizeOf<frames.RootControl>() do
+        if intrinsics.load64(
+            control,
+            intrinsics.index(at)
+        ) ~= intrinsics.load64(state, intrinsics.index(800ULL + at)) then
             return 92ULL
         end
         at = at + 8ULL
@@ -276,31 +302,31 @@ export function RejectReturnNoSuccess(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local extent = native.word(native.load32(pc, 4))
-    local offset = native.load64(pc, 8)
-    local helper = native.offset(ctx, native.index(offset))
+    local extent = intrinsics.word(intrinsics.load32(pc, 4))
+    local offset = intrinsics.load64(pc, 8)
+    local helper = intrinsics.offset(ctx, intrinsics.index(offset))
     local child = setup(ints, pc, floats, helper, extent)
     if child == 0ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local caller = native.pointer(access.active(ints))
-    local published = frames.publish(ints, caller, native.pointer(child), 1ULL)
+    local caller = intrinsics.pointer(frameaccess.active(ints))
+    local published = frames.publish(ints, caller, intrinsics.pointer(child), 1ULL)
     if published ~= 1ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local current = native.pointer(access.active(ints))
-    local currentValues = native.pointer(access.values(ints, current))
+    local current = intrinsics.pointer(frameaccess.active(ints))
+    local currentValues = intrinsics.pointer(frameaccess.values(ints, current))
     -- Select before retirement: no callee address is dereferenced afterward.
-    local selected = native.load64(currentValues, 24)
+    local selected = intrinsics.load64(currentValues, 24)
     local returned = frames.returnScalar(ints, current, selected)
-    local parent = native.pointer(access.active(ints))
-    local parentPC = native.pointer(access.pc(ints, parent))
-    local parentValues = native.pointer(access.values(ints, parent))
-    local parentIntegers = native.pointer(access.integers(ints, parent))
-    local parentFloats = native.pointer(access.floats(ints, parent))
-    access.refresh(ints, parent, ctx)
+    local parent = intrinsics.pointer(frameaccess.active(ints))
+    local parentPC = intrinsics.pointer(frameaccess.pc(ints, parent))
+    local parentValues = intrinsics.pointer(frameaccess.values(ints, parent))
+    local parentIntegers = intrinsics.pointer(frameaccess.integers(ints, parent))
+    local parentFloats = intrinsics.pointer(frameaccess.floats(ints, parent))
+    frameaccess.refresh(ints, parent, ctx)
 
-    return native.dispatch(parentPC, parentValues, parentIntegers, parentFloats, ctx, parent)
+    return intrinsics.dispatch(parentPC, parentValues, parentIntegers, parentFloats, ctx, parent)
 end
 
 export function RejectReturnFailure(
@@ -311,35 +337,35 @@ export function RejectReturnFailure(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local extent = native.word(native.load32(pc, 4))
-    local offset = native.load64(pc, 8)
-    local helper = native.offset(ctx, native.index(offset))
+    local extent = intrinsics.word(intrinsics.load32(pc, 4))
+    local offset = intrinsics.load64(pc, 8)
+    local helper = intrinsics.offset(ctx, intrinsics.index(offset))
     local child = setup(ints, pc, floats, helper, extent)
     if child == 0ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local caller = native.pointer(access.active(ints))
-    local published = frames.publish(ints, caller, native.pointer(child), 1ULL)
+    local caller = intrinsics.pointer(frameaccess.active(ints))
+    local published = frames.publish(ints, caller, intrinsics.pointer(child), 1ULL)
     if published ~= 1ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local current = native.pointer(access.active(ints))
-    local currentValues = native.pointer(access.values(ints, current))
+    local current = intrinsics.pointer(frameaccess.active(ints))
+    local currentValues = intrinsics.pointer(frameaccess.values(ints, current))
     -- Select before retirement: no callee address is dereferenced afterward.
-    local selected = native.load64(currentValues, 24)
+    local selected = intrinsics.load64(currentValues, 24)
     local returned = frames.returnScalar(ints, current, selected)
     if returned == 1ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local stale = native.address(current)
-    local parent = native.pointer(access.active(ints))
-    local parentPC = native.pointer(access.pc(ints, parent))
-    local parentValues = native.pointer(access.values(ints, parent))
-    local parentIntegers = native.pointer(access.integers(ints, parent))
-    local parentFloats = native.pointer(access.floats(ints, parent))
-    access.refresh(ints, parent, ctx)
+    local stale = intrinsics.address(current)
+    local parent = intrinsics.pointer(frameaccess.active(ints))
+    local parentPC = intrinsics.pointer(frameaccess.pc(ints, parent))
+    local parentValues = intrinsics.pointer(frameaccess.values(ints, parent))
+    local parentIntegers = intrinsics.pointer(frameaccess.integers(ints, parent))
+    local parentFloats = intrinsics.pointer(frameaccess.floats(ints, parent))
+    frameaccess.refresh(ints, parent, ctx)
 
-    return native.dispatch(parentPC, parentValues, parentIntegers, parentFloats, ctx, parent)
+    return intrinsics.dispatch(parentPC, parentValues, parentIntegers, parentFloats, ctx, parent)
 end
 
 export function RejectReturnOtherResult(
@@ -350,34 +376,34 @@ export function RejectReturnOtherResult(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local extent = native.word(native.load32(pc, 4))
-    local offset = native.load64(pc, 8)
-    local helper = native.offset(ctx, native.index(offset))
+    local extent = intrinsics.word(intrinsics.load32(pc, 4))
+    local offset = intrinsics.load64(pc, 8)
+    local helper = intrinsics.offset(ctx, intrinsics.index(offset))
     local child = setup(ints, pc, floats, helper, extent)
     if child == 0ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local caller = native.pointer(access.active(ints))
-    local published = frames.publish(ints, caller, native.pointer(child), 1ULL)
+    local caller = intrinsics.pointer(frameaccess.active(ints))
+    local published = frames.publish(ints, caller, intrinsics.pointer(child), 1ULL)
     if published ~= 1ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local current = native.pointer(access.active(ints))
-    local currentValues = native.pointer(access.values(ints, current))
+    local current = intrinsics.pointer(frameaccess.active(ints))
+    local currentValues = intrinsics.pointer(frameaccess.values(ints, current))
     -- Select before retirement: no callee address is dereferenced afterward.
-    local selected = native.load64(currentValues, 24)
+    local selected = intrinsics.load64(currentValues, 24)
     local returned = frames.returnScalar(ints, current, selected)
     if published ~= 1ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local parent = native.pointer(access.active(ints))
-    local parentPC = native.pointer(access.pc(ints, parent))
-    local parentValues = native.pointer(access.values(ints, parent))
-    local parentIntegers = native.pointer(access.integers(ints, parent))
-    local parentFloats = native.pointer(access.floats(ints, parent))
-    access.refresh(ints, parent, ctx)
+    local parent = intrinsics.pointer(frameaccess.active(ints))
+    local parentPC = intrinsics.pointer(frameaccess.pc(ints, parent))
+    local parentValues = intrinsics.pointer(frameaccess.values(ints, parent))
+    local parentIntegers = intrinsics.pointer(frameaccess.integers(ints, parent))
+    local parentFloats = intrinsics.pointer(frameaccess.floats(ints, parent))
+    frameaccess.refresh(ints, parent, ctx)
 
-    return native.dispatch(parentPC, parentValues, parentIntegers, parentFloats, ctx, parent)
+    return intrinsics.dispatch(parentPC, parentValues, parentIntegers, parentFloats, ctx, parent)
 end
 
 export function RejectReturnWrongState(
@@ -388,34 +414,34 @@ export function RejectReturnWrongState(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local extent = native.word(native.load32(pc, 4))
-    local offset = native.load64(pc, 8)
-    local helper = native.offset(ctx, native.index(offset))
+    local extent = intrinsics.word(intrinsics.load32(pc, 4))
+    local offset = intrinsics.load64(pc, 8)
+    local helper = intrinsics.offset(ctx, intrinsics.index(offset))
     local child = setup(ints, pc, floats, helper, extent)
     if child == 0ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local caller = native.pointer(access.active(ints))
-    local published = frames.publish(ints, caller, native.pointer(child), 1ULL)
+    local caller = intrinsics.pointer(frameaccess.active(ints))
+    local published = frames.publish(ints, caller, intrinsics.pointer(child), 1ULL)
     if published ~= 1ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local current = native.pointer(access.active(ints))
-    local currentValues = native.pointer(access.values(ints, current))
+    local current = intrinsics.pointer(frameaccess.active(ints))
+    local currentValues = intrinsics.pointer(frameaccess.values(ints, current))
     -- Select before retirement: no callee address is dereferenced afterward.
-    local selected = native.load64(currentValues, 24)
+    local selected = intrinsics.load64(currentValues, 24)
     local returned = frames.returnScalar(regs, current, selected)
     if returned ~= 1ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local parent = native.pointer(access.active(ints))
-    local parentPC = native.pointer(access.pc(ints, parent))
-    local parentValues = native.pointer(access.values(ints, parent))
-    local parentIntegers = native.pointer(access.integers(ints, parent))
-    local parentFloats = native.pointer(access.floats(ints, parent))
-    access.refresh(ints, parent, ctx)
+    local parent = intrinsics.pointer(frameaccess.active(ints))
+    local parentPC = intrinsics.pointer(frameaccess.pc(ints, parent))
+    local parentValues = intrinsics.pointer(frameaccess.values(ints, parent))
+    local parentIntegers = intrinsics.pointer(frameaccess.integers(ints, parent))
+    local parentFloats = intrinsics.pointer(frameaccess.floats(ints, parent))
+    frameaccess.refresh(ints, parent, ctx)
 
-    return native.dispatch(parentPC, parentValues, parentIntegers, parentFloats, ctx, parent)
+    return intrinsics.dispatch(parentPC, parentValues, parentIntegers, parentFloats, ctx, parent)
 end
 
 export function RejectReturnStaleFrame(
@@ -426,35 +452,35 @@ export function RejectReturnStaleFrame(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local extent = native.word(native.load32(pc, 4))
-    local offset = native.load64(pc, 8)
-    local helper = native.offset(ctx, native.index(offset))
+    local extent = intrinsics.word(intrinsics.load32(pc, 4))
+    local offset = intrinsics.load64(pc, 8)
+    local helper = intrinsics.offset(ctx, intrinsics.index(offset))
     local child = setup(ints, pc, floats, helper, extent)
     if child == 0ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local caller = native.pointer(access.active(ints))
-    local published = frames.publish(ints, caller, native.pointer(child), 1ULL)
+    local caller = intrinsics.pointer(frameaccess.active(ints))
+    local published = frames.publish(ints, caller, intrinsics.pointer(child), 1ULL)
     if published ~= 1ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local current = native.pointer(access.active(ints))
-    local currentValues = native.pointer(access.values(ints, current))
+    local current = intrinsics.pointer(frameaccess.active(ints))
+    local currentValues = intrinsics.pointer(frameaccess.values(ints, current))
     -- Select before retirement: no callee address is dereferenced afterward.
-    local selected = native.load64(currentValues, 24)
+    local selected = intrinsics.load64(currentValues, 24)
     local returned = frames.returnScalar(ints, current, selected)
     if returned ~= 1ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local stale = native.address(current)
-    local parent = native.pointer(access.active(ints))
-    local parentPC = native.pointer(access.pc(ints, parent))
-    local parentValues = native.pointer(access.values(ints, parent))
-    local parentIntegers = native.pointer(access.integers(ints, parent))
-    local parentFloats = native.pointer(access.floats(ints, parent))
-    access.refresh(ints, parent, ctx)
+    local stale = intrinsics.address(current)
+    local parent = intrinsics.pointer(frameaccess.active(ints))
+    local parentPC = intrinsics.pointer(frameaccess.pc(ints, parent))
+    local parentValues = intrinsics.pointer(frameaccess.values(ints, parent))
+    local parentIntegers = intrinsics.pointer(frameaccess.integers(ints, parent))
+    local parentFloats = intrinsics.pointer(frameaccess.floats(ints, parent))
+    frameaccess.refresh(ints, parent, ctx)
 
-    return native.dispatch(parentPC, parentValues, parentIntegers, parentFloats, ctx, parent)
+    return intrinsics.dispatch(parentPC, parentValues, parentIntegers, parentFloats, ctx, parent)
 end
 
 export function RejectReturnStaleWindow(
@@ -465,35 +491,35 @@ export function RejectReturnStaleWindow(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local extent = native.word(native.load32(pc, 4))
-    local offset = native.load64(pc, 8)
-    local helper = native.offset(ctx, native.index(offset))
+    local extent = intrinsics.word(intrinsics.load32(pc, 4))
+    local offset = intrinsics.load64(pc, 8)
+    local helper = intrinsics.offset(ctx, intrinsics.index(offset))
     local child = setup(ints, pc, floats, helper, extent)
     if child == 0ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local caller = native.pointer(access.active(ints))
-    local published = frames.publish(ints, caller, native.pointer(child), 1ULL)
+    local caller = intrinsics.pointer(frameaccess.active(ints))
+    local published = frames.publish(ints, caller, intrinsics.pointer(child), 1ULL)
     if published ~= 1ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local current = native.pointer(access.active(ints))
-    local currentValues = native.pointer(access.values(ints, current))
+    local current = intrinsics.pointer(frameaccess.active(ints))
+    local currentValues = intrinsics.pointer(frameaccess.values(ints, current))
     -- Select before retirement: no callee address is dereferenced afterward.
-    local selected = native.load64(currentValues, 24)
+    local selected = intrinsics.load64(currentValues, 24)
     local returned = frames.returnScalar(ints, current, selected)
     if returned ~= 1ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local stale = native.load64(currentValues, 0)
-    local parent = native.pointer(access.active(ints))
-    local parentPC = native.pointer(access.pc(ints, parent))
-    local parentValues = native.pointer(access.values(ints, parent))
-    local parentIntegers = native.pointer(access.integers(ints, parent))
-    local parentFloats = native.pointer(access.floats(ints, parent))
-    access.refresh(ints, parent, ctx)
+    local stale = intrinsics.load64(currentValues, 0)
+    local parent = intrinsics.pointer(frameaccess.active(ints))
+    local parentPC = intrinsics.pointer(frameaccess.pc(ints, parent))
+    local parentValues = intrinsics.pointer(frameaccess.values(ints, parent))
+    local parentIntegers = intrinsics.pointer(frameaccess.integers(ints, parent))
+    local parentFloats = intrinsics.pointer(frameaccess.floats(ints, parent))
+    frameaccess.refresh(ints, parent, ctx)
 
-    return native.dispatch(parentPC, parentValues, parentIntegers, parentFloats, ctx, parent)
+    return intrinsics.dispatch(parentPC, parentValues, parentIntegers, parentFloats, ctx, parent)
 end
 
 export function RejectReturnStaleCode(
@@ -504,36 +530,36 @@ export function RejectReturnStaleCode(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local extent = native.word(native.load32(pc, 4))
-    local offset = native.load64(pc, 8)
-    local helper = native.offset(ctx, native.index(offset))
+    local extent = intrinsics.word(intrinsics.load32(pc, 4))
+    local offset = intrinsics.load64(pc, 8)
+    local helper = intrinsics.offset(ctx, intrinsics.index(offset))
     local child = setup(ints, pc, floats, helper, extent)
     if child == 0ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local caller = native.pointer(access.active(ints))
-    local published = frames.publish(ints, caller, native.pointer(child), 1ULL)
+    local caller = intrinsics.pointer(frameaccess.active(ints))
+    local published = frames.publish(ints, caller, intrinsics.pointer(child), 1ULL)
     if published ~= 1ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local current = native.pointer(access.active(ints))
-    local currentValues = native.pointer(access.values(ints, current))
+    local current = intrinsics.pointer(frameaccess.active(ints))
+    local currentValues = intrinsics.pointer(frameaccess.values(ints, current))
     -- Select before retirement: no callee address is dereferenced afterward.
-    local selected = native.load64(currentValues, 24)
-    local oldCode = access.code(ints, current)
+    local selected = intrinsics.load64(currentValues, 24)
+    local oldCode = frameaccess.code(ints, current)
     local returned = frames.returnScalar(ints, current, selected)
     if returned ~= 1ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local stale = native.pointer(oldCode)
-    local parent = native.pointer(access.active(ints))
-    local parentPC = native.pointer(access.pc(ints, parent))
-    local parentValues = native.pointer(access.values(ints, parent))
-    local parentIntegers = native.pointer(access.integers(ints, parent))
-    local parentFloats = native.pointer(access.floats(ints, parent))
-    access.refresh(ints, parent, ctx)
+    local stale = intrinsics.pointer(oldCode)
+    local parent = intrinsics.pointer(frameaccess.active(ints))
+    local parentPC = intrinsics.pointer(frameaccess.pc(ints, parent))
+    local parentValues = intrinsics.pointer(frameaccess.values(ints, parent))
+    local parentIntegers = intrinsics.pointer(frameaccess.integers(ints, parent))
+    local parentFloats = intrinsics.pointer(frameaccess.floats(ints, parent))
+    frameaccess.refresh(ints, parent, ctx)
 
-    return native.dispatch(parentPC, parentValues, parentIntegers, parentFloats, ctx, parent)
+    return intrinsics.dispatch(parentPC, parentValues, parentIntegers, parentFloats, ctx, parent)
 end
 
 export function RejectReturnStalePC(
@@ -544,36 +570,36 @@ export function RejectReturnStalePC(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local extent = native.word(native.load32(pc, 4))
-    local offset = native.load64(pc, 8)
-    local helper = native.offset(ctx, native.index(offset))
+    local extent = intrinsics.word(intrinsics.load32(pc, 4))
+    local offset = intrinsics.load64(pc, 8)
+    local helper = intrinsics.offset(ctx, intrinsics.index(offset))
     local child = setup(ints, pc, floats, helper, extent)
     if child == 0ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local caller = native.pointer(access.active(ints))
-    local published = frames.publish(ints, caller, native.pointer(child), 1ULL)
+    local caller = intrinsics.pointer(frameaccess.active(ints))
+    local published = frames.publish(ints, caller, intrinsics.pointer(child), 1ULL)
     if published ~= 1ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local current = native.pointer(access.active(ints))
-    local currentValues = native.pointer(access.values(ints, current))
+    local current = intrinsics.pointer(frameaccess.active(ints))
+    local currentValues = intrinsics.pointer(frameaccess.values(ints, current))
     -- Select before retirement: no callee address is dereferenced afterward.
-    local selected = native.load64(currentValues, 24)
-    local oldPC = access.pc(ints, current)
+    local selected = intrinsics.load64(currentValues, 24)
+    local oldPC = frameaccess.pc(ints, current)
     local returned = frames.returnScalar(ints, current, selected)
     if returned ~= 1ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local stale = native.pointer(oldPC)
-    local parent = native.pointer(access.active(ints))
-    local parentPC = native.pointer(access.pc(ints, parent))
-    local parentValues = native.pointer(access.values(ints, parent))
-    local parentIntegers = native.pointer(access.integers(ints, parent))
-    local parentFloats = native.pointer(access.floats(ints, parent))
-    access.refresh(ints, parent, ctx)
+    local stale = intrinsics.pointer(oldPC)
+    local parent = intrinsics.pointer(frameaccess.active(ints))
+    local parentPC = intrinsics.pointer(frameaccess.pc(ints, parent))
+    local parentValues = intrinsics.pointer(frameaccess.values(ints, parent))
+    local parentIntegers = intrinsics.pointer(frameaccess.integers(ints, parent))
+    local parentFloats = intrinsics.pointer(frameaccess.floats(ints, parent))
+    frameaccess.refresh(ints, parent, ctx)
 
-    return native.dispatch(parentPC, parentValues, parentIntegers, parentFloats, ctx, parent)
+    return intrinsics.dispatch(parentPC, parentValues, parentIntegers, parentFloats, ctx, parent)
 end
 
 export function RejectReturnLoaded(
@@ -584,36 +610,36 @@ export function RejectReturnLoaded(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local extent = native.word(native.load32(pc, 4))
-    local offset = native.load64(pc, 8)
-    local helper = native.offset(ctx, native.index(offset))
+    local extent = intrinsics.word(intrinsics.load32(pc, 4))
+    local offset = intrinsics.load64(pc, 8)
+    local helper = intrinsics.offset(ctx, intrinsics.index(offset))
     local child = setup(ints, pc, floats, helper, extent)
     if child == 0ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local caller = native.pointer(access.active(ints))
-    local published = frames.publish(ints, caller, native.pointer(child), 1ULL)
+    local caller = intrinsics.pointer(frameaccess.active(ints))
+    local published = frames.publish(ints, caller, intrinsics.pointer(child), 1ULL)
     if published ~= 1ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local current = native.pointer(access.active(ints))
-    local currentValues = native.pointer(access.values(ints, current))
+    local current = intrinsics.pointer(frameaccess.active(ints))
+    local currentValues = intrinsics.pointer(frameaccess.values(ints, current))
     -- Select before retirement: no callee address is dereferenced afterward.
-    local selected = native.load64(currentValues, 24)
-    local loaded = native.load64(current, 0)
+    local selected = intrinsics.load64(currentValues, 24)
+    local loaded = intrinsics.load64(current, 0)
     local returned = frames.returnScalar(ints, current, selected)
     if returned ~= 1ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local stale = native.pointer(loaded)
-    local parent = native.pointer(access.active(ints))
-    local parentPC = native.pointer(access.pc(ints, parent))
-    local parentValues = native.pointer(access.values(ints, parent))
-    local parentIntegers = native.pointer(access.integers(ints, parent))
-    local parentFloats = native.pointer(access.floats(ints, parent))
-    access.refresh(ints, parent, ctx)
+    local stale = intrinsics.pointer(loaded)
+    local parent = intrinsics.pointer(frameaccess.active(ints))
+    local parentPC = intrinsics.pointer(frameaccess.pc(ints, parent))
+    local parentValues = intrinsics.pointer(frameaccess.values(ints, parent))
+    local parentIntegers = intrinsics.pointer(frameaccess.integers(ints, parent))
+    local parentFloats = intrinsics.pointer(frameaccess.floats(ints, parent))
+    frameaccess.refresh(ints, parent, ctx)
 
-    return native.dispatch(parentPC, parentValues, parentIntegers, parentFloats, ctx, parent)
+    return intrinsics.dispatch(parentPC, parentValues, parentIntegers, parentFloats, ctx, parent)
 end
 
 export function RejectReturnSelectedLate(
@@ -624,35 +650,35 @@ export function RejectReturnSelectedLate(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local extent = native.word(native.load32(pc, 4))
-    local offset = native.load64(pc, 8)
-    local helper = native.offset(ctx, native.index(offset))
+    local extent = intrinsics.word(intrinsics.load32(pc, 4))
+    local offset = intrinsics.load64(pc, 8)
+    local helper = intrinsics.offset(ctx, intrinsics.index(offset))
     local child = setup(ints, pc, floats, helper, extent)
     if child == 0ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local caller = native.pointer(access.active(ints))
-    local published = frames.publish(ints, caller, native.pointer(child), 1ULL)
+    local caller = intrinsics.pointer(frameaccess.active(ints))
+    local published = frames.publish(ints, caller, intrinsics.pointer(child), 1ULL)
     if published ~= 1ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local current = native.pointer(access.active(ints))
-    local currentValues = native.pointer(access.values(ints, current))
+    local current = intrinsics.pointer(frameaccess.active(ints))
+    local currentValues = intrinsics.pointer(frameaccess.values(ints, current))
     -- Select before retirement: no callee address is dereferenced afterward.
-    local selected = native.load64(currentValues, 24)
+    local selected = intrinsics.load64(currentValues, 24)
     local returned = frames.returnScalar(ints, current, selected)
     if returned ~= 1ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local stale = native.load64(currentValues, 24)
-    local parent = native.pointer(access.active(ints))
-    local parentPC = native.pointer(access.pc(ints, parent))
-    local parentValues = native.pointer(access.values(ints, parent))
-    local parentIntegers = native.pointer(access.integers(ints, parent))
-    local parentFloats = native.pointer(access.floats(ints, parent))
-    access.refresh(ints, parent, ctx)
+    local stale = intrinsics.load64(currentValues, 24)
+    local parent = intrinsics.pointer(frameaccess.active(ints))
+    local parentPC = intrinsics.pointer(frameaccess.pc(ints, parent))
+    local parentValues = intrinsics.pointer(frameaccess.values(ints, parent))
+    local parentIntegers = intrinsics.pointer(frameaccess.integers(ints, parent))
+    local parentFloats = intrinsics.pointer(frameaccess.floats(ints, parent))
+    frameaccess.refresh(ints, parent, ctx)
 
-    return native.dispatch(parentPC, parentValues, parentIntegers, parentFloats, ctx, parent)
+    return intrinsics.dispatch(parentPC, parentValues, parentIntegers, parentFloats, ctx, parent)
 end
 
 export function RejectReturnChildOffset(
@@ -663,36 +689,36 @@ export function RejectReturnChildOffset(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local extent = native.word(native.load32(pc, 4))
-    local offset = native.load64(pc, 8)
-    local helper = native.offset(ctx, native.index(offset))
+    local extent = intrinsics.word(intrinsics.load32(pc, 4))
+    local offset = intrinsics.load64(pc, 8)
+    local helper = intrinsics.offset(ctx, intrinsics.index(offset))
     local child = setup(ints, pc, floats, helper, extent)
     if child == 0ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local caller = native.pointer(access.active(ints))
-    local published = frames.publish(ints, caller, native.pointer(child), 1ULL)
+    local caller = intrinsics.pointer(frameaccess.active(ints))
+    local published = frames.publish(ints, caller, intrinsics.pointer(child), 1ULL)
     if published ~= 1ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local current = native.pointer(access.active(ints))
-    local currentValues = native.pointer(access.values(ints, current))
+    local current = intrinsics.pointer(frameaccess.active(ints))
+    local currentValues = intrinsics.pointer(frameaccess.values(ints, current))
     -- Select before retirement: no callee address is dereferenced afterward.
-    local selected = native.load64(currentValues, 24)
-    local offsetChild = native.offset(current, 8)
+    local selected = intrinsics.load64(currentValues, 24)
+    local offsetChild = intrinsics.offset(current, 8)
     local returned = frames.returnScalar(ints, current, selected)
     if returned ~= 1ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local stale = native.load64(offsetChild, 0)
-    local parent = native.pointer(access.active(ints))
-    local parentPC = native.pointer(access.pc(ints, parent))
-    local parentValues = native.pointer(access.values(ints, parent))
-    local parentIntegers = native.pointer(access.integers(ints, parent))
-    local parentFloats = native.pointer(access.floats(ints, parent))
-    access.refresh(ints, parent, ctx)
+    local stale = intrinsics.load64(offsetChild, 0)
+    local parent = intrinsics.pointer(frameaccess.active(ints))
+    local parentPC = intrinsics.pointer(frameaccess.pc(ints, parent))
+    local parentValues = intrinsics.pointer(frameaccess.values(ints, parent))
+    local parentIntegers = intrinsics.pointer(frameaccess.integers(ints, parent))
+    local parentFloats = intrinsics.pointer(frameaccess.floats(ints, parent))
+    frameaccess.refresh(ints, parent, ctx)
 
-    return native.dispatch(parentPC, parentValues, parentIntegers, parentFloats, ctx, parent)
+    return intrinsics.dispatch(parentPC, parentValues, parentIntegers, parentFloats, ctx, parent)
 end
 
 export function RejectReturnOldCaller(
@@ -703,35 +729,35 @@ export function RejectReturnOldCaller(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local extent = native.word(native.load32(pc, 4))
-    local offset = native.load64(pc, 8)
-    local helper = native.offset(ctx, native.index(offset))
+    local extent = intrinsics.word(intrinsics.load32(pc, 4))
+    local offset = intrinsics.load64(pc, 8)
+    local helper = intrinsics.offset(ctx, intrinsics.index(offset))
     local child = setup(ints, pc, floats, helper, extent)
     if child == 0ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local caller = native.pointer(access.active(ints))
-    local published = frames.publish(ints, caller, native.pointer(child), 1ULL)
+    local caller = intrinsics.pointer(frameaccess.active(ints))
+    local published = frames.publish(ints, caller, intrinsics.pointer(child), 1ULL)
     if published ~= 1ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local current = native.pointer(access.active(ints))
-    local currentValues = native.pointer(access.values(ints, current))
+    local current = intrinsics.pointer(frameaccess.active(ints))
+    local currentValues = intrinsics.pointer(frameaccess.values(ints, current))
     -- Select before retirement: no callee address is dereferenced afterward.
-    local selected = native.load64(currentValues, 24)
+    local selected = intrinsics.load64(currentValues, 24)
     local returned = frames.returnScalar(ints, current, selected)
     if returned ~= 1ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local stale = native.address(caller)
-    local parent = native.pointer(access.active(ints))
-    local parentPC = native.pointer(access.pc(ints, parent))
-    local parentValues = native.pointer(access.values(ints, parent))
-    local parentIntegers = native.pointer(access.integers(ints, parent))
-    local parentFloats = native.pointer(access.floats(ints, parent))
-    access.refresh(ints, parent, ctx)
+    local stale = intrinsics.address(caller)
+    local parent = intrinsics.pointer(frameaccess.active(ints))
+    local parentPC = intrinsics.pointer(frameaccess.pc(ints, parent))
+    local parentValues = intrinsics.pointer(frameaccess.values(ints, parent))
+    local parentIntegers = intrinsics.pointer(frameaccess.integers(ints, parent))
+    local parentFloats = intrinsics.pointer(frameaccess.floats(ints, parent))
+    frameaccess.refresh(ints, parent, ctx)
 
-    return native.dispatch(parentPC, parentValues, parentIntegers, parentFloats, ctx, parent)
+    return intrinsics.dispatch(parentPC, parentValues, parentIntegers, parentFloats, ctx, parent)
 end
 
 export function RejectReturnJoin(
@@ -742,35 +768,35 @@ export function RejectReturnJoin(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local extent = native.word(native.load32(pc, 4))
-    local offset = native.load64(pc, 8)
-    local helper = native.offset(ctx, native.index(offset))
+    local extent = intrinsics.word(intrinsics.load32(pc, 4))
+    local offset = intrinsics.load64(pc, 8)
+    local helper = intrinsics.offset(ctx, intrinsics.index(offset))
     local child = setup(ints, pc, floats, helper, extent)
     if child == 0ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local caller = native.pointer(access.active(ints))
-    local published = frames.publish(ints, caller, native.pointer(child), 1ULL)
+    local caller = intrinsics.pointer(frameaccess.active(ints))
+    local published = frames.publish(ints, caller, intrinsics.pointer(child), 1ULL)
     if published ~= 1ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local current = native.pointer(access.active(ints))
-    local currentValues = native.pointer(access.values(ints, current))
+    local current = intrinsics.pointer(frameaccess.active(ints))
+    local currentValues = intrinsics.pointer(frameaccess.values(ints, current))
     -- Select before retirement: no callee address is dereferenced afterward.
-    local selected = native.load64(currentValues, 24)
+    local selected = intrinsics.load64(currentValues, 24)
     local returned = frames.returnScalar(ints, current, selected)
     local success: uint64 = 0ULL
     if returned == 1ULL then
         success = 1ULL
     end
-    local parent = native.pointer(access.active(ints))
-    local parentPC = native.pointer(access.pc(ints, parent))
-    local parentValues = native.pointer(access.values(ints, parent))
-    local parentIntegers = native.pointer(access.integers(ints, parent))
-    local parentFloats = native.pointer(access.floats(ints, parent))
-    access.refresh(ints, parent, ctx)
+    local parent = intrinsics.pointer(frameaccess.active(ints))
+    local parentPC = intrinsics.pointer(frameaccess.pc(ints, parent))
+    local parentValues = intrinsics.pointer(frameaccess.values(ints, parent))
+    local parentIntegers = intrinsics.pointer(frameaccess.integers(ints, parent))
+    local parentFloats = intrinsics.pointer(frameaccess.floats(ints, parent))
+    frameaccess.refresh(ints, parent, ctx)
 
-    return native.dispatch(parentPC, parentValues, parentIntegers, parentFloats, ctx, parent)
+    return intrinsics.dispatch(parentPC, parentValues, parentIntegers, parentFloats, ctx, parent)
 end
 
 export function RejectReturnWrongContext(
@@ -781,34 +807,34 @@ export function RejectReturnWrongContext(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local extent = native.word(native.load32(pc, 4))
-    local offset = native.load64(pc, 8)
-    local helper = native.offset(ctx, native.index(offset))
+    local extent = intrinsics.word(intrinsics.load32(pc, 4))
+    local offset = intrinsics.load64(pc, 8)
+    local helper = intrinsics.offset(ctx, intrinsics.index(offset))
     local child = setup(ints, pc, floats, helper, extent)
     if child == 0ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local caller = native.pointer(access.active(ints))
-    local published = frames.publish(ints, caller, native.pointer(child), 1ULL)
+    local caller = intrinsics.pointer(frameaccess.active(ints))
+    local published = frames.publish(ints, caller, intrinsics.pointer(child), 1ULL)
     if published ~= 1ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local current = native.pointer(access.active(ints))
-    local currentValues = native.pointer(access.values(ints, current))
+    local current = intrinsics.pointer(frameaccess.active(ints))
+    local currentValues = intrinsics.pointer(frameaccess.values(ints, current))
     -- Select before retirement: no callee address is dereferenced afterward.
-    local selected = native.load64(currentValues, 24)
+    local selected = intrinsics.load64(currentValues, 24)
     local returned = frames.returnScalar(ints, current, selected)
     if returned ~= 1ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local parent = native.pointer(access.active(ints))
-    local parentPC = native.pointer(access.pc(ints, parent))
-    local parentValues = native.pointer(access.values(ints, parent))
-    local parentIntegers = native.pointer(access.integers(ints, parent))
-    local parentFloats = native.pointer(access.floats(ints, parent))
-    access.refresh(ints, parent, pc)
+    local parent = intrinsics.pointer(frameaccess.active(ints))
+    local parentPC = intrinsics.pointer(frameaccess.pc(ints, parent))
+    local parentValues = intrinsics.pointer(frameaccess.values(ints, parent))
+    local parentIntegers = intrinsics.pointer(frameaccess.integers(ints, parent))
+    local parentFloats = intrinsics.pointer(frameaccess.floats(ints, parent))
+    frameaccess.refresh(ints, parent, pc)
 
-    return native.dispatch(parentPC, parentValues, parentIntegers, parentFloats, ctx, parent)
+    return intrinsics.dispatch(parentPC, parentValues, parentIntegers, parentFloats, ctx, parent)
 end
 
 export function RejectReturnOldRefresh(
@@ -819,34 +845,34 @@ export function RejectReturnOldRefresh(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local extent = native.word(native.load32(pc, 4))
-    local offset = native.load64(pc, 8)
-    local helper = native.offset(ctx, native.index(offset))
+    local extent = intrinsics.word(intrinsics.load32(pc, 4))
+    local offset = intrinsics.load64(pc, 8)
+    local helper = intrinsics.offset(ctx, intrinsics.index(offset))
     local child = setup(ints, pc, floats, helper, extent)
     if child == 0ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local caller = native.pointer(access.active(ints))
-    local published = frames.publish(ints, caller, native.pointer(child), 1ULL)
+    local caller = intrinsics.pointer(frameaccess.active(ints))
+    local published = frames.publish(ints, caller, intrinsics.pointer(child), 1ULL)
     if published ~= 1ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local current = native.pointer(access.active(ints))
-    local currentValues = native.pointer(access.values(ints, current))
+    local current = intrinsics.pointer(frameaccess.active(ints))
+    local currentValues = intrinsics.pointer(frameaccess.values(ints, current))
     -- Select before retirement: no callee address is dereferenced afterward.
-    local selected = native.load64(currentValues, 24)
-    access.refresh(ints, current, ctx)
+    local selected = intrinsics.load64(currentValues, 24)
+    frameaccess.refresh(ints, current, ctx)
     local returned = frames.returnScalar(ints, current, selected)
     if returned ~= 1ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local parent = native.pointer(access.active(ints))
-    local parentPC = native.pointer(access.pc(ints, parent))
-    local parentValues = native.pointer(access.values(ints, parent))
-    local parentIntegers = native.pointer(access.integers(ints, parent))
-    local parentFloats = native.pointer(access.floats(ints, parent))
+    local parent = intrinsics.pointer(frameaccess.active(ints))
+    local parentPC = intrinsics.pointer(frameaccess.pc(ints, parent))
+    local parentValues = intrinsics.pointer(frameaccess.values(ints, parent))
+    local parentIntegers = intrinsics.pointer(frameaccess.integers(ints, parent))
+    local parentFloats = intrinsics.pointer(frameaccess.floats(ints, parent))
 
-    return native.dispatch(parentPC, parentValues, parentIntegers, parentFloats, ctx, parent)
+    return intrinsics.dispatch(parentPC, parentValues, parentIntegers, parentFloats, ctx, parent)
 end
 
 export function RejectReturnUnknownCall(
@@ -857,33 +883,33 @@ export function RejectReturnUnknownCall(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local extent = native.word(native.load32(pc, 4))
-    local offset = native.load64(pc, 8)
-    local helper = native.offset(ctx, native.index(offset))
+    local extent = intrinsics.word(intrinsics.load32(pc, 4))
+    local offset = intrinsics.load64(pc, 8)
+    local helper = intrinsics.offset(ctx, intrinsics.index(offset))
     local child = setup(ints, pc, floats, helper, extent)
     if child == 0ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local caller = native.pointer(access.active(ints))
-    local published = frames.publish(ints, caller, native.pointer(child), 1ULL)
+    local caller = intrinsics.pointer(frameaccess.active(ints))
+    local published = frames.publish(ints, caller, intrinsics.pointer(child), 1ULL)
     if published ~= 1ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
-    local current = native.pointer(access.active(ints))
-    local currentValues = native.pointer(access.values(ints, current))
+    local current = intrinsics.pointer(frameaccess.active(ints))
+    local currentValues = intrinsics.pointer(frameaccess.values(ints, current))
     -- Select before retirement: no callee address is dereferenced afterward.
-    local selected = native.load64(currentValues, 24)
+    local selected = intrinsics.load64(currentValues, 24)
     local returned = frames.returnScalar(ints, current, selected)
     if returned ~= 1ULL then
-        return native.fail()
+        return intrinsics.fail()
     end
     touch(ints)
-    local parent = native.pointer(access.active(ints))
-    local parentPC = native.pointer(access.pc(ints, parent))
-    local parentValues = native.pointer(access.values(ints, parent))
-    local parentIntegers = native.pointer(access.integers(ints, parent))
-    local parentFloats = native.pointer(access.floats(ints, parent))
-    access.refresh(ints, parent, ctx)
+    local parent = intrinsics.pointer(frameaccess.active(ints))
+    local parentPC = intrinsics.pointer(frameaccess.pc(ints, parent))
+    local parentValues = intrinsics.pointer(frameaccess.values(ints, parent))
+    local parentIntegers = intrinsics.pointer(frameaccess.integers(ints, parent))
+    local parentFloats = intrinsics.pointer(frameaccess.floats(ints, parent))
+    frameaccess.refresh(ints, parent, ctx)
 
-    return native.dispatch(parentPC, parentValues, parentIntegers, parentFloats, ctx, parent)
+    return intrinsics.dispatch(parentPC, parentValues, parentIntegers, parentFloats, ctx, parent)
 end

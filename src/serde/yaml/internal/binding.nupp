@@ -8,28 +8,25 @@ float, a big integer, a decimal or a number token is wanted; a mapping is read
 where a map or a one-member union is; a key is read as a string where the
 binding's keys are strings; and a timestamp is read from its RFC 3339 string.
 ]]
-
-const assert2 = require("assert")
-
-local core = require("nupp.serde.internal.value")
-local aggregates = require("nupp.serde.internal.aggregate")
-local readplans = require("nupp.serde.internal.readplan")
-local {type Plan} = require("nupp.serde.internal.readplan")
-local publication = require("nupp.serde.internal.publication")
-local memos = require("nupp.serde.internal.memo")
-local documents = require("nupp.serde.internal.document")
-local readers = require("nupp.serde.internal.documentreader")
-local numbers = require("nupp.serde.internal.numbers")
-local timestamps = require("nupp.serde.internal.timestamps")
-local errors = require("nupp.serde.internal.errors")
-local reader = require("serde.yaml.internal.reader")
+import nupp.serde.internal.publication
+import nupp.serde.internal.numbers
+import nupp.serde.internal.timestamps
+import nupp.serde.internal.errors
+import serde.yaml.internal.reader
+import assert
+import nupp.serde.internal
+import nupp.serde.internal.aggregate
+import nupp.serde.internal.readplan
+import nupp.serde.internal.document
+import nupp.serde.internal.documentreader
+import nupp.serde.internal.readplan.{Plan}
 
 -- Where each document the reader built started.
 local record Source
     @readonly locations: reader.Locations
 end
 
-local function fail(source: Source, value: documents.Document, path: string, message: string): never
+local function fail(source: Source, value: document.Document, path: string, message: string): never
     local at = source.locations[value]
     error(
         errors.Error(
@@ -47,7 +44,7 @@ end
 
 -- A failure inside a child, placed at the child: one that already knows
 -- where it happened keeps its own place.
-local function placed(source: Source, value: documents.Document, path: string, problem: unknown): never
+local function placed(source: Source, value: document.Document, path: string, problem: unknown): never
     local wrapped = errors.wraperror(problem, path, nil)
     if wrapped.line ~= nil then
         error(wrapped, 0)
@@ -68,8 +65,8 @@ local function placed(source: Source, value: documents.Document, path: string, p
     )
 end
 
-local record Unknown is core.UnknownReader, own.Closeable
-    @readonly value: documents.Document
+local record Unknown is internal.value.UnknownReader, own.Closeable
+    @readonly value: document.Document
     used: boolean = false
     expired: boolean = false
     function close(takes self): nil
@@ -77,7 +74,7 @@ local record Unknown is core.UnknownReader, own.Closeable
     end
 
     function live(self): nil
-        assert2(not self.expired and not self.used, "unknown document reader is no longer usable")
+        assert(not self.expired and not self.used, "unknown document reader is no longer usable")
     end
 
     function skipvalue(exclusive self): nil
@@ -85,10 +82,10 @@ local record Unknown is core.UnknownReader, own.Closeable
         self.used = true
     end
 
-    function capturevalue<D>(exclusive self, adapter: core.DocumentAdapter<D>): D
+    function capturevalue<D>(exclusive self, adapter: internal.value.DocumentAdapter<D>): D
         self:live()
         self.used = true
-        local contents = readers.reader(self.value)
+        local contents = documentreader.reader(self.value)
         local result = adapter:readcontents(contents)
         local complete, problem = pcall(contents.finish, contents)
         if not complete then
@@ -116,8 +113,8 @@ local function named(kind: string): string
     return KINDS[kind] or kind
 end
 
-local record Input<M is core.Member> is aggregates.Reader<M>, own.Closeable
-    @readonly value: documents.Document
+local record Input<M is internal.value.Member> is aggregate.Reader<M>, own.Closeable
+    @readonly value: document.Document
     @readonly plan: Plan<M>
     @readonly source: Source
     @readonly path: string
@@ -130,10 +127,10 @@ local record Input<M is core.Member> is aggregates.Reader<M>, own.Closeable
     end
 
     function live(self): nil
-        assert2(not self.expired and not self.used, "YAML value reader is no longer usable")
+        assert(not self.expired and not self.used, "YAML value reader is no longer usable")
     end
 
-    function context(self): core.Context?
+    function context(self): internal.value.Context?
         self:live()
         return self.value:context()
     end
@@ -156,12 +153,12 @@ local record Input<M is core.Member> is aggregates.Reader<M>, own.Closeable
         fail(self.source, self.value, self.path, "expected " .. wanted .. ", found " .. named(kind))
     end
 
-    function consume(exclusive self, kind: core.Kind): nil
+    function consume(exclusive self, kind: internal.value.Kind): nil
         self:take(named(kind), {kind})
     end
 
     function readnull(exclusive self, member: M): nil
-        assert2(self.plan.description.nullable or self.plan.description.kind == "null", "binding does not admit null")
+        assert(self.plan.description.nullable or self.plan.description.kind == "null", "binding does not admit null")
         self:consume("null")
     end
 
@@ -179,10 +176,10 @@ local record Input<M is core.Member> is aggregates.Reader<M>, own.Closeable
         return result as V
     end
 
-    function readinteger(exclusive self, member: M, width: 8 | 16 | 32 | 64, signed: boolean): core.Integer
+    function readinteger(exclusive self, member: M, width: 8 | 16 | 32 | 64, signed: boolean): internal.value.Integer
         self:consume("integer")
         local digits = self.value:integer().decimal
-        return self:checked(function(): core.Integer
+        return self:checked(function(): internal.value.Integer
             return numbers.integer(digits, width, signed)
         end)
     end
@@ -191,7 +188,7 @@ local record Input<M is core.Member> is aggregates.Reader<M>, own.Closeable
         local kind = self:take("a number", {"float", "integer"})
         local value: number = 0.0
         if kind == "integer" then
-            value = assert2(tonumber(self.value:integer().decimal)) + 0.0
+            value = assert(tonumber(self.value:integer().decimal)) + 0.0
         else
             value = self.value:float().value
         end
@@ -206,17 +203,17 @@ local record Input<M is core.Member> is aggregates.Reader<M>, own.Closeable
         return self.value:integer().decimal
     end
 
-    function readdecimal(exclusive self, member: M): core.Decimal
+    function readdecimal(exclusive self, member: M): internal.value.Decimal
         local kind = self:take("a number", {"integer", "float"})
         if kind == "integer" then
-            return core.Decimal(coefficient = self.value:integer().decimal, exponent = 0)
+            return internal.value.Decimal(coefficient = self.value:integer().decimal, exponent = 0)
         end
         local text = ("%.17g"):format(self.value:float().value)
         local mantissa, exponent = text:match("^([^eE]*)[eE]?(.*)$")
         local whole, fraction = (mantissa as string):match("^([^.]*)%.?(.*)$")
         local scale = (tonumber(exponent) or 0) as integer
 
-        return core.Decimal(
+        return internal.value.Decimal(
             coefficient = (whole as string) .. (fraction as string),
             exponent = scale - #(fraction as string)
         )
@@ -250,22 +247,22 @@ local record Input<M is core.Member> is aggregates.Reader<M>, own.Closeable
         fail(self.source, self.value, self.path, "binary data is !!binary, which serde.yaml does not read")
     end
 
-    function readtimestamp(exclusive self, member: M): core.Timestamp
+    function readtimestamp(exclusive self, member: M): internal.value.Timestamp
         self:consume("string")
         local text = self.value:string()
-        return self:checked(function(): core.Timestamp
+        return self:checked(function(): internal.value.Timestamp
             return timestamps.parsedatetime(text)
         end)
     end
 
-    function readatom(exclusive self, member: M): core.Atom
+    function readatom(exclusive self, member: M): internal.value.Atom
         fail(self.source, self.value, self.path, "a model atom has no YAML form")
     end
 
-    function readdocument<D>(exclusive self, member: M, adapter: core.DocumentAdapter<D>): D
+    function readdocument<D>(exclusive self, member: M, adapter: internal.value.DocumentAdapter<D>): D
         self:live()
         self.used = true
-        local contents = readers.reader(self.value)
+        local contents = documentreader.reader(self.value)
         local result = adapter:readcontents(contents)
         local complete, problem = pcall(contents.finish, contents)
         if not complete then
@@ -290,20 +287,20 @@ local record Input<M is core.Member> is aggregates.Reader<M>, own.Closeable
     end
 
     function slot(self, index: integer): Plan<M>
-        local child = assert2(self.plan.description.children[index], "binding has no container child")
-        return assert2(self.plan.children[child.member])
+        local child = assert(self.plan.description.children[index], "binding has no container child")
+        return assert(self.plan.children[child.member])
     end
 
-    function child(self, value: documents.Document, selected: Plan<M>, segment: string, key: boolean): Input<M>
+    function child(self, value: document.Document, selected: Plan<M>, segment: string, key: boolean): Input<M>
         return Input<M>(value = value, plan = selected, source = self.source, path = self.path .. segment, key = key)
     end
 
     function object<S>(
         exclusive self,
-        kind: core.Kind,
+        kind: internal.value.Kind,
         exclusive state: S,
-        consume: core.MemberConsumer<M, S>,
-        unknown: core.UnknownConsumer<S>
+        consume: internal.value.MemberConsumer<M, S>,
+        unknown: internal.value.UnknownConsumer<S>
     ): nil
         self:take("a mapping", {"structure"})
         if kind == "union" and self.value:size() ~= 1 then
@@ -314,29 +311,29 @@ local record Input<M is core.Member> is aggregates.Reader<M>, own.Closeable
             local member = self.plan.names[entry.name]
             local segment = reader.segment(entry.name)
             if member ~= nil then
-                local child = self:child(entry.value, assert2(self.plan.children[member]), segment, false)
+                local child = self:child(entry.value, assert(self.plan.children[member]), segment, false)
                 local ok, problem = pcall(consume.apply, consume, state, member, child)
                 if not ok then
                     placed(self.source, entry.value, self.path .. segment, problem)
                 end
-                assert2(child.used, "member callback did not consume its value")
+                assert(child.used, "member callback did not consume its value")
             else
                 local child = Unknown(value = entry.value)
-                local ok, problem = pcall(unknown.apply, unknown, state, documents.Name(name = entry.name), child)
+                local ok, problem = pcall(unknown.apply, unknown, state, document.Name(name = entry.name), child)
                 if not ok then
                     placed(self.source, entry.value, self.path .. segment, problem)
                 end
-                assert2(child.used, "unknown callback did not consume its value")
+                assert(child.used, "unknown callback did not consume its value")
             end
         end
     end
 
     function array<S>(
         exclusive self,
-        kind: core.Kind,
+        kind: internal.value.Kind,
         size: integer?,
         exclusive state: S,
-        consume: core.ElementConsumer<M, S>
+        consume: internal.value.ElementConsumer<M, S>
     ): nil
         self:take("a sequence", {"list"})
         if size ~= nil and self.value:size() ~= size then
@@ -350,21 +347,21 @@ local record Input<M is core.Member> is aggregates.Reader<M>, own.Closeable
             if not ok then
                 placed(self.source, element, self.path .. segment, problem)
             end
-            assert2(child.used, "element callback did not consume its value")
+            assert(child.used, "element callback did not consume its value")
         end
     end
 
-    function readmap<S>(exclusive self, member: M, exclusive state: S, consume: core.EntryConsumer<M, S>): nil
+    function readmap<S>(exclusive self, member: M, exclusive state: S, consume: internal.value.EntryConsumer<M, S>): nil
         local kind = self:take("a mapping", {"map", "structure"})
         for index = 1, self.value:size() do
-            local keyDocument: documents.Document = documents.null()
-            local valueDocument: documents.Document = documents.null()
+            local keyDocument: document.Document = document.null()
+            local valueDocument: document.Document = document.null()
             if kind == "map" then
                 local entry = self.value:entry(index)
                 keyDocument, valueDocument = entry.key, entry.value
             else
                 local field = self.value:field(index)
-                keyDocument, valueDocument = documents.string(field.name), field.value
+                keyDocument, valueDocument = document.string(field.name), field.value
             end
             local segment = keyDocument.kind == "string" and reader.segment(keyDocument:string())
                 or "[" .. tostring(index) .. "]"
@@ -374,25 +371,25 @@ local record Input<M is core.Member> is aggregates.Reader<M>, own.Closeable
             if not ok then
                 placed(self.source, valueDocument, self.path .. segment, problem)
             end
-            assert2(key.used and value.used, "entry callback did not consume key and value")
+            assert(key.used and value.used, "entry callback did not consume key and value")
         end
     end
 end
 
-Input.readstruct = aggregates.Reader.readstruct
-Input.readunion = aggregates.Reader.readunion
-Input.readlist = aggregates.Reader.readlist
-Input.readtuple = aggregates.Reader.readtuple
+Input.readstruct = aggregate.Reader.readstruct
+Input.readunion = aggregate.Reader.readunion
+Input.readlist = aggregate.Reader.readlist
+Input.readtuple = aggregate.Reader.readtuple
 
 local interface Decoder<T>
-    read: function(self, value: documents.Document, locations: reader.Locations): T
+    read: function(self, value: document.Document, locations: reader.Locations): T
 end
 
-local record Reconstruction<T, M is core.Member> is Decoder<T>
-    @readonly adapter: core.Adapter<T, M>
+local record Reconstruction<T, M is internal.value.Member> is Decoder<T>
+    @readonly adapter: internal.value.Adapter<T, M>
     @readonly selected: Plan<M>
-    @readonly discard: core.Discard<T>
-    function read(self, value: documents.Document, locations: reader.Locations): T
+    @readonly discard: internal.value.Discard<T>
+    function read(self, value: document.Document, locations: reader.Locations): T
         local source = Source(locations = locations)
         local input = Input<M>(value = value, plan = self.selected, source = source, path = "$")
         local ok, result = pcall(self.adapter.read, self.adapter, input)
@@ -407,22 +404,22 @@ local record Reconstruction<T, M is core.Member> is Decoder<T>
     end
 end
 
-local record Resolve<T> is core.Consumer<T, nil, nil>
-    @readonly binding: core.Binding<T>
+local record Resolve<T> is internal.value.Consumer<T, nil, nil>
+    @readonly binding: internal.value.Binding<T>
     result: Decoder<T>?
-    function apply<M is core.Member>(self, adapter: core.Adapter<T, M>, borrows state: nil): nil
+    function apply<M is internal.value.Member>(self, adapter: internal.value.Adapter<T, M>, borrows state: nil): nil
         local description = adapter:describe("read")
         self.result = Reconstruction<T, M>(
             adapter = adapter,
-            selected = readplans.plan(description, {}),
+            selected = readplan.plan(description, {}),
             discard = self.binding
         )
     end
 end
 
-local memo = memos.new("YAML reconstruction", 256)
+local memo = internal.memo.new("YAML reconstruction", 256)
 
-local function decoder<T>(binding: core.Binding<T>): Decoder<T>
+local function decoder<T>(binding: internal.value.Binding<T>): Decoder<T>
     local found, cached = memo:find(binding, "read")
     if found then
         return cached as Decoder<T>
@@ -439,6 +436,6 @@ end
 
 --- Constructs a bound value from a document the YAML reader built.
 --- @raises serde.Error with the path, line and column of the node that does not fit
-export function into<T>(binding: core.Binding<T>, value: documents.Document, locations: reader.Locations): T
+export function into<T>(binding: internal.value.Binding<T>, value: document.Document, locations: reader.Locations): T
     return decoder(binding):read(value, locations)
 end

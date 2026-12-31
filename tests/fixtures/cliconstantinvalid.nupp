@@ -1,4 +1,4 @@
-local cli = require("io.cli")
+import io
 
 @derive(cli.arguments)
 local record InvalidConstant

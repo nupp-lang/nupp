@@ -22,9 +22,8 @@ made only on a path that needs one, so until then its slots are values alone. Th
 frames of the scopes a block is in are each unmade, made, or, where two paths meet
 that differ, either.
 ]]
-
-const flat = require("nupp.compiler.vm.graphflat")
-const {type Graph} = require("nupp.compiler.vm.graphflat")
+import nupp.compiler.vm.graphflat
+import nupp.compiler.vm.graphflat.{Graph}
 
 --- A runtime function a handler calls. Its effect is `pure`; `safepoint`, which
 --- may collect and so reads the frame; `read`, which reads state no slot holds;
@@ -283,7 +282,7 @@ export function new(operands: Operands, goTo: function(integer): nil): Builder
     }
 
     return {
-        graph = flat.new(ABI, "uint64"),
+        graph = graphflat.new(ABI, "uint64"),
         scope = scope,
         scopes = {[0] = scope},
         makeFrames = function(): nil
@@ -319,7 +318,7 @@ end
 
 --- A new block, which nothing reaches yet.
 export function newBlock(b: Builder): integer
-    local at = flat.block(b.graph)
+    local at = graphflat.block(b.graph)
     b.definitions[at], b.entries[at], b.constants[at] = {}, {}, {}
     b.incoming[at], b.sources[at], b.carriers[at] = {}, {}, {}
     b.closed[at], b.reloads[at], b.flushed[at] = false, false, {}
@@ -370,9 +369,9 @@ export function terminate(b: Builder, name: string, values: {any}, targets: {int
         b.current = 0
         return
     end
-    flat.terminate(b.graph, from, name, values, targets, b.position)
+    graphflat.terminate(b.graph, from, name, values, targets, b.position)
     for index, target in ipairs(targets) do
-        reached(b, target, from, flat.edgeOf(b.graph, from, index))
+        reached(b, target, from, graphflat.edgeOf(b.graph, from, index))
     end
     b.current = 0
 end
@@ -390,7 +389,7 @@ local function emptySlot(b: Builder, at: integer, variable: integer): integer
     local kind = SLOT_KINDS[variable % CLASSES] as string
     local position = g.terminatorPositions[at] or b.position
     local bits = g.results[
-        flat.append(
+        graphflat.append(
             g,
             at,
             "NativeConstant",
@@ -402,7 +401,7 @@ local function emptySlot(b: Builder, at: integer, variable: integer): integer
     local made = bits
     if kind ~= "int64" then
         local name = kind == "value" and "ValueOf" or "NativeFloatFromBits"
-        made = g.results[flat.append(g, at, name, kind, position, bits)]
+        made = g.results[graphflat.append(g, at, name, kind, position, bits)]
     end
     b.definitions[at][variable] = made
 
@@ -414,7 +413,7 @@ end
 local function pass(b: Builder, at: integer, index: integer): nil
     local variable = b.carriers[at][index]
     for place, edge in ipairs(b.incoming[at]) do
-        flat.setCarried(b.graph, edge, index, exitValue(b, b.sources[at][place], variable))
+        graphflat.setCarried(b.graph, edge, index, exitValue(b, b.sources[at][place], variable))
     end
 end
 
@@ -429,15 +428,17 @@ end
 local function nothing(b: Builder, at: integer, kind: string): integer
     local g = b.graph
     if kind == "boolean" then
-        return g.results[flat.append(g, at, "NativeBoolean", kind, b.position, false)]
+        return g.results[graphflat.append(g, at, "NativeBoolean", kind, b.position, false)]
     end
-    local word = g.results[flat.append(g, at, "NativeConstant", kind == "int64" and kind or "uint64", b.position, 0)]
+    local word = g.results[
+        graphflat.append(g, at, "NativeConstant", kind == "int64" and kind or "uint64", b.position, 0)
+    ]
     if kind == "int64" or kind == "uint64" then
         return word
     end
     local name = kind == "value" and "ValueOf" or kind == "float64" and "NativeFloatFromBits" or "NativePointer"
 
-    return g.results[flat.append(g, at, name, kind, b.position, word)]
+    return g.results[graphflat.append(g, at, name, kind, b.position, word)]
 end
 
 -- The value of `variable` on entry to block `at`.
@@ -453,7 +454,7 @@ local function entryValue(b: Builder, at: integer, variable: integer): integer
     end
     if b.reloads[at] and isSlot(variable) then
         local base = entryValue(b, at, baseOf(b, variable))
-        local loaded = flat.prepend(g, at, "SlotLoad", kindOf(b, variable), b.position, base, variable // CLASSES)
+        local loaded = graphflat.prepend(g, at, "SlotLoad", kindOf(b, variable), b.position, base, variable // CLASSES)
         entries[variable] = g.results[loaded]
 
         return g.results[loaded]
@@ -461,14 +462,14 @@ local function entryValue(b: Builder, at: integer, variable: integer): integer
     if b.closed[at] and #b.incoming[at] == 0 then
         error(("graph builder: block %d reads variable %d, which nothing defines"):format(at, variable), 0)
     end
-    local id = flat.parameter(g, at, kindOf(b, variable))
+    local id = graphflat.parameter(g, at, kindOf(b, variable))
     b.places[id] = #b.carriers[at] + 1
     entries[variable] = id
     local carriers = b.carriers[at]
     carriers[#carriers + 1] = variable
     if b.closed[at] then
         for _, edge in ipairs(b.incoming[at]) do
-            flat.carry(g, edge, 0)
+            graphflat.carry(g, edge, 0)
         end
         pass(b, at, #carriers)
     end
@@ -500,7 +501,7 @@ export function seal(b: Builder, at: integer): nil
     local count = #b.carriers[at]
     for _, edge in ipairs(b.incoming[at]) do
         for _ = 1, count do
-            flat.carry(b.graph, edge, 0)
+            graphflat.carry(b.graph, edge, 0)
         end
     end
     for index = 1, count do
@@ -571,7 +572,7 @@ export function begin(b: Builder, at: integer): nil
     for index = 1, #ABI do
         local id = index
         if at ~= 1 then
-            id = flat.parameter(b.graph, at, ABI[index])
+            id = graphflat.parameter(b.graph, at, ABI[index])
             b.carriers[at][index] = other(index)
         end
         b.definitions[at][other(index)] = id
@@ -673,7 +674,7 @@ end
 
 -- Appends operation `name`, giving a value of `kind`.
 local function compute(b: Builder, name: string, kind: string, first: any?, second: any?, third: any?): integer
-    return b.graph.results[flat.append(b.graph, b.current, name, kind, b.position, first, second, third)]
+    return b.graph.results[graphflat.append(b.graph, b.current, name, kind, b.position, first, second, third)]
 end
 
 --- A constant of `kind`: `known` itself, or for a float its bits. A `voidptr`
@@ -728,7 +729,7 @@ export function convert(b: Builder, name: string, kind: string, id: integer): in
     end
     local definition = g.definitions[from]
     if definition ~= 0 and g.operations[definition] == INVERSES[name] then
-        local source = flat.argument(g, definition, 1) as integer
+        local source = graphflat.argument(g, definition, 1) as integer
         if g.kinds[source] == kind then
             return source
         end
@@ -765,7 +766,7 @@ local function knownValue(b: Builder, id: integer, back: integer): any
     if definition ~= 0 then
         local name = g.operations[definition]
         if name == "NativeConstant" or name == "NativeBoolean" then
-            return flat.argument(g, definition, 1)
+            return graphflat.argument(g, definition, 1)
         end
 
         return nil
@@ -776,7 +777,7 @@ local function knownValue(b: Builder, id: integer, back: integer): any
     end
     local held: any = nil
     for _, edge in ipairs(b.incoming[home]) do
-        local carried = g.carriedCounts[edge] >= place and flat.carriedOf(g, edge, place as integer) or 0
+        local carried = g.carriedCounts[edge] >= place and graphflat.carriedOf(g, edge, place as integer) or 0
         local known: any = nil
         if carried ~= 0 then
             known = knownValue(b, carried, back - 1)
@@ -798,7 +799,7 @@ local function isPlain(b: Builder, id: integer, back: integer): boolean
     local g = b.graph
     local definition = g.definitions[id]
     if definition ~= 0 and g.operations[definition] == "NativeConstant" then
-        local known = flat.argument(g, definition, 1) as integer
+        local known = graphflat.argument(g, definition, 1) as integer
 
         return known < FIRST_ANSWER or known > LAST_ANSWER
     end
@@ -807,7 +808,7 @@ local function isPlain(b: Builder, id: integer, back: integer): boolean
         return false
     end
     for _, edge in ipairs(b.incoming[home]) do
-        local carried = g.carriedCounts[edge] >= place and flat.carriedOf(g, edge, place as integer) or 0
+        local carried = g.carriedCounts[edge] >= place and graphflat.carriedOf(g, edge, place as integer) or 0
         if carried == 0 or not isPlain(b, carried, back - 1) then
             return false
         end
@@ -950,7 +951,17 @@ end
 
 --- Stores `id` in the `width` bytes at `distance` from `base`.
 export function store(b: Builder, width: integer, base: integer, distance: integer, id: integer): nil
-    flat.append(b.graph, b.current, "NativeStore", nil, b.position, use(b, base), use(b, distance), use(b, id), width)
+    graphflat.append(
+        b.graph,
+        b.current,
+        "NativeStore",
+        nil,
+        b.position,
+        use(b, base),
+        use(b, distance),
+        use(b, id),
+        width
+    )
 end
 
 ---------------------------------------------------------------------------
@@ -1089,7 +1100,7 @@ export function invoke(b: Builder, callee: Runtime, values: {integer}): integer
         list[index + 1] = use(b, id)
     end
     local g = b.graph
-    local id = flat.appendList(
+    local id = graphflat.appendList(
         g,
         b.current,
         "RuntimeCall",
@@ -1247,9 +1258,18 @@ local function writeBack(b: Builder, point: Flush, slot: integer, id: integer): 
     local g = b.graph
     local base = exitValue(b, point.block, baseOf(b, slot))
     if point.before == 0 then
-        flat.append(g, point.block, "SlotStore", nil, g.terminatorPositions[point.block], base, id, slot // CLASSES)
+        graphflat.append(
+            g,
+            point.block,
+            "SlotStore",
+            nil,
+            g.terminatorPositions[point.block],
+            base,
+            id,
+            slot // CLASSES
+        )
     else
-        flat.insert(g, point.before, "SlotStore", nil, g.positions[point.before], base, id, slot // CLASSES)
+        graphflat.insert(g, point.before, "SlotStore", nil, g.positions[point.before], base, id, slot // CLASSES)
     end
 end
 
@@ -1290,7 +1310,7 @@ export function finish(b: Builder): Graph
     -- Every block ends, and one nothing reaches holds nothing.
     for at = 1, #b.graph.heads do
         if unreached(b, at) then
-            flat.empty(b.graph, at)
+            graphflat.empty(b.graph, at)
         end
     end
 

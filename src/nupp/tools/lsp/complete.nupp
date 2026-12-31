@@ -4,12 +4,13 @@ What may be written at a position, and which parameter a call is on.
 Completion reads the tokens around the cursor rather than the tree, because a
 half-written member access does not parse into one.
 ]]
-
-local T = require("nupp.compiler.types")
-local syntaxtree = require("nupp.compiler.syntax.syntaxtree")
-local tree = require("nupp.tools.lsp.tree")
-local wire = require("nupp.tools.lsp.wire")
-local semantic = require("nupp.tools.lsp.semantic")
+import nupp.compiler.syntax.syntaxtree
+import nupp.tools.lsp.tree
+import nupp.tools.lsp.wire
+import nupp.tools.lsp.semantic
+import nupp.compiler.types.generics
+import nupp.compiler.types.associated
+import nupp.compiler.types
 
 local Call = syntaxtree.Call
 local MethodCall = syntaxtree.MethodCall
@@ -48,7 +49,7 @@ export type Context = {
 
 --- A thing a receiver offers after its dot, and which completion kind paints it.
 export type Member = {
-    type: T.Type,
+    type: types.Type,
     kind: string,
     definition: any
 }
@@ -76,7 +77,7 @@ export type Session = {inc: any}
 --- the pair it lends back is named here rather than taken from there.
 export type Navigation = {
     documentationFor: function(def: any): string?,
-    resolveReceiver: function(checked: any, path: {string}): (T.Type?, string?)
+    resolveReceiver: function(checked: any, path: {string}): (types.Type?, string?)
 }
 
 --- What installing completion gives the session back.
@@ -84,7 +85,7 @@ export type Api = {
     --- Everything a required module offers after its dot, handed to `add`.
     moduleCompletions: function(
         moduleName: string,
-        add: function(label: string?, kind: string?, t: T.Type?, def: any, priority: integer?): nil
+        add: function(label: string?, kind: string?, t: types.Type?, def: any, priority: integer?): nil
     ): nil,
 
     --- The protocol's completion items for a position in a document.
@@ -153,24 +154,22 @@ end
 --- The named members of a type, as {name -> {type, kind}}. Only what can be written
 --- after a dot: a metamethod contract is a protocol the value fulfils, not a field
 --- anybody spells.
-export function membersOf(t: T.Type?, fromModule: string?): {[string]: Member}
+export function membersOf(t: types.Type?, fromModule: string?): {[string]: Member}
     local members = {}
     if type(t) ~= "table" then
         return members
     end
-    if (t as T.Nominal).tag == "projection" then
+    if (t as types.Nominal).tag == "projection" then
         -- The same route the checker takes: a projection that answers concretely
         -- carries that type's members, and one that stays opaque carries its bound's
         -- -- read as the projection, so a member returning `self` shows `T.Item` and
         -- not the contract a reader never wrote.
-        local generics = require("nupp.compiler.types.generics")
-        local associated = require("nupp.compiler.types.associated")
-        local subject = t as T.Type
+        local subject = t as types.Type
         local reduced = generics.normalize(subject).type
         if reduced ~= subject then
             return membersOf(reduced, fromModule)
         end
-        local projection = t as T.Projection
+        local projection = t as types.Projection
         local found = associated.lookup(projection.of, projection.name)
         local effective = found.bound
         if not effective then
@@ -182,12 +181,12 @@ export function membersOf(t: T.Type?, fromModule: string?): {[string]: Member}
 
         return members
     end
-    if (t as T.Nominal).tag == "intersection" then
-        for _, part in ipairs((t as T.Intersection).members) do
+    if (t as types.Nominal).tag == "intersection" then
+        for _, part in ipairs((t as types.Intersection).members) do
             for name, entry in pairs(membersOf(part, fromModule)) do
                 local prior = members[name]
                 if prior then
-                    local combined = T.intersection({prior.type, entry.type})
+                    local combined = types.intersection({prior.type, entry.type})
                     local callable = combined.tag == "func"
                     if combined.tag == "intersection" then
                         callable = true
@@ -212,10 +211,10 @@ export function membersOf(t: T.Type?, fromModule: string?): {[string]: Member}
         end
         return members
     end
-    if (t as T.Nominal).tag == "metatable" or (t as T.Nominal).tag == "typeobject" then
-        local owner = (t as T.Metatable).of
+    if (t as types.Nominal).tag == "metatable" or (t as types.Nominal).tag == "typeobject" then
+        local owner = (t as types.Metatable).of
         if owner.tag == "nominal" then
-            local nominal = owner as T.Nominal
+            local nominal = owner as types.Nominal
             for name, member in pairs(nominal.staticByname or {}) do
                 members[
                     name
@@ -246,8 +245,8 @@ export function membersOf(t: T.Type?, fromModule: string?): {[string]: Member}
     end
     -- A shape and a declaration both carry their members by name; the type test above
     -- is what tells either from a primitive.
-    for name, member in pairs((t as T.Nominal).byname or {}) do
-        local nominal = t as T.Nominal
+    for name, member in pairs((t as types.Nominal).byname or {}) do
+        local nominal = t as types.Nominal
         if not (nominal.privateFields and nominal.privateFields[name] and nominal.moduleName ~= fromModule) then
             members[
                 name
@@ -258,7 +257,7 @@ export function membersOf(t: T.Type?, fromModule: string?): {[string]: Member}
             }
         end
     end
-    for name, nested in pairs((t as T.Nominal).nestedTypes or {}) do
+    for name, nested in pairs((t as types.Nominal).nestedTypes or {}) do
         members[name] = {type = nested, kind = "type"}
     end
 
@@ -478,7 +477,7 @@ export function install(s: Session, nav: Navigation): Api
         local function callableSnippet(label, kind, t): string
             local ft = t
             if type(ft) == "table" then
-                ft = T.unwrapOwnership(ft)
+                ft = types.unwrapOwnership(ft)
             end
             if type(ft) == "table" and ft.tag == "intersection" then
                 for _, candidate in ipairs(ft.members) do
@@ -523,7 +522,7 @@ export function install(s: Session, nav: Navigation): Api
                 sortText = tostring(priority or 5) .. label,
             }
             if t then
-                item.detail = T.tostring(t)
+                item.detail = types.tostring(t)
             end
             if def and def.deprecated then
                 item.tags = wire.array({1})
@@ -673,7 +672,7 @@ export function install(s: Session, nav: Navigation): Api
         for root in pairs(roots) do
             add(root, "module", nil, nil, 2)
         end
-        for name, t in pairs(T.builtins) do
+        for name, t in pairs(types.builtins) do
             add(name, "type", t, nil, 3)
         end
         for _, word in ipairs(completionWords) do

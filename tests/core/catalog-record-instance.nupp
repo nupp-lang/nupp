@@ -1,5 +1,6 @@
-const facade = require("nupp.core.catalogmodulesboxes")
-local type Alias = facade.Box
+import nupp.core.catalogmodulesboxes
+
+local type Alias = catalogmodulesboxes.Box
 
 export record Pick
     answer: integer
@@ -11,4 +12,4 @@ export record Pick
     end
 end
 
-export const Bound = facade.Box
+export const Bound = catalogmodulesboxes.Box

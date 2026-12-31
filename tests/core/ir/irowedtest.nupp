@@ -2,9 +2,10 @@
 What the standard unwind successor of the typed IR ends (nupp.core.ir.owed): which claims,
 in which order, and what goes on.
 ]]
+import tests.helpers.typedir
+import assert
+
 local loader: any = require
-local test = require("assert")
-local typedir = require("tests.helpers.typedir")
 local ir: any = loader("nupp.core.ir.graph")
 local memory: any = loader("nupp.core.ir.memory")
 local modules: any = loader("nupp.core.ir.module")
@@ -38,9 +39,9 @@ function M.theLastValueDefinedEndsFirst(): nil
         effect(g, "release", w.string, {p[2]})
         value(g, "new", w.node, {}, own(w.node), {owner = "unique"}, unwind)
     end)
-    test.eq(table.concat(found.failed.claims, " "), "2 0")
-    test.eq(table.concat(found.dropped.claims, " "), "2 0")
-    test.eq(found.failed.error, -1)
+    assert.eq(table.concat(found.failed.claims, " "), "2 0")
+    assert.eq(table.concat(found.dropped.claims, " "), "2 0")
+    assert.eq(found.failed.error, -1)
 end
 
 -- What an operation takes is its own to end, but for one that keeps it.
@@ -49,12 +50,12 @@ function M.anOperationEndsWhatItTakes(): nil
     local joined = exits(w, {w.string, w.maybe}, function(g: any, p: {integer}): nil
         value(g, "unwrap", w.node, {p[2]}, own(w.node), nil, unwind)
     end)
-    test.eq(table.concat(joined.failed.claims, " "), "1 0")
+    assert.eq(table.concat(joined.failed.claims, " "), "1 0")
     local takes = typedir.signature({passed(w.string, ir.OWN), passed(w.string, ir.REF)}, {}, {fails = true})
     local called = exits(w, {w.string, w.string}, function(g: any, p: {integer}): nil
         effect(g, "call", 0, {p[1], p[2]}, {name = "other", signature = takes}, unwind)
     end)
-    test.eq(table.concat(called.failed.claims, " "), "1")
+    assert.eq(table.concat(called.failed.claims, " "), "1")
 end
 
 function M.anUnfinishedObjectSaysWhatItHas(): nil
@@ -64,8 +65,8 @@ function M.anUnfinishedObjectSaysWhatItHas(): nil
         effect(g, "init", w.string, {made, p[1]}, {path = {typedir.NAME}})
         value(g, "new", w.node, {}, own(w.node), {owner = "unique"}, unwind)
     end)
-    test.eq(table.concat(found.failed.claims, " "), "1")
-    test.eq(table.concat(found.failed.filled[1], " "), tostring(typedir.NAME))
+    assert.eq(table.concat(found.failed.claims, " "), "1")
+    assert.eq(table.concat(found.failed.filled[1], " "), tostring(typedir.NAME))
 end
 
 -- An error that was on its way isn't released with the rest: the new one joins it.
@@ -75,9 +76,9 @@ function M.anErrorOnItsWayGoesOn(): nil
     local found = exits(w, {w.error, w.string}, function(g: any, _: {integer}): nil
         value(g, "new", w.node, {}, own(w.node), {owner = "unique"}, unwind)
     end)
-    test.eq(found.failed.error, 0)
-    test.eq(table.concat(found.failed.claims, " "), "1")
-    test.eq(table.concat(found.dropped.claims, " "), "1 0")
+    assert.eq(found.failed.error, 0)
+    assert.eq(table.concat(found.failed.claims, " "), "1")
+    assert.eq(table.concat(found.dropped.claims, " "), "1 0")
 end
 
 return M

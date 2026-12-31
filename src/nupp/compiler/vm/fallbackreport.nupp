@@ -15,10 +15,9 @@ kept as a value, and only one too wide for a value's own bits allocates. The lib
 call for integer arithmetic that must not round, `EXACT_INTEGER_CHAIN`, is left out for
 the same reason.
 ]]
-
-const analysis = require("nupp.compiler.analysis")
-const corelibrary = require("nupp.compiler.vm.corelibrary")
-const placement = require("nupp.compiler.placement")
+import nupp.compiler.analysis
+import nupp.compiler.vm.corelibrary
+import nupp.compiler.placement
 
 --- One allocation left on the collected heap: the function it is in, named as a listing
 --- names it, the line that function starts on, the allocation's own line, and why it is

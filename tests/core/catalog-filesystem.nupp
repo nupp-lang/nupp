@@ -1,4 +1,5 @@
-local span = require("bytes.span")
+import bytes.span
+
 local scratch = assert(os.mktempdir("nupp-filesystem-", ".test", os.getenv("NUPP_GUEST_TEMP") or "/tmp"))
 local root = scratch:tostring()
 local directory = root .. "/nested/children"

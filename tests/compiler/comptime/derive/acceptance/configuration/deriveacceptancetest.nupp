@@ -1,6 +1,7 @@
 -- A debug derive replaces the compiler's configuration boilerplate: the
 -- derived record has the handwritten one's defaults and debug text.
-local test = require("assert")
+import assert
+
 local loader: any = require
 local fixture: any = loader("tests.helpers.deriveacceptance")
 local M = {}
@@ -32,7 +33,7 @@ return {
 }
 ]]
     )
-    test(result.defaultsEqual and result.debugEqual, "derived compiler limits differ from the handwritten baseline")
+    assert(result.defaultsEqual and result.debugEqual, "derived compiler limits differ from the handwritten baseline")
 end
 
 return M

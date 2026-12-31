@@ -1,6 +1,6 @@
-local bytes = require("bytes")
-local contract = require("bytes.allocator")
-local span = require("bytes.span")
+import bytes
+import bytes.span
+
 local allocateBytes = table.Array.bytes as @nosuspend function(count: integer): table.Array<uint8>
 
 local record Requests
@@ -11,7 +11,7 @@ local record Requests
     short: boolean
 end
 
-local record Block is contract.Block
+local record Block is bytes.allocator.Block
     @readonly size: integer
     @readonly alignment: integer
     @private data: table.Array<uint8>
@@ -31,12 +31,16 @@ local record Block is contract.Block
     end
 end
 
-local function recording(requests: Requests): contract.Allocator
+local function recording(requests: Requests): bytes.allocator.Allocator
     local allocate: @nosuspend function(
-        self: contract.Allocator,
+        self: bytes.allocator.Allocator,
         extent: integer,
         alignment: integer
-    ): contract.Block = function(_: contract.Allocator, extent: integer, alignment: integer): contract.Block
+    ): bytes.allocator.Block = function(
+        _: bytes.allocator.Allocator,
+        extent: integer,
+        alignment: integer
+    ): bytes.allocator.Block
         local data = allocateBytes(requests.short and 0 or extent)
         requests.allocated = requests.allocated + 1
         requests.extent = extent

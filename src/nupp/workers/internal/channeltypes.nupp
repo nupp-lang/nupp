@@ -1,6 +1,5 @@
 @!internal
-
-local contracts = require("nupp.workers.contracts")
+import nupp.workers.contracts
 
 -- Public aliases expose these types through coroutine. The implementation stays
 -- private. Result tags preserve nil messages and ownership of unsent values.

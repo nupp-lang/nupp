@@ -1,4 +1,4 @@
-local bank = require("bank")
+import bank
 
 local type Order = {
     from: string,

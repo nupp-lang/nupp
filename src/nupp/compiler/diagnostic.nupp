@@ -11,8 +11,7 @@ the top-level declaration that holds them, so editing one function leaves what
 was said about the next one unchanged. `store` makes one, `gathered` turns a
 file's back into diagnostics, and nothing else converts between the two.
 ]]
-
-local diagnosticreport = require("nupp.compiler.diagnosticreport")
+import nupp.compiler.diagnosticreport
 
 --- Bytes of a file. `file` is empty for something that has no file, and `offset`
 --- is 0 for something with no place in one.

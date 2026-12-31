@@ -25,8 +25,7 @@ A kind file declares, at the start of a line:
   cutoff in place of plain equality, and `export function initial(key: string):
   any`, where a recursive group starts it.
 ]]
-
-local fs = require("nupp.compiler.fs")
+import nupp.compiler.fs
 
 --- Where the kind files are, from the repository root.
 export const DIRECTORY = "src/nupp/compiler/queries/kinds"

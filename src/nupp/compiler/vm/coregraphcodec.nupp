@@ -1,8 +1,9 @@
-local schema = require("nupp.compiler.vm.coregraphschema")
-local semantic = require("nupp.compiler.vm.coregraphverify")
-local shape = require("nupp.compiler.vm.coregraphshape")
+import nupp.compiler.vm.coregraphschema
+import nupp.compiler.vm.coregraphverify
+import nupp.compiler.vm.coregraphshape
+
 local NONE: integer = 4294967295
-local bounds = schema.limits()
+local bounds = coregraphschema.limits()
 
 local function need(ok: any, message: string): any
     -- The message is built only for a failure: checks run millions of times.
@@ -281,11 +282,11 @@ local function held(p: any, wire: any): nil
 end
 
 export function encode(p: any): string
-    semantic.semantic(p)
-    local wire = schema.wire()
+    coregraphverify.semantic(p)
+    local wire = coregraphschema.wire()
     held(p, wire)
     local tables = flatten(p, wire)
-    shape.rows(tables, wire, p.entry)
+    coregraphshape.rows(tables, wire, p.entry)
     local payloads, directory, offset = {}, {}, wire.headerBytes + #wire.sections * wire.directoryBytes
     local budget = {records = 0, expansion = 0}
     for index, section in ipairs(wire.sections) do
@@ -450,7 +451,7 @@ local function inflate(tables: any, entry: integer, wire: any): any
         and policy.returns == wire.policy.returns,
         "unknown schema policy"
     )
-    local definition = schema.describe()
+    local definition = coregraphschema.describe()
     local p: any = {
         schema = definition,
         entry = entry,
@@ -612,31 +613,31 @@ end
 -- or permission to execute. decode() still applies the full semantic verifier.
 export function validateShape(bytes: string): any
     need(type(bytes) == "string", "encoded bytes required")
-    local wire = schema.wire()
+    local wire = coregraphschema.wire()
     local tables, entry = readSections(bytes, wire)
-    return shape.rows(tables, wire, entry)
+    return coregraphshape.rows(tables, wire, entry)
 end
 
 -- Bounded catalog diagnostics only. No graph, usable SSA, scalar result or
 -- execution authority is returned by this admission boundary.
 export function validateCatalog(bytes: string): any
     need(type(bytes) == "string", "encoded bytes required")
-    local wire = schema.wire()
+    local wire = coregraphschema.wire()
     local tables, entry = readSections(bytes, wire)
-    shape.rows(tables, wire, entry)
+    coregraphshape.rows(tables, wire, entry)
     local p = inflate(tables, entry, wire)
-    local catalog = semantic.catalog(p)
+    local catalog = coregraphverify.catalog(p)
 
     return {owners = catalog.owners, signatures = #p.signatures, contracts = catalog.contracts, entry = entry}
 end
 
 export function decode(bytes: string): any
     need(type(bytes) == "string", "encoded bytes required")
-    local wire = schema.wire()
+    local wire = coregraphschema.wire()
     local tables, entry = readSections(bytes, wire)
-    shape.rows(tables, wire, entry)
+    coregraphshape.rows(tables, wire, entry)
     local p = inflate(tables, entry, wire)
-    semantic.semantic(p)
+    coregraphverify.semantic(p)
 
     return p
 end

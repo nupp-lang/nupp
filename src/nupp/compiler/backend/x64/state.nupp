@@ -2,17 +2,16 @@
 What selecting one function on x86-64 keeps as it goes, and the operations every
 family of instructions selects through.
 ]]
-
-const allocate = require("nupp.compiler.backend.allocate")
-const ir = require("nupp.compiler.backend.ir")
-const abi = require("nupp.compiler.backend.x64.abi")
-const encoding = require("nupp.compiler.backend.x64.encode")
-const code = require("nupp.compiler.backend.x64.code")
-const scalar = require("nupp.compiler.backend.x64.scalar")
-const target = require("nupp.compiler.backend.x64.target")
-const flow = require("nupp.compiler.backend.flow")
-const plan = require("nupp.compiler.backend.x64.plan")
-const saves = require("nupp.compiler.backend.saves")
+import nupp.compiler.backend.allocate
+import nupp.compiler.backend.ir
+import nupp.compiler.backend.x64.abi
+import nupp.compiler.backend.x64.code
+import nupp.compiler.backend.x64.scalar
+import nupp.compiler.backend.x64.target
+import nupp.compiler.backend.flow
+import nupp.compiler.backend.x64.plan
+import nupp.compiler.backend.saves
+import nupp.compiler.backend.x64.encode
 
 const RETURN_ADDRESS = 0
 const FIRST_ARGUMENT = 16
@@ -313,7 +312,7 @@ end
 --- Returns to the internal caller.
 export function resume(s: State): nil
     restore(s)
-    emit(s, encoding.memory(32, "\xff", 4, ARENA, RETURN_ADDRESS))
+    emit(s, encode.memory(32, "\xff", 4, ARENA, RETURN_ADDRESS))
 end
 
 --- Loads what edge `e` moves into a parameter that is read, if it is stale.
@@ -351,5 +350,5 @@ export function edge(s: State, e: integer, fallthrough: integer): nil
 end
 
 export function testRegister(s: State, reg: integer): nil
-    emit(s, encoding.registers(64, "\x85", reg, reg))
+    emit(s, encode.registers(64, "\x85", reg, reg))
 end

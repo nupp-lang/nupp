@@ -3,8 +3,9 @@ What each scalar operation of the typed IR answers (nupp.core.ir.scalars), at th
 every width and where a float has no neighbor to round to. The answers are written out, so
 they rest on neither the interpreter nor a backend.
 ]]
+import assert
+
 local loader: any = require
-local test = require("assert")
 local scalars: any = loader("nupp.core.ir.scalars")
 local errors: any = loader("nupp.core.ir.errors")
 
@@ -17,9 +18,9 @@ const HIGHEST: integer = math.maxinteger
 local function answers(call: string, width: string, a: integer, b: integer, expected: integer?, problem: string?): nil
     local value, raised = scalars[call](WIDTHS[width], a, b)
     local what = ("%s.%s %d %d"):format(call, width, a, b)
-    test.eq(raised, problem, what)
+    assert.eq(raised, problem, what)
     if expected ~= nil then
-        test.eq(value, expected, what)
+        assert.eq(value, expected, what)
     end
 end
 
@@ -62,9 +63,9 @@ function M.divisionRoundsDown(): nil
     ): nil
         local q, r, raised = scalars.divide(WIDTHS[width], a, b)
         local what = ("%s %d %d"):format(width, a, b)
-        test.eq(raised, problem, what)
-        test.eq(q, quotient, what)
-        test.eq(r, rest, what)
+        assert.eq(raised, problem, what)
+        assert.eq(q, quotient, what)
+        assert.eq(r, rest, what)
     end
 
     divides("i64", -7, 2, -4, 1)
@@ -80,56 +81,56 @@ function M.divisionRoundsDown(): nil
 end
 
 function M.wrappingAndSaturatingStayInTheWidth(): nil
-    test.eq(scalars.wrap(WIDTHS.i8, 200), -56)
-    test.eq(scalars.wrap(WIDTHS.u16, -1), 65535)
-    test.eq(scalars.wrap(WIDTHS.i32, 1 << 31), -2147483648)
-    test.eq(scalars.saturate(WIDTHS.i8, 100, 100, false), 127)
-    test.eq(scalars.saturate(WIDTHS.i8, -100, 100, true), -128)
-    test.eq(scalars.saturate(WIDTHS.u8, 3, 4, true), 0)
-    test.eq(scalars.saturate(WIDTHS.u8, 250, 10, false), 255)
-    test.eq(scalars.saturate(WIDTHS.i64, HIGHEST, 1, false), HIGHEST)
-    test.eq(scalars.saturate(WIDTHS.i64, LOWEST, 1, true), LOWEST)
-    test.eq(scalars.saturate(WIDTHS.u64, -1, 1, false), -1)
+    assert.eq(scalars.wrap(WIDTHS.i8, 200), -56)
+    assert.eq(scalars.wrap(WIDTHS.u16, -1), 65535)
+    assert.eq(scalars.wrap(WIDTHS.i32, 1 << 31), -2147483648)
+    assert.eq(scalars.saturate(WIDTHS.i8, 100, 100, false), 127)
+    assert.eq(scalars.saturate(WIDTHS.i8, -100, 100, true), -128)
+    assert.eq(scalars.saturate(WIDTHS.u8, 3, 4, true), 0)
+    assert.eq(scalars.saturate(WIDTHS.u8, 250, 10, false), 255)
+    assert.eq(scalars.saturate(WIDTHS.i64, HIGHEST, 1, false), HIGHEST)
+    assert.eq(scalars.saturate(WIDTHS.i64, LOWEST, 1, true), LOWEST)
+    assert.eq(scalars.saturate(WIDTHS.u64, -1, 1, false), -1)
 end
 
 function M.bitsKeepToTheWidth(): nil
-    test.eq(scalars.shift(WIDTHS.u8, 129, 1, false), 2)
-    test.eq(scalars.shift(WIDTHS.i8, -128, 7, true), 1)
-    test.eq(scalars.shift(WIDTHS.i64, -1, 63, true), 1)
-    test.eq(scalars.shift(WIDTHS.i64, 1, 64, false), 0)
-    test.eq(scalars.shiftArithmetic(WIDTHS.i64, LOWEST, 63), -1)
-    test.eq(scalars.shiftArithmetic(WIDTHS.i64, -8, 1), -4)
-    test.eq(scalars.shiftArithmetic(WIDTHS.i8, -128, 9), -1)
-    test.eq(scalars.shiftArithmetic(WIDTHS.i8, 64, 6), 1)
-    test.eq(scalars.shiftArithmetic(WIDTHS.i64, -8, 0), -8)
-    test.eq(scalars.shift(WIDTHS.u8, 3, -1, true), 6)
-    test.eq(scalars.shift(WIDTHS.i8, -2, -1, false), 127)
-    test.eq(scalars.shift(WIDTHS.i64, 1, LOWEST, false), 0)
-    test.eq(scalars.shiftArithmetic(WIDTHS.i8, 1, -2), 4)
-    test.eq(scalars.ones(WIDTHS.i8, -1), 8)
-    test.eq(scalars.ones(WIDTHS.u64, -1), 64)
-    test.eq(scalars.zeros(WIDTHS.u16, 1, true), 15)
-    test.eq(scalars.zeros(WIDTHS.i32, 8, false), 3)
-    test.eq(scalars.zeros(WIDTHS.i64, 0, true), 64)
-    test(scalars.less(WIDTHS.u64, 1, -1), "the highest word comes last")
-    test(not scalars.less(WIDTHS.i64, 1, -1), "a negative comes first")
+    assert.eq(scalars.shift(WIDTHS.u8, 129, 1, false), 2)
+    assert.eq(scalars.shift(WIDTHS.i8, -128, 7, true), 1)
+    assert.eq(scalars.shift(WIDTHS.i64, -1, 63, true), 1)
+    assert.eq(scalars.shift(WIDTHS.i64, 1, 64, false), 0)
+    assert.eq(scalars.shiftArithmetic(WIDTHS.i64, LOWEST, 63), -1)
+    assert.eq(scalars.shiftArithmetic(WIDTHS.i64, -8, 1), -4)
+    assert.eq(scalars.shiftArithmetic(WIDTHS.i8, -128, 9), -1)
+    assert.eq(scalars.shiftArithmetic(WIDTHS.i8, 64, 6), 1)
+    assert.eq(scalars.shiftArithmetic(WIDTHS.i64, -8, 0), -8)
+    assert.eq(scalars.shift(WIDTHS.u8, 3, -1, true), 6)
+    assert.eq(scalars.shift(WIDTHS.i8, -2, -1, false), 127)
+    assert.eq(scalars.shift(WIDTHS.i64, 1, LOWEST, false), 0)
+    assert.eq(scalars.shiftArithmetic(WIDTHS.i8, 1, -2), 4)
+    assert.eq(scalars.ones(WIDTHS.i8, -1), 8)
+    assert.eq(scalars.ones(WIDTHS.u64, -1), 64)
+    assert.eq(scalars.zeros(WIDTHS.u16, 1, true), 15)
+    assert.eq(scalars.zeros(WIDTHS.i32, 8, false), 3)
+    assert.eq(scalars.zeros(WIDTHS.i64, 0, true), 64)
+    assert(scalars.less(WIDTHS.u64, 1, -1), "the highest word comes last")
+    assert(not scalars.less(WIDTHS.i64, 1, -1), "a negative comes first")
 end
 
 function M.conversionsRoundOnceOrFail(): nil
-    test.eq(scalars.toFloat("f64", -1, true), 18446744073709551616.0)
+    assert.eq(scalars.toFloat("f64", -1, true), 18446744073709551616.0)
     -- One past halfway between two floats, which halving alone would lose.
-    test.eq(scalars.toFloat("f64", LOWEST + 1025, true), 9223372036854777856.0)
-    test.eq(scalars.toFloat("f64", LOWEST + 1024, true), 9223372036854775808.0)
+    assert.eq(scalars.toFloat("f64", LOWEST + 1025, true), 9223372036854777856.0)
+    assert.eq(scalars.toFloat("f64", LOWEST + 1024, true), 9223372036854775808.0)
 
     -- Rounding to an `f64` first would land on the half and go down.
-    test.eq(scalars.toFloat("f32", (1 << 62) + (1 << 38) + 1, false), 4611686568183201792.0)
-    test.eq(scalars.toFloat("f32", -(1 << 62) - (1 << 38) - 1, false), -4611686568183201792.0)
+    assert.eq(scalars.toFloat("f32", (1 << 62) + (1 << 38) + 1, false), 4611686568183201792.0)
+    assert.eq(scalars.toFloat("f32", -(1 << 62) - (1 << 38) - 1, false), -4611686568183201792.0)
 
     local function converts(width: string, value: number, expected: integer?): nil
         local whole, problem = scalars.toInteger(WIDTHS[width], value)
-        test.eq(problem, expected == nil and errors.NO_INTEGER or nil, width .. " " .. tostring(value))
+        assert.eq(problem, expected == nil and errors.NO_INTEGER or nil, width .. " " .. tostring(value))
         if expected ~= nil then
-            test.eq(whole, expected, width .. " " .. tostring(value))
+            assert.eq(whole, expected, width .. " " .. tostring(value))
         end
     end
 
@@ -148,8 +149,8 @@ end
 
 function M.floatsHaveTheirBits(): nil
     local function both(kind: string, value: number, bits: integer): nil
-        test.eq(scalars.bitsOf(kind, value), bits, kind .. " " .. tostring(value))
-        test.eq(scalars.floatOf(kind, bits), value, kind .. " " .. tostring(value))
+        assert.eq(scalars.bitsOf(kind, value), bits, kind .. " " .. tostring(value))
+        assert.eq(scalars.floatOf(kind, bits), value, kind .. " " .. tostring(value))
     end
 
     both("f64", 1.0, 0x3ff0000000000000)
@@ -162,28 +163,28 @@ function M.floatsHaveTheirBits(): nil
     both("f32", 1.0, 0x3f800000)
     both("f32", 3.4028234663852886e38, 0x7f7fffff)
     both("f32", 1.401298464324817e-45, 1)
-    test.eq(scalars.bitsOf("f64", -0.0), LOWEST)
-    test.eq(1.0 / scalars.floatOf("f64", LOWEST), -math.huge)
-    test.eq(scalars.bitsOf("f64", 0.0 / 0.0), 0x7ff8000000000000)
+    assert.eq(scalars.bitsOf("f64", -0.0), LOWEST)
+    assert.eq(1.0 / scalars.floatOf("f64", LOWEST), -math.huge)
+    assert.eq(scalars.bitsOf("f64", 0.0 / 0.0), 0x7ff8000000000000)
     local nan = scalars.floatOf("f32", 0x7fc00000)
-    test(nan ~= nan, "a NaN's bits are a NaN")
-    test.eq(scalars.round("f32", 0.1), 0.10000000149011612)
+    assert(nan ~= nan, "a NaN's bits are a NaN")
+    assert.eq(scalars.round("f32", 0.1), 0.10000000149011612)
 end
 
 function M.floatsRoundOnce(): nil
-    test.eq(scalars.floor(-0.5), -1.0)
-    test.eq(scalars.floor(9007199254740993.0), 9007199254740992.0)
-    test.eq(1.0 / scalars.ceil(-0.5), -math.huge)
-    test.eq(scalars.trunc(-2.75), -2.0)
-    test.eq(scalars.trunc(math.huge), math.huge)
+    assert.eq(scalars.floor(-0.5), -1.0)
+    assert.eq(scalars.floor(9007199254740993.0), 9007199254740992.0)
+    assert.eq(1.0 / scalars.ceil(-0.5), -math.huge)
+    assert.eq(scalars.trunc(-2.75), -2.0)
+    assert.eq(scalars.trunc(math.huge), math.huge)
     -- The product alone rounds to 1, and what it lost is the answer.
     local near = 1.0 + 2.0 ^ -52
-    test.eq(scalars.fma("f64", near, 1.0 - 2.0 ^ -52, -1.0), -2.0 ^ -104)
-    test.eq(scalars.fma("f64", 0.1, 10.0, -1.0), 5.551115123125783e-17)
-    test.eq(scalars.fma("f64", 1e300, 1e300, -math.huge), -math.huge)
-    test.eq(scalars.fma("f64", 2.0 ^ 1000, 2.0 ^ 20, -2.0 ^ 1020), 0.0)
-    test.eq(scalars.fma("f64", 3.0, -2.5, 0.25), -7.25)
-    test.eq(scalars.fma("f32", 16777215.0, 16777217.0 - 1.0, 1.0), 281474959933440.0)
+    assert.eq(scalars.fma("f64", near, 1.0 - 2.0 ^ -52, -1.0), -2.0 ^ -104)
+    assert.eq(scalars.fma("f64", 0.1, 10.0, -1.0), 5.551115123125783e-17)
+    assert.eq(scalars.fma("f64", 1e300, 1e300, -math.huge), -math.huge)
+    assert.eq(scalars.fma("f64", 2.0 ^ 1000, 2.0 ^ 20, -2.0 ^ 1020), 0.0)
+    assert.eq(scalars.fma("f64", 3.0, -2.5, 0.25), -7.25)
+    assert.eq(scalars.fma("f32", 16777215.0, 16777217.0 - 1.0, 1.0), 281474959933440.0)
 end
 
 return M

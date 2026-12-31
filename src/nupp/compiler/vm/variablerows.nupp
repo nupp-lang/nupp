@@ -11,8 +11,7 @@ this module what it did.
 
 Nothing is noted unless `useDebug` or `request` turned it on.
 ]]
-
-local metatable = require("nupp.internal.metatable")
+import nupp.internal.metatable
 
 --- A place in source.
 export type Place = {

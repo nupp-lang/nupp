@@ -1,11 +1,9 @@
 @!internal
-
-const {type Entry} = require("nupp.derive")
-
-local decoder = require("nupp.cli.internal.decode")
-local derive = require("nupp.derive")
-local terminal = require("nupp.cli.internal.terminal")
-local metatable = require("nupp.internal.metatable")
+import nupp.derive
+import nupp.cli.internal.terminal
+import nupp.internal.metatable
+import nupp.cli.internal.decode
+import nupp.derive.{Entry}
 
 --- Runtime-only settings for a CLI application.
 export type ApplicationOptions = {
@@ -70,7 +68,7 @@ export record Application
         if problem ~= nil then
             return nil, problem
         end
-        local value, decoded = decoder.fromCLI(rest, command.entry)
+        local value, decoded = decode.fromCLI(rest, command.entry)
         if decoded ~= nil then
             return nil, decoded
         end

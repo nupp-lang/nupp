@@ -2,9 +2,8 @@
 A tree of arrays, for allocation. Ported from Are We Fast Yet's Storage (MIT,
 see bench/awfy/notices/).
 ]]
-
-local benchmark = require("awfy.benchmark")
-local som = require("awfy.som")
+import awfy.benchmark
+import awfy.som
 
 export record Storage is benchmark.Benchmark<integer>
     count: integer = 0

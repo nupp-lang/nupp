@@ -12,9 +12,8 @@ sixteen-worker one.
 The workers run here one after another. Running them on lanes changes when
 each one works, not what it writes.
 ]]
-
-const engine = require("nupp.compiler.queries.engine")
-const {type Dispatch, type Engine, type Request} = require("nupp.compiler.queries.engine")
+import nupp.compiler.queries.engine
+import nupp.compiler.queries.engine.{Dispatch, Engine, Request}
 
 --- Engines and the requests of the latest run.
 export record Session

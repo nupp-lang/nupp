@@ -1,9 +1,8 @@
 @!internal
-
-const {type Path} = require("io.internal.files.path")
-const {type Buffer} = require("nupp.io.internal.bytes")
-const {type Error} = require("nupp.io")
-const {type Span} = require("bytes.span")
+import io.internal.files.path.{Path}
+import nupp.io.internal.bytes.{Buffer}
+import nupp.io.{Error}
+import bytes.span.{Span}
 
 export type StreamMode = "pipe" | "inherit" | "null"
 

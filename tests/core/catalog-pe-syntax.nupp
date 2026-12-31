@@ -5,12 +5,12 @@
 -- switch, do and or-exit expressions), and what a module initializer holds besides: do
 -- expressions, fields declared constant and nested records. The initializer, lowered as
 -- any other, checks each answer.
-
-const checks = require("nupp.core.catalogpesyntaxchecks")
+import nupp.core.catalogpesyntaxchecks
+import nupp.core.catalogpesyntaxchecks.{Counter}
 
 -- A required module held as a value, and its member called through it.
 local function checked(value: integer): integer
-    local held = checks
+    local held = catalogpesyntaxchecks
 
     return held.doubled(value)
 end
@@ -36,8 +36,7 @@ end
 
 -- A local pattern that binds a type only binds nothing at run time.
 local function counted(seed: integer): integer
-    const {type Counter} = require("nupp.core.catalogpesyntaxchecks")
-    local made: Counter = checks.Counter(seed)
+    local made: Counter = catalogpesyntaxchecks.Counter(seed)
 
     return made.n
 end
@@ -290,7 +289,7 @@ end
 
 -- A record another module declares, constructed by its constructor.
 local function generated(seed: integer): integer
-    local made = checks.Counter(seed)
+    local made = catalogpesyntaxchecks.Counter(seed)
     return made.n
 end
 

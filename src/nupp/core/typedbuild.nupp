@@ -3,21 +3,20 @@ A guest program (nupp.core.guestbuild) as one module of the portable typed IR: w
 compiler's own native build starts from, in place of the bytecode image. `corecompiler`
 is the compiler itself.
 ]]
-
-const guestbuild = require("nupp.core.guestbuild")
-const programs = require("nupp.compiler.ir.program")
-const recordmakers = require("nupp.compiler.ir.recordmakers")
-const {type Program} = require("nupp.compiler.ir.program")
-const adapters = require("nupp.core.lowering.own.typed.adapters")
-const requires = require("nupp.core.lowering.own.typed.requires")
-const {type Module} = require("nupp.core.lowering.own.typed.requires")
-const graphcalls = require("nupp.compiler.vm.graphcalls")
-const seals = require("nupp.core.ir.seal")
+import nupp.core.guestbuild
+import nupp.compiler.ir.recordmakers
+import nupp.core.lowering.own.typed.adapters
+import nupp.core.lowering.own.typed.requires
+import nupp.compiler.vm.graphcalls
+import nupp.compiler.ir
+import nupp.core.ir.seal
+import nupp.compiler.ir.program.{Program}
+import nupp.core.lowering.own.typed.requires.{Module}
 
 --- The program of case `name` lowered. Whoever reads it verifies it.
 --- @raises string when a function holds something there is no lowering for
 export function program(name: string): Program
-    return programs.of(guestbuild.graphs(name))
+    return ir.program.of(guestbuild.graphs(name))
 end
 
 --- A program ready for nupp.core.nativeprogram: its sealed module, the adapters of its
@@ -43,11 +42,11 @@ export function native(name: string): Native
     local start = requires.start(made.unit, graphcalls.WORKER_ENTRY)
     local adapted = adapters.add(made.unit)
 
-    return {bytes = seals.seal(made.unit), adapters = adapted, start = start}
+    return {bytes = seal.seal(made.unit), adapters = adapted, start = start}
 end
 
 --- The bytes of the module of case `name`.
 --- @raises string when a function holds something there is no lowering for
 export function bytes(name: string): string
-    return seals.seal(program(name).unit)
+    return seal.seal(program(name).unit)
 end

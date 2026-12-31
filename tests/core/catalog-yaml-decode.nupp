@@ -1,8 +1,8 @@
 -- serde.yaml's decoding: the core schema, the refusals that keep
 -- it to its subset, its limits, and errors that say where they happened.
-local serde = require("serde")
-local json = require("serde.json")
-local yaml = require("serde.yaml")
+import serde
+import serde.json
+import serde.yaml
 
 local score = 0
 

@@ -3,25 +3,25 @@ Runs what Nupp's backend makes of the portable typed IR (nupp.core.lowering.own.
 the tests of it. A function is verified, lowered and run by the machine IR's interpreter,
 both as lowered and after registers were given out, and both backends encode it.
 ]]
+import nupp.compiler.backend.allocate
+import nupp.compiler.backend.allocationcheck
+import nupp.core.ir.graph
+import nupp.core.lowering.own.typed.calls
+import nupp.core.lowering.own.typed.shapes
+import nupp.core.lowering.own.typed.state
+import nupp.compiler.backend.oracle
+import nupp.core.ir.seal
+import nupp.core.ir.view
+import nupp.core.ir.writer
+import nupp.compiler.backend.list
+import nupp.core.lowering.own.typed
+import nupp.compiler.backend.ir
+import nupp.core.ir.module
+import nupp.core.ir.unit
+import nupp.core.ir.verify
+import nupp.core.ir.graph.{Defined, Graph, Passed, Signature, Types}
 
-const allocate = require("nupp.compiler.backend.allocate")
-const allocationcheck = require("nupp.compiler.backend.allocationcheck")
-const backends = require("nupp.compiler.backend.list")
-const graph = require("nupp.core.ir.graph")
-const calls = require("nupp.core.lowering.own.typed.calls")
-const lowering = require("nupp.core.lowering.own.typed")
-const shapes = require("nupp.core.lowering.own.typed.shapes")
-const state = require("nupp.core.lowering.own.typed.state")
-const machine = require("nupp.compiler.backend.ir")
-const oracle = require("nupp.compiler.backend.oracle")
 const memories = require("nupp.core.ir.memory")
-const modules = require("nupp.core.ir.module")
-const seal = require("nupp.core.ir.seal")
-const units = require("nupp.core.ir.unit")
-const verifier = require("nupp.core.ir.verify")
-const view = require("nupp.core.ir.view")
-const writer = require("nupp.core.ir.writer")
-const {type Defined, type Graph, type Passed, type Signature, type Types} = require("nupp.core.ir.graph")
 
 -- Refuses a run of the function `name` that gave `got` and not `wanted`.
 local function same(got: any, wanted: any, name: string): nil
@@ -194,7 +194,7 @@ export function resuming(memory: oracle.Memory, words: {integer}): nil
 end
 
 --- What `f` is called with to go on, which reads the context alone.
-export function unread(f: machine.Function): {integer}
+export function unread(f: ir.Function): {integer}
     local arguments: {integer} = {CONTEXT}
     for index = 2, #f.signature.params do
         arguments[index] = 0
@@ -205,7 +205,7 @@ end
 
 --- Runs `f` on `arguments`.
 export function answer(
-    f: machine.Function,
+    f: ir.Function,
     g: Graph,
     arguments: {integer},
     callees: {[string]: Callee},
@@ -273,7 +273,7 @@ end
 --- `g` verified, as it is read from a module of its own. The module has every type of
 --- `k`, each by one number however many of them `g` names.
 export function read(k: Kinds, g: Graph): view.View
-    local alone = units.new("")
+    local alone = unit.new("")
     alone.types, alone.functions = k.all, {g}
     -- What a module has variables of comes first in its types, in this order.
     local names = writer.new(k.all)
@@ -288,18 +288,18 @@ export function read(k: Kinds, g: Graph): view.View
         end
         taken[name] = ids
     end
-    local v = view.open(modules.open(memories.ofString(seal.seal(alone)), {}), 0)
-    verifier.verify(v, verifier.Budget(left = verifier.WORK))
+    local v = view.open(module.open(memories.ofString(seal.seal(alone)), {}), 0)
+    verify.verify(v, verify.Budget(left = verify.WORK))
 
     return v
 end
 
 --- `g` lowered and allocated, after both backends encoded it.
-export function lowered(k: Kinds, g: Graph): {machine.Function}
+export function lowered(k: Kinds, g: Graph): {ir.Function}
     local v = read(k, g)
-    local forms: {machine.Function} = {lowering.lower(v, LAYOUT, 1)}
-    for _, backend in ipairs(backends.backends) do
-        local f = lowering.lower(v, LAYOUT, 1)
+    local forms: {ir.Function} = {typed.lower(v, LAYOUT, 1)}
+    for _, backend in ipairs(list.backends) do
+        local f = typed.lower(v, LAYOUT, 1)
         local target = backend.allocate.target({})
         local allocation = allocate.run(f, target)
         allocationcheck.run(f, target, allocation)
@@ -313,7 +313,7 @@ end
 --- What every form of `g` answers, which is to be the same.
 export function run(
     k: Kinds,
-    forms: {machine.Function},
+    forms: {ir.Function},
     g: Graph,
     arguments: {integer},
     callees: {[string]: Callee}?

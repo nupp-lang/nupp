@@ -22,9 +22,10 @@
 -- gives it 60 s and holds it to its floor of projects, and each project is a
 -- case of `budget.nupp`. The seed is fixed. Set NUPP_WARM_CHECK_SEED to explore, and
 -- NUPP_WARM_CHECK_PROJECTS to explore for longer.
+import tests.compiler.checks.budget
+
 local loader: any = require
 local places: any = loader("tests.helpers.places")
-local budget = require("tests.compiler.checks.budget")
 local incremental: any = loader("nupp.compiler.project.incremental")
 local interfacehash: any = loader("nupp.compiler.project.interfacehash")
 

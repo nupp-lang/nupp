@@ -1,14 +1,13 @@
 @!internal
+import nupp.runtime.filecalls
+import nupp.runtime.filesystem
+import nupp.runtime.filesystemcalls
+import nupp.runtime.filesystemerror
+import nupp.runtime.provider.coreentropy
+import nupp.runtime.filesystemfd
+import nupp.runtime.temporaryhooks.{Hooks}
 
-const calls = require("nupp.runtime.filesystemcalls")
-const filecalls = require("nupp.runtime.filecalls")
-const errors = require("nupp.runtime.filesystemerror")
-const filesystem = require("nupp.runtime.filesystem")
-const entropy = require("nupp.runtime.provider.coreentropy")
-local {type Hooks} = require("nupp.runtime.temporaryhooks")
-
-const descriptors = require("nupp.runtime.filesystemfd")
-const FILE_FLAGS = descriptors.WRITING + descriptors.CREATING + descriptors.EXCLUSIVE
+const FILE_FLAGS = filesystemfd.WRITING + filesystemfd.CREATING + filesystemfd.EXCLUSIVE
 const PRIVATE_DIRECTORY_MODE = 448
 const INVALID = -22
 const RANDOM_BYTES = 8
@@ -46,7 +45,7 @@ local function candidate(directory: boolean, prefix: string, suffix: string, wit
     if root == nil then
         return nil, "cannot find the system temporary directory"
     end
-    local stamp = entropy.randombytes(RANDOM_BYTES)
+    local stamp = coreentropy.randombytes(RANDOM_BYTES)
     local hex: {string} = {}
     for index = #stamp, 1, -1 do
         hex[#hex + 1] = ("%02x"):format(stamp:byte(index))
@@ -61,7 +60,7 @@ export function admitfile(path: string, restricted: boolean): integer
     if path:find("\0", 1, true) then
         return INVALID
     end
-    local flags = FILE_FLAGS + (restricted and descriptors.PRIVATE or 0)
+    local flags = FILE_FLAGS + (restricted and filesystemfd.PRIVATE or 0)
     local result = filecalls.open(path, flags)
     if result >= 0 then
         -- Close consumes the descriptor even on failure, as the native drop does.
@@ -75,12 +74,12 @@ end
 local function admit(path: string, directory: boolean): (integer, string?)
     local result: integer
     if directory then
-        result = calls.mkdir(path, PRIVATE_DIRECTORY_MODE)
+        result = filesystemcalls.mkdir(path, PRIVATE_DIRECTORY_MODE)
     else
         result = admitfile(path, true)
     end
     if result < 0 then
-        return result, errors.reason(result)
+        return result, filesystemerror.reason(result)
     end
 
     return result, nil

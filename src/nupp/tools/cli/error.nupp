@@ -1,4 +1,4 @@
-const terminal = require("io.cli")
+import io.cli
 
 --- Wraps prose without breaking long words such as option names and paths.
 export function wrap(text: string, width: integer): {string}
@@ -39,9 +39,9 @@ end
 --- command record is constructed.
 export function forCommand(name: string): function(string?): integer
     return function(detail: string?): integer
-        local style = terminal.style(io.stderr)
+        local style = cli.style(io.stderr)
         io.stderr:write(
-            terminal.severity(
+            cli.severity(
                 style,
                 "error"
             )("nupp:") .. " " .. tostring(detail) .. "\nTry '" .. style.strong("nupp help " .. name) .. "' for usage.\n"

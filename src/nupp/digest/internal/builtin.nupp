@@ -10,14 +10,13 @@ facade owns output allocation and consuming cleanup; these states write into
 the supplied destination. This module selects no implementation during
 operations.
 ]]
+import nupp.digest.internal.streaming
+import bytes.span
+import nupp.runtime.storage
+import nupp.digest.internal.words
+import nupp.digest.internal.digestprovider
 
-const provider = require("nupp.digest.internal.digestprovider")
-const streaming = require("nupp.digest.internal.streaming")
-const span = require("bytes.span")
-const storage = require("nupp.runtime.storage")
-const words = require("nupp.digest.internal.words")
-
-local record State is provider.State
+local record State is digestprovider.State
     @private value: streaming.Hasher
 
     function updatestring(exclusive self, bytes: string): nil
@@ -47,11 +46,11 @@ local record State is provider.State
     end
 end
 
-local record Algorithm is provider.Algorithm
+local record Algorithm is digestprovider.Algorithm
     @readonly name: string
     @readonly digestsize: integer
 
-    function create(self): provider.State
+    function create(self): digestprovider.State
         if self.name == "sha256" then
             return State(value = streaming.sha256())
         end
@@ -60,7 +59,7 @@ local record Algorithm is provider.Algorithm
 end
 
 const ALGORITHMS: {
-    [string]: provider.Algorithm
+    [string]: digestprovider.Algorithm
 } = {
     md5 = Algorithm(name = "md5", digestsize = 16),
     sha1 = Algorithm(name = "sha1", digestsize = 20),
@@ -68,7 +67,7 @@ const ALGORITHMS: {
     sha512 = Algorithm(name = "sha512", digestsize = 64),
 }
 
-export function lookup(name: string): provider.Algorithm?
+export function lookup(name: string): digestprovider.Algorithm?
     return ALGORITHMS[name]
 end
 
@@ -76,6 +75,6 @@ export function names(): {string}
     return {"md5", "sha1", "sha256", "sha512"}
 end
 
-export function hmacSha256(key: string): provider.State
+export function hmacSha256(key: string): digestprovider.State
     return State(value = streaming.hmac(key))
 end

@@ -1,8 +1,7 @@
 -- What a value of each kind takes in a register and which literals an
 -- instruction encodes.
-
-const ir = require("nupp.compiler.backend.ir")
-const literal = require("nupp.compiler.backend.literal")
+import nupp.compiler.backend.ir
+import nupp.compiler.backend.literal
 
 export function bits(kind: integer): integer
     if kind == ir.V128 then

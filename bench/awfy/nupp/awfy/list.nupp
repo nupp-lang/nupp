@@ -2,8 +2,7 @@
 Takeuchi's function over linked lists. Ported from Are We Fast Yet's List
 (MIT, see bench/awfy/notices/).
 ]]
-
-local benchmark = require("awfy.benchmark")
+import awfy.benchmark
 
 export record Element
     val: integer

@@ -1,19 +1,19 @@
-local facts = require("nupp.compiler.vm.recordfacts")
-local signatures = require("nupp.compiler.vm.graphsignatures")
-local library = require("nupp.compiler.vm.corelibrary")
-local recordflow = require("nupp.compiler.vm.recordflow")
-local recordplan = require("nupp.compiler.vm.recordplan")
-local recordkinds = require("nupp.compiler.vm.recordkinds")
-local {type Field} = require("nupp.compiler.vm.recordplan")
-local metatable = require("nupp.internal.metatable")
+import nupp.compiler.vm.recordflow
+import nupp.compiler.vm.recordplan
+import nupp.compiler.vm.recordkinds
+import nupp.internal.metatable
+import nupp.compiler.vm.recordfacts
+import nupp.compiler.vm.graphsignatures
+import nupp.compiler.vm.corelibrary
+import nupp.compiler.vm.recordplan.{Field}
 
 local builds: any = metatable.weak("k")
 local reads: any = metatable.weak("k")
 
 local attachClass = recordplan.ATTACH_CLASS
-local readClass = library.id("GETMETATABLE")
-local yieldCall = library.id("COROUTINE_YIELD")
-local rawEqual = library.id("RAWEQUAL")
+local readClass = corelibrary.id("GETMETATABLE")
+local yieldCall = corelibrary.id("COROUTINE_YIELD")
+local rawEqual = corelibrary.id("RAWEQUAL")
 local numericOps = {Add = true, Sub = true, Mul = true, Mod = true, Lt = true, Le = true, Eq = true}
 local inert = {K = true, Nil = true, Move = true, Not = true, GetCell = true, GetUpval = true}
 local barrierReasons = {
@@ -269,15 +269,15 @@ end
 local function analyzeBlock(block: any, sites: any, fields: any, arithmeticOps: any): nil
     local aliases, barriers = {}, {}
     for at, op in ipairs(block.op) do
-        local signature = signatures.parsed[op]
+        local signature = graphsignatures.parsed[op]
         local site = sites[at]
         if site then
             aliases[site.definition] = site
         end
         local exempt, failed = nil, false
         for index, operand in ipairs(block.args[at]) do
-            local class = signatures.operandClass(signature, index)
-            local plan = (signatures.classes[class] ~= nil or class == "a") and aliases[operand]
+            local class = graphsignatures.operandClass(signature, index)
+            local plan = (graphsignatures.classes[class] ~= nil or class == "a") and aliases[operand]
             if plan then
                 if not classifyUse(plan, block, at, index, fields[at], barriers, aliases)
                     or plan.reason ~= nil
@@ -309,7 +309,7 @@ local function analyzeBlock(block: any, sites: any, fields: any, arithmeticOps: 
 end
 
 export function analyze(g: any, catalog: any, allowJoins: boolean?): nil
-    local source = facts.get(g)
+    local source = recordfacts.get(g)
     if source == nil or #source.constructions == 0 then
         return
     end

@@ -1,10 +1,9 @@
 @!internal
-
-local {type Layout as TensorLayout} = require("nupp.gpu.layout")
-local api = require("nupp.gpu.api")
-local {type Span} = require("bytes.span")
-local limits = require("nupp.gpu.limits")
-local restorepolicies = require("nupp.runtime.restorepolicies")
+import nupp.gpu.api
+import nupp.gpu.limits
+import nupp.runtime.restorepolicies
+import nupp.gpu.layout
+import bytes.span.{Span}
 
 --- What a binding reads from the kernel it was made from, including whether
 --- that kernel has since been closed.
@@ -23,7 +22,7 @@ local type Release = @nosuspend function(context: any, resource: any): nil
 
 --- A checked logical tensor layout independent of its element and allocation.
 --- @export
-export type Layout = TensorLayout
+export type Layout = layout.Layout
 
 --- The portable floor reserved for a generated workgroup. Backends may
 --- support more, but generated kernels deliberately do not depend on it.
@@ -92,7 +91,7 @@ export record Buffer<T> is api.Buffer<T>
     --- Physical element strides. The returned table is a copy.
     strides: function(borrows self: Buffer<T>): {integer}
 
-    layout: function(borrows self: Buffer<T>): TensorLayout
+    layout: function(borrows self: Buffer<T>): layout.Layout
 
     --- Reports whether this buffer or view occupies a dense element range.
     isdense: function(borrows self: Buffer<T>): boolean
@@ -100,7 +99,7 @@ export record Buffer<T> is api.Buffer<T>
     --- Reports whether every logical element maps to a distinct storage element.
     isinjective: function(borrows self: Buffer<T>): boolean
 
-    view: function(borrows self: Buffer<T>, layout: TensorLayout): affine(Buffer<T>) borrows (self)
+    view: function(borrows self: Buffer<T>, layout: layout.Layout): affine(Buffer<T>) borrows (self)
 
     --- Creates an allocation-free checked subview.
     subview: function(borrows self: Buffer<T>, origin: {integer}, shape: {integer}): affine(Buffer<T>) borrows (self)

@@ -2,10 +2,10 @@
 -- Their explicit owner outlives them. Backing growth cannot collect, reenter guest
 -- code, or suspend. Small allocations reuse the owner's existing arena pools;
 -- large allocations own their mapping through the prefix preceding the elements.
-const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
-const backing = require("nupp.runtime.vm.backing")
-const values = require("nupp.runtime.vm.values")
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.backing
+import nupp.runtime.vm.values
+import nupp.runtime.vm.intrinsics
 
 -- A guest can report every sequence capacity as an immediate integer.
 export const MAX_CAPACITY: uint64 = 0x7fffffffffffULL
@@ -27,17 +27,17 @@ local function arrayReserveTo(a: heap.ValueArray*, wanted: uint64, exact: boolea
                 capacity = 4ULL
             end
         end
-        local owner = native.pointer(a.owner) as heap.Heap*
+        local owner = intrinsics.pointer(a.owner) as heap.Heap*
         local fresh = backing.wordBackingTake(owner, capacity)
         if fresh == 0ULL then
             return 2ULL
         end
         local i: uint64 = 0ULL
         while i < a.length do
-            native.store64(
-                native.pointer(fresh),
-                native.index(i * 8ULL),
-                native.load64(native.pointer(a.base), native.index(i * 8ULL))
+            intrinsics.store64(
+                intrinsics.pointer(fresh),
+                intrinsics.index(i * 8ULL),
+                intrinsics.load64(intrinsics.pointer(a.base), intrinsics.index(i * 8ULL))
             )
             i = i + 1ULL
         end
@@ -53,10 +53,10 @@ end
 -- Initializes a fresh descriptor; a live descriptor must be released first.
 export function arrayInitialize(a: heap.ValueArray*, owner: heap.Heap*, capacity: uint64): uint64
     @unsafe do
-        if capacity > MAX_CAPACITY or native.address(owner as voidptr) == 0ULL then
+        if capacity > MAX_CAPACITY or intrinsics.address(owner as voidptr) == 0ULL then
             return 1ULL
         end
-        a.owner = native.address(owner as voidptr)
+        a.owner = intrinsics.address(owner as voidptr)
         a.base = 0ULL
         a.length = 0ULL
         a.capacity = 0ULL
@@ -83,7 +83,7 @@ export function arrayPush(a: heap.ValueArray*, value: uint64): uint64
         if status ~= 0ULL then
             return status
         end
-        native.store64(native.pointer(a.base), native.index(a.length * 8ULL), value)
+        intrinsics.store64(intrinsics.pointer(a.base), intrinsics.index(a.length * 8ULL), value)
         a.length = a.length + 1ULL
         return 0ULL
     end
@@ -94,7 +94,7 @@ export function arrayExtend(a: heap.ValueArray*, source: voidptr, count: uint64)
         if count > MAX_CAPACITY - a.length then
             return 1ULL
         end
-        local address = native.address(source)
+        local address = intrinsics.address(source)
         local sourceOffset: uint64 = 0ULL
         local aliases: boolean = false
         if a.base ~= 0ULL and address >= a.base and address < a.base + a.capacity * 8ULL then
@@ -116,10 +116,10 @@ export function arrayExtend(a: heap.ValueArray*, source: voidptr, count: uint64)
         end
         local i: uint64 = 0ULL
         while i < count do
-            native.store64(
-                native.pointer(a.base),
-                native.index((a.length + i) * 8ULL),
-                native.load64(native.pointer(address), native.index(i * 8ULL))
+            intrinsics.store64(
+                intrinsics.pointer(a.base),
+                intrinsics.index((a.length + i) * 8ULL),
+                intrinsics.load64(intrinsics.pointer(address), intrinsics.index(i * 8ULL))
             )
             i = i + 1ULL
         end
@@ -136,7 +136,7 @@ export function arrayResize(a: heap.ValueArray*, length: uint64, value: uint64):
         end
         local i: uint64 = a.length
         while i < length do
-            native.store64(native.pointer(a.base), native.index(i * 8ULL), value)
+            intrinsics.store64(intrinsics.pointer(a.base), intrinsics.index(i * 8ULL), value)
             i = i + 1ULL
         end
         a.length = length
@@ -155,7 +155,10 @@ end
 export function arrayTrim(a: heap.ValueArray*): nil
     @unsafe do
         while a.length > 0ULL
-            and native.load64(native.pointer(a.base), native.index((a.length - 1ULL) * 8ULL)) == values.NIL do
+            and intrinsics.load64(
+                intrinsics.pointer(a.base),
+                intrinsics.index((a.length - 1ULL) * 8ULL)
+            ) == values.NIL do
             a.length = a.length - 1ULL
         end
     end
@@ -165,7 +168,7 @@ export function arrayRelease(a: heap.ValueArray*): nil
     @unsafe do
         if a.base ~= 0ULL then
             backing.wordBackingRelease(a.base)
-            heap.accountResize(native.pointer(a.owner) as heap.Heap*, a.capacity * 8ULL, 0ULL)
+            heap.accountResize(intrinsics.pointer(a.owner) as heap.Heap*, a.capacity * 8ULL, 0ULL)
         end
         a.base = 0ULL
         a.length = 0ULL

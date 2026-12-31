@@ -1,7 +1,6 @@
 @!internal
-
-local target = require("nupp.runtime.target")
-local contracts = require("io.internal.contracts")
+import nupp.runtime.target
+import io.internal.contracts
 
 local provider: contracts.UriProvider = do
     if target.host == "native" then

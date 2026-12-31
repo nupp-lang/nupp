@@ -2,44 +2,17 @@
 -- optionals and lists (nupp.core.lowering.own.typed.objects). The runtime under a
 -- function is a heap that knows what each object is, checks that nothing is read or let
 -- go of once it is free, and that every object left has the claims the test says.
-const backends = require("nupp.compiler.backend.list")
-const graph = require("nupp.core.ir.graph")
-const objects = require("nupp.core.lowering.own.typed.objects")
-const shapes = require("nupp.core.lowering.own.typed.shapes")
-const state = require("nupp.core.lowering.own.typed.state")
-const {type Graph} = require("nupp.core.ir.graph")
-const {
-    begin,
-    claims,
-    each,
-    emit,
-    get,
-    letGo,
-    living,
-    NIL_WORD,
-    object,
-    raising,
-    ref,
-    release,
-    resize,
-    runtime,
-    set,
-    takes,
-    type Heap
-} = require("nupp.core.lowering.own.typed.trialheap")
-const {
-    answer,
-    lowered,
-    number,
-    own,
-    plain,
-    reason,
-    world,
-    type Answer,
-    type Kinds
-} = require("nupp.core.lowering.own.typed.trial")
-
-local test = require("assert")
+import nupp.core.ir.graph
+import nupp.core.lowering.own.typed.objects
+import nupp.core.lowering.own.typed.shapes
+import nupp.core.lowering.own.typed.state
+import nupp.compiler.backend
+import nupp.core.lowering.own.typed.trialheap
+import nupp.core.lowering.own.typed.trial
+import assert
+import nupp.core.ir.graph.{Graph}
+import nupp.core.lowering.own.typed.trialheap.{Heap}
+import nupp.core.lowering.own.typed.trial.{Answer, Kinds}
 
 local M = {}
 
@@ -71,9 +44,9 @@ const X = 1
 const OWNER = 2
 
 local function types(): Types
-    local k = world()
+    local k = trial.world()
     local all = k.all
-    local i64, text = number(k, "i64"), number(k, "string")
+    local i64, text = trial.number(k, "i64"), trial.number(k, "string")
     local node = graph.intern(all, {
         kind = "record",
         name = "tests.Node",
@@ -94,19 +67,19 @@ local function types(): Types
     all.rows[
         point
     ].fields = {
-        {id = X, name = "x", type = number(k, "i16"), holds = "plain"},
+        {id = X, name = "x", type = trial.number(k, "i16"), holds = "plain"},
         {id = OWNER, name = "owner", type = text, holds = "own"}
     }
     all.rows[
         node
     ].fields = {
-        {id = SIZE, name = "size", type = number(k, "i8"), holds = "plain"},
+        {id = SIZE, name = "size", type = trial.number(k, "i8"), holds = "plain"},
         {id = NAME, name = "name", type = text, holds = "own"},
         {id = NEXT, name = "next", type = maybe, holds = "own"},
         {id = BACK, name = "back", type = maybe, holds = "weak"},
         {id = AT_POINT, name = "point", type = point, holds = "own"},
         {id = VALUE, name = "value", type = graph.typeOf(all, "any"), holds = "own"},
-        {id = FLAG, name = "flag", type = number(k, "bool"), holds = "plain"},
+        {id = FLAG, name = "flag", type = trial.number(k, "bool"), holds = "plain"},
         {id = MARK, name = "mark", type = graph.typeOf(all, "optional", {i64}), holds = "plain"}
     }
 
@@ -126,7 +99,7 @@ end
 
 -- A node made by hand, with a name and a point with an owner of its own.
 local function node(h: Heap, t: Types, size: integer, next: integer): integer
-    local made = object(h, t.node)
+    local made = trialheap.object(h, t.node)
 
     local function at(id: integer): integer
         local offset = shapes.fieldOf(h.k.all, t.node, id)
@@ -134,12 +107,12 @@ local function node(h: Heap, t: Types, size: integer, next: integer): integer
         return made + offset
     end
 
-    set(h, at(SIZE), 1, size)
-    set(h, at(NAME), 8, object(h, number(h.k, "string")))
-    set(h, at(NEXT), 8, next)
-    set(h, at(AT_POINT), 2, size)
-    set(h, at(AT_POINT) + 8, 8, object(h, number(h.k, "string")))
-    set(h, at(VALUE), 8, NIL_WORD)
+    trialheap.set(h, at(SIZE), 1, size)
+    trialheap.set(h, at(NAME), 8, trialheap.object(h, trial.number(h.k, "string")))
+    trialheap.set(h, at(NEXT), 8, next)
+    trialheap.set(h, at(AT_POINT), 2, size)
+    trialheap.set(h, at(AT_POINT) + 8, 8, trialheap.object(h, trial.number(h.k, "string")))
+    trialheap.set(h, at(VALUE), 8, trialheap.NIL_WORD)
 
     return made
 end
@@ -147,7 +120,7 @@ end
 local function field(h: Heap, object_: integer, id: integer, bytes: integer): integer
     local offset = shapes.fieldOf(h.k.all, h.of[object_] as integer, id)
 
-    return get(h, object_ + offset, bytes)
+    return trialheap.get(h, object_ + offset, bytes)
 end
 
 function M.fieldsLieInTheirOrder(): nil
@@ -155,37 +128,44 @@ function M.fieldsLieInTheirOrder(): nil
     local all = t.k.all
     local expected: {integer} = {32, 40, 48, 56, 64, 80, 88, 96}
     for id, offset in ipairs(expected) do
-        test.eq((shapes.fieldOf(all, t.node, id)), offset)
+        assert.eq((shapes.fieldOf(all, t.node, id)), offset)
     end
     local made = shapes.tableOf(all, t.node)
-    test.eq(made.size, 112)
-    test.eq(made.stride, 0)
-    test.eq(table.concat(made.references, " "), "40 48 72")
-    test.eq(table.concat(made.weak, " "), "56")
-    test.eq(table.concat(made.dynamic, " "), "80")
+    assert.eq(made.size, 112)
+    assert.eq(made.stride, 0)
+    assert.eq(table.concat(made.references, " "), "40 48 72")
+    assert.eq(table.concat(made.weak, " "), "56")
+    assert.eq(table.concat(made.dynamic, " "), "80")
     -- An element is a byte that says it is there and a point, whose own owner is last.
     made = shapes.tableOf(all, t.points)
-    test.eq(made.size, 40)
-    test.eq(made.stride, 24)
-    test.eq(table.concat(made.references, " "), "16")
+    assert.eq(made.size, 40)
+    assert.eq(made.stride, 24)
+    assert.eq(table.concat(made.references, " "), "16")
 end
 
 -- A node of a name, a size and a point, after one that may be there.
 function M.anObjectIsMadeWithItsFields(): nil
     local t = types()
-    local any_, i8 = graph.typeOf(t.k.all, "any"), number(t.k, "i8")
-    local g, p = begin(
+    local any_, i8 = graph.typeOf(t.k.all, "any"), trial.number(t.k, "i8")
+    local g, p = trialheap.begin(
         "make",
-        {takes(i8, graph.PLAIN), takes(t.text, graph.OWN), takes(t.maybe, graph.OWN), takes(t.point, graph.OWN)},
-        {takes(t.node, graph.OWN)},
+        {
+            trialheap.takes(i8, graph.PLAIN),
+            trialheap.takes(t.text, graph.OWN),
+            trialheap.takes(t.maybe, graph.OWN),
+            trialheap.takes(t.point, graph.OWN)
+        },
+        {trialheap.takes(t.node, graph.OWN)},
         true
     )
-    local none = emit(g, "const.nil", any_, {}, {own(any_)})
-    local nobody = emit(g, "const.nil", t.maybe, {}, {own(t.maybe)})
-    local one = emit(g, "const", t.i64, {}, {plain(t.i64)}, {constant = 51})
-    local mark = emit(g, "some", t.i64, {one}, {plain(t.maybeNumber)})
-    local yes = emit(g, "const", number(t.k, "bool"), {}, {plain(number(t.k, "bool"))}, {constant = 1})
-    local made = emit(g, "new", t.node, {}, {own(t.node)}, {owner = "unique"}, {
+    local none = trialheap.emit(g, "const.nil", any_, {}, {trial.own(any_)})
+    local nobody = trialheap.emit(g, "const.nil", t.maybe, {}, {trial.own(t.maybe)})
+    local one = trialheap.emit(g, "const", t.i64, {}, {trial.plain(t.i64)}, {constant = 51})
+    local mark = trialheap.emit(g, "some", t.i64, {one}, {trial.plain(t.maybeNumber)})
+    local yes = trialheap.emit(g, "const", trial.number(t.k, "bool"), {}, {trial.plain(trial.number(t.k, "bool"))}, {
+        constant = 1
+    })
+    local made = trialheap.emit(g, "new", t.node, {}, {trial.own(t.node)}, {owner = "unique"}, {
         {to = 2, passes = {p[2], p[3], p[4], none, nobody}}
     })
     for id, value in pairs({
@@ -197,32 +177,32 @@ function M.anObjectIsMadeWithItsFields(): nil
         [FLAG] = yes,
         [MARK] = mark
     }) do
-        emit(g, "init", g.types[value], {made, value}, {}, {path = {id}})
+        trialheap.emit(g, "init", g.types[value], {made, value}, {}, {path = {id}})
     end
-    emit(g, "init", t.maybe, {made, nobody}, {}, {path = {BACK}})
-    emit(g, "seal", t.node, {made}, {})
-    emit(g, "return", 0, {made}, {})
-    raising(t.k, g, {t.text, t.maybe, t.point, any_, t.maybe})
-    each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
-        local name, owner = object(h, t.text), object(h, t.text)
+    trialheap.emit(g, "init", t.maybe, {made, nobody}, {}, {path = {BACK}})
+    trialheap.emit(g, "seal", t.node, {made}, {})
+    trialheap.emit(g, "return", 0, {made}, {})
+    trialheap.raising(t.k, g, {t.text, t.maybe, t.point, any_, t.maybe})
+    trialheap.each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
+        local name, owner = trialheap.object(h, t.text), trialheap.object(h, t.text)
         local next = node(h, t, 1, 0)
         local made_ = call({-3, name, next, -500, owner}).values[1]
-        test.eq(field(h, made_, SIZE, 1), 253)
-        test.eq(field(h, made_, NAME, 8), name)
-        test.eq(field(h, made_, NEXT, 8), next)
-        test.eq(field(h, made_, AT_POINT, 2), 65536 - 500)
-        test.eq(field(h, made_, VALUE, 8), NIL_WORD)
-        test.eq(field(h, made_, FLAG, 1), 1)
-        test.eq(field(h, made_, MARK, 1), 1)
-        test.eq(get(h, made_ + 104, 8), 51)
-        test.eq(claims(h, name), 1)
-        letGo(h, made_)
-        test.eq(living(h), 0)
+        assert.eq(field(h, made_, SIZE, 1), 253)
+        assert.eq(field(h, made_, NAME, 8), name)
+        assert.eq(field(h, made_, NEXT, 8), next)
+        assert.eq(field(h, made_, AT_POINT, 2), 65536 - 500)
+        assert.eq(field(h, made_, VALUE, 8), trialheap.NIL_WORD)
+        assert.eq(field(h, made_, FLAG, 1), 1)
+        assert.eq(field(h, made_, MARK, 1), 1)
+        assert.eq(trialheap.get(h, made_ + 104, 8), 51)
+        assert.eq(trialheap.claims(h, name), 1)
+        trialheap.letGo(h, made_)
+        assert.eq(trialheap.living(h), 0)
         -- With no room, all it was given goes.
         h.full = true
-        name, owner = object(h, t.text), object(h, t.text)
-        test.eq(reason(call({1, name, node(h, t, 1, 0), 2, owner})), state.REASONS.memory)
-        test.eq(living(h), 0)
+        name, owner = trialheap.object(h, t.text), trialheap.object(h, t.text)
+        assert.eq(trial.reason(call({1, name, node(h, t, 1, 0), 2, owner})), state.REASONS.memory)
+        assert.eq(trialheap.living(h), 0)
     end)
 end
 
@@ -230,71 +210,76 @@ end
 -- special.
 function M.aClaimIsCounted(): nil
     local t = types()
-    local g, p = begin(
+    local g, p = trialheap.begin(
         "claims",
-        {takes(t.node, graph.REF), takes(t.maybe, graph.OWN), takes(t.maybe, graph.OWN)},
-        {takes(t.node, graph.OWN)},
+        {trialheap.takes(t.node, graph.REF), trialheap.takes(t.maybe, graph.OWN), trialheap.takes(t.maybe, graph.OWN)},
+        {trialheap.takes(t.node, graph.OWN)},
         false
     )
-    local made = emit(g, "claim", t.node, {p[1]}, {own(t.node)})
-    release(g, p[2])
-    release(g, p[3])
-    emit(g, "return", 0, {made}, {})
-    each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
+    local made = trialheap.emit(g, "claim", t.node, {p[1]}, {trial.own(t.node)})
+    trialheap.release(g, p[2])
+    trialheap.release(g, p[3])
+    trialheap.emit(g, "return", 0, {made}, {})
+    trialheap.each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
         local a, b = node(h, t, 1, 0), node(h, t, 2, 0)
-        test.eq(call({a, 0, 0}).values[1], a)
-        test.eq(claims(h, a), 2)
-        set(h, b + shapes.CLAIMS, 4, 3)
+        assert.eq(call({a, 0, 0}).values[1], a)
+        assert.eq(trialheap.claims(h, a), 2)
+        trialheap.set(h, b + shapes.CLAIMS, 4, 3)
         call({a, 0, b})
         call({a, b, 0})
-        test.eq(claims(h, a), 4)
-        test.eq(claims(h, b), 1)
-        test.eq(h.slow, 0)
+        assert.eq(trialheap.claims(h, a), 4)
+        assert.eq(trialheap.claims(h, b), 1)
+        assert.eq(h.slow, 0)
         call({a, b, a})
-        test.eq(claims(h, a), 4)
-        test.eq(h.gone[b], true)
-        test.eq(h.slow, 1)
+        assert.eq(trialheap.claims(h, a), 4)
+        assert.eq(h.gone[b], true)
+        assert.eq(h.slow, 1)
         -- What no one frees, and what a region does, keep their count.
         for _, count in ipairs({objects.RESERVED, objects.RESERVED + 1}) do
-            set(h, a + shapes.CLAIMS, 4, count)
+            trialheap.set(h, a + shapes.CLAIMS, 4, count)
             h.slow = 0
             call({a, a, a})
-            test.eq(claims(h, a), count)
-            test.eq(h.slow, 3)
+            assert.eq(trialheap.claims(h, a), count)
+            assert.eq(h.slow, 3)
         end
         -- The last count the code can write.
-        set(h, a + shapes.CLAIMS, 4, objects.RESERVED - 2)
+        trialheap.set(h, a + shapes.CLAIMS, 4, objects.RESERVED - 2)
         h.slow = 0
         call({a, 0, 0})
-        test.eq(claims(h, a), objects.RESERVED - 1)
-        test.eq(h.slow, 0)
+        assert.eq(trialheap.claims(h, a), objects.RESERVED - 1)
+        assert.eq(h.slow, 0)
         call({a, 0, 0})
-        test.eq(claims(h, a), objects.RESERVED - 1)
-        test.eq(h.slow, 1)
+        assert.eq(trialheap.claims(h, a), objects.RESERVED - 1)
+        assert.eq(h.slow, 1)
     end)
 end
 
 function M.aReplacedValueIsReleased(): nil
     local t = types()
-    local g, p = begin("replace", {takes(t.node, graph.REF), takes(t.maybe, graph.OWN)}, {}, false)
-    emit(g, "replace", t.maybe, {p[1], p[2]}, {}, {path = {NEXT}})
-    emit(g, "return", 0, {}, {})
-    each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
+    local g, p = trialheap.begin(
+        "replace",
+        {trialheap.takes(t.node, graph.REF), trialheap.takes(t.maybe, graph.OWN)},
+        {},
+        false
+    )
+    trialheap.emit(g, "replace", t.maybe, {p[1], p[2]}, {}, {path = {NEXT}})
+    trialheap.emit(g, "return", 0, {}, {})
+    trialheap.each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
         local shared = node(h, t, 1, 0)
         local last = node(h, t, 2, node(h, t, 3, shared))
         local first = node(h, t, 4, last)
-        set(h, shared + shapes.CLAIMS, 4, 2)
+        trialheap.set(h, shared + shapes.CLAIMS, 4, 2)
         call({first, 0})
-        test.eq(field(h, first, NEXT, 8), 0)
+        assert.eq(field(h, first, NEXT, 8), 0)
         -- Two nodes went, each with its two texts, and the one others have stays.
-        test.eq(claims(h, shared), 1)
-        test.eq(living(h), 6)
+        assert.eq(trialheap.claims(h, shared), 1)
+        assert.eq(trialheap.living(h), 6)
         call({first, shared})
         call({first, node(h, t, 5, 0)})
-        test.eq(h.gone[shared], true)
-        test.eq(living(h), 6)
-        letGo(h, first)
-        test.eq(living(h), 0)
+        assert.eq(h.gone[shared], true)
+        assert.eq(trialheap.living(h), 6)
+        trialheap.letGo(h, first)
+        assert.eq(trialheap.living(h), 0)
     end)
 end
 
@@ -302,23 +287,28 @@ end
 -- A store that asks first fails before it changes anything, and lets go of the value.
 function M.aStoreThatMayCloseACycleFails(): nil
     local t = types()
-    local g, p = begin("keep", {takes(t.node, graph.REF), takes(t.maybe, graph.OWN)}, {}, true)
-    emit(g, "owner.check", t.maybe, {p[1], p[2]}, {}, nil, {{to = 2, passes = {p[2]}}})
-    emit(g, "replace", t.maybe, {p[1], p[2]}, {}, {path = {NEXT}})
-    emit(g, "return", 0, {}, {})
-    raising(t.k, g, {t.maybe})
-    each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
+    local g, p = trialheap.begin(
+        "keep",
+        {trialheap.takes(t.node, graph.REF), trialheap.takes(t.maybe, graph.OWN)},
+        {},
+        true
+    )
+    trialheap.emit(g, "owner.check", t.maybe, {p[1], p[2]}, {}, nil, {{to = 2, passes = {p[2]}}})
+    trialheap.emit(g, "replace", t.maybe, {p[1], p[2]}, {}, {path = {NEXT}})
+    trialheap.emit(g, "return", 0, {}, {})
+    trialheap.raising(t.k, g, {t.maybe})
+    trialheap.each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
         local first, second, third = node(h, t, 1, 0), node(h, t, 2, 0), node(h, t, 3, 0)
-        test.eq(call({first, second}).failed, nil)
-        test.eq(h.asked[1][1], first)
-        test.eq(h.asked[1][2], second)
+        assert.eq(call({first, second}).failed, nil)
+        assert.eq(h.asked[1][1], first)
+        assert.eq(h.asked[1][2], second)
         h.refuses = true
-        test.eq(reason(call({first, third})), state.REASONS.cycle)
-        test.eq(field(h, first, NEXT, 8), second)
-        test.eq(h.gone[third], true)
-        test.eq(claims(h, first), 1)
-        letGo(h, first)
-        test.eq(living(h), 0)
+        assert.eq(trial.reason(call({first, third})), state.REASONS.cycle)
+        assert.eq(field(h, first, NEXT, 8), second)
+        assert.eq(h.gone[third], true)
+        assert.eq(trialheap.claims(h, first), 1)
+        trialheap.letGo(h, first)
+        assert.eq(trialheap.living(h), 0)
     end)
 end
 
@@ -327,69 +317,79 @@ end
 function M.anObjectHasNoClaimOnItself(): nil
     local t = types()
     local any_ = graph.typeOf(t.k.all, "any")
-    local g, p = begin("replace", {takes(t.node, graph.REF), takes(t.maybe, graph.OWN)}, {}, false)
-    emit(g, "replace", t.maybe, {p[1], p[2]}, {}, {path = {NEXT}})
-    emit(g, "return", 0, {}, {})
-    each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
+    local g, p = trialheap.begin(
+        "replace",
+        {trialheap.takes(t.node, graph.REF), trialheap.takes(t.maybe, graph.OWN)},
+        {},
+        false
+    )
+    trialheap.emit(g, "replace", t.maybe, {p[1], p[2]}, {}, {path = {NEXT}})
+    trialheap.emit(g, "return", 0, {}, {})
+    trialheap.each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
         local first = node(h, t, 1, 0)
         for _ = 1, 2 do
-            set(h, first + shapes.CLAIMS, 4, 2)
+            trialheap.set(h, first + shapes.CLAIMS, 4, 2)
             call({first, first})
-            test.eq(claims(h, first), 1)
+            assert.eq(trialheap.claims(h, first), 1)
         end
         call({first, 0})
-        test.eq(claims(h, first), 1)
-        set(h, first + shapes.CLAIMS, 4, 2)
+        assert.eq(trialheap.claims(h, first), 1)
+        trialheap.set(h, first + shapes.CLAIMS, 4, 2)
         call({first, first})
-        letGo(h, first)
-        test.eq(living(h), 0)
+        trialheap.letGo(h, first)
+        assert.eq(trialheap.living(h), 0)
     end)
 
-    g, p = begin("exchange", {takes(t.node, graph.REF), takes(any_, graph.OWN)}, {takes(any_, graph.OWN)}, false)
-    local held = emit(g, "exchange", any_, {p[1], p[2]}, {own(any_)}, {path = {VALUE}})
-    emit(g, "return", 0, {held}, {})
-    each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
+    g, p = trialheap.begin(
+        "exchange",
+        {trialheap.takes(t.node, graph.REF), trialheap.takes(any_, graph.OWN)},
+        {trialheap.takes(any_, graph.OWN)},
+        false
+    )
+    local held = trialheap.emit(g, "exchange", any_, {p[1], p[2]}, {trial.own(any_)}, {path = {VALUE}})
+    trialheap.emit(g, "return", 0, {held}, {})
+    trialheap.each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
         local first = node(h, t, 1, 0)
         local word = 0x7ffd << 48 | first
-        set(h, first + shapes.CLAIMS, 4, 2)
-        test.eq(call({first, word}).values[1], NIL_WORD)
-        test.eq(claims(h, first), 1)
-        test.eq(call({first, NIL_WORD}).values[1], word)
-        test.eq(claims(h, first), 2)
+        trialheap.set(h, first + shapes.CLAIMS, 4, 2)
+        assert.eq(call({first, word}).values[1], trialheap.NIL_WORD)
+        assert.eq(trialheap.claims(h, first), 1)
+        assert.eq(call({first, trialheap.NIL_WORD}).values[1], word)
+        assert.eq(trialheap.claims(h, first), 2)
     end)
 end
 
 function M.aPlaceIsTakenAndExchanged(): nil
     local t = types()
     local any_ = graph.typeOf(t.k.all, "any")
-    local g, p = begin(
+    local g, p = trialheap.begin(
         "swap",
-        {takes(t.node, graph.REF), takes(t.point, graph.OWN)},
-        {takes(t.maybe, graph.OWN), takes(t.point, graph.OWN), takes(any_, graph.OWN)},
+        {trialheap.takes(t.node, graph.REF), trialheap.takes(t.point, graph.OWN)},
+        {trialheap.takes(t.maybe, graph.OWN), trialheap.takes(t.point, graph.OWN), trialheap.takes(any_, graph.OWN)},
         false
     )
-    local taken = emit(g, "take", t.maybe, {p[1]}, {own(t.maybe)}, {path = {NEXT}})
-    local held = emit(g, "exchange", t.point, {p[1], p[2]}, {own(t.point)}, {path = {AT_POINT}})
-    local value = emit(g, "take", any_, {p[1]}, {own(any_)}, {path = {VALUE}})
-    emit(g, "return", 0, {taken, held, value}, {})
-    each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
+    local taken = trialheap.emit(g, "take", t.maybe, {p[1]}, {trial.own(t.maybe)}, {path = {NEXT}})
+    local held = trialheap.emit(g, "exchange", t.point, {p[1], p[2]}, {trial.own(t.point)}, {path = {AT_POINT}})
+    local value = trialheap.emit(g, "take", any_, {p[1]}, {trial.own(any_)}, {path = {VALUE}})
+    trialheap.emit(g, "return", 0, {taken, held, value}, {})
+    trialheap.each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
         local next = node(h, t, 1, 0)
         local first = node(h, t, 7, next)
         local offset = shapes.fieldOf(t.k.all, t.node, VALUE)
-        set(h, first + offset, 8, 1234)
-        local was, owner = field(h, first, AT_POINT, 16), object(h, t.text)
-        test.eq(was, 7)
-        was = get(h, first + 72, 8)
+        trialheap.set(h, first + offset, 8, 1234)
+        local was, owner = field(h, first, AT_POINT, 16), trialheap.object(h, t.text)
+        assert.eq(was, 7)
+        was = trialheap.get(h, first + 72, 8)
         local made = call({first, -9, owner}).values
-        test.eq(made[1], next)
-        test.eq(made[2], 7)
-        test.eq(made[3], was)
-        test.eq(made[4], 1234)
-        test.eq(field(h, first, NEXT, 8), 0)
-        test.eq(field(h, first, VALUE, 8), NIL_WORD)
-        test.eq(field(h, first, AT_POINT, 2), 65536 - 9)
-        test.eq(get(h, first + 72, 8), owner)
-        test.eq(h.slow, 0)
+        assert.eq(made[1], next)
+        assert.eq(made[2], 7)
+        assert.eq(made[3], was)
+        assert.eq(made[4], 1234)
+        assert.eq(field(h, first, NEXT, 8), 0)
+        assert.eq(field(h, first, VALUE, 8), trialheap.NIL_WORD)
+        assert.eq(field(h, first, AT_POINT, 2), 65536 - 9)
+        assert.eq(trialheap.get(h, first + 72, 8), owner)
+        assert.eq(h.slow, 0)
     end)
 end
 
@@ -397,67 +397,84 @@ end
 -- written at an index, which lets go of what it was given where that is outside.
 function M.aPathGoesThroughAList(): nil
     local t = types()
-    local i16 = number(t.k, "i16")
-    local g, p = begin(
+    local i16 = trial.number(t.k, "i16")
+    local g, p = trialheap.begin(
         "read",
-        {takes(t.nodes, graph.REF), takes(t.i64, graph.PLAIN)},
-        {takes(i16, graph.PLAIN), takes(t.i64, graph.PLAIN)},
+        {trialheap.takes(t.nodes, graph.REF), trialheap.takes(t.i64, graph.PLAIN)},
+        {trialheap.takes(i16, graph.PLAIN), trialheap.takes(t.i64, graph.PLAIN)},
         true
     )
-    local x = emit(g, "load", i16, {p[1], p[2]}, {plain(i16)}, {path = {graph.AT, AT_POINT, X}}, {
+    local x = trialheap.emit(g, "load", i16, {p[1], p[2]}, {trial.plain(i16)}, {path = {graph.AT, AT_POINT, X}}, {
         {to = 2, passes = {}}
     })
-    local length = emit(g, "length", t.nodes, {p[1]}, {plain(t.i64)})
-    emit(g, "return", 0, {x, length}, {})
-    raising(t.k, g)
+    local length = trialheap.emit(g, "length", t.nodes, {p[1]}, {trial.plain(t.i64)})
+    trialheap.emit(g, "return", 0, {x, length}, {})
+    trialheap.raising(t.k, g)
 
     local function list(h: Heap, count: integer): integer
-        local made = object(h, t.nodes)
-        resize(h, made, count)
+        local made = trialheap.object(h, t.nodes)
+        trialheap.resize(h, made, count)
         for index = 0, count - 1 do
-            set(h, get(h, made + shapes.ELEMENTS, 8) + index * 8, 8, node(h, t, index + 10, 0))
+            trialheap.set(h, trialheap.get(h, made + shapes.ELEMENTS, 8) + index * 8, 8, node(h, t, index + 10, 0))
         end
-        set(h, made + shapes.COUNT, 8, count)
+        trialheap.set(h, made + shapes.COUNT, 8, count)
 
         return made
     end
 
-    each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
+    trialheap.each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
         local nodes = list(h, 3)
         local made = call({nodes, 2})
-        test.eq(made.values[1], 12)
-        test.eq(made.values[2], 3)
-        test.eq(reason(call({nodes, 3})), state.REASONS.index)
-        test.eq(reason(call({nodes, -1})), state.REASONS.index)
+        assert.eq(made.values[1], 12)
+        assert.eq(made.values[2], 3)
+        assert.eq(trial.reason(call({nodes, 3})), state.REASONS.index)
+        assert.eq(trial.reason(call({nodes, -1})), state.REASONS.index)
     end)
 
     for _, shared in ipairs({true, false}) do
-        g, p = begin(
+        g, p = trialheap.begin(
             "write",
-            {takes(t.nodes, graph.REF), takes(t.i64, graph.PLAIN), takes(t.node, graph.OWN), takes(t.text, graph.OWN)},
+            {
+                trialheap.takes(t.nodes, graph.REF),
+                trialheap.takes(t.i64, graph.PLAIN),
+                trialheap.takes(t.node, graph.OWN),
+                trialheap.takes(t.text, graph.OWN)
+            },
             {},
             true
         )
-        emit(g, "replace", t.node, {p[1], p[2], p[3]}, {}, {path = {graph.AT}}, {{to = 2, passes = {p[4]}}})
+        trialheap.emit(g, "replace", t.node, {p[1], p[2], p[3]}, {}, {path = {graph.AT}}, {{to = 2, passes = {p[4]}}})
         if shared then
-            release(g, p[4])
+            trialheap.release(g, p[4])
         else
-            emit(g, "replace", t.text, {p[1], p[2], p[4]}, {}, {path = {graph.AT, NAME}}, {{to = 3, passes = {}}})
+            trialheap.emit(g, "replace", t.text, {p[1], p[2], p[4]}, {}, {path = {graph.AT, NAME}}, {
+                {to = 3, passes = {}}
+            })
         end
-        emit(g, "return", 0, {}, {})
-        raising(t.k, g, {t.text})
+        trialheap.emit(g, "return", 0, {}, {})
+        trialheap.raising(t.k, g, {t.text})
         if not shared then
-            raising(t.k, g)
+            trialheap.raising(t.k, g)
         end
-        each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
+        trialheap.each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
             local nodes = list(h, 2)
-            local before = living(h)
-            test.eq(call({nodes, 1, node(h, t, 5, 0), object(h, t.text)}).failed, nil)
-            test.eq(living(h), before)
-            test.eq(reason(call({nodes, 2, node(h, t, 5, 0), object(h, t.text)})), state.REASONS.index)
-            test.eq(living(h), before)
-            letGo(h, nodes)
-            test.eq(living(h), 0)
+            local before = trialheap.living(h)
+            assert.eq(call({nodes, 1, node(h, t, 5, 0), trialheap.object(h, t.text)}).failed, nil)
+            assert.eq(trialheap.living(h), before)
+            assert.eq(
+                trial.reason(
+                    call({
+                        nodes,
+                        2,
+                        node(h, t, 5, 0),
+                        trialheap.object(h, t.text)
+                    })
+                ),
+                state.REASONS.index
+            )
+            assert.eq(trialheap.living(h), before)
+            trialheap.letGo(h, nodes)
+            assert.eq(trialheap.living(h), 0)
         end)
     end
 end
@@ -467,191 +484,234 @@ end
 -- failure edge ends it.
 function M.aFailedReadLeavesItsObjectAlone(): nil
     local t = types()
-    local small = number(t.k, "i8")
-    local g, p = begin(
+    local small = trial.number(t.k, "i8")
+    local g, p = trialheap.begin(
         "lost",
-        {takes(t.nodes, graph.OWN), takes(t.i64, graph.PLAIN)},
-        {takes(small, graph.PLAIN)},
+        {trialheap.takes(t.nodes, graph.OWN), trialheap.takes(t.i64, graph.PLAIN)},
+        {trialheap.takes(small, graph.PLAIN)},
         true
     )
-    local size = emit(g, "load", small, {p[1], p[2]}, {plain(small)}, {path = {graph.AT, SIZE}}, {
+    local size = trialheap.emit(g, "load", small, {p[1], p[2]}, {trial.plain(small)}, {path = {graph.AT, SIZE}}, {
         {to = 2, passes = {p[1]}}
     })
-    emit(g, "release", t.nodes, {p[1]}, {})
-    emit(g, "return", 0, {size}, {})
-    raising(t.k, g, {t.nodes})
-    each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
-        test.eq(reason(call({object(h, t.nodes), 0})), state.REASONS.index)
-        test.eq(living(h), 0)
+    trialheap.emit(g, "release", t.nodes, {p[1]}, {})
+    trialheap.emit(g, "return", 0, {size}, {})
+    trialheap.raising(t.k, g, {t.nodes})
+    trialheap.each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
+        assert.eq(trial.reason(call({trialheap.object(h, t.nodes), 0})), state.REASONS.index)
+        assert.eq(trialheap.living(h), 0)
     end)
 end
 
 function M.aListGrowsAndShrinks(): nil
     local t = types()
-    local g, p = begin("list", {takes(t.i64, graph.PLAIN)}, {takes(t.points, graph.OWN)}, true)
-    local made = emit(g, "new.list", t.maybePoint, {p[1]}, {own(t.points)}, {owner = "unique"}, {{to = 2, passes = {}}})
-    emit(g, "return", 0, {made}, {})
-    raising(t.k, g)
-    each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
+    local g, p = trialheap.begin(
+        "list",
+        {trialheap.takes(t.i64, graph.PLAIN)},
+        {trialheap.takes(t.points, graph.OWN)},
+        true
+    )
+    local made = trialheap.emit(g, "new.list", t.maybePoint, {p[1]}, {trial.own(t.points)}, {owner = "unique"}, {
+        {to = 2, passes = {}}
+    })
+    trialheap.emit(g, "return", 0, {made}, {})
+    trialheap.raising(t.k, g)
+    trialheap.each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
         local list = call({4}).values[1]
-        test.eq(get(h, list + shapes.ROOM, 8), 4)
-        test.eq(get(h, list + shapes.COUNT, 8), 0)
+        assert.eq(trialheap.get(h, list + shapes.ROOM, 8), 4)
+        assert.eq(trialheap.get(h, list + shapes.COUNT, 8), 0)
     end)
 
-    g, p = begin("push", {takes(t.points, graph.REF), takes(t.maybePoint, graph.OWN)}, {}, true)
-    emit(g, "list.push", t.maybePoint, {p[1], p[2]}, {}, nil, {{to = 2, passes = {}}})
-    emit(g, "return", 0, {}, {})
-    raising(t.k, g)
-    each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
-        local list = object(h, t.points)
+    g, p = trialheap.begin(
+        "push",
+        {trialheap.takes(t.points, graph.REF), trialheap.takes(t.maybePoint, graph.OWN)},
+        {},
+        true
+    )
+    trialheap.emit(g, "list.push", t.maybePoint, {p[1], p[2]}, {}, nil, {{to = 2, passes = {}}})
+    trialheap.emit(g, "return", 0, {}, {})
+    trialheap.raising(t.k, g)
+    trialheap.each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
+        local list = trialheap.object(h, t.points)
         for index = 1, 6 do
-            test.eq(call({list, 1, -index, object(h, t.text)}).failed, nil)
+            assert.eq(call({list, 1, -index, trialheap.object(h, t.text)}).failed, nil)
         end
         call({list, 0, 0, 0})
-        test.eq(get(h, list + shapes.COUNT, 8), 7)
-        test.eq(living(h), 7)
+        assert.eq(trialheap.get(h, list + shapes.COUNT, 8), 7)
+        assert.eq(trialheap.living(h), 7)
         h.full = true
-        test.eq(reason(call({list, 1, 9, object(h, t.text)})), state.REASONS.memory)
-        test.eq(reason(call({list, 0, 0, 0})), state.REASONS.memory)
-        test.eq(living(h), 7)
-        local start = get(h, list + shapes.ELEMENTS, 8)
+        assert.eq(trial.reason(call({list, 1, 9, trialheap.object(h, t.text)})), state.REASONS.memory)
+        assert.eq(trial.reason(call({list, 0, 0, 0})), state.REASONS.memory)
+        assert.eq(trialheap.living(h), 7)
+        local start = trialheap.get(h, list + shapes.ELEMENTS, 8)
         for index = 1, 6 do
-            test.eq(get(h, start + (index - 1) * 24, 1), 1)
-            test.eq(get(h, start + (index - 1) * 24 + 8, 2), 65536 - index)
+            assert.eq(trialheap.get(h, start + (index - 1) * 24, 1), 1)
+            assert.eq(trialheap.get(h, start + (index - 1) * 24 + 8, 2), 65536 - index)
         end
-        letGo(h, list)
-        test.eq(living(h), 0)
+        trialheap.letGo(h, list)
+        assert.eq(trialheap.living(h), 0)
     end)
 
-    g, p = begin("pop", {takes(t.nodes, graph.REF)}, {takes(t.maybe, graph.OWN), takes(t.i64, graph.PLAIN)}, false)
-    local last = emit(g, "list.pop", t.node, {p[1]}, {own(t.maybe)})
-    local length = emit(g, "length", t.nodes, {p[1]}, {plain(t.i64)})
-    emit(g, "return", 0, {last, length}, {})
-    each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
-        local nodes = object(h, t.nodes)
-        resize(h, nodes, 1)
+    g, p = trialheap.begin(
+        "pop",
+        {trialheap.takes(t.nodes, graph.REF)},
+        {trialheap.takes(t.maybe, graph.OWN), trialheap.takes(t.i64, graph.PLAIN)},
+        false
+    )
+    local last = trialheap.emit(g, "list.pop", t.node, {p[1]}, {trial.own(t.maybe)})
+    local length = trialheap.emit(g, "length", t.nodes, {p[1]}, {trial.plain(t.i64)})
+    trialheap.emit(g, "return", 0, {last, length}, {})
+    trialheap.each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
+        local nodes = trialheap.object(h, t.nodes)
+        trialheap.resize(h, nodes, 1)
         local held = node(h, t, 1, 0)
-        set(h, get(h, nodes + shapes.ELEMENTS, 8), 8, held)
-        set(h, nodes + shapes.COUNT, 8, 1)
+        trialheap.set(h, trialheap.get(h, nodes + shapes.ELEMENTS, 8), 8, held)
+        trialheap.set(h, nodes + shapes.COUNT, 8, 1)
         local answered = call({nodes}).values
-        test.eq(answered[1], held)
-        test.eq(answered[2], 0)
+        assert.eq(answered[1], held)
+        assert.eq(answered[2], 0)
         answered = call({nodes}).values
-        test.eq(answered[1], 0)
-        test.eq(answered[2], 0)
+        assert.eq(answered[1], 0)
+        assert.eq(answered[2], 0)
     end)
 end
 
 function M.anOptionalSaysWhetherItIsThere(): nil
     local t = types()
-    local bool = number(t.k, "bool")
-    local g, p = begin(
+    local bool = trial.number(t.k, "bool")
+    local g, p = trialheap.begin(
         "optional",
-        {takes(t.maybeNumber, graph.PLAIN), takes(t.maybe, graph.OWN)},
-        {takes(t.i64, graph.PLAIN), takes(t.node, graph.OWN), takes(bool, graph.PLAIN)},
+        {trialheap.takes(t.maybeNumber, graph.PLAIN), trialheap.takes(t.maybe, graph.OWN)},
+        {trialheap.takes(t.i64, graph.PLAIN), trialheap.takes(t.node, graph.OWN), trialheap.takes(bool, graph.PLAIN)},
         true
     )
-    local there = emit(g, "is.some", t.node, {p[2]}, {plain(bool)})
-    local number_ = emit(g, "unwrap", t.i64, {p[1]}, {plain(t.i64)}, nil, {{to = 2, passes = {p[2]}}})
-    local held = emit(g, "unwrap", t.node, {p[2]}, {own(t.node)}, nil, {{to = 2, passes = {p[2]}}})
-    emit(g, "return", 0, {number_, held, there}, {})
-    raising(t.k, g, {t.maybe})
-    each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
+    local there = trialheap.emit(g, "is.some", t.node, {p[2]}, {trial.plain(bool)})
+    local number_ = trialheap.emit(g, "unwrap", t.i64, {p[1]}, {trial.plain(t.i64)}, nil, {{to = 2, passes = {p[2]}}})
+    local held = trialheap.emit(g, "unwrap", t.node, {p[2]}, {trial.own(t.node)}, nil, {{to = 2, passes = {p[2]}}})
+    trialheap.emit(g, "return", 0, {number_, held, there}, {})
+    trialheap.raising(t.k, g, {t.maybe})
+    trialheap.each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
         local held_ = node(h, t, 1, 0)
         local made = call({1, 0, held_}).values
-        test.eq(made[1], 0)
-        test.eq(made[2], held_)
-        test.eq(made[3], 1)
-        test.eq(reason(call({1, 5, 0})), state.REASONS.nothing)
-        test.eq(living(h), 3)
-        test.eq(reason(call({0, 5, held_})), state.REASONS.nothing)
-        test.eq(living(h), 0)
+        assert.eq(made[1], 0)
+        assert.eq(made[2], held_)
+        assert.eq(made[3], 1)
+        assert.eq(trial.reason(call({1, 5, 0})), state.REASONS.nothing)
+        assert.eq(trialheap.living(h), 3)
+        assert.eq(trial.reason(call({0, 5, held_})), state.REASONS.nothing)
+        assert.eq(trialheap.living(h), 0)
     end)
 
-    g, p = begin(
+    g, p = trialheap.begin(
         "wrap",
-        {takes(t.i64, graph.PLAIN), takes(t.node, graph.OWN)},
-        {takes(t.maybeNumber, graph.PLAIN), takes(t.maybe, graph.OWN), takes(t.maybeNumber, graph.PLAIN)},
+        {trialheap.takes(t.i64, graph.PLAIN), trialheap.takes(t.node, graph.OWN)},
+        {
+            trialheap.takes(t.maybeNumber, graph.PLAIN),
+            trialheap.takes(t.maybe, graph.OWN),
+            trialheap.takes(t.maybeNumber, graph.PLAIN)
+        },
         false
     )
-    local one = emit(g, "some", t.i64, {p[1]}, {plain(t.maybeNumber)})
-    local two = emit(g, "some", t.node, {p[2]}, {own(t.maybe)})
-    local none = emit(g, "const.nil", t.maybeNumber, {}, {plain(t.maybeNumber)})
-    emit(g, "return", 0, {one, two, none}, {})
-    each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
+    local one = trialheap.emit(g, "some", t.i64, {p[1]}, {trial.plain(t.maybeNumber)})
+    local two = trialheap.emit(g, "some", t.node, {p[2]}, {trial.own(t.maybe)})
+    local none = trialheap.emit(g, "const.nil", t.maybeNumber, {}, {trial.plain(t.maybeNumber)})
+    trialheap.emit(g, "return", 0, {one, two, none}, {})
+    trialheap.each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
         local held_ = node(h, t, 1, 0)
-        test.eq(table.concat(call({-6, held_}).values, " "), ("1 -6 %d 0 0"):format(held_))
+        assert.eq(table.concat(call({-6, held_}).values, " "), ("1 -6 %d 0 0"):format(held_))
     end)
 end
 
 -- A struct is its parts: one is read, and one replaced, which lets the old one go.
 function M.aStructIsItsParts(): nil
     local t = types()
-    local i16 = number(t.k, "i16")
-    local g, p = begin(
+    local i16 = trial.number(t.k, "i16")
+    local g, p = trialheap.begin(
         "struct",
-        {takes(t.point, graph.OWN), takes(t.text, graph.OWN)},
-        {takes(t.point, graph.OWN), takes(i16, graph.PLAIN)},
+        {trialheap.takes(t.point, graph.OWN), trialheap.takes(t.text, graph.OWN)},
+        {trialheap.takes(t.point, graph.OWN), trialheap.takes(i16, graph.PLAIN)},
         false
     )
-    local x = emit(g, "struct.get", t.point, {p[1]}, {plain(i16)}, {path = {X}})
-    local made = emit(g, "struct.with", t.point, {p[1], p[2]}, {own(t.point)}, {path = {OWNER}})
-    emit(g, "return", 0, {made, x}, {})
-    each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
-        local old, new = object(h, t.text), object(h, t.text)
-        test.eq(table.concat(call({-6, old, new}).values, " "), ("-6 %d -6"):format(new))
-        test.eq(h.gone[old], true)
-        test.eq(claims(h, new), 1)
+    local x = trialheap.emit(g, "struct.get", t.point, {p[1]}, {trial.plain(i16)}, {path = {X}})
+    local made = trialheap.emit(g, "struct.with", t.point, {p[1], p[2]}, {trial.own(t.point)}, {path = {OWNER}})
+    trialheap.emit(g, "return", 0, {made, x}, {})
+    trialheap.each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
+        local old, new = trialheap.object(h, t.text), trialheap.object(h, t.text)
+        assert.eq(table.concat(call({-6, old, new}).values, " "), ("-6 %d -6"):format(new))
+        assert.eq(h.gone[old], true)
+        assert.eq(trialheap.claims(h, new), 1)
     end)
 end
 
 function M.aWeakPlaceIsClearedByTheLastRelease(): nil
     local t = types()
-    local g, p = begin("link", {takes(t.node, graph.REF), takes(t.maybe, graph.REF)}, {}, false)
-    emit(g, "weak.store", t.node, {p[1], p[2]}, {}, {path = {BACK}})
-    emit(g, "return", 0, {}, {})
+    local g, p = trialheap.begin(
+        "link",
+        {trialheap.takes(t.node, graph.REF), trialheap.takes(t.maybe, graph.REF)},
+        {},
+        false
+    )
+    trialheap.emit(g, "weak.store", t.node, {p[1], p[2]}, {}, {path = {BACK}})
+    trialheap.emit(g, "return", 0, {}, {})
     local link = g
-    g, p = begin("follow", {takes(t.node, graph.REF)}, {takes(t.maybe, graph.OWN)}, false)
-    local held = emit(g, "weak.load", t.node, {p[1]}, {own(t.maybe)}, {path = {BACK}})
-    emit(g, "return", 0, {held}, {})
-    local follows = lowered(t.k, g)
+    g, p = trialheap.begin("follow", {trialheap.takes(t.node, graph.REF)}, {trialheap.takes(t.maybe, graph.OWN)}, false)
+    local held = trialheap.emit(g, "weak.load", t.node, {p[1]}, {trial.own(t.maybe)}, {path = {BACK}})
+    trialheap.emit(g, "return", 0, {held}, {})
+    local follows = trial.lowered(t.k, g)
     local form: integer = 0
-    each(t.k, link, function(h: Heap, call: function({integer}): Answer): nil
+    trialheap.each(t.k, link, function(h: Heap, call: function({integer}): Answer): nil
         form += 1
 
         local function follow(from: integer): integer
-            return answer(follows[form], g, {from}, runtime(h), h.memory, t.k.all).values[1]
+            return trial.answer(follows[form], g, {from}, trialheap.runtime(h), h.memory, t.k.all).values[1]
         end
 
         local a, b = node(h, t, 1, 0), node(h, t, 2, 0)
-        test.eq(follow(a), 0)
+        assert.eq(follow(a), 0)
         call({a, b})
-        test.eq(claims(h, b), 1)
-        test.eq(follow(a), b)
-        test.eq(claims(h, b), 2)
-        letGo(h, b)
-        letGo(h, b)
-        test.eq(follow(a), 0)
+        assert.eq(trialheap.claims(h, b), 1)
+        assert.eq(follow(a), b)
+        assert.eq(trialheap.claims(h, b), 2)
+        trialheap.letGo(h, b)
+        trialheap.letGo(h, b)
+        assert.eq(follow(a), 0)
         call({a, 0})
-        test.eq(follow(a), 0)
+        assert.eq(follow(a), 0)
     end)
-    test.eq(form, #backends.backends + 1)
+    assert.eq(form, #backend.list.backends + 1)
 end
 
 -- A place is lent, and written by who has it.
 function M.aPlaceIsLent(): nil
     local t = types()
     local place = graph.typeOf(t.k.all, "place", {t.point}, "own")
-    local i16 = number(t.k, "i16")
-    local g, p = begin("lend", {takes(t.node, graph.REF)}, {takes(i16, graph.PLAIN)}, false)
-    local lent = emit(g, "place", t.point, {p[1]}, {ref(place, -1)}, {path = {AT_POINT}})
-    local x = emit(g, "load", i16, {lent}, {plain(i16)}, {path = {X}})
-    emit(g, "store", i16, {lent, emit(g, "const", i16, {}, {plain(i16)}, {constant = 77})}, {}, {path = {X}})
-    emit(g, "return", 0, {x}, {})
-    each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
+    local i16 = trial.number(t.k, "i16")
+    local g, p = trialheap.begin(
+        "lend",
+        {trialheap.takes(t.node, graph.REF)},
+        {trialheap.takes(i16, graph.PLAIN)},
+        false
+    )
+    local lent = trialheap.emit(g, "place", t.point, {p[1]}, {trialheap.ref(place, -1)}, {path = {AT_POINT}})
+    local x = trialheap.emit(g, "load", i16, {lent}, {trial.plain(i16)}, {path = {X}})
+    trialheap.emit(
+        g,
+        "store",
+        i16,
+        {
+            lent,
+            trialheap.emit(g, "const", i16, {}, {trial.plain(i16)}, {
+                constant = 77
+            })
+        },
+        {},
+        {path = {X}}
+    )
+    trialheap.emit(g, "return", 0, {x}, {})
+    trialheap.each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
         local a = node(h, t, 5, 0)
-        test.eq(call({a}).values[1], 5)
-        test.eq(field(h, a, AT_POINT, 2), 77)
+        assert.eq(call({a}).values[1], 5)
+        assert.eq(field(h, a, AT_POINT, 2), 77)
     end)
 end
 

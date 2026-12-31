@@ -15,9 +15,8 @@ group, and nothing that is stored in one or that takes one is asked about.
 Only references with a claim count, since a weak one or one to an object that lasts owns
 nothing. An `any` leads to every type, and so does a table.
 ]]
-
-const {type Field, type Holding, type Type} = require("nupp.core.ir.graph")
-const {type Types} = require("nupp.core.ir.module")
+import nupp.core.ir.graph.{Field, Holding, Type}
+import nupp.core.ir.module.{Types}
 
 --- The groups of types whose objects hold no claim on anything that holds one, and of
 --- those an `any` can lead back to. The runtime has the same.

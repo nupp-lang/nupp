@@ -37,37 +37,32 @@ upload/download only where the program asks for them.
 applied with `buffer:view(layout)` without allocating device storage.
 Transfers remain dense; layout-aware kernels consume the explicit metadata.
 ]]
+import nupp.gpu.limits
+import nupp.gpu.operations
+import nupp.gpu.api
+import nupp.runtime.bindings.gpu
+import nupp.gpu.contracts.{Provider}
 
 export nupp.gpu.layout.{Layout}
 
-local {
-    type Buffer as ApiBuffer,
-    type Shared as ApiShared,
-    type Phases as ApiPhases,
-    type Context as ApiContext
-} = require("nupp.gpu.api")
-local limits = require("nupp.gpu.limits")
-local {type Provider} = require("nupp.gpu.contracts")
-
 local function provider(): Provider
-    return require("nupp.runtime.bindings.gpu")
+    return gpu
 end
 
-export type Buffer<T> = ApiBuffer<T>
-export type Shared<T> = ApiShared<T>
-export type Phases = ApiPhases
-export type Context = ApiContext
+export type Buffer<T> = api.Buffer<T>
+export type Shared<T> = api.Shared<T>
+export type Phases = api.Phases
+export type Context = api.Context
 export const portableworkgroupthreads = limits.PORTABLE_WORKGROUP_THREADS
 export const portablescratchbytes = limits.PORTABLE_SCRATCH_BYTES
 
 --- Executes uniformly ordered workgroup phases on the CPU.
 --- @raises string when size is outside the portable workgroup limit
-export function workgroups(groups: uint32, size: uint32, scoped controller: function(uint32, ApiPhases): nil): nil
+export function workgroups(groups: uint32, size: uint32, scoped controller: function(uint32, api.Phases): nil): nil
     local groupSize = size as integer
     if groupSize < 1 or groupSize > portableworkgroupthreads then
         error("nupp: GPU workgroup size exceeds the portable limit", 2)
     end
-    local operations = require("nupp.gpu.operations")
     local phases = operations.phases(groupSize)
     for groupIndex = 0, (groups as integer) - 1 do
         controller(math.u32.wrap(groupIndex), phases)
@@ -83,6 +78,6 @@ export function available(): boolean
 end
 
 --- Opens a compute device through the selected provider.
-export function open(): ApiContext
+export function open(): api.Context
     return provider().open()
 end

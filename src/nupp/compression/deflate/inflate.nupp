@@ -2,10 +2,9 @@
 
 -- RFC 1951 block decoder. Input and output spans belong to one call; only
 -- partial codes and the 32 KiB history are kept between calls.
-
-const contract = require("nupp.compression.contracts")
-const huffman = require("nupp.compression.deflate.huffman")
-const span = require("nupp.mem.span")
+import nupp.compression.deflate.huffman
+import nupp.mem.span
+import nupp.compression.contracts
 
 const WINDOW = 32768
 const LENGTH_BASE: {
@@ -107,11 +106,11 @@ export record Stream
                 break
             end
         end
-        local status: integer = contract.needinput
+        local status: integer = contracts.needinput
         if self.phase == "done" then
-            status = contract.finished
+            status = contracts.finished
         elseif self.outputAt > #output then
-            status = contract.needoutput
+            status = contracts.needoutput
         end
 
         return self.inputAt, self.outputAt, status

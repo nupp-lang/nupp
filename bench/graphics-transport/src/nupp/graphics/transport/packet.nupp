@@ -1,6 +1,5 @@
 @!internal
-
-local json = require("nupp.codec.json.provider")
+import nupp.codec.json.provider
 
 const MAGIC = "NUPPGPU\0"
 const VERSION = 1
@@ -27,8 +26,8 @@ local function readword(source: string, position: integer): integer
 end
 
 local function stablejson(value: any): string
-    if value == json.NULL or type(value) ~= "table" then
-        return json.encode(value)
+    if value == provider.NULL or type(value) ~= "table" then
+        return provider.encode(value)
     end
     local id = value.PointerId
     if type(id) == "table" and next(value, "PointerId") == nil then
@@ -36,7 +35,7 @@ local function stablejson(value: any): string
         return "{\"PointerId\":[" .. tostring(id[1]) .. ",1]}"
     end
     local records: {string} = {}
-    if json.isarray(value) then
+    if provider.isarray(value) then
         for index = 1, #value do
             records[index] = stablejson(value[index])
         end
@@ -48,7 +47,7 @@ local function stablejson(value: any): string
     end
     table.sort(names)
     for index, name in ipairs(names) do
-        records[index] = json.encode(name) .. ":" .. stablejson(value[name])
+        records[index] = provider.encode(name) .. ":" .. stablejson(value[name])
     end
 
     return "{" .. table.concat(records, ",") .. "}"
@@ -95,9 +94,9 @@ local function encodeRecords(metadata: any, setup: {any}, frame: {any}, assets: 
 end
 
 export function encode(fixture: string, assets: {[string]: string}): string
-    local document = json.decode(fixture)
+    local document = provider.decode(fixture)
     assert(
-        document.schema == 1 and json.isarray(document.setup) and json.isarray(document.frame),
+        document.schema == 1 and provider.isarray(document.setup) and provider.isarray(document.frame),
         "invalid graphics fixture"
     )
     local setup: {any}, frame: {any} = document.setup, document.frame
@@ -111,7 +110,7 @@ export function encodeFrame(input: Packet): string
 end
 
 local function decodeAction(payload: string, index: integer): any
-    local ok, result = pcall(json.decode, payload)
+    local ok, result = pcall(provider.decode, payload)
     if not ok then
         recordError(index, "invalid command data")
     end

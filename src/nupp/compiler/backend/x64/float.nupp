@@ -1,11 +1,10 @@
 -- Float arithmetic and the conversions between widths, banks and number kinds.
-
-const ir = require("nupp.compiler.backend.ir")
-const encoding = require("nupp.compiler.backend.x64.encode")
-const scalar = require("nupp.compiler.backend.x64.scalar")
-const convert = require("nupp.compiler.backend.x64.convert")
-const target = require("nupp.compiler.backend.x64.target")
-const state = require("nupp.compiler.backend.x64.state")
+import nupp.compiler.backend.ir
+import nupp.compiler.backend.x64.scalar
+import nupp.compiler.backend.x64.convert
+import nupp.compiler.backend.x64.target
+import nupp.compiler.backend.x64.state
+import nupp.compiler.backend.x64.encode
 
 const RAX = target.RAX
 const FPTMP = target.FLOAT_COPY
@@ -44,19 +43,19 @@ export function float(s: state.State, i: state.Instruction): nil
                 dst = FPTMP
             end
             if x ~= dst then
-                state.emit(s, encoding.registers(32, "\x0f\x28", dst, x))
+                state.emit(s, encode.registers(32, "\x0f\x28", dst, x))
             end
-            state.emit(s, encoding.registers(32, "\x0f" .. assert(floatBin[op]), dst, y, scalar.prefix(bits)))
+            state.emit(s, encode.registers(32, "\x0f" .. assert(floatBin[op]), dst, y, scalar.prefix(bits)))
             yield true
         end
         case OP_FNEG, OP_FABS -> do
             scalar.toBits(b, RAX, x, bits)
-            state.emit(s, encoding.registers(bits, "\x0f\xba", op == OP_FNEG and 7 or 6, RAX) .. string.char(bits - 1))
+            state.emit(s, encode.registers(bits, "\x0f\xba", op == OP_FNEG and 7 or 6, RAX) .. string.char(bits - 1))
             scalar.fromBits(b, dst, RAX, bits)
             yield true
         end
         case OP_SQRT -> do
-            state.emit(s, encoding.registers(32, "\x0f\x51", dst, x, scalar.prefix(bits)))
+            state.emit(s, encode.registers(32, "\x0f\x51", dst, x, scalar.prefix(bits)))
             yield true
         end
         case OP_FLOOR, OP_CEIL -> do
@@ -92,7 +91,7 @@ export function conversion(s: state.State, i: state.Instruction): nil
             if ir.isFloat(kind) == ir.isFloat(srcKind) then
                 if ir.isFloat(kind) then
                     if dst ~= x then
-                        state.emit(s, encoding.registers(32, "\x0f\x28", dst, x))
+                        state.emit(s, encode.registers(32, "\x0f\x28", dst, x))
                     end
                 else
                     scalar.moveInteger(b, dst, x, 64)
@@ -124,7 +123,7 @@ export function conversion(s: state.State, i: state.Instruction): nil
             yield true
         end
         case OP_FPROMOTE, OP_FDEMOTE -> do
-            state.emit(s, encoding.registers(32, "\x0f\x5a", dst, x, scalar.prefix(srcBits)))
+            state.emit(s, encode.registers(32, "\x0f\x5a", dst, x, scalar.prefix(srcBits)))
             yield true
         end
         else -> error("x64: unsupported operation " .. ir.opNames[op], 0)

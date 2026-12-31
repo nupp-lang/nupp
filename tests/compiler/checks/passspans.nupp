@@ -8,18 +8,18 @@ with a bounds check or without one, and with the faults that make its check
 needed. A bad index ends the function with an answer that names the turn it was
 met on, where the compiler's own graphs panic.
 ]]
+import tests.compiler.checks.passgraphs
 
 local loader: any = require
 local flat: any = loader("nupp.compiler.vm.graphflat")
 local flatverify: any = loader("nupp.compiler.vm.graphflatverify")
-local graphs = require("tests.compiler.checks.passgraphs")
 
 const COUNT_AT = 32
 const ELEMENTS_AT = 40
 const WORD = 8
 
 -- The elements a span at address 0 has room for.
-const ROOM = (graphs.MEMORY - ELEMENTS_AT) // WORD
+const ROOM = (passgraphs.MEMORY - ELEMENTS_AT) // WORD
 
 const SPAN = 1
 const OTHER = 2
@@ -82,7 +82,7 @@ end
 --- and the end, in that order.
 --- @raises string when the graph is not a valid one
 export function loop(shape: Shape): any
-    local g = flat.new(shape.other and {"voidptr", "voidptr"} or graphs.PARAMETERS, "uint64")
+    local g = flat.new(shape.other and {"voidptr", "voidptr"} or passgraphs.PARAMETERS, "uint64")
     local blocks: {integer} = {}
     for index = 1, 6 do
         blocks[index] = flat.block(g)
@@ -174,7 +174,7 @@ export function loop(shape: Shape): any
 end
 
 --- A loop with a bounds check, which half of them need.
-export function generate(next_: graphs.Random): any
+export function generate(next_: passgraphs.Random): any
     local kind = next_(8)
 
     return loop({

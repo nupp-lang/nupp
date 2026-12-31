@@ -1,12 +1,13 @@
 -- The process state machine under a suspension handler and inside task scopes,
 -- over a scripted backend: every stream makes progress and nothing blocks.
+import tests.helpers.fakeprocess
+
 local loader: any = require
 loader("nupp.runtime.standardcoroutine")
 local testAssert = require("assert")
 local suspension: any = loader("nupp.runtime.standardcoroutine").value
 local suspensionState: any = loader("nupp.suspension")
 local suspensionHost: any = loader("coroutine.host")
-local {spawnOn, fakeBackend} = require("tests.helpers.fakeprocess")
 
 local M = {}
 
@@ -33,7 +34,7 @@ function M.makesProgressOnAllThreeStreamsTogether(): nil
     -- so neither can be drained to the end before the other is touched; and neither
     -- reaches end of stream until the child exits, which it does not do until its input
     -- is closed. Only a loop that attempts all three every pass gets through it.
-    local backend = fakeBackend({
+    local backend = fakeprocess.fakeBackend({
         inputChunk = 4,
         outDelay = 1,
         blockWritesWhileUnread = true,
@@ -44,7 +45,7 @@ function M.makesProgressOnAllThreeStreamsTogether(): nil
         exitAfter = 6,
         code = 0,
     })
-    local child = spawnOn(backend, {args = {"filter"}})
+    local child = fakeprocess.spawnOn(backend, {args = {"filter"}})
     local result = assert(child:communicate({input = "a longer payload than one chunk"}))
     child:_drop()
     testAssert.eq(result.output, "onetwothree", "stdout arrived in full")
@@ -62,7 +63,7 @@ function M.drainingUnderAHandlerNeverBlocksThePlatform(): nil
     -- `communicate` is the wait with its own path, and it needs the same guarantee as
     -- the others: under a scheduler it parks so the frame keeps running. Without this,
     -- removing the check in `awaitTick` broke nothing that anyone would notice.
-    local backend = fakeBackend({
+    local backend = fakeprocess.fakeBackend({
         inputChunk = 4,
         outDelay = 1,
         blockWritesWhileUnread = true,
@@ -73,7 +74,7 @@ function M.drainingUnderAHandlerNeverBlocksThePlatform(): nil
         exitAfter = 6,
         code = 0,
     })
-    local child = spawnOn(backend, {args = {"filter"}})
+    local child = fakeprocess.spawnOn(backend, {args = {"filter"}})
     local handler = drivingHandler()
     local installation = suspensionHost.install(handler)
     local result = assert(child:communicate({input = "a longer payload than one chunk"}))
@@ -90,7 +91,7 @@ function M.communicateClosesStdinWhenTheChildEndsEarly(): nil
     -- A child that has already exited will never read again, so the rest of the input
     -- is undeliverable. Returning with its stdin still open would leave the pipe held
     -- by a caller who was told the conversation was over.
-    local backend = fakeBackend({
+    local backend = fakeprocess.fakeBackend({
         inputChunk = 4,
         stopsReadingAfter = 2,
         out = {"bye"},
@@ -98,7 +99,7 @@ function M.communicateClosesStdinWhenTheChildEndsEarly(): nil
         eofWhenExited = true,
         code = 0,
     })
-    local child = spawnOn(backend, {args = {"quitter"}})
+    local child = fakeprocess.spawnOn(backend, {args = {"quitter"}})
     local payload = "far more input than this child will ever read"
     local result = assert(child:communicate({input = payload}))
     -- Checked before `close`, which shuts every stream on its own account and would
@@ -116,7 +117,7 @@ function M.aGoneStdinIsLeftOutOfTheWriteInterest(): nil
     -- would make every wait return instantly and the drain loop spin until the
     -- outputs reach their end. Once the far end has gone there is nothing left to
     -- wait for on that stream, and the interest must say so.
-    local backend = fakeBackend({
+    local backend = fakeprocess.fakeBackend({
         inputChunk = 1,
         stopsReadingAfter = 1,
         outDelay = 2,
@@ -134,7 +135,7 @@ function M.aGoneStdinIsLeftOutOfTheWriteInterest(): nil
         end
         return baseWait(self, interest, timeoutms)
     end
-    child = spawnOn(backend, {args = {"head"}})
+    child = fakeprocess.spawnOn(backend, {args = {"head"}})
     local result = assert(child:communicate({input = "abc"}))
     child:_drop()
     testAssert.eq(result.output, "data", "the outputs were still drained to the end")
@@ -147,8 +148,14 @@ function M.pollTakesNoMoreThanItWasAskedForAndLosesNothing(): nil
     -- record is what leaves end of stream and closedness with one home, so what matters
     -- is not that the argument was forwarded but that two small reads reconstruct what
     -- one large one would have given.
-    local backend = fakeBackend({out = {"abcdefgh"}, err = {}, eofWhenExited = true, exitAfter = 9, code = 0})
-    local child = spawnOn(backend, {args = {"talkative"}})
+    local backend = fakeprocess.fakeBackend({
+        out = {"abcdefgh"},
+        err = {},
+        eofWhenExited = true,
+        exitAfter = 9,
+        code = 0
+    })
+    local child = fakeprocess.spawnOn(backend, {args = {"talkative"}})
     local first = child.stdout:poll(4)
     testAssert.eq(first, "abcd", "the first read took exactly its limit")
     local second = child.stdout:poll(4)
@@ -161,8 +168,14 @@ function M.aNonPositiveLimitReadsOneByte(): nil
     -- What `nupp.io.Reader` says a non-positive count does, settled here so a zero or a
     -- minus one never reaches a native size conversion -- where it is either an empty
     -- read that reads as end of stream or an enormous one.
-    local backend = fakeBackend({out = {"abcdefgh"}, err = {}, eofWhenExited = true, exitAfter = 9, code = 0})
-    local child = spawnOn(backend, {args = {"talkative"}})
+    local backend = fakeprocess.fakeBackend({
+        out = {"abcdefgh"},
+        err = {},
+        eofWhenExited = true,
+        exitAfter = 9,
+        code = 0
+    })
+    local child = fakeprocess.spawnOn(backend, {args = {"talkative"}})
     testAssert.eq(child.stdout:poll(0), "a", "zero read one byte")
     testAssert.eq(backend.state.lastReadLimit, 1, "and the platform was asked for one")
     testAssert.eq(child.stdout:poll(-5), "b", "a negative one did too")
@@ -176,14 +189,14 @@ function M.aWaitInsideATaskScopeSleepsInThePlatformRatherThanSpinning(): nil
     -- that registered no wait left the driver nothing to sleep in, so it polled the
     -- child flat out, a whole core, for as long as the child ran.
     local tasks = loader("coroutine")
-    local backend = fakeBackend({out = {}, err = {}, exitAfter = 6, code = 0})
+    local backend = fakeprocess.fakeBackend({out = {}, err = {}, exitAfter = 6, code = 0})
     local sleeps = 0
     function backend:waitready(_interest: any, _timeoutMs: any)
         sleeps += 1
         return 0
     end
 
-    local child = spawnOn(backend, {args = {"quiet"}})
+    local child = fakeprocess.spawnOn(backend, {args = {"quiet"}})
     local scope = tasks.scope()
     local waited = scope:spawn(function()
         return child:wait()
@@ -198,8 +211,14 @@ end
 
 function M.aReadInsideATaskScopeKeepsTheChunkThatWokeIt(): nil
     local tasks = loader("coroutine")
-    local backend = fakeBackend({out = {"first", "second"}, err = {}, outDelay = 2, exitAfter = 8, code = 0})
-    local child = spawnOn(backend, {args = {"slow"}})
+    local backend = fakeprocess.fakeBackend({
+        out = {"first", "second"},
+        err = {},
+        outDelay = 2,
+        exitAfter = 8,
+        code = 0
+    })
+    local child = fakeprocess.spawnOn(backend, {args = {"slow"}})
     local scope = tasks.scope()
     local read = scope:spawn(function()
         return child.stdout:read(65536)
@@ -215,9 +234,15 @@ function M.processLinesParkUnderAHandlerWhileOutputIsLate(): nil
     -- yet parks under a scheduler rather than blocking the caller's thread.
     -- Each chunk stays late for more polls than a byte read's own pumping absorbs.
     local handler = drivingHandler()
-    local backend = fakeBackend({out = {"first\n", "second\n"}, err = {}, outDelay = 6, exitAfter = 64, code = 0})
+    local backend = fakeprocess.fakeBackend({
+        out = {"first\n", "second\n"},
+        err = {},
+        outDelay = 6,
+        exitAfter = 64,
+        code = 0
+    })
     local installation = suspensionHost.install(handler)
-    local child = spawnOn(backend, {args = {"slow"}})
+    local child = fakeprocess.spawnOn(backend, {args = {"slow"}})
     local lines: any = {}
     local ok, reason = pcall(function()
         for line in child:lines() do
@@ -240,14 +265,14 @@ function M.drainingInsideATaskScopeSleepsInThePlatformRatherThanSpinning(): nil
     -- The drain loop parks for one pass at a time. A pass that moved nothing used to
     -- resume it at once, so under the built-in driver the loop polled flat out.
     local tasks = loader("coroutine")
-    local backend = fakeBackend({out = {"one", "two"}, err = {}, outDelay = 3, exitAfter = 12, code = 0})
+    local backend = fakeprocess.fakeBackend({out = {"one", "two"}, err = {}, outDelay = 3, exitAfter = 12, code = 0})
     local sleeps = 0
     function backend:waitready(_interest: any, _timeoutMs: any)
         sleeps += 1
         return 0
     end
 
-    local child = spawnOn(backend, {args = {"slow"}})
+    local child = fakeprocess.spawnOn(backend, {args = {"slow"}})
     local scope = tasks.scope()
     local drained = scope:spawn(function()
         return assert(child:communicate())

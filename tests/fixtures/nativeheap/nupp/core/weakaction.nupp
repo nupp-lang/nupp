@@ -1,4 +1,4 @@
-const objectweak = require("nupp.runtime.vm.objectweak")
+import nupp.runtime.vm.objectweak
 
 export function probe(
     phase: uint64,

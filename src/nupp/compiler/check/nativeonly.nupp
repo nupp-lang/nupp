@@ -18,13 +18,12 @@ See
 [simd-programming.md](docs/learn/performance/ahead-of-time/simd-programming.md#native-only-entries)
 for native entry boundaries.
 ]]
-
-local apiidentity = require("nupp.compiler.apiidentity")
-local T = require("nupp.compiler.types")
-local state = require("nupp.compiler.check.state")
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
-local F = require("nupp.compiler.syntax.syntaxfields")
-local targetLayout = require("nupp.compiler.targetlayout")
+import nupp.compiler.apiidentity
+import nupp.compiler.check.state
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.types
+import nupp.compiler.syntax.syntaxfields
+import nupp.compiler.targetlayout
 
 export type Ops = {
     mark: function(stat: any, body: any),
@@ -39,7 +38,7 @@ local function vectorOrMask(t: any?): boolean
     if t == nil then
         return false
     end
-    local raw = T.unwrapOwnership(t as T.Type) as any
+    local raw = types.unwrapOwnership(t as types.Type) as any
     while raw ~= nil and raw.tag == "genericAlias" do
         raw = raw.body
     end
@@ -64,7 +63,7 @@ end
 --- Whether `t` is a vector with a storage layout: `Fixed<N>` of a storage
 --- element, whose lanes occupy the same bytes on every tier.
 export function storageVector(t: any?): boolean
-    local element = targetLayout.storageVector(t)
+    local element = targetlayout.storageVector(t)
 
     return element ~= nil
 end
@@ -130,8 +129,8 @@ export function install(c: state.Checker): Ops
             return nil
         end
         local view = c.view
-        local token = F.NameExpr.is(view, node) and F.NameExpr.token(view, node) or nil
-        local name = F.DotIndex.is(view, node) and F.DotIndex.name(view, node) or nil
+        local token = syntaxfields.NameExpr.is(view, node) and syntaxfields.NameExpr.token(view, node) or nil
+        local name = syntaxfields.DotIndex.is(view, node) and syntaxfields.DotIndex.name(view, node) or nil
         local def = token ~= nil and token.definition or name ~= nil and name.definition or nil
         if def ~= nil and (def.aotOrigin ~= nil or def.exactCallExport == nil) then
             return def
@@ -164,7 +163,10 @@ export function install(c: state.Checker): Ops
     end
 
     function ops.mark(stat: any, body: any)
-        local nameTok = stat ~= nil and F.LocalFuncStmt.is(c.view, stat) and F.LocalFuncStmt.name(c.view, stat) or nil
+        local nameTok = stat ~= nil
+            and syntaxfields.LocalFuncStmt.is(c.view, stat)
+            and syntaxfields.LocalFuncStmt.name(c.view, stat)
+            or nil
         local def = nameTok ~= nil and nameTok.definition or nil
         if def == nil then
             return
@@ -196,7 +198,7 @@ export function install(c: state.Checker): Ops
             return
         end
         local view = c.view
-        local token = F.NameExpr.is(view, node) and F.NameExpr.token(view, node) or nil
+        local token = syntaxfields.NameExpr.is(view, node) and syntaxfields.NameExpr.token(view, node) or nil
         if token ~= nil then
             local def = ops.resolve(node)
             if def ~= nil and def.aotOrigin ~= nil then
@@ -207,7 +209,7 @@ export function install(c: state.Checker): Ops
             end
             return
         end
-        local member = F.DotIndex.is(view, node) and F.DotIndex.name(view, node) or nil
+        local member = syntaxfields.DotIndex.is(view, node) and syntaxfields.DotIndex.name(view, node) or nil
         if member ~= nil then
             local def = ops.resolve(node)
             if def ~= nil and def.aotOrigin ~= nil then
@@ -216,23 +218,23 @@ export function install(c: state.Checker): Ops
             if def ~= nil and def.aotNativeOnly == true and refusing and not insideAot and not allowed[node] then
                 report(member, def)
             end
-            visit(F.DotIndex.obj(view, node), insideAot, allowed, false)
+            visit(syntaxfields.DotIndex.obj(view, node), insideAot, allowed, false)
             return
         end
-        local inner = insideAot or F.Funcbody.is(view, node) and node.gpuKernel == true
+        local inner = insideAot or syntaxfields.Funcbody.is(view, node) and node.gpuKernel == true
         if topLevel then
             -- A module's own export surface and its imports resolve statically.
             local exported: {any}? = nil
-            if F.ReturnStmt.is(view, node) then
-                exported = F.ReturnStmt.exprs(view, node)
-            elseif F.ExportStmt.is(view, node) then
-                local value = F.ExportStmt.value(view, node)
+            if syntaxfields.ReturnStmt.is(view, node) then
+                exported = syntaxfields.ReturnStmt.exprs(view, node)
+            elseif syntaxfields.ExportStmt.is(view, node) then
+                local value = syntaxfields.ExportStmt.value(view, node)
                 exported = value ~= nil and {value} or nil
             end
             if exported ~= nil then
                 for _, expr in ipairs(exported) do
-                    if F.TableExpr.is(view, expr) then
-                        for _, field in ipairs(F.TableExpr.fields(view, expr) or {}) do
+                    if syntaxfields.TableExpr.is(view, expr) then
+                        for _, field in ipairs(syntaxfields.TableExpr.fields(view, expr) or {}) do
                             local value = syntaxview.field(view, field, "value")
                             if value ~= nil then
                                 allowed[value] = true
@@ -242,22 +244,22 @@ export function install(c: state.Checker): Ops
                         allowed[expr] = true
                     end
                 end
-            elseif F.LocalStmt.is(view, node) then
-                for _, expr in ipairs(F.LocalStmt.exprs(view, node) or {}) do
+            elseif syntaxfields.LocalStmt.is(view, node) then
+                for _, expr in ipairs(syntaxfields.LocalStmt.exprs(view, node) or {}) do
                     allowed[expr] = true
                 end
-            elseif F.AssignStmt.is(view, node) then
-                local exprs = F.AssignStmt.exprs(view, node) or {}
-                for position, target in ipairs(F.AssignStmt.targets(view, node) or {}) do
+            elseif syntaxfields.AssignStmt.is(view, node) then
+                local exprs = syntaxfields.AssignStmt.exprs(view, node) or {}
+                for position, target in ipairs(syntaxfields.AssignStmt.targets(view, node) or {}) do
                     local expr = exprs[position]
-                    if F.DotIndex.is(view, target) and expr ~= nil then
+                    if syntaxfields.DotIndex.is(view, target) and expr ~= nil then
                         allowed[expr] = true
                         allowed[target] = true
                     end
                 end
             end
         end
-        local statements = F.Block.is(view, node)
+        local statements = syntaxfields.Block.is(view, node)
         for _, child in ipairs(syntaxview.items(view, node)) do
             visit(child, inner, allowed, statements and topLevel)
         end
@@ -272,7 +274,7 @@ export function install(c: state.Checker): Ops
             return
         end
         refusing = compiles()
-        for _, block in ipairs(F.Chunk.blocks(c.view, root) or {}) do
+        for _, block in ipairs(syntaxfields.Chunk.blocks(c.view, root) or {}) do
             visit(block, false, {}, true)
         end
     end

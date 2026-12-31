@@ -1,13 +1,13 @@
 -- What a type test proves of a graph's values (nupp.compiler.vm.provednumbers), and
 -- what the typed lowering's classes make of it (nupp.compiler.vm.coretyping).
-local test = require("assert")
+import tests.core.typed.plainnumbers
+import assert
 
 -- The compiler's own modules, which a program outside it cannot name.
 local loader: any = require
 local corelibrary: any = loader("nupp.compiler.vm.corelibrary")
 local coretyping: any = loader("nupp.compiler.vm.coretyping")
 local provednumbers: any = loader("nupp.compiler.vm.provednumbers")
-local plainnumbers = require("tests.core.typed.plainnumbers")
 
 local M = {}
 
@@ -75,15 +75,15 @@ function M.aTestProvesAnIntegerOnTheEdgeItTakes(): nil
         block(3, {}, {{"K", 7, ONE}, {"Add", 8, 1, 7}}, RETURNS)
     })
     local proved = provednumbers.of(g)
-    test.eq(proved[2][1], "i")
-    test.eq(proved[3][1], nil)
-    test.eq(proved[1][1], nil)
+    assert.eq(proved[2][1], "i")
+    assert.eq(proved[3][1], nil)
+    assert.eq(proved[1][1], nil)
 
     local made = typed(g)
-    test.eq(made.of[6], "i")
-    test.eq(made.wraps[6], true, "the sum wraps as today's does")
-    test.eq(made.of[8], nil, "nothing is known where the test failed")
-    test.eq(made.of[1], nil, "the value itself stays tagged")
+    assert.eq(made.of[6], "i")
+    assert.eq(made.wraps[6], true, "the sum wraps as today's does")
+    assert.eq(made.of[8], nil, "nothing is known where the test failed")
+    assert.eq(made.of[1], nil, "the value itself stays tagged")
 end
 
 function M.aNumberIsAFloatOnlyOnceItIsNoInteger(): nil
@@ -98,9 +98,9 @@ function M.aNumberIsAFloatOnlyOnceItIsNoInteger(): nil
         block(4, {}, {{"Mul", 8, 1, 1}}, RETURNS)
     })
     local proved = provednumbers.of(g)
-    test.eq(proved[4][1], "f")
-    test.eq(proved[3][1], nil, "an integer on one edge and no number on the other")
-    test.eq(typed(g).of[8], "f")
+    assert.eq(proved[4][1], "f")
+    assert.eq(proved[3][1], nil, "an integer on one edge and no number on the other")
+    assert.eq(typed(g).of[8], "f")
 
     local alone = graph(1, {
         block(1, {1}, asks("TYPE", 1, NUMBER, 4), {
@@ -110,7 +110,7 @@ function M.aNumberIsAFloatOnlyOnceItIsNoInteger(): nil
         }),
         block(2, {}, {}, RETURNS)
     })
-    test.eq(provednumbers.of(alone)[2][1], nil, "a number may be either kind")
+    assert.eq(provednumbers.of(alone)[2][1], nil, "a number may be either kind")
 
     local float = graph(1, {
         block(1, {1}, asks("MATH_TYPE", 1, FLOAT, 4), {
@@ -121,7 +121,7 @@ function M.aNumberIsAFloatOnlyOnceItIsNoInteger(): nil
         block(2, {}, {}, RETURNS),
         block(3, {}, {}, RETURNS)
     })
-    test.eq(provednumbers.of(float)[2][1], "f")
+    assert.eq(provednumbers.of(float)[2][1], "f")
 end
 
 function M.aNotTurnsTheEdgesAround(): nil
@@ -137,8 +137,8 @@ function M.aNotTurnsTheEdgesAround(): nil
         block(3, {}, {}, RETURNS)
     })
     local proved = provednumbers.of(g)
-    test.eq(proved[2][1], nil)
-    test.eq(proved[3][1], "i")
+    assert.eq(proved[2][1], nil)
+    assert.eq(proved[3][1], "i")
 end
 
 -- Value 1 is proved before a loop whose parameter 5 starts as it and takes 6 each turn.
@@ -157,9 +157,9 @@ end
 
 function M.aLoopKeepsWhatEveryEdgeProves(): nil
     local same = provednumbers.of(loop({"Move", 8, 1}))
-    test.eq(same[3][1], "i", "nothing changes the value a test proved")
-    test.eq(same[2][6], nil, "a value nothing tested comes back round")
-    test.eq(same[4][1], nil)
+    assert.eq(same[3][1], "i", "nothing changes the value a test proved")
+    assert.eq(same[2][6], nil, "a value nothing tested comes back round")
+    assert.eq(same[4][1], nil)
 end
 
 function M.whatAProvedIntegerReachesWraps(): nil
@@ -174,10 +174,10 @@ function M.whatAProvedIntegerReachesWraps(): nil
         block(3, {}, {{"K", 10, ONE}, {"Add", 11, 10, 10}}, RETURNS)
     })
     local made = typed(g)
-    test.eq(made.of[9], "i")
-    test.eq(made.wraps[9], true)
-    test.eq(made.of[11], "i")
-    test.eq(made.wraps[11], nil, "arithmetic on numbers known without a test still traps")
+    assert.eq(made.of[9], "i")
+    assert.eq(made.wraps[9], true)
+    assert.eq(made.of[11], "i")
+    assert.eq(made.wraps[11], nil, "arithmetic on numbers known without a test still traps")
 end
 
 function M.divisionThatWouldTrapStaysUntyped(): nil
@@ -201,10 +201,10 @@ function M.divisionThatWouldTrapStaysUntyped(): nil
         block(3, {}, {}, RETURNS)
     })
     local made = typed(g)
-    test.eq(made.of[8], "i")
-    test.eq(made.of[9], nil)
-    test.eq(made.wraps[9], true, "so it stays untyped where its result is unboxed after")
-    test.eq(made.of[10], "f")
+    assert.eq(made.of[8], "i")
+    assert.eq(made.of[9], nil)
+    assert.eq(made.wraps[9], true, "so it stays untyped where its result is unboxed after")
+    assert.eq(made.of[10], "f")
 end
 
 -- A generic's version types what the ordinary body holds boxed, and wraps on it.
@@ -233,14 +233,14 @@ function M.aVersionTrapsOnlyWhereTheOrdinaryBodyDoes(): nil
     local kinds: {[integer]: string} = {[1] = "int64", [2] = "int64", [4] = "int64", [5] = "int64", [6] = "int64"}
     local ordinary = coretyping.classes(g, {paramKinds = {"any", "int64"}}, callee, {[2] = "int64"})
     local version = coretyping.classes(g, {paramKinds = {"int64", "int64"}}, callee, kinds, ordinary)
-    test.eq(ordinary.of[4], nil)
-    test.eq(version.of[4], "i")
-    test.eq(version.wraps[4], true, "a sum of what the ordinary body holds boxed wraps")
-    test.eq(version.wraps[5], true, "so does its quotient")
-    test.eq(version.wraps[6], true, "and its negative")
-    test.eq(version.wraps[7], nil, "arithmetic both bodies type still traps")
-    test.eq(version.of[8], "i")
-    test.eq(version.wraps[8], nil)
+    assert.eq(ordinary.of[4], nil)
+    assert.eq(version.of[4], "i")
+    assert.eq(version.wraps[4], true, "a sum of what the ordinary body holds boxed wraps")
+    assert.eq(version.wraps[5], true, "so does its quotient")
+    assert.eq(version.wraps[6], true, "and its negative")
+    assert.eq(version.wraps[7], nil, "arithmetic both bodies type still traps")
+    assert.eq(version.of[8], "i")
+    assert.eq(version.wraps[8], nil)
 end
 
 -- `x == nil or y == nil or x < 1`, whose ways meet in blocks 3 and 5. Each carries what
@@ -285,10 +285,10 @@ function M.aValueInQuestionStaysTaggedWhereAnOrMeets(): nil
         end
     })
     for _, value in ipairs({7, 8, 17, 18}) do
-        test.eq(missed[value], true, ("value %d may be nil"):format(value))
+        assert.eq(missed[value], true, ("value %d may be nil"):format(value))
     end
     for _, value in ipairs({11, 12, 19, 20}) do
-        test.eq(missed[value], nil, ("value %d is a number"):format(value))
+        assert.eq(missed[value], nil, ("value %d is a number"):format(value))
     end
     local classes = coretyping.classes(
         g,
@@ -298,11 +298,11 @@ function M.aValueInQuestionStaysTaggedWhereAnOrMeets(): nil
         end,
         kinds
     ).of
-    test.eq(classes[7], nil)
-    test.eq(classes[17], nil)
-    test.eq(classes[11], "i")
-    test.eq(classes[19], "i")
-    test.eq(classes[21], "i")
+    assert.eq(classes[7], nil)
+    assert.eq(classes[17], nil)
+    assert.eq(classes[11], "i")
+    assert.eq(classes[19], "i")
+    assert.eq(classes[21], "i")
 end
 
 const KINDS = {
@@ -455,9 +455,13 @@ function M.randomGraphsAnswerWhatFollowingEveryFactDoes(): nil
         local proved = provednumbers.of(g)
         local expected = plainnumbers.of(g)
         for index in ipairs(g.blocks) do
-            test.eq(proved[index] ~= nil, expected[index] ~= nil, ("seed %d, block %d is reached"):format(seed, index))
+            assert.eq(
+                proved[index] ~= nil,
+                expected[index] ~= nil,
+                ("seed %d, block %d is reached"):format(seed, index)
+            )
             local differs = difference(proved[index] or {}, expected[index] or {})
-            test.eq(differs, nil, ("seed %d, what block %d knows"):format(seed, index))
+            assert.eq(differs, nil, ("seed %d, what block %d knows"):format(seed, index))
             proving += next(expected[index] or {}) ~= nil and 1 or 0
         end
         local known = {
@@ -469,7 +473,7 @@ function M.randomGraphsAnswerWhatFollowingEveryFactDoes(): nil
             end
         }
         local missed = plainnumbers.missed(g, expected, known)
-        test.eq(
+        assert.eq(
             difference(provednumbers.missed(g, proved, known), missed),
             nil,
             ("seed %d, the values in doubt"):format(seed)
@@ -480,9 +484,9 @@ function M.randomGraphsAnswerWhatFollowingEveryFactDoes(): nil
         end
     end
     -- Graphs that prove nothing, or leave everything in doubt, would compare little.
-    test.eq(proving > 300, true, ("%d blocks prove a number"):format(proving))
-    test.eq(missing > 3000, true, ("%d numbers in doubt"):format(missing))
-    test.eq(clear > 3000, true, ("%d numbers in no doubt"):format(clear))
+    assert.eq(proving > 300, true, ("%d blocks prove a number"):format(proving))
+    assert.eq(missing > 3000, true, ("%d numbers in doubt"):format(missing))
+    assert.eq(clear > 3000, true, ("%d numbers in no doubt"):format(clear))
 end
 
 return M

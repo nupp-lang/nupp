@@ -1,7 +1,7 @@
 -- Emission may be repeated against an unchanged checked result after an imported
 -- optimization fact changes. Restore syntax and view hints without copying types
 -- or resetting shared semantic definitions belonging to other modules.
-local cst = require("nupp.compiler.syntax.cst")
+import nupp.compiler.syntax.cst
 
 export function restore(result: any): nil
     local saved = result.optimizationSyntax

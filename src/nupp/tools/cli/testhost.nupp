@@ -2,8 +2,7 @@
 Provides the native host calls that `nupp test` uses to capture output,
 report progress, and schedule workers.
 ]]
-
-const tasks = require("nupp.runtime.taskcalls")
+import nupp.runtime.taskcalls
 
 cdef function getpid(): int32
 cdef function getppid(): int32
@@ -65,7 +64,7 @@ local function windowsCalls(): {[string]: any}
             return _chdir(path)
         end,
         Sleep = function(milliseconds: integer): nil
-            tasks.sleep(milliseconds)
+            taskcalls.sleep(milliseconds)
         end,
     }
 end

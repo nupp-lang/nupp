@@ -1,4 +1,4 @@
-local game = require("game")
+import game
 
 local play = game.start()
 for _ = 1, 600 do

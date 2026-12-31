@@ -12,10 +12,9 @@ finds is `unavailable`.
 A typed object (nupp.compiler.vm.typedrecords) is in a value slot as a table is, but
 nothing in it says what its words are, so its place says how it is laid out.
 ]]
-
-local bytecode = require("nupp.compiler.vm.corebytecode")
-local typedrecords = require("nupp.compiler.vm.typedrecords")
-local variablerows = require("nupp.compiler.vm.variablerows")
+import nupp.compiler.vm.typedrecords
+import nupp.compiler.vm.variablerows
+import nupp.compiler.vm.corebytecode
 
 --- How a typed object is laid out: its record's name, its reference and raw word
 --- counts, and its fields in the order of their words. Two with one `key` are alike.
@@ -214,7 +213,7 @@ local function writers(): function(string): {{
             operand: integer,
             kind: string
         }} = {}
-        for index, field in ipairs(bytecode.describe(name).fields) do
+        for index, field in ipairs(corebytecode.describe(name).fields) do
             if field.mode == "def" and WINDOWS[field.class] ~= nil then
                 out[#out + 1] = {operand = index + 1, kind = WINDOWS[field.class] as string}
             end

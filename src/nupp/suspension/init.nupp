@@ -42,20 +42,19 @@ by calling [](coroutine.suspend); nothing intercepts calls that do not.
 
 See [suspension.md](docs/learn/runtime/concurrency/suspension.md).
 ]]
-
-local contract = require("nupp.suspension.contracts")
-local selected = require("nupp.suspension.selected")
+import nupp.suspension.selected
+import nupp.suspension.contracts
 
 local provider = selected.provider
 
 --- A readiness pump, and the handle that owns its lifetime.
-export type Source = contract.Source
+export type Source = contracts.Source
 
 --- What a library is handed while it subscribes.
-export type Context = contract.Context
+export type Context = contracts.Context
 
-export const Source = contract.Source
-export const Context = contract.Context
+export const Source = contracts.Source
+export const Context = contracts.Context
 
 --- Registers a readiness pump outside any subscription.
 export const source = provider.source

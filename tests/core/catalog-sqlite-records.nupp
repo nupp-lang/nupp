@@ -4,7 +4,7 @@
 -- storage class the field cannot take refused naming the column, and named
 -- parameters of every prefix bound from members. Each check is a bit of the
 -- score.
-const provider = require("nupp.runtime.provider.nativesqlite")
+import nupp.runtime.provider.nativesqlite
 
 local score = 0
 local bit = 1
@@ -91,9 +91,9 @@ do
         insert:bindrecord(shows, Show(id = 3, title = "x"))
     end)
     check(tostring(unnamed):find(":name", 1, true) ~= nil)
-    check(provider.openhandles() == 1)
+    check(nativesqlite.openhandles() == 1)
 end
 
-check(provider.openhandles() == 0)
+check(nativesqlite.openhandles() == 0)
 
 export const result = score

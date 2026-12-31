@@ -2,8 +2,7 @@
 The Mandelbrot set, summed as the Benchmarks Game's bitmap. Ported from Are
 We Fast Yet's Mandelbrot (MIT, see bench/awfy/notices/).
 ]]
-
-local {type Runnable} = require("awfy.benchmark")
+import awfy.benchmark.{Runnable}
 
 --- The answer for each size the suite checks.
 local EXPECTED: {

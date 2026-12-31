@@ -3,10 +3,9 @@ Inlining for the graph stage (nupp.compiler.pe.graphstage): a native graph
 with its values numbered again, and with the leaf graphs it calls in place
 of the calls.
 ]]
-
-local graph = require("nupp.compiler.vm.graph")
-local graphsignatures = require("nupp.compiler.vm.graphsignatures")
-local graphcommon = require("nupp.compiler.pe.graphcommon")
+import nupp.compiler.vm.graph
+import nupp.compiler.vm.graphsignatures
+import nupp.compiler.pe.graphcommon
 
 local valueOperand = graphcommon.valueOperand
 local shallow = graphcommon.shallow

@@ -6,9 +6,8 @@ start. It is bytecode the core installs, or a module of the typed IR, which is w
 program that is native code runs, as it has nothing that reads bytecode. Either is known
 by an entry, a number of its own.
 ]]
-
-const hostcalls = require("nupp.runtime.hostcalls")
-const coresystem = require("nupp.runtime.provider.coresystem")
+import nupp.runtime.hostcalls
+import nupp.runtime.provider.coresystem
 
 --- Whether what this program compiles as it runs is typed IR.
 export const typed: boolean = coresystem.native or os.getenv("NUPP_CHUNKS") == "ir"

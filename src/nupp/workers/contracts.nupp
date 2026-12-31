@@ -30,9 +30,9 @@ suspension implementation and must not discover implementations during settlemen
 Each lane uses the same immutable artifact and loads independent module
 instances. Provider objects and Lua closures are never transferred between lanes.
 ]]
-
-const types = require("types")
-const {type Status as TaskStatus, type TaskSnapshot, type ScopeSnapshot} = require("nupp.workers.inspection")
+import types
+import nupp.workers.inspection
+import nupp.workers.inspection.{ScopeSnapshot, TaskSnapshot}
 
 --- What may actually be submitted: a module member, or an outlined literal whose
 --- effectively-final captures can be copied to another lane. Exported so a task scope
@@ -327,7 +327,7 @@ end
 ---
 --- A closed union, so a `switch` over it needs no `else`. `coroutine` names it
 --- `Status`.
-export type Status = TaskStatus
+export type Status = inspection.Status
 
 @comptime
 local function TaskType(F: type, Snapshot: type): type

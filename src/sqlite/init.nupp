@@ -29,12 +29,12 @@ program that reaches it.
 
 import sqlite.internal.contracts.{Column, Error, StorageClass}
 
-export sqlite.internal.contracts.{Column, Error, StorageClass}
+import sqlite.internal.contracts
+import serde
+import serde.document
+import nupp.runtime.target
 
-const contracts = require("sqlite.internal.contracts")
-const serde = require("serde")
-const document = require("serde.document")
-local target = require("nupp.runtime.target")
+export sqlite.internal.contracts.{Column, Error, StorageClass}
 
 const _PROVIDER_REQUIRES = "@requires-dynamically nupp.runtime.provider.nativesqlite"
 

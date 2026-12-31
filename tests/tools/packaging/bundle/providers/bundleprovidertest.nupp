@@ -3,7 +3,8 @@
 -- process namespace is deliberately partial in that case, so the sidecar must
 -- remain the one selected provider for the whole native closure. Building and
 -- running the binary is the subject, so both are processes.
-local test = require("assert")
+import assert
+
 local loader: any = require
 local fixture: any = loader("tests.helpers.bundlefixture")
 local M = {}
@@ -29,11 +30,11 @@ end
 ]],
     })
     local built, builtOk = fixture.run(dir, "'" .. tostring(fixture.NUPP) .. "' build")
-    test(builtOk, "the mixed native binary builds: " .. tostring(built))
+    assert(builtOk, "the mixed native binary builds: " .. tostring(built))
     local executable = package.config:sub(1, 1) == "\\" and "build/app.exe" or "./build/app"
     local output, ranOk = fixture.run(dir, executable)
-    test(ranOk, "the mixed native binary runs: " .. tostring(output))
-    test.eq(output, "mixed native provider\n", "one exact-feature provider serves the complete native closure")
+    assert(ranOk, "the mixed native binary runs: " .. tostring(output))
+    assert.eq(output, "mixed native provider\n", "one exact-feature provider serves the complete native closure")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 

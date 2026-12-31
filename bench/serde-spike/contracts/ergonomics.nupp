@@ -1,27 +1,27 @@
-const assert2 = require("assert")
-
-local serde = require("serde")
-local json = require("serde.json")
+import serde
+import serde.json
+import serde.native
+import assert
 
 -- Config file
 local record Config
     volume: integer = 50
     muted: boolean = false
 end
-local configFile = assert2(os.mktemp())
+local configFile = assert(os.mktemp())
 local configPath = configFile:path()
-assert2(os.writeatomic(configPath, "{\"volume\":20}"))
+assert(os.writeatomic(configPath, "{\"volume\":20}"))
 local configBinding = serde.binding(Config)
-local configInput = assert2(io.open(configPath, "rb"))
-local configBytes = assert2(configInput:read("*a"))
+local configInput = assert(io.open(configPath, "rb"))
+local configBytes = assert(configInput:read("*a"))
 configInput:close()
 local config = json.decode(configBinding, configBytes)
 config.volume = 75
-assert2(os.writeatomic(configPath, json.encode(configBinding, config)))
-local savedInput = assert2(io.open(configPath, "rb"))
-local savedConfig = assert2(savedInput:read("*a"))
+assert(os.writeatomic(configPath, json.encode(configBinding, config)))
+local savedInput = assert(io.open(configPath, "rb"))
+local savedConfig = assert(savedInput:read("*a"))
 savedInput:close()
-assert2(json.decode(configBinding, savedConfig).volume == 75)
+assert(json.decode(configBinding, savedConfig).volume == 75)
 
 -- Nested HTTP response
 local record User
@@ -34,21 +34,20 @@ local record Response
 end
 local responseBinding = serde.binding(Response)
 local response = json.decode(responseBinding, "{\"user\":{\"id\":17,\"name\":\"Ada\"},\"roles\":[\"editor\"]}")
-assert2(response.user.name == "Ada" and response.roles[1] == "editor")
+assert(response.user.name == "Ada" and response.roles[1] == "editor")
 
 -- Game save
-local native = require("serde.native")
 local record Save
     level: integer
     inventory: {string}
 end
-local saveFile = assert2(os.mktemp())
+local saveFile = assert(os.mktemp())
 local savePath = saveFile:path()
 local saveBinding = serde.binding(Save)
 local save = Save(level = 12, inventory = {"key", "map"})
-assert2(os.writeatomic(savePath, native.encode(saveBinding, save)))
-local saveInput = assert2(io.open(savePath, "rb"))
-local saveBytes = assert2(saveInput:read("*a"))
+assert(os.writeatomic(savePath, native.encode(saveBinding, save)))
+local saveInput = assert(io.open(savePath, "rb"))
+local saveBytes = assert(saveInput:read("*a"))
 saveInput:close()
 local restored = native.decode(saveBinding, saveBytes)
-assert2(restored.level == 12 and restored.inventory[2] == "map")
+assert(restored.level == 12 and restored.inventory[2] == "map")

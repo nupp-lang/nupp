@@ -1,5 +1,6 @@
-const jobs = require("nupp.internal.speedjobs")
-const ffi = require("ffi")
+import ffi
+import nupp.internal.speedjobs
+
 ffi.declare("uint64_t nuppNativeMonotonicNs(void);")
 
 local function now(): number
@@ -8,11 +9,11 @@ end
 
 local function laneMode(enabled: boolean): nil
     local scope = coroutine.scope()
-    scope:work(enabled, jobs.mode):await()
+    scope:work(enabled, speedjobs.mode):await()
 end
 
 local function configure(enabled: boolean): nil
-    jobs.mode(enabled)
+    speedjobs.mode(enabled)
     local scope = coroutine.scope()
     for _ = 1, os.info().parallelism do
         scope:spawn(enabled, laneMode)
@@ -22,11 +23,11 @@ end
 local function scalar(): number
     local scope = coroutine.scope()
     for index = 1, 200 do
-        assert(scope:work(index, jobs.scalar):await() == index)
+        assert(scope:work(index, speedjobs.scalar):await() == index)
     end
     local started = now()
     for index = 1, 1000 do
-        assert(scope:work(index, jobs.scalar):await() == index)
+        assert(scope:work(index, speedjobs.scalar):await() == index)
     end
 
     return (now() - started) / 1000
@@ -36,11 +37,11 @@ local function moved(size: integer): number
     local values = table.Array.alloc(ffi.typeof<uint8>(), size)
     local scope = coroutine.scope()
     for _ = 1, 200 do
-        values = scope:work(values, jobs.bounce):await()
+        values = scope:work(values, speedjobs.bounce):await()
     end
     local started = now()
     for _ = 1, 1000 do
-        values = scope:work(values, jobs.bounce):await()
+        values = scope:work(values, speedjobs.bounce):await()
     end
     local elapsed = (now() - started) / 1000
     assert(values.count == size)
@@ -51,7 +52,7 @@ end
 
 do
     local scope = coroutine.scope();
-    assert(scope:work(1, jobs.scalar):await() == 1)
+    assert(scope:work(1, speedjobs.scalar):await() == 1)
 end
 for pair = 1, 8 do
     for phase = 1, 2 do

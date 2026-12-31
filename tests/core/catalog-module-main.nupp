@@ -1,5 +1,5 @@
-local prefix = require("nupp.core.catalogmoduleprefix")
+import nupp.core.catalogmoduleprefix
 
 -- Graph profiles before version 8 have no tables to export from, so the
 -- module value is the result itself.
-return prefix
+return catalogmoduleprefix

@@ -1,9 +1,8 @@
 -- The mutable OptParser cursor compared with the record-per-token API it replaced.
 -- Run: nupp bench --file bench/optparser.bench.nupp
-
-local bench = require("debug.bench")
-local cli = require("io.cli")
-const {type Invocation} = require("debug.bench")
+import debug.bench
+import io.cli
+import debug.bench.{Invocation}
 
 local record LegacyToken
     kind: cli.TokenKind

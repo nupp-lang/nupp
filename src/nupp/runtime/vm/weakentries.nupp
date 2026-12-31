@@ -1,10 +1,10 @@
 -- The owner lends array words and canonical two-word hash buckets. Referenced
 -- headers stay owned until the operation returns. No collection, guest callback,
 -- or suspension runs across these borrows; gray worklist growth maps backing only.
-const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
-const values = require("nupp.runtime.vm.values")
-const marking = require("nupp.runtime.vm.marking")
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.values
+import nupp.runtime.vm.marking
+import nupp.runtime.vm.intrinsics
 
 -- A mode bit beside the weak sides: a minor collection is asking, so an old
 -- referent holds, as it is not collected (gcweak.WEAK_MINOR).
@@ -17,7 +17,7 @@ local function weakClearable(value: uint64): boolean
         if value & values.TAG_MASK ~= values.TAG_OBJ then
             return false
         end
-        local kind = (native.pointer(value & values.PAYLOAD) as heap.Header*).kind as uint64
+        local kind = (intrinsics.pointer(value & values.PAYLOAD) as heap.Header*).kind as uint64
         return kind ~= heap.KIND_STR and kind ~= heap.KIND_SLICE and kind ~= heap.KIND_INTEGER
     end
 end
@@ -27,8 +27,8 @@ local function weakHolds(h: heap.Heap*, value: uint64, mode: uint64): boolean
         if not weakClearable(value) then
             return true
         end
-        local o = native.pointer(value & values.PAYLOAD) as heap.Header*
-        if mode & MINOR ~= 0ULL and heap.ageAt(h, native.address(o as voidptr)) & heap.F_OLD ~= 0ULL then
+        local o = intrinsics.pointer(value & values.PAYLOAD) as heap.Header*
+        if mode & MINOR ~= 0ULL and heap.ageAt(h, intrinsics.address(o as voidptr)) & heap.F_OLD ~= 0ULL then
             return true
         end
 
@@ -50,7 +50,7 @@ export function weakMarkViews(
         local grayed: boolean = false
         local i: uint64 = 0ULL
         while i < length do
-            local item = native.load64(array, native.index(i * 8ULL))
+            local item = intrinsics.load64(array, intrinsics.index(i * 8ULL))
             if not weakValues or weakHolds(h, item, mode) then
                 if marking.shadeValue(h, item) then
                     grayed = true
@@ -61,8 +61,8 @@ export function weakMarkViews(
         i = 0ULL
         local visited = length
         while i < capacity do
-            local key = native.load64(buckets, native.index(i * 16ULL))
-            local item = native.load64(buckets, native.index(i * 16ULL + 8ULL))
+            local key = intrinsics.load64(buckets, intrinsics.index(i * 16ULL))
+            local item = intrinsics.load64(buckets, intrinsics.index(i * 16ULL + 8ULL))
             -- An entry survives when each weak side holds (a weak key
             -- makes it an ephemeron); only then are both sides marked, what
             -- holds unmarked (a string) included. Unlike Lua's traversal, a
@@ -111,16 +111,16 @@ export function weakClearViews(
         if mode & 2ULL ~= 0ULL then
             local i: uint64 = 0ULL
             while i < length do
-                local item = native.load64(array, native.index(i * 8ULL))
+                local item = intrinsics.load64(array, intrinsics.index(i * 8ULL))
                 if not weakHolds(h, item, mode) then
-                    native.store64(array, native.index(i * 8ULL), values.NIL)
+                    intrinsics.store64(array, intrinsics.index(i * 8ULL), values.NIL)
                     changed = true
                     arrayChanged = true
                 end
                 i = i + 1ULL
             end
             if arrayChanged then
-                while kept > 0ULL and native.load64(array, native.index((kept - 1ULL) * 8ULL)) == values.NIL do
+                while kept > 0ULL and intrinsics.load64(array, intrinsics.index((kept - 1ULL) * 8ULL)) == values.NIL do
                     kept = kept - 1ULL
                 end
             end
@@ -128,8 +128,8 @@ export function weakClearViews(
         local i: uint64 = 0ULL
         local removed: uint64 = 0ULL
         while i < capacity do
-            local key = native.load64(buckets, native.index(i * 16ULL))
-            local item = native.load64(buckets, native.index(i * 16ULL + 8ULL))
+            local key = intrinsics.load64(buckets, intrinsics.index(i * 16ULL))
+            local item = intrinsics.load64(buckets, intrinsics.index(i * 16ULL + 8ULL))
             if key ~= values.NIL and item ~= values.NIL then
                 local gone: boolean = false
                 if mode & 1ULL ~= 0ULL and not weakHolds(h, key, mode) then
@@ -139,17 +139,17 @@ export function weakClearViews(
                     gone = true
                 end
                 if gone then
-                    native.store64(buckets, native.index(i * 16ULL + 8ULL), values.NIL)
+                    intrinsics.store64(buckets, intrinsics.index(i * 16ULL + 8ULL), values.NIL)
                     removed = removed + 1ULL
                 end
             end
             i = i + 1ULL
         end
-        if native.address(changedOut) ~= 0ULL then
-            native.store64(changedOut, 0, native.asWord(changed or removed ~= 0ULL))
+        if intrinsics.address(changedOut) ~= 0ULL then
+            intrinsics.store64(changedOut, 0, intrinsics.asWord(changed or removed ~= 0ULL))
         end
-        if native.address(setCount) ~= 0ULL then
-            native.store64(setCount, 0, native.load64(setCount, 0) - removed)
+        if intrinsics.address(setCount) ~= 0ULL then
+            intrinsics.store64(setCount, 0, intrinsics.load64(setCount, 0) - removed)
         end
         return kept
     end

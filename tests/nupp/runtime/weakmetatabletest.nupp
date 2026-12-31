@@ -1,8 +1,7 @@
 -- nupp.internal.metatable.weak: the standard library's weak tables, whose
 -- mode is fixed when they are made.
-
-local test = require("assert")
-local metatable = require("nupp.internal.metatable")
+import nupp.internal.metatable
+import assert
 
 local function count(entries: any): integer
     local n: integer = 0
@@ -36,8 +35,8 @@ export function aWeakKeyIsCollectedAndAStrongOneKept(): nil
     labels[kept] = "kept"
     store(labels, nil, "dropped")
     collect()
-    test.eq(count(labels), 1)
-    test.eq(labels[kept], "kept")
+    assert.eq(count(labels), 1)
+    assert.eq(labels[kept], "kept")
 end
 
 export function aWeakValueIsCollectedAndAStrongOneKept(): nil
@@ -46,8 +45,8 @@ export function aWeakValueIsCollectedAndAStrongOneKept(): nil
     store(values, 1, nil)
     values[2] = kept
     collect()
-    test.eq(count(values), 1)
-    test.eq(values[2], kept)
+    assert.eq(count(values), 1)
+    assert.eq(values[2], kept)
 end
 
 export function aWeakKeyAndValueTableKeepsOnlyEntriesHeldBothWays(): nil
@@ -57,9 +56,9 @@ export function aWeakKeyAndValueTableKeepsOnlyEntriesHeldBothWays(): nil
     store(pairsOf, nil, value)
     pairsOf[other] = value
     collect()
-    test.eq(count(pairsOf), 1)
-    test.eq(pairsOf[key], nil)
-    test.eq(pairsOf[other], value)
+    assert.eq(count(pairsOf), 1)
+    assert.eq(pairsOf[key], nil)
+    assert.eq(pairsOf[other], value)
 end
 
 export function anEphemeronCycleIsCollected(): nil
@@ -71,6 +70,6 @@ export function anEphemeronCycleIsCollected(): nil
     local kept: any = {}
     owners[kept] = {kept}
     collect()
-    test.eq(count(owners), 1)
-    test.eq(owners[kept][1], kept)
+    assert.eq(count(owners), 1)
+    assert.eq(owners[kept][1], kept)
 end

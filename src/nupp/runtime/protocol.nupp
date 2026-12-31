@@ -7,9 +7,8 @@ from the methods a record declares, and holds the operations the checker writes
 for a loop, a literal or a comparison. The checked rules are
 `nupp.compiler.check.protocolmethods`'s.
 ]] @!internal
-
-local hostcalls = require("nupp.runtime.hostcalls")
-local metatable = require("nupp.internal.metatable")
+import nupp.runtime.hostcalls
+import nupp.internal.metatable
 
 --- How many records deep a printed record shows the fields of.
 const SHOWN_DEPTH = 4

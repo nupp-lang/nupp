@@ -7,7 +7,8 @@
 -- state. A function of an admitted chunk that its descriptor does not name
 -- as its entry, the initializer of a module it carries, does not start as
 -- one: it ends the program as invalid (STATUS).
-const hostcalls = require("nupp.runtime.hostcalls")
+import nupp.runtime.hostcalls
+
 const path = (os.getenv("NUPP_GUEST_TEMP") or "/tmp") .. "/catalog-load-lifetime-chunk.chunk"
 
 -- The chunk's header of three words, then its artifact's words

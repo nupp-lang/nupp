@@ -9,7 +9,7 @@ what changed needs the smallest run of lines that differ.
 
 -- A type and nothing else, so this module loads without the lexer and the
 -- command line can convert positions and URIs without paying for the compiler.
-const {type Token} = require("nupp.compiler.syntax.lexer")
+import nupp.compiler.syntax.lexer.{Token}
 
 --- A position as the protocol counts it: zero-based lines, and a character
 --- offset in UTF-16 code units rather than the bytes the lexer works in.

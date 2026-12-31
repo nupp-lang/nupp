@@ -1,6 +1,6 @@
 -- First-class int32 and uint32 arithmetic, wrapping as the reference states,
 -- and the narrow storage widths loaded and stored through struct fields.
-const native = require("nupp.runtime.vm.intrinsics")
+import nupp.runtime.vm.intrinsics
 
 local function wrapAdd(a: uint32, b: uint32): uint32
     return a + b
@@ -23,7 +23,7 @@ local function fnv(word: uint64): uint32
     local hash: uint32 = 2166136261
     local i: int64 = 0
     while i < 8 do
-        local byte = math.u32.wrap(native.index((word >> (i * 8)) & 255))
+        local byte = math.u32.wrap(intrinsics.index((word >> (i * 8)) & 255))
         hash = (hash ~ byte) * 16777619
         i = i + 1
     end

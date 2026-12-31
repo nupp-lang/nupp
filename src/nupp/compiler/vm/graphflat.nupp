@@ -18,8 +18,7 @@ Each instruction has two more columns that later passes carry with it: the
 bounds fact an access without a check cites, and the frame state an exit
 rebuilds the interpreter's frame from. Zero is none.
 ]]
-
-local graphsignatures = require("nupp.compiler.vm.graphsignatures")
+import nupp.compiler.vm.graphsignatures
 
 --- What an operation takes and gives, and what a pass may do with it.
 export type Operation = {

@@ -16,10 +16,10 @@ it is the span's.
 
 Keep it in step with the decoder when the scan changes there.
 ]]
+import simd
+import bytes.span
 
 local array = table.Array
-local simd = require("simd")
-local span = require("bytes.span")
 
 --- One sixteen-entry nibble table, as the decoder builds it.
 local function nibbleTable(

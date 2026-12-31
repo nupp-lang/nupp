@@ -11,10 +11,9 @@ A fact is what may happen, so a missing one is a proof. `made` alone is what mak
 result new: something the call built and nothing else holds. Whatever this can't follow
 is `other`, which may be anything, a parameter included.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local heapfacts = require("nupp.compiler.heapfacts")
-local storeeffects = require("nupp.compiler.storeeffects")
+import nupp.compiler.syntax.cst
+import nupp.compiler.heapfacts
+import nupp.compiler.storeeffects
 
 const MAX_PARAMS: integer = storeeffects.MAX_PARAMS
 const MAX_RESULTS: integer = 16

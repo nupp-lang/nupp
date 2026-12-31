@@ -6,10 +6,9 @@ the program goes to it first: which modules take a program's errors for a tool, 
 field names hold what no report may show, and the values of the environment's
 variables, which are where a program's secrets usually come from.
 ]]
-
-local calls = require("nupp.runtime.reportcalls")
-local fs = require("nupp.compiler.fs")
-local variablerows = require("nupp.compiler.vm.variablerows")
+import nupp.compiler.fs
+import nupp.compiler.vm.variablerows
+import nupp.runtime.reportcalls
 
 --- The variable that names the run a launcher has made for a program, so the program
 --- reports there and doesn't make a run of its own.
@@ -244,7 +243,7 @@ export function start(folder: string): string?
         return "cannot create " .. folder
     end
     variablerows.useDebug(true)
-    local status = calls.start(fs.absolute(folder), marks(BOUNDARIES, CREDENTIALS, secrets(environment())))
+    local status = reportcalls.start(fs.absolute(folder), marks(BOUNDARIES, CREDENTIALS, secrets(environment())))
 
     return status ~= 0 and "cannot report failures to " .. folder .. " (error " .. tostring(-status) .. ")" or nil
 end

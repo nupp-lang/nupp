@@ -18,10 +18,9 @@ struct's C layout on the running platform from ordinary code.
 See [derives.md](docs/reference/derives.md) for [](Debug),
 [](types.derive) for recipes, and [](types.reflect) for reflection.
 ]]
+import nupp.derive
 
 export nupp.util.internal.store.{Key, Store}
-
-local runtime = require("nupp.derive")
 
 --- The interface implemented by the Debug provider.
 export type Debug = nupp.__Debug
@@ -161,7 +160,7 @@ export function debug(info: types.derive.Info): types.derive.Result<types.Debug>
     return types.derive.implement({
         methods = {
             debug = types.derive.forward({
-                helper = types.derive.helper(runtime, "debug"),
+                helper = types.derive.helper(derive, "debug"),
                 arguments = {types.derive.witness(info.ownertype), types.derive.receiver()},
             })
         },

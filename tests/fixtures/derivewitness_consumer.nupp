@@ -1,4 +1,4 @@
-local witness = require("tests.fixtures.derivewitness")
+import tests.fixtures.derivewitness
 
 @inspectWitness(witness.CompletionProvider)
 @derive(witness.derive)
@@ -6,7 +6,7 @@ local record Command
 end
 
 local command = Command()
-assert(command:witness() == witness.CompletionProvider)
+assert(command:witness() == derivewitness.CompletionProvider)
 
 @derive(witness.derive)
 local record FieldCommand
@@ -15,6 +15,6 @@ local record FieldCommand
 end
 
 local fieldCommand = FieldCommand(pattern = "*.nupp")
-assert(fieldCommand:witness() == witness.CompletionProvider)
+assert(fieldCommand:witness() == derivewitness.CompletionProvider)
 
 return true

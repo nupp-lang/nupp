@@ -1,7 +1,8 @@
-local core = require("serde")
-local xml = require("example.xmlsyntax")
-local assembly = require("example.xmlassembly")
-local record Member is core.Member
+import serde
+import example.xmlsyntax
+import example.xmlassembly
+
+local record Member is serde.Member
     @readonly name: string
     @readonly index: integer?
 end
@@ -10,48 +11,48 @@ local attribute = Member(name = "attributeId")
 local scalar = Member(name = "elementId")
 local absent = Member(name = "absent")
 local mappings = {
-    assembly.Mapping<Member>(
+    xmlassembly.Mapping<Member>(
         member = list,
         repeated = true,
-        field = xml.Field(namespaceUri = "urn:known", localName = "item", role = "element")
+        field = xmlsyntax.Field(namespaceUri = "urn:known", localName = "item", role = "element")
     ),
-    assembly.Mapping<Member>(
+    xmlassembly.Mapping<Member>(
         member = attribute,
-        field = xml.Field(namespaceUri = "urn:known", localName = "id", role = "attribute")
+        field = xmlsyntax.Field(namespaceUri = "urn:known", localName = "id", role = "attribute")
     ),
-    assembly.Mapping<Member>(
+    xmlassembly.Mapping<Member>(
         member = scalar,
-        field = xml.Field(namespaceUri = "urn:known", localName = "id", role = "element")
+        field = xmlsyntax.Field(namespaceUri = "urn:known", localName = "id", role = "element")
     ),
-    assembly.Mapping<Member>(
+    xmlassembly.Mapping<Member>(
         member = absent,
-        field = xml.Field(namespaceUri = "urn:known", localName = "absent", role = "element")
+        field = xmlsyntax.Field(namespaceUri = "urn:known", localName = "absent", role = "element")
     )
 }
 local record State
     values: {[Member]: {string}} = {}
-    unknown: {assembly.Node} = {}
+    unknown: {xmlassembly.Node} = {}
     calls: integer = 0
 end
-local record Consumer is assembly.Consumer<Member, State>
-    function apply(self, exclusive state: State, member: Member, values: const{assembly.Node}): nil
+local record Consumer is xmlassembly.Consumer<Member, State>
+    function apply(self, exclusive state: State, member: Member, values: const{xmlassembly.Node}): nil
         assert(state.values[member] == nil, "a logical member was assigned twice")
         local strings: {string} = {}
         for _, value in ipairs(values) do
-            strings[#strings + 1] = assembly.text(value)
+            strings[#strings + 1] = xmlassembly.text(value)
         end
         state.values[member] = strings
         state.calls += 1
     end
 
-    function unknown(self, exclusive state: State, value: assembly.Node): nil
+    function unknown(self, exclusive state: State, value: xmlassembly.Node): nil
         state.unknown[#state.unknown + 1] = value
     end
 end
 
 local function decode(bytes: string): State
     local state = State()
-    assembly.read(assembly.parse(bytes), mappings, state, Consumer())
+    xmlassembly.read(xmlassembly.parse(bytes), mappings, state, Consumer())
     return state
 end
 

@@ -31,12 +31,11 @@ parks it with the `Parker` the scheduler installs; with none installed, or
 on a thread it cannot park, `await` drives the reactor where it stands until
 its operation completes.
 ]]
-
-const operations = require("nupp.runtime.operations")
-const pollcalls = require("nupp.runtime.pollcalls")
-const poolcalls = require("nupp.runtime.poolcalls")
-const filecalls = require("nupp.runtime.filecalls")
-const processcalls = require("nupp.runtime.processcalls")
+import nupp.runtime.operations
+import nupp.runtime.pollcalls
+import nupp.runtime.poolcalls
+import nupp.runtime.filecalls
+import nupp.runtime.processcalls
 
 --- What an operation does.
 export const OPEN = 1

@@ -1,6 +1,5 @@
-local __serdeJson = require("serde.json")
-local declarations = require("serde")
-local codecs = require("serde.json")
+import serde.json
+import serde
 
 local record Address
     city: string
@@ -11,9 +10,9 @@ local record User
     address: Address
     nickname: string?
 end
-local binding = declarations.binding(User)
-assert(binding == declarations.binding(User))
-local codec = codecs.codec(__serdeJson.defaultpolicy)
+local binding = serde.binding(User)
+assert(binding == serde.binding(User))
+local codec = json.codec(json.defaultpolicy)
 local restored = codec:decode(binding, "{\"id\":7,\"address\":{\"city\":\"Chicago\"},\"nickname\":null}")
 assert(restored.id == 7 and restored.address.city == "Chicago" and restored.address.postalCode == "unknown")
 assert(restored is User and restored.address is Address)
@@ -37,7 +36,7 @@ local record Link
     value: integer
     next: Link?
 end
-local links = declarations.binding(Link)
+local links = serde.binding(Link)
 local chain = codec:decode(links, "{\"value\":1,\"next\":{\"value\":2,\"next\":null}}")
 assert(chain.value == 1 and assert(chain.next).value == 2)
 assert(codec:encode(links, chain) == "{\"value\":1,\"next\":{\"value\":2,\"next\":null}}")
@@ -51,7 +50,7 @@ local record Validated
         self.text = text
     end
 end
-local validated = declarations.binding(Validated)
+local validated = serde.binding(Validated)
 assert(codec:decode(validated, "{\"text\":\"ok\"}").text == "ok" and count == 1)
 assert(not pcall(codec.decode, codec, validated, "{\"text\":\"bad\"}"))
 assert(count == 1)
@@ -63,7 +62,7 @@ local record Containers
     signed: int64
     unsigned: uint64
 end
-local containers = declarations.binding(Containers)
+local containers = serde.binding(Containers)
 local sample = codec:decode(
     containers,
     "{\"names\":[\"a\",\"b\"],\"coordinates\":[1.5,2.5],\"counts\":{\"a\":4},\"signed\":-9223372036854775808,\"unsigned\":18446744073709551615}"
@@ -81,7 +80,7 @@ local record Enumerated
     optional: "left" | "right" | nil
     entries: {"one" | "two"}
 end
-local enumerated = declarations.binding(Enumerated)
+local enumerated = serde.binding(Enumerated)
 local enumValue = codec:decode(enumerated, "{\"state\":\"ready\",\"number\":2,\"optional\":null,\"entries\":[\"two\"]}")
 assert(enumValue.state == "ready" and enumValue.number == 2 and enumValue.optional == nil)
 assert(codec:decode(enumerated, codec:encode(enumerated, enumValue)).entries[1] == "two")
@@ -102,7 +101,7 @@ local record Shaped
     }
     nested: {{active: boolean}}
 end
-local shaped = declarations.binding(Shaped)
+local shaped = serde.binding(Shaped)
 local point = codec:decode(shaped, "{\"point\":{\"x\":1.5,\"y\":2.5},\"nested\":[{\"active\":true}]}")
 assert(point.point.x == 1.5 and point.point.label == nil and point.nested[1].active)
 assert(codec:decode(shaped, codec:encode(shaped, point)).point.y == 2.5)

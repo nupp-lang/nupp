@@ -4,6 +4,8 @@
 The checked native HTTP transport. Its host owns transfers and reports the
 readiness that wakes header, body, upload, and admission waiters.
 ]]
+import nupp.io.http.internal.readiness
+import nupp.vm.http
 
 export interface NativeTransfer
     onHead: function(self: NativeTransfer, wake: function()): function()
@@ -30,8 +32,6 @@ export interface NativeClient
     close: @nosuspend function(self: NativeClient): nil
 end
 
-const host = require("nupp.vm.http")
-const readiness = require("nupp.io.http.internal.readiness")
 export type UploadFile = readiness.UploadFile
 export const openUploadFile = readiness.openUploadFile
 
@@ -218,7 +218,7 @@ local record Transfer is NativeTransfer
         -- event.
         const body = self._body
         if body ~= nil then
-            host.bodyArm(body)
+            http.bodyArm(body)
         end
 
         return forget
@@ -234,7 +234,7 @@ local record Transfer is NativeTransfer
             return "failed", nil, nil, nil, nil, "the transfer is closed"
         end
 
-        return host.transferHead(handle)
+        return http.transferHead(handle)
     end
 
     function offer(self: Transfer, value: any, count: integer?): string
@@ -247,7 +247,7 @@ local record Transfer is NativeTransfer
         if handle == nil then
             return "closed"
         end
-        local answer = host.transferOffer(handle, bytes, length, false)
+        local answer = http.transferOffer(handle, bytes, length, false)
         if answer == UPLOAD_ACCEPTED then
             return "accepted"
         end
@@ -260,7 +260,7 @@ local record Transfer is NativeTransfer
 
     function finishUpload(self: Transfer): string
         const handle = self._handle
-        if handle ~= nil and host.transferOffer(handle, nil, 0, true) == UPLOAD_ACCEPTED then
+        if handle ~= nil and http.transferOffer(handle, nil, 0, true) == UPLOAD_ACCEPTED then
             return "accepted"
         end
 
@@ -273,7 +273,7 @@ local record Transfer is NativeTransfer
             if handle == nil then
                 return nil, "the transfer is closed"
             end
-            local body, problem = host.transferTakeBody(handle)
+            local body, problem = http.transferTakeBody(handle)
             if body == nil then
                 return nil, problem
             end
@@ -290,13 +290,13 @@ local record Transfer is NativeTransfer
             return "closed", nil, "the body is closed"
         end
 
-        return host.bodyRead(body, count)
+        return http.bodyRead(body, count)
     end
 
     function cancel(self: Transfer): nil
         const handle = self._handle
         if handle ~= nil then
-            host.transferCancel(handle)
+            http.transferCancel(handle)
         end
     end
 
@@ -317,12 +317,12 @@ local record Transfer is NativeTransfer
             self._body = nil
             self._client._byHandle[body] = nil
             if body ~= handle then
-                host.transferRelease(body)
+                http.transferRelease(body)
             end
         end
         self._handle = nil
         if handle ~= nil then
-            host.transferRelease(handle)
+            http.transferRelease(handle)
         end
     end
 end
@@ -345,7 +345,7 @@ local record Client is NativeClient
     _ready: {integer}
 
     function onAdmission(self: Client, wake: function()): function()
-        if self._closed or host.clientPending(self._handle) < self._maxPending then
+        if self._closed or http.clientPending(self._handle) < self._maxPending then
             wake()
 
             return function(): nil
@@ -361,7 +361,7 @@ local record Client is NativeClient
             -- Inline bytes, or the path the native transport opens for itself.
             body = descriptor.body as string
         end
-        local handle, problem, capacity = host.clientSend(
+        local handle, problem, capacity = http.clientSend(
             self._handle,
             descriptor.uri:tostring(),
             descriptor.method,
@@ -391,7 +391,7 @@ local record Client is NativeClient
     ---     been dispatched
     function poll(self: Client): integer
         local moved: integer = 0
-        local count, problem = host.clientPoll(self._handle, self._ready)
+        local count, problem = http.clientPoll(self._handle, self._ready)
         if count == nil then
             error("nupp: " .. (problem or "HTTP poll failed"), 2)
         end
@@ -411,7 +411,7 @@ local record Client is NativeClient
         if failure ~= nil then
             error(failure, 0)
         end
-        if self._admissionWaiters ~= nil and host.clientPending(self._handle) < self._maxPending then
+        if self._admissionWaiters ~= nil and http.clientPending(self._handle) < self._maxPending then
             moved = moved + dispatchOne(self, "_admissionWaiters")
         end
 
@@ -423,7 +423,7 @@ local record Client is NativeClient
             return 0
         end
 
-        return host.clientPending(self._handle)
+        return http.clientPending(self._handle)
     end
 
     function watch(self: Client, watching: boolean): nil
@@ -458,7 +458,7 @@ local record Client is NativeClient
         for index = 1, #transfers do
             transfers[index]:close()
         end
-        host.clientRelease(self._handle)
+        http.clientRelease(self._handle)
         if failure ~= nil then
             error(failure, 0)
         end
@@ -470,7 +470,7 @@ export function newClient(options: any): (NativeClient?, string?)
     -- Three proxy modes rather than two: unset means take the environment's, and empty
     -- means deliberately none, which is not the same answer.
     local proxyMode = options.proxy == nil and 0 or (options.proxy == "" and 1 or 2)
-    local handle, problem = host.clientCreate(
+    local handle, problem = http.clientCreate(
         options.connectTimeoutMs,
         options.maxRedirects,
         options.maxPendingRequests,

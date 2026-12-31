@@ -22,10 +22,9 @@ The functions are registered as the walk declares them and judged at the end of
 the file, once every use has been seen. The expansion itself is the program graph's
 (`nupp.compiler.vm.inlineexpansion`), which copies the body to each call.
 ]]
-
-local hash = require("nupp.compiler.hash")
-local cst = require("nupp.compiler.syntax.cst")
-local state = require("nupp.compiler.check.state")
+import nupp.compiler.hash
+import nupp.compiler.syntax.cst
+import nupp.compiler.check.state
 
 -- The expressions a constant can stand for in another file.
 const LITERALS: {[string]: boolean} = {number = true, string = true, trueExpr = true, falseExpr = true}

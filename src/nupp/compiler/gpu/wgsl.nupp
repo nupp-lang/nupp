@@ -1,10 +1,9 @@
 -- Emits the evaluator's checked compute graph using the shared region walk.
-
-local graph = require("nupp.compiler.vm.graph")
-local regions = require("nupp.compiler.vm.regions")
-local limits = require("nupp.gpu.limits")
-local profile = require("nupp.compiler.gpu.profile")
-local storage = require("nupp.runtime.storage")
+import nupp.compiler.vm.graph
+import nupp.compiler.vm.regions
+import nupp.gpu.limits
+import nupp.compiler.gpu.profile
+import nupp.runtime.storage
 
 local TYPES: {
     [string]: string

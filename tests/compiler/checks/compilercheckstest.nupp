@@ -2,8 +2,9 @@
 -- keeps, the runner's verdict on what it did, and how a check file becomes a CI
 -- leg. A stand-in clock and journal take the place of the real ones, so nothing
 -- here waits or starts a process.
+import tests.compiler.checks.budget
+
 local test = require("assert")
-local budget = require("tests.compiler.checks.budget")
 
 local M = {}
 

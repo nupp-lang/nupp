@@ -2,9 +2,10 @@
 Modules of a program in the typed IR that require each other
 (nupp.core.lowering.own.typed.requires), held to the verifier and run by the interpreter.
 ]]
+import tests.helpers.typedir
+import assert
+
 local loader: any = require
-local test = require("assert")
-local typedir = require("tests.helpers.typedir")
 local checker: any = loader("nupp.core.ir.verify")
 local dynamic: any = loader("nupp.core.ir.dynamic")
 local interpret: any = loader("nupp.core.ir.interpret")
@@ -103,12 +104,12 @@ function M.aModuleRunsOnceWhereItIsRequired(): nil
     local running, ran = program(w, {"a", "b", "c"})
     for _ = 1, 2 do
         local status, gave = run(running, "require a", {})
-        test.eq(status, "done")
-        test.eq(gave, "b")
+        assert.eq(status, "done")
+        assert.eq(gave, "b")
         local _, nothing = run(running, "require c", {})
-        test.eq(nothing, true)
+        assert.eq(nothing, true)
     end
-    test.eq(table.concat(ran, " "), "a b c")
+    assert.eq(table.concat(ran, " "), "a b c")
 end
 
 -- A module that publishes what it gives can require one that requires it.
@@ -146,8 +147,8 @@ function M.aModuleIsThereOnceItIsPublished(): nil
     declareModule(w, "b", "a", true)
     local running, ran = program(w, {"a", "b"})
     local _, gave = run(running, "require a", {})
-    test.eq(gave, "early")
-    test.eq(table.concat(ran, " "), "b")
+    assert.eq(gave, "early")
+    assert.eq(table.concat(ran, " "), "b")
 end
 
 function M.aComputedNameFindsItsModule(): nil
@@ -161,13 +162,13 @@ function M.aComputedNameFindsItsModule(): nil
     local running, ran = program(w, {"a", "b"})
     for _, name in ipairs({"b", "a", "b"}) do
         local status, gave = run(running, "finds", {tasks.textOf(running, name)})
-        test.eq(status, "done")
-        test.eq(gave, name)
+        assert.eq(status, "done")
+        assert.eq(gave, name)
     end
-    test.eq(table.concat(ran, " "), "b a")
+    assert.eq(table.concat(ran, " "), "b a")
     local status, why = run(running, "finds", {tasks.textOf(running, "c")})
-    test.eq(status, "failed")
-    test(why:find("module 'c' not found", 1, true) ~= nil, why)
+    assert.eq(status, "failed")
+    assert(why:find("module 'c' not found", 1, true) ~= nil, why)
 end
 
 function M.aComputedNameFindsAModuleByItsAlias(): nil
@@ -181,10 +182,10 @@ function M.aComputedNameFindsAModuleByItsAlias(): nil
     local running, ran = program(w, {"a", "b"}, {a = {"a", "b", "other"}})
     for name, gives in pairs({a = "a", b = "b", other = "a"}) do
         local status, gave = run(running, "finds", {tasks.textOf(running, name)})
-        test.eq(status, "done")
-        test.eq(gave, gives)
+        assert.eq(status, "done")
+        assert.eq(gave, gives)
     end
-    test.eq(#ran, 2)
+    assert.eq(#ran, 2)
 end
 
 -- A worker's instance runs the module that serves it, and any other the program's own.
@@ -212,9 +213,9 @@ function M.aWorkerStartsWithItsOwnModule(): nil
             checker.graph(g, w.all)
         end
         local task = interpret.start(typedir.program(w.unit, w.host), name, {})
-        test.eq(interpret.run(task), "done")
-        test.eq(asked, 6)
-        test.eq(table.concat(ran, " "), serves and "serves" or "a")
+        assert.eq(interpret.run(task), "done")
+        assert.eq(asked, 6)
+        assert.eq(table.concat(ran, " "), serves and "serves" or "a")
     end
 end
 
@@ -222,8 +223,8 @@ function M.aModuleThatIsntThereIsRefused(): nil
     local w = typedir.world()
     declareModule(w, "a", "b", true)
     local ok, why = pcall(requires.add, w.unit, {{name = "a", calls = "a.chunk"}})
-    test.eq(ok, false)
-    test(tostring(why):find("requires b", 1, true) ~= nil, tostring(why))
+    assert.eq(ok, false)
+    assert(tostring(why):find("requires b", 1, true) ~= nil, tostring(why))
 end
 
 return M

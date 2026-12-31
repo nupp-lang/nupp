@@ -15,14 +15,13 @@ comes after every policy its descriptor reaches; descriptors that reach each oth
 have no such order and are refused.
 See [snapshot policies](docs/learn/runtime/data/snapshot-policies.md).
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local T = require("nupp.compiler.types")
-local members = require("nupp.compiler.types.members")
-local apiidentity = require("nupp.compiler.apiidentity")
-local state = require("nupp.compiler.check.state")
-local snapshotprepare = require("nupp.compiler.check.snapshotprepare")
-local syntax = require("nupp.compiler.check.editionsyntax")
+import nupp.compiler.syntax.cst
+import nupp.compiler.types.members
+import nupp.compiler.apiidentity
+import nupp.compiler.check.state
+import nupp.compiler.check.snapshotprepare
+import nupp.compiler.types
+import nupp.compiler.check.editionsyntax
 
 --- The API identity of the declaring call.
 export const IDENTITY = "nupp.snapshot.policy"
@@ -49,22 +48,22 @@ const RUNTIME = "\"nupp.runtime.restorepolicies\""
 --- Makes `node`, a call that captures, load each of `modules` before it runs, so
 --- the capture finds the policies they declare.
 export function loadFirst(c: state.Checker, node: any, modules: {string}): nil
-    syntax.wrap(c.view, node, RUNTIME, "loaded", "snapshotLoads")
-    local at = syntax.firstToken(nil, node)
+    editionsyntax.wrap(c.view, node, RUNTIME, "loaded", "snapshotLoads")
+    local at = editionsyntax.firstToken(nil, node)
     local captured = node.args.exprs[1]
     local loads: any = {kind = "tableExpr", fields = {}}
-    loads[1] = syntax.tokenAt(at, "{", "{")
+    loads[1] = editionsyntax.tokenAt(at, "{", "{")
     for index, moduleName in ipairs(modules) do
-        local loader = syntax.libraryMember(at, ("%q"):format(moduleName), "_").obj
+        local loader = editionsyntax.libraryMember(at, ("%q"):format(moduleName), "_").obj
         local field: any = {loader, kind = "fieldItem", value = loader}
         loads.fields[index] = field
         loads[#loads + 1] = field
         if index < #modules then
-            loads[#loads + 1] = syntax.tokenAt(at, ",", ",")
+            loads[#loads + 1] = editionsyntax.tokenAt(at, ",", ",")
         end
     end
-    loads[#loads + 1] = syntax.tokenAt(at, "}", "}")
-    local args = syntax.argsNode(at, {loads, captured})
+    loads[#loads + 1] = editionsyntax.tokenAt(at, "}", "}")
+    local args = editionsyntax.argsNode(at, {loads, captured})
     rawset(node, "args", args)
     rawset(node, 2, args)
 end
@@ -72,8 +71,8 @@ end
 export type Policy = {
     key: string,
     label: string,
-    target: T.Type,
-    descriptor: T.Type,
+    target: types.Type,
+    descriptor: types.Type,
     moduleName: string,
     name: string
 }
@@ -82,57 +81,57 @@ export type Ops = {
     called: function(node: any),
     bind: function(node: any): boolean,
     exported: function(nameTok: any, expr: any),
-    resolve: function(target: T.Type): Policy?,
-    constructed: function(node: any, target: T.Type),
+    resolve: function(target: types.Type): Policy?,
+    constructed: function(node: any, target: types.Type),
     mark: function(),
     packageOf: function(moduleName: string): string,
     sweep: function(queries: any),
     settle: function()
 }
 
-local function origin(t: T.Type): T.Type
-    t = T.unwrapOwnership(t)
+local function origin(t: types.Type): types.Type
+    t = types.unwrapOwnership(t)
 
-    return t.tag == "nominal" and ((t as T.Nominal).origin or t) or t
+    return t.tag == "nominal" and ((t as types.Nominal).origin or t) or t
 end
 
 --- The identity a policy is found by: the declaration, whatever arguments it takes.
-local function identityOf(t: T.Type): string?
+local function identityOf(t: types.Type): string?
     local declared = origin(t)
     if declared.tag ~= "nominal" then
         return nil
     end
-    local nominal = declared as T.Nominal
+    local nominal = declared as types.Nominal
     local moduleName = nominal.moduleName or "?"
 
     return nominal.declarationKey or moduleName .. "." .. nominal.name
 end
 
 --- The module that declares a nominal.
-export function ownerOf(t: T.Type): string?
+export function ownerOf(t: types.Type): string?
     local declared = origin(t) as any
 
     return declared.moduleName
 end
 
 --- The last part of the name a type was declared with.
-local function declaredName(t: T.Type): string
-    local name = (origin(t) as T.Nominal).name
+local function declaredName(t: types.Type): string
+    local name = (origin(t) as types.Nominal).name
 
     return name:match("([^.]+)$") or name
 end
 
 --- `T` and `D` of a `RestorePolicy<T, D>` value type, read off its `capture`.
-local function policyTypes(t: T.Type?): (T.Type?, T.Type?)
+local function policyTypes(t: types.Type?): (types.Type?, types.Type?)
     if not t then
         return nil, nil
     end
     local entry = members.lookup(t, "capture")
-    local capture = entry and entry.readType and T.unwrapOwnership(entry.readType) or nil
+    local capture = entry and entry.readType and types.unwrapOwnership(entry.readType) or nil
     if not capture or capture.tag ~= "func" then
         return nil, nil
     end
-    local func = capture as T.Func
+    local func = capture as types.Func
     local rets = (func as any).rets
 
     return func.params[1], rets and rets[1] or nil
@@ -151,11 +150,11 @@ export function install(c: state.Checker): Ops
     local resolved: {[string]: Policy | false} = {}
     local bound: {{
         token: any,
-        target: T.Nominal
+        target: types.Nominal
     }} = {}
     local constructions: {{
         node: any,
-        target: T.Type
+        target: types.Type
     }} = {}
 
     local function currentModule(): string
@@ -191,15 +190,15 @@ export function install(c: state.Checker): Ops
         if declared.tag ~= "nominal" or declared.declKind ~= "record" or not declared.declarationKey then
             return false
         end
-        syntax.wrap(c.view, node, RUNTIME, "bind", "snapshotBound")
-        local at = syntax.firstToken(nil, node)
+        editionsyntax.wrap(c.view, node, RUNTIME, "bind", "snapshotBound")
+        local at = editionsyntax.firstToken(nil, node)
         local exprs: {any} = {node.args.exprs[1]}
         for _, text in ipairs({declared.declarationKey, currentModule(), declared.name}) do
-            local token = syntax.tokenAt(at, "string", ("%q"):format(text))
+            local token = editionsyntax.tokenAt(at, "string", ("%q"):format(text))
             exprs[#exprs + 1] = {token, kind = "string", token = token}
         end
-        bound[#bound + 1] = {token = exprs[2].token, target = declared as T.Nominal}
-        local args = syntax.argsNode(at, exprs)
+        bound[#bound + 1] = {token = exprs[2].token, target = declared as types.Nominal}
+        local args = editionsyntax.argsNode(at, exprs)
         rawset(node, "args", args)
         rawset(node, 2, args)
 
@@ -219,7 +218,7 @@ export function install(c: state.Checker): Ops
     --- module whose policy names a type of this name is checked for it: resolving
     --- one checks its module, and a module that checked every other policy's would
     --- depend on all of them.
-    local function exportedPolicy(target: T.Type, key: string): Policy?
+    local function exportedPolicy(target: types.Type, key: string): Policy?
         local env = c.env
         local owner = ownerOf(target)
         if not env or not owner or not env.restorePolicySites or not env.resolveModuleExports then
@@ -235,7 +234,7 @@ export function install(c: state.Checker): Ops
                 if covered and descriptor and identityOf(covered) == key then
                     return {
                         key = key,
-                        label = T.tostring(origin(covered)),
+                        label = types.tostring(origin(covered)),
                         target = covered,
                         descriptor = descriptor,
                         moduleName = site.moduleName,
@@ -249,7 +248,7 @@ export function install(c: state.Checker): Ops
     end
 
     --- The policy covering `target`, from this module or its package.
-    function ops.resolve(target: T.Type): Policy?
+    function ops.resolve(target: types.Type): Policy?
         local key = identityOf(target)
         if not key then
             return nil
@@ -268,7 +267,7 @@ export function install(c: state.Checker): Ops
     end
 
     --- Notes that `node` builds a `target`, for `mark`.
-    function ops.constructed(node: any, target: T.Type)
+    function ops.constructed(node: any, target: types.Type)
         constructions[#constructions + 1] = {node = node, target = target}
     end
 
@@ -317,16 +316,16 @@ export function install(c: state.Checker): Ops
 
     --- The covered types a descriptor reaches, in field order. A covered type is
     --- where the walk stops: its own descriptor is its policy's business.
-    local function reachedPolicies(descriptor: T.Type): {Policy}
+    local function reachedPolicies(descriptor: types.Type): {Policy}
         local found: {Policy} = {}
         local listed: {[string]: boolean} = {}
-        local seen: {[T.Type]: boolean} = {}
+        local seen: {[types.Type]: boolean} = {}
 
-        local function visit(t: T.Type?)
+        local function visit(t: types.Type?)
             if not t then
                 return
             end
-            t = T.unwrapOwnership(t)
+            t = types.unwrapOwnership(t)
             if seen[t] then
                 return
             end
@@ -433,7 +432,7 @@ export function install(c: state.Checker): Ops
                 c.diag(
                     "NUPP2831",
                     written[1],
-                    ("%s is not a declared type, so it cannot take a restore policy"):format(T.tostring(target)),
+                    ("%s is not a declared type, so it cannot take a restore policy"):format(types.tostring(target)),
                     nil,
                     {help = "declare a record, struct, interface or cdef type and give the policy to it"}
                 )
@@ -458,7 +457,7 @@ export function install(c: state.Checker): Ops
                 written[1],
                 (
                     "the restore policy of %s belongs to package %q, which declares it"
-                ):format(T.tostring(origin(target)), packageOf(owner)),
+                ):format(types.tostring(origin(target)), packageOf(owner)),
                 nil,
                 {help = "only the package declaring a type, or binding a cdef handle, can say how it is restored"}
             )
@@ -473,7 +472,7 @@ export function install(c: state.Checker): Ops
             c.diag(
                 "NUPP2833",
                 written[1],
-                ("%s already has a restore policy, in %s"):format(T.tostring(origin(target)), where),
+                ("%s already has a restore policy, in %s"):format(types.tostring(origin(target)), where),
                 nil,
                 {
                     help = "a type has one restore policy; remove this one or the other",
@@ -486,7 +485,7 @@ export function install(c: state.Checker): Ops
             key
         ] = {
             key = key,
-            label = T.tostring(origin(target)),
+            label = types.tostring(origin(target)),
             target = target,
             descriptor = descriptor,
             moduleName = here,
@@ -550,7 +549,7 @@ export function install(c: state.Checker): Ops
     --- of this file has only once the file is checked.
     function ops.settle()
         for _, binding in ipairs(bound) do
-            binding.token.text = ("%q"):format(assert(T.snapshotKey(binding.target)))
+            binding.token.text = ("%q"):format(assert(types.snapshotKey(binding.target)))
         end
     end
 

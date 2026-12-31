@@ -1,6 +1,6 @@
 -- `@inline` functions, run: every call below is expanded where it is made, and
 -- behaves as the call it replaces.
-local test = require("assert")
+import assert
 
 local M = {}
 
@@ -21,8 +21,8 @@ local function run(n: integer): integer
 end
 
 function M.earlyReturnLeavesTheBodyOnly(): nil
-    test.eq(run(4), 42)
-    test.eq(run(20), 400)
+    assert.eq(run(4), 42)
+    assert.eq(run(20), 400)
 end
 
 @inline
@@ -33,8 +33,8 @@ end
 
 function M.writesAFileLevelLocal(): nil
     writes = 0
-    test.eq(record(2) + record(3), 7)
-    test.eq(writes, 5)
+    assert.eq(record(2) + record(3), 7)
+    assert.eq(writes, 5)
 end
 
 local function note(text: string): string
@@ -49,8 +49,8 @@ end
 
 function M.callsAnotherLocalFunctionInOrder(): nil
     trail = {}
-    test.eq(twice(note("a")), "aa")
-    test.eq(table.concat(trail), "aaa")
+    assert.eq(twice(note("a")), "aa")
+    assert.eq(table.concat(trail), "aaa")
 end
 
 @inline
@@ -68,9 +68,9 @@ local function divided(a: integer, b: integer): string
 end
 
 function M.answersSeveralResultsAndNil(): nil
-    test.eq(divided(7, 2), "3:nil")
-    test.eq(divided(7, 0), "nil:zero")
-    test.eq((divide(9, 3)), 3)
+    assert.eq(divided(7, 2), "3:nil")
+    assert.eq(divided(7, 0), "nil:zero")
+    assert.eq((divide(9, 3)), 3)
 end
 
 local function forwarded(a: integer, b: integer): (integer?, string?)
@@ -79,8 +79,8 @@ end
 
 function M.forwardsEveryResult(): nil
     local quotient, problem = forwarded(1, 0)
-    test.eq(quotient, nil)
-    test.eq(problem, "zero")
+    assert.eq(quotient, nil)
+    assert.eq(problem, "zero")
 end
 
 @inline
@@ -99,7 +99,7 @@ function M.returnsFromInsideALoop(): nil
     for wanted = 1, 4 do
         total += find({4, 3, 1}, wanted) ?? 100
     end
-    test.eq(total, 3 + 100 + 2 + 1)
+    assert.eq(total, 3 + 100 + 2 + 1)
 end
 
 @inline
@@ -114,22 +114,22 @@ end
 
 function M.expandsNestedInlineCalls(): nil
     local three: integer = tonumber("3") as integer
-    test.eq(sumOfSquares(three, square(2)), 25)
-    test.eq(square(square(three)), 81)
+    assert.eq(sumOfSquares(three, square(2)), 25)
+    assert.eq(square(square(three)), 81)
 end
 
 function M.expandsInsideClosures(): nil
     local base: integer = tonumber("5") as integer
     local grow = |n: integer| -> square(n) + base
-    test.eq(grow(2), 9)
+    assert.eq(grow(2), 9)
 
     local function bump(): integer
         return record(base)
     end
 
     writes = 1
-    test.eq(bump(), 6)
-    test.eq(bump(), 11)
+    assert.eq(bump(), 6)
+    assert.eq(bump(), 11)
 end
 
 @inline
@@ -142,7 +142,7 @@ function M.runsAsAStatement(): nil
     for i in range(3) do
         push(out, i * 2)
     end
-    test.eq(table.concat(out, " "), "0 2 4")
+    assert.eq(table.concat(out, " "), "0 2 4")
 end
 
 local order: integer = 0
@@ -164,9 +164,9 @@ end
 
 function M.evaluatesArgumentsOnceInOrder(): nil
     order = 0
-    test.eq(pair(step(), step()), 21)
-    test.eq(ignore(step()), 7)
-    test.eq(order, 3)
+    assert.eq(pair(step(), step()), 21)
+    assert.eq(ignore(step()), 7)
+    assert.eq(order, 3)
 end
 
 @inline
@@ -179,8 +179,8 @@ end
 
 function M.itsParametersAreItsOwn(): nil
     local n: integer = tonumber("4") as integer
-    test.eq(rebinds(n), 15)
-    test.eq(n, 4)
+    assert.eq(rebinds(n), 15)
+    assert.eq(n, 4)
 end
 
 @inline
@@ -193,7 +193,7 @@ function M.aClosureItMakesKeepsItsOwnVariable(): nil
     for i in range(3) do
         kept[#kept + 1] = keep(i)
     end
-    test.eq(kept[1]() * 100 + kept[2]() * 10 + kept[3](), 12)
+    assert.eq(kept[1]() * 100 + kept[2]() * 10 + kept[3](), 12)
 end
 
 @inline
@@ -209,8 +209,8 @@ function M.anErrorNamesTheLineInTheBody(): nil
     local ok, problem = pcall(function(): integer
         return checked("x")
     end)
-    test.eq(ok, false)
-    test.eq(tostring(problem):match(":(%d+): not a number"), "202")
+    assert.eq(ok, false)
+    assert.eq(tostring(problem):match(":(%d+): not a number"), "202")
 end
 
 local closed: integer = 0
@@ -259,14 +259,14 @@ function M.ownersPassThroughAndCloseOnce(): nil
     closed = 0
     do
         local resource = opened(1)
-        test.eq(idOf(resource), 1)
-        test.eq(closed, 0)
+        assert.eq(idOf(resource), 1)
+        assert.eq(closed, 0)
     end
-    test.eq(closed, 1)
-    test.eq(finish(opened(2)), 2)
-    test.eq(closed, 12)
-    test.eq(scoped(3) + scoped(6), 15)
-    test.eq(closed, 1236)
+    assert.eq(closed, 1)
+    assert.eq(finish(opened(2)), 2)
+    assert.eq(closed, 12)
+    assert.eq(scoped(3) + scoped(6), 15)
+    assert.eq(closed, 1236)
 end
 
 return M

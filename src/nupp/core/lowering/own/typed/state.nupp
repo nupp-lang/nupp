@@ -1,15 +1,14 @@
 -- What lowering a function of the typed IR (nupp.core.lowering.own.typed) knows as it
 -- goes, and the operations everything there adds.
-
-const ir = require("nupp.compiler.backend.ir")
-const operations = require("nupp.core.ir.operations")
-const {type Immediates, type Passed, type Signature} = require("nupp.core.ir.graph")
-const {type Types} = require("nupp.core.lowering.own.typed.shapes")
-const {type Graph} = require("nupp.core.lowering.own.typed.reading")
-const {type Point} = require("nupp.core.ir.points")
-const {type Crossing} = require("nupp.core.lowering.own.typed.crossing")
-const cleanup = require("nupp.core.lowering.own.typed.cleanup")
-const reading = require("nupp.core.lowering.own.typed.reading")
+import nupp.compiler.backend.ir
+import nupp.core.ir.operations
+import nupp.core.lowering.own.typed.cleanup
+import nupp.core.lowering.own.typed.reading
+import nupp.core.ir.graph.{Immediates, Passed, Signature}
+import nupp.core.lowering.own.typed.shapes.{Types}
+import nupp.core.lowering.own.typed.reading.{Graph}
+import nupp.core.ir.points.{Point}
+import nupp.core.lowering.own.typed.crossing.{Crossing}
 
 --- What the runtime decides that a function's code knows.
 export type Layout = {

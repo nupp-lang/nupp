@@ -39,10 +39,10 @@ ordinary call.
 See [ahead-of-time.md](docs/learn/performance/ahead-of-time/index.md) for what
 generated code is allowed to do.
 ]]
-
-const utf8 = require("utf8")
-const {type Span} = require("bytes.span")
-local metatable = require("nupp.internal.metatable")
+import utf8
+import nupp.internal.metatable
+import bytes.span
+import bytes.span.{Span}
 
 ----------------------------------------------------------------------------
 -- Reading encoded values
@@ -351,7 +351,7 @@ local function readBytes(borrows bytes: any): Span<uint8> borrows (bytes)
         error("value stream bytes need a rooted string outside an AOT entry", 2)
     end
 
-    return require("bytes.span").fromstring(bytes as string)
+    return span.fromstring(bytes as string)
 end
 
 --- Reads a byte at a zero-based offset.

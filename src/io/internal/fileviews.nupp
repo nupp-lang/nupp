@@ -1,14 +1,11 @@
 @!internal
-
-local byteapi = require("nupp.io.internal.bytes")
-
-local bytes = require("nupp.io.internal.bytes")
-local span = require("bytes.span")
-local physical = require("nupp.runtime.storage")
+import nupp.io.internal.bytes
+import bytes.span
+import nupp.runtime.storage
 
 local DEFAULT_READ: integer = 65536
 local MAX_EXACT: integer = 9007199254740991
-local spanString: function(borrows source: const uint8[?], count: integer): string = physical.string as any
+local spanString: function(borrows source: const uint8[?], count: integer): string = storage.string as any
 
 local function count(value: integer, minimum: integer, operation: string): integer
     if type(value) ~= "number" or value ~= math.floor(value) or value < minimum or value > MAX_EXACT then
@@ -27,7 +24,7 @@ local function copyString(exclusive destination: span.ByteWriteSpan, text: strin
         local source = span.fromstring(text)
         local output = destination:ref()
         local input = source:ref()
-        physical.copy(output, input, #text)
+        storage.copy(output, input, #text)
     end
 end
 
@@ -66,7 +63,7 @@ local record FileReader is bytes.Reader
         if #text > 0 then
             local source = span.fromstring(text)
             local input = source:ref()
-            physical.copy(output, input, #text)
+            storage.copy(output, input, #text)
         end
 
         return #text
@@ -74,7 +71,7 @@ local record FileReader is bytes.Reader
 
     function readinto(
         exclusive self,
-        exclusive destination: byteapi.Buffer,
+        exclusive destination: bytes.Buffer,
         offset: integer?,
         wanted: integer?
     ): (integer?, string?)
@@ -90,7 +87,7 @@ local record FileReader is bytes.Reader
         if #text == 0 then
             return 0
         end
-        local lease = require("nupp.io.internal.bytes").reserveAt(destination, from, #text)
+        local lease = bytes.reserveAt(destination, from, #text)
         do
             local output = lease:span()
             copyString(output, text)

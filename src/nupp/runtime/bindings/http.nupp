@@ -1,7 +1,7 @@
 @!internal
+import nupp.io.http.contracts
+import nupp.runtime.target
 
-local contracts = require("nupp.io.http.contracts")
-local target = require("nupp.runtime.target")
 local implementation: contracts.Provider = do
     if target.host == "native" then
         yield _G.require("nupp.runtime.provider.nativehttp") as contracts.Provider

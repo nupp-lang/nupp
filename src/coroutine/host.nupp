@@ -27,6 +27,8 @@ its host a turn.
 See [suspension.md](docs/learn/runtime/concurrency/suspension.md) for the handler
 contract and a worked frame handler.
 ]]
+import nupp.suspension.selected
+import nupp.suspension.contracts
 
 export nupp.suspension.host.{
     Handler,
@@ -42,8 +44,5 @@ export nupp.suspension.host.{
     turnavailable,
 }
 
-local selected = require("nupp.suspension.selected")
-local contract = require("nupp.suspension.contracts")
-
 --- Drives every registered readiness source once.
-export const poll: contract.Provider.["poll"] = selected.provider.poll
+export const poll: contracts.Provider.["poll"] = selected.provider.poll

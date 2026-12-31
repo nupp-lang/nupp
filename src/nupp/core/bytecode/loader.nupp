@@ -14,11 +14,10 @@ Every image is verified, untrusted ones such as plugins and mods included. An
 image signed by a key the embedder trusts may skip the pass once the image
 format (`image.nupp`) carries signatures; until then nothing is trusted.
 ]]
-
-const pool = require("nupp.core.bytecode.pool")
-const layout = require("nupp.core.bytecode.layout")
-const verify = require("nupp.core.bytecode.verify")
-const words = require("nupp.core.bytecode.words")
+import nupp.core.bytecode.pool
+import nupp.core.bytecode.layout
+import nupp.core.bytecode.verify
+import nupp.core.bytecode.words
 
 --- What the image's interface section gives the code: each function's
 --- signature by its 1-based index, the signatures of its imports and the C

@@ -3,8 +3,9 @@ Edition 2's one way to write each collection: a literal nothing expects a type o
 `Array` or a `Map`, edition 1's table types are refused with a fix, and so are the ways
 edition 1 grows, shrinks and walks a table, on an array or a map.
 ]]
+import assert
+
 local loader: any = require
-local test = require("assert")
 
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
@@ -43,8 +44,8 @@ local function run(source: string, typed: boolean): any
 end
 
 local function answers(source: string, expected: any): nil
-    test.eq(run(source, false), expected, source)
-    test.eq(run(source, true), expected, "typed: " .. source)
+    assert.eq(run(source, false), expected, source)
+    assert.eq(run(source, true), expected, "typed: " .. source)
 end
 
 local shared: any = nil
@@ -53,7 +54,7 @@ local shared: any = nil
 local function errors(source: string, edition: integer): {any}
     shared = shared or envs.new(".", {cache = false})
     local parsed = parser.parse(source, "lists.nupp")
-    test.eq(#parsed.errors, 0, "parses\n" .. source)
+    assert.eq(#parsed.errors, 0, "parses\n" .. source)
     local found: {any} = {}
     for _, diagnostic in ipairs(check.check(parsed, "lists.nupp", shared, {edition = edition})) do
         if diagnostic.severity == "error" then
@@ -79,7 +80,10 @@ local function fixed(source: string): string
     for _ = 1, 6 do
         local edits: {any} = {}
         for _, diagnostic in ipairs(errors(text, 2)) do
-            test(diagnostic.fixes and diagnostic.fixes[1], diagnostic.code .. " " .. diagnostic.message .. "\n" .. text)
+            assert(
+                diagnostic.fixes and diagnostic.fixes[1],
+                diagnostic.code .. " " .. diagnostic.message .. "\n" .. text
+            )
             for _, edit in ipairs(diagnostic.fixes[1].edits) do
                 edits[#edits + 1] = edit
             end
@@ -123,8 +127,8 @@ function M.aLoopWalksALiteral(): nil
 end
 
 function M.aLiteralOfBothKindsIsRefused(): nil
-    test.eq(codes("local t = {1, n = 2}\nreturn t\n", 2), "NUPP2154")
-    test.eq(codes("local t = {}\nt[#t] = 1\nt.n = 2\nreturn t\n", 2), "NUPP2154")
+    assert.eq(codes("local t = {1, n = 2}\nreturn t\n", 2), "NUPP2154")
+    assert.eq(codes("local t = {}\nt[#t] = 1\nt.n = 2\nreturn t\n", 2), "NUPP2154")
 end
 
 function M.aLiteralAnEditionOneSignatureTakesIsATable(): nil
@@ -141,7 +145,7 @@ function M.aDefaultIsBuiltForEachRecord(): nil
         35
     )
     local built = record:gsub("end\n$", "    constructor(self)\n    end\nend\n")
-    test.eq(codes(built .. "return Bag()\n", 2), "NUPP2202 NUPP2202", "a constructor assigns it")
+    assert.eq(codes(built .. "return Bag()\n", 2), "NUPP2202 NUPP2202", "a constructor assigns it")
 end
 
 -- Only tables are there as a program compiles.
@@ -149,7 +153,7 @@ function M.codeThatRunsAsTheProgramCompilesKeepsTables(): nil
     local source = "@comptime local function last(names: {string}): string\n    local held = {\"z\"}\n"
         .. "    for _, name in ipairs(names) do\n        held[#held] = name\n    end\n"
         .. "    return held[#held - 1]\nend\nreturn comptime do return last({\"a\", \"b\"}) end\n"
-    test.eq(codes(source, 2), "")
+    assert.eq(codes(source, 2), "")
     answers(source, "b")
 end
 
@@ -161,19 +165,19 @@ function M.theLibraryTakesAndGivesLists(): nil
         "local a: Array<string> = {\"a\"}\nlocal l = a:toList()\ntable.insert(l, \"b\")\ntable.sort(l)\n"
         .. "for _, x in ipairs(l) do\n    print(x)\nend\nreturn table.concat(l, \",\")\n",
     }) do
-        test.eq(codes(source, 2), "", source)
+        assert.eq(codes(source, 2), "", source)
     end
 end
 
 function M.theTableTypesAreRefusedWithAFix(): nil
-    test.eq(fixed("local a: {i64} = {1}\nreturn a\n"), "local a: Array<i64> = {1}\nreturn a\n")
-    test.eq(
+    assert.eq(fixed("local a: {i64} = {1}\nreturn a\n"), "local a: Array<i64> = {1}\nreturn a\n")
+    assert.eq(
         fixed("local m: { [string]: {{i64}?} }? = nil\nreturn m\n"),
         "local m: Map<string, Array<Array<i64>?> >? = nil\nreturn m\n"
     )
-    test.eq(codes("export function f(a: {i64}): {i64}\n    return a\nend\n", 2), "NUPP2173 NUPP2173")
-    test.eq(codes("local a: {i64, string} = {1, \"a\"}\nlocal b: {x: i64} = {x = 1}\nreturn a, b\n", 2), "")
-    test.eq(codes("local a: {integer} = {1}\nlocal m: {[string]: integer} = {}\nreturn a, m\n", 1), "")
+    assert.eq(codes("export function f(a: {i64}): {i64}\n    return a\nend\n", 2), "NUPP2173 NUPP2173")
+    assert.eq(codes("local a: {i64, string} = {1, \"a\"}\nlocal b: {x: i64} = {x = 1}\nreturn a, b\n", 2), "")
+    assert.eq(codes("local a: {integer} = {1}\nlocal m: {[string]: integer} = {}\nreturn a, m\n", 1), "")
 end
 
 function M.theOldUsesAreRefusedWithAFix(): nil
@@ -194,18 +198,18 @@ function M.theOldUsesAreRefusedWithAFix(): nil
     for _, case in ipairs(cases) do
         local opening = "local a: Array<i64> = {1, 2}\nlocal m: Map<string, i64> = {}\n"
         local source = opening .. case[1] .. "\nreturn a, m\n"
-        test.eq(codes(source, 2), "NUPP2174", case[1])
-        test.eq(fixed(source), opening .. case[2] .. "\nreturn a, m\n", case[1])
+        assert.eq(codes(source, 2), "NUPP2174", case[1])
+        assert.eq(fixed(source), opening .. case[2] .. "\nreturn a, m\n", case[1])
     end
-    test.eq(codes("local a: Array<i64> = {1, 2}\na[0] = nil\nreturn a\n", 2), "NUPP2174", "another index has no fix")
-    test.eq(codes("local a: Array<i64?> = {1, 2}\na[0] = nil\nreturn a\n", 2), "", "an element may be nil")
+    assert.eq(codes("local a: Array<i64> = {1, 2}\na[0] = nil\nreturn a\n", 2), "NUPP2174", "another index has no fix")
+    assert.eq(codes("local a: Array<i64?> = {1, 2}\na[0] = nil\nreturn a\n", 2), "", "an element may be nil")
 end
 
 -- A fix covers what the source wrote, not what the checker made of it.
 function M.aFixCoversAnExpressionTheCheckerRewrote(): nil
     local opening = "local a: Array<i32> = {1}\nlocal n: i64 = 0\n"
-    test.eq(fixed(opening .. "n = a[#a - 1]\nreturn n\n"), opening .. "n = i64(a[#a - 1])\nreturn n\n")
-    test.eq(
+    assert.eq(fixed(opening .. "n = a[#a - 1]\nreturn n\n"), opening .. "n = i64(a[#a - 1])\nreturn n\n")
+    assert.eq(
         fixed(opening .. "for index = 0, #a - 1 do\n    n = a[index]\nend\nreturn n\n"),
         opening .. "for index = 0, #a - 1 do\n    n = i64(a[index])\nend\nreturn n\n"
     )
@@ -213,7 +217,7 @@ end
 
 function M.aStoreToSeveralPlacesIsFixedInItsValues(): nil
     local opening = "local a: Array<i64> = {1, 2}\nlocal n: i32 = 5\n"
-    test.eq(fixed(opening .. "a[0], a[1] = n, a[0]\nreturn a\n"), opening .. "a[0], a[1] = i64(n), a[0]\nreturn a\n")
+    assert.eq(fixed(opening .. "a[0], a[1] = n, a[0]\nreturn a\n"), opening .. "a[0], a[1] = i64(n), a[0]\nreturn a\n")
     answers(
         [[
 local lists: Map<string, Array<i64>> = {}
@@ -233,12 +237,12 @@ function M.aCompoundAssignmentOffersNoFixToWhatItReads(): nil
             .. held
             .. " = 0\ntotal += a[0]\na[0] += total\nreturn a, total\n"
         local found = errors(source, 2)
-        test(#found > 0, "the types are mixed")
+        assert(#found > 0, "the types are mixed")
         for _, problem in ipairs(found) do
             for _, fix in ipairs(problem.fixes or {}) do
                 for _, edit in ipairs(fix.edits) do
                     local place = edit.span.offset
-                    test(source:sub(place - 3, place - 1) == "+= " or edit.newText == ")", problem.message)
+                    assert(source:sub(place - 3, place - 1) == "+= " or edit.newText == ")", problem.message)
                 end
             end
         end
@@ -246,22 +250,22 @@ function M.aCompoundAssignmentOffersNoFixToWhatItReads(): nil
 end
 
 function M.aRecordKeepsItsArrayPart(): nil
-    test.eq(codes("local record Node\n    {string}\n    kind: string\nend\nreturn Node\n", 2), "")
+    assert.eq(codes("local record Node\n    {string}\n    kind: string\nend\nreturn Node\n", 2), "")
 end
 
 function M.aProblemInAnExpressionReadTwiceIsReportedOnce(): nil
-    test.eq(codes("local a: Array<Array<i64>> = {{1}}\ntable.remove(a, 0)[0] += 1\nreturn a\n", 2), "NUPP2174")
+    assert.eq(codes("local a: Array<Array<i64>> = {{1}}\ntable.remove(a, 0)[0] += 1\nreturn a\n", 2), "NUPP2174")
 end
 
 function M.anArrayIsNoListAndAListNoArray(): nil
     local opening = "local a: Array<string> = {\"a\"}\nlocal l = a:toList()\n"
     local lists = opening .. "local lists = {l}\n"
-    test.eq(codes(lists .. "lists:push(a)\nreturn lists\n", 2), "NUPP2175")
-    test.eq(fixed(lists .. "lists:push(a)\nreturn lists\n"), lists .. "lists:push(a:toList())\nreturn lists\n")
-    test.eq(codes(opening .. "a = l\nreturn a\n", 2), "NUPP2175")
+    assert.eq(codes(lists .. "lists:push(a)\nreturn lists\n", 2), "NUPP2175")
+    assert.eq(fixed(lists .. "lists:push(a)\nreturn lists\n"), lists .. "lists:push(a:toList())\nreturn lists\n")
+    assert.eq(codes(opening .. "a = l\nreturn a\n", 2), "NUPP2175")
     local join = opening .. "local join = table.concat\nreturn l, join(a"
-    test.eq(codes(join .. ")\n", 2), "NUPP2175", "a function that takes any table")
-    test.eq(fixed(join .. ")\n"), join .. ":toList())\n")
+    assert.eq(codes(join .. ")\n", 2), "NUPP2175", "a function that takes any table")
+    assert.eq(fixed(join .. ")\n"), join .. ":toList())\n")
     answers(opening .. "l[0] = \"b\"\nreturn a[0] .. l[0] .. #l\n", "ab1")
 end
 

@@ -3,17 +3,16 @@ The native core's runtime as Nupp's own backends build it: every function the
 interpreter reaches, selected for one platform and written as assembler text,
 with the constants and layouts the bridge's C reads it by.
 ]]
-
-const {type RuntimeCode} = require("nupp.compiler.backend.backend")
-const context = require("nupp.runtime.core.context")
-const guestbuild = require("nupp.core.guestbuild")
-const guestlayout = require("nupp.core.guestlayout")
-const nativeos = require("nupp.compiler.vm.nativeos")
-const runner = require("nupp.core.unitrunner")
-const service = require("nupp.compiler.vm.nativeservice")
-const sharedcache = require("nupp.core.sharedcache")
-const stepHandlers = require("nupp.compiler.pe.handlers")
-const targetlayout = require("nupp.compiler.targetlayout")
+import nupp.runtime.core.context
+import nupp.core.guestbuild
+import nupp.core.guestlayout
+import nupp.compiler.vm.nativeos
+import nupp.core.sharedcache
+import nupp.compiler.targetlayout
+import nupp.core.unitrunner
+import nupp.compiler.vm.nativeservice
+import nupp.compiler.pe
+import nupp.compiler.backend.backend.{RuntimeCode}
 
 --- The platforms the runtime is built for.
 export const TARGETS: {
@@ -193,11 +192,11 @@ end
 local function build(root: string, target: string): (any, any, {string}, {[string]: integer})
     supported(target)
     local fixtures, roots, handlers = guestbuild.runtimeUnits(root, false)
-    local place = runner.placeOf(target)
+    local place = unitrunner.placeOf(target)
     place.inlines = true
-    local built = service.buildUnits(fixtures, roots, handlers, place.checked)
+    local built = nativeservice.buildUnits(fixtures, roots, handlers, place.checked)
     local dispatched = guestbuild.dispatchedHandlers(built)
-    local typed = stepHandlers.typedDispatch({catalog = built.catalog, session = built.session})
+    local typed = pe.handlers.typedDispatch({catalog = built.catalog, session = built.session})
     local typedNames: {string} = {}
     for name in pairs(typed) do
         typedNames[#typedNames + 1] = name
@@ -206,7 +205,7 @@ local function build(root: string, target: string): (any, any, {string}, {[strin
     for _, name in ipairs(typedNames) do
         dispatched[#dispatched + 1] = name
     end
-    local chosen = runner.select(
+    local chosen = unitrunner.select(
         built,
         "normal",
         sharedcache.directory("kernels"),
@@ -253,9 +252,9 @@ local function symbolsOf(
 ): ({[string]: string}, {[string]: boolean})
     local exported: {[string]: boolean} = {}
     for _, handler in ipairs(dispatched) do
-        exported[stepHandlers.qualified(handler)] = true
+        exported[pe.handlers.qualified(handler)] = true
     end
-    for _, owner in ipairs(service.owners(built.catalog)) do
+    for _, owner in ipairs(nativeservice.owners(built.catalog)) do
         if owner.scope.exports[owner.name] ~= nil then
             exported[owner.scope.name .. "." .. owner.name] = true
         end
@@ -278,11 +277,11 @@ end
 -- it: its parameters, and then the service scope when it can fail.
 local function parameterCounts(built: any): string
     local lines: {string} = {}
-    for _, owner in ipairs(service.owners(built.catalog)) do
+    for _, owner in ipairs(nativeservice.owners(built.catalog)) do
         if owner.scope.exports[owner.name] ~= nil then
-            local options = service.options(built.catalog, owner)
+            local options = nativeservice.options(built.catalog, owner)
             local count: integer = #owner.body.params
-            if service.needsCleanup(service.signature(owner, options)) then
+            if nativeservice.needsCleanup(nativeservice.signature(owner, options)) then
                 count = count + 1
             end
             local short = assert(owner.scope.name:match("([^.]+)$")) .. "_" .. owner.name
@@ -316,7 +315,7 @@ export function emit(
         publishFacts(facts)
     end
 
-    local place = runner.placeOf(target)
+    local place = unitrunner.placeOf(target)
     local spelling = spellingOf(target)
     local names = sortedNames(chosen.codes)
     local symbols, exported = symbolsOf(names, built, dispatched, spelling.prefix)
@@ -333,7 +332,7 @@ export function emit(
     local dispatchSymbol = spelling.prefix .. DISPATCH_SYMBOL
     write(spelling.addresses .. ".p2align 3\n.globl " .. dispatchSymbol .. "\n" .. dispatchSymbol .. ":\n")
     for _, name in ipairs(dispatch) do
-        write("  .quad " .. assert(symbols[stepHandlers.qualified(name)]) .. "\n")
+        write("  .quad " .. assert(symbols[pe.handlers.qualified(name)]) .. "\n")
     end
     write(spelling.footer)
 

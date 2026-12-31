@@ -1,8 +1,9 @@
 -- Records typed calls take as arguments (nupp.compiler.vm.objectsignatures): the callee
 -- reads and writes them where its caller has them, and a call without one for every
 -- parameter that takes one passes tables. `load` holds both sides to the signature.
+import tests.helpers.typedchunks
+
 local test = require("assert")
-local typedchunks = require("tests.helpers.typedchunks")
 
 -- The compiler is internal to the `nupp` namespace, so the suite reaches it
 -- by name when it runs.

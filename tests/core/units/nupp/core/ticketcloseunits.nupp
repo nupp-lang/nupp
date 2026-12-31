@@ -1,11 +1,11 @@
-const native = require("nupp.runtime.vm.intrinsics")
-const arena = require("nupp.runtime.vm.arena")
-const heap = require("nupp.runtime.vm.heap")
-const strings = require("nupp.runtime.core.corestrings")
-const shared = require("nupp.runtime.core.sharedbacking")
-const pages = require("nupp.runtime.core.pagemappings")
-const guestscope = require("nupp.runtime.core.guestscope")
-const scope = require("nupp.core.guestscopeunits")
+import nupp.runtime.vm.arena
+import nupp.runtime.vm.heap
+import nupp.runtime.core.guestscope
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.corestrings
+import nupp.runtime.core.sharedbacking
+import nupp.runtime.core.pagemappings
+import nupp.core.guestscopeunits
 
 const ARENA_BYTES: uint64 = 67108864ULL
 -- Past corestrings.INLINE_LIMIT: a string with a shared allocation, whose
@@ -25,11 +25,11 @@ local function data(borrows a: arena.Arena*, count: uint64): uint64
         if raw == nil then
             error("ticket close units: no source")
         end
-        local base = native.address(raw)
+        local base = intrinsics.address(raw)
         local i: uint64 = 0ULL
         while i < count + 8ULL do
             -- Includes NUL bytes without depending on a terminator.
-            native.store8(native.pointer(base), native.index(i), i % 251ULL)
+            intrinsics.store8(intrinsics.pointer(base), intrinsics.index(i), i % 251ULL)
             i = i + 1ULL
         end
 
@@ -39,46 +39,54 @@ end
 
 export function scopeclose(stress: uint64, ticketFirst: uint64): uint64
     @unsafe do
-        local state = pages.Scope(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
-        local result = shared.TicketResult(0ULL)
+        local state = pagemappings.Scope(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
+        local result = sharedbacking.TicketResult(0ULL)
         local wrong: uint64 = 0ULL
         do
             local a = arena.open(ARENA_BYTES)
-            local services = native.pointer(scope.open(a, stress))
+            local services = intrinsics.pointer(guestscopeunits.open(a, stress))
             @unsafe do
-                local h = native.pointer(
-                    native.load64(services, native.fieldOffset<guestscope.Services>("heap"))
+                local h = intrinsics.pointer(
+                    intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("heap"))
                 ) as heap.Heap*
                 -- A string kept inline has no block: reading one as a tail
                 -- would follow its bytes as a pointer.
-                if EXTERNAL <= strings.INLINE_LIMIT then
+                if EXTERNAL <= corestrings.INLINE_LIMIT then
                     error("ticket close units: the string fits inline")
                 end
                 local input = data(a, EXTERNAL)
-                local text = strings.make(h, input, EXTERNAL)
-                local textHeader = native.pointer(text) as heap.Header*
-                local block = native.pointer(heap.corestringtail(textHeader).block)
-                wrong = wrong + miss(shared.retain(block) and pages.sharedreferences(block) == 2ULL)
-                local r = result as shared.TicketResult*
-                wrong = wrong + miss(shared.ticketacquire(r, block, 17ULL, 41ULL) == shared.TICKET_OK)
-                wrong = wrong + miss(pages.sharedreferences(block) == 3ULL)
+                local text = corestrings.make(h, input, EXTERNAL)
+                local textHeader = intrinsics.pointer(text) as heap.Header*
+                local block = intrinsics.pointer(heap.corestringtail(textHeader).block)
+                wrong = wrong + miss(sharedbacking.retain(block) and pagemappings.sharedreferences(block) == 2ULL)
+                local r = result as sharedbacking.TicketResult*
+                wrong = wrong + miss(sharedbacking.ticketacquire(r, block, 17ULL, 41ULL) == sharedbacking.TICKET_OK)
+                wrong = wrong + miss(pagemappings.sharedreferences(block) == 3ULL)
                 if ticketFirst ~= 0ULL then
-                    wrong = wrong + miss(shared.ticketrelease(state as pages.Scope*, r.ticket) == shared.RELEASED)
+                    wrong = wrong + miss(
+                        sharedbacking.ticketrelease(state as pagemappings.Scope*, r.ticket) == sharedbacking.RELEASED
+                    )
                     r.ticket = 0ULL
                 end
                 -- The heap string owns its existing independent block ref;
                 -- this fixture does not add a ticket to LongStringTail.
                 guestscope.close(services)
                 if ticketFirst == 0ULL then
-                    wrong = wrong + miss(pages.sharedreferences(block) == 2ULL)
-                    wrong = wrong + miss(shared.ticketoverlap(block, 17ULL, 41ULL) == shared.RANGE_OVERLAP)
-                    wrong = wrong + miss(shared.ticketrelease(state as pages.Scope*, r.ticket) == shared.RELEASED)
+                    wrong = wrong + miss(pagemappings.sharedreferences(block) == 2ULL)
+                    wrong = wrong + miss(
+                        sharedbacking.ticketoverlap(block, 17ULL, 41ULL) == sharedbacking.RANGE_OVERLAP
+                    )
+                    wrong = wrong + miss(
+                        sharedbacking.ticketrelease(state as pagemappings.Scope*, r.ticket) == sharedbacking.RELEASED
+                    )
                     r.ticket = 0ULL
                 end
-                wrong = wrong + miss(pages.sharedreferences(block) == 1ULL)
-                wrong = wrong + miss(native.word(native.load8(shared.bytes(block), 17)) == 17ULL)
+                wrong = wrong + miss(pagemappings.sharedreferences(block) == 1ULL)
+                wrong = wrong + miss(intrinsics.word(intrinsics.load8(sharedbacking.bytes(block), 17)) == 17ULL)
                 wrong = wrong + miss(guestscope.finish(services) == 0ULL)
-                wrong = wrong + miss(shared.releaselocal(state as pages.Scope*, block) == shared.RELEASED)
+                wrong = wrong + miss(
+                    sharedbacking.releaselocal(state as pagemappings.Scope*, block) == sharedbacking.RELEASED
+                )
             end
         end
 

@@ -1,10 +1,13 @@
-local fs = require("nupp.compiler.fs")
-local coretarget = require("nupp.compiler.vm.coretarget")
-local digest = require("nupp.compiler.project.fingerprint").contentDigest(true)
-local stable = require("nupp.compiler.stable")
-local trace = require("nupp.tools.build.trace")
-local builds = require("nupp.tools.build.testbuild")
-local builtins = require("nupp.compiler.project.builtins")
+import nupp.compiler.fs
+import nupp.compiler.vm.coretarget
+import nupp.compiler.stable
+import nupp.tools.build.trace
+import nupp.compiler.project.builtins
+import nupp.tools.build.testbuild
+import nupp.compiler.project.fingerprint
+import nupp.core.piecestore
+
+local digest = fingerprint.contentDigest(true)
 
 -- The fingerprints used to select a candidate and explain a miss.
 local type ProgramInputs = {
@@ -48,11 +51,11 @@ export function open(
         return nil
     end
     -- The producer key includes the layout captured for this build.
-    local store = require("nupp.core.piecestore").project(root, target)
+    local store = piecestore.project(root, target)
     if store == nil then
         return nil
     end
-    local environment = builds.environment()
+    local environment = testbuild.environment()
     if environment == nil then
         return nil
     end
@@ -258,7 +261,7 @@ export function open(
             end
         end
         for file, value in pairs(record.inputs) do
-            local text = fs.readFile(builds.located(file, base))
+            local text = fs.readFile(testbuild.located(file, base))
             if (text ~= nil and "file:" .. digest(text) or "absent") ~= value then
                 return "external input changed: " .. file
             end
@@ -275,7 +278,7 @@ export function open(
                 trace.event("bundle-lookup", {key = key, entry = entry, hit = reason == nil, reason = reason})
             end
             if reason == nil then
-                record.modules = builds.located(record.modules, base)
+                record.modules = testbuild.located(record.modules, base)
                 return record
             end
 
@@ -298,7 +301,7 @@ export function open(
                 local record: ProgramRecord = {
                     maxRootBytes = #base + growth,
                     bytes = bytes,
-                    modules = builds.portable(modules, base),
+                    modules = testbuild.portable(modules, base),
                     inputs = observed,
                     bindings = resolved,
                     entry = entry

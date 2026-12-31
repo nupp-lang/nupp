@@ -1,7 +1,7 @@
 -- The storage class each allocation site takes, and the proof that admitted
 -- it (nupp.compiler.placement): a site for each class, checked against the
 -- reason its proof gives and the reasons each class before it refused.
-local test = require("assert")
+import assert
 
 -- The compiler is internal to the `nupp` namespace, so the suite reaches it
 -- by name when it runs.
@@ -30,10 +30,10 @@ end
 local function proofs(source: string): {[string]: any}
     shared = shared or env.new(".")
     local result = parser.parse(source, "test.nupp")
-    test.eq(#result.errors, 0, "the source parses")
+    assert.eq(#result.errors, 0, "the source parses")
     check.check(result, "test.nupp", shared, {})
     local queries = analysis.queries(result.analysis)
-    test(queries ~= nil, "the check ran the analysis")
+    assert(queries ~= nil, "the check ran the analysis")
     local out: {[string]: any} = {}
     for _, site in ipairs(placement.sites(result.root)) do
         out[nameOf(site.call.inferredType)] = placement.decide(queries, site)
@@ -45,21 +45,21 @@ end
 -- Raises unless `proof` took `class` for `reason`, after each class before it
 -- refused, the refusals named in `refusals` for the reasons given there.
 local function took(proof: any, class: string, reason: string, refusals: {[string]: string}): nil
-    test.eq(proof.class, class)
-    test.eq(proof.reason, reason)
-    test.eq(proof.opcode, placement.OPCODES[class])
+    assert.eq(proof.class, class)
+    assert.eq(proof.reason, reason)
+    assert.eq(proof.opcode, placement.OPCODES[class])
     local position = 0
     for index, name in ipairs(placement.CLASSES) do
         if name == class then
             position = index
         end
     end
-    test.eq(#proof.refused, position - 1, "every class before it refused")
+    assert.eq(#proof.refused, position - 1, "every class before it refused")
     for index, refusal in ipairs(proof.refused) do
-        test.eq(refusal.class, placement.CLASSES[index])
+        assert.eq(refusal.class, placement.CLASSES[index])
         local expected = refusals[refusal.class]
         if expected ~= nil then
-            test.eq(refusal.reason, expected, refusal.class)
+            assert.eq(refusal.reason, expected, refusal.class)
         end
     end
 end
@@ -149,8 +149,8 @@ end
 return run
 ]]
     )
-    test.eq(found.Node.class, "gc")
-    test.eq(found.Node.refused[2].reason, "the callee keeps its parameter node")
+    assert.eq(found.Node.class, "gc")
+    assert.eq(found.Node.refused[2].reason, "the callee keeps its parameter node")
 end
 
 function M.aRecordWithARestorePolicyIsCollectedWhereverItGoes(): nil
@@ -182,17 +182,17 @@ end
 return {stays = stays, inside = inside}
 ]]
     )
-    test.eq(found.Meter.class, "gc")
+    assert.eq(found.Meter.class, "gc")
     for _, refusal in ipairs(found.Meter.refused) do
         if refusal.class == "frame" or refusal.class == "owned" then
-            test(
+            assert(
                 refusal.reason == "its type has a restore policy" or refusal.reason == "it is not affine",
                 refusal.reason
             )
         end
     end
-    test.eq(found.Gauge.class, "frame", "a record with no policy keeps its frame storage")
-    test.eq(found.Dial.class, "frame", "so does one that holds a collected record")
+    assert.eq(found.Gauge.class, "frame", "a record with no policy keeps its frame storage")
+    assert.eq(found.Dial.class, "frame", "so does one that holds a collected record")
 end
 
 function M.aCalleeThatBuildsSomethingElseKeepsTheFrame(): nil
@@ -217,7 +217,7 @@ end
 return run
 ]]
     )
-    test.eq(found.Node.class, "frame")
+    assert.eq(found.Node.class, "frame")
 end
 
 function M.aCalleeThatPutsItsArgumentInATableRefusesTheFrame(): nil
@@ -237,7 +237,7 @@ end
 return run
 ]]
     )
-    test.eq(found.Node.class, "gc")
+    assert.eq(found.Node.class, "gc")
 end
 
 function M.aNestedFunctionThatNamesItRefusesTheFrame(): nil
@@ -255,8 +255,8 @@ end
 return run
 ]]
     )
-    test.eq(found.Node.class, "gc")
-    test.eq(found.Node.refused[2].reason, "a nested function names it")
+    assert.eq(found.Node.class, "gc")
+    assert.eq(found.Node.refused[2].reason, "a nested function names it")
 end
 
 function M.aConstructionNoLocalBindsIsCollected(): nil
@@ -271,8 +271,8 @@ end
 return make
 ]]
     )
-    test.eq(found.Node.class, "gc")
-    test.eq(found.Node.refused[2].reason, "it is not bound by a local")
+    assert.eq(found.Node.class, "gc")
+    assert.eq(found.Node.refused[2].reason, "it is not bound by a local")
 end
 
 function M.aRecordTheNextPassSeesIsCollected(): nil

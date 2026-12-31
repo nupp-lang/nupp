@@ -10,13 +10,14 @@ and the reporting -- including saying which post-init steps a remote template
 asked for and did not get, which is a rule worth explaining every time it costs
 somebody something rather than only in the documentation.
 ]]
+import nupp.tools.cli.report
+import nupp.compiler.fs
+import nupp.tools.template
+import io.cli
+import nupp.runtime.standardos
+import nupp.tools.cli.error
 
-const terminal = require("io.cli")
-
-local fileops = require("nupp.runtime.standardos")
-local usageError = require("nupp.tools.cli.error").forCommand("init")
-local cliModule = require("io.cli")
-local report = require("nupp.tools.cli.report")
+local usageError = error.forCommand("init")
 
 local SCAFFOLD_SCHEMA = {
     type = "object",
@@ -95,7 +96,7 @@ local function fail(message: string, asJson: boolean?, code: string?): integer
     if asJson then
         return report.failure(REPORT_SCHEMA, {report.runDiagnostic(code or report.UNREADABLE, message)})
     end
-    io.stderr:write(terminal.severity(terminal.style(io.stderr), "error")("nupp:") .. " " .. message .. "\n")
+    io.stderr:write(cli.severity(cli.style(io.stderr), "error")("nupp:") .. " " .. message .. "\n")
 
     return 1
 end
@@ -120,7 +121,6 @@ end
 --- with a URL and is the only guess that does not need the template to have been
 --- read first.
 local function defaultDirectory(source: any): string
-    local fs = require("nupp.compiler.fs")
     if source.kind == "builtin" then
         return source.name as string
     end
@@ -144,7 +144,7 @@ local function confirm(description: string, count: integer, destination: string)
             count == 1 and "" or "s"
         ) .. " from " .. description .. "\n  into " .. destination .. "\n"
     )
-    if not terminal.isterminal(io.stdin) then
+    if not cli.isterminal(io.stdin) then
         return false, "refusing to write a repository template without a terminal to ask"
             .. "\nPass --yes to accept it unread."
     end
@@ -159,7 +159,6 @@ local function confirm(description: string, count: integer, destination: string)
 end
 
 local function listBuiltins(asJson: boolean): integer
-    local template = require("nupp.tools.template")
     if asJson then
         local templates: {any} = {}
         for _, name in ipairs(template.builtins()) do
@@ -169,15 +168,11 @@ local function listBuiltins(asJson: boolean): integer
 
         return 0
     end
-    local style = terminal.style(io.stdout)
+    local style = cli.style(io.stdout)
     local names = template.builtins()
-    local output = terminal.table(io.stdout)
-        :style(style)
-        :indent("  ")
-        :column("built-in template")
-        :column("what it writes")
+    local output = cli.table(io.stdout):style(style):indent("  "):column("built-in template"):column("what it writes")
     for _, name in ipairs(names) do
-        output:row():cell(name, terminal.severity(style, "note")):cell(template.builtinDescription(name))
+        output:row():cell(name, cli.severity(style, "note")):cell(template.builtinDescription(name))
     end
     output:write()
 
@@ -185,7 +180,6 @@ local function listBuiltins(asJson: boolean): integer
 end
 
 local function reportSteps(plan: any, destination: string, dryRun: boolean): {any}
-    local template = require("nupp.tools.template")
     local ran: {any} = {}
     if dryRun then
         return ran
@@ -213,8 +207,6 @@ end
 --- created and one place to be removed, however many ways the work below can
 --- decline to finish.
 local function scaffold(source: any, destination: string, values: any, set: {[string]: string}): integer
-    local template = require("nupp.tools.template")
-    local fs = require("nupp.compiler.fs")
     local asJson = values.format == "json"
     local dryRun = values.dryRun and true or false
     local plan, planErr = template.plan(source, destination, {name = values.name, set = set})
@@ -269,7 +261,7 @@ local function scaffold(source: any, destination: string, values: any, set: {[st
 
         return 0
     end
-    local style = terminal.style(io.stdout)
+    local style = cli.style(io.stdout)
     if dryRun then
         io.write("Would write " .. #written .. " files into " .. plan.destination .. ":\n")
         for _, path in ipairs(written) do
@@ -321,7 +313,6 @@ local function run(options: any): integer
     if not set then
         return usageError(setErr as string)
     end
-    local template = require("nupp.tools.template")
     -- Resolution reads only the arguments and the templates compiled into this binary,
     -- so what it refuses is a usage error.
     local source, resolveErr = template.resolve(spelling, values.templateFrom, values.rev)
@@ -347,7 +338,7 @@ local function run(options: any): integer
     else
         code = scaffold(source, destination, values, set)
     end
-    fileops.remove(owned:tostring(), true)
+    standardos.remove(owned:tostring(), true)
     owned:close()
 
     return code
@@ -361,7 +352,7 @@ end
 ---     nupp init app hello
 ---     nupp init lib math
 @cli("init")
-@derive(cliModule.command)
+@derive(cli.command)
 local record Init
     --- Project name; defaults to the directory basename.
     @cli(value = "NAME")

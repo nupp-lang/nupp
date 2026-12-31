@@ -10,23 +10,22 @@ same IR on objects of its own, counts their claims, and can stop and be saved. T
 none of that. An object of a typed record is a table with the record's fields by name, and
 its class is that table's metatable.
 ]]
-
-const metatables = require("nupp.internal.metatable")
-const corelibrary = require("nupp.compiler.vm.corelibrary")
-const coresystem = require("nupp.runtime.provider.coresystem")
-const foreigncalls = require("nupp.runtime.foreigncalls")
-const errors = require("nupp.core.ir.errors")
-const graphs = require("nupp.core.ir.graph")
-const layouts = require("nupp.core.ir.layout")
-const memories = require("nupp.core.ir.memory")
-const modules = require("nupp.core.ir.module")
-const operations = require("nupp.core.ir.operations")
-const owed = require("nupp.core.ir.owed")
-const scalars = require("nupp.core.ir.scalars")
-const view = require("nupp.core.ir.view")
-const recordmakers = require("nupp.compiler.ir.recordmakers")
-const {type Module} = require("nupp.core.ir.module")
-const {type Source} = require("nupp.core.ir.unit")
+import nupp.compiler.vm.corelibrary
+import nupp.runtime.provider.coresystem
+import nupp.runtime.foreigncalls
+import nupp.core.ir.errors
+import nupp.core.ir.operations
+import nupp.core.ir.owed
+import nupp.core.ir.scalars
+import nupp.core.ir.view
+import nupp.compiler.ir.recordmakers
+import nupp.internal.metatable
+import nupp.core.ir.graph
+import nupp.core.ir.layout
+import nupp.core.ir.memory
+import nupp.core.ir.module
+import nupp.core.ir.module.{Module}
+import nupp.core.ir.unit.{Source}
 
 -- The values a call is given or gives, `n` of them.
 local type Values = {
@@ -94,7 +93,7 @@ local function framesOf(p: Program): {Frame}
 end
 
 local function placeOf(p: Program, f: Frame): string
-    local line = modules.source(p.m, view.positionOf(f.g, f.at))
+    local line = module.source(p.m, view.positionOf(f.g, f.at))
     if line == nil then
         return p.name .. ": "
     end
@@ -577,7 +576,7 @@ local function fieldOf(p: Program, f: Frame): (any, string?)
     local path = view.keptImmediates(f.g, f.at).path or {}
     if #path ~= 1 then
         refuse(f, "goes to a place in a place, which no table has")
-    elseif path[1] == graphs.CLASS then
+    elseif path[1] == graph.CLASS then
         return base, nil
     end
     for _, field in ipairs(p.m.types.rows[view.typeOf(f.g, view.operand(f.g, f.at, 0))].fields) do
@@ -1101,9 +1100,9 @@ end
 --- needs beside the ones here, by the name the IR has for each.
 --- @raises string where the bytes aren't a module this can read
 export function load(bytes: string, name: string, library: {[string]: any}?): any
-    local m = modules.open(memories.ofString(bytes), {})
+    local m = module.open(memory.ofString(bytes), {})
     local functions: {[string]: view.View} = {}
-    for id = 0, modules.count(m, layouts.FUNCTIONS) - 1 do
+    for id = 0, module.count(m, layout.FUNCTIONS) - 1 do
         local g = view.open(m, id)
         functions[g.name] = g
     end
@@ -1114,7 +1113,7 @@ export function load(bytes: string, name: string, library: {[string]: any}?): an
             name = name,
             functions = functions,
             variables = {},
-            frames = metatables.weak("k"),
+            frames = metatable.weak("k"),
             library = library or {},
             makers = {}
         )

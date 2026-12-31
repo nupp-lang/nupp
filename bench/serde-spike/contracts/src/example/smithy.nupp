@@ -1,16 +1,13 @@
-local __serdeJson = require("serde.json")
-
-const util = require("types")
-
-local core = require("serde")
-local documents = require("serde.document")
-local jsonDocument = require("serde.json")
+import serde.json
+import types
+import serde
+import serde.codec
 
 export record Shape
     @readonly id: string
     @readonly kind: string
-    @readonly traits: documents.Document
-    @readonly definition: documents.Document
+    @readonly traits: serde.document.Document
+    @readonly definition: serde.document.Document
     @private @readonly members: {Member} = {}
 
     function member(self, name: string): Member?
@@ -32,14 +29,14 @@ export record Shape
     end
 end
 
-export record Member is core.Member
+export record Member is serde.Member
     @readonly name: string
     @readonly index: integer?
     @readonly container: Shape
     @readonly target: Shape
-    @readonly traits: documents.Document
+    @readonly traits: serde.document.Document
 
-    function trait(self, id: string): documents.Document?
+    function trait(self, id: string): serde.document.Document?
         -- Smithy member traits take precedence over target traits.
         return self.traits:get(id) or self.target.traits:get(id)
     end
@@ -53,17 +50,17 @@ export record Model
     end
 end
 
-local function traits(node: documents.Document): documents.Document
+local function traits(node: serde.document.Document): serde.document.Document
     local value = node:get("traits")
     if value ~= nil then
         assert(value.kind == "structure", "Smithy traits must be an object")
         return value
     end
 
-    return documents.object({})
+    return serde.document.object({})
 end
 
-export function load(ast: documents.Document): Model
+export function load(ast: serde.document.Document): Model
     assert(ast.kind == "structure", "Smithy AST must be an object")
     assert(assert(ast:get("smithy"), "missing Smithy version"):string() == "2.0", "unsupported Smithy version")
     local source = assert(ast:get("shapes"), "missing Smithy shapes")
@@ -93,8 +90,8 @@ export function load(ast: documents.Document): Model
         ] = Shape(
             id = "smithy.api#" .. name,
             kind = kind,
-            traits = documents.object({}),
-            definition = documents.object({})
+            traits = serde.document.object({}),
+            definition = serde.document.object({})
         )
     end
     for index = 1, source:size() do
@@ -113,7 +110,7 @@ export function load(ast: documents.Document): Model
 
     -- Intern every target before resolving members, so forward and recursive
     -- references preserve this model's identities.
-    local function add(container: Shape, name: string, value: documents.Document): nil
+    local function add(container: Shape, name: string, value: serde.document.Document): nil
         local target = assert(value:get("target"), "missing member target"):string()
         container.members[
             #container.members + 1
@@ -151,30 +148,25 @@ export function load(ast: documents.Document): Model
 end
 
 export function parse(source: string): Model
-    return load(jsonDocument.decodedocument(documents.adapter(), source))
+    return load(json.decodedocument(serde.document.adapter(), source))
 end
 
-local plans = require("serde.json")
-local json = require("serde.json")
-local timestamps = require("serde.codec")
-
-export const schemaContext = util.Key<Shape>()
-export const memberContext = util.Key<Member>()
-local wireFieldContext = util.Key<core.WireField>()
+export const schemaContext = types.Key<Shape>()
+export const memberContext = types.Key<Member>()
+local wireFieldContext = types.Key<serde.WireField>()
 export record UnknownField
-    @readonly field: core.WireField
-    @readonly value: documents.Document
+    @readonly field: serde.WireField
+    @readonly value: serde.document.Document
 end
-export const unknownFieldsContext = util.Key<{UnknownField}>()
+export const unknownFieldsContext = types.Key<{UnknownField}>()
 
-local function defaultValue(shape: Shape, value: documents.Document): documents.Document
-    local numbers = require("serde.codec")
+local function defaultValue(shape: Shape, value: serde.document.Document): serde.document.Document
     if shape.kind == "string" or shape.kind == "enum" then
-        return documents.string(value:string())
+        return serde.document.string(value:string())
     elseif shape.kind == "boolean" then
-        return documents.bool(value:bool())
+        return serde.document.bool(value:bool())
     elseif shape.kind == "document" then
-        return documents.boundary(value)
+        return serde.document.boundary(value)
     elseif shape.kind == "byte"
         or shape.kind == "short"
         or shape.kind == "integer"
@@ -185,49 +177,49 @@ local function defaultValue(shape: Shape, value: documents.Document): documents.
             | 16
             | 32
             | 64 = shape.kind == "byte" and 8 or shape.kind == "short" and 16 or shape.kind == "long" and 64 or 32
-        return documents.integer(numbers.integer(value:numbertoken(), width, true))
+        return serde.document.integer(codec.integer(value:numbertoken(), width, true))
     elseif shape.kind == "float" or shape.kind == "double" then
         local width: 32 | 64 = shape.kind == "float" and 32 or 64
-        return documents.float(
-            core.Float(value = numbers.float(assert(tonumber(value:numbertoken())), width), width = width)
+        return serde.document.float(
+            serde.Float(value = codec.float(assert(tonumber(value:numbertoken())), width), width = width)
         )
     elseif shape.kind == "bigInteger" then
-        return documents.biginteger(value:numbertoken())
+        return serde.document.biginteger(value:numbertoken())
     end
     error("unsupported default for Smithy fixture shape " .. shape.id, 2)
 end
 
-local record Description is core.Description<Member>
+local record Description is serde.Description<Member>
     @readonly member: Member
-    @readonly kind: core.Kind
+    @readonly kind: serde.Kind
     @readonly nullable: boolean = false
     @readonly width: integer?
     @readonly signed: boolean?
     @readonly canread: boolean = true
-    @readonly children: {core.Child<Member>} = {}
+    @readonly children: {serde.Child<Member>} = {}
 end
 
-local record Child is core.Child<Member>
+local record Child is serde.Child<Member>
     @readonly member: Member
     @readonly required: boolean
     @readonly hasdefault: boolean
     @readonly adapter: Adapter
-    function describe(self, direction: core.Direction): core.Description<Member>
+    function describe(self, direction: serde.Direction): serde.Description<Member>
         return self.adapter:describe(direction)
     end
 end
 
 local record State
     @readonly unknown: {UnknownField} = {}
-    @readonly fields: {documents.Entry} = {}
-    @readonly elements: {documents.Document} = {}
-    @readonly entries: {documents.MapEntry} = {}
+    @readonly fields: {serde.document.Entry} = {}
+    @readonly elements: {serde.document.Document} = {}
+    @readonly entries: {serde.document.MapEntry} = {}
 end
 
-local record Fields is core.Members<Member, documents.Document>
+local record Fields is serde.Members<Member, serde.document.Document>
     @readonly shape: Shape
     @readonly adapters: {[Member]: Adapter}
-    function apply(self, borrows source: documents.Document, exclusive writer: core.Writer<Member>): nil
+    function apply(self, borrows source: serde.document.Document, exclusive writer: serde.Writer<Member>): nil
         for index = 1, self.shape:size() do
             local member = self.shape:at(index)
             assert(
@@ -246,9 +238,9 @@ local record Fields is core.Members<Member, documents.Document>
                 local context = field.value:context()
                 local identity = context ~= nil and context:get(wireFieldContext) or nil
                 writer:writeunknown(
-                    identity or jsonDocument.FieldName(name = field.name),
+                    identity or json.FieldName(name = field.name),
                     field.value,
-                    documents.adapter()
+                    serde.document.adapter()
                 )
             end
         end
@@ -256,104 +248,105 @@ local record Fields is core.Members<Member, documents.Document>
         local unknown = context ~= nil and context:get(unknownFieldsContext) or nil
         if unknown ~= nil then
             for _, entry in ipairs(unknown) do
-                writer:writeunknown(entry.field, entry.value, documents.adapter())
+                writer:writeunknown(entry.field, entry.value, serde.document.adapter())
             end
         end
     end
 end
 
-local record ReadFields is core.MemberConsumer<Member, State>
+local record ReadFields is serde.MemberConsumer<Member, State>
     @readonly adapters: {[Member]: Adapter}
-    function apply(self, exclusive state: State, member: Member, exclusive reader: core.Reader<Member>): nil
+    function apply(self, exclusive state: State, member: Member, exclusive reader: serde.Reader<Member>): nil
         local adapter = assert(self.adapters[member], "foreign Smithy member")
-        state.fields[#state.fields + 1] = documents.Entry(name = member.name, value = adapter:read(reader))
+        state.fields[#state.fields + 1] = serde.document.Entry(name = member.name, value = adapter:read(reader))
     end
 end
 
-local record Unknown is core.UnknownConsumer<State>
-    function apply<F is core.WireField>(
+local record Unknown is serde.UnknownConsumer<State>
+    function apply<F is serde.WireField>(
         self,
         exclusive state: State,
         field: F,
-        exclusive reader: core.UnknownReader
+        exclusive reader: serde.UnknownReader
     ): nil
-        local value = reader:capturevalue(documents.adapter())
-        if not (field is jsonDocument.FieldName) then
+        local value = reader:capturevalue(serde.document.adapter())
+        if not (field is json.FieldName) then
             state.unknown[#state.unknown + 1] = UnknownField(field = field, value = value)
             return
         end
         local context = assert(value:context(), "unknown JSON content requires its source context")
-        local contexts = require("serde.codec")
-        local metadata = contexts.contextbuilder(context.codec, context.profile, context)
+        local metadata = codec.contextbuilder(context.codec, context.profile, context)
         metadata:set(wireFieldContext, field)
         state.fields[
             #state.fields + 1
-        ] = documents.Entry(
-            name = jsonDocument.fieldname(field),
-            value = documents.withcontext(value, metadata:freeze())
+        ] = serde.document.Entry(
+            name = json.fieldname(field),
+            value = serde.document.withcontext(value, metadata:freeze())
         )
     end
 end
 
-local record Elements is core.Members<Member, documents.Document>
+local record Elements is serde.Members<Member, serde.document.Document>
     @readonly adapter: Adapter
-    function apply(self, borrows source: documents.Document, exclusive writer: core.Writer<Member>): nil
+    function apply(self, borrows source: serde.document.Document, exclusive writer: serde.Writer<Member>): nil
         for index = 1, source:size() do
             self.adapter:write(source:at(index), writer)
         end
     end
 end
-local record ReadElements is core.ElementConsumer<Member, State>
+local record ReadElements is serde.ElementConsumer<Member, State>
     @readonly adapter: Adapter
-    function apply(self, exclusive state: State, index: integer, exclusive reader: core.Reader<Member>): nil
+    function apply(self, exclusive state: State, index: integer, exclusive reader: serde.Reader<Member>): nil
         assert(index == #state.elements + 1, "nonsequential Smithy list")
         state.elements[index] = self.adapter:read(reader)
     end
 end
-local record One is core.Members<Member, documents.Document>
+local record One is serde.Members<Member, serde.document.Document>
     @readonly adapter: Adapter
-    function apply(self, borrows source: documents.Document, exclusive writer: core.Writer<Member>): nil
+    function apply(self, borrows source: serde.document.Document, exclusive writer: serde.Writer<Member>): nil
         self.adapter:write(source, writer)
     end
 end
-local record Entries is core.Members<Member, documents.Document>
+local record Entries is serde.Members<Member, serde.document.Document>
     @readonly key: One
     @readonly value: One
-    function apply(self, borrows source: documents.Document, exclusive writer: core.Writer<Member>): nil
+    function apply(self, borrows source: serde.document.Document, exclusive writer: serde.Writer<Member>): nil
         for index = 1, source:size() do
             local entry = source:entry(index)
             writer:writeentry(entry.key, self.key, entry.value, self.value)
         end
     end
 end
-local record ReadEntries is core.EntryConsumer<Member, State>
+local record ReadEntries is serde.EntryConsumer<Member, State>
     @readonly key: Adapter
     @readonly value: Adapter
     function apply(
         self,
         exclusive state: State,
-        exclusive key: core.Reader<Member>,
-        exclusive value: core.Reader<Member>
+        exclusive key: serde.Reader<Member>,
+        exclusive value: serde.Reader<Member>
     ): nil
-        state.entries[#state.entries + 1] = documents.MapEntry(key = self.key:read(key), value = self.value:read(value))
+        state.entries[
+            #state.entries + 1
+        ] = serde.document.MapEntry(key = self.key:read(key), value = self.value:read(value))
     end
 end
 
-local record Adapter is core.Adapter<documents.Document, Member>
+local record Adapter is serde.Adapter<serde.document.Document, Member>
     @readonly member: Member
     @readonly description: Description
     @readonly adapters: {[Member]: Adapter}
-    @readonly defaults: {[Member]: documents.Document} = {}
+    @readonly defaults: {[Member]: serde.document.Document} = {}
 
-    function describe(self, direction: core.Direction): core.Description<Member>
+    function describe(self, direction: serde.Direction): serde.Description<Member>
         return self.description
     end
 
-    function write(self, borrows value: documents.Document, exclusive writer: core.Writer<Member>): nil
+    function write(self, borrows value: serde.document.Document, exclusive writer: serde.Writer<Member>): nil
         local kind = self.description.kind
         local member = self.member
         if kind == "document" then
-            writer:writedocument(member, value:document(), documents.adapter())
+            writer:writedocument(member, value:document(), serde.document.adapter())
         elseif value.kind == "null" then
             assert(self.description.nullable or kind == "document", "null is not allowed for this Smithy member")
             writer:writenull(member)
@@ -362,10 +355,9 @@ local record Adapter is core.Adapter<documents.Document, Member>
         elseif kind == "bool" then
             writer:writebool(member, value:bool())
         elseif kind == "integer" then
-            local numbers = require("serde.codec")
             writer:writeinteger(
                 member,
-                numbers.integer(value:integer().decimal, self.description.width as(8 | 16 | 32 | 64), true)
+                codec.integer(value:integer().decimal, self.description.width as(8 | 16 | 32 | 64), true)
             )
         elseif kind == "float" then
             writer:writefloat(member, value:float().value, self.description.width as(32 | 64))
@@ -405,39 +397,41 @@ local record Adapter is core.Adapter<documents.Document, Member>
         end
     end
 
-    function read(self, exclusive reader: core.Reader<Member>): documents.Document
+    function read(self, exclusive reader: serde.Reader<Member>): serde.document.Document
         local context = reader:context()
         local kind = self.description.kind
         local member = self.member
-        local value: documents.Document
+        local value: serde.document.Document
         local unknown: {UnknownField} = {}
         if kind == "document" then
-            value = documents.boundary(reader:readdocument(member, documents.adapter()))
+            value = serde.document.boundary(reader:readdocument(member, serde.document.adapter()))
         elseif reader:isnull() then
             assert(self.description.nullable or kind == "document", "null is not allowed for this Smithy member")
             reader:readnull(member)
-            value = documents.null()
+            value = serde.document.null()
         elseif kind == "string" then
-            value = documents.string(reader:readstring(member))
+            value = serde.document.string(reader:readstring(member))
         elseif kind == "bool" then
-            value = documents.bool(reader:readbool(member))
+            value = serde.document.bool(reader:readbool(member))
         elseif kind == "integer" then
-            value = documents.integer(reader:readinteger(member, self.description.width as(8 | 16 | 32 | 64), true))
+            value = serde.document.integer(
+                reader:readinteger(member, self.description.width as(8 | 16 | 32 | 64), true)
+            )
         elseif kind == "float" then
-            value = documents.float(
-                core.Float(
+            value = serde.document.float(
+                serde.Float(
                     value = reader:readfloat(member, self.description.width as(32 | 64)),
                     width = self.description.width as(32 | 64)
                 )
             )
         elseif kind == "biginteger" then
-            value = documents.biginteger(reader:readbiginteger(member))
+            value = serde.document.biginteger(reader:readbiginteger(member))
         elseif kind == "decimal" then
-            value = documents.decimal(reader:readdecimal(member))
+            value = serde.document.decimal(reader:readdecimal(member))
         elseif kind == "bytes" then
-            value = documents.bytes(reader:readbytes(member))
+            value = serde.document.bytes(reader:readbytes(member))
         elseif kind == "timestamp" then
-            value = documents.timestamp(reader:readtimestamp(member))
+            value = serde.document.timestamp(reader:readtimestamp(member))
 
         else
             local state = State(unknown = unknown)
@@ -452,7 +446,7 @@ local record Adapter is core.Adapter<documents.Document, Member>
                     if not present[child.name] then
                         local default = self.defaults[child]
                         if default ~= nil then
-                            state.fields[#state.fields + 1] = documents.Entry(name = child.name, value = default)
+                            state.fields[#state.fields + 1] = serde.document.Entry(name = child.name, value = default)
                         else
                             assert(
                                 child.traits:get("smithy.api#required") == nil,
@@ -461,14 +455,14 @@ local record Adapter is core.Adapter<documents.Document, Member>
                         end
                     end
                 end
-                value = documents.object(state.fields)
+                value = serde.document.object(state.fields)
             elseif kind == "union" then
                 reader:readunion(member, state, ReadFields(adapters = self.adapters), Unknown())
                 assert(#state.fields == 1, "Smithy unions contain exactly one member")
-                value = documents.union(state.fields[1].name, state.fields[1].value)
+                value = serde.document.union(state.fields[1].name, state.fields[1].value)
             elseif kind == "list" then
                 reader:readlist(member, state, ReadElements(adapter = assert(self.adapters[member.target:at(1)])))
-                value = documents.list(state.elements)
+                value = serde.document.list(state.elements)
             elseif kind == "map" then
                 reader:readmap(
                     member,
@@ -478,13 +472,12 @@ local record Adapter is core.Adapter<documents.Document, Member>
                         value = assert(self.adapters[member.target:at(2)])
                     )
                 )
-                value = documents.map(state.entries)
+                value = serde.document.map(state.entries)
             else
                 error("unsupported Smithy shape: " .. member.target.kind, 2)
             end
         end
-        local contexts = require("serde.codec")
-        local source = contexts.contextbuilder(
+        local source = codec.contextbuilder(
             context ~= nil and context.codec or {},
             context ~= nil and context.profile or {},
             context
@@ -495,7 +488,7 @@ local record Adapter is core.Adapter<documents.Document, Member>
             source:set(unknownFieldsContext, unknown)
         end
 
-        return documents.withcontext(value, source:freeze())
+        return serde.document.withcontext(value, source:freeze())
     end
 end
 
@@ -505,7 +498,7 @@ local function adapter(member: Member, seen: {[Member]: Adapter}): Adapter
         return prior
     end
     local shape = member.target
-    local kind: core.Kind = "opaque"
+    local kind: serde.Kind = "opaque"
     local width: integer? = nil
     if shape.kind == "string" or shape.kind == "enum" then
         kind = "string"
@@ -570,18 +563,18 @@ local function adapter(member: Member, seen: {[Member]: Adapter}): Adapter
 end
 
 export function root(shape: Shape): Member
-    return Member(name = shape.id, container = shape, target = shape, traits = documents.object({}))
+    return Member(name = shape.id, container = shape, target = shape, traits = serde.document.object({}))
 end
 
-export function memberAdapter(member: Member): core.Adapter<documents.Document, Member>
+export function memberAdapter(member: Member): serde.Adapter<serde.document.Document, Member>
     return adapter(member, {})
 end
 
-export function binding(shape: Shape): core.Binding<documents.Document>
-    return core.Bound<documents.Document, Member>(adapter = adapter(root(shape), {}))
+export function binding(shape: Shape): serde.Binding<serde.document.Document>
+    return serde.Bound<serde.document.Document, Member>(adapter = adapter(root(shape), {}))
 end
 
-local record Policy<M is core.Member> is plans.Policy<M>
+local record Policy<M is serde.Member> is json.Policy<M>
     @readonly epoch: boolean
     @readonly rename: boolean
     function name(self, member: M): string
@@ -589,40 +582,40 @@ local record Policy<M is core.Member> is plans.Policy<M>
         return self.rename and trait ~= nil and trait:string() or member.name
     end
 
-    function select(self, member: M, direction: core.Direction): plans.Selection
+    function select(self, member: M, direction: serde.Direction): json.Selection
         assert(member is Member, "policy requires Smithy members")
         return "traverse"
     end
 
-    function timestamp(self, member: M, borrows value: core.Timestamp): json.EncodedValue
+    function timestamp(self, member: M, borrows value: serde.Timestamp): json.EncodedValue
         local format = (member as Member):trait("smithy.api#timestampFormat")
         local epoch = format ~= nil and format:string() == "epoch-seconds" or format == nil and self.epoch
         if epoch then
-            return json.numbertoken(timestamps.formatepoch(value))
+            return json.numbertoken(codec.formatepoch(value))
         end
         assert(format == nil or format:string() == "date-time", "unsupported timestamp format in fixture")
 
-        return json.encoded(timestamps.formatdatetime(value))
+        return json.encoded(codec.formatdatetime(value))
     end
 
-    function parsetimestamp(self, member: M, value: string, kind: "string" | "number"): core.Timestamp
+    function parsetimestamp(self, member: M, value: string, kind: "string" | "number"): serde.Timestamp
         local format = (member as Member):trait("smithy.api#timestampFormat")
         local epoch = format ~= nil and format:string() == "epoch-seconds" or format == nil and self.epoch
         if epoch then
             assert(kind == "number", "expected epoch seconds")
-            return timestamps.parseepoch(value)
+            return codec.parseepoch(value)
         end
         assert(format == nil or format:string() == "date-time", "unsupported timestamp format in fixture")
         assert(kind == "string", "expected date-time")
 
-        return timestamps.parsedatetime(value)
+        return codec.parsedatetime(value)
     end
 end
-local record Factory is plans.PolicyFactory
+local record Factory is json.PolicyFactory
     @readonly epoch: boolean
     @readonly rename: boolean
-    function policy<M is core.Member>(self, member: M): plans.Policy<M>
-        local document = __serdeJson.documentpolicy(member, self.epoch)
+    function policy<M is serde.Member>(self, member: M): json.Policy<M>
+        local document = json.documentpolicy(member, self.epoch)
         if document ~= nil then
             return document
         end
@@ -631,6 +624,6 @@ local record Factory is plans.PolicyFactory
         return Policy<M>(epoch = self.epoch, rename = self.rename)
     end
 end
-export function policy(epoch: boolean, rename: boolean): plans.PolicyFactory
+export function policy(epoch: boolean, rename: boolean): json.PolicyFactory
     return Factory(epoch = epoch, rename = rename)
 end

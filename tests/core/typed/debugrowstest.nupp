@@ -1,8 +1,8 @@
 -- Debug rows leave a program's code as it is, and only a program that asked for them
 -- has any (nupp.compiler.vm.variablerows, debugsections; nupp.runtime.core.debugrows).
-local test = require("assert")
-local conformance = require("tests.helpers.conformance")
-local typedchunks = require("tests.helpers.typedchunks")
+import tests.helpers.conformance
+import tests.helpers.typedchunks
+import assert
 
 -- The compiler is internal to the `nupp` namespace, so it is reached by name.
 local loader: any = require
@@ -104,7 +104,7 @@ end
 -- The same of a program that must compile.
 local function chunkOf(source: string, typed: boolean, rows: boolean): string
     local bytes, problem = compiled(source, typed, rows)
-    test(bytes ~= nil, "the program doesn't compile: " .. tostring(problem))
+    assert(bytes ~= nil, "the program doesn't compile: " .. tostring(problem))
 
     return bytes as string
 end
@@ -127,15 +127,15 @@ end
 local function sameCode(source: string, typed: boolean): boolean
     local plain = compiled(source, typed, false)
     local rowed = compiled(source, typed, true)
-    test.eq(plain == nil, rowed == nil, "rows decide nothing about what compiles")
+    assert.eq(plain == nil, rowed == nil, "rows decide nothing about what compiles")
     if plain == nil then
         return false
     end
-    test(word(plain as string, HEADER + RECORDS * 8) < DEBUG_DESCRIPTOR_BYTES, "no rows unless asked")
+    assert(word(plain as string, HEADER + RECORDS * 8) < DEBUG_DESCRIPTOR_BYTES, "no rows unless asked")
     local before, after = codeOf(plain as string), codeOf(rowed as string)
-    test.eq(#before, #after)
+    assert.eq(#before, #after)
     for index, code in ipairs(before) do
-        test(code == after[index], "function " .. tostring(index) .. " of:\n" .. source)
+        assert(code == after[index], "function " .. tostring(index) .. " of:\n" .. source)
     end
 
     return true
@@ -143,18 +143,18 @@ end
 
 function M.onlyAProgramThatAsksHasRows(): nil
     local plain, rowed = chunkOf(PROGRAM, false, false), chunkOf(PROGRAM, false, true)
-    test.eq(word(rowed, HEADER + RECORDS * 8), DEBUG_DESCRIPTOR_BYTES)
-    test(#rowed > #plain)
-    test(not plain:find("points", 1, true), "an ordinary program doesn't name its variables")
-    test(rowed:find("points", 1, true) ~= nil)
+    assert.eq(word(rowed, HEADER + RECORDS * 8), DEBUG_DESCRIPTOR_BYTES)
+    assert(#rowed > #plain)
+    assert(not plain:find("points", 1, true), "an ordinary program doesn't name its variables")
+    assert(rowed:find("points", 1, true) ~= nil)
     -- Having built one with rows leaves nothing behind.
-    test(chunkOf(PROGRAM, false, false) == plain, "the same bytes as before")
+    assert(chunkOf(PROGRAM, false, false) == plain, "the same bytes as before")
 end
 
 function M.rowsLeaveCodeAlone(): nil
     for _, typed in ipairs({false, true}) do
         chunkOf(PROGRAM, typed, false)
-        test(sameCode(PROGRAM, typed))
+        assert(sameCode(PROGRAM, typed))
     end
 end
 
@@ -174,14 +174,14 @@ function M.rowsLeaveConformanceCodeAlone(): nil
             compared = compared + (sameCode(source, typed) and 1 or 0)
         end
     end
-    test(compared > 0, "the suites run programs")
+    assert(compared > 0, "the suites run programs")
 end
 
 function M.aProgramWithRowsRunsAsItDid(): nil
     local bytes = chunkOf(PROGRAM, false, true)
     local value, failure = load(bytes, "@rows.nupp", "b")
-    test.eq(failure, nil)
-    test.eq(value, 5)
+    assert.eq(failure, nil)
+    assert.eq(value, 5)
 end
 
 -- Calls `body` with the offset in `bytes` of each function's row, of each of its
@@ -236,11 +236,11 @@ end
 
 return Account(name = "a", token = "t").name
 ]==]
-    test.eq(marked(RECORD, "token"), true)
-    test.eq(marked(RECORD, "name"), false)
+    assert.eq(marked(RECORD, "token"), true)
+    assert.eq(marked(RECORD, "name"), false)
     local derived = "local types = require(\"types\")\n@derive(types.debug)\n" .. RECORD
-    test.eq(marked(derived, "token"), true)
-    test.eq(marked(derived, "name"), false)
+    assert.eq(marked(derived, "token"), true)
+    assert.eq(marked(derived, "name"), false)
 end
 
 -- A record typed code keeps as words, which names nothing about itself.
@@ -304,13 +304,13 @@ function M.aRecordKeptAsWordsSaysWhatTheyAre(): nil
     if not typedchunks.runtimeRunsTyped() then
         return
     end
-    test(sameCode(OBJECTS, true))
-    test.eq(#layoutsOf(chunkOf(OBJECTS, false, true)), 0, "untyped code keeps tables")
+    assert(sameCode(OBJECTS, true))
+    assert.eq(#layoutsOf(chunkOf(OBJECTS, false, true)), 0, "untyped code keeps tables")
     local bytes = chunkOf(OBJECTS, true, true)
     local layouts = layoutsOf(bytes)
     -- The maker and the function that is lent it say the same, once.
-    test.eq(#layouts, 1)
-    test.eq(layouts[1].said, "Body 1 2 name:1:0 mass:3:1 hits:2:2")
+    assert.eq(#layouts, 1)
+    assert.eq(layouts[1].said, "Body 1 2 name:1:0 mass:3:1 hits:2:2")
     local owners: {[string]: boolean} = {}
     local block = HEADER + word(bytes, HEADER + DEBUG * 8)
     local owner = ""
@@ -320,10 +320,10 @@ function M.aRecordKeptAsWordsSaysWhatTheyAre(): nil
             owner = bytes:sub(name + 9, name + 8 + word(bytes, name))
         elseif kind == "range" and word(bytes, at + 2 * 8) == IN_OBJECT then
             owners[owner] = true
-            test.eq(word(bytes, at + 4 * 8), 0, "its layout is the only one")
+            assert.eq(word(bytes, at + 4 * 8), 0, "its layout is the only one")
         end
     end)
-    test(owners.run and owners.weigh, "the maker and the borrower both know where it is")
+    assert(owners.run and owners.weigh, "the maker and the borrower both know where it is")
 
     local function changed(at: integer, value: string): any
         return (load(bytes:sub(1, at) .. value .. bytes:sub(at + #value + 1), "@rows.nupp", "b"))
@@ -331,18 +331,18 @@ function M.aRecordKeptAsWordsSaysWhatTheyAre(): nil
 
     const FAR = ("\255"):rep(8)
     for index = 0, LAYOUT_WORDS - 1 do
-        test.eq(changed(layouts[1].at + index * 8, FAR), nil, "layout word " .. tostring(index))
+        assert.eq(changed(layouts[1].at + index * 8, FAR), nil, "layout word " .. tostring(index))
     end
     local member = block + word(bytes, layouts[1].at + 5 * 8)
     for index = 0, MEMBER_WORDS - 1 do
-        test.eq(changed(member + index * 8, FAR), nil, "field word " .. tostring(index))
+        assert.eq(changed(member + index * 8, FAR), nil, "field word " .. tostring(index))
     end
     -- A reference word read as a number, and a raw one as a reference.
-    test.eq(changed(member + 8, "\2" .. ("\0"):rep(7)), nil)
-    test.eq(changed(member + MEMBER_WORDS * 8 + 8, "\1" .. ("\0"):rep(7)), nil)
+    assert.eq(changed(member + 8, "\2" .. ("\0"):rep(7)), nil)
+    assert.eq(changed(member + MEMBER_WORDS * 8 + 8, "\1" .. ("\0"):rep(7)), nil)
     eachRow(bytes, function(kind: string, at: integer, _: integer): nil
         if kind == "range" and word(bytes, at + 2 * 8) == IN_OBJECT then
-            test.eq(changed(at + 4 * 8, "\1" .. ("\0"):rep(7)), nil, "a layout there is none of")
+            assert.eq(changed(at + 4 * 8, "\1" .. ("\0"):rep(7)), nil, "a layout there is none of")
         end
     end)
 end
@@ -358,9 +358,9 @@ function M.rowsThatDoNotHoldAreRefused(): nil
 
     -- The header: its format, size, counts and where the tables are.
     for index = 0, 7 do
-        test.eq(changed(block + index * 8, ("\255"):rep(8)), nil, "header word " .. tostring(index))
+        assert.eq(changed(block + index * 8, ("\255"):rep(8)), nil, "header word " .. tostring(index))
     end
-    test.eq(changed(HEADER + DEBUG * 8, ("\0"):rep(8)), nil, "no block where the descriptor says")
+    assert.eq(changed(HEADER + DEBUG * 8, ("\0"):rep(8)), nil, "no block where the descriptor says")
 
     const FAR = ("\255"):rep(8)
 
@@ -373,32 +373,32 @@ function M.rowsThatDoNotHoldAreRefused(): nil
         seen[kind] = (seen[kind] or 0) + 1
         if kind == "function" then
             for index = 0, 5 do
-                test.eq(changed(at + index * 8, FAR), nil, "function word " .. tostring(index))
+                assert.eq(changed(at + index * 8, FAR), nil, "function word " .. tostring(index))
             end
-            test.eq(changed(at + 2 * 8, small(word(bytes, at + 2 * 8) + 1)), nil, "an instruction it doesn't have")
+            assert.eq(changed(at + 2 * 8, small(word(bytes, at + 2 * 8) + 1)), nil, "an instruction it doesn't have")
         elseif kind == "variable" then
             -- The line it is declared on is no address, so any will load.
-            test.eq(changed(at + 3 * 8, small(7)), 5)
+            assert.eq(changed(at + 3 * 8, small(7)), 5)
             for _, index in ipairs({0, 1, 2, 4, 5, 6}) do
-                test.eq(changed(at + index * 8, FAR), nil, "variable word " .. tostring(index))
+                assert.eq(changed(at + index * 8, FAR), nil, "variable word " .. tostring(index))
             end
         else
             local first, place = word(bytes, at), word(bytes, at + 2 * 8)
-            test.eq(changed(at + 8, FAR), nil, "past the function's code")
-            test.eq(changed(at + 8, small(first)), nil, "a range of nothing")
-            test.eq(changed(at + 2 * 8, small(9)), nil, "a place there is none of")
+            assert.eq(changed(at + 8, FAR), nil, "past the function's code")
+            assert.eq(changed(at + 8, small(first)), nil, "a range of nothing")
+            assert.eq(changed(at + 2 * 8, small(9)), nil, "a place there is none of")
             if place <= IN_FLOAT then
-                test.eq(changed(at + 3 * 8, small(REGISTERS)), nil, "a slot no frame has")
+                assert.eq(changed(at + 3 * 8, small(REGISTERS)), nil, "a slot no frame has")
             end
             if number > 0 then
                 -- The range before this one now ends inside it.
-                test.eq(changed(at - RANGE_WORDS * 8 + 8, small(first + 1)), nil, "two ranges at once")
+                assert.eq(changed(at - RANGE_WORDS * 8 + 8, small(first + 1)), nil, "two ranges at once")
                 seen.overlap = (seen.overlap or 0) + 1
             end
         end
     end)
-    test((seen.range or 0) > 0 and (seen.variable or 0) > 0, "the program has rows of each kind")
-    test((seen.overlap or 0) > 0, "a variable that moves has more than one range")
+    assert((seen.range or 0) > 0 and (seen.variable or 0) > 0, "the program has rows of each kind")
+    assert((seen.overlap or 0) > 0, "a variable that moves has more than one range")
 end
 
 return M

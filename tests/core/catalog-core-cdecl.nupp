@@ -7,9 +7,9 @@
 -- in the file CDECL_DIFF names, sent to a fresh service here, each answer
 -- the VM's with declaration ids one for one. Each check is a bit of the
 -- score.
-const cdecl = require("nupp.compiler.cinterop.cdecl")
-const corecdecl = require("nupp.compiler.corecdecl")
-const json = require("nupp.serde.internal.json.values")
+import nupp.compiler.cinterop.cdecl
+import nupp.compiler.corecdecl
+import nupp.serde.internal.json.values
 
 local score = 0
 local bit = 1
@@ -107,7 +107,7 @@ local function compare(recorded: string): (integer, integer)
             local request = line:sub(1, tab - 1)
             local expected = line:sub(tab + 1)
             local answered = corecdecl.request(request)
-            local equal, why = same(json.decodevalue(expected), json.decodevalue(answered), "")
+            local equal, why = same(values.decodevalue(expected), values.decodevalue(answered), "")
             if not equal then
                 mismatches = mismatches + 1
                 if mismatches <= 20 then

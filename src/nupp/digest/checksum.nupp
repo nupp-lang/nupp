@@ -1,14 +1,15 @@
 @!internal
+import bytes.span
+import nupp.digest.internal.contracts
+import nupp.digest.internal.checksumprovider
+import bytes.span.{Span}
 
 const _PROVIDER_REQUIRES = "@requires-dynamically nupp.runtime.provider.checksum"
 
-local {type Span} = require("bytes.span")
-local {type Checksum as ContextChecksum} = require("nupp.digest.internal.contracts")
-const provider = require("nupp.digest.internal.checksumprovider")
-local makeContext: function(provider.Algorithm, string, integer): ContextChecksum
+local makeContext: function(checksumprovider.Algorithm, string, integer): contracts.Checksum
 
 --- An owned incremental checksum context.
-export interface Checksum is ContextChecksum
+export interface Checksum is contracts.Checksum
 end
 
 --- A reusable checksum algorithm descriptor.
@@ -19,7 +20,7 @@ export record ChecksumFormat
     --- Number of meaningful checksum bits, from one through 64.
     @readonly width: integer
 
-    @private implementation: provider.Algorithm
+    @private implementation: checksumprovider.Algorithm
 
     --- Creates independent owned state for this algorithm.
     --- @return the unfinished incremental context
@@ -43,7 +44,7 @@ export record ChecksumFormat
 end
 
 local record Context is Checksum
-    @private state: affine(provider.State)
+    @private state: affine(checksumprovider.State)
     @private name: string
     @private bits: integer
 
@@ -59,7 +60,6 @@ local record Context is Checksum
         if type(bytes) ~= "string" then
             error("nupp: Checksum:write bytes must be a string", 2)
         end
-        local span = require("bytes.span")
         local view = span.fromstring(bytes)
         self.state:update(view)
 
@@ -85,13 +85,13 @@ local record Context is Checksum
     end
 end
 
-makeContext = function(implementation: provider.Algorithm, name: string, width: integer): ContextChecksum
+makeContext = function(implementation: checksumprovider.Algorithm, name: string, width: integer): contracts.Checksum
     return Context(state = implementation:create(), name = name, bits = width)
 end
 
 local EXPECTED: {[string]: integer} = {adler32 = 32, crc32 = 32, crc32c = 32, ["crc64-ecma"] = 64, crc64nvme = 64}
 
-local function validate(selected: provider.Provider): nil
+local function validate(selected: checksumprovider.Provider): nil
     for name, implementation in pairs(selected.algorithms) do
         if type(name) ~= "string"
             or name == ""
@@ -120,7 +120,7 @@ local function initialize(providerName: string): nil
     if initialized then
         return
     end
-    local selected = require(providerName) as provider.Provider
+    local selected = require(providerName) as checksumprovider.Provider
     validate(selected)
     for name, implementation in pairs(selected.algorithms) do
         available[name] = ChecksumFormat(name = name, width = implementation.width, implementation = implementation)

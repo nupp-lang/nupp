@@ -1,6 +1,6 @@
-local ir = require("nupp.compiler.backend.ir")
-local literal = require("nupp.compiler.backend.literal")
-local floatparts = require("nupp.compiler.floatparts")
+import nupp.compiler.backend.ir
+import nupp.compiler.backend.literal
+import nupp.compiler.floatparts
 
 local function trim(text: string): string
     return text:match("^%s*(.-)%s*$") or ""

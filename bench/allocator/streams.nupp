@@ -1,5 +1,6 @@
-local allocator = require("bytes.allocator")
-local bytes = require("bytes")
+import bytes.allocator
+import bytes
+
 local type Allocator = allocator.Allocator
 local type Block = allocator.Block
 local type Buffer = bytes.Buffer

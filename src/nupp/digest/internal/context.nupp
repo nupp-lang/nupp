@@ -9,25 +9,24 @@ retains ownership of its destination. Dropping an unfinished context also closes
 its provider state. Allocation, encoding, and cleanup use retained module methods;
 context operations perform no provider resolution.
 ]]
+import bytes.span
+import nupp.runtime.storage
+import nupp.util.internal.encoding
+import nupp.digest.internal.contracts
+import nupp.digest.internal.digestprovider
 
-const span = require("bytes.span")
-const storage = require("nupp.runtime.storage")
-const encoding = require("nupp.util.internal.encoding")
-const provider = require("nupp.digest.internal.digestprovider")
-
-local contracts = require("nupp.digest.internal.contracts")
 export type Digest = contracts.Digest
 export const Digest = contracts.Digest
 
 local record StateOwner is own.Closeable
-    state: provider.State
+    state: digestprovider.State
     function close(takes self): nil
         self.state:close()
     end
 end
 
 local record Context is Digest
-    @private state: affine(provider.State)
+    @private state: affine(digestprovider.State)
     @private name: string
     @private size: integer
 
@@ -49,7 +48,7 @@ local record Context is Digest
         end
         local update = (
             self.state as any
-        ).updatestring as(function(exclusive state: provider.State, bytes: string): nil)?
+        ).updatestring as(function(exclusive state: digestprovider.State, bytes: string): nil)?
         if update ~= nil then
             update(self.state, bytes)
         else
@@ -111,6 +110,6 @@ local record Context is Digest
 
 end
 
-export function wrap(takes state: provider.State, name: string, size: integer): Digest
+export function wrap(takes state: digestprovider.State, name: string, size: integer): Digest
     return Context(state = state, name = name, size = size)
 end

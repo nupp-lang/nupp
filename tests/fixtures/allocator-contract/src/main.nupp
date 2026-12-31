@@ -1,8 +1,8 @@
-local contract = require("contract.allocator")
-local luaallocator = require("contract.luaallocator")
-local nuppallocator = require("contract.nuppallocator")
+import contract.luaallocator
+import contract.nuppallocator
+import contract
 
-local function grow(allocator: contract.Allocator, capacity: integer): nil
+local function grow(allocator: contract.allocator.Allocator, capacity: integer): nil
     local original = allocator:allocate(capacity, 1)
     do
         local values = original:write()
@@ -29,7 +29,7 @@ local function grow(allocator: contract.Allocator, capacity: integer): nil
     assert(values[capacity + 1] == 17)
 end
 
-local function run(allocator: contract.Allocator, counters: contract.Counters): nil
+local function run(allocator: contract.allocator.Allocator, counters: contract.allocator.Counters): nil
     for _, capacity in ipairs({512, 1024, 2048}) do
         grow(allocator, capacity)
     end

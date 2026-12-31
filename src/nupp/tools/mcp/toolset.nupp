@@ -6,9 +6,12 @@ what JSON it prints. So a tool is that record, the fields of it an agent may set
 how a call is carried out: in this process for the debugger's operations, and by the
 command itself for the compiler's, whose answers are then the ones it prints.
 ]]
-
-local cliModule = require("io.cli")
-local debugCommands = require("nupp.tools.cli.debug")
+import io.cli
+import nupp.tools.cli.debug
+import nupp.tools.cli.lsp
+import nupp.tools.cli.check
+import nupp.tools.cli.explain
+import nupp.tools.cli.reference
 
 --- One tool.
 export type Tool = {
@@ -21,7 +24,7 @@ export type Tool = {
     fields: {[string]: any},
 
     --- The debugger's operation it is, or nil.
-    operation: debugCommands.Operation?,
+    operation: debug.Operation?,
 
     --- The command it runs, for the compiler's own tools.
     command: {string}?
@@ -40,20 +43,18 @@ local type Source = {
 
 -- The compiler's commands that are tools.
 local function sources(): {Source}
-    local lsp = require("nupp.tools.cli.lsp").commandType
-
     return {
-        {command = require("nupp.tools.cli.check").commandType, path = {"check"}, fields = {"target", "deny", "files"}},
-        {command = require("nupp.tools.cli.explain").commandType, path = {"explain"}, fields = {"list", "code"}},
+        {command = check.commandType, path = {"check"}, fields = {"target", "deny", "files"}},
+        {command = explain.commandType, path = {"explain"}, fields = {"list", "code"}},
+        {command = reference.commandType, path = {"reference"}, fields = {"section", "forCode", "chapter"}},
+        {command = lsp.commandType, path = {"lsp", "inspect"}, fields = {"file", "line", "column"}},
+        {command = lsp.commandType, path = {"lsp", "definition"}, fields = {"file", "line", "column"}},
         {
-            command = require("nupp.tools.cli.reference").commandType,
-            path = {"reference"},
-            fields = {"section", "forCode", "chapter"}
+            command = lsp.commandType,
+            path = {"lsp", "references"},
+            fields = {"includeDeclaration", "file", "line", "column"}
         },
-        {command = lsp, path = {"lsp", "inspect"}, fields = {"file", "line", "column"}},
-        {command = lsp, path = {"lsp", "definition"}, fields = {"file", "line", "column"}},
-        {command = lsp, path = {"lsp", "references"}, fields = {"includeDeclaration", "file", "line", "column"}},
-        {command = lsp, path = {"lsp", "symbols"}, fields = {"file", "pattern"}}
+        {command = lsp.commandType, path = {"lsp", "symbols"}, fields = {"file", "pattern"}}
     }
 end
 
@@ -127,7 +128,7 @@ local function outputSchema(schema: any): any
 end
 
 local function tool(name: string, subject: any, taken: function(string): boolean): Tool
-    local grammar: any = cliModule.schema(subject)
+    local grammar: any = cli.schema(subject)
     local fields: {any} = {}
     local named: {[string]: any} = {}
     for _, field in ipairs(grammar.fields) do
@@ -164,7 +165,7 @@ end
 --- Every tool, in the order they are listed, which is always the same.
 export function all(): {Tool}
     local tools: {Tool} = {}
-    for _, operation in ipairs(debugCommands.OPERATIONS) do
+    for _, operation in ipairs(debug.OPERATIONS) do
         local made = tool(operation.name, operation.command, function(field: string): boolean
             return not NOT_INPUT[field]
         end)

@@ -12,11 +12,10 @@ contextual, because Nupp's syntax is: `record` is a keyword only where a
 declaration can start, and a bare name is a type, a call or a binding depending
 on what the semantic layer made of it.
 ]]
-
-local lexer = require("nupp.compiler.syntax.lexer")
-local parser = require("nupp.compiler.syntax.parser")
-local semantic = require("nupp.tools.lsp.semantic")
-local types = require("nupp.compiler.types")
+import nupp.compiler.syntax.lexer
+import nupp.compiler.syntax.parser
+import nupp.tools.lsp.semantic
+import nupp.compiler.types
 
 --- A run of source and the style it carries, in source order and covering
 --- every byte. `style` is absent for text that carries no colour of its own:

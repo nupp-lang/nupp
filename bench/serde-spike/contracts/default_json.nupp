@@ -1,31 +1,33 @@
-local byteapi = require("bytes")
+import serde.json
+import bytes
+import serde
+import example.richmodel
 
-local __serdeJson = require("serde.json")
-local json = require("serde.json")
-local declarations = require("serde")
-local documents = require("serde.document")
-local model = require("example.richmodel")
 local record Config
     name: string
     enabled: boolean = true
 end
-local binding = declarations.binding(Config)
+local binding = serde.binding(Config)
 local value = json.decode(binding, "{\"name\":\"local\"}")
 assert(value.enabled)
 assert(json.encode(binding, value) == "{\"name\":\"local\",\"enabled\":true}")
-local buffer = byteapi.Buffer.create()
+local buffer = bytes.Buffer.create()
 json.encodeinto(binding, value, buffer)
 assert(buffer:tostring() == json.encode(binding, value))
 local codec = json.codec()
 assert(codec:decode(binding, codec:encode(binding, value)).name == "local")
-local document = documents.object({documents.Entry(name = "value", value = documents.numbertoken("9007199254740993"))})
-assert(json.encode(documents.adapter():contents(), document) == "{\"value\":9007199254740993}")
-local external = model.binding(model.newModel())
+local document = serde.document.object({
+    serde.document.Entry(name = "value", value = serde.document.numbertoken("9007199254740993"))
+})
+assert(json.encode(serde.document.adapter():contents(), document) == "{\"value\":9007199254740993}")
+local external = richmodel.binding(richmodel.newModel())
 assert(not pcall(json.decode, external, "malformed"))
-assert(json.codec(model.policy(true)):decode(external, "{\"identifier\":\"selected\",\"created\":0}").id == "selected")
+assert(
+    json.codec(richmodel.policy(true)):decode(external, "{\"identifier\":\"selected\",\"created\":0}").id == "selected"
+)
 print("ordinary bindings and documents select default JSON without replacing external models")
 
-local restoredDocument = json.decodedocument(documents.adapter(), "{\"exact\":18446744073709551615}")
+local restoredDocument = json.decodedocument(serde.document.adapter(), "{\"exact\":18446744073709551615}")
 assert(assert(restoredDocument:get("exact")):numbertoken() == "18446744073709551615")
 assert(restoredDocument:context() ~= nil and assert(restoredDocument:context()).codec == json.identity)
-assert(json.encodedocument(documents.adapter(), restoredDocument) == "{\"exact\":18446744073709551615}")
+assert(json.encodedocument(serde.document.adapter(), restoredDocument) == "{\"exact\":18446744073709551615}")

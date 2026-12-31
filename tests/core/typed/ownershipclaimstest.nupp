@@ -3,8 +3,9 @@ What a compiled function says about its claims (nupp.core.bytecode.ownershipplan
 words are read back as they were written and in no other form, and a function's
 instructions are held to them. Each refused case is an accepted one with one change.
 ]]
+import assert
+
 local loader: any = require
-local test = require("assert")
 local plans: any = loader("nupp.core.bytecode.ownershipplan")
 local opcodes: any = loader("nupp.core.bytecode.opcodes")
 
@@ -84,12 +85,12 @@ local function wrong(body: {string}, said: Claims, more: {[string]: any}?): stri
 end
 
 local function passes(name: string, body: {string}, said: Claims, more: {[string]: any}?): nil
-    test.eq(wrong(body, said, more), nil, name)
+    assert.eq(wrong(body, said, more), nil, name)
 end
 
 local function fails(name: string, needle: string, body: {string}, said: Claims, more: {[string]: any}?): nil
     local problem = wrong(body, said, more)
-    test(problem ~= nil and problem:find(needle, 1, true) ~= nil, name .. ": " .. tostring(problem))
+    assert(problem ~= nil and problem:find(needle, 1, true) ~= nil, name .. ": " .. tostring(problem))
 end
 
 local function sample(): Claims
@@ -105,13 +106,13 @@ end
 function M.claimsAreReadAsWritten(): nil
     local bytes = plans.encode(sample())
     local read, problem = plans.decode(bytes, 10)
-    test.eq(problem, nil)
-    test.eq(plans.encode(read), bytes)
-    test.eq(#read.runs, 4)
-    test.eq(table.concat(read.runs[3].slots, " "), "0 69")
-    test.eq(read.frees, false)
-    test.eq(read.taken[3], true)
-    test.eq(plans.decode(plans.encode(claims({slots = 0})), 1) ~= nil, true, "a function that says nothing")
+    assert.eq(problem, nil)
+    assert.eq(plans.encode(read), bytes)
+    assert.eq(#read.runs, 4)
+    assert.eq(table.concat(read.runs[3].slots, " "), "0 69")
+    assert.eq(read.frees, false)
+    assert.eq(read.taken[3], true)
+    assert.eq(plans.decode(plans.encode(claims({slots = 0})), 1) ~= nil, true, "a function that says nothing")
 end
 
 function M.nothingElseIsRead(): nil
@@ -119,7 +120,7 @@ function M.nothingElseIsRead(): nil
 
     local function refused(needle: string, changed: string, size: integer?): nil
         local read, problem = plans.decode(changed, size or 10)
-        test(read == nil and problem:find(needle, 1, true) ~= nil, needle .. ": " .. tostring(problem))
+        assert(read == nil and problem:find(needle, 1, true) ~= nil, needle .. ": " .. tostring(problem))
     end
 
     refused("cut short", "")
@@ -134,7 +135,7 @@ function M.nothingElseIsRead(): nil
             local byte = bytes:byte(at) ~ (1 << bit)
             local changed = bytes:sub(1, at - 1) .. string.char(byte) .. bytes:sub(at + 1)
             local read = plans.decode(changed, 10)
-            test(read == nil or plans.encode(read) == changed, "a second spelling at byte " .. at)
+            assert(read == nil or plans.encode(read) == changed, "a second spelling at byte " .. at)
         end
     end
 end

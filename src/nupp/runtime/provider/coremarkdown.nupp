@@ -4,8 +4,7 @@
 The pinned upstream C renderer, with tables and the separate colon definition
 extension. Raw HTML and unsafe URLs are retained; this is not a sanitizer.
 ]]
-
-const textcodec = require("nupp.runtime.provider.markdowntext")
+import nupp.runtime.provider.markdowntext
 
 cdef function nuppmarkdownrevision(): cstring from"nuppmarkdown"
 cdef function nuppmarkdownnew(): voidptr? from"nuppmarkdown"
@@ -46,7 +45,7 @@ export function render(text: string): (string?, string?)
         error("bad argument #1 to 'render' (string expected, got " .. type(text) .. ")", 2)
     end
     assert(#text <= 8388608, "Markdown input exceeds 8 MiB")
-    local decoded = textcodec.lossy(text)
+    local decoded = markdowntext.lossy(text)
     assert(#decoded <= 8388608, "Markdown decoded input exceeds 8 MiB")
     assert(
         tostring(nuppmarkdownrevision()) == "27d942c8b0a62d192f616e5bf3578f4b6a89e180/definition-list-1",

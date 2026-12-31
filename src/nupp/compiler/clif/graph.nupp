@@ -1,5 +1,7 @@
-local graph = require("nupp.compiler.vm.graph")
-local recipes = require("nupp.compiler.vm.machinerecipes")
+import nupp.compiler.vm.graph
+import nupp.compiler.vm.machinerecipes
+import nupp.compiler.vm.nativeframecontract
+
 local integerOps = {
     IAdd = "iadd",
     ISub = "isub",
@@ -46,7 +48,7 @@ end
 --- machine addresses occupy fresh ids beyond the graph's values.
 --- @raises string when the graph requires an unsupported machine operation
 export function emit(g: any, options: any): string
-    require("nupp.compiler.vm.nativeframecontract").refuse(g, "frozen CLIF")
+    nativeframecontract.refuse(g, "frozen CLIF")
     graph.verify(g)
     need(g.nativePhysical == nil, "physical graphs require owned machine emission")
     local native = need(g.native, "native graph required")
@@ -187,7 +189,7 @@ export function emit(g: any, options: any): string
         out[#out + 1] = ""
         out[#out + 1] = "block" .. tostring(block.id - 1) .. "(" .. table.concat(params, ", ") .. "):"
         if bi == 1 and handler then
-            recipes.entry(machine, value(6), value(2), frameOffset)
+            machinerecipes.entry(machine, value(6), value(2), frameOffset)
         end
         for i, op in ipairs(block.op) do
             local args, dst = block.args[i], block.dst[i]
@@ -417,7 +419,7 @@ export function emit(g: any, options: any): string
                 end
                 case "FrameSlotRead", "FrameSlotWrite" -> do
                     local access = args[op == "FrameSlotRead" and 4 or 5]
-                    recipes.slot(
+                    machinerecipes.slot(
                         machine,
                         dst ~= 0 and result or nil,
                         value(args[2]),
@@ -459,7 +461,7 @@ export function emit(g: any, options: any): string
             for i = 1, 5 do
                 words[i] = value(term.args[i])
             end
-            recipes.dispatch(machine, words, tableValue)
+            machinerecipes.dispatch(machine, words, tableValue)
         else
             error("graph CLIF: unsupported terminator " .. tostring(term.kind), 0)
         end

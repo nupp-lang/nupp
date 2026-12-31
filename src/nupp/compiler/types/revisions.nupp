@@ -24,8 +24,7 @@ declarations its revision made and each application that goes, through what `emp
 was given. Anything that still reads one then is a mistake. That leaves alone what belongs
 to the project's index, which outlives every check.
 ]]
-
-local metatables = require("nupp.internal.metatable")
+import nupp.internal.metatable
 
 -- How deep below a type's own fields its parts can be: in a list, or in a record of
 -- one.
@@ -71,7 +70,7 @@ local count: integer = 0
 local freed: integer = 0
 
 -- The types that went, for what remembers one without holding it.
-local gone: {[any]: boolean} = metatables.weak("k") as {[any]: boolean}
+local gone: {[any]: boolean} = metatable.weak("k") as {[any]: boolean}
 
 --- The revision that holds what is asked for now.
 export record State

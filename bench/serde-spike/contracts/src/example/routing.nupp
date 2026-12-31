@@ -1,15 +1,15 @@
-local core = require("serde")
+import serde
 
 export type Location = "header" | "query" | "body" | "stream"
 export record Route
     @readonly location: Location
     @readonly name: string
 end
-export interface Policy<M is core.Member>
+export interface Policy<M is serde.Member>
     route: function(self, member: M): Route
 end
 export interface Factory
-    policy: function<M is core.Member>(self, member: M): Policy<M>
+    policy: function<M is serde.Member>(self, member: M): Policy<M>
 end
 export record Parameter
     @readonly location: "header" | "query"
@@ -23,7 +23,7 @@ local function escape(value: string): string
     end))
 end
 
-local record Output<M is core.Member> is core.Writer<M>
+local record Output<M is serde.Member> is serde.Writer<M>
     @readonly parameters: {Parameter}
     @readonly selected: {[M]: Route}
     depth: integer = 0
@@ -60,7 +60,7 @@ local record Output<M is core.Member> is core.Writer<M>
         self:token(member, value and "true" or "false")
     end
 
-    function writeinteger(exclusive self, member: M, borrows value: core.Integer): nil
+    function writeinteger(exclusive self, member: M, borrows value: serde.Integer): nil
         self:token(member, value.decimal)
     end
 
@@ -77,11 +77,11 @@ local record Output<M is core.Member> is core.Writer<M>
         self:token(member, value)
     end
 
-    function writedecimal(exclusive self, member: M, borrows value: core.Decimal): nil
+    function writedecimal(exclusive self, member: M, borrows value: serde.Decimal): nil
         self:token(member, value.coefficient .. "e" .. tostring(value.exponent))
     end
 
-    function writetimestamp(exclusive self, member: M, borrows value: core.Timestamp): nil
+    function writetimestamp(exclusive self, member: M, borrows value: serde.Timestamp): nil
         error("timestamp parameters require an explicit protocol conversion", 2)
     end
 
@@ -89,52 +89,52 @@ local record Output<M is core.Member> is core.Writer<M>
         error("blob parameters require an explicit protocol conversion", 2)
     end
 
-    function writeatom<A is core.Atom>(exclusive self, member: M, borrows value: A): nil
+    function writeatom<A is serde.Atom>(exclusive self, member: M, borrows value: A): nil
         error("atom parameters require an explicit protocol conversion", 2)
     end
 
-    function writedocument<D>(exclusive self, member: M, borrows value: D, adapter: core.DocumentAdapter<D>): nil
+    function writedocument<D>(exclusive self, member: M, borrows value: D, adapter: serde.DocumentAdapter<D>): nil
         error("documents have no parameter representation in this protocol", 2)
     end
 
-    function writestruct<S>(exclusive self, member: M, borrows source: S, emit: core.Members<M, S>): nil
+    function writestruct<S>(exclusive self, member: M, borrows source: S, emit: serde.Members<M, S>): nil
         assert(self.depth == 0, "nested parameter structure")
         self.depth = 1
         emit:apply(source, self)
         self.depth = 0
     end
 
-    function writeunion<S>(exclusive self, member: M, borrows source: S, emit: core.Members<M, S>): nil
+    function writeunion<S>(exclusive self, member: M, borrows source: S, emit: serde.Members<M, S>): nil
         error("unions have no parameter representation in this protocol", 2)
     end
 
-    function writelist<S>(exclusive self, member: M, size: integer?, borrows source: S, emit: core.Members<M, S>): nil
+    function writelist<S>(exclusive self, member: M, size: integer?, borrows source: S, emit: serde.Members<M, S>): nil
         error("lists require an explicit protocol parameter style", 2)
     end
 
-    function writetuple<S>(exclusive self, member: M, size: integer, borrows source: S, emit: core.Members<M, S>): nil
+    function writetuple<S>(exclusive self, member: M, size: integer, borrows source: S, emit: serde.Members<M, S>): nil
         error("tuples have no parameter representation in this protocol", 2)
     end
 
-    function writemap<S>(exclusive self, member: M, size: integer?, borrows source: S, emit: core.Members<M, S>): nil
+    function writemap<S>(exclusive self, member: M, size: integer?, borrows source: S, emit: serde.Members<M, S>): nil
         error("maps require an explicit protocol parameter style", 2)
     end
 
     function writeentry<K, V>(
         exclusive self,
         borrows key: K,
-        keyemit: core.Members<M, K>,
+        keyemit: serde.Members<M, K>,
         borrows value: V,
-        valueemit: core.Members<M, V>
+        valueemit: serde.Members<M, V>
     ): nil
         error("map entry outside a parameter map", 2)
     end
 
-    function writeunknown<F is core.WireField, D>(
+    function writeunknown<F is serde.WireField, D>(
         exclusive self,
         field: F,
         borrows value: D,
-        adapter: core.DocumentAdapter<D>
+        adapter: serde.DocumentAdapter<D>
     ): nil
         error("unknown members have no parameter routing", 2)
     end
@@ -143,7 +143,7 @@ local record Output<M is core.Member> is core.Writer<M>
     end
 end
 
-local record Selection<M is core.Member>
+local record Selection<M is serde.Member>
     @readonly routes: {[M]: Route}
 end
 local record Entry
@@ -161,7 +161,7 @@ local record Scope
         self.count = 0
     end
 
-    function resolve<T, M is core.Member>(self, adapter: core.Adapter<T, M>, factory: Factory): Selection<M>
+    function resolve<T, M is serde.Member>(self, adapter: serde.Adapter<T, M>, factory: Factory): Selection<M>
         local entry = self.entries[adapter]
         if entry ~= nil then
             assert(entry.state ~= "initializing", "recursive parameter extension")
@@ -227,14 +227,14 @@ local record Scope
     end
 end
 
-local function output<M is core.Member>(parameters: {Parameter}, selected: {[M]: Route}): affine(Output<M>)
+local function output<M is serde.Member>(parameters: {Parameter}, selected: {[M]: Route}): affine(Output<M>)
     return Output<M>(parameters = parameters, selected = selected)
 end
 
-local record Encode<T> is core.Consumer<T, T, {Parameter}>
+local record Encode<T> is serde.Consumer<T, T, {Parameter}>
     @readonly factory: Factory
     @readonly scope: Scope
-    function apply<M is core.Member>(self, adapter: core.Adapter<T, M>, borrows value: T): {Parameter}
+    function apply<M is serde.Member>(self, adapter: serde.Adapter<T, M>, borrows value: T): {Parameter}
         local selected = self.scope:resolve(adapter, self.factory)
         local parameters: {Parameter} = {}
         local writer = output(parameters, selected.routes)
@@ -246,13 +246,13 @@ local record Encode<T> is core.Consumer<T, T, {Parameter}>
 end
 
 export interface Codec
-    encode: function<T>(self, binding: core.Binding<T>, borrows value: T): {Parameter}
+    encode: function<T>(self, binding: serde.Binding<T>, borrows value: T): {Parameter}
     clear: function(self): nil
 end
 local record Cached is Codec
     @readonly factory: Factory
     @readonly scope: Scope
-    function encode<T>(self, binding: core.Binding<T>, borrows value: T): {Parameter}
+    function encode<T>(self, binding: serde.Binding<T>, borrows value: T): {Parameter}
         return binding:accept(Encode<T>(factory = self.factory, scope = self.scope), value)
     end
 
@@ -264,7 +264,7 @@ export function codec(factory: Factory): Codec
     return Cached(factory = factory, scope = Scope())
 end
 
-export function encode<T>(binding: core.Binding<T>, borrows value: T, factory: Factory): {Parameter}
+export function encode<T>(binding: serde.Binding<T>, borrows value: T, factory: Factory): {Parameter}
     return binding:accept(Encode<T>(factory = factory, scope = Scope()), value)
 end
 

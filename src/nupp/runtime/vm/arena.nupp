@@ -16,9 +16,8 @@ A pool hands out slots of one size from an arena and takes them back onto a
 free list, so a structure of fixed-size nodes reuses its own memory within the
 arena's extent.
 ]]
-
-const native = require("nupp.runtime.vm.intrinsics")
-const os = require("nupp.runtime.vm.os")
+import nupp.runtime.vm.os
+import nupp.runtime.vm.intrinsics
 
 --- One mapping of an arena. The header sits at the start of the mapping and
 --- the bytes after it are what the arena hands out.
@@ -75,11 +74,11 @@ local function roundUp(value: uint64, alignment: uint64): uint64
 end
 
 local function metadataOffset(): uint64
-    return roundUp(native.sizeOf<Chunk>(), native.alignmentOf<Arena>())
+    return roundUp(intrinsics.sizeOf<Chunk>(), intrinsics.alignmentOf<Arena>())
 end
 
 local function headerBytes(): uint64
-    return roundUp(metadataOffset() + native.sizeOf<Arena>(), 16)
+    return roundUp(metadataOffset() + intrinsics.sizeOf<Arena>(), 16)
 end
 
 --- Closes an arena, unmapping every chunk it mapped.
@@ -102,18 +101,18 @@ local function openWith(bytes: uint64, growable: boolean): affine(Arena*, close)
     if base == nil then
         error("arena: the system refused the mapping")
     end
-    if native.address(base) > MAXIMUM - mapped then
+    if intrinsics.address(base) > MAXIMUM - mapped then
         os.unmapPages(base, mapped)
         error("arena: mapped extent overflows")
     end
     local chunk = base as Chunk*
-    local a = native.offset(base, native.index(metadataOffset())) as Arena*
+    local a = intrinsics.offset(base, intrinsics.index(metadataOffset())) as Arena*
     @unsafe do
         chunk.previous = nil
         chunk.bytes = mapped
         a.chunk = chunk
-        a.cursor = native.address(base) + header
-        a.limit = native.address(base) + mapped
+        a.cursor = intrinsics.address(base) + header
+        a.limit = intrinsics.address(base) + mapped
         a.chunkBytes = mapped
         a.growable = growable
     end
@@ -139,7 +138,7 @@ local function grow(a: Arena*): boolean
     if base == nil then
         return false
     end
-    if native.address(base) > MAXIMUM - a.chunkBytes then
+    if intrinsics.address(base) > MAXIMUM - a.chunkBytes then
         os.unmapPages(base, a.chunkBytes)
         return false
     end
@@ -148,8 +147,8 @@ local function grow(a: Arena*): boolean
         chunk.previous = a.chunk
         chunk.bytes = a.chunkBytes
         a.chunk = chunk
-        a.cursor = native.address(base) + native.sizeOf<Chunk>()
-        a.limit = native.address(base) + a.chunkBytes
+        a.cursor = intrinsics.address(base) + intrinsics.sizeOf<Chunk>()
+        a.limit = intrinsics.address(base) + a.chunkBytes
     end
 
     return true
@@ -168,7 +167,7 @@ export function alloc(borrows a: Arena*, bytes: uint64, alignment: uint64): void
         start = roundUp(a.cursor, alignment)
     end
     if start == 0ULL or start > a.limit or bytes > a.limit - start then
-        local header = native.sizeOf<Chunk>()
+        local header = intrinsics.sizeOf<Chunk>()
         if not a.growable or a.chunkBytes < header or bytes > a.chunkBytes - header then
             return @unsafe borrowFrom(nil as voidptr?, a)
         end
@@ -186,7 +185,7 @@ export function alloc(borrows a: Arena*, bytes: uint64, alignment: uint64): void
     end
     @unsafe a.cursor = start + bytes
 
-    return @unsafe borrowFrom(native.pointer(start) as voidptr?, a)
+    return @unsafe borrowFrom(intrinsics.pointer(start) as voidptr?, a)
 end
 
 --- The bytes the header of a chunk takes: the arena's own header in the
@@ -196,13 +195,13 @@ local function headerOf(chunk: Chunk*): uint64
         return headerBytes()
     end
 
-    return native.sizeOf<Chunk>()
+    return intrinsics.sizeOf<Chunk>()
 end
 
 --- The bytes handed out of the current chunk, which is what `reset` gives
 --- back; the earlier chunks of a growable arena stay mapped.
 export function used(a: Arena*): uint64
-    return a.cursor - (native.address(a.chunk as voidptr) + headerOf(a.chunk))
+    return a.cursor - (intrinsics.address(a.chunk as voidptr) + headerOf(a.chunk))
 end
 
 --- Forgets every allocation of the current chunk. It takes the arena
@@ -210,10 +209,10 @@ end
 --- rule the checker enforces at the call.
 export function reset(exclusive a: Arena*): nil
     local chunk = a.chunk
-    local start = native.address(chunk as voidptr) + headerOf(chunk)
+    local start = intrinsics.address(chunk as voidptr) + headerOf(chunk)
     local page = roundUp(start, os.pageSize())
     if page < a.limit then
-        os.advisePages(native.pointer(page), a.limit - page, 0)
+        os.advisePages(intrinsics.pointer(page), a.limit - page, 0)
     end
     @unsafe a.cursor = start
 end
@@ -229,7 +228,7 @@ export function pool(borrows a: Arena*, slotBytes: uint64): Pool*? borrows (a)
         slot = 8ULL
     end
     local rounded = roundUp(slot, 8ULL)
-    local raw = alloc(a, native.sizeOf<Pool>(), native.alignmentOf<Pool>())
+    local raw = alloc(a, intrinsics.sizeOf<Pool>(), intrinsics.alignmentOf<Pool>())
     if raw == nil then
         return @unsafe borrowFrom(nil as Pool*?, a)
     end
@@ -311,8 +310,8 @@ const WORD_SLAB_BYTES: uint64 = 262144ULL
 --- The address of a pool of word backings in `a`, or 0 if `a` is full.
 export function wordPool(a: Arena*, slotBytes: uint64): uint64
     local bytes = roundUp(WORD_SLAB_BYTES, os.pageSize())
-    local slots = (bytes - native.sizeOf<WordSlab>()) // slotBytes
-    local raw = alloc(a, native.sizeOf<WordPool>(), native.alignmentOf<WordPool>())
+    local slots = (bytes - intrinsics.sizeOf<WordSlab>()) // slotBytes
+    local raw = alloc(a, intrinsics.sizeOf<WordPool>(), intrinsics.alignmentOf<WordPool>())
     if raw == nil then
         return 0ULL
     end
@@ -326,7 +325,7 @@ export function wordPool(a: Arena*, slotBytes: uint64): uint64
         ownerPool.live = 0ULL
     end
 
-    return @unsafe native.address(ownerPool as voidptr)
+    return @unsafe intrinsics.address(ownerPool as voidptr)
 end
 
 local function detach(ownerPool: WordPool*, slab: WordSlab*): nil
@@ -334,39 +333,39 @@ local function detach(ownerPool: WordPool*, slab: WordSlab*): nil
         if slab.previous == 0ULL then
             ownerPool.first = slab.next
         else
-            (native.pointer(slab.previous) as WordSlab*).next = slab.next
+            (intrinsics.pointer(slab.previous) as WordSlab*).next = slab.next
         end
         if slab.next == 0ULL then
             ownerPool.last = slab.previous
         else
-            (native.pointer(slab.next) as WordSlab*).previous = slab.previous
+            (intrinsics.pointer(slab.next) as WordSlab*).previous = slab.previous
         end
     end
 end
 
 local function prepend(ownerPool: WordPool*, slab: WordSlab*): nil
-    local address = native.address(slab as voidptr)
+    local address = intrinsics.address(slab as voidptr)
     @unsafe do
         slab.previous = 0ULL
         slab.next = ownerPool.first
         if ownerPool.first == 0ULL then
             ownerPool.last = address
         else
-            (native.pointer(ownerPool.first) as WordSlab*).previous = address
+            (intrinsics.pointer(ownerPool.first) as WordSlab*).previous = address
         end
         ownerPool.first = address
     end
 end
 
 local function append(ownerPool: WordPool*, slab: WordSlab*): nil
-    local address = native.address(slab as voidptr)
+    local address = intrinsics.address(slab as voidptr)
     @unsafe do
         slab.previous = ownerPool.last
         slab.next = 0ULL
         if ownerPool.last == 0ULL then
             ownerPool.first = address
         else
-            (native.pointer(ownerPool.last) as WordSlab*).next = address
+            (intrinsics.pointer(ownerPool.last) as WordSlab*).next = address
         end
         ownerPool.last = address
     end
@@ -375,23 +374,23 @@ end
 export function takeWordBacking(ownerPool: WordPool*): uint64
     @unsafe do
         local address = ownerPool.first
-        if address == 0ULL or (native.pointer(address) as WordSlab*).live == ownerPool.slots then
+        if address == 0ULL or (intrinsics.pointer(address) as WordSlab*).live == ownerPool.slots then
             local raw = os.mapPages(ownerPool.slabBytes)
             if raw == nil then
                 return 0ULL
             end
             local fresh = raw as WordSlab*
-            fresh.pool = native.address(ownerPool as voidptr)
+            fresh.pool = intrinsics.address(ownerPool as voidptr)
             prepend(ownerPool, fresh)
-            address = native.address(raw)
+            address = intrinsics.address(raw)
         end
-        local slab = native.pointer(address) as WordSlab*
+        local slab = intrinsics.pointer(address) as WordSlab*
         local base = slab.free
         if base == 0ULL then
-            base = address + native.sizeOf<WordSlab>() + slab.used * ownerPool.slotBytes
+            base = address + intrinsics.sizeOf<WordSlab>() + slab.used * ownerPool.slotBytes
             slab.used = slab.used + 1ULL
         else
-            slab.free = native.load64(native.pointer(base), 0)
+            slab.free = intrinsics.load64(intrinsics.pointer(base), 0)
         end
         slab.live = slab.live + 1ULL
         ownerPool.live = ownerPool.live + 1ULL
@@ -399,15 +398,15 @@ export function takeWordBacking(ownerPool: WordPool*): uint64
             detach(ownerPool, slab)
             append(ownerPool, slab)
         end
-        local prefix = native.pointer(base) as WordBacking*
+        local prefix = intrinsics.pointer(base) as WordBacking*
         prefix.pool = address
-        return base + native.sizeOf<WordBacking>()
+        return base + intrinsics.sizeOf<WordBacking>()
     end
 end
 
 local function giveWordBacking(slab: WordSlab*, raw: voidptr): nil
     @unsafe do
-        local ownerPool = native.pointer(slab.pool) as WordPool*
+        local ownerPool = intrinsics.pointer(slab.pool) as WordPool*
         local wasFull = slab.live == ownerPool.slots
         slab.live = slab.live - 1ULL
         ownerPool.live = ownerPool.live - 1ULL
@@ -416,12 +415,12 @@ local function giveWordBacking(slab: WordSlab*, raw: voidptr): nil
             os.unmapPages(slab as voidptr, ownerPool.slabBytes)
             return
         end
-        if wasFull and ownerPool.first ~= native.address(slab as voidptr) then
+        if wasFull and ownerPool.first ~= intrinsics.address(slab as voidptr) then
             detach(ownerPool, slab)
             prepend(ownerPool, slab)
         end
-        native.store64(raw, 0, slab.free)
-        slab.free = native.address(raw)
+        intrinsics.store64(raw, 0, slab.free)
+        slab.free = intrinsics.address(raw)
     end
 end
 
@@ -429,7 +428,7 @@ export function destroyWordPool(ownerPool: WordPool*): nil
     @unsafe do
         local address = ownerPool.first
         while address ~= 0ULL do
-            local slab = native.pointer(address) as WordSlab*
+            local slab = intrinsics.pointer(address) as WordSlab*
             address = slab.next
             os.unmapPages(slab as voidptr, ownerPool.slabBytes)
         end
@@ -441,12 +440,12 @@ export function releaseWordBacking(base: uint64): nil
         if base == 0ULL then
             return
         end
-        local raw = native.pointer(base - native.sizeOf<WordBacking>())
-        local slabAddress = native.load64(raw, 0)
+        local raw = intrinsics.pointer(base - intrinsics.sizeOf<WordBacking>())
+        local slabAddress = intrinsics.load64(raw, 0)
         if slabAddress ~= 0ULL then
-            giveWordBacking(native.pointer(slabAddress) as WordSlab*, raw)
+            giveWordBacking(intrinsics.pointer(slabAddress) as WordSlab*, raw)
         else
-            os.unmapPages(raw, native.load64(raw, 8))
+            os.unmapPages(raw, intrinsics.load64(raw, 8))
         end
     end
 end

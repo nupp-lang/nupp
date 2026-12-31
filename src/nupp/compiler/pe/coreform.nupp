@@ -58,23 +58,16 @@ branch even where its test is known. A `call`,
 `prim` or `vararg` that ends an expression list supplies all its results, as
 in Lua, unless it is `single`, as a parenthesized one is.
 ]]
-
-const {
-    type Var as CoreVar,
-    type Function as CoreFunction,
-    type Record as CoreRecord,
-    type Module as CoreModule,
-} = require("nupp.compiler.pe.coreformtypes")
-
-local cst = require("nupp.compiler.syntax.cst")
-local constructions = require("nupp.compiler.vm.construction")
-local graph = require("nupp.compiler.vm.graph")
-local graphcalls = require("nupp.compiler.vm.graphcalls")
-local lexer = require("nupp.compiler.syntax.lexer")
-local outsidemembers = require("nupp.compiler.syntax.outsidemembers")
-local outsidedefaults = require("nupp.compiler.vm.outsidedefaults")
-local namedarguments = require("nupp.compiler.vm.namedarguments")
-local programgraph = require("nupp.compiler.vm.programgraph")
+import nupp.compiler.syntax.cst
+import nupp.compiler.vm.graph
+import nupp.compiler.vm.graphcalls
+import nupp.compiler.syntax.lexer
+import nupp.compiler.syntax.outsidemembers
+import nupp.compiler.vm.outsidedefaults
+import nupp.compiler.vm.namedarguments
+import nupp.compiler.vm.programgraph
+import nupp.compiler.pe.coreformtypes
+import nupp.compiler.vm
 
 --- The number of the module initializer (`Module.initializer`), which owns
 --- the variables its top-level statements declare.
@@ -99,10 +92,10 @@ export const ANNOTATIONS: {
     binding = true,
 }
 
-export type Var = CoreVar
-export type Function = CoreFunction
-export type Record = CoreRecord
-export type Module = CoreModule
+export type Var = coreformtypes.Var
+export type Function = coreformtypes.Function
+export type Record = coreformtypes.Record
+export type Module = coreformtypes.Module
 
 local BINARY: {
     [string]: boolean
@@ -1801,7 +1794,7 @@ local function recordValued(stat: any): boolean
         return true
     end
     for _, entry in ipairs(outsidemembers.members(stat)) do
-        if entry.kind == "inlineMethod" or constructions.nestedRecord(entry) then
+        if entry.kind == "inlineMethod" or vm.construction.nestedRecord(entry) then
             return true
         end
     end
@@ -1814,7 +1807,7 @@ end
 -- methods capture them.
 local function nestedRecords(st: any, out: {any}, stat: any): nil
     for _, entry in ipairs(stat.entries or {}) do
-        if constructions.nestedRecord(entry) then
+        if vm.construction.nestedRecord(entry) then
             nestedRecords(st, out, entry)
             local definition = entry.name and entry.name.definition
             if definition == nil then

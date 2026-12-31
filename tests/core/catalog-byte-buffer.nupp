@@ -1,9 +1,9 @@
-const bytes = require("bytes")
+import bytes
 
 const Buffer = bytes.Buffer
 
 assert(io == _G.io)
-assert(Buffer == require("bytes").Buffer)
+assert(Buffer == bytes.Buffer)
 
 local b = Buffer.create()
 b:put("a", 1):put("b")

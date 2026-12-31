@@ -2,12 +2,11 @@
 What code that has a typed object as a dynamic value finds its fields and elements by, as
 the constant data nupp.runtime.core.members reads.
 ]]
-
-const members = require("nupp.runtime.core.members")
-const codes = require("nupp.runtime.core.nativecodes")
-const shapes = require("nupp.core.lowering.own.typed.shapes")
-const graphs = require("nupp.core.ir.graph")
-const {type Types} = require("nupp.core.lowering.own.typed.shapes")
+import nupp.runtime.core.members
+import nupp.core.lowering.own.typed.shapes
+import nupp.runtime.core.nativecodes
+import nupp.core.ir.graph
+import nupp.core.lowering.own.typed.shapes.{Types}
 
 const WORD_BYTES = 8
 const HIGH_SHIFT = 32
@@ -30,7 +29,9 @@ const NUMBERS: {
 }
 
 -- The objects no layout stands for, and what the runtime tells each by.
-const BUILTINS: {[string]: uint64} = {string = codes.STRING, ["function"] = codes.FUNCTION, ["table"] = codes.TABLE}
+const BUILTINS: {
+    [string]: uint64
+} = {string = nativecodes.STRING, ["function"] = nativecodes.FUNCTION, ["table"] = nativecodes.TABLE}
 
 -- The kinds of objects that a layout stands for.
 const LAID_OUT: {[string]: boolean} = {record = true, list = true, cell = true, pack = true, error = true}
@@ -47,7 +48,7 @@ export type Described = {
 local function whatOf(
     types: Types,
     number: integer,
-    holds: graphs.Holding,
+    holds: graph.Holding,
     layoutOf: function(integer): integer
 ): integer
     local row = types.rows[number]
@@ -85,11 +86,11 @@ end
 -- Where the record `number` has the table of its class, or 0.
 local function classOf(types: Types, number: integer): integer
     local first = types.rows[number].fields[1]
-    if first == nil or first.id ~= graphs.CLASS or first.name ~= "" then
+    if first == nil or first.id ~= graph.CLASS or first.name ~= "" then
         return 0
     end
 
-    return placeOf(types, number, graphs.CLASS)
+    return placeOf(types, number, graph.CLASS)
 end
 
 --- Describes the `count` types of `types`, whose numbers are from 0, for `layouts`

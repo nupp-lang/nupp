@@ -1,8 +1,7 @@
 -- The owned backend's reference interpreter (nupp.compiler.backend.oracle).
-
-local ir = require("nupp.compiler.backend.ir")
-local reader = require("nupp.compiler.backend.reader")
-local oracle = require("nupp.compiler.backend.oracle")
+import nupp.compiler.backend.ir
+import nupp.compiler.backend.reader
+import nupp.compiler.backend.oracle
 
 local function memory(): oracle.Memory
     local bytes: {integer} = {}

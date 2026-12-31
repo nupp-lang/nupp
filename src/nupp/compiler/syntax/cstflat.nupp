@@ -15,12 +15,11 @@ earlier field, is kept as their roles. Any other field is kept in the tree's
 second field naming the same child. A token error recovery inserted has no
 flat token and reads as absent.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local lexer = require("nupp.compiler.syntax.lexer")
-local parser = require("nupp.compiler.syntax.parser")
-local postorder = require("nupp.compiler.syntax.postorder")
-local syntaxtree = require("nupp.compiler.syntax.syntaxtree")
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.lexer
+import nupp.compiler.syntax.parser
+import nupp.compiler.syntax.postorder
+import nupp.compiler.syntax.syntaxtree
 
 local type Token = lexer.Token
 

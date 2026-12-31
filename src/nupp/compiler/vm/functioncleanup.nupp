@@ -1,4 +1,4 @@
-local construction = require("nupp.compiler.vm.construction")
+import nupp.compiler.vm.construction
 
 local function need(ok: any, message: string): any
     -- The message is built only for a failure: checks run millions of times.

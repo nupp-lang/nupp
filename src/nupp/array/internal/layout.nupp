@@ -1,6 +1,5 @@
 @!internal
-
-local metatable = require("nupp.internal.metatable")
+import nupp.internal.metatable
 
 local MAX_EXACT_INTEGER = 9007199254740991
 

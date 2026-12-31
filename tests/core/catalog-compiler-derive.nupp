@@ -1,7 +1,7 @@
 -- `nupp build` on the core of a command record derived by `io.cli`: the
 -- derive provider runs at comptime and its recipe is materialized
 -- into the program, which then runs. Each check is a bit.
-const root = require("nupp.tools.vm.root")
+import nupp.tools.vm.root
 
 @allow("unused-binding")
 const _DYNAMIC_REQUIRES = [[

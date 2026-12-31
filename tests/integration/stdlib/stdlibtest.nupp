@@ -1,6 +1,8 @@
 -- The standard library's owners and core typing: cleanup policies, readers,
 -- refusals, wide integers, the string, math, select, pairs and table
 -- libraries, and typed requires.
+import tests.helpers.stdlibcheck
+
 local loader: any = require
 local byteapi: any = loader("bytes")
 local testAssert = require("assert")
@@ -11,7 +13,6 @@ local native: any = loader("nupp.compiler.native")
 local buildNative: any = loader("nupp.tools.build.native")
 local program: any = loader("tests.program")
 local HERE: any = loader("tests.helpers.paths").tests
-local stdlibcheck = require("tests.helpers.stdlibcheck")
 local sharedEnv = stdlibcheck.env
 local diagsOf = stdlibcheck.diagsOf
 local assertClean = stdlibcheck.assertClean

@@ -1,6 +1,6 @@
-local batch = require("batch")
-local camera = require("camera")
-local chains = require("chains")
+import batch
+import camera
+import chains
 
 local type Numbers = batch.Numbers
 

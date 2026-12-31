@@ -2,12 +2,11 @@
 What a project's query graph offers its hosts, and what it answers with
 (`nupp.compiler.project.incremental`, which builds one).
 ]]
-
-local envMod = require("nupp.compiler.project.env")
-local parser = require("nupp.compiler.syntax.parser")
+import nupp.compiler.syntax.parser
+import nupp.compiler.project.env
 
 --- What a file declares, which `nupp.compiler.project.header` reads from it.
-export type Header = envMod.Header
+export type Header = env.Header
 
 --- The result of checking a module.
 ---

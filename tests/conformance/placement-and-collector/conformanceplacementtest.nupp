@@ -2,9 +2,9 @@
 -- (specs/design/planning/rewrite-core/placement-and-collector.md), a case or
 -- more for each of its sections, read from the programs the core runs, the
 -- opcodes its lowering writes and the state a snapshot restores.
-local test = require("assert")
-local snapshot = require("nupp.snapshot")
-local conformance = require("tests.helpers.conformance")
+import nupp.snapshot
+import tests.helpers.conformance
+import assert
 
 local COLLECTOR = {pending = "collector-and-barrier"}
 
@@ -24,15 +24,15 @@ return sum(21)
 -- which ends before a value that outlives its function does.
 local function notInAFrame(source: string): nil
     local counts = conformance.opcodes(source, true)
-    test.eq(counts["NEW.FRAME"], nil)
-    test.eq(counts["NEW.REGION"], nil)
+    assert.eq(counts["NEW.FRAME"], nil)
+    assert.eq(counts["NEW.REGION"], nil)
 end
 
 conformance.case("placement-and-collector#storage-classes", "a local pair needs no independent allocation", function(): nil
     local counts = conformance.opcodes(NO_ESCAPE, true)
-    test(counts["ADD.I64"] ~= nil, "the sum is typed")
-    test.eq(counts["NEW.GC"], nil)
-    test.eq(counts["NEW.SHARED"], nil)
+    assert(counts["ADD.I64"] ~= nil, "the sum is typed")
+    assert.eq(counts["NEW.GC"], nil)
+    assert.eq(counts["NEW.SHARED"], nil)
 end)
 
 conformance.case("placement-and-collector#placement-in-bytecode", "a stored value outlives its builder", function(): nil
@@ -54,7 +54,7 @@ end
 return total
 ]]
     notInAFrame(source)
-    test.eq(conformance.run(source, true), 5150)
+    assert.eq(conformance.run(source, true), 5150)
 end)
 
 conformance.case("placement-and-collector#regions", "a longer lived record cannot keep a region borrow", function(): nil
@@ -93,7 +93,7 @@ local child = root.next
 return child ~= nil and child.label or 0
 ]]
     notInAFrame(source)
-    test.eq(conformance.run(source, true), 5)
+    assert.eq(conformance.run(source, true), 5)
 end)
 
 conformance.case("placement-and-collector#write-barrier", "replacing an aliased field keeps its value live", function(): nil
@@ -111,15 +111,15 @@ pair.right = pair.left
 pair.right.n = 7
 return pair.left.n
 ]]
-    test.eq(conformance.run(source, true), 7)
+    assert.eq(conformance.run(source, true), 7)
 end)
 
 conformance.case("placement-and-collector#barrier-elision", "a scalar store into a new object runs no barrier", function(): nil
     local counts = conformance.opcodes(NO_ESCAPE, true)
-    test(counts["ADD.I64"] ~= nil, "the sum is typed")
-    test.eq(counts["RETAIN"], nil)
-    test.eq(counts["RELEASE"], nil)
-    test(counts["BARRIER"] == nil, "no store here can need a barrier")
+    assert(counts["ADD.I64"] ~= nil, "the sum is typed")
+    assert.eq(counts["RETAIN"], nil)
+    assert.eq(counts["RELEASE"], nil)
+    assert(counts["BARRIER"] == nil, "no store here can need a barrier")
 end)
 
 conformance.case("placement-and-collector#untraced-space", "an array of scalars is never traced", function(): nil
@@ -147,7 +147,7 @@ for i = 1, 20000 do
 end
 return live.value
 ]]
-        test.eq(conformance.run(source), "kept")
+        assert.eq(conformance.run(source), "kept")
     end
 )
 
@@ -167,7 +167,7 @@ if saved ~= nil then
 end
 return first.label
 ]]
-    test.eq(conformance.run(source, true), 9)
+    assert.eq(conformance.run(source, true), 9)
 end)
 
 conformance.case(
@@ -188,7 +188,7 @@ copy.x = 8
 alias.at.x = alias.at.x + 1
 return cursor.at.x
 ]]
-        test.eq(conformance.run(source), 4)
+        assert.eq(conformance.run(source), 4)
     end,
     {edition = 2}
 )
@@ -206,8 +206,8 @@ local alias = same(original)
 alias.n = 5
 return original.n
 ]]
-    test.eq(conformance.run(source), 5)
-    test.eq(conformance.run(source, true), 5)
+    assert.eq(conformance.run(source), 5)
+    assert.eq(conformance.run(source, true), 5)
 end)
 
 conformance.case("placement-and-collector#safepoints", "a counted loop that does not allocate has no poll", function(): nil
@@ -224,8 +224,8 @@ return total
 ]],
         true
     )
-    test(counts["ADD.I64"] ~= nil, "the sum is typed")
-    test(counts["POLL"] == nil, "the loop never needs a safepoint")
+    assert(counts["ADD.I64"] ~= nil, "the sum is typed")
+    assert(counts["POLL"] == nil, "the loop never needs a safepoint")
 end)
 
 conformance.case(
@@ -242,7 +242,7 @@ local squares = comptime do
 end
 return squares[1] == squares[2] and squares[2][9]
 ]]
-        test.eq(conformance.run(source), 81)
+        assert.eq(conformance.run(source), 81)
     end
 )
 
@@ -258,7 +258,7 @@ local shared = freeze(Entry(name = "shared"))
 local again = shared
 return again.name
 ]]
-        test.eq(conformance.run(source), "shared")
+        assert.eq(conformance.run(source), "shared")
     end,
     COLLECTOR
 )
@@ -300,9 +300,9 @@ conformance.case("placement-and-collector#snapshots-and-rewind", "each restore h
     local a = snapshot.load(bytes)
     local b = snapshot.load(bytes)
     a.left.value = 5
-    test.eq(a.right.value, 5)
-    test.eq(b.right.value, 3)
-    test.eq(child.value, 4)
+    assert.eq(a.right.value, 5)
+    assert.eq(b.right.value, 3)
+    assert.eq(child.value, 4)
 end)
 
 -- Meters a function keeps to itself, gets from another, passes to one and keeps in
@@ -350,8 +350,8 @@ conformance.case(
             return (counts["NEW.FRAME"] or 0) + (counts["NEW.REGION"] or 0) + (counts["NEW.RESULT"] or 0)
         end
 
-        test(framed("") >= 4, "with no policy, each meter and the dial takes its frame")
-        test.eq(framed(METER_POLICY), 1, "with one, only the dial does")
+        assert(framed("") >= 4, "with no policy, each meter and the dial takes its frame")
+        assert.eq(framed(METER_POLICY), 1, "with one, only the dial does")
     end
 )
 

@@ -1,14 +1,20 @@
-const assert2 = require("assert")
+import nupp.compiler.numbertext
+import nupp.compiler.syntax.outsidemembers
+import nupp.compiler.vm.callable
+import nupp.compiler.cinterop.cabi
+import nupp.compiler.types
+import nupp.compiler.reflection
+import assert
+import nupp.compiler.vm.namedarguments
+import nupp.compiler.targetlayout
+import nupp.compiler.typewitness
+import nupp.compiler.stdlib
+import nupp.compiler.syntax.parser
 
 -- Expand checked metadata into ordinary syntax understood by the VM emitter.
 -- Recipes and descriptors come from semantic analysis, never generated Lua.
-local numbertext = require("nupp.compiler.numbertext")
-local outsidemembers = require("nupp.compiler.syntax.outsidemembers")
-local callable = require("nupp.compiler.vm.callable")
-local namedArguments = require("nupp.compiler.vm.namedarguments")
 
 -- Declaration keys are spelled independently of the checkout's location.
-local portable = require("nupp.compiler.reflection").portableKey
 
 local function node(kind, fields)
     local result: table = fields or {}
@@ -65,7 +71,7 @@ local function data(value)
     elseif kind == "number" then
         return node("number", {token = {text = numbertext.literal(value)}})
     else
-        assert2(kind == "table", "metadata must be plain data")
+        assert(kind == "table", "metadata must be plain data")
     end
     local keys = {}
     for key in pairs(value) do
@@ -92,8 +98,8 @@ end
 export const literal = data
 
 export function foreignSignature(declaration: any): any
-    local signature = assert2(declaration.cAbiSignature, "C function has no checked ABI signature")
-    assert2(signature.schema == 1 and signature.convention == "c", "unsupported VM C function ABI")
+    local signature = assert(declaration.cAbiSignature, "C function has no checked ABI signature")
+    assert(signature.schema == 1 and signature.convention == "c", "unsupported VM C function ABI")
     local scalars = {
         boolean = "bool",
         integer = "int64",
@@ -132,11 +138,11 @@ export function foreignSignature(declaration: any): any
         -- trampoline for the call or passes a retained callback's own; as a
         -- result, it is a foreign function callable under this signature.
         if subject and subject.tag == "func" then
-            assert2(not subject.varargs, "a VM C callback cannot be variadic")
+            assert(not subject.varargs, "a VM C callback cannot be variadic")
             local params = {}
             for index, inner in ipairs(subject.params or {}) do
                 local kind = scalar(inner)
-                assert2(
+                assert(
                     type(kind) == "string" and kind ~= "callback",
                     "unsupported VM C callback parameter " .. tostring(
                         index
@@ -146,7 +152,7 @@ export function foreignSignature(declaration: any): any
             end
             local callbackResult = "void"
             if subject.rets and subject.rets[1] then
-                callbackResult = assert2(
+                callbackResult = assert(
                     scalar(subject.rets[1]),
                     "unsupported VM C callback result type " .. tostring(subject.rets[1].tag)
                 )
@@ -194,7 +200,7 @@ export function foreignSignature(declaration: any): any
         if subject and subject.tag == "nominal" and subject.declKind == "struct" then
             return {
                 kind = "struct",
-                identity = assert2(
+                identity = assert(
                     subject.runtimeDeclarationKey or subject.cdefIdentity,
                     "a struct crossing a C boundary has no declaration identity"
                 )
@@ -221,7 +227,7 @@ export function foreignSignature(declaration: any): any
     local counts = {}
     for _, parameter in ipairs(signature.params or {}) do
         if parameter.countedBy then
-            counts[assert2(positions[parameter.countedBy], "countedBy names no parameter")] = true
+            counts[assert(positions[parameter.countedBy], "countedBy names no parameter")] = true
         end
     end
     -- A variadic function's extra arguments are typed per call, from their
@@ -235,13 +241,13 @@ export function foreignSignature(declaration: any): any
         if parameter.mode == "out" then
             -- A slot the callee fills and the caller is handed: the value for a
             -- scalar or struct, a foreign pointer for a pointer.
-            assert2(subject and subject.tag == "ptr", "a VM C out parameter is a pointer to its slot")
+            assert(subject and subject.tag == "ptr", "a VM C out parameter is a pointer to its slot")
             local output = outputs[index]
             result.params[
                 index
             ] = {
                 kind = "out",
-                type = assert2(
+                type = assert(
                     stored(subject.elem),
                     "unsupported VM C out parameter " .. tostring(index) .. " slot type"
                 )
@@ -250,24 +256,24 @@ export function foreignSignature(declaration: any): any
         elseif parameter.countedBy then
             -- A span the caller passes, which reaches C as its first element's
             -- address and fills the count parameter it names with its length.
-            assert2(subject and subject.tag == "ptr", "a VM C counted parameter is a pointer")
+            assert(subject and subject.tag == "ptr", "a VM C counted parameter is a pointer")
             local element = subject.elem
             local readonly = element and element.tag == "const"
             result.params[
                 index
             ] = {
                 kind = "counted",
-                element = assert2(stored(element), "unsupported VM C counted element type"),
+                element = assert(stored(element), "unsupported VM C counted element type"),
                 write = not readonly,
                 count = positions[parameter.countedBy],
                 countName = parameter.countedBy
             }
         elseif counts[index] then
-            result.params[index] = {kind = "count", type = assert2(scalar(subject), "unsupported VM C count type")}
+            result.params[index] = {kind = "count", type = assert(scalar(subject), "unsupported VM C count type")}
         else
             result.params[
                 index
-            ] = assert2(
+            ] = assert(
                 scalar(parameter.type, true),
                 "unsupported VM C parameter " .. tostring(
                     index
@@ -276,7 +282,7 @@ export function foreignSignature(declaration: any): any
         end
     end
     if signature.result then
-        result.result = assert2(
+        result.result = assert(
             scalar(signature.result),
             "unsupported VM C result type " .. tostring(signature.result.tag)
         )
@@ -289,7 +295,6 @@ end
 --- declaration of it would carry, or the reason it has none, and each enum
 --- member's value. The runtime binds a function when it is first used.
 export function headerNamespace(exports: any, constants: any): (any, any)
-    local cabi = require("nupp.compiler.cinterop.cabi")
     local signatures, values = {}, {}
     local names = {}
     for name in pairs(exports or {}) do
@@ -339,7 +344,6 @@ export function structIdentity(subject: any): any
     local origin = subject.origin or subject
     local identity = origin.runtimeDeclarationKey or origin.cdefIdentity
     if subject.origin and identity then
-        local types = require("nupp.compiler.types")
         local arguments = {}
         for index, argument in ipairs(subject.typeArgs or {}) do
             arguments[index] = types.tostring(argument)
@@ -364,8 +368,7 @@ export function structLayout(declaration: any, target: any): any
         unavailable.error = "VM struct layout requires an explicit layoutTarget"
         return unavailable
     end
-    local layouts = require("nupp.compiler.targetlayout")
-    unavailable.abi = layouts.ABI
+    unavailable.abi = targetlayout.ABI
     local active = {}
     local scalars = {
         boolean = true,
@@ -381,7 +384,6 @@ export function structLayout(declaration: any, target: any): any
         uint32 = true,
         uint64 = true
     }
-    local types = require("nupp.compiler.types")
 
     -- What a pointer field points at, unwrapping the nullable spelling. Nil when
     -- the type is not a pointer a struct can hold.
@@ -427,7 +429,7 @@ export function structLayout(declaration: any, target: any): any
             -- A pointer holds an address and never its pointee, so the pointee is
             -- named rather than described: a linked struct stays finite, and a
             -- change inside the pointee leaves this layout alone.
-            local measured, reason = layouts.of(subject, target)
+            local measured, reason = targetlayout.of(subject, target)
             if not measured then
                 return nil, reason
             end
@@ -470,13 +472,13 @@ export function structLayout(declaration: any, target: any): any
 
             return result, nil, signature
         end
-        local element, lanes = layouts.storageVector(subject)
+        local element, lanes = targetlayout.storageVector(subject)
         if element and lanes then
             if lanes < 2 or lanes > 64 then
                 return nil, "VM stored vectors require 2 through 64 lanes"
             end
-            local elementBytes = assert2(layouts.VECTOR_ELEMENT_BYTES[element])
-            local measured, reason = layouts.vector(target, elementBytes, lanes)
+            local elementBytes = assert(targetlayout.VECTOR_ELEMENT_BYTES[element])
+            local measured, reason = targetlayout.vector(target, elementBytes, lanes)
             if not measured then
                 return nil, reason
             end
@@ -508,7 +510,7 @@ export function structLayout(declaration: any, target: any): any
         if active[subject] then
             return nil, "a recursive by-value struct has no finite layout"
         end
-        local measured, reason = layouts.of(subject, target)
+        local measured, reason = targetlayout.of(subject, target)
         if not measured then
             return nil, reason
         end
@@ -575,7 +577,7 @@ export function structLayout(declaration: any, target: any): any
         unavailable.error = "VM struct layout: " .. tostring(reason)
         return unavailable
     end
-    result.supported, result.target, result.abi = true, target, layouts.ABI
+    result.supported, result.target, result.abi = true, target, targetlayout.ABI
     result.name = label
 
     return result
@@ -613,7 +615,7 @@ local function path(text)
         result = result and field(result, member) or name(member)
     end
 
-    return (assert2(result, "empty metadata path"))
+    return (assert(result, "empty metadata path"))
 end
 
 local function constructors(declaration, identity, statements)
@@ -664,7 +666,7 @@ local function constructors(declaration, identity, statements)
             local spread = false
             for position, parameter in ipairs(entry.body.params or {}) do
                 if position > 1 then
-                    assert2(not parameter.namedVararg, "named constructor varargs are not supported")
+                    assert(not parameter.namedVararg, "named constructor varargs are not supported")
                     if parameter.vararg then
                         -- The trailing pack passes through to the initializer.
                         spread = true
@@ -752,7 +754,6 @@ export function declaration(declaration: any, identity: any): any
         })
     end
     if nominal and (nominal.runtimeReflectionNeeded or recipe and recipe.data and recipe.data.json) then
-        local reflection = require("nupp.compiler.reflection")
         statements[#statements + 1] = invoke(field(reflect, "register"), {
             identity,
             data(reflection.describe(nominal, nominal.runtimePath or nominal.name)),
@@ -833,13 +834,12 @@ export function declaration(declaration: any, identity: any): any
         elseif value.kind == "constant" then
             return data(value.value)
         elseif value.kind == "witness" then
-            local subject = assert2(
+            local subject = assert(
                 declaration.deriveWitnesses and declaration.deriveWitnesses[value.witnessIndex],
                 "missing derived type witness"
             )
             -- The witness carries its reflection blueprint with it, registered
             -- on first use, as the Lua generator's `ensure` does.
-            local reflection = require("nupp.compiler.reflection")
             local describe = node("funcExpr", {
                 body = body({}, {
                     node("returnStmt", {
@@ -851,7 +851,7 @@ export function declaration(declaration: any, identity: any): any
                 })
             })
             return call(field(field(field(name("_G"), "nupp"), "__reflect"), "ensure"), {
-                path(assert2(value.runtimePath)),
+                path(assert(value.runtimePath)),
                 describe
             })
         elseif value.kind == "array" then
@@ -865,7 +865,7 @@ export function declaration(declaration: any, identity: any): any
     end
 
     for _, member in ipairs(recipe.members or {}) do
-        assert2(member.operation == "forward.v1", "unknown derived member operation")
+        assert(member.operation == "forward.v1", "unknown derived member operation")
         local parameters = {}
         for index, parameter in ipairs(member.paramNames or {}) do
             parameters[index] = member.namespace == "instance" and index == 1 and "self"
@@ -896,11 +896,10 @@ end
 -- and every record a witness reaches is linked to the declarations its fields
 -- name so `nupp.reflect.runtimeType` can find them.
 local function witnesses(root)
-    local plan = require("nupp.compiler.typewitness").collect(root, root.vmModuleExports)
+    local plan = typewitness.collect(root, root.vmModuleExports)
     if next(plan.values) == nil and #plan.ordered == 0 then
         return {}
     end
-    local reflection = require("nupp.compiler.reflection")
     local reflect = field(field(name("_G"), "nupp"), "__reflect")
     local descriptions = {}
 
@@ -1000,7 +999,7 @@ local function witnesses(root)
             group.vmName = "\0witness:" .. groups
             local cells = {}
             for index, member in ipairs(group.items) do
-                local key = portable(member.type.runtimeDeclarationKey or member.type.declarationKey)
+                local key = reflection.portableKey(member.type.runtimeDeclarationKey or member.type.declarationKey)
                 local cell
                 if member.top and key then
                     cell = call(field(reflect, "declaration"), {data(key)})
@@ -1032,7 +1031,7 @@ local function witnesses(root)
         local targets = {}
         for _, target in ipairs(item.targets) do
             local value = target.localTarget and cell(target.localTarget) or call(field(reflect, "reference"), {
-                data(portable(target.key)),
+                data(reflection.portableKey(target.key)),
                 data(target.module)
             })
             targets[#targets + 1] = node("fieldItem", {value = value})
@@ -1194,7 +1193,7 @@ export function expand(root: any, moduleName: string?): any
             -- The VM binding measures main's columnar layout from the row's
             -- storage descriptor and the checker's declared fields.
             local spec = current.soaLayout
-            namedArguments.normalize(current)
+            namedarguments.normalize(current)
             local arguments = current.args and current.args.exprs or {}
             local raw = data({name = spec.name, spec = spec.spec, printed = spec.printed})
             local soa = required("nupp.vm.arraylayout")
@@ -1222,12 +1221,12 @@ export function expand(root: any, moduleName: string?): any
             local value = "\0managed:value"
             local cleanup = call(name("nupp"), {name(value)})
             cleanup.ownershipIntrinsic = "attemptAll"
-            cleanup.ownerCleanups = assert2(current.managedCleanups)
+            cleanup.ownerCleanups = assert(current.managedCleanups)
             local callback = node("funcExpr", {body = body({value}, {node("callStmt", {expr = cleanup})})})
             replaceCall(
                 current,
                 call(field(field(name("_G"), "nupp"), "__manage"), {
-                    assert2(current.args.exprs[1]),
+                    assert(current.args.exprs[1]),
                     callback,
                     data(current.managedPolicy or "")
                 })
@@ -1303,10 +1302,10 @@ export function expand(root: any, moduleName: string?): any
     -- The field codec is installed as the Lua backend's bootstrap installed
     -- it, as module-level statements whose locals the materialized codecs
     -- address.
-    local installers = not root.vmFeatureInstallers and require("nupp.compiler.stdlib").vmInstallers(effects) or nil
+    local installers = not root.vmFeatureInstallers and stdlib.vmInstallers(effects) or nil
     if installers then
-        local parsed = require("nupp.compiler.syntax.parser").parse(installers, "=stdlib")
-        assert2(#parsed.errors == 0, "feature installers do not parse")
+        local parsed = parser.parse(installers, "=stdlib")
+        assert(#parsed.errors == 0, "feature installers do not parse")
         local block = root.blocks[1]
         for index, statement in ipairs((parsed.root as any).blocks[1].stats) do
             table.insert(block.stats, index, statement)

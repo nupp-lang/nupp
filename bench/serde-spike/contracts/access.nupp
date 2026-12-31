@@ -1,4 +1,4 @@
-local access = require("serde")
+import serde
 
 local record Child
     count: integer
@@ -9,8 +9,8 @@ local record User
     nickname: string? = "guest"
 end
 
-local selected = access.access(User)
-assert(selected == access.access(User))
+local selected = serde.access(User)
+assert(selected == serde.access(User))
 assert(#selected.fields == 3 and #selected.parameters == 3)
 local state = selected:begin()
 state:set(selected.parameters[1], 7)
@@ -53,7 +53,7 @@ assert(
 local record Other
     id: integer
 end
-local other = access.access(Other)
+local other = serde.access(Other)
 assert(
     not pcall(function(): nil
         local invalid = selected:begin()
@@ -81,7 +81,7 @@ local record Checked
         end
     end
 end
-local custom = access.access(Checked)
+local custom = serde.access(Checked)
 assert(#custom.fields == 2 and custom.parameters[1].name == "input")
 local built = custom:begin()
 built:set(custom.parameters[1], "ok")
@@ -102,14 +102,14 @@ local record OptionalInput
         self.value = value or "fallback"
     end
 end
-local optional = access.access(OptionalInput)
+local optional = serde.access(OptionalInput)
 assert(optional:finish(optional:begin()).value == "fallback")
 
 local record Hidden
     visible: string
     @private hidden: string
 end
-local hidden = access.access(Hidden)
+local hidden = serde.access(Hidden)
 assert(#hidden.fields == 1)
 assert(
     not pcall(function(): nil
@@ -121,7 +121,7 @@ local struct Point
     x: int32
     y: float32
 end
-local point = access.access(Point)
+local point = serde.access(Point)
 local position = point:begin()
 position:set(point.parameters[1], 42)
 position:set(point.parameters[2], 1.5)
@@ -137,7 +137,7 @@ assert(
 local record Lists
     values: {integer}
 end
-local lists = access.access(Lists)
+local lists = serde.access(Lists)
 assert(
     not pcall(function(): nil
         local invalid = lists:begin()

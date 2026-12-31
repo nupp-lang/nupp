@@ -4,10 +4,9 @@ chunks. It tracks the open elements and refuses what would not be well
 formed: a mismatched end, an element left open, an invalid name, or a
 character XML does not allow.
 ]]
-
-local text = require("serde.xml.internal.text")
-local chars = require("serde.xml.internal.chars")
-local tree = require("serde.xml.internal.tree")
+import serde.xml.internal.text
+import serde.xml.internal.chars
+import serde.xml.internal.tree
 
 local type Element = tree.Element
 

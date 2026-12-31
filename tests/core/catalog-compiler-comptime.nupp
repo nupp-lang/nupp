@@ -3,7 +3,7 @@
 -- the image holds. An integer and a float are constants of the program; a table
 -- is read from its region, here with a table reached twice, a cycle, a NaN and
 -- both infinities.
-const root = require("nupp.tools.vm.root")
+import nupp.tools.vm.root
 
 @allow("unused-binding")
 const _DYNAMIC_REQUIRES = [[

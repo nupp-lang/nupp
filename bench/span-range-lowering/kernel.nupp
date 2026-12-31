@@ -4,8 +4,7 @@
 -- its length error and replaces only the handwritten range guard with the standard
 -- witness. The benchmark driver supplies the handwritten direct form so this file
 -- remains ordinary checked Nupp.
-local span = require("bytes.span")
-local indexed = require("bytes.span")
+import bytes.span
 
 local kernel = {}
 
@@ -57,7 +56,7 @@ function kernel.ranged(
     end
     const output = positions
     const input = velocities
-    const rows = indexed.range(first, last, output, input)
+    const rows = span.range(first, last, output, input)
 
     for _ = 1, steps do
         for index = rows.first, rows.last do
@@ -72,7 +71,7 @@ end
 @relax("frames")
 function kernel.stringChecksum(text: string): number
     const bytes = span.fromstring(text)
-    const rows = indexed.range(1, #bytes, bytes)
+    const rows = span.range(1, #bytes, bytes)
     local total = 0
     for index = rows.first, rows.last do
         if index % 257 == 0 then
@@ -91,7 +90,7 @@ function kernel.gcCopy(
 ): nil
     const output = positions
     const input = velocities
-    const rows = indexed.range(1, #output, output, input)
+    const rows = span.range(1, #output, output, input)
     for index = rows.first, rows.last do
         if index % 67 == 0 then
             collectgarbage()

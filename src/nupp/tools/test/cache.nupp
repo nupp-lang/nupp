@@ -5,17 +5,14 @@ Only a package that tests/groups.nupp gives an input contract is eligible, and
 only when every suite of it is selected. Whatever cannot be read costs a fresh run
 rather than failing one.
 ]]
-
-const cacheinputs = require("nupp.tools.test.cacheinputs")
-const files = require("io.internal.files")
-const fingerprint = require("nupp.compiler.project.fingerprint")
-const fs = require("nupp.compiler.fs")
-const json = require("nupp.tools.test.json")
-const shell = require("nupp.tools.test.shell")
-
-const {digest, packageOf} = require("nupp.tools.test.cacheinputs")
-const {type Suite} = require("nupp.tools.test.suites")
-const {type Key, type Keyer, type Policy} = require("nupp.tools.test.cacheinputs")
+import nupp.tools.test.cacheinputs
+import io.internal.files
+import nupp.compiler.project.fingerprint
+import nupp.compiler.fs
+import nupp.tools.test.json
+import nupp.tools.test.shell
+import nupp.tools.test.suites.{Suite}
+import nupp.tools.test.cacheinputs.{Key, Keyer, Policy}
 
 --- What a result depends on beside a package's own inputs.
 export type Request = {
@@ -141,12 +138,12 @@ local function identityOf(request: Request, variables: {string}): string?
             if text == nil then
                 return nil
             end
-            parts[#parts + 1] = path .. "\0" .. digest(text)
+            parts[#parts + 1] = path .. "\0" .. cacheinputs.digest(text)
         end
     end
-    parts[#parts + 1] = fingerprint.subsystemFingerprint({"assert"}, nil, digest)
+    parts[#parts + 1] = fingerprint.subsystemFingerprint({"assert"}, nil, cacheinputs.digest)
 
-    return digest(table.concat(parts, "\0"))
+    return cacheinputs.digest(table.concat(parts, "\0"))
 end
 
 -- How many passing cases each suite of `tests` holds, or nil when one is not a
@@ -212,7 +209,7 @@ end
 local function wholePackage(cache: Cache, directory: string, selected: {[string]: boolean}): {[string]: boolean}?
     local members: {[string]: boolean} = {}
     for _, suite in ipairs(cache.request.catalog) do
-        if packageOf(suite.path) == directory then
+        if cacheinputs.packageOf(suite.path) == directory then
             if not selected[suite.name] then
                 return nil
             end
@@ -240,7 +237,7 @@ local function openPackage(cache: Cache, directory: string, selected: {[string]:
     local found: Package = {
         directory = directory,
         key = key.digest as string,
-        path = fs.absolute(cache.request.build) .. "/.nupp-test-results/" .. digest(directory) .. ".json",
+        path = fs.absolute(cache.request.build) .. "/.nupp-test-results/" .. cacheinputs.digest(directory) .. ".json",
         recent = key.recent,
         policy = policy,
         members = members,
@@ -277,7 +274,7 @@ export function open(request: Request): Cache?
         selected[suite.name] = true
     end
     for _, suite in ipairs(request.catalog) do
-        local directory = packageOf(suite.path)
+        local directory = cacheinputs.packageOf(suite.path)
         if selected[suite.name] and cache.reasons[directory] == nil then
             cache.reasons[directory] = openPackage(cache, directory, selected)
         end

@@ -59,23 +59,22 @@ what finds the matches, and later ones extend it, so compiling a pattern that
 is never searched with costs little, and compiling once and reusing it saves
 the rest.
 ]]
-
-const parser = require("regex.internal.parser")
-const scanner = require("regex.internal.scanner")
-const compiler = require("regex.internal.compiler")
-const backtrack = require("regex.internal.backtrack")
-const dfa = require("regex.internal.dfa")
-const literals = require("regex.internal.literals")
-const pikevm = require("regex.internal.pikevm")
-const prefilter = require("regex.internal.prefilter")
-const text = require("regex.internal.text")
-const work = require("regex.internal.work")
-const {type Program} = require("regex.internal.program")
-const {type Ast} = require("regex.internal.syntax")
-const {type Scratch} = require("regex.internal.pikevm")
-const {type Prefilter, type Cursor} = require("regex.internal.prefilter")
-const {type Dfa} = require("regex.internal.dfa")
-const {type Backtracker} = require("regex.internal.backtrack")
+import regex.internal.parser
+import regex.internal.scanner
+import regex.internal.compiler
+import regex.internal.backtrack
+import regex.internal.dfa
+import regex.internal.literals
+import regex.internal.pikevm
+import regex.internal.prefilter
+import regex.internal.text
+import regex.internal.work
+import regex.internal.program.{Program}
+import regex.internal.syntax.{Ast}
+import regex.internal.pikevm.{Scratch}
+import regex.internal.prefilter.{Cursor, Prefilter}
+import regex.internal.dfa.{Dfa}
+import regex.internal.backtrack.{Backtracker}
 
 --- How a pattern is compiled and searched.
 export type Options = {

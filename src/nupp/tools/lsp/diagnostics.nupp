@@ -11,18 +11,17 @@ Rechecking is per document and reaches the modules that depend on it, because a
 name whose type just changed is wrong in the files that use it, not in the one
 that defines it.
 ]]
+import nupp.compiler.packagemanifest
+import nupp.tools.lsp
+import nupp.tools.lsp.wire
+import nupp.compiler.diagnosticsource
+import nupp.compiler.diagnostic
+import nupp.compiler.diagnostics
+import nupp.tools.build.manifest
 
-const {libraryText} = require("nupp.compiler.diagnosticsource")
-local diagnosticMod = require("nupp.compiler.diagnostic")
-local packagemanifest = require("nupp.compiler.packagemanifest")
-local text = require("nupp.tools.lsp.text")
-local wire = require("nupp.tools.lsp.wire")
-
-local isFatal = require("nupp.compiler.diagnostics").isFatal
-
-local uriToPath, pathToUri = text.uriToPath, text.pathToUri
-local positionAtOffset = text.positionAtOffset
-local readFile = text.readFile
+local uriToPath, pathToUri = lsp.text.uriToPath, lsp.text.pathToUri
+local positionAtOffset = lsp.text.positionAtOffset
+local readFile = lsp.text.readFile
 
 --- What this module reads of a session. A session is built field by field as it starts
 --- and rebound when a workspace folder moves, so what a module needs of it is stated
@@ -46,7 +45,7 @@ export type Session = {
 --- What installing diagnostics gives the session back.
 export type Api = {
     --- The compiler's diagnostics for a file, converted to the protocol's.
-    toLspDiagnostics: function(errors: {diagnosticMod.Diagnostic}, source: string?): {any},
+    toLspDiagnostics: function(errors: {diagnostic.Diagnostic}, source: string?): {any},
 
     --- Rechecks a document and publishes what changed, answering whether it did.
     checkAndPublish: function(uri: string, force: boolean?): boolean,
@@ -96,7 +95,7 @@ export function install(s: Session): Api
                 local relatedDoc = uri and s.documents[uri] or nil
                 local relatedSource = relatedDoc and relatedDoc.text
                     or (uri and s.inc.fileText(path))
-                    or (uri and (readFile(path) or libraryText(path)))
+                    or (uri and (readFile(path) or diagnosticsource.libraryText(path)))
                 local at = math.max(1, item.span.offset)
                 local relatedStart = relatedSource and positionAtOffset(relatedSource, at) or {line = 0, character = 0}
                 local relatedFinish = relatedSource and positionAtOffset(relatedSource, at + item.span.length)
@@ -148,7 +147,7 @@ export function install(s: Session): Api
         local text = s.inc.fileText(path) or doc.text
         local fatal = false
         for _, e in ipairs(r.diags or {}) do
-            fatal = fatal or isFatal(e)
+            fatal = fatal or diagnostics.isFatal(e)
         end
         doc.aotFor = r
         doc.aotRefusals = found
@@ -216,7 +215,7 @@ export function install(s: Session): Api
             local published = r.diags
             local refused: {any} = {}
             if path:match("[^/\\]+$") == packagemanifest.FILE and packagemanifest.isManifest(doc.text) then
-                published = require("nupp.tools.build.manifest").diagnose(doc.text, path)
+                published = manifest.diagnose(doc.text, path)
             else
                 refused = aotRefusals(doc, path, root, r)
             end

@@ -9,9 +9,8 @@ check and nothing else. `./bin/nupp task syntax-tree` writes it, formatted,
 and `tests/nupp/compiler/syntax/syntaxtreetest.nupp` holds the checked-in
 module to it.
 ]]
-
-local declare = require("nupp.compiler.syntax.productions.declare")
-local productions = require("nupp.compiler.syntax.productions")
+import nupp.compiler.syntax.productions.declare
+import nupp.compiler.syntax.productions
 
 --- Where the generated module is checked in, from the repository root.
 export const PATH: string = "src/nupp/compiler/syntax/syntaxtree.nupp"

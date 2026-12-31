@@ -1,7 +1,7 @@
-local __serdeJson = require("serde.json")
-local declarations = require("serde")
-local json = require("serde.json")
-local debug = require("serde.debug")
+import serde.json
+import serde.debug
+import serde
+
 local record User
     userId: integer
     displayName: string
@@ -9,13 +9,10 @@ local record User
     tags: {string} = {}
 end
 local source = User(userId = 42, displayName = "Ada", sessionToken = "secret", tags = {"private"})
-local fields = {
-    userId = declarations.FieldOptions(name = "id"),
-    displayName = declarations.FieldOptions(name = "display_name"),
-}
-local public = declarations.binding(User, declarations.Options(fields = fields, unknownmembers = "ignore"))
-fields.userId = declarations.FieldOptions(name = "changed")
-local codec = json.codec(__serdeJson.defaultpolicy)
+local fields = {userId = serde.FieldOptions(name = "id"), displayName = serde.FieldOptions(name = "display_name"),}
+local public = serde.binding(User, serde.Options(fields = fields, unknownmembers = "ignore"))
+fields.userId = serde.FieldOptions(name = "changed")
+local codec = json.codec(json.defaultpolicy)
 assert(codec:encode(public, source) == "{\"id\":42,\"display_name\":\"Ada\"}")
 local first = codec:decode(public, "{\"display_name\":\"A\",\"id\":1,\"extra\":{\"nested\":[true,null]}}")
 local second = codec:decode(public, "{\"id\":2,\"display_name\":\"B\"}")
@@ -23,43 +20,40 @@ assert(first.sessionToken == "fresh" and #first.tags == 0)
 first.tags[1] = "isolated"
 assert(#second.tags == 0 and second.sessionToken == "fresh")
 assert(not pcall(codec.decode, codec, public, "{\"id\":1,\"display_name\":\"A\",\"extra\":[bad]}"))
-local snake = declarations.binding(User, declarations.Options(naming = "snakecase"))
+local snake = serde.binding(User, serde.Options(naming = "snakecase"))
 local bytes = codec:encode(snake, source)
 assert(bytes:find("\"user_id\"", 1, true) and bytes:find("\"display_name\"", 1, true))
 assert(codec:decode(snake, bytes).userId == 42)
 assert(not pcall(codec.decode, codec, snake, "{\"user_id\":1,\"display_name\":\"A\",\"extra\":true}"))
-local partial = declarations.binding(User, declarations.Options(fields = {displayName = declarations.FieldOptions()}))
+local partial = serde.binding(User, serde.Options(fields = {displayName = serde.FieldOptions()}))
 assert(codec:encode(partial, source) == "{\"displayName\":\"Ada\"}")
 local ok, problem = pcall(codec.decode, codec, partial, "not JSON")
 assert(not ok and tostring(problem):find("constructor requires an explicit mapping for userId", 1, true))
 assert(
     not pcall(function(): nil
-        declarations.binding(User, declarations.Options(fields = {typo = declarations.FieldOptions()}))
+        serde.binding(User, serde.Options(fields = {typo = serde.FieldOptions()}))
     end)
 )
-local collision = declarations.binding(
+local collision = serde.binding(
     User,
-    declarations.Options(
-        fields = {
-            userId = declarations.FieldOptions(name = "same"),
-            displayName = declarations.FieldOptions(name = "same"),
-        }
+    serde.Options(
+        fields = {userId = serde.FieldOptions(name = "same"), displayName = serde.FieldOptions(name = "same"),}
     )
 )
 assert(not pcall(codec.encode, codec, collision, source))
 assert(debug.render(public, source) == "User { userId = 42LL, displayName = \"Ada\" }")
-assert(codec:encode(declarations.binding(User), source):find("\"sessionToken\":\"secret\"", 1, true))
+assert(codec:encode(serde.binding(User), source):find("\"sessionToken\":\"secret\"", 1, true))
 
 local record Event
     createdAt: integer
     optionalAt: integer?
 end
-local events = declarations.binding(
+local events = serde.binding(
     Event,
-    declarations.Options(
+    serde.Options(
         fields = {
-            createdAt = declarations.FieldOptions(representation = declarations.iso8601seconds),
-            optionalAt = declarations.FieldOptions(representation = declarations.iso8601seconds),
+            createdAt = serde.FieldOptions(representation = serde.iso8601seconds),
+            optionalAt = serde.FieldOptions(representation = serde.iso8601seconds),
         }
     )
 )
@@ -70,12 +64,7 @@ assert(not pcall(codec.decode, codec, events, "{\"createdAt\":\"1970-01-01T00:00
 
 assert(
     not pcall(function(): nil
-        declarations.binding(
-            User,
-            declarations.Options(
-                fields = {tags = declarations.FieldOptions(representation = declarations.iso8601seconds),}
-            )
-        )
+        serde.binding(User, serde.Options(fields = {tags = serde.FieldOptions(representation = serde.iso8601seconds),}))
     end)
 )
 
@@ -86,15 +75,15 @@ local record Empty
     missing: string?
     zero: integer = 0
 end
-local empty = declarations.binding(
+local empty = serde.binding(
     Empty,
-    declarations.Options(
+    serde.Options(
         fields = {
-            blank = declarations.FieldOptions(omitempty = true),
-            disabled = declarations.FieldOptions(omitempty = true),
-            items = declarations.FieldOptions(omitempty = true),
-            missing = declarations.FieldOptions(omitempty = true),
-            zero = declarations.FieldOptions(omitempty = true),
+            blank = serde.FieldOptions(omitempty = true),
+            disabled = serde.FieldOptions(omitempty = true),
+            items = serde.FieldOptions(omitempty = true),
+            missing = serde.FieldOptions(omitempty = true),
+            zero = serde.FieldOptions(omitempty = true),
         }
     )
 )

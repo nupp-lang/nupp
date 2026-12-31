@@ -6,10 +6,15 @@
 -- selection/linking. Generic allocation/selection and raw machine words remain
 -- available for legacy diagnostics; rebuilding unissued artifacts through them
 -- does not carry this proof. This is not an authenticity scheme for raw bytes.
-local physical = require("nupp.compiler.vm.nativephysical")
-local nativeos = require("nupp.compiler.vm.nativeos")
-local service = require("nupp.compiler.vm.nativeservice")
-local metatable = require("nupp.internal.metatable")
+import nupp.compiler.vm.nativeos
+import nupp.internal.metatable
+import nupp.compiler.vm.nativephysical
+import nupp.compiler.vm.nativeservice
+import nupp.compiler.targetlayout
+import nupp.compiler.vm.nativeunit
+import nupp.compiler.vm.nativeframeverify
+import nupp.serde.internal.json.values
+
 local owners: any = metatable.weak("k")
 local graphs: any = metatable.weak("k")
 local markers: any = metatable.weak("k")
@@ -92,11 +97,11 @@ local function copy(value: any, active: any?): any
         nativeos.validate(value);
         return value
     end
-    if service.isIssued(value) then
-        service.validateIssued(value);
+    if nativeservice.isIssued(value) then
+        nativeservice.validateIssued(value);
         return value
     end
-    local retained = physical.retainIssued(value)
+    local retained = nativephysical.retainIssued(value)
     if retained then
         return retained
     end
@@ -121,17 +126,17 @@ local function same(actual: any, saved: any): boolean
         nativeos.validate(saved)
         return actual == saved
     end
-    if service.isIssued(saved) then
-        service.validateIssued(saved)
+    if nativeservice.isIssued(saved) then
+        nativeservice.validateIssued(saved)
         return actual == saved
     end
     -- Inspect the saved issued identity before the candidate's fields. A
     -- structural copy cannot substitute for the original proof object.
-    local retained = physical.retainIssued(saved)
+    local retained = nativephysical.retainIssued(saved)
     if retained then
         return actual == retained
     end
-    if physical.retainIssued(actual) or metatable.get(actual) ~= nil then
+    if nativephysical.retainIssued(actual) or metatable.get(actual) ~= nil then
         return false
     end
     for key, value in pairs(saved) do
@@ -170,7 +175,7 @@ local function validateSource(state: any): nil
         return
     end
     if state.serviceCatalog then
-        service.validateCatalog(state.serviceCatalog);
+        nativeservice.validateCatalog(state.serviceCatalog);
         return
     end
     need(read(state.snapshotPath) == state.snapshotText, "frozen build snapshot changed")
@@ -190,10 +195,9 @@ local function validateSource(state: any): nil
             and exports.types.Frame == state.frameType,
             "checked State/Frame identity changed"
         )
-        local layout = require("nupp.compiler.targetlayout")
         need(
-            same(layout.of(state.stateType, state.snapshot.target), state.stateLayout)
-            and same(layout.of(state.frameType, state.snapshot.target), state.frameLayout),
+            same(targetlayout.of(state.stateType, state.snapshot.target), state.stateLayout)
+            and same(targetlayout.of(state.frameType, state.snapshot.target), state.frameLayout),
             "checked State/Frame target layout changed"
         )
     end
@@ -233,9 +237,8 @@ export function record(ctx: any, node: any, op: string, args: any): nil
     end
     need(current and current.graph == ctx.g and current.owner == ctx.fn, "operation outside closed construction")
     if op == "NativeLeafCall" then
-        local unit = require("nupp.compiler.vm.nativeunit")
-        local target = held.state.serviceCatalog and service.recordTarget(ctx.g, args[1], node)
-            or need(unit.callee(ctx.fn, node), "call lacks sealed checked declaration")
+        local target = held.state.serviceCatalog and nativeservice.recordTarget(ctx.g, args[1], node)
+            or need(nativeunit.callee(ctx.fn, node), "call lacks sealed checked declaration")
         need(owners[target] == held.state, "call target outside fixed source set")
         local index = #ctx.block.op
         held.calls[ctx.block] = held.calls[ctx.block] or {}
@@ -263,7 +266,7 @@ export function finish(ctx: any): nil
     held.physical, held.seal = ctx.g.nativePhysical, copy(shape(ctx.g))
     if held.physical then
         held.context, held.values, held.valueMap = held.physical.context, held.physical.values, {}
-        held.signature = physical.retainIssued(held.physical.signature)
+        held.signature = nativephysical.retainIssued(held.physical.signature)
         need(held.signature == held.physical.signature, "physical signature is unissued")
         for key, descriptor in pairs(held.values) do
             held.valueMap[key] = descriptor
@@ -281,7 +284,7 @@ export function verify(g: any): boolean
         need(g.nativeFinalFrame == nil and not sources[g.source], "copied final graph is unissued")
         need(
             not g.source
-            or service.isUnitModule(g.source.module)
+            or nativeservice.isUnitModule(g.source.module)
             or (g.source.module ~= probeModule and g.source.module ~= returnModule),
             "closed probe graph is unissued"
         )
@@ -302,7 +305,7 @@ export function verify(g: any): boolean
             need(
                 held.physical.context == held.context
                 and held.physical.signature == held.signature
-                and physical.retainIssued(held.signature) == held.signature
+                and nativephysical.retainIssued(held.signature) == held.signature
                 and held.physical.values == held.values
                 and metatable.get(held.values) == nil,
                 "issued physical context changed"
@@ -330,7 +333,7 @@ export function verify(g: any): boolean
         end
     end
     if held.final then
-        require("nupp.compiler.vm.nativeframeverify").verify(g, held.calls, held.state.guestEntry)
+        nativeframeverify.verify(g, held.calls, held.state.guestEntry)
     end
 
     return held.final
@@ -417,7 +420,7 @@ export function refuse(g: any, route: string): nil
         and not sources[g.source]
         and (
             not g.source
-            or service.isUnitModule(g.source.module)
+            or nativeservice.isUnitModule(g.source.module)
             or (g.source.module ~= probeModule and g.source.module ~= returnModule)
         ),
         route .. " does not carry final frame provenance"
@@ -444,7 +447,7 @@ local function assemble(returns: boolean): any
     local root = need(os.getenv("NUPP_COMPILER_ROOT"), "build source root required")
     local snapshotPath = root .. "/build/" .. directory .. "/snapshot.json"
     local snapshotText = read(snapshotPath)
-    local snapshot = require("nupp.serde.internal.json.values").decodevalue(snapshotText)
+    local snapshot = values.decodevalue(snapshotText)
     need(snapshot.version == 1 and snapshot.target == "aarch64-apple-darwin", "fixed snapshot version/target")
     local requested = {}
     for index, entry in ipairs(paths) do
@@ -460,10 +463,7 @@ local function assemble(returns: boolean): any
     for _, path in ipairs({"src/nupp/runtime/vm/intrinsics.nupp", "src/nupp/runtime/vm/values.nupp"}) do
         need(snapshot.sources[path] == read(root .. "/" .. path), "runtime source snapshot differs")
     end
-    local unit = require("nupp.compiler.vm.nativeunit").session(root, requested, snapshot.target, {
-        "src",
-        "build/" .. directory .. "/source"
-    })
+    local unit = nativeunit.session(root, requested, snapshot.target, {"src", "build/" .. directory .. "/source"})
     local state: any = {
         root = root,
         snapshotPath = snapshotPath,
@@ -493,9 +493,8 @@ local function assemble(returns: boolean): any
     state.frames = frames
     state.stateType = need(frames.checkedExports.types.State, "checked State type")
     state.frameType = need(frames.checkedExports.types.Frame, "checked Frame type")
-    local layout = require("nupp.compiler.targetlayout")
-    state.stateLayout = copy(need(layout.of(state.stateType, snapshot.target), "State target layout"))
-    state.frameLayout = copy(need(layout.of(state.frameType, snapshot.target), "Frame target layout"))
+    state.stateLayout = copy(need(targetlayout.of(state.stateType, snapshot.target), "State target layout"))
+    state.frameLayout = copy(need(targetlayout.of(state.frameType, snapshot.target), "Frame target layout"))
     state.context = scopes["nupp.runtime.core.context"]
     local probe = scopes[moduleName]
     state.probe = need(probe.exports[entryName], "fixed handler declaration")
@@ -561,20 +560,19 @@ end
 -- x64 scalar entries reuse original graph issuance and callee identity.
 local function buildX64(entry: any, callee: any): any
     need(current == nil, "nested construction")
-    local unit = require("nupp.compiler.vm.nativeunit")
-    local context = unit.ownerContext(entry)
+    local context = nativeunit.ownerContext(entry)
     need(
         context.target == "x86_64-pc-windows-msvc" or callee and context.target == "x86_64-unknown-linux-gnu",
         "x64 entry requires a supported checked target"
     )
-    local entryOptions = unit.ownerOptions(entry, "leaf")
+    local entryOptions = nativeunit.ownerOptions(entry, "leaf")
     local calleeOptions: any = nil
     if callee then
         need(
-            entry ~= callee and entry.scope == callee.scope and unit.ownerContext(callee) == context,
+            entry ~= callee and entry.scope == callee.scope and nativeunit.ownerContext(callee) == context,
             "x64 call requires two owners from one checked target unit"
         )
-        calleeOptions = unit.ownerOptions(callee, "leaf")
+        calleeOptions = nativeunit.ownerOptions(callee, "leaf")
         need(entryOptions.nativeUnit == calleeOptions.nativeUnit, "x64 call unit differs")
     end
     local unitsName, profileName = "units", "nativegraph"
@@ -634,10 +632,9 @@ end
 -- entry checks, so none of these graphs is an executable root on its own.
 local function buildX64Startup(systemV: boolean): any
     need(current == nil, "nested construction")
-    local build = systemV and service.buildLinuxX64Startup() or service.buildWin64Startup()
-    local unit = require("nupp.compiler.vm.nativeunit")
+    local build = systemV and nativeservice.buildLinuxX64Startup() or nativeservice.buildWin64Startup()
     local prepare = build.entries[1]
-    local context = unit.ownerContext(prepare)
+    local context = nativeunit.ownerContext(prepare)
     build.checkedProgram(prepare, context)
     local state = {
         x64Startup = context.target,
@@ -647,10 +644,10 @@ local function buildX64Startup(systemV: boolean): any
         finalOwners = {},
         context = context
     }
-    local all = service.owners(build.catalog)
+    local all = nativeservice.owners(build.catalog)
     for _, owner in ipairs(all) do
         need(not owners[owner], "x64 startup service owner already issued")
-        need(unit.ownerContext(owner) == context, "x64 startup service context differs")
+        need(nativeunit.ownerContext(owner) == context, "x64 startup service context differs")
         owners[owner], owner.nativeABI = state, "leaf"
     end
     local unitsName, profileName, cleanupName = "units", "nativegraph", "nativecleanup"
@@ -663,10 +660,10 @@ local function buildX64Startup(systemV: boolean): any
     local ok, problem = pcall(function(): nil
         for _, owner in ipairs(all) do
             name = owner.scope.name .. "." .. owner.name
-            local options = service.options(build.catalog, owner)
-            local signature = service.signature(owner, options)
+            local options = nativeservice.options(build.catalog, owner)
+            local signature = nativeservice.signature(owner, options)
             current = {state = state, owner = owner}
-            local graph = units.graph(owner, options, service.needsCleanup(signature) and scoped or base)
+            local graph = units.graph(owner, options, nativeservice.needsCleanup(signature) and scoped or base)
             state.resolved[owner] = graph
             resolved[name] = {owner = owner, graph = graph}
             current = nil
@@ -717,7 +714,7 @@ end
 -- final-frame ownership verification; no frame or collection claim is added.
 export function buildHeapServices(): any
     need(current == nil, "nested construction")
-    local catalogbuild = service.build()
+    local catalogbuild = nativeservice.build()
     local state = {
         serviceCatalog = catalogbuild.catalog,
         roles = {},
@@ -726,7 +723,7 @@ export function buildHeapServices(): any
         context = nil,
         executable = {}
     }
-    local all = service.owners(catalogbuild.catalog)
+    local all = nativeservice.owners(catalogbuild.catalog)
     for _, owner in ipairs(all) do
         owners[owner], owner.nativeABI = state, "leaf"
     end
@@ -740,9 +737,9 @@ export function buildHeapServices(): any
     local ok, problem = pcall(function(): nil
         for _, owner in ipairs(all) do
             building = owner.scope.name .. "." .. owner.name .. " (" .. owner.scope.path .. ")"
-            local options = service.options(catalogbuild.catalog, owner)
-            local signature = service.signature(owner, options)
-            local profile = service.needsCleanup(signature) and scopedProfile or base
+            local options = nativeservice.options(catalogbuild.catalog, owner)
+            local signature = nativeservice.signature(owner, options)
+            local profile = nativeservice.needsCleanup(signature) and scopedProfile or base
             current = {state = state, owner = owner}
             local g = units.graph(owner, options, profile)
             state.resolved[owner] = g
@@ -756,7 +753,7 @@ export function buildHeapServices(): any
 
     local roots
     for _, g in pairs(state.resolved) do
-        local roles = service.entryRoles(g)
+        local roles = nativeservice.entryRoles(g)
         if roles then
             need(roots == nil, "multiple source-owned heap entries")
             roots = roles
@@ -785,7 +782,7 @@ export function buildHeapServices(): any
         resolved = resolved,
         entries = entries,
         context = nil,
-        inventory = service.inventory(catalogbuild.catalog)
+        inventory = nativeservice.inventory(catalogbuild.catalog)
     }
     local entryMap = {}
     for index, owner in ipairs(entries) do

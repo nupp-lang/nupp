@@ -1,7 +1,8 @@
 @!internal
-
-local core = require("nupp.serde.internal.value")
-local plans = require("nupp.serde.internal.json.plan")
+import nupp.serde.internal.errors
+import nupp.serde.internal.value
+import nupp.serde.internal.json.plan
+import nupp.serde.internal.json.values
 
 -- The native provider owns this erased syntax recipe. Only lowering of checked
 -- operations may produce one; a value description is not an access recipe.
@@ -10,20 +11,18 @@ export record Recipe<T>
     @readonly resultType: (function(value: T): T)?
 end
 
-export interface Resolver<M is core.Member>
+export interface Resolver<M is value.Member>
     --- Lowers an adapter. `present` says the caller has already read a null,
     --- so a nullable plan's value is known to be there.
     resolve: function<T>(
         self,
-        adapter: core.Adapter<T, M>,
-        plan: plans.Plan<M>,
+        adapter: value.Adapter<T, M>,
+        plan: plan.Plan<M>,
         path: string,
         present: boolean?
     ): Recipe<T>?
 end
 
-local json = require("nupp.serde.internal.json.values")
-local errors = require("nupp.serde.internal.errors")
 export record Budget
     values: integer = 0
     function step(self, path: string): nil
@@ -64,19 +63,19 @@ export interface Encoding<T>
     @readonly dynamic: boolean
 
     --- Writes the value through a checked writer, naming the path of a failure.
-    write: function(self, borrows value: T, exclusive sink: json.Writer, budget: Budget?): nil
+    write: function(self, borrows value: T, exclusive sink: values.Writer, budget: Budget?): nil
 
     --- Appends the value's bytes. A failure raises without a path; a caller that
     --- needs one runs `write` on the same value to find it.
     emit: function(self, borrows value: T, out: Out, budget: Budget?): nil
 end
-export interface EncodeResolver<M is core.Member>
+export interface EncodeResolver<M is value.Member>
     --- Lowers an adapter. `present` says the caller writes the null itself,
     --- so a nullable plan's value is known to be there.
     resolve: function<T>(
         self,
-        adapter: core.Adapter<T, M>,
-        plan: plans.Plan<M>,
+        adapter: value.Adapter<T, M>,
+        plan: plan.Plan<M>,
         path: string,
         present: boolean?
     ): Encoding<T>?

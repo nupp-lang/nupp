@@ -15,11 +15,10 @@ tagged word.
 The runtime frees an object without knowing its type: it finds what the object holds in a
 table that `tableOf` describes.
 ]]
-
-const ir = require("nupp.compiler.backend.ir")
-const state = require("nupp.core.lowering.own.typed.state")
-const {type Lowering} = require("nupp.core.lowering.own.typed.state")
-const {type Holding, type Type} = require("nupp.core.ir.graph")
+import nupp.compiler.backend.ir
+import nupp.core.lowering.own.typed.state
+import nupp.core.lowering.own.typed.state.{Lowering}
+import nupp.core.ir.graph.{Holding, Type}
 
 --- Types by number, a module's or a unit's.
 export type Types = {rows: {Type}}

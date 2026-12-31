@@ -215,6 +215,7 @@ evaluated, which is the cost of a name chosen at run time.
 Logging loads on the first warning or explicit use of this module. A module
 that uses the severity calls also binds its own logging view.
 ]]
+import debug.internal.clock
 
 --- The threshold, from silent to most verbose. Each level admits itself and
 --- everything above it, so "warn" emits warnings and errors.
@@ -267,8 +268,6 @@ end
 
 local NAMES = {"error", "warn", "info", "debug",}
 local INDEX = {off = 0, error = 1, warn = 2, info = 3, debug = 4,}
-
-const clock = require("debug.internal.clock")
 
 -- Exported functions are bound across the whole file, so state that shares a name
 -- with one (`formatter`, the warning switch) is named apart from it here, and the

@@ -2,11 +2,12 @@
 -- a small chunk, a name at the very end of its input, and whole source files
 -- of the checkout, the prelude declarations and the lexer itself. Each check
 -- adds a bit.
-const lexer = require("nupp.compiler.syntax.lexer")
-const triviaarena = require("nupp.compiler.syntax.triviaarena")
+import nupp.compiler.syntax.lexer
+import nupp.compiler.syntax.triviaarena
+import nupp.compiler.syntax.triviaarena.table
 
 -- The core has no FFI: the lexer keeps its trivia in tables.
-triviaarena.installDefault(require("nupp.compiler.syntax.triviaarena.table"))
+triviaarena.installDefault(table)
 
 local score = 0
 

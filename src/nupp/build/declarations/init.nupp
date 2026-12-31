@@ -18,15 +18,13 @@ core-interpreter.md, "The generator"). It reads the family files under
 `generate` is pure over the sources it is given, so the same declarations give
 byte-identical output.
 ]]
-
-local families = require("nupp.build.declarations.families")
-local bindingtimes = require("nupp.build.declarations.bindingtimes")
-local builders = require("nupp.build.declarations.builders")
-local numbering = require("nupp.build.declarations.numbering")
-local fs = require("nupp.compiler.fs")
-
-local {type Family} = require("nupp.build.declarations.families")
-local {type Numbering} = require("nupp.build.declarations.numbering")
+import nupp.build.declarations.families
+import nupp.build.declarations.bindingtimes
+import nupp.build.declarations.builders
+import nupp.build.declarations.numbering
+import nupp.compiler.fs
+import nupp.build.declarations.families.{Family}
+import nupp.build.declarations.numbering.{Numbering}
 
 --- Where the family files and their list are, from the repository root.
 export const FAMILY_DIRECTORY = "src/nupp/runtime/typed/handlers"

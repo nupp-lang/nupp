@@ -5,8 +5,8 @@ checking clean. Mirrors the assertions in tecs's own specs for these files.
 
 -- A table literal never infers into a tuple type, so every FieldDef asserts the
 -- type it already has. See PORT.md.
-const schema = require("schema")
-const chunked = require("stablechunkedarray")
+import schema
+import stablechunkedarray
 
 local function expect(ok: boolean, what: string): nil
     if not ok then
@@ -63,7 +63,7 @@ expect(
 )
 
 -- StableChunkedArray
-const arr = chunked.new("double", 4)
+const arr = stablechunkedarray.new("double", 4)
 const a = arr:alloc()
 const b = arr:alloc()
 expect(a == 1 and b == 2, "ids are handed out from one")
@@ -88,7 +88,7 @@ end
 
 expect(
     raises(function(): nil
-        chunked.new("double", 0)
+        stablechunkedarray.new("double", 0)
     end),
     "a non-positive chunk size is refused"
 )

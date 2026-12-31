@@ -10,12 +10,11 @@ The types of a function's values settle from what makes them: a parameter is wha
 declaration says, a field read is what the record's declaration says of the field, and a
 call gives what the function called returns.
 ]]
-
-const {type Field as Declared, type Records} = require("nupp.compiler.vm.checkednames")
-const {type Field, type Types} = require("nupp.core.ir.graph")
-const graphs = require("nupp.core.ir.graph")
-const corelibrary = require("nupp.compiler.vm.corelibrary")
-const {type Names} = require("nupp.compiler.ir.variables")
+import nupp.compiler.vm.corelibrary
+import nupp.core.ir.graph
+import nupp.compiler.vm.checkednames.{Field, Records}
+import nupp.core.ir.graph.{Types}
+import nupp.compiler.ir.variables.{Names}
 
 --- A function to lower: its id in the program, its graph, the exact types of its values
 --- (nupp.compiler.vm.exacttypes) and whether its last parameter is a `...`.
@@ -35,7 +34,7 @@ export type Source = {
 --- An object's type, by number, and its fields by name.
 export type Shape = {
     type: integer,
-    fields: {[string]: Field},
+    fields: {[string]: graph.Field},
     declared: {[string]: string}
 }
 
@@ -111,7 +110,7 @@ const IMMEDIATES: {[string]: integer} = {K = 1, LibCall = 1, Closure = 1, Requir
 
 -- Whether the record made in operation `from` of `block` has just fields of `fields`
 -- put in it before it gets its class, in that block too, and has all that can't be nil.
-local function simple(g: any, block: any, from: integer, fields: {Declared}): boolean
+local function simple(g: any, block: any, from: integer, fields: {Field}): boolean
     local object = block.dst[from]
     local filled: {[string]: boolean} = {}
     for at = from + 1, #block.op do
@@ -169,7 +168,7 @@ export function of(
                     if op == "NewTable" then
                         made[key as string] = true
                         local fields = declared[key as string]
-                        if fields == nil or not simple(source.graph, block, at, fields as {Declared}) then
+                        if fields == nil or not simple(source.graph, block, at, fields as {Field}) then
                             tables[key as string] = true
                         end
                     elseif op ~= "Move" and not (set and types[block.args[at][2]] == types[dst]) then
@@ -192,7 +191,7 @@ export function of(
     for key in pairs(made) do
         if not tables[key] then
             out[key] = {
-                type = graphs.intern(all, {
+                type = graph.intern(all, {
                     kind = "record",
                     name = key,
                     of = {},
@@ -206,16 +205,16 @@ export function of(
         end
     end
     for key, shape in pairs(out) do
-        local rows: {Field} = {{id = graphs.CLASS, name = "", type = numberOf(out, "table"), holds = "own"}}
-        for index, field in ipairs(declared[key] as {Declared}) do
+        local rows: {graph.Field} = {{id = graph.CLASS, name = "", type = numberOf(out, "table"), holds = "own"}}
+        for index, field in ipairs(declared[key] as {Field}) do
             local weak = field.weak and linked(out, field.type) or nil
             local text = weak or given(out, field.type)
             local number = numberOf(out, text)
-            local row: Field = {
-                id = index + graphs.CLASS,
+            local row: graph.Field = {
+                id = index + graph.CLASS,
                 name = field.name,
                 type = number,
-                holds = weak ~= nil and "weak" or graphs.plain(all, number) and "plain" or "own"
+                holds = weak ~= nil and "weak" or graph.plain(all, number) and "plain" or "own"
             }
             rows[#rows + 1], shape.fields[field.name], shape.declared[field.name] = row, row, text
         end
@@ -234,7 +233,7 @@ export function fieldAt(
     types: {[integer]: string},
     block: any,
     at: integer
-): (Shape?, Field?)
+): (Shape?, graph.Field?)
     local base = block.args[at][1]
     local shape = shapeOf(shapes, types[base])
     if shape == nil and types[base] == ANY then
@@ -312,7 +311,7 @@ local function pass(shapes: {[string]: Shape}, its: Typing, calls: function(any)
                     meet(dst, kinds[base])
                 elseif op == "GetIdx" and kinds[base] ~= nil then
                     local shape, field = fieldAt(shapes, its.source, kinds, block, at)
-                    meet(dst, shape ~= nil and (shape as Shape).declared[(field as Field).name] or exact[dst])
+                    meet(dst, shape ~= nil and (shape as Shape).declared[(field as graph.Field).name] or exact[dst])
                 elseif op == "LibCall" and MAKERS[corelibrary.split(args[1])] then
                     meet(dst, "table")
                 elseif op ~= "GetIdx" then

@@ -1,7 +1,7 @@
 @!internal
+import nupp.gpu.api
+import nupp.runtime.storage
 
-local api = require("nupp.gpu.api")
-local storage = require("nupp.runtime.storage")
 export type Kernel = api.Kernel
 export type Binding = api.Binding
 export type ArtifactSet = api.ArtifactSet

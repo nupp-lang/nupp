@@ -4,8 +4,8 @@
 -- barrier, or it lives in an arena and is registered as a root while live,
 -- where stores are plain and the collector walks the root stack. Each function
 -- answers nanoseconds for `rounds` operations.
-const native = require("nupp.runtime.vm.intrinsics")
-const os = require("nupp.runtime.vm.os")
+import nupp.runtime.vm.os
+import nupp.runtime.vm.intrinsics
 
 -- A task record with two managed slots, as the scheduler's would be.
 local struct Task
@@ -21,7 +21,7 @@ const GRAY: int64 = 65536
 const ROOTS: int64 = 131072
 
 local function taskAt(base: voidptr, index: int64): Task*
-    return native.offset(base, index * 32) as Task*
+    return intrinsics.offset(base, index * 32) as Task*
 end
 
 -- Heap-resident: a store of a managed field runs the insertion barrier, which
@@ -34,10 +34,10 @@ local function heapStores(base: voidptr, rounds: int64, marking: boolean): uint6
     while i < rounds do
         local task = taskAt(base, i % 1024)
         @unsafe do
-            task.closure = native.word(i)
+            task.closure = intrinsics.word(i)
             if marking and task.header & 1 == 1 then
                 task.header = task.header | 2
-                native.storeIndex(base, GRAY + gray * 8, i % 1024)
+                intrinsics.storeIndex(base, GRAY + gray * 8, i % 1024)
                 gray = (gray + 1) % 4096
             end
         end
@@ -54,9 +54,9 @@ local function rootedStores(base: voidptr, rounds: int64): uint64
     local i: int64 = 0
     while i < rounds do
         local task = taskAt(base, i % 1024)
-        native.storeIndex(base, ROOTS, native.index(native.address(task as voidptr)))
-        @unsafe task.closure = native.word(i)
-        native.storeIndex(base, ROOTS, 0)
+        intrinsics.storeIndex(base, ROOTS, intrinsics.index(intrinsics.address(task as voidptr)))
+        @unsafe task.closure = intrinsics.word(i)
+        intrinsics.storeIndex(base, ROOTS, 0)
         i = i + 1
     end
 
@@ -82,7 +82,7 @@ local function traceHeap(base: voidptr, rounds: int64): uint64
         end
         round = round + 1
     end
-    native.store64(base, GRAY, marked)
+    intrinsics.store64(base, GRAY, marked)
 
     return os.monotonicNanos() - started
 end
@@ -92,7 +92,7 @@ end
 local function walkRoots(base: voidptr, rounds: int64): uint64
     local i: int64 = 0
     while i < 1024 do
-        native.storeIndex(base, ROOTS + i * 8, native.index(native.address(taskAt(base, i) as voidptr)))
+        intrinsics.storeIndex(base, ROOTS + i * 8, intrinsics.index(intrinsics.address(taskAt(base, i) as voidptr)))
         i = i + 1
     end
     local started = os.monotonicNanos()
@@ -101,13 +101,13 @@ local function walkRoots(base: voidptr, rounds: int64): uint64
     while round < rounds do
         i = 0
         while i < 1024 do
-            local task = native.pointer(native.word(native.loadIndex(base, ROOTS + i * 8))) as Task*
+            local task = intrinsics.pointer(intrinsics.word(intrinsics.loadIndex(base, ROOTS + i * 8))) as Task*
             @unsafe marked = marked + task.closure + task.result
             i = i + 1
         end
         round = round + 1
     end
-    native.store64(base, GRAY, marked)
+    intrinsics.store64(base, GRAY, marked)
 
     return os.monotonicNanos() - started
 end

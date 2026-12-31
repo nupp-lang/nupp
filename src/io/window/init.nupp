@@ -39,16 +39,16 @@ never produces a frame turns a configuration failure into a hang.
 
 import nupp.window.types.{OpenOptions, Window}
 
-export nupp.window.types.{OpenOptions, Window, close}
+import nupp.window.types
+import nupp.window.registry
+import nupp.runtime.workerlanes
 
-local types = require("nupp.window.types")
-local registry = require("nupp.window.registry")
-local lanes = require("nupp.runtime.workerlanes")
+export nupp.window.types.{OpenOptions, Window, close}
 
 --- Opens the window, raising when the platform cannot supply one.
 --- @raises string when called from a worker, or when no provider can present
 export function open(options: OpenOptions?): affine(Window, types.close)
-    if lanes.inworker() then
+    if workerlanes.inworker() then
         error("io.window.open must run on the process main thread, not on a worker", 2)
     end
     local provider = registry.select()

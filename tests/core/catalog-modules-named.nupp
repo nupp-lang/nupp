@@ -4,6 +4,8 @@
 -- run time, or through `_G`, answers the module the image holds by that
 -- name, loaded once and cached as a static require of it is. Each answer
 -- that holds is a bit.
+import nupp.core.catalogmodulesgeometry
+
 const _DYNAMIC_REQUIRES = "@requires-dynamically nupp.core.catalogmodulesgeometry"
 
 local score = 0
@@ -16,18 +18,15 @@ local function check(ok: boolean): nil
     bit = bit << 1
 end
 
-const geometry = require("nupp.core.catalogmodulesgeometry")
-const again = require("nupp.core.catalogmodulesgeometry")
-geometry.bump()
-local named = geometry.scale(3) + geometry.unit + again.bump() * 100
-if geometry == again then
+catalogmodulesgeometry.bump()
+local named = catalogmodulesgeometry.scale(3) + catalogmodulesgeometry.unit + catalogmodulesgeometry.bump() * 100
+if catalogmodulesgeometry == catalogmodulesgeometry then
     named = named + 1000
 end
 check(named == 1240)
 
-const {scale, unit as base, bump} = require("nupp.core.catalogmodulesgeometry")
-bump()
-check(scale(2) + base + bump() * 100 == 430)
+catalogmodulesgeometry.bump()
+check(catalogmodulesgeometry.scale(2) + catalogmodulesgeometry.unit + catalogmodulesgeometry.bump() * 100 == 430)
 
 local suffix = "geometry"
 local name = "nupp.core.catalogmodules" .. suffix

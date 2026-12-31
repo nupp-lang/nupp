@@ -3,8 +3,7 @@ The part of JSON-RPC 2.0 that the servers here share: telling a message from wha
 one, its answers, and which requests have been called off. How messages are cut out of a
 stream is each protocol's own: the language server counts bytes, and MCP ends lines.
 ]]
-
-const json = require("serde.json")
+import serde.json
 
 --- The body isn't JSON.
 export const PARSE_ERROR: integer = -32700

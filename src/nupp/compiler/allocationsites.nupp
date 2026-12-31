@@ -13,9 +13,8 @@ Every expression that allocates, for placement to give a storage class
 One expression can allocate twice: a string built for an `any` has a site of each
 kind. What a callee allocates is the callee's own site.
 ]]
-
-const cst = require("nupp.compiler.syntax.cst")
-const T = require("nupp.compiler.types")
+import nupp.compiler.syntax.cst
+import nupp.compiler.types
 
 --- One allocation. `body` is the function that runs it, or the module at the top
 --- level. `definition` is the binding a `local` gives the value, when it is the only
@@ -65,9 +64,9 @@ const COLLECTIONS: {[string]: string} = {Array = "array", Map = "map", Set = "se
 
 -- A type without the ownership and constness written around it.
 local function plain(t: any): any
-    local raw = t and T.unwrapOwnership(t)
+    local raw = t and types.unwrapOwnership(t)
     while raw and raw.tag == "const" do
-        raw = T.unwrapOwnership(raw.inner)
+        raw = types.unwrapOwnership(raw.inner)
     end
 
     return raw

@@ -1,6 +1,5 @@
 @!internal
-
-const {type Arena} = require("nupp.compiler.syntax.triviaarena")
+import nupp.compiler.syntax.triviaarena.{Arena}
 
 const STRIDE = 5
 

@@ -7,18 +7,17 @@ nupp.core.lowering.own.typed.leaving planned what they share as they were met. `
 a block for each step that more than one way comes to. A block here takes the status that the function
 ends with, and passes it on.
 ]]
-
-const calls = require("nupp.core.lowering.own.typed.calls")
-const cleanup = require("nupp.core.lowering.own.typed.cleanup")
-const dynamic = require("nupp.core.lowering.own.typed.dynamic")
-const ir = require("nupp.compiler.backend.ir")
-const leaving = require("nupp.core.lowering.own.typed.leaving")
-const objects = require("nupp.core.lowering.own.typed.objects")
-const reading = require("nupp.core.lowering.own.typed.reading")
-const shapes = require("nupp.core.lowering.own.typed.shapes")
-const state = require("nupp.core.lowering.own.typed.state")
-const values = require("nupp.runtime.vm.values")
-const {type Lowering} = require("nupp.core.lowering.own.typed.state")
+import nupp.core.lowering.own.typed.calls
+import nupp.core.lowering.own.typed.cleanup
+import nupp.core.lowering.own.typed.dynamic
+import nupp.compiler.backend.ir
+import nupp.core.lowering.own.typed.leaving
+import nupp.core.lowering.own.typed.objects
+import nupp.core.lowering.own.typed.reading
+import nupp.core.lowering.own.typed.shapes
+import nupp.core.lowering.own.typed.state
+import nupp.runtime.vm.values
+import nupp.core.lowering.own.typed.state.{Lowering}
 
 -- The words `step`'s value is released by, as those of dynamic values.
 local function addWords(l: Lowering, value: integer, words: {integer}): nil

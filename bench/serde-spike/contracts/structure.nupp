@@ -1,10 +1,7 @@
-const assert2 = require("assert")
-
-local core = require("serde")
-local structure = require("serde.adapters")
-local codec = require("serde.json")
-local plans = require("serde.json")
-local json = require("serde.json")
+import serde.json
+import assert
+import serde
+import serde.adapters
 
 local record Counts
     opened: integer = 0
@@ -18,7 +15,7 @@ local record Value
     text: string
     callback: Handler
     constructor(self, text: string)
-        assert2(text ~= "invalid", "constructor validation")
+        assert(text ~= "invalid", "constructor validation")
         self.text = text
         self.callback = function(): string
             return "default"
@@ -31,7 +28,7 @@ local record Builder is own.Closeable
         counts.closed += 1
     end
 end
-local record Construction is structure.Construction<Value, Builder>
+local record Construction is adapters.Construction<Value, Builder>
     function begin(self): Builder
         counts.opened += 1
         return Builder()
@@ -39,81 +36,81 @@ local record Construction is structure.Construction<Value, Builder>
 
     function finish(self, takes state: Builder): Value
         local owned: Builder = state
-        local value = Value(text = assert2(owned.text, "required text"))
+        local value = Value(text = assert(owned.text, "required text"))
         counts.finished += 1
         owned:close()
 
         return value
     end
 end
-local record Member is core.Member
+local record Member is serde.Member
     @readonly name: string
     @readonly index: integer?
 end
-local record Description is core.Description<Member>
+local record Description is serde.Description<Member>
     @readonly member: Member
-    @readonly kind: core.Kind
+    @readonly kind: serde.Kind
     @readonly nullable: boolean = false
     @readonly width: integer?
     @readonly signed: boolean?
     @readonly canread: boolean = true
-    @readonly children: {core.Child<Member>} = {}
+    @readonly children: {serde.Child<Member>} = {}
 end
-local record Text is core.Adapter<string, Member>
+local record Text is serde.Adapter<string, Member>
     @readonly member: Member
-    function describe(self, direction: core.Direction): core.Description<Member>
+    function describe(self, direction: serde.Direction): serde.Description<Member>
         return Description(member = self.member, kind = "string")
     end
 
-    function write(self, borrows value: string, exclusive writer: core.Writer<Member>): nil
+    function write(self, borrows value: string, exclusive writer: serde.Writer<Member>): nil
         writer:writestring(self.member, tostring(value))
     end
 
-    function read(self, exclusive reader: core.Reader<Member>): string
+    function read(self, exclusive reader: serde.Reader<Member>): string
         return reader:readstring(self.member)
     end
 end
-local record Callback is core.Adapter<Handler, Member>
+local record Callback is serde.Adapter<Handler, Member>
     @readonly member: Member
-    function describe(self, direction: core.Direction): core.Description<Member>
+    function describe(self, direction: serde.Direction): serde.Description<Member>
         error("excluded adapter must not be described")
     end
 
-    function write(self, borrows value: Handler, exclusive writer: core.Writer<Member>): nil
+    function write(self, borrows value: Handler, exclusive writer: serde.Writer<Member>): nil
         error("excluded adapter must not write")
     end
 
-    function read(self, exclusive reader: core.Reader<Member>): Handler
+    function read(self, exclusive reader: serde.Reader<Member>): Handler
         error("excluded adapter must not read")
     end
 end
-local record Policy<M is core.Member> is plans.Policy<M>
+local record Policy<M is serde.Member> is json.Policy<M>
     function name(self, member: M): string
         return member.name
     end
 
-    function select(self, member: M, direction: core.Direction): plans.Selection
+    function select(self, member: M, direction: serde.Direction): json.Selection
         return member.name == "callback" and "redact" or "traverse"
     end
 
-    function timestamp(self, member: M, borrows value: core.Timestamp): json.EncodedValue
+    function timestamp(self, member: M, borrows value: serde.Timestamp): json.EncodedValue
         error("no timestamp mapping")
     end
 
-    function parsetimestamp(self, member: M, text: string, kind: "string" | "number"): core.Timestamp
+    function parsetimestamp(self, member: M, text: string, kind: "string" | "number"): serde.Timestamp
         error("no timestamp mapping")
     end
 end
-local record Factory is plans.PolicyFactory
-    function policy<M is core.Member>(self, member: M): plans.Policy<M>
+local record Factory is json.PolicyFactory
+    function policy<M is serde.Member>(self, member: M): json.Policy<M>
         return Policy<M>()
     end
 end
 local root = Member(name = "Value")
 local textMember = Member(name = "text", index = 1)
 local callbackMember = Member(name = "callback", index = 2)
-local fields: {structure.Field<Value, Builder, Member>} = {
-    structure.field<Value, Builder, string, Member>(
+local fields: {adapters.Field<Value, Builder, Member>} = {
+    adapters.field<Value, Builder, string, Member>(
         textMember,
         function(borrows value: Value): string borrows (value)
             counts.gets += 1
@@ -126,7 +123,7 @@ local fields: {structure.Field<Value, Builder, Member>} = {
         true,
         false
     ),
-    structure.field<Value, Builder, Handler, Member>(
+    adapters.field<Value, Builder, Handler, Member>(
         callbackMember,
         function(borrows value: Value): Handler borrows (value)
             error("redacted getter must not execute")
@@ -139,36 +136,36 @@ local fields: {structure.Field<Value, Builder, Member>} = {
         true
     )
 }
-local selected = structure.structure(root, fields, Construction())
-local binding: core.Binding<Value> = core.Bound<Value, Member>(adapter = selected)
-local engine = codec.codec(Factory())
-assert2(engine:encode(binding, Value(text = "ok")) == "{\"text\":\"ok\",\"callback\":\"[redacted]\"}")
-assert2(counts.gets == 1)
+local selected = adapters.structure(root, fields, Construction())
+local binding: serde.Binding<Value> = serde.Bound<Value, Member>(adapter = selected)
+local engine = json.codec(Factory())
+assert(engine:encode(binding, Value(text = "ok")) == "{\"text\":\"ok\",\"callback\":\"[redacted]\"}")
+assert(counts.gets == 1)
 local decoded = engine:decode(binding, "{\"text\":\"ok\",\"callback\":null}")
-assert2(decoded.text == "ok" and decoded.callback() == "default")
-assert2(counts.opened == 1 and counts.closed == 1 and counts.finished == 1)
+assert(decoded.text == "ok" and decoded.callback() == "default")
+assert(counts.opened == 1 and counts.closed == 1 and counts.finished == 1)
 for _, input in ipairs({
     "{}",
     "{\"text\":\"invalid\"}",
     "{\"text\":\"ok\",\"callback\":[}",
     "{\"text\":\"ok\"} trailing"
 }) do
-    assert2(not pcall(engine.decode, engine, binding, input))
-    assert2(counts.closed == counts.opened, input .. ": " .. tostring(counts.closed) .. "/" .. tostring(counts.opened))
-    assert2(counts.finished == 1)
+    assert(not pcall(engine.decode, engine, binding, input))
+    assert(counts.closed == counts.opened, input .. ": " .. tostring(counts.closed) .. "/" .. tostring(counts.opened))
+    assert(counts.finished == 1)
 end
-local record Inspect is structure.StructureConsumer<Value, Member, integer>
+local record Inspect is adapters.StructureConsumer<Value, Member, integer>
     function apply<S is own.Closeable>(
         self,
         member: Member,
-        described: const{structure.Field<Value, S, Member>},
-        construction: structure.Construction<Value, S>,
-        unknown: core.UnknownConsumer<S>,
-        additional: core.Members<Member, Value>?
+        described: const{adapters.Field<Value, S, Member>},
+        construction: adapters.Construction<Value, S>,
+        unknown: serde.UnknownConsumer<S>,
+        additional: serde.Members<Member, Value>?
     ): integer
-        assert2(member == root and described[1].member == textMember and described[2].hasdefault)
+        assert(member == root and described[1].member == textMember and described[2].hasdefault)
         return #described
     end
 end
-assert2(structure.inspect(selected, Inspect()) == 2)
+assert(adapters.inspect(selected, Inspect()) == 2)
 print("typed structure operations preserve selection, checked construction, and abort cleanup")

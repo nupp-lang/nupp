@@ -1,9 +1,9 @@
 -- serde.yaml's encoding: block style, scalar styles that read back as the
 -- same value under YAML 1.2 and 1.1, sorted keys, refusals with paths, and a
 -- seeded round trip through decodevalue.
-local serde = require("serde")
-local json = require("serde.json")
-local yaml = require("serde.yaml")
+import serde
+import serde.json
+import serde.yaml
 
 local score = 0
 

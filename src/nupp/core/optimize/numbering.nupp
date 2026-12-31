@@ -10,12 +10,11 @@ Then each value reads as the first equal one that dominates it, and a pure
 operation moves down to where all its readers are dominated, out of the loops
 it does not need to be in, so a path that never reads it does not run it.
 ]]
-
-const flat = require("nupp.compiler.vm.graphflat")
-const flows = require("nupp.core.optimize.flow")
-const scope = require("nupp.core.optimize.scope")
-const {type Flow} = require("nupp.core.optimize.flow")
-const {type Graph} = require("nupp.compiler.vm.graphflat")
+import nupp.core.optimize.scope
+import nupp.compiler.vm.graphflat
+import nupp.core.optimize
+import nupp.core.optimize.flow.{Flow}
+import nupp.compiler.vm.graphflat.{Graph}
 
 -- The integer operations whose operands may change places. A float's may not:
 -- which operand's NaN is given depends on the place.
@@ -26,9 +25,9 @@ const COMMUTATIVE: {[string]: boolean} = {IAdd = true, NativeIMul = true, IAnd =
 --- call has the effect its declaration gives it, and is a `call` when that is
 --- to collect or anything more.
 export function effectOf(g: Graph, id: integer): string
-    local effect = flat.operationNamed(g.operations[id]).effect
+    local effect = graphflat.operationNamed(g.operations[id]).effect
     if g.operations[id] == "RuntimeCall" then
-        effect = flat.argument(g, id, 1).effect as string
+        effect = graphflat.argument(g, id, 1).effect as string
         if effect ~= "pure" and effect ~= "read" then
             return "call"
         end
@@ -72,12 +71,12 @@ end
 -- Reads what no round changes of instruction `id`'s key into `numbers`.
 local function describe(g: Graph, numbers: Numbers, id: integer): nil
     local name = g.operations[id]
-    local operation = flat.operationNamed(name)
+    local operation = graphflat.operationNamed(name)
     local parts: {string} = {name, g.kinds[g.results[id]]}
     local operands: {integer} = {}
     for index = 1, g.argumentCounts[id] do
-        local operand = flat.argument(g, id, index)
-        if flat.isValueClass(flat.operandClass(operation, index)) then
+        local operand = graphflat.argument(g, id, index)
+        if graphflat.isValueClass(graphflat.operandClass(operation, index)) then
             operands[#operands + 1] = operand as integer
         else
             parts[#parts + 1] = textOf(operand)
@@ -118,7 +117,7 @@ end
 -- The number parameter `index` of block `at` takes from what its edges carry,
 -- nil while none of them has one.
 local function carriedNumber(g: Graph, flow: Flow, numbers: Numbers, at: integer, index: integer): integer?
-    local id = flat.parameterOf(g, at, index)
+    local id = graphflat.parameterOf(g, at, index)
     if flow.resumed[at] then
         return id
     end
@@ -126,7 +125,7 @@ local function carriedNumber(g: Graph, flow: Flow, numbers: Numbers, at: integer
     local differs = false
     local parts: {string} = {"parameter", tostring(at)}
     for _, edge in ipairs(flow.edges[at]) do
-        local number = numbers.values[flat.carriedOf(g, edge, index)]
+        local number = numbers.values[graphflat.carriedOf(g, edge, index)]
         parts[#parts + 1] = tostring(number)
         -- What a loop brings around unchanged is what it came in with.
         if number == id then
@@ -190,7 +189,7 @@ local function numbered(g: Graph, flow: Flow): Numbers
         numbers.first = {}
         for _, at in ipairs(flow.order) do
             for index = 1, g.parameterCounts[at] do
-                local id = flat.parameterOf(g, at, index)
+                local id = graphflat.parameterOf(g, at, index)
                 local number = carriedNumber(g, flow, numbers, at, index)
                 if own[id] then
                     number = id
@@ -258,7 +257,7 @@ local function leaders(g: Graph, flow: Flow, numbers: Numbers): {[integer]: inte
     local function keep(at: integer, id: integer): nil
         local number = numbers.values[id] as integer
         local held = kept[number]
-        if held ~= nil and (g.homes[held] == 0 or flows.dominates(flow, g.homes[held], at)) then
+        if held ~= nil and (g.homes[held] == 0 or optimize.flow.dominates(flow, g.homes[held], at)) then
             replaced[id] = held
         else
             kept[number] = id
@@ -271,7 +270,7 @@ local function leaders(g: Graph, flow: Flow, numbers: Numbers): {[integer]: inte
         local at = table.remove(work) as integer
         if at ~= 0 then
             for index = 1, g.parameterCounts[at] do
-                keep(at, flat.parameterOf(g, at, index))
+                keep(at, graphflat.parameterOf(g, at, index))
             end
             local id = g.heads[at]
             while id ~= 0 do
@@ -299,7 +298,7 @@ local function sink(g: Graph, flow: Flow): nil
     local reading: integer = 0
 
     local function read(id: integer): integer
-        readers[id] = readers[id] == nil and reading or flows.common(flow, readers[id] as integer, reading)
+        readers[id] = readers[id] == nil and reading or optimize.flow.common(flow, readers[id] as integer, reading)
 
         return id
     end
@@ -317,15 +316,15 @@ local function sink(g: Graph, flow: Flow): nil
             local lowest = movable and readers[result] or at
             local best = at
             while lowest ~= at do
-                if flows.noDeeper(flow, lowest, at)
-                    and (best == at or flows.depthOf(flow, lowest) < flows.depthOf(flow, best))
+                if optimize.flow.noDeeper(flow, lowest, at)
+                    and (best == at or optimize.flow.depthOf(flow, lowest) < optimize.flow.depthOf(flow, best))
                 then
                     best = lowest
                 end
                 lowest = flow.dominators[lowest]
             end
             if best ~= at then
-                flat.moveFirst(g, id, best)
+                graphflat.moveFirst(g, id, best)
             end
             reading = best
             scope.rewriteOperands(g, id, read)
@@ -337,7 +336,7 @@ end
 --- Merges equal values and moves pure operations to where they are read.
 --- Answers whether anything was merged.
 export function run(g: Graph): boolean
-    local flow = flows.of(g)
+    local flow = optimize.flow.of(g)
     scope.dropUnreached(g, flow)
     local replaced = leaders(g, flow, numbered(g, flow))
     scope.replace(g, flow, replaced)
@@ -346,12 +345,12 @@ export function run(g: Graph): boolean
         local cited = g.facts[id]
         local held = cited ~= 0 and replaced[g.results[cited]] or nil
         if held ~= nil then
-            flat.cite(g, id, g.definitions[held])
+            graphflat.cite(g, id, g.definitions[held])
         end
     end
     for id in pairs(replaced) do
         if g.definitions[id] ~= 0 then
-            flat.remove(g, g.definitions[id])
+            graphflat.remove(g, g.definitions[id])
         end
     end
     sink(g, flow)

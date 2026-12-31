@@ -1,8 +1,8 @@
-const {type Buffer} = require("bytes")
-const bytes = require("bytes")
+import bytes
+import bytes.{Buffer}
+import bytes.span.{Writable}
 
 local own = require("own")
-local {type Writable} = require("bytes.span")
 local closed = 0
 local events = 0
 

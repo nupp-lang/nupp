@@ -15,6 +15,7 @@ A code with no entry of its own still resolves, through its family: the rule and
 the reference are the family's, and what is missing is the pair of examples. The
 result states what is known instead of inventing a program to fit a code.
 ]]
+import nupp.compiler.lints
 
 --- What is known about one diagnostic code.
 export record Entry
@@ -3103,7 +3104,7 @@ export function lookup(code: string): Entry?
     end
     -- The lint registry already knows each lint's name, category and one-line summary,
     -- so a lint's entry is filled in from there rather than said twice.
-    local lint = require("nupp.compiler.lints").get(code)
+    local lint = lints.get(code)
     if entry then
         return Entry(
             code = code,
@@ -3160,7 +3161,6 @@ export function documented(): {string}
             seen[entry.code], codes[#codes + 1] = true, entry.code
         end
     end
-    local lints = require("nupp.compiler.lints")
     for _, lint in ipairs(lints.all) do
         if not seen[lint.code] then
             seen[lint.code], codes[#codes + 1] = true, lint.code

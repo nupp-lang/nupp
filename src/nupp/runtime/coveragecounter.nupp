@@ -11,8 +11,7 @@ lowering has to plan; the counting is here. The counts are kept where the
 test runner flushes them from, `_G.__nuppCoverage.hits[path][key]`, looked up
 at each hit so a harness that swaps the global counts into its own.
 ]]
-
-local metatable = require("nupp.internal.metatable")
+import nupp.internal.metatable
 
 local function count(path: string, key: string): nil
     local state: any = rawget(_G, "__nuppCoverage")

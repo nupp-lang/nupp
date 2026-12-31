@@ -1,7 +1,7 @@
 -- Width, view-count, and arithmetic-shape coverage for OPT-6. The five-way
 -- representative comparison remains in kernel.nupp/main.lua.
-local span = require("bytes.span")
-local indexed = require("bytes.span")
+import bytes.span
+
 local heap = table.Array
 local soa = table.Array
 
@@ -19,7 +19,7 @@ end
 @relax("frames")
 function matrix.fillFloat(exclusive output: span.WriteSpan<float>, first: integer, last: integer, steps: integer): nil
     const out = output
-    const rows = indexed.range(first, last, out)
+    const rows = span.range(first, last, out)
     for _ = 1, steps do
         for index = rows.first, rows.last do
             out[index] = 1.25
@@ -37,7 +37,7 @@ function matrix.copyU8(
 ): nil
     const out = output
     const source = input
-    const rows = indexed.range(first, last, out, source)
+    const rows = span.range(first, last, out, source)
     for _ = 1, steps do
         for index = rows.first, rows.last do
             out[index] = source[index]
@@ -55,7 +55,7 @@ function matrix.copyI32(
 ): nil
     const out = output
     const source = input
-    const rows = indexed.range(first, last, out, source)
+    const rows = span.range(first, last, out, source)
     for _ = 1, steps do
         for index = rows.first, rows.last do
             out[index] = source[index]
@@ -73,7 +73,7 @@ function matrix.copyFloat(
 ): nil
     const out = output
     const source = input
-    const rows = indexed.range(first, last, out, source)
+    const rows = span.range(first, last, out, source)
     for _ = 1, steps do
         for index = rows.first, rows.last do
             out[index] = source[index]
@@ -95,7 +95,7 @@ function matrix.fourFloat(
     const a = left
     const b = middle
     const c = right
-    const rows = indexed.range(first, last, out, a, b, c)
+    const rows = span.range(first, last, out, a, b, c)
     for _ = 1, steps do
         for index = rows.first, rows.last do
             out[index] = a[index] + b[index] * c[index]
@@ -117,7 +117,7 @@ function matrix.heavyFloat(
     const a = left
     const b = middle
     const c = right
-    const rows = indexed.range(first, last, out, a, b, c)
+    const rows = span.range(first, last, out, a, b, c)
     for _ = 1, steps do
         for index = rows.first, rows.last do
             const av = a[index]
@@ -136,7 +136,7 @@ function matrix.increment(
     steps: integer
 ): nil
     const out = output
-    const rows = indexed.range(first, last, out)
+    const rows = span.range(first, last, out)
     for _ = 1, steps do
         for index = rows.first, rows.last do
             out[index].value += 1

@@ -7,17 +7,16 @@ of the values reaching a `number`, the use that says what an empty `{}` holds, o
 constant meets. A string literal's bytes need nothing from the rest of the file,
 and are read here with the others.
 ]]
-
-local T = require("nupp.compiler.types")
-local lexer = require("nupp.compiler.syntax.lexer")
-local state = require("nupp.compiler.check.state")
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
-local F = require("nupp.compiler.syntax.syntaxfields")
-local editionnumbers = require("nupp.compiler.check.editionnumbers")
-local editiontables = require("nupp.compiler.check.editiontables")
-local editionlists = require("nupp.compiler.check.editionlists")
-local editionconstants = require("nupp.compiler.check.editionconstants")
-local structcopies = require("nupp.compiler.check.structcopies")
+import nupp.compiler.syntax.lexer
+import nupp.compiler.check.state
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.check.editionnumbers
+import nupp.compiler.check.editiontables
+import nupp.compiler.check.editionlists
+import nupp.compiler.check.editionconstants
+import nupp.compiler.check.structcopies
+import nupp.compiler.types
+import nupp.compiler.syntax.syntaxfields
 
 --- The tokens that hold a string's text, whole or up to an interpolation.
 const STRING_TOKENS: {
@@ -31,23 +30,26 @@ local function reportConstants(c: state.Checker): nil
 
     -- The operand of a negation, when `node` is one.
     local function negated(node: any): any
-        if not F.Unop.is(view, node) then
+        if not syntaxfields.Unop.is(view, node) then
             return nil
         end
-        local op = F.Unop.op(view, node)
+        local op = syntaxfields.Unop.op(view, node)
 
-        return op and op.kind == "-" and F.Unop.operand(view, node) or nil
+        return op and op.kind == "-" and syntaxfields.Unop.operand(view, node) or nil
     end
 
     for _, node in ipairs(c.editionConstants) do
         local operand = negated(node)
-        if operand and F.NumberLit.is(view, operand) then
+        if operand and syntaxfields.NumberLit.is(view, operand) then
             operand.negatedConstant = node
         end
     end
     for _, node in ipairs(c.editionConstants) do
-        local operand = F.Unop.is(view, node) and F.Unop.operand(view, node) or nil
-        local literal = F.NumberLit.is(view, node) and not node.negatedConstant and not node.constantHeld and node
+        local operand = syntaxfields.Unop.is(view, node) and syntaxfields.Unop.operand(view, node) or nil
+        local literal = syntaxfields.NumberLit.is(view, node)
+            and not node.negatedConstant
+            and not node.constantHeld
+            and node
             or operand and operand.negatedConstant == node and operand
             or nil
         local why = literal and editionconstants.problem(literal, literal ~= node, node.expectedResult)
@@ -89,7 +91,7 @@ end
 local function reportTables(c: state.Checker): nil
     for _, pending in ipairs(c.untypedTables) do
         local annotation, both = editiontables.annotation(c.view, pending, function(name: string): boolean
-            return T.builtins[name] ~= nil or c.lookupType(name) ~= nil
+            return types.builtins[name] ~= nil or c.lookupType(name) ~= nil
         end)
         if both then
             c.diag(
@@ -162,7 +164,10 @@ export function refuseUntypedReturns(c: state.Checker, stat: any, body: any): ni
     end
     local view = c.view
     for _, returned in ipairs(syntaxview.field(view, stat, "exprs") or {}) do
-        if returned and F.TableExpr.is(view, returned) and #(F.TableExpr.fields(view, returned) or {}) == 0 then
+        if returned
+            and syntaxfields.TableExpr.is(view, returned)
+            and #(syntaxfields.TableExpr.fields(view, returned) or {}) == 0
+        then
             local close = closingParen(view, body)
             local result = editionlists.compileTime(c) and "{any}" or "Array<any>"
             local fixes = close

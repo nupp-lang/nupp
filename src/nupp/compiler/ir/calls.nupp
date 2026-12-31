@@ -3,46 +3,30 @@ Calls and what they give, in the lowering to the typed IR (nupp.compiler.ir.lowe
 known function, of a dynamic value, protected ones and those of an owner's cleanup, and
 the ends of a function.
 ]]
+import nupp.compiler.ir.ownedblocks
+import nupp.core.ir.graph
+import nupp.compiler.ir.places
+import nupp.compiler.ir.blocks
+import nupp.compiler.ir.facts.{Known}
+import nupp.compiler.ir.ownedblocks.{Open, Ways}
+import nupp.core.ir.graph.{Edge, Passed}
+import nupp.compiler.ir.places.{Place}
+import nupp.compiler.ir.blocks.{Carried}
 
-const {type Known} = require("nupp.compiler.ir.facts")
-const ownedblocks = require("nupp.compiler.ir.ownedblocks")
-const {type Open, type Ways} = require("nupp.compiler.ir.ownedblocks")
-const graphs = require("nupp.core.ir.graph")
-const {type Edge, type Passed} = require("nupp.core.ir.graph")
-const {
-    type Place,
-    boolean,
-    borrow,
-    convert,
-    defined,
-    held,
-    integerConstant,
-    none,
-    one,
-    operate,
-    originOf,
-    own,
-    refuse,
-    sourceOf,
-    sweep,
-    typeOf
-} = require("nupp.compiler.ir.places")
-const {type Carried, call, carry, goTo, passOn, passed, resume, unknown} = require("nupp.compiler.ir.blocks")
-
-const REF = graphs.REF
-const OWN = graphs.OWN
+const REF = graph.REF
+const OWN = graph.OWN
 
 -- A dynamic call of `callee` with a pack, which gives one. `handler` is for its errors.
 local function dynamicCall(p: Place, callee: integer, handler: integer?, pack: integer, ways: Ways?): integer
     local k = p.of.k
     local parameters: {Passed}, operands: {integer} = {}, {}
     if handler ~= nil then
-        parameters[1], operands[1] = passed(p, k.any, REF), handler
+        parameters[1], operands[1] = blocks.passed(p, k.any, REF), handler
     end
-    parameters[#parameters + 1], operands[#operands + 1] = passed(p, k.pack, REF), pack
-    local signature = unknown(p, parameters, {passed(p, k.pack, OWN)})
+    parameters[#parameters + 1], operands[#operands + 1] = blocks.passed(p, k.pack, REF), pack
+    local signature = blocks.unknown(p, parameters, {blocks.passed(p, k.pack, OWN)})
 
-    return call(
+    return blocks.call(
         p,
         handler ~= nil and "call.handled" or "call.dynamic",
         {callee},
@@ -56,16 +40,25 @@ end
 
 -- A pack of `values`, which are claims on dynamic values.
 local function packOf(p: Place, values: {integer}): integer
-    return one(p, "pack.make", 0, values, values, defined(p, p.of.k.pack, OWN), {owner = "shared"})
+    return places.one(p, "pack.make", 0, values, values, places.defined(p, p.of.k.pack, OWN), {owner = "shared"})
 end
 
 local function joined(p: Place, first: integer, second: integer): integer
-    return one(p, "pack.join", 0, {first, second}, {first, second}, defined(p, p.of.k.pack, OWN), {owner = "shared"})
+    return places.one(p, "pack.join", 0, {first, second}, {first, second}, places.defined(p, p.of.k.pack, OWN), {
+        owner = "shared"
+    })
 end
 
 --- The value of `pack` at `place`, from 0, with a claim.
 export function pick(p: Place, pack: integer, place: integer): integer
-    local value = one(p, "pack.get", 0, {pack, place}, {}, defined(p, p.of.k.any, REF, originOf(p, pack)))
+    local value = places.one(
+        p,
+        "pack.get",
+        0,
+        {pack, place},
+        {},
+        places.defined(p, p.of.k.any, REF, places.originOf(p, pack))
+    )
 
     return ownedblocks.claim(p.of.w, p.s, value)
 end
@@ -74,12 +67,12 @@ end
 local function argumentPack(p: Place, args: {integer}, first: integer, count: integer, spread: integer?): integer
     local values: {integer} = {}
     for index = first, count do
-        values[#values + 1] = own(p, args[index], p.of.k.any)
+        values[#values + 1] = places.own(p, args[index], p.of.k.any)
     end
     if spread == nil then
         return packOf(p, values)
     end
-    local rest = own(p, spread as integer, p.of.k.pack)
+    local rest = places.own(p, spread as integer, p.of.k.pack)
 
     return #values == 0 and rest or joined(p, packOf(p, values), rest)
 end
@@ -87,8 +80,8 @@ end
 --- Adds the values of pack `args[2]` to the end of pack `args[1]`, which is the one
 --- with both from here on.
 export function append(p: Place, args: {integer}): nil
-    local first = held(p, args[1])
-    p.at[args[1]] = joined(p, first, own(p, args[2], p.of.k.pack))
+    local first = places.held(p, args[1])
+    p.at[args[1]] = joined(p, first, places.own(p, args[2], p.of.k.pack))
 end
 
 -- The operands of a call of `callee` by its signature: a missing argument is nil, and
@@ -102,40 +95,46 @@ local function operandsFor(p: Place, callee: Known, term: any): {integer}
     for index = 1, fixed do
         local want = parameters[index].type
         if index <= #term.args then
-            out[index] = borrow(p, term.args[index], want)
+            out[index] = places.borrow(p, term.args[index], want)
         elseif spread ~= nil then
-            local pack = held(p, spread as integer)
+            local pack = places.held(p, spread as integer)
             out[
                 index
-            ] = convert(
+            ] = places.convert(
                 p,
-                one(
+                places.one(
                     p,
                     "pack.get",
                     0,
-                    {pack, integerConstant(p, index - #term.args - 1)},
+                    {pack, places.integerConstant(p, index - #term.args - 1)},
                     {},
-                    defined(p, k.any, REF, originOf(p, pack))
+                    places.defined(p, k.any, REF, places.originOf(p, pack))
                 ),
                 want,
                 false,
                 false
             )
         else
-            out[index] = convert(p, none(p, k.none), want, false, true)
+            out[index] = places.convert(p, places.none(p, k.none), want, false, true)
         end
     end
     if callee.source.variadic then
         local extra = fixed - #term.args
         if spread ~= nil and extra > 0 then
-            local rest = own(p, spread as integer, k.pack)
+            local rest = places.own(p, spread as integer, k.pack)
             out[
                 fixed + 1
-            ] = one(p, "pack.rest", 0, {rest, integerConstant(p, extra)}, {rest}, defined(p, k.pack, OWN), {
-                owner = "shared"
-            })
+            ] = places.one(
+                p,
+                "pack.rest",
+                0,
+                {rest, places.integerConstant(p, extra)},
+                {rest},
+                places.defined(p, k.pack, OWN),
+                {owner = "shared"}
+            )
         elseif spread ~= nil and extra == 0 then
-            out[fixed + 1] = borrow(p, spread as integer, k.pack)
+            out[fixed + 1] = places.borrow(p, spread as integer, k.pack)
         else
             out[fixed + 1] = argumentPack(p, term.args, fixed + 1, #term.args, spread)
         end
@@ -148,7 +147,7 @@ end
 local function goOn(p: Place, term: any, results: {integer}, pack: integer?): nil
     local k = p.of.k
     local edge = term.edges[1]
-    local params = sourceOf(p).blocks[edge.target].params
+    local params = places.sourceOf(p).blocks[edge.target].params
     local wanted: integer = #params - #edge.args
     local items: {integer} = {}
     if term.open then
@@ -157,21 +156,21 @@ local function goOn(p: Place, term: any, results: {integer}, pack: integer?): ni
         else
             local values: {integer} = {}
             for index, value in ipairs(results) do
-                values[index] = convert(p, value, k.any, true, true)
+                values[index] = places.convert(p, value, k.any, true, true)
             end
             items[1] = packOf(p, values)
         end
     else
         for index = 1, wanted do
             if pack ~= nil then
-                items[index] = pick(p, pack, integerConstant(p, index - 1))
+                items[index] = pick(p, pack, places.integerConstant(p, index - 1))
             else
                 items[index] = results[index] or 0
             end
         end
     end
-    passOn(p, edge, items)
-    goTo(p, items, edge.target, p.mode)
+    blocks.passOn(p, edge, items)
+    blocks.goTo(p, items, edge.target, p.mode)
 end
 
 -- A protected call: its results after true, or false and what it raised.
@@ -180,13 +179,13 @@ local function protectedCall(p: Place, term: any, handled: boolean): nil
     -- A pack that both ways go on with is made ahead of them.
     for _, value in ipairs(term.edges[1].args) do
         if p.building[value] ~= nil then
-            held(p, value)
+            places.held(p, value)
         end
     end
     local count: integer = #term.args - (handled and 1 or 0)
     local pack = argumentPack(p, term.args, 1, count, term.spread)
-    local callee = borrow(p, term.callee, k.any)
-    local handler = handled and borrow(p, term.args[#term.args], k.any) or nil
+    local callee = places.borrow(p, term.callee, k.any)
+    local handler = handled and places.borrow(p, term.args[#term.args], k.any) or nil
 
     local function failed(_: Open): Edge
         local needed: {integer} = {}
@@ -196,11 +195,11 @@ local function protectedCall(p: Place, term: any, handled: boolean): nil
         for _, value in ipairs(p.of.live[term.edges[1].target]) do
             needed[#needed + 1] = value
         end
-        local carried = carry(p, needed)
+        local carried = blocks.carry(p, needed)
         local target = ownedblocks.reserve(w, function(): nil
-            local q, raised = resume(p, carried, true, p.mode, p.now)
-            local value = one(q, "error.value", 0, {raised}, {raised}, defined(q, k.any, OWN))
-            local status = convert(q, boolean(q, false), k.any, true, true)
+            local q, raised = blocks.resume(p, carried, true, p.mode, p.now)
+            local value = places.one(q, "error.value", 0, {raised}, {raised}, places.defined(q, k.any, OWN))
+            local status = places.convert(q, places.boolean(q, false), k.any, true, true)
             goOn(q, term, {}, packOf(q, {status, value}))
         end)
 
@@ -208,7 +207,7 @@ local function protectedCall(p: Place, term: any, handled: boolean): nil
     end
 
     local given = dynamicCall(p, callee, handler, pack, {fails = failed, drops = p.of.ways(p).drops})
-    local status = convert(p, boolean(p, true), k.any, true, true)
+    local status = places.convert(p, places.boolean(p, true), k.any, true, true)
     goOn(p, term, {}, joined(p, packOf(p, {status}), given))
 end
 
@@ -222,15 +221,15 @@ export function invoke(p: Place, term: any): nil
     local callee = sc.known[contract.target]
     if callee == nil then
         local pack = argumentPack(p, term.args, 1, #term.args, term.spread)
-        goOn(p, term, {}, dynamicCall(p, borrow(p, term.callee, k.any), nil, pack, nil))
+        goOn(p, term, {}, dynamicCall(p, places.borrow(p, term.callee, k.any), nil, pack, nil))
         return
     end
     local operands = operandsFor(p, callee, term)
     local ahead: {integer} = {}
     if callee.closes then
-        ahead[1] = borrow(p, term.callee, k.closure)
+        ahead[1] = places.borrow(p, term.callee, k.closure)
     end
-    local results = call(
+    local results = blocks.call(
         p,
         callee.closes and "call.value" or "call",
         ahead,
@@ -252,7 +251,7 @@ export function returned(p: Place, term: any): nil
         out[1] = argumentPack(p, given, 1, #given, term.spread)
     else
         for index, value in ipairs(given) do
-            out[index] = own(p, value, sc.its.signature.results[index].type)
+            out[index] = places.own(p, value, sc.its.signature.results[index].type)
         end
     end
     local kept: {[integer]: boolean} = {}
@@ -260,7 +259,7 @@ export function returned(p: Place, term: any): nil
         kept[value] = true
     end
     ownedblocks.releaseAll(sc.w, p.s, kept)
-    graphs.emit(sc.w.g, "return", 0, out, {}, {signature = sc.its.signature})
+    graph.emit(sc.w.g, "return", 0, out, {}, {signature = sc.its.signature})
     p.stopped = true
     local _ = k
 end
@@ -269,12 +268,12 @@ end
 --- for wherever its errors go.
 export function raising(p: Place, args: {integer}): nil
     local k = p.of.k
-    local value = own(p, args[2], k.any)
-    local level = args[3] ~= nil and borrow(p, args[3], k.i64) or integerConstant(p, 1)
-    local raised = one(p, "error.of", 0, {value, level}, {value}, defined(p, k.error, OWN))
+    local value = places.own(p, args[2], k.any)
+    local level = args[3] ~= nil and places.borrow(p, args[3], k.i64) or places.integerConstant(p, 1)
+    local raised = places.one(p, "error.of", 0, {value, level}, {value}, places.defined(p, k.error, OWN))
     ownedblocks.gone(p.s, raised)
     local edge = (p.of.ways(p).fails as function(Open): Edge)(p.s)
-    if edge.to == graphs.UNWIND then
+    if edge.to == graph.UNWIND then
         -- Nothing waits for it, and a jump goes to a block.
         ownedblocks.raise(p.of.w, p.s, raised, p.s.pending)
     else
@@ -282,7 +281,7 @@ export function raising(p: Place, args: {integer}): nil
         for _, each in ipairs(edge.passes) do
             passes[#passes + 1] = each
         end
-        operate(p, "jump", 0, {}, {}, {}, nil, {
+        places.operate(p, "jump", 0, {}, {}, {}, nil, {
             fails = function(_: Open): Edge
                 return {to = edge.to, passes = passes}
             end,
@@ -312,38 +311,45 @@ export function destroy(p: Place, args: {integer}): nil
         for value in pairs(sc.standing) do
             q.at[value] = nil
         end
-        sweep(q)
-        local carried = carry(q, after)
+        places.sweep(q)
+        local carried = blocks.carry(q, after)
         if handed == nil then
             handed = carried
             local first = q
             rest = ownedblocks.reserve(w, function(): nil
-                p.of.run(resume(first, carried, false, p.mode, p.now), p.now + 1)
+                p.of.run(blocks.resume(first, carried, false, p.mode, p.now), p.now + 1)
             end)
         end
-        graphs.emit(w.g, "jump", 0, {}, {}, nil, {{to = rest, passes = carried.passes}})
+        graph.emit(w.g, "jump", 0, {}, {}, nil, {{to = rest, passes = carried.passes}})
         q.stopped = true
     end
 
     -- Calls the destructor from `from`, whose errors are its own while one is on its
     -- way.
     local function cleaned(from: Place): nil
-        local pack = packOf(from, {own(from, args[2], k.any)})
-        local callee = borrow(from, args[1], k.any)
+        local pack = packOf(from, {places.own(from, args[2], k.any)})
+        local callee = places.borrow(from, args[1], k.any)
         if p.mode == "" then
             dynamicCall(from, callee, nil, pack, nil)
             return
         end
 
         local function failed(_: Open): Edge
-            local carried = carry(from, after)
+            local carried = blocks.carry(from, after)
             local target = ownedblocks.reserve(w, function(): nil
-                local q, raised = resume(from, carried, true, p.mode, p.now)
+                local q, raised = blocks.resume(from, carried, true, p.mode, p.now)
                 if q.s.pending > 0 then
                     local first = q.s.pending
-                    q.s.pending = one(q, "error.add", 0, {first, raised}, {first, raised}, defined(q, k.error, OWN))
+                    q.s.pending = places.one(
+                        q,
+                        "error.add",
+                        0,
+                        {first, raised},
+                        {first, raised},
+                        places.defined(q, k.error, OWN)
+                    )
                 else
-                    operate(q, "error.lost", 0, {raised}, {raised}, {})
+                    places.operate(q, "error.lost", 0, {raised}, {raised}, {})
                 end
                 join(q)
             end)
@@ -354,7 +360,7 @@ export function destroy(p: Place, args: {integer}): nil
         dynamicCall(from, callee, nil, pack, {fails = failed, drops = sc.ways(from).drops})
     end
 
-    local kind = k.all.rows[typeOf(p, args[2])].kind
+    local kind = k.all.rows[places.typeOf(p, args[2])].kind
     if kind ~= "any" and kind ~= "optional" and kind ~= "nil" then
         cleaned(p)
         if p.mode ~= "" then
@@ -363,23 +369,30 @@ export function destroy(p: Place, args: {integer}): nil
         return
     end
     if next(p.building) ~= nil or next(p.making) ~= nil then
-        refuse(p, "an owner is cleaned up while an object is being made")
+        places.refuse(p, "an owner is cleaned up while an object is being made")
     end
     local needed: {integer} = {args[1], args[2]}
     for _, value in ipairs(after) do
         needed[#needed + 1] = value
     end
-    local holds = one(p, "any.truthy", 0, {borrow(p, args[2], k.any)}, {}, defined(p, k.bool, graphs.PLAIN))
-    local carried = carry(p, needed)
+    local holds = places.one(
+        p,
+        "any.truthy",
+        0,
+        {places.borrow(p, args[2], k.any)},
+        {},
+        places.defined(p, k.bool, graph.PLAIN)
+    )
+    local carried = blocks.carry(p, needed)
     local calls = ownedblocks.reserve(w, function(): nil
-        local q = resume(p, carried, false, p.mode, p.now)
+        local q = blocks.resume(p, carried, false, p.mode, p.now)
         cleaned(q)
         join(q)
     end)
     local skips = ownedblocks.reserve(w, function(): nil
-        join((resume(p, carried, false, p.mode, p.now)))
+        join((blocks.resume(p, carried, false, p.mode, p.now)))
     end)
-    graphs.emit(w.g, "branch", 0, {holds}, {}, nil, {
+    graph.emit(w.g, "branch", 0, {holds}, {}, nil, {
         {to = calls, passes = carried.passes},
         {to = skips, passes = carried.passes}
     })
@@ -392,11 +405,11 @@ export function reraise(p: Place): nil
     ownedblocks.releaseAll(p.of.w, p.s, {[pending] = true})
     if p.mode == "error" then
         p.of.w.doing.fails = true
-        graphs.emit(p.of.w.g, "raise", 0, {pending}, {})
+        graph.emit(p.of.w.g, "raise", 0, {pending}, {})
     elseif p.mode == "drop" then
-        graphs.emit(p.of.w.g, "dropped", 0, {}, {})
+        graph.emit(p.of.w.g, "dropped", 0, {}, {})
     else
-        refuse(p, "raises an error again that didn't land")
+        places.refuse(p, "raises an error again that didn't land")
     end
     p.stopped = true
 end

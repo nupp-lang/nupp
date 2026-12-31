@@ -1,16 +1,11 @@
-const assert2 = require("assert")
-
-local __serdeJson = require("serde.json")
-
-local core = require("serde")
-local structures = require("serde.adapters")
-local plans = require("serde.json")
-local json = require("serde.json")
-local documents = require("serde.document")
-local jsonDocument = require("serde.json")
+import serde.json
+import assert
+import serde
+import serde.adapters
+import serde.document
 
 export type View = "request" | "response"
-export record Property is core.Member
+export record Property is serde.Member
     @readonly name: string
     @readonly index: integer?
     @readonly readOnly: boolean = false
@@ -18,14 +13,14 @@ export record Property is core.Member
 end
 export record Choice
     @readonly alternative: "text" | "integer"
-    @readonly value: documents.Document
+    @readonly value: document.Document
 end
 export record Value
     name: string
     secret: string = ""
     identifier: string = ""
     payload: Choice
-    additional: {[string]: documents.Document}
+    additional: {[string]: document.Document}
 end
 export record Model
     @readonly root: Property
@@ -46,53 +41,53 @@ export function model(positiveAlternative: boolean?): Model
     )
 end
 
-local record Description is core.Description<Property>
-    @readonly kind: core.Kind
+local record Description is serde.Description<Property>
+    @readonly kind: serde.Kind
     @readonly member: Property
     @readonly nullable: boolean = false
     @readonly width: integer?
     @readonly signed: boolean?
     @readonly canread: boolean = true
-    @readonly children: {core.Child<Property>} = {}
+    @readonly children: {serde.Child<Property>} = {}
 end
-local record Text is core.Adapter<string, Property>
+local record Text is serde.Adapter<string, Property>
     @readonly member: Property
-    function describe(self, direction: core.Direction): core.Description<Property>
+    function describe(self, direction: serde.Direction): serde.Description<Property>
         return Description(kind = "string", member = self.member)
     end
 
-    function write(self, borrows value: string, exclusive writer: core.Writer<Property>): nil
+    function write(self, borrows value: string, exclusive writer: serde.Writer<Property>): nil
         writer:writestring(self.member, tostring(value))
     end
 
-    function read(self, exclusive reader: core.Reader<Property>): string
+    function read(self, exclusive reader: serde.Reader<Property>): string
         return reader:readstring(self.member)
     end
 end
 
-local function choose(schema: Model, value: documents.Document): Choice
+local function choose(schema: Model, value: document.Document): Choice
     if value.kind == "string" then
         return Choice(alternative = "text", value = value)
     else
-        assert2(value.kind == "numbertoken", "oneOf accepts text or an integer")
+        assert(value.kind == "numbertoken", "oneOf accepts text or an integer")
         local token = value:numbertoken()
-        assert2(token:match("^%-?%d+$") ~= nil, "oneOf integer branch refused a fraction")
-        local parsed = assert2(tonumber(token), "invalid integer")
-        assert2(parsed >= -2147483648 and parsed <= 2147483647, "oneOf integer overflow")
-        assert2(not schema.positiveAlternative or parsed <= 0, "ambiguous oneOf: two integer alternatives match")
+        assert(token:match("^%-?%d+$") ~= nil, "oneOf integer branch refused a fraction")
+        local parsed = assert(tonumber(token), "invalid integer")
+        assert(parsed >= -2147483648 and parsed <= 2147483647, "oneOf integer overflow")
+        assert(not schema.positiveAlternative or parsed <= 0, "ambiguous oneOf: two integer alternatives match")
         return Choice(alternative = "integer", value = value)
     end
 end
 
-local record Alternatives is core.Adapter<Choice, Property>
+local record Alternatives is serde.Adapter<Choice, Property>
     @readonly schema: Model
-    function describe(self, direction: core.Direction): core.Description<Property>
+    function describe(self, direction: serde.Direction): serde.Description<Property>
         return Description(kind = "dynamic", member = self.schema.payload)
     end
 
-    function write(self, borrows value: Choice, exclusive writer: core.Writer<Property>): nil
+    function write(self, borrows value: Choice, exclusive writer: serde.Writer<Property>): nil
         local selected = choose(self.schema, value.value)
-        assert2(selected.alternative == value.alternative, "wrong oneOf selection")
+        assert(selected.alternative == value.alternative, "wrong oneOf selection")
         if selected.alternative == "text" then
             writer:writestring(self.schema.payload, selected.value:string())
         else
@@ -100,8 +95,8 @@ local record Alternatives is core.Adapter<Choice, Property>
         end
     end
 
-    function read(self, exclusive reader: core.Reader<Property>): Choice
-        local value = reader:readdocument(self.schema.payload, documents.adapter())
+    function read(self, exclusive reader: serde.Reader<Property>): Choice
+        local value = reader:readdocument(self.schema.payload, document.adapter())
         return choose(self.schema, value)
     end
 end
@@ -110,11 +105,11 @@ local record Builder is own.Closeable
     secret: string = ""
     identifier: string = ""
     payload: Choice?
-    additional: {[string]: documents.Document} = {}
+    additional: {[string]: document.Document} = {}
     function close(takes self): nil
     end
 end
-local record Construction is structures.Construction<Value, Builder>
+local record Construction is adapters.Construction<Value, Builder>
     function begin(self): Builder
         return Builder()
     end
@@ -122,10 +117,10 @@ local record Construction is structures.Construction<Value, Builder>
     function finish(self, takes state: Builder): Value
         local owned: Builder = state
         local result = Value(
-            name = assert2(owned.name, "required name"),
+            name = assert(owned.name, "required name"),
             secret = owned.secret,
             identifier = owned.identifier,
-            payload = assert2(owned.payload, "required payload"),
+            payload = assert(owned.payload, "required payload"),
             additional = owned.additional
         )
         owned:close()
@@ -133,38 +128,34 @@ local record Construction is structures.Construction<Value, Builder>
         return result
     end
 end
-local record Unknown is core.UnknownConsumer<Builder>
-    function apply<F is core.WireField>(
+local record Unknown is serde.UnknownConsumer<Builder>
+    function apply<F is serde.WireField>(
         self,
         exclusive state: Builder,
         field: F,
-        exclusive reader: core.UnknownReader
+        exclusive reader: serde.UnknownReader
     ): nil
         -- This fixture's JSON field identity exposes its literal name explicitly.
         -- Protocols with different identities supply their own capture operation.
-        local name = jsonDocument.fieldname(field)
-        state.additional[name] = reader:capturevalue(documents.adapter())
+        local name = json.fieldname(field)
+        state.additional[name] = reader:capturevalue(document.adapter())
     end
 end
-local record Additional is core.Members<Property, Value>
-    function apply(self, borrows value: Value, exclusive writer: core.Writer<Property>): nil
+local record Additional is serde.Members<Property, Value>
+    function apply(self, borrows value: Value, exclusive writer: serde.Writer<Property>): nil
         local names: {string} = {}
         for name in pairs(value.additional) do
             names[#names + 1] = name
         end
         table.sort(names)
         for _, name in ipairs(names) do
-            writer:writeunknown(
-                jsonDocument.FieldName(name = name),
-                assert2(value.additional[name]),
-                documents.adapter()
-            )
+            writer:writeunknown(json.FieldName(name = name), assert(value.additional[name]), document.adapter())
         end
     end
 end
-export function binding(schema: Model): core.Binding<Value>
-    local fields: {structures.Field<Value, Builder, Property>} = {
-        structures.field<Value, Builder, string, Property>(
+export function binding(schema: Model): serde.Binding<Value>
+    local fields: {adapters.Field<Value, Builder, Property>} = {
+        adapters.field<Value, Builder, string, Property>(
             schema.name,
             function(borrows value: Value): string borrows (value)
                 return value.name
@@ -176,7 +167,7 @@ export function binding(schema: Model): core.Binding<Value>
             true,
             false
         ),
-        structures.field<Value, Builder, string, Property>(
+        adapters.field<Value, Builder, string, Property>(
             schema.secret,
             function(borrows value: Value): string borrows (value)
                 return value.secret
@@ -188,7 +179,7 @@ export function binding(schema: Model): core.Binding<Value>
             false,
             true
         ),
-        structures.field<Value, Builder, string, Property>(
+        adapters.field<Value, Builder, string, Property>(
             schema.identifier,
             function(borrows value: Value): string borrows (value)
                 return value.identifier
@@ -200,7 +191,7 @@ export function binding(schema: Model): core.Binding<Value>
             false,
             true
         ),
-        structures.field<Value, Builder, Choice, Property>(
+        adapters.field<Value, Builder, Choice, Property>(
             schema.payload,
             function(borrows value: Value): Choice borrows (value)
                 return value.payload
@@ -214,88 +205,88 @@ export function binding(schema: Model): core.Binding<Value>
         )
     }
 
-    return core.Bound<Value, Property>(
-        adapter = structures.structure(schema.root, fields, Construction(), Unknown(), Additional())
+    return serde.Bound<Value, Property>(
+        adapter = adapters.structure(schema.root, fields, Construction(), Unknown(), Additional())
     )
 end
 
 local record DocumentBuilder is own.Closeable
-    @readonly fields: {documents.Entry} = {}
+    @readonly fields: {document.Entry} = {}
     function close(takes self): nil
     end
 end
-local record DocumentConstruction is structures.Construction<documents.Document, DocumentBuilder>
+local record DocumentConstruction is adapters.Construction<document.Document, DocumentBuilder>
     function begin(self): DocumentBuilder
         return DocumentBuilder()
     end
 
-    function finish(self, takes state: DocumentBuilder): documents.Document
+    function finish(self, takes state: DocumentBuilder): document.Document
         local owned: DocumentBuilder = state
-        local value = documents.object(owned.fields)
-        assert2(value:get("name") ~= nil and value:get("payload") ~= nil, "missing required OpenAPI property")
+        local value = document.object(owned.fields)
+        assert(value:get("name") ~= nil and value:get("payload") ~= nil, "missing required OpenAPI property")
         for _, name in ipairs({"secret", "id"}) do
             if value:get(name) == nil then
-                owned.fields[#owned.fields + 1] = documents.Entry(name = name, value = documents.string(""))
+                owned.fields[#owned.fields + 1] = document.Entry(name = name, value = document.string(""))
             end
         end
-        value = documents.object(owned.fields)
+        value = document.object(owned.fields)
         owned:close()
 
         return value
     end
 end
-local record DocumentField is structures.Field<documents.Document, DocumentBuilder, Property>
+local record DocumentField is adapters.Field<document.Document, DocumentBuilder, Property>
     @readonly member: Property
     @readonly required: boolean
     @readonly hasdefault: boolean
-    @readonly adapter: core.Adapter<documents.Document, Property>
-    function describe(self, direction: core.Direction): core.Description<Property>
+    @readonly adapter: serde.Adapter<document.Document, Property>
+    function describe(self, direction: serde.Direction): serde.Description<Property>
         return self.adapter:describe(direction)
     end
 
-    function write(self, borrows source: documents.Document, exclusive writer: core.Writer<Property>): nil
+    function write(self, borrows source: document.Document, exclusive writer: serde.Writer<Property>): nil
         local value = source:get(self.member.name)
-        assert2(value ~= nil or not self.required, "missing required OpenAPI property")
+        assert(value ~= nil or not self.required, "missing required OpenAPI property")
         if value ~= nil then
             self.adapter:write(value, writer)
         end
     end
 
-    function read(self, exclusive state: DocumentBuilder, exclusive reader: core.Reader<Property>): nil
-        state.fields[#state.fields + 1] = documents.Entry(name = self.member.name, value = self.adapter:read(reader))
+    function read(self, exclusive state: DocumentBuilder, exclusive reader: serde.Reader<Property>): nil
+        state.fields[#state.fields + 1] = document.Entry(name = self.member.name, value = self.adapter:read(reader))
     end
 
-    function accept<R>(self, consumer: structures.FieldConsumer<documents.Document, DocumentBuilder, Property, R>): R
+    function accept<R>(self, consumer: adapters.FieldConsumer<document.Document, DocumentBuilder, Property, R>): R
         local name = self.member.name
-        return consumer:apply<documents.Document>(
+        return consumer:apply<document.Document>(
             self.member,
-            function(borrows source: documents.Document): boolean
+            function(borrows source: document.Document): boolean
                 return source:get(name) ~= nil
             end,
-            structures.copiedget<documents.Document, documents.Document>(function(
-                borrows source: documents.Document
-            ): documents.Document
-                return (assert2(source:get(name), "absent property"))
+            adapters.copiedget<document.Document, document.Document>(function(
+                borrows source: document.Document
+            ): document.Document
+                return (assert(source:get(name), "absent property"))
             end),
-            function(exclusive state: DocumentBuilder, value: documents.Document): nil
-                state.fields[#state.fields + 1] = documents.Entry(name = name, value = value)
+            function(exclusive state: DocumentBuilder, value: document.Document): nil
+                state.fields[#state.fields + 1] = document.Entry(name = name, value = value)
             end,
             self.adapter,
             nil
         )
     end
 end
-local record DocumentScalar is core.Adapter<documents.Document, Property>
+local record DocumentScalar is serde.Adapter<document.Document, Property>
     @readonly schema: Model
     @readonly member: Property
-    function describe(self, direction: core.Direction): core.Description<Property>
+    function describe(self, direction: serde.Direction): serde.Description<Property>
         return Description(member = self.member, kind = self.member == self.schema.payload and "dynamic" or "string")
     end
 
-    function write(self, borrows value: documents.Document, exclusive writer: core.Writer<Property>): nil
+    function write(self, borrows value: document.Document, exclusive writer: serde.Writer<Property>): nil
         if self.member == self.schema.payload then
-            local copied = value.kind == "string" and documents.string(value:string())
-                or documents.numbertoken(value:numbertoken())
+            local copied = value.kind == "string" and document.string(value:string())
+                or document.numbertoken(value:numbertoken())
             local selected = choose(self.schema, copied)
             if selected.alternative == "text" then
                 writer:writestring(self.member, selected.value:string())
@@ -307,30 +298,30 @@ local record DocumentScalar is core.Adapter<documents.Document, Property>
         end
     end
 
-    function read(self, exclusive reader: core.Reader<Property>): documents.Document
+    function read(self, exclusive reader: serde.Reader<Property>): document.Document
         if self.member == self.schema.payload then
-            local value = reader:readdocument(self.member, documents.adapter())
+            local value = reader:readdocument(self.member, document.adapter())
             return choose(self.schema, value).value
         else
-            return documents.string(reader:readstring(self.member))
+            return document.string(reader:readstring(self.member))
         end
     end
 end
-local record DocumentUnknown is core.UnknownConsumer<DocumentBuilder>
-    function apply<F is core.WireField>(
+local record DocumentUnknown is serde.UnknownConsumer<DocumentBuilder>
+    function apply<F is serde.WireField>(
         self,
         exclusive state: DocumentBuilder,
         field: F,
-        exclusive reader: core.UnknownReader
+        exclusive reader: serde.UnknownReader
     ): nil
         state.fields[
             #state.fields + 1
-        ] = documents.Entry(name = jsonDocument.fieldname(field), value = reader:capturevalue(documents.adapter()))
+        ] = document.Entry(name = json.fieldname(field), value = reader:capturevalue(document.adapter()))
     end
 end
-local record DocumentAdditional is core.Members<Property, documents.Document>
+local record DocumentAdditional is serde.Members<Property, document.Document>
     @readonly names: {[string]: boolean}
-    function apply(self, borrows value: documents.Document, exclusive writer: core.Writer<Property>): nil
+    function apply(self, borrows value: document.Document, exclusive writer: serde.Writer<Property>): nil
         local names: {string} = {}
         for index = 1, value:size() do
             local field = value:field(index)
@@ -340,12 +331,12 @@ local record DocumentAdditional is core.Members<Property, documents.Document>
         end
         table.sort(names)
         for _, name in ipairs(names) do
-            writer:writeunknown(jsonDocument.FieldName(name = name), assert2(value:get(name)), documents.adapter())
+            writer:writeunknown(json.FieldName(name = name), assert(value:get(name)), document.adapter())
         end
     end
 end
-export function documentBinding(schema: Model): core.Binding<documents.Document>
-    local fields: {structures.Field<documents.Document, DocumentBuilder, Property>} = {}
+export function documentBinding(schema: Model): serde.Binding<document.Document>
+    local fields: {adapters.Field<document.Document, DocumentBuilder, Property>} = {}
     local names: {[string]: boolean} = {}
     for _, member in ipairs({schema.name, schema.secret, schema.identifier, schema.payload}) do
         local required = member == schema.name or member == schema.payload
@@ -360,8 +351,8 @@ export function documentBinding(schema: Model): core.Binding<documents.Document>
         names[member.name] = true
     end
 
-    return core.Bound<documents.Document, Property>(
-        adapter = structures.structure(
+    return serde.Bound<document.Document, Property>(
+        adapter = adapters.structure(
             schema.root,
             fields,
             DocumentConstruction(),
@@ -371,14 +362,14 @@ export function documentBinding(schema: Model): core.Binding<documents.Document>
     )
 end
 
-local record Policy<M is core.Member> is plans.Policy<M>
+local record Policy<M is serde.Member> is json.Policy<M>
     @readonly view: View
     function name(self, member: M): string
         return member.name
     end
 
-    function select(self, member: M, direction: core.Direction): plans.Selection
-        assert2(member is Property, "OpenAPI policy needs its own property handles")
+    function select(self, member: M, direction: serde.Direction): json.Selection
+        assert(member is Property, "OpenAPI policy needs its own property handles")
         local property = member as Property
         if self.view == "request" and property.readOnly or self.view == "response" and property.writeOnly then
             return "omit"
@@ -387,26 +378,26 @@ local record Policy<M is core.Member> is plans.Policy<M>
         return "traverse"
     end
 
-    function timestamp(self, member: M, borrows value: core.Timestamp): json.EncodedValue
+    function timestamp(self, member: M, borrows value: serde.Timestamp): json.EncodedValue
         error("OpenAPI fixture has no timestamp mapping")
     end
 
-    function parsetimestamp(self, member: M, text: string, kind: "string" | "number"): core.Timestamp
+    function parsetimestamp(self, member: M, text: string, kind: "string" | "number"): serde.Timestamp
         error("OpenAPI fixture has no timestamp mapping")
     end
 end
-local record Factory is plans.PolicyFactory
+local record Factory is json.PolicyFactory
     @readonly view: View
-    function policy<M is core.Member>(self, member: M): plans.Policy<M>
-        local documentPolicy = __serdeJson.documentpolicy(member, true)
+    function policy<M is serde.Member>(self, member: M): json.Policy<M>
+        local documentPolicy = json.documentpolicy(member, true)
         if documentPolicy ~= nil then
             return documentPolicy
         end
-        assert2(member is Property, "OpenAPI policy needs its own model")
+        assert(member is Property, "OpenAPI policy needs its own model")
 
         return Policy<M>(view = self.view)
     end
 end
-export function policy(view: View): plans.PolicyFactory
+export function policy(view: View): json.PolicyFactory
     return Factory(view = view)
 end

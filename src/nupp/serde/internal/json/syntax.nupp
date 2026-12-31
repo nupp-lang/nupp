@@ -1,6 +1,6 @@
-local json = require("nupp.serde.internal.json.values")
-local errors = require("nupp.serde.internal.errors")
-local recipes = require("nupp.codec.json.internal.recipe")
+import nupp.serde.internal.errors
+import nupp.serde.internal.json.values
+import nupp.codec.json.internal.recipe
 
 -- The string library's functions, called directly: a method call on a string
 -- costs several times what the function it reaches does.
@@ -43,7 +43,7 @@ export record Cursor
         local parts: {string} = {"$"}
         for _, frame in ipairs(self.frames) do
             if frame.kind == "object" and frame.currentName ~= nil then
-                parts[#parts + 1] = "[" .. json.encodevalue(frame.logicalName or frame.currentName) .. "]"
+                parts[#parts + 1] = "[" .. values.encodevalue(frame.logicalName or frame.currentName) .. "]"
             elseif frame.kind == "array" and frame.phase ~= "first" then
                 local index = frame.phase == "after" and frame.count or frame.count + 1
                 parts[#parts + 1] = "[" .. tostring(index) .. "]"
@@ -194,7 +194,7 @@ export record Cursor
         -- through them and decoding the token.
         local input = self.input
         local stop = sfind(input, "\"", start + 1, true)
-        if stop ~= nil and recipes.plain(input, start + 1, stop - 1) then
+        if stop ~= nil and recipe.plain(input, start + 1, stop - 1) then
             if stop - start + 1 > self.limits.tokenBytes then
                 self:fail("string token limit exceeded", "limit")
             end
@@ -208,7 +208,7 @@ export record Cursor
             end
             local byte = sbyte(self.input, position)
             if byte == 34 then
-                local value, message = json.decodevalue(ssub(self.input, start, position))
+                local value, message = values.decodevalue(ssub(self.input, start, position))
                 if type(value) ~= "string" then
                     self:fail(message or "invalid string")
                 end

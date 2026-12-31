@@ -8,10 +8,9 @@ then adds and removes pads and moves their buttons and axes through the
 [](Controller), which runs the same slot table and events the SDL3 provider
 does. A level query answers the last value the test gave it.
 ]]
-
-local table2 = require("nupp.gamepad.table")
-local types = require("nupp.gamepad.types")
-local registry = require("nupp.gamepad.registry")
+import nupp.gamepad.types
+import nupp.gamepad.registry
+import nupp.gamepad.table
 
 --- The levels one pad holds.
 export record Levels
@@ -22,13 +21,13 @@ end
 --- What a test steers: the table of the pads `open` answered most recently.
 export record Controller
     --- The slots the latest `open` made, or nil before one.
-    slotTable: table2.Slots?
+    slotTable: table.Slots?
 
     levels: {[integer]: Levels}
 
     --- The slots the latest `open` made.
     --- @raises string before any `open` has run
-    function opened(self): table2.Slots
+    function opened(self): table.Slots
         local held = self.slotTable
         if held == nil then
             error("io.gamepad.internal.testprovider: no io.gamepad.open has run", 3)
@@ -86,12 +85,12 @@ end
 export function install(): Controller
     local controller = Controller(levels = {})
     registry.install({
-        open = function(): table2.Handle
-            local slots = table2.create()
+        open = function(): table.Handle
+            local slots = table.create()
             controller.slotTable = slots
             controller.levels = {}
 
-            return table2.open(slots, nil)
+            return table.open(slots, nil)
         end,
     })
 

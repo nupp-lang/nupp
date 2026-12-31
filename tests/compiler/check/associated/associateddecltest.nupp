@@ -1,5 +1,6 @@
+import assert
+
 local loader: any = require
-local testAssert = require("assert")
 -- Declaration checking for associated types.
 --
 -- Two passes over the body: the names are predeclared and their collisions refused
@@ -16,7 +17,7 @@ local env = envMod.new(HERE .. "/..")
 local function codes(source: any): any
     env.loaded = {}
     local parsed = parser.parse(source, "test.nupp")
-    testAssert.eq(#parsed.errors, 0, "syntax: " .. (parsed.errors[1] and parsed.errors[1].message or ""))
+    assert.eq(#parsed.errors, 0, "syntax: " .. (parsed.errors[1] and parsed.errors[1].message or ""))
     local out = {}
     for j, d in ipairs(check.check(parsed, "test.nupp", env)) do
         out[j] = d.code
@@ -30,11 +31,11 @@ local function src(...): any
 end
 
 local function clean(source: any): any
-    testAssert.eq(codes(source), "", "expected clean check for:\n" .. source)
+    assert.eq(codes(source), "", "expected clean check for:\n" .. source)
 end
 
 local function reports(source: any, want: any): any
-    testAssert.eq(codes(source), want, "for:\n" .. source)
+    assert.eq(codes(source), want, "for:\n" .. source)
 end
 
 local READER = src(
@@ -335,8 +336,8 @@ function M.aMemberSeesTheAnswerWhereverItSits(): nil
         "end",
         "return Late"
     )
-    testAssert.eq(codes(wrongEarly), codes(wrongLate), "the two orders disagree")
-    testAssert.eq(codes(wrongEarly), "NUPP2002", "the answer was not in force")
+    assert.eq(codes(wrongEarly), codes(wrongLate), "the two orders disagree")
+    assert.eq(codes(wrongEarly), "NUPP2002", "the answer was not in force")
     clean(
         contract .. src(
             "local record Early is Reader",

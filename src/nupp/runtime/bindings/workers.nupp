@@ -1,11 +1,10 @@
 @!internal
+import nupp.workers.contracts
+import nupp.runtime.target
+import nupp.runtime.optional
 
 const _DYNAMIC_REQUIRES_1 = "@requires-dynamically nupp.runtime.provider.workers"
 const _DYNAMIC_REQUIRES_2 = "@requires-dynamically nupp.runtime.browser.workers"
-
-local contracts = require("nupp.workers.contracts")
-local target = require("nupp.runtime.target")
-local optional = require("nupp.runtime.optional")
 
 export const provider: contracts.Provider? = do
     if target.host == "native" then

@@ -1,4 +1,4 @@
-local span = require("bytes.span")
+import bytes.span
 
 -- GPU kernels need 32-bit storage, so the GPU forms read the same bytes as
 -- little-endian uint32 words: weight k is byte k % 4 of word k / 4.

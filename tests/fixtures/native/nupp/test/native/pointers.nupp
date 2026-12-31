@@ -1,7 +1,7 @@
 -- Function pointers: `Op*` is a typed pointer to a function, which a module
 -- function's name converts to, a struct field or a fixed array holds, and a
 -- call through reaches without a cast.
-const native = require("nupp.runtime.vm.intrinsics")
+import nupp.runtime.vm.intrinsics
 
 local type Op = function(a: int64, b: int64): int64
 

@@ -1,8 +1,8 @@
 -- Scoped arenas over mapped pages: a local owns one for its extent and closes
 -- it at every way out, what is allocated from it borrows it, a pool reuses
 -- slots of one size, and a growable arena maps another chunk when full.
-const native = require("nupp.runtime.vm.intrinsics")
-const arena = require("nupp.runtime.vm.arena")
+import nupp.runtime.vm.arena
+import nupp.runtime.vm.intrinsics
 
 local struct Item
     value: int64
@@ -104,7 +104,7 @@ local function resetReuses(): boolean
         do
             local first = arena.alloc(a, 100, 8)
             if first ~= nil then
-                where = @unsafe native.address(first)
+                where = @unsafe intrinsics.address(first)
             end
             local second = arena.alloc(a, 100, 8)
             if second == nil then
@@ -118,7 +118,7 @@ local function resetReuses(): boolean
             return false
         end
 
-        return before == 204 and arena.used(a) == 100 and @unsafe native.address(again) == where
+        return before == 204 and arena.used(a) == 100 and @unsafe intrinsics.address(again) == where
     end
 end
 
@@ -159,16 +159,16 @@ local function nested(count: int64): int64
                 if raw == nil then
                     break
                 end
-                @unsafe native.storeIndex(raw, 0, i)
-                total = total + @unsafe native.loadIndex(raw, 0)
+                @unsafe intrinsics.storeIndex(raw, 0, i)
+                total = total + @unsafe intrinsics.loadIndex(raw, 0)
             end
             local kept = arena.alloc(outer, 8, 8)
             if kept ~= nil then
-                @unsafe native.storeIndex(kept, 0, total)
+                @unsafe intrinsics.storeIndex(kept, 0, total)
             end
             i = i + 1
         end
 
-        return total + native.index(arena.used(outer))
+        return total + intrinsics.index(arena.used(outer))
     end
 end

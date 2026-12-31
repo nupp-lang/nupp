@@ -14,10 +14,9 @@ A write in the same loop or in another function counts as after. A function that
 writes a struct it takes, or returns one that outlives the call, is flagged where it
 does so, since its callers may be in other files.
 ]]
-
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
-local structvalues = require("nupp.compiler.check.structvalues")
-local structwrites = require("nupp.compiler.check.structwrites")
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.check.structvalues
+import nupp.compiler.check.structwrites
 
 --- The rule each site is flagged under.
 export const RULE = "struct"

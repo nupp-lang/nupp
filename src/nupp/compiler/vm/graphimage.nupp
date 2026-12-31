@@ -1,13 +1,15 @@
-const assert2 = require("assert")
+import nupp.compiler.vm.imagebytes
+import assert
+import nupp.compiler.vm.graph
 
 --- The graph image: every function's graph with its constants, source positions,
 --- certificates and region tree, beside the image's shapes, modules, extension
 --- declarations and entry, with the `gpu` block of a graph that has one. The format is
 --- versioned and little-endian; every count is a 32-bit word, every id is zero-based,
 --- and NONE is the all-ones word. No build writes one and no runtime reads one.
-local G = require("nupp.compiler.vm.graph")
 
 export const MAGIC = "NUPPGRAF"
+
 export const VERSION = 5
 
 export const NONE = 4294967295
@@ -31,7 +33,6 @@ export const slotTypes = {num = 0, str = 1, bool = 2, rec = 3, any = 4}
 
 local two32 = 4294967296
 
-local imagebytes = require("nupp.compiler.vm.imagebytes")
 local varint = imagebytes.varint
 local floatBytes = imagebytes.floatbytes
 
@@ -145,7 +146,7 @@ export function encoder(): any
         word(#constants)
         for i = 1, #constants do
             local c = constants[i]
-            local kind = assert2(constantKinds[c.kind], "unknown constant kind")
+            local kind = assert(constantKinds[c.kind], "unknown constant kind")
             word(kind)
             if kind == 3 then
                 word(float(c.value))
@@ -170,7 +171,7 @@ export function encoder(): any
     -- An instruction's operands in the VM's order, the result included where
     -- the signature puts it; `register` gives each register operand's word.
     local function operands(op: string, args: any, result: integer?, register: function(integer): integer): nil
-        local sig = G.signatures[op]
+        local sig = graph.signatures[op]
         local argClasses = sig.args
         local argAt = 0
         for j = 1, sig.n + (sig.result ~= "-" and 1 or 0) do
@@ -179,7 +180,7 @@ export function encoder(): any
             else
                 argAt = argAt + 1
                 local letter, arg = argClasses[argAt], args[argAt]
-                if G.classes[letter] then
+                if graph.classes[letter] then
                     word(register(arg))
                 else
                     word(arg)
@@ -201,19 +202,19 @@ export function encoder(): any
     --- @raises string when the graph does not verify or a region annotation
     --- does not describe it.
     local function add(g: any): nil
-        assert2(g.native == nil, "native-system graphs cannot be encoded as VM images")
+        assert(g.native == nil, "native-system graphs cannot be encoded as VM images")
         -- V5 has fixed operand lists and no capture-layout catalog. Refuse
         -- before verification, region derivation or writing any function data.
         for _, block in ipairs(g.blocks) do
-            assert2(not block.term or block.term.kind ~= "invoke", "invoke requires a final-core image schema")
+            assert(not block.term or block.term.kind ~= "invoke", "invoke requires a final-core image schema")
             for _, op in ipairs(block.op) do
-                local signature = G.signatures[op]
-                assert2(not (signature and signature.coreOnly), "graph operation requires a final-core image schema")
+                local signature = graph.signatures[op]
+                assert(not (signature and signature.coreOnly), "graph operation requires a final-core image schema")
             end
         end
         nbody = 0
-        G.verify(g)
-        local regions = G.regions(g)
+        graph.verify(g)
+        local regions = graph.regions(g)
         header(g, g.map and 1 or 0)
         local certificates = g.certificates
         word(#certificates)
@@ -226,7 +227,7 @@ export function encoder(): any
         local types, slots = g.types, g.slots
         word(#types)
         for i = 1, #types do
-            word(G.classes[types[i]])
+            word(graph.classes[types[i]])
         end
         for i = 1, #types do
             word(slots[i])
@@ -250,7 +251,7 @@ export function encoder(): any
                 word(certs[i] == 0 and NONE or certs[i] - 1)
             end
             local t = b.term
-            word((assert2(termKinds[t.kind], "unknown terminator")))
+            word((assert(termKinds[t.kind], "unknown terminator")))
             word(t.value and t.value - 1 or NONE)
             word(NONE)
             word(NONE)
@@ -309,7 +310,7 @@ export function encoder(): any
             for j = 1, #slots do
                 local slot = slots[j]
                 word(str(slot.name))
-                word((assert2(slotTypes[slot.type or "any"], "unknown slot type")))
+                word((assert(slotTypes[slot.type or "any"], "unknown slot type")))
                 word(slot.record or NONE)
             end
             local methods = s.methods or {}

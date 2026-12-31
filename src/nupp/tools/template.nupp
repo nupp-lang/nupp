@@ -29,13 +29,11 @@ the two paths compute their file sets differently, which is exactly what the
 test comparing them is supposed to be able to catch. A shallow clone has no
 untracked files for the two definitions to disagree about anyway.
 ]]
-
-const fileops = require("nupp.runtime.standardos")
-
-local bundled = require("nupp.compiler.bundledlist")
-local fs = require("nupp.compiler.fs")
-local process = require("nupp.compiler.process")
-local syntax = require("nupp.compiler.shellsyntax")
+import nupp.compiler.fs
+import nupp.compiler.process
+import nupp.runtime.standardos
+import nupp.compiler.bundledlist
+import nupp.compiler.shellsyntax
 
 local join, normalize = fs.join, fs.normalize
 local basename = fs.basename
@@ -175,7 +173,7 @@ end
 export function builtins(): {string}
     local seen: {[string]: boolean} = {}
     local names: {string} = {}
-    for _, path in ipairs(bundled.list(BUILTIN_PREFIX)) do
+    for _, path in ipairs(bundledlist.list(BUILTIN_PREFIX)) do
         local name = path:sub(#BUILTIN_PREFIX + 2):match("^([^/]+)/")
         if name and not seen[name] then
             seen[name] = true
@@ -582,7 +580,7 @@ end
 --- @param name the built-in's name
 --- @return the description, or "" when it declares none or cannot be read
 export function builtinDescription(name: string): string
-    local text = bundled.source(BUILTIN_PREFIX .. "/" .. name .. "/template.lua")
+    local text = bundledlist.source(BUILTIN_PREFIX .. "/" .. name .. "/template.lua")
     if not text then
         return ""
     end
@@ -707,9 +705,9 @@ local function readTree(source: Source): {[string]: string}?, string?
         local prefix = BUILTIN_PREFIX .. "/" .. tostring(source.name)
         local files: {[string]: string} = {}
         local any = false
-        for _, path in ipairs(bundled.list(prefix)) do
+        for _, path in ipairs(bundledlist.list(prefix)) do
             local relative = path:sub(#prefix + 2)
-            local text = bundled.source(path)
+            local text = bundledlist.source(path)
             if not text then
                 return nil, "this compiler carries no " .. path
             end
@@ -843,7 +841,7 @@ export function plan(source: Source, destination: string, opts: {
     end
     local isRaw: {function(string): boolean} = {}
     for _, glob in ipairs(manifest.raw) do
-        isRaw[#isRaw + 1] = syntax.glob(glob)
+        isRaw[#isRaw + 1] = shellsyntax.glob(glob)
     end
     local files: {File} = {}
     local sources: {string} = {}
@@ -966,7 +964,7 @@ export function fetch(source: Source, into: string): Source?, string?
     clone[#clone + 1] = checkout
     local code, output = process.capture(clone)
     if code ~= 0 and source.rev then
-        fileops.remove(checkout, true)
+        standardos.remove(checkout, true)
         local fullCode, fullOutput = process.capture({
             "git",
             "-c",

@@ -1,13 +1,13 @@
 -- Calls of the C library from typed code, by what they pass and answer. Each program
 -- holds a `CALLC` and answers the same as typed code and as today's.
-local conformance = require("tests.helpers.conformance")
-local test = require("assert")
+import tests.helpers.conformance
+import assert
 
 local M = {}
 
 local function calls(source: string, expected: string): nil
     conformance.lowersTo("CALLC", source, expected)
-    test.eq(conformance.run(source, false), expected)
+    assert.eq(conformance.run(source, false), expected)
 end
 
 function M.anInteger(): nil

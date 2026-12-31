@@ -1,12 +1,10 @@
-const assert2 = require("assert")
-
-const digest2 = require("bytes").digest
+import harness
+import assert
+import bytes
 
 -- Tier 2: export a commit's parent without Git history, carry its tests forward,
 -- and grade whether an agent can rediscover the implementation without editing
 -- the specification.
-
-local harness = require("harness")
 
 local tier2 = {}
 
@@ -177,7 +175,7 @@ function tier2.digests(at: string, paths: {string}): {[string]: string}
     for _, path in ipairs(paths) do
         local target = harness.join(at, path)
         if os.exists(target) then
-            digests[path] = digest2("sha256"):computehex(harness.read(target))
+            digests[path] = bytes.digest("sha256"):computehex(harness.read(target))
         end
     end
 
@@ -259,8 +257,8 @@ function tier2.repairDiff(repo: string, commit: string, at: string, reverted: {s
     local ok, answer = pcall(function(): string
         local before = harness.join(root, "before")
         local after = harness.join(root, "after")
-        assert2(os.mkdir(before))
-        assert2(os.mkdir(after))
+        assert(os.mkdir(before))
+        assert(os.mkdir(after))
         for _, path in ipairs(reverted) do
             local prior = harness.run({"git", "-C", repo, "show", commit .. "^:" .. path})
             if prior.returncode == 0 then

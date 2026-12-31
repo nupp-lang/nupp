@@ -5,8 +5,7 @@ A name matches from its end, one dotted part at a time, so `File.close` names th
 `close` of every type called `File`. A `*` stands for any run of characters in one
 part.
 ]]
-
-local fixits = require("nupp.compiler.check.fixits")
+import nupp.compiler.check.fixits
 
 --- What was asked for.
 export type Query = {

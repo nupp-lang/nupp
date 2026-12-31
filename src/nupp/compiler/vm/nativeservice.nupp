@@ -1,8 +1,15 @@
-local unit = require("nupp.compiler.vm.nativeunit")
-local nativebindings = require("nupp.compiler.vm.nativebindings")
-local targetlayout = require("nupp.compiler.targetlayout")
-local nativeos = require("nupp.compiler.vm.nativeos")
-local metatable = require("nupp.internal.metatable")
+import nupp.compiler.vm.nativebindings
+import nupp.compiler.targetlayout
+import nupp.compiler.vm.nativeos
+import nupp.internal.metatable
+import nupp.compiler.vm.nativeunit
+import nupp.compiler.vm.nativephysical
+import nupp.compiler.vm.nativegraph
+import nupp.compiler.vm.functioncleanup
+import nupp.compiler.vm.graph
+import nupp.serde.internal.json
+import nupp.compiler.hash
+
 export const MAX_OWNERS: integer = 4096
 local scopedCalls: any = metatable.weak("k")
 local heapUses: any = metatable.weak("k")
@@ -79,7 +86,7 @@ local function pageCall(owner: any, target: any): nil
         return
     end
     need(owner.scope.name == "nupp.runtime.core.pagemappings", "page mapping bypasses ownership ledger")
-    local pages = unit.ownerModule(owner, "nupp.runtime.core.pagemappings").exports
+    local pages = nativeunit.ownerModule(owner, "nupp.runtime.core.pagemappings").exports
     need(
         target.name ~= "mapPages" or owner == pages.map or owner == pages.acquireEntry or owner == pages.acquireshared,
         "raw map bypasses ownership ledger"
@@ -106,7 +113,7 @@ local function held(signature: any): any
     local item = need(signatures[signature], "unissued service signature")
     need(next(signature) == nil and metatable.get(signature) == nil, "service signature changed")
     need(
-        unit.contains(item.owner)
+        nativeunit.contains(item.owner)
         and item.owner.body == item.body
         and item.owner.checkedSignature == item.checked
         and item.owner.scope == item.scope,
@@ -180,7 +187,7 @@ local function catalog(entry: any, roots: any, review: any): any
     end
 
     need(
-        unit.contains(entry) and permits(entry.scope.name) and not rawOwners[entry.scope.name],
+        nativeunit.contains(entry) and permits(entry.scope.name) and not rawOwners[entry.scope.name],
         "entry is outside the closed allocator service modules"
     )
     local state = {
@@ -197,7 +204,7 @@ local function catalog(entry: any, roots: any, review: any): any
     local pending = {}
 
     local function add(owner: any): any
-        need(unit.sameOwners(entry, owner) and permits(owner.scope.name), "callee outside closed service unit")
+        need(nativeunit.sameOwners(entry, owner) and permits(owner.scope.name), "callee outside closed service unit")
         local item = state.owners[owner]
         if not item then
             need(#state.order < MAX_OWNERS, "service owner limit")
@@ -238,10 +245,10 @@ local function catalog(entry: any, roots: any, review: any): any
     while cursor <= #pending do
         local item = pending[cursor]
         local owner = item.owner
-        for ordinal, node in ipairs(unit.occurrences(owner)) do
+        for ordinal, node in ipairs(nativeunit.occurrences(owner)) do
             if node.kind == "call" then
-                unit.occurrence(owner, node)
-                local raising = unit.literalRaise(owner, node)
+                nativeunit.occurrence(owner, node)
+                local raising = nativeunit.literalRaise(owner, node)
                 if raising then
                     need(not item.raw, "infrastructure cannot raise")
                     item.scoped, item.raises = true, true
@@ -249,7 +256,7 @@ local function catalog(entry: any, roots: any, review: any): any
                         node
                     ] = {owner = owner, literal = raising.literal, site = ordinal, definition = raising.definition}
                     local target = need(
-                        unit.ownerModule(owner, "nupp.runtime.core.servicescope").exports.fail,
+                        nativeunit.ownerModule(owner, "nupp.runtime.core.servicescope").exports.fail,
                         "missing checked first-error helper"
                     )
                     edge(item, target)
@@ -257,13 +264,13 @@ local function catalog(entry: any, roots: any, review: any): any
                 else
                     local moduleName, name = member(node.obj)
                     if moduleName == "nupp.runtime.vm.os" then
-                        local bound = unit.osDeclaration(owner, node)
+                        local bound = nativeunit.osDeclaration(owner, node)
                         need(osNames[name], "unsupported OS service")
                         -- Pages are mapped through the ledger (pagemappings,
                         -- over hostpages), never by an OS import.
                         need(not item.raw or name ~= "mapPages" and name ~= "unmapPages", "raw OS page call")
                         if not item.raw then
-                            local wrapper = unit.ownerModule(owner, "nupp.runtime.core.servicescope")
+                            local wrapper = nativeunit.ownerModule(owner, "nupp.runtime.core.servicescope")
                             local target = need(wrapper.exports[name], "missing exact OS wrapper")
                             edge(item, target)
                             item.scoped = true
@@ -274,16 +281,16 @@ local function catalog(entry: any, roots: any, review: any): any
                         -- it neither collects nor raises and needs no scope.
                         local _ = nativeos.foreign(owner, node, nil)
                     elseif moduleName == "nupp.runtime.vm.intrinsics" then
-                        local checked = unit.intrinsicDeclaration(owner, node)
-                        local collects, mutates = require("nupp.compiler.vm.nativegraph").intrinsicHazards(checked.name)
+                        local checked = nativeunit.intrinsicDeclaration(owner, node)
+                        local collects, mutates = nativegraph.intrinsicHazards(checked.name)
                         state.intrinsics[
                             node
                         ] = {owner = owner, checked = checked, collects = collects, mutates = mutates}
                     elseif moduleName ~= "nupp.runtime.vm.intrinsics"
                         and moduleName ~= "nupp.runtime.vm.program"
                         and moduleName ~= "nupp.runtime.vm.slots"
-                        and not unit.borrowFrom(owner, node)
-                        and not unit.localConstructionChild(owner, node)
+                        and not nativeunit.borrowFrom(owner, node)
+                        and not nativeunit.localConstructionChild(owner, node)
                     then
                         local token = node.obj.token or node.obj.name
                         local location = owner.scope.name
@@ -295,7 +302,7 @@ local function catalog(entry: any, roots: any, review: any): any
                             .. tostring(
                                 token and token.line or 0
                             )
-                        local ok, target = pcall(unit.callee, owner, node)
+                        local ok, target = pcall(nativeunit.callee, owner, node)
                         if not ok then
                             error(tostring(target) .. " [" .. location .. "]", 0)
                         end
@@ -306,11 +313,11 @@ local function catalog(entry: any, roots: any, review: any): any
                     end
                 end
             end
-            for _, t in ipairs(unit.cleanupTypes(owner, node)) do
+            for _, t in ipairs(nativeunit.cleanupTypes(owner, node)) do
                 need(not item.raw, "explicit infrastructure has an affine cleanup")
                 item.scoped, item.cleanup = true, true
                 for _, cleanup in ipairs(t.cleanups) do
-                    edge(item, unit.cleanupTarget(owner, node, t, cleanup))
+                    edge(item, nativeunit.cleanupTarget(owner, node, t, cleanup))
                 end
             end
         end
@@ -348,9 +355,9 @@ local function catalog(entry: any, roots: any, review: any): any
         item.sourceCount = count
         item.scopeParameter = item.scoped and not item.handler and count + 1 or nil
     end
-    local scope = unit.ownerModule(entry, "nupp.runtime.core.servicescope")
+    local scope = nativeunit.ownerModule(entry, "nupp.runtime.core.servicescope")
     local scopeType = need(scope.checkedExports.types.ServiceScope, "checked ServiceScope required")
-    local context = unit.ownerContext(entry)
+    local context = nativeunit.ownerContext(entry)
     state.layout = need(targetlayout.of(scopeType, context.target), "ServiceScope layout required")
     need(
         scopeType.byname.error.tag == "uint64"
@@ -358,7 +365,7 @@ local function catalog(entry: any, roots: any, review: any): any
         and state.layout.offsets.error <= state.layout.size - 8,
         "ServiceScope error field"
     )
-    unit.finish(entry)
+    nativeunit.finish(entry)
     for owner in pairs(state.owners) do
         local list = ownerCatalogs[owner] or {}
         list[#list + 1] = state
@@ -383,7 +390,7 @@ export function options(catalog: any, owner: any): any
     local state = need(catalogs[catalog], "unissued service catalogue")
     local item = need(state.owners[owner], "owner outside service closure")
     held(item.signature)
-    local result = unit.ownerOptions(owner, owner.nativeABI or "leaf")
+    local result = nativeunit.ownerOptions(owner, owner.nativeABI or "leaf")
     supplied[result] = item
 
     return result
@@ -409,7 +416,7 @@ export function builderownership(sig: any, holder: any, parameter: integer?): an
     if holder.scope.name ~= "nupp.runtime.core.corestrings" then
         return nil
     end
-    local home = unit.ownerModule(holder, "nupp.runtime.core.corestrings")
+    local home = nativeunit.ownerModule(holder, "nupp.runtime.core.corestrings")
     if holder ~= home.exports.open and holder ~= home.exports.close then
         return nil
     end
@@ -448,7 +455,7 @@ export function builderownership(sig: any, holder: any, parameter: integer?): an
         and #result.cleanups == 1
         and result.cleanups[1].kind == "function"
         and result.cleanups[1].functionType == home.exports.close.checkedSignature
-        and unit.cleanupTarget(holder, holder.body.rets[1], result, result.cleanups[1]) == home.exports.close,
+        and nativeunit.cleanupTarget(holder, holder.body.rets[1], result, result.cleanups[1]) == home.exports.close,
         "checked Builder acquisition differs"
     )
 
@@ -459,9 +466,9 @@ export function builderacquisition(caller: any, node: any, target: any, index: i
     if target.scope.name ~= "nupp.runtime.core.corestrings" or target.name ~= "open" or index ~= 2 then
         return false
     end
-    unit.call(caller, node, target)
+    nativeunit.call(caller, node, target)
 
-    return target == unit.ownerModule(caller, "nupp.runtime.core.corestrings").exports.open
+    return target == nativeunit.ownerModule(caller, "nupp.runtime.core.corestrings").exports.open
 end
 
 const BUILDER_PROOF_LIMIT: integer = 1000
@@ -522,7 +529,7 @@ export function validatebuilderreturn(proof: any, holder: any, source: any, node
         "Builder return identity differs"
     )
     local result = builderownership(plan.item.signature, holder)
-    unit.occurrence(holder, node)
+    nativeunit.occurrence(holder, node)
     need(
         node.exprs[1] == plan.expression
         and plan.expression.kind == "name"
@@ -551,10 +558,7 @@ end
 export function validatebuildervalue(proof: any, holder: any, descriptor: any): boolean
     local plan = need(builderplans[proof], "unissued Builder creation origin")
     validatebuilderreturn(proof, holder, plan.source, plan.node)
-    need(
-        plan.view and require("nupp.compiler.vm.nativephysical").same(plan.view.target, descriptor),
-        "Builder creation value differs"
-    )
+    need(plan.view and nativephysical.same(plan.view.target, descriptor), "Builder creation value differs")
 
     return true
 end
@@ -566,7 +570,7 @@ local function builderreturn(ctx: any, node: any, source: any, value: integer): 
         result and value == 2 and node.kind == "returnStmt" and #node.exprs == 1,
         "Builder return requires the exact second formal"
     )
-    local register = unit.ownerModule(item.owner, "nupp.runtime.vm.collector").exports.handleRegister
+    local register = nativeunit.ownerModule(item.owner, "nupp.runtime.vm.collector").exports.handleRegister
     builderinterval(ctx.g, ctx.block, #ctx.block.op, register)
     local proof = {}
     builderplans[
@@ -588,12 +592,12 @@ export function buildercleanup(g: any, declaration: any, actual: any?): boolean
     end
     local holder = call.caller.owner
     local acquisition = call.acquisition or call.node
-    local home = unit.ownerModule(holder, "nupp.runtime.core.corestrings")
+    local home = nativeunit.ownerModule(holder, "nupp.runtime.core.corestrings")
     need(
         graphs[g] == call.caller
         and call.target.owner == home.exports.close
         and acquisition.kind == "call"
-        and unit.callee(holder, acquisition) == home.exports.open,
+        and nativeunit.callee(holder, acquisition) == home.exports.open,
         "Builder cleanup requires its exact acquisition"
     )
     if call.acquisition then
@@ -603,22 +607,20 @@ export function buildercleanup(g: any, declaration: any, actual: any?): boolean
             and call.owner.expr == acquisition
             and call.node.exprs[call.owner.index] == acquisition
             and call.owner.type == call.cleanupType
-            and require("nupp.compiler.vm.functioncleanup").localOwner(call.node, call.owner.index) == call.owner,
+            and functioncleanup.localOwner(call.node, call.owner.index) == call.owner,
             "Builder cleanup lost its lexical owner"
         )
     end
     local opened = call.caller.state.owners[home.exports.open]
     need(
-        call.cleanupType == unit.checkedOccurrenceType(holder, acquisition)
+        call.cleanupType == nativeunit.checkedOccurrenceType(holder, acquisition)
         and call.cleanupType == builderownership(opened.signature, home.exports.open)
-        and unit.cleanupTarget(holder, call.node, call.cleanupType, call.cleanup) == home.exports.close,
+        and nativeunit.cleanupTarget(holder, call.node, call.cleanupType, call.cleanup) == home.exports.close,
         "Builder cleanup registration differs"
     )
     validateIssued(declaration)
     if actual then
-        require(
-            "nupp.compiler.vm.nativephysical"
-        ).buildercleanupoperand(holder, actual, acquisition, declaration.physical)
+        nativephysical.buildercleanupoperand(holder, actual, acquisition, declaration.physical)
     end
 
     return true
@@ -630,7 +632,7 @@ end
 export function arenaOwnership(sig: any, holder: any, parameter: integer?): any
     local item = held(sig)
     need(item.owner == holder and item.scoped and not item.raw, "foreign arena ownership signature")
-    local home = unit.ownerModule(holder, "nupp.runtime.vm.arena")
+    local home = nativeunit.ownerModule(holder, "nupp.runtime.vm.arena")
     need(holder.scope == home, "arena ownership requires the reviewed arena module")
     local arenaType = need(home.checkedExports.types.Arena, "checked Arena type is absent")
     local close = need(home.exports.close, "checked Arena terminal is absent")
@@ -690,7 +692,7 @@ export function arenaOwnership(sig: any, holder: any, parameter: integer?): any
     -- Consume the sealed annotation/declaration bridge, never a matching name
     -- or the distinct cleanup registration record's table identity.
     need(
-        unit.cleanupTarget(holder, holder.body.rets[1], result, terminal) == close,
+        nativeunit.cleanupTarget(holder, holder.body.rets[1], result, terminal) == close,
         "Arena result lacks the exact checked terminal registration"
     )
 
@@ -703,11 +705,11 @@ end
 export function dependentReturn(sig: any, holder: any): any
     local item = held(sig)
     need(item.owner == holder and not item.raw, "foreign dependent return signature")
-    local arena = unit.ownerModule(holder, "nupp.runtime.vm.arena")
-    local heap = unit.ownerModule(holder, "nupp.runtime.vm.heap")
+    local arena = nativeunit.ownerModule(holder, "nupp.runtime.vm.arena")
+    local heap = nativeunit.ownerModule(holder, "nupp.runtime.vm.heap")
     local metadata = holder == heap.exports.classAt
     local builderHome = holder.scope.name == "nupp.runtime.core.corestrings"
-        and unit.ownerModule(holder, "nupp.runtime.core.corestrings")
+        and nativeunit.ownerModule(holder, "nupp.runtime.core.corestrings")
         or nil
     local builderMetadata = builderHome and holder == builderHome.exports.descriptor
     need(item.scoped or metadata or builderMetadata, "foreign dependent return signature")
@@ -724,7 +726,7 @@ export function dependentReturn(sig: any, holder: any): any
         backing = arena.checkedExports.types.Arena
     elseif builderMetadata then
         backing = builderHome.checkedExports.types.Builder
-        local common = unit.ownerModule(holder, "nupp.runtime.core.storage")
+        local common = nativeunit.ownerModule(holder, "nupp.runtime.core.storage")
         local result = holder.resultType
         need(
             result.tag == "borrowed"
@@ -777,8 +779,8 @@ export function managedResult(sig: any, holder: any): any
     if item.scope.name ~= "nupp.runtime.vm.heap" and item.scope.name ~= "nupp.runtime.vm.collector" then
         return nil
     end
-    local heap = unit.ownerModule(holder, "nupp.runtime.vm.heap")
-    local collector = unit.ownerModule(holder, "nupp.runtime.vm.collector")
+    local heap = nativeunit.ownerModule(holder, "nupp.runtime.vm.heap")
+    local collector = nativeunit.ownerModule(holder, "nupp.runtime.vm.collector")
     if holder ~= heap.exports.allocRaw and holder ~= collector.exports.allocate then
         return nil
     end
@@ -855,10 +857,10 @@ local function heapUseEvidence(sig: any, caller: any, node: any, index: integer)
     if caller.scope.name ~= "nupp.runtime.core.cellservice" and caller.scope.name ~= "nupp.runtime.core.heapentry" then
         return nil
     end
-    local cell = unit.ownerModule(caller, "nupp.runtime.core.cellservice")
-    local entry = unit.ownerModule(caller, "nupp.runtime.core.heapentry")
-    local heap = unit.ownerModule(caller, "nupp.runtime.vm.heap")
-    local collector = unit.ownerModule(caller, "nupp.runtime.vm.collector")
+    local cell = nativeunit.ownerModule(caller, "nupp.runtime.core.cellservice")
+    local entry = nativeunit.ownerModule(caller, "nupp.runtime.core.heapentry")
+    local heap = nativeunit.ownerModule(caller, "nupp.runtime.vm.heap")
+    local collector = nativeunit.ownerModule(caller, "nupp.runtime.vm.collector")
     local permitted = caller == cell.exports.construct
         and (target.owner == collector.exports.allocate or target.owner == collector.exports.initialized)
         or caller == cell.functions.validInput and target.owner == heap.exports.isLiveSlot
@@ -883,8 +885,8 @@ local function heapUseEvidence(sig: any, caller: any, node: any, index: integer)
         node.unsafeOwnershipOperation == "borrowed pointer passed to a plain parameter",
         "Heap call requires its checked unsafe source relation"
     )
-    unit.call(caller, node, target.owner)
-    unit.occurrence(caller, argument)
+    nativeunit.call(caller, node, target.owner)
+    nativeunit.occurrence(caller, argument)
 
     return {
         target = target,
@@ -965,16 +967,16 @@ export function cellRoles(g: any): any
     if item.scope.name ~= "nupp.runtime.core.cellservice" then
         return nil
     end
-    local cell = unit.ownerModule(item.owner, "nupp.runtime.core.cellservice")
+    local cell = nativeunit.ownerModule(item.owner, "nupp.runtime.core.cellservice")
     if item.owner ~= cell.exports.construct then
         return nil
     end
-    local roots = unit.ownerModule(item.owner, "nupp.runtime.core.frameroots")
-    local heap = unit.ownerModule(item.owner, "nupp.runtime.vm.heap")
-    local collector = unit.ownerModule(item.owner, "nupp.runtime.vm.collector")
-    local objects = unit.ownerModule(item.owner, "nupp.runtime.vm.objectconstruct")
-    local scope = unit.ownerModule(item.owner, "nupp.runtime.core.servicescope")
-    local values = unit.ownerModule(item.owner, "nupp.runtime.vm.values")
+    local roots = nativeunit.ownerModule(item.owner, "nupp.runtime.core.frameroots")
+    local heap = nativeunit.ownerModule(item.owner, "nupp.runtime.vm.heap")
+    local collector = nativeunit.ownerModule(item.owner, "nupp.runtime.vm.collector")
+    local objects = nativeunit.ownerModule(item.owner, "nupp.runtime.vm.objectconstruct")
+    local scope = nativeunit.ownerModule(item.owner, "nupp.runtime.core.servicescope")
+    local values = nativeunit.ownerModule(item.owner, "nupp.runtime.vm.values")
 
     return {
         validInput = cell.functions.validInput,
@@ -1005,20 +1007,20 @@ export function entryRoles(g: any): any
     if item.scope.name ~= "nupp.runtime.core.heapentry" then
         return nil
     end
-    local entry = unit.ownerModule(item.owner, "nupp.runtime.core.heapentry")
+    local entry = nativeunit.ownerModule(item.owner, "nupp.runtime.core.heapentry")
     if item.owner ~= entry.exports.run then
         return nil
     end
-    local arena = unit.ownerModule(item.owner, "nupp.runtime.vm.arena")
-    local heap = unit.ownerModule(item.owner, "nupp.runtime.vm.heap")
-    local collector = unit.ownerModule(item.owner, "nupp.runtime.vm.collector")
-    local cell = unit.ownerModule(item.owner, "nupp.runtime.core.cellservice")
-    local roots = unit.ownerModule(item.owner, "nupp.runtime.core.frameroots")
-    local rootentry = unit.ownerModule(item.owner, "nupp.runtime.core.rootentry")
-    local frames = unit.ownerModule(item.owner, "nupp.runtime.core.frames")
-    local scope = unit.ownerModule(item.owner, "nupp.runtime.core.servicescope")
-    local pages = unit.ownerModule(item.owner, "nupp.runtime.core.pagemappings")
-    local values = unit.ownerModule(item.owner, "nupp.runtime.vm.values")
+    local arena = nativeunit.ownerModule(item.owner, "nupp.runtime.vm.arena")
+    local heap = nativeunit.ownerModule(item.owner, "nupp.runtime.vm.heap")
+    local collector = nativeunit.ownerModule(item.owner, "nupp.runtime.vm.collector")
+    local cell = nativeunit.ownerModule(item.owner, "nupp.runtime.core.cellservice")
+    local roots = nativeunit.ownerModule(item.owner, "nupp.runtime.core.frameroots")
+    local rootentry = nativeunit.ownerModule(item.owner, "nupp.runtime.core.rootentry")
+    local frames = nativeunit.ownerModule(item.owner, "nupp.runtime.core.frames")
+    local scope = nativeunit.ownerModule(item.owner, "nupp.runtime.core.servicescope")
+    local pages = nativeunit.ownerModule(item.owner, "nupp.runtime.core.pagemappings")
+    local values = nativeunit.ownerModule(item.owner, "nupp.runtime.vm.values")
 
     return {
         owner = item.owner,
@@ -1124,7 +1126,7 @@ export function entryBindings(ctx: any, node: any?): nil
     local item = graphs[ctx.g]
     if item and item.scoped and item.handler then
         -- The handler's context (its fifth parameter) holds the entry's scope.
-        local constants = unit.ownerModule(item.owner, "nupp.runtime.core.context").exportedConstants
+        local constants = nativeunit.ownerModule(item.owner, "nupp.runtime.core.context").exportedConstants
         local at = need(tonumber(constants.SERVICE_SCOPE), "context lacks SERVICE_SCOPE")
         local site = node or item.owner.node
         local offset = ctx.emit(site, "NativeConstant", {tostring(at)}, "int64")
@@ -1151,17 +1153,17 @@ export function target(ctx: any, node: any): any
         return nil
     end
     need(call.owner == ctx.fn, "service call owner differs")
-    unit.occurrence(ctx.fn, node)
+    nativeunit.occurrence(ctx.fn, node)
     if call.raising then
-        need(unit.literalRaise(ctx.fn, node) ~= nil, "checked literal raise changed")
+        need(nativeunit.literalRaise(ctx.fn, node) ~= nil, "checked literal raise changed")
     elseif call.os then
-        local actual = unit.osDeclaration(ctx.fn, node)
+        local actual = nativeunit.osDeclaration(ctx.fn, node)
         need(
             actual.definition == call.os.definition and actual.signature == call.os.signature,
             "redirected OS identity changed"
         )
     else
-        unit.call(ctx.fn, node, call.target)
+        nativeunit.call(ctx.fn, node, call.target)
     end
 
     return call.target
@@ -1236,9 +1238,9 @@ local function publicationEvidence(call: any): any
     if holder.scope.name ~= "nupp.runtime.core.heapentry" and holder.scope.name ~= "nupp.runtime.core.cellservice" then
         return nil
     end
-    local entry = unit.ownerModule(holder, "nupp.runtime.core.heapentry")
-    local cell = unit.ownerModule(holder, "nupp.runtime.core.cellservice")
-    local roots = unit.ownerModule(holder, "nupp.runtime.core.frameroots")
+    local entry = nativeunit.ownerModule(holder, "nupp.runtime.core.heapentry")
+    local cell = nativeunit.ownerModule(holder, "nupp.runtime.core.cellservice")
+    local roots = nativeunit.ownerModule(holder, "nupp.runtime.core.frameroots")
     if (holder ~= entry.exports.run and holder ~= cell.exports.construct)
         or call.target.owner ~= roots.exports.publish
         or call.cleanup
@@ -1252,10 +1254,10 @@ local function publicationEvidence(call: any): any
         source and source.owner == holder and source.target == roots.exports.publish,
         "publication requires its original checked call"
     )
-    unit.call(holder, call.node, roots.exports.publish)
+    nativeunit.call(holder, call.node, roots.exports.publish)
     local expression = call.node.args.exprs[2]
-    unit.occurrence(holder, expression)
-    local heap = unit.ownerModule(holder, "nupp.runtime.vm.heap")
+    nativeunit.occurrence(holder, expression)
+    local heap = nativeunit.ownerModule(holder, "nupp.runtime.vm.heap")
     need(
         expression.kind == "castExpr"
         and expression.expr.kind == "name"
@@ -1381,7 +1383,6 @@ local function bindPublication(ctx: any, decl: any, values: any): nil
         return
     end
     need(call.publication == nil, "publication binding cannot be reissued")
-    local physical = require("nupp.compiler.vm.nativephysical")
     local actual = need(ctx.g.nativePhysical.values[values[2]], "publication lost its Heap descriptor")
     local row
     for _, block in ipairs(ctx.g.blocks) do
@@ -1394,12 +1395,12 @@ local function bindPublication(ctx: any, decl: any, values: any): nil
         end
     end
     need(row ~= nil, "publication lacks its original cast operation")
-    physical.validateCast(row[2])
+    nativephysical.validateCast(row[2])
     need(
         row[2].source.checkedType == evidence.checked
         and row[2].target.checkedType == evidence.result
-        and physical.sameValue(row[2].target, actual)
-        and physical.dependent(actual),
+        and nativephysical.sameValue(row[2].target, actual)
+        and nativephysical.dependent(actual),
         "publication cast lost its Heap dependency"
     )
     evidence.graph, evidence.row, evidence.view, evidence.actual = ctx.g, row, row[2], actual
@@ -1418,8 +1419,7 @@ export function publicationArgument(g: any, decl: any, index: integer, value: in
     if not saved then
         return false
     end
-    local physical = require("nupp.compiler.vm.nativephysical")
-    physical.validateCast(saved.view)
+    nativephysical.validateCast(saved.view)
     local actual = g.nativePhysical and g.nativePhysical.values[value]
     need(
         saved.row[2] == saved.view
@@ -1427,8 +1427,8 @@ export function publicationArgument(g: any, decl: any, index: integer, value: in
         and saved.view.source.checkedType == saved.checked
         and saved.view.target.checkedType == saved.result
         and actual
-        and physical.sameValue(saved.actual, actual)
-        and physical.dependent(actual),
+        and nativephysical.sameValue(saved.actual, actual)
+        and nativephysical.dependent(actual),
         "publication Heap descriptor changed"
     )
     need(publicationReaches(g, value, saved.row), "publication Heap SSA lineage changed")
@@ -1455,7 +1455,7 @@ end
 
 export function cleanupTarget(ctx: any, node: any, t: any, cleanup: any): any
     local item = need(graphs[ctx.g], "cleanup requires issued service graph")
-    local dest = unit.cleanupTarget(ctx.fn, node, t, cleanup)
+    local dest = nativeunit.cleanupTarget(ctx.fn, node, t, cleanup)
     need(item.state.owners[dest], "cleanup target outside complete service catalogue")
     return dest
 end
@@ -1489,12 +1489,12 @@ export function cleanupDeclaration(ctx: any, node: any, t: any, cleanup: any, de
     if node.kind == "localStmt" then
         need(holder and holder.stat == node, "local cleanup requires its checked owner")
         need(
-            require("nupp.compiler.vm.functioncleanup").localOwner(node, holder.index) == holder and holder.type == t,
+            functioncleanup.localOwner(node, holder.index) == holder and holder.type == t,
             "local cleanup acquisition type differs"
         )
-        unit.occurrence(ctx.fn, holder.expr)
+        nativeunit.occurrence(ctx.fn, holder.expr)
         need(
-            holder.expr.kind == "call" and unit.checkedOccurrenceType(ctx.fn, holder.expr) == t,
+            holder.expr.kind == "call" and nativeunit.checkedOccurrenceType(ctx.fn, holder.expr) == t,
             "local cleanup requires its checked acquisition call"
         )
         record.owner = holder
@@ -1526,7 +1526,7 @@ export function raise(ctx: any, node: any): any
         return nil
     end
     need(
-        raising.owner == ctx.fn and unit.literalRaise(ctx.fn, node).literal == raising.literal,
+        raising.owner == ctx.fn and nativeunit.literalRaise(ctx.fn, node).literal == raising.literal,
         "service literal raise differs"
     )
 
@@ -1581,7 +1581,7 @@ local function arenaHome(item: any): any
     if item.scope.name ~= "nupp.runtime.vm.arena" then
         return nil
     end
-    local home = unit.ownerModule(item.owner, "nupp.runtime.vm.arena")
+    local home = nativeunit.ownerModule(item.owner, "nupp.runtime.vm.arena")
     if item.owner == home.exports.open
         or item.owner == home.exports.openGrowable
         or item.owner == home.functions.openWith
@@ -1657,7 +1657,7 @@ export function recordArena(ctx: any, node: any, op: string, args: any): nil
         return
     end
     if item.managedResult then
-        unit.occurrence(item.owner, node)
+        nativeunit.occurrence(item.owner, node)
         local list = managedRows[ctx.g] or {}
         managedRows[ctx.g] = list
         local keys, fixed = {}, {}
@@ -1685,7 +1685,7 @@ export function recordArena(ctx: any, node: any, op: string, args: any): nil
     if not arenaHome(item) then
         return
     end
-    unit.occurrence(item.owner, node)
+    nativeunit.occurrence(item.owner, node)
     local rows = arenaRows[ctx.g] or {}
     arenaRows[ctx.g] = rows
     local record = {node = node, block = ctx.block, at = #ctx.block.op, op = op, args = args}
@@ -1783,7 +1783,7 @@ local function arenaInitializer(holder: any, expression: any): any
         "Arena return requires an unchanged checked binding"
     )
     local found = nil
-    for _, node in ipairs(unit.occurrences(holder)) do
+    for _, node in ipairs(nativeunit.occurrences(holder)) do
         if node.kind == "localStmt" then
             for index, name in ipairs(node.names) do
                 if name.definition == expression.token.definition then
@@ -1805,13 +1805,12 @@ export function arenaOffset(ctx: any, node: any, value: integer): nil
     if not home or item.owner ~= home.functions.openWith then
         return
     end
-    unit.occurrence(item.owner, node)
+    nativeunit.occurrence(item.owner, node)
     local moduleName, name = member(node.obj)
     if moduleName ~= "nupp.runtime.vm.intrinsics" or name ~= "offset" then
         return
     end
-    local physical = require("nupp.compiler.vm.nativephysical")
-    local descriptor = physical.describe(ctx.g.nativePhysical.context, node.inferredType)
+    local descriptor = nativephysical.describe(ctx.g.nativePhysical.context, node.inferredType)
     need(
         descriptor.storageType.tag == "voidptr" and #descriptor.ownership == 0 and not descriptor.nullable,
         "Arena offset must remain a plain checked pointer"
@@ -1836,14 +1835,14 @@ export function arenaOffsetOrigin(g: any, args: any, value: integer): boolean
     for _, row in ipairs(arenaRows[g] or {}) do
         if row.offsetDescriptor and row.args == args then
             arenaRow(g, row.node, "PointerOffset")
-            unit.occurrence(item.owner, row.node)
+            nativeunit.occurrence(item.owner, row.node)
             need(
                 row.block.dst[row.at] == value
                 and row.node.inferredType == row.offsetType
                 and g.nativePhysical.values[value] == row.offsetDescriptor,
                 "Arena offset source or descriptor changed"
             )
-            require("nupp.compiler.vm.nativephysical").validate(row.offsetDescriptor)
+            nativephysical.validate(row.offsetDescriptor)
             for index = 1, 2 do
                 need(arenaValueKey(g, args[index]) == row.offsetOperands[index], "Arena offset operand changed")
             end
@@ -1873,9 +1872,8 @@ local function arenaReaches(g: any, value: integer, row: any, word: boolean?, ac
             if dst == value then
                 local op, args = block.op[index], block.args[index]
                 if op == "NativePointerView" and not word then
-                    local physical = require("nupp.compiler.vm.nativephysical")
-                    physical.validateCast(args[2])
-                    local mode = physical.viewKind(args[2])
+                    nativephysical.validateCast(args[2])
+                    local mode = nativephysical.viewKind(args[2])
                     if mode == "nonnull" or mode == "binding" or mode == nil then
                         local result = arenaReaches(g, args[1], row, word, active)
                         active[value] = nil
@@ -1917,7 +1915,7 @@ end
 local function arenaRecipe(ctx: any, node: any, source: any): any
     local item = need(graphs[ctx.g], "Arena return requires an issued service graph")
     local home = need(arenaHome(item), "owning return is outside reviewed Arena constructors")
-    unit.occurrence(item.owner, node)
+    nativeunit.occurrence(item.owner, node)
     need(node.kind == "returnStmt" and #node.exprs == 1, "Arena returns exactly one owner")
     local result = arenaOwnership(item.signature, item.owner)
     local expression = node.exprs[1]
@@ -1955,7 +1953,7 @@ local function arenaRecipe(ctx: any, node: any, source: any): any
         )
         local map = arenaInitializer(item.owner, offset.args.exprs[1])
         local mapping = item.state.calls[map]
-        local region = unit.ownerModule(item.owner, "nupp.runtime.core.servicescope")
+        local region = nativeunit.ownerModule(item.owner, "nupp.runtime.core.servicescope")
         need(
             mapping and mapping.os and mapping.target == region.exports.mapPages,
             "Arena construction lacks the exact retained mapping wrapper"
@@ -1971,7 +1969,7 @@ local function arenaRecipe(ctx: any, node: any, source: any): any
         )
         local metadata = index.args.exprs[1]
         need(
-            metadata.kind == "call" and unit.callee(item.owner, metadata) == home.functions.metadataOffset,
+            metadata.kind == "call" and nativeunit.callee(item.owner, metadata) == home.functions.metadataOffset,
             "Arena metadata offset helper differs"
         )
         recipe.mode, recipe.cast, recipe.offset, recipe.map, recipe.metadata = "create", cast, offset, map, metadata
@@ -2125,13 +2123,12 @@ local function verifyArenaRecipe(g: any, recipe: any, value: integer): nil
         graphs[g] == item and arenaHome(item) == home and arenaOwnership(item.signature, item.owner) == recipe.result,
         "Arena return owner/body/signature changed"
     )
-    unit.occurrence(item.owner, recipe.node)
+    nativeunit.occurrence(item.owner, recipe.node)
     need(recipe.node.exprs[1] == recipe.expression, "Arena selected return changed")
-    local physical = require("nupp.compiler.vm.nativephysical")
     local row, acquisition
     local stores = {}
     if recipe.mode == "forward" then
-        physical.arenaForward(item.owner, recipe.source, recipe.call, g.nativePhysical.signature)
+        nativephysical.arenaForward(item.owner, recipe.source, recipe.call, g.nativePhysical.signature)
         row = arenaRow(g, recipe.call, "NativeLeafCall")
         acquisition = row
         local call = need(calls[row.args[1]], "Arena forwarding call is unissued")
@@ -2153,7 +2150,7 @@ local function verifyArenaRecipe(g: any, recipe: any, value: integer): nil
         row = arenaRow(g, recipe.cast, "NativePointerView")
         need(arenaReaches(g, row.args[1], offset), "Arena result is not the derived mapped pointer")
         local view = row.args[2]
-        physical.validateCast(view)
+        nativephysical.validateCast(view)
         need(view.node == recipe.cast and view.target.checkedType == recipe.result.inner, "Arena result cast changed")
         local seen = {}
         for _, store in ipairs(arenaRows[g] or {}) do
@@ -2165,7 +2162,7 @@ local function verifyArenaRecipe(g: any, recipe: any, value: integer): nil
                     and args[4].field == store.access,
                     "Arena initialization store changed"
                 )
-                physical.validateField(store.access)
+                nativephysical.validateField(store.access)
                 for index = 1, 3 do
                     need(arenaValueKey(g, args[index]) == store.store[index], "Arena initialization operand changed")
                 end
@@ -2214,13 +2211,13 @@ end
 local function managedRecipe(ctx: any, stage: any, source: any): any
     local item = need(graphs[ctx.g], "managed return requires an issued graph")
     local proof = need(managedResult(item.signature, item.owner), "owner has no managed result")
-    local heap = unit.ownerModule(item.owner, "nupp.runtime.vm.heap")
+    local heap = nativeunit.ownerModule(item.owner, "nupp.runtime.vm.heap")
     local node = stage.node
-    unit.occurrence(item.owner, node)
+    nativeunit.occurrence(item.owner, node)
     need(node.kind == "returnStmt" and #node.exprs == 1, "managed return requires one checked expression")
     local expression = node.exprs[1]
     need(
-        unit.checkedOccurrenceType(item.owner, expression) == item.owner.resultType,
+        nativeunit.checkedOccurrenceType(item.owner, expression) == item.owner.resultType,
         "managed return checked result changed"
     )
     local recipe = {
@@ -2246,7 +2243,7 @@ local function managedRecipe(ctx: any, stage: any, source: any): any
         )
         need(#expression.args.exprs == 3, "managed forwarding argument count differs")
         for index, argument in ipairs(expression.args.exprs) do
-            unit.occurrence(item.owner, argument)
+            nativeunit.occurrence(item.owner, argument)
             need(
                 argument.kind == "name" and argument.token.definition == item.owner.parameterDefinitions[index],
                 "managed forwarding Heap, kind or extent source differs"
@@ -2260,7 +2257,7 @@ local function managedRecipe(ctx: any, stage: any, source: any): any
             "managed allocation requires its checked Header cast"
         )
         local pointer = cast.expr
-        local decl = unit.intrinsicDeclaration(item.owner, pointer)
+        local decl = nativeunit.intrinsicDeclaration(item.owner, pointer)
         need(
             decl.name == "pointer" and #pointer.args.exprs == 1,
             "managed allocation requires its checked address conversion"
@@ -2294,11 +2291,11 @@ local function verifyManagedRecipe(g: any, recipe: any, value: integer): nil
         graphs[g] == item and managedResult(item.signature, item.owner) == recipe.proof,
         "managed return owner changed"
     )
-    unit.occurrence(item.owner, recipe.node)
+    nativeunit.occurrence(item.owner, recipe.node)
     need(recipe.node.exprs[1] == recipe.expression, "managed return expression changed")
     local rows = {}
     for _, row in ipairs(recipe.rows) do
-        unit.occurrence(item.owner, row.node)
+        nativeunit.occurrence(item.owner, row.node)
         need(
             row.node.inferredType == row.checked
             and g.blocks[row.block.id] == row.block
@@ -2337,7 +2334,7 @@ local function verifyManagedRecipe(g: any, recipe: any, value: integer): nil
                 "managed forwarding Heap, kind or extent SSA differs"
             )
         end
-        local origin = require("nupp.compiler.vm.nativephysical").managedOrigin(recipe.source)
+        local origin = nativephysical.managedOrigin(recipe.source)
         need(
             origin
             and origin.call == recipe.call
@@ -2532,9 +2529,7 @@ export function validateArenaValue(proof: any, holder: any, descriptor: any): bo
     local plan = need(arenaPlans[proof], "unissued Arena creation origin")
     validateArenaReturn(proof, holder, plan.source, plan.node)
     need(
-        plan.mode == "create"
-        and plan.view
-        and require("nupp.compiler.vm.nativephysical").same(plan.view.target, descriptor),
+        plan.mode == "create" and plan.view and nativephysical.same(plan.view.target, descriptor),
         "Arena creation value differs"
     )
 
@@ -2555,19 +2550,19 @@ export function arenaCleanup(g: any, decl: any, actual: any?): boolean
     -- exact checked owner retains the acquisition independently of the cleanup site.
     local acquisition = call.acquisition or call.node
     if call.acquisition then
-        unit.occurrence(call.caller.owner, call.node)
+        nativeunit.occurrence(call.caller.owner, call.node)
         local holder = call.owner
         need(
             holder
             and call.node.kind == "localStmt"
             and holder.expr == call.acquisition
             and call.node.exprs[holder.index] == call.acquisition
-            and require("nupp.compiler.vm.functioncleanup").localOwner(call.node, holder.index) == holder,
+            and functioncleanup.localOwner(call.node, holder.index) == holder,
             "local cleanup acquisition changed"
         )
         need(holder.type == call.cleanupType, "local cleanup acquisition type differs")
     end
-    unit.occurrence(call.caller.owner, acquisition)
+    nativeunit.occurrence(call.caller.owner, acquisition)
     local home = arenaHome(call.caller)
     local acquired
     if home then
@@ -2579,11 +2574,11 @@ export function arenaCleanup(g: any, decl: any, actual: any?): boolean
         need(
             fixture
             or holder.scope.name == "nupp.runtime.core.heapentry"
-            and holder == unit.ownerModule(holder, "nupp.runtime.core.heapentry").exports.run,
+            and holder == nativeunit.ownerModule(holder, "nupp.runtime.core.heapentry").exports.run,
             "implicit Arena cleanup caller is outside reviewed acquisition"
         )
-        home = unit.ownerModule(holder, "nupp.runtime.vm.arena")
-        local opener = acquisition.kind == "call" and unit.callee(holder, acquisition) or nil
+        home = nativeunit.ownerModule(holder, "nupp.runtime.vm.arena")
+        local opener = acquisition.kind == "call" and nativeunit.callee(holder, acquisition) or nil
         need(
             opener == home.exports.open or fixture and opener == home.exports.openGrowable,
             "heap entry cleanup requires its exact Arena acquisition"
@@ -2595,19 +2590,17 @@ export function arenaCleanup(g: any, decl: any, actual: any?): boolean
         graphs[g] == call.caller
         and call.target.owner == home.exports.close
         and acquisition.kind == "call"
-        and call.cleanupType == unit.checkedOccurrenceType(call.caller.owner, acquisition)
+        and call.cleanupType == nativeunit.checkedOccurrenceType(call.caller.owner, acquisition)
         and call.cleanupType == acquired,
         "implicit Arena cleanup registration differs"
     )
     need(
-        unit.cleanupTarget(call.caller.owner, call.node, call.cleanupType, call.cleanup) == call.target.owner,
+        nativeunit.cleanupTarget(call.caller.owner, call.node, call.cleanupType, call.cleanup) == call.target.owner,
         "implicit Arena cleanup target changed"
     )
     validateIssued(decl)
     if actual then
-        require(
-            "nupp.compiler.vm.nativephysical"
-        ).arenaCleanupOperand(call.caller.owner, actual, acquisition, decl.physical)
+        nativephysical.arenaCleanupOperand(call.caller.owner, actual, acquisition, decl.physical)
     end
 
     return true
@@ -2617,7 +2610,6 @@ end
 -- construction failure, every failure exit must consume it exactly once or
 -- prove the explicit retained-backing state that forbids retirement.
 local function verifyArenaFailure(g: any, record: any, failed: any, canReturn: any, scopeOrigin: any): nil
-    local physical = require("nupp.compiler.vm.nativephysical")
     local definitions, incoming = {}, {}
     for _, block in ipairs(g.blocks) do
         for index, value in ipairs(block.dst) do
@@ -2640,7 +2632,7 @@ local function verifyArenaFailure(g: any, record: any, failed: any, canReturn: a
         end
         local descriptor = g.nativePhysical.values[value]
 
-        return descriptor ~= nil and physical.sameArenaOwner(record.arena.source, descriptor)
+        return descriptor ~= nil and nativephysical.sameArenaOwner(record.arena.source, descriptor)
     end
 
     local literal: function(integer, any, any): boolean?
@@ -2812,20 +2804,18 @@ export function unmanagedReturn(ctx: any, stage: any?): any
     local g, block, value = ctx.g, ctx.block, stage.values[1]
     local arena, arenaProof, dependent, managed, managedProof
     if kind == "affine" and builderownership(item.signature, item.owner) then
-        local physical = require("nupp.compiler.vm.nativephysical")
         local source = need(
             g.nativePhysical and g.nativePhysical.values[value],
             "Builder return lacks its physical source"
         )
         local proof = builderreturn(ctx, stage.node, source, value)
-        local view = physical.builderreturnview(ctx.fn, source, stage.node, proof)
+        local view = nativephysical.builderreturnview(ctx.fn, source, stage.node, proof)
         builderplans[proof].view = view
         value = ctx.emit(stage.node, "NativePointerView", {value, view}, "voidptr")
         g.nativePhysical.values[value] = view.target
         stage.values[1] = value
         kind = "voidptr"
     elseif kind == "affine" then
-        local physical = require("nupp.compiler.vm.nativephysical")
         local source = need(
             g.nativePhysical and g.nativePhysical.values[value],
             "Arena return lacks its physical source"
@@ -2836,14 +2826,13 @@ export function unmanagedReturn(ctx: any, stage: any?): any
         end
         arenaProof = {}
         arenaPlans[arenaProof] = arena
-        local view = physical.arenaReturnView(ctx.fn, source, stage.node, arenaProof)
+        local view = nativephysical.arenaReturnView(ctx.fn, source, stage.node, arenaProof)
         value = ctx.emit(stage.node, "NativePointerView", {value, view}, "voidptr")
         g.nativePhysical.values[value] = view.target
         stage.values[1] = value
         arena.view = view
         kind = "voidptr"
     elseif g.nativePhysical and g.nativePhysical.signature and g.nativePhysical.signature.managed then
-        local physical = require("nupp.compiler.vm.nativephysical")
         local source = need(g.nativePhysical.values[value], "managed return lacks its physical source")
         managed = managedRecipe(ctx, stage, source)
         if not openGraphs[g] then
@@ -2851,16 +2840,15 @@ export function unmanagedReturn(ctx: any, stage: any?): any
         end
         managedProof = {}
         managedPlans[managedProof] = managed
-        local view = physical.managedReturnView(ctx.fn, source, stage.node, managedProof)
+        local view = nativephysical.managedReturnView(ctx.fn, source, stage.node, managedProof)
         value = ctx.emit(stage.node, "NativePointerView", {value, view}, "voidptr")
         g.nativePhysical.values[value] = view.target
         stage.values[1] = value
         managed.view = view
         kind = "voidptr"
     elseif g.nativePhysical and g.nativePhysical.signature and g.nativePhysical.signature.dependent then
-        local physical = require("nupp.compiler.vm.nativephysical")
         local source = need(g.nativePhysical.values[value], "dependent return lacks its physical source")
-        dependent = physical.dependentReturnView(ctx.fn, source, stage.node, g.nativePhysical.signature)
+        dependent = nativephysical.dependentReturnView(ctx.fn, source, stage.node, g.nativePhysical.signature)
         -- An explicit identity row before common holds keeps pointer phis
         -- stable across pruning without a pointer select or a new borrow.
         value = ctx.emit(stage.node, "NativePointerView", {value, dependent}, "voidptr")
@@ -3042,11 +3030,10 @@ local function verifyReturnTails(g: any, item: any, origin: any): nil
                 "managed staged view changed"
             )
             validateManagedReturn(record.managedProof, item.owner, record.managed.source, record.managed.node)
-            require("nupp.compiler.vm.nativephysical").validateCast(record.managed.view)
+            nativephysical.validateCast(record.managed.view)
             verifyManagedRecipe(g, record.managed, args[1])
         elseif record.dependent then
             local args = start.args[record.definition]
-            local physical = require("nupp.compiler.vm.nativephysical")
             need(
                 start.op[record.definition] == "NativePointerView"
                 and args[2] == record.dependent
@@ -3054,7 +3041,7 @@ local function verifyReturnTails(g: any, item: any, origin: any): nil
                 and g.nativePhysical.values[value] == record.dependent.target,
                 "dependent return staging identity changed"
             )
-            physical.validateCast(record.dependent)
+            nativephysical.validateCast(record.dependent)
         end
         local boundary: integer = record.boundary
         local queue: {{
@@ -3223,15 +3210,19 @@ export function retainRoots(ctx: any, node: any): nil
     local item = need(graphs[ctx.g], "retention requires an issued service graph")
     need(item.scoped, "retention requires explicit service scope")
     local dest = need(
-        unit.ownerModule(item.owner, "nupp.runtime.core.servicescope").exports.retain,
+        nativeunit.ownerModule(item.owner, "nupp.runtime.core.servicescope").exports.retain,
         "retention helper is absent"
     )
     local callee = need(item.state.owners[dest], "retention helper outside closed catalog")
     -- Lazy require avoids a module import cycle; the declaration still follows
     -- the ordinary checked leaf signature and existing INTERNAL call path.
-    local decl = require(
-        "nupp.compiler.vm.graph"
-    ).nativeLeafDeclaration(dest, ctx.g.nativePhysical and ctx.g.nativePhysical.context, nil, nil, callee.signature)
+    local decl = graph.nativeLeafDeclaration(
+        dest,
+        ctx.g.nativePhysical and ctx.g.nativePhysical.context,
+        nil,
+        nil,
+        callee.signature
+    )
     need(
         #decl.params == 1 and decl.params[1] == "voidptr" and decl.result == "nil",
         "retention helper signature changed"
@@ -3260,9 +3251,9 @@ export function retainConstructRoots(ctx: any, node: any): nil
     end
     local exact
     if item.scope.name == "nupp.runtime.core.cellservice" then
-        exact = unit.ownerModule(item.owner, "nupp.runtime.core.cellservice").exports.construct
+        exact = nativeunit.ownerModule(item.owner, "nupp.runtime.core.cellservice").exports.construct
     elseif item.scope.name == "nupp.runtime.core.heapentry" then
-        exact = unit.ownerModule(item.owner, "nupp.runtime.core.heapentry").exports.run
+        exact = nativeunit.ownerModule(item.owner, "nupp.runtime.core.heapentry").exports.run
     else
         return
     end
@@ -3270,7 +3261,7 @@ export function retainConstructRoots(ctx: any, node: any): nil
         return
     end
     need(ctx.fn == item.owner, "rooted failure owner differs")
-    unit.occurrence(item.owner, node)
+    nativeunit.occurrence(item.owner, node)
     retainRoots(ctx, node)
 end
 
@@ -3309,12 +3300,15 @@ export function callGraph(g: any, decl: any, args: any): nil
     validateIssued(decl)
     if call.retention then
         need(
-            call.target.owner == unit.ownerModule(call.caller.owner, "nupp.runtime.core.servicescope").exports.retain,
+            call.target.owner == nativeunit.ownerModule(
+                call.caller.owner,
+                "nupp.runtime.core.servicescope"
+            ).exports.retain,
             "retention helper identity changed"
         )
     elseif call.cleanup then
         need(
-            unit.cleanupTarget(call.caller.owner, call.node, call.cleanupType, call.cleanup) == call.target.owner,
+            nativeunit.cleanupTarget(call.caller.owner, call.node, call.cleanupType, call.cleanup) == call.target.owner,
             "cleanup registration changed"
         )
     end
@@ -3671,8 +3665,8 @@ local scopedPolicy = {
 -- This closed raw-lifetime policy is reviewed source, not inferred escape
 -- analysis. It grants no retention, suspension or publication permission.
 export function scopedCall(caller: any, node: any, dest: any, index: integer): any
-    unit.call(caller, node, dest)
-    unit.occurrence(caller, node)
+    nativeunit.call(caller, node, dest)
+    nativeunit.occurrence(caller, node)
     local policy = scopedPolicy[dest.scope.name .. "." .. dest.name]
     -- Test builds are tested, not proven (runtime plan, "Direction").
     need(
@@ -3717,8 +3711,8 @@ export function validateScopedCall(proof: any, caller: any, node: any, dest: any
         and dest.body == saved.targetBody,
         "scoped-call identity changed"
     )
-    unit.call(caller, node, dest)
-    unit.occurrence(caller, node)
+    nativeunit.call(caller, node, dest)
+    nativeunit.occurrence(caller, node)
 end
 
 export function isIssued(value: any): boolean
@@ -3946,7 +3940,7 @@ export function build(): any
     local root = need(os.getenv("NUPP_COMPILER_ROOT"), "build source root required")
     local path = root .. "/build/core-heap-services/snapshot.json"
     local text = read(path)
-    local snapshot = require("nupp.serde.internal.json.values").decodevalue(text)
+    local snapshot = json.values.decodevalue(text)
     need(snapshot.version == 1 and snapshot.target == "aarch64-apple-darwin", "service snapshot version/target")
     local requested, listed = {}, {}
     for index, source in ipairs(paths) do
@@ -3966,7 +3960,7 @@ export function build(): any
     reviewUnchanged(review)
     -- The review holds the sources to the snapshot at every graph, so the
     -- session does not walk the whole checked unit again at each.
-    local verified = unit.session(root, requested, snapshot.target, nil, true)
+    local verified = nativeunit.session(root, requested, snapshot.target, nil, true)
     local entries = {}
     for index, source in ipairs(roots) do
         entries[index] = need(verified.module(source[1]).exports[source[2]], "fixed service entry is missing")
@@ -3983,7 +3977,7 @@ local function buildX64Startup(systemV: boolean): any
     local name = systemV and "linux-x64" or "win64"
     local path = root .. "/build/core-" .. name .. "-startup/snapshot.json"
     local text = read(path)
-    local snapshot = require("nupp.serde.internal.json.values").decodevalue(text)
+    local snapshot = json.values.decodevalue(text)
     local targetTriple = systemV and "x86_64-unknown-linux-gnu" or "x86_64-pc-windows-msvc"
     need(snapshot.version == 1 and snapshot.target == targetTriple, "x64 startup snapshot version/target")
     local requested, permitted = {}, {}
@@ -4082,15 +4076,13 @@ local function buildX64Startup(systemV: boolean): any
     local programSource = read(root .. "/" .. programPath)
     need(
         snapshot.sources[programPath] == programSource
-        and require(
-            "nupp.compiler.hash"
-        ).sha256(programSource) == "cdc7d726a54046cb29ec47643a00b0ee0c69b44e7530cc99926e4be3759badf4",
+        and hash.sha256(programSource) == "cdc7d726a54046cb29ec47643a00b0ee0c69b44e7530cc99926e4be3759badf4",
         "x64 startup program source differs"
     )
     requested[#requested + 1] = {moduleName = "nupp.core.catalogboolean", path = root .. "/" .. programPath}
     local review = {root = root, path = path, text = text, snapshot = snapshot, x64Startup = permitted}
     reviewUnchanged(review)
-    local verified = unit.session(root, requested, targetTriple, {"src", programRoot}, true)
+    local verified = nativeunit.session(root, requested, targetTriple, {"src", programRoot}, true)
     local entries = {}
     for _, row in ipairs({
         {"guestscope", "prepareOwned", "open", "close", "finish"},
@@ -4106,9 +4098,8 @@ local function buildX64Startup(systemV: boolean): any
     local startupOwner = entries[1]
     local result = catalog(startupOwner, entries, review)
     local prepareSignature = signature(startupOwner, options(result, startupOwner))
-    local context = unit.ownerContext(startupOwner)
-    local physical = require("nupp.compiler.vm.nativephysical")
-    local input = unit.x64StartupProgram(startupOwner, context)
+    local context = nativeunit.ownerContext(startupOwner)
+    local input = nativeunit.x64StartupProgram(startupOwner, context)
     local rootNode = input.parsed.root
     local programName, executableName = "programgraph", "coregraphexecutable"
     local routeName = "route"
@@ -4129,12 +4120,12 @@ local function buildX64Startup(systemV: boolean): any
         need(requestOwner == startupOwner, "x64 startup program owner differs")
         need(
             requestContext == context
-            and unit.ownerContext(startupOwner) == context
-            and physical.validateContext(context),
+            and nativeunit.ownerContext(startupOwner) == context
+            and nativephysical.validateContext(context),
             "x64 startup program context differs"
         )
         reviewUnchanged(review)
-        unit.finish(startupOwner)
+        nativeunit.finish(startupOwner)
         held(prepareSignature)
         need(
             executable.checkedOwner(programGraph, programGraph.semantic.entry) == entry and entry.node == rootNode,
@@ -4185,7 +4176,7 @@ export function buildUnits(fixtures: any, rootNames: any, handlers: {[string]: b
         unitModules[name] = true
         requested[#requested + 1] = {moduleName = name, path = path}
     end)
-    local verified = unit.session(root, requested, targetTriple or "aarch64-apple-darwin", include, true, true)
+    local verified = nativeunit.session(root, requested, targetTriple or "aarch64-apple-darwin", include, true, true)
     local entries = {}
     for _, item in ipairs(rootNames) do
         local region = verified.module(item[1])
@@ -4246,7 +4237,7 @@ end
 export function validateCatalog(catalogue: any): nil
     local state = need(catalogs[catalogue], "unissued service catalogue")
     reviewUnchanged(state.review)
-    unit.finish(state.entry)
+    nativeunit.finish(state.entry)
 end
 
 -- Read-only upper bounds for the reviewed service closure. These two bits do
@@ -4257,16 +4248,19 @@ export function heapEffects(catalogue: any, holder: any): (boolean, boolean)
     local state = need(catalogs[catalogue], "unissued service catalogue")
     need(state.owners[holder] ~= nil, "heap effect owner is outside service catalogue")
     reviewUnchanged(state.review)
-    unit.finish(state.entry)
-    local collector = unit.ownerModule(state.entry, "nupp.runtime.vm.collector")
-    local heap = unit.ownerModule(state.entry, "nupp.runtime.vm.heap")
-    local weak = unit.ownerModule(state.entry, "nupp.runtime.vm.gcweak")
+    nativeunit.finish(state.entry)
+    local collector = nativeunit.ownerModule(state.entry, "nupp.runtime.vm.collector")
+    local heap = nativeunit.ownerModule(state.entry, "nupp.runtime.vm.heap")
+    local weak = nativeunit.ownerModule(state.entry, "nupp.runtime.vm.gcweak")
     -- Exact checked bodies that enter collector phases or invalidate managed
     -- storage. Mapping pages and growing the gray stack are not collection.
     local collecting = {}
 
     local function seed(dest: any): nil
-        need(dest ~= nil and unit.sameOwners(state.entry, dest), "heap effect seed belongs to a foreign checked unit")
+        need(
+            dest ~= nil and nativeunit.sameOwners(state.entry, dest),
+            "heap effect seed belongs to a foreign checked unit"
+        )
         collecting[dest] = true
     end
 
@@ -4314,7 +4308,7 @@ export function heapEffects(catalogue: any, holder: any): (boolean, boolean)
             sites[#sites + 1] = {owner = call.owner, call = node, kind = "os"}
         end
     end
-    local declarations = unit.externalDeclarations(state.entry, sites)
+    local declarations = nativeunit.externalDeclarations(state.entry, sites)
     for node, primitive in pairs(state.intrinsics) do
         local actual = declarations[node]
         local verified = primitive.checked
@@ -4337,7 +4331,7 @@ export function heapEffects(catalogue: any, holder: any): (boolean, boolean)
     -- Cleanup edges are part of the same unit's checked terminal registrations.
     for node, call in pairs(state.calls) do
         if call.raising then
-            need(unit.literalRaise(call.owner, node) ~= nil, "heap effect raise changed")
+            need(nativeunit.literalRaise(call.owner, node) ~= nil, "heap effect raise changed")
         elseif call.os then
             local actual = declarations[node]
             need(
@@ -4345,7 +4339,7 @@ export function heapEffects(catalogue: any, holder: any): (boolean, boolean)
                 "heap effect OS declaration changed"
             )
         else
-            unit.call(call.owner, node, call.target)
+            nativeunit.call(call.owner, node, call.target)
         end
     end
     local cursor = 1
@@ -4374,31 +4368,34 @@ export function recordTarget(g: any, decl: any, node: any): any
     -- A terminal retains its checked acquisition/binding declaration, but
     -- runs at an actual exit occurrence. Ordinary calls retain exact sites.
     if call.cleanup then
-        unit.occurrence(call.caller.owner, node)
+        nativeunit.occurrence(call.caller.owner, node)
     else
         need(call.node == node, "service operation owner/site differs")
     end
     validateIssued(decl)
     if call.retention then
         need(
-            call.target.owner == unit.ownerModule(call.caller.owner, "nupp.runtime.core.servicescope").exports.retain,
+            call.target.owner == nativeunit.ownerModule(
+                call.caller.owner,
+                "nupp.runtime.core.servicescope"
+            ).exports.retain,
             "retention helper source differs"
         )
     elseif call.cleanup then
         need(
-            unit.cleanupTarget(call.caller.owner, call.node, call.cleanupType, call.cleanup) == call.target.owner,
+            nativeunit.cleanupTarget(call.caller.owner, call.node, call.cleanupType, call.cleanup) == call.target.owner,
             "service cleanup source differs"
         )
     elseif call.os then
-        local actual = unit.osDeclaration(call.caller.owner, node)
+        local actual = nativeunit.osDeclaration(call.caller.owner, node)
         need(
             actual.definition == call.os.definition and actual.signature == call.os.signature,
             "service OS source differs"
         )
     elseif call.raising then
-        need(unit.literalRaise(call.caller.owner, node), "service raise source differs")
+        need(nativeunit.literalRaise(call.caller.owner, node), "service raise source differs")
     else
-        unit.call(call.caller.owner, node, call.target.owner)
+        nativeunit.call(call.caller.owner, node, call.target.owner)
     end
 
     return call.target.owner
@@ -4433,6 +4430,6 @@ export function finish(g: any): nil
     if item then
         verifyScope(g)
         reviewUnchanged(item.state.review)
-        unit.finish(item.owner)
+        nativeunit.finish(item.owner)
     end
 end

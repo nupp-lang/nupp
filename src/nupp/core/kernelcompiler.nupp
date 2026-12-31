@@ -13,11 +13,12 @@
 -- those sources, so its identity stands for them; the declarations it reads
 -- from the checkout are still inputs. A compiler edit there leaves every
 -- kernel standing until a new bundle runs.
-local fs = require("nupp.compiler.fs")
-local fingerprint = require("nupp.compiler.project.fingerprint")
-local imagemodules = require("nupp.compiler.imagemodules")
-local produceridentity = require("nupp.core.produceridentity")
-local producermodules = require("nupp.core.producermodules")
+import nupp.compiler.fs
+import nupp.compiler.project.fingerprint
+import nupp.compiler.imagemodules
+import nupp.core.produceridentity
+import nupp.core.producermodules
+import nupp.compiler.vm.nativebindings
 
 -- Cache keys use the build's content digest, which the CLI answers natively:
 -- SHA-256 in Nupp ran at about 75 KB/s here, and hashing the lowering's 2 MB
@@ -42,7 +43,6 @@ const SUFFIXES = {".nupp", "/init.nupp", ".lua", "/init.lua"}
 -- the owned backend (nupp.compiler.backend) whole among them, the VM's
 -- operation modules, and the units project's configuration.
 const COMPILER_SOURCES = "src/nupp/compiler"
-local nativebindings = require("nupp.compiler.vm.nativebindings")
 const UNITS_PROJECT = "tests/core/units/package.nupp"
 
 local function readFile(path: string): string?

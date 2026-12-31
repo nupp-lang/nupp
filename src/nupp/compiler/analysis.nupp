@@ -20,17 +20,16 @@ the interprocedural half. Whether a local escapes its own body is a different
 question needed by table promotion, and nothing here computes it. See
 docs/learn/performance/index.md.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local callfacts = require("nupp.compiler.callfacts")
-local escapeeffects = require("nupp.compiler.escapeeffects")
-local heapfacts = require("nupp.compiler.heapfacts")
-local storeeffects = require("nupp.compiler.storeeffects")
-local ownershipeffects = require("nupp.compiler.ownershipeffects")
-local ownershipcycles = require("nupp.compiler.ownershipcycles")
-local inlinefacts = require("nupp.compiler.inlinefacts")
-local viewfacts = require("nupp.compiler.viewfacts")
-const {type Cleanup} = require("nupp.compiler.types")
+import nupp.compiler.syntax.cst
+import nupp.compiler.callfacts
+import nupp.compiler.escapeeffects
+import nupp.compiler.heapfacts
+import nupp.compiler.storeeffects
+import nupp.compiler.ownershipeffects
+import nupp.compiler.ownershipcycles
+import nupp.compiler.inlinefacts
+import nupp.compiler.viewfacts
+import nupp.compiler.types.{Cleanup}
 
 ----------------------------------------------------------------------------
 -- What a summary is

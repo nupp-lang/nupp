@@ -5,12 +5,21 @@ The one command whose argument list has two halves. Everything up to the file
 name is the compiler's; everything after it belongs to the program, which is why
 this grammar stops at the first argument that is not an option.
 ]]
+import nupp.tools.cli.report
+import nupp.internal.metatable
+import nupp.tools.cli.compile
+import nupp.compiler.runtime
+import nupp.tools.cli
+import nupp.compiler.fs
+import nupp.compiler.project
+import nupp.tools.cli.watchcore
+import nupp.tools.build.cache
+import nupp.tools.version
+import nupp.tools.cli.projectroot
+import nupp.tools.debug
 
-local errors = require("nupp.tools.cli.error")
-local usageError = errors.forCommand("run")
-local report = require("nupp.tools.cli.report")
+local usageError = cli.error.forCommand("run")
 local cliModule = require("io.cli")
-local metatable = require("nupp.internal.metatable")
 
 local function configureGpuCosts(path: string?): (boolean, string?)
     local loaded, provider = pcall(require, "nupp.runtime.provider.gpucosts")
@@ -20,7 +29,7 @@ local function configureGpuCosts(path: string?): (boolean, string?)
         if path == nil then
             return true, nil
         end
-        local written, writeErr = require("nupp.compiler.fs").writeFile(path, "")
+        local written, writeErr = fs.writeFile(path, "")
         return written ~= nil, written == nil and tostring(writeErr) or nil
     end
     local ok, problem = pcall((provider as any).configure, path)
@@ -51,7 +60,7 @@ local function coreProgram(path: string, compiler: any): (any, string?)
     if compiler == nil then
         return nil, "running a .nupp program needs the native core's chunk compiler"
     end
-    local text, readErr = require("nupp.compiler.fs").readFile(path)
+    local text, readErr = fs.readFile(path)
     if text == nil then
         return nil, "cannot read " .. path .. ": " .. tostring(readErr)
     end
@@ -92,8 +101,7 @@ local function runProgram(options: any, directory: string): integer
         programArgs[#programArgs + 1] = positional[index]
     end
 
-    local compile = require("nupp.tools.cli.compile")
-    local projectEnv = require("nupp.compiler.project.env").new(directory)
+    local projectEnv = project.env.new(directory)
     local nativeCompiler = coreCompiler(projectEnv)
     local chunk, err
     local coreWatch: any = nil
@@ -102,7 +110,7 @@ local function runProgram(options: any, directory: string): integer
             return usageError("--watch needs the native chunk compiler")
         end
         local diagnostics
-        coreWatch, diagnostics = require("nupp.tools.cli.watchcore").open(path, nativeCompiler)
+        coreWatch, diagnostics = watchcore.open(path, nativeCompiler)
         if coreWatch == nil then
             require("nupp.compiler.diagnostics").report(diagnostics or {})
             return 1
@@ -114,7 +122,7 @@ local function runProgram(options: any, directory: string): integer
         chunk, err = loadfile(path)
     end
     if not chunk then
-        io.stderr:write(errors.message(err) .. "\n")
+        io.stderr:write(cli.error.message(err) .. "\n")
         return 1
     end
 
@@ -122,9 +130,7 @@ local function runProgram(options: any, directory: string): integer
     -- kept for the next run before this one starts: a program may never return.
     -- Without it every run read and parsed every file under the include roots
     -- again, which is most of starting a benchmark child.
-    require("nupp.compiler.project.env").persist(projectEnv)
-
-    local runtime = require("nupp.compiler.runtime")
+    project.env.persist(projectEnv)
 
     -- A host with loaders to install into has no compiler for a `.nupp` module:
     -- the core's own `require` is what compiles one.
@@ -166,16 +172,16 @@ local function runProgram(options: any, directory: string): integer
         return clean
     end
     if values.gpuCosts ~= nil then
-        local directory = require("nupp.compiler.fs").dirname(values.gpuCosts)
+        local directory = fs.dirname(values.gpuCosts)
         local made, makeErr = os.mkdir(directory)
         if not made then
-            io.stderr:write(errors.message(makeErr) .. "\n")
+            io.stderr:write(cli.error.message(makeErr) .. "\n")
             return 1
         end
         if values.gpuCosts ~= nil then
             local configured, configureErr = configureGpuCosts(values.gpuCosts)
             if not configured then
-                io.stderr:write(errors.message(configureErr) .. "\n")
+                io.stderr:write(cli.error.message(configureErr) .. "\n")
                 return 1
             end
         end
@@ -199,12 +205,12 @@ local function runProgram(options: any, directory: string): integer
         if identity == nil then
             local current: any = rawget(_G, "arg")
             rawset(_G, "arg", toolArg)
-            local ok, digest = pcall(require("nupp.tools.build.cache").moduleCompilerFingerprint)
+            local ok, digest = pcall(cache.moduleCompilerFingerprint)
             rawset(_G, "arg", current)
             if not ok then
                 error(digest, 0)
             end
-            identity = {version = require("nupp.tools.version").VERSION, digest = digest}
+            identity = {version = version.VERSION, digest = digest}
         end
 
         return identity as {[string]: string}
@@ -238,10 +244,10 @@ local function runProgram(options: any, directory: string): integer
         coreWatch.finish()
     end
     if gpuCostsError ~= nil then
-        io.stderr:write(errors.message(gpuCostsError) .. "\n")
+        io.stderr:write(cli.error.message(gpuCostsError) .. "\n")
     end
     if not ok then
-        io.stderr:write(errors.message(runErr) .. "\n")
+        io.stderr:write(cli.error.message(runErr) .. "\n")
         return 1
     end
 
@@ -249,7 +255,7 @@ local function runProgram(options: any, directory: string): integer
 end
 
 local function run(options: any): integer
-    local directory, rootProblem = require("nupp.tools.cli.projectroot").choose(options.root, false)
+    local directory, rootProblem = projectroot.choose(options.root, false)
     if directory == nil then
         return usageError(tostring(rootProblem))
     end
@@ -257,12 +263,9 @@ local function run(options: any): integer
         return runProgram(options, directory)
     end
     -- Before anything is compiled, so all of it names its variables.
-    local session, problem = require("nupp.tools.debug.session").begin(directory, {
-        program = options.file,
-        args = options.arguments
-    })
+    local session, problem = debug.session.begin(directory, {program = options.file, args = options.arguments})
     if session == nil then
-        io.stderr:write(errors.message(problem) .. "\n")
+        io.stderr:write(cli.error.message(problem) .. "\n")
         return 1
     end
 

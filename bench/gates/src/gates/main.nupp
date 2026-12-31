@@ -9,9 +9,9 @@ Each fixture's result is `DIR/FIXTURE.json`. `report.json` and `report.md`
 go under OUT. `bench/gates/run` is the command to use: it checks the machine,
 runs the fixtures and then calls this.
 ]]
-local json = require("serde.json")
-local report = require("gates.report")
-local rules = require("gates.rules")
+import serde.json
+import gates.report
+import gates.rules
 
 const args = io.cli.args
 

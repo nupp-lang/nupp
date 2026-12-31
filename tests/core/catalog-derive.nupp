@@ -1,7 +1,7 @@
 -- A record whose derive recipe gives it members: each forwards to a helper
 -- with its field, its argument, its registry entry and fresh constants. Its
 -- export sits inside the annotation, as the compiler CLI's commands do.
-const provider = require("nupp.core.catalogderiveprovider")
+import nupp.core.catalogderiveprovider
 
 @derive(provider.deriveGreeting)
 export record Friend

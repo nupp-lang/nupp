@@ -8,10 +8,9 @@ value can reach a type some other module's policy covers, so that module has
 loaded before the walk begins. The snapshot codec then finds the policy of a
 record by its declaration.
 ]] @!internal
-
-local reflection = require("nupp.runtime.provider.corereflection")
-local metatable = require("nupp.internal.metatable")
-const operations = require("nupp.runtime.operations")
+import nupp.internal.metatable
+import nupp.runtime.operations
+import nupp.runtime.provider.corereflection
 
 --- What a restore makes. `"resume"` continues the captured program, so every
 --- identity is the one captured. `"fork"` makes another from the same image, so
@@ -76,7 +75,7 @@ const SEPARATOR = ":"
 
 -- One per program, beside its snapshot shapes.
 local function registry(): Registry
-    local space: any = reflection.policySpace()
+    local space: any = corereflection.policySpace()
     if space.byKey == nil then
         space.byKey, space.byName, space.given = {}, {}, {}
     end

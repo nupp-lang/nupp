@@ -1,9 +1,6 @@
-const assert2 = require("assert")
-
-local core = require("serde")
-local codec = require("serde.json")
-local plans = require("serde.json")
-local json = require("serde.json")
+import serde.json
+import assert
+import serde
 
 local record Counts
     created: integer = 0
@@ -16,62 +13,62 @@ local record Resource is own.Closeable
         self.counts.closed += 1
     end
 end
-local record Member is core.Member
+local record Member is serde.Member
     @readonly name: string
     @readonly index: integer?
 end
-local record Description is core.Description<Member>
+local record Description is serde.Description<Member>
     @readonly member: Member
-    @readonly kind: core.Kind = "string"
+    @readonly kind: serde.Kind = "string"
     @readonly nullable: boolean = false
     @readonly width: integer?
     @readonly signed: boolean?
     @readonly canread: boolean = true
-    @readonly children: {core.Child<Member>} = {}
+    @readonly children: {serde.Child<Member>} = {}
 end
-local record Adapter is core.Adapter<Resource, Member>
+local record Adapter is serde.Adapter<Resource, Member>
     @readonly counts: Counts
     @readonly description: Description
     @readonly fail: boolean
     @readonly consume: boolean = true
-    function describe(self, direction: core.Direction): core.Description<Member>
+    function describe(self, direction: serde.Direction): serde.Description<Member>
         return self.description
     end
 
-    function write(self, borrows value: Resource, exclusive writer: core.Writer<Member>): nil
+    function write(self, borrows value: Resource, exclusive writer: serde.Writer<Member>): nil
         writer:writestring(self.description.member, value.text)
     end
 
-    function read(self, exclusive reader: core.Reader<Member>): Resource
+    function read(self, exclusive reader: serde.Reader<Member>): Resource
         self.counts.created += 1
         local result = Resource(counts = self.counts, text = "")
         if self.consume then
             result.text = reader:readstring(self.description.member)
         end
-        assert2(not self.fail, "model rejected the value")
+        assert(not self.fail, "model rejected the value")
 
         return result
     end
 end
-local record Policy<M is core.Member> is plans.Policy<M>
+local record Policy<M is serde.Member> is json.Policy<M>
     function name(self, member: M): string
         return member.name
     end
 
-    function select(self, member: M, direction: core.Direction): plans.Selection
+    function select(self, member: M, direction: serde.Direction): json.Selection
         return "traverse"
     end
 
-    function timestamp(self, member: M, borrows value: core.Timestamp): json.EncodedValue
+    function timestamp(self, member: M, borrows value: serde.Timestamp): json.EncodedValue
         error("no timestamp mapping", 2)
     end
 
-    function parsetimestamp(self, member: M, text: string, kind: "string" | "number"): core.Timestamp
+    function parsetimestamp(self, member: M, text: string, kind: "string" | "number"): serde.Timestamp
         error("no timestamp mapping", 2)
     end
 end
-local record Factory is plans.PolicyFactory
-    function policy<M is core.Member>(self, member: M): plans.Policy<M>
+local record Factory is json.PolicyFactory
+    function policy<M is serde.Member>(self, member: M): json.Policy<M>
         return Policy<M>()
     end
 end
@@ -79,8 +76,8 @@ end
 local counts = Counts()
 local member = Member(name = "resource")
 
-local function binding(fail: boolean): core.Binding<Resource>
-    return core.OwnedBound<Resource, Member>(
+local function binding(fail: boolean): serde.Binding<Resource>
+    return serde.OwnedBound<Resource, Member>(
         drop = function(takes value: Resource): nil
             value:close()
         end,
@@ -88,73 +85,73 @@ local function binding(fail: boolean): core.Binding<Resource>
     )
 end
 
-local jsonCodec = codec.codec(Factory())
+local jsonCodec = json.codec(Factory())
 local accepted = binding(false)
 do
     local resource = jsonCodec:decode(accepted, "\"kept\"")
-    assert2(resource.text == "kept")
-    assert2(jsonCodec:encode(accepted, resource) == "\"kept\"")
+    assert(resource.text == "kept")
+    assert(jsonCodec:encode(accepted, resource) == "\"kept\"")
 end
-assert2(counts.created == 1 and counts.closed == 1)
+assert(counts.created == 1 and counts.closed == 1)
 
-local function decodeAndClose(selected: core.Binding<Resource>, input: string): nil
+local function decodeAndClose(selected: serde.Binding<Resource>, input: string): nil
     local resource = jsonCodec:decode(selected, input)
     resource:close()
 end
 
-assert2(not pcall(decodeAndClose, accepted, "\"value\" trailing"))
-assert2(counts.created == 2 and counts.closed == 2)
-assert2(not pcall(decodeAndClose, binding(true), "\"value\""))
-assert2(counts.created == 3 and counts.closed == 3)
+assert(not pcall(decodeAndClose, accepted, "\"value\" trailing"))
+assert(counts.created == 2 and counts.closed == 2)
+assert(not pcall(decodeAndClose, binding(true), "\"value\""))
+assert(counts.created == 3 and counts.closed == 3)
 print("owning decode results transfer cleanup and aborted construction closes exactly once")
 
-local record Field is core.Child<Member>
+local record Field is serde.Child<Member>
     @readonly member: Member
-    @readonly target: core.Description<Member>
+    @readonly target: serde.Description<Member>
     @readonly required: boolean = true
     @readonly hasdefault: boolean = false
-    function describe(self, direction: core.Direction): core.Description<Member>
+    function describe(self, direction: serde.Direction): serde.Description<Member>
         return self.target
     end
 end
-local record ReadField is core.MemberConsumer<Member, Resource>
-    function apply(self, exclusive state: Resource, field: Member, exclusive reader: core.Reader<Member>): nil
+local record ReadField is serde.MemberConsumer<Member, Resource>
+    function apply(self, exclusive state: Resource, field: Member, exclusive reader: serde.Reader<Member>): nil
         state.text = reader:readstring(field)
     end
 end
-local record SkipField is core.UnknownConsumer<Resource>
-    function apply<F is core.WireField>(
+local record SkipField is serde.UnknownConsumer<Resource>
+    function apply<F is serde.WireField>(
         self,
         exclusive state: Resource,
         field: F,
-        exclusive reader: core.UnknownReader
+        exclusive reader: serde.UnknownReader
     ): nil
         reader:skipvalue()
     end
 end
 local readField, skipField = ReadField(), SkipField()
-local record Aggregate is core.Adapter<Resource, Member>
+local record Aggregate is serde.Adapter<Resource, Member>
     @readonly counts: Counts
     @readonly description: Description
-    function describe(self, direction: core.Direction): core.Description<Member>
+    function describe(self, direction: serde.Direction): serde.Description<Member>
         return self.description
     end
 
-    function write(self, borrows value: Resource, exclusive writer: core.Writer<Member>): nil
+    function write(self, borrows value: Resource, exclusive writer: serde.Writer<Member>): nil
         error("encode not used by this construction fixture")
     end
 
-    function read(self, exclusive reader: core.Reader<Member>): Resource
+    function read(self, exclusive reader: serde.Reader<Member>): Resource
         self.counts.created += 1
         local result = Resource(counts = self.counts, text = "")
         reader:readstruct(self.description.member, result, readField, skipField)
-        assert2(result.text ~= "", "required text")
+        assert(result.text ~= "", "required text")
 
         return result
     end
 end
 local textMember = Member(name = "text", index = 1)
-local aggregate: core.Binding<Resource> = core.OwnedBound<Resource, Member>(
+local aggregate: serde.Binding<Resource> = serde.OwnedBound<Resource, Member>(
     drop = function(takes value: Resource): nil
         value:close()
     end,
@@ -169,21 +166,21 @@ local aggregate: core.Binding<Resource> = core.OwnedBound<Resource, Member>(
 )
 do
     local result = jsonCodec:decode(aggregate, "{\"text\":\"aggregate\"}")
-    assert2(result.text == "aggregate")
+    assert(result.text == "aggregate")
 end
-assert2(counts.created == 4 and counts.closed == 4)
-assert2(not pcall(decodeAndClose, aggregate, "{\"text\":\"partial\",\"unknown\":[}"))
-assert2(counts.created == 5 and counts.closed == 5)
-assert2(not pcall(decodeAndClose, aggregate, "{}"))
-assert2(counts.created == 6 and counts.closed == 6)
+assert(counts.created == 4 and counts.closed == 4)
+assert(not pcall(decodeAndClose, aggregate, "{\"text\":\"partial\",\"unknown\":[}"))
+assert(counts.created == 5 and counts.closed == 5)
+assert(not pcall(decodeAndClose, aggregate, "{}"))
+assert(counts.created == 6 and counts.closed == 6)
 print("aggregate callbacks borrow owning construction state exclusively")
 
 local before = counts.closed
-local unconsumed: core.Binding<Resource> = core.OwnedBound<Resource, Member>(
+local unconsumed: serde.Binding<Resource> = serde.OwnedBound<Resource, Member>(
     drop = function(takes value: Resource): nil
         value:close()
     end,
     adapter = Adapter(counts = counts, description = Description(member = member), fail = false, consume = false)
 )
-assert2(not pcall(decodeAndClose, unconsumed, "\"ignored\""))
-assert2(counts.closed == before + 1 and counts.closed == counts.created, "JSON publication leaked an owned result")
+assert(not pcall(decodeAndClose, unconsumed, "\"ignored\""))
+assert(counts.closed == before + 1 and counts.closed == counts.created, "JSON publication leaked an owned result")

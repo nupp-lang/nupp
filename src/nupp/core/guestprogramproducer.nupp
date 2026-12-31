@@ -1,23 +1,27 @@
+import nupp.compiler.fs
+import nupp.core.guestbuild
+import nupp.compiler.vm.coretarget
+import nupp.core.piecestore
+import nupp.core.native.release
+import nupp.runtime.system
+import nupp.core.sharedcache
+import nupp.tools.build.trace
+import nupp.compiler.backend.list
+import nupp.core.guestartifact
+import nupp.core.transportbundle
+import nupp.compiler.vm.graphcalls
+import nupp.compiler.coverage
+import nupp.core.projectbundlecache
+import nupp.core.lowering.{Output}
+
 require("nupp.compiler.hostservices")
 require("nupp.compiler.syntax.parser")
 require("nupp.compiler.check")
 require("nupp.compiler.project.env")
 require("nupp.compiler.vm.programgraph")
 require("nupp.compiler.vm.taggedprofile")
-local backends = require("nupp.compiler.backend.list")
-local fs = require("nupp.compiler.fs")
-local guestbuild = require("nupp.core.guestbuild")
-local coretarget = require("nupp.compiler.vm.coretarget")
-local piecestore = require("nupp.core.piecestore")
-const release = require("nupp.core.native.release")
-const {type Output} = require("nupp.core.lowering")
-local system = require("nupp.runtime.system")
-local writer = require("nupp.core.guestartifact")
-local sharedcache = require("nupp.core.sharedcache")
-local transport = require("nupp.core.transportbundle")
-const WORKER_ENTRY = require("nupp.compiler.vm.graphcalls").WORKER_ENTRY
 
-local backend = assert(backends.find("aarch64"), "this build has no arm64 backend")
+local backend = assert(list.find("aarch64"), "this build has no arm64 backend")
 local guest = assert(backend.guest)
 
 -- Wraps a primary selection in the supplemental lifecycle audit entry.
@@ -112,7 +116,13 @@ export function selectUnits(
         inspect(source, source.selected, output, scenario)
     end
     local linked = os.clock()
-    local packed = writer.encode(source.executable, source.scopes, output.dispatch, #output.words * 4, source.raises)
+    local packed = guestartifact.encode(
+        source.executable,
+        source.scopes,
+        output.dispatch,
+        #output.words * 4,
+        source.raises
+    )
     local encoded = os.clock()
     local result = publish(source, output, packed, mode, caseName, source.metrics, {})
     result.chunks = {}
@@ -231,7 +241,7 @@ end
 local function catalogBytes(source: any, capacity: integer, keeping: Keeping?): string
     local worker: integer = 0
     for index, module in ipairs(source.executable.semantic.modules) do
-        if module.name == WORKER_ENTRY then
+        if module.name == graphcalls.WORKER_ENTRY then
             worker = index
             break
         end
@@ -240,7 +250,7 @@ local function catalogBytes(source: any, capacity: integer, keeping: Keeping?): 
     for index = 1, 256 do
         dispatch[index] = 0
     end
-    local packed = writer.encode(
+    local packed = guestartifact.encode(
         source.executable,
         source.scopes,
         dispatch,
@@ -251,17 +261,23 @@ local function catalogBytes(source: any, capacity: integer, keeping: Keeping?): 
         releaseCode(source, keeping)
     )
 
-    return transport.catalog(packed.bytes, capacity, BUNDLE_OUTPUT_WORDS, worker)
+    return transportbundle.catalog(packed.bytes, capacity, BUNDLE_OUTPUT_WORDS, worker)
 end
 
 local function bundleBytes(source: any, capacity: integer): string
     assert(capacity == 65536 or capacity == 131072 or capacity == 1048576, "explicit guest scratch capacity")
     local output = guest.program(source, source.selected, capacity)
-    local packed = writer.encode(source.executable, source.scopes, output.dispatch, #output.words * 4, source.raises)
-    local code = transport.wordBytes(output.words)
+    local packed = guestartifact.encode(
+        source.executable,
+        source.scopes,
+        output.dispatch,
+        #output.words * 4,
+        source.raises
+    )
+    local code = transportbundle.wordBytes(output.words)
     guestbuild.memory("bundle")
 
-    return transport.encode("aarch64", output.entry, code, packed.bytes, capacity, BUNDLE_OUTPUT_WORDS)
+    return transportbundle.encode("aarch64", output.entry, code, packed.bytes, capacity, BUNDLE_OUTPUT_WORDS)
 end
 
 --- The bundle of the bundled runtime for `caseName`.
@@ -296,17 +312,24 @@ export function projectBundle(
     local target = coretarget.capture()
     if os.getenv("NUPP_CORE_CATALOG") == "1" then
         local root = assert(os.getenv("NUPP_COMPILER_ROOT"))
-        local trace = require("nupp.tools.build.trace")
         local began = trace.phase("", nil, entry)
         -- A coverage build's bundle is instrumented: it is neither the
         -- bundle its inputs name nor one to keep under them.
         local okay, cache = pcall(function(): any
-            if require("nupp.compiler.coverage").request() ~= nil then
+            if coverage.request() ~= nil then
                 return nil
             end
-            return require(
-                "nupp.core.projectbundlecache"
-            ).open(root, entry, path, inc, guestbuild.checkedProject(root, true), embedded, rocks, target, producers)
+            return projectbundlecache.open(
+                root,
+                entry,
+                path,
+                inc,
+                guestbuild.checkedProject(root, true),
+                embedded,
+                rocks,
+                target,
+                producers
+            )
         end)
         began = trace.phase("cache inputs", began, entry)
         if trace.enabled and (not okay or cache == nil) then

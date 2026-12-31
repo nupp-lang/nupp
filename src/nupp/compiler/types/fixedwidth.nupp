@@ -8,10 +8,9 @@ the projection from a storage load to a value type, and the literal membership
 test used by the checker. It deliberately owns no flow state: establishment is
 a fact about one expression or binding, recorded by the checking run.
 ]]
-
-local apiidentity = require("nupp.compiler.apiidentity")
-local T = require("nupp.compiler.types")
-local floatparts = require("nupp.compiler.floatparts")
+import nupp.compiler.apiidentity
+import nupp.compiler.floatparts
+import nupp.compiler.types
 
 local VALUE = {float32 = true, int32 = true, uint32 = true}
 local STORAGE_ONLY = {int8 = true, int16 = true, uint8 = true, uint16 = true}
@@ -28,20 +27,22 @@ local PHYSICAL = {
     uint64 = true,
 }
 
-export function isValue(t: T.Type?): boolean
-    return t ~= nil and VALUE[T.unwrapOwnership(t).tag] == true
+export function isValue(t: types.Type?): boolean
+    return t ~= nil and VALUE[types.unwrapOwnership(t).tag] == true
 end
 
-export function isStorageOnly(t: T.Type?): boolean
-    return t ~= nil and STORAGE_ONLY[T.unwrapOwnership(t).tag] == true
+export function isStorageOnly(t: types.Type?): boolean
+    return t ~= nil and STORAGE_ONLY[types.unwrapOwnership(t).tag] == true
 end
 
 --- Every type `isTracked` answers for.
-export const TRACKED: {T.Type} = {T.int8, T.int16, T.int32, T.uint8, T.uint16, T.uint32, T.float32}
+export const TRACKED: {
+    types.Type
+} = {types.int8, types.int16, types.int32, types.uint8, types.uint16, types.uint32, types.float32}
 
 --- Whether a value of type `t` carries the fact that it is in its width's range:
 --- the value refinements, and the widths that are values only in edition 2.
-export function isTracked(t: T.Type?): boolean
+export function isTracked(t: types.Type?): boolean
     return isValue(t) or isStorageOnly(t)
 end
 
@@ -62,11 +63,11 @@ local COMPOSITE: {
 --- Finds a storage-only width that escaped into a value-shaped type. Pointers,
 --- C arrays, structs, and standard span element positions are the physical leaves
 --- where those names are meaningful and deliberately stop the walk.
-export function storageOnlyValue(t: T.Type?, seen: {[string]: boolean}?): T.Type?
+export function storageOnlyValue(t: types.Type?, seen: {[string]: boolean}?): types.Type?
     if not t then
         return nil
     end
-    local raw = T.unwrapOwnership(t)
+    local raw = types.unwrapOwnership(t)
     if STORAGE_ONLY[raw.tag] then
         return raw
     end
@@ -84,7 +85,7 @@ export function storageOnlyValue(t: T.Type?, seen: {[string]: boolean}?): T.Type
     end
     seen[raw.id] = true
     if raw.tag == "nominal" then
-        local origin = (raw.origin or raw) as T.Nominal
+        local origin = (raw.origin or raw) as types.Nominal
         if raw.declKind == "struct"
             or apiidentity.declaring(origin) == "nupp.mem.span"
             or apiidentity.canonical(apiidentity.declaring(origin)) == "simd"
@@ -146,18 +147,18 @@ export function storageOnlyValue(t: T.Type?, seen: {[string]: boolean}?): T.Type
     return nil
 end
 
-export function isPhysical(t: T.Type?): boolean
-    return t ~= nil and PHYSICAL[T.unwrapOwnership(t).tag] == true
+export function isPhysical(t: types.Type?): boolean
+    return t ~= nil and PHYSICAL[types.unwrapOwnership(t).tag] == true
 end
 
 --- Whether trusting this checked value also means trusting fixed-width facts held
 --- inside a table-backed record. This is kept separate from physical structs: their
 --- loads establish values at the slot, rather than relying on table mutation history.
-export function requiresTrust(t: T.Type?, seen: {[string]: boolean}?): boolean
+export function requiresTrust(t: types.Type?, seen: {[string]: boolean}?): boolean
     if not t then
         return false
     end
-    local raw = T.unwrapOwnership(t)
+    local raw = types.unwrapOwnership(t)
     if raw.tag ~= "nominal" or raw.declKind ~= "record" then
         return false
     end
@@ -177,20 +178,20 @@ export function requiresTrust(t: T.Type?, seen: {[string]: boolean}?): boolean
 end
 
 --- The value produced by loading one physical scalar slot.
-export function loaded(t: T.Type): T.Type
-    local raw = T.unwrapOwnership(t)
+export function loaded(t: types.Type): types.Type
+    local raw = types.unwrapOwnership(t)
     if raw.tag == "int8" or raw.tag == "int16" then
-        return T.int32
+        return types.int32
     elseif raw.tag == "uint8" or raw.tag == "uint16" then
-        return T.uint32
+        return types.uint32
     end
 
     return raw
 end
 
-local function numeric(t: T.Type): boolean
-    local raw = T.unwrapOwnership(t)
-    if raw == T.any then
+local function numeric(t: types.Type): boolean
+    local raw = types.unwrapOwnership(t)
+    if raw == types.any then
         return true
     end
     if raw.tag == "literal" then
@@ -211,8 +212,8 @@ end
 --- Whether a real C/FFI store accepts `source` for the physical scalar `target`.
 --- Returns nil when the target is not one of those slots, so the caller asks the
 --- ordinary subtype relation instead.
-export function physicalStoreAccepts(source: T.Type, target: T.Type): boolean?
-    local rawTarget = T.unwrapOwnership(target)
+export function physicalStoreAccepts(source: types.Type, target: types.Type): boolean?
+    local rawTarget = types.unwrapOwnership(target)
     if not PHYSICAL[rawTarget.tag] then
         return nil
     end
@@ -243,8 +244,8 @@ end
 
 --- Whether an existing Lua numeric literal is already a member of the named value
 --- refinement. This never performs a conversion.
-export function literalFits(value: number, target: T.Type): boolean
-    local tag = T.unwrapOwnership(target).tag
+export function literalFits(value: number, target: types.Type): boolean
+    local tag = types.unwrapOwnership(target).tag
     if tag == "float32" then
         return exactFloat(value)
     elseif tag == "int32" then
@@ -279,8 +280,8 @@ local INTEGER_RANGE: {
 --- into `target`. The store narrows a wider source, so an inexact float is fine
 --- where it is finite in binary32; an integer slot takes only a whole number in
 --- its range, since anything else is truncated or wrapped into a different value.
-export function physicalLiteralFits(value: number, target: T.Type): boolean
-    local tag = T.unwrapOwnership(target).tag
+export function physicalLiteralFits(value: number, target: types.Type): boolean
+    local tag = types.unwrapOwnership(target).tag
     -- Binary64 rounds `2^63 - 1` to `2^63`, and likewise at 64 unsigned
     -- bits. Test those upper bounds exclusively instead of storing rounded
     -- inclusive maxima in `INTEGER_RANGE`.
@@ -297,8 +298,8 @@ export function physicalLiteralFits(value: number, target: T.Type): boolean
     return tag ~= "float32" or value ~= value or math.abs(value) <= MAX_F32
 end
 
-export function widenedName(t: T.Type): string?
-    local tag = T.unwrapOwnership(t).tag
+export function widenedName(t: types.Type): string?
+    local tag = types.unwrapOwnership(t).tag
     if tag == "float32" then
         return "float64"
     elseif tag == "int32" or tag == "uint32" then
@@ -308,8 +309,8 @@ export function widenedName(t: T.Type): string?
     end
 end
 
-export function conversionPath(t: T.Type): string?
-    local tag = T.unwrapOwnership(t).tag
+export function conversionPath(t: types.Type): string?
+    local tag = types.unwrapOwnership(t).tag
     if tag == "float32" then
         return "math.f32.narrow"
     elseif tag == "int32" then

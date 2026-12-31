@@ -1,9 +1,8 @@
 -- What the ways out of a block of the portable typed IR share as they end its claims
 -- (nupp.core.lowering.own.typed.cleanup).
-const cleanup = require("nupp.core.lowering.own.typed.cleanup")
-const {type Exit} = require("nupp.core.ir.owed")
-
-local test = require("assert")
+import nupp.core.lowering.own.typed.cleanup
+import assert
+import nupp.core.ir.owed.{Exit}
 
 local M = {}
 
@@ -24,16 +23,16 @@ end
 
 function M.aRestIsWrittenOnce(): nil
     local plan = cleanup.plan()
-    test.eq(cleanup.towards(plan, exit({})), 0)
+    assert.eq(cleanup.towards(plan, exit({})), 0)
     local all = cleanup.towards(plan, exit({9, 5, 2}))
-    test.eq(ended(plan, all), "9 5 2")
-    test.eq(#plan.steps, 3)
-    test.eq(cleanup.towards(plan, exit({5, 2})), plan.steps[all].next)
-    test.eq(cleanup.towards(plan, exit({9, 5, 2})), all)
-    test.eq(#plan.steps, 3)
+    assert.eq(ended(plan, all), "9 5 2")
+    assert.eq(#plan.steps, 3)
+    assert.eq(cleanup.towards(plan, exit({5, 2})), plan.steps[all].next)
+    assert.eq(cleanup.towards(plan, exit({9, 5, 2})), all)
+    assert.eq(#plan.steps, 3)
     -- What was ended in between is a rest of its own from there up.
-    test.eq(ended(plan, cleanup.towards(plan, exit({9, 2}))), "9 2")
-    test.eq(#plan.steps, 4)
+    assert.eq(ended(plan, cleanup.towards(plan, exit({9, 2}))), "9 2")
+    assert.eq(#plan.steps, 4)
 end
 
 -- An unfinished object ends another way with each field it gets, and as others do once
@@ -43,13 +42,13 @@ function M.anUnfinishedObjectIsAnotherStep(): nil
     local empty = cleanup.towards(plan, exit({4, 1}, {[4] = {}}))
     local named = cleanup.towards(plan, exit({4, 1}, {[4] = {2}}))
     local whole = cleanup.towards(plan, exit({4, 1}))
-    test.ne(empty, named)
-    test.ne(named, whole)
-    test.ne(empty, whole)
-    test.eq(#plan.steps, 4)
-    test.eq(plan.steps[empty].next, plan.steps[whole].next)
-    test.eq(#(plan.steps[named].filled as {integer}), 1)
-    test.eq(plan.steps[whole].filled, nil)
+    assert.ne(empty, named)
+    assert.ne(named, whole)
+    assert.ne(empty, whole)
+    assert.eq(#plan.steps, 4)
+    assert.eq(plan.steps[empty].next, plan.steps[whole].next)
+    assert.eq(#(plan.steps[named].filled as {integer}), 1)
+    assert.eq(plan.steps[whole].filled, nil)
 end
 
 return M

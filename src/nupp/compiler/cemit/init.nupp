@@ -2,9 +2,12 @@
 -- runtime module, from the checked Nupp the guest runtime is built from,
 -- and the dispatch table. With native/corec (the intrinsics, the edges the
 -- bridge supplies and the entry) it is the runtime the C bridge links.
-local closure = require("nupp.compiler.cemit.closure")
-local declarations = require("nupp.build.declarations")
-local modules = require("nupp.compiler.cemit.modules")
+import nupp.compiler.cemit.closure
+import nupp.build.declarations
+import nupp.compiler.cemit.modules
+import nupp.compiler.fs
+import nupp.core.guestbuild
+import nupp.compiler.project.nativeplaincodec
 
 local function write(path: string, lines: {string}): nil
     local file = assert(io.open(path, "wb"))
@@ -20,13 +23,10 @@ export function emit(root: string, out: string): (integer, integer)
     io.stderr:write(("cemit: runtime closure %.1fs\n"):format(os.clock() - started))
     local facts = os.getenv("NUPP_CORE_RUNTIME_FACTS")
     if facts ~= nil then
-        local fs = require("nupp.compiler.fs")
-        local guestbuild = require("nupp.core.guestbuild")
-        local codec = require("nupp.compiler.project.nativeplaincodec")
         local pending = facts .. ".tmp"
         local runtime = guestbuild.catalogRuntimeFacts(units)
         runtime.dispatch = state.dispatch
-        assert(fs.writeFile(pending, codec.encode(runtime, true)))
+        assert(fs.writeFile(pending, nativeplaincodec.encode(runtime, true)))
         assert(os.rename(pending, facts))
     end
     modules.prepare(state)

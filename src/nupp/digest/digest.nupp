@@ -14,19 +14,16 @@ Finalizing consumes the context. Dropping an unfinished context closes its
 provider state. Algorithm descriptors are initialized on the first catalog or
 factory call and retained for later operations.
 ]]
-
-local {type Span} = require("bytes.span")
-
-local catalog = require("nupp.digest.internal.catalog")
+import nupp.digest.internal.catalog
+import nupp.digest.internal.digestprovider
+import nupp.digest.internal.contracts
+import nupp.digest.internal.context
+import bytes.span.{Span}
 
 const _PROVIDER_REQUIRES = "@requires-dynamically nupp.runtime.provider.digest"
 
-const provider = require("nupp.digest.internal.digestprovider")
-
-local {type Digest as ContextDigest} = require("nupp.digest.internal.contracts")
-
 --- An owned incremental digest context.
-export interface Digest is ContextDigest
+export interface Digest is contracts.Digest
 end
 
 --- A reusable digest algorithm descriptor.
@@ -37,14 +34,13 @@ export record DigestFormat
     --- Fixed output size in bytes.
     @readonly digestsize: integer
 
-    @private implementation: provider.Algorithm
+    @private implementation: digestprovider.Algorithm
 
     --- Creates independent owned state for this algorithm.
     --- @return the unfinished incremental context
     function create(self): Digest
         local state = self.implementation:create()
-        local contexts = require("nupp.digest.internal.context")
-        return contexts.wrap(state, self.name, self.digestsize)
+        return context.wrap(state, self.name, self.digestsize)
     end
 
     --- Computes a complete value and closes its context.
@@ -78,7 +74,7 @@ end
 
 local EXPECTED: {[string]: integer} = {md5 = 16, sha1 = 20, sha256 = 32, sha512 = 64}
 
-local function validate(selected: provider.Provider): nil
+local function validate(selected: digestprovider.Provider): nil
     for name, implementation in pairs(selected.algorithms) do
         if type(name) ~= "string"
             or name == ""
@@ -102,7 +98,7 @@ local available: {[string]: DigestFormat} = {}
 local names: {string} = {}
 local initialized = false
 
-local function descriptor(name: string, implementation: provider.Algorithm): DigestFormat
+local function descriptor(name: string, implementation: digestprovider.Algorithm): DigestFormat
     return DigestFormat(name = name, digestsize = implementation.digestsize, implementation = implementation)
 end
 
@@ -110,7 +106,7 @@ local function initialize(providerName: string): nil
     if initialized then
         return
     end
-    local selected = require(providerName) as provider.Provider
+    local selected = require(providerName) as digestprovider.Provider
     validate(selected)
     catalog.populate(selected.algorithms, available, names, descriptor)
     initialized = true

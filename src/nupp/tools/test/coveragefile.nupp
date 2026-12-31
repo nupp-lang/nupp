@@ -2,9 +2,8 @@
 Hands a covered run's counters to `nupp test --coverage`, which merges them once
 the process has ended.
 ]]
-
-const fs = require("nupp.compiler.fs")
-const json = require("nupp.tools.test.json")
+import nupp.compiler.fs
+import nupp.tools.test.json
 
 --- The counters of a process whose own modules were built for coverage, and the
 --- file they go to. The variable alone does not say so: a command a case starts

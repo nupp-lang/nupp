@@ -15,9 +15,8 @@ The rules here also say how a comparison between an unknown integer and a
 known float, or an unknown float and a known integer, becomes an exact
 comparison of two values of one kind, which is what the evaluator emits.
 ]]
-
-local floatparts = require("nupp.compiler.floatparts")
-const scalars = require("nupp.core.ir.scalars")
+import nupp.compiler.floatparts
+import nupp.core.ir.scalars
 
 -- The quiet NaN with no payload, `0x7ff8000000000000`: the one NaN a fold
 -- produces and the bits every materialized NaN carries.

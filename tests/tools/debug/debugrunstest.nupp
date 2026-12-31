@@ -1,6 +1,6 @@
 -- Saved runs, the secrets that never reach one, and the level answers are held to
 -- (nupp.tools.debug.runs, reporting and disclosure).
-local test = require("assert")
+import assert
 
 local loader: any = require
 local disclosure: any = loader("nupp.tools.debug.disclosure")
@@ -30,7 +30,7 @@ end
 
 local function ended(store: any, by: string?): any
     local run, problem = store:create({program = "main.nupp", startedBy = by or "agent", root = "", version = 1})
-    test(run ~= nil, problem)
+    assert(run ~= nil, problem)
     run.status = "failed"
     store:save(run)
 
@@ -40,19 +40,19 @@ end
 function M.aRunIsReadBackByName(): nil
     within(nil, function(store: any): nil
         local run = ended(store)
-        test(runs.isName(run.name))
+        assert(runs.isName(run.name))
         local again = runs.open(store.root, fs.dirname(store.folder))
         local found = again:find(run.name)
-        test.eq(found.program, "main.nupp")
-        test.eq(again:status(found), "failed")
-        test.eq(select(2, again:find("zzzz")), "unknown")
-        test.eq(select(2, again:find("../x")), "unknown")
+        assert.eq(found.program, "main.nupp")
+        assert.eq(again:status(found), "failed")
+        assert.eq(select(2, again:find("zzzz")), "unknown")
+        assert.eq(select(2, again:find("../x")), "unknown")
     end)
 end
 
 function M.onlyItsOwnerCanReadARun(): nil
     if loader("nupp.runtime.systeminfo").get().platform == "windows" then
-        test.suite.skip("%LOCALAPPDATA% is its owner's alone, and its folders take that on")
+        assert.suite.skip("%LOCALAPPDATA% is its owner's alone, and its folders take that on")
     end
     within(nil, function(store: any): nil
         local run = ended(store)
@@ -60,10 +60,10 @@ function M.onlyItsOwnerCanReadARun(): nil
         store:sent(run.name, "{}")
         local folder = store:folderOf(run.name)
         for _, path in ipairs({store.folder, folder, folder .. "/reports", folder .. "/source"}) do
-            test.eq(files.info(path, false).mode, 448, path)
+            assert.eq(files.info(path, false).mode, 448, path)
         end
         for _, path in ipairs(fs.listFiles(folder)) do
-            test.eq(files.info(path, false).mode, 384, path)
+            assert.eq(files.info(path, false).mode, 384, path)
         end
     end)
 end
@@ -74,10 +74,10 @@ function M.oldRunsGoAndTheirNamesStay(): nil
         store:keep(kept.name, true)
         clock.now = clock.now + 7 * DAY + 1
         local new = ended(store)
-        test.eq(select(2, store:find(old.name)), "expired")
-        test(store:find(kept.name) ~= nil, "a kept run stays")
-        test(store:find(new.name) ~= nil)
-        test(store:spent()[old.name], "its name isn't given out again")
+        assert.eq(select(2, store:find(old.name)), "expired")
+        assert(store:find(kept.name) ~= nil, "a kept run stays")
+        assert(store:find(new.name) ~= nil)
+        assert(store:spent()[old.name], "its name isn't given out again")
     end)
 end
 
@@ -91,9 +91,9 @@ function M.theOldestGoWhenTheRestAreTooLarge(): nil
             names[index] = run.name
         end
         store:sweep()
-        test.eq(select(2, store:find(names[1])), "expired")
-        test.eq(select(2, store:find(names[2])), "expired")
-        test(store:find(names[3]) ~= nil and store:find(names[4]) ~= nil, "the newest stay")
+        assert.eq(select(2, store:find(names[1])), "expired")
+        assert.eq(select(2, store:find(names[2])), "expired")
+        assert(store:find(names[3]) ~= nil and store:find(names[4]) ~= nil, "the newest stay")
     end)
 end
 
@@ -106,10 +106,10 @@ function M.aRunNobodyEndedIsTold(): nil
         for by, status in pairs({agent = "interrupted", person = "ended"}) do
             living = true
             local run = store:create({program = "main.nupp", startedBy = by, process = 7, root = "", version = 1})
-            test.eq(store:status(run), "running")
-            test.eq(select(2, store:delete(run.name)), "running")
+            assert.eq(store:status(run), "running")
+            assert.eq(select(2, store:delete(run.name)), "running")
             living = false
-            test.eq(store:status(run), status)
+            assert.eq(store:status(run), status)
         end
     end)
 end
@@ -121,11 +121,11 @@ function M.eachPlatformHasItsFolder(): nil
         end)
     end
 
-    test.eq(folder("linux", {HOME = "/h"}), "/h/.local/state/nupp/debug")
-    test.eq(folder("linux", {HOME = "/h", XDG_STATE_HOME = "/s"}), "/s/nupp/debug")
-    test.eq(folder("macos", {HOME = "/h"}), "/h/Library/Application Support/nupp/debug")
-    test.eq(folder("windows", {LOCALAPPDATA = "C:\\a"}), "C:/a/nupp/debug")
-    test.eq(folder("linux", {}), nil)
+    assert.eq(folder("linux", {HOME = "/h"}), "/h/.local/state/nupp/debug")
+    assert.eq(folder("linux", {HOME = "/h", XDG_STATE_HOME = "/s"}), "/s/nupp/debug")
+    assert.eq(folder("macos", {HOME = "/h"}), "/h/Library/Application Support/nupp/debug")
+    assert.eq(folder("windows", {LOCALAPPDATA = "C:\\a"}), "C:/a/nupp/debug")
+    assert.eq(folder("linux", {}), nil)
 end
 
 function M.theEnvironmentsValuesAreSecret(): nil
@@ -138,8 +138,8 @@ function M.theEnvironmentsValuesAreSecret(): nil
         LC_ALL = "en_US.UTF-8",
         AGAIN = "k-12345678"
     })
-    test.eq(table.concat(values, " "), "k-12345678-more k-12345678")
-    test.eq(reporting.environment().PATH, os.getenv("PATH"))
+    assert.eq(table.concat(values, " "), "k-12345678-more k-12345678")
+    assert.eq(reporting.environment().PATH, os.getenv("PATH"))
 end
 
 -- The library's fields that hold a secret, read from its source, are withheld by name.
@@ -155,12 +155,12 @@ function M.everySecretOfTheLibraryIsWithheld(): nil
                 local lower = name:lower()
                 if lower:find("password") or lower:find("privatekey") or lower:find("credentials") then
                     found = found + 1
-                    test(withheld[lower], path .. " has `" .. name .. "`")
+                    assert(withheld[lower], path .. " has `" .. name .. "`")
                 end
             end
         end
     end
-    test(found >= 5, "the library has such fields")
+    assert(found >= 5, "the library has such fields")
 end
 
 -- However the text is cut up, no secret is in what comes out, and the rest is as it
@@ -175,7 +175,7 @@ function M.aSecretCutInTwoIsHidden(): nil
             out[#out + 1] = hider:feed(text:sub(at, at + size - 1), false)
         end
         out[#out + 1] = hider:feed("", true)
-        test.eq(
+        assert.eq(
             table.concat(out),
             "a [withheld] b [withheld] k-1234567 end [withheld]",
             "in pieces of " .. tostring(size)
@@ -185,13 +185,13 @@ end
 
 function M.noRequestRaisesTheLevel(): nil
     local agent, person = {startedBy = "agent"}, {startedBy = "person"}
-    test.eq(disclosure.level(agent, {}), "values")
-    test.eq(disclosure.level(person, {}), "structure")
-    test.eq(disclosure.level(person, {asked = "values"}), "values")
-    test.eq(disclosure.level(agent, {asked = "structure"}), "structure")
-    test.eq(disclosure.level(agent, {asked = "values", manifest = "structure"}), "structure")
-    test.eq(disclosure.level(person, {manifest = "values"}), "structure", "a manifest only lowers it")
-    test.eq(disclosure.policy(".", "everything"), nil)
+    assert.eq(disclosure.level(agent, {}), "values")
+    assert.eq(disclosure.level(person, {}), "structure")
+    assert.eq(disclosure.level(person, {asked = "values"}), "values")
+    assert.eq(disclosure.level(agent, {asked = "structure"}), "structure")
+    assert.eq(disclosure.level(agent, {asked = "values", manifest = "structure"}), "structure")
+    assert.eq(disclosure.level(person, {manifest = "values"}), "structure", "a manifest only lowers it")
+    assert.eq(disclosure.policy(".", "everything"), nil)
 end
 
 return M

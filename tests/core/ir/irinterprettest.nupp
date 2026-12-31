@@ -2,9 +2,10 @@
 The typed IR run as it is (nupp.core.ir.interpret): each case writes a function, holds it to
 the verifier and compares what it does with an answer written out here.
 ]]
+import tests.helpers.typedir
+
 local loader: any = require
 local test = require("assert")
-local typedir = require("tests.helpers.typedir")
 local ir: any = loader("nupp.core.ir.graph")
 local checker: any = loader("nupp.core.ir.verify")
 local interpret: any = loader("nupp.core.ir.interpret")

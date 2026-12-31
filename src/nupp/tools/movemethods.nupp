@@ -13,12 +13,11 @@ Every rewrite is read off the tree, so a file is moved without being checked. Wh
 cannot be moved is reported with its reason and left as it was. The rules are
 specs/todo/language/methods.md's.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local lexer = require("nupp.compiler.syntax.lexer")
-local parser = require("nupp.compiler.syntax.parser")
-local outsidemembers = require("nupp.compiler.syntax.outsidemembers")
-local migrate = require("nupp.tools.migrate")
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.lexer
+import nupp.compiler.syntax.parser
+import nupp.compiler.syntax.outsidemembers
+import nupp.tools.migrate
 
 --- A function that was not moved.
 export record Left

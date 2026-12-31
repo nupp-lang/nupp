@@ -1,12 +1,11 @@
 -- Literals, slot addresses and integer arithmetic.
-
-const ir = require("nupp.compiler.backend.ir")
-const encoding = require("nupp.compiler.backend.x64.encode")
-const code = require("nupp.compiler.backend.x64.code")
-const scalar = require("nupp.compiler.backend.x64.scalar")
-const convert = require("nupp.compiler.backend.x64.convert")
-const target = require("nupp.compiler.backend.x64.target")
-const state = require("nupp.compiler.backend.x64.state")
+import nupp.compiler.backend.ir
+import nupp.compiler.backend.x64.code
+import nupp.compiler.backend.x64.scalar
+import nupp.compiler.backend.x64.convert
+import nupp.compiler.backend.x64.target
+import nupp.compiler.backend.x64.state
+import nupp.compiler.backend.x64.encode
 
 const RAX = target.RAX
 const RCX = target.RCX
@@ -68,15 +67,15 @@ local function division(s: state.State, op: integer, bits: integer, x: integer, 
         scalar.extendSigned(b, RAX, x, bits)
         if remainder or bits < 64 then
             local divide = state.label(s)
-            state.emit(s, encoding.integerImmediate(divisor, 7, -1))
+            state.emit(s, encode.integerImmediate(divisor, 7, -1))
             code.branch(b, JNE, divide)
             if remainder then
                 done = state.label(s)
                 state.emit(s, "\x31\xc0")
                 code.branch(b, JUMP, done)
             else
-                state.emit(s, encoding.loadImmediate(TMP, -1 << (bits - 1)))
-                state.emit(s, encoding.registers(64, "\x3b", RAX, TMP))
+                state.emit(s, encode.loadImmediate(TMP, -1 << (bits - 1)))
+                state.emit(s, encode.registers(64, "\x3b", RAX, TMP))
                 code.branch(b, JNE, divide)
                 state.emit(s, "\x0f\x0b")
             end
@@ -93,7 +92,7 @@ local function division(s: state.State, op: integer, bits: integer, x: integer, 
         scalar.moveInteger(b, TMP, RDX, 64)
         state.emit(s, "\x31\xd2")
     end
-    state.emit(s, encoding.registers(64, "\xf7", signed and 7 or 6, divisor))
+    state.emit(s, encode.registers(64, "\xf7", signed and 7 or 6, divisor))
     if remainder then
         scalar.moveInteger(b, RAX, RDX, 64)
     end
@@ -123,8 +122,8 @@ local function highProduct(
             scalar.moveInteger(b, RAX, x, 64)
             scalar.moveInteger(b, TMP2, y, 64)
         end
-        state.emit(s, encoding.registers(64, "\x0f\xaf", RAX, TMP2))
-        state.emit(s, encoding.shiftImmediate(RAX, 5, bits, 64))
+        state.emit(s, encode.registers(64, "\x0f\xaf", RAX, TMP2))
+        state.emit(s, encode.shiftImmediate(RAX, 5, bits, 64))
         scalar.narrow(b, RAX, bits)
 
         return RAX
@@ -133,7 +132,7 @@ local function highProduct(
     if dst ~= RDX then
         scalar.moveInteger(b, TMP, RDX, 64)
     end
-    state.emit(s, encoding.registers(64, "\xf7", signed and 5 or 4, y))
+    state.emit(s, encode.registers(64, "\xf7", signed and 5 or 4, y))
     if dst ~= RDX then
         scalar.moveInteger(b, dst, RDX, 64)
         scalar.moveInteger(b, RDX, TMP, 64)
@@ -146,7 +145,7 @@ end
 local function withLiteral(s: state.State, op: integer, width: integer, dst: integer, x: integer, literal: integer): nil
     local b = s.b
     if op == OP_IADD and dst ~= x then
-        state.emit(s, encoding.memory(width, "\x8d", dst, x, literal))
+        state.emit(s, encode.memory(width, "\x8d", dst, x, literal))
     elseif op == OP_IMUL then
         local shift: integer = 0
         while shift < width - 2 and 1 << shift ~= literal do
@@ -156,9 +155,9 @@ local function withLiteral(s: state.State, op: integer, width: integer, dst: int
             if dst ~= x then
                 scalar.moveInteger(b, dst, x, width)
             end
-            state.emit(s, encoding.shiftImmediate(dst, 4, shift, width))
+            state.emit(s, encode.shiftImmediate(dst, 4, shift, width))
         else
-            state.emit(s, encoding.multiplyImmediate(dst, x, literal, width))
+            state.emit(s, encode.multiplyImmediate(dst, x, literal, width))
         end
     elseif op == OP_BAND and (literal == 0xff or literal == 0xffff) then
         scalar.zeroExtend(b, dst, x, literal == 0xff and 8 or 16)
@@ -170,7 +169,7 @@ local function withLiteral(s: state.State, op: integer, width: integer, dst: int
         end
         -- A mask that is not negative clears the high half as well.
         local operand = op == OP_BAND and literal >= 0 and 32 or width
-        state.emit(s, encoding.integerImmediate(dst, assert(group[op]), literal, operand))
+        state.emit(s, encode.integerImmediate(dst, assert(group[op]), literal, operand))
     end
 end
 
@@ -188,7 +187,7 @@ local function shift(s: state.State, i: state.Instruction): integer
     end
     if literal ~= nil then
         if literal ~= 0 then
-            state.emit(s, encoding.shiftImmediate(dst, operation, literal, width))
+            state.emit(s, encode.shiftImmediate(dst, operation, literal, width))
         end
     else
         -- `x` is out of COPY, and a spilled count is in SCRATCH.
@@ -201,9 +200,9 @@ local function shift(s: state.State, i: state.Instruction): integer
             scalar.moveInteger(b, RCX, y, 32)
         end
         if bits < 32 then
-            state.emit(s, encoding.integerImmediate(RCX, 4, bits - 1, 32))
+            state.emit(s, encode.integerImmediate(RCX, 4, bits - 1, 32))
         end
-        state.emit(s, encoding.registers(width, "\xd3", operation, dst))
+        state.emit(s, encode.registers(width, "\xd3", operation, dst))
         if restores then
             scalar.moveInteger(b, RCX, aside, 64)
         end
@@ -228,13 +227,13 @@ export function integer(s: state.State, i: state.Instruction): nil
         end
         case OP_STACK_ADDR -> do
             assert(imm >= 0 and imm < f.stackBytes[aux], "x64: explicit slot address outside frame")
-            state.emit(s, encoding.memory(64, "\x8d", dst, ARENA, s.slots[aux] + imm))
+            state.emit(s, encode.memory(64, "\x8d", dst, ARENA, s.slots[aux] + imm))
             yield true
         end
         case OP_IADD, OP_ISUB, OP_IMUL, OP_BAND, OP_BOR, OP_BXOR -> do
             local address = i.address
             if address ~= nil then
-                state.emit(s, encoding.indexed(64, "\x8d", dst, x, i.index, address.shift, address.offset))
+                state.emit(s, encode.indexed(64, "\x8d", dst, x, i.index, address.shift, address.offset))
                 yield true
             elseif immediate ~= nil then
                 withLiteral(s, op, mathWidth, dst, x, immediate)
@@ -251,12 +250,12 @@ export function integer(s: state.State, i: state.Instruction): nil
                 end
             end
             if op == OP_IADD and dst ~= x then
-                state.emit(s, encoding.indexed(mathWidth, "\x8d", dst, x, y, 0, 0))
+                state.emit(s, encode.indexed(mathWidth, "\x8d", dst, x, y, 0, 0))
             else
                 if dst ~= x then
                     scalar.moveInteger(b, dst, x, mathWidth)
                 end
-                state.emit(s, encoding.registers(mathWidth, (assert(bin[op])), dst, y))
+                state.emit(s, encode.registers(mathWidth, (assert(bin[op])), dst, y))
             end
             if bits < 32 then
                 scalar.narrow(b, dst, bits)
@@ -274,7 +273,7 @@ export function integer(s: state.State, i: state.Instruction): nil
         end
         case OP_BNOT -> do
             scalar.moveInteger(b, dst, x, mathWidth)
-            state.emit(s, encoding.registers(mathWidth, "\xf7", 2, dst))
+            state.emit(s, encode.registers(mathWidth, "\xf7", 2, dst))
             if bits < 32 then
                 scalar.narrow(b, dst, bits)
             end

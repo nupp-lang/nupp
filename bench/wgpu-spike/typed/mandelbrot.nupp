@@ -1,6 +1,7 @@
 -- A binary32 point-batch Mandelbrot, expressed as a
 -- one dispatch covers the complete input through 64-thread workgroups.
-local span = require("bytes.span")
+import bytes.span
+
 local gpu = io.gpu
 
 const WORKGROUP_SIZE = 64

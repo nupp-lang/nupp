@@ -2,10 +2,9 @@
 The element tree `serde.xml.parse` builds on the cursor. Only elements and
 their text are kept; comments, PIs and the DOCTYPE are not.
 ]]
+import serde.xml.internal.cursor
 
-local cursors = require("serde.xml.internal.cursor")
-
-local type Cursor = cursors.Cursor
+local type Cursor = cursor.Cursor
 
 --- One attribute of an [](Element).
 export record Attribute
@@ -192,7 +191,7 @@ export function build(c: Cursor): Element
     local resolved = c.namespaces
     while c:next() do
         local kind = c.kind
-        if kind == cursors.START then
+        if kind == cursor.START then
             local attributes: {Attribute} = {}
             for index = 1, c.acount do
                 local name = c.anames[index]
@@ -235,9 +234,9 @@ export function build(c: Cursor): Element
                 root = element
             end
             stack[#stack + 1] = element
-        elseif kind == cursors.END then
+        elseif kind == cursor.END then
             stack[#stack] = nil
-        elseif kind == cursors.TEXT then
+        elseif kind == cursor.TEXT then
             local parent = stack[#stack]
             if parent ~= nil then
                 local value = c:text()

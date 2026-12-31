@@ -1,16 +1,16 @@
-local __serdeJson = require("serde.json")
-local api = require("example.openapi")
-local codec = require("serde.json")
-local documents = require("serde.document")
-local model = api.model()
-local binding = api.binding(model)
-local request = codec.codec(api.policy("request"))
-local response = codec.codec(api.policy("response"))
-local value = api.Value(
+import serde.json
+import example.openapi
+import serde.document
+
+local model = openapi.model()
+local binding = openapi.binding(model)
+local request = json.codec(openapi.policy("request"))
+local response = json.codec(openapi.policy("response"))
+local value = openapi.Value(
     name = "Ada",
     secret = "secret",
     identifier = "42",
-    payload = api.Choice(alternative = "integer", value = documents.numbertoken("17")),
+    payload = openapi.Choice(alternative = "integer", value = document.numbertoken("17")),
     additional = {}
 )
 assert(request:encode(binding, value) == "{\"name\":\"Ada\",\"secret\":\"secret\",\"payload\":17}")
@@ -31,19 +31,26 @@ assert(
 assert(not pcall(response.decode, response, binding, "{\"name\":\"Ada\",\"payload\":1.5}"))
 assert(not pcall(response.decode, response, binding, "{\"name\":\"Ada\",\"payload\":2147483648}"))
 assert(not pcall(response.decode, response, binding, "{\"name\":\"Ada\",\"payload\":17,\"secret\":[}"))
-local ambiguous = api.binding(api.model(true))
+local ambiguous = openapi.binding(openapi.model(true))
 assert(not pcall(response.decode, response, ambiguous, "{\"name\":\"Ada\",\"payload\":17}"))
 assert(not pcall(response.encode, response, ambiguous, value))
 assert(response:decode(ambiguous, "{\"name\":\"Ada\",\"payload\":-1}").payload.alternative == "integer")
 print("independent OpenAPI views, additional properties, and untagged alternative rules passed")
 
-local documentBinding = api.documentBinding(model)
+local documentBinding = openapi.documentBinding(model)
 local documentValue = response:decode(documentBinding, response:encode(binding, restored))
 assert(response:encode(documentBinding, documentValue) == response:encode(binding, restored))
 assert(assert(documentValue:get("secret")):string() == "")
 assert(assert(assert(documentValue:get("extension")):get("x")).kind == "null")
 assert(not pcall(response.decode, response, documentBinding, "{\"name\":\"Ada\"}"))
-assert(not pcall(response.decode, response, api.documentBinding(api.model(true)), "{\"name\":\"Ada\",\"payload\":17}"))
+assert(
+    not pcall(
+        response.decode,
+        response,
+        openapi.documentBinding(openapi.model(true)),
+        "{\"name\":\"Ada\",\"payload\":17}"
+    )
+)
 
 local unordered = "{\"z\":null,\"payload\":17,\"b\":false,\"name\":\"sorted\",\"a\":[1]}"
 local typedSorted = response:decode(binding, unordered)

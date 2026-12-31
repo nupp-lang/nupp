@@ -8,12 +8,11 @@ What declares a name comes from parsed source, so a definition is known before
 anything is checked. Uses come from the checker, module by module, starting with the
 one that holds the definition.
 ]]
-
-local declarations = require("nupp.tools.search.declarations")
-local index = require("nupp.tools.search.index")
-local keptMod = require("nupp.tools.search.kept")
-local names = require("nupp.tools.search.names")
-local resolve = require("nupp.tools.search.resolve")
+import nupp.tools.search.declarations
+import nupp.tools.search.index
+import nupp.tools.search.names
+import nupp.tools.search.resolve
+import nupp.tools.search
 
 --- A 1-based byte position.
 export type Position = {
@@ -207,7 +206,7 @@ local type Source = {
 ---     can be asked to stop
 export function new(inc: any, checkpoint: (function(): nil)?): Search
     local project = index.new(inc)
-    local kept = keptMod.new(project)
+    local kept = search.kept.new(project)
     local forwards = resolve.publisher(project)
     local sources: {[string]: Source} = {}
 

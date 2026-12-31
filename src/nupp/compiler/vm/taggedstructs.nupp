@@ -15,15 +15,16 @@
 -- GPU are given the bytes alone.
 --
 -- The layout is the host project's C ABI, which libffi also uses for calls.
-const taggedvalues = require("nupp.compiler.vm.taggedvalues")
-const corelibrary = require("nupp.compiler.vm.corelibrary")
-const layouts = require("nupp.compiler.targetlayout")
-const metadata = require("nupp.compiler.vm.metadata")
-const derivedmembers = require("nupp.compiler.vm.derivedmembers")
-const scalarlanes = require("nupp.compiler.vm.scalarlanes")
-const graphcalls = require("nupp.compiler.vm.graphcalls")
-const constructors = require("nupp.compiler.constructors")
-local metatable = require("nupp.internal.metatable")
+import nupp.compiler.vm.taggedvalues
+import nupp.compiler.vm.corelibrary
+import nupp.compiler.vm.metadata
+import nupp.compiler.vm.derivedmembers
+import nupp.compiler.vm.scalarlanes
+import nupp.compiler.vm.graphcalls
+import nupp.compiler.constructors
+import nupp.internal.metatable
+import nupp.compiler.targetlayout
+
 const need = taggedvalues.need
 const refuseUnless = taggedvalues.refuseUnless
 const pool = taggedvalues.pool
@@ -139,8 +140,8 @@ end
 local function layout(declared: any): any
     local known = laid[declared]
     if known == nil then
-        local target: string = refuseUnless(layouts.hostKey(), "the core host's C layout is unavailable")
-        local measured, reason = layouts.of(declared, target)
+        local target: string = refuseUnless(targetlayout.hostKey(), "the core host's C layout is unavailable")
+        local measured, reason = targetlayout.of(declared, target)
         known = refuseUnless(measured, "a struct has no C layout: " .. tostring(reason))
         laid[declared] = known
     end
@@ -150,7 +151,7 @@ end
 
 -- A type object keeps one descriptor, shared by all queries that name it.
 export function attachLayout(ctx: any, declaration: any, class: any): nil
-    local descriptor = metadata.structLayout(declaration, layouts.hostKey())
+    local descriptor = metadata.structLayout(declaration, targetlayout.hostKey())
     local facts = ctx.hold(derivedmembers.plainData(ctx, declaration, descriptor))
     local key = ctx.emit(declaration, "K", {pool(ctx, "str", LAYOUT_KEY)}, "tagged")
     ctx.emit(declaration, "SetIdx", {ctx.readHeld(class), key, ctx.readHeld(facts)}, nil)
@@ -204,7 +205,7 @@ end
 -- lane runtime calls its element, the storage kind of E, and N. A field of
 -- one holds N elements of E, as the C array it lowers to.
 local function fixedVector(t: any): any
-    local element, count = layouts.storageVector(t)
+    local element, count = targetlayout.storageVector(t)
     if element == nil or count == nil then
         return nil
     end
@@ -1015,7 +1016,7 @@ export function describeLayout(ctx: any, stat: any): nil
         return
     end
     need(site.owner == ctx.fn.id, "a C struct declaration's callsite belongs to another owner")
-    local descriptor = metadata.structLayout(stat, layouts.hostKey())
+    local descriptor = metadata.structLayout(stat, targetlayout.hostKey())
     local facts = ctx.hold(derivedmembers.plainData(ctx, stat, descriptor))
     local callee = ctx.hold(provided(ctx, stat, REFLECTION, "declareLayout"))
     local args: {

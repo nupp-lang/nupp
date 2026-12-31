@@ -8,31 +8,30 @@ differs with what they produce -- a shared library and a binding from the native
 ones, a search path from a rock -- and agrees on a fingerprint that says whether
 any of it changed.
 ]]
-
-local hash = require("nupp.compiler.hash")
-local json = require("serde.json")
-local process = require("nupp.compiler.process")
-local fs = require("nupp.compiler.fs")
-local cache = require("nupp.tools.build.cache")
-local fingerprint = require("nupp.compiler.project.fingerprint")
-local syntax = require("nupp.compiler.shellsyntax")
-local projectconfig = require("nupp.compiler.project.projectconfig")
+import nupp.compiler.hash
+import serde.json
+import nupp.compiler.process
+import nupp.compiler.fs
+import nupp.tools.build.cache
+import nupp.compiler.project.fingerprint
+import nupp.compiler.project.projectconfig
+import nupp.compiler.stable
+import nupp.compiler.cinterop.ccompiler
+import nupp.compiler.shellsyntax
+import nupp.tools.build.platform
+import nupp.compiler.targetlayout
+import nupp.tools.build.manifest.{Config, Dependency, Target}
 
 local normalize, join = fs.normalize, fs.join
 local dirname, basename = fs.dirname, fs.basename
 local readFile, writeFile = fs.readFile, fs.writeFile
 local exists, mkdir = fs.exists, fs.mkdir
 local listFiles = fs.listFiles
-local stable = require("nupp.compiler.stable")
-local ccompiler = require("nupp.compiler.cinterop.ccompiler")
 local hashFiles = fingerprint.hashFiles
 
 -- Named by module path rather than required: the manifest's shape is all this needs
 -- from it, and a type costs nothing at run time where a require would have loaded the
 -- validator into every process that builds a dependency.
-const {type Config} = require("nupp.tools.build.manifest")
-const {type Target} = require("nupp.tools.build.manifest")
-const {type Dependency} = require("nupp.tools.build.manifest")
 
 local windows = package.config:sub(1, 1) == "\\"
 
@@ -65,7 +64,7 @@ export function expandGlob(root: string, glob: string): {string}
     local prefix = glob:match("^(.-)[*?]") or "."
     prefix = prefix:match("^(.*)/") or "."
     local base = join(root, prefix)
-    local isMatch = syntax.glob(join(root, glob))
+    local isMatch = shellsyntax.glob(join(root, glob))
     local matches = {}
     for _, path in ipairs(listFiles(base)) do
         if isMatch(path) then
@@ -78,7 +77,7 @@ end
 
 -- LuaJIT's spelling of the host system, lower-cased: "osx", "windows" or "linux".
 local function hostOsName(): string
-    local system = require("nupp.tools.build.platform").hostSystem()
+    local system = platform.hostSystem()
     return system == "darwin" and "osx" or system
 end
 
@@ -203,7 +202,7 @@ local function pkgConfigWords(argv, packages, label)
     if code ~= 0 then
         return nil, "pkg-config failed for " .. label .. ": " .. flags
     end
-    local parsed = syntax.shellWords(flags)
+    local parsed = shellsyntax.shellWords(flags)
     if not parsed then
         return nil, "pkg-config returned invalid flags for " .. label
     end
@@ -300,7 +299,7 @@ local function buildC(root, outDir, name, dep, previous, childResults, target)
     local buildsStatic = linkage == "static" or linkage == "both"
     table.sort(nativeInputs)
 
-    local artifactTriple = target and target.layoutTarget or require("nupp.compiler.targetlayout").hostKey()
+    local artifactTriple = target and target.layoutTarget or targetlayout.hostKey()
     local artifactSet = dep.artifacts and artifactTriple and dep.artifacts[artifactTriple] or nil
     if artifactSet then
         if configuredBinding
@@ -1011,7 +1010,7 @@ local function buildDependencies(
 ): {[string]: cache.DependencyRecord}?, string?
     local results: {[string]: cache.DependencyRecord} = {}
     local visiting = {}
-    local targetPlatform = target and target.layoutTarget or require("nupp.compiler.targetlayout").hostKey()
+    local targetPlatform = target and target.layoutTarget or targetlayout.hostKey()
 
     local function buildOne(name, usage)
         local recordKey = scopeKey(name, usage)
@@ -1049,7 +1048,7 @@ local function buildDependencies(
             return nil, err
         end
         result.usage = usage
-        result.platform = usage == "tool" and require("nupp.compiler.targetlayout").hostKey() or targetPlatform
+        result.platform = usage == "tool" and targetlayout.hostKey() or targetPlatform
         results[recordKey] = result
 
         return result

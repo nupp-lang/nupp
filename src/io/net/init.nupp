@@ -69,6 +69,8 @@ enabled because accepting it requires an application-level replay policy.
 
 import nupp.io.net.{Stream}
 
+import io.net.internal.tls
+
 export nupp.io.net.{
     Address,
     ConnectOptions,
@@ -85,27 +87,21 @@ export nupp.io.net.{
     pump,
 }
 
-const {
-    type TlsClientOptions as ClientOptions,
-    type TlsServerOptions as ServerOptions,
-    type TlsSession as Session
-} = require("io.net.internal.tls")
-
 --- Client certificate verification and application protocol options.
-export type TlsClientOptions = ClientOptions
+export type TlsClientOptions = tls.TlsClientOptions
 
 --- Server certificate, private key and application protocol options.
-export type TlsServerOptions = ServerOptions
+export type TlsServerOptions = tls.TlsServerOptions
 
 --- An owned encrypted connection implementing `io.Reader` and `io.Writer`.
-export type TlsSession = Session
+export type TlsSession = tls.TlsSession
 
 --- Encrypts a connection as a client, consuming the connection even on failure.
 export function tlsclient(takes stream: Stream, options: TlsClientOptions?): (affine(TlsSession)?, io.Error?)
-    return require("io.net.internal.tls").tlsclient(stream, options)
+    return tls.tlsclient(stream, options)
 end
 
 --- Encrypts a connection as a server, consuming the connection even on failure.
 export function tlsserver(takes stream: Stream, options: TlsServerOptions): (affine(TlsSession)?, io.Error?)
-    return require("io.net.internal.tls").tlsserver(stream, options)
+    return tls.tlsserver(stream, options)
 end

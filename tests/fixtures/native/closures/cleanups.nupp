@@ -4,13 +4,13 @@
 -- and a closeable record's method as its cleanup. The log of what closed, in
 -- order, is checked against a literal here and printed for the differential
 -- run.
-const assert2 = require("assert")
+import assert
 
 local out: {string} = {}
 local log: {string} = {}
 
 local function show(name: string, v: any, expected: any): nil
-    assert2(v == expected, name .. ": got " .. tostring(v) .. ", expected " .. tostring(expected))
+    assert(v == expected, name .. ": got " .. tostring(v) .. ", expected " .. tostring(expected))
     out[#out + 1] = name .. "=" .. tostring(v)
 end
 

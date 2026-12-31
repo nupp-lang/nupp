@@ -5,9 +5,10 @@
 by field path. The sizes come from `nupp.snapshot.sizes`, which reads the save
 without restoring it, so none of the program that wrote it is needed.
 ]]
-
-const cliModule = require("io.cli")
-const report = require("nupp.tools.cli.report")
+import nupp.tools.cli.report
+import io.cli
+import nupp.compiler.fs
+import nupp.snapshot
 
 -- The rows of each list the text report shows. The JSON report has them all.
 const ROWS = 20
@@ -55,12 +56,12 @@ end
 
 local function inspect(path: string, asJson: boolean): integer
     local collected: {any}? = asJson and {} or nil
-    local bytes, problem = require("nupp.compiler.fs").readFile(path)
+    local bytes, problem = fs.readFile(path)
     if bytes == nil then
         report.fileFailure(path, problem, "check that the path exists and is readable", collected)
         return collected ~= nil and report.failure(INSPECT_SCHEMA, collected, {file = path}) or 1
     end
-    local read, answer = pcall(require("nupp.snapshot").sizes, bytes)
+    local read, answer = pcall(snapshot.sizes, bytes)
     if not read then
         report.fileFailure(path, tostring(answer), "name a file `nupp.snapshot` saved", collected)
         return collected ~= nil and report.failure(INSPECT_SCHEMA, collected, {file = path}) or 1
@@ -95,7 +96,7 @@ end
 ---
 ---     nupp snapshot inspect world.save
 @cli(name = "snapshot", group = true)
-@derive(cliModule.command)
+@derive(cli.command)
 local record Snapshot
 end
 
@@ -111,7 +112,7 @@ end
 ---     nupp snapshot inspect world.save
 ---     nupp snapshot inspect --json world.save
 @cli("inspect")
-@derive(cliModule.command)
+@derive(cli.command)
 local record Inspect
     --- Select the report representation.
     @cli(value = "FORMAT", constantaliases = {json = "json", text = "text"})
@@ -129,7 +130,7 @@ local record Inspect
     end
 end
 
-function Snapshot.subcommands(): {cliModule.CommandType}
+function Snapshot.subcommands(): {cli.CommandType}
     return {Inspect}
 end
 

@@ -1,4 +1,5 @@
-const luaload = require("nupp.runtime.luaload")
+import nupp.runtime.luaload
+
 local score: integer = 0
 
 local function invoke(make: any, ...: any): any

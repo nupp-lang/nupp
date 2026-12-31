@@ -2,8 +2,8 @@
 -- place, copies by value into fields and elements, counted arrays, and byte
 -- spans with checked and unchecked access. Stores through raw pointers sit in
 -- one `@unsafe do` region rather than carrying an annotation each.
-const native = require("nupp.runtime.vm.intrinsics")
-const bytes = require("nupp.runtime.vm.bytes")
+import nupp.runtime.vm.bytes
+import nupp.runtime.vm.intrinsics
 
 local struct Vec3
     x: float64
@@ -57,7 +57,7 @@ local function step(base: voidptr, dt: float64): float64
     -- The copy was a copy: the original is unchanged.
     position.x = 100
 
-    return body.position.x + body.position.y + body.position.z + native.toFloat(body.mass)
+    return body.position.x + body.position.y + body.position.z + intrinsics.toFloat(body.mass)
 end
 
 -- Fixed arrays of structs, indexed in place.
@@ -105,7 +105,7 @@ local function checksum(base: voidptr, count: uint64): uint64
     local span = bytes.Span(base as bytes.Byte*, count)
     local i: uint64 = 0
     while i < count do
-        bytes.put(span, i, math.u32.wrap(native.index(i * 7)))
+        bytes.put(span, i, math.u32.wrap(intrinsics.index(i * 7)))
         i = i + 1
     end
 

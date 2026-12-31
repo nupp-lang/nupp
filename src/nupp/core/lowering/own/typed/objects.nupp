@@ -7,17 +7,16 @@ runtime is called for what is left: the last claim, which frees the object, and 
 from `RESERVED` on, which is no count. An object no one frees has the greatest number, and
 one that belongs to a region has the one below, as its owner is counted for it.
 ]]
-
-const calls = require("nupp.core.lowering.own.typed.calls")
-const ir = require("nupp.compiler.backend.ir")
-const reading = require("nupp.core.lowering.own.typed.reading")
-const shapes = require("nupp.core.lowering.own.typed.shapes")
-const state = require("nupp.core.lowering.own.typed.state")
-const {type Detour, type Lowering, type Owed} = require("nupp.core.lowering.own.typed.state")
-const {type Claimed} = require("nupp.core.lowering.own.typed.shapes")
-const values = require("nupp.runtime.vm.values")
-const graph = require("nupp.core.ir.graph")
-const {type Holding} = require("nupp.core.ir.graph")
+import nupp.core.lowering.own.typed.calls
+import nupp.compiler.backend.ir
+import nupp.core.lowering.own.typed.reading
+import nupp.core.lowering.own.typed.shapes
+import nupp.core.lowering.own.typed.state
+import nupp.runtime.vm.values
+import nupp.core.ir.graph
+import nupp.core.lowering.own.typed.state.{Detour, Lowering, Owed}
+import nupp.core.lowering.own.typed.shapes.{Claimed}
+import nupp.core.ir.graph.{Holding}
 
 --- The runtime's part. Each takes the context first. `CLAIM` and `RELEASE` take an
 --- object whose count this code doesn't change, `CLAIM_ANY` and `RELEASE_ANY` a dynamic

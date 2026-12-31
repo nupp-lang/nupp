@@ -1,4 +1,4 @@
-local ffi = require("ffi")
+import ffi
 
 local function check<T>(witness: ctype<T>, width: integer): nil
     local descriptor: any = witness

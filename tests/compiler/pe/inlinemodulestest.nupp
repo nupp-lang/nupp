@@ -1,7 +1,8 @@
 -- `@inline` as the program graph sees it: no call of an inlined function is left,
 -- in its own file or in one that imports it, and an importer is compiled from the
 -- body its module's interface names.
-local places = require("tests.helpers.places")
+import tests.helpers.places
+
 local test = require("assert")
 local loader: any = require
 local parser: any = loader("nupp.compiler.syntax.parser")

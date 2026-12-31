@@ -1,5 +1,6 @@
+import types.derive
+
 const types2 = require("types")
-const derive = require("types.derive")
 
 local provider = {}
 

@@ -26,13 +26,12 @@ Until storage counts claims, a cycle costs nothing and a program can't declare t
 field that would end one. So a check asks only when `NUPP_OWNERSHIP_CYCLES` is 1, which
 counts what the rule refuses in a program.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local lastingobjects = require("nupp.compiler.lastingobjects")
-local movedvalues = require("nupp.compiler.movedvalues")
-local ownershipeffects = require("nupp.compiler.ownershipeffects")
-local storeeffects = require("nupp.compiler.storeeffects")
-local T = require("nupp.compiler.types")
+import nupp.compiler.syntax.cst
+import nupp.compiler.lastingobjects
+import nupp.compiler.movedvalues
+import nupp.compiler.ownershipeffects
+import nupp.compiler.storeeffects
+import nupp.compiler.types
 
 --- What a module does to the families it touches. It holds no types and no syntax, so
 --- that a build can keep it and compare modules checked apart.
@@ -157,17 +156,17 @@ const SEVERITY: {
 } = {types_apart = 1, lasting = 2, new_holder = 3, new_value = 3, common_owner = 4, checked = 5, refused = 6}
 
 -- The type under qualifiers that don't change what a reference leads to.
-local function plain(t: T.Type?): T.Type?
-    local raw: any = t and T.unwrapOwnership(t) or nil
+local function plain(t: types.Type?): types.Type?
+    local raw: any = t and types.unwrapOwnership(t) or nil
     while raw ~= nil and (raw.tag == "const" or raw.tag == "constrained") do
-        raw = T.unwrapOwnership(raw.inner or raw.base)
+        raw = types.unwrapOwnership(raw.inner or raw.base)
     end
 
-    return raw as T.Type?
+    return raw as types.Type?
 end
 
 -- Visits each type an object of type `t` references strongly, with the field that does.
-local function eachPart(t: any, visit: function(T.Type?, string?): nil): nil
+local function eachPart(t: any, visit: function(types.Type?, string?): nil): nil
     local tag: string = t.tag
     if tag == "array" then
         visit(t.elem)
@@ -204,33 +203,33 @@ end
 -- What a declared type references directly or through types without a name.
 local record Near
     --- The other declared types, each with the field that leads there.
-    named: {[T.Type]: string}
+    named: {[types.Type]: string}
 
     --- The types without a name on the way, the same.
-    unnamed: {[T.Type]: string}
+    unnamed: {[types.Type]: string}
 end
 
 --- What each type leads to, kept between questions.
 local record Reach
-    from: {[T.Type]: {[T.Type]: boolean}}
-    near: {[T.Type]: Near}
-    names: {[T.Type]: string}
-    first: {[T.Type]: {string}}
-    holders: {[T.Type]: {[string]: string}}
+    from: {[types.Type]: {[types.Type]: boolean}}
+    near: {[types.Type]: Near}
+    names: {[types.Type]: string}
+    first: {[types.Type]: {string}}
+    holders: {[types.Type]: {[string]: string}}
 end
 
-local function reached(known: Reach, start: T.Type): {[T.Type]: boolean}
+local function reached(known: Reach, start: types.Type): {[types.Type]: boolean}
     local found = known.from[start]
     if found ~= nil then
         return found
     end
-    local seen: {[T.Type]: boolean} = {}
+    local seen: {[types.Type]: boolean} = {}
     known.from[start] = seen
-    local pending: {T.Type} = {start}
+    local pending: {types.Type} = {start}
     while #pending > 0 do
-        local at = table.remove(pending) as T.Type
+        local at = table.remove(pending) as types.Type
         if not OPAQUE[at.tag] then
-            eachPart(at, function(part: T.Type?): nil
+            eachPart(at, function(part: types.Type?): nil
                 local each = plain(part)
                 if each ~= nil and not seen[each] and not storeeffects.isCopied(each) then
                     seen[each] = true
@@ -244,7 +243,7 @@ local function reached(known: Reach, start: T.Type): {[T.Type]: boolean}
 end
 
 -- Whether what `t` leads to can't all be told from types.
-local function leadsAnywhere(known: Reach, t: T.Type): boolean
+local function leadsAnywhere(known: Reach, t: types.Type): boolean
     for each in pairs(reached(known, t)) do
         if OPAQUE[each.tag] then
             return true
@@ -263,10 +262,10 @@ end
 
 -- The name of a declared type that every module gives it: how it reads, then its
 -- record.
-local function declared(known: Reach, t: T.Type): string
+local function declared(known: Reach, t: types.Type): string
     local name = known.names[t]
     if name == nil then
-        name = T.tostring(t) .. "\1" .. recordName(t)
+        name = types.tostring(t) .. "\1" .. recordName(t)
         known.names[t] = name
     end
 
@@ -282,7 +281,7 @@ local function recordOf(name: string): string
     return name:match("\1(.*)$") or name
 end
 
-local function nearOf(known: Reach, start: T.Type): Near
+local function nearOf(known: Reach, start: types.Type): Near
     local found = known.near[start]
     if found ~= nil then
         return found
@@ -290,13 +289,13 @@ local function nearOf(known: Reach, start: T.Type): Near
     local near = Near(named = {}, unnamed = {})
     known.near[start] = near
     local pending: {{
-        at: T.Type,
+        at: types.Type,
         field: string
     }} = {{at = start, field = ""}}
     while #pending > 0 do
         local step = table.remove(pending)
         if step ~= nil and not OPAQUE[step.at.tag] then
-            eachPart(step.at, function(part: T.Type?, name: string?): nil
+            eachPart(step.at, function(part: types.Type?, name: string?): nil
                 local each = plain(part)
                 if each == nil or storeeffects.isCopied(each) then
                     return
@@ -317,11 +316,11 @@ local function nearOf(known: Reach, start: T.Type): Near
 end
 
 -- The declared types that `t` is, or leads to first.
-local function first(known: Reach, t: T.Type): {T.Type}
+local function first(known: Reach, t: types.Type): {types.Type}
     if t.tag == "nominal" then
         return {t}
     end
-    local out: {T.Type} = {}
+    local out: {types.Type} = {}
     for each in pairs(nearOf(known, t).named) do
         out[#out + 1] = each
     end
@@ -329,7 +328,7 @@ local function first(known: Reach, t: T.Type): {T.Type}
     return out
 end
 
-local function firstNames(known: Reach, t: T.Type): {string}
+local function firstNames(known: Reach, t: types.Type): {string}
     local out = known.first[t]
     if out == nil then
         out = {} as {string}
@@ -345,7 +344,7 @@ end
 
 -- The declared types that `t` is, or that reference it, of those it leads to: each with
 -- the field that does, which is empty for `t` itself.
-local function holders(known: Reach, t: T.Type): {[string]: string}
+local function holders(known: Reach, t: types.Type): {[string]: string}
     local found = known.holders[t]
     if found ~= nil then
         return found
@@ -367,13 +366,13 @@ local function holders(known: Reach, t: T.Type): {[string]: string}
 end
 
 -- Whether `from` is `to` or leads to it, or only the latter with `by`.
-local function leads(known: Reach, from: T.Type, to: T.Type, by: boolean?): boolean
+local function leads(known: Reach, from: types.Type, to: types.Type, by: boolean?): boolean
     return from == to and not by or reached(known, from)[to] == true
 end
 
 -- The members of a union, or the type alone, without nil and what is copied.
-local function choices(t: T.Type?): {T.Type}
-    local out: {T.Type} = {}
+local function choices(t: types.Type?): {types.Type}
+    local out: {types.Type} = {}
     local raw: any = plain(t)
     for _, each in ipairs(raw and raw.tag == "union" and raw.members or raw and {raw} or {}) do
         local member = plain(each)
@@ -386,7 +385,7 @@ local function choices(t: T.Type?): {T.Type}
 end
 
 -- The type a field or an element of `holder` is declared with.
-local function declaredAt(holder: any, target: any): T.Type?
+local function declaredAt(holder: any, target: any): types.Type?
     if holder.tag == "array" then
         return holder.elem
     elseif holder.tag == "map" then
@@ -417,16 +416,16 @@ export function collect(result: any, known: function(any, {[any]: any}): any, co
     local unsure = false
 
     -- Keeps what `t` leads to.
-    local followed: {[T.Type]: boolean} = {}
+    local followed: {[types.Type]: boolean} = {}
 
-    local function follow(t: T.Type): nil
+    local function follow(t: types.Type): nil
         if followed[t] then
             return
         end
         followed[t] = true
         local pending = first(reach, t)
         while #pending > 0 do
-            local at = table.remove(pending) as T.Type
+            local at = table.remove(pending) as types.Type
             local name = declared(reach, at)
             if facts.leads[name] == nil then
                 local out: {[string]: string} = {}
@@ -442,20 +441,22 @@ export function collect(result: any, known: function(any, {[any]: any}): any, co
         end
     end
 
-    local function drop(at: any, t: T.Type?): nil
+    local function drop(at: any, t: types.Type?): nil
         for _, each in ipairs(choices(t)) do
             if not OPAQUE[each.tag] and leads(reach, each, each, true) then
                 local from, to = firstNames(reach, each), holders(reach, each)
                 if #from > 0 and next(to) ~= nil then
                     follow(each)
-                    facts.drops[#facts.drops + 1] = {at = placeOf(at), from = from, to = to, held = T.tostring(each)}
+                    facts.drops[
+                        #facts.drops + 1
+                    ] = {at = placeOf(at), from = from, to = to, held = types.tostring(each)}
                 end
             end
         end
     end
 
     -- Whether nothing of `contents` can lead to `holder`.
-    local function staysApart(contents: {any}, holder: T.Type): boolean
+    local function staysApart(contents: {any}, holder: types.Type): boolean
         for _, held in ipairs(contents) do
             if not held then
                 return false
@@ -479,12 +480,12 @@ export function collect(result: any, known: function(any, {[any]: any}): any, co
     end
 
     -- Whether the types of `value` and of what holds it lead back to the holder.
-    local function mayClose(holder: T.Type, value: T.Type): boolean
+    local function mayClose(holder: types.Type, value: types.Type): boolean
         return not OPAQUE[holder.tag] and not OPAQUE[value.tag] and leads(reach, value, holder)
     end
 
     -- Adds the store when it could close a cycle.
-    local function link(stored: ownershipeffects.Stored, holder: T.Type, value: T.Type): nil
+    local function link(stored: ownershipeffects.Stored, holder: types.Type, value: types.Type): nil
         local open = OPAQUE[holder.tag] or OPAQUE[value.tag]
         local back = not open and leads(reach, value, holder)
         if back and stored.contents ~= nil and staysApart(stored.contents, holder) then
@@ -501,8 +502,8 @@ export function collect(result: any, known: function(any, {[any]: any}): any, co
                 at = placeOf(stored.at),
                 from = from,
                 to = to,
-                holder = T.tostring(holder),
-                value = T.tostring(value),
+                holder = types.tostring(holder),
+                value = types.tostring(value),
                 direct = value.tag == "nominal",
                 field = stored.at.name and stored.at.name.text or "[]"
             }

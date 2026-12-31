@@ -1,5 +1,6 @@
+import nupp.snapshot
+
 local test = require("assert")
-local snapshot = require("nupp.snapshot")
 local loader: any = require
 local operations: any = loader("nupp.runtime.operations")
 local scheduler: any = loader("nupp.runtime.scheduler")

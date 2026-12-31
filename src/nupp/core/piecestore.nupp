@@ -24,15 +24,17 @@
 -- the initializer results it read, the link checks again. An entry is sealed by its
 -- digest and names its key; one that does not match its seal or its key, or does not
 -- decode, is a miss. NUPP_GUEST_PIECE_STORE=0 keeps and reuses nothing.
-local sharedcache = require("nupp.core.sharedcache")
-local fs = require("nupp.compiler.fs")
-local fingerprint = require("nupp.compiler.project.fingerprint")
-local checkinputs = require("nupp.compiler.project.checkinputs")
-local corepiece = require("nupp.compiler.vm.corepiece")
-local plaincodec = require("nupp.compiler.project.plaincodec")
-local piececontracts = require("nupp.compiler.vm.piececontracts")
-local coretarget = require("nupp.compiler.vm.coretarget")
-local executable = require("nupp.compiler.vm.coregraphexecutable")
+import nupp.core.sharedcache
+import nupp.compiler.fs
+import nupp.compiler.project.fingerprint
+import nupp.compiler.project.checkinputs
+import nupp.compiler.vm.corepiece
+import nupp.compiler.project.plaincodec
+import nupp.compiler.vm.piececontracts
+import nupp.compiler.vm.coretarget
+import nupp.compiler.vm.coregraphexecutable
+import nupp.compiler.project.nativeplaincodec
+
 local persisted, persist = pcall(require, "nupp.vm.persist")
 
 -- Entries are the VM's durable data encoding where it has one, and otherwise
@@ -43,7 +45,7 @@ local loadData: function(string): any
 if persisted then
     saveData, loadData = persist.saveData, persist.loadData
 else
-    local plain: any = rawget(_G, "__nupp_plain_codec") or require("nupp.compiler.project.nativeplaincodec")
+    local plain: any = rawget(_G, "__nupp_plain_codec") or nativeplaincodec
     saveData, loadData = plain.encode, plain.decode
 end
 
@@ -83,7 +85,7 @@ local function producerOf(target: coretarget.Snapshot?): string?
         return nil
     end
     local identity = coretarget.cacheInput(contentDigest, target)
-    local typed = executable.typedRequested()
+    local typed = coregraphexecutable.typedRequested()
     if producer ~= nil and producedFor == identity and producedTyped == typed then
         return producer
     end

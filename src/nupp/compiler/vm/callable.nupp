@@ -7,8 +7,7 @@ the `__call` built here: positional fields in declaration order with their
 defaults when omitted, or the declared constructor the arguments select, by
 arity and by the runtime domain of each argument.
 ]]
-
-const constructors = require("nupp.compiler.constructors")
+import nupp.compiler.constructors
 
 -- Internal names cannot collide with a source name.
 const COUNT = "\0callable:count"

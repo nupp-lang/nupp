@@ -14,10 +14,9 @@ generator, and everything they reach. Editing any of them threw away every
 header in the project and made the next command reparse all of it. Here the
 answer is the parser and this file.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local lexer = require("nupp.compiler.syntax.lexer")
-local parser = require("nupp.compiler.syntax.parser")
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.lexer
+import nupp.compiler.syntax.parser
 
 --- An exported declaration, as a file's header records it.
 export type Declaration = {

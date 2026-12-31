@@ -1,3 +1,7 @@
+import debug.bench
+import io.files
+import serde.json
+
 --- The compiler checking a pinned copy of its own sources, cold and then warm.
 ---
 --- Two benchmarks, `cold` and `warm`, one process each as the runner always runs
@@ -20,10 +24,6 @@
 ---
 --- Run: nupp bench --file bench/vm/compilercheck.bench.nupp --against OTHER_NUPP
 --- --forks 3 --margin 2 --timeout-ms 600000
-local bench = require("debug.bench")
-
-local files = require("io.files")
-local json = require("serde.json")
 
 --- Milliseconds one check may take before it counts as hung.
 local CHECK_TIMEOUT_MS: integer = 600000

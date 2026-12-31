@@ -1,4 +1,4 @@
-local sqlite = require("sqlite")
+import sqlite
 
 --- The titles an in-memory database holds, through the SQLite builtin.
 export function titles(): string

@@ -1,6 +1,6 @@
-local ir = require("nupp.compiler.backend.ir")
-local reader = require("nupp.compiler.backend.reader")
-local abi = require("nupp.compiler.backend.x64.abi")
+import nupp.compiler.backend.ir
+import nupp.compiler.backend.reader
+import nupp.compiler.backend.x64.abi
 
 -- Scalar words have fixed stack slots, including simultaneous block
 -- arguments. Only the entry, calls and returns depend on the x64 ABI.

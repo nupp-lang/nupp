@@ -16,13 +16,12 @@ stopped in, which looks again once it is stepped. A restored worker starts
 from a continuation in place of the request, its channels under the
 identities its parent's restore gave them.
 ]]
-
-local lanes = require("nupp.runtime.workerlanes")
-local channels = require("nupp.runtime.provider.corechannels")
-local wakes = require("nupp.runtime.provider.corewakes")
-local hostcalls = require("nupp.runtime.hostcalls")
-local raw = require("nupp.runtime.rawcoroutine")
-local cancellation = require("nupp.suspension.cancellation")
+import nupp.runtime.hostcalls
+import nupp.suspension.cancellation
+import nupp.runtime.workerlanes
+import nupp.runtime.provider.corechannels
+import nupp.runtime.provider.corewakes
+import nupp.runtime.rawcoroutine
 
 -- How many instructions one slice runs before the driver looks for a
 -- command.
@@ -99,14 +98,14 @@ local function serveCommands(control: any, replies: any, entry: thread): any
     end
     assert((command as any).kind == "pause", "nupp: invalid dedicated worker command")
     local held, problem, ended = settled(entry, (command as any).recording)
-    channels.sendApart(replies, {kind = "paused", number = (command as any).number})
+    corechannels.sendApart(replies, {kind = "paused", number = (command as any).number})
     while true do
-        local next = channels.receiveApart(control)
+        local next = corechannels.receiveApart(control)
         if next == nil or (next as any).kind == "resume" then
             return ended
         end
         assert((next as any).kind == "capture", "nupp: invalid dedicated worker command")
-        channels.sendApart(replies, {
+        corechannels.sendApart(replies, {
             kind = "captured",
             number = (next as any).number,
             ok = held ~= nil,
@@ -132,10 +131,10 @@ export function drive(
     if continuation ~= nil then
         entry = snapshots().loadThread(continuation, keys, nil, identities)
     else
-        local callable, arguments = lanes.called(request as string, channels.REQUEST)
+        local callable, arguments = workerlanes.called(request as string, corechannels.REQUEST)
         -- The function is the chain's bottom frame: a frame of ours waiting
         -- to pack its results would be one no checkpoint resumes.
-        entry = raw.create(callable, table.unpack(arguments.values, 1, arguments.count))
+        entry = rawcoroutine.create(callable, table.unpack(arguments.values, 1, arguments.count))
     end
     -- A restored entry that waited is stepped at once: no subscription
     -- crossed the checkpoint, so it looks again and waits anew.
@@ -145,35 +144,35 @@ export function drive(
     -- parent's commands: a checkpoint in progress finds the entry as it was
     -- asked to stop. The entry's own checkpoints still raise it.
     hostcalls.workercancellation(nil)
-    channels.handOffWaits(entry)
+    corechannels.handOffWaits(entry)
     while true do
         local ended = serveCommands(control, replies, entry)
         if ended ~= nil then
-            channels.handOffWaits(nil)
+            corechannels.handOffWaits(nil)
             if ended[1] == FAILED then
                 error(ended[2], 0)
             end
             return table.unpack(ended as {any}, 2, ended[0] as integer)
         end
-        if lanes.cancelled() then
-            channels.handOffWaits(nil)
+        if workerlanes.cancelled() then
+            corechannels.handOffWaits(nil)
             error(cancellation.create("worker task", nil), 0)
         end
         if waiting then
             -- A command wakes the driver as a channel the entry waits on does.
-            channels.subscribe(control)
-            if channels.ready(control._state.handle as integer, 0) == 1 then
-                wakes.park(true, "dedicated worker")
+            corechannels.subscribe(control)
+            if corechannels.ready(control._state.handle as integer, 0) == 1 then
+                corewakes.park(true, "dedicated worker")
             end
             waiting = false
         end
         local result = hostcalls.snapshotstepthread(entry, SLICE)
         local tag = result[1]
         if tag == RETURNED then
-            channels.handOffWaits(nil)
+            corechannels.handOffWaits(nil)
             return table.unpack(result as {any}, 2, result[0] as integer)
         elseif tag == FAILED then
-            channels.handOffWaits(nil)
+            corechannels.handOffWaits(nil)
             error(result[2], 0)
         end
         waiting = tag == YIELDED

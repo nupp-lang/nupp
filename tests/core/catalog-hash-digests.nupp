@@ -8,9 +8,9 @@
 -- to standard error, and with NUPP_HASH_FILES set to paths, the time each
 -- file takes to read whole and each digest's throughput over its bytes.
 -- Each check is a bit of the score.
-local corehash = require("nupp.compiler.corehash")
-local hash = require("nupp.compiler.hash")
-local sha256 = require("nupp.digest.internal.sha256")
+import nupp.compiler.corehash
+import nupp.compiler.hash
+import nupp.digest.internal.sha256
 
 local score = 0
 local bit = 1

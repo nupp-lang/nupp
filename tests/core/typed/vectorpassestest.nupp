@@ -4,7 +4,10 @@
 -- (nupp.core.optimize.joining), with the checker that proves a vector access
 -- lane by lane (nupp.core.optimize.boundscheck). The random check runs their
 -- code on the processor (tests/compiler/checks/passes.nupp).
-local test = require("assert")
+import assert
+import tests.compiler.checks.passgraphs
+import tests.compiler.checks.passspans
+import tests.compiler.checks.passsums
 
 -- The compiler's own modules are internal to the `nupp` namespace, so the
 -- suite reaches them by name when it runs.
@@ -16,10 +19,6 @@ local joining: any = loader("nupp.core.optimize.joining")
 local loopvectors: any = loader("nupp.core.optimize.loopvectors")
 local passes: any = loader("nupp.core.optimize.passes")
 local superwords: any = loader("nupp.core.optimize.superwords")
-
-local graphs = require("tests.compiler.checks.passgraphs")
-local spans = require("tests.compiler.checks.passspans")
-local sums = require("tests.compiler.checks.passsums")
 
 local M = {}
 
@@ -104,16 +103,16 @@ end
 local function packed(build: function(): any, words: {integer}): any
     local memory = memoryOf(words)
     local arguments = {0, 16, 5}
-    local expected = graphs.run(build(), arguments, memory)
+    local expected = passgraphs.run(build(), arguments, memory)
     local last: any
     for _, pass in ipairs({passes, superwords} as {any}) do
         last = build()
         pass.run(last)
         flatverify.verify(last)
-        local outcome = graphs.run(last, arguments, memory)
-        test.eq(outcome.answer, expected.answer)
+        local outcome = passgraphs.run(last, arguments, memory)
+        assert.eq(outcome.answer, expected.answer)
         for at, byte in ipairs(expected.memory) do
-            test.eq(outcome.memory[at], byte, "byte " .. at - 1)
+            assert.eq(outcome.memory[at], byte, "byte " .. at - 1)
         end
     end
 
@@ -135,10 +134,10 @@ function M.twoSumsOfAdjacentWordsAreOneVector(): nil
         end,
         {1, 2, 30, 40, 0, 0}
     )
-    test.eq(count(g, "NativeVLoad"), 2)
-    test.eq(count(g, "NativeVBinary"), 1)
-    test.eq(count(g, "NativeVStore"), 1)
-    test.eq(count(g, "NativeStore"), 0)
+    assert.eq(count(g, "NativeVLoad"), 2)
+    assert.eq(count(g, "NativeVBinary"), 1)
+    assert.eq(count(g, "NativeVStore"), 1)
+    assert.eq(count(g, "NativeStore"), 0)
 end
 
 function M.aFloatVectorKeepsEveryBit(): nil
@@ -169,8 +168,8 @@ function M.aFloatVectorKeepsEveryBit(): nil
                 end,
                 {pair[1], pair[2]}
             )
-            test.eq(count(g, "NativeVBinary"), 1, name)
-            test.eq(count(g, "NativeVPair"), 1, name)
+            assert.eq(count(g, "NativeVBinary"), 1, name)
+            assert.eq(count(g, "NativeVPair"), 1, name)
         end
     end
 end
@@ -205,7 +204,7 @@ function M.whatAStoreBetweenMayTouchStays(): nil
         end,
         {7, 8, 9}
     )
-    test.eq(count(overlapping, "NativeVStore"), 0)
+    assert.eq(count(overlapping, "NativeVStore"), 0)
     -- A store through an address of its own may be to either word.
     local unknown = packed(
         function(): any
@@ -220,7 +219,7 @@ function M.whatAStoreBetweenMayTouchStays(): nil
         end,
         {7, 8, 9, 10}
     )
-    test.eq(count(unknown, "NativeVStore"), 0)
+    assert.eq(count(unknown, "NativeVStore"), 0)
 end
 
 function M.whatCostsMoreOrHasNoVectorStaysScalar(): nil
@@ -235,7 +234,7 @@ function M.whatCostsMoreOrHasNoVectorStaysScalar(): nil
         end,
         {0, 0}
     )
-    test.eq(count(gathered, "NativeVStore"), 0)
+    assert.eq(count(gathered, "NativeVStore"), 0)
     local multiplied = packed(
         function(): any
             local g = new()
@@ -248,7 +247,7 @@ function M.whatCostsMoreOrHasNoVectorStaysScalar(): nil
         end,
         {3, 4}
     )
-    test.eq(count(multiplied, "NativeVBinary"), 0)
+    assert.eq(count(multiplied, "NativeVBinary"), 0)
 end
 
 function M.blocksThatRunTogetherAreJoined(): nil
@@ -260,20 +259,20 @@ function M.blocksThatRunTogetherAreJoined(): nil
     store(g, second, 0, held)
     flat.terminate(g, second, "jump", {}, {last}, 0)
     finish(g, last)
-    test(joining.run(g), "the blocks are joined")
+    assert(joining.run(g), "the blocks are joined")
     flatverify.verify(g)
-    test.eq(g.terminators[1], "return")
-    test.eq(count(g, "NativeStore"), 1)
+    assert.eq(g.terminators[1], "return")
+    assert.eq(count(g, "NativeStore"), 1)
 end
 
 -- What a summing loop answers for `length`, its second word.
 local function answered(g: any, length: integer): integer
     local words: {integer} = {}
-    for index = 1, sums.MEMORY // WORD do
+    for index = 1, passsums.MEMORY // WORD do
         words[index] = index * 0x100000001
     end
 
-    return graphs.run(g, {0, 0, length, 0, 0, 0}, memoryOf(words), sums.ROUNDS).answer
+    return passgraphs.run(g, {0, 0, length, 0, 0, 0}, memoryOf(words), passsums.ROUNDS).answer
 end
 
 function M.aSumOfAnArrayIsVectorized(): nil
@@ -282,19 +281,19 @@ function M.aSumOfAnArrayIsVectorized(): nil
     for _, late in ipairs({false, true}) do
         for _, split in ipairs({false, true}) do
             for _, kind in ipairs({"int64", "uint64"}) do
-                local shape: sums.Shape = {boundBits = 6, ahead = 1, late = late, split = split, kind = kind}
-                local scalar, vector, whole = sums.loop(shape), sums.loop(shape), sums.loop(shape)
-                test(loopvectors.run(vector), "the loop is taken")
+                local shape: passsums.Shape = {boundBits = 6, ahead = 1, late = late, split = split, kind = kind}
+                local scalar, vector, whole = passsums.loop(shape), passsums.loop(shape), passsums.loop(shape)
+                assert(loopvectors.run(vector), "the loop is taken")
                 flatverify.verify(vector)
-                test.eq(count(vector, "NativeVReduceI"), 1)
-                test(not loopvectors.run(vector), "and once only")
+                assert.eq(count(vector, "NativeVReduceI"), 1)
+                assert(not loopvectors.run(vector), "and once only")
                 passes.run(whole)
                 flatverify.verify(whole)
-                test(count(whole, "NativeVLoad") > 0, "after the other passes too")
+                assert(count(whole, "NativeVLoad") > 0, "after the other passes too")
                 for _, length in ipairs(LENGTHS) do
                     local expected = answered(scalar, length)
-                    test.eq(answered(vector, length), expected, "length " .. length)
-                    test.eq(answered(whole, length), expected, "length " .. length)
+                    assert.eq(answered(vector, length), expected, "length " .. length)
+                    assert.eq(answered(whole, length), expected, "length " .. length)
                 end
             end
         end
@@ -303,34 +302,34 @@ end
 
 -- For a backend that leaves vector operations to handler calls.
 function M.scalarPassesWriteNoVectors(): nil
-    local shape: sums.Shape = {boundBits = 6, ahead = 1, kind = "int64"}
-    local g = sums.loop(shape)
+    local shape: passsums.Shape = {boundBits = 6, ahead = 1, kind = "int64"}
+    local g = passsums.loop(shape)
     passes.run(g, true)
     flatverify.verify(g)
     for _, kind in ipairs({"NativeVLoad", "NativeVStore", "NativeVReduceI"}) do
-        test.eq(count(g, kind), 0, kind)
+        assert.eq(count(g, kind), 0, kind)
     end
-    test.eq(answered(g, 33), answered(sums.loop(shape), 33))
+    assert.eq(answered(g, 33), answered(passsums.loop(shape), 33))
 end
 
 function M.aLoopThatDoesMoreStaysScalar(): nil
     for _, beside in ipairs({"store", "scale"}) do
-        local g = sums.loop({boundBits = 6, beside = beside})
-        test(not loopvectors.run(g), beside)
+        local g = passsums.loop({boundBits = 6, beside = beside})
+        assert(not loopvectors.run(g), beside)
     end
 end
 
 function M.anIndexBelowZeroRunsTheScalarLoop(): nil
-    local shape: sums.Shape = {start = -2, bound = 50, ahead = 2}
-    local g = sums.loop(shape)
-    test(loopvectors.run(g), "the loop is taken")
-    test.eq(answered(g, 0), answered(sums.loop(shape), 0))
+    local shape: passsums.Shape = {start = -2, bound = 50, ahead = 2}
+    local g = passsums.loop(shape)
+    assert(loopvectors.run(g), "the loop is taken")
+    assert.eq(answered(g, 0), answered(passsums.loop(shape), 0))
 end
 
 -- A loop over a counted span after every pass.
-local function overSpan(shape: spans.Shape): any
+local function overSpan(shape: passspans.Shape): any
     shape.checked, shape.sum = true, true
-    local g = spans.loop(shape)
+    local g = passspans.loop(shape)
     passes.run(g)
     flatverify.verify(g)
 
@@ -339,7 +338,7 @@ end
 
 function M.everyLaneOfASpanIsProved(): nil
     local g = overSpan({})
-    test(count(g, "NativeVLoad") > 0, "the loop is vectorized")
+    assert(count(g, "NativeVLoad") > 0, "the loop is vectorized")
     boundscheck.check(g)
     for _, length in ipairs({0, 1, 31, 32, 33, 64, 72}) do
         local words: {integer} = {0, 0, 0, 0, length}
@@ -348,10 +347,10 @@ function M.everyLaneOfASpanIsProved(): nil
             words[5 + index] = index * index
             expected += index <= length and index * index or 0
         end
-        test.eq(graphs.run(g, {0, 0, 0, 0, 0, 0}, memoryOf(words), sums.ROUNDS).answer, expected)
+        assert.eq(passgraphs.run(g, {0, 0, 0, 0, 0, 0}, memoryOf(words), passsums.ROUNDS).answer, expected)
     end
-    test.eq(count(overSpan({start = -1}), "NativeVLoad"), 0, "a start below the span")
-    test.eq(count(overSpan({past = true}), "NativeVLoad"), 0, "a turn past its end")
+    assert.eq(count(overSpan({start = -1}), "NativeVLoad"), 0, "a start below the span")
+    assert.eq(count(overSpan({past = true}), "NativeVLoad"), 0, "a turn past its end")
 end
 
 function M.theCheckerRefusesALanePastTheCompare(): nil
@@ -365,10 +364,10 @@ function M.theCheckerRefusesALanePastTheCompare(): nil
             changed = true
         end
     end
-    test(changed, "the distance is a constant")
+    assert(changed, "the distance is a constant")
     local ok, problem = pcall(boundscheck.check, g)
-    test(not ok, "the last lane is refused")
-    test(tostring(problem):find("NativeVLoad", 1, true) ~= nil, tostring(problem))
+    assert(not ok, "the last lane is refused")
+    assert(tostring(problem):find("NativeVLoad", 1, true) ~= nil, tostring(problem))
 end
 
 return M

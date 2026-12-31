@@ -10,11 +10,10 @@ instructions that turn one into the other, with a short piece for each instructi
 the code can be entered at. The arena is room on the native stack: two threads, or
 a function entered again below itself, never share one.
 ]]
-
-const arm = require("nupp.compiler.backend.arm64.encode")
-const code = require("nupp.compiler.backend.x64.code")
-const transport = require("nupp.core.transportbundle")
-const x64 = require("nupp.compiler.backend.x64.encode")
+import nupp.compiler.backend.x64.code
+import nupp.compiler.backend.arm64.encode
+import nupp.core.transportbundle
+import nupp.compiler.backend.x64
 
 --- What goes ahead of the code, and how far into it each entry is, by the byte of the
 --- instruction it is for.
@@ -106,28 +105,28 @@ local function x64Entries(address: integer, entries: {integer}, frameBytes: inte
     local offsets: {[integer]: integer} = {}
     for _, byte in ipairs(entries) do
         offsets[byte] = b.size
-        code.write(b, x64.memory(64, "\x8b", RDI, RSP, X64_LEFT))
-        code.write(b, x64.moveImmediate(RAX, address + byte))
+        code.write(b, x64.encode.memory(64, "\x8b", RDI, RSP, X64_LEFT))
+        code.write(b, x64.encode.moveImmediate(RAX, address + byte))
         code.branch(b, X64_JUMP, SHARED)
     end
     code.label(b, SHARED)
-    code.write(b, x64.memory(64, "\x89", RAX, RDI, 0))
+    code.write(b, x64.encode.memory(64, "\x89", RAX, RDI, 0))
     for _ = 1, room // PAGE do
-        code.write(b, x64.memory(64, "\x8d", RSP, RSP, -PAGE))
-        code.write(b, x64.memory(64, "\x89", RAX, RSP, 0))
+        code.write(b, x64.encode.memory(64, "\x8d", RSP, RSP, -PAGE))
+        code.write(b, x64.encode.memory(64, "\x89", RAX, RSP, 0))
     end
-    code.write(b, x64.memory(64, "\x8d", RSP, RSP, -(room % PAGE)))
-    code.write(b, x64.registers(64, "\x89", RSP, X64_ARENA))
+    code.write(b, x64.encode.memory(64, "\x8d", RSP, RSP, -(room % PAGE)))
+    code.write(b, x64.encode.registers(64, "\x89", RSP, X64_ARENA))
     code.branch(b, "\x48\x8d\x05", BACK)
-    code.write(b, x64.memory(64, "\x89", RAX, X64_ARENA, 0))
-    code.write(b, x64.registers(64, "\x89", X64_VALUES, RSI))
-    code.write(b, x64.memory(64, "\x8b", RDX, X64_FRAME, windows.integers))
-    code.write(b, x64.memory(64, "\x8b", RCX, X64_FRAME, windows.floats))
-    code.write(b, x64.registers(64, "\x89", X64_CONTEXT, R8))
-    code.write(b, x64.registers(64, "\x89", X64_FRAME, R9))
+    code.write(b, x64.encode.memory(64, "\x89", RAX, X64_ARENA, 0))
+    code.write(b, x64.encode.registers(64, "\x89", X64_VALUES, RSI))
+    code.write(b, x64.encode.memory(64, "\x8b", RDX, X64_FRAME, windows.integers))
+    code.write(b, x64.encode.memory(64, "\x8b", RCX, X64_FRAME, windows.floats))
+    code.write(b, x64.encode.registers(64, "\x89", X64_CONTEXT, R8))
+    code.write(b, x64.encode.registers(64, "\x89", X64_FRAME, R9))
     code.branch(b, X64_JUMP, BODY)
     code.label(b, BACK)
-    code.write(b, x64.memory(64, "\x8d", RSP, RSP, room))
+    code.write(b, x64.encode.memory(64, "\x8d", RSP, RSP, room))
     code.write(b, "\xc3")
     code.write(b, ("\xcc"):rep(-b.size % ALIGNMENT))
     code.label(b, BODY)
@@ -140,13 +139,13 @@ end
 --- `b` it goes.
 export function x64Call(b: code.Buffer, call: function(integer): string): nil
     const STACK = X64_STACKED * WORD
-    code.write(b, x64.memory(64, "\x8d", RSP, RSP, -STACK))
+    code.write(b, x64.encode.memory(64, "\x8d", RSP, RSP, -STACK))
     for at = 0, STACK - WORD, WORD do
-        code.write(b, x64.memory(64, "\x8b", R10, X64_ARENA, X64_PASSED + at))
-        code.write(b, x64.memory(64, "\x89", R10, RSP, at))
+        code.write(b, x64.encode.memory(64, "\x8b", R10, X64_ARENA, X64_PASSED + at))
+        code.write(b, x64.encode.memory(64, "\x89", R10, RSP, at))
     end
     code.write(b, call(b.size))
-    code.write(b, x64.memory(64, "\x8d", RSP, RSP, STACK))
+    code.write(b, x64.encode.memory(64, "\x8d", RSP, RSP, STACK))
 end
 
 -- How many instructions an entry of arm64's is, and what they share.
@@ -168,40 +167,40 @@ local function arm64Entries(address: integer, entries: {integer}, frameBytes: in
     for _, byte in ipairs(entries) do
         offsets[byte] = #words * INSTRUCTION
         local pc = address + byte
-        emit(arm.ldr(WORD, 0, SP, ARM64_LEFT))
-        emit(arm.movz(64, SCRATCH, pc & HALF, 0))
+        emit(encode.ldr(WORD, 0, SP, ARM64_LEFT))
+        emit(encode.movz(64, SCRATCH, pc & HALF, 0))
         for half = 1, HALVES - 1 do
-            emit(arm.movk(64, SCRATCH, pc >> half * HALF_BITS & HALF, half))
+            emit(encode.movk(64, SCRATCH, pc >> half * HALF_BITS & HALF, half))
         end
-        emit(arm.b((shared - #words) * INSTRUCTION))
+        emit(encode.b((shared - #words) * INSTRUCTION))
     end
-    emit(arm.str(WORD, SCRATCH, 0, 0))
+    emit(encode.str(WORD, SCRATCH, 0, 0))
     local pages = room // PAGE
     for _ = 1, pages do
-        emit(arm.sub_imm(64, SP, SP, 1, 1))
-        emit(arm.str(WORD, ZERO, SP, 0))
+        emit(encode.sub_imm(64, SP, SP, 1, 1))
+        emit(encode.str(WORD, ZERO, SP, 0))
     end
-    emit(arm.sub_imm(64, SP, SP, room % PAGE, 0))
-    emit(arm.str(WORD, LINK, SP, arena))
-    emit(arm.add_imm(64, ARM64_ARENA, SP, 0, 0))
-    emit(arm.mov_reg(64, 1, ARM64_VALUES))
-    emit(arm.ldr(WORD, 2, ARM64_FRAME, windows.integers))
-    emit(arm.ldr(WORD, 3, ARM64_FRAME, windows.floats))
-    emit(arm.mov_reg(64, 4, ARM64_CONTEXT))
-    emit(arm.mov_reg(64, 5, ARM64_FRAME))
+    emit(encode.sub_imm(64, SP, SP, room % PAGE, 0))
+    emit(encode.str(WORD, LINK, SP, arena))
+    emit(encode.add_imm(64, ARM64_ARENA, SP, 0, 0))
+    emit(encode.mov_reg(64, 1, ARM64_VALUES))
+    emit(encode.ldr(WORD, 2, ARM64_FRAME, windows.integers))
+    emit(encode.ldr(WORD, 3, ARM64_FRAME, windows.floats))
+    emit(encode.mov_reg(64, 4, ARM64_CONTEXT))
+    emit(encode.mov_reg(64, 5, ARM64_FRAME))
     local body = shared + ARM64_SHARED + 2 * pages
     body += -body % (ALIGNMENT // INSTRUCTION)
-    emit(arm.bl((body - #words) * INSTRUCTION))
-    emit(arm.ldr(WORD, LINK, SP, arena))
-    emit(arm.add_imm(64, SP, SP, pages, 1))
-    emit(arm.add_imm(64, SP, SP, room % PAGE, 0))
-    emit(arm.ret(LINK))
+    emit(encode.bl((body - #words) * INSTRUCTION))
+    emit(encode.ldr(WORD, LINK, SP, arena))
+    emit(encode.add_imm(64, SP, SP, pages, 1))
+    emit(encode.add_imm(64, SP, SP, room % PAGE, 0))
+    emit(encode.ret(LINK))
     assert(#words <= body, "native code: the entries run into the code")
     while #words < body do
-        emit(arm.brk(0))
+        emit(encode.brk(0))
     end
 
-    return {bytes = transport.wordBytes(words), offsets = offsets}
+    return {bytes = transportbundle.wordBytes(words), offsets = offsets}
 end
 
 --- What to put ahead of code for `machine` that needs `frameBytes` of arena, of the

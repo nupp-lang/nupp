@@ -1,8 +1,9 @@
 @!internal
 
 -- The bootstrap compiler's old path must resolve to the same current identities.
-local current = require("io.internal.files.contracts")
-export type File = current.File
-export type TemporaryPath = current.TemporaryPath
-export type Entries = current.Entries
-export type Provider = current.Provider
+import io.internal.files.contracts
+
+export type File = contracts.File
+export type TemporaryPath = contracts.TemporaryPath
+export type Entries = contracts.Entries
+export type Provider = contracts.Provider

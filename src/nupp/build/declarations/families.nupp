@@ -4,12 +4,11 @@ Reads the family files under `nupp/runtime/typed/handlers/`: each
 it is written as, and each exported handler with the text of its body. Nothing
 here runs a family module; the generator only reads its syntax.
 ]]
-
-const {lineAndColumn} = require("nupp.compiler.diagnosticsource")
-local parser = require("nupp.compiler.syntax.parser")
-local bindingtimes = require("nupp.build.declarations.bindingtimes")
-local lexer = require("nupp.compiler.syntax.lexer")
-local cst = require("nupp.compiler.syntax.cst")
+import nupp.compiler.syntax.parser
+import nupp.build.declarations.bindingtimes
+import nupp.compiler.syntax.lexer
+import nupp.compiler.syntax.cst
+import nupp.compiler.diagnosticsource
 
 --- The parameters every handler takes, in order: the handler ABI of the
 --- typed step function.
@@ -209,7 +208,7 @@ export function read(name: string, path: string, source: string): Family
     local parsed = parser.parse(source, path)
     if #parsed.errors > 0 then
         local problem = parsed.errors[1]
-        fail(path, (lineAndColumn(source, problem.span.offset)), problem.message)
+        fail(path, (diagnosticsource.lineAndColumn(source, problem.span.offset)), problem.message)
     end
     local family: Family = {
         name = name,

@@ -2,22 +2,22 @@
 -- fields of a typed object by name, its class, elements of a list, strings' methods,
 -- and `__index` and `__newindex` as tables and as functions. Answers how many checks
 -- failed, with objects left at the end as one.
-const native = require("nupp.runtime.vm.intrinsics")
-const arena = require("nupp.runtime.vm.arena")
-const heap = require("nupp.runtime.vm.heap")
-const values = require("nupp.runtime.vm.values")
-const claims = require("nupp.runtime.vm.claims")
-const nativeobjects = require("nupp.runtime.vm.nativeobjects")
-const weaklinks = require("nupp.runtime.vm.weaklinks")
-const context = require("nupp.runtime.core.context")
-const guestscope = require("nupp.runtime.core.guestscope")
-const nativeclaims = require("nupp.runtime.core.claims")
-const claimtables = require("nupp.runtime.core.claimtables")
-const strings = require("nupp.runtime.core.corestrings")
-const objects = require("nupp.runtime.core.objects")
-const members = require("nupp.runtime.core.members")
-const nativestate = require("nupp.runtime.core.nativestate")
-const lookup = require("nupp.runtime.core.dynamic.lookup")
+import nupp.runtime.vm.arena
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.values
+import nupp.runtime.vm.claims
+import nupp.runtime.vm.nativeobjects
+import nupp.runtime.vm.weaklinks
+import nupp.runtime.core.context
+import nupp.runtime.core.guestscope
+import nupp.runtime.core.claimtables
+import nupp.runtime.core.objects
+import nupp.runtime.core.members
+import nupp.runtime.core.nativestate
+import nupp.runtime.core.dynamic.lookup
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core
+import nupp.runtime.core.corestrings
 
 -- The types: a record, a list of numbers and a function.
 const RECORD: uint64 = 1ULL
@@ -45,10 +45,10 @@ local function room(borrows a: arena.Arena*, bytes: uint64): uint64
         if raw == nil then
             error("dynamic units: no room")
         end
-        local base = native.address(raw)
+        local base = intrinsics.address(raw)
         local i: uint64 = 0ULL
         while i < bytes do
-            native.store64(native.pointer(base + i), 0, 0ULL)
+            intrinsics.store64(intrinsics.pointer(base + i), 0, 0ULL)
             i = i + 8ULL
         end
 
@@ -57,21 +57,21 @@ local function room(borrows a: arena.Arena*, bytes: uint64): uint64
 end
 
 local function put(at: uint64, index: uint64, word: uint64): nil
-    native.store64(native.pointer(at + index * 8ULL), 0, word)
+    intrinsics.store64(intrinsics.pointer(at + index * 8ULL), 0, word)
 end
 
 -- The string of `count` bytes of the words, with a claim.
 local function text(ctx: voidptr, first: uint64, rest: uint64, count: uint64): uint64
     @unsafe do
-        native.store64(ctx, nativestate.resultAt(0ULL), first)
-        native.store64(ctx, nativestate.resultAt(1ULL), rest)
+        intrinsics.store64(ctx, nativestate.resultAt(0ULL), first)
+        intrinsics.store64(ctx, nativestate.resultAt(1ULL), rest)
         local made = values.TAG_OBJ
-            | strings.make(
-                native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*,
-                native.address(ctx) + native.word(nativestate.resultAt(0ULL)),
+            | corestrings.make(
+                intrinsics.pointer(core.claims.heapOf(ctx)) as heap.Heap*,
+                intrinsics.address(ctx) + intrinsics.word(nativestate.resultAt(0ULL)),
                 count
             )
-        claimtables.adopt(native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*, made)
+        claimtables.adopt(intrinsics.pointer(core.claims.queueOf(ctx)) as claims.Queue*, made)
 
         return made
     end
@@ -131,22 +131,22 @@ end
 local function contextOf(borrows a: arena.Arena*, borrows h: heap.Heap*): uint64
     local layouts = room(a, 136ULL)
     layoutsAt(layouts)
-    local services = room(a, native.sizeOf<guestscope.Services>())
+    local services = room(a, intrinsics.sizeOf<guestscope.Services>())
     @unsafe do
-        native.store64(
-            native.pointer(services),
-            native.fieldOffset<guestscope.Services>("heap"),
-            native.address(h as voidptr)
+        intrinsics.store64(
+            intrinsics.pointer(services),
+            intrinsics.fieldOffset<guestscope.Services>("heap"),
+            intrinsics.address(h as voidptr)
         )
-        native.store64(
-            native.pointer(services),
-            native.fieldOffset<guestscope.Services>("arena"),
-            native.address(a as voidptr)
+        intrinsics.store64(
+            intrinsics.pointer(services),
+            intrinsics.fieldOffset<guestscope.Services>("arena"),
+            intrinsics.address(a as voidptr)
         )
     end
     local at = room(a, CONTEXT_ROOM)
-    native.store64(native.pointer(at), context.SERVICE_SCOPE, services)
-    objects.start(native.pointer(at), layouts)
+    intrinsics.store64(intrinsics.pointer(at), context.SERVICE_SCOPE, services)
+    objects.start(intrinsics.pointer(at), layouts)
 
     return at
 end
@@ -157,21 +157,21 @@ local function reads(ctx: voidptr, base: uint64, key: uint64, wanted: uint64): u
     if status ~= 0ULL then
         return 1ULL
     end
-    local found = native.load64(ctx, nativestate.resultAt(0ULL))
-    nativeclaims.releaseAny(ctx, found)
+    local found = intrinsics.load64(ctx, nativestate.resultAt(0ULL))
+    core.claims.releaseAny(ctx, found)
 
     return miss(found == wanted)
 end
 
 -- One unless `base[key] = value`, all lent, ends with `status`.
 local function writes(ctx: voidptr, base: uint64, key: uint64, value: uint64, status: uint64): uint64
-    nativeclaims.claimAny(ctx, key)
-    nativeclaims.claimAny(ctx, value)
+    core.claims.claimAny(ctx, key)
+    core.claims.claimAny(ctx, value)
 
     local ended = lookup.place(ctx, base, key, value)
     if ended ~= lookup.DONE then
-        nativeclaims.releaseAny(ctx, key)
-        nativeclaims.releaseAny(ctx, value)
+        core.claims.releaseAny(ctx, key)
+        core.claims.releaseAny(ctx, value)
     end
 
     return miss(ended == status)
@@ -181,8 +181,8 @@ end
 local function calls(ctx: voidptr, status: uint64, method: uint64, subject: uint64): uint64
     return miss(
         status == lookup.CALL
-        and native.load64(ctx, nativestate.resultAt(1ULL)) == method
-        and native.load64(ctx, nativestate.resultAt(0ULL)) == subject
+        and intrinsics.load64(ctx, nativestate.resultAt(1ULL)) == method
+        and intrinsics.load64(ctx, nativestate.resultAt(0ULL)) == subject
     )
 end
 
@@ -191,7 +191,7 @@ local function keeps(ctx: voidptr, base: uint64, index: uint64, first: uint64, s
     local key = letter(ctx, index)
     local bad = writes(ctx, base, key, first, 0ULL) + reads(ctx, base, key, first)
     bad = bad + writes(ctx, base, key, second, 0ULL) + reads(ctx, base, key, second)
-    nativeclaims.releaseAny(ctx, key)
+    core.claims.releaseAny(ctx, key)
 
     return bad
 end
@@ -199,7 +199,7 @@ end
 local function refuses(ctx: voidptr, base: uint64, index: uint64, value: uint64): uint64
     local key = letter(ctx, index)
     local bad = writes(ctx, base, key, value, lookup.NO_FIELD)
-    nativeclaims.releaseAny(ctx, key)
+    core.claims.releaseAny(ctx, key)
 
     return bad
 end
@@ -215,7 +215,7 @@ local function fields(ctx: voidptr, record: uint64, other: uint64, method: uint6
     bad = bad + keeps(ctx, record, 1ULL, other, values.NIL) + keeps(ctx, record, 1ULL, record, other)
     local name = letter(ctx, 3ULL)
     bad = bad + keeps(ctx, record, 10ULL, name, name) + refuses(ctx, record, 10ULL, other)
-    nativeclaims.releaseAny(ctx, name)
+    core.claims.releaseAny(ctx, name)
     bad = bad + keeps(ctx, record, 2ULL, record, other)
     bad = bad + keeps(ctx, record, 3ULL, other, values.TRUE)
     bad = bad + keeps(ctx, record, 4ULL, small(members.I16, 0xffffULL), small(members.I16, 3ULL))
@@ -226,13 +226,13 @@ local function fields(ctx: voidptr, record: uint64, other: uint64, method: uint6
     -- Next to each other, they left the others alone.
     local key = letter(ctx, 4ULL)
     bad = bad + reads(ctx, record, key, small(members.I16, 3ULL))
-    nativeclaims.releaseAny(ctx, key)
+    core.claims.releaseAny(ctx, key)
     key = letter(ctx, 7ULL)
     bad = bad + reads(ctx, record, key, values.FALSE)
-    nativeclaims.releaseAny(ctx, key)
+    core.claims.releaseAny(ctx, key)
     key = letter(ctx, 9ULL)
     bad = bad + reads(ctx, record, key, method)
-    nativeclaims.releaseAny(ctx, key)
+    core.claims.releaseAny(ctx, key)
     -- Of another type, or nil where there is always one.
     bad = bad + refuses(ctx, record, 0ULL, small(members.U32, 1ULL)) + refuses(ctx, record, 0ULL, values.TRUE)
     bad = bad + refuses(ctx, record, 1ULL, method) + refuses(ctx, record, 1ULL, 0x3ff8000000000000ULL)
@@ -245,17 +245,17 @@ end
 -- What a table without the key does with its metatable, for reads and stores.
 local function metas(ctx: voidptr, record: uint64, method: uint64): uint64
     @unsafe do
-        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
-        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+        local h = intrinsics.pointer(core.claims.heapOf(ctx)) as heap.Heap*
+        local q = intrinsics.pointer(core.claims.queueOf(ctx)) as claims.Queue*
         local index = text(ctx, INDEX_WORD, 0ULL, 7ULL)
         local newindex = text(ctx, NEWINDEX_WORD, 0x7865ULL, 10ULL)
         local key = letter(ctx, 20ULL)
         local class = values.TAG_OBJ | objects.makeTable(ctx, 0ULL, 0ULL)
         local table = values.TAG_OBJ | objects.makeTable(ctx, 0ULL, 0ULL)
         local bad = reads(ctx, table, key, values.NIL)
-        nativeclaims.claimAny(ctx, class)
+        core.claims.claimAny(ctx, class)
         local _ = claimtables.setMeta(h, q, table & values.PAYLOAD, class, 0ULL)
-        nativeclaims.claim(ctx, class & values.PAYLOAD)
+        core.claims.claim(ctx, class & values.PAYLOAD)
         claims.replaceAddress(h, q, (record & values.PAYLOAD) + CLASS, class & values.PAYLOAD)
         bad = bad + reads(ctx, record, key, values.NIL) + reads(ctx, table, key, values.NIL)
         -- Through a table, then its own, then a function.
@@ -288,11 +288,11 @@ local function metas(ctx: voidptr, record: uint64, method: uint64): uint64
         -- Keys no table takes, whose claims end all the same.
         bad = bad + writes(ctx, table, values.NIL, class, claimtables.NIL_KEY)
         bad = bad + writes(ctx, table, values.QNAN, class, claimtables.NAN_KEY)
-        nativeclaims.releaseAny(ctx, index)
-        nativeclaims.releaseAny(ctx, newindex)
-        nativeclaims.releaseAny(ctx, key)
-        nativeclaims.releaseAny(ctx, class)
-        nativeclaims.releaseAny(ctx, table)
+        core.claims.releaseAny(ctx, index)
+        core.claims.releaseAny(ctx, newindex)
+        core.claims.releaseAny(ctx, key)
+        core.claims.releaseAny(ctx, class)
+        core.claims.releaseAny(ctx, table)
 
         return bad
     end
@@ -309,25 +309,25 @@ local function others(ctx: voidptr, method: uint64): uint64
     bad = bad + writes(ctx, method, key, index, lookup.NOT_INDEXED)
     local library = values.TAG_OBJ | objects.makeTable(ctx, 0ULL, 0ULL)
     bad = bad + writes(ctx, library, index, library, 0ULL) + writes(ctx, library, key, method, 0ULL)
-    nativeclaims.claimAny(ctx, library)
+    core.claims.claimAny(ctx, library)
     lookup.setStrings(ctx, library)
     bad = bad + reads(ctx, index, key, method) + writes(ctx, library, index, values.NIL, 0ULL)
-    nativeclaims.releaseAny(ctx, library)
+    core.claims.releaseAny(ctx, library)
 
     @unsafe do
         local list = objects.makeList(ctx, LIST, 2ULL)
-        local o = native.pointer(list) as heap.Header*
+        local o = intrinsics.pointer(list) as heap.Header*
         o.auxLen = 2ULL
-        native.store64(native.pointer(o.auxPtr), 0, 5ULL | 0xffffffffULL << 32ULL)
+        intrinsics.store64(intrinsics.pointer(o.auxPtr), 0, 5ULL | 0xffffffffULL << 32ULL)
         local value = values.TAG_OBJ | list
         bad = bad + reads(ctx, value, values.TAG_INTEGER | 1ULL, small(members.I32, 5ULL))
         bad = bad + reads(ctx, value, 0x4000000000000000ULL, small(members.I32, 0xffffffffULL))
         bad = bad + reads(ctx, value, small(members.U8, 3ULL), values.NIL)
         bad = bad + reads(ctx, value, values.TAG_INTEGER, values.NIL) + reads(ctx, value, key, values.NIL)
-        nativeclaims.releaseAny(ctx, value)
+        core.claims.releaseAny(ctx, value)
     end
-    nativeclaims.releaseAny(ctx, index)
-    nativeclaims.releaseAny(ctx, key)
+    core.claims.releaseAny(ctx, index)
+    core.claims.releaseAny(ctx, key)
 
     return bad
 end
@@ -338,8 +338,8 @@ export function accesses(): uint64
         local a = arena.open(16777216ULL)
         @unsafe do
             local h = heap.create(a)
-            local ctx = native.pointer(contextOf(a, h))
-            local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+            local ctx = intrinsics.pointer(contextOf(a, h))
+            local q = intrinsics.pointer(core.claims.queueOf(ctx)) as claims.Queue*
             local constant = room(a, 16ULL)
             put(constant, 1ULL, CALLED)
             local method = values.TAG_OBJ | objects.makeClosure(ctx, constant)
@@ -348,21 +348,21 @@ export function accesses(): uint64
             objects.describe(ctx, data)
             local record = values.TAG_OBJ | objects.make(ctx, RECORD)
             local other = values.TAG_OBJ | objects.make(ctx, RECORD)
-            native.store64(native.pointer(record & values.PAYLOAD), 56, values.NIL)
-            native.store64(native.pointer(other & values.PAYLOAD), 56, values.NIL)
+            intrinsics.store64(intrinsics.pointer(record & values.PAYLOAD), 56, values.NIL)
+            intrinsics.store64(intrinsics.pointer(other & values.PAYLOAD), 56, values.NIL)
             bad = bad + 1ULL * fields(ctx, record, other, method)
             bad = bad + 1000ULL * metas(ctx, record, method)
             bad = bad + 1000000ULL * others(ctx, method)
-            nativeclaims.releaseAny(ctx, record)
-            nativeclaims.releaseAny(ctx, other)
-            nativeclaims.releaseAny(ctx, method)
+            core.claims.releaseAny(ctx, record)
+            core.claims.releaseAny(ctx, other)
+            core.claims.releaseAny(ctx, method)
             lookup.stop(ctx)
             local i: uint64 = 0ULL
             while i < NAMED do
-                nativeclaims.releaseAny(ctx, native.load64(native.pointer(data + (7ULL + i * 3ULL) * 8ULL), 0))
+                core.claims.releaseAny(ctx, intrinsics.load64(intrinsics.pointer(data + (7ULL + i * 3ULL) * 8ULL), 0))
                 i = i + 1ULL
             end
-            nativeclaims.settle(h, q, 0xffffffffULL)
+            core.claims.settle(h, q, 0xffffffffULL)
             bad = bad + 1000000000ULL * h.liveCount
             weaklinks.discard(claims.linksOf(q))
             heap.destroy(h)

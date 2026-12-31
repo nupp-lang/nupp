@@ -5,14 +5,12 @@ A diagnostic has room for what is wrong with one program. This has room for the
 rule behind it, a program that breaks the rule, and the same program corrected.
 The catalog is `nupp.tools.explain`; nothing here knows any of the content.
 ]]
+import nupp.tools.cli.report
+import nupp.tools.explain
+import io.cli
+import nupp.tools.cli.error
 
-const terminal = require("io.cli")
-
-local cliError = require("nupp.tools.cli.error")
-local usageError = cliError.forCommand("explain")
-local cliModule = require("io.cli")
-
-local report = require("nupp.tools.cli.report")
+local usageError = error.forCommand("explain")
 
 local REPORT_SCHEMA = {
     description = "One code's explanation, or with --list every code that has one.",
@@ -67,7 +65,6 @@ local REPORT_SCHEMA = {
 
 local function run(options: any): integer
     local positional: {string} = options.code and {options.code} or {}
-    local explain = require("nupp.tools.explain")
     local values = options
     local asJson = values.format == "json"
     if values.list then
@@ -111,9 +108,9 @@ local function run(options: any): integer
         })
         return 0
     end
-    local style = terminal.style(io.stdout)
+    local style = cli.style(io.stdout)
     local out: {string} = {style.strong(display.code) .. "  " .. display.summary, "",}
-    for _, line in ipairs(cliError.wrap(display.rule, 79)) do
+    for _, line in ipairs(error.wrap(display.rule, 79)) do
         out[#out + 1] = line
     end
 
@@ -130,10 +127,10 @@ local function run(options: any): integer
 
     local wrong, right = display.wrong, display.right
     if wrong then
-        quote(terminal.severity(style, "error")("Reports it:"), wrong)
+        quote(cli.severity(style, "error")("Reports it:"), wrong)
     end
     if right then
-        quote(terminal.severity(style, "help")("Does not:"), right)
+        quote(cli.severity(style, "help")("Does not:"), right)
     end
     if display.aot then
         out[#out + 1] = ""
@@ -171,7 +168,7 @@ end
 ---     nupp explain --list
 ---     nupp explain NUPP2004 --json
 @cli("explain")
-@derive(cliModule.command)
+@derive(cli.command)
 local record Explain
     --- List the codes with dedicated explanations.
     list: boolean = false

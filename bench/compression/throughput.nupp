@@ -9,10 +9,10 @@ what each column means.
 
     nupp run bench/compression/throughput.nupp [FORMAT] [TRIALS] [compare]
 ]]
-const {type CompressionWriterOptions} = require("bytes")
-
-local byteapi = require("bytes")
-local io = require("io")
+import io
+import bytes
+import bench.compression.providerdecode
+import bytes.{CompressionWriterOptions}
 
 const SMALL: integer = 256
 const LARGE: integer = 4 * 1048576
@@ -30,7 +30,7 @@ assert(trials >= 1, "trials must be positive")
 local compare = arguments[3] == "compare"
 assert(arguments[3] == nil or compare, "expected compare as the third argument")
 assert(not compare or formatName ~= "zstd", "the portable decoder supports only DEFLATE formats")
-local format = byteapi.compress(formatName)
+local format = bytes.compress(formatName)
 
 local function writerOptions(workspace: integer?): CompressionWriterOptions
     if formatName == "gzip" then
@@ -106,7 +106,7 @@ end
 -- Writes the value in socket-sized pieces through a writer whose workspace
 -- is one piece, into a growing buffer.
 local function compressStream(work: Workload): integer
-    local destination = byteapi.Buffer.create()
+    local destination = bytes.Buffer.create()
     local sink = destination:writer()
     local writer = format:writer(sink, writerOptions(work.chunk))
     for _, piece in ipairs(work.pieces) do
@@ -123,7 +123,7 @@ end
 -- workspace, a piece, per source read, as a socket hands over segments.
 local function decompressStream(work: Workload): integer
     local reader = format:reader(io.Reader.of(work.compressed), {workspacebytes = work.chunk})
-    local destination = byteapi.Buffer.create()
+    local destination = bytes.Buffer.create()
     local sink = destination:writer()
     local total = assert(reader:transferto(sink))
     reader:close()
@@ -261,9 +261,9 @@ end
 local header = "workload\tformat\tdirection\tsize\tdata\tchunk\tcompressed\tus_per_op\tmib_per_s\tallocated_kib\tretained_kib"
 if compare then
     print(header .. "\tprovider")
-    const providers = require(
-        "bench.compression.providerdecode"
-    ) as {decode: function(provider: string, name: string, input: string, chunk: integer): string}
+    const providers = providerdecode as {
+        decode: function(provider: string, name: string, input: string, chunk: integer): string
+    }
     for _, work in ipairs(workloads()) do
         for _, provider in ipairs({"native", "portable"}) do
             local function run(value: Workload): integer

@@ -2,7 +2,7 @@
 -- functions and records declared in another module, built by the partial
 -- evaluator (pecaststest): every function here is evaluated into its guest
 -- graph, and this module's initializer checks what they made.
-const shapes = require("nupp.core.catalogpecastsshapes")
+import nupp.core.catalogpecastsshapes
 
 -- A static cast is the operand's value, whatever type it reads it as; a
 -- conditional expression runs only the arm its test picks.
@@ -85,10 +85,10 @@ end
 -- Records another module declares, by position and by name, with the
 -- defaults the checker binds for the fields left out.
 local function made(): integer
-    local p = shapes.Point(3)
-    local q = shapes.Point(x = 1, y = 2, tags = {"a", "b"})
+    local p = catalogpecastsshapes.Point(3)
+    local q = catalogpecastsshapes.Point(x = 1, y = 2, tags = {"a", "b"})
     p.tags[#p.tags + 1] = "c"
-    local r = shapes.Point(4)
+    local r = catalogpecastsshapes.Point(4)
 
     return p:sum() * 10000 + q:sum() * 100 + #r.tags * 10 + r.y
 end
@@ -96,15 +96,15 @@ end
 -- The fields alone of records another module declares, which interpretation
 -- answers without that module's methods.
 local function built(): integer
-    local p = shapes.Point(3)
-    local q = shapes.Point(y = 2, x = 1)
+    local p = catalogpecastsshapes.Point(3)
+    local q = catalogpecastsshapes.Point(y = 2, x = 1)
     return p.x * 1000 + p.y * 100 + q.x * 10 + q.y + #p.tags + #q.tags
 end
 
 -- Type tests against a record another module declares and one this module
 -- declares.
 local function kind(v: any): integer
-    if v is shapes.Point then
+    if v is catalogpecastsshapes.Point then
         return 1
     elseif v is Account then
         return 2
@@ -115,7 +115,7 @@ end
 
 -- A function that takes an affine record another module declares and
 -- releases it.
-local function released(takes h: shapes.Handle): integer
+local function released(takes h: catalogpecastsshapes.Handle): integer
     local state = @unsafe own.release(h)
     return state.n
 end
@@ -135,8 +135,8 @@ local function summed(n: integer, step: integer?): integer
     return t.total * 100 + #items
 end
 
-assert(kind(shapes.Point(1)) == 1 and kind(Account(1)) == 2 and kind(3) == 0, "kind")
-assert(released(shapes.Handle(7)) == 7, "released")
+assert(kind(catalogpecastsshapes.Point(1)) == 1 and kind(Account(1)) == 2 and kind(3) == 0, "kind")
+assert(released(catalogpecastsshapes.Handle(7)) == 7, "released")
 assert(summed(4, nil) == 1004 and summed(3, 2) == 603, "summed")
 assert(widened(41) == 42)
 assert(folded() == 40)

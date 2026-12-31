@@ -7,8 +7,7 @@ The stylesheet is the one piece worth editing on its own -- plain CSS, in
 `theme.css` beside this module -- so it is carried like any other file the compiler
 carries (see `nupp.compiler.bundled`) instead of quoted into a string here.
 ]]
-
-local bundled = require("nupp.compiler.bundled")
+import nupp.compiler.bundled
 
 export const SCRIPT = [[
 (() => {

@@ -1,7 +1,7 @@
 -- A record that takes a default method from an interface it imports by
 -- type alone: the import names no value, yet the default is read from the
 -- interface's module, so the program still loads it.
-local {type Shape} = require("nupp.core.cataloginstanceshapes")
+import nupp.core.cataloginstanceshapes.{Shape}
 
 local record Square is Shape
     side: integer

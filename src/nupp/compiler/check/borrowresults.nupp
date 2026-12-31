@@ -1,6 +1,6 @@
-local cst = require("nupp.compiler.syntax.cst")
-local F = require("nupp.compiler.syntax.syntaxfields")
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.syntax.syntaxfields
 
 -- A callable can retain one source set on every fixed result. Requiring every
 -- slot to name that set avoids losing which results retain the source when a
@@ -11,11 +11,13 @@ export function shared(view: syntaxview.View, results: {cst.Node}?): boolean
     end
     local expected: string? = nil
     for _, result in ipairs(results) do
-        if not F.Tborrows.is(view, result) then
+        if not syntaxfields.Tborrows.is(view, result) then
             return false
         end
         local names: {string} = {}
-        for _, source in ipairs(F.Tborrows.params(view, result) or {F.Tborrows.param(view, result)}) do
+        for _, source in ipairs(
+            syntaxfields.Tborrows.params(view, result) or {syntaxfields.Tborrows.param(view, result)}
+        ) do
             if source == nil then
                 return false
             end

@@ -4,10 +4,9 @@ as text.
 
 `nupp grep` and `nupp lsp references --symbol` write the same document from here.
 ]]
-
-local json = require("serde.json")
-local cliReport = require("nupp.tools.cli.report")
-local search = require("nupp.tools.search")
+import serde.json
+import nupp.tools.search
+import nupp.tools.cli.report
 
 const STRING = {type = "string"}
 
@@ -23,7 +22,7 @@ local function entry(description: string, more: {[string]: any}): any
             type = "string",
             description = "A path from the project root, or nupp: and a path for a file the compiler carries."
         },
-        range = cliReport.RANGE,
+        range = report.RANGE,
         text = STRING,
     }
     for name, schema in pairs(more) do
@@ -62,7 +61,7 @@ const DEFINITION = entry("One declaration that has the name.", {
         description = "Where else it is declared, as an overloaded function is.",
         items = {
             type = "object",
-            properties = {file = STRING, range = cliReport.RANGE, text = STRING, source = STRING},
+            properties = {file = STRING, range = report.RANGE, text = STRING, source = STRING},
             required = {"file", "range", "text"},
         },
     },
@@ -74,7 +73,7 @@ const DEFINITION = entry("One declaration that has the name.", {
             properties = {
                 name = STRING,
                 kind = STRING,
-                range = cliReport.RANGE,
+                range = report.RANGE,
                 text = STRING,
                 default = {type = "boolean", description = "Whether it is an interface method with a body."},
             },
@@ -97,8 +96,8 @@ export const SCHEMA: any = {
     .. "definition, use, caller, any or end, beside the fields of that result. A use or a caller "
     .. "names its definition, and end holds everything else in this document.",
     properties = {
-        ok = cliReport.OK,
-        diagnostics = cliReport.DIAGNOSTICS,
+        ok = report.OK,
+        diagnostics = report.DIAGNOSTICS,
         query = STRING,
         definitions = {type = "array", items = DEFINITION},
         truncated = {
@@ -168,8 +167,8 @@ export function document(result: search.Result): any
 
     -- Every document that says it failed says why.
     local failed = #result.definitions == 0
-    local diagnostics = failed and cliReport.diagnosticValues({
-        cliReport.runDiagnostic(cliReport.UNKNOWN_NAME, missing(result))
+    local diagnostics = failed and report.diagnosticValues({
+        report.runDiagnostic(report.UNKNOWN_NAME, missing(result))
     }) or nil
 
     return {

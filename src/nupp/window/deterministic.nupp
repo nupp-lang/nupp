@@ -14,11 +14,11 @@ does under a real driver.
 It runs the same [](nupp.window.pump) protocol the SDL3 provider runs, so the
 frame loop's rules are tested here and not only on a machine with a display.
 ]]
+import nupp.window.contracts
+import nupp.window.surfaces
+import nupp.window.types
 
-local contracts = require("nupp.window.contracts")
 local pump = require("nupp.window.pump")
-local surfaces = require("nupp.window.surfaces")
-local types = require("nupp.window.types")
 
 const DEFAULT_WIDTH = 800
 const DEFAULT_HEIGHT = 600

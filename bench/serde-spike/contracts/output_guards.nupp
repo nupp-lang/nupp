@@ -1,36 +1,32 @@
-local byteapi = require("bytes")
+import serde.json
+import bytes
+import serde
+import serde.document
+import example.richmodel
 
-local __serdeJson = require("serde.json")
-local __serdeCodec = require("serde.codec")
-local core = require("serde")
-local documents = require("serde.document")
-local errors = require("serde")
-local json = require("serde.json")
-local model = require("example.richmodel")
-
-local binding = model.binding(model.newModel())
-local codec = json.codec(model.policy(true))
+local binding = richmodel.binding(richmodel.newModel())
+local codec = json.codec(richmodel.policy(true))
 local value = codec:decode(binding, "{\"identifier\":\"cycle\",\"created\":0}")
 value.next = value
-local buffer = byteapi.Buffer.create()
+local buffer = bytes.Buffer.create()
 buffer:put("prefix")
 
 local ok, problem = pcall(codec.encodeinto, codec, binding, value, buffer)
-assert(not ok and problem is errors.Error, tostring(problem))
-assert((problem as errors.Error).code == "limit", tostring(problem))
+assert(not ok and problem is serde.Error, tostring(problem))
+assert((problem as serde.Error).code == "limit", tostring(problem))
 assert(buffer:tostring() == "prefix")
 value.next = nil
 
-local record Custom is core.Atom
+local record Custom is serde.Atom
     @readonly family: table
-    function snapshot(borrows self): core.Atom
+    function snapshot(borrows self): serde.Atom
         return Custom(family = self.family)
     end
 end
-value.document = documents.list({documents.atom(Custom(family = {}))})
+value.document = document.list({document.atom(Custom(family = {}))})
 local accepted, unsupported = pcall(codec.encode, codec, binding, value)
-assert(not accepted and unsupported is errors.Error)
-local failure = unsupported as errors.Error
+assert(not accepted and unsupported is serde.Error)
+local failure = unsupported as serde.Error
 assert(failure.code == "unsupported")
 assert(failure.path == "$[\"document\"][1]", failure.path)
 value.document = nil

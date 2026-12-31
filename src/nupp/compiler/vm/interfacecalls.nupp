@@ -8,9 +8,8 @@ graphs, their codec and their verifier never see it.
 It says what the source calls, never what runs: a cast can make any value an
 interface's, so nothing may take a method's number for proof of its callee.
 ]]
-
-local metatable = require("nupp.internal.metatable")
-local taggedvalues = require("nupp.compiler.vm.taggedvalues")
+import nupp.internal.metatable
+import nupp.compiler.vm.taggedvalues
 
 -- By graph, its interface calls. Weak in the graph, so they live exactly as long as
 -- the graph they describe.

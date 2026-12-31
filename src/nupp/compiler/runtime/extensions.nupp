@@ -9,9 +9,8 @@ so neither the provider nor its process-local result becomes a public field on t
 host. Schema and binding use this directly; reflection delegates to the same state
 machine while retaining its existing public descriptor surface.
 ]]
-
-local store = require("nupp.util.internal.store")
-local metatable = require("nupp.internal.metatable")
+import nupp.util.internal.store
+import nupp.internal.metatable
 
 local states: any = metatable.weak("k")
 -- The provider behind each key, by id. A key is an anonymous `types.Key`:

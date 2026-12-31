@@ -142,19 +142,18 @@ reports `"stopped"`, anything else `"continue"`. A failure is raised from the
 a [cancellation](docs/learn/runtime/concurrency/suspension.md) inside it, so its
 cleanup runs before the application shuts down.
 ]]
+import events
+import nupp.runtime.contracts
+import nupp.suspension.cancellation
+import nupp.suspension.internal.coroutines
+import coroutine.host
+import nupp.suspension
 
 export nupp.runtime.contracts.{Late, Policy}
 
-local events = require("events")
-local contracts = require("nupp.runtime.contracts")
-
 local provider: contracts.HostProvider = require("nupp.runtime.bindings.host")
-local cancellation = require("nupp.suspension.cancellation")
-local suspensionHost = require("coroutine.host")
-local suspensionContract = require("nupp.suspension.contracts")
 -- A plain thread rather than the VM's owned one: the pump keeps its parked
 -- task in a field across calls, which an affine thread cannot be stored in.
-local coroutines = require("nupp.suspension.internal.coroutines")
 
 --- An inbound stream's delivery to a bus; close it to stop.
 export record Route
@@ -374,8 +373,12 @@ export record Pump
         self.result = nil
         self.failure = nil
         local pump = self
-        self.handler = suspensionContract.Handler(
-            park = function(_: suspensionContract.Handler, waiting: suspensionContract.Waiting, _: function(): nil): nil
+        self.handler = suspension.contracts.Handler(
+            park = function(
+                _: suspension.contracts.Handler,
+                waiting: suspension.contracts.Waiting,
+                _: function(): nil
+            ): nil
                 local task = assert(coroutine.running())
 
                 local function wake(): nil
@@ -395,10 +398,10 @@ export record Pump
                     end
                 end
             end,
-            canpark = function(_: suspensionContract.Handler): boolean
+            canpark = function(_: suspension.contracts.Handler): boolean
                 return true
             end,
-            shutdown = function(_: suspensionContract.Handler): nil
+            shutdown = function(_: suspension.contracts.Handler): nil
             end
         )
     end
@@ -406,7 +409,7 @@ export record Pump
     --- What a `start` or `poll` left the operation doing.
     type State = "parked" | "continue" | "stopped"
 
-    @private handler: suspensionContract.Handler
+    @private handler: suspension.contracts.Handler
     @private active: thread?
     @private result: boolean?
     @private failure: any?
@@ -423,7 +426,7 @@ export record Pump
         local task = coroutines.create(function(): nil
             local succeeded, result = pcall(function(): boolean?
                 do
-                    local installation = suspensionHost.install(pump.handler)
+                    local installation = host.install(pump.handler)
                     return body()
                 end
             end)
@@ -446,7 +449,7 @@ export record Pump
         if self.active == nil then
             error("os.host.Pump: no operation is parked", 2)
         end
-        suspensionHost.poll()
+        host.poll()
 
         return settled(self)
     end

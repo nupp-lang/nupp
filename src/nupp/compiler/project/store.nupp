@@ -28,6 +28,10 @@ A file of many entries is mapped and has an index
 (`nupp.compiler.project.entryfile`), so a command reads the index and the entries
 it asks for, each sealed by itself.
 ]]
+import nupp.compiler.fs
+import nupp.compiler.stable
+import nupp.compiler.project.entryfile
+import nupp.compiler.project.nativeplaincodec
 
 local nativeBuffer: any = rawget(_G, "__nupp_plain_codec")
 local loaded = nativeBuffer ~= nil
@@ -37,17 +41,13 @@ end
 if not loaded then
     -- The host's checksum where it has one: the portable one costs more than a
     -- second over the 16 MB of headers this repository keeps.
-    nativeBuffer = require("nupp.compiler.project.nativeplaincodec")
+    nativeBuffer = nativeplaincodec
 end
 
 local buffer = nativeBuffer
 
 --- The codec for plain data, for a caller that keeps an encoded value in its own entry.
 export const plain: any = buffer
-
-local fs = require("nupp.compiler.fs")
-local stable = require("nupp.compiler.stable")
-const entryfile = require("nupp.compiler.project.entryfile")
 
 -- Bumped when an entry's shape changes and old entries would decode into something the
 -- reader no longer understands.

@@ -1,11 +1,10 @@
-const assert2 = require("assert")
-
-local harness = require("harness")
-local tier1 = require("tier1eval")
-local batch = require("batcheval")
-local tier2 = require("tier2eval")
-local tier3 = require("tier3eval")
-local json = require("serde.json")
+import harness
+import serde.json
+import assert
+import tier1eval
+import batcheval
+import tier2eval
+import tier3eval
 
 local function equal(got: any, expected: any, label: string): nil
     if got ~= expected then
@@ -42,15 +41,15 @@ equal(harness.spent(agent), "$0.1250", "formatted cost")
 
 local entry = {code = "NUPP2001", wrong = "local answer: string = 1\n",}
 local before = {{code = "NUPP2001", severity = "error",},}
-local clean = tier1.grade(before, {}, entry, "local answer: string = \"one\"\n")
-assert2(clean.passed, "a clean alternative repair passes")
-assert2(clean.targetCodeGone, "the target code is gone")
+local clean = tier1eval.grade(before, {}, entry, "local answer: string = \"one\"\n")
+assert(clean.passed, "a clean alternative repair passes")
+assert(clean.targetCodeGone, "the target code is gone")
 equal(clean.errorsRemaining, 0, "no errors remain")
-local broken = tier1.grade(before, {{code = "NUPP9999", severity = "error",},}, entry, "")
-assert2(not broken.passed, "another compiler error still fails")
-assert2(broken.suspiciousShrink, "a gutted source is marked for review")
+local broken = tier1eval.grade(before, {{code = "NUPP9999", severity = "error",},}, entry, "")
+assert(not broken.passed, "another compiler error still fails")
+assert(broken.suspiciousShrink, "a gutted source is marked for review")
 
-local summary = batch.summarize({
+local summary = batcheval.summarize({
     {
         invalid = json.NULL,
         task = {code = "A", hadFix = true,},
@@ -73,7 +72,7 @@ equal(summary.toolCalls.total, 10, "tool total")
 equal(#summary.invalid, 1, "invalid task retained")
 equal(#summary.failed, 1, "failed task retained")
 
-local suites, rest = tier2.splitPaths({
+local suites, rest = tier2eval.splitPaths({
     "src/nupp/compiler/check.nupp",
     "tests/compiler/check/checktest.lua",
     "docs/reference.md",
@@ -82,19 +81,19 @@ local suites, rest = tier2.splitPaths({
 equal(#suites, 1, "one suite selected")
 equal(suites[1], "tests/compiler/check/checktest.lua", "suite path")
 equal(#rest, 3, "non-suites remain at the parent")
-local nested, excluded = tier2.splitPaths({
+local nested, excluded = tier2eval.splitPaths({
     "tests/stdlib/io/streamadapterstest.nupp",
     "tests/compiler/check/fixtures/sampletest.lua",
     "tests/tools/fmt/corpus/sampletest.nupp",
 })
 equal(#nested, 1, "nested Nupp suite selected")
 equal(#excluded, 2, "fixture suites excluded")
-local nestedNames = tier2.suiteNames({"tests/compiler/check/checktest.lua", nested[1]})
+local nestedNames = tier2eval.suiteNames({"tests/compiler/check/checktest.lua", nested[1]})
 equal(nestedNames[1], "checktest", "nested Lua suite name")
 equal(nestedNames[2], "streamadapterstest", "nested Nupp suite name")
-local prompt = tier2.prompt({"checktest", "projecttest"})
-assert2(prompt:find("checktest, projecttest", 1, true), "prompt names all suites")
-assert2(prompt:find("./bin/nupp test checktest", 1, true), "prompt names the first command")
+local prompt = tier2eval.prompt({"checktest", "projecttest"})
+assert(prompt:find("checktest, projecttest", 1, true), "prompt names all suites")
+assert(prompt:find("./bin/nupp test checktest", 1, true), "prompt names the first command")
 
 local function debugged(condition: string, passed: boolean, cost: number, calls: any): any
     return {
@@ -104,7 +103,7 @@ local function debugged(condition: string, passed: boolean, cost: number, calls:
     }
 end
 
-local compared = tier3.summarize({
+local compared = tier3eval.summarize({
     debugged("debugger", true, 1, {
         Bash = 2,
         mcp__nupp__run = 1,

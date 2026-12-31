@@ -7,8 +7,7 @@ of one of these names to its file, and the declaration fingerprint stamps
 stored checks with the content of every file a check can read. Kept here, the
 two cannot drift: a module added to the map is resolved and stamped at once.
 ]]
-
-const corelibrary = require("nupp.compiler.vm.corelibrary")
+import nupp.compiler.vm.corelibrary
 
 -- The standard library, which is this compiler's own Nupp rather than a description
 -- of someone else's C. It is typed already, so there is nothing to declare a second

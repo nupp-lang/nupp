@@ -8,58 +8,48 @@ checker would add work without improving the rendered API.
 A long comment at the very top of a file, this one included, is that file's module
 documentation, and is rendered as markdown.
 ]]
+import nupp.compiler.diagnostics
+import nupp.tools.doc.markdownhost
+import nupp.compiler.diagnostic
+import nupp.tools.doc.urls
+import nupp.tools.doc.strings
+import nupp.tools.doc.files
+import nupp.tools.doc.internal
+import nupp.compiler.syntax.lexer
+import nupp.tools.doc
+import nupp.tools.doc.assets
+import nupp.tools.doc.collection
+import nupp.tools.doc.sweep
+import nupp.tools.doc.frontmatter
+import nupp.tools.doc.stdlib
+import serde
+import nupp.tools.internal.sortedjson
+import nupp.tools.cli
+import nupp.compiler.syntax.lexer.{LexError}
+import nupp.tools.doc.internal.extract.{Member, Module, Param, Result}
+import nupp.compiler.syntax.docblock.{Raise}
+import nupp.tools.doc.urls.{Links}
+import nupp.tools.build.manifest.{Target}
 
-local diagnosticMod = require("nupp.compiler.diagnostic")
-const {type LexError} = require("nupp.compiler.syntax.lexer")
-const {type Module} = require("nupp.tools.doc.internal.extract")
-const {type Page as Page2} = require("nupp.tools.doc.urls")
-const {type Param} = require("nupp.tools.doc.internal.extract")
-const {type Result} = require("nupp.tools.doc.internal.extract")
-const {type Raise} = require("nupp.compiler.syntax.docblock")
-const {type Member} = require("nupp.tools.doc.internal.extract")
-const {type Links} = require("nupp.tools.doc.urls")
 const {type Config as Config2} = require("nupp.tools.build.manifest")
-const {type Target} = require("nupp.tools.build.manifest")
 
-local diagnostics = require("nupp.compiler.diagnostics")
-local stringsMod = require("nupp.tools.doc.strings")
-local filesMod = require("nupp.tools.doc.files")
-local extractMod = require("nupp.tools.doc.internal.extract")
-local lexerMod = require("nupp.compiler.syntax.lexer")
-local markdownMod = require("nupp.tools.doc.internal.markdown")
-local highlightMod = require("nupp.tools.doc.internal.highlight")
-local htmlMod = require("nupp.tools.doc.html")
-local markdownhost = require("nupp.tools.doc.markdownhost")
-local assetsMod = require("nupp.tools.doc.assets")
-local urlsMod = require("nupp.tools.doc.urls")
-local apiMod = require("nupp.tools.doc.api")
-local pageMod = require("nupp.tools.doc.page")
-local collectionMod = require("nupp.tools.doc.collection")
-local sweepMod = require("nupp.tools.doc.sweep")
-local homeMod = require("nupp.tools.doc.home")
-local frontmatterMod = require("nupp.tools.doc.frontmatter")
-local diagnosticsMod = require("nupp.tools.doc.diagnostics")
-local stdlibMod = require("nupp.tools.doc.stdlib")
-local jsonCodec = require("serde.json")
-local sortedJson = require("nupp.tools.internal.sortedjson").encode
-
-local trim, htmlEscape = stringsMod.trim, stringsMod.htmlEscape
-local escapeJs = stringsMod.escapeJs
-local normalize, join, dirname = filesMod.normalize, filesMod.join, filesMod.dirname
-local readFile, writeFile = filesMod.readFile, filesMod.writeFile
-local listFiles, privateSource = filesMod.listFiles, filesMod.privateSource
-local copyPublicFiles = filesMod.copyPublicFiles
-local moduleName, childModules = extractMod.moduleName, extractMod.children
-local namespaceModules = extractMod.namespaces
-local internalModuleName = extractMod.internalModuleName
-local markdownHtml, markdownOutline = htmlMod.markdownHtml, htmlMod.markdownOutline
-local THEME, SCRIPT = assert(assetsMod.theme()), assetsMod.SCRIPT
-local moduleFile, routeFile = urlsMod.moduleFile, urlsMod.routeFile
-local relativePrefix, cleanRoute = urlsMod.relativePrefix, urlsMod.cleanRoute
-local symbolLinkIndex, symbolLinks = urlsMod.symbolLinkIndex, urlsMod.symbolLinks
-local rewriteConfiguredPageLinks = urlsMod.rewriteConfiguredPageLinks
-local itemGroups = apiMod.itemGroups
-local renderPage, homeHero, homeFeatures = pageMod.render, pageMod.homeHero, pageMod.homeFeatures
+local trim, htmlEscape = strings.trim, strings.htmlEscape
+local escapeJs = strings.escapeJs
+local normalize, join, dirname = files.normalize, files.join, files.dirname
+local readFile, writeFile = files.readFile, files.writeFile
+local listFiles, privateSource = files.listFiles, files.privateSource
+local copyPublicFiles = files.copyPublicFiles
+local moduleName, childModules = internal.extract.moduleName, internal.extract.children
+local namespaceModules = internal.extract.namespaces
+local internalModuleName = internal.extract.internalModuleName
+local markdownHtml, markdownOutline = doc.html.markdownHtml, doc.html.markdownOutline
+local THEME, SCRIPT = assert(assets.theme()), assets.SCRIPT
+local moduleFile, routeFile = urls.moduleFile, urls.routeFile
+local relativePrefix, cleanRoute = urls.relativePrefix, urls.cleanRoute
+local symbolLinkIndex, symbolLinks = urls.symbolLinkIndex, urls.symbolLinks
+local rewriteConfiguredPageLinks = urls.rewriteConfiguredPageLinks
+local itemGroups = doc.api.itemGroups
+local renderPage, homeHero, homeFeatures = doc.page.render, doc.page.homeHero, doc.page.homeFeatures
 
 ----------------------------------------------------------------------------
 -- What a site is built from
@@ -102,7 +92,7 @@ local type BuiltPage = {
     symbols: {[string]: string}?,
     api: boolean?,
     navigationTitle: string?,
-    navigation: stdlibMod.Navigation?,
+    navigation: stdlib.Navigation?,
     unlisted: boolean?,
     heroText: string?,
     heroTitle: string?,
@@ -135,7 +125,7 @@ local type SearchEntry = {
 export type Settings = {
     customCss: string?,
     description: string?,
-    diagnostics: diagnosticsMod.Settings?,
+    diagnostics: doc.diagnostics.Settings?,
     favicon: string?,
     format: string?,
     github: string?,
@@ -147,7 +137,7 @@ export type Settings = {
     pages: {Page}?,
     public: string?,
     sources: {string}?,
-    stdlib: stdlibMod.Settings?,
+    stdlib: stdlib.Settings?,
     targetName: string?,
     title: string?
 }
@@ -205,9 +195,9 @@ export function extract(
     source: string,
     path: string?,
     name: string,
-    opts: extractMod.Options?
-): extractMod.Module?, {LexError}?, {extractMod.Module}?
-    return extractMod.extract(source, path, name, opts)
+    opts: internal.extract.Options?
+): internal.extract.Module?, {LexError}?, {internal.extract.Module}?
+    return internal.extract.extract(source, path, name, opts)
 end
 
 --- Renders extracted modules as a single markdown document. `all` is every module the
@@ -215,17 +205,17 @@ end
 --- rendered; it defaults to the modules themselves. `overview` is handwritten prose to
 --- open with, which only a single module's page has.
 local function renderMarkdown(
-    modules: {extractMod.Module},
+    modules: {internal.extract.Module},
     title: string?,
-    all: {extractMod.Module}?,
+    all: {internal.extract.Module}?,
     overview: string?,
-    annotationItems: {extractMod.Item}?,
+    annotationItems: {internal.extract.Item}?,
     prefix: string?,
     links: Links?
 ): string
-    local text = markdownMod.render(modules, title, all, overview, prefix, links)
+    local text = internal.markdown.render(modules, title, all, overview, prefix, links)
     if annotationItems and #annotationItems > 0 then
-        text = text .. "\n# Annotations\n\n" .. markdownMod.items(annotationItems, 2)
+        text = text .. "\n# Annotations\n\n" .. internal.markdown.items(annotationItems, 2)
     end
 
     return text
@@ -234,9 +224,9 @@ end
 --- Renders the parse-only documentation model for external generators. The envelope
 --- carries a version so consumers can reject a shape they do not understand rather
 --- than silently misreading it.
-export function json(modules: {extractMod.Module}, annotationItems: {extractMod.Item}?): string
+export function json(modules: {internal.extract.Module}, annotationItems: {internal.extract.Item}?): string
     local function array(items, convert)
-        local out = jsonCodec.asarray({})
+        local out = serde.json.asarray({})
         for _, item in ipairs(items or {}) do
             out[#out + 1] = convert and convert(item) or item
         end
@@ -353,7 +343,7 @@ export function json(modules: {extractMod.Module}, annotationItems: {extractMod.
         }
     end)
 
-    return sortedJson({schemaVersion = 3, modules = model, annotations = array(annotationItems, item)}) .. "\n"
+    return sortedjson.encode({schemaVersion = 3, modules = model, annotations = array(annotationItems, item)}) .. "\n"
 end
 
 ----------------------------------------------------------------------------
@@ -393,7 +383,7 @@ local function loadModules(root, config, settings, requested)
     for _, path in ipairs(sourceFiles(root, config, settings, requested)) do
         local source, readErr = readFile(path)
         if not source then
-            errors[#errors + 1] = diagnosticMod.at(path, 1, 0, "NUPP0001", tostring(readErr))
+            errors[#errors + 1] = diagnostic.at(path, 1, 0, "NUPP0001", tostring(readErr))
         else
             local name = moduleName(path, root, config.include or {})
             local module, parseErrors, extraModules = extract(source, path, name, {
@@ -867,7 +857,7 @@ local function loadModules(root, config, settings, requested)
         declarationOffset: integer?,
         localNames: any
     ): string
-        local tokens = lexerMod.lex(text)
+        local tokens = lexer.lex(text)
         local scopes = {}
         for index, token in ipairs(tokens) do
             if token.text == "function" and tokens[index + 1] and tokens[index + 1].text == "<" then
@@ -959,7 +949,7 @@ local function loadModules(root, config, settings, requested)
     }
 
     local function renamed(signature: string, member: string, name: string): string, integer?
-        local tokens = lexerMod.lex(signature)
+        local tokens = lexer.lex(signature)
         local index: integer = 1
         while index <= #tokens do
             local token = tokens[index]
@@ -1111,7 +1101,7 @@ local function loadModules(root, config, settings, requested)
             value.supertypes = #bases > 0 and bases or nil
             if value.signature and flattened then
                 local depth = 0
-                local tokens = lexerMod.lex(value.signature)
+                local tokens = lexer.lex(value.signature)
                 for _, token in ipairs(tokens) do
                     if token.text == "is" and depth == 0 then
                         value.signature = value.signature:sub(1, token.offset - 1):gsub("%s+$", "")
@@ -1354,7 +1344,7 @@ end
 -- Front matter is metadata for whatever else reads the file, and the page starts after
 -- it. A collection and a swept tree read the same block for a page's place and name, so
 -- removing it here is a rendering decision rather than a loss.
-local stripFrontMatter = frontmatterMod.strip
+local stripFrontMatter = frontmatter.strip
 
 local function embedFiles(root, markdown)
     local out, fence = {}, nil
@@ -1392,8 +1382,8 @@ end
 --
 -- Every prose field is rewritten rather than only the leading text, because a `@param`
 -- description carries a link as readily as the sentence above it does.
-local function rewriteModuleDocLinks(module: Module, pages: {Page2}, file: string): nil
-    local page: Page2 = {path = ""}
+local function rewriteModuleDocLinks(module: Module, pages: {urls.Page}, file: string): nil
+    local page: urls.Page = {path = ""}
 
     local function rewrite(text: string?): string
         if not text or text == "" then
@@ -1416,7 +1406,7 @@ local function rewriteModuleDocLinks(module: Module, pages: {Page2}, file: strin
         end
     end
 
-    local function rewriteForms(forms: {extractMod.Form}?): nil
+    local function rewriteForms(forms: {internal.extract.Form}?): nil
         for _, form in ipairs(forms or {}) do
             form.text = rewrite(form.text)
             rewriteParts(form.params, form.returns, form.raises)
@@ -1461,10 +1451,10 @@ end
 -- read back off it here. A page that carries neither region -- which is every page but
 -- the one -- is answered unchanged.
 local function decorate(candidate)
-    if candidate.layout ~= "home" or not homeMod.decorated(candidate.markdown) then
+    if candidate.layout ~= "home" or not doc.home.decorated(candidate.markdown) then
         return candidate
     end
-    local sections = homeMod.parse(candidate.markdown)
+    local sections = doc.home.parse(candidate.markdown)
     candidate.markdown = sections.markdown
     candidate.heroTitle = sections.heroTitle
     candidate.heroText = sections.heroText
@@ -1487,7 +1477,7 @@ local function sweptPages(root, configured, reserved, title)
     for _, pattern in ipairs(configured.exclude or {}) do
         exclude[#exclude + 1] = pattern
     end
-    local expanded, err = sweepMod.expand(root, {base = configured.base, exclude = exclude, glob = configured.glob})
+    local expanded, err = sweep.expand(root, {base = configured.base, exclude = exclude, glob = configured.glob})
     if not expanded then
         return nil, err
     end
@@ -1513,7 +1503,7 @@ local function sweptPages(root, configured, reserved, title)
     return candidates
 end
 
-local function configuredPages(root, settings, title, standardLibrary: stdlibMod.Page?): {BuiltPage}?, string?
+local function configuredPages(root, settings, title, standardLibrary: stdlib.Page?): {BuiltPage}?, string?
     local pages: {BuiltPage} = {}
     local seen, home = {}, false
     -- A collection publishes the documents in its directory itself. A glob over the
@@ -1549,7 +1539,7 @@ local function configuredPages(root, settings, title, standardLibrary: stdlibMod
                 pages[#pages + 1] = swept
             end
         elseif configured.directory then
-            local expanded, expandErr = collectionMod.expand(root, configured as collectionMod.Settings)
+            local expanded, expandErr = collection.expand(root, configured as collection.Settings)
             if not expanded then
                 return nil, expandErr
             end
@@ -1594,7 +1584,7 @@ local function configuredPages(root, settings, title, standardLibrary: stdlibMod
                 if not source then
                     return nil, err
                 end
-                local fields, body = frontmatterMod.parse(source)
+                local fields, body = frontmatter.parse(source)
                 candidate.title = candidate.title or fields.title
                 candidate.layout = candidate.layout or fields.layout
                 source, err = embedFiles(root, body)
@@ -1627,7 +1617,7 @@ local function configuredPages(root, settings, title, standardLibrary: stdlibMod
         what: string,
         api: boolean?,
         navigationTitle: string?,
-        navigation: stdlibMod.Navigation?
+        navigation: stdlib.Navigation?
     ): boolean?, string?
         if not generated then
             return true
@@ -1680,7 +1670,7 @@ local function configuredPages(root, settings, title, standardLibrary: stdlibMod
         }
         published[diagnosticsSettings.source] = true
     end
-    local added, addErr = addGenerated(diagnosticsMod.page(diagnosticsSettings, published), "diagnostic index")
+    local added, addErr = addGenerated(doc.diagnostics.page(diagnosticsSettings, published), "diagnostic index")
     if not added then
         return nil, addErr
     end
@@ -1800,14 +1790,14 @@ end
 -- for a nested type the members of that in turn. The page already gives each of them a
 -- heading and an anchor, so the outline that omitted them was the one place a record's
 -- methods could not be found without scrolling.
-local memberOutline: function({extractMod.Member}?): {pageMod.Entry}?
+local memberOutline: function({internal.extract.Member}?): {doc.page.Entry}?
 
-memberOutline = function(members: {extractMod.Member}?): {pageMod.Entry}?
-    local entries: {pageMod.Entry} = {}
+memberOutline = function(members: {internal.extract.Member}?): {doc.page.Entry}?
+    local entries: {doc.page.Entry} = {}
     for _, member in ipairs(members or {}) do
         entries[
             #entries + 1
-        ] = pageMod.Entry(
+        ] = doc.page.Entry(
             path = member.path,
             name = member.name,
             items = memberOutline(member.members),
@@ -1818,15 +1808,15 @@ memberOutline = function(members: {extractMod.Member}?): {pageMod.Entry}?
     return #entries > 0 and entries or nil
 end
 
-local function appendOutline(items: {pageMod.Entry}, markdown: string?)
+local function appendOutline(items: {doc.page.Entry}, markdown: string?)
     for _, heading in ipairs(markdownOutline(markdown)) do
         local parent = items[#items]
         if heading.level > 2 and parent then
             local children = parent.items or {}
-            children[#children + 1] = pageMod.Entry(path = heading.path, name = heading.name)
+            children[#children + 1] = doc.page.Entry(path = heading.path, name = heading.name)
             parent.items = children
         else
-            items[#items + 1] = pageMod.Entry(path = heading.path, name = heading.name)
+            items[#items + 1] = doc.page.Entry(path = heading.path, name = heading.name)
         end
     end
 end
@@ -1903,8 +1893,8 @@ local function renderSite(root, outDir, modules, title, settings, standardLibrar
         }
     end
     pages = ordered
-    local linkPages = pages as {Page2}
-    local navPages = pages as {pageMod.Nav}
+    local linkPages = pages as {urls.Page}
+    local navPages = pages as {doc.page.Nav}
     for _, candidate in ipairs(pages) do
         if candidate.module then
             rewriteModuleDocLinks(candidate.module, linkPages, routeFile(candidate.path))
@@ -1924,10 +1914,10 @@ local function renderSite(root, outDir, modules, title, settings, standardLibrar
     local linkIndex = symbolLinkIndex(modules, nil, generatedLinks)
     local searchEntries: {SearchEntry} = {}
     for _, candidate in ipairs(pages) do
-        local linkCandidate = candidate as Page2
+        local linkCandidate = candidate as urls.Page
         local file = routeFile(candidate.path)
         local markdown, body, current = candidate.markdown or "", {}, nil
-        local items: {pageMod.Entry} = {}
+        local items: {doc.page.Entry} = {}
         if candidate.module then
             local module = candidate.module
             local children = childModules(modules, module.name)
@@ -1937,16 +1927,16 @@ local function renderSite(root, outDir, modules, title, settings, standardLibrar
             -- it, so whichever of the two is rendered is the one the outline lists.
             appendOutline(items, overview ~= "" and overview or module.text)
             if #children > 0 or #module.items > 0 then
-                items[#items + 1] = pageMod.Entry(path = "overview", name = "Overview")
+                items[#items + 1] = doc.page.Entry(path = "overview", name = "Overview")
             end
             local groups = itemGroups(module.items)
             for _, group in ipairs(groups) do
                 if #group.items > 0 then
-                    local entries: {pageMod.Entry} = {}
+                    local entries: {doc.page.Entry} = {}
                     for _, item in ipairs(group.items) do
                         entries[
                             #entries + 1
-                        ] = pageMod.Entry(
+                        ] = doc.page.Entry(
                             path = item.path,
                             name = item.name,
                             items = memberOutline(item.members),
@@ -1955,7 +1945,7 @@ local function renderSite(root, outDir, modules, title, settings, standardLibrar
                     end
                     items[
                         #items + 1
-                    ] = pageMod.Entry(
+                    ] = doc.page.Entry(
                         path = group.path == module.name and group.path .. "-group" or group.path,
                         name = group.title,
                         items = entries
@@ -1980,7 +1970,7 @@ local function renderSite(root, outDir, modules, title, settings, standardLibrar
                 end
             end
             body[#body + 1] = homeHero(candidate, links, function(href)
-                return urlsMod.resolvePageHref(href, linkCandidate, linkPages, file)
+                return urls.resolvePageHref(href, linkCandidate, linkPages, file)
             end)
             -- A page whose markdown opens on a heading has named its own subject. One
             -- that does not is a file written for somewhere else, most often a module
@@ -2169,7 +2159,7 @@ local function reconcileSiteFiles(output: string, written: {string}): boolean?, 
     local previous: {any} = {}
     local encoded = readFile(statePath)
     if encoded then
-        local decoded = jsonCodec.decodevalue(encoded, jsonCodec.NULL)
+        local decoded = serde.json.decodevalue(encoded, serde.json.NULL)
         if type(decoded) == "table" then
             previous = decoded
         end
@@ -2195,7 +2185,7 @@ local function reconcileSiteFiles(output: string, written: {string}): boolean?, 
     end
     table.sort(written)
 
-    return filesMod.writeFile(statePath, jsonCodec.encodevalue(written) .. "\n")
+    return files.writeFile(statePath, serde.json.encodevalue(written) .. "\n")
 end
 
 --- Generates the documentation a target asked for. Returns the exit code, and the
@@ -2214,8 +2204,8 @@ export function build(root: string?, config: Config2, settings: Target?, opts: t
     local page = (settings or {}) as Settings
     local request = opts as BuildOptions or {} as BuildOptions
     local modules, errors = loadModules(root, manifest or {}, page, request.sources)
-    local standardLibrary = stdlibMod.page(page.stdlib)
-    stdlibMod.merge(modules, standardLibrary)
+    local standardLibrary = stdlib.page(page.stdlib)
+    stdlib.merge(modules, standardLibrary)
     if #errors > 0 then
         if request.diagnostics then
             local collected = request.diagnostics as {any}
@@ -2240,7 +2230,7 @@ export function build(root: string?, config: Config2, settings: Target?, opts: t
     -- Recording is on for the writes below and off again before returning, so a later
     -- caller without a collector cannot inherit this one's.
     local written = request.written or {}
-    filesMod.collect(written)
+    files.collect(written)
     local code: integer, message: string? = 0, nil
     local unrenderable = (format == "site" or format == "both") and markdownhost.unavailable() or nil
     if unrenderable ~= nil then
@@ -2278,7 +2268,7 @@ export function build(root: string?, config: Config2, settings: Target?, opts: t
         code = 2
         message = "documentation format must be site, markdown, json, or both"
     end
-    filesMod.collect(nil)
+    files.collect(nil)
     if code == 0 and (format == "site" or format == "both") then
         local ok, err = reconcileSiteFiles(output, written)
         if not ok then
@@ -2287,7 +2277,7 @@ export function build(root: string?, config: Config2, settings: Target?, opts: t
     end
     if message and request.diagnostics then
         local collected = request.diagnostics as {any}
-        collected[#collected + 1] = require("nupp.tools.cli.report").runDiagnostic("NUPP0001", message, nil, output)
+        collected[#collected + 1] = cli.report.runDiagnostic("NUPP0001", message, nil, output)
     elseif message then
         io.stderr:write("nupp: " .. message .. "\n")
     end
@@ -2376,5 +2366,5 @@ export function manifestSettings(config: Config, requested: string?): Settings?,
 end
 
 export const theme = THEME
-export const highlight = highlightMod.nuppSource
+export const highlight = internal.highlight.nuppSource
 export const markdown = renderMarkdown

@@ -1,6 +1,5 @@
 -- Deterministic, bounded serialization for materialized semantic recipes.
-
-local numbertext = require("nupp.compiler.numbertext")
+import nupp.compiler.numbertext
 
 export const MAX_CANONICAL_BYTES = 1048576
 export const MAX_OUTPUT_BYTES = 2097152

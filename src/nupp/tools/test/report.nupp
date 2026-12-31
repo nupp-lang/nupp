@@ -1,14 +1,13 @@
 --[[
 Writes what a run came to: the JSON document, or the text a person reads.
 ]]
-
-const console = require("nupp.tools.test.console")
-const json = require("nupp.tools.test.json")
-const timingreport = require("nupp.tools.test.timingreport")
-const {REPORT_SCHEMA_VERSION} = require("nupp.tools.test.options")
-const {type Over} = require("nupp.tools.test.budgets")
-const {type Predictions} = require("nupp.tools.test.fanout")
-const {type Tally} = require("nupp.tools.test.tally")
+import nupp.tools.test.console
+import nupp.tools.test.json
+import nupp.tools.test.timingreport
+import nupp.tools.test.options
+import nupp.tools.test.budgets.{Over}
+import nupp.tools.test.fanout.{Predictions}
+import nupp.tools.test.tally.{Tally}
 
 --- A finished run.
 export type Finished = {
@@ -85,7 +84,7 @@ export function document(run: Finished): string
     json.utf8Strings(tally.tests)
 
     return json.encode({
-        schemaVersion = REPORT_SCHEMA_VERSION,
+        schemaVersion = options.REPORT_SCHEMA_VERSION,
         ok = tally.failed == 0,
         total = tally.total,
         passed = tally.passed,

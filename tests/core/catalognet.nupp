@@ -1,7 +1,7 @@
-const net = require("nupp.vm.net")
-const public = require("io.net")
-const bytes = require("bytes")
-const system = require("nupp.runtime.provider.coresystem")
+import nupp.vm.net
+import bytes
+import io
+import nupp.runtime.provider.coresystem
 
 local function exchange(listener: integer, request: integer): nil
     local client: integer? = nil
@@ -41,7 +41,7 @@ local function exchange(listener: integer, request: integer): nil
 end
 
 local function localSocket(): nil
-    if system.platform == "windows" then
+    if coresystem.platform == "windows" then
         local handle, reason = net.listenPath("a-local-socket", 4)
         assert(handle == nil and reason ~= nil)
 
@@ -57,8 +57,8 @@ local function localSocket(): nil
 end
 
 local function datagram(): nil
-    const left = assert(public.bind({host = "127.0.0.1", port = 0}))
-    const right = assert(public.bind({host = "127.0.0.1", port = 0}))
+    const left = assert(io.net.bind({host = "127.0.0.1", port = 0}))
+    const right = assert(io.net.bind({host = "127.0.0.1", port = 0}))
     const buffer = bytes.Buffer.create(16)
     const peer = {host = "127.0.0.1", port = right:port()}
     assert(left:sendto(peer, ""))
@@ -73,8 +73,8 @@ local function datagram(): nil
 end
 
 local function halfClose(): nil
-    const listener = assert(public.listen({host = "127.0.0.1", port = 0}))
-    const client = assert(public.connect({host = "127.0.0.1", port = listener:port()}))
+    const listener = assert(io.net.listen({host = "127.0.0.1", port = 0}))
+    const client = assert(io.net.connect({host = "127.0.0.1", port = listener:port()}))
     const server = assert(listener:accept())
     assert(client:write("x"))
     assert(client:shutdownwrite())

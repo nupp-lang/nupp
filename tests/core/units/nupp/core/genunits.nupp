@@ -5,13 +5,13 @@
 -- minor collections interleaved with whole and incremental full ones. Each
 -- answers counts run.nupp works out on its own, plus a billion for every check
 -- that failed or disagreement the collector's reachability oracle reports.
-const native = require("nupp.runtime.vm.intrinsics")
-const arena = require("nupp.runtime.vm.arena")
-const heap = require("nupp.runtime.vm.heap")
-const collector = require("nupp.runtime.vm.collector")
-const values = require("nupp.runtime.vm.values")
-const weak = require("nupp.runtime.vm.gcweak")
-const tables = require("nupp.runtime.core.coretables")
+import nupp.runtime.vm.arena
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.collector
+import nupp.runtime.vm.values
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.vm.gcweak
+import nupp.runtime.core.coretables
 
 const WRONG: uint64 = 1000000000ULL
 
@@ -22,7 +22,7 @@ local function node(h: heap.Heap*, slots: uint64): uint64
         o.auxLen = slots
         local i: uint64 = 0ULL
         while i < slots do
-            native.store64(native.pointer(o.auxPtr), native.index(i * 8ULL), values.NIL)
+            intrinsics.store64(intrinsics.pointer(o.auxPtr), intrinsics.index(i * 8ULL), values.NIL)
             i = i + 1ULL
         end
         collector.initialized(h, o)
@@ -36,13 +36,13 @@ local function link(h: heap.Heap*, parent: uint64, slot: uint64, child: uint64):
     @unsafe do
         local o = heap.objectHeader(parent)
         collector.barrier(h, o, child)
-        native.store64(native.pointer(o.auxPtr), native.index(slot * 8ULL), child)
+        intrinsics.store64(intrinsics.pointer(o.auxPtr), intrinsics.index(slot * 8ULL), child)
     end
 end
 
 local function slotOf(parent: uint64, slot: uint64): uint64
     @unsafe do
-        return native.load64(native.pointer(heap.objectHeader(parent).auxPtr), native.index(slot * 8ULL))
+        return intrinsics.load64(intrinsics.pointer(heap.objectHeader(parent).auxPtr), intrinsics.index(slot * 8ULL))
     end
 end
 
@@ -53,10 +53,10 @@ local function rootsIn(borrows a: arena.Arena*, h: heap.Heap*, words: uint64): u
         if raw == nil then
             error("generation units: no room for the roots")
         end
-        local base = native.address(raw)
+        local base = intrinsics.address(raw)
         local i: uint64 = 0ULL
         while i < words do
-            native.store64(native.pointer(base + i * 8ULL), 0, values.NIL)
+            intrinsics.store64(intrinsics.pointer(base + i * 8ULL), 0, values.NIL)
             i = i + 1ULL
         end
         collector.register(h, base, words)
@@ -66,11 +66,11 @@ local function rootsIn(borrows a: arena.Arena*, h: heap.Heap*, words: uint64): u
 end
 
 local function setRoot(base: uint64, i: uint64, value: uint64): nil
-    native.store64(native.pointer(base + i * 8ULL), 0, value)
+    intrinsics.store64(intrinsics.pointer(base + i * 8ULL), 0, value)
 end
 
 local function getRoot(base: uint64, i: uint64): uint64
-    return native.load64(native.pointer(base + i * 8ULL), 0)
+    return intrinsics.load64(intrinsics.pointer(base + i * 8ULL), 0)
 end
 
 local function flagsOf(value: uint64): uint64
@@ -106,7 +106,7 @@ end
 -- part, and with `hash` over its hash part too.
 local function dirtyCards(h: heap.Heap*, table: uint64, hash: boolean): uint64
     @unsafe do
-        local o = native.pointer(table) as heap.Header*
+        local o = intrinsics.pointer(table) as heap.Header*
         if (o.flags as uint64) & heap.F_CARDS == 0ULL then
             return 0ULL
         end
@@ -119,7 +119,7 @@ local function dirtyCards(h: heap.Heap*, table: uint64, hash: boolean): uint64
         local count: uint64 = 0ULL
         local w: uint64 = 0ULL
         while w < words do
-            local word = native.load64(native.pointer(bits), native.index(w * 8ULL))
+            local word = intrinsics.load64(intrinsics.pointer(bits), intrinsics.index(w * 8ULL))
             while word ~= 0ULL do
                 count = count + (word & 1ULL)
                 word = word >> 1ULL
@@ -139,7 +139,7 @@ end
 -- A whole full collection, the oracle checking it exactly.
 local function full(h: heap.Heap*): uint64
     collector.fullCycle(h)
-    tables.drain(h)
+    coretables.drain(h)
     return collector.checkOracle(h, true)
 end
 
@@ -216,7 +216,7 @@ export function barrier(skip: uint64): uint64
             wrong = wrong + miss(h.remembered.count == 0ULL)
             local child = node(h, 1ULL)
             if skip == 1ULL then
-                native.store64(native.pointer(heap.objectHeader(parent).auxPtr), 0, child)
+                intrinsics.store64(intrinsics.pointer(heap.objectHeader(parent).auxPtr), 0, child)
                 collector.minorcycle(h)
                 if alive(h, child) then
                     answer = 1ULL
@@ -262,12 +262,12 @@ export function cards(count: uint64): uint64
             h.generational = 1ULL
             h.automatic = false
             local roots = rootsIn(a, h, 1ULL)
-            local t = tables.create(h)
+            local t = coretables.create(h)
             setRoot(roots, 0ULL, values.TAG_OBJ | t)
             local wrong: uint64 = 0ULL
             local i: uint64 = 1ULL
             while i <= count do
-                wrong = wrong + miss(tables.set(h, t, int(i), int(i)) == tables.OK)
+                wrong = wrong + miss(coretables.set(h, t, int(i), int(i)) == coretables.OK)
                 i = i + 1ULL
             end
             wrong = wrong + minor(h) + minor(h) + minor(h)
@@ -277,13 +277,13 @@ export function cards(count: uint64): uint64
             if raw == nil then
                 error("generation units: no room for the young")
             end
-            local kept = native.address(raw)
+            local kept = intrinsics.address(raw)
             local held: uint64 = 0ULL
             i = 50ULL
             while i <= count do
                 local n = node(h, 1ULL)
-                wrong = wrong + miss(tables.set(h, t, int(i), n) == tables.OK)
-                native.store64(native.pointer(kept), native.index(held * 8ULL), n)
+                wrong = wrong + miss(coretables.set(h, t, int(i), n) == coretables.OK)
+                intrinsics.store64(intrinsics.pointer(kept), intrinsics.index(held * 8ULL), n)
                 held = held + 1ULL
                 i = i + 50ULL
             end
@@ -291,13 +291,13 @@ export function cards(count: uint64): uint64
             while i < 4ULL do
                 local key = node(h, 1ULL)
                 local value = node(h, 1ULL)
-                wrong = wrong + miss(tables.set(h, t, key, value) == tables.OK)
-                native.store64(native.pointer(kept), native.index(held * 8ULL), key)
-                native.store64(native.pointer(kept), native.index(held * 8ULL + 8ULL), value)
+                wrong = wrong + miss(coretables.set(h, t, key, value) == coretables.OK)
+                intrinsics.store64(intrinsics.pointer(kept), intrinsics.index(held * 8ULL), key)
+                intrinsics.store64(intrinsics.pointer(kept), intrinsics.index(held * 8ULL + 8ULL), value)
                 held = held + 2ULL
                 i = i + 1ULL
             end
-            local o = native.pointer(t) as heap.Header*
+            local o = intrinsics.pointer(t) as heap.Header*
             wrong = wrong + miss((o.flags as uint64) & heap.F_CARDS ~= 0ULL)
             wrong = wrong + miss((o.flags as uint64) & heap.F_TOUCHED == 0ULL)
             local dirty = dirtyCards(h, t, false)
@@ -305,20 +305,20 @@ export function cards(count: uint64): uint64
             -- The hash part grows past them, moving every entry.
             i = 0ULL
             while i < 200ULL do
-                wrong = wrong + miss(tables.set(h, t, int(count + 2ULL + 2ULL * i), int(i)) == tables.OK)
+                wrong = wrong + miss(coretables.set(h, t, int(count + 2ULL + 2ULL * i), int(i)) == coretables.OK)
                 i = i + 1ULL
             end
             wrong = wrong + minor(h)
             -- The array part grows: an integer key one past its end appends.
-            local length = tables.length(t)
+            local length = coretables.length(t)
             i = 1ULL
             while i <= count do
-                wrong = wrong + miss(tables.set(h, t, int(length + i), int(i)) == tables.OK)
+                wrong = wrong + miss(coretables.set(h, t, int(length + i), int(i)) == coretables.OK)
                 i = i + 1ULL
             end
             local last = node(h, 1ULL)
-            wrong = wrong + miss(tables.set(h, t, int(tables.length(t)), last) == tables.OK)
-            native.store64(native.pointer(kept), native.index(held * 8ULL), last)
+            wrong = wrong + miss(coretables.set(h, t, int(coretables.length(t)), last) == coretables.OK)
+            intrinsics.store64(intrinsics.pointer(kept), intrinsics.index(held * 8ULL), last)
             held = held + 1ULL
             wrong = wrong + minor(h) + minor(h) + minor(h)
             wrong = wrong + miss((o.flags as uint64) & heap.F_TOUCHED == 0ULL)
@@ -326,7 +326,7 @@ export function cards(count: uint64): uint64
             local living: uint64 = 0ULL
             i = 0ULL
             while i < held do
-                local n = native.load64(native.pointer(kept), native.index(i * 8ULL))
+                local n = intrinsics.load64(intrinsics.pointer(kept), intrinsics.index(i * 8ULL))
                 if alive(h, n) and old(n) then
                     living = living + 1ULL
                 end
@@ -358,15 +358,15 @@ export function frozen(count: uint64): uint64
             h.generational = 1ULL
             h.automatic = false
             local roots = rootsIn(a, h, 1ULL)
-            local t = tables.create(h)
+            local t = coretables.create(h)
             setRoot(roots, 0ULL, values.TAG_OBJ | t)
             local wrong: uint64 = 0ULL
             local i: uint64 = 1ULL
             while i <= count do
-                wrong = wrong + miss(tables.set(h, t, int(i), node(h, 1ULL)) == tables.OK)
+                wrong = wrong + miss(coretables.set(h, t, int(i), node(h, 1ULL)) == coretables.OK)
                 i = i + 1ULL
             end
-            local o = native.pointer(t) as heap.Header*
+            local o = intrinsics.pointer(t) as heap.Header*
             collector.freeze(h, o)
             wrong = wrong + miss(old(values.TAG_OBJ | t) and h.remembered.count == 1ULL)
             local remembers = h.stats.remembers
@@ -377,7 +377,7 @@ export function frozen(count: uint64): uint64
             local first: uint64 = 0ULL
             i = 1ULL
             while i <= count do
-                if alive(h, tables.get(t, int(i))) then
+                if alive(h, coretables.get(t, int(i))) then
                     first = first + 1ULL
                 end
                 i = i + 1ULL
@@ -392,7 +392,7 @@ export function frozen(count: uint64): uint64
             collector.minorcycle(h)
             local unrooted = h.liveCount
             collector.fullCycle(h)
-            tables.drain(h)
+            coretables.drain(h)
             wrong = wrong + miss(h.liveCount == 0ULL)
             answer = first + second * 1000ULL + unrooted * 1000000ULL + wrong * WRONG
             heap.destroy(h)
@@ -417,9 +417,9 @@ export function weakgen(): uint64
             h.generational = 1ULL
             h.automatic = false
             local roots = rootsIn(a, h, 4ULL)
-            local wv = tables.create(h)
+            local wv = coretables.create(h)
             local wvh = heap.objectHeader(values.TAG_OBJ | wv)
-            wvh.aux = weak.WEAK_VALUES
+            wvh.aux = gcweak.WEAK_VALUES
             setRoot(roots, 0ULL, values.TAG_OBJ | wv)
             local oldValue = node(h, 1ULL)
             setRoot(roots, 1ULL, oldValue)
@@ -429,41 +429,41 @@ export function weakgen(): uint64
                 bits = bits | 1ULL
             end
             local youngValue = node(h, 1ULL)
-            tables.set(h, wv, int(1ULL), oldValue)
-            tables.set(h, wv, int(2ULL), youngValue)
+            coretables.set(h, wv, int(1ULL), oldValue)
+            coretables.set(h, wv, int(2ULL), youngValue)
             if flagsOf(values.TAG_OBJ | wv) & heap.F_TOUCHED ~= 0ULL then
                 bits = bits | 2ULL
             end
             setRoot(roots, 1ULL, values.NIL)
             wrong = wrong + minor(h)
-            if tables.get(wv, int(2ULL)) == values.NIL and not alive(h, youngValue) then
+            if coretables.get(wv, int(2ULL)) == values.NIL and not alive(h, youngValue) then
                 bits = bits | 4ULL
             end
-            if tables.get(wv, int(1ULL)) == oldValue and alive(h, oldValue) then
+            if coretables.get(wv, int(1ULL)) == oldValue and alive(h, oldValue) then
                 bits = bits | 8ULL
             end
             wrong = wrong + full(h)
-            if tables.get(wv, int(1ULL)) == values.NIL and not alive(h, oldValue) then
+            if coretables.get(wv, int(1ULL)) == values.NIL and not alive(h, oldValue) then
                 bits = bits | 16ULL
             end
             -- Ephemerons: an old key and a young one in a young table.
             local oldKey = node(h, 1ULL)
             setRoot(roots, 2ULL, oldKey)
             wrong = wrong + minor(h) + minor(h)
-            local ek = tables.create(h)
+            local ek = coretables.create(h)
             local ekh = heap.objectHeader(values.TAG_OBJ | ek)
-            ekh.aux = weak.WEAK_KEYS
+            ekh.aux = gcweak.WEAK_KEYS
             setRoot(roots, 3ULL, values.TAG_OBJ | ek)
             local kept = node(h, 1ULL)
-            tables.set(h, ek, oldKey, kept)
+            coretables.set(h, ek, oldKey, kept)
             local youngKey = node(h, 1ULL)
             local dropped = node(h, 1ULL)
-            tables.set(h, ek, youngKey, dropped)
+            coretables.set(h, ek, youngKey, dropped)
             wrong = wrong + minor(h)
             if old(oldKey) and not old(values.TAG_OBJ | ek) then
                 bits = bits | 32ULL
             end
-            if alive(h, kept) and tables.get(ek, oldKey) == kept then
+            if alive(h, kept) and coretables.get(ek, oldKey) == kept then
                 bits = bits | 64ULL
             end
             if not alive(h, youngKey) and not alive(h, dropped) then

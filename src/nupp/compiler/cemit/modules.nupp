@@ -3,12 +3,12 @@
 -- constants; the C functions it declares with `cdef`; its exported
 -- functions); the source holds its functions, including the headers of the
 -- modules it requires.
-local targetlayout = require("nupp.compiler.targetlayout")
-local names = require("nupp.compiler.cemit.names")
-local types = require("nupp.compiler.cemit.types")
-local functions = require("nupp.compiler.cemit.functions")
-local handlergraph = require("nupp.compiler.cemit.handlergraph")
-local handlers = require("nupp.compiler.pe.handlers")
+import nupp.compiler.targetlayout
+import nupp.compiler.cemit.names
+import nupp.compiler.cemit.types
+import nupp.compiler.cemit.functions
+import nupp.compiler.cemit.handlergraph
+import nupp.compiler.pe.handlers
 
 const TARGET = "aarch64-apple-darwin"
 

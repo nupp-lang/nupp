@@ -1,7 +1,8 @@
-local schema = require("nupp.compiler.vm.coregraphschema")
-local shape = require("nupp.compiler.vm.coregraphshape")
-local metatable = require("nupp.internal.metatable")
-local bounds = schema.limits()
+import nupp.internal.metatable
+import nupp.compiler.vm.coregraphschema
+import nupp.compiler.vm.coregraphshape
+
+local bounds = coregraphschema.limits()
 
 local function need(ok: any, message: string): any
     -- The message is built only for a failure: checks run millions of times.
@@ -65,7 +66,7 @@ end
 -- includes the actual canonical schema; enum text also comes from that schema.
 -- Decoded-tree equivalence tests must accompany any change to inflate.
 export function policy(): any
-    local definition, wire = schema.describe(), schema.wire()
+    local definition, wire = coregraphschema.describe(), coregraphschema.wire()
     local result: any = {
         version = 1,
         itemLimit = bounds.treeitems,
@@ -277,9 +278,9 @@ end
 -- The caller retains immutable rows for this call. Item/text counts equal the
 -- inflated tree; maxDepthBound is conservative, not an observed-depth counter.
 export function rows(tables: any, entry: integer): any
-    local wire, rules = schema.wire(), policy()
+    local wire, rules = coregraphschema.wire(), policy()
     plainRows(tables, wire)
-    shape.rows(tables, wire, entry)
+    coregraphshape.rows(tables, wire, entry)
     local recipes, enums, termFields = {}, {}, {}
     for _, recipe in ipairs(rules.recipes) do
         recipes[recipe.name] = recipe

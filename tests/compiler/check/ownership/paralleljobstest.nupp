@@ -5,8 +5,9 @@ disjoint regions with shared inputs are admitted.
 
 The rules are specs/todo/runtime/parallel-game-storage.md, "Region authority".
 ]]
+import assert
+
 local loader: any = require
-local testAssert = require("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
 local program: any = loader("tests.program")
@@ -51,7 +52,7 @@ local bodies = table.Array.alloc(ffi.typeof<Body>(), 8, "columnar")
 
 local function checked(source: string): (any, any)
     local result = parser.parse(PRELUDE .. source, "parallel-jobs-test.nupp")
-    testAssert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].message or ""))
+    assert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].message or ""))
     local diags = check.check(result, "parallel-jobs-test.nupp", env, check.library("paralleljobs"))
 
     return result, diags
@@ -80,13 +81,13 @@ local function holds(cases: {{
     codes: string
 }}): nil
     for _, case in ipairs(cases) do
-        testAssert.eq(codes(case.source), case.codes, case.name)
+        assert.eq(codes(case.source), case.codes, case.name)
     end
 end
 
 local function run(source: string): ...any
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
+    assert.eq(#diags, 0, diags[1] and diags[1].message or "check")
 
     return program.run(result, "parallel-jobs")
 end
@@ -518,9 +519,9 @@ end)
 return table.concat(text, "|"), total, table.concat(ends, ",")
 ]]
     )
-    testAssert.eq(counts, "0: 0 0 0 0 0 0 0 0|3: 3 3 2 1 1 1 2 2 2 3 3|3: 2 2 1 0 0 1 1 2 2 3 0|1: 4 0 0 0 0 1 1 1 1")
-    testAssert.eq(tonumber(total), 17)
-    testAssert.eq(sizes, "3,3,2")
+    assert.eq(counts, "0: 0 0 0 0 0 0 0 0|3: 3 3 2 1 1 1 2 2 2 3 3|3: 2 2 1 0 0 1 1 2 2 3 0|1: 4 0 0 0 0 1 1 1 1")
+    assert.eq(tonumber(total), 17)
+    assert.eq(sizes, "3,3,2")
 end
 
 function M.chunksRefuseIndexesOutsideThem(): nil
@@ -541,10 +542,10 @@ end
 return at(0), at(3), at(1.5), status .. tostring(chunks[1][1])
 ]]
     )
-    testAssert.eq(low, false)
-    testAssert.eq(high, false)
-    testAssert.eq(fraction, false)
-    testAssert.eq(cancelled, "cancelled0", "a job started after its batch is cancelled never runs")
+    assert.eq(low, false)
+    assert.eq(high, false)
+    assert.eq(fraction, false)
+    assert.eq(cancelled, "cancelled0", "a job started after its batch is cancelled never runs")
 end
 
 return M

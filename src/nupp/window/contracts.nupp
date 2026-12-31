@@ -9,8 +9,7 @@ names the writable form. The native provider is SDL3, the browser provider is
 Nupp's own host over a canvas, and the deterministic provider in
 `nupp.window.deterministic` is what tests use.
 ]]
-
-local types = require("nupp.window.types")
+import nupp.window.types
 
 --- The provider's writable view of a window.
 export type MutableWindow = types.MutableWindow

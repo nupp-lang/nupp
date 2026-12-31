@@ -1,10 +1,10 @@
-local core = require("nupp.serde.internal.value")
-local publication = require("nupp.serde.internal.publication")
-local syntax = require("nupp.serde.internal.json.syntax")
+import nupp.serde.internal.publication
+import nupp.serde.internal.json.syntax
+import nupp.serde.internal.value
 
 --- The wire field a JSON decoder reports for a member the model does not
 --- declare.
-export record FieldName is core.WireField
+export record FieldName is value.WireField
     --- The member name from the JSON object, with its escapes decoded.
     @readonly name: string
 
@@ -20,16 +20,16 @@ end
 ---
 --- @param field a wire field from a JSON decoder
 --- @return the name
-export function fieldname(field: core.WireField): string
+export function fieldname(field: value.WireField): string
     if not (field is FieldName) then
         error("field identity is not a JSON name", 2)
     end
     return (field as FieldName).name
 end
 
-export record Contents is core.DocumentReader
+export record Contents is value.DocumentReader
     @private @readonly cursor: syntax.Cursor
-    @private @readonly sourceContext: core.Context?
+    @private @readonly sourceContext: value.Context?
     @private expired: boolean
 
     function live(self): nil
@@ -38,12 +38,12 @@ export record Contents is core.DocumentReader
         end
     end
 
-    function context(self): core.Context?
+    function context(self): value.Context?
         self:live()
         return self.sourceContext
     end
 
-    function kind(self): core.Kind
+    function kind(self): value.Kind
         self:live()
         local token = self.cursor:peek()
         if token == "object" then
@@ -83,19 +83,19 @@ export record Contents is core.DocumentReader
         error("JSON bytes require model context", 2)
     end
 
-    function readtimestamp(exclusive self): core.Timestamp
+    function readtimestamp(exclusive self): value.Timestamp
         error("JSON timestamps require model context", 2)
     end
 
-    function readinteger(exclusive self): core.Integer
+    function readinteger(exclusive self): value.Integer
         error("JSON integer width requires model context", 2)
     end
 
-    function readdecimal(exclusive self): core.Decimal
+    function readdecimal(exclusive self): value.Decimal
         error("JSON decimal interpretation requires model context", 2)
     end
 
-    function readfloat(exclusive self): core.Float
+    function readfloat(exclusive self): value.Float
         error("JSON float width requires model context", 2)
     end
 
@@ -103,27 +103,27 @@ export record Contents is core.DocumentReader
         error("JSON big integer interpretation requires model context", 2)
     end
 
-    function readatom(exclusive self): core.Atom
+    function readatom(exclusive self): value.Atom
         error("JSON atoms require model context", 2)
     end
 
-    function readdocument<D>(exclusive self, adapter: core.DocumentAdapter<D>): D
+    function readdocument<D>(exclusive self, adapter: value.DocumentAdapter<D>): D
         error("JSON document boundaries require model context", 2)
     end
 
-    function readtuple<S>(exclusive self, exclusive state: S, consume: core.DocumentElement<S>): nil
+    function readtuple<S>(exclusive self, exclusive state: S, consume: value.DocumentElement<S>): nil
         error("JSON tuples require model context", 2)
     end
 
-    function readunion<S>(exclusive self, exclusive state: S, consume: core.DocumentMember<S>): nil
+    function readunion<S>(exclusive self, exclusive state: S, consume: value.DocumentMember<S>): nil
         error("JSON unions require model context", 2)
     end
 
-    function readmap<S>(exclusive self, exclusive state: S, consume: core.DocumentEntry<S>): nil
+    function readmap<S>(exclusive self, exclusive state: S, consume: value.DocumentEntry<S>): nil
         error("JSON typed maps require model context", 2)
     end
 
-    function readlist<S>(exclusive self, exclusive state: S, consume: core.DocumentElement<S>): nil
+    function readlist<S>(exclusive self, exclusive state: S, consume: value.DocumentElement<S>): nil
         self:live()
         self.cursor:start("array")
         local index: integer = 0
@@ -140,7 +140,7 @@ export record Contents is core.DocumentReader
         end
     end
 
-    function readstruct<S>(exclusive self, exclusive state: S, consume: core.DocumentMember<S>): nil
+    function readstruct<S>(exclusive self, exclusive state: S, consume: value.DocumentMember<S>): nil
         self:live()
         self.cursor:start("object")
         while true do
@@ -164,9 +164,9 @@ export record Contents is core.DocumentReader
     end
 end
 
-export record Unknown is core.UnknownReader
+export record Unknown is value.UnknownReader
     @private @readonly cursor: syntax.Cursor
-    @private @readonly sourceContext: core.Context?
+    @private @readonly sourceContext: value.Context?
     @private expired: boolean
     @private used: boolean
 
@@ -185,7 +185,7 @@ export record Unknown is core.UnknownReader
         self.cursor:skipValue()
     end
 
-    function capturevalue<D>(exclusive self, adapter: core.DocumentAdapter<D>): D
+    function capturevalue<D>(exclusive self, adapter: value.DocumentAdapter<D>): D
         self:live()
         local mark = self.cursor:mark()
         local child = Contents(cursor = self.cursor, sourceContext = self.sourceContext, expired = false)
@@ -207,10 +207,10 @@ export record Unknown is core.UnknownReader
     end
 end
 
-export function contents(cursor: syntax.Cursor, context: core.Context?): Contents
+export function contents(cursor: syntax.Cursor, context: value.Context?): Contents
     return Contents(cursor = cursor, sourceContext = context, expired = false)
 end
 
-export function unknown(cursor: syntax.Cursor, context: core.Context?): Unknown
+export function unknown(cursor: syntax.Cursor, context: value.Context?): Unknown
     return Unknown(cursor = cursor, sourceContext = context, expired = false, used = false)
 end

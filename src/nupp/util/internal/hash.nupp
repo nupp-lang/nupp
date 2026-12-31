@@ -1,9 +1,9 @@
 --[[General-purpose noncryptographic hashing. For message digests use
 bytes.Digest; for error-detection checksums use bytes.Checksum.]]
+import bytes.span.{Span}
 
 local valueType: function(borrows value: any): string = type as any
 
-const {type Span} = require("bytes.span")
 const WORD_MASK = 0xffffffff
 
 local function hashString(borrows bytes: string | Span<uint8>): string

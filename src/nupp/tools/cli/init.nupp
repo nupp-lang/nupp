@@ -12,12 +12,22 @@ malformed argument list, and never has to remember to check for `--help`.
 Command files require heavier compiler code inside `run`, so building the tree
 loads only their small declarations.
 ]]
-
-const terminal = require("io.cli")
-
-local ansi = require("io.cli")
-
-local root = require("nupp.tools.cli.root")
+import nupp.tools.cli.root
+import io.cli
+import nupp.tools.version
+import nupp.tools.cli.error
+import nupp.tools.cli.report
+import nupp.compiler.bundled
+import nupp.compiler.comptime.generatorworker
+import nupp.tools.build.parallelcheckservice
+import nupp.tools.lsp
+import nupp.tools.mcp
+import nupp.tools.vm.corecompiler
+import nupp.tools.build.libraryinterfaces
+import nupp.tools.vm.corec
+import nupp.tools.vm.corefacts
+import nupp.tools.vm.coreowned
+import nupp.tools.vm.nativecompiler
 
 local APPLICATION: any? = nil
 
@@ -27,9 +37,9 @@ local function application(): any
     if APPLICATION ~= nil then
         return APPLICATION
     end
-    APPLICATION = ansi.application(root.Root, {
+    APPLICATION = cli.application(root.Root, {
         name = "nupp",
-        version = require("nupp.tools.version").line(),
+        version = version.line(),
         width = 79,
         indent = "  ",
         labellimit = 20,
@@ -75,9 +85,7 @@ end
 local function writeSchema(argv: {string}): integer?
     local subject, argumentStart = selectCommand(argv)
     if subject.cliname() == "lsp" and argv[argumentStart] == "--schema" then
-        return require(
-            "nupp.tools.cli.error"
-        ).forCommand("lsp")("--schema answers for one operation: nupp lsp <operation> --schema")
+        return error.forCommand("lsp")("--schema answers for one operation: nupp lsp <operation> --schema")
     end
     local schema = subject.reportSchema and subject.reportSchema() or nil
     if schema == nil then
@@ -88,7 +96,7 @@ local function writeSchema(argv: {string}): integer?
         arguments[#arguments + 1] = argv[index]
     end
     if require("nupp.tools.cli.schema").requests(subject, arguments) then
-        require("nupp.tools.cli.report").write(schema)
+        report.write(schema)
         return 0
     end
 
@@ -110,13 +118,13 @@ end
 --- reported anything, so running it again is the whole fix. Saying so is the point of
 --- this: the answer is one command, and nothing else in the output suggests it.
 local function warnStaleDeclarations(): nil
-    local stale = require("nupp.compiler.bundled").staleDeclarations()
+    local stale = bundled.staleDeclarations()
     if #stale == 0 then
         return
     end
-    local style = terminal.style(io.stderr)
+    local style = cli.style(io.stderr)
     local lines = {
-        terminal.severity(style, "warning")("nupp:") .. " the compiler is using declarations older than this checkout:",
+        cli.severity(style, "warning")("nupp:") .. " the compiler is using declarations older than this checkout:",
     }
     for _, relative in ipairs(stale) do
         lines[#lines + 1] = "  " .. relative
@@ -145,19 +153,19 @@ export function main(argv: {string}): integer
         for index = 2, #argv do
             rest[#rest + 1] = argv[index]
         end
-        local worker = require("nupp.compiler.comptime.generatorworker") as {main: function({string}): integer}
+        local worker = generatorworker as {main: function({string}): integer}
 
         return worker.main(rest)
     elseif name == "__parallel-check-service" then
-        local service = require("nupp.tools.build.parallelcheckservice") as {main: function(): integer}
+        local service = parallelcheckservice as {main: function(): integer}
 
         return service.main()
     elseif name == "__lsp-reader" then
-        local server = require("nupp.tools.lsp") as {readerMain: function(): integer}
+        local server = lsp as {readerMain: function(): integer}
 
         return server.readerMain()
     elseif name == "__mcp-reader" then
-        local server = require("nupp.tools.mcp.server") as {readerMain: function(): integer}
+        local server = mcp.server as {readerMain: function(): integer}
 
         return server.readerMain()
     elseif name == "__core-compiler" then
@@ -166,12 +174,12 @@ export function main(argv: {string}): integer
         for index = 2, #argv do
             rest[#rest + 1] = argv[index]
         end
-        local emitter = require("nupp.tools.vm.corecompiler") as {main: function({string}): integer}
+        local emitter = corecompiler as {main: function({string}): integer}
 
         return emitter.main(rest)
     elseif name == "__library-interfaces" then
         -- A packaged compiler writes the checked library beside itself, or where told.
-        local written, problem = require("nupp.tools.build.libraryinterfaces").write(".", argv[2])
+        local written, problem = libraryinterfaces.write(".", argv[2])
         if not written then
             io.stderr:write("nupp: cannot write the library's interfaces: " .. tostring(problem) .. "\n")
         end
@@ -186,7 +194,7 @@ export function main(argv: {string}): integer
         for index = 2, #argv do
             rest[#rest + 1] = argv[index]
         end
-        local emitter = require("nupp.tools.vm.corec") as {main: function({string}): integer}
+        local emitter = corec as {main: function({string}): integer}
 
         return emitter.main(rest)
     elseif name == "__core-facts" then
@@ -195,7 +203,7 @@ export function main(argv: {string}): integer
         for index = 2, #argv do
             rest[#rest + 1] = argv[index]
         end
-        local facts = require("nupp.tools.vm.corefacts") as {main: function({string}): integer}
+        local facts = corefacts as {main: function({string}): integer}
 
         return facts.main(rest)
     elseif name == "__core-owned" then
@@ -204,7 +212,7 @@ export function main(argv: {string}): integer
         for index = 2, #argv do
             rest[#rest + 1] = argv[index]
         end
-        local emitter = require("nupp.tools.vm.coreowned") as {main: function({string}): integer}
+        local emitter = coreowned as {main: function({string}): integer}
 
         return emitter.main(rest)
     elseif name == "__native-program" then
@@ -214,7 +222,7 @@ export function main(argv: {string}): integer
         for index = 2, #argv do
             rest[#rest + 1] = argv[index]
         end
-        local emitter = require("nupp.tools.vm.nativecompiler") as {main: function({string}): integer}
+        local emitter = nativecompiler as {main: function({string}): integer}
 
         return emitter.main(rest)
     end

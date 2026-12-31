@@ -2,8 +2,7 @@
 The sieve of Eratosthenes up to 5,000. Ported from Are We Fast Yet's Sieve
 (MIT, see bench/awfy/notices/).
 ]]
-
-local benchmark = require("awfy.benchmark")
+import awfy.benchmark
 
 export record Sieve is benchmark.Benchmark<integer>
     function benchmark(self): integer

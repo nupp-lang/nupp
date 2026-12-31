@@ -6,31 +6,30 @@ whether checked execution established that claim. An erased `as` can therefore
 change the static type without granting the fact consumed by assignments,
 returns, records, calls, and later AOT work.
 ]]
-
-local T = require("nupp.compiler.types")
-local relations = require("nupp.compiler.types.relations")
-local fixed = require("nupp.compiler.types.fixedwidth")
-local state = require("nupp.compiler.check.state")
-local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
-local editionlists = require("nupp.compiler.check.editionlists")
-local editionwidths = require("nupp.compiler.check.editionwidths")
-local F = require("nupp.compiler.syntax.syntaxfields")
+import nupp.compiler.types.relations
+import nupp.compiler.check.state
+import nupp.compiler.check.protocolrewrite
+import nupp.compiler.check.editionlists
+import nupp.compiler.check.editionwidths
+import nupp.compiler.types
+import nupp.compiler.types.fixedwidth
+import nupp.compiler.syntax.syntaxfields
 
 local isA = relations.isA
 
 local type Ops = {
     markLiteral: function(node: any, value: number),
-    mark: function(node: any, t: T.Type),
-    markLoaded: function(node: any, storage: T.Type),
-    trust: function(node: any, t: T.Type),
+    mark: function(node: any, t: types.Type),
+    markLoaded: function(node: any, storage: types.Type),
+    trust: function(node: any, t: types.Type),
     copy: function(target: any, source: any),
     intersect: function(target: any, left: any, right: any),
     setBinding: function(entry: state.Binding, source: any, resultIndex: integer?),
     copyBinding: function(node: any, entry: state.Binding?),
-    established: function(node: any, target: T.Type): boolean,
-    fits: function(source: T.Type, target: T.Type, node: any, physical: boolean?): (boolean, string?, boolean),
-    loaded: function(storage: T.Type): T.Type,
-    storageOnly: function(node: any, t: T.Type, context: string)
+    established: function(node: any, target: types.Type): boolean,
+    fits: function(source: types.Type, target: types.Type, node: any, physical: boolean?): (boolean, string?, boolean),
+    loaded: function(storage: types.Type): types.Type,
+    storageOnly: function(node: any, t: types.Type, context: string)
 }
 
 local function copyFacts(facts): any
@@ -50,22 +49,22 @@ export function install(c: state.Checker): Ops
 
     ops.markLiteral = function(node, value)
         local facts = {}
-        for _, target in ipairs({T.float32, T.int32, T.uint32}) do
-            if fixed.literalFits(value, target) then
+        for _, target in ipairs({types.float32, types.int32, types.uint32}) do
+            if fixedwidth.literalFits(value, target) then
                 facts[target.tag] = true
             end
         end
         if c.edition == 2 and math.type(value) == "integer" then
-            for _, target in ipairs({T.int8, T.int16, T.uint8, T.uint16}) do
-                facts[target.tag] = fixed.physicalLiteralFits(value, target) or nil
+            for _, target in ipairs({types.int8, types.int16, types.uint8, types.uint16}) do
+                facts[target.tag] = fixedwidth.physicalLiteralFits(value, target) or nil
             end
         end
         node.fixedWidthEstablished = next(facts) and facts or nil
     end
 
     ops.mark = function(node, t)
-        if node and fixed.isTracked(t) then
-            node.fixedWidthEstablished = {[T.unwrapOwnership(t).tag] = true}
+        if node and fixedwidth.isTracked(t) then
+            node.fixedWidthEstablished = {[types.unwrapOwnership(t).tag] = true}
         end
     end
 
@@ -77,7 +76,7 @@ export function install(c: state.Checker): Ops
     ops.markLoaded = function(node, storage)
         local loaded = ops.loaded(storage)
         ops.mark(node, loaded)
-        local raw = T.unwrapOwnership(storage)
+        local raw = types.unwrapOwnership(storage)
         if node and node.fixedWidthEstablished and (raw.tag == "uint8" or raw.tag == "uint16") then
             node.fixedWidthEstablished.int32 = true
         end
@@ -87,14 +86,14 @@ export function install(c: state.Checker): Ops
     --- edition 2, where every width is a value.
     ops.loaded = function(storage)
         if c.edition == 2 then
-            return T.unwrapOwnership(storage)
+            return types.unwrapOwnership(storage)
         end
 
-        return fixed.loaded(storage)
+        return fixedwidth.loaded(storage)
     end
 
     ops.trust = function(node, t)
-        if node and fixed.requiresTrust(t) then
+        if node and fixedwidth.requiresTrust(t) then
             node.fixedWidthTrusted = true
         end
     end
@@ -142,7 +141,7 @@ export function install(c: state.Checker): Ops
     ops.setBinding = function(entry, source, resultIndex)
         if entry then
             entry.fixedWidthEstablished = copyFacts(sourceFacts(source, resultIndex))
-            entry.fixedWidthTrusted = fixed.requiresTrust(entry.t) and sourceTrusted(source, resultIndex) or nil
+            entry.fixedWidthTrusted = fixedwidth.requiresTrust(entry.t) and sourceTrusted(source, resultIndex) or nil
             entry.fixedWidthCallableUntrusted = source and source.fixedWidthCallableUntrusted == true or nil
         end
     end
@@ -156,10 +155,10 @@ export function install(c: state.Checker): Ops
     end
 
     ops.established = function(node, target)
-        if not fixed.isTracked(target) then
+        if not fixedwidth.isTracked(target) then
             return true
         end
-        local tag = T.unwrapOwnership(target).tag
+        local tag = types.unwrapOwnership(target).tag
 
         local facts = sourceFacts(node)
 
@@ -167,15 +166,15 @@ export function install(c: state.Checker): Ops
     end
 
     local function conversionFor(source, target): string?
-        local tag = T.unwrapOwnership(target).tag
+        local tag = types.unwrapOwnership(target).tag
         if c.edition == 2 then
             return editionwidths.conversionName(target)
         elseif tag == "float32" then
-            return fixed.conversionPath(target)
+            return fixedwidth.conversionPath(target)
         elseif tag == "int32" or tag == "uint32" then
-            local raw = T.unwrapOwnership(source)
-            if raw == T.any or isA(raw, T.integer) then
-                return fixed.conversionPath(target)
+            local raw = types.unwrapOwnership(source)
+            if raw == types.any or isA(raw, types.integer) then
+                return fixedwidth.conversionPath(target)
             end
 
             return nil
@@ -187,8 +186,8 @@ export function install(c: state.Checker): Ops
     local function fixes(node, source, target, conversion)
         local out = conversion and c.edits.refinementFix(node, conversion as string) or {}
         local typeNode = node and node.fixedWidthTargetTypeNode or nil
-        local widened = fixed.widenedName(target)
-        if widened == "integer" and not isA(source, T.integer) then
+        local widened = fixedwidth.widenedName(target)
+        if widened == "integer" and not isA(source, types.integer) then
             widened = "number"
         end
         local typeFix = typeNode and widened and c.edits.typeFix(typeNode, widened) or nil
@@ -222,8 +221,8 @@ export function install(c: state.Checker): Ops
             -- anchors nothing: the collector may free the string while the slot
             -- still points at it.
             if physical == "store"
-                and T.unwrapOwnership(target) == T.cstring
-                and isA(T.unwrapOwnership(source), T.string)
+                and types.unwrapOwnership(target) == types.cstring
+                and isA(types.unwrapOwnership(source), types.string)
             then
                 if c.unsafeDepth == 0 then
                     c.diag(
@@ -243,51 +242,56 @@ export function install(c: state.Checker): Ops
             end
             -- The store converts a Lua number to the slot's width, and a literal the
             -- slot cannot hold is a different value once stored: 300 in a byte is 44.
-            local rawSource = T.unwrapOwnership(source)
+            local rawSource = types.unwrapOwnership(source)
             if rawSource.tag == "literal"
                 and type(rawSource.constant) == "number"
-                and fixed.isPhysical(target)
-                and not fixed.physicalLiteralFits(rawSource.constant as number, target)
+                and fixedwidth.isPhysical(target)
+                and not fixedwidth.physicalLiteralFits(rawSource.constant as number, target)
             then
-                return false, ("%s does not fit %s storage"):format(T.tostring(rawSource), T.tostring(target)), false
+                return false, (
+                    "%s does not fit %s storage"
+                ):format(types.tostring(rawSource), types.tostring(target)), false
             end
-            local accepted = fixed.physicalStoreAccepts(source, target)
+            local accepted = fixedwidth.physicalStoreAccepts(source, target)
             if accepted ~= nil then
                 return accepted, accepted and nil
-                    or ("%s is not numeric storage for %s"):format(T.tostring(source), T.tostring(target)), false
+                    or (
+                        "%s is not numeric storage for %s"
+                    ):format(types.tostring(source), types.tostring(target)), false
             end
         end
 
-        local rawTarget = T.unwrapOwnership(target)
+        local rawTarget = types.unwrapOwnership(target)
         local view = c.view
-        if rawTarget == T.float and node and F.NumberLit.is(view, node) then
-            local value = tonumber((F.NumberLit.token(view, node).text:gsub("_", ""):gsub("[Ll]+$", "")))
+        if rawTarget == types.float and node and syntaxfields.NumberLit.is(view, node) then
+            local value = tonumber((syntaxfields.NumberLit.token(view, node).text:gsub("_", ""):gsub("[Ll]+$", "")))
             if value ~= nil then
                 node.wideIntegerLiteralText = nil
-                node.inferredType = T.literal(value + 0.0, T.float)
+                node.inferredType = types.literal(value + 0.0, types.float)
                 return true, nil, false
             end
         end
         local ok, why = isA(source, target)
         if ok and node and (rawTarget.tag == "int64" or rawTarget.tag == "uint64") then
-            local literal = T.unwrapOwnership(source)
+            local literal = types.unwrapOwnership(source)
             local inner = node
 
             local function minus(unop: any): boolean
-                local op = F.Unop.op(view, unop)
+                local op = syntaxfields.Unop.op(view, unop)
 
                 return op ~= nil and op.kind == "-"
             end
 
-            while inner and (F.Paren.is(view, inner) or F.Unop.is(view, inner) and minus(inner)) do
-                if F.Paren.is(view, inner) then
-                    inner = F.Paren.expr(view, inner)
+            while inner
+                and (syntaxfields.Paren.is(view, inner) or syntaxfields.Unop.is(view, inner) and minus(inner)) do
+                if syntaxfields.Paren.is(view, inner) then
+                    inner = syntaxfields.Paren.expr(view, inner)
                 else
-                    inner = F.Unop.operand(view, inner)
+                    inner = syntaxfields.Unop.operand(view, inner)
                 end
             end
             if inner
-                and F.NumberLit.is(view, inner)
+                and syntaxfields.NumberLit.is(view, inner)
                 and literal.tag == "literal"
                 and type(literal.constant) == "number"
             then
@@ -295,11 +299,11 @@ export function install(c: state.Checker): Ops
                     or ("%.0f"):format(literal.constant)
             end
         end
-        if ok and fixed.requiresTrust(target) and not sourceTrusted(node) then
+        if ok and fixedwidth.requiresTrust(target) and not sourceTrusted(node) then
             c.diag(
                 "NUPP2011",
                 node,
-                ("%s has unestablished fixed-width record fields"):format(T.tostring(source)),
+                ("%s has unestablished fixed-width record fields"):format(types.tostring(source)),
                 nil,
                 {
                     help = "use a checked construction, parameter, or function result without erasing it through any or as"
@@ -307,21 +311,21 @@ export function install(c: state.Checker): Ops
             )
             return false, nil, true
         end
-        if not fixed.isValue(target) and not (c.edition == 2 and fixed.isTracked(target)) then
+        if not fixedwidth.isValue(target) and not (c.edition == 2 and fixedwidth.isTracked(target)) then
             return ok, why, false
         end
         if ok and ops.established(node, target) and not (node and node.fixedWidthUntrusted == true) then
             return true, nil, false
         end
 
-        local raw = T.unwrapOwnership(source)
-        local numeric = raw == T.any or isA(raw, T.number)
+        local raw = types.unwrapOwnership(source)
+        local numeric = raw == types.any or isA(raw, types.number)
         if ok or numeric then
             local conversion = conversionFor(source, target)
             c.diag(
                 "NUPP2011",
                 node,
-                ("%s is not established as %s"):format(T.tostring(source), T.tostring(target)),
+                ("%s is not established as %s"):format(types.tostring(source), types.tostring(target)),
                 fixes(node, source, target, conversion),
                 {
                     help = conversion
@@ -336,17 +340,17 @@ export function install(c: state.Checker): Ops
     end
 
     ops.storageOnly = function(node, t, context)
-        local found = c.edition ~= 2 and fixed.storageOnlyValue(t) or nil
+        local found = c.edition ~= 2 and fixedwidth.storageOnlyValue(t) or nil
         if not found then
             return
         end
-        local raw = T.unwrapOwnership(found)
+        local raw = types.unwrapOwnership(found)
         local replacement = raw.tag:sub(1, 1) == "u" and "uint32" or "int32"
-        local edit = fixed.isStorageOnly(t) and c.edits.typeFix(node, replacement) or nil
+        local edit = fixedwidth.isStorageOnly(t) and c.edits.typeFix(node, replacement) or nil
         c.diag(
             "NUPP2012",
             node,
-            ("%s describes physical storage and cannot be used as %s"):format(T.tostring(raw), context),
+            ("%s describes physical storage and cannot be used as %s"):format(types.tostring(raw), context),
             edit and {edit} or nil,
             {
                 help = (

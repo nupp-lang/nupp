@@ -14,6 +14,8 @@ written under. A module is taken from it only while the source of that module, a
 every module it needs, is what was checked, and while the project provides none of
 them itself. Anything else is checked from source, as it always was.
 ]]
+import nupp.compiler.project.interfaceimage
+import nupp.compiler.project.plaincodec
 
 const FORMAT = "nupp library interfaces 1"
 
@@ -53,7 +55,7 @@ export record Library
 end
 
 local function codec(): any
-    return require("nupp.compiler.project.plaincodec")
+    return plaincodec
 end
 
 --- Writes `semantics` as a library file's bytes, or nil and why one cannot be kept.
@@ -69,7 +71,6 @@ export function encode(
     semantics: {[string]: any},
     needs: {[string]: {string}}
 ): (string?, string?)
-    local interfaceimage = require("nupp.compiler.project.interfaceimage")
     local plain = codec()
     local groupOf: {[string]: integer} = {}
     for position, names in ipairs(groups) do
@@ -289,11 +290,7 @@ local function openGroup(library: Library, position: integer): {[string]: any}?
     if not decoded then
         return nil
     end
-    local semantics = require("nupp.compiler.project.interfaceimage").decode(image, {
-        nominals = library.nominals,
-        arenas = library.arenas,
-        origins = {}
-    })
+    local semantics = interfaceimage.decode(image, {nominals = library.nominals, arenas = library.arenas, origins = {}})
     if semantics == nil then
         return nil
     end

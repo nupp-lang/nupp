@@ -1,8 +1,7 @@
 -- Materializes keyed record-field projection from `types.reflect.Info`.
-
-local apiidentity = require("nupp.compiler.apiidentity")
-local hash = require("nupp.compiler.hash")
-local reflection = require("nupp.compiler.reflection")
+import nupp.compiler.apiidentity
+import nupp.compiler.hash
+import nupp.compiler.reflection
 
 export type Failure = {
     @readonly code: string,

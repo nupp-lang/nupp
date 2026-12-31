@@ -1,2 +1,3 @@
-local reader = require("reader")
+import reader
+
 print(reader.value())

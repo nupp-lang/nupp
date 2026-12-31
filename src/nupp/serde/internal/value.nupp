@@ -1,4 +1,4 @@
-local store = require("nupp.util.internal.store")
+import nupp.util.internal.store
 
 --- Whether a member was absent, explicitly null, or present with a value.
 export type Presence = "absent" | "null" | "value"

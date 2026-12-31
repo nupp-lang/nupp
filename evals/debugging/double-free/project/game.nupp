@@ -1,12 +1,11 @@
 -- One lane: rocks fall toward the ship, and the ship's shots climb to meet them.
-
-const pools = require("pool")
+import pool
 
 const LANE = 100.0
 const REACH = 1.5
 
 export record Game
-    pool: pools.Pool
+    pool: pool.Pool
     frame: integer
     score: integer
     wave: integer
@@ -72,5 +71,5 @@ export record Game
 end
 
 export function start(): Game
-    return Game(pool = pools.create(24), frame = 0, score = 0, wave = 0, banner = nil)
+    return Game(pool = pool.create(24), frame = 0, score = 0, wave = 0, banner = nil)
 end

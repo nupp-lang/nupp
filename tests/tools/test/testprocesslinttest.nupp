@@ -10,8 +10,9 @@
 -- under tests/ that makes one, found from those modules themselves: the helpers
 -- under tests/helpers and any other module a suite loads, such as a harness
 -- beside its suites.
+import tests.triage
+
 local test = require("assert")
-local triage = require("tests.triage")
 local suite = {}
 
 -- Spelled in pieces so this suite's own source names no process start, which

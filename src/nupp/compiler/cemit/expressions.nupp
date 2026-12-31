@@ -4,11 +4,11 @@
 -- call that may fail cannot stay inside an expression: it becomes a
 -- statement of its own, followed by the test of the scope's error, and the
 -- expression reads what it answered.
-local unit = require("nupp.compiler.vm.nativeunit")
-local names = require("nupp.compiler.cemit.names")
-local types = require("nupp.compiler.cemit.types")
-local closure = require("nupp.compiler.cemit.closure")
-local writer = require("nupp.compiler.cemit.writer")
+import nupp.compiler.cemit.names
+import nupp.compiler.cemit.types
+import nupp.compiler.cemit.closure
+import nupp.compiler.cemit.writer
+import nupp.compiler.vm.nativeunit
 
 const INTRINSICS = "nupp.runtime.vm.intrinsics"
 const PROGRAM = "nupp.runtime.vm.program"
@@ -469,7 +469,7 @@ export function call(w: any, n: any): (any, boolean)
     end
     local raising = state.closure.raises[n]
     if raising ~= nil then
-        local message = unit.literalRaise(w.fn, n).literal as string
+        local message = nativeunit.literalRaise(w.fn, n).literal as string
         writer.line(
             w,
             "NUPP_RAISE(serviceScope, " .. tostring(
@@ -507,7 +507,7 @@ export function call(w: any, n: any): (any, boolean)
     if next(w.owners) ~= nil then
         takeArguments(w, n)
     end
-    local target = service and service.target or assert(unit.callee(w.fn, n), "cemit: unresolved call")
+    local target = service and service.target or assert(nativeunit.callee(w.fn, n), "cemit: unresolved call")
     local cname = assert(state.functionC[target], "cemit: callee outside the runtime: " .. tostring(target.name))
     local list = operandTexts(w, a)
     if closure.takesScope(state, target) then

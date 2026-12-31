@@ -1,4 +1,5 @@
-local places = require("tests.helpers.places")
+import tests.helpers.places
+
 local test = require("assert")
 -- One scope declares a name once: a second `local` of it in the same block, or one
 -- in a function's body that repeats a parameter, is refused.

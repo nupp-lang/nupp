@@ -3,10 +3,9 @@ Writes nupp.runtime.core.claimopcodes: what each opcode does with claims
 (nupp.core.bytecode.ownershiprules), as a word the runtime's check of a loaded chunk
 reads. The two lists below give each kind and each way of deciding its code.
 ]]
-
-const bytecode = require("nupp.compiler.vm.corebytecode")
-const rules = require("nupp.core.bytecode.ownershiprules")
-const objectrules = require("nupp.core.bytecode.objectrules")
+import nupp.core.bytecode.objectrules
+import nupp.compiler.vm.corebytecode
+import nupp.core.bytecode.ownershiprules
 
 const HOWS: {
     string
@@ -67,7 +66,7 @@ local function place(list: {string}, name: string): integer
 end
 
 -- The word of up to `most` effects.
-local function packed(effects: {rules.Effect}, most: integer): integer
+local function packed(effects: {ownershiprules.Effect}, most: integer): integer
     assert(#effects <= most, "too many ownership effects")
     local word: integer = 0
     for at, effect in ipairs(effects) do
@@ -82,8 +81,8 @@ end
 -- The word of opcode `description`, or 0 for one that touches no value slot.
 local function wordOf(description: any): integer
     local name = description.name as string
-    local rule = rules.of(name, description.fields, description.flow)
-    local word: integer = rules.sure(name) and SURE or 0
+    local rule = ownershiprules.of(name, description.fields, description.flow)
+    local word: integer = ownershiprules.sure(name) and SURE or 0
     if rule == nil then
         return word
     end
@@ -94,7 +93,7 @@ local function wordOf(description: any): integer
     end
     word = word | packed(rule.effects, 3) << EFFECTS_SHIFT
     if rule.away ~= nil then
-        word = word | AWAY | packed(rule.away as {rules.Effect}, 2) << AWAY_SHIFT
+        word = word | AWAY | packed(rule.away as {ownershiprules.Effect}, 2) << AWAY_SHIFT
     end
 
     return word
@@ -103,9 +102,9 @@ end
 --- The module's source.
 export function source(): string
     local rows: {any} = {}
-    for _, ids in ipairs({bytecode.opcodeIds(), bytecode.typedIds()}) do
+    for _, ids in ipairs({corebytecode.opcodeIds(), corebytecode.typedIds()}) do
         for name in pairs(ids as {[string]: integer}) do
-            rows[#rows + 1] = bytecode.describe(name)
+            rows[#rows + 1] = corebytecode.describe(name)
         end
     end
     table.sort(rows, function(a: any, b: any): boolean

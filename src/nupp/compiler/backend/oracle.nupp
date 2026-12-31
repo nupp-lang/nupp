@@ -1,5 +1,6 @@
-local ir = require("nupp.compiler.backend.ir")
-local floatparts = require("nupp.compiler.floatparts")
+import nupp.compiler.backend.ir
+import nupp.compiler.floatparts
+
 export const OK = 0
 export const TRAP = 1
 export const DIVZERO = 2

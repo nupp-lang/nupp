@@ -1,7 +1,7 @@
 -- The frozen region of an image (nupp.core.bytecode.frozen): a graph read
 -- back with its identity and values, equal graphs written as equal bytes, what
 -- no region can hold, and a region that is not one refused.
-local test = require("assert")
+import assert
 
 -- The format is internal to the `nupp` namespace, so the suite reaches it by
 -- name when it runs.
@@ -21,7 +21,7 @@ end
 
 local function refusal(work: function(): any): string
     local ok, message = pcall(work)
-    test.eq(ok, false, "refused")
+    assert.eq(ok, false, "refused")
 
     return tostring(message)
 end
@@ -32,44 +32,44 @@ local function region(...: integer): string
 end
 
 function M.scalarsKeepTheirValueAndSubtype(): nil
-    test.eq(again(nil), nil)
+    assert.eq(again(nil), nil)
     for _, value in ipairs({true, false, "", "a\0b\255", 0, 1, -1, 63, 64, -64, -65} as {any}) do
-        test.eq(again(value), value)
-        test.eq(math.type(again(value)), math.type(value))
+        assert.eq(again(value), value)
+        assert.eq(math.type(again(value)), math.type(value))
     end
     for _, value in ipairs({math.mininteger, math.maxinteger, math.mininteger + 1, 1 << 62}) do
-        test.eq(math.type(again(value)), "integer")
-        test(again(value) == value, "an integer at the end of its range")
+        assert.eq(math.type(again(value)), "integer")
+        assert(again(value) == value, "an integer at the end of its range")
     end
     for _, value in ipairs({1.0, 0.1, -2.5, 5e-324, 2.2250738585072014e-308, 1.7976931348623157e308}) do
-        test.eq(math.type(again(value)), "float")
-        test(again(value) == value, "a float's every bit")
+        assert.eq(math.type(again(value)), "float")
+        assert(again(value) == value, "a float's every bit")
     end
 end
 
 function M.aNanInfinitiesAndANegativeZeroSurvive(): nil
     local read = again({nan = 0.0 / 0.0, column = {math.huge, -math.huge, -0.0, 0.0 / 0.0}})
-    test(read.nan ~= read.nan, "a NaN")
-    test(read.column[1] == math.huge and read.column[2] == -math.huge, "both infinities")
-    test(1 / read.column[3] == -math.huge, "the sign of a zero")
-    test(read.column[4] ~= read.column[4], "a NaN in a column")
+    assert(read.nan ~= read.nan, "a NaN")
+    assert(read.column[1] == math.huge and read.column[2] == -math.huge, "both infinities")
+    assert(1 / read.column[3] == -math.huge, "the sign of a zero")
+    assert(read.column[4] ~= read.column[4], "a NaN in a column")
 end
 
 function M.aTableReachedTwiceIsOneTable(): nil
     local shared = {name = "shared"}
     local read = again({first = shared, second = {inner = shared}, list = {shared, shared}, other = {name = "shared"}})
-    test(read.first == read.second.inner, "one table by two paths")
-    test(read.list[1] == read.list[2] and read.first == read.list[1], "one table in a sequence")
-    test(read.first ~= read.other, "an equal table stays another one")
-    test.eq(read.first.name, "shared")
+    assert(read.first == read.second.inner, "one table by two paths")
+    assert(read.list[1] == read.list[2] and read.first == read.list[1], "one table in a sequence")
+    assert(read.first ~= read.other, "an equal table stays another one")
+    assert.eq(read.first.name, "shared")
 end
 
 function M.aCycleIsWrittenOnce(): nil
     local left: any, right: any = {name = "left"}, {name = "right"}
     left.next, right.next, left.itself = right, left, left
     local read = again(left)
-    test(read.next.next == read and read.itself == read, "the cycle closes on itself")
-    test.eq(read.next.name, "right")
+    assert(read.next.next == read and read.itself == read, "the cycle closes on itself")
+    assert.eq(read.next.name, "right")
 end
 
 function M.keysOfEveryKindAreKept(): nil
@@ -79,12 +79,12 @@ function M.keysOfEveryKindAreKept(): nil
     local count = 0
     for key, value in pairs(source) do
         count += 1
-        test.eq(read[key], value)
+        assert.eq(read[key], value)
     end
     for _ in pairs(read) do
         count -= 1
     end
-    test.eq(count, 0, "no entry more or less")
+    assert.eq(count, 0, "no entry more or less")
 end
 
 function M.sequencesOfOneNumberKindAreColumns(): nil
@@ -92,34 +92,34 @@ function M.sequencesOfOneNumberKindAreColumns(): nil
     for index = 1, 1000 do
         ramp[index] = 1000000 + index
     end
-    test(#frozen.encode(ramp) < 1100, "a rising integer takes a byte")
+    assert(#frozen.encode(ramp) < 1100, "a rising integer takes a byte")
     local read = again({ramp = ramp, wide = {math.mininteger, math.maxinteger, -1, 0}, mixed = {1, 1.0, "1"}})
-    test.eq(read.ramp[1000], 1001000)
-    test(read.wide[1] == math.mininteger and read.wide[2] == math.maxinteger, "a difference past 64 bits wraps back")
-    test.eq(read.wide[3], -1)
-    test.eq(math.type(read.mixed[1]), "integer")
-    test.eq(math.type(read.mixed[2]), "float")
-    test.eq(read.mixed[3], "1")
+    assert.eq(read.ramp[1000], 1001000)
+    assert(read.wide[1] == math.mininteger and read.wide[2] == math.maxinteger, "a difference past 64 bits wraps back")
+    assert.eq(read.wide[3], -1)
+    assert.eq(math.type(read.mixed[1]), "integer")
+    assert.eq(math.type(read.mixed[2]), "float")
+    assert.eq(read.mixed[3], "1")
 end
 
 function M.aSetIsStillASet(): nil
     local members = table.createset("red", "blue", 3 as any)
     local read = again({members = members, again = members})
-    test(read.members == read.again, "one set by two paths")
-    test.eq(#read.members, 3)
-    test(table.contains(read.members, "red") and table.contains(read.members, 3), "its members")
-    test(not table.contains(read.members, "green"), "and no other")
+    assert(read.members == read.again, "one set by two paths")
+    assert.eq(#read.members, 3)
+    assert(table.contains(read.members, "red") and table.contains(read.members, 3), "its members")
+    assert(not table.contains(read.members, "green"), "and no other")
 end
 
 function M.everyTableReadIsFrozen(): nil
     local read = again({inner = {1, 2}, set = table.createset("a")})
-    test(table.isfrozen(read) and table.isfrozen(read.inner) and table.isfrozen(read.set), "deeply")
+    assert(table.isfrozen(read) and table.isfrozen(read.inner) and table.isfrozen(read.set), "deeply")
     refusal(function(): any
         read.inner[1] = 5
 
         return nil
     end)
-    test.eq(read.inner[1], 1)
+    assert.eq(read.inner[1], 1)
 end
 
 function M.equalGraphsAreEqualBytes(): nil
@@ -128,8 +128,8 @@ function M.equalGraphsAreEqualBytes(): nil
         forward["k" .. tostring(index)] = {index = index, name = "n"}
         backward["k" .. tostring(51 - index)] = {name = "n", index = 51 - index}
     end
-    test(frozen.encode(forward) == frozen.encode(backward), "the order entries were made in is not written")
-    test(frozen.encode(again(forward)) == frozen.encode(forward), "nor does reading change what is written")
+    assert(frozen.encode(forward) == frozen.encode(backward), "the order entries were made in is not written")
+    assert(frozen.encode(again(forward)) == frozen.encode(forward), "nor does reading change what is written")
 end
 
 function M.aLongChainNeedsNoDeepStack(): nil
@@ -141,11 +141,11 @@ function M.aLongChainNeedsNoDeepStack(): nil
     local at = again(head)
     local count = 0
     while at ~= nil do
-        test.eq(at.index, LENGTH - count)
+        assert.eq(at.index, LENGTH - count)
         count += 1
         at = at.next
     end
-    test.eq(count, LENGTH)
+    assert.eq(count, LENGTH)
 end
 
 function M.whatNoRegionCanHoldIsNamedByItsPath(): nil
@@ -162,7 +162,7 @@ function M.whatNoRegionCanHoldIsNamedByItsPath(): nil
         local message = refusal(function(): any
             return frozen.encode(case[1])
         end)
-        test(message:find(case[2], 1, true) ~= nil, message)
+        assert(message:find(case[2], 1, true) ~= nil, message)
     end
 end
 
@@ -177,12 +177,12 @@ function M.aDamagedRegionIsRefused(): nil
         local message = refusal(function(): any
             return frozen.decode(whole:sub(1, length))
         end)
-        test(message:find("frozen region: ", 1, true) == 1, message)
+        assert(message:find("frozen region: ", 1, true) == 1, message)
     end
     for at = 1, #whole do
         for _, byte in ipairs({0, 1, 6, 127, 128, 255}) do
             local ok, message = pcall(frozen.decode, whole:sub(1, at - 1) .. string.char(byte) .. whole:sub(at + 1))
-            test(ok or tostring(message):find("frozen region: ", 1, true) == 1, tostring(message))
+            assert(ok or tostring(message):find("frozen region: ", 1, true) == 1, tostring(message))
         end
     end
 end
@@ -210,7 +210,7 @@ function M.aRegionThatBreaksARuleIsRefused(): nil
         local message = refusal(function(): any
             return frozen.decode(case[1])
         end)
-        test(message:find(case[2], 1, true) ~= nil, case[2] .. ", not " .. message)
+        assert(message:find(case[2], 1, true) ~= nil, case[2] .. ", not " .. message)
     end
 end
 

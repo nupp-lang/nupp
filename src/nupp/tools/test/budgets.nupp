@@ -1,11 +1,10 @@
 --[[
 Holds a run's suites to the time budgets in tests/budgets.nupp.
 ]]
-
-const fs = require("nupp.compiler.fs")
-const lanes = require("nupp.tools.test.lanes")
-const suites = require("nupp.tools.test.suites")
-const {type Suite} = require("nupp.tools.test.suites")
+import nupp.compiler.fs
+import nupp.tools.test.lanes
+import nupp.tools.test.suites
+import nupp.tools.test.suites.{Suite}
 
 --- A suite that took longer than its budget.
 export type Over = {

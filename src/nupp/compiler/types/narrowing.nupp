@@ -7,18 +7,17 @@ types. This is the second. Removing a possibility from a type, and enumerating
 the values a type still admits, are questions about the types alone, so they are
 answerable, and testable, without a checker.
 ]]
-
-local T = require("nupp.compiler.types")
-local relations = require("nupp.compiler.types.relations")
+import nupp.compiler.types.relations
+import nupp.compiler.types
 
 -- `relations` reaches `generics`, which reaches this file, so the require graph loops
 -- and a whole-project check hands this edge back untyped. The cast restates the one
 -- signature taken from it, which `nupp.compiler.types.relations` declares in those
 -- words.
-local isA = (relations as {isA: function(a: T.Type, b: T.Type): (boolean, string?)}).isA
+local isA = (relations as {isA: function(a: types.Type, b: types.Type): (boolean, string?)}).isA
 
 --- A type, as nupp.compiler.types builds them.
-local type Type = T.Type
+local type Type = types.Type
 
 --- `t` with every value that fits `rem` removed. An ownership qualifier wraps a value
 --- rather than being one, so the residue is rewrapped rather than dropped: narrowing an
@@ -42,31 +41,31 @@ local type Type = T.Type
 export function subtract(t: Type, rem: Type): Type
     if t.tag == "affine" then
         local inner = subtract(t.inner, rem)
-        return inner == t.inner and t or T.affine(inner, t.cleanups, t.transferOnly, t.obligation)
+        return inner == t.inner and t or types.affine(inner, t.cleanups, t.transferOnly, t.obligation)
     elseif t.tag == "borrowed" then
         local inner = subtract(t.inner, rem)
-        return inner == t.inner and t or T.borrowed(inner)
+        return inner == t.inner and t or types.borrowed(inner)
     elseif t.tag == "pinned" then
         local inner = subtract(t.inner, rem)
-        return inner == t.inner and t or T.pinned(inner)
+        return inner == t.inner and t or types.pinned(inner)
     elseif t.tag == "selfcontained" then
-        local inner = subtract(t.inner, T.withoutSelfContained(rem))
-        return inner == t.inner and t or T.selfContained(inner)
+        local inner = subtract(t.inner, types.withoutSelfContained(rem))
+        return inner == t.inner and t or types.selfContained(inner)
     end
 
     local function without(m: Type): Type?
-        if m == T.any or m == T.unknown or m.tag == "typevar" then
+        if m == types.any or m == types.unknown or m.tag == "typevar" then
             return m
         end
         if isA(m, rem) then
             return nil
         end
-        if m == T.boolean then
-            if isA(T.literal(false, T.boolean), rem) then
-                return T.literal(true, T.boolean)
+        if m == types.boolean then
+            if isA(types.literal(false, types.boolean), rem) then
+                return types.literal(true, types.boolean)
             end
-            if isA(T.literal(true, T.boolean), rem) then
-                return T.literal(false, T.boolean)
+            if isA(types.literal(true, types.boolean), rem) then
+                return types.literal(false, types.boolean)
             end
         end
 
@@ -89,13 +88,13 @@ export function subtract(t: Type, rem: Type): Type
     end
     -- Subtracting every member proves this path has no value.
     if #out == 0 then
-        return T.never
+        return types.never
     end
     if not changed then
         return t
     end
 
-    return T.union(out)
+    return types.union(out)
 end
 
 --- What `type()` returns for every value a type admits, when one answer covers
@@ -137,7 +136,7 @@ local RUNTIME_KIND: {
 }
 
 local function runtimeKind(t: Type): string?
-    local bare = T.unwrapOwnership(t)
+    local bare = types.unwrapOwnership(t)
     if bare.tag == "const" then
         bare = (bare as any).inner
     end
@@ -172,15 +171,15 @@ end
 --- @return whether some value could be both
 export function overlaps(a: Type, b: Type): boolean
     local function alternatives(t: Type): {Type}
-        local bare = T.unwrapOwnership(t)
+        local bare = types.unwrapOwnership(t)
         return bare.tag == "union" and (bare as any).members or {bare}
     end
 
     local function opaque(t: Type): boolean
-        local bare = T.unwrapOwnership(t)
-        return bare == T.any
-            or bare == T.unknown
-            or bare == T.never
+        local bare = types.unwrapOwnership(t)
+        return bare == types.any
+            or bare == types.unknown
+            or bare == types.never
             or bare.tag == "typevar"
             or bare.tag == "neutral"
             or bare.tag == "projection"
@@ -191,7 +190,7 @@ export function overlaps(a: Type, b: Type): boolean
     end
 
     local function stamped(t: Type): boolean
-        local bare = T.unwrapOwnership(t)
+        local bare = types.unwrapOwnership(t)
         return bare.tag == "nominal"
             and ((bare as any).declKind == "record" or (bare as any).declKind == "struct")
             and (bare as any).predicate == nil
@@ -258,8 +257,8 @@ end
 --- @return whether it was the counting that emptied it
 export function withoutMember(t: Type?, litT: Type): Type?, boolean?
     if t and t.tag == "selfcontained" then
-        local rest, empty = withoutMember(t.inner, T.withoutSelfContained(litT))
-        return rest and T.selfContained(rest) or nil, empty
+        local rest, empty = withoutMember(t.inner, types.withoutSelfContained(litT))
+        return rest and types.selfContained(rest) or nil, empty
     end
     local members = memberSet(t)
     if not members then
@@ -275,7 +274,7 @@ export function withoutMember(t: Type?, litT: Type): Type?, boolean?
         return nil, true
     end -- nothing left to hold
 
-    return T.union(rest), false
+    return types.union(rest), false
 end
 
 --- What testing a value for truth proves about it, on each side of the test. Falsy in
@@ -289,25 +288,25 @@ end
 export function truthiness(vt: Type): Type?, Type?
     if vt.tag == "selfcontained" then
         local truthy, falsy = truthiness(vt.inner)
-        return truthy and T.selfContained(truthy) or nil, falsy and T.selfContained(falsy) or nil
+        return truthy and types.selfContained(truthy) or nil, falsy and types.selfContained(falsy) or nil
     end
-    if vt == T.any then
+    if vt == types.any then
         return nil, nil
     end
-    if vt == T.nil_ or (vt.tag == "literal" and vt.constant == false) then
+    if vt == types.nil_ or (vt.tag == "literal" and vt.constant == false) then
         return nil, vt
     end
     if vt.tag == "literal" and vt.constant == true then
         return vt, nil
     end
-    local FALSE_T = T.literal(false, T.boolean)
+    local FALSE_T = types.literal(false, types.boolean)
     -- Subtraction leaves a non-union alone, so `false | nil` less nil, which is the
     -- literal `false` on its own, has to be recognized as having no truthy side.
-    local rest = subtract(vt, T.nil_)
-    local truthy = isA(rest, FALSE_T) and T.never or subtract(rest, FALSE_T)
+    local rest = subtract(vt, types.nil_)
+    local truthy = isA(rest, FALSE_T) and types.never or subtract(rest, FALSE_T)
     local falsy: {Type} = {}
     if vt.tag == "union" and vt.hasNil then
-        falsy[#falsy + 1] = T.nil_
+        falsy[#falsy + 1] = types.nil_
     end
     if isA(FALSE_T, vt) then
         falsy[#falsy + 1] = FALSE_T
@@ -316,5 +315,5 @@ export function truthiness(vt: Type): Type?, Type?
         return truthy, nil
     end
 
-    return truthy, T.union(falsy)
+    return truthy, types.union(falsy)
 end

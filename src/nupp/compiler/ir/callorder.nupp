@@ -3,8 +3,7 @@ The order to lower a program's functions in, so that what those a function calls
 is known before it: each group of functions that call each other comes after every group
 it calls.
 ]]
-
-const {type Source} = require("nupp.compiler.ir.facts")
+import nupp.compiler.ir.facts.{Source}
 
 -- The functions `source` calls, by id, in the order of its calls.
 local function calledBy(source: Source, contracts: {any}, known: {[integer]: Source}): {integer}

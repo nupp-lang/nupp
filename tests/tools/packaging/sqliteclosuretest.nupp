@@ -5,7 +5,8 @@
 -- the chain.
 --
 -- Set NUPP_BUILTIN_CLOSURE_RECORD to a path to keep the run's package sizes.
-local test = require("assert")
+import assert
+
 local loader: any = require
 local closure: any = loader("tests.tools.packaging.builtinclosure")
 local scratchdir: any = loader("tests.helpers.scratchdir")
@@ -16,7 +17,7 @@ local M = {}
 local function available(): boolean
     local why = closure.unavailable()
     if why then
-        test.suite.skip(tostring(why))
+        assert.suite.skip(tostring(why))
 
         return false
     end
@@ -42,8 +43,8 @@ function M.sqliteIsCarriedOnlyWhereItIsReached(): nil
         chain = {"src/main.nupp", "src/app/store.nupp"},
         record = os.getenv("NUPP_BUILTIN_CLOSURE_RECORD"),
     })
-    test.eq(#result.problems, 0, "the closure harness found:\n  " .. table.concat(result.problems, "\n  "))
-    test(result.sizes.uses > result.sizes.hello, "uses carries more than hello")
+    assert.eq(#result.problems, 0, "the closure harness found:\n  " .. table.concat(result.problems, "\n  "))
+    assert(result.sizes.uses > result.sizes.hello, "uses carries more than hello")
     io.stderr:write(
         (
             "sqlite closure: hello %d bytes, uses %d bytes, sqlite %d bytes\n"
@@ -60,11 +61,11 @@ function M.aBrowserTargetThatReachesItFailsNamingTheHost(): nil
     scratchdir.copyTree(FIXTURES .. "/uses", directory)
     local report, built = closure.build(directory, "--host browser", nil)
     scratchdir.remove(directory)
-    test(not built, "a browser build reached sqlite")
+    assert(not built, "a browser build reached sqlite")
     local diagnostic = (report.diagnostics or {})[1]
-    test(diagnostic ~= nil, "the browser build reported nothing")
-    test.eq(diagnostic.code, "NUPP0006", "the browser build's diagnostic")
-    test(
+    assert(diagnostic ~= nil, "the browser build reported nothing")
+    assert.eq(diagnostic.code, "NUPP0006", "the browser build's diagnostic")
+    assert(
         tostring(diagnostic.message):find("reaches sqlite, which host browser cannot provide", 1, true) ~= nil,
         tostring(diagnostic.message)
     )

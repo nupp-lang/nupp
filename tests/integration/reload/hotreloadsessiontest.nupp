@@ -1,11 +1,12 @@
 -- The compiler matches a changed module's functions to their running
 -- definitions. These exercise the session directly: what it treats as no
 -- change, what it rechecks, and what it refuses or restarts for.
+import tests.helpers.hotreload
+
 local loader: any = require
 
 local testAssert = require("assert")
 local compiler: any = loader("nupp.compiler.vm.corechunk")
-local {temporaryProject, write, newSession, loadedCompilerSession, guard} = require("tests.helpers.hotreload")
 
 local M = {}
 
@@ -100,9 +101,9 @@ return call
         ):format(store, callBody or "return read(value)")
     end
 
-    local dir = temporaryProject({["main.nupp"] = source("")})
+    local dir = hotreload.temporaryProject({["main.nupp"] = source("")})
     local path = dir .. "/main.nupp"
-    local session = newSession(dir)
+    local session = hotreload.newSession(dir)
     local initial = session:initial({path})
     testAssert.eq(initial.kind, "initial", initial.diagnostics and initial.diagnostics[1].message)
     local manifest = initial.entryManifest
@@ -110,7 +111,7 @@ return call
     local previous = assert(manifest.escapeAssumptions.read, "the caller must have a direct escape proof")
     testAssert.eq(previous.summary.escape.retains, 0)
 
-    write(path, source("", "return read ~= nil and (value.value or 1) or 0"))
+    hotreload.write(path, source("", "return read ~= nil and (value.value or 1) or 0"))
     session:diskChanged(path, 2)
     local edited = session:prepare({path})
     testAssert.eq(edited.kind, "prepared", edited.diagnostics and edited.diagnostics[1].message)
@@ -118,7 +119,7 @@ return call
     local retained = session.running[manifest.module].escapeAssumptions.read
     assert(retained == previous, "an earlier caller body keeps its escape proof")
 
-    write(path, source("held = value"))
+    hotreload.write(path, source("held = value"))
     session:diskChanged(path, 3)
     local changed = session:initial({path})
     testAssert.eq(changed.kind, "initial", changed.diagnostics and changed.diagnostics[1].message)
@@ -157,16 +158,16 @@ return call
         ):format(body)
     end
 
-    local dir = temporaryProject({["main.nupp"] = source("return value.n")})
+    local dir = hotreload.temporaryProject({["main.nupp"] = source("return value.n")})
     local path = dir .. "/main.nupp"
-    local session = loadedCompilerSession(dir, path)
-    write(path, source("return value.n + 1"))
+    local session = hotreload.loadedCompilerSession(dir, path)
+    hotreload.write(path, source("return value.n + 1"))
     session:diskChanged(path, 2)
     local edited = session:prepare({path})
     testAssert.eq(edited.kind, "prepared", edited.diagnostics and edited.diagnostics[1].message)
     session:committed(edited.generation)
 
-    write(path, source("local all = {value}\n    return #all"))
+    hotreload.write(path, source("local all = {value}\n    return #all"))
     session:diskChanged(path, 3)
     local rejected = session:prepare({path})
     testAssert.eq(rejected.kind, "restart-required")
@@ -175,23 +176,23 @@ end
 
 function M.movedLinesAreNoChange(): nil
     local before = "local function value(): integer\n   return 1\nend\nreturn value"
-    local dir = temporaryProject({["main.nupp"] = before})
+    local dir = hotreload.temporaryProject({["main.nupp"] = before})
     local path = dir .. "/main.nupp"
-    local session = loadedCompilerSession(dir, path)
-    write(path, "-- a comment\n\n" .. before)
+    local session = hotreload.loadedCompilerSession(dir, path)
+    hotreload.write(path, "-- a comment\n\n" .. before)
     session:diskChanged(path, 2)
     testAssert.eq(session:prepare({path}).kind, "no-change")
 end
 
 function M.sessionSkipsUnloadedChangedModules(): nil
-    local dir = temporaryProject({
+    local dir = hotreload.temporaryProject({
         ["main.nupp"] = "local function main(): integer return 1 end\nreturn main",
         ["later.nupp"] = "local function later(): integer return 1 end\nreturn later",
     })
     local mainPath = dir .. "/main.nupp"
     local laterPath = dir .. "/later.nupp"
-    local session = loadedCompilerSession(dir, mainPath)
-    write(laterPath, "local function later(): integer return 2 end\nreturn later")
+    local session = hotreload.loadedCompilerSession(dir, mainPath)
+    hotreload.write(laterPath, "local function later(): integer return 2 end\nreturn later")
     session:diskChanged(laterPath, 2)
     local result = session:prepare({laterPath})
     testAssert.eq(result.kind, "no-change", "an unloaded module has no running code to patch")
@@ -199,10 +200,10 @@ end
 
 function M.sessionReportsStructuralChangesAsRestartRequired(): nil
     local before = "local function value(): integer return 1 end\nreturn value"
-    local dir = temporaryProject({["main.nupp"] = before})
+    local dir = hotreload.temporaryProject({["main.nupp"] = before})
     local path = dir .. "/main.nupp"
-    local session = loadedCompilerSession(dir, path)
-    write(path, "local added: integer = 2\n" .. before)
+    local session = hotreload.loadedCompilerSession(dir, path)
+    hotreload.write(path, "local added: integer = 2\n" .. before)
     session:diskChanged(path, 2)
     local result = session:prepare({path})
     testAssert.eq(result.kind, "restart-required")
@@ -228,11 +229,11 @@ function M.sessionRestartsBeforeAChangedSoALayoutCanReachLiveStorage(): nil
         },
         "\n"
     )
-    local dir = temporaryProject({["main.nupp"] = before})
+    local dir = hotreload.temporaryProject({["main.nupp"] = before})
     local path = dir .. "/main.nupp"
-    local session = loadedCompilerSession(dir, path)
+    local session = hotreload.loadedCompilerSession(dir, path)
 
-    write(path, (before:gsub("y: float", "y: int32")))
+    hotreload.write(path, (before:gsub("y: float", "y: int32")))
     session:diskChanged(path, 2)
     local result = session:prepare({path})
     testAssert.eq(result.kind, "restart-required")
@@ -240,7 +241,7 @@ function M.sessionRestartsBeforeAChangedSoALayoutCanReachLiveStorage(): nil
 end
 
 function M.sessionRechecksLoadedModulesAfterDeclarationChanges(): nil
-    local dir = temporaryProject({
+    local dir = hotreload.temporaryProject({
         ["model.nupp"] = "local model = {}\ntype model.Watched = number\nreturn model\n",
         [
             "main.nupp"
@@ -257,9 +258,9 @@ function M.sessionRechecksLoadedModulesAfterDeclarationChanges(): nil
     })
     local mainPath = dir .. "/main.nupp"
     local modelPath = dir .. "/model.nupp"
-    local session = loadedCompilerSession(dir, mainPath)
+    local session = hotreload.loadedCompilerSession(dir, mainPath)
 
-    write(modelPath, "local model = {}\ntype model.Watched = string\nreturn model\n")
+    hotreload.write(modelPath, "local model = {}\ntype model.Watched = string\nreturn model\n")
     session:diskChanged(modelPath, 2)
     local result = session:prepare({modelPath})
     testAssert.eq(result.kind, "diagnostics", "dependent is type-checked before patching")
@@ -267,7 +268,7 @@ function M.sessionRechecksLoadedModulesAfterDeclarationChanges(): nil
 end
 
 function M.sessionRejectsSemanticSignatureChangesWithTheSameSpelling(): nil
-    local dir = temporaryProject({
+    local dir = hotreload.temporaryProject({
         ["model.nupp"] = "local model = {}\ntype model.Watched = int32\nreturn model\n",
         [
             "main.nupp"
@@ -284,9 +285,9 @@ function M.sessionRejectsSemanticSignatureChangesWithTheSameSpelling(): nil
     })
     local mainPath = dir .. "/main.nupp"
     local modelPath = dir .. "/model.nupp"
-    local session = loadedCompilerSession(dir, mainPath)
+    local session = hotreload.loadedCompilerSession(dir, mainPath)
 
-    write(modelPath, "local model = {}\ntype model.Watched = int64\nreturn model\n")
+    hotreload.write(modelPath, "local model = {}\ntype model.Watched = int64\nreturn model\n")
     session:diskChanged(modelPath, 2)
     local result = session:prepare({modelPath})
     testAssert.eq(result.kind, "restart-required")
@@ -305,7 +306,7 @@ function M.sessionRechecksCallableFactsWithoutTreatingThemAsAbi(): nil
         if guarded then
             body = "@noalloc do " .. body .. " end"
         end
-        local dir = temporaryProject({
+        local dir = hotreload.temporaryProject({
             [
                 "dependency.nupp"
             ] = "local M = {}\nfunction M.identity(value: integer): integer return value end\nreturn M",
@@ -316,8 +317,8 @@ function M.sessionRechecksCallableFactsWithoutTreatingThemAsAbi(): nil
             .. " end\nreturn work",
         })
         local path = dir .. "/dependency.nupp"
-        local session = loadedCompilerSession(dir, dir .. "/main.nupp")
-        write(
+        local session = hotreload.loadedCompilerSession(dir, dir .. "/main.nupp")
+        hotreload.write(
             path,
             "local M = {}\nfunction M.identity(value: integer): integer local allocated = {value}; return value end\nreturn M"
         )
@@ -335,7 +336,7 @@ function M.sessionRechecksCallableFactsWithoutTreatingThemAsAbi(): nil
 end
 
 function M.sessionNamesTheImportedModuleWhoseInterfaceChanged(): nil
-    local dir = temporaryProject({
+    local dir = hotreload.temporaryProject({
         [
             "dependency.nupp"
         ] = table.concat(
@@ -346,9 +347,9 @@ function M.sessionNamesTheImportedModuleWhoseInterfaceChanged(): nil
     })
     local mainPath = dir .. "/main.nupp"
     local dependencyPath = dir .. "/dependency.nupp"
-    local session = loadedCompilerSession(dir, mainPath)
+    local session = hotreload.loadedCompilerSession(dir, mainPath)
 
-    write(
+    hotreload.write(
         dependencyPath,
         table.concat({"local M = {}", "function M.identity(value: int64): int64 return value end", "return M",}, "\n")
     )
@@ -364,7 +365,7 @@ function M.sessionNamesTheImportedModuleWhoseInterfaceChanged(): nil
 end
 
 function M.sessionRejectsChangedCLayoutsBeforePatching(): nil
-    local dir = temporaryProject({
+    local dir = hotreload.temporaryProject({
         [
             "native.nupp"
         ] = table.concat({"cdef struct hot_point", "   value: int32", "end", "return {hot_point = hot_point}",}, "\n"),
@@ -372,9 +373,9 @@ function M.sessionRejectsChangedCLayoutsBeforePatching(): nil
     })
     local mainPath = dir .. "/main.nupp"
     local nativePath = dir .. "/native.nupp"
-    local session = loadedCompilerSession(dir, mainPath)
+    local session = hotreload.loadedCompilerSession(dir, mainPath)
 
-    write(
+    hotreload.write(
         nativePath,
         table.concat({"cdef struct hot_point", "   value: int64", "end", "return {hot_point = hot_point}",}, "\n")
     )
@@ -412,11 +413,11 @@ function M.sessionKeysCDeclarationsIndependentOfOrder(): nil
         },
         "\n"
     )
-    local dir = temporaryProject({["main.nupp"] = before})
+    local dir = hotreload.temporaryProject({["main.nupp"] = before})
     local path = dir .. "/main.nupp"
-    local session = loadedCompilerSession(dir, path)
+    local session = hotreload.loadedCompilerSession(dir, path)
 
-    write(path, after)
+    hotreload.write(path, after)
     session:diskChanged(path, 2)
     -- Order is not part of the keyed C comparison, and a declaration is nothing
     -- the module's top level runs, so moving one changes nothing that is running.
@@ -435,15 +436,15 @@ function M.sessionKeysCFunctionsByDecodedLibraryAndSymbol(): nil
     )
     local equivalent = before:gsub("\\045", "-")
     local changed = equivalent:gsub("\"hot%-one\"", "\"hot-two\"")
-    local dir = temporaryProject({["main.nupp"] = before})
+    local dir = hotreload.temporaryProject({["main.nupp"] = before})
     local path = dir .. "/main.nupp"
-    local session = loadedCompilerSession(dir, path)
+    local session = hotreload.loadedCompilerSession(dir, path)
 
-    write(path, equivalent)
+    hotreload.write(path, equivalent)
     session:diskChanged(path, 2)
     testAssert.eq(session:prepare({path}).kind, "no-change", "equivalent library literal spelling changes C identity")
 
-    write(path, changed)
+    hotreload.write(path, changed)
     session:diskChanged(path, 3)
     local result = session:prepare({path})
     testAssert.eq(result.kind, "restart-required")
@@ -463,11 +464,11 @@ function M.sessionRejectsNewCUseMissingFromTheRunningModule(): nil
         },
         "\n"
     )
-    local dir = temporaryProject({["main.nupp"] = before})
+    local dir = hotreload.temporaryProject({["main.nupp"] = before})
     local path = dir .. "/main.nupp"
-    local session = loadedCompilerSession(dir, path)
+    local session = hotreload.loadedCompilerSession(dir, path)
 
-    write(path, after)
+    hotreload.write(path, after)
     session:diskChanged(path, 2)
     local result = session:prepare({path})
     testAssert.eq(result.kind, "restart-required")
@@ -487,11 +488,11 @@ function M.sessionKeepsRawFfiDeclarationsOnTheConservativeFallback(): nil
         "\n"
     )
     local after = before:gsub("int hot_raw", "long hot_raw")
-    local dir = temporaryProject({["main.nupp"] = before})
+    local dir = hotreload.temporaryProject({["main.nupp"] = before})
     local path = dir .. "/main.nupp"
-    local session = loadedCompilerSession(dir, path)
+    local session = hotreload.loadedCompilerSession(dir, path)
 
-    write(path, after)
+    hotreload.write(path, after)
     session:diskChanged(path, 2)
     local result = session:prepare({path})
     testAssert.eq(result.kind, "restart-required")
@@ -499,6 +500,6 @@ function M.sessionKeepsRawFfiDeclarationsOnTheConservativeFallback(): nil
     testAssert.eq(result.reason.identity, "<module-wide C fallback>")
 end
 
-guard(M)
+hotreload.guard(M)
 
 return M

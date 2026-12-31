@@ -1,7 +1,7 @@
-local T = require("nupp.compiler.types")
-local relations = require("nupp.compiler.types.relations")
-local generics = require("nupp.compiler.types.generics")
-local {type Type, type Nominal} = require("nupp.compiler.types")
+import nupp.compiler.types.relations
+import nupp.compiler.types.generics
+import nupp.compiler.types
+import nupp.compiler.types.{Nominal, Type}
 
 local operator: {
     [string]: string
@@ -23,7 +23,7 @@ export function metamethod(operation: string): string?
 end
 
 local function representation(t: Type): Type
-    t = T.unwrapOwnership(t)
+    t = types.unwrapOwnership(t)
     while t.tag == "const" or t.tag == "typevar" and t.bound ~= nil do
         if t.tag == "const" then
             t = t.inner
@@ -57,7 +57,7 @@ export function instance(base: Type?, element: Type): Type
         return generics.instantiate(base, {[base.typeParams[1]] = element})
     end
 
-    return T.any
+    return types.any
 end
 
 export function element(t: Type, contract: Type?): Type?

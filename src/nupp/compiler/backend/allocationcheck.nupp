@@ -12,9 +12,8 @@ the register leaves the slot, where nothing else may have gone meanwhile, and th
 selector stores and reloads by the lists the allocation gives it of what is live
 across each call and out of each block, so a value missing from either is lost.
 ]]
-
-local ir = require("nupp.compiler.backend.ir")
-local allocate = require("nupp.compiler.backend.allocate")
+import nupp.compiler.backend.ir
+import nupp.compiler.backend.allocate
 
 const CALL, INDIRECT = ir.opcode("call"), ir.opcode("call_indirect")
 const ICONST = ir.opcode("iconst")

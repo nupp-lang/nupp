@@ -1,5 +1,6 @@
-local cst = require("nupp.compiler.syntax.cst")
-local lexer = require("nupp.compiler.syntax.lexer")
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.lexer
+
 export const MODULE = "nupp.runtime.provider.heapstorage"
 export const MEMBER = "scalar"
 

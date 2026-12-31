@@ -6,17 +6,19 @@ asked for, the recipe's registration, then each forwarding member, stored on
 the table under its name. Each is made by the call its plan issued, with the
 recipe's data built as the table literal main renders.
 ]]
+import nupp.compiler.vm.derivedrecipes
+import nupp.compiler.vm.imagebytes
+import nupp.compiler.vm.corelibrary
+import nupp.compiler.reflection
+import nupp.compiler.vm.taggedvalues
+import nupp.compiler.vm.graphcalls
+import nupp.compiler.project.plaincodec
 
-local derivedrecipes = require("nupp.compiler.vm.derivedrecipes")
-local imagebytes = require("nupp.compiler.vm.imagebytes")
-local values = require("nupp.compiler.vm.taggedvalues")
-local calls = require("nupp.compiler.vm.graphcalls")
-local corelibrary = require("nupp.compiler.vm.corelibrary")
-local need = values.need
-local refuseUnless = values.refuseUnless
+local need = taggedvalues.need
+local refuseUnless = taggedvalues.refuseUnless
 
 local function constant(ctx: any, node: any, kind: string, value: any): integer
-    return ctx.emit(node, "K", {values.pool(ctx, kind, value)}, "tagged")
+    return ctx.emit(node, "K", {taggedvalues.pool(ctx, kind, value)}, "tagged")
 end
 
 -- Keys in a stable order: integers first, ascending, then strings.
@@ -91,9 +93,7 @@ const BLUEPRINT_CHUNK: integer = 32768
 -- (nupp.compiler.runtime.typewitness): a module's with the module that
 -- declares it, required when first asked.
 export function appendReflection(spec: any, nominal: any): nil
-    local reflection = require("nupp.compiler.reflection")
-    local codec = require("nupp.compiler.project.plaincodec")
-    local bytes = codec.encode(reflection.describe(nominal, nominal.runtimePath or nominal.name), true)
+    local bytes = plaincodec.encode(reflection.describe(nominal, nominal.runtimePath or nominal.name), true)
     local chunks: {string} = {}
     for start = 1, #bytes, BLUEPRINT_CHUNK do
         chunks[#chunks + 1] = bytes:sub(start, start + BLUEPRINT_CHUNK - 1)
@@ -132,9 +132,7 @@ local function argument(ctx: any, spec: any, member: any, stat: any, locals: {an
         end
         local origin = subject.origin or subject
         local found: any = {kind = "witness"}
-        local reflection = require("nupp.compiler.reflection")
-        local codec = require("nupp.compiler.project.plaincodec")
-        local bytes = codec.encode(reflection.describe(subject, subject.runtimePath or subject.name), true)
+        local bytes = plaincodec.encode(reflection.describe(subject, subject.runtimePath or subject.name), true)
         found.blueprintChunks = {}
         for start = 1, #bytes, BLUEPRINT_CHUNK do
             found.blueprintChunks[#found.blueprintChunks + 1] = bytes:sub(start, start + BLUEPRINT_CHUNK - 1)
@@ -205,7 +203,7 @@ end
 --- Makes the derived members of record `stat` on its table `owner`, a held
 --- handle. Answers false when the block ended, as a raising call ends it.
 export function emit(ctx: any, stat: any, owner: any): boolean
-    local p = values.catalog(ctx)
+    local p = taggedvalues.catalog(ctx)
     local plan = p.derives[stat]
     if plan == nil then
         return true
@@ -217,21 +215,21 @@ export function emit(ctx: any, stat: any, owner: any): boolean
         local name = constant(ctx, stat, "str", derivedrecipes.MODULE)
         module = ctx.hold(ctx.emit(stat, "LibCall", {corelibrary.id("MODULE_REQUIRE"), name}, "tagged"))
     else
-        module = ctx.hold(ctx.emit(stat, "Require", {values.pool(ctx, "str", derivedrecipes.MODULE)}, "tagged"))
+        module = ctx.hold(ctx.emit(stat, "Require", {taggedvalues.pool(ctx, "str", derivedrecipes.MODULE)}, "tagged"))
     end
 
     local function make(made: any, first: integer, spec: integer): integer?
         local held = ctx.hold(spec)
         local callee = ctx.emit(stat, "GetIdx", {ctx.readHeld(module), constant(ctx, stat, "str", made.name)}, "tagged")
-        local contract = p.chunk and calls.dynamicInvokeContract(made.call, 1)
-            or calls.invokeContract(made.target, made.call)
+        local contract = p.chunk and graphcalls.dynamicInvokeContract(made.call, 1)
+            or graphcalls.invokeContract(made.target, made.call)
         local answer = ctx.invoke(stat, callee, {first, ctx.readHeld(held)}, contract, true)
         ctx.release(held)
         if answer == nil or ctx.block == nil then
             return nil
         end
 
-        return values.landed(ctx, stat, answer)
+        return taggedvalues.landed(ctx, stat, answer)
     end
 
     local function store(name: string, value: integer): nil

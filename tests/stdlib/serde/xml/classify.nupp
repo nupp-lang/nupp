@@ -8,8 +8,9 @@
 -- expand an entity, read an external entity or DTD, or apply a DTD's attribute
 -- defaults and types. Anything else the strict mode gets wrong is printed as
 -- residue, to be fixed rather than classified away.
-local canonical = require("tests.stdlib.serde.xml.canonical")
-local json = require("serde.json")
+import tests.stdlib.serde.xml.canonical
+import serde.json
+
 local arguments: {string} = (_G["arg"] or {}) as {string}
 local root = assert(arguments[1], "pass the xmlconf directory scripts/toolchain xmlts prints")
 local output = arguments[2] or "tests/stdlib/serde/xml/conformance-manifest.json"

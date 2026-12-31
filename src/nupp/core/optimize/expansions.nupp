@@ -9,10 +9,9 @@ runtime does.
 A call costs more than any of these does, and boxing one may collect: in what is built
 into its caller that has the frame made, which costs more again.
 ]]
-
-const staged = require("nupp.core.optimize.builder")
-const context = require("nupp.runtime.core.context")
-const {type Builder, type Runtime} = require("nupp.core.optimize.builder")
+import nupp.runtime.core.context
+import nupp.core.optimize.builder
+import nupp.core.optimize.builder.{Builder, Runtime}
 
 -- A value's tag bits, those of an object, and its payload (nupp.runtime.vm.values).
 const TAG_MASK = 0x7fff000000000000
@@ -95,50 +94,56 @@ const LIMIT = "nupp.runtime.core.arena.Segment.limit"
 const ALIGNMENT = 16
 
 local function fieldOf(b: Builder, base: integer, name: string, kind: string): integer
-    return staged.load(b, kind, WORD_BYTES, base, staged.layout(b, "int64", name))
+    return builder.load(b, kind, WORD_BYTES, base, builder.layout(b, "int64", name))
 end
 
 local function inContext(b: Builder, at: integer, kind: string): integer
-    return staged.load(b, kind, WORD_BYTES, staged.ctx(b), staged.constant(b, "int64", at))
+    return builder.load(b, kind, WORD_BYTES, builder.ctx(b), builder.constant(b, "int64", at))
 end
 
 local function isImmediate(b: Builder, value: integer): integer
-    return staged.binaryKnown(b, "==", staged.binaryKnown(b, "&", value, UPPER, false), TAG_INTEGER, false)
+    return builder.binaryKnown(b, "==", builder.binaryKnown(b, "&", value, UPPER, false), TAG_INTEGER, false)
 end
 
 -- Goes on where `condition` holds, and adds to `misses` the block for where it doesn't.
 local function expect(b: Builder, condition: integer, misses: {integer}): nil
-    misses[#misses + 1] = staged.branch(b, condition)
+    misses[#misses + 1] = builder.branch(b, condition)
 end
 
 -- The header of the object `value` is, going on where it is one and adding to `misses`
 -- the block for where it isn't.
 local function headerOf(b: Builder, value: integer, misses: {integer}): integer
-    local tag = staged.binaryKnown(b, "&", value, TAG_MASK, false)
-    expect(b, staged.binaryKnown(b, "==", tag, TAG_OBJECT, false), misses)
+    local tag = builder.binaryKnown(b, "&", value, TAG_MASK, false)
+    expect(b, builder.binaryKnown(b, "==", tag, TAG_OBJECT, false), misses)
 
-    return staged.convert(b, "NativePointer", "voidptr", staged.binaryKnown(b, "&", value, PAYLOAD, false))
+    return builder.convert(b, "NativePointer", "voidptr", builder.binaryKnown(b, "&", value, PAYLOAD, false))
 end
 
 local function isKind(b: Builder, header: integer, kind: integer): integer
-    return staged.binaryKnown(b, "==", staged.load(b, "int64", 1, header, staged.layout(b, "int64", KIND)), kind, false)
+    return builder.binaryKnown(
+        b,
+        "==",
+        builder.load(b, "int64", 1, header, builder.layout(b, "int64", KIND)),
+        kind,
+        false
+    )
 end
 
 -- Answers `quick` here, and what `slow` does in the blocks of `misses`.
 local function joined(b: Builder, quick: integer, misses: {integer}, slow: function(): integer): integer
-    local result, after = staged.variable(b, quick), staged.newBlock(b)
-    staged.reach(b, after)
-    local rest = staged.newBlock(b)
+    local result, after = builder.variable(b, quick), builder.newBlock(b)
+    builder.reach(b, after)
+    local rest = builder.newBlock(b)
     for _, miss in ipairs(misses) do
-        staged.enter(b, miss)
-        staged.reach(b, rest)
+        builder.enter(b, miss)
+        builder.reach(b, rest)
     end
-    staged.settle(b, rest)
-    staged.write(b, result, slow())
-    staged.reach(b, after)
-    staged.settle(b, after)
+    builder.settle(b, rest)
+    builder.write(b, result, slow())
+    builder.reach(b, after)
+    builder.settle(b, after)
 
-    return staged.read(b, result)
+    return builder.read(b, result)
 end
 
 -- Whether a call of closure `callee` runs function `target`, whose body no reload has
@@ -154,42 +159,42 @@ local function goesInto(
     misses: {integer}
 ): nil
     local services = inContext(b, context.SERVICE_SCOPE as integer, "voidptr")
-    local limited = staged.binaryKnown(
+    local limited = builder.binaryKnown(
         b,
         "~",
         inContext(b, context.REMAINING as integer, "uint64"),
         context.UNLIMITED as integer,
         false
     )
-    local busy = staged.binary(b, "|", limited, inContext(b, context.STATUS as integer, "uint64"))
-    busy = staged.binary(b, "|", busy, fieldOf(b, services, BREAKPOINTS, "uint64"))
-    busy = staged.binary(
+    local busy = builder.binary(b, "|", limited, inContext(b, context.STATUS as integer, "uint64"))
+    busy = builder.binary(b, "|", busy, fieldOf(b, services, BREAKPOINTS, "uint64"))
+    busy = builder.binary(
         b,
         "|",
         busy,
-        staged.poll(b, staged.ctx(b), staged.constant(b, "int64", context.CANCELLED as integer))
+        builder.poll(b, builder.ctx(b), builder.constant(b, "int64", context.CANCELLED as integer))
     )
-    expect(b, staged.binaryKnown(b, "==", busy, 0, false), misses)
+    expect(b, builder.binaryKnown(b, "==", busy, 0, false), misses)
     local header = headerOf(b, callee, misses)
-    local some = staged.binaryKnown(b, "~=", fieldOf(b, header, WORDS, "uint64"), 0, false)
-    expect(b, staged.binary(b, "and", isKind(b, header, CLOSURE), some), misses)
-    local first = staged.load(
+    local some = builder.binaryKnown(b, "~=", fieldOf(b, header, WORDS, "uint64"), 0, false)
+    expect(b, builder.binary(b, "and", isKind(b, header, CLOSURE), some), misses)
+    local first = builder.load(
         b,
         "uint64",
         WORD_BYTES,
         fieldOf(b, header, SLOTS, "voidptr"),
-        staged.constant(b, "int64", 0)
+        builder.constant(b, "int64", 0)
     )
-    expect(b, staged.binaryKnown(b, "==", first, TAG_INTEGER | target, false), misses)
+    expect(b, builder.binaryKnown(b, "==", first, TAG_INTEGER | target, false), misses)
     local catalog = inContext(b, context.CATALOG as integer, "voidptr")
-    local kept = staged.binaryKnown(b, "<=", fieldOf(b, catalog, RELOADED, "uint64"), target, false)
+    local kept = builder.binaryKnown(b, "<=", fieldOf(b, catalog, RELOADED, "uint64"), target, false)
     local state = inContext(b, context.STATE as integer, "voidptr")
-    local depth = staged.binaryKnown(b, "+", fieldOf(b, state, DEPTH, "uint64"), count, false)
-    local shallow = staged.binary(b, "<=", depth, fieldOf(b, state, DEEPEST, "uint64"))
+    local depth = builder.binaryKnown(b, "+", fieldOf(b, state, DEPTH, "uint64"), count, false)
+    local shallow = builder.binary(b, "<=", depth, fieldOf(b, state, DEEPEST, "uint64"))
     local segment = fieldOf(b, state, SEGMENT, "voidptr")
-    local cursor = staged.binaryKnown(b, "+", fieldOf(b, segment, CURSOR, "uint64"), bytes + count * ALIGNMENT, false)
-    local fits = staged.binary(b, "<=", cursor, fieldOf(b, segment, LIMIT, "uint64"))
-    expect(b, staged.binary(b, "and", kept, staged.binary(b, "and", shallow, fits)), misses)
+    local cursor = builder.binaryKnown(b, "+", fieldOf(b, segment, CURSOR, "uint64"), bytes + count * ALIGNMENT, false)
+    local fits = builder.binary(b, "<=", cursor, fieldOf(b, segment, LIMIT, "uint64"))
+    expect(b, builder.binary(b, "and", kept, builder.binary(b, "and", shallow, fits)), misses)
 end
 
 -- The number constant `id` is, or nil for another value.
@@ -207,35 +212,35 @@ end
 local type Expansion = function(Builder, {integer}, function(): integer): integer?
 
 local function isInteger(b: Builder, values: {integer}, ask: function(): integer): integer?
-    local misses = {staged.branch(b, isImmediate(b, values[1]))}
+    local misses = {builder.branch(b, isImmediate(b, values[1]))}
 
-    return joined(b, staged.constant(b, "boolean", true), misses, ask)
+    return joined(b, builder.constant(b, "boolean", true), misses, ask)
 end
 
 local function bitsOf(b: Builder, values: {integer}, ask: function(): integer): integer?
-    local misses = {staged.branch(b, isImmediate(b, values[1]))}
-    local payload = staged.binaryKnown(b, "&", values[1], PAYLOAD, false)
-    local bits = staged.binaryKnown(b, "-", staged.binaryKnown(b, "~", payload, SIGN, false), SIGN, false)
+    local misses = {builder.branch(b, isImmediate(b, values[1]))}
+    local payload = builder.binaryKnown(b, "&", values[1], PAYLOAD, false)
+    local bits = builder.binaryKnown(b, "-", builder.binaryKnown(b, "~", payload, SIGN, false), SIGN, false)
 
     return joined(b, bits, misses, ask)
 end
 
 local function box(b: Builder, values: {integer}, ask: function(): integer): integer?
-    local above = staged.binaryKnown(b, "+", values[2], SIGN, false)
-    local misses = {staged.branch(b, staged.binaryKnown(b, "<=", above, PAYLOAD, false))}
-    local payload = staged.binaryKnown(b, "&", values[2], PAYLOAD, false)
+    local above = builder.binaryKnown(b, "+", values[2], SIGN, false)
+    local misses = {builder.branch(b, builder.binaryKnown(b, "<=", above, PAYLOAD, false))}
+    local payload = builder.binaryKnown(b, "&", values[2], PAYLOAD, false)
 
-    return joined(b, staged.binaryKnown(b, "|", payload, TAG_INTEGER, false), misses, ask)
+    return joined(b, builder.binaryKnown(b, "|", payload, TAG_INTEGER, false), misses, ask)
 end
 
 local function cellHeader(b: Builder, values: {integer}, _: function(): integer): integer?
     local misses: {integer} = {}
     local header = headerOf(b, values[1], misses)
-    local payload = staged.binaryKnown(b, "&", values[1], PAYLOAD, false)
-    local found = staged.select(b, isKind(b, header, CELL), payload, staged.constant(b, "uint64", 0))
+    local payload = builder.binaryKnown(b, "&", values[1], PAYLOAD, false)
+    local found = builder.select(b, isKind(b, header, CELL), payload, builder.constant(b, "uint64", 0))
 
     return joined(b, found, misses, function(): integer
-        return staged.constant(b, "uint64", 0)
+        return builder.constant(b, "uint64", 0)
     end)
 end
 
@@ -248,37 +253,37 @@ local function inlines(b: Builder, values: {integer}, ask: function(): integer):
     local misses: {integer} = {}
     goesInto(b, values[2], target as integer, count as integer, bytes as integer, misses)
 
-    return joined(b, staged.constant(b, "uint64", 1), misses, ask)
+    return joined(b, builder.constant(b, "uint64", 1), misses, ask)
 end
 
 local function wordAt(b: Builder, address: integer, distance: integer): integer
-    local base = staged.convert(b, "NativePointer", "voidptr", address)
+    local base = builder.convert(b, "NativePointer", "voidptr", address)
 
-    return staged.load(b, "uint64", WORD_BYTES, base, staged.constant(b, "int64", distance))
+    return builder.load(b, "uint64", WORD_BYTES, base, builder.constant(b, "int64", distance))
 end
 
 -- An instruction's charge while there is nothing to charge or to raise. A cancellation
 -- is left to the next loop's jump or call, which ask too.
 local function charge(b: Builder, _: {integer}, ask: function(): integer): integer?
     local remaining = inContext(b, context.REMAINING as integer, "uint64")
-    local limited = staged.binaryKnown(b, "~", remaining, context.UNLIMITED as integer, false)
-    local busy = staged.binary(b, "|", limited, inContext(b, context.STATUS as integer, "uint64"))
-    local misses = {staged.branch(b, staged.binaryKnown(b, "==", busy, 0, false))}
+    local limited = builder.binaryKnown(b, "~", remaining, context.UNLIMITED as integer, false)
+    local busy = builder.binary(b, "|", limited, inContext(b, context.STATUS as integer, "uint64"))
+    local misses = {builder.branch(b, builder.binaryKnown(b, "==", busy, 0, false))}
 
-    return joined(b, staged.constant(b, "uint64", 1), misses, ask)
+    return joined(b, builder.constant(b, "uint64", 1), misses, ask)
 end
 
 -- Two floats are equal by value.
 local function equalNumbers(b: Builder, values: {integer}, ask: function(): integer): integer?
     local misses: {integer} = {}
     for index = 1, 2 do
-        local tag = staged.binaryKnown(b, "&", values[index], TAG_MASK, false)
-        misses[index] = staged.branch(b, staged.binaryKnown(b, "<=", tag, QNAN, false))
+        local tag = builder.binaryKnown(b, "&", values[index], TAG_MASK, false)
+        misses[index] = builder.branch(b, builder.binaryKnown(b, "<=", tag, QNAN, false))
     end
-    local left = staged.convert(b, "NativeFloatFromBits", "float64", values[1])
-    local right = staged.convert(b, "NativeFloatFromBits", "float64", values[2])
-    local same = staged.binary(b, "==", left, right)
-    local answer = staged.select(b, same, staged.constant(b, "uint64", 1), staged.constant(b, "uint64", 0))
+    local left = builder.convert(b, "NativeFloatFromBits", "float64", values[1])
+    local right = builder.convert(b, "NativeFloatFromBits", "float64", values[2])
+    local same = builder.binary(b, "==", left, right)
+    local answer = builder.select(b, same, builder.constant(b, "uint64", 1), builder.constant(b, "uint64", 0))
 
     return joined(b, answer, misses, ask)
 end
@@ -291,11 +296,11 @@ local function equal(b: Builder, values: {integer}, ask: function(): integer): i
 
     for _, header in ipairs({first, second}) do
         expect(b, isKind(b, header, STRING), misses)
-        local flags = staged.load(b, "int64", 1, header, staged.layout(b, "int64", FLAGS))
-        expect(b, staged.binaryKnown(b, "~=", staged.binaryKnown(b, "&", flags, INTERNED, false), 0, false), misses)
+        local flags = builder.load(b, "int64", 1, header, builder.layout(b, "int64", FLAGS))
+        expect(b, builder.binaryKnown(b, "~=", builder.binaryKnown(b, "&", flags, INTERNED, false), 0, false), misses)
     end
-    local same = staged.binary(b, "==", left, right)
-    local answer = staged.select(b, same, staged.constant(b, "uint64", TRUE), staged.constant(b, "uint64", FALSE))
+    local same = builder.binary(b, "==", left, right)
+    local answer = builder.select(b, same, builder.constant(b, "uint64", TRUE), builder.constant(b, "uint64", FALSE))
     b.plain[answer] = true
 
     return joined(b, answer, misses, ask)
@@ -311,37 +316,37 @@ local function pooledString(b: Builder, values: {integer}, ask: function(): inte
     local misses: {integer} = {}
     local catalog = inContext(b, context.CATALOG as integer, "voidptr")
     local rows, bases = fieldOf(b, catalog, ROWS, "uint64"), fieldOf(b, catalog, BASES, "uint64")
-    expect(b, staged.binaryKnown(b, "~=", rows, 0, false), misses)
-    expect(b, staged.binaryKnown(b, "~=", bases, 0, false), misses)
+    expect(b, builder.binaryKnown(b, "~=", rows, 0, false), misses)
+    expect(b, builder.binaryKnown(b, "~=", bases, 0, false), misses)
     local row, base = 0, 0
     if b.scope.depth > 0 then
         row, base = wordAt(b, rows, b.scope.target * ROW_BYTES), wordAt(b, bases, b.scope.target * WORD_BYTES)
     else
-        local id = fieldOf(b, staged.frame(b), FUNCTION, "uint64")
-        row = wordAt(b, staged.binary(b, "+", rows, staged.binaryKnown(b, "*", id, ROW_BYTES, false)), 0)
-        base = wordAt(b, staged.binary(b, "+", bases, staged.binaryKnown(b, "*", id, WORD_BYTES, false)), 0)
+        local id = fieldOf(b, builder.frame(b), FUNCTION, "uint64")
+        row = wordAt(b, builder.binary(b, "+", rows, builder.binaryKnown(b, "*", id, ROW_BYTES, false)), 0)
+        base = wordAt(b, builder.binary(b, "+", bases, builder.binaryKnown(b, "*", id, WORD_BYTES, false)), 0)
     end
-    local named = wordAt(b, staged.binary(b, "+", base, row), index * POOL_ENTRY_BYTES + WORD_BYTES)
-    local at = staged.binary(b, "+", base, staged.binaryKnown(b, "&", named, PAYLOAD, false))
+    local named = wordAt(b, builder.binary(b, "+", base, row), index * POOL_ENTRY_BYTES + WORD_BYTES)
+    local at = builder.binary(b, "+", base, builder.binaryKnown(b, "&", named, PAYLOAD, false))
     local constants = fieldOf(b, inContext(b, context.SERVICE_SCOPE as integer, "voidptr"), CONSTANTS, "uint64")
-    expect(b, staged.binaryKnown(b, "~=", constants, 0, false), misses)
+    expect(b, builder.binaryKnown(b, "~=", constants, 0, false), misses)
     -- The slot's bytes from the first: `at` is a multiple of eight.
-    local slot = staged.binary(
+    local slot = builder.binary(
         b,
         "+",
         constants,
-        staged.binaryKnown(b, "&", at, (CONSTANT_SLOTS - 1) * WORD_BYTES, false)
+        builder.binaryKnown(b, "&", at, (CONSTANT_SLOTS - 1) * WORD_BYTES, false)
     )
-    expect(b, staged.binary(b, "==", wordAt(b, slot, 0), at), misses)
+    expect(b, builder.binary(b, "==", wordAt(b, slot, 0), at), misses)
 
     return joined(b, wordAt(b, slot, CONSTANT_SLOTS * WORD_BYTES), misses, ask)
 end
 
 -- The table body after `header`.
 local function bodyOf(b: Builder, header: integer): integer
-    local at = staged.binaryKnown(b, "+", staged.convert(b, "NativeWordCast", "uint64", header), HEADER_BYTES, false)
+    local at = builder.binaryKnown(b, "+", builder.convert(b, "NativeWordCast", "uint64", header), HEADER_BYTES, false)
 
-    return staged.convert(b, "NativePointer", "voidptr", at)
+    return builder.convert(b, "NativePointer", "voidptr", at)
 end
 
 -- What a list that isn't packed holds at the integer `values` ends with, or nil past
@@ -352,26 +357,26 @@ local function element(b: Builder, values: {integer}, ask: function(): integer):
     expect(b, isImmediate(b, key), misses)
     local header = headerOf(b, values[3], misses)
     expect(b, isKind(b, header, TABLE), misses)
-    local form = staged.load(b, "int64", 4, header, staged.layout(b, "int64", FORM))
-    expect(b, staged.binaryKnown(b, "==", staged.binaryKnown(b, "&", form, FORM_BITS, false), 0, false), misses)
+    local form = builder.load(b, "int64", 4, header, builder.layout(b, "int64", FORM))
+    expect(b, builder.binaryKnown(b, "==", builder.binaryKnown(b, "&", form, FORM_BITS, false), 0, false), misses)
     local body = bodyOf(b, header)
-    local payload = staged.binaryKnown(b, "&", key, PAYLOAD, false)
-    local before = staged.binaryKnown(b, "-", payload, 1, false)
-    local past = staged.branch(b, staged.binary(b, "<", before, fieldOf(b, body, LENGTH, "uint64")))
-    local place = staged.binaryKnown(b, "<<", before, WORD_SHIFT, false)
-    local held = wordAt(b, staged.binary(b, "+", fieldOf(b, body, ELEMENTS, "uint64"), place), 0)
-    expect(b, staged.binaryKnown(b, "~=", held, NIL, false), misses)
+    local payload = builder.binaryKnown(b, "&", key, PAYLOAD, false)
+    local before = builder.binaryKnown(b, "-", payload, 1, false)
+    local past = builder.branch(b, builder.binary(b, "<", before, fieldOf(b, body, LENGTH, "uint64")))
+    local place = builder.binaryKnown(b, "<<", before, WORD_SHIFT, false)
+    local held = wordAt(b, builder.binary(b, "+", fieldOf(b, body, ELEMENTS, "uint64"), place), 0)
+    expect(b, builder.binaryKnown(b, "~=", held, NIL, false), misses)
     b.plain[held] = true
-    local result, after = staged.variable(b, held), staged.newBlock(b)
-    staged.reach(b, after)
-    staged.enter(b, past)
-    expect(b, staged.binaryKnown(b, "==", fieldOf(b, body, ENTRIES, "uint64"), 0, false), misses)
-    expect(b, staged.binaryKnown(b, "==", fieldOf(b, body, META, "uint64"), NIL, false), misses)
-    staged.write(b, result, staged.constant(b, "uint64", NIL))
-    staged.reach(b, after)
-    staged.settle(b, after)
+    local result, after = builder.variable(b, held), builder.newBlock(b)
+    builder.reach(b, after)
+    builder.enter(b, past)
+    expect(b, builder.binaryKnown(b, "==", fieldOf(b, body, ENTRIES, "uint64"), 0, false), misses)
+    expect(b, builder.binaryKnown(b, "==", fieldOf(b, body, META, "uint64"), NIL, false), misses)
+    builder.write(b, result, builder.constant(b, "uint64", NIL))
+    builder.reach(b, after)
+    builder.settle(b, after)
 
-    return joined(b, staged.read(b, result), misses, ask)
+    return joined(b, builder.read(b, result), misses, ask)
 end
 
 -- What a small table holds for the object `values` ends with, where this instruction
@@ -384,36 +389,40 @@ local function direct(b: Builder, values: {integer}, ask: function(): integer): 
     local misses: {integer} = {}
     local header = headerOf(b, values[3], misses)
     local fields = fieldOf(b, inContext(b, context.SERVICE_SCOPE as integer, "voidptr"), FIELDS, "uint64")
-    expect(b, staged.binaryKnown(b, "==", staged.binaryKnown(b, "&", key, TAG_MASK, false), TAG_OBJECT, false), misses)
-    expect(b, staged.binaryKnown(b, "~=", fields, 0, false), misses)
+    expect(
+        b,
+        builder.binaryKnown(b, "==", builder.binaryKnown(b, "&", key, TAG_MASK, false), TAG_OBJECT, false),
+        misses
+    )
+    expect(b, builder.binaryKnown(b, "~=", fields, 0, false), misses)
     expect(b, isKind(b, header, TABLE), misses)
-    local address = staged.convert(b, "NativeWordCast", "uint64", values[2])
-    local site = staged.binaryKnown(
+    local address = builder.convert(b, "NativeWordCast", "uint64", values[2])
+    local site = builder.binaryKnown(
         b,
         "&",
-        staged.binaryKnown(b, ">>", address, FIELD_SHIFT, false),
+        builder.binaryKnown(b, ">>", address, FIELD_SHIFT, false),
         FIELD_SLOTS - 1,
         false
     )
-    local place = staged.convert(b, "NativePointer", "voidptr", staged.binary(b, "+", fields, site))
-    local position = staged.convert(
+    local place = builder.convert(b, "NativePointer", "voidptr", builder.binary(b, "+", fields, site))
+    local position = builder.convert(
         b,
         "NativeWordCast",
         "uint64",
-        staged.load(b, "int64", 1, place, staged.constant(b, "int64", 0))
+        builder.load(b, "int64", 1, place, builder.constant(b, "int64", 0))
     )
     local body = bodyOf(b, header)
-    expect(b, staged.binaryKnown(b, "==", fieldOf(b, body, MASK, "uint64"), LISTED, false), misses)
-    expect(b, staged.binary(b, "<", position, fieldOf(b, body, COUNT, "uint64")), misses)
-    local entry = staged.binary(
+    expect(b, builder.binaryKnown(b, "==", fieldOf(b, body, MASK, "uint64"), LISTED, false), misses)
+    expect(b, builder.binary(b, "<", position, fieldOf(b, body, COUNT, "uint64")), misses)
+    local entry = builder.binary(
         b,
         "+",
         fieldOf(b, body, ENTRIES, "uint64"),
-        staged.binaryKnown(b, "<<", position, ENTRY_SHIFT, false)
+        builder.binaryKnown(b, "<<", position, ENTRY_SHIFT, false)
     )
-    expect(b, staged.binary(b, "==", wordAt(b, entry, 0), key), misses)
+    expect(b, builder.binary(b, "==", wordAt(b, entry, 0), key), misses)
     local value = wordAt(b, entry, WORD_BYTES)
-    expect(b, staged.binaryKnown(b, "~=", value, NIL, false), misses)
+    expect(b, builder.binaryKnown(b, "~=", value, NIL, false), misses)
 
     b.plain[value] = true
 
@@ -459,7 +468,7 @@ export function install(b: Builder): nil
         end
 
         return expansion(b, values, function(): integer
-            return staged.invoke(b, seldom as Runtime, values)
+            return builder.invoke(b, seldom as Runtime, values)
         end)
     end
 end

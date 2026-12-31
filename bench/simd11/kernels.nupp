@@ -1,7 +1,7 @@
-const assert2 = require("assert")
+import bytes.span
+import simd
+import assert
 
-local span = require("bytes.span")
-local simd = require("simd")
 local array = table.Array
 
 local function map(
@@ -27,7 +27,7 @@ local function explicitMap(
     if #output ~= #input then
         error("length mismatch", 2)
     end
-    local species = assert2(simd.species(array.number, 4))
+    local species = assert(simd.species(array.number, 4))
     local cursor: uint32 = 0
     while cursor + species.lanes <= #input do
         species:store(output, cursor + 1, species:load(input, cursor + 1) * scale + bias)
@@ -58,7 +58,7 @@ local function explicitRefine(exclusive output: span.WriteSpan<float64>, borrows
     if #output ~= #input then
         error("length mismatch", 2)
     end
-    local species = assert2(simd.species(array.number, 4))
+    local species = assert(simd.species(array.number, 4))
     local cursor: uint32 = 0
     while cursor + species.lanes <= #input do
         local value = species:load(input, cursor + 1)
@@ -102,7 +102,7 @@ local function explicitOrdered(borrows left: span.Span<float64>, borrows right: 
     if #left ~= #right then
         error("length mismatch", 2)
     end
-    local species = assert2(simd.species(array.number, 4))
+    local species = assert(simd.species(array.number, 4))
     local result = simd.reducer.ordereddot(0.0)
     do
         local cursor: uint32 = 0
@@ -135,7 +135,7 @@ local function explicitPairwise(borrows left: span.Span<float64>, borrows right:
     if #left ~= #right then
         error("length mismatch", 2)
     end
-    local species = assert2(simd.species(array.number, 4))
+    local species = assert(simd.species(array.number, 4))
     local result = simd.reducer.pairwisedot(0.0)
     do
         local cursor: uint32 = 0
@@ -168,7 +168,7 @@ local function explicitAlgebraic(borrows left: span.Span<float64>, borrows right
     if #left ~= #right then
         error("length mismatch", 2)
     end
-    local species = assert2(simd.species(array.number, 4))
+    local species = assert(simd.species(array.number, 4))
     local accumulator = species:splat(0.0)
     local cursor: uint32 = 0
     while cursor + species.lanes <= #left and cursor + species.lanes <= #right do
@@ -187,7 +187,7 @@ local function crossLane(exclusive output: span.WriteSpan<int32>, borrows input:
     if #output ~= #input then
         error("length mismatch", 2)
     end
-    local s = assert2(simd.species(array.int32))
+    local s = assert(simd.species(array.int32))
     local cursor: uint32 = 0
     while cursor + s.lanes <= #input do
         local value = s:load(input, cursor + 1):reverse():orderedprefixsum()
@@ -200,7 +200,7 @@ local function crossLane(exclusive output: span.WriteSpan<int32>, borrows input:
 end
 
 local function crossWidth(): uint32
-    local s = assert2(simd.species(array.int32))
+    local s = assert(simd.species(array.int32))
     return s.lanes
 end
 

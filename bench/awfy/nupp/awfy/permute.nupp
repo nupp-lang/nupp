@@ -2,8 +2,7 @@
 Every permutation of seven elements. Ported from Are We Fast Yet's Permute
 (MIT, see bench/awfy/notices/).
 ]]
-
-local benchmark = require("awfy.benchmark")
+import awfy.benchmark
 
 export record Permute is benchmark.Benchmark<integer>
     count: integer = 0

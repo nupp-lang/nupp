@@ -1,11 +1,12 @@
 @!internal
+import io.internal.files.messages
+import nupp.internal.metatable
+import io.internal.fileformat
+import io.internal.fileviews
+import io.internal.files.contracts.{Provider}
+import nupp.io.internal.bytes.{Reader, Writer}
 
-const {type Provider} = require("io.internal.files.contracts")
 local bindings: Provider = require("nupp.runtime.bindings.files")
-local formats = require("io.internal.fileformat")
-local messages = require("io.internal.files.messages")
-const {type Reader, type Writer} = require("nupp.io.internal.bytes")
-local metatable = require("nupp.internal.metatable")
 
 local MODES: {[string]: boolean} = {r = true, w = true, a = true, ["r+"] = true, ["w+"] = true, ["a+"] = true}
 local ORIGINS: {[string]: messages.Origin} = {set = "set", cur = "current", ["end"] = "end"}
@@ -139,13 +140,13 @@ local function wrap(backend: any, mode: string): any
         data.stdin = output
     end
     data.read = function(self: any, ...: any): ...any
-        return formats.read(self, ...)
+        return fileformat.read(self, ...)
     end
     data.write = function(self: any, ...: any): ...any
-        return formats.write(self, ...)
+        return fileformat.write(self, ...)
     end
     data.lines = function(self: any, ...: any): function(): ...any
-        return formats.lines(self, ...)
+        return fileformat.lines(self, ...)
     end
     data.seek = function(self: any, whence: string?, offset: number?): (number?, string?)
         opened(self)
@@ -190,12 +191,10 @@ local function wrap(backend: any, mode: string): any
         return true
     end
     data.reader = function(exclusive self: any): affine(Reader) borrows (self)
-        local views = require("io.internal.fileviews")
-        return views.reader(self)
+        return fileviews.reader(self)
     end
     data.writer = function(exclusive self: any): affine(Writer) borrows (self)
-        local views = require("io.internal.fileviews")
-        return views.writer(self)
+        return fileviews.writer(self)
     end
     local makeProxy: any = (_G as any).newproxy
     if makeProxy == nil then

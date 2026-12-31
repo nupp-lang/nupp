@@ -7,11 +7,10 @@ values. Each provider encodes them its own way; this module is what decides
 which values may cross and how large they may be, so the browser and an
 embedding host refuse exactly the same things with exactly the same message.
 ]]
-
-local ffi = require("ffi")
-local span = require("bytes.span")
-local spanImplementation = require("nupp.mem.span")
-local utf8 = require("utf8")
+import ffi
+import bytes.span
+import utf8
+import nupp.mem
 
 --- The largest string value, which travels inside the request's text envelope.
 export const MAX_STRING_BYTES = 64 * 1024
@@ -25,8 +24,8 @@ export const MAX_INBOUND_BYTES = 8 * 1024 * 1024
 --- The largest byte value that crosses in one piece; larger ones are chunked.
 export const CHUNK_BYTES = 1024 * 1024
 
-local sharedRef: any = rawget(spanImplementation as any, "__sharedRef")
-local foreignByteSpan: any = rawget(spanImplementation as any, "__foreignByteSpan")
+local sharedRef: any = rawget(mem.span as any, "__sharedRef")
+local foreignByteSpan: any = rawget(mem.span as any, "__foreignByteSpan")
 local byteTypes: {[number]: boolean} = {}
 
 local function isByteType(pointer: any): boolean

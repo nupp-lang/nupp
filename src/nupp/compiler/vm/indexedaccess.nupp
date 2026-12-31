@@ -1,8 +1,8 @@
-local cst = require("nupp.compiler.syntax.cst")
-local indexedviews = require("nupp.compiler.types.indexedviews")
-local T = require("nupp.compiler.types")
-local metatable = require("nupp.internal.metatable")
-local need = require("nupp.compiler.vm.taggedvalues").need
+import nupp.compiler.syntax.cst
+import nupp.compiler.types.indexedviews
+import nupp.internal.metatable
+import nupp.compiler.types
+import nupp.compiler.vm.taggedvalues
 
 local issued: {[any]: any} = metatable.weak("k")
 
@@ -11,7 +11,7 @@ export function descriptor(receiver: any, marked: any, message: string): any
     local view = receiver and receiver.inferredType and indexedviews.describe(receiver.inferredType)
     local described = type(marked) == "table" and marked.descriptor
     local definition = receiver and receiver.kind == "name" and receiver.token and receiver.token.definition or nil
-    need(
+    taggedvalues.need(
         type(marked) == "table"
         and view ~= nil
         and type(described) == "table"
@@ -39,7 +39,7 @@ local function checked(node: any, writing: boolean): any
     end
     view = descriptor(node.obj, marked, "indexed span lacks its checked sealed view descriptor")
     local definition = node.expr and node.expr.kind == "name" and node.expr.token and node.expr.token.definition or nil
-    need(
+    taggedvalues.need(
         view.adapter == "span"
         and marked.element == view.element
         and marked.writable == view.writable
@@ -71,7 +71,7 @@ local function issue(node: any, owner: integer, assignment: any?, targetIndex: i
     if view == nil then
         return nil
     end
-    local token = need(cst.firstToken(node), "indexed span lacks a source position")
+    local token = taggedvalues.need(cst.firstToken(node), "indexed span lacks a source position")
     local member: any = {
         kind = "name",
         text = writing and "set" or "get",
@@ -84,7 +84,7 @@ local function issue(node: any, owner: integer, assignment: any?, targetIndex: i
     local args: any = {index, kind = "args", exprs = {index}}
     local source, ordinal, value: any = nil, nil, nil
     if writing then
-        need(
+        taggedvalues.need(
             assignment.kind == "assignStmt" and assignment.targets[targetIndex] == node and #assignment.exprs > 0,
             "indexed span write lacks its assignment source"
         )
@@ -101,7 +101,7 @@ local function issue(node: any, owner: integer, assignment: any?, targetIndex: i
         obj = node.obj,
         name = member,
         args = args,
-        inferredType = writing and T.nil_ or node.inferredType,
+        inferredType = writing and types.nil_ or node.inferredType,
         statementOwner = node.statementOwner
     }
     local access: any = {node = node, owner = owner, call = call, writing = writing}
@@ -155,8 +155,8 @@ export function preparewrite(node: any, owner: integer, assignment: any, targetI
 end
 
 export function verify(access: any, node: any, owner: integer): boolean
-    local snapshot = need(issued[access], "indexed span call was not issued")
-    need(
+    local snapshot = taggedvalues.need(issued[access], "indexed span call was not issued")
+    taggedvalues.need(
         access.node == node
         and snapshot.node == node
         and access.writing == snapshot.writing
@@ -171,8 +171,8 @@ export function verify(access: any, node: any, owner: integer): boolean
         and node.inferredType == snapshot.result,
         "indexed span source identity mismatch"
     )
-    local view = need(checked(node, snapshot.writing), "indexed span no longer has its checked contract")
-    need(
+    local view = taggedvalues.need(checked(node, snapshot.writing), "indexed span no longer has its checked contract")
+    taggedvalues.need(
         view.nominal == snapshot.nominal
         and view.element == snapshot.element
         and view.writable == snapshot.writable
@@ -182,7 +182,7 @@ export function verify(access: any, node: any, owner: integer): boolean
     if snapshot.writing then
         local assignment = snapshot.assignment
         local sourceIndex = math.min(snapshot.targetIndex, #snapshot.sources)
-        need(
+        taggedvalues.need(
             assignment.kind == "assignStmt"
             and assignment.targets == snapshot.targets
             and assignment.exprs == snapshot.sources
@@ -194,7 +194,7 @@ export function verify(access: any, node: any, owner: integer): boolean
             "indexed span assignment changed after issue"
         )
         local value = snapshot.value
-        need(
+        taggedvalues.need(
             value.kind == "paren"
             and #value == 1
             and value[1] == snapshot.source
@@ -205,7 +205,7 @@ export function verify(access: any, node: any, owner: integer): boolean
     end
     local call = access.call
     local count = snapshot.writing and 2 or 1
-    need(
+    taggedvalues.need(
         call == snapshot.call
         and call.kind == "methodCall"
         and #call == 3

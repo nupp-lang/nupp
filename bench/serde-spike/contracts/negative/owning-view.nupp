@@ -1,11 +1,12 @@
-local core = require("serde")
-local views = require("serde.document")
+import serde
+import serde.document
+
 local record Owned is own.Closeable
     function close(takes self): nil
     end
 end
 
-local function retain(binding: core.Binding<Owned>, takes value: Owned): nil
+local function retain(binding: serde.Binding<Owned>, takes value: Owned): nil
     local owned: Owned = value
-    local escaped = views.view(binding, owned)
+    local escaped = document.view(binding, owned)
 end

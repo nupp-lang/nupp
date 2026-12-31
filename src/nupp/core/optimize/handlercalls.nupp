@@ -6,12 +6,11 @@ builders make operations the backend leaves to one
 An opcode is tried in a function of its own, where everything else is left to
 handlers, so what its machine code needs is seen apart from its neighbors'.
 ]]
-
-const construct = require("nupp.core.optimize.construct")
-const coverage = require("nupp.compiler.backend.coverage")
-const ir = require("nupp.compiler.backend.ir")
-const {type Backend} = require("nupp.compiler.backend.backend")
-const {type Builders, type Flow, type Instruction, type Result} = require("nupp.core.optimize.construct")
+import nupp.core.optimize.construct
+import nupp.compiler.backend.coverage
+import nupp.compiler.backend.ir
+import nupp.compiler.backend.backend.{Backend}
+import nupp.core.optimize.construct.{Builders, Flow, Instruction, Result}
 
 --- Lowers a graph to the machine IR `Backend` selects from.
 export type Lower = function(result: Result, instructions: {Instruction}): ir.Function

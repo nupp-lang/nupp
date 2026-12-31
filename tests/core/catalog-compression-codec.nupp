@@ -1,4 +1,5 @@
-const codec = require("nupp.runtime.core.compressioncodec")
+import nupp.runtime.core.compressioncodec
+
 cdef struct Byte
     value: uint8
 end
@@ -33,13 +34,13 @@ local function decode(
     local output = malloc((#expected + 64) as uint64)
     local consumed: integer = 0
     local written: integer = 0
-    local progress: integer = codec.needinput
+    local progress: integer = compressioncodec.needinput
     local status: int32 = 0
     local matches = true
     do
-        local state = codec.create(format, false, 6)
+        local state = compressioncodec.create(format, false, 6)
         local iterations = 0
-        while progress ~= codec.finished and status == 0 and iterations < (#bytes + #expected) * 2 + 64 do
+        while progress ~= compressioncodec.finished and status == 0 and iterations < (#bytes + #expected) * 2 + 64 do
             local count: integer = #bytes - consumed
             if count > inputWidth then
                 count = inputWidth
@@ -56,7 +57,7 @@ local function decode(
                 math.u32.wrap(count),
                 output,
                 math.u32.wrap(room),
-                codec.noflush
+                compressioncodec.noflush
             )
             assert(used >= 0 and used <= count and made >= 0 and made <= room, "codec exceeded supplied range")
             if written + made > #expected
@@ -75,7 +76,11 @@ local function decode(
     free(input)
     free(output)
 
-    return matches and status == 0 and progress == codec.finished and consumed == #bytes and written == #expected
+    return matches
+        and status == 0
+        and progress == compressioncodec.finished
+        and consumed == #bytes
+        and written == #expected
 end
 
 local function roundtrip(format: string, bytes: string, level: int32): boolean
@@ -89,9 +94,9 @@ local function roundtrip(format: string, bytes: string, level: int32): boolean
     local byte = Byte()
     local chunks: {string} = {}
     local consumed: integer = 0
-    local progress: integer = codec.needinput
+    local progress: integer = compressioncodec.needinput
     do
-        local state = codec.create(format, true, level)
+        local state = compressioncodec.create(format, true, level)
         for _ = 1, #bytes + 2048 do
             local _ = memcpy(input, bytes:sub(consumed + 1), (#bytes - consumed) as uint64)
             local used, made, nextProgress, status = state:advance(
@@ -99,7 +104,7 @@ local function roundtrip(format: string, bytes: string, level: int32): boolean
                 math.u32.wrap(#bytes - consumed),
                 output,
                 1,
-                codec.finishflush
+                compressioncodec.finishflush
             )
             if not (status == 0 and used >= 0 and used <= #bytes - consumed and made >= 0 and made <= 1) then
                 error(
@@ -122,12 +127,14 @@ local function roundtrip(format: string, bytes: string, level: int32): boolean
                 local _ = memmove(byte, output, 1ULL)
                 chunks[#chunks + 1] = string.char(byte.value)
             end
-            if progress == codec.finished then
+            if progress == compressioncodec.finished then
                 break
             end
         end
     end
-    local okay = consumed == #bytes and progress == codec.finished and decode(format, table.concat(chunks), bytes, 3, 5)
+    local okay = consumed == #bytes
+        and progress == compressioncodec.finished
+        and decode(format, table.concat(chunks), bytes, 3, 5)
     free(input)
     free(output)
 
@@ -139,30 +146,30 @@ end
 local function syncFlushBounds(): nil
     local output = malloc(7ULL)
     do
-        local state = codec.create("gzip", true, 6)
+        local state = compressioncodec.create("gzip", true, 6)
         local ok = pcall(function(): nil
-            local _ = state:advance(nil, 0, output, 1, codec.syncflush)
+            local _ = state:advance(nil, 0, output, 1, compressioncodec.syncflush)
         end)
         assert(not ok, "undersized sync flush was accepted")
-        local progress: integer = codec.needoutput
+        local progress: integer = compressioncodec.needoutput
         for _ = 1, 16 do
-            local _, _, nextProgress, status = state:advance(nil, 0, output, 7, codec.syncflush)
+            local _, _, nextProgress, status = state:advance(nil, 0, output, 7, compressioncodec.syncflush)
             assert(status == 0)
             progress = nextProgress
-            if progress == codec.needinput then
+            if progress == compressioncodec.needinput then
                 break
             end
         end
-        assert(progress == codec.needinput, "sync flush did not finish in a bounded window")
+        assert(progress == compressioncodec.needinput, "sync flush did not finish in a bounded window")
         for _ = 1, 16 do
-            local _, _, nextProgress, status = state:advance(nil, 0, output, 7, codec.finishflush)
+            local _, _, nextProgress, status = state:advance(nil, 0, output, 7, compressioncodec.finishflush)
             assert(status == 0)
             progress = nextProgress
-            if progress == codec.finished then
+            if progress == compressioncodec.finished then
                 break
             end
         end
-        assert(progress == codec.finished, "flushed stream did not finish")
+        assert(progress == compressioncodec.finished, "flushed stream did not finish")
     end
     free(output)
 end

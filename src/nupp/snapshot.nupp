@@ -64,16 +64,16 @@ import nupp.runtime.operations.{PendingOperation}
 import nupp.runtime.restorepolicies.{Capturable, Mode}
 import nupp.runtime.savesizes.{Size}
 
+import nupp.vm.files
+import nupp.runtime.restorepolicies
+import nupp.runtime.basedsave
+import nupp.runtime.compactsave
+import nupp.runtime.savesizes
+import nupp.vm.snapshot
+
 export nupp.runtime.operations.{PendingOperation}
 export nupp.runtime.restorepolicies.{Capturable, Mode}
 export nupp.runtime.savesizes.{Size}
-
-const host = require("nupp.vm.snapshot")
-const files = require("nupp.vm.files")
-const restorepolicies = require("nupp.runtime.restorepolicies")
-const basedsave = require("nupp.runtime.basedsave")
-const compactsave = require("nupp.runtime.compactsave")
-const savesizes = require("nupp.runtime.savesizes")
 
 --- Per-operation policy for one record shape: `shape` is a record value or its
 --- runtime shape name, `name` its durable name, `transient` the fields saved as
@@ -197,7 +197,7 @@ function Prepared.close(takes self: Prepared): nil
         return
     end
     state._open = false
-    host.discard(state._staged, state._resources)
+    snapshot.discard(state._staged, state._resources)
 end
 
 --- Keeps the graph `value` reaches as a base for later saves of it. Call it at
@@ -223,7 +223,7 @@ end
 export function base(value: any, options: Options?): Base
     local policies = options ~= nil and options.policies or nil
     local resources = options ~= nil and options.resources or nil
-    local made = basedsave.baseOf(host.save(value, policies, resources))
+    local made = basedsave.baseOf(snapshot.save(value, policies, resources))
 
     return Base(id = made.id, _base = made)
 end
@@ -245,7 +245,7 @@ export function save(value: any, options: Options?): string
     local policies = options ~= nil and options.policies or nil
     local resources = options ~= nil and options.resources or nil
     local against = options ~= nil and options.base or nil
-    local graph = host.save(value, policies, resources)
+    local graph = snapshot.save(value, policies, resources)
 
     return against ~= nil and basedsave.pack(graph, against._base) or compactsave.pack(graph)
 end
@@ -256,12 +256,12 @@ local function prepareValue(graph: string, options: Options?, executable: boolea
     local policies = options ~= nil and options.policies or nil
     local resources = options ~= nil and options.resources or nil
     local mode = options ~= nil and options.mode or nil
-    local value, staged = host.prepare(graph, shape, policies, resources, executable, mode)
+    local value, staged = snapshot.prepare(graph, shape, policies, resources, executable, mode)
     local validate = options ~= nil and options.validate or nil
     if validate ~= nil then
         local ok, problem = pcall(validate, value)
         if not ok then
-            host.discard(staged, resources)
+            snapshot.discard(staged, resources)
             error("snapshot validate: " .. tostring(problem), 2)
         end
     end
@@ -290,7 +290,7 @@ end
 export function loadInto(bytes: string, target: any, options: Options?): any
     local policies = options ~= nil and options.policies or nil
     local resources = options ~= nil and options.resources or nil
-    local value = host.loadInto(
+    local value = snapshot.loadInto(
         graphOf(bytes, options),
         target,
         policies,
@@ -305,26 +305,26 @@ end
 --- cycles. It reads back without the program's declarations.
 --- @raises string when the value holds a record, function, metatable or resource
 export function saveData(value: any): string
-    return host.saveData(value)
+    return snapshot.saveData(value)
 end
 
 --- Reads plain data written by `saveData`.
 --- @raises string when the bytes are malformed or are not plain data
 export function loadData(bytes: string): any
-    return host.loadData(bytes)
+    return snapshot.loadData(bytes)
 end
 
 --- Tracks a table as a resource of an application `kind`, so saves capture it
 --- through that kind's registration instead of copying it.
 --- @raises string when the kind is reserved or the table is a runtime resource
 export function track(object: {[any]: any}, kind: string): nil
-    host.track(object, kind)
+    snapshot.track(object, kind)
 end
 
 --- Stops tracking a table; it saves as an ordinary table again.
 --- @raises string when the table is a runtime resource
 export function untrack(object: {[any]: any}): nil
-    host.untrack(object)
+    snapshot.untrack(object)
 end
 
 --- Sets what whole-VM checkpoints do with `nupp.io.files` files open at
@@ -332,14 +332,14 @@ end
 --- itself checkpointed.
 --- @raises string when the path is empty or the strategy is unknown
 export function fileStrategy(path: string, strategy: FileStrategy?): nil
-    host.fileStrategy(path, strategy)
+    snapshot.fileStrategy(path, strategy)
 end
 
 --- Sets the strategy for writable files no path rule names; nil restores the
 --- default, `"refuse"`. Read-only files default to `"verify"`.
 --- @raises string when the strategy is unknown
 export function writableFileStrategy(strategy: FileStrategy?): nil
-    host.fileStrategy(nil, strategy)
+    snapshot.fileStrategy(nil, strategy)
 end
 
 --- Writes a durable save of `value`, prepared in a scratch VM, and publishes
@@ -347,12 +347,12 @@ end
 --- @raises string when a hook fails, the save holds functions, or the file cannot be
 ---     written
 export function durable(value: any, options: DurableOptions): string
-    local found = host.loadData(host.durable(value, options))
+    local found = snapshot.loadData(snapshot.durable(value, options))
     found.root = compactsave.pack(found.root as string)
     for name, graph in pairs(found.sections) do
         found.sections[name] = compactsave.pack(graph as string)
     end
-    local bytes = compactsave.pack(host.saveData(found))
+    local bytes = compactsave.pack(snapshot.saveData(found))
     local path = options.path
     if path ~= nil then
         local written, problem = files.writeAtomic(path, bytes)
@@ -367,7 +367,7 @@ end
 --- @raises string when the bytes are not a durable save
 local function envelope(bytes: string): any
     local read, found = pcall(function(): any
-        return host.loadData(compactsave.unpack(bytes))
+        return snapshot.loadData(compactsave.unpack(bytes))
     end)
     if not read or type(found) ~= "table" or found.format ~= "nupp.snapshot.durable" then
         error("snapshot: not a durable save", 3)
@@ -632,7 +632,7 @@ export function capture(borrows game: Capturable, options: CaptureOptions?): (st
     )
 end
 
-local anyAtomic: any = host.atomic
+local anyAtomic: any = snapshot.atomic
 local runAtomic = anyAtomic as function<R...>(function(): R...): R...
 
 --- Runs `body` as one step no capture falls inside, and answers what it

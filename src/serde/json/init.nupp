@@ -116,6 +116,19 @@ Both return a value that `write` appends without another walk or validation.
 string-only form accepted by both `key` and `write`; these handles are interned,
 so repeated schema keys share their encoded representation.
 ]==]
+import nupp.serde.internal.publication
+import nupp.serde.internal.json.syntax
+import nupp.serde.internal.errors
+import nupp.serde.internal.json.extensions
+import nupp.serde.internal.json.compiled
+import nupp.serde.internal.json.defaults
+import nupp.io.internal
+import nupp.serde.internal.json.plan
+import nupp.serde.internal.json
+import nupp.serde.internal.json.document
+import nupp.serde.internal.json.values
+import nupp.serde.internal.json.lower
+import nupp.io.internal.bytes.{Buffer}
 
 export nupp.serde.internal.document.{membernamepolicy}
 export nupp.serde.internal.json.defaults.{defaultpolicy}
@@ -141,23 +154,8 @@ export nupp.serde.internal.json.values.{
     verifiedstring,
 }
 
-local byteapi = require("nupp.io.internal.bytes")
-
 local core = require("nupp.serde.internal.value")
-local publication = require("nupp.serde.internal.publication")
-local plans = require("nupp.serde.internal.json.plan")
-local readers = require("nupp.serde.internal.json.reader")
-local writers = require("nupp.serde.internal.json.writer")
-local documents = require("nupp.serde.internal.json.document")
-local syntax = require("nupp.serde.internal.json.syntax")
-local json = require("nupp.serde.internal.json.values")
-const {type Buffer} = require("nupp.io.internal.bytes")
 local contexts = require("nupp.serde.internal.context")
-local errors = require("nupp.serde.internal.errors")
-local extensions = require("nupp.serde.internal.json.extensions")
-local compiled = require("nupp.serde.internal.json.compiled")
-local lowering = require("nupp.serde.internal.json.lower")
-local defaults = require("nupp.serde.internal.json.defaults")
 local documentValues = require("nupp.serde.internal.document")
 
 --- Identifies JSON as the codec in a [](serde.Context) it attaches, so a
@@ -167,11 +165,11 @@ export const identity: table = {}
 local interface WriteOperation<T>
     encode: function(self, borrows value: T): string
     append: function(self, borrows value: T, exclusive buffer: Buffer): nil
-    writeValue: function(self, borrows value: T, exclusive sink: json.Writer): nil
+    writeValue: function(self, borrows value: T, exclusive sink: values.Writer): nil
 end
 local record Write<T, M is core.Member> is WriteOperation<T>
     @readonly adapter: core.Adapter<T, M>
-    @readonly factory: plans.PolicyFactory
+    @readonly factory: plan.PolicyFactory
     @readonly operation: extensions.Operation<T, M>
     @readonly cache: extensions.Scope
     -- The value's bytes from its selected encoding in one pass, or nil when it
@@ -181,43 +179,37 @@ local record Write<T, M is core.Member> is WriteOperation<T>
         if encoding == nil then
             return nil
         end
-        local out = lowering.out()
-        if not pcall(encoding.emit, encoding, value, out, encoding.dynamic and lowering.Budget() or nil) then
+        local out = lower.out()
+        if not pcall(encoding.emit, encoding, value, out, encoding.dynamic and lower.Budget() or nil) then
             return nil
         end
 
         return out:text()
     end
 
-    function writeValue(self, borrows value: T, exclusive sink: json.Writer): nil
+    function writeValue(self, borrows value: T, exclusive sink: values.Writer): nil
         local operation = self.operation
         local encoding = operation.encoding
         local bytes = self:bytes(value)
         if bytes ~= nil then
-            sink:write(json.fragment(bytes))
+            sink:write(values.fragment(bytes))
             return
         end
         if encoding ~= nil then
-            local ok, problem = pcall(
-                encoding.write,
-                encoding,
-                value,
-                sink,
-                encoding.dynamic and lowering.Budget() or nil
-            )
+            local ok, problem = pcall(encoding.write, encoding, value, sink, encoding.dynamic and lower.Budget() or nil)
             if not ok then
                 sink:abort()
                 error(errors.wraperror(problem, "$", nil), 0)
             end
             return
         end
-        local writer = writers.output(sink, self.factory, operation.policy, operation.plan, self.cache)
+        local writer = json.writer.output(sink, self.factory, operation.policy, operation.plan, self.cache)
         writer:emit(self.adapter, value)
         writer:close()
     end
 
     function append(self, borrows value: T, exclusive buffer: Buffer): nil
-        local sink = json.newWriter(buffer)
+        local sink = values.newWriter(buffer)
         self:writeValue(value, sink)
         sink:close()
     end
@@ -227,7 +219,7 @@ local record Write<T, M is core.Member> is WriteOperation<T>
         if bytes ~= nil then
             return bytes
         end
-        local buffer = require("nupp.io.internal.bytes").newBuffer()
+        local buffer = internal.bytes.newBuffer()
         self:append(value, buffer)
 
         return buffer:tostring()
@@ -235,14 +227,14 @@ local record Write<T, M is core.Member> is WriteOperation<T>
 end
 
 -- Writes a value straight into a caller's byte buffer in the writer's batches.
-local function appendTo<T>(selected: WriteOperation<T>, borrows value: T, exclusive buffer: byteapi.Buffer): nil
-    const sink = json.newBufferWriter(buffer)
+local function appendTo<T>(selected: WriteOperation<T>, borrows value: T, exclusive buffer: internal.bytes.Buffer): nil
+    const sink = values.newBufferWriter(buffer)
     selected:writeValue(value, sink)
     sink:close()
 end
 
 local record SelectWrite<T> is core.Consumer<T, nil, nil>
-    @readonly factory: plans.PolicyFactory
+    @readonly factory: plan.PolicyFactory
     @readonly cache: extensions.Scope
     result: WriteOperation<T>?
     function apply<M is core.Member>(self, adapter: core.Adapter<T, M>, borrows state: nil): nil
@@ -262,7 +254,7 @@ local record Read<T, M is core.Member> is ReadOperation<T>
     @readonly binding: core.Binding<T>
     @readonly native: compiled.Decoder<T>?
     @readonly adapter: core.Adapter<T, M>
-    @readonly factory: plans.PolicyFactory
+    @readonly factory: plan.PolicyFactory
     @readonly operation: extensions.Operation<T, M>
     function read(self, bytes: string, context: core.Context?): T
         local operation = self.operation
@@ -275,7 +267,7 @@ local record Read<T, M is core.Member> is ReadOperation<T>
         end
         local cursor = syntax.reader(bytes:sub(1))
         local source = contexts.contextbuilder(identity, self.factory as table, context):freeze()
-        local reader = readers.input(cursor, operation.policy, operation.plan, source)
+        local reader = json.reader.input(cursor, operation.policy, operation.plan, source)
         local ok, result = pcall(self.adapter.read, self.adapter, reader)
         reader:expire()
         if not ok then
@@ -291,7 +283,7 @@ local record Read<T, M is core.Member> is ReadOperation<T>
 end
 local record SelectRead<T> is core.Consumer<T, nil, nil>
     @readonly binding: core.Binding<T>
-    @readonly factory: plans.PolicyFactory
+    @readonly factory: plan.PolicyFactory
     @readonly cache: extensions.Scope
     result: ReadOperation<T>?
     function apply<M is core.Member>(self, adapter: core.Adapter<T, M>, borrows state: nil): nil
@@ -309,12 +301,12 @@ end
 local function decodeContents<D>(
     adapter: core.DocumentAdapter<D>,
     bytes: string,
-    factory: plans.PolicyFactory,
+    factory: plan.PolicyFactory,
     context: core.Context?
 ): D
     local cursor = syntax.reader(bytes)
     local source = contexts.contextbuilder(identity, factory as table, context):freeze()
-    local reader = documents.contents(cursor, source)
+    local reader = document.contents(cursor, source)
     local ok, result = pcall(adapter.readcontents, adapter, reader)
     reader:expire()
     if not ok then
@@ -342,13 +334,18 @@ export interface Codec
     decodedocument: function<D>(self, adapter: core.DocumentAdapter<D>, bytes: string, context: core.Context?): D
 
     --- Writes one value into a JSON writer. See [](writevalue).
-    writevalue: function<T>(self, binding: core.Binding<T>, borrows value: T, exclusive sink: json.Writer): nil
+    writevalue: function<T>(self, binding: core.Binding<T>, borrows value: T, exclusive sink: values.Writer): nil
 
     --- Encodes a value. See [](encode).
     encode: function<T>(self, binding: core.Binding<T>, borrows value: T): string
 
     --- Appends a value to a buffer. See [](encodeinto).
-    encodeinto: function<T>(self, binding: core.Binding<T>, borrows value: T, exclusive buffer: byteapi.Buffer): nil
+    encodeinto: function<T>(
+        self,
+        binding: core.Binding<T>,
+        borrows value: T,
+        exclusive buffer: internal.bytes.Buffer
+    ): nil
 
     --- Decodes a value. See [](decode).
     decode: function<T>(self, binding: core.Binding<T>, bytes: string, context: core.Context?): T
@@ -357,7 +354,7 @@ export interface Codec
     decodebuffer: function<T>(
         self,
         binding: core.Binding<T>,
-        exclusive input: byteapi.Buffer,
+        exclusive input: internal.bytes.Buffer,
         context: core.Context?
     ): T
 
@@ -369,7 +366,7 @@ export interface Codec
 end
 
 local record Cached is Codec
-    @readonly factory: plans.PolicyFactory
+    @readonly factory: plan.PolicyFactory
     @readonly cache: extensions.Scope
     lastReadBinding: unknown = nil
     lastRead: unknown = nil
@@ -417,7 +414,7 @@ local record Cached is Codec
         return decodeContents(adapter, bytes, self.factory, context)
     end
 
-    function writevalue<T>(self, binding: core.Binding<T>, borrows value: T, exclusive sink: json.Writer): nil
+    function writevalue<T>(self, binding: core.Binding<T>, borrows value: T, exclusive sink: values.Writer): nil
         self:writing(binding):writeValue(value, sink)
     end
 
@@ -425,7 +422,12 @@ local record Cached is Codec
         return self:writing(binding):encode(value)
     end
 
-    function encodeinto<T>(self, binding: core.Binding<T>, borrows value: T, exclusive buffer: byteapi.Buffer): nil
+    function encodeinto<T>(
+        self,
+        binding: core.Binding<T>,
+        borrows value: T,
+        exclusive buffer: internal.bytes.Buffer
+    ): nil
         const mark = buffer:len()
         const ok, problem = pcall(appendTo, self:writing(binding), value, buffer)
         if not ok then
@@ -439,7 +441,12 @@ local record Cached is Codec
         return self:reading(binding):read(bytes, context)
     end
 
-    function decodebuffer<T>(self, binding: core.Binding<T>, exclusive input: byteapi.Buffer, context: core.Context?): T
+    function decodebuffer<T>(
+        self,
+        binding: core.Binding<T>,
+        exclusive input: internal.bytes.Buffer,
+        context: core.Context?
+    ): T
         return self:reading(binding):read(input:tostring(), context)
     end
 
@@ -462,7 +469,7 @@ end
 --- @param member the member a codec asks about
 --- @param epochtimestamps whether document timestamps are written as epoch seconds
 --- @return the policy, or nil
-export function documentpolicy<M is core.Member>(member: M, epochtimestamps: boolean): plans.Policy<M>?
+export function documentpolicy<M is core.Member>(member: M, epochtimestamps: boolean): plan.Policy<M>?
     return documentValues.policy(member, epochtimestamps)
 end
 
@@ -483,7 +490,7 @@ end
 --- @param policy the policy; nil is [](defaultpolicy)
 --- @param capacity the most bindings to retain selections for; nil is 256
 --- @return the codec
-export function codec(policy: plans.PolicyFactory?, capacity: integer?): Codec
+export function codec(policy: plan.PolicyFactory?, capacity: integer?): Codec
     local selected = policy or defaults.defaultpolicy
     return Cached(factory = selected, cache = extensions.scope(selected, capacity))
 end
@@ -517,7 +524,7 @@ end
 --- @param value the value
 --- @param buffer the buffer to append to
 --- @raises serde.Error when a value cannot be represented, at its path
-export function encodeinto<T>(binding: core.Binding<T>, borrows value: T, exclusive buffer: byteapi.Buffer): nil
+export function encodeinto<T>(binding: core.Binding<T>, borrows value: T, exclusive buffer: internal.bytes.Buffer): nil
     shared:encodeinto(binding, value, buffer)
 end
 
@@ -552,7 +559,11 @@ end
 --- @param context a parent for the context the decoder attaches, or nil
 --- @return the value
 --- @raises serde.Error with the path and byte offset of the failure
-export function decodebuffer<T>(binding: core.Binding<T>, exclusive input: byteapi.Buffer, context: core.Context?): T
+export function decodebuffer<T>(
+    binding: core.Binding<T>,
+    exclusive input: internal.bytes.Buffer,
+    context: core.Context?
+): T
     return shared:decodebuffer(binding, input, context)
 end
 
@@ -577,7 +588,7 @@ end
 --- @param value the value
 --- @param sink the writer, positioned where a value may go
 --- @raises serde.Error when a value cannot be represented, at its path
-export function writevalue<T>(binding: core.Binding<T>, borrows value: T, exclusive sink: json.Writer): nil
+export function writevalue<T>(binding: core.Binding<T>, borrows value: T, exclusive sink: values.Writer): nil
     shared:writevalue(binding, value, sink)
 end
 
@@ -613,7 +624,7 @@ end
 --- assert(out:tostring() == [[{"ok":true}]])
 --- ```
 --- @export
-export interface Writer is json.Writer
+export interface Writer is values.Writer
     --- Adapts caller-owned output storage for incremental JSON writing.
     ---
     --- ```nupp
@@ -626,7 +637,7 @@ export interface Writer is json.Writer
     --- @param out the output storage borrowed until the writer closes
     --- @param nullvalue the value to encode as JSON null
     --- @return the incremental JSON writer
-    function of(exclusive out: byteapi.Buffer, nullvalue: any?): affine(Writer) borrows (out)
-        return json.newBufferWriter(out, nullvalue)
+    function of(exclusive out: internal.bytes.Buffer, nullvalue: any?): affine(Writer) borrows (out)
+        return values.newBufferWriter(out, nullvalue)
     end
 end

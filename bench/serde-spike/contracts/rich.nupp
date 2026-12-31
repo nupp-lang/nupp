@@ -1,15 +1,18 @@
-local __serdeJson = require("serde.json")
-local model = require("example.richmodel")
-local core = require("serde")
-local json = require("serde.json")
-local schema = model.newModel()
-local binding = model.binding(schema)
-local first, second = json.codec(model.policy(true)), json.codec(model.policy(false))
+import serde.json
+import serde.debug
+import example.richmodel
+import serde
+import serde.document
+import serde.codec
+
+local schema = richmodel.newModel()
+local binding = richmodel.binding(schema)
+local first, second = json.codec(richmodel.policy(true)), json.codec(richmodel.policy(false))
 -- The first operation is decode: no model value exists to inspect while the
 -- codec resolves members, names, recursive edges, and construction support.
 local cold = first:decode(binding, [[{"identifier":"cold","created":0}]])
 assert(cold.id == "cold" and cold.created.seconds == "0")
-local value = model.Packet(id = "abc", created = core.Timestamp(seconds = "1700000000", nanos = 0))
+local value = richmodel.Packet(id = "abc", created = serde.Timestamp(seconds = "1700000000", nanos = 0))
 local encoded = first:encode(binding, value)
 assert(encoded == [[{"identifier":"abc","created":1700000000}]])
 local decoded = first:decode(binding, encoded)
@@ -17,36 +20,35 @@ assert(decoded.id == "abc" and decoded.created.seconds == "1700000000" and decod
 assert(second:encode(binding, value) == [[{"id":"abc","created":"2023-11-14T22:13:20Z"}]])
 print("rich binding round-trip passed")
 
-local indexed = model.indexed(schema)
-local slots = model.indexedValue(schema, value.id, value.created)
+local indexed = richmodel.indexed(schema)
+local slots = richmodel.indexedValue(schema, value.id, value.created)
 assert(first:encode(indexed, slots) == encoded)
 local restored = first:decode(indexed, encoded)
 assert(first:encode(indexed, restored) == encoded)
 assert(
     not pcall(function(): nil
-        local foreign = model.indexedValue(model.newModel(), value.id, value.created)
+        local foreign = richmodel.indexedValue(richmodel.newModel(), value.id, value.created)
         first:encode(indexed, foreign)
     end)
 )
 
-local fractional = model.Packet(id = "fraction", created = core.Timestamp(seconds = "-1", nanos = 123456789))
+local fractional = richmodel.Packet(id = "fraction", created = serde.Timestamp(seconds = "-1", nanos = 123456789))
 for _, profile in ipairs({first, second}) do
     local bytes = profile:encode(binding, fractional)
     local actual = profile:decode(binding, bytes)
     assert(actual.created.seconds == "-1" and actual.created.nanos == 123456789)
 end
 
-local documents = require("serde.document")
-local withDocument = model.Packet(
+local withDocument = richmodel.Packet(
     id = "doc",
     created = value.created,
-    document = documents.object({
-        documents.Entry(
+    document = document.object({
+        document.Entry(
             name = "items",
-            value = documents.list({
-                documents.null(),
-                documents.numbertoken("123456789012345678901234567890"),
-                documents.string("last")
+            value = document.list({
+                document.null(),
+                document.numbertoken("123456789012345678901234567890"),
+                document.string("last")
             })
         )
     })
@@ -58,16 +60,14 @@ assert(items:size() == 3 and items:at(1).kind == "null")
 assert(items:at(2):numbertoken() == "123456789012345678901234567890")
 assert(first:encode(binding, documentValue) == documentBytes)
 
-local timestamps = require("serde.codec")
 for _, seconds in ipairs({"900719925474099312345", "-900719925474099312345", "-1", "0"}) do
-    local stamp = core.Timestamp(seconds = seconds, nanos = 123456789)
-    local actual = timestamps.parseepoch(timestamps.formatepoch(stamp))
+    local stamp = serde.Timestamp(seconds = seconds, nanos = 123456789)
+    local actual = codec.parseepoch(codec.formatepoch(stamp))
     assert(actual.seconds == seconds and actual.nanos == stamp.nanos)
 end
 
-local debug = require("serde.debug")
-local child = model.Packet(id = "child", created = value.created, choice = model.knownChoice("known"))
-local parent = model.Packet(
+local child = richmodel.Packet(id = "child", created = value.created, choice = richmodel.knownChoice("known"))
+local parent = richmodel.Packet(
     id = "parent",
     created = value.created,
     next = child,
@@ -79,9 +79,9 @@ for _, profile in ipairs({first, second}) do
     assert(actual.labels ~= nil and actual.labels[-2] == "negative" and actual.labels[2147483647] == "max")
     assert(actual.next ~= nil and actual.next.id == "child")
     assert(profile:encode(binding, actual) == bytes)
-    local indexed = profile:decode(model.indexed(schema), bytes)
-    assert(profile:encode(model.indexed(schema), indexed) == bytes)
-    assert(debug.render(binding, actual) == debug.render(model.indexed(schema), indexed))
+    local indexed = profile:decode(richmodel.indexed(schema), bytes)
+    assert(profile:encode(richmodel.indexed(schema), indexed) == bytes)
+    assert(debug.render(binding, actual) == debug.render(richmodel.indexed(schema), indexed))
 end
 
 local unknownBytes = [[{"identifier":"unknown","created":0,"choice":{"future":{"exact":999999999999999999999999}}}]]
@@ -109,13 +109,13 @@ for _, bytes in ipairs({
 end
 assert(
     not pcall(function(): unknown
-        return first:decode(model.binding(model.newModel(true)), "{}")
+        return first:decode(richmodel.binding(richmodel.newModel(true)), "{}")
     end)
 )
 assert(
     not pcall(function(): string
-        return first:encode(model.binding(model.newModel(true)), value)
+        return first:encode(richmodel.binding(richmodel.newModel(true)), value)
     end)
 )
-assert(second:encode(model.binding(model.newModel(true)), value) == second:encode(binding, value))
+assert(second:encode(richmodel.binding(richmodel.newModel(true)), value) == second:encode(binding, value))
 print("maps, recursion, unknown unions, and model-blind traversal passed")
