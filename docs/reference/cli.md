@@ -281,23 +281,29 @@ refused by name rather than guessed at as a repository.
 
 #### Writing a template
 
-A template is a directory tree with one `template.lua` at its root, which is not
+A template is a directory tree with one `template.nupp` at its root, which is not
 copied. Every other file is carried, `.git` at any depth is not, and `${name}`
 is replaced in both file contents and path components, so
 `src/${moduleName}.nupp` becomes a file named for the project. Write `$${` for a
 literal `${`.
 
-```lua [template.lua]
+```nupp [template.nupp]
 return {
-   description = "A runnable program",
-   variables = {
-      name = {pattern = "^[a-z0-9][a-z0-9_-]*$", invalid = "lowercase, please"},
-      author = {description = "Author", default = "unknown"},
-   },
-   raw = { "assets/**" },
-   after = { "git" },
+    description = "A runnable program",
+    variables = {
+        name = {pattern = "^[a-z0-9][a-z0-9_-]*$", invalid = "lowercase, please"},
+        author = {description = "Author", default = "unknown"},
+    },
+    raw = {"assets/**"},
+    after = {"git"},
 }
 ```
+
+`template.nupp` is data, read the way a `package.nupp` is: the table it
+returns holds strings, booleans and tables of them, strings may be joined with
+`..`, and a `const NAME = value` line above the `return` names a value for
+reuse. Nothing in it is called or computed, so reading a template runs none of
+it.
 
 `name`, `moduleName` (the name with its hyphens and underscores removed)
 and `directory` are always defined. A template may declare `name` to constrain

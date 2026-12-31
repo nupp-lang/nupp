@@ -824,19 +824,19 @@ local RESOURCES = {
     -- them means staging beside the build rather than under the modules, and a
     -- resource landing there is dropped from a bundle as unreachable.
     --
-    -- `tests/integration/templates/templatetest.lua` holds this list to the directory,
-    -- so a template file added without a line here fails the suite rather than going
-    -- quietly missing from every released binary.
+    -- `tests/integration/templates/contracts/resources/templateresourcetest.nupp` holds
+    -- this list to the directory, so a template file added without a line here fails
+    -- the suite rather than going quietly missing from every released binary.
     {source = "templates/app/.gitignore", output = "nupp/compiler/templates/app/.gitignore"},
     {source = "templates/app/README.md", output = "nupp/compiler/templates/app/README.md"},
     {source = "templates/app/package.nupp", output = "nupp/compiler/templates/app/package.nupp"},
     {source = "templates/app/src/greeting.nupp", output = "nupp/compiler/templates/app/src/greeting.nupp"},
     {source = "templates/app/src/main.nupp", output = "nupp/compiler/templates/app/src/main.nupp"},
-    {source = "templates/app/template.lua", output = "nupp/compiler/templates/app/template.lua"},
+    {source = "templates/app/template.nupp", output = "nupp/compiler/templates/app/template.nupp"},
     {source = "templates/app/tests/greetingtest.nupp", output = "nupp/compiler/templates/app/tests/greetingtest.nupp"},
     {source = "templates/lib/package.nupp", output = "nupp/compiler/templates/lib/package.nupp"},
     {source = "templates/lib/src/${moduleName}.nupp", output = "nupp/compiler/templates/lib/src/${moduleName}.nupp"},
-    {source = "templates/lib/template.lua", output = "nupp/compiler/templates/lib/template.lua"},
+    {source = "templates/lib/template.nupp", output = "nupp/compiler/templates/lib/template.nupp"},
     {source = "templates/lib/tests/greettest.nupp", output = "nupp/compiler/templates/lib/tests/greettest.nupp"},
 }
 

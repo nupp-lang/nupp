@@ -15,7 +15,7 @@ local M = {}
 
 function M.aRemoteScaffoldsIdenticallyToTheSameTreeOnDisk(): nil
     local dir, url = repository({
-        ["template.lua"] = [[return {variables = {who = {default = "world"}}}]],
+        ["template.nupp"] = [[return {variables = {who = {default = "world"}}}]],
         ["src/main.nupp"] = "print(\"hello ${who} from ${name}\")",
         [".gitignore"] = "/build/",
     })
@@ -40,7 +40,7 @@ end
 
 function M.aRemoteTemplateCanLiveInASubdirectory(): nil
     local dir, url = repository({
-        ["templates/game/template.lua"] = "return {}",
+        ["templates/game/template.nupp"] = "return {}",
         ["templates/game/main.nupp"] = "print(\"${name}\")",
         ["README.md"] = "the repository, not the template",
     })
@@ -63,7 +63,7 @@ function M.aTreeThatIsNotATemplateIsRefusedAfterFetching(): nil
     assert(loader("nupp.compiler.fs").mkdir(scratch))
     local fetched, err = template.fetch({kind = "remote", url = url}, scratch)
     testAssert.eq(fetched, nil, "a repository without a manifest is not a template")
-    assert(err:find("template.lua", 1, true), err)
+    assert(err:find("template.nupp", 1, true), err)
     remove(dir)
     remove(scratch)
 end
@@ -75,7 +75,7 @@ function M.aRemoteTemplateNeverCausesItsOwnManifestToBeLoaded(): nil
     -- that a fetched tree ran nothing.
     local sentinel = tempDirectory()
     local files: any = {
-        ["template.lua"] = [[return {after = {"check"}}]],
+        ["template.nupp"] = [[return {after = {"check"}}]],
         [
             "nupp.lua"
         ] = (
@@ -117,7 +117,7 @@ end
 
 function M.gitIsTheOneStepARemoteKeeps(): nil
     local dir, url = repository({
-        ["template.lua"] = [[return {after = {"git", "check", "build", "test"}}]],
+        ["template.nupp"] = [[return {after = {"git", "check", "build", "test"}}]],
         ["a.txt"] = "x",
     })
     local scratch = tempDirectory()

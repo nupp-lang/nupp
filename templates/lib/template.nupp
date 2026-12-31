@@ -6,7 +6,7 @@ return {
     variables = {
         name = {
             pattern = "^[a-z0-9][a-z0-9_-]*$",
-            invalid = "library name must use lowercase letters, digits, hyphens," .. " or underscores",
+            invalid = "library name must use lowercase letters, digits, hyphens, or underscores",
         },
     },
 
