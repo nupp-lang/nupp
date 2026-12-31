@@ -1,0 +1,178 @@
+-- Lower suspension at a checked edge. Only the encoder knows about SP,
+-- the x2/rdx frame argument and the x3/rcx cancellation input.
+import compiler.edit.binary
+import compiler.edit.native
+import compiler.edit.recovery
+import compiler.edit.task
+
+const word = binary.word
+const byte = string.char
+const PAUSE = -500
+const RETURNED = -501
+const CANCEL = -502
+const UNWIND = -503
+const COLD = -504
+const RESUME = -600
+const CALL = -800
+
+export type Writer = {
+    target: native.Target,
+    arm: boolean,
+    put: function(string): nil,
+    patch: function(integer, string, boolean, string): nil,
+    mark: function(integer): nil,
+    leave: string,
+    finish: integer,
+    saved: integer
+}
+
+export function stack(arm: boolean, slot: integer, reg: integer, load: boolean): string
+    if arm then
+        return word((load and 0xf94003e0 or 0xf90003e0) | (slot << 10) | reg)
+    end
+    local op = load and 0x8b or 0x89
+    if slot < 16 then
+        return byte(0x48, op, 0x44 + 8 * reg, 0x24, slot * 8)
+    end
+
+    return byte(0x48, op, 0x84 + 8 * reg, 0x24) .. word(slot * 8)
+end
+
+local function access(w: Writer, slot: integer, reg: integer, load: boolean): nil
+    if w.arm then
+        w.put(word((load and 0xf9400040 or 0xf9000040) | (slot << 10) | reg))
+    else
+        local op = load and 0x8b or 0x89
+        w.put(
+            slot < 16 and byte(0x48, op, 0x42 + 8 * reg, slot * 8) or byte(0x48, op, 0x82 + 8 * reg) .. word(slot * 8)
+        )
+    end
+end
+
+local function set(w: Writer, slot: integer, n: integer): nil
+    if n == 0 and w.arm then
+        access(w, slot, 31, false)
+    else
+        w.put(native.load(w.target, 0, n))
+        access(w, slot, 0, false)
+    end
+end
+
+local function branch(w: Writer, reg: integer, n: integer, to: integer): nil
+    w.put(w.arm and word(0xf100001f | (n << 10) | (reg << 5)) or byte(0x48, 0x83, 0xf8 + reg, n))
+    w.patch(to, "eq", false, "")
+end
+
+local function transfer(w: Writer, p: recovery.Point, save: boolean): nil
+    for i, v in ipairs(p.values) do
+        if save then
+            w.put(stack(w.arm, v, 0, true))
+            access(w, p.slots[i], 0, false)
+        else
+            access(w, p.slots[i], 0, true)
+            w.put(stack(w.arm, v, 0, false))
+        end
+    end
+end
+
+-- A terminal frame is idempotent. A live continuation re-enters at the
+-- successor with new physical homes, bypassing the committed operation.
+export function entry(w: Writer, layout: recovery.Layout): nil
+    local scratch = w.arm and 9 or 7
+    access(w, 0, scratch, true)
+    branch(w, scratch, task.INITIAL, COLD)
+    branch(w, scratch, task.WAITING, RETURNED)
+    access(w, 3, 0, true)
+    w.put(w.leave)
+    w.mark(RETURNED)
+    access(w, recovery.POINT, scratch, true)
+    for _, p in ipairs(layout.points) do
+        branch(w, scratch, p.id, RESUME - p.id)
+    end
+    -- Invalid physical state is a compiler/runtime contract violation.
+    w.put(w.arm and word(0xd4200000) or byte(0x0f, 0x0b))
+    for _, p in ipairs(layout.points) do
+        w.mark(RESUME - p.id)
+        transfer(w, p, false)
+        if p.wait.callee ~= "" then
+            w.patch(CALL - p.id, "", false, "")
+        else
+            branch(w, w.arm and 3 or 1, 1, CANCEL)
+            set(w, recovery.MASK, 0)
+            w.patch(p.dest, "", false, "")
+        end
+    end
+    w.mark(COLD)
+end
+
+-- Capture rollback-only values before the edge's simultaneous assignment.
+export function capture(w: Writer, p: recovery.Point): nil
+    if p.wait.owner >= 0 then
+        w.put(stack(w.arm, p.wait.field, 0, true))
+        access(w, recovery.FIELD, 0, false)
+        w.put(stack(w.arm, p.wait.owner, 0, true))
+        access(w, recovery.OWNER, 0, false)
+        set(w, recovery.MASK, 1)
+    end
+end
+
+export function suspend(w: Writer, p: recovery.Point): nil
+    transfer(w, p, true)
+    set(w, recovery.POINT, p.id)
+    access(w, recovery.COMMITS, 0, true)
+    w.put(w.arm and word(0x91000400) or byte(0x48, 0xff, 0xc0))
+    access(w, recovery.COMMITS, 0, false)
+    if p.wait.callee == "" then
+        w.patch(PAUSE, "", false, "")
+        return
+    end
+
+    -- A fresh child owns the second frame. A re-entry preserves it and
+    -- delivers cancellation to the innermost frame first.
+    local child: integer = recovery.WORDS
+    set(w, child, 0)
+    set(w, child + recovery.COMMITS, 0)
+    w.mark(CALL - p.id)
+    w.put(stack(w.arm, p.wait.pending, w.arm and 0 or 7, true))
+    w.put(w.arm and word(0x91000042 | ((child * 8) << 10)) or byte(0x48, 0x81, 0xc2) .. word(child * 8))
+    w.patch(0, "", false, p.wait.callee)
+    w.put(stack(w.arm, w.saved, 2, true))
+    local status = w.arm and 1 or 6
+    access(w, child, status, true)
+    branch(w, status, task.WAITING, PAUSE)
+    local ok = CALL - 128 - p.id
+    branch(w, status, task.DONE, ok)
+    access(w, child + 4, 0, true)
+    access(w, 4, 0, false)
+    w.patch(UNWIND, "", false, "")
+    w.mark(ok)
+    w.put(stack(w.arm, p.wait.pending, 0, false))
+    set(w, recovery.MASK, 0)
+    w.patch(p.dest, "", false, "")
+end
+
+export function exits(w: Writer): nil
+    local status = w.arm and 1 or 6
+    w.mark(PAUSE)
+    w.put(native.load(w.target, status, task.WAITING))
+    w.put(native.load(w.target, 0, 0))
+    w.patch(w.finish, "", false, "")
+    w.mark(CANCEL)
+    w.put(native.load(w.target, status, task.CANCELLED))
+    w.mark(UNWIND)
+    access(w, recovery.MASK, 0, true)
+    local done = UNWIND - 2
+    branch(w, 0, 0, done)
+    -- Scalar-promoted owners. Destroy the initialized field first,
+    -- then release the owner. Retain the observed order for the driver.
+    access(w, recovery.FIELD, 0, true)
+    access(w, recovery.TRACE, 0, false)
+    access(w, recovery.OWNER, 0, true)
+    access(w, recovery.TRACE + 1, 0, false)
+    set(w, 1, 2)
+    set(w, 2, 1)
+    set(w, recovery.MASK, 0)
+    w.mark(done)
+    w.put(native.load(w.target, 0, 0))
+    w.patch(w.finish, "", false, "")
+end

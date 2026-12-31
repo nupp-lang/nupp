@@ -9,23 +9,14 @@ import compiler.edit.ir
 import compiler.edit.machine
 import compiler.edit.native
 import compiler.edit.task
+import compiler.edit.resumecode
 
 const word = binary.word
 const byte = string.char
 const FAILURE = -1
 const FINISH = -2
 
-local function stack(arm: boolean, slot: integer, reg: integer, load: boolean): string
-    if arm then
-        return word((load and 0xf94003e0 or 0xf90003e0) | (slot << 10) | reg)
-    end
-    local op = load and 0x8b or 0x89
-    if slot < 16 then
-        return byte(0x48, op, 0x44 + 8 * reg, 0x24, slot * 8)
-    end
-
-    return byte(0x48, op, 0x84 + 8 * reg, 0x24) .. word(slot * 8)
-end
+const stack = resumecode.stack
 
 local function moves(f: machine.Function, list: {allocation.Move}): string
     local arm = f.target == "arm64"
@@ -136,6 +127,27 @@ export function encode(f: machine.Function, p: allocation.Plan, base: integer, s
     if f.facts.calls then
         put(stack(arm, p.words, 2, false))
     end
+    local writer: resumecode.Writer? = nil
+    local point: integer = 0
+
+    local function mark(id: integer): nil
+        labels[id] = #parts + 1
+    end
+
+    local layout = p.layout
+    if layout then
+        writer = {
+            target = f.target,
+            arm = arm,
+            put = put,
+            patch = patch,
+            mark = mark,
+            leave = leave,
+            finish = FINISH,
+            saved = p.words
+        }
+        resumecode.entry(assert(writer), layout)
+    end
     for id, block in ipairs(f.blocks) do
         labels[id] = #parts + 1
         for j, ins in ipairs(block) do
@@ -166,10 +178,19 @@ export function encode(f: machine.Function, p: allocation.Plan, base: integer, s
                     end
                 end
             else
-                put(moves(f, p.edges[ins.edge]))
-                local dest = edges[ins.edge] + 1
-                if dest ~= id + 1 then
-                    patch(dest, "", false, "")
+                local waits = f.graph.waits
+                if waits and waits[id] then
+                    point += 1
+                    local plan = assert(layout).points[point]
+                    resumecode.capture(assert(writer), plan)
+                    put(moves(f, p.edges[ins.edge]))
+                    resumecode.suspend(assert(writer), plan)
+                else
+                    put(moves(f, p.edges[ins.edge]))
+                    local dest = edges[ins.edge] + 1
+                    if dest ~= id + 1 then
+                        patch(dest, "", false, "")
+                    end
                 end
             end
         end
@@ -178,6 +199,9 @@ export function encode(f: machine.Function, p: allocation.Plan, base: integer, s
         labels[#f.blocks + i] = #parts + 1
         put(moves(f, p.edges[e]))
         patch(edges[e] + 1, "", false, "")
+    end
+    if writer then
+        resumecode.exits(writer)
     end
     for i, site in ipairs(sites) do
         labels[FINISH - i] = #parts + 1

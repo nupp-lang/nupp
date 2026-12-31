@@ -3,6 +3,7 @@
 import compiler.edit.allocation
 import compiler.edit.control
 import compiler.edit.encoding
+import compiler.edit.recovery
 import compiler.edit.ir
 import compiler.edit.locationcheck
 import compiler.edit.machine
@@ -61,6 +62,8 @@ export function selectBody(job: Job): Result
 end
 
 export type Timings = {
+    layout: recovery.Layout?,
+    recoveryMs: number?,
     fragment: native.Fragment,
     verifyMs: number,
     selectMs: number,
@@ -71,6 +74,8 @@ export type Timings = {
 
 -- Keep the experimental join columns out of the portable wire format.
 export type GraphJob = {
+    reverse: boolean?,
+    children: {[string]: recovery.Layout}?,
     graph: control.Graph,
     target: native.Target,
     leaves: ir.Signatures,
@@ -87,16 +92,23 @@ export function selectGraph(job: GraphJob): Timings
     local selected = os.monotonic()
     local plan = allocation.allocate(f)
     local allocated = os.monotonic()
+    local mapped = allocated
+    if g.waits then
+        plan.layout = recovery.build(g, facts, job.reverse == true, job.children)
+        mapped = os.monotonic()
+    end
     locationcheck.check(f, plan)
     local checked = os.monotonic()
     local fragment = encoding.encode(f, plan, base, slots)
 
     return {
         fragment = fragment,
+        layout = plan.layout,
         verifyMs = verified - start,
         selectMs = selected - verified,
         allocateMs = allocated - selected,
-        checkMs = checked - allocated,
+        recoveryMs = mapped - allocated,
+        checkMs = checked - mapped,
         encodeMs = os.monotonic() - checked
     }
 end

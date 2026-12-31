@@ -3,6 +3,7 @@
 import compiler.edit.binary
 import compiler.edit.native
 import compiler.edit.frame
+import compiler.edit.recovery
 
 const words = binary.words
 const word = binary.word
@@ -13,12 +14,68 @@ export type Probe = {
     name: string,
     x: integer,
     y: integer,
+    transfer: string?,
     report: boolean?,
     iterations: integer?,
     mode: ("pause" | "resume" | "cancel" | "finish")?
 }
 
+-- Materialize a validated destination frame. Each executable receives
+-- just its own locations and reports the complete logical-frame buffer.
+local function checkpoint(target: native.Target, dest: integer, p: Probe): (string, integer)
+    local arm = target == "arm64"
+    local input = assert(p.transfer)
+    local room = 16 * recovery.WORDS
+    assert(#input == room and p.mode and not p.iterations)
+    local code = arm and words({
+        0xa9bf7bfd,
+        0x910003fd,
+        0xd10003ff | (room << 10),
+        0x910003e2
+    }) or byte(0x55, 0x48, 0x89, 0xe5, 0x48, 0x81, 0xec) .. word(room) .. byte(0x48, 0x89, 0xe2)
+    local previous: integer? = nil
+    for slot = 0, room // 8 - 1 do
+        local n = recovery.read(input, slot)
+        if n ~= previous then
+            code ..= native.load(target, 0, n)
+            previous = n
+        end
+        code ..= arm and word(0xf9000040 | (slot << 10)) or byte(0x48, 0x89, 0x82) .. word(slot * 8)
+    end
+    code ..= native.load(target, arm and 0 or 7, p.x)
+    code ..= native.load(target, arm and 1 or 6, p.y)
+    local loop = #code
+    code ..= native.load(target, arm and 3 or 1, p.mode == "cancel" and 1 or 0)
+    code ..= native.jump(target, dest - #code, true)
+    if p.mode == "resume" then
+        if arm then
+            code ..= words({0xf9400049, 0xf100053f})
+            code ..= word(0x54000000 | ((((loop - #code) // 4) & 0x7ffff) << 5))
+        else
+            code ..= byte(0x48, 0x83, 0x3a, 1, 0x0f, 0x84)
+            code ..= word(loop - #code - 4)
+        end
+    end
+    code ..= native.load(target, arm and 0 or 7, 1)
+    code ..= arm and word(0x910003e1) or byte(0x48, 0x89, 0xe6)
+    code ..= native.load(target, 2, room)
+    local fix = #code + (arm and 0 or 1)
+    code ..= arm and words({
+        0x94000000,
+        0x52800000,
+        0x910003ff | (room << 10),
+        0xa8c17bfd,
+        0xd65f03c0
+    }) or byte(0xe8, 0, 0, 0, 0, 0x31, 0xc0, 0xc9, 0xc3)
+
+    return pad(code, SLOT), fix
+end
+
 local function entry(target: native.Target, slots: native.Slots, probes: {Probe}): (string, integer)
+    if probes[1] and probes[1].transfer then
+        assert(#probes == 1)
+        return checkpoint(target, assert(slots[probes[1].name]), probes[1])
+    end
     local arm = target == "arm64"
     local size: integer = 0
     local framed, repeated = false, false

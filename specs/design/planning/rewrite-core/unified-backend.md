@@ -158,7 +158,7 @@ and invalid cleanup order before running the continuation. Resume and
 cancel compete to consume the same saved instance once. A restore binds
 fresh definitions from the saved values. It may not repeat a committed
 effect or restart an outstanding call. This is the logical contract for
-milestone 2. The byte encoding and migration rules remain open.
+milestone 2. The first encoding is private to the experiment. Schema migration remains open.
 
 ## Sharing and incremental builds
 
@@ -271,6 +271,60 @@ the proposal's 25 ms investigation threshold. First launch after
 replacement accounts for most of the time. Against the frame encoder,
 the paired edit change was +0.6% on ARM64 (−1.2% to +1.4%) and +0.3% on
 x64 (−0.5% to +1.0%). Both are within the 5% margin.
+
+## Milestone 2 measurements
+
+Run `./bin/nupp run bench/first-edit/resume.nupp` on the MBP. The
+[driver](../../../../bench/first-edit/resume.nupp) builds two linked
+fragments from typed IR. Each loop trip yields, then calls a child
+that yields before a checked increment. The parent adds the induction
+variable to the result. A zero-trip loop returns immediately.
+
+The file tests make 20 transfers between separate processes. Each
+direction runs once with matching layouts and again with reversed
+destination slots. The host writes the logical save, reopens it, checks
+the revisions and materializes the receiving frame with the destination
+maps. The driver links this input into the receiving harness and calls
+the already compiled fragment with poisoned entry arguments. Only the
+logical save crosses targets. A yield needs 176 bytes and a suspended
+call needs 232. Equivalent saves from ARM64 and x64 matched byte for byte.
+
+The checks cover the second loop trip, cancellation at either depth,
+two distinct overflow sites, cleanup order and the count of committed
+operations. A child is cancelled before its parent. The parent discards
+its initialized field before releasing the rollback token. The test
+uses promoted scalar ownership and records the two actions in order.
+A successful resume commits the partial result. A consumed ticket cannot
+be reused. Independent runs fork the same fixture to exercise alternative
+outcomes. This does not provide process-wide replay protection.
+
+### Cost of two linked functions
+
+On the same MBP and seed as milestone 1, [eff0e6b1c](https://github.com/nupp-lang/nupp/commit/eff0e6b1c3cbe73e553b52528057a4225c16d0f1)
+produced the following medians. Intervals are 95% percentile intervals
+from 10,000 bootstrap resamples of 24 warm runs.
+
+| Target | Compile both, ms | Parent + child bytes | Execution, ms |
+| --- | ---: | ---: | ---: |
+| ARM64 | 2.82 (2.80–2.84) | 624 + 236 | 21.16 (21.10–21.32) |
+| x64 under Rosetta | 2.88 (2.86–2.90) | 684 + 233 | 31.60 (31.40–31.88) |
+
+Each sample compiles both functions on one native worker with no fragment
+cache. Recovery maps and semantic revision keys took 2.41 and 2.42 ms
+respectively. Allocation took 21 and 22 µs. The ordinary milestone 1
+loop still occupied 248 and 263 bytes and compiled in 231 and 235 µs.
+
+Execution includes launch and output for two million trips with **four
+million in-memory suspensions**. The caller re-enters after each native
+stack unwinds. File I/O for migration, compilation, linking and signing
+are separate. The full harness links took 38.9 and 32.0 ms before signing
+(single samples). The code sizes exclude the harness and slot padding.
+These workloads first became executable in milestone 2.
+
+This first implementation admits one suspended child, eight live i64
+values per frame, one initialized field and one rollback owner. It uses
+fixed slots and a synchronous host driver. General managed fields, deeper
+call chains, handlers and concurrent resume or cancellation remain open.
 
 ## Evidence from the loop
 

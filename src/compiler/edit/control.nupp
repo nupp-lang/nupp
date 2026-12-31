@@ -1,12 +1,21 @@
 -- Side columns for typed joins. The first block defines the ABI arguments.
--- The scalar milestone admits only direct, infallible unary leaf calls.
+-- Suspendable transfers are explicit on a jump. A child takes a single
+-- bound argument and replaces that parameter with its result on success.
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.rows
 import compiler.edit.task
 
 export const JUMP = 126
+export type Wait = {
+    point: integer,
+    callee: string,
+    pending: integer,
+    owner: integer,
+    field: integer
+}
 export type Graph = {
+    waits: {[integer]: Wait}?,
     body: rows.Body,
     parameters: {{integer}},
     arguments: {{integer}}
@@ -64,6 +73,9 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     local literals: {[integer]: integer} = {}
     local defined: integer, cursor: integer, edge: integer = 0, 0, 0
     local calls = false
+    local waits = g.waits or {}
+    local seen: {[integer]: boolean} = {}
+    local count: integer = 0
     for i, block in ipairs(b.blocks) do
         local need: integer, made: integer, bound: integer = 0, 0, 0
 
@@ -129,10 +141,34 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 made = made | (1 << v)
             end
         end
+        local w = waits[i]
+        if w then
+            count += 1
+            local last = b.operations[cursor]
+            assert(last.kind == JUMP and w.point > 0 and w.point <= 127 and not seen[w.point])
+            seen[w.point] = true
+            if w.owner >= 0 then
+                use(w.owner)
+                use(w.field)
+            else
+                assert(w.field == -1 and w.owner == -1)
+            end
+            if w.callee ~= "" then
+                local dest = b.edges[last.y + 1] + 1
+                assert(#g.parameters[dest] == 1 and w.pending == g.parameters[dest][1])
+                calls = true
+            else
+                assert(w.pending == -1)
+            end
+        end
         params[i], generated[i], killed[i] = bound, need, made
         incoming[i], outgoing[i] = need, 0
     end
     assert(cursor == #b.operations and edge == #b.edges and defined == (1 << #b.types) - 1)
+    for id in pairs(waits) do
+        assert(id > 0 and id <= #b.blocks)
+    end
+    assert(not g.waits or count > 0)
     requireReachable(b)
     local changed = true
     while changed do
@@ -148,6 +184,10 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     live = live | (1 << v)
                 end
             end
+            local w = waits[i]
+            if w and w.owner >= 0 then
+                live = live | (1 << w.owner) | (1 << w.field)
+            end
             outgoing[i] = live
             local before = generated[i] | (live & ~killed[i])
             changed = changed or before ~= incoming[i]
@@ -161,6 +201,7 @@ end
 
 -- Test oracle over portable operations, independent of selection and layout.
 export function evaluate(g: Graph, x: integer, y: integer, leaf: function(string, integer): integer): (integer, integer)
+    assert(not g.waits, "suspension requires a resumable evaluator")
     local b, values = g.body, {x, y}
     local id: integer = 1
     for step = 1, 100000 do
