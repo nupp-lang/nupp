@@ -834,6 +834,75 @@ with three elements, frame and argument setup, reporting and exit.
 Launches ranged from 9.758 to 10.632 ms on ARM64 and 18.084 to 20.783 ms
 on x64. These samples describe this module on one machine.
 
+## Milestone 11. One-buffer edits
+
+[The workspace](../../../../src/compiler/edit/workspace.nupp) accepts
+a module path and its complete replacement text. A local body edit
+reuses the revision's signatures, slots, array parameter masks, effect
+summaries and growth count. The binder checks the edited module against
+its imports. If a declaration moves, failure reports follow tail calls
+by name to its new position. An older revision keeps its own positions.
+
+A changed signature, import, constant, specialization requirement,
+failure or suspension effect, or need for array growth can affect other
+functions. In those cases the editor falls back to the complete dependency
+walk. Cancellation or a diagnostic discards staged fragments and proofs.
+
+### Work per edit
+
+[The driver](../../../../bench/first-edit/scaling.nupp) changes a private
+return value from 11 to 12. Its public wrapper and the root entry point
+use tail calls. The root imports *N* other single-function modules.
+A full refresh visits *N* + 2 modules and builds *N* + 3 declaration keys.
+The local edit visits one module and builds one key at every size.
+Both paths parse and bind one module and check and select one body.
+Undo selects none.
+
+The driver compares every key and fragment with a clean build, then
+compares the native probe and all padded slots. It checks the results
+before and after the patch and after undo. It also replaces bytes inside
+the slot due to be patched and checks that the linker rejects the copy.
+
+### Measurements
+
+Run `SCALE_TIMINGS=1 ./bin/nupp run bench/first-edit/scaling.nupp`.
+The December 31, 2026 run used an Apple M5 Pro MBP, macOS 26.6, the
+milestone 9 bootstrap bundle and base `b9b963fb6`. Each pair uses fresh
+one-worker workspaces with the initial program compiled before timing.
+The order alternates. Each cell gives the median of five measurements
+after a warmup. Compile times exclude linking and signing. Launch time
+includes startup, a million calls to the root, output and exit.
+
+| Target | N | Refresh (ms) | Local edit (ms) | Local undo (ms) | Code bytes | Launch (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| ARM64 | 1 | 0.675 | 0.657 | 0.099 | 24 | 8.516 |
+| ARM64 | 32 | 0.932 | 0.682 | 0.099 | 272 | 8.213 |
+| ARM64 | 128 | 2.660 | 0.724 | 0.635 | 1,040 | 8.701 |
+| x64 under Rosetta | 1 | 0.753 | 0.734 | 0.106 | 22 | 16.466 |
+| x64 under Rosetta | 32 | 0.911 | 0.692 | 0.100 | 208 | 16.142 |
+| x64 under Rosetta | 128 | 2.951 | 0.711 | 0.628 | 784 | 16.742 |
+
+At 128 modules the median paired saving was 1.936 ms on ARM64 and
+2.219 ms on x64. The 95% percentile intervals from 10,000 paired
+bootstrap resamples were 1.815–1.965 and 2.141–2.323 ms. These describe
+one session on a synthetic project. The largest project exceeds the
+128-entry key input cache. Undo can reuse code but has to hash the
+private declaration again. The editor also copies the array of slot
+references to preserve the previous revision.
+
+### Native link cost
+
+The linker looks up the requested probes by name. For a patch it checks
+the entire cloned image against the saved bytes before writing the
+changed slot. It reads the signed result before publication. At 128
+modules this reads 365,344 bytes to patch 8 on ARM64 and 325,984 bytes
+to patch 6 on x64. These counts exclude reads and writes inside external
+tools. Code sizes above exclude padding and probe code.
+
+The single ARM64 patch at this size took 8.52 ms plus 24.93 ms to sign,
+verify and publish. On x64 it took 7.72 ms plus 28.70 ms. Avoiding the
+declaration walk leaves full-image checks and signing as separate costs.
+
 ## Evidence from the loop
 
 ### What the original listings establish

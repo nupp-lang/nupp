@@ -21,13 +21,25 @@ export type Entry = {
     code: string
 }
 local type Origin = {
+    forward: string?,
     borrowed: string?,
     name: string,
     source: string,
     first: integer
 }
 
+local type Index = {
+    byName: {[string]: integer},
+    known: ir.Signatures,
+    slots: native.Slots,
+    masks: {[string]: integer},
+    safeCalls: {[string]: boolean},
+    growthCount: integer
+}
+
 export type Revision = {
+    index: Index?,
+    keyCount: integer?,
     proofs: {[string]: bounds.Facts},
     origins: {[string]: Origin},
     parent: {Entry}?,
@@ -48,6 +60,11 @@ export const SUSPENDS = 4
 
 export function failure(r: Revision, entry: string, site: integer): string
     local d = assert(r.origins[entry])
+    -- Resolve tail transfers in this snapshot. Saving the final callee's
+    -- source here would pin an obsolete position after a local edit.
+    while d.forward do
+        d = assert(r.origins[assert(d.forward)])
+    end
     if site >= control.BORROW_SITE then
         d = assert(r.origins[assert(d.borrowed)])
         site -= control.BORROW_SITE
@@ -286,22 +303,66 @@ local function prepare(
     return g, checked
 end
 
-export function compileDeclarations(
+local function selectionJob(
+    d: source.Declaration,
+    prepared: control.Graph?,
+    index: Index,
+    target: native.Target,
+    base: integer,
+    share: boolean
+): selection.Job
+    local slots, known = index.slots, index.known
+    local calls: native.Slots = {}
+    local job: selection.Job
+    if d.structured then
+        local graph = prepared or sourcegraph.lower(d)
+        local leaves: ir.Signatures = {}
+        for _, action in ipairs(d.actions) do
+            local callee = action.callee
+            if callee then
+                calls[callee.text] = assert(slots[callee.text])
+                leaves[callee.text] = assert(known[callee.text])
+            end
+        end
+        job = {graph = graph, leaves = leaves, target = target, base = base, slots = calls, share = share}
+    else
+        local body = ir.check(d.source, d, known)
+        ir.verify(body, known)
+        for _, s in ipairs(d.body) do
+            if s.op == "call" then
+                calls[s.left.text] = assert(slots[s.left.text])
+            end
+        end
+        job = {body = body, target = target, base = base, slots = calls, share = share}
+    end
+
+    return job
+end
+
+local function newIndex(): Index
+    return {byName = {}, known = {}, slots = {}, masks = {}, safeCalls = {}, growthCount = 0}
+end
+
+local function compileBodies(
     declarations: {source.Declaration},
     target: native.Target,
     cache: store.Cache,
     previous: Revision?,
     share: boolean,
     workers: integer?,
-    checkpoint: (function(): nil)?
-): Revision
+    checkpoint: (function(): nil)?,
+    reuse: Index?
+): Revision?
+
     local limit = limits.workers(workers or 1)
     assert(limit > 0, "invalid worker count")
-    local known: ir.Signatures, slots: native.Slots, work: {Work} = {}, {}, {}
+    local index = reuse or newIndex()
+    local known, slots, masks = index.known, index.slots, index.masks
+    local work: {Work} = {}
     local effects: {[string]: integer} = {}
-    local masks: {[string]: integer} = {}
-    local safeCalls: {[string]: boolean} = {}
     local revision: Revision = {
+        index = index,
+        keyCount = #declarations,
         parent = previous and previous.entries,
         target = target,
         changed = {},
@@ -315,73 +376,98 @@ export function compileDeclarations(
         encodeMs = 0,
         layoutChanged = previous == nil or previous.target ~= target or #previous.entries ~= #declarations
     }
-    for i, d in ipairs(declarations) do
+    if reuse and previous then
+        -- The slot array is a shallow snapshot. Never edit a published
+        -- entry, even if selection fails or the request is cancelled.
+        revision.entries = table.clone(previous.entries)
+        effects = previous.effects
+        revision.effects = effects
+        revision.origins = previous.origins
+        revision.proofs = previous.proofs
+        revision.layoutChanged = false
+    end
+    for position, d in ipairs(declarations) do
         if checkpoint then
             checkpoint()
         end
+        local signature = d.span and control.SPAN or #d.parameters
+        local i = position
+        if reuse then
+            local slot = index.byName[d.name]
+            if not slot or known[d.name] ~= signature or masks[d.name] ~= (d.arrayMask or 0) then
+                return nil
+            end
+            i = slot
+        end
         local base = i * macho.SLOT
         local flags, growth, borrowed = summary(d, effects, known, masks)
-        masks[d.name] = d.arrayMask or 0
+        if not reuse then
+            masks[d.name] = d.arrayMask or 0
+        end
         local key = identity(cache, d, known, slots, base, target, share, flags, effects, masks)
         local code = cache.entries[key] or cache.lookup(key)
         local prepared: control.Graph? = nil
+        local old = previous and previous.entries[i]
         if d.structured and needsProofs(d) then
-            local graph, checked = prepare(d, known, cache, key, code ~= nil, share, safeCalls)
+            local graph, checked = prepare(d, known, cache, key, code ~= nil, share, index.safeCalls)
             prepared = graph
+            if previous and revision.proofs == previous.proofs then
+                revision.proofs = table.clone(previous.proofs)
+            end
             revision.proofs[d.name] = checked.facts
             flags = FRAMED | (checked.fails and FAILS or 0)
+        elseif reuse and revision.proofs[d.name] then
+            return nil
         end
-        effects[d.name] = flags
-        if d.span then
-            safeCalls[d.name] = flags & FAILS == 0
+        if reuse then
+            -- A changed contract invalidates callers outside this batch.
+            -- Rebuild in dependency order before scheduling any work.
+            if not old or old.growth ~= growth or effects[d.name] ~= flags then
+                return nil
+            end
+        else
+            effects[d.name] = flags
+            if d.span then
+                index.safeCalls[d.name] = flags & FAILS == 0
+            end
+            if growth then
+                index.growthCount += 1
+            end
+            index.byName[d.name] = i
         end
         if flags & FAILS ~= 0 then
-            local first = d.body[1]
-            if first.op == "call" then
-                revision.origins[d.name] = assert(revision.origins[first.left.text])
-            else
-                revision.origins[d.name] = {name = d.name, source = d.source, first = d.first, borrowed = borrowed}
+            if previous and revision.origins == previous.origins then
+                revision.origins = table.clone(previous.origins)
             end
+            local first = d.body[1]
+            revision.origins[
+                d.name
+            ] = {
+                name = d.name,
+                source = d.source,
+                first = d.first,
+                borrowed = borrowed,
+                forward = first.op == "call" and first.left.text or nil
+            }
         end
         if code == nil then
-            local calls: native.Slots = {}
-            local job: selection.Job
-            if d.structured then
-                local graph = prepared or sourcegraph.lower(d)
-                local leaves: ir.Signatures = {}
-                for _, action in ipairs(d.actions) do
-                    local callee = action.callee
-                    if callee then
-                        calls[callee.text] = assert(slots[callee.text])
-                        leaves[callee.text] = assert(known[callee.text])
-                    end
-                end
-                job = {graph = graph, leaves = leaves, target = target, base = base, slots = calls, share = share}
-            else
-                local body = ir.check(d.source, d, known)
-                ir.verify(body, known)
-                for _, s in ipairs(d.body) do
-                    if s.op == "call" then
-                        calls[s.left.text] = assert(slots[s.left.text])
-                    end
-                end
-                job = {body = body, target = target, base = base, slots = calls, share = share}
-            end
+            local job = selectionJob(d, prepared, index, target, base, share)
             revision.checked[#revision.checked + 1] = d.name
             work[#work + 1] = {index = i, job = job}
             revision.selected[#revision.selected + 1] = d.name
         else
             store.remember(cache, key, code)
         end
-        local old = previous and previous.entries[i]
         if old == nil or old.name ~= d.name then
             revision.layoutChanged = true
         end
         if old == nil or old.key ~= key then
             revision.changed[#revision.changed + 1] = i
         end
+        if not reuse then
+            known[d.name], slots[d.name] = signature, base
+        end
         revision.entries[i] = {name = d.name, key = key, code = code or "", arrayMask = d.arrayMask, growth = growth}
-        known[d.name], slots[d.name] = d.span and control.SPAN or #d.parameters, base
     end
     selectAll(revision, cache, work, limit, checkpoint)
     if previous ~= nil and not revision.layoutChanged then
@@ -395,6 +481,50 @@ export function compileDeclarations(
     end
 
     return revision
+end
+
+export function compileDeclarations(
+    declarations: {source.Declaration},
+    target: native.Target,
+    cache: store.Cache,
+    previous: Revision?,
+    share: boolean,
+    workers: integer?,
+    checkpoint: (function(): nil)?
+): Revision
+    return assert(compileBodies(declarations, target, cache, previous, share, workers, checkpoint, nil))
+end
+
+-- The module binder has verified stable imports, order, names and
+-- specialization demand. Only changed declarations are supplied here.
+export function reselect(
+    previous: Revision,
+    declarations: {source.Declaration},
+    cache: store.Cache,
+    workers: integer,
+    checkpoint: function(): nil
+): Revision?
+    if not previous.index then
+        return nil
+    end
+
+    return compileBodies(declarations, previous.target, cache, previous, true, workers, checkpoint, previous.index)
+end
+
+-- An earlier edit can move a failure site without changing its key.
+-- Keep its new source in this revision only. Callers follow the name.
+export function relocate(r: Revision, previous: Revision, declarations: {source.Declaration}): nil
+    for _, d in ipairs(declarations) do
+        local origin = r.origins[d.name]
+        if origin and origin == previous.origins[d.name] then
+            if r.origins == previous.origins then
+                r.origins = table.clone(previous.origins)
+            end
+            local moved: Origin = table.clone(origin)
+            moved.first, moved.source = d.first, d.source
+            r.origins[d.name] = moved
+        end
+    end
 end
 
 export function compile(

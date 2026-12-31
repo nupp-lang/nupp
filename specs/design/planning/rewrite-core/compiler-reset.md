@@ -561,11 +561,19 @@ of a generic span helper. A separate caller grows its own array and
 releases it once on success and on failure. The bootstrap host still
 runs the compiler and linker.
 
-Next, measure the work to relink one changed declaration as unrelated
-modules grow in number. Track bindings visited, declaration keys rebuilt,
-fragments checked and bytes read and written. Keep the clean build as an
-oracle. In the current implementation, reusing a fragment can still
-require walking every declaration and verifying a whole executable.
+[Milestone 11](unified-backend.md#milestone-11-one-buffer-edits)
+indexes signatures, slots and growth requirements. With 128 unrelated
+modules, a private body edit visits one module, builds one key and
+patches one fragment. Rebuilding from scratch gives identical code.
+The editor still copies an array of slot references. The Darwin linker
+reads two images and spends most of the elapsed time signing and
+verifying the result.
+
+Next, measure the full edit through launch. Separate the cost of copying
+slot references, checking the old image, writing changed pages and
+signing the new image. Retain rejection of a stale or modified base
+and verify the complete result against clean builds. A faster path
+must preserve snapshots held by earlier editor requests.
 
 Switch the default compiler after step 6 proves an independent bootstrap.
 Delete the old path at step 7 once its remaining consumers have moved.

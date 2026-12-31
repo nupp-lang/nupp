@@ -12,6 +12,7 @@ export type Workspace = {
     cache: store.Cache,
     files: modules.Sources,
     units: modules.Cache,
+    visited: integer,
     parsed: {string},
     bound: {string},
     current: session.Revision?,
@@ -26,6 +27,7 @@ export function open(root: string, target: native.Target, workers: integer, cach
         cache = cache or store.new(),
         files = {},
         units = {},
+        visited = 0,
         parsed = {},
         bound = {},
         current = nil,
@@ -35,12 +37,15 @@ end
 
 export function close(w: Workspace): nil
     w.generation += 1
+    w.visited = 0
     w.units, w.parsed, w.bound = {}, {}, {}
     w.current, w.files, w.cache = nil, {}, store.new()
 end
 
 local function unchanged(r: session.Revision): session.Revision
     return {
+        index = r.index,
+        keyCount = 0,
         parent = r.entries,
         entries = r.entries,
         target = r.target,
@@ -56,7 +61,36 @@ local function unchanged(r: session.Revision): session.Revision
     }
 end
 
-export function refresh(w: Workspace, changes: modules.Sources, cancelled: (function(): boolean)?): session.Revision?
+local function stage(saved: store.Cache): store.Cache
+    local staged = store.new()
+    staged.prior = saved.proofs
+    staged.priorIdentities = saved.identities
+    staged.lookup = function(key: string): string?
+        return saved.entries[key] or saved.lookup(key)
+    end
+
+    return staged
+end
+
+local function publish(saved: store.Cache, staged: store.Cache): nil
+    for _, input in ipairs(staged.inputs) do
+        store.rememberIdentity(saved, input, assert(staged.identities[input]))
+    end
+    for _, key in ipairs(staged.order) do
+        store.remember(saved, key, assert(staged.entries[key]))
+    end
+    for _, key in ipairs(staged.proofOrder) do
+        store.rememberProof(saved, key, assert(staged.proofs[key]))
+    end
+end
+
+local function update(
+    w: Workspace,
+    changes: modules.Sources?,
+    path: string?,
+    text: string?,
+    cancelled: (function(): boolean)?
+): session.Revision?
     w.generation += 1
     local generation = w.generation
 
@@ -69,22 +103,36 @@ export function refresh(w: Workspace, changes: modules.Sources, cancelled: (func
     local function build(): session.Revision
         checkpoint()
         local previous = w.current
-        if previous and modules.equal(w.files, changes) then
-            w.parsed, w.bound = {}, {}
+        local candidate: modules.Edit? = nil
+        if previous and path and w.units[path] and w.files[path] ~= text then
+            local attempt = modules.prepareEdit(path, assert(text), w.units)
+            local unit, declarations = attempt.unit, attempt.changes
+            if unit and declarations then
+                checkpoint()
+                local staged = stage(w.cache)
+                local revision = session.reselect(previous, declarations, staged, w.workers, checkpoint)
+                if revision then
+                    session.relocate(revision, previous, unit.declarations)
+                    checkpoint()
+                    publish(w.cache, staged)
+                    w.files[path], w.units[path], w.current = unit.text, unit, revision
+                    w.visited, w.parsed, w.bound = 1, {path}, {path}
+
+                    return revision
+                end
+            end
+            candidate = attempt
+        end
+        if previous and ((path and w.files[path] == text) or (changes and modules.equal(w.files, changes))) then
+            w.visited, w.parsed, w.bound = 0, {}, {}
             return unchanged(previous)
         end
-        local files: modules.Sources = {}
-        for path, text in pairs(changes) do
-            files[path] = text
+        local files: modules.Sources = table.clone(changes or w.files)
+        if path then
+            files[path] = assert(text)
         end
-        local staged = store.new()
-        local saved = w.cache
-        staged.prior = saved.proofs
-        staged.priorIdentities = saved.identities
-        staged.lookup = function(key: string): string?
-            return saved.entries[key] or saved.lookup(key)
-        end
-        local resolved = modules.stage(w.root, files, w.units, checkpoint)
+        local staged = stage(w.cache)
+        local resolved = modules.stage(w.root, files, w.units, checkpoint, candidate)
         local nextRevision = session.compileDeclarations(
             resolved.declarations,
             w.target,
@@ -95,15 +143,8 @@ export function refresh(w: Workspace, changes: modules.Sources, cancelled: (func
             checkpoint
         )
         checkpoint()
-        for _, input in ipairs(staged.inputs) do
-            store.rememberIdentity(saved, input, assert(staged.identities[input]))
-        end
-        for _, key in ipairs(staged.order) do
-            store.remember(saved, key, assert(staged.entries[key]))
-        end
-        for _, key in ipairs(staged.proofOrder) do
-            store.rememberProof(saved, key, assert(staged.proofs[key]))
-        end
+        publish(w.cache, staged)
+        w.visited = resolved.visited
         w.files, w.current = files, nextRevision
         w.units, w.parsed, w.bound = resolved.units, resolved.parsed, resolved.bound
 
@@ -119,4 +160,12 @@ export function refresh(w: Workspace, changes: modules.Sources, cancelled: (func
     end
 
     return nil
+end
+
+export function refresh(w: Workspace, changes: modules.Sources, cancelled: (function(): boolean)?): session.Revision?
+    return update(w, changes, nil, nil, cancelled)
+end
+
+export function edit(w: Workspace, path: string, text: string, cancelled: (function(): boolean)?): session.Revision?
+    return update(w, nil, path, text, cancelled)
 end
