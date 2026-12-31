@@ -11,6 +11,7 @@ import compiler.edit.tokens
 
 export type Sources = {[string]: string}
 local type ConstantMap = {
+    stringValues: boolean?,
     keys: {string},
     values: Sources
 }
@@ -65,23 +66,30 @@ local function lookup(d: source.Declaration, read: tokens.Statement, names: Scop
     local path, at = read.left.text, read.left.at
     local map = names.maps[path]
     if not map or not d.textInput or read.right.text ~= d.parameters[1] then
-        tokens.reject(d.source, at, "expected a constant Map<string, i64> lookup")
+        local expected = d.textResult and "Map<string, string>" or "Map<string, i64>"
+        tokens.reject(d.source, at, "expected a constant " .. expected .. " lookup")
     end
-    if not d.optionalResult then
-        tokens.reject(d.source, at, "map lookup requires an i64? result")
+    if (map.stringValues == true) ~= (d.textResult == true) or not d.optionalResult then
+        local expected = map.stringValues and "a string?" or "an i64?"
+        tokens.reject(d.source, at, "map lookup requires " .. expected .. " result")
     end
     -- Bound expansion independently of the native target. The session
     -- checks the final machine code against its actual slot.
     local remaining: integer = 512
-    local parts = {"map:", path, ":"}
+    local parts = {map.stringValues and "string-map:" or "map:", path, ":"}
     for i, key in ipairs(map.keys) do
-        remaining -= #key
-        if i > 32 or remaining < 0 then
-            tokens.reject(d.source, at, "map lookup exceeds 32 entries or 512 key bytes")
-        end
         local value = assert(map.values[key])
-        -- The byte count keeps NUL and delimiter bytes inside the key.
-        parts[#parts + 1] = tostring(#key) .. ":" .. key .. value .. ";"
+        remaining -= #key
+        if map.stringValues then
+            remaining -= #value
+        end
+        if i > 32 or remaining < 0 then
+            local bytes = map.stringValues and "key and value bytes" or "key bytes"
+            tokens.reject(d.source, at, "map lookup exceeds 32 entries or 512 " .. bytes)
+        end
+        -- Length framing keeps NUL and delimiter bytes inside each string.
+        local encoded = map.stringValues and tostring(#value) .. ":" .. value or value
+        parts[#parts + 1] = tostring(#key) .. ":" .. key .. encoded .. ";"
         local first = #d.body + 1
         d.body[
             first
@@ -94,6 +102,9 @@ local function lookup(d: source.Declaration, read: tokens.Statement, names: Scop
             arguments = {}
         }
         local hit: tokens.Token = {text = value, at = at}
+        if map.stringValues then
+            hit.text, hit.literal = path, value
+        end
         d.body[first + 1] = {op = "return", left = hit, right = hit, yes = 0, no = 0, arguments = {}}
     end
     local miss: tokens.Token = {text = "nil", at = at}
@@ -291,27 +302,35 @@ local function bind(
         end
     end
 
+    local function bindText(t: tokens.Token): tokens.Token
+        if t.literal ~= nil then
+            return t
+        end
+        local prefix = t.text:match("^[%a_][%w_]*") or ""
+        local value = names.strings[t.text]
+        if value == nil or t.index or locals[prefix] or parameters[prefix] then
+            tokens.reject(d.source, t.at, "expected a string constant, got " .. t.text)
+        end
+        d.inputs[#d.inputs + 1] = t.text .. "=" .. tostring(#value) .. ":" .. value
+
+        return {text = t.text, at = t.at, literal = value}
+    end
+
     bindRange(1, #raw.actions + 1)
     for i, statement in ipairs(raw.body) do
         local s: tokens.Statement = table.clone(statement)
         d.body[i] = s
         if s.op == "call" then
             s.left = call(s.left)
-        elseif s.op == "return" and s.left.text == "nil" then
+        elseif s.op == "return" and s.left.literal == nil and s.left.text == "nil" then
             if not d.optionalResult then
                 tokens.reject(d.source, s.left.at, "nil requires an optional result")
             end
+        elseif s.op == "return" and d.textResult then
+            s.left = bindText(s.left)
+            s.right = s.left
         elseif d.textInput and s.op ~= "return" then
-            local other = s.right
-            if other.literal == nil then
-                local value = names.strings[other.text]
-                if value == nil then
-                    tokens.reject(d.source, other.at, "expected a string constant, got " .. other.text)
-                end
-                -- Length-frame the decoded bytes, which may include NUL.
-                d.inputs[#d.inputs + 1] = other.text .. "=" .. tostring(#value) .. ":" .. value
-                s.right = {text = other.text, at = other.at, literal = value}
-            end
+            s.right = bindText(s.right)
         else
             s.left = resolve(s.left)
             if s.op ~= "return" then
@@ -358,7 +377,7 @@ end
 local function sameMaps(a: Scope, b: Scope): boolean
     for key, data in pairs(a.maps) do
         local other = b.maps[key]
-        if not other or #data.keys ~= #other.keys then
+        if not other or data.stringValues ~= other.stringValues or #data.keys ~= #other.keys then
             return false
         end
         for i, name in ipairs(data.keys) do
@@ -392,15 +411,23 @@ local function bindConstant(text: string, item: source.Constant, names: Scope, p
         return
     end
     if item.entries then
-        local values: ConstantMap = {keys = {}, values = {}}
+        local values: ConstantMap = {keys = {}, values = {}, stringValues = item.stringValues}
         for i, pair in ipairs(item.entries) do
-            local number = constantValue(text, pair.value, names)
-            if not number then
-                tokens.reject(text, pair.value.at, "expected an integer constant")
+            local value: string?
+            if item.stringValues then
+                value = pair.value.literal or names.strings[pair.value.text]
+                if value == nil or pair.value.index then
+                    tokens.reject(text, pair.value.at, "expected a string constant")
+                end
+            else
+                value = constantValue(text, pair.value, names)
+                if value == nil then
+                    tokens.reject(text, pair.value.at, "expected an integer constant")
+                end
+                source.integerValue(text, {text = value, at = pair.value.at})
             end
-            source.integerValue(text, {text = number, at = pair.value.at})
             local name = assert(pair.key.literal)
-            values.keys[i], values.values[name] = name, number
+            values.keys[i], values.values[name] = name, assert(value)
         end
         names.maps[key] = values
         if item.public then
@@ -555,6 +582,7 @@ local function sameOutline(old: Unit, text: string, syntax: source.Module): bool
             or before.boolResult ~= d.boolResult
             or before.optionalResult ~= d.optionalResult
             or before.textInput ~= d.textInput
+            or before.textResult ~= d.textResult
             or before.byteSpan ~= d.byteSpan
             or before.arrayMask ~= d.arrayMask
             or #before.parameters ~= #d.parameters

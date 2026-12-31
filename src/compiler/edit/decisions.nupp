@@ -8,7 +8,8 @@ import compiler.edit.limits
 
 export type Input = {
     parameter: integer,
-    literal: integer
+    literal: integer,
+    text: string?
 }
 export type Node = {
     order: string,
@@ -36,6 +37,12 @@ local type Owner = {
 }
 
 local function identity(value: Input): string
+    local text = value.text
+    if text ~= nil then
+        -- Length-prefix arbitrary bytes before the remaining atom fields.
+        return "s" .. tostring(#text) .. ":" .. text
+    end
+
     return value.parameter >= 0 and "p" .. tostring(value.parameter) or "k" .. tostring(value.literal)
 end
 
@@ -173,6 +180,8 @@ local function build(b: rows.Body, share: boolean, collide: boolean, budget: int
             local op = b.operations[i]
             if op.kind == ir.CONSTANT then
                 values[op.result + 1] = {parameter = -1, literal = b.numbers[i]}
+            elseif op.kind == ir.TEXT_LITERAL then
+                values[op.result + 1] = {parameter = -1, literal = 0, text = assert(b.names[i])}
             elseif op.kind == ir.COMPARE or op.kind == ir.TEXT_EQ then
                 local x, y = values[op.x + 1], values[op.y + 1]
                 local order, target = b.names[i], ""

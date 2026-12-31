@@ -11,6 +11,7 @@ import compiler.edit.flow
 export const CONSTANT: integer = 1
 export const COMPARE: integer = 38
 export const TEXT_EQ: integer = 39
+export const TEXT_LITERAL: integer = 40
 export const CALL: integer = 92
 export const BRANCH: integer = 125
 export const RETURN: integer = 127
@@ -142,6 +143,9 @@ export function check(text: string, d: source.Declaration, known: Signatures): B
     if d.textInput and (arity ~= 1 or mask ~= 0 or d.boolResult or d.arrayMask or d.structInputs) then
         tokens.reject(text, d.first, "expected a string decision signature")
     end
+    if d.textResult and not d.textInput then
+        tokens.reject(text, d.first, "a string result requires a string decision")
+    end
     if d.optionalResult then
         if d.boolResult or d.structInputs then
             tokens.reject(text, d.first, "expected integer or string inputs and an optional i64 result")
@@ -178,11 +182,25 @@ export function check(text: string, d: source.Declaration, known: Signatures): B
         elseif s.op == "return" then
             local payload = s.left
             local tag = d.optionalResult and PRESENT or 0
-            if d.optionalResult and payload.text == "nil" then
+            if d.optionalResult and payload.literal == nil and payload.text == "nil" then
                 payload = {text = "0", at = payload.at}
                 tag = ABSENT
             end
-            local id = value(text, d, b, payload, d.boolResult and BOOL or I64)
+            local id: integer
+            if d.textResult then
+                local literal = tag == ABSENT and "" or payload.literal
+                if literal == nil then
+                    tokens.reject(text, payload.at, "expected a string constant")
+                end
+                b.names[#b.operations + 1] = literal
+                id = emit(b, TEXT_LITERAL, 0, 0, payload)
+                b.types[id + 1] = TEXT
+            else
+                if payload.literal ~= nil then
+                    tokens.reject(text, payload.at, "unexpected string result")
+                end
+                id = value(text, d, b, payload, d.boolResult and BOOL or I64)
+            end
             emit(b, RETURN, id, tag, s.left)
         else
             local condition, flip = test(text, d, b, s)
@@ -218,13 +236,15 @@ export function verify(b: Body, known: Signatures): nil
         local base = nextValue
         assert(block.count <= 4)
         if stringLeaf then
-            -- Each block tests the original parameter or returns an i64.
-            -- No other operation is allowed to consume a string.
+            -- Test the original string or return one constant. A string
+            -- result cannot escape a temporary allocation.
             assert(block.count == 2)
             local first, last = b.operations[nextOp + 1], b.operations[nextOp + 2]
             assert(
                 first.kind == TEXT_EQ and last.kind == BRANCH
-                or first.kind == CONSTANT and last.kind == RETURN and last.x == first.result
+                or (first.kind == CONSTANT or first.kind == TEXT_LITERAL)
+                and last.kind == RETURN
+                and last.x == first.result
             )
         end
 
@@ -244,9 +264,9 @@ export function verify(b: Body, known: Signatures): nil
                 local n = b.numbers[nextOp]
                 assert(op.x == 0 and op.y == 0 and math.type(n) == "integer")
                 assert(kindOfResult == I64 or kindOfResult == BOOL and (n == 0 or n == 1))
-            elseif kind == TEXT_EQ then
+            elseif kind == TEXT_EQ or kind == TEXT_LITERAL then
                 local literal = b.names[nextOp]
-                assert(stringLeaf and kindOfResult == BOOL and op.x == 0 and op.y == 0)
+                assert(stringLeaf and kindOfResult == (kind == TEXT_EQ and BOOL or TEXT) and op.x == 0 and op.y == 0)
                 assert(type(literal) == "string" and utf8scan.invalidOffset(literal) == #literal)
             elseif kind == COMPARE then
                 assert(valid(op.x) and valid(op.y) and j + 1 == block.count and kindOfResult == BOOL)
@@ -278,14 +298,18 @@ export function verify(b: Body, known: Signatures): nil
                 optional = tagged
                 local returned = b.types[op.x + 1]
                 if tagged then
-                    assert(returned == I64 and not predicate and (op.y == PRESENT or op.y == ABSENT))
+                    assert(
+                        (returned == I64 or returned == TEXT) and not predicate and (op.y == PRESENT or op.y == ABSENT)
+                    )
                     if op.y == ABSENT then
                         local payload = b.operations[nextOp - 1]
                         assert(
                             j == 2
-                            and payload.kind == CONSTANT
                             and payload.result == op.x
-                            and b.numbers[nextOp - 1] == 0
+                            and (
+                                payload.kind == CONSTANT and b.numbers[nextOp - 1] == 0
+                                or payload.kind == TEXT_LITERAL and b.names[nextOp - 1] == ""
+                            )
                         )
                     end
                 end
@@ -298,7 +322,7 @@ export function verify(b: Body, known: Signatures): nil
         end
     end
     assert(not predicate or result == BOOL)
-    assert(not stringLeaf or result == I64)
+    assert(not stringLeaf or result == I64 or result == TEXT)
     assert(#b.blocks > 0 and nextOp == #b.operations and nextValue == #b.types and edge == #b.edges)
 end
 
@@ -312,7 +336,8 @@ local function run(
     x: integer,
     y: integer,
     z: integer?,
-    w: integer?
+    w: integer?,
+    textResult: boolean?
 ): integer?
     local values: {integer} = {x, y}
     assert((z ~= nil) == (b.arity >= 3) and (w ~= nil) == (b.arity == 4), "wrong scalar arity")
@@ -334,6 +359,10 @@ local function run(
             local op = b.operations[i]
             if op.kind == CONSTANT then
                 values[op.result + 1] = b.numbers[i]
+            elseif op.kind == TEXT_LITERAL then
+                -- Keep the evaluator's scalar slots unboxed. The result
+                -- indexes this body's immutable literal column.
+                values[op.result + 1] = i
             elseif op.kind == TEXT_EQ then
                 condition = text == b.names[i]
             elseif op.kind == COMPARE then
@@ -346,6 +375,7 @@ local function run(
                 block = b.edges[op.y + (condition and 1 or 2)] + 1
             else
                 assert(op.kind == RETURN and (op.y ~= 0) == optional, "wrong decision result type")
+                assert((b.types[op.x + 1] == TEXT) == (textResult == true), "wrong result payload type")
                 if op.y == ABSENT then
                     return nil
                 end
@@ -384,4 +414,11 @@ end
 
 export function evaluateOptionalText(b: Body, value: string): integer?
     return runText(b, value, true)
+end
+
+export function evaluateString(b: Body, value: string, optional: boolean): string?
+    assert(not b.framed and b.types[1] == TEXT and utf8scan.invalidOffset(value) == #value)
+    verify(b, {})
+    local index = run(b, {}, value, optional, 0, 0, nil, nil, true)
+    return index and b.names[index] or nil
 end

@@ -18,6 +18,7 @@ export type Entry = {
     arity: integer?,
     boolMask: integer?,
     textInput: boolean?,
+    textResult: boolean?,
     byteSpan: boolean?,
     optionalResult: boolean?,
     arrayMask: integer?,
@@ -189,7 +190,9 @@ local function identity(
         tostring(flags),
         d.text
     }
-    if d.optionalResult then
+    if d.textResult then
+        parts[#parts + 1] = d.optionalResult and "optional-utf8-v1" or "static-utf8-v1"
+    elseif d.optionalResult then
         parts[#parts + 1] = "optional-i64-v1"
     end
     if d.byteSpan then
@@ -492,10 +495,11 @@ local function compileBodies(
         local base = i * macho.SLOT
         if reuse
             and (
-                index.nonIntegerResults[d.name] ~= (d.boolResult or d.optionalResult)
+                index.nonIntegerResults[d.name] ~= (d.boolResult or d.optionalResult or d.textResult)
                 or revision.entries[i].optionalResult ~= d.optionalResult
                 or index.aggregates[d.name] ~= (d.structInputs or d.textInput or d.byteSpan)
                 or revision.entries[i].textInput ~= d.textInput
+                or revision.entries[i].textResult ~= d.textResult
                 or revision.entries[i].byteSpan ~= d.byteSpan
                 or revision.entries[i].boolMask ~= d.boolMask
             )
@@ -519,7 +523,7 @@ local function compileBodies(
             if d.structInputs or d.textInput or d.byteSpan then
                 index.aggregates[d.name] = true
             end
-            if d.boolResult or d.optionalResult then
+            if d.boolResult or d.optionalResult or d.textResult then
                 index.nonIntegerResults[d.name] = true
             end
         end
@@ -596,6 +600,7 @@ local function compileBodies(
             growth = growth,
             arity = #d.parameters,
             textInput = d.textInput,
+            textResult = d.textResult,
             byteSpan = d.byteSpan,
             optionalResult = d.optionalResult,
             boolMask = d.boolMask

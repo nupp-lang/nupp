@@ -4,6 +4,7 @@ import bench.realmodules
 import compiler.edit.arithmetic
 import compiler.edit.binary
 import compiler.edit.bitwise
+import compiler.edit.escapes
 import compiler.edit.link
 import compiler.edit.macho
 import compiler.edit.modules
@@ -190,7 +191,61 @@ export function ordinary(x: i64): i64 return x end]]
     workspace.close(work)
 end
 
+local function stringRow(value: string?): string
+    return binary.wide(value and 1 or 0) .. binary.wide(value and #value or 0) .. binary.pad((value or ""):sub(1, 8), 8)
+end
+
+local function staticResults(target: native.Target): nil
+    local root = "compiler.edit.escapes"
+    local entry = root .. ".simple"
+    local path = ".nupp/escape_text_" .. target
+    local work = workspace.open(root, target, 1)
+    local revision = assert(workspace.refresh(work, realmodules.capture(root)))
+    local values: {string} = {"a", "b", "f", "n", "r", "t", "v", "\\", "\"", "'", "unknown", ""}
+    for i = 1, #values, 2 do
+        local probes: {macho.Probe} = {}
+        local expected = ""
+        for j = i, i + 1 do
+            probes[
+                #probes + 1
+            ] = {name = entry, x = 0, y = 0, text = values[j], optionalResult = true, textResult = true}
+            expected ..= stringRow(escapes.simple(values[j]))
+        end
+        launch(link.update(path, revision, probes, nil), expected)
+    end
+    rejects(path .. "_reject", revision, {name = entry, x = 0, y = 0, text = "", optionalResult = true})
+    rejects(path .. "_reject", revision, {name = entry, x = 0, y = 0, text = "", textResult = true})
+    workspace.close(work)
+
+    local fixture = workspace.open("fixture", target, 1)
+    local source = [[export function plain(s: string): string
+    if s == "hit" then return "é\0xyz123456" end
+    return "nil"
+end
+export function maybe(s: string): string?
+    if s == "" then return "" end
+    return nil
+end]]
+    local compiled = assert(workspace.refresh(fixture, {fixture = source}))
+    local plain: {
+        macho.Probe
+    } = {
+        {name = "fixture.plain", x = 0, y = 0, text = "hit", textResult = true},
+        {name = "fixture.plain", x = 0, y = 0, text = "", textResult = true}
+    }
+    local maybe: {
+        macho.Probe
+    } = {
+        {name = "fixture.maybe", x = 0, y = 0, text = "", optionalResult = true, textResult = true},
+        {name = "fixture.maybe", x = 0, y = 0, text = "miss", optionalResult = true, textResult = true}
+    }
+    launch(link.update(path, compiled, plain, nil), stringRow("é\0xyz123456") .. stringRow("nil"))
+    launch(link.update(path, compiled, maybe, nil), stringRow("") .. stringRow(nil))
+    workspace.close(fixture)
+end
+
 local function run(target: native.Target): nil
+    staticResults(target)
     production(target)
     bitwiseMap(target)
     exactBytes(target)

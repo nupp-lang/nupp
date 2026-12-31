@@ -288,14 +288,25 @@ local function byteDeclaration(text: string, items: {Token}, first: integer): (i
     return nil, edits
 end
 
+local function constantType(items: {Token}, first: integer): (integer?, Rewrites)
+    local edits: Rewrites = {}
+    local at = items[first].text == "export" and first + 1 or first
+    if tokenText(items, at) == "const" and identifier(tokenText(items, at + 1)) and tokenText(items, at + 2) == ":" then
+        local after = annotation(items, at + 3, edits, 0)
+        if after and tokenText(items, after) == "=" then
+            return after - 1, edits
+        end
+    end
+
+    return nil, edits
+end
+
 local function signature(line: string): string
     if line:match("^%a+ function [%a_][%w_]*<T>%(values: {T}%): integer%s*$") then
         line = line:gsub(": {T}", ": Span<T>")
     elseif line:match("^%a+ function [%a_][%w_]*%([^)]*%): [%a_][%w_%.]*%??%s*$") then
         line = line:gsub(": {integer}", ": Array<i64>")
     else
-        line = line:gsub("^(export const [%a_][%w_]*: )integer( = )", "%1i64%2")
-        line = line:gsub("^(export const [%a_][%w_]*: ){%[string%]: integer}( = )", "%1Map<string, i64>%2")
         return line
     end
     line = line:gsub(": integer%f[^%w_]", ": i64")
@@ -314,9 +325,12 @@ export function migrate(text: string): string
             result[#result + 1] = text:sub(copied, item.first - 1) .. "i64"
             copied = item.last + 1
         elseif (item.first == 1 or text:sub(item.first - 1, item.first - 1) == "\n")
-            and (item.text == "export" or item.text == "local")
+            and (item.text == "export" or item.text == "local" or item.text == "const")
         then
             local close, edits = typeDeclaration(text, items, at)
+            if not close then
+                close, edits = constantType(items, at)
+            end
             local borrowed = false
             if not close and canBorrow then
                 close, edits = byteDeclaration(text, items, at)

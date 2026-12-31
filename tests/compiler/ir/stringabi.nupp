@@ -1,3 +1,6 @@
+import bench.realmodules
+import compiler.edit.decisions
+import compiler.edit.escapes
 import compiler.edit.ir
 import compiler.edit.modules
 import compiler.edit.session
@@ -60,7 +63,10 @@ export function rejections(): nil
         [[export function f(x: string, y: i64): i64 if x == "" then return y end return 0 end]],
         [[export function f(x: string): i64 if x == 0 then return 1 end return 0 end]],
         [[export function f(x: string): i64 if x < "y" then return 1 end return 0 end]],
-        [[export function f(x: i64): i64 if x == "y" then return 1 end return 0 end]]
+        [[export function f(x: i64): i64 if x == "y" then return 1 end return 0 end]],
+        [[export function f(x: string): string return nil end]],
+        [[export function f(x: string): string? return 1 end]],
+        [[export function f(x: string): string return x end]]
     }) do
         local ok, err = pcall(session.compile, text, "arm64", store.new(), nil, true, 1)
         assert(not ok and tostring(err):match("^1:%d+: "), text .. "\n" .. tostring(err))
@@ -94,4 +100,120 @@ end]]
     assert(not ok and tostring(message):find("cannot pass scalar arguments", 1, true), tostring(message))
     assert(calls.current == prior)
     workspace.close(calls)
+end
+
+export function results(): nil
+    local app = [[const LABEL: string = "a\0é"
+export function plain(x: string): string
+    if x == "named" then return LABEL end
+    return "a\0\u{e9}"
+end
+export function maybe(x: string): string?
+    if x == "empty" then return "" end
+    if x == "word" then return "nil" end
+    return nil
+end]]
+    local declarations = modules.resolve("app", {app = app})
+    local plain, maybe = ir.check(app, declarations[1], {}), ir.check(app, declarations[2], {})
+    assert(ir.evaluateString(plain, "named", false) == "a\0é")
+    assert(ir.evaluateString(plain, "", false) == "a\0é")
+    assert(ir.evaluateString(maybe, "empty", true) == "")
+    assert(ir.evaluateString(maybe, "word", true) == "nil")
+    assert(ir.evaluateString(maybe, "missing", true) == nil)
+    assert(not pcall(ir.evaluateText, plain, "named"))
+    assert(not pcall(ir.evaluateOptionalText, maybe, "missing"))
+    assert(not pcall(ir.evaluateString, maybe, "missing", false))
+    assert(not pcall(image.write, {plain = plain}))
+
+    -- Identical decoded results collapse. Empty and absent must stay
+    -- distinct even when every terminal hashes to the same bucket.
+    assert(#decisions.reduce(plain, true, true, 8192).nodes == 1)
+    local terminals: integer = 0
+    for _, node in ipairs(decisions.reduce(maybe, true, true, 8192).nodes) do
+        if node.order == "return" then
+            terminals += 1
+        end
+    end
+    assert(terminals == 3)
+
+    local last = #maybe.operations
+    local payload = maybe.operations[last - 1]
+    assert(payload.kind == ir.TEXT_LITERAL and maybe.operations[last].y == ir.ABSENT)
+    maybe.names[last - 1] = "not empty"
+    assert(not pcall(ir.verify, maybe, {}))
+    maybe.operations[last].y = ir.PRESENT
+    maybe.names[last - 1] = string.char(255)
+    assert(not pcall(ir.verify, maybe, {}))
+    maybe.names[last - 1] = ""
+    maybe.operations[last].x = 0
+    assert(not pcall(ir.verify, maybe, {}))
+    maybe.operations[last].x = payload.result
+    payload.kind = ir.CONSTANT
+    maybe.types[payload.result + 1] = ir.I64
+    maybe.numbers[last - 1] = 0
+    assert(not pcall(ir.verify, maybe, {}))
+end
+
+export function resultDependencies(): nil
+    local data = [[export const LABEL: string = "ok"
+export const names: Map<string, string> = {["x\0"] = "a\0é", ["nil"] = "nil", [""] = ""}]]
+    local app = [[import data
+export function get(x: string): string? return data.names[x] end
+export function label(x: string): string return data.LABEL end]]
+    local files: modules.Sources = {app = app, data = data}
+    local get = modules.resolve("app", files)[1]
+    local body = ir.check(app, get, {})
+    assert(ir.evaluateString(body, "x\0", true) == "a\0é")
+    assert(ir.evaluateString(body, "x", true) == nil)
+    assert(ir.evaluateString(body, "nil", true) == "nil")
+    assert(ir.evaluateString(body, "", true) == "")
+    local w = workspace.open("app", "arm64", 1)
+    local cold = assert(workspace.refresh(w, files))
+    local edit = data:gsub("é", "è")
+    local changed = assert(workspace.edit(w, "data", edit))
+    assert(table.concat(changed.selected) == "app.get")
+    assert(changed.entries[1].code ~= cold.entries[1].code and changed.entries[1].key ~= cold.entries[1].key)
+    local fresh = session.compileDeclarations(
+        modules.resolve("app", {
+            app = app,
+            data = edit
+        }),
+        "arm64",
+        store.new(),
+        nil,
+        true,
+        1
+    )
+    assert(changed.entries[1].code == fresh.entries[1].code and changed.entries[1].key == fresh.entries[1].key)
+    local renamed = assert(workspace.edit(w, "data", (edit:gsub("ok", "OK"))))
+    assert(table.concat(renamed.selected) == "app.label")
+    assert(renamed.entries[2].code ~= cold.entries[2].code)
+    local undo = assert(workspace.edit(w, "data", data))
+    assert(#undo.selected == 0)
+    for i, entry in ipairs(undo.entries) do
+        assert(entry.code == cold.entries[i].code and entry.key == cold.entries[i].key)
+    end
+    for _, bad in ipairs({
+        [[export function f(s: string): i64? return data.names[s] end]],
+        [[export function f(s: string): string return data.names[s] end]],
+        [[const ints: Map<string, i64> = {["k"] = 1} export function f(s: string): string? return ints[s] end]]
+    }) do
+        assert(not pcall(workspace.edit, w, "app", "import data\n" .. bad))
+        assert(w.current == undo)
+    end
+    workspace.close(w)
+end
+
+export function simpleEscapes(): nil
+    local root = "compiler.edit.escapes"
+    local declarations = modules.resolve(root, realmodules.capture(root))
+    local d = declarations[1]
+    assert(d.name == root .. ".simple" and d.textResult and d.optionalResult)
+    local body = ir.check(d.source, d, {})
+    for _, kind in ipairs({"a", "b", "f", "n", "r", "t", "v", "\\", "'", "\"", "", "x", "é", "\0"}) do
+        assert(ir.evaluateString(body, kind, true) == escapes.simple(kind))
+    end
+    local arm = session.compileDeclarations(declarations, "arm64", store.new(), nil, true, 1)
+    local x64 = session.compileDeclarations(declarations, "x86_64", store.new(), nil, true, 1)
+    assert(#arm.entries[1].code > 0 and #x64.entries[1].code > 0)
 end

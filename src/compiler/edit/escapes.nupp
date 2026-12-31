@@ -1,0 +1,19 @@
+-- Simple escapes in double-quoted source text.
+const SIMPLE: {
+    [string]: string
+} = {
+    ["a"] = "\a",
+    ["b"] = "\b",
+    ["f"] = "\f",
+    ["n"] = "\n",
+    ["r"] = "\r",
+    ["t"] = "\t",
+    ["v"] = "\v",
+    ["\\"] = "\\",
+    ["\""] = "\"",
+    ["'"] = "'"
+}
+
+export function simple(kind: string): string?
+    return SIMPLE[kind]
+end

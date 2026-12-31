@@ -225,6 +225,7 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
         assert((p.countFrees == true) == count and (not count or growth and p.report and p.mode == "finish"))
         local mask = ((p.xs or p.byteSpan) and 1 or 0) | ((p.ys or p.alias) and 2 or 0)
         local entry = r.entries[assert(byName[p.name], "unknown entry point")]
+        assert((p.textResult == true) == (entry.textResult == true), "wrong text result ABI for " .. p.name)
         assert((p.optionalResult == true) == (entry.optionalResult == true), "wrong optional result ABI for " .. p.name)
         assert(entry.name == p.name and mask == (entry.arrayMask or 0), "wrong array arguments for " .. p.name)
         assert(not p.alias or (p.xs and not p.ys), "invalid argument alias")
@@ -243,6 +244,13 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
                 "optional result requires synchronous completion"
             )
             extra = "optional" .. extra
+        end
+        if p.textResult then
+            assert(
+                mask == 0 and not p.mode and not p.report and not p.transfer,
+                "text results require a pure decision entry"
+            )
+            extra = "text result" .. extra
         end
         if extra ~= "" then
             extended = true

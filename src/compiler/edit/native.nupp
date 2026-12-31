@@ -95,7 +95,34 @@ local function textByte(target: Target, offset: integer, value: integer): string
     return byte(0x80, 0xbf) .. word(offset) .. byte(value)
 end
 
+-- Keep each literal immediately after its RET so branch relaxation moves
+-- code and bytes together. Even an empty value has an address in the slot.
+local function giveText(target: Target, text: string, presence: string): string
+    local arm = target == "arm64"
+    local length = load(target, arm and 1 or 2, #text)
+    local tail = length .. (arm and word(0xd65f03c0) or byte(0xc3))
+    if presence == "absent" then
+        assert(#text == 0)
+        return load(target, 0, 0) .. tail
+    end
+    assert(presence == "" or presence == "present")
+    if arm then
+        -- ADR x0 addresses from the current PC. Its displacement is aligned.
+        local distance = 4 + #tail
+        local size = math.max(4, ((#text + 3) // 4) * 4)
+        return word(0x10000000 | ((distance >> 2) << 5)) .. tail .. binary.pad(text, size)
+    end
+
+    -- LEA rax addresses from the end of the instruction.
+
+    return byte(0x48, 0x8d, 0x05) .. word(#tail) .. tail .. (text == "" and byte(0) or text)
+end
+
 local function give(target: Target, value: decisions.Input, presence: string): string
+    local text = value.text
+    if text ~= nil then
+        return giveText(target, text, presence)
+    end
     local arm = target == "arm64"
     local code, reg = input(target, value, 0)
     if arm then
