@@ -111,6 +111,9 @@ export type Item = {
     kind: string,
     signature: string,
     aliasSource: string?,
+
+    --- The module `export a.b.{name}` publishes this name from.
+    publishedFrom: string?,
     doc: docblock.Doc,
     path: string,
     module: string?,
