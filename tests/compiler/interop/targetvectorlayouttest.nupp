@@ -2,8 +2,9 @@
 -- alignment, padding and size, as `nupp.compiler.targetlayout` states them,
 -- and the layout of a struct holding such fields, which the generated C
 -- declaration, the native emitter and the load-time check are all held to.
+import assert
+
 local loader: any = require
-local test = require("assert")
 local targetLayout: any = loader("nupp.compiler.targetlayout")
 
 local M = {}
@@ -23,10 +24,10 @@ function M.aRegisterSizedVectorAlignsToItsSize(): nil
         "wasm32-unknown-emscripten"
     }) do
         local four = vector(key, 4, 4)
-        test.eq(four.payload, 16, key)
-        test.eq(four.alignment, 16, key)
-        test.eq(four.padding, 0, key)
-        test.eq(four.size, 16, key)
+        assert.eq(four.payload, 16, key)
+        assert.eq(four.alignment, 16, key)
+        assert.eq(four.padding, 0, key)
+        assert.eq(four.size, 16, key)
     end
 end
 
@@ -34,36 +35,36 @@ end
 -- and pads to it: sixteen bytes occupied and a sixteen-byte array stride.
 function M.aNonPowerOfTwoLaneCountPadsToItsAlignment(): nil
     local three = vector("aarch64-apple-darwin", 4, 3)
-    test.eq(three.payload, 12)
-    test.eq(three.alignment, 16)
-    test.eq(three.padding, 4)
-    test.eq(three.size, 16)
+    assert.eq(three.payload, 12)
+    assert.eq(three.alignment, 16)
+    assert.eq(three.padding, 4)
+    assert.eq(three.size, 16)
     local bytes = vector("aarch64-apple-darwin", 1, 3)
-    test.eq(bytes.alignment, 4)
-    test.eq(bytes.size, 4)
+    assert.eq(bytes.alignment, 4)
+    assert.eq(bytes.size, 4)
 end
 
 -- A vector wider than the target's cap aligns to the cap and pads to a
 -- multiple of it; on a 32-bit target the cap is what its allocator gives.
 function M.aWiderThanRegisterVectorAlignsToTheCap(): nil
     local wide = vector("x86_64-unknown-linux-gnu", 4, 8)
-    test.eq(wide.payload, 32)
-    test.eq(wide.alignment, 16)
-    test.eq(wide.size, 32)
+    assert.eq(wide.payload, 32)
+    assert.eq(wide.alignment, 16)
+    assert.eq(wide.size, 32)
     local odd = vector("x86_64-unknown-linux-gnu", 4, 5)
-    test.eq(odd.payload, 20)
-    test.eq(odd.alignment, 16)
-    test.eq(odd.size, 32)
+    assert.eq(odd.payload, 20)
+    assert.eq(odd.alignment, 16)
+    assert.eq(odd.size, 32)
     local small = vector("i686-unknown-linux-gnu", 4, 4)
-    test.eq(small.alignment, 8, "a 32-bit allocator guarantees eight")
-    test.eq(small.size, 16)
+    assert.eq(small.alignment, 8, "a 32-bit allocator guarantees eight")
+    assert.eq(small.size, 16)
 end
 
 -- An element never aligns below its own width, and an unknown target or a
 -- malformed shape is a reason rather than a layout.
 function M.theContractRefusesWhatItCannotLayOut(): nil
     local two = vector("aarch64-apple-darwin", 8, 1)
-    test.eq(two.alignment, 8)
+    assert.eq(two.alignment, 8)
     local none, why = targetLayout.vector("m68k-unknown-none", 4, 4)
     assert(none == nil and why:find("unknown target"), tostring(why))
     local bad, badWhy = targetLayout.vector("aarch64-apple-darwin", 4, 0)
@@ -106,18 +107,18 @@ function M.aStructHoldingVectorsIsLaidOutByTheModel(): nil
     })
     local layout, why = targetLayout.of(particle, "aarch64-apple-darwin")
     assert(layout, tostring(why))
-    test.eq(layout.offsets.mass, 0)
-    test.eq(layout.offsets.velocity, 16)
-    test.eq(layout.offsets.color, 32)
-    test.eq(layout.fields[3].size, 16, "a three-lane field occupies its padded size")
-    test.eq(layout.fields[3].alignment, 16)
-    test.eq(layout.size, 48)
-    test.eq(layout.alignment, 16)
+    assert.eq(layout.offsets.mass, 0)
+    assert.eq(layout.offsets.velocity, 16)
+    assert.eq(layout.offsets.color, 32)
+    assert.eq(layout.fields[3].size, 16, "a three-lane field occupies its padded size")
+    assert.eq(layout.fields[3].alignment, 16)
+    assert.eq(layout.size, 48)
+    assert.eq(layout.alignment, 16)
     local narrow = assert(targetLayout.of(particle, "i686-unknown-linux-gnu"))
-    test.eq(narrow.offsets.velocity, 8, "an eight-byte cap places the vector at eight")
-    test.eq(narrow.offsets.color, 24)
-    test.eq(narrow.size, 40)
-    test.eq(narrow.alignment, 8)
+    assert.eq(narrow.offsets.velocity, 8, "an eight-byte cap places the vector at eight")
+    assert.eq(narrow.offsets.color, 24)
+    assert.eq(narrow.size, 40)
+    assert.eq(narrow.alignment, 8)
 end
 
 -- A mask and a preferred-species vector have no layout a struct could hold.

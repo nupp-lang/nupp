@@ -7,7 +7,7 @@ import tests.compiler.checks.random.calls
 import tests.compiler.checks.random.numbers
 import tests.compiler.checks.random.programs
 
-local test = require("assert")
+import assert
 
 local M = {}
 
@@ -15,34 +15,34 @@ const HIGHEST = words.from(-1)
 const TOP = words.of(0, 0, 0, 32768)
 
 function M.wordsReadAsTheirDecimalText(): nil
-    test.eq(words.text(HIGHEST), "18446744073709551615")
-    test.eq(words.signedText(HIGHEST), "-1")
-    test.eq(words.text(TOP), "9223372036854775808")
-    test.eq(words.signedText(TOP), "-9223372036854775808")
-    test.eq(words.text(words.from(0)), "0")
-    test.eq(words.hex(words.of(1, 2, 3, 4)), "0x0004000300020001")
-    test.eq(words.text(words.of(52719, 35243, 17767, 291)), "81985529216486895")
+    assert.eq(words.text(HIGHEST), "18446744073709551615")
+    assert.eq(words.signedText(HIGHEST), "-1")
+    assert.eq(words.text(TOP), "9223372036854775808")
+    assert.eq(words.signedText(TOP), "-9223372036854775808")
+    assert.eq(words.text(words.from(0)), "0")
+    assert.eq(words.hex(words.of(1, 2, 3, 4)), "0x0004000300020001")
+    assert.eq(words.text(words.of(52719, 35243, 17767, 291)), "81985529216486895")
 end
 
 function M.arithmeticMatchesIntegerFixtures(): nil
     local sum, over = words.add(TOP, words.from(1))
-    test.eq(words.text(sum), "9223372036854775809")
-    test(not over)
+    assert.eq(words.text(sum), "9223372036854775809")
+    assert(not over)
     sum, over = words.add(HIGHEST, words.from(1))
-    test.eq(words.text(sum), "0")
-    test(over)
+    assert.eq(words.text(sum), "0")
+    assert(over)
     local difference, below = words.sub(TOP, words.from(1))
-    test.eq(words.text(difference), "9223372036854775807")
-    test(not below)
+    assert.eq(words.text(difference), "9223372036854775807")
+    assert(not below)
     difference, below = words.sub(words.from(1), words.from(2))
-    test(below)
+    assert(below)
     -- 4294967295 * 4294967297 = 2^64 - 1.
     local product, left = words.mul(words.of(65535, 65535, 0, 0), words.of(1, 0, 1, 0))
-    test.eq(words.text(product), "18446744073709551615")
-    test(not left)
+    assert.eq(words.text(product), "18446744073709551615")
+    assert(not left)
     product, left = words.mul(TOP, words.from(2))
-    test.eq(words.text(product), "0")
-    test(left)
+    assert.eq(words.text(product), "0")
+    assert(left)
 end
 
 function M.divisionIsUnsigned(): nil
@@ -54,25 +54,25 @@ function M.divisionIsUnsigned(): nil
         {TOP, words.from(1000), "9223372036854775", "808"},
     } as {{any}}) do
         local quotient, rest = words.divide(case[1], case[2])
-        test.eq(words.text(quotient), case[3])
-        test.eq(words.text(rest), case[4])
+        assert.eq(words.text(quotient), case[3])
+        assert.eq(words.text(rest), case[4])
     end
 end
 
 function M.orderIsUnsigned(): nil
-    test.eq(words.compare(HIGHEST, words.from(1)), 1)
-    test.eq(words.compare(words.from(1), TOP), -1)
-    test.eq(words.compare(TOP, TOP), 0)
+    assert.eq(words.compare(HIGHEST, words.from(1)), 1)
+    assert.eq(words.compare(words.from(1), TOP), -1)
+    assert.eq(words.compare(TOP, TOP), 0)
 end
 
 function M.bitsAndShifts(): nil
-    test.eq(words.text(words.shl(words.from(1), 63)), "9223372036854775808")
-    test.eq(words.text(words.shr(HIGHEST, 63)), "1")
-    test.eq(words.text(words.shr(TOP, 17)), "70368744177664")
-    test.eq(words.text(words.shl(words.from(5), 0)), "5")
-    test.eq(words.text(words.band(HIGHEST, words.from(255))), "255")
-    test.eq(words.text(words.bor(words.from(12), words.from(3))), "15")
-    test.eq(words.text(words.bxor(HIGHEST, words.from(1))), "18446744073709551614")
+    assert.eq(words.text(words.shl(words.from(1), 63)), "9223372036854775808")
+    assert.eq(words.text(words.shr(HIGHEST, 63)), "1")
+    assert.eq(words.text(words.shr(TOP, 17)), "70368744177664")
+    assert.eq(words.text(words.shl(words.from(5), 0)), "5")
+    assert.eq(words.text(words.band(HIGHEST, words.from(255))), "255")
+    assert.eq(words.text(words.bor(words.from(12), words.from(3))), "15")
+    assert.eq(words.text(words.bxor(HIGHEST, words.from(1))), "18446744073709551614")
 end
 
 function M.fieldsKeepTheirLowBits(): nil
@@ -85,7 +85,7 @@ function M.fieldsKeepTheirLowBits(): nil
         {TOP, 32, false, "0"},
         {TOP, 64, true, "-9223372036854775808"},
     } as {{any}}) do
-        test.eq(words.signedText(words.narrow(case[1], case[2], case[3])), case[4])
+        assert.eq(words.signedText(words.narrow(case[1], case[2], case[3])), case[4])
     end
 end
 
@@ -137,7 +137,7 @@ local function handWritten(): programs.Program
 end
 
 function M.aProgramLogsItsCleanupInReverse(): nil
-    test.eq(
+    assert.eq(
         table.concat(assert(programs.expected(handWritten())), "\n"),
         "close 21\nclose 22\ntake 40\nclose 40\nclose 31\nclose 30\nclose 10\ns1 returned 5"
     )
@@ -214,7 +214,7 @@ local function callsWritten(): programs.Program
 end
 
 function M.aProgramLogsItsCallsYieldsAndErrors(): nil
-    test.eq(
+    assert.eq(
         table.concat(assert(programs.expected(callsWritten())), "\n"),
         "yielded 2\ncaught boom 5\nrefused\nanswered 5\nc1 returned 5"
     )
@@ -225,9 +225,9 @@ function M.shrinkingDropsTheFunctionsAFailureDoesNotNeed(): nil
         return programs.constructs(candidate)["yield"] == true
     end)
     local unit = assert(smallest.scenarios[1].unit)
-    test.eq(#unit.functions, 1)
-    test.eq(#unit.functions[1].body, 2)
-    test.eq(unit.functions[1].body[1].kind, "yield")
+    assert.eq(#unit.functions, 1)
+    assert.eq(#unit.functions[1].body, 2)
+    assert.eq(unit.functions[1].body[1].kind, "yield")
 end
 
 local function number(kind: string, of: numbers.Kind, parts: {numbers.Expression}, op: string?): numbers.Expression
@@ -292,7 +292,7 @@ local function numbersWritten(): programs.Program
 end
 
 function M.aProgramLogsWhatItsNumbersComeTo(): nil
-    test.eq(
+    assert.eq(
         table.concat(assert(programs.expected(numbersWritten())), "\n"),
         "n1 1 = -1,0\nn1 2 = 96,-24\nn1 3 raised n//0\nn1 4 = -2,1 || n1 4 raised overflow"
     )
@@ -300,13 +300,13 @@ end
 
 function M.onlyTypedCodeMayStopWhereAnIntegerOverflows(): nil
     const EXPECTED = "a 1 = 5\na 2 = -2 || a 2 raised overflow"
-    test(numbers.agrees("a 1 = 5\na 2 = -2", EXPECTED, false))
-    test(numbers.agrees("a 1 = 5\na 2 = -2", EXPECTED, true))
-    test(numbers.agrees("a 1 = 5\na 2 raised overflow", EXPECTED, true))
-    test(not numbers.agrees("a 1 = 5\na 2 raised overflow", EXPECTED, false))
-    test(not numbers.agrees("a 1 raised overflow\na 2 = -2", EXPECTED, true))
-    test(not numbers.agrees("a 1 = 5\na 2 = 2", EXPECTED, true))
-    test(not numbers.agrees("a 1 = 5", EXPECTED, true))
+    assert(numbers.agrees("a 1 = 5\na 2 = -2", EXPECTED, false))
+    assert(numbers.agrees("a 1 = 5\na 2 = -2", EXPECTED, true))
+    assert(numbers.agrees("a 1 = 5\na 2 raised overflow", EXPECTED, true))
+    assert(not numbers.agrees("a 1 = 5\na 2 raised overflow", EXPECTED, false))
+    assert(not numbers.agrees("a 1 raised overflow\na 2 = -2", EXPECTED, true))
+    assert(not numbers.agrees("a 1 = 5\na 2 = 2", EXPECTED, true))
+    assert(not numbers.agrees("a 1 = 5", EXPECTED, true))
 end
 
 function M.shrinkingKeepsTheTestAFailureNeeds(): nil
@@ -314,20 +314,20 @@ function M.shrinkingKeepsTheTestAFailureNeeds(): nil
         return programs.constructs(candidate)["missing"] == true
     end)
     local own = assert(smallest.scenarios[1].numbers).functions[1]
-    test.eq(#own.cases, 0)
-    test.eq(#own.body, 2)
-    test.eq(own.body[1].values[1].kind, "missing")
+    assert.eq(#own.cases, 0)
+    assert.eq(#own.body, 2)
+    assert.eq(own.body[1].values[1].kind, "missing")
 end
 
 function M.aProgramWithNoAnswerHasNoExpectedLines(): nil
     local program = handWritten()
     table.remove(program.scenarios[1].body, 1)
-    test(programs.expected(program) == nil, "o2 takes an owner nothing opened")
+    assert(programs.expected(program) == nil, "o2 takes an owner nothing opened")
 end
 
 function M.aSeedAlwaysDrawsTheSameProgram(): nil
-    test.eq(programs.source(programs.generate(7)), programs.source(programs.generate(7)))
-    test(programs.source(programs.generate(7)) ~= programs.source(programs.generate(8)))
+    assert.eq(programs.source(programs.generate(7)), programs.source(programs.generate(7)))
+    assert(programs.source(programs.generate(7)) ~= programs.source(programs.generate(8)))
 end
 
 function M.shrinkingKeepsOnlyWhatFails(): nil
@@ -338,9 +338,9 @@ function M.shrinkingKeepsOnlyWhatFails(): nil
     local smallest = programs.shrink(programs.generate(seed), function(candidate: programs.Program): boolean
         return programs.constructs(candidate)["store"] == true
     end)
-    test.eq(#smallest.scenarios, 1)
-    test.eq(#smallest.scenarios[1].body, 1)
-    test.eq(smallest.scenarios[1].body[1].kind, "store")
+    assert.eq(#smallest.scenarios, 1)
+    assert.eq(#smallest.scenarios[1].body, 1)
+    assert.eq(smallest.scenarios[1].body[1].kind, "store")
 end
 
 return M

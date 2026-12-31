@@ -1,7 +1,8 @@
+import assert
+
 local loader: any = require
 local places: any = loader("tests.helpers.places")
 local legacy: any = require("tests.helpers.legacymetatables")
-local testAssert = require("assert")
 local assertions: any = loader("tests.helpers.assertions")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
@@ -16,7 +17,7 @@ local env = envMod.new(HERE .. "/..")
 local function compile(src: any, file: any, moduleName: any): (any, any)
     file = file or "test.nupp"
     local result = parser.parse(src, file)
-    testAssert.eq(#result.errors, 0, "syntax errors")
+    assert.eq(#result.errors, 0, "syntax errors")
     local diags = check.check(result, file, env, {moduleName = moduleName})
 
     return result, diags
@@ -44,7 +45,7 @@ local function run(src: any): ...any
     programs = programs + 1
     local name = "struct_test_" .. programs
     local result, diags = compile(src, name .. ".nupp", name)
-    testAssert.eq(#diags, 0, "check diagnostics" .. (diags[1] and (": " .. diags[1].message) or ""))
+    assert.eq(#diags, 0, "check diagnostics" .. (diags[1] and (": " .. diags[1].message) or ""))
 
     return program.run(result, name)
 end
@@ -65,15 +66,15 @@ end
 
 function M.fieldValidation(): nil
     assertClean("local struct S\n   a: float64\n   b: int64\n   c: boolean\nend")
-    testAssert.eq((diagsOf("local struct S\n   name: string\nend")), "NUPP2201:2")
-    testAssert.eq((diagsOf("local struct S\n   t: {number}\nend")), "NUPP2201:2")
-    testAssert.eq((diagsOf("local struct S\n   f: function(): nil\nend")), "NUPP2201:2")
-    testAssert.eq((diagsOf("local struct S\n   o: number?\nend")), "NUPP2201:2")
+    assert.eq((diagsOf("local struct S\n   name: string\nend")), "NUPP2201:2")
+    assert.eq((diagsOf("local struct S\n   t: {number}\nend")), "NUPP2201:2")
+    assert.eq((diagsOf("local struct S\n   f: function(): nil\nend")), "NUPP2201:2")
+    assert.eq((diagsOf("local struct S\n   o: number?\nend")), "NUPP2201:2")
     -- structs by value and (nullable) pointers are fine
     assertClean(VEC .. "local struct Body\n   pos: Vec2\n   vel: Vec2\nend")
     assertClean(VEC .. "local struct Node\n   v: float64\n   next: Node*?\nend")
     -- no nested declarations inside struct bodies
-    testAssert.eq((diagsOf("local struct S\n   record R\n      x: number\n   end\nend")), "NUPP2201:2")
+    assert.eq((diagsOf("local struct S\n   record R\n      x: number\n   end\nend")), "NUPP2201:2")
 end
 
 -- An integer literal field is a tag stored as `int32`; a union of struct
@@ -83,8 +84,8 @@ function M.tagFieldsAndPointerUnionsAreReifiable(): nil
         .. "local struct Pair\n   kind: 2\n   left: Leaf* | Pair*\n   right: Leaf* | Pair* | nil\nend\n"
     assertClean(TAGGED)
     -- the tag admits only its own value, and a wider union is not a pointer
-    testAssert.eq((diagsOf(TAGGED .. "local function f(p: Leaf*): nil\n   @unsafe p.kind = 2\nend")), "NUPP2001:11")
-    testAssert.eq((diagsOf("local struct S\n   mixed: S* | int64\nend")), "NUPP2201:2")
+    assert.eq((diagsOf(TAGGED .. "local function f(p: Leaf*): nil\n   @unsafe p.kind = 2\nend")), "NUPP2001:11")
+    assert.eq((diagsOf("local struct S\n   mixed: S* | int64\nend")), "NUPP2201:2")
     -- comparing the tag narrows a union of struct pointers, through a borrowed
     -- parameter too
     assertClean(
@@ -92,16 +93,13 @@ function M.tagFieldsAndPointerUnionsAreReifiable(): nil
         .. "local function eval(e: Leaf* | Pair*): int64\n"
         .. "   if e.kind == 1 then\n      return e.value\n   else\n      return eval(e.left)\n   end\nend"
     )
-    testAssert.eq(
-        (diagsOf(TAGGED .. "local function f(e: Leaf* | Pair*): int64\n   return e.value\nend")),
-        "NUPP2004:11"
-    )
+    assert.eq((diagsOf(TAGGED .. "local function f(e: Leaf* | Pair*): int64\n   return e.value\nend")), "NUPP2004:11")
     -- the layout: an int32 tag, then the pointers at the pointer's alignment
     local _, diags = compile(TAGGED .. "return Pair", "tagged_layout.nupp", "tagged_layout")
-    testAssert.eq(#diags, 0, "layout program checks")
+    assert.eq(#diags, 0, "layout program checks")
     local pair = loader("nupp.compiler.syntax.parser").parse(TAGGED, "t.nupp")
     local checked = check.check(pair, "t2.nupp", env, {moduleName = "tagged_layout_2"})
-    testAssert.eq(#checked, 0)
+    assert.eq(#checked, 0)
     local decl: any
     for _, block in ipairs(pair.root.blocks) do
         for _, stat in ipairs(block.stats) do
@@ -111,11 +109,11 @@ function M.tagFieldsAndPointerUnionsAreReifiable(): nil
         end
     end
     local layout = assert(targetLayout.of(decl.resolvedType, "x86_64-unknown-linux-gnu"))
-    testAssert.eq(layout.size, 24)
-    testAssert.eq(layout.offsets.kind, 0)
-    testAssert.eq(layout.fields[1].size, 4)
-    testAssert.eq(layout.offsets.left, 8)
-    testAssert.eq(layout.offsets.right, 16)
+    assert.eq(layout.size, 24)
+    assert.eq(layout.offsets.kind, 0)
+    assert.eq(layout.fields[1].size, 4)
+    assert.eq(layout.offsets.left, 8)
+    assert.eq(layout.offsets.right, 16)
 end
 
 -- `@unsafe do ... end` signs every statement of its block, nested ones included;
@@ -143,7 +141,7 @@ function M.anUnsafeRegionCoversItsBlock(): nil
             "\n"
         )
     )
-    testAssert.eq(
+    assert.eq(
         (
             diagsOf(
                 NODE .. table.concat(
@@ -167,23 +165,23 @@ end
 function M.constructionChecking(): nil
     assertClean(VEC .. "local v = Vec2(1, 2)")
     assertClean(VEC .. "local v = Vec2()")
-    testAssert.eq((diagsOf(VEC .. "local v = Vec2({x = 1, y = 2})")), "NUPP2202:5")
-    testAssert.eq((diagsOf(VEC .. "local v = Vec2(x = 1, y = 2)")), "NUPP2202:5 NUPP2202:5")
-    testAssert.eq((diagsOf(VEC .. "local v = Vec2(\"no\")")), "NUPP2202:5")
-    testAssert.eq((diagsOf(VEC .. "local v = Vec2(1, 2, 3)")), "NUPP2202:5")
-    testAssert.eq((diagsOf(VEC .. "local v = Vec2(\"a\", 2)")), "NUPP2202:5")
+    assert.eq((diagsOf(VEC .. "local v = Vec2({x = 1, y = 2})")), "NUPP2202:5")
+    assert.eq((diagsOf(VEC .. "local v = Vec2(x = 1, y = 2)")), "NUPP2202:5 NUPP2202:5")
+    assert.eq((diagsOf(VEC .. "local v = Vec2(\"no\")")), "NUPP2202:5")
+    assert.eq((diagsOf(VEC .. "local v = Vec2(1, 2, 3)")), "NUPP2202:5")
+    assert.eq((diagsOf(VEC .. "local v = Vec2(\"a\", 2)")), "NUPP2202:5")
     -- the instance types as the nominal
     assertClean(VEC .. "local v: Vec2 = Vec2(1, 2)")
-    testAssert.eq((diagsOf(VEC .. "local n: number = Vec2(1)")), "NUPP2001:5")
+    assert.eq((diagsOf(VEC .. "local n: number = Vec2(1)")), "NUPP2001:5")
 end
 
 function M.runtimeStructSemantics(): nil
-    testAssert.eq(run(VEC .. [[
+    assert.eq(run(VEC .. [[
 local v = Vec2(3, 4)
 v.x = v.x + 1
 return v.x + v.y]]), 8)
     -- float storage really is float-width (not a Lua table)
-    testAssert.eq(run(VEC .. [[
+    assert.eq(run(VEC .. [[
 local v = Vec2(0.1, 0)
 return v.x == 0.1]]), false) -- 0.1 is not representable in float32
 end
@@ -201,11 +199,11 @@ function M.structConstructionUsesTrailingFieldDefaults(): nil
         },
         "\n"
     )
-    testAssert.eq(run(src), 21)
+    assert.eq(run(src), 21)
 end
 
 function M.inlineStructMethodsUseTheFfiMetatypeNamespace(): nil
-    testAssert.eq(
+    assert.eq(
         run(
             table.concat(
                 {
@@ -223,7 +221,7 @@ function M.inlineStructMethodsUseTheFfiMetatypeNamespace(): nil
         ),
         42
     )
-    testAssert.eq(
+    assert.eq(
         (
             diagsOf(
                 table.concat(
@@ -263,7 +261,7 @@ function M.methodsOnADottedStructAttachToItsMetatable(): nil
         )
     )
     assert(type(m) == "table", "the dotted owner is the authored table")
-    testAssert.eq(len, 3)
+    assert.eq(len, 3)
 end
 
 -- A struct binding used to construct one where it was declared, which was a
@@ -271,31 +269,28 @@ end
 -- value in it, and reading it before that is reported rather than silently
 -- given a zeroed struct.
 function M.aStructBindingHoldsNothingUntilAssigned(): nil
-    testAssert.eq((diagsOf(VEC .. "local v: Vec2\nreturn v.x + v.y")), "NUPP2207:6")
-    testAssert.eq(run(VEC .. "local v = Vec2()\nreturn v.x + v.y"), 0)
+    assert.eq((diagsOf(VEC .. "local v: Vec2\nreturn v.x + v.y")), "NUPP2207:6")
+    assert.eq(run(VEC .. "local v = Vec2()\nreturn v.x + v.y"), 0)
     -- assigning first is the whole of what it asks for
-    testAssert.eq(run(VEC .. "local v: Vec2\nv = Vec2(3, 4)\nreturn v.x + v.y"), 7)
+    assert.eq(run(VEC .. "local v: Vec2\nv = Vec2(3, 4)\nreturn v.x + v.y"), 7)
     -- explicitly initializing a struct binding with nil is a type error
     -- (struct bindings are never nil; use Vec2? if nil is meaningful)
-    testAssert.eq((diagsOf(VEC .. "local v: Vec2 = nil")), "NUPP2001:5")
+    assert.eq((diagsOf(VEC .. "local v: Vec2 = nil")), "NUPP2001:5")
     assertClean(VEC .. "local v: Vec2? = nil")
 end
 
 function M.referenceSemantics(): nil
-    testAssert.eq(
-        run(VEC .. [[
+    assert.eq(run(VEC .. [[
 local function bump(v: Vec2)
    v.x = v.x + 10
 end
 local v = Vec2(1, 0)
 bump(v)
-return v.x]]),
-        11
-    )
+return v.x]]), 11)
 end
 
 function M.nestedStructsByValue(): nil
-    testAssert.eq(
+    assert.eq(
         run(
             VEC
             .. [[
@@ -317,12 +312,12 @@ function M.istypeNarrowingAtRuntime(): nil
 local v: any = Vec2(1, 2)
 local t: any = {x = 1}
 return v is Vec2, t is Vec2]])
-    testAssert.eq(isStruct, true)
-    testAssert.eq(isTable, false)
+    assert.eq(isStruct, true)
+    assert.eq(isTable, false)
 end
 
 function M.structFieldAccessChecked(): nil
-    testAssert.eq((diagsOf(VEC .. "local v = Vec2()\nlocal z = v.z")), "NUPP2004:6")
+    assert.eq((diagsOf(VEC .. "local v = Vec2()\nlocal z = v.z")), "NUPP2004:6")
     assertClean(VEC .. "local v = Vec2()\nlocal x: number = v.x")
 end
 
@@ -346,9 +341,9 @@ local n = Marks(7, false, false, false)
 n.breakOp = true
 return m.missing, m.typeColon, n.breakOp]]
     )
-    testAssert.eq(missing, true)
-    testAssert.eq(typeColon, false)
-    testAssert.eq(breakOp, true)
+    assert.eq(missing, true)
+    assert.eq(typeColon, false)
+    assert.eq(breakOp, true)
 end
 
 -- Three flags fit in the padding after a uint32 either way, so packing is only
@@ -378,28 +373,28 @@ function M.bitWidthPacks(): nil
 
     local wideSize, packedSize = sizeOf(wide), sizeOf(packed)
     assert(packedSize < wideSize, ("23 one-bit fields should pack: %d vs %d bytes"):format(packedSize, wideSize))
-    testAssert.eq(packedSize, 8, "one word of flags beside the uint32")
+    assert.eq(packedSize, 8, "one word of flags beside the uint32")
 end
 
 function M.bitWidthCheckedLikeAnyField(): nil
     assertClean(FLAGS .. "local m = Marks(1, true, false, true)\nlocal b: boolean = m.missing")
-    testAssert.eq(diagsOf(FLAGS .. "local m = Marks(1, true, false, true)\nlocal n: number = m.missing"), "NUPP2001:8")
+    assert.eq(diagsOf(FLAGS .. "local m = Marks(1, true, false, true)\nlocal n: number = m.missing"), "NUPP2001:8")
 end
 
 -- A width is the C bitfield the field lowers to, so it needs a layout to sit in and
 -- a base C allows one on. All four of these used to parse and be discarded.
 function M.bitWidthNeedsAnIntegerBase(): nil
-    testAssert.eq(diagsOf("local struct S\n   f: float32 : 1\nend"), "NUPP2201:2")
+    assert.eq(diagsOf("local struct S\n   f: float32 : 1\nend"), "NUPP2201:2")
     assertClean("local struct S\n   a: uint32 : 1\n   b: boolean : 1\nend")
 end
 
 function M.bitWidthNeedsAScalar(): nil
-    testAssert.eq(diagsOf("local struct S\n   a: uint8[4] : 2\nend"), "NUPP2201:2")
+    assert.eq(diagsOf("local struct S\n   a: uint8[4] : 2\nend"), "NUPP2201:2")
 end
 
 function M.bitWidthNeedsAStructToLiveIn(): nil
     -- a record is a table; there is no layout for a width to describe
-    testAssert.eq(diagsOf("local record R\n   f: uint32 : 1\nend"), "NUPP2201:2")
+    assert.eq(diagsOf("local record R\n   f: uint32 : 1\nend"), "NUPP2201:2")
 end
 
 -- A struct may declare a constructor the way a record does. Calling it runs
@@ -423,9 +418,9 @@ function M.structConstructorRunsUnderNew(): nil
     local x, y, isInstance = run(
         SCALED .. "\nlocal s = S(1.5)\nlocal n: number = s.x + s.y\nlocal any: any = s\nreturn s.x, s.y, any is S"
     )
-    testAssert.eq(x, 3, "the body ran on the allocated instance")
-    testAssert.eq(y, 2, "a field default is seeded before the body")
-    testAssert.eq(isInstance, true, "the constructor hands back an instance of that struct")
+    assert.eq(x, 3, "the body ran on the allocated instance")
+    assert.eq(y, 2, "a field default is seeded before the body")
+    assert.eq(isInstance, true, "the constructor hands back an instance of that struct")
 end
 
 -- A default an interface of another module gives a struct is that
@@ -480,18 +475,18 @@ function M.anInterfaceDefaultFromAnotherModuleReachesTheStructByName(): nil
         "\n"
     )
     local parsed = parser.parse(source, "structsizedbox.nupp")
-    testAssert.eq(#parsed.errors, 0, "syntax errors")
+    assert.eq(#parsed.errors, 0, "syntax errors")
     local diags = check.check(parsed, "structsizedbox.nupp", consumerEnv, {moduleName = "structsizedbox"})
-    testAssert.eq(#diags, 0, "check diagnostics" .. (diags[1] and (": " .. diags[1].message) or ""))
+    assert.eq(#diags, 0, "check diagnostics" .. (diags[1] and (": " .. diags[1].message) or ""))
     local ok, before, after, w = pcall(program.run, parsed, "structsizedbox")
     legacy.rawset(package.preload, "structsized", preloaded)
     package.loaded.structsized = nil
     corechunk.useEnvironment(previous)
     loader("tests.helpers.scratchdir").remove(root)
     assert(ok, before)
-    testAssert.eq(before, 12, "the default reads each field the struct has")
-    testAssert.eq(after, 16, "and writes one by name")
-    testAssert.eq(w, 4, "the struct's own read sees the default's write")
+    assert.eq(before, 12, "the default reads each field the struct has")
+    assert.eq(after, 16, "and writes one by name")
+    assert.eq(w, 4, "the struct's own read sees the default's write")
 end
 
 function M.dottedStructConstructorReachesItsMetatable(): nil
@@ -512,7 +507,7 @@ function M.dottedStructConstructorReachesItsMetatable(): nil
         )
     )
     assert(type(m) == "table", "the dotted owner is the authored table")
-    testAssert.eq(x, 2)
+    assert.eq(x, 2)
 end
 
 function M.structConstructorClosesPositionalConstruction(): nil
@@ -524,7 +519,7 @@ function M.structConstructorClosesPositionalConstruction(): nil
 end
 
 function M.structConstructorMustFillEveryField(): nil
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat(
                 {
@@ -550,7 +545,7 @@ function M.nestedStructReadBorrowsItsParent(): nil
         {"local struct Inner", "   v: int32", "end", "local struct Outer", "   inner: Inner", "   n: int32", "end",},
         "\n"
     ) .. "\n"
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             NESTED .. table.concat(
                 {"local function grab(): Inner", "   local o = Outer(Inner(1), 2)", "   return o.inner", "end",},
@@ -559,7 +554,7 @@ function M.nestedStructReadBorrowsItsParent(): nil
         ),
         "NUPP2608:10"
     )
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             NESTED .. table.concat(
                 {"local kept: {Inner} = {}", "local o = Outer(Inner(1), 2)", "kept[1] = o.inner",},
@@ -589,7 +584,7 @@ function M.nestedStructReadBorrowsItsParent(): nil
         )
     )
     -- a temporary parent has no lifetime for the reference to borrow
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             NESTED .. table.concat(
                 {"local function make(): Outer", "   return Outer(Inner(1), 2)", "end", "local view = make().inner",},
@@ -599,7 +594,7 @@ function M.nestedStructReadBorrowsItsParent(): nil
         "NUPP2619:11"
     )
     -- the reference is a live view of the parent, not a copy
-    testAssert.eq(
+    assert.eq(
         run(
             NESTED .. table.concat(
                 {"local o = Outer(Inner(1), 2)", "local view = o.inner", "view.v = 6", "return o.inner.v",},
@@ -618,8 +613,8 @@ function M.structStoredIntoAPointerFieldIsReadBackAsAPointer(): nil
         {"local head = Node(nil, 1)", "local tail = Node(nil, 2)", "head.next = tail",},
         "\n"
     ) .. "\n"
-    testAssert.eq(diagsOf(LINK .. "print(head.next.value)"), "NUPP2604:8")
-    testAssert.eq(diagsOf(LINK .. "local nx = head.next\nprint(nx.value)"), "NUPP2604:9")
+    assert.eq(diagsOf(LINK .. "print(head.next.value)"), "NUPP2604:8")
+    assert.eq(diagsOf(LINK .. "local nx = head.next\nprint(nx.value)"), "NUPP2604:9")
     assertClean(LINK .. "@unsafe do\n   print(head.next.value)\nend")
     assertClean(
         LINK .. table.concat(
@@ -628,7 +623,7 @@ function M.structStoredIntoAPointerFieldIsReadBackAsAPointer(): nil
         )
     )
     -- an optional struct source leaves an optional pointer behind
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             NODE .. table.concat(
                 {
@@ -645,12 +640,12 @@ function M.structStoredIntoAPointerFieldIsReadBackAsAPointer(): nil
         "NUPP2604:9"
     )
     -- writing nil still narrows the path to nil
-    testAssert.eq(diagsOf(LINK .. "head.next = nil\nprint(head.next.value)"), "NUPP2004:9")
+    assert.eq(diagsOf(LINK .. "head.next = nil\nprint(head.next.value)"), "NUPP2004:9")
 end
 
 function M.fixedArrayFieldReadBorrowsItsParent(): nil
     local ARRAYED = "local struct V\n   pos: float32[3]\nend\n"
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             ARRAYED .. table.concat(
                 {"local function grab(): float32[3]", "   local v = V()", "   return v.pos", "end",},

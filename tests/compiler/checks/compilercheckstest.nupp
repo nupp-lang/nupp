@@ -4,7 +4,7 @@
 -- here waits or starts a process.
 import tests.compiler.checks.budget
 
-local test = require("assert")
+import assert
 
 local M = {}
 
@@ -47,12 +47,12 @@ function M.aCheckStopsStartingCasesAtItsDeadline(): nil
             ran = ran + 1
         end)
     end
-    test.eq(ran, 3)
-    test.eq(check.completed, 3)
-    test.eq(table.concat(check.notReached, ","), "four")
-    test.eq(lines[#lines], "unreached\tfour")
-    test.eq(lines[5], "started\tone")
-    test.eq(lines[6], "passed\tone")
+    assert.eq(ran, 3)
+    assert.eq(check.completed, 3)
+    assert.eq(table.concat(check.notReached, ","), "four")
+    assert.eq(lines[#lines], "unreached\tfour")
+    assert.eq(lines[5], "started\tone")
+    assert.eq(lines[6], "passed\tone")
 end
 
 function M.aFailingCaseIsJournaledAndRaised(): nil
@@ -60,10 +60,10 @@ function M.aFailingCaseIsJournaledAndRaised(): nil
     local ok, failure = (pcall as any)(budget.run, check, "broken", function(): nil
         error("the case broke", 0)
     end)
-    test(not ok, "a failing case must raise")
-    test.eq(failure, "the case broke")
-    test.eq(check.completed, 0)
-    test.eq(lines[#lines], "failed\tbroken")
+    assert(not ok, "a failing case must raise")
+    assert.eq(failure, "the case broke")
+    assert.eq(check.completed, 0)
+    assert.eq(lines[#lines], "failed\tbroken")
 end
 
 local CHECK = {name = "example", floor = 2}
@@ -78,9 +78,9 @@ function M.theRunnerPassesACheckAtItsFloor(): nil
         journal("planned\ta", "planned\tb", "started\ta", "passed\ta", "started\tb", "passed\tb", "exit\t0"),
         12000
     )
-    test(passed, table.concat(lines, "\n"))
-    test.eq(lines[1], "example: 2 cases completed in 12.0 s (floor 2)")
-    test.eq(#lines, 1)
+    assert(passed, table.concat(lines, "\n"))
+    assert.eq(lines[1], "example: 2 cases completed in 12.0 s (floor 2)")
+    assert.eq(#lines, 1)
 end
 
 function M.theRunnerFailsBelowTheFloorAndListsWhatWasNotReached(): nil
@@ -89,10 +89,10 @@ function M.theRunnerFailsBelowTheFloorAndListsWhatWasNotReached(): nil
         journal("planned\ta", "planned\tb", "planned\tc", "started\ta", "passed\ta", "unreached\tb", "exit\t0"),
         50000
     )
-    test(not passed, "one case is below a floor of two")
+    assert(not passed, "one case is below a floor of two")
     local text = table.concat(lines, "\n")
-    test(text:find("not reached: b\nnot reached: c", 1, true), text)
-    test(text:find("1 cases completed, below the floor of 2", 1, true), text)
+    assert(text:find("not reached: b\nnot reached: c", 1, true), text)
+    assert(text:find("1 cases completed, below the floor of 2", 1, true), text)
 end
 
 function M.theRunnerFailsAKilledFailedOrOverlongCommand(): nil
@@ -109,20 +109,20 @@ function M.theRunnerFailsAKilledFailedOrOverlongCommand(): nil
             case.elapsed
         )
         local text = table.concat(lines, "\n")
-        test(not passed, text)
-        test(text:find(case.problem, 1, true), text)
+        assert(not passed, text)
+        assert(text:find(case.problem, 1, true), text)
     end
     local _, lines = runner().verdict(CHECK, journal("started\ta", "failed\ta", "exit\t1"), 1000)
-    test(table.concat(lines, "\n"):find("failed: a", 1, true))
+    assert(table.concat(lines, "\n"):find("failed: a", 1, true))
 end
 
 function M.aCheckMayTakeTheLimitItsFileGives(): nil
     local check = {name = "example", floor = 1, limit = 600}
     local done = "started\ta\npassed\ta\nexit\t"
-    test(runner().verdict(check, done .. "0\n", 599000))
+    assert(runner().verdict(check, done .. "0\n", 599000))
     local passed, lines = runner().verdict(check, done .. "0\n", 600001)
-    test(not passed, "it took longer than its own limit")
-    test(table.concat(lines, "\n"):find("took more than 600 s", 1, true))
+    assert(not passed, "it took longer than its own limit")
+    assert(table.concat(lines, "\n"):find("took more than 600 s", 1, true))
     local long = budget.new(
         function(): number
             return 0
@@ -132,15 +132,15 @@ function M.aCheckMayTakeTheLimitItsFileGives(): nil
         end,
         600000
     )
-    test(math.abs(long.deadline - 501000) < 1, "it starts cases for five sixths of its time")
+    assert(math.abs(long.deadline - 501000) < 1, "it starts cases for five sixths of its time")
 end
 
 function M.whatACheckTakesToLoadIsNotHeldAgainstIt(): nil
     local done = "opened\t30000\nopened\t45000\nstarted\ta\npassed\ta\nstarted\tb\npassed\tb\nexit\t0\n"
     local passed, lines = runner().verdict(CHECK, done, 104000)
-    test(passed, table.concat(lines, "\n"))
-    test.eq(lines[1], "example: 2 cases completed in 59.0 s (floor 2), after 45.0 s to load")
-    test(not runner().verdict(CHECK, done, 106000), "its cases took longer than its limit")
+    assert(passed, table.concat(lines, "\n"))
+    assert.eq(lines[1], "example: 2 cases completed in 59.0 s (floor 2), after 45.0 s to load")
+    assert(not runner().verdict(CHECK, done, 106000), "its cases took longer than its limit")
 end
 
 function M.aCheckLoadsBeforeItsClockStarts(): nil
@@ -155,13 +155,13 @@ function M.aCheckLoadsBeforeItsClockStarts(): nil
     end
     local ok, problem = pcall(check.run, {name = "example", floor = 1, command = {"sh", "example"}})
     os_.execute = execute
-    test(ok, tostring(problem))
-    test.eq(#commands, 2, "one run to load, one timed")
-    test(commands[1]:find("NUPP_CHECK_PREPARE=1 $limit 'sh' 'example'", 1, true), commands[1])
-    test(not commands[1]:find("NUPP_CHECK_STARTED", 1, true), "loading is not timed")
-    test(commands[2]:find("NUPP_CHECK_STARTED=", 1, true), commands[2])
-    test(commands[2]:find("NUPP_CHECK_LIMIT=60000 ", 1, true), commands[2])
-    test(not commands[2]:find("NUPP_CHECK_PREPARE", 1, true), "the timed run runs its cases")
+    assert(ok, tostring(problem))
+    assert.eq(#commands, 2, "one run to load, one timed")
+    assert(commands[1]:find("NUPP_CHECK_PREPARE=1 $limit 'sh' 'example'", 1, true), commands[1])
+    assert(not commands[1]:find("NUPP_CHECK_STARTED", 1, true), "loading is not timed")
+    assert(commands[2]:find("NUPP_CHECK_STARTED=", 1, true), commands[2])
+    assert(commands[2]:find("NUPP_CHECK_LIMIT=60000 ", 1, true), commands[2])
+    assert(not commands[2]:find("NUPP_CHECK_PREPARE", 1, true), "the timed run runs its cases")
 end
 
 local EXAMPLE = [[
@@ -176,7 +176,7 @@ local function checks(): ...any
             "tests/compiler/checks/README.md"
         },
         function(path: string): string
-            test.eq(path, "tests/compiler/checks/example.json")
+            assert.eq(path, "tests/compiler/checks/example.json")
             return EXAMPLE
         end
     )
@@ -184,9 +184,9 @@ end
 
 function M.aCheckIsALegOfItsOwnByAddingItsFileAlone(): nil
     local ci: any, inventory: any = checks()
-    test.eq(#inventory, 1)
-    test.eq(inventory[1].name, "example")
-    test.eq(inventory[1].floor, 3)
+    assert.eq(#inventory, 1)
+    assert.eq(inventory[1].name, "example")
+    assert.eq(inventory[1].floor, 3)
     for _, path in ipairs({
         "tests/compiler/checks/example.json",
         "src/example/source.nupp",
@@ -195,20 +195,20 @@ function M.aCheckIsALegOfItsOwnByAddingItsFileAlone(): nil
         "some/place/nobody/described.txt",
     }) do
         local selection = ci.classify({path}, nil, inventory)
-        test(selection.jobs["compiler-checks"], path .. " should select the example check")
-        test.eq(table.concat(selection.checks, ","), "example")
+        assert(selection.jobs["compiler-checks"], path .. " should select the example check")
+        assert.eq(table.concat(selection.checks, ","), "example")
     end
-    test(ci.classify({}, nil, inventory).jobs["compiler-checks"], "a full run runs every check")
+    assert(ci.classify({}, nil, inventory).jobs["compiler-checks"], "a full run runs every check")
     for _, path in ipairs({
         "docs/README.md",
         "src/nupp/compiler/check/callexpr.nupp",
         "tests/compiler/checks/other.json"
     }) do
         local selection = ci.classify({path}, nil, inventory)
-        test(not selection.jobs["compiler-checks"], path .. " should not select the example check")
-        test.eq(#selection.checks, 0)
+        assert(not selection.jobs["compiler-checks"], path .. " should not select the example check")
+        assert.eq(#selection.checks, 0)
     end
-    test(not ci.classify({"nupp.lua"}, nil, {}).jobs["compiler-checks"], "no check file means no legs")
+    assert(not ci.classify({"nupp.lua"}, nil, {}).jobs["compiler-checks"], "no check file means no legs")
 end
 
 function M.aCheckFileSaysWhatSelectsIt(): nil
@@ -224,13 +224,13 @@ function M.aCheckFileSaysWhatSelectsIt(): nil
         },
     }) do
         local ok, failure = (pcall as any)(ci.compilerCheck, "broken", case.text)
-        test(not ok, case.problem)
-        test(tostring(failure):find(case.problem, 1, true), tostring(failure))
+        assert(not ok, case.problem)
+        assert(tostring(failure):find(case.problem, 1, true), tostring(failure))
     end
     local file = assert(io.open("tests/compiler/checks/fmtfuzz.json", "rb"))
     local fmtfuzz = ci.compilerCheck("fmtfuzz", file:read("*a"))
     file:close()
-    test.eq(fmtfuzz.command[#fmtfuzz.command], "tests/compiler/checks/fmtfuzz.nupp")
+    assert.eq(fmtfuzz.command[#fmtfuzz.command], "tests/compiler/checks/fmtfuzz.nupp")
 end
 
 return M

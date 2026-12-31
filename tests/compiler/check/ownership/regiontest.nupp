@@ -1,5 +1,6 @@
 -- What keeps a value that lives in a `Region<T>` from outliving it.
-local testAssert = require("assert")
+import assert
+
 local loader: any = require
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
@@ -30,14 +31,14 @@ end
 
 local function checked(source: string): (any, any)
     local result = parser.parse(LEVEL .. source, "region-test.nupp")
-    testAssert.eq(#result.errors, 0, result.errors[1] and result.errors[1].msg or "syntax")
+    assert.eq(#result.errors, 0, result.errors[1] and result.errors[1].msg or "syntax")
 
     return result, check.check(result, "region-test.nupp", envMod.new(HERE .. "/.."))
 end
 
 local function accepts(source: string): any
     local result, diagnostics = checked(source)
-    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].code .. " " .. diagnostics[1].message or "check")
+    assert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].code .. " " .. diagnostics[1].message or "check")
 
     return result
 end
@@ -45,8 +46,8 @@ end
 -- Holds the only error of `source` to `code` and to a message that has `text` in it.
 local function refuses(source: string, code: string, text: string): nil
     local _, diagnostics = checked(source)
-    testAssert.eq(#diagnostics, 1, diagnostics[2] and diagnostics[2].message or "one error")
-    testAssert.eq(diagnostics[1].code, code)
+    assert.eq(#diagnostics, 1, diagnostics[2] and diagnostics[2].message or "one error")
+    assert.eq(diagnostics[1].code, code)
     assert(string.find(diagnostics[1].message, text, 1, true), diagnostics[1].message)
 end
 
@@ -65,8 +66,8 @@ return count, hp
 ]]
     )
     local count, hp = program.run(result, "region")
-    testAssert.eq(count, 2)
-    testAssert.eq(hp, 8)
+    assert.eq(count, 2)
+    assert.eq(hp, 8)
 end
 
 function M.theRootCannotBeUsedAfterTheDrop(): nil
@@ -325,7 +326,7 @@ change(game, "keep")
 return game.level ~= nil and game.level.root.name or "none"
 ]]
     )
-    testAssert.eq(program.run(result, "region"), "keep")
+    assert.eq(program.run(result, "region"), "keep")
 end
 
 function M.aHeldRegionCannotBeOverwritten(): nil
@@ -381,8 +382,8 @@ return run(false), run(true)
 ]]
     )
     local swapped, failed = program.run(result, "region")
-    testAssert.eq(swapped, 12, "the old part closes at the drop, and the new one with its holder")
-    testAssert.eq(failed, 1, "a raise leaves nothing in the field")
+    assert.eq(swapped, 12, "the old part closes at the drop, and the new one with its holder")
+    assert.eq(failed, 1, "a raise leaves nothing in the field")
 end
 
 function M.aModuleVariableCannotNameAValueInTheRegion(): nil
@@ -431,7 +432,7 @@ local child = scope:spawn("cave", visit)
 return child:await()
 ]]
     )
-    testAssert.eq(program.run(result, "region"), 4)
+    assert.eq(program.run(result, "region"), 4)
 end
 
 function M.aRawYieldCannotStrandTheRegion(): nil
@@ -465,7 +466,7 @@ own.drop(level)
 return back
 ]]
     )
-    testAssert.eq(program.run(result, "region"), 3)
+    assert.eq(program.run(result, "region"), 3)
 end
 
 local PART = [[

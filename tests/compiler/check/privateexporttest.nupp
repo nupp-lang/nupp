@@ -1,6 +1,7 @@
+import assert
+
 local loader: any = require
 local places: any = loader("tests.helpers.places")
-local testAssert = require("assert")
 -- private-export-type: a valid unnameable nominal in a declared module's public
 -- surface is suspicious, while transparent aliases and intentionally private fields
 -- are not.
@@ -15,7 +16,7 @@ local sharedEnv = envMod.new(".", {config = {include = {"."}}})
 local function reports(source: any, opts: any): any
     local filename = "geom/shapes.nupp"
     local result = parser.parse(source, filename)
-    testAssert.eq(#result.errors, 0, "syntax errors in test source")
+    assert.eq(#result.errors, 0, "syntax errors in test source")
     local diags = places.seen(check.check(result, filename, sharedEnv, opts or {moduleName = "geom.shapes"}), source)
     local found = {}
     for _, diag in ipairs(diags) do
@@ -29,7 +30,7 @@ end
 
 local function assertQuiet(source: any, label: any): any
     local found = reports(source)
-    testAssert.eq(#found, 0, label or "expected no private-export-type report")
+    assert.eq(#found, 0, label or "expected no private-export-type report")
 end
 
 local M = {}
@@ -47,14 +48,14 @@ export record Point
 end
 ]]
     )
-    testAssert.eq(#found, 1, "one public declaration exposes Coordinate")
+    assert.eq(#found, 1, "one public declaration exposes Coordinate")
     local at = found[1]
-    testAssert.eq(at.lint, "private-export-type", "lint name")
-    testAssert.eq(at.severity, "warning", "default level")
-    testAssert.eq(at.line, 6, "reports at the exported declaration")
+    assert.eq(at.lint, "private-export-type", "lint name")
+    assert.eq(at.severity, "warning", "default level")
+    assert.eq(at.line, 6, "reports at the exported declaration")
     assert(at.message:find("exported \"Point\" exposes private record \"Coordinate\"", 1, true), at.message)
-    testAssert.eq(#(at.related or {}), 1, "points to the private declaration")
-    testAssert.eq(at.related[1].line, 1, "private declaration line")
+    assert.eq(#(at.related or {}), 1, "points to the private declaration")
+    assert.eq(at.related[1].line, 1, "private declaration line")
 end
 
 function M.walksFunctionSignaturesAndContainers(): nil
@@ -69,7 +70,7 @@ export function first(values: {Coordinate}): Coordinate
 end
 ]]
     )
-    testAssert.eq(#found, 1, "one export reports one private identity")
+    assert.eq(#found, 1, "one export reports one private identity")
     assert(found[1].message:find("private struct \"Coordinate\"", 1, true), found[1].message)
 end
 
@@ -117,7 +118,7 @@ export record Box<T = Coordinate>
    value: T
 end
 ]])
-    testAssert.eq(#found, 1, "the omitted type argument exposes Coordinate")
+    assert.eq(#found, 1, "the omitted type argument exposes Coordinate")
     assert(found[1].message:find("private record \"Coordinate\"", 1, true), found[1].message)
 end
 
@@ -173,8 +174,8 @@ local record Coordinate x: number end
 export record Point coordinate: Coordinate end
 ]]
     local found = reports(source, {moduleName = "geom.shapes", lints = {["private-export-type"] = "note"},})
-    testAssert.eq(#found, 1)
-    testAssert.eq(found[1].severity, "note", "configured level")
+    assert.eq(#found, 1)
+    assert.eq(found[1].severity, "note", "configured level")
 end
 
 return M

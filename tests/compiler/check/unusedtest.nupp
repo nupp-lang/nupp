@@ -1,6 +1,7 @@
+import assert
+
 local loader: any = require
 local places: any = loader("tests.helpers.places")
-local testAssert = require("assert")
 -- unused-binding: a `local` this file introduces that nothing reads. The
 -- interesting half is what it declines to say -- a parameter, a loop variable,
 -- an `_`, an owned value with a rule of its own -- since a lint that reported
@@ -15,7 +16,7 @@ local envMod: any = loader("nupp.compiler.project.env")
 -- turns this lint off for everything that is not about it.
 local function diagnostics(src: any, config: any): any
     local result = parser.parse(src, "test.nupp")
-    testAssert.eq(#result.errors, 0, "syntax errors in test source")
+    assert.eq(#result.errors, 0, "syntax errors in test source")
     return places.seen(check.check(result, "test.nupp", envMod.new("."), config or {}), src)
 end
 
@@ -32,8 +33,8 @@ end
 
 local function assertFlagged(src: any, label: any): any
     local found = lint(src)
-    testAssert.eq(#found, 1, (label or "expected one report") .. "\n" .. src)
-    testAssert.eq(found[1].lint, "unused-binding", "lint name")
+    assert.eq(#found, 1, (label or "expected one report") .. "\n" .. src)
+    assert.eq(found[1].lint, "unused-binding", "lint name")
     return found[1]
 end
 
@@ -62,10 +63,10 @@ end
 return shout
 ]]
     )
-    testAssert.eq(at.line, 2, "reported at the binding")
-    testAssert.eq(at.col, 10, "and at the name, not the statement")
-    testAssert.eq(at.severity, "warning", "suspicious lints warn by default")
-    testAssert.eq(at.message, "nothing uses prefix")
+    assert.eq(at.line, 2, "reported at the binding")
+    assert.eq(at.col, 10, "and at the name, not the statement")
+    assert.eq(at.severity, "warning", "suspicious lints warn by default")
+    assert.eq(at.message, "nothing uses prefix")
 end
 
 -- The other half of missing-require: that lint says a module name is used
@@ -76,8 +77,8 @@ local strutil = require("strutil")
 
 return 1
 ]])
-    testAssert.eq(at.message, "nothing reads strutil after requiring \"strutil\"")
-    testAssert.eq(
+    assert.eq(at.message, "nothing reads strutil after requiring \"strutil\"")
+    assert.eq(
         at.help,
         "delete the require, or call require without binding its result when loading it is intentional",
         "the help preserves intentional load effects"
@@ -92,8 +93,8 @@ end
 
 return 2
 ]])
-    testAssert.eq(at.message, "nothing uses helper")
-    testAssert.eq(at.help, "delete it, or return it from the module")
+    assert.eq(at.message, "nothing uses helper")
+    assert.eq(at.help, "delete it, or return it from the module")
 end
 
 -- A use written below the declaration is still a use, which is why the
@@ -197,12 +198,12 @@ return work
     ) do
         codes[#codes + 1] = diag.code
     end
-    testAssert.eq(table.concat(codes, " "), "", "automatic cleanup is meaningful use and needs no ownership repair")
+    assert.eq(table.concat(codes, " "), "", "automatic cleanup is meaningful use and needs no ownership repair")
 end
 
 function M.retiredFilesCannotSuppressChecking(): nil
     local result = parser.parse("local helper: number\n", "iface.d.nupp")
-    testAssert.eq(result.errors[1].code, "NUPP1002")
+    assert.eq(result.errors[1].code, "NUPP1002")
     assert(result.errors[1].message:find("iface.nupp", 1, true))
     assert(check.strictByDefault("iface.d.nupp"))
 end
@@ -223,16 +224,10 @@ return 1
 end
 
 function M.aProjectMovesItsLevel(): nil
-    testAssert.eq(
-        #lint("local prefix = 1\nreturn 2\n", {
-            lints = {["unused-binding"] = "off"}
-        }),
-        0,
-        "off is not reported"
-    )
+    assert.eq(#lint("local prefix = 1\nreturn 2\n", {lints = {["unused-binding"] = "off"}}), 0, "off is not reported")
     local raised = lint("local prefix = 1\nreturn 2\n", {lints = {["unused-binding"] = "error"}})
-    testAssert.eq(raised[1] and raised[1].severity, "error", "raised by name")
-    testAssert.eq(#lint("local prefix = 1\nreturn 2\n", {lints = {suspicious = "off"}}), 0, "and by category")
+    assert.eq(raised[1] and raised[1].severity, "error", "raised by name")
+    assert.eq(#lint("local prefix = 1\nreturn 2\n", {lints = {suspicious = "off"}}), 0, "and by category")
 end
 
 function M.anFfiIntrinsicCountsAsUsingTheRequire(): nil

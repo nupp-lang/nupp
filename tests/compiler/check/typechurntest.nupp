@@ -1,7 +1,8 @@
 -- That checking one module again and again keeps no more types than the last checks use
 -- (nupp.compiler.types.revisions).
+import assert
+
 local loader: any = require
-local test = require("assert")
 local functionfacts: any = loader("tests.helpers.functionfacts")
 local revisions: any = loader("nupp.compiler.types.revisions")
 
@@ -65,7 +66,7 @@ function M.repeatedEditsReachAPlateau(): nil
     end
     local held, gone = revisions.counts()
     assert(gone > EDITS, "each edit lets go of types")
-    test.eq(held, settled, "types held after " .. EDITS .. " edits and after " .. SETTLED)
+    assert.eq(held, settled, "types held after " .. EDITS .. " edits and after " .. SETTLED)
     revisions.release(last)
 end
 

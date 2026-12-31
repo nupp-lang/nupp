@@ -1,5 +1,6 @@
+import assert
+
 local loader: any = require
-local testAssert = require("assert")
 -- `types.layoutof(T)`, run rather than read.
 --
 -- Every number it reports is the build target's. The shapes below use only
@@ -21,7 +22,7 @@ local function runs(src: any, label: any): any
     programs = programs + 1
     local name = "layout_test_" .. programs
     local result = parser.parse(src, name .. ".nupp")
-    testAssert.eq(#result.errors, 0, "syntax errors in test source\n" .. src)
+    assert.eq(#result.errors, 0, "syntax errors in test source\n" .. src)
     local diags = check.check(result, name .. ".nupp", env, {moduleName = name})
     for _, diag in ipairs(diags or {}) do
         if diag.severity == "error" then
@@ -42,7 +43,7 @@ end
 
 local function diagnostics(src: any): ...any
     local result = parser.parse(src, "test")
-    testAssert.eq(#result.errors, 0, "syntax errors in test source")
+    assert.eq(#result.errors, 0, "syntax errors in test source")
     return check.check(result, "test", env)
 end
 
@@ -77,7 +78,7 @@ return field.size > 0 and date.month >= 1
 ]],
         "namespaced descriptors"
     )
-    testAssert.eq(value, true)
+    assert.eq(value, true)
 end
 
 function M.assertionHelpersAreAvailableThroughThePrelude(): nil
@@ -103,7 +104,7 @@ return tostring(assert.raises(fails))
 ]],
         "assertion helpers"
     )
-    testAssert.matches(value, "failure")
+    assert.matches(value, "failure")
 end
 
 function M.fileTypeDoesNotLoadItsImplementation(): nil
@@ -118,9 +119,9 @@ function M.fileTypeDoesNotLoadItsImplementation(): nil
     end
     local parsed = parser.parse("local function same(handle: io.File): io.File return handle end\nreturn same", "test")
     for _, diagnostic in ipairs(check.check(parsed, "test", isolated)) do
-        testAssert.ne(diagnostic.severity, "error", diagnostic.message)
+        assert.ne(diagnostic.severity, "error", diagnostic.message)
     end
-    testAssert.eq(loaded, 0, "a prelude type must not initialize the I/O implementation")
+    assert.eq(loaded, 0, "a prelude type must not initialize the I/O implementation")
 end
 
 function M.retiredGlobalDescriptorTypesAreRejected(): nil
@@ -131,7 +132,7 @@ function M.retiredGlobalDescriptorTypesAreRejected(): nil
                 found = true
             end
         end
-        testAssert.eq(found, true, name .. " must not remain global")
+        assert.eq(found, true, name .. " must not remain global")
     end
 end
 
@@ -145,7 +146,7 @@ return layoutof(Point)
 ]])) do
         refused = refused or diagnostic.severity == "error" and diagnostic.message:find("layoutof", 1, true) ~= nil
     end
-    testAssert.eq(refused, true, "the bare layoutof global is removed")
+    assert.eq(refused, true, "the bare layoutof global is removed")
 end
 
 function M.layoutQueryCannotBeStoredAsAFunctionValue(): nil
@@ -154,7 +155,7 @@ function M.layoutQueryCannotBeStoredAsAFunctionValue(): nil
         for _, diagnostic in ipairs(diagnostics("local query = " .. expression .. "\nprint(query)\n")) do
             refused = refused or diagnostic.code == "NUPP2402"
         end
-        testAssert.eq(refused, true, "the intrinsic has no first-class runtime function: " .. expression)
+        assert.eq(refused, true, "the intrinsic has no first-class runtime function: " .. expression)
     end
 end
 
@@ -165,7 +166,7 @@ local types = {layoutof = function(value: integer): integer return value + 1 end
 return types.layoutof(41)
 ]]
     )
-    testAssert.eq(value, 42)
+    assert.eq(value, 42)
 end
 
 function M.localLayoutFunctionIsAnOrdinaryFunction(): nil
@@ -175,7 +176,7 @@ local function layoutof(value: integer): integer
 end
 return layoutof(41)
 ]])
-    testAssert.eq(value, 42)
+    assert.eq(value, 42)
 end
 
 function M.layoutQueryRequiresExactlyOneArgument(): nil
@@ -184,7 +185,7 @@ function M.layoutQueryRequiresExactlyOneArgument(): nil
         for _, diagnostic in ipairs(diagnostics("local struct Point x: float end\nreturn " .. call .. "\n")) do
             refused = refused or diagnostic.code == "NUPP2402"
         end
-        testAssert.eq(refused, true, call)
+        assert.eq(refused, true, call)
     end
 end
 
@@ -200,15 +201,15 @@ return types.layoutof(Vec3)
 ]],
         "Vec3"
     )
-    testAssert.eq(l.name, "Vec3", "the declaration's name")
-    testAssert.eq(#l.fields, 3, "three fields")
-    testAssert.eq(l.fields[1].name, "x", "in order")
-    testAssert.eq(l.fields[2].name, "y", "in order")
-    testAssert.eq(l.fields[3].name, "z", "in order")
-    testAssert.eq(l.size, 12, "the struct's size")
+    assert.eq(l.name, "Vec3", "the declaration's name")
+    assert.eq(#l.fields, 3, "three fields")
+    assert.eq(l.fields[1].name, "x", "in order")
+    assert.eq(l.fields[2].name, "y", "in order")
+    assert.eq(l.fields[3].name, "z", "in order")
+    assert.eq(l.size, 12, "the struct's size")
     for index, f in ipairs(l.fields) do
-        testAssert.eq(f.offset, (index - 1) * 4, "offset of " .. f.name)
-        testAssert.eq(f.size, 4, "size of " .. f.name)
+        assert.eq(f.offset, (index - 1) * 4, "offset of " .. f.name)
+        assert.eq(f.size, 4, "size of " .. f.name)
     end
 end
 
@@ -226,10 +227,10 @@ return types.layoutof(Mixed)
 ]],
         "Mixed"
     )
-    testAssert.eq(l.fields[1].size, 1, "an int8 is one byte")
-    testAssert.eq(l.fields[1].padding, 7, "and the rest of the gap is padding")
-    testAssert.eq(l.fields[2].size, 8, "float64 is a double")
-    testAssert.eq(l.fields[2].padding, 0, "which needs no padding before an int32")
+    assert.eq(l.fields[1].size, 1, "an int8 is one byte")
+    assert.eq(l.fields[1].padding, 7, "and the rest of the gap is padding")
+    assert.eq(l.fields[2].size, 8, "float64 is a double")
+    assert.eq(l.fields[2].padding, 0, "which needs no padding before an int32")
 end
 
 function M.aNestedStructIsSizedFromItsCtype(): nil
@@ -248,10 +249,10 @@ return types.layoutof(Outer)
 ]],
         "Outer"
     )
-    testAssert.eq(l.fields[1].name, "inner", "the nested field")
-    testAssert.eq(l.fields[1].size, 8, "sized as the struct it holds")
-    testAssert.eq(l.fields[1].ctype, "Inner", "and reported by its declared name")
-    testAssert.eq(l.size, 12, "the whole struct")
+    assert.eq(l.fields[1].name, "inner", "the nested field")
+    assert.eq(l.fields[1].size, 8, "sized as the struct it holds")
+    assert.eq(l.fields[1].ctype, "Inner", "and reported by its declared name")
+    assert.eq(l.size, 12, "the whole struct")
 end
 
 function M.aPointerKeepsItsPointeeInTheSpelling(): nil
@@ -272,9 +273,9 @@ return types.layoutof(Pointy)
 ]],
         "Pointy"
     )
-    testAssert.eq(l.fields[1].ctype, "Inner *", "the pointee survives")
-    testAssert.eq(l.fields[1].size, 8, "sized as a pointer")
-    testAssert.eq(l.fields[2].size, 8, "a nullable pointer is still a pointer: NULL is one of its values")
+    assert.eq(l.fields[1].ctype, "Inner *", "the pointee survives")
+    assert.eq(l.fields[1].size, 8, "sized as a pointer")
+    assert.eq(l.fields[2].size, 8, "a nullable pointer is still a pointer: NULL is one of its values")
 end
 
 function M.theFingerprintDistinguishesLayouts(): nil
@@ -288,7 +289,7 @@ return types.layoutof(S)
     end
 
     local base = fingerprintOf("    x: float32\n    y: float32")
-    testAssert.eq(base, fingerprintOf("    x: float32\n    y: float32"), "the same layout answers the same")
+    assert.eq(base, fingerprintOf("    x: float32\n    y: float32"), "the same layout answers the same")
     assert(base ~= fingerprintOf("    x: float32\n    y: int32"), "a changed field type changes it")
     assert(
         base ~= fingerprintOf("    y: float32\n    x: float32"),
@@ -308,7 +309,7 @@ return types.layoutof(Vec2) == types.layoutof(Vec2)
 ]],
         "cached"
     )
-    testAssert.eq(same, true, "building it twice is one walk, not two")
+    assert.eq(same, true, "building it twice is one walk, not two")
 end
 
 function M.aRecordHasNoLayout(): nil
@@ -337,7 +338,7 @@ function M.aNonStructArgumentIsRefused(): nil
             found = true
         end
     end
-    testAssert.eq(found, true, "a number is not a struct type")
+    assert.eq(found, true, "a number is not a struct type")
 end
 
 function M.aNestedStructIsExpandedInTheFingerprint(): nil
@@ -393,8 +394,8 @@ return types.layoutof(Holder)
     end
 
     local l = holderOf("    a: float32\n    b: float32")
-    testAssert.eq(l.fields[1].ctype, "Inner *", "named, not expanded")
-    testAssert.eq(
+    assert.eq(l.fields[1].ctype, "Inner *", "named, not expanded")
+    assert.eq(
         l.fingerprint,
         holderOf("    a: int32\n    b: int32").fingerprint,
         "a change inside the pointee leaves the fingerprint alone"
@@ -417,7 +418,7 @@ return types.layoutof(Node).size
 ]],
         "Node"
     )
-    testAssert.eq(l, 16, "the struct is laid out like the pointer-and-int it is")
+    assert.eq(l, 16, "the struct is laid out like the pointer-and-int it is")
 end
 
 function M.aSelfReferencingChainCanBeWalked(): nil
@@ -439,7 +440,7 @@ return value
 ]],
         "chain"
     )
-    testAssert.eq(value, 2, "the link is a real pointer to a real struct")
+    assert.eq(value, 2, "the link is a real pointer to a real struct")
 end
 
 function M.aStructCannotContainItselfByValue(): nil
@@ -508,7 +509,7 @@ return total
 ]],
         "mutual"
     )
-    testAssert.eq(value, 87, "each side reaches the other")
+    assert.eq(value, 87, "each side reaches the other")
 end
 
 function M.aFixedArrayFieldIsLaidOutInline(): nil
@@ -526,11 +527,11 @@ return types.layoutof(Vertex)
 ]],
         "Vertex"
     )
-    testAssert.eq(l.size, 24, "the whole struct")
-    testAssert.eq(l.fields[1].ctype, "float[3]", "spelled as the array it is")
-    testAssert.eq(l.fields[1].size, 12, "three floats wide")
-    testAssert.eq(l.fields[2].offset, 12, "and the next one follows it")
-    testAssert.eq(l.fields[3].offset, 20, "as does the one after")
+    assert.eq(l.size, 24, "the whole struct")
+    assert.eq(l.fields[1].ctype, "float[3]", "spelled as the array it is")
+    assert.eq(l.fields[1].size, 12, "three floats wide")
+    assert.eq(l.fields[2].offset, 12, "and the next one follows it")
+    assert.eq(l.fields[3].offset, 20, "as does the one after")
 end
 
 function M.aFixedArrayOfStructsIsSizedFromItsElementCtype(): nil
@@ -549,9 +550,9 @@ return types.layoutof(Grid)
 ]],
         "Grid"
     )
-    testAssert.eq(l.fields[1].size, 32, "four cells wide")
-    testAssert.eq(l.fields[1].ctype, "Cell[4]", "and named as the array it is")
-    testAssert.eq(l.size, 36, "the whole struct")
+    assert.eq(l.fields[1].size, 32, "four cells wide")
+    assert.eq(l.fields[1].ctype, "Cell[4]", "and named as the array it is")
+    assert.eq(l.size, 36, "the whole struct")
 end
 
 function M.aFixedArrayIsUsableAtRuntime(): nil
@@ -570,7 +571,7 @@ return v.pos[0] + v.pos[2] + v.id
 ]],
         "runtime"
     )
-    testAssert.eq(value, 12, "elements read and write where they were put")
+    assert.eq(value, 12, "elements read and write where they were put")
 end
 
 function M.aVariableLengthArrayIsStillRefused(): nil
@@ -605,10 +606,10 @@ end
 return types.layoutof(Vec)
 ]]
     )
-    testAssert.eq(#l.fields, 2, "field count")
-    testAssert.eq(l.fields[1].name, "x", "first field")
-    testAssert.eq(l.fields[2].name, "y", "second field")
-    testAssert.eq(l.size, 8, "size")
+    assert.eq(#l.fields, 2, "field count")
+    assert.eq(l.fields[1].name, "x", "first field")
+    assert.eq(l.fields[2].name, "y", "second field")
+    assert.eq(l.size, 8, "size")
 end
 
 return M

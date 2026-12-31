@@ -5,8 +5,9 @@ out, and what some of their operations are.
 ]]
 import tests.helpers.typedir
 
+import assert
+
 local loader: any = require
-local test = require("assert")
 local check: any = loader("nupp.compiler.check")
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local across: any = loader("nupp.compiler.ir.across")
@@ -36,7 +37,7 @@ local others: {[any]: {any}} = {}
 -- The source `text`, checked as module `name`.
 local function moduleOf(name: string, text: string): any
     local tree = parser.parse(text, name .. ".nupp")
-    test.eq(#tree.errors, 0)
+    assert.eq(#tree.errors, 0)
     local diagnostics = check.check(tree, name .. ".nupp", corechunk.unitEnvironment(), {
         moduleName = name,
         strict = true
@@ -126,11 +127,11 @@ return sums(3, 0.5)
         ),
         "sums"
     )
-    test.eq(count(g, "claim"), 0)
-    test.eq(count(g, "release"), 0)
-    test.eq(g.signature.fails, false)
-    test.eq(g.signature.suspends, false)
-    test.eq(g.signature.frees, false)
+    assert.eq(count(g, "claim"), 0)
+    assert.eq(count(g, "release"), 0)
+    assert.eq(g.signature.fails, false)
+    assert.eq(g.signature.suspends, false)
+    assert.eq(g.signature.frees, false)
 end
 
 -- A result as text, where two runs can have it.
@@ -161,12 +162,12 @@ local function given(unit: any): {any}
     end
     for _, other in ipairs(others[unit] or {}) do
         local u = interpret.start(typedir.program(other, host), other.entry, {})
-        test.eq(interpret.run(u), "done")
-        test.eq(#u.gives, #t.gives)
+        assert.eq(interpret.run(u), "done")
+        assert.eq(#u.gives, #t.gives)
         for index, value in ipairs(t.gives) do
-            test.eq(shown(u.gives[index]), shown(value))
+            assert.eq(shown(u.gives[index]), shown(value))
         end
-        test.eq(u.program.heap.live, t.program.heap.live)
+        assert.eq(u.program.heap.live, t.program.heap.live)
     end
 
     return t.gives
@@ -187,7 +188,7 @@ return sum(10)
 ]]
         )
     )
-    test.eq(results[1], 55)
+    assert.eq(results[1], 55)
 end
 
 -- A dynamic value read as an integer may hold a whole float, and one read as a float an
@@ -210,9 +211,9 @@ return next(whole), half(odd)
 ]]
     )
     local results = given(unit)
-    test.eq(results[1], 9)
-    test.eq(results[2].value, 1.5)
-    test.eq(count(named(unit, "next"), "any.number"), 1)
+    assert.eq(results[1], 9)
+    assert.eq(results[2].value, 1.5)
+    assert.eq(count(named(unit, "next"), "any.number"), 1)
 end
 
 -- What may be an integer or nil can hold a whole float too, which only reading it as an
@@ -233,8 +234,8 @@ return taken(whole), taken(none)
 ]]
         )
     )
-    test.eq(results[1], 8)
-    test.eq(results[2], 0)
+    assert.eq(results[1], 8)
+    assert.eq(results[2], 0)
 end
 
 -- A number that `and` and `or` choose is one where they meet, and the sums of a
@@ -254,13 +255,13 @@ return lowest(true) as integer, lowest(false) as integer, size(nil, true), size(
 ]]
     )
     local results = given(unit)
-    test.eq(results[1], -1)
-    test.eq(results[2], 0)
-    test.eq(results[3], 5)
-    test.eq(results[4], 8)
-    test.eq(count(named(unit, "lowest"), "sub.wrapping"), 1)
-    test.eq(count(named(unit, "lowest"), "dynamic.binary"), 0)
-    test.eq(count(named(unit, "size"), "mul.checked"), 1)
+    assert.eq(results[1], -1)
+    assert.eq(results[2], 0)
+    assert.eq(results[3], 5)
+    assert.eq(results[4], 8)
+    assert.eq(count(named(unit, "lowest"), "sub.wrapping"), 1)
+    assert.eq(count(named(unit, "lowest"), "dynamic.binary"), 0)
+    assert.eq(count(named(unit, "size"), "mul.checked"), 1)
 end
 
 -- A `uint64` that nothing types is dynamic, and its sums wrap as any other's do.
@@ -273,9 +274,9 @@ end
 return below(0) as integer
 ]]
     )
-    test.eq(given(unit)[1].value, -1)
-    test.eq(count(named(unit, "below"), "sub.wrapping"), 1)
-    test.eq(count(named(unit, "below"), "dynamic.binary"), 0)
+    assert.eq(given(unit)[1].value, -1)
+    assert.eq(count(named(unit, "below"), "sub.wrapping"), 1)
+    assert.eq(count(named(unit, "below"), "dynamic.binary"), 0)
 end
 
 -- Local functions that call each other hold each other, so they are made in a region of
@@ -313,14 +314,14 @@ return found
     for index, times in ipairs({1, 6}) do
         local unit = lowered(text(times))
         local g = named(unit, "parity")
-        test.eq(count(g, "region.open"), 1)
-        test.eq(count(g, "region.close") > 0, true)
+        assert.eq(count(g, "region.open"), 1)
+        assert.eq(count(g, "region.close") > 0, true)
         local t = interpret.start(typedir.program(unit, {}), unit.entry, {})
-        test.eq(interpret.run(t), "done")
-        test.eq(t.gives[1].value, times == 1 and "odd" or "even")
+        assert.eq(interpret.run(t), "done")
+        assert.eq(t.gives[1].value, times == 1 and "odd" or "even")
         living[index] = t.program.heap.live
     end
-    test.eq(living[2], living[1])
+    assert.eq(living[2], living[1])
 end
 
 -- What a call gives is passed on as it is, not as one value.
@@ -339,9 +340,9 @@ return isText("text"), areSame(1, 1)
         ),
         "isText"
     )
-    test.eq(count(g, "dynamic.binary"), 0)
-    test.eq(count(g, "call.library"), 1)
-    test.eq(count(g, "raise"), 0)
+    assert.eq(count(g, "dynamic.binary"), 0)
+    assert.eq(count(g, "call.library"), 1)
+    assert.eq(count(g, "raise"), 0)
 end
 
 function M.everyResultOfACallIsReturned(): nil
@@ -359,7 +360,7 @@ return second
 ]]
         )
     )
-    test.eq(results[1].value, 4)
+    assert.eq(results[1].value, 4)
 end
 
 function M.whatACallCanDoIsWhatItsCalleeDoes(): nil
@@ -380,9 +381,9 @@ end
 return middle(2), plain(2)
 ]]
     )
-    test.eq(named(made, "deepest").signature.fails, true)
-    test.eq(named(made, "middle").signature.fails, true)
-    test.eq(named(made, "plain").signature.fails, false)
+    assert.eq(named(made, "deepest").signature.fails, true)
+    assert.eq(named(made, "middle").signature.fails, true)
+    assert.eq(named(made, "plain").signature.fails, false)
 end
 
 function M.everyKindOfWayOutIsTaken(): nil
@@ -445,15 +446,15 @@ return nameOf(below.above), nameOf(gone.above), nameOf(kept)
 ]],
             true
         )
-        test.eq(count(named(unit, "nameOf"), "weak.load"), 0)
+        assert.eq(count(named(unit, "nameOf"), "weak.load"), 0)
         local results = given(unit)
-        test.eq(shown(results[1]), "kept")
-        test.eq(shown(results[2]), "none")
+        assert.eq(shown(results[1]), "kept")
+        assert.eq(shown(results[2]), "none")
         local links: integer = 0
         for _, g in ipairs(unit.functions) do
             links += count(g, "weak.store")
         end
-        test.eq(links > 0, true)
+        assert.eq(links > 0, true)
     end)
     weakfields.allow(false)
     if not ok then
@@ -489,13 +490,13 @@ return closed, said, first.next == second, third.next == nil
 ]],
             true
         )
-        test.eq(count(named(unit, "join"), "owner.check"), 1)
-        test.eq(count(named(unit, "rename"), "owner.check"), 0)
+        assert.eq(count(named(unit, "join"), "owner.check"), 1)
+        assert.eq(count(named(unit, "rename"), "owner.check"), 0)
         local results = given(unit)
-        test.eq(shown(results[1]), "false")
-        test.eq(shown(results[2]):find("may already own the object") ~= nil, true)
-        test.eq(shown(results[3]), "true")
-        test.eq(shown(results[4]), "true")
+        assert.eq(shown(results[1]), "false")
+        assert.eq(shown(results[2]):find("may already own the object") ~= nil, true)
+        assert.eq(shown(results[3]), "true")
+        assert.eq(shown(results[4]), "true")
     end)
     ownerchecks.asking(before)
     if not ok then
@@ -522,14 +523,14 @@ return by(-8, 65), by(-8, 64), by(-8, -1), half(-8), said
 ]],
         true
     )
-    test.eq(count(named(unit, "by"), "and"), 1)
-    test.eq(count(named(unit, "half"), "and"), 0)
+    assert.eq(count(named(unit, "by"), "and"), 1)
+    assert.eq(count(named(unit, "half"), "and"), 0)
     local results = given(unit)
-    test.eq(shown(results[1]), "-4")
-    test.eq(shown(results[2]), "-8")
-    test.eq(shown(results[3]), "-1")
-    test.eq(shown(results[4]), "-4")
-    test.eq(shown(results[5]):find("oh no") ~= nil, true)
+    assert.eq(shown(results[1]), "-4")
+    assert.eq(shown(results[2]), "-8")
+    assert.eq(shown(results[3]), "-1")
+    assert.eq(shown(results[4]), "-4")
+    assert.eq(shown(results[5]):find("oh no") ~= nil, true)
 end
 
 -- The function for a record makes one of a class and a table, and fails where the table
@@ -551,7 +552,7 @@ return sizeOf(Leaf("a", 1, nil)), class, whole, {name = "abc"}
 ]],
         true
     )
-    test.eq(recordmakers.addTo(unit), recordmakers.MODULE)
+    assert.eq(recordmakers.addTo(unit), recordmakers.MODULE)
     local maker = unit.functions[#unit.functions - 1].name
     for _, g in ipairs(unit.functions) do
         verifier.graph(g, unit.types)
@@ -571,16 +572,16 @@ return sizeOf(Leaf("a", 1, nil)), class, whole, {name = "abc"}
     end
 
     local status, gives = run(maker, {table_(2), table_(3)})
-    test.eq(status, "done")
+    assert.eq(status, "done")
     local leaf: any = gives[1].value
     -- Its class is ahead of its fields.
-    test.eq(leaf.fields[1], made[2])
-    test.eq(shown(leaf.fields[2]), "abc")
-    test.eq(shown(leaf.fields[3]), "4")
-    test.eq((run(maker, {table_(2), table_(4)})), "failed")
+    assert.eq(leaf.fields[1], made[2])
+    assert.eq(shown(leaf.fields[2]), "abc")
+    assert.eq(shown(leaf.fields[3]), "4")
+    assert.eq((run(maker, {table_(2), table_(4)})), "failed")
     local found, makers = run(recordmakers.MODULE, {})
-    test.eq(found, "done")
-    test.eq(#makers[1].value.entries.keys, 1)
+    assert.eq(found, "done")
+    assert.eq(#makers[1].value.entries.keys, 1)
 end
 
 -- A record's fields are read and written in place, by functions that are passed one as
@@ -612,17 +613,17 @@ return read({c}), c:shown()
 ]]
     )
     local make, bump = named(unit, "make"), named(unit, "bump")
-    test.eq(count(make, "new"), 1)
+    assert.eq(count(make, "new"), 1)
     -- Its class, its two fields and no more.
-    test.eq(count(make, "init"), 3)
-    test.eq(count(make, "table.new"), 0)
+    assert.eq(count(make, "init"), 3)
+    assert.eq(count(make, "table.new"), 0)
     local rows = unit.types.rows
-    test.eq(rows[make.signature.results[1].type].kind, "record")
-    test.eq(rows[bump.signature.parameters[1].type].kind, "record")
-    test.eq(count(bump, "store"), 1)
-    test.eq(count(bump, "replace"), 1)
-    test.eq(count(bump, "table.get") + count(bump, "table.set"), 0)
-    test.eq(count(named(unit, "read"), "any.ref"), 1)
+    assert.eq(rows[make.signature.results[1].type].kind, "record")
+    assert.eq(rows[bump.signature.parameters[1].type].kind, "record")
+    assert.eq(count(bump, "store"), 1)
+    assert.eq(count(bump, "replace"), 1)
+    assert.eq(count(bump, "table.get") + count(bump, "table.set"), 0)
+    assert.eq(count(named(unit, "read"), "any.ref"), 1)
 end
 
 -- An owner is closed once on each way out: a call after it's opened can fail in the
@@ -678,8 +679,8 @@ return pcall(both, 1, 2), pcall(one, 9), closed
     )
     -- Where the call fails and where it doesn't, and where the task is dropped.
     local one = named(unit, "one")
-    test.eq(count(one, "raise") > 0, true)
-    test.eq(count(one, "call.dynamic") >= 2, true)
+    assert.eq(count(one, "raise") > 0, true)
+    assert.eq(count(one, "call.dynamic") >= 2, true)
 end
 
 -- What a protected call gives is added to a pack that is made ahead of it, as the way
@@ -697,7 +698,7 @@ end
 return counted(1, 2)
 ]]
     )
-    test.eq(count(named(unit, "counted"), "pack.join") > 0, true)
+    assert.eq(count(named(unit, "counted"), "pack.join") > 0, true)
 end
 
 -- A table that nothing else has seen takes its fields as they are, one another function
@@ -719,8 +720,8 @@ return made("a", "b")
 ]]
     )
     local made = named(unit, "made")
-    test.eq(count(made, "table.put"), 8)
-    test.eq(count(made, "table.set"), 2)
+    assert.eq(count(made, "table.put"), 8)
+    assert.eq(count(made, "table.set"), 2)
 end
 
 -- A record that is a list too is a table, and one that isn't is an object.
@@ -749,7 +750,7 @@ return grown()[1], leaf().kind
     for _, row in ipairs(unit.types.rows) do
         records += row.kind == "record" and 1 or 0
     end
-    test.eq(records, 1)
+    assert.eq(records, 1)
 end
 
 -- An owner that holds nothing has nothing to clean up, and one that is always there
@@ -787,8 +788,8 @@ maybe(log)
 always(log)
 ]]
     )
-    test.eq(count(named(unit, "maybe"), "any.truthy") > 0, true)
-    test.eq(count(named(unit, "always"), "any.truthy"), 0)
+    assert.eq(count(named(unit, "maybe"), "any.truthy") > 0, true)
+    assert.eq(count(named(unit, "always"), "any.truthy"), 0)
 end
 
 -- `...` in a table is a table of its own, whose places can be written.
