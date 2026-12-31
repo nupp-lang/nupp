@@ -250,9 +250,9 @@ represent all core-side engine work. A failed gate retains the existing
 renderer until a passing transport is available.
 
 Existing native compute benchmarks also remain unchanged, since the graphics
-path is additive and may not slow `io.gpu.open()`, kernel dispatch or
+path is additive and may not slow `io.gpu.device.open()`, kernel dispatch or
 synchronization. On this tree that gate has a narrower meaning. Nothing
-emits a shader, native `io.gpu.open()` raises
+emits a shader, native `io.gpu.device.open()` raises
 (`src/nupp/runtime/provider/nativegpu.nupp`), and the generated-kernel path
 returns with the compiler plan's `gpu-map-kernels` task. Until that task
 lands, the gate is that the provider-level compute tests
@@ -338,13 +338,13 @@ lease and lending operations are a method on the window, one lease per
 window, so a foreign renderer gets its lease without the graphics half of
 `io.gpu`, and multiple windows are not held to one default source;
 `acquireSurfaceSource` is the convenience that leases the default one.
-`io.gpu.openGraphicsForSurface(takes source, request)` creates the first
+`io.gpu.device.openGraphicsForSurface(takes source, request)` creates the first
 surface before adapter selection and returns one `GraphicsContext`; there
 is no `context:surface(handle)` in this scope. The context retains the
 source until it is dropped, then releases the lease back to the registry.
 The window or canvas therefore cannot be invalidated underneath wgpu-native
 or WebGPU, and recovery can acquire a fresh lease without retransferring a
-canvas. `io.gpu.openGraphics(request)` is the separate headless entry point
+canvas. `io.gpu.device.openGraphics(request)` is the separate headless entry point
 for offscreen rendering. If surface or device creation raises, the consumed
 lease is released during unwind; a failed open cannot strand the only
 source.
@@ -365,9 +365,9 @@ presents. The [window design](window-design.md#frames) and the
 ### The Nupp API surface
 
 The existing compute `Context` remains unchanged. `GraphicsContext is Context`
-adds the graphics methods so compute-only `io.gpu.open()` keeps its existing hot
-path. `io.gpu.openGraphics(request)` selects a headless graphics device;
-`io.gpu.openGraphicsForSurface(takes source, request)` performs the
+adds the graphics methods so compute-only `io.gpu.device.open()` keeps its existing hot
+path. `io.gpu.device.openGraphics(request)` selects a headless graphics device;
+`io.gpu.device.openGraphicsForSurface(takes source, request)` performs the
 surface-compatible selection.
 
 #### Seventeen new interfaces
@@ -392,9 +392,9 @@ At module level and on `GraphicsContext`, one constructor and one release per
 ordinary resource kind, plus queue operations:
 
 ```
-io.gpu.openGraphics(request: DeviceRequest) -> affine GraphicsContext
+io.gpu.device.openGraphics(request: DeviceRequest) -> affine GraphicsContext
 io.gpu.acquireSurfaceSource() -> affine SurfaceSource?
-io.gpu.openGraphicsForSurface(takes source: SurfaceSource, request: DeviceRequest)
+io.gpu.device.openGraphicsForSurface(takes source: SurfaceSource, request: DeviceRequest)
     -> affine GraphicsContext
 GraphicsContext: capabilities() -> DeviceCapabilities
                  status() -> DeviceStatus
@@ -492,7 +492,7 @@ features are enabled when supported. Each preferred limit is clamped to the
 adapter's supported value but never below the required floor. The returned
 context's `capabilities()` reports both what the adapter offered and what the
 device actually enabled, so the caller can select a degraded path without a
-second adapter request. The existing no-argument `io.gpu.open()` retains its
+second adapter request. The existing no-argument `io.gpu.device.open()` retains its
 current compute defaults; graphics negotiation does not silently change it.
 
 #### Errors and device loss
@@ -596,7 +596,7 @@ Five, and two of them are not cosmetic:
    module creation and entry point selection have to separate. The entry
    point belongs on the pipeline stage, as it does in WebGPU.
 3. **Graphics opening is separate from compute opening.** The existing
-   `io.gpu.open()` stays unchanged. `openGraphics` is headless;
+   `io.gpu.device.open()` stays unchanged. `openGraphics` is headless;
    `openGraphicsForSurface` creates the surface before requesting its compatible
    adapter. Both return the extended `GraphicsContext`.
 4. **Byte buffers.** `Buffer<T>` is typed by `ctype<T>`; index, indirect and
@@ -977,7 +977,7 @@ something coherent rather than half a bridge.
 - The packet has byte-level golden tests that need no GPU: encoding the
   fixture's command stream produces the stored bytes, and the decoder
   refuses each malformed form by name.
-- Existing native compute benchmarks cover `io.gpu.open()`, generated-kernel
+- Existing native compute benchmarks cover `io.gpu.device.open()`, generated-kernel
   dispatch and synchronization. They must remain `unchanged` or `improved`
   once `gpu-map-kernels` restores that path; until then the provider-level
   compute tests and `gpu-conformance` stand in, as the native performance
