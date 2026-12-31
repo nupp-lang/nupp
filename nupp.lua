@@ -1016,7 +1016,7 @@ return {
             "syntax-tree"
         ] = {
             description = "Write the syntax tree accessors from the production files",
-            argv = {"sh", "bin/nupp", "run", "scripts/syntax-tree.lua"},
+            argv = {"sh", "bin/nupp", "run", "scripts/syntax-tree.nupp"},
         },
         [
             "docs-serve"
