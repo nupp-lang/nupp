@@ -9253,6 +9253,7 @@ function M.selfContainedReceiversKeepTheirCallBoundary(): nil
     local prefix = [[
 local record Holder
     sink: debug.log.Sink
+    install: function(takes self: own.SelfContained<Holder>): nil
 end
 function Holder.install(takes self: own.SelfContained<Holder>): nil
     local _ = debug.log.setsink(self.sink)
