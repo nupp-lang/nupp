@@ -1142,6 +1142,8 @@ function M.whatASignatureNamesIsRefusedWhereItIsChecked(): nil
             "NUPP2101",
             name .. " alias"
         )
+        -- A default names its parameter where the interface lists it and again where
+        -- its body is written. Each of the two is a use of the deprecated type.
         assert.eq(
             codes(
                 "@deprecated(\"use another\")\nexport record Old\n    a: integer\nend\n" .. program(
@@ -1150,7 +1152,7 @@ function M.whatASignatureNamesIsRefusedWhereItIsChecked(): nil
                     "local _ = value"
                 )
             ),
-            "NUPP2513",
+            name == "default" and "NUPP2513 NUPP2513" or "NUPP2513",
             name .. " deprecation"
         )
     end

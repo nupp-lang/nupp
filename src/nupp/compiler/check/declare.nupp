@@ -1920,6 +1920,13 @@ export function install(
     -- Publishing a declaration
     ---------------------------------------------------------------------
 
+    c.refuseRepeatedConstructorStores = function(body)
+        -- Joining the body's points refuses the stores, once the body has any.
+        if body.constructorFields then
+            assignedFields(body)
+        end
+    end
+
     c.declaredNominal = function(stat, kind)
         local statName = fieldOf(view, stat, "name")
         local t, projectEntry = nil, nil

@@ -526,7 +526,7 @@ cell:close()
     )
     assert.eq(errors, "", errors)
     local block = parsed.root.blocks[1]
-    local cell = block.stats[4]
+    local cell = block.stats[5]
     assert.eq(cell.exprs[1].ownershipIntrinsic, "manage")
     local code, shadowErrors, shadowParsed = compile(
         [[
@@ -713,7 +713,7 @@ return api.answer
         )
         assert.eq(errors, "", errors)
         local stats = parsed.root.blocks[1].stats
-        assert.eq(stats[5].exprs[1].ownershipIntrinsic, "manage")
+        assert.eq(stats[6].exprs[1].ownershipIntrinsic, "manage")
     end)
 end
 
@@ -733,7 +733,7 @@ value:close()
     )
     assert.eq(errors, "", errors)
     local stats = parsed.root.blocks[1].stats
-    assert.eq(stats[3].exprs[1].ownershipIntrinsic, "adopt")
+    assert.eq(stats[4].exprs[1].ownershipIntrinsic, "adopt")
     local shadowCode, shadowErrors, shadow = compile(
         [[
 local own = {adopt = function<T>(value: any): T return value as T end}
