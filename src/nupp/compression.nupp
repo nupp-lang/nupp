@@ -231,9 +231,9 @@ local record Writer is CompressionWriter
     @private output: uint8[?]
     @private capacity: integer
 
-    @private drain: function(exclusive self: Writer, count: integer): (boolean, string?)
-    @private abort: @nosuspend function(takes self: Writer): nil
 end
+
+local drain: function(exclusive self: Writer, count: integer): (boolean, string?)
 
 function Writer.write(exclusive self, bytes: string): (boolean, string?)
     local input = span.fromstring(bytes)
@@ -263,7 +263,7 @@ function Writer.writespan(exclusive self, borrows input: span.Span<uint8>): (int
         then
             return nil, "compression provider reported invalid progress"
         end
-        local ok, why = self:drain(written)
+        local ok, why = drain(self, written)
         if not ok then
             return nil, why
         end
@@ -290,7 +290,7 @@ function Writer.flush(self): (boolean, string?)
         then
             return false, "compression provider reported invalid progress"
         end
-        local ok, why = self:drain(written)
+        local ok, why = drain(self, written)
         if not ok then
             return false, why
         end
@@ -351,7 +351,7 @@ function Writer.close(takes self): nil
     error("nupp: compression writer was closed without finish", 2)
 end
 
-function Writer.drain(exclusive self: Writer, count: integer): (boolean, string?)
+drain = function(exclusive self: Writer, count: integer): (boolean, string?)
     if count == 0 then
         return true, nil
     end
@@ -372,7 +372,7 @@ function Writer.drain(exclusive self: Writer, count: integer): (boolean, string?
     return true, nil
 end
 
-function Writer.abort(takes self: Writer): nil
+local function abort(takes self: Writer): nil
     closeBoth(self.state, self.destination)
 end
 
@@ -406,9 +406,10 @@ local record Reader is io.Reader
     @private maxExpansionRatio: number?
     @private streamFinished: boolean
     @private ended: boolean
-    @private refill: function(self: Reader): (boolean?, string?)
-    @private account: function(self: Reader, consumed: integer, written: integer): string?
 end
+
+local refill: function(borrows self: Reader): (boolean?, string?)
+local account: function(borrows self: Reader, consumed: integer, written: integer): string?
 
 function Reader.close(takes self): nil
     closeBoth(self.state, self.source)
@@ -428,7 +429,7 @@ function Reader.readspan(exclusive self, exclusive destination: span.ByteWriteSp
     end
     while true do
         if self.streamFinished then
-            local hasInput, why = self:refill()
+            local hasInput, why = refill(self)
             if hasInput == nil then
                 return nil, why
             elseif hasInput then
@@ -439,7 +440,7 @@ function Reader.readspan(exclusive self, exclusive destination: span.ByteWriteSp
         end
 
         if self.inputAt > self.inputLength then
-            local hasInput, why = self:refill()
+            local hasInput, why = refill(self)
             if hasInput == nil then
                 return nil, why
             end
@@ -454,7 +455,7 @@ function Reader.readspan(exclusive self, exclusive destination: span.ByteWriteSp
                 then
                     return nil, "compression provider reported invalid progress"
                 end
-                local limitFailure = self:account(0, written)
+                local limitFailure = account(self, 0, written)
                 if limitFailure ~= nil then
                     return nil, limitFailure
                 end
@@ -488,7 +489,7 @@ function Reader.readspan(exclusive self, exclusive destination: span.ByteWriteSp
             return nil, "compression provider reported invalid progress"
         end
         self.inputAt = self.inputAt + consumed
-        local limitFailure = self:account(consumed, written)
+        local limitFailure = account(self, consumed, written)
         if limitFailure ~= nil then
             return nil, limitFailure
         end
@@ -579,7 +580,7 @@ end
 
 require("nupp.io.internal.bytes").readercompat(Reader as table)
 
-function Reader.refill(self: Reader): (boolean?, string?)
+refill = function(borrows self: Reader): (boolean?, string?)
     local writable = span.writecarray(self.input, self.capacity)
     local count, reason = self.source:readspan(writable)
     own.drop(writable)
@@ -595,7 +596,7 @@ function Reader.refill(self: Reader): (boolean?, string?)
     return count > 0, nil
 end
 
-function Reader.account(self: Reader, consumed: integer, written: integer): string?
+account = function(borrows self: Reader, consumed: integer, written: integer): string?
     self.inputTotal = self.inputTotal + consumed
     self.outputTotal = self.outputTotal + written
     if self.maxOutputBytes ~= nil and self.outputTotal > self.maxOutputBytes then
@@ -674,7 +675,7 @@ function CompressionFormat.compress(
     local compressed = makeWriter(self.implementation, self.name, sink, options)
     local written, reason = compressed:writespan(bytes)
     if written == nil then
-        compressed:abort()
+        abort(compressed)
         error(reason or "compression failed", 2)
     end
     local ok
