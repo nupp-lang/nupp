@@ -1,14 +1,17 @@
+import nupp.compiler.vm.frameverify
+import nupp.compiler.vm.graphnative
+import nupp.compiler.vm.graphsignatures
+import nupp.compiler.vm.graphcalls
+import nupp.compiler.vm.nativeframecontract
+import nupp.compiler.vm.nativephysical
+import nupp.compiler.vm.nativeservice
+import nupp.compiler.vm.nativeunit
+
 --- The closed-block graph's verifier: each block's operations, operands,
 --- classes and edges, and a guest graph's structure.
-local frameverify = require("nupp.compiler.vm.frameverify")
 
-local finalframe = require("nupp.compiler.vm.nativeframecontract")
-local physical = require("nupp.compiler.vm.nativephysical")
-local graphnative = require("nupp.compiler.vm.graphnative")
-local graphsignatures = require("nupp.compiler.vm.graphsignatures")
-local service = require("nupp.compiler.vm.nativeservice")
-local graphcalls = require("nupp.compiler.vm.graphcalls")
 local gpuVerify = require("nupp.compiler.gpu.verify")
+
 local classes = graphsignatures.classes
 local dense = graphsignatures.dense
 local checkcontract = graphcalls.checkcontract
@@ -37,35 +40,35 @@ local function verifyGraph(g: any, invokeArity: any): nil
     local native = g.native ~= nil
     local gpu = native and g.native.abi == "gpu"
     local exactClasses = gpu and graphsignatures.gpuClasses or nativeClasses
-    local physicalOwner = physical.graphOwner(g)
+    local physicalOwner = nativephysical.graphOwner(g)
     if g.nativePhysical then
         assert(native and type(g.nativePhysical.values) == "table", "native physical sidecars require native graph")
         -- Handler/managed admission must first model these accesses in frameverify.
         assert(g.native.abi == "leaf", "physical graphs require leaf ABI")
-        physical.validateContext(g.nativePhysical.context)
+        nativephysical.validateContext(g.nativePhysical.context)
         for value, descriptor in pairs(g.nativePhysical.values) do
             assert(
                 type(value) == "number" and value % 1 == 0 and value >= 1 and value <= #types,
                 "physical invalid value is unsupported"
             )
-            physical.validate(descriptor)
+            nativephysical.validate(descriptor)
             if #descriptor.ownership ~= 0 then
-                local signature, matched = g.nativePhysical.signature, physical.dependent(descriptor)
+                local signature, matched = g.nativePhysical.signature, nativephysical.dependent(descriptor)
                 if physicalOwner then
-                    matched = physical.qualifiedGraphValue(g, descriptor)
+                    matched = nativephysical.qualifiedGraphValue(g, descriptor)
                 else
                     assert(signature, "qualified graph value requires original checked owner or signature")
                     assert(
-                        not require("nupp.compiler.vm.nativeunit").contains(signature.owner),
+                        not nativeunit.contains(signature.owner),
                         "qualified unit graph requires original checked owner"
                     )
                     if descriptor.checkedType.tag == "affine" then
-                        matched = physical.affineValue(signature.owner, descriptor)
+                        matched = nativephysical.affineValue(signature.owner, descriptor)
                     end
                     for index, parameter in ipairs(signature.params) do
                         if parameter
-                            and physical.borrowingParameter(signature, index)
-                            and physical.same(descriptor, parameter)
+                            and nativephysical.borrowingParameter(signature, index)
+                            and nativephysical.same(descriptor, parameter)
                         then
                             matched = true
                         end
@@ -83,10 +86,10 @@ local function verifyGraph(g: any, invokeArity: any): nil
     end
     if g.nativePhysical and g.nativePhysical.signature then
         local signature = g.nativePhysical.signature
-        physical.validateSignature(signature)
+        nativephysical.validateSignature(signature)
         assert(
             signature.context == g.nativePhysical.context
-            and #signature.params == (g.nativeService and service.sourceCount(g.nativeService) or nparams)
+            and #signature.params == (g.nativeService and nativeservice.sourceCount(g.nativeService) or nparams)
             and g.source
             and signature.owner.scope.path == g.source.path
             and signature.owner.scope.name == g.source.module
@@ -97,7 +100,7 @@ local function verifyGraph(g: any, invokeArity: any): nil
             local actual = g.nativePhysical.values[index]
             assert(
                 descriptor == false and actual == nil
-                or descriptor and actual and physical.sameValue(descriptor, actual),
+                or descriptor and actual and nativephysical.sameValue(descriptor, actual),
                 "physical entry parameter differs"
             )
         end
@@ -425,7 +428,7 @@ local function verifyGraph(g: any, invokeArity: any): nil
                 assert(usable(t.args[i]) and g.exactTypes[t.args[i]] == "voidptr", "native dispatch operand kind")
                 local descriptor = g.nativePhysical and g.nativePhysical.values[t.args[i]]
                 assert(
-                    not descriptor or descriptor.pointee == nil and not physical.localOrigin(descriptor),
+                    not descriptor or descriptor.pointee == nil and not nativephysical.localOrigin(descriptor),
                     "typed pointer dispatch is unsupported"
                 )
             end
@@ -434,7 +437,7 @@ local function verifyGraph(g: any, invokeArity: any): nil
         elseif kind == "nativeFail" then
             assert(
                 native
-                and (g.native.abi == "handler" or g.native.abi == "leaf" and service.isFailure(g, t))
+                and (g.native.abi == "handler" or g.native.abi == "leaf" and nativeservice.isFailure(g, t))
                 and t.args == nil
                 and t.value == nil,
                 "native failure exit requires a handler graph and carries no values"
@@ -445,7 +448,7 @@ local function verifyGraph(g: any, invokeArity: any): nil
             assert(gpu or g.native.abi == "leaf", "native handler cannot return a scalar")
             local descriptor = t.value and g.nativePhysical and g.nativePhysical.values[t.value]
             assert(
-                not descriptor or not physical.localOrigin(descriptor),
+                not descriptor or not nativephysical.localOrigin(descriptor),
                 "physical local address cannot escape through return"
             )
             assert(
@@ -458,8 +461,9 @@ local function verifyGraph(g: any, invokeArity: any): nil
                 local expected = signature and signature.result
                 local actual = t.value and g.nativePhysical.values[t.value]
                 assert(
-                    expected == nil and (actual == nil or g.native.result == "voidptr" and physical.rawReturn(actual))
-                    or expected and actual and physical.returnValue(signature, actual),
+                    expected == nil
+                    and (actual == nil or g.native.result == "voidptr" and nativephysical.rawReturn(actual))
+                    or expected and actual and nativephysical.returnValue(signature, actual),
                     "physical return descriptor differs"
                 )
             end
@@ -533,16 +537,16 @@ local function verifyGraph(g: any, invokeArity: any): nil
         end
     end
     if g.nativePhysical then
-        physical.verifyTransport(g)
-        physical.verifyViews(g)
+        nativephysical.verifyTransport(g)
+        nativephysical.verifyViews(g)
     end
-    local final = finalframe.verify(g)
+    local final = nativeframecontract.verify(g)
     -- Test builds are tested, not proven (runtime plan, "Direction").
     if native
         and not gpu
         and g.native.abi ~= "leaf"
         and not final
-        and not service.isUnitModule(g.source and g.source.module)
+        and not nativeservice.isUnitModule(g.source and g.source.module)
     then
         frameverify.verify(g)
     end
@@ -590,7 +594,7 @@ export function verify(g: any): nil
         return count
     end)
     if g.native then
-        service.verifyScope(g)
+        nativeservice.verifyScope(g)
     end
 
 end

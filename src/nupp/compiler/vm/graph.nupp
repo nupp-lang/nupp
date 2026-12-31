@@ -1,16 +1,18 @@
+import nupp.compiler.vm.graphsignatures
+import nupp.compiler.vm.graphnative
+import nupp.compiler.vm.graphcalls
+import nupp.compiler.vm.graphverify
+import nupp.compiler.vm.graphprune
+
 --- The typed closed-block control-flow graph every backend consumes: the core's
 --- bytecode, generated C and the owned machine code backend. Blocks are closed: a value
 --- a block reads is one of its parameters, defined earlier in the block, or one of the
 --- function's parameters, which are immutable and visible everywhere. SSA value ids are
 --- distinct from the slot hints the bytecode lays registers out by. Columns are plain
 --- tables; nothing here allocates a table per instruction.
-local graphsignatures = require("nupp.compiler.vm.graphsignatures")
 
-local graphnative = require("nupp.compiler.vm.graphnative")
-local graphcalls = require("nupp.compiler.vm.graphcalls")
-local graphverify = require("nupp.compiler.vm.graphverify")
-local graphprune = require("nupp.compiler.vm.graphprune")
 local lowered = graphsignatures.lowered
+
 local nativeArithmetic = graphsignatures.nativeArithmetic
 local nativeClasses = graphsignatures.nativeClasses
 local nativeOnly = graphsignatures.nativeOnly

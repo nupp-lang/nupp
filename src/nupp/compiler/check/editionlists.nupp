@@ -20,17 +20,16 @@ An old use is rewritten as its fix would write it, so that nothing else is repor
 A node may be checked several times, and once without reporting, so each problem is kept
 as it is found and reported when the file has been checked.
 ]]
-
-local T = require("nupp.compiler.types")
-local generics = require("nupp.compiler.types.generics")
-local relations = require("nupp.compiler.types.relations")
-local state = require("nupp.compiler.check.state")
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
-local repeated = require("nupp.compiler.check.repeated")
-local syntax = require("nupp.compiler.check.editionsyntax")
-local collections = require("nupp.compiler.check.editioncollections")
-local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
-local S = require("nupp.compiler.check.syntaxreads")
+import nupp.compiler.types.generics
+import nupp.compiler.types.relations
+import nupp.compiler.check.state
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.check.repeated
+import nupp.compiler.check.protocolrewrite
+import nupp.compiler
+import nupp.compiler.check.editionsyntax
+import nupp.compiler.check.editioncollections
+import nupp.compiler.check.syntaxreads
 
 const ARRAY = "Array"
 const MAP = "Map"
@@ -76,8 +75,8 @@ local function between(first: any, last: any, text: string): any
 end
 
 --- The collection `name` of the types `arguments`, or nil where the file can't name it.
-local function collection(c: state.Checker, name: string, arguments: {T.Type}): T.Type?
-    local found: any = collections.named(c, name)
+local function collection(c: state.Checker, name: string, arguments: {compiler.types.Type}): compiler.types.Type?
+    local found: any = editioncollections.named(c, name)
     if found == nil or found.typeParams == nil then
         return nil
     end
@@ -98,7 +97,7 @@ end
 --- What the type `node`, an edition 2 file's `{T}` or `{[K]: V}` of `arguments`, means:
 --- the type its fix writes. Nil in an edition 1 file, in code that runs as the
 --- program compiles, and for a record's array part.
-export function written(c: state.Checker, node: any, arguments: {T.Type}): T.Type?
+export function written(c: state.Checker, node: any, arguments: {compiler.types.Type}): compiler.types.Type?
     if c.edition ~= 2 or node.arrayPart or compileTime(c) then
         return nil
     end
@@ -113,7 +112,7 @@ end
 
 -- The first token of `node` itself with the text `text`.
 local function ownToken(c: state.Checker, node: any, text: string): any
-    for _, child in ipairs(S.items(c.view, node)) do
+    for _, child in ipairs(syntaxreads.items(c.view, node)) do
         if type(child) == "table" and child.text == text then
             return child
         end
@@ -131,7 +130,7 @@ local function reportTypes(c: state.Checker): nil
             continue
         end
         reported[node] = true
-        local map = S.kind(c.view, node) == "tmap"
+        local map = syntaxreads.kind(c.view, node) == "tmap"
         local name = map and MAP or ARRAY
         local open, close = ownToken(c, node, "{"), ownToken(c, node, "}")
         local fixes: {any}? = nil
@@ -169,50 +168,50 @@ end
 
 -- The one type of the values `nodes`, whose types are `types`. An integer constant
 -- beside floats is a float.
-local function common(nodes: {any}, types: {T.Type}): T.Type
+local function common(nodes: {any}, types: {compiler.types.Type}): compiler.types.Type
     local floats, others = false, false
     for index, t in ipairs(types) do
-        if t == T.float then
+        if t == compiler.types.float then
             floats = true
         elseif not constant(nodes[index]) then
             others = true
         end
     end
     if floats and not others then
-        return T.float
+        return compiler.types.float
     end
 
-    return T.union(types)
+    return compiler.types.union(types)
 end
 
-local function widened(t: T.Type): T.Type
-    return t.tag == "literal" and ((t as any).base or T.string) or t
+local function widened(t: compiler.types.Type): compiler.types.Type
+    return t.tag == "literal" and ((t as any).base or compiler.types.string) or t
 end
 
 -- The collection the checked literal `node` is where no type is expected, or nil where
 -- it is none: an empty one, one whose fields are all names, and one that holds an
 -- owner.
-local function bare(c: state.Checker, node: any): T.Type?
-    local fields = S.field(c.view, node, "fields") or {}
+local function bare(c: state.Checker, node: any): compiler.types.Type?
+    local fields = syntaxreads.field(c.view, node, "fields") or {}
     if #fields == 0 or node.affineAggregate then
         return nil
     end
     local items, bracketed = 0, 0
     local keys: {any}, values: {any} = {}, {}
-    local keyTypes: {T.Type}, valueTypes: {T.Type} = {}, {}
+    local keyTypes: {compiler.types.Type}, valueTypes: {compiler.types.Type} = {}, {}
     for _, field in ipairs(fields) do
         local value = field.value
         if value == nil or value.inferredType == nil then
             return nil
         end
-        local t: T.Type = value.kind == "tableExpr" and bare(c, value) or widened(value.inferredType)
+        local t: compiler.types.Type = value.kind == "tableExpr" and bare(c, value) or widened(value.inferredType)
         values[#values + 1] = value
         valueTypes[#valueTypes + 1] = t
         if field.kind == "fieldItem" then
             items += 1
         elseif field.kind == "fieldNamed" then
             keys[#keys + 1] = field.name
-            keyTypes[#keyTypes + 1] = T.string
+            keyTypes[#keyTypes + 1] = compiler.types.string
         elseif field.key ~= nil and field.key.inferredType ~= nil then
             bracketed += 1
             keys[#keys + 1] = field.key
@@ -223,7 +222,7 @@ local function bare(c: state.Checker, node: any): T.Type?
     end
     if items == #fields then
         local last = values[#values]
-        local whole: any = T.unwrapOwnership(node.inferredType)
+        local whole: any = compiler.types.unwrapOwnership(node.inferredType)
         if last.valuePack ~= nil and whole.tag == "array" then
             return collection(c, ARRAY, {whole.elem})
         end
@@ -233,7 +232,7 @@ local function bare(c: state.Checker, node: any): T.Type?
         keep(
             c,
             "NUPP2154",
-            syntax.firstToken(c.view, node),
+            editionsyntax.firstToken(c.view, node),
             "this literal has both elements and keys, so it is no array and no map",
             nil,
             "edition 2 has no untyped table: write an `Array`, a `Map` or a record"
@@ -249,8 +248,8 @@ end
 
 --- The type of `node`, whose type was found to be `found` where nothing expects one. An
 --- edition 2 literal becomes the array or the map it writes.
-export function unexpected(c: state.Checker, node: any, found: T.Type): T.Type
-    if c.edition ~= 2 or node == nil or compileTime(c) or S.kind(c.view, node) ~= "tableExpr" then
+export function unexpected(c: state.Checker, node: any, found: compiler.types.Type): compiler.types.Type
+    if c.edition ~= 2 or node == nil or compileTime(c) or syntaxreads.kind(c.view, node) ~= "tableExpr" then
         return found
     end
     local made = bare(c, node)
@@ -263,32 +262,32 @@ end
 
 --- The types `pack` of the values `exprs` that a function with no declared result
 --- returns, each literal among them as `unexpected` makes it.
-export function returned(c: state.Checker, exprs: {any}, pack: T.Pack): T.Pack
+export function returned(c: state.Checker, exprs: {any}, pack: compiler.types.Pack): compiler.types.Pack
     if c.edition ~= 2 then
         return pack
     end
-    local head: {T.Type}, changed = {}, false
+    local head: {compiler.types.Type}, changed = {}, false
     for index, t in ipairs(pack.head) do
         head[index] = unexpected(c, exprs[index], t)
         changed = changed or head[index] ~= t
     end
 
-    return changed and T.pack(head, pack.tail, pack.modes) or pack
+    return changed and compiler.types.pack(head, pack.tail, pack.modes) or pack
 end
 
-local function isMap(t: T.Type?): boolean
-    return collections.isMap(t) or collections.isHashMap(t)
+local function isMap(t: compiler.types.Type?): boolean
+    return editioncollections.isMap(t) or editioncollections.isHashMap(t)
 end
 
 -- The type argument `index` of the collection `t`.
-local function argumentOf(t: T.Type, index: integer): T.Type
-    local bare: any = T.unwrapOwnership(t)
+local function argumentOf(t: compiler.types.Type, index: integer): compiler.types.Type
+    local bare: any = compiler.types.unwrapOwnership(t)
 
     return bare.typeArgs[index]
 end
 
 -- The type of `node`, which is checked where it stands later.
-local function typeOf(c: state.Checker, node: any): T.Type?
+local function typeOf(c: state.Checker, node: any): compiler.types.Type?
     return c.refType(node) or repeated.peek(c, node)
 end
 
@@ -320,8 +319,8 @@ end
 
 -- Makes `stat` the statement `receiver:name(args)`.
 local function callInstead(c: state.Checker, stat: any, receiver: any, name: string, args: {any}): nil
-    local call = protocolrewrite.methodCall(syntax.firstToken(c.view, stat), receiver, name, args)
-    syntax.become(c.view, stat, {call, kind = "callStmt", expr = call})
+    local call = protocolrewrite.methodCall(editionsyntax.firstToken(c.view, stat), receiver, name, args)
+    editionsyntax.become(c.view, stat, {call, kind = "callStmt", expr = call})
 end
 
 --- Refuses an assignment that adds to an array or takes from a collection as edition 1
@@ -337,12 +336,12 @@ export function store(c: state.Checker, stat: any): nil
     if not appends and value.kind ~= "nilExpr" then
         return
     end
-    local at = syntax.firstToken(c.view, stat)
+    local at = editionsyntax.firstToken(c.view, stat)
     local _, received = reach(c, receiver)
     local keyFirst, keyStop = reach(c, key)
     local valueFirst, valueStop = reach(c, value)
     local t: any = typeOf(c, receiver)
-    if collections.isArray(t) and appends then
+    if editioncollections.isArray(t) and appends then
         keep(
             c,
             "NUPP2174",
@@ -352,7 +351,7 @@ export function store(c: state.Checker, stat: any): nil
             "`a:push(v)` adds after the last element, and `a:insert(i, v)` anywhere"
         )
         callInstead(c, stat, receiver, "push", {value})
-    elseif collections.isArray(t) and not relations.isA(T.nil_, argumentOf(t, 1)) then
+    elseif editioncollections.isArray(t) and not relations.isA(compiler.types.nil_, argumentOf(t, 1)) then
         local last = lengthOf(key, receiver, 1)
         local fixes = last and {c.edits.fix("call `pop`", over(received, valueStop, ":pop()"))} or nil
         keep(
@@ -364,7 +363,7 @@ export function store(c: state.Checker, stat: any): nil
             "`a:pop()` takes the last element out, and `a:remove(i)` any other, moving the ones after it down"
         )
         callInstead(c, stat, receiver, last and "pop" or "remove", last and {} or {key})
-    elseif isMap(t) and not relations.isA(T.nil_, argumentOf(t, 2)) then
+    elseif isMap(t) and not relations.isA(compiler.types.nil_, argumentOf(t, 2)) then
         keep(
             c,
             "NUPP2174",
@@ -409,15 +408,15 @@ export function call(c: state.Checker, node: any): boolean
     if method == nil and not READS[name]
         or array == nil
         or not PREFIXES[array.kind]
-        or syntax.globalNamed(c, callee.obj) ~= "table"
+        or editionsyntax.globalNamed(c, callee.obj) ~= "table"
     then
         return false
     end
-    local at = syntax.firstToken(c.view, node)
+    local at = editionsyntax.firstToken(c.view, node)
     local first, stop = reach(c, node)
     local arrayFirst, arrayStop = reach(c, array)
     local nextFirst = exprs[2] ~= nil and (reach(c, exprs[2])) or nil
-    if not collections.isArray(typeOf(c, array)) then
+    if not editioncollections.isArray(typeOf(c, array)) then
         return false
     end
     if method == nil then
@@ -457,7 +456,7 @@ export function call(c: state.Checker, node: any): boolean
     for index = 2, #exprs do
         rest[#rest + 1] = exprs[index]
     end
-    syntax.become(c.view, node, protocolrewrite.methodCall(at, array, method, rest))
+    editionsyntax.become(c.view, node, protocolrewrite.methodCall(at, array, method, rest))
 
     return true
 end
@@ -476,16 +475,16 @@ export function loop(c: state.Checker, stat: any): nil
     elseif walk.kind ~= "call" or not walk.args or walk.args.kind ~= "args" then
         return
     end
-    local name = syntax.globalNamed(c, walk.obj)
+    local name = editionsyntax.globalNamed(c, walk.obj)
     local held = walk.args.exprs[1]
     if name ~= "ipairs" and name ~= "pairs" or #walk.args.exprs ~= 1 then
         return
     end
-    local at = syntax.firstToken(c.view, walk)
+    local at = editionsyntax.firstToken(c.view, walk)
     local first, stop = reach(c, walk)
     local heldFirst, heldStop = reach(c, held)
     local t = typeOf(c, held)
-    if not collections.isArray(t) and not isMap(t) then
+    if not editioncollections.isArray(t) and not isMap(t) then
         return
     end
     keep(
@@ -507,28 +506,41 @@ end
 --- Refuses a value of type `source` where `target` is expected and one of them is a
 --- table of edition 1's and the other a collection, naming the copy to write. Answers
 --- whether it did.
-export function mismatched(c: state.Checker, source: T.Type, target: T.Type, node: any): boolean
+export function mismatched(
+    c: state.Checker,
+    source: compiler.types.Type,
+    target: compiler.types.Type,
+    node: any
+): boolean
     if c.edition ~= 2 or node == nil then
         return false
     end
-    local from: any, to: any = T.unwrapOwnership(source), T.unwrapOwnership(target)
+    local from: any, to: any = compiler.types.unwrapOwnership(source), compiler.types.unwrapOwnership(target)
     local message: string, help: string = "", ""
     local fixes: {any}? = nil
-    if collections.isArray(from) and (to.tag == "array" or to == T.table_) then
-        message = ("%s is an array, and this takes a list, %s"):format(T.tostring(from), T.tostring(to))
+    if editioncollections.isArray(from) and (to.tag == "array" or to == compiler.types.table_) then
+        message = (
+            "%s is an array, and this takes a list, %s"
+        ):format(compiler.types.tostring(from), compiler.types.tostring(to))
         help = "`a:toList()` copies the elements into a list, which later changes to either don't change"
-        if (to == T.table_ or relations.isA(from.typeArgs[1], to.elem)) and PREFIXES[node.kind] then
+        if (to == compiler.types.table_ or relations.isA(from.typeArgs[1], to.elem)) and PREFIXES[node.kind] then
             local _, stop = reach(c, node)
             fixes = {c.edits.fix("copy it with `toList`", over(stop, stop, ":toList()"))}
         end
-    elseif from.tag == "array" and collections.isArray(to) then
-        message = ("%s is a list, and this takes an array, %s"):format(T.tostring(from), T.tostring(to))
+    elseif from.tag == "array" and editioncollections.isArray(to) then
+        message = (
+            "%s is a list, and this takes an array, %s"
+        ):format(compiler.types.tostring(from), compiler.types.tostring(to))
         help = "copy it: `for _, x in ipairs(list) do a:push(x) end`"
-    elseif isMap(from) and (to.tag == "map" or to == T.table_) then
-        message = ("%s is a map, and this takes a table, %s"):format(T.tostring(from), T.tostring(to))
+    elseif isMap(from) and (to.tag == "map" or to == compiler.types.table_) then
+        message = (
+            "%s is a map, and this takes a table, %s"
+        ):format(compiler.types.tostring(from), compiler.types.tostring(to))
         help = "copy it into a local of the table's type: `for k, v in m do t[k] = v end`"
     elseif from.tag == "map" and isMap(to) then
-        message = ("%s is a table, and this takes a map, %s"):format(T.tostring(from), T.tostring(to))
+        message = (
+            "%s is a table, and this takes a map, %s"
+        ):format(compiler.types.tostring(from), compiler.types.tostring(to))
         help = "copy it: `for k, v in pairs(t) do m[k] = v end`"
     else
         return false
