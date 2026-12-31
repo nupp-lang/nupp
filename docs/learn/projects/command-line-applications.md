@@ -103,18 +103,19 @@ local record Gmatch
     --- Files to search.
     @cli(positional = "FILE")
     files: {string} = {}
+end
 
-    function run(self): integer
-        for _, path in ipairs(self.files) do
-            local file = assert(io.open(path))
-            local text = file:read("*a")
-            file:close()
-            for match in text:gmatch(self.pattern) do
-                print(path .. ": " .. match)
-            end
+function Gmatch.run(self): integer
+    for _, path in ipairs(self.files) do
+        local file = assert(io.open(path))
+        local text = file:read("*a")
+        file:close()
+        for match in text:gmatch(self.pattern) do
+            print(path .. ": " .. match)
         end
-        return 0
     end
+
+    return 0
 end
 
 --- Project tools.
@@ -142,21 +143,17 @@ when candidates depend on the machine or current project.
 
 ```nupp:fragment
 local record Files
-    function complete(
-        self,
-        request: cli.CompletionRequest
-    ): {cli.CompletionCandidate}
-        local out: {cli.CompletionCandidate} = {}
-        for name in os.list(request.cwd) do
-            if name:sub(1, #request.prefix) == request.prefix then
-                out[#out + 1] = cli.CompletionCandidate(
-                    value = name,
-                    kind = "file"
-                )
-            end
+end
+
+function Files.complete(self, request: cli.CompletionRequest): {cli.CompletionCandidate}
+    local out: {cli.CompletionCandidate} = {}
+    for name in os.list(request.cwd) do
+        if name:sub(1, #request.prefix) == request.prefix then
+            out[#out + 1] = cli.CompletionCandidate(value = name, kind = "file")
         end
-        return out
     end
+
+    return out
 end
 
 @derive(cli.arguments)

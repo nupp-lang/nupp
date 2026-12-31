@@ -43,14 +43,19 @@ local M = {}
 function M.nominalArgumentsRetainTheirCleanupIdentityDuringInference(): nil
     local source = [[
 local record Resource is own.Closeable
-    function close(takes self): nil end
 end
+
+function Resource.close(takes self): nil
+end
+
 local record Key<V>
     witness: (function(value: V): V)?
 end
+
 local function read<V>(key: Key<V>): alias(V)
     return nil as any
 end
+
 local key: Key<affine(Resource, Resource.close)> = nil as any
 local value: alias(affine(Resource, Resource.close)) = read(key)
 ]]

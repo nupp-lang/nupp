@@ -562,10 +562,11 @@ function M.aRecordConstructedThroughAQualifiedPathIsTheModulesRecord(): nil
                 "src/tecs/world/shape.nupp"
             ] = [[
 export record Box
-   side: integer
-   function area(self): integer
-      return self.side * self.side
-   end
+    side: integer
+end
+
+function Box.area(self): integer
+    return self.side * self.side
 end
 ]],
             [
@@ -1192,11 +1193,12 @@ local record Callable
     suite: {
         skip: function(string): never,
         isSkip: function(any): boolean,
-        skipReason: function(any): string?,
+        skipReason: function(any): string?
     }
-    function __call<A...>(self, ...: A...): A...
-        return original(...)
-    end
+end
+
+function Callable.__call<A...>(self, ...: A...): A...
+    return original(...)
 end
 
 local helper = require("assert")

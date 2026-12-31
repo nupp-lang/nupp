@@ -46,11 +46,14 @@ function M.aFinalFunctionLiteralBindsAnExplicitConstructorCallback(): nil
         [[
 local record Task
     result: string
-    constructor(self, name: string, option: string?, callback: function(string): string)
-        self.result = callback(name) .. ":" .. tostring(option)
-    end
 end
-return (Task(name = "load", function(name: string): string return name .. "!" end)).result
+
+function Task.constructor(self, name: string, option: string?, callback: function(string): string)
+    self.result = callback(name) .. ":" .. tostring(option)
+end
+return (Task(name = "load", function(name: string): string
+    return name .. "!"
+end)).result
 ]]
     )
     testAssert.eq(answer, "load!:nil")
@@ -86,20 +89,25 @@ function M.aFinalFunctionLiteralPreservesMethodAndNamedEvaluationOrder(): nil
     local answer = run(
         [[
 local events: {string} = {}
+
 local function mark(value: string): string
     events[#events + 1] = value
     return value
 end
+
 local record Runner
-    function invoke(self, name: string, option: string?, callback: function(): string): string
-        mark("invoke")
-        return name .. ":" .. tostring(option) .. ":" .. callback()
-    end
 end
+
+function Runner.invoke(self, name: string, option: string?, callback: function(): string): string
+    mark("invoke")
+    return name .. ":" .. tostring(option) .. ":" .. callback()
+end
+
 local function receiver(): Runner
     mark("receiver")
     return Runner()
 end
+
 local result = receiver():invoke(name = mark("name"), function(): string
     mark("callback")
     return table.concat(events, ",")

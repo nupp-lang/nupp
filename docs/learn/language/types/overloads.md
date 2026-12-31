@@ -107,13 +107,14 @@ local function parsetokens(tokens: {Token}): Ast
 end
 
 local record Decoder
-    function decode(self, text: string): Ast
-        return parsetext(text)
-    end
+end
 
-    function decode(self, tokens: {Token}): Ast
-        return parsetokens(tokens)
-    end
+function Decoder.decode(self, text: string): Ast
+    return parsetext(text)
+end
+
+function Decoder.decode(self, tokens: {Token}): Ast
+    return parsetokens(tokens)
 end
 
 local decoder = Decoder()
@@ -135,13 +136,14 @@ There is no runtime value corresponding to the source name `decoder.decode`:
 ```nupp:refused
 -- reports: NUPP2126
 local record Decoder
-    function decode(self, text: string): string
-        return text
-    end
+end
 
-    function decode(self, value: integer): string
-        return tostring(value)
-    end
+function Decoder.decode(self, text: string): string
+    return text
+end
+
+function Decoder.decode(self, value: integer): string
+    return tostring(value)
 end
 
 local decoder = Decoder()
@@ -153,13 +155,14 @@ Write an adapter when a callback needs one selected operation:
 
 ```nupp
 local record Decoder
-    function decode(self, text: string): string
-        return text
-    end
+end
 
-    function decode(self, value: integer): string
-        return tostring(value)
-    end
+function Decoder.decode(self, text: string): string
+    return text
+end
+
+function Decoder.decode(self, value: integer): string
+    return tostring(value)
 end
 
 local decoder = Decoder()
@@ -179,13 +182,14 @@ An `any` argument may leave several entries possible:
 ```nupp:refused
 -- reports: NUPP2126
 local record Decoder
-    function decode(self, text: string): string
-        return text
-    end
+end
 
-    function decode(self, value: integer): string
-        return tostring(value)
-    end
+function Decoder.decode(self, text: string): string
+    return text
+end
+
+function Decoder.decode(self, value: integer): string
+    return tostring(value)
 end
 
 local decoder = Decoder()
@@ -197,13 +201,14 @@ An explicit cast selects the intended entry:
 
 ```nupp
 local record Decoder
-    function decode(self, text: string): string
-        return text
-    end
+end
 
-    function decode(self, value: integer): string
-        return tostring(value)
-    end
+function Decoder.decode(self, text: string): string
+    return text
+end
+
+function Decoder.decode(self, value: integer): string
+    return tostring(value)
 end
 
 local decoder = Decoder()
@@ -218,13 +223,14 @@ Two bodies cannot differ only by return type:
 ```nupp:refused
 -- reports: NUPP2118
 local record Bad
-    function get(self, value: string): string
-        return value
-    end
+end
 
-    function get(self, value: string): integer
-        return 1
-    end
+function Bad.get(self, value: string): string
+    return value
+end
+
+function Bad.get(self, value: string): integer
+    return 1
 end
 ```
 
@@ -244,13 +250,14 @@ local interface DecoderContract
 end
 
 local record Decoder is DecoderContract
-    function decode(self, text: string): string
-        return "text:" .. text
-    end
+end
 
-    function decode(self, value: integer): string
-        return "number:" .. tostring(value)
-    end
+function Decoder.decode(self, text: string): string
+    return "text:" .. text
+end
+
+function Decoder.decode(self, value: integer): string
+    return "number:" .. tostring(value)
 end
 
 local decoder: DecoderContract = Decoder()
@@ -268,9 +275,10 @@ local interface DecoderContract
 end
 
 local record Incomplete is DecoderContract
-    function decode(self, text: string): string
-        return text
-    end
+end
+
+function Incomplete.decode(self, text: string): string
+    return text
 end
 ```
 
@@ -292,20 +300,27 @@ while the other defaults stay inherited:
 
 ```nupp
 local interface Decoder
-    function decode(self, text: string): string
-        return "default:" .. text
-    end
+    decode: function(self, text: string): string
 
-    function decode(self, value: integer): string
-        return "number:" .. tostring(value)
-    end
+    decode: function(self, value: integer): string
+end
+
+@default
+function Decoder.decode(self, text: string): string
+    return "default:" .. text
+end
+
+@default
+function Decoder.decode(self, value: integer): string
+    return "number:" .. tostring(value)
 end
 
 local record LoudDecoder is Decoder
-    @override
-    function decode(self, text: string): string
-        return "loud:" .. text
-    end
+end
+
+@override
+function LoudDecoder.decode(self, text: string): string
+    return "loud:" .. text
 end
 
 local decoder: Decoder = LoudDecoder()
@@ -318,20 +333,27 @@ parameter pack with no inherited body is reported as well:
 ```nupp:refused
 -- reports: NUPP2118
 local interface Decoder
-    function decode(self, text: string): string
-        return text
-    end
+    decode: function(self, text: string): string
 
-    function decode(self, value: integer): string
-        return tostring(value)
-    end
+    decode: function(self, value: integer): string
+end
+
+@default
+function Decoder.decode(self, text: string): string
+    return text
+end
+
+@default
+function Decoder.decode(self, value: integer): string
+    return tostring(value)
 end
 
 local record Wrong is Decoder
-    @override
-    function decode(self, flag: boolean): string
-        return tostring(flag)
-    end
+end
+
+@override
+function Wrong.decode(self, flag: boolean): string
+    return tostring(flag)
 end
 ```
 
@@ -342,20 +364,24 @@ Only the replacement uses `@override`:
 
 ```nupp
 local interface Formatter
-    function format(self, text: string): string
-        return text
-    end
+    format: function(self, text: string): string
+end
+
+@default
+function Formatter.format(self, text: string): string
+    return text
 end
 
 local record DetailedFormatter is Formatter
-    @override
-    function format(self, text: string): string
-        return "text:" .. text
-    end
+end
 
-    function format(self, value: integer): string
-        return "integer:" .. tostring(value)
-    end
+@override
+function DetailedFormatter.format(self, text: string): string
+    return "text:" .. text
+end
+
+function DetailedFormatter.format(self, value: integer): string
+    return "integer:" .. tostring(value)
 end
 
 local formatter = DetailedFormatter()
@@ -369,15 +395,21 @@ name. Their distinct parameter packs form one inherited overload group:
 
 ```nupp
 local interface TextDecoder
-    function decode(self, text: string): string
-        return "text:" .. text
-    end
+    decode: function(self, text: string): string
+end
+
+@default
+function TextDecoder.decode(self, text: string): string
+    return "text:" .. text
 end
 
 local interface NumberDecoder
-    function decode(self, value: integer): string
-        return "number:" .. tostring(value)
-    end
+    decode: function(self, value: integer): string
+end
+
+@default
+function NumberDecoder.decode(self, value: integer): string
+    return "number:" .. tostring(value)
 end
 
 local record Decoder is TextDecoder, NumberDecoder
@@ -397,13 +429,14 @@ specialize at the call site without changing its runtime slot:
 
 ```nupp
 local record Codec<T>
-    function encode(self, value: T): string
-        return "one:" .. tostring(value)
-    end
+end
 
-    function encode(self, values: {T}): string
-        return "many:" .. tostring(values[1])
-    end
+function Codec.encode(self, value: T): string
+    return "one:" .. tostring(value)
+end
+
+function Codec.encode(self, values: {T}): string
+    return "many:" .. tostring(values[1])
 end
 
 local codec = Codec<integer>()
@@ -421,14 +454,14 @@ the overload group:
 ```nupp
 local record Value
     text: string
+end
 
-    constructor(self, value: integer)
-        self.text = tostring(value)
-    end
+function Value.constructor(self, value: integer)
+    self.text = tostring(value)
+end
 
-    constructor(self, value: string)
-        self.text = value
-    end
+function Value.constructor(self, value: string)
+    self.text = value
 end
 
 local fromnumber = Value(42)
@@ -465,13 +498,14 @@ local record Ast
 end
 
 local record Decoder
-    function decode(self, text: string): Ast
-        return Ast(source = text)
-    end
+end
 
-    function decode(self, tokens: {Token}): Ast
-        return Ast(source = tokens[1].kind)
-    end
+function Decoder.decode(self, text: string): Ast
+    return Ast(source = text)
+end
+
+function Decoder.decode(self, tokens: {Token}): Ast
+    return Ast(source = tokens[1].kind)
 end
 
 local decoder = Decoder()

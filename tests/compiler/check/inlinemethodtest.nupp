@@ -56,13 +56,16 @@ function M.staticAndInstanceFunctionsGenerateDistinctForms(): nil
 local m = {}
 record m.P
     n: integer
-    function twice(self): number
-        return self.n * 2
-    end
-    function answer(): number
-        return 42
-    end
 end
+
+function m.P.twice(self): number
+    return self.n * 2
+end
+
+function m.P.answer(): number
+    return 42
+end
+
 return (m.P(n = 4)):twice() + m.P.answer()
 ]],
         "static and instance functions"
@@ -77,10 +80,10 @@ local m = {}
 
 record m.Adder
     base: integer
+end
 
-    function plus(self, a: integer, b: integer): number
-        return self.base + a + b
-    end
+function m.Adder.plus(self, a: integer, b: integer): number
+    return self.base + a + b
 end
 
 return (m.Adder(base = 1)):plus(2, 3)
@@ -99,10 +102,10 @@ local m = {}
 
 record m.Adder
     base: integer
+end
 
-    function plus(amount: integer): number
-        return 10 + amount
-    end
+function m.Adder.plus(amount: integer): number
+    return 10 + amount
 end
 
 return m.Adder.plus(5)
@@ -116,14 +119,16 @@ function M.repeatedMethodNamesSelectDistinctBodies(): nil
     local value = runs(
         [[
 local record Decoder
-    function decode(self, text: string): string
-        return "text:" .. text
-    end
-
-    function decode(self, value: integer): string
-        return "integer:" .. tostring(value)
-    end
 end
+
+function Decoder.decode(self, text: string): string
+    return "text:" .. text
+end
+
+function Decoder.decode(self, value: integer): string
+    return "integer:" .. tostring(value)
+end
+
 local decoder = Decoder()
 return decoder:decode("hello") .. "," .. decoder:decode(7)
 ]],
@@ -136,9 +141,16 @@ function M.repeatedStaticNamesSelectDistinctBodies(): nil
     local value = runs(
         [[
 local record Decoder
-    function decode(text: string): string return "text:" .. text end
-    function decode(value: integer): string return "integer:" .. tostring(value) end
 end
+
+function Decoder.decode(text: string): string
+    return "text:" .. text
+end
+
+function Decoder.decode(value: integer): string
+    return "integer:" .. tostring(value)
+end
+
 return Decoder.decode("hello") .. "," .. Decoder.decode(7)
 ]],
         "overloaded statics"
@@ -148,9 +160,16 @@ return Decoder.decode("hello") .. "," .. Decoder.decode(7)
         diagnostics(
             [[
 local record Decoder
-    function decode(text: string): string return text end
-    function decode(value: integer): string return tostring(value) end
 end
+
+function Decoder.decode(text: string): string
+    return text
+end
+
+function Decoder.decode(value: integer): string
+    return tostring(value)
+end
+
 local held = Decoder.decode
 ]]
         ),
@@ -162,14 +181,23 @@ function M.anOverloadedReceiverIsEvaluatedOnce(): nil
     local value = runs(
         [[
 local record Decoder
-    function decode(self, text: string): string return text end
-    function decode(self, value: integer): string return tostring(value) end
 end
+
+function Decoder.decode(self, text: string): string
+    return text
+end
+
+function Decoder.decode(self, value: integer): string
+    return tostring(value)
+end
+
 local calls = 0
+
 local function decoder(): Decoder
     calls = calls + 1
     return Decoder()
 end
+
 return decoder():decode("once") .. ":" .. tostring(calls)
 ]],
         "overloaded receiver evaluation"
@@ -180,9 +208,16 @@ end
 function M.overloadedMethodsRequireAUniqueCall(): nil
     local declaration = [[
 local record Decoder
-    function decode(self, text: string): string return text end
-    function decode(self, value: integer): string return tostring(value) end
 end
+
+function Decoder.decode(self, text: string): string
+    return text
+end
+
+function Decoder.decode(self, value: integer): string
+    return tostring(value)
+end
+
 local decoder = Decoder()
 ]]
     assert.eq(diagnostics(declaration .. "decoder:decode(true)"), "NUPP2125:6")
@@ -195,8 +230,14 @@ function M.returnTypesDoNotCreateMethodOverloads(): nil
         diagnostics(
             [[
 local record Bad
-    function get(self, value: string): string return value end
-    function get(self, value: string): integer return 1 end
+end
+
+function Bad.get(self, value: string): string
+    return value
+end
+
+function Bad.get(self, value: string): integer
+    return 1
 end
 ]]
         ),
@@ -208,13 +249,26 @@ function M.overloadedInterfaceDefaultsAreOverriddenPerEntry(): nil
     local value = runs(
         [[
 local interface Decoder
-    function decode(self, text: string): string return "default:" .. text end
-    function decode(self, value: integer): string return "number:" .. tostring(value) end
+    decode: function(self, text: string): string
+    decode: function(self, value: integer): string
+end
+
+@default
+function Decoder.decode(self, text: string): string
+    return "default:" .. text
+end
+
+@default
+function Decoder.decode(self, value: integer): string
+    return "number:" .. tostring(value)
 end
 
 local record LoudDecoder is Decoder
-    @override
-    function decode(self, text: string): string return "loud:" .. text end
+end
+
+@override
+function LoudDecoder.decode(self, text: string): string
+    return "loud:" .. text
 end
 
 local decoder: Decoder = LoudDecoder()
@@ -231,12 +285,20 @@ function M.aCallThroughAnInterfaceReachesTheOverride(): nil
     local value = runs(
         [[
 local interface Speaker
-    function speak(self): string return "default" end
+    speak: function(self): string
+end
+
+@default
+function Speaker.speak(self): string
+    return "default"
 end
 
 local record Dog is Speaker
-    @override
-    function speak(self): string return "woof" end
+end
+
+@override
+function Dog.speak(self): string
+    return "woof"
 end
 
 local record Mute is Speaker
@@ -257,11 +319,21 @@ function M.separateInterfacesCanContributeOverloadEntries(): nil
     local value = runs(
         [[
 local interface TextDecoder
-    function decode(self, text: string): string return "text:" .. text end
+    decode: function(self, text: string): string
+end
+
+@default
+function TextDecoder.decode(self, text: string): string
+    return "text:" .. text
 end
 
 local interface NumberDecoder
-    function decode(self, value: integer): string return "number:" .. tostring(value) end
+    decode: function(self, value: integer): string
+end
+
+@default
+function NumberDecoder.decode(self, value: integer): string
+    return "number:" .. tostring(value)
 end
 
 local record Decoder is TextDecoder, NumberDecoder
@@ -279,13 +351,18 @@ function M.bodylessInterfaceContractsUseTheSameSlots(): nil
     local value = runs(
         [[
 local interface DecoderContract
-    decode: function(self, string): string
-        & function(self, integer): string
+    decode: function(self, string): string & function(self, integer): string
 end
 
 local record Decoder is DecoderContract
-    function decode(self, text: string): string return "text:" .. text end
-    function decode(self, value: integer): string return "number:" .. tostring(value) end
+end
+
+function Decoder.decode(self, text: string): string
+    return "text:" .. text
+end
+
+function Decoder.decode(self, value: integer): string
+    return "number:" .. tostring(value)
 end
 
 local decoder: DecoderContract = Decoder()
@@ -300,13 +377,18 @@ function M.explicitInterfaceLabelsStillSelectTheirMatchingImplementation(): nil
     local value = runs(
         [[
 local interface DecoderContract
-    decode: function(self, text: string): string
-        & function(self, value: string): string
+    decode: function(self, text: string): string & function(self, value: string): string
 end
 
 local record Decoder is DecoderContract
-    function decode(self, text: string): string return "text:" .. text end
-    function decode(self, value: string): string return "value:" .. value end
+end
+
+function Decoder.decode(self, text: string): string
+    return "text:" .. text
+end
+
+function Decoder.decode(self, value: string): string
+    return "value:" .. value
 end
 
 local decoder: DecoderContract = Decoder()
@@ -321,8 +403,14 @@ function M.genericMethodEntriesKeepTheirDeclaredSlots(): nil
     local value = runs(
         [[
 local record Codec<T>
-    function encode(self, value: T): string return "one:" .. tostring(value) end
-    function encode(self, values: {T}): string return "many:" .. tostring(values[1]) end
+end
+
+function Codec.encode(self, value: T): string
+    return "one:" .. tostring(value)
+end
+
+function Codec.encode(self, values: {T}): string
+    return "many:" .. tostring(values[1])
 end
 
 local codec = Codec<integer>()
@@ -340,16 +428,32 @@ local record Box<T>
     value: T
 end
 local record Reader
-    function read(self, box: Box<string>): string return "text:" .. box.value end
-    function read(self, box: Box<integer>): string return "number:" .. tostring(box.value) end
-    function call(self, callback: function(): string): string return callback() end
-    function call(self, callback: function(): integer): string return tostring(callback()) end
 end
+
+function Reader.read(self, box: Box<string>): string
+    return "text:" .. box.value
+end
+
+function Reader.read(self, box: Box<integer>): string
+    return "number:" .. tostring(box.value)
+end
+
+function Reader.call(self, callback: function(): string): string
+    return callback()
+end
+
+function Reader.call(self, callback: function(): integer): string
+    return tostring(callback())
+end
+
 local reader = Reader()
-return reader:read(Box<string>(value = "yes"))
-    .. "," .. reader:read(Box<integer>(value = 3))
-    .. "," .. reader:call(function(): string return "done" end)
-    .. "," .. reader:call(function(): integer return 4 end)
+return reader:read(Box<string>(value = "yes")) .. "," .. reader:read(Box<integer>(value = 3)) .. "," .. reader:call(
+    function(): string
+        return "done"
+    end
+) .. "," .. reader:call(function(): integer
+    return 4
+end)
 ]],
         "generic nominal and callback result overloads"
     )
@@ -360,9 +464,16 @@ function M.safeNavigationKeepsOverloadSelection(): nil
     local value = runs(
         [[
 local record Decoder
-    function decode(self, text: string): string return text end
-    function decode(self, value: integer): string return tostring(value) end
 end
+
+function Decoder.decode(self, text: string): string
+    return text
+end
+
+function Decoder.decode(self, value: integer): string
+    return tostring(value)
+end
+
 local decoder: Decoder? = nil
 return decoder?.:decode("absent")
 ]],
@@ -376,11 +487,13 @@ function M.interfaceOverloadEntriesMustBeImplementedCompatibly(): nil
         diagnostics(
             [[
 local interface Contract
-    decode: function(self, string): string
-        & function(self, integer): string
+    decode: function(self, string): string & function(self, integer): string
 end
 local record Missing is Contract
-    function decode(self, text: string): string return text end
+end
+
+function Missing.decode(self, text: string): string
+    return text
 end
 ]]
         ),
@@ -391,12 +504,26 @@ end
         diagnostics(
             [[
 local interface Contract
-    function decode(self, text: string): string return text end
-    function decode(self, value: integer): string return tostring(value) end
+    decode: function(self, text: string): string
+    decode: function(self, value: integer): string
 end
+
+@default
+function Contract.decode(self, text: string): string
+    return text
+end
+
+@default
+function Contract.decode(self, value: integer): string
+    return tostring(value)
+end
+
 local record Wrong is Contract
-    @override
-    function decode(self, text: string): integer return 1 end
+end
+
+@override
+function Wrong.decode(self, text: string): integer
+    return 1
 end
 ]]
         ),
@@ -409,10 +536,14 @@ function M.appliedGenericInterfacesKeepTheirRuntimeDefaults(): nil
         [[
 local interface Accessor<T>
     value: T
-    function get(self): T
-        return self.value
-    end
+    get: function(self): T
 end
+
+@default
+function Accessor.get(self): T
+    return self.value
+end
+
 local interface Forward<T> is Accessor<T>
 end
 local record Holder<T> is Forward<T>
@@ -420,11 +551,13 @@ local record Holder<T> is Forward<T>
 end
 local record Replaced is Accessor<string>
     value: string
-    @override
-    function get(self): string
-        return "override"
-    end
 end
+
+@override
+function Replaced.get(self): string
+    return "override"
+end
+
 local text = Holder<string>(value = "ok")
 local number = Holder<integer>(value = 7)
 return text:get() .. ":" .. Replaced(value = "x"):get() .. ":" .. tostring(number:get())

@@ -2422,7 +2422,7 @@ end
 -- parameter, an array and a function all lack a method until narrowed. Each of
 -- these used to type the call as `any` and say nothing.
 function M.aColonCallNeedsTheMethodOnEveryAlternative(): nil
-    local R = "local record R\n    v: integer\n    function get(self): integer\n        return self.v\n    end\nend\n"
+    local R = "local record R\n    v: integer\nend\n\nfunction R.get(self): integer\n    return self.v\nend\n"
     local cases: {
         any
     } = {

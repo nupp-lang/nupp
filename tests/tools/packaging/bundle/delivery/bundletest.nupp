@@ -934,10 +934,10 @@ end
 export record World
     home: Place
     visits: integer
+end
 
-    function visit(exclusive self): nil
-        self.visits = self.visits + 1
-    end
+function World.visit(exclusive self): nil
+    self.visits = self.visits + 1
 end
 
 export function create(name: string): World
@@ -1142,10 +1142,10 @@ end
         [[
 export record Source
     name: string
+end
 
-    function label(self): string
-        return self.name
-    end
+function Source.label(self): string
+    return self.name
 end
 ]]
     )
@@ -1155,10 +1155,10 @@ end
         [[
 export record Source
     count: integer
+end
 
-    function label(self): string
-        return tostring(self.count)
-    end
+function Source.label(self): string
+    return tostring(self.count)
 end
 ]]
     )

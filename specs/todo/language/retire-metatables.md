@@ -21,18 +21,18 @@ local protocol = require("nupp.protocol")
 local record Vec
     x: float64
     y: float64
+end
 
-    function __eq(self, other: Vec): boolean
-        return self.x == other.x and self.y == other.y
-    end
+function Vec.__eq(self, other: Vec): boolean
+    return self.x == other.x and self.y == other.y
+end
 
-    function __hash(self): uint64
-        return protocol.combine(protocol.hash(self.x), protocol.hash(self.y))
-    end
+function Vec.__hash(self): uint64
+    return protocol.combine(protocol.hash(self.x), protocol.hash(self.y))
+end
 
-    function __add(self, other: Vec): Vec
-        return Vec(x = self.x + other.x, y = self.y + other.y)
-    end
+function Vec.__add(self, other: Vec): Vec
+    return Vec(x = self.x + other.x, y = self.y + other.y)
 end
 
 local function keyOf<K is Hash>(key: K): uint64

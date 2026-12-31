@@ -1058,17 +1058,22 @@ function M.methodsForwardTheirDeclaredCoroutineProtocols(): nil
     clean(
         [[
 local record R
-    function outer(self): nil
-        self:leaf()
-    end
-    function leaf(self) yields(number) resumes(boolean): nil
-        coroutine.yield(1)
-    end
 end
+
+function R.outer(self): nil
+    self:leaf()
+end
+
+function R.leaf(self) yields(number) resumes(boolean): nil
+    coroutine.yield(1)
+end
+
 local r = R()
+
 local function worker(): nil
     r:outer()
 end
+
 local co: thread<(), (boolean), (number), (nil)> = coroutine.create(worker)
 ]]
     )

@@ -67,14 +67,13 @@ end
 function M.aProgramRuns(): nil
     local given = run(
         [[
-
 local record Counter
     count: integer
+end
 
-    function add(self, more: integer): integer
-        self.count += more
-        return self.count
-    end
+function Counter.add(self, more: integer): integer
+    self.count += more
+    return self.count
 end
 
 local counter = Counter(count = 1)
@@ -83,12 +82,7 @@ const names = {"b", "a", "c"}
 table.sort(names)
 const text = ("x-y-z"):gsub("%w", "%0%0")
 
-return {
-    count = counter.count,
-    given = tostring(1.5) .. type(nil),
-    names = table.concat(names),
-    text = text
-}
+return {count = counter.count, given = tostring(1.5) .. type(nil), names = table.concat(names), text = text}
 ]]
     )
     test.eq(given.count, 3)

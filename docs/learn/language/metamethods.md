@@ -14,18 +14,18 @@ local protocol = require("nupp.protocol")
 local record Vec
     x: float
     y: float
+end
 
-    function __add(self, other: Vec): Vec
-        return Vec(x = self.x + other.x, y = self.y + other.y)
-    end
+function Vec.__add(self, other: Vec): Vec
+    return Vec(x = self.x + other.x, y = self.y + other.y)
+end
 
-    function __eq(self, other: Vec): boolean
-        return self.x == other.x and self.y == other.y
-    end
+function Vec.__eq(self, other: Vec): boolean
+    return self.x == other.x and self.y == other.y
+end
 
-    function __hash(self): uint64
-        return protocol.combine(protocol.hash(self.x), protocol.hash(self.y))
-    end
+function Vec.__hash(self): uint64
+    return protocol.combine(protocol.hash(self.x), protocol.hash(self.y))
 end
 
 local sum = Vec(x = 1, y = 2) + Vec(x = 3, y = 4)
@@ -77,10 +77,10 @@ An operator uses the left operand's method. When the left has none, `+`, `*`,
 ```nupp
 local record Scale
     by: float
+end
 
-    function __mul(self, other: float): Scale
-        return Scale(by = self.by * other)
-    end
+function Scale.__mul(self, other: float): Scale
+    return Scale(by = self.by * other)
 end
 
 local scale = Scale(by = 3)
@@ -108,22 +108,22 @@ local protocol = require("nupp.protocol")
 local record Version
     major: integer
     minor: integer
+end
 
-    function __eq(self, other: Version): boolean
-        return self.major == other.major and self.minor == other.minor
+function Version.__eq(self, other: Version): boolean
+    return self.major == other.major and self.minor == other.minor
+end
+
+function Version.__hash(self): uint64
+    return protocol.combine(protocol.hash(self.major), protocol.hash(self.minor))
+end
+
+function Version.__cmp(self, other: Version): int32
+    if self.major ~= other.major then
+        return self.major < other.major and -1 or 1
     end
 
-    function __hash(self): uint64
-        return protocol.combine(protocol.hash(self.major), protocol.hash(self.minor))
-    end
-
-    function __cmp(self, other: Version): int32
-        if self.major ~= other.major then
-            return self.major < other.major and -1 or 1
-        end
-
-        return self.minor < other.minor and -1 or self.minor > other.minor and 1 or 0
-    end
+    return self.minor < other.minor and -1 or self.minor > other.minor and 1 or 0
 end
 
 local versions = {Version(major = 2, minor = 0), Version(major = 1, minor = 9)}
@@ -149,14 +149,14 @@ both methods, they take the same key and value types.
 ```nupp
 local record Scores
     held: {[string]: integer}
+end
 
-    function __index(self, name: string): integer
-        return self.held[name] or 0
-    end
+function Scores.__index(self, name: string): integer
+    return self.held[name] or 0
+end
 
-    function __newindex(self, name: string, score: integer): nil
-        self.held[name] = score
-    end
+function Scores.__newindex(self, name: string, score: integer): nil
+    self.held[name] = score
 end
 
 local scores = Scores(held = {})
@@ -178,9 +178,10 @@ local record Key<T>
 end
 
 local record Store
-    function __index<T>(self, key: Key<T>): T
-        return self:find(key)
-    end
+end
+
+function Store.__index<T>(self, key: Key<T>): T
+    return self:find(key)
 end
 
 local name: string = store[namekey]
@@ -195,20 +196,20 @@ A `for` loop over one value calls its `__iter` once, and then the answer's
 local record Steps
     at: integer
     last: integer
+end
 
-    function __next(self): integer?
-        self.at = self.at + 1
+function Steps.__next(self): integer?
+    self.at = self.at + 1
 
-        return self.at <= self.last and self.at or nil
-    end
+    return self.at <= self.last and self.at or nil
 end
 
 local record Range
     last: integer
+end
 
-    function __iter(self): Steps
-        return Steps(at = 0, last = self.last)
-    end
+function Range.__iter(self): Steps
+    return Steps(at = 0, last = self.last)
 end
 
 local sum = 0
@@ -227,18 +228,18 @@ positional entry in order, and `__newindex` each `[k] = v`:
 ```nupp
 local record Stack
     held: {integer}
+end
 
-    function __literal(count: integer): Stack
-        return Stack(held = {})
-    end
+function Stack.__literal(count: integer): Stack
+    return Stack(held = {})
+end
 
-    function __push(self, value: integer): nil
-        self.held[#self.held + 1] = value
-    end
+function Stack.__push(self, value: integer): nil
+    self.held[#self.held + 1] = value
+end
 
-    function __len(self): integer
-        return #self.held
-    end
+function Stack.__len(self): integer
+    return #self.held
 end
 
 local stack: Stack = {1, 2, 3}
@@ -263,10 +264,10 @@ that is only released.
 ```nupp
 local record Lease
     name: string
+end
 
-    function __drop(takes self): nil
-        print("released " .. self.name)
-    end
+function Lease.__drop(takes self): nil
+    print("released " .. self.name)
 end
 
 do

@@ -217,14 +217,14 @@ end
 
 function M.methodsReachTheirReceiver(): nil
     gives(
-        "local struct Counter\n    name: string\n    n: i64\n\n    function add(self): nil\n        self.n += 1\n    end\nend\nlocal c = Counter(name = \"c\")\nlocal d = c\nc:add()\nreturn c.n * 10 + d.n",
+        "local struct Counter\n    name: string\n    n: i64\nend\n\nfunction Counter.add(self): nil\n    self.n += 1\nend\n\nlocal c = Counter(name = \"c\")\nlocal d = c\nc:add()\nreturn c.n * 10 + d.n",
         10
     )
 end
 
 function M.aConstructorFillsOne(): nil
     gives(
-        "local struct Made\n    name: string\n    n: i64\n\n    constructor(self, name: string)\n        self.name = name\n    end\nend\nlocal a = Made(\"m\")\nlocal b = a\nb.n = 4\nreturn a.name .. tostring(a.n)",
+        "local struct Made\n    name: string\n    n: i64\nend\n\nfunction Made.constructor(self, name: string)\n    self.name = name\nend\nlocal a = Made(\"m\")\nlocal b = a\nb.n = 4\nreturn a.name .. tostring(a.n)",
         "m0"
     )
 end
@@ -237,7 +237,7 @@ end
 
 function M.anInterfaceTakesACopy(): nil
     gives(
-        "local interface Named\n    name: string\n    label: function(self): string\nend\nlocal struct Tag is Named\n    name: string\n\n    function label(self): string\n        return \"<\" .. self.name .. \">\"\n    end\nend\nlocal function rename(n: Named): string\n    n.name = \"z\"\n    return n:label()\nend\nlocal a = Tag(name = \"a\")\nreturn rename(a) .. a:label()",
+        "local interface Named\n    name: string\n    label: function(self): string\nend\nlocal struct Tag is Named\n    name: string\nend\n\nfunction Tag.label(self): string\n    return \"<\" .. self.name .. \">\"\nend\n\nlocal function rename(n: Named): string\n    n.name = \"z\"\n    return n:label()\nend\n\nlocal a = Tag(name = \"a\")\nreturn rename(a) .. a:label()",
         "<z><a>"
     )
 end
@@ -277,7 +277,7 @@ end
 
 function M.anOperatorCallsItsMethod(): nil
     gives(
-        "local struct Text\n    value: string\n\n    function __add(self, other: Text): Text\n        return Text(value = self.value .. other.value)\n    end\nend\nreturn (Text(value = \"a\") + Text(value = \"b\")).value",
+        "local struct Text\n    value: string\nend\n\nfunction Text.__add(self, other: Text): Text\n    return Text(value = self.value .. other.value)\nend\n\nreturn (Text(value = \"a\") + Text(value = \"b\")).value",
         "ab"
     )
 end

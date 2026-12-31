@@ -633,24 +633,27 @@ function M.anErrorReachesTheCleanupItLandsIn(): nil
 local closed: int64 = 0
 local record File is own.Closeable
     id: int64
-
-    function close(takes self): nil
-        local state = @unsafe own.release(self)
-        if state.id > 8 then
-            error("can't close")
-        end
-        closed = closed * 10 + state.id
-    end
 end
+
+function File.close(takes self): nil
+    local state = @unsafe own.release(self)
+    if state.id > 8 then
+        error("can't close")
+    end
+    closed = closed * 10 + state.id
+end
+
 local function open(id: int64): File
     return File(id = id)
 end
+
 local function idOf(borrows f: File): int64
     if f.id > 5 then
         error("too many")
     end
     return f.id
 end
+
 local function both(first: int64, second: int64): int64
     local a = open(first)
     local b = open(second)
@@ -661,12 +664,15 @@ local function both(first: int64, second: int64): int64
             break
         end
     end
+
     return sum + idOf(b)
 end
+
 local function one(id: int64): int64
     local f = open(id)
     return idOf(f)
 end
+
 return pcall(both, 1, 2), pcall(one, 9), closed
 ]]
     )
@@ -753,25 +759,29 @@ function M.anAbsentOwnerIsNotCleanedUp(): nil
         [[
 local record Handle
     log: {string}
-
-    function __close(takes self): nil
-        self.log[#self.log + 1] = "closed"
-    end
 end
+
+function Handle.__close(takes self): nil
+    self.log[#self.log + 1] = "closed"
+end
+
 local function open(log: {string}, there: boolean): Handle?
     if there then
         return Handle(log = log)
     end
     return nil
 end
+
 local function maybe(log: {string}): nil
     const handle = open(log, false)
     log[#log + 1] = "opened"
 end
+
 local function always(log: {string}): nil
     const handle = Handle(log = log)
     log[#log + 1] = "opened"
 end
+
 local log: {string} = {}
 maybe(log)
 always(log)

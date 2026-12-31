@@ -596,12 +596,8 @@ interface contracts, per-entry defaults, generics, constructors, ambiguity, and
 dynamic facades.
 ]=],
         example = [=[
-local type Named = {
-    @readonly name: string
-}
-local type Counted = {
-    @readonly count: integer
-}
+local type Named = {@readonly name: string}
+local type Counted = {@readonly count: integer}
 local type Entry = Named & Counted
 
 local type Parse = function(text: string): integer & function(text: string, base: integer): string
@@ -611,13 +607,14 @@ local decimal: integer = parse("10")
 local hexadecimal: string = parse("10", 16)
 
 local record Decoder
-    function decode(self, text: string): string
-        return "text:" .. text
-    end
+end
 
-    function decode(self, value: integer): string
-        return "integer:" .. tostring(value)
-    end
+function Decoder.decode(self, text: string): string
+    return "text:" .. text
+end
+
+function Decoder.decode(self, value: integer): string
+    return "integer:" .. tostring(value)
 end
 
 local decoder = Decoder()
@@ -630,7 +627,7 @@ return decimal, hexadecimal, text, number
 
     Section(
         title = "Records",
-        codes = {"NUPP2004", "NUPP2118", "NUPP2202", "NUPP2207", "NUPP2208"},
+        codes = {"NUPP2004", "NUPP2102", "NUPP2118", "NUPP2202", "NUPP2207", "NUPP2208"},
         body = [=[
 A record is a table with declared fields. An inline function is an instance
 method when its first parameter is named `self`, and a static function on the
@@ -691,39 +688,39 @@ local m = {}
 record m.Point
     x: integer
     y: integer
+end
 
-    --- Its distance from the origin, squared.
-    function lengthSquared(self): number
-        return self.x * self.x + self.y * self.y
-    end
+--- Its distance from the origin, squared.
+function m.Point.lengthSquared(self): number
+    return self.x * self.x + self.y * self.y
 end
 
 --- A point on a line through the origin.
 record m.Diagonal
     x: integer
     y: integer
+end
 
-    constructor(self, at: integer)
-        self.x = at
-        self.y = at
-    end
+function m.Diagonal.constructor(self, at: integer)
+    self.x = at
+    self.y = at
 end
 
 local closed = 0
 record m.File
     path: string
+end
 
-    constructor(self, path: string): affine(m.File, m.File.destroy)
-        self.path = path
-    end
+function m.File.constructor(self, path: string): affine(m.File, m.File.destroy)
+    self.path = path
+end
 
-    function read(self): string
-        return self.path
-    end
+function m.File.read(self): string
+    return self.path
+end
 
-    function destroy(takes self): nil
-        closed += 1
-    end
+function m.File.destroy(takes self): nil
+    closed += 1
 end
 
 local corner = m.Diagonal(3)
@@ -793,9 +790,12 @@ local m = {}
 interface m.Greeter
     name: string
 
-    function greet(self): string
-        return "hello, " .. self.name
-    end
+    greet: function(self): string
+end
+
+@default
+function m.Greeter.greet(self): string
+    return "hello, " .. self.name
 end
 
 record m.Person is m.Greeter
@@ -804,11 +804,11 @@ end
 
 record m.Shouter is m.Greeter
     name: string
+end
 
-    @override
-    function greet(self): string
-        return "HELLO"
-    end
+@override
+function m.Shouter.greet(self): string
+    return "HELLO"
 end
 
 return m
@@ -874,9 +874,10 @@ record m.Position is m.Component
 end
 
 record m.Archetype
-    function column<C is m.Component>(self, component: C): {C.Value}
-        return nil as any
-    end
+end
+
+function m.Archetype.column<C is m.Component>(self, component: C): {C.Value}
+    return nil as any
 end
 
 local archetype = m.Archetype()
@@ -1886,10 +1887,10 @@ local m = {}
 
 local record File
     closed: boolean
+end
 
-    function drop(takes self): nil
-        self.closed = true
-    end
+function File.drop(takes self): nil
+    self.closed = true
 end
 
 local function close(takes file: File): nil

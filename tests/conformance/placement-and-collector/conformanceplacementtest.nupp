@@ -277,8 +277,8 @@ conformance.case(
     "gc metamethods are retired",
     function(): nil
         conformance.refuses(
-            "local record Handle\n    id: i64\n\n    function __close(self): nil\n    end\nend\nreturn Handle\n",
-            "local record Handle\n    id: i64\n\n    function __gc(self): nil\n    end\nend\nreturn Handle\n"
+            "local record Handle\n    id: i64\nend\n\nfunction Handle.__close(self): nil\nend\n\nreturn Handle\n",
+            "local record Handle\n    id: i64\nend\n\nfunction Handle.__gc(self): nil\nend\n\nreturn Handle\n"
         )
     end,
     {pending = "editions-and-migration", edition = 2}

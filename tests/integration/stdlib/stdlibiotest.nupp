@@ -69,10 +69,14 @@ print(address:host(), address is io.URI, valid, reason, kind, options.stderr, co
     assert(not getters["runtime.uri"], "reading a URI needs no parser")
     local other = effectsOf(
         [[local record Other
-        function resolve(self): string return "local" end
-    end
-    local value = Other()
-    print(value:resolve())]]
+end
+
+function Other.resolve(self): string
+    return "local"
+end
+
+local value = Other()
+print(value:resolve())]]
     )
     assert(not other["runtime.uri"], "an unrelated method does not select URI parsing")
     local pure = effectsOf(

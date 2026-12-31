@@ -11,11 +11,11 @@ local M = {}
 
 const MIGRATION = [[
 local record Upgrade is serde.document.Migration
-    function apply(self, _: integer, value: serde.document.Document): serde.document.Document
-        return value
-    end
 end
 
+function Upgrade.apply(self, _: integer, value: serde.document.Document): serde.document.Document
+    return value
+end
 ]]
 
 const RECORD = [[
@@ -154,11 +154,11 @@ local record Settings
     parent: Settings?
     names: {string}
     volume: Level
-    function loud(self): boolean
-        return self.volume.level > 5
-    end
 end
 
+function Settings.loud(self): boolean
+    return self.volume.level > 5
+end
 ]]
     test.eq(lineFor(reported, registering(same, FIRST)), line)
 end)

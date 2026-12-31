@@ -628,18 +628,27 @@ function M.protectedLoopExitsAndCleanupUseStatus(): nil
         [=[
 local closed = 0
 local record Resource is own.Closeable
-    function close(takes self): nil closed = closed + 1 end
 end
+
+function Resource.close(takes self): nil
+    closed = closed + 1
+end
+
 local function work(n: integer): integer
     local resource = Resource()
-    if n == 0 then error("zero", 0) end
+    if n == 0 then
+        error("zero", 0)
+    end
+
     return n
 end
+
 local function wrapped(n: integer): (integer?, unknown)
     local resource = Resource()
     local value = pcall(work, n) or return
     return value, nil
 end
+
 local good = wrapped(2)
 local bad = wrapped(0)
 local continued = 0
@@ -665,16 +674,24 @@ function M.protectedCallsKeepAnOwnedFirstResultAndRejectDiscardedOwners(): nil
 local closed = 0
 local record Resource is own.Closeable
     id: integer
-    function close(takes self): nil closed = closed + 1 end
 end
+
+function Resource.close(takes self): nil
+    closed = closed + 1
+end
+
 local function open(n: integer): Resource
-    if n == 0 then error("zero", 0) end
+    if n == 0 then
+        error("zero", 0)
+    end
     return Resource(id = n)
 end
+
 local function wrapped(n: integer): (integer?, unknown)
     local resource = pcall(open, n) or return
     return resource.id, nil
 end
+
 local good = wrapped(4)
 local bad = wrapped(0)
 return good == 4 and bad == nil and closed == 1
@@ -683,9 +700,15 @@ return good == 4 and bad == nil and closed == 1
     assertReports(
         [=[
 local record Resource is own.Closeable
-    function close(takes self): nil end
 end
-local function paired(): (integer, Resource) return 1, Resource() end
+
+function Resource.close(takes self): nil
+end
+
+local function paired(): (integer, Resource)
+    return 1, Resource()
+end
+
 local function wrapped(): (integer?, unknown)
     local value = pcall(paired) or return
     return value, nil
@@ -700,10 +723,19 @@ function M.protectedHandlerOwnersMustBeForwardedOrConsumed(): nil
     local setup = [=[
 local closed = 0
 local record Problem is own.Closeable
-    function close(takes self): nil closed = closed + 1 end
 end
-local function work(): integer error("raised", 0) end
-local function handler(problem: any): Problem return Problem() end
+
+function Problem.close(takes self): nil
+    closed = closed + 1
+end
+
+local function work(): integer
+    error("raised", 0)
+end
+
+local function handler(problem: any): Problem
+    return Problem()
+end
 ]=]
     runsGenerated(
         setup
@@ -832,14 +864,14 @@ function M.aSafeCallIsAnAdmittedOperand(): nil
             [[
 local record Source
     id: integer
+end
 
-    function read(self, n: integer): (integer?, string?)
-        if n <= 0 then
-            return nil, "low"
-        end
-
-        return n + self.id, nil
+function Source.read(self, n: integer): (integer?, string?)
+    if n <= 0 then
+        return nil, "low"
     end
+
+    return n + self.id, nil
 end
 
 local function via(source: Source?, n: integer): (integer?, string?)
@@ -905,11 +937,11 @@ end
 
 local record Box
     value: integer
+end
 
-    constructor(self, n: integer)
-        local found = source(n) or return
-        self.value = found
-    end
+function Box.constructor(self, n: integer)
+    local found = source(n) or return
+    self.value = found
 end
 
 return Box(1)
@@ -963,15 +995,15 @@ local calls: integer, receivers: integer = 0, 0
 
 local record Source
     id: integer
+end
 
-    function read(self, n: integer): (integer?, string?)
-        calls = calls + 1
-        if n <= 0 then
-            return nil, "low"
-        end
-
-        return n, nil
+function Source.read(self, n: integer): (integer?, string?)
+    calls = calls + 1
+    if n <= 0 then
+        return nil, "low"
     end
+
+    return n, nil
 end
 
 local function receiver(): Source

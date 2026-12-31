@@ -913,14 +913,19 @@ end]],
 export function read(): string return "" end]], true},
         {
             [[local record Reader
- --- @raises documented.errors.Problem when invalid
- function read(self): string return "" end
+end
+
+--- @raises documented.errors.Problem when invalid
+function Reader.read(self): string
+    return ""
 end]],
             true
         },
         {[[local record Reader
- --- @raises documented.errors.Problem when invalid
- constructor(self) end
+end
+
+--- @raises documented.errors.Problem when invalid
+function Reader.constructor(self)
 end]], true},
         {[[--- @raises documented.errors.Problem when invalid
 local read: function(): string]], true},
@@ -1697,22 +1702,22 @@ function M.anotherModulesOverloadIsReadFromItsInterface(): nil
         [[
 export record Counter
     n: integer
+end
 
-    function step(self): integer
-        return self.n + 1
-    end
+function Counter.step(self): integer
+    return self.n + 1
+end
 
-    function step(self, by: integer): integer
-        return self.n + by
-    end
+function Counter.step(self, by: integer): integer
+    return self.n + by
+end
 
-    function hold(self, exclusive out: {Counter}): nil
-        out[#out + 1] = self
-    end
+function Counter.hold(self, exclusive out: {Counter}): nil
+    out[#out + 1] = self
+end
 
-    function hold(self, exclusive out: {Counter}, at: integer): nil
-        out[at] = self
-    end
+function Counter.hold(self, exclusive out: {Counter}, at: integer): nil
+    out[at] = self
 end
 ]]
     )

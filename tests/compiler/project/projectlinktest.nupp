@@ -679,10 +679,10 @@ local res = {}
 
 record res.File
     closed: boolean
+end
 
-    function drop(takes self): nil
-        self.closed = true
-    end
+function res.File.drop(takes self): nil
+    self.closed = true
 end
 
 function res.closeFile(takes file: res.File): nil
@@ -740,10 +740,10 @@ res.closed = 0
 
 record res.File
     content: string
+end
 
-    function read(self, format: string?): string
-        return self.content
-    end
+function res.File.read(self, format: string?): string
+    return self.content
 end
 
 local function closeFile(takes file: res.File): nil
@@ -752,7 +752,10 @@ end
 
 function res.open(path: string): affine(res.File, closeFile)
     local file = io.open(path, "r")
-    if not file then error("cannot open " .. path) end
+    if not file then
+        error("cannot open " .. path)
+    end
+
     return res.File(content = file:read("*a"))
 end
 
@@ -1307,15 +1310,15 @@ local model = {}
 record model.Account
     name: string
     balance: number
+end
 
-    constructor(self, name: string, opening: number): affine(model.Account, model.Account.destroy)
-        self.name = name
-        self.balance = opening
-    end
+function model.Account.constructor(self, name: string, opening: number): affine(model.Account, model.Account.destroy)
+    self.name = name
+    self.balance = opening
+end
 
-    function destroy(takes self): nil
-        self.balance = 0
-    end
+function model.Account.destroy(takes self): nil
+    self.balance = 0
 end
 
 return model
@@ -1372,9 +1375,12 @@ local greet = {}
 interface greet.Greeter
     name: string
 
-    function hello(self): string
-        return "hello, " .. self.name
-    end
+    hello: function(self): string
+end
+
+@default
+function greet.Greeter.hello(self): string
+    return "hello, " .. self.name
 end
 
 return greet
@@ -1416,9 +1422,12 @@ function M.defaultBodiesFollowTypeOnlyImportsAndAliases(): nil
             ] = [[
 export interface Greeter
     name: string
-    function hello(self): string
-        return "hello, " .. self.name
-    end
+    hello: function(self): string
+end
+
+@default
+function Greeter.hello(self): string
+    return "hello, " .. self.name
 end
 ]],
             ["src/facade.nupp"] = [[

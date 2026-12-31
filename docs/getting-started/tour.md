@@ -45,10 +45,10 @@ inline, beside the fields they use.
 local record Point
     x: number
     y: number
+end
 
-    function length(self): number
-        return math.sqrt(self.x * self.x + self.y * self.y)
-    end
+function Point.length(self): number
+    return math.sqrt(self.x * self.x + self.y * self.y)
 end
 ```
 

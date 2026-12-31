@@ -132,8 +132,11 @@ end
 function M.aReturnedEndpointMustRetainItsScopeBorrow(): nil
     local scope = [[
 local record Scope is own.Closeable
-    function close(takes self): nil end
 end
+
+function Scope.close(takes self): nil
+end
+
 local function issue(borrows owner: Scope): Sender<integer> borrows (owner)
     error("contract fixture", 0)
 end

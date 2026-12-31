@@ -196,21 +196,23 @@ local OWNING = [[
 local log = ""
 local record File
     id: integer
-
-    constructor(self, id: integer): affine(File, File.close)
-        self.id = id
-    end
-
-    function close(takes self): nil
-        log = log .. tostring(self.id)
-    end
 end
+
+function File.constructor(self, id: integer): affine(File, File.close)
+    self.id = id
+end
+
+function File.close(takes self): nil
+    log = log .. tostring(self.id)
+end
+
 local function risky(n: integer): integer
     if n > 2 then
         error("past two", 0)
     end
     return n
 end
+
 local function work(count: integer): integer
     local total: integer = 0
     for i = 1, count do
@@ -218,8 +220,10 @@ local function work(count: integer): integer
         local parts: {integer} = {i, i}
         total += risky(parts[1]) + #parts
     end
+
     return total
 end
+
 local ok, answer = pcall(work, 2)
 local failed, problem = pcall(work, 3)
 return `${ok} ${answer} ${failed} ${problem} ${log}`
@@ -406,21 +410,23 @@ local log = ""
 local record File
     id: int64
     size: float64
-
-    constructor(self, id: int64): affine(File, File.close)
-        self.id = id
-        self.size = 0.5
-    end
-
-    function close(takes self): nil
-        log = log .. "closed " .. tostring(self.id) .. ";"
-    end
 end
+
+function File.constructor(self, id: int64): affine(File, File.close)
+    self.id = id
+    self.size = 0.5
+end
+
+function File.close(takes self): nil
+    log = log .. "closed " .. tostring(self.id) .. ";"
+end
+
 local function use(n: int64): float64
     local file = File(n)
     log = log .. "using;"
     return (file.id as float64) + file.size
 end
+
 local answer = use(7)
 return log .. tostring(answer)
 ]],

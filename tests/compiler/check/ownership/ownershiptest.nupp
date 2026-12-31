@@ -62,36 +62,72 @@ local M = {}
 local CONSUMERS = [[
 local record Item is own.Closeable
     n: integer
-    function close(takes self): nil end
 end
+
+function Item.close(takes self): nil
+end
+
 local record Box is own.Closeable
     items: {integer}
-    function close(takes self): nil end
 end
+
+function Box.close(takes self): nil
+end
+
 local record Row
     n: integer
 end
 local record List<T>
     held: {T}
-    function __literal(count: integer): List<T> return List(held = {}) end
-    function __push(self, value: T): nil self.held[#self.held + 1] = value end
-    function __index(self, at: integer): T return self.held[at] end
-    function __newindex(self, at: integer, value: T): nil self.held[at] = value end
 end
+
+function List.__literal(count: integer): List<T>
+    return List(held = {})
+end
+
+function List.__push(self, value: T): nil
+    self.held[#self.held + 1] = value
+end
+
+function List.__index(self, at: integer): T
+    return self.held[at]
+end
+
+function List.__newindex(self, at: integer, value: T): nil
+    self.held[at] = value
+end
+
 local function take(takes item: Item): integer
     local n = item.n
     item:close()
     return n
 end
+
 local function eat(takes box: Box): integer
     box:close()
     return 1
 end
-local function view(borrows box: Box): {integer} return box.items end
-local function items(n: integer): {integer} return {n} end
-local function list(n: integer): List<integer> return {n} end
-local function row(n: integer): Row return Row(n = n) end
-local function each(n: integer): any return n end
+
+local function view(borrows box: Box): {integer}
+    return box.items
+end
+
+local function items(n: integer): {integer}
+    return {n}
+end
+
+local function list(n: integer): List<integer>
+    return {n}
+end
+
+local function row(n: integer): Row
+    return Row(n = n)
+end
+
+local function each(n: integer): any
+    return n
+end
+
 local item = Item(n = 2)
 local box = Box(items = {1})
 local total = 1
@@ -153,32 +189,49 @@ function M.aCloseableBoundDestroysFactoryResultsOnEveryExit(): nil
         [[
 local closed = 0
 local record Resource is own.Closeable
-    function close(takes self): nil closed += 1 end
 end
+
+function Resource.close(takes self): nil
+    closed += 1
+end
+
 local interface Factory<S is own.Closeable>
     begin: function(self): S
 end
 local record Resources is Factory<Resource>
-    function begin(self): Resource return Resource() end
 end
+
+function Resources.begin(self): Resource
+    return Resource()
+end
+
 local function use<S is own.Closeable>(factory: Factory<S>, fail: boolean): nil
     local value = factory:begin()
-    if fail then error("abort") end
+    if fail then
+        error("abort")
+    end
 end
+
 local factory = Resources()
 use(factory, false)
 assert(closed == 1)
-local function fail(): nil use(factory, true) end
+
+local function fail(): nil
+    use(factory, true)
+end
+
 assert(not pcall(fail))
 assert(closed == 2)
 local interface Consumer
     apply: function<S is own.Closeable>(self, factory: Factory<S>): nil
 end
 local record Consume is Consumer
-    function apply<S is own.Closeable>(self, factory: Factory<S>): nil
-        local value = factory:begin()
-    end
 end
+
+function Consume.apply<S is own.Closeable>(self, factory: Factory<S>): nil
+    local value = factory:begin()
+end
+
 local consumer: Consumer = Consume()
 consumer:apply(factory)
 assert(closed == 3)
@@ -192,16 +245,20 @@ function M.aCallableBoundRetainsTheActualOwningResult(): nil
         [[
 local closed = 0
 local record Resource is own.Closeable
-    function close(takes self): nil
-        closed += 1
-    end
 end
+
+function Resource.close(takes self): nil
+    closed += 1
+end
+
 local function create(): Resource
     return Resource()
 end
+
 local function retain<F is function(...: any): any>(factory: F): F
     return factory
 end
+
 do
     local factory = retain(create)
     local resource = factory()
@@ -266,16 +323,25 @@ end
 function M.copyabilityCannotBeHiddenByAnInheritedBoundOrBorrow(): nil
     local source = [[
 local record Resource is own.Closeable
-    function close(takes self): nil end
 end
+
+function Resource.close(takes self): nil
+end
+
 local interface Cached is own.Copyable
     label: string
 end
-local function retain<V is own.Copyable>(value: V): nil end
-local function inherited<V is Cached>(value: V): nil end
+
+local function retain<V is own.Copyable>(value: V): nil
+end
+
+local function inherited<V is Cached>(value: V): nil
+end
+
 local function inspect(borrows value: Resource): nil
     retain(value)
 end
+
 local owner = Resource()
 retain(owner)
 inherited(owner)
@@ -293,12 +359,18 @@ function M.genericCallableResultsKeepTheirOwnership(): nil
     runGenerated(
         [[
 local record Resource is own.Closeable
-    function close(takes self): nil end
 end
+
+function Resource.close(takes self): nil
+end
+
 local function invoke<V>(build: function(): V): V
     return build()
 end
-local value = invoke(function(): Resource return Resource() end)
+
+local value = invoke(function(): Resource
+    return Resource()
+end)
 value:close()
 ]],
         "generic-callable-owning-result"
@@ -309,13 +381,21 @@ function M.optionalCallableResultsKeepTheirOwnership(): nil
     runGenerated(
         [[
 local record Resource is own.Closeable
-    function close(takes self): nil end
 end
+
+function Resource.close(takes self): nil
+end
+
 local function invoke<V>(build: function(): V?): V?
     return build()
 end
-local value = invoke(function(): Resource? return Resource() end)
-if value ~= nil then value:close() end
+
+local value = invoke(function(): Resource?
+    return Resource()
+end)
+if value ~= nil then
+    value:close()
+end
 ]],
         "generic-optional-owning-result"
     )
@@ -330,12 +410,15 @@ end
 
 local record Owner<H is table> is own.Closeable
     host: H
-    function close(takes self): nil
-    end
 end
+
+function Owner.close(takes self): nil
+end
+
 local function create<H is table>(host: H): Owner<H>
     return Owner<H>(host = host)
 end
+
 local owner = create(Host(closes = 0))
 owner:close()
 ]],
@@ -346,11 +429,15 @@ owner:close()
             [[
 local record Owner<H is table> is own.Closeable
     host: H
-    function close(takes self): nil end
 end
+
+function Owner.close(takes self): nil
+end
+
 local function create<H is table>(host: H): Owner<H>
     return Owner<H>(host = host)
 end
+
 local owner = create({})
 owner:close()
 owner:close()
@@ -364,20 +451,28 @@ function M.genericBorrowingCallbacksCanReborrowAnOwningTypeArgument(): nil
     assertClean(
         [[
 local record Resource is own.Closeable
-    function close(takes self): nil end
 end
+
+function Resource.close(takes self): nil
+end
+
 local interface Consumer<T>
     apply: function(self, exclusive value: T): nil
 end
 local record Use is Consumer<Resource>
-    function apply(self, exclusive value: Resource): nil end
 end
+
+function Use.apply(self, exclusive value: Resource): nil
+end
+
 local function invoke<T>(consumer: Consumer<T>, exclusive value: T): nil
     consumer:apply(value)
 end
+
 local function forward(exclusive value: Resource): nil
     invoke(Use(), value)
 end
+
 local value = Resource()
 forward(value)
 value:close()
@@ -2132,10 +2227,12 @@ function M.genericRecordMethodsKeepTheirDeclaredBorrows(): nil
     local prelude = [[
 local spans = require("bytes.span")
 local record Lender
-    function lend<T>(borrows self: Lender, exclusive rows: spans.WriteSpan<T>): spans.WriteSplit<T> borrows (rows)
-        return rows:splitat(1)
-    end
 end
+
+function Lender.lend<T>(borrows self, exclusive rows: spans.WriteSpan<T>): spans.WriteSplit<T> borrows (rows)
+    return rows:splitat(1)
+end
+
 local storage = ffi.new<int32[8]>()
 local rows = spans.writecarray(storage, 8)
 local lender = Lender()
@@ -2863,14 +2960,19 @@ function M.sharedBorrowedOwnersKeepTheirCleanupObligations(): nil
         .. [[
 local record Token is own.Closeable
     anchor: any
-    function close(takes self): nil end
 end
+
+function Token.close(takes self): nil
+end
+
 local function issue(borrows owner: Pool): (affine(Token) borrows (owner), affine(Token) borrows (owner))
     return Token(anchor = owner), Token(anchor = owner)
 end
+
 local function forward(borrows owner: Pool): (affine(Token) borrows (owner), affine(Token) borrows (owner))
     return issue(owner)
 end
+
 local owner = open_pool()
 local left, right = forward(owner)
 left:close()
@@ -6003,20 +6105,24 @@ function M.cleanupForwardsArgumentsWithProtectedCalls(): nil
         [[
 local record Resource
     id: integer
-    function destroy(takes self): nil
-        assert(self.id == 7)
-        @unsafe do
-            local _self = @unsafe own.release(self)
-        end
+end
+
+function Resource.destroy(takes self): nil
+    assert(self.id == 7)
+    @unsafe do
+        local _self = @unsafe own.release(self)
     end
 end
+
 local function create(): affine(Resource, Resource.destroy)
     return Resource(id = 7)
 end
+
 local function run(): integer
     local value = create()
     return value.id
 end
+
 return run()
 ]]
     )
@@ -6029,16 +6135,19 @@ function M.inlineTerminalsRegisterTheirRuntimeOwner(): nil
         [[
 local closed = 0
 local record Resource
-    function destroy(takes self): nil
-        closed = closed + 1
-        @unsafe do
-            local _self = @unsafe own.release(self)
-        end
+end
+
+function Resource.destroy(takes self): nil
+    closed = closed + 1
+    @unsafe do
+        local _self = @unsafe own.release(self)
     end
 end
+
 local function create(): affine(Resource, Resource.destroy)
     return Resource()
 end
+
 own.drop(create())
 return closed
 ]]
@@ -7842,27 +7951,38 @@ local interface Emit<T>
     emit: function(self, borrows value: T, exclusive output: Output): nil
 end
 local record Sink is Output
-    function write(exclusive self, value: string): nil end
-    function emit<T>(exclusive self, borrows value: T, callback: Emit<T>): nil
-        callback:emit(value, self)
-    end
-    function close(takes self): nil end
+end
+
+function Sink.write(exclusive self, value: string): nil
+end
+
+function Sink.emit<T>(exclusive self, borrows value: T, callback: Emit<T>): nil
+    callback:emit(value, self)
+end
+
+function Sink.close(takes self): nil
 end
 ]]
     )
     local rejected = codes(
         [[
 local record Sink is own.Closeable
-    function close(takes self): nil end
-    function view(borrows self): Sink borrows(self)
-        return self
-    end
-    function write(exclusive self): nil end
-    function invalid(exclusive self): nil
-        local retained = self:view()
-        self:write()
-        print(retained)
-    end
+end
+
+function Sink.close(takes self): nil
+end
+
+function Sink.view(borrows self): Sink borrows (self)
+    return self
+end
+
+function Sink.write(exclusive self): nil
+end
+
+function Sink.invalid(exclusive self): nil
+    local retained = self:view()
+    self:write()
+    print(retained)
 end
 ]]
     )
@@ -8256,8 +8376,13 @@ end
 
 function M.explicitAffineClaimAndTransparentGenericBound(): nil
     local source = [[
-local function releaseId(takes id: integer): nil end
-local function acquireId(): affine(integer, releaseId) return 7 end
+local function releaseId(takes id: integer): nil
+end
+
+local function acquireId(): affine(integer, releaseId)
+    return 7
+end
+
 local function consume<C is own.Affine<releaseId>>(takes value: C): nil
     print(value)
     own.drop(value)
@@ -8266,9 +8391,15 @@ end
 consume(acquireId())
 
 local record Resource is own.Affine<self.finish>
-    function finish(takes self): nil end
 end
-local function acquire(): Resource return Resource() end
+
+function Resource.finish(takes self): nil
+end
+
+local function acquire(): Resource
+    return Resource()
+end
+
 local owner: Resource = acquire()
 own.drop(owner)
 ]]
@@ -8277,11 +8408,18 @@ own.drop(owner)
     assert(leak:find("NUPP2603", 1, true), "a consuming bounded value must be discharged: " .. leak)
     local bad = codes(
         [[
-local function releaseId(takes id: integer): nil end
-local record Incidental
-    function close(takes self): nil end
+local function releaseId(takes id: integer): nil
 end
-local function accept<C is own.Affine<releaseId>>(takes value: C): nil end
+
+local record Incidental
+end
+
+function Incidental.close(takes self): nil
+end
+
+local function accept<C is own.Affine<releaseId>>(takes value: C): nil
+end
+
 accept(Incidental())
 ]]
     )
@@ -8295,11 +8433,16 @@ local interface Stream is own.Closeable
     next: function(exclusive self: Stream): Stream borrows (self)
 end
 local record Input is Stream
-    function close(takes self): nil park() end
-    function next(exclusive self): Stream borrows (self)
-        return self
-    end
 end
+
+function Input.close(takes self): nil
+    park()
+end
+
+function Input.next(exclusive self): Stream borrows (self)
+    return self
+end
+
 local input = Input()
 input:next()
 own.drop(input)
@@ -8323,9 +8466,14 @@ end
     bad = codes(
         [[
 local record Incidental
-    function close(takes self): nil end
 end
-local function accept<C is own.Closeable>(takes value: C): nil end
+
+function Incidental.close(takes self): nil
+end
+
+local function accept<C is own.Closeable>(takes value: C): nil
+end
+
 accept(Incidental())
 ]]
     )
@@ -8523,15 +8671,21 @@ function M.genericForOwnsAnInherentlyAffineCallableRecord(): nil
 local events: {string} = {}
 local record Iterator is own.Closeable
     current: integer
-    function close(takes self): nil
-        events[#events + 1] = "close"
-    end
-    function __call(self): integer?
-        self.current = self.current + 1
-        if self.current > 1 then return nil end
-        return self.current
-    end
 end
+
+function Iterator.close(takes self): nil
+    events[#events + 1] = "close"
+end
+
+function Iterator.__call(self): integer?
+    self.current = self.current + 1
+    if self.current > 1 then
+        return nil
+    end
+
+    return self.current
+end
+
 for value in Iterator(current = 0) do
     events[#events + 1] = tostring(value)
 end
@@ -8860,9 +9014,10 @@ end
         [[
 local record Holder
     sink: debug.log.Sink
-    function install(takes self): nil
-        local _ = debug.log.setsink(self.sink)
-    end
+end
+
+function Holder.install(takes self): nil
+    local _ = debug.log.setsink(self.sink)
 end
 ]]
     )

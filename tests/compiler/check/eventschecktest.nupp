@@ -69,10 +69,10 @@ local type Observer = function(borrows event: Damage, exclusive world: World): n
 
 local record Bus
     handlers: {Observer}
+end
 
-    function observe(self, callback: Observer): nil
-        self.handlers[#self.handlers + 1] = callback
-    end
+function Bus.observe(self, callback: Observer): nil
+    self.handlers[#self.handlers + 1] = callback
 end
 
 local bus = Bus(handlers = {})
@@ -177,9 +177,10 @@ function M.takesIsNeverAdopted(): nil
             [[
 local record Token
     closed: boolean
-    function drop(takes self): nil
-        self.closed = true
-    end
+end
+
+function Token.drop(takes self): nil
+    self.closed = true
 end
 
 local function consume(callback: function(takes token: Token): nil): nil
@@ -237,10 +238,10 @@ end
 
 local record Bus
     frame: number
+end
 
-    function send(exclusive self, amount: number, source: integer, kind: string?): nil
-        self.frame = self.frame + amount + source + #(kind or "")
-    end
+function Bus.send(exclusive self, amount: number, source: integer, kind: string?): nil
+    self.frame = self.frame + amount + source + #(kind or "")
 end
 
 local function each<E>(event: Type<E>, bus: Bus, callback: function(borrows event: E, exclusive bus: Bus): nil): nil
@@ -459,13 +460,15 @@ end
 local record Diagonal
     x: integer
     y: integer
-    constructor(self, at: integer)
-        self.x = at
-        self.y = at
-    end
 end
 
-@comptime local function Construction(E: type): typepack
+function Diagonal.constructor(self, at: integer)
+    self.x = at
+    self.y = at
+end
+
+@comptime
+local function Construction(E: type): typepack
     return types.construction(E)
 end
 
@@ -508,15 +511,18 @@ function M.severalConstructorsHaveNoContract(): nil
         [[
 local record Overloaded
     x: integer
-    constructor(self, x: integer)
-        self.x = x
-    end
-    constructor(self, x: integer, y: integer)
-        self.x = x + y
-    end
 end
 
-@comptime local function Construction(E: type): typepack
+function Overloaded.constructor(self, x: integer)
+    self.x = x
+end
+
+function Overloaded.constructor(self, x: integer, y: integer)
+    self.x = x + y
+end
+
+@comptime
+local function Construction(E: type): typepack
     return types.construction(E)
 end
 

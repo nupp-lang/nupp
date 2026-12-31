@@ -575,16 +575,18 @@ local interface Paused
 end
 local record Once is Paused
     by: int64
-
-    function pause(self, n: int64): int64
-        yield(n)
-        return n + self.by
-    end
 end
+
+function Once.pause(self, n: int64): int64
+    yield(n)
+    return n + self.by
+end
+
 local function outer(p: Paused, n: int64): int64
     local kept = n + 2
     return p:pause(n) + kept
 end
+
 local co = coroutine.create(outer)
 local ok, sent = coroutine.resume(co, Once(by = 1), 7)
 assert(ok and sent == 7, sent)

@@ -178,9 +178,10 @@ end
         .. [[
 local record Square is Shape
     side: integer
-    function area(borrows self): integer
-        return self.side * self.side
-    end
+end
+
+function Square.area(borrows self): integer
+    return self.side * self.side
 end
 ]]
     )
@@ -190,10 +191,11 @@ end
 local kept: {Cell} = {}
 local record Hoard is Shape
     side: integer
-    function area(borrows self): integer
-        kept[1] = Cell(n = self.side)
-        return self.side
-    end
+end
+
+function Hoard.area(borrows self): integer
+    kept[1] = Cell(n = self.side)
+    return self.side
 end
 ]]
     )

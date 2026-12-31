@@ -50,10 +50,10 @@ end
 
 local record Held is own.Affine<self.close>
     name: string
+end
 
-    function close(takes self): nil
-        print("closed " .. self.name)
-    end
+function Held.close(takes self): nil
+    print("closed " .. self.name)
 end
 
 local function check(state: State, limit: integer): integer
@@ -536,11 +536,12 @@ function M.aReportRunsNothingOfTheErrors(): nil
         [==[
 local record Failure
     code: integer
-
-    function __tostring(self): string
-        error("raised by __tostring")
-    end
 end
+
+function Failure.__tostring(self): string
+    error("raised by __tostring")
+end
+
 error(Failure(code = 7))
 ]==],
         function(host: any, reply: any): nil

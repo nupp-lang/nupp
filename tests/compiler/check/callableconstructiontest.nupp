@@ -49,8 +49,12 @@ function suite.defaultConstructionAndAliases(): nil
 local record Point
     x: number
     y: number = 4
-    function total(self): number return self.x + self.y end
 end
+
+function Point.total(self): number
+    return self.x + self.y
+end
+
 local Make: Type<Point> = Point
 local a = Point(x = 3)
 local b = Make(x = 5)
@@ -75,11 +79,16 @@ function suite.instanceCallIsSeparateFromConstruction(): nil
         [[
 local record Handler
     prefix: string
-    constructor(self, prefix: string) self.prefix = prefix end
-    function __call(self, request: string): string
-        return self.prefix .. request
-    end
 end
+
+function Handler.constructor(self, prefix: string)
+    self.prefix = prefix
+end
+
+function Handler.__call(self, request: string): string
+    return self.prefix .. request
+end
+
 local handler = Handler("hello ")
 return Handler, handler("world")
 ]]
@@ -93,8 +102,14 @@ function suite.overloadsAgreeWithLuaCalls(): nil
         [[
 local record Value
     text: string
-    constructor(self, value: integer) self.text = tostring(value) end
-    constructor(self, value: string) self.text = value end
+end
+
+function Value.constructor(self, value: integer)
+    self.text = tostring(value)
+end
+
+function Value.constructor(self, value: string)
+    self.text = value
 end
 local Make = Value
 return Value, Value(42).text, Make("ready").text
@@ -111,7 +126,11 @@ function suite.structAliasesUseExplicitConstructors(): nil
 local struct Vec
     x: float
     y: float
-    constructor(self, value: float) self.x = value self.y = value end
+end
+
+function Vec.constructor(self, value: float)
+    self.x = value
+    self.y = value
 end
 local Make: Type<Vec> = Vec
 local value = Make(3)
@@ -152,10 +171,16 @@ end
 function suite.erasedOverloadDifferencesAreRejected(): nil
     local _, errors = compile(
         [[
-local record Box<T> value: T end
+local record Box<T>
+    value: T
+end
 local record Pick
-    constructor(self, value: Box<string>) end
-    constructor(self, value: Box<number>) end
+end
+
+function Pick.constructor(self, value: Box<string>)
+end
+
+function Pick.constructor(self, value: Box<number>)
 end
 ]]
     )
@@ -165,13 +190,25 @@ end
 function suite.declarationsWorkAsTypedReferences(): nil
     local a, b = run(
         [[
-local record Point x: integer end
+local record Point
+    x: integer
+end
 local record Value
     x: integer
-    constructor(self, x: integer) self.x = x + 1 end
 end
-local function point(make: Type<Point>): integer return make(3).x end
-local function value(make: Type<Value>): integer return make(3).x end
+
+function Value.constructor(self, x: integer)
+    self.x = x + 1
+end
+
+local function point(make: Type<Point>): integer
+    return make(3).x
+end
+
+local function value(make: Type<Value>): integer
+    return make(3).x
+end
+
 return point(Point), value(Value)
 ]]
     )
@@ -195,15 +232,32 @@ end
 function suite.runtimeOverloadsUseArityLiteralsNominalsAndOptionalArguments(): nil
     local Value, A, B = run(
         [[
-local record A end
-local record B end
+local record A
+end
+local record B
+end
 local record Value
     text: string
-    constructor(self) self.text = "empty" end
-    constructor(self, which: "first", value: integer) self.text = "first" end
-    constructor(self, which: "rest", ...: integer) self.text = "rest" end
-    constructor(self, value: A) self.text = "A" end
-    constructor(self, value: B) self.text = "B" end
+end
+
+function Value.constructor(self)
+    self.text = "empty"
+end
+
+function Value.constructor(self, which: "first", value: integer)
+    self.text = "first"
+end
+
+function Value.constructor(self, which: "rest", ...: integer)
+    self.text = "rest"
+end
+
+function Value.constructor(self, value: A)
+    self.text = "A"
+end
+
+function Value.constructor(self, value: B)
+    self.text = "B"
 end
 return Value, A, B
 ]]
@@ -216,8 +270,14 @@ return Value, A, B
         [[
 local record Optional
     text: string
-    constructor(self, value: string?) self.text = value ?? "missing" end
-    constructor(self, value: integer) self.text = tostring(value) end
+end
+
+function Optional.constructor(self, value: string?)
+    self.text = value ?? "missing"
+end
+
+function Optional.constructor(self, value: integer)
+    self.text = tostring(value)
 end
 return Optional
 ]]
@@ -291,13 +351,25 @@ function suite.interfacesCanOwnFactoryAndDescriptorNamespaces(): nil
     local Factory, value, size = run(
         [[
 local interface Factory
-    record Options size: integer end
+    record Options
+        size: integer
+    end
     read: function(self: Factory): integer
-    function of(size: integer): Options return Options(size = size) end
+    of: function(size: integer): Options
 end
+
+@default
+function Factory.of(size: integer): Options
+    return Options(size = size)
+end
+
 local record Value is Factory
-    function read(self): integer return 4 end
 end
+
+function Value.read(self): integer
+    return 4
+end
+
 local options: Factory.Options = Factory.Options(size = 8)
 return Factory, Value():read(), Factory.of(options.size).size
 ]]
@@ -329,7 +401,10 @@ function suite.constructorsInitializeReadonlyFieldsOnlyThroughTheirReceiver(): n
             [[
 local record Value
     @readonly x: integer
-    constructor(self, x: integer) self.x = x end
+end
+
+function Value.constructor(self, x: integer)
+    self.x = x
 end
 return Value(7).x
 ]]
@@ -354,7 +429,12 @@ function suite.exportedInterfacesExposeTheirStaticNamespace(): nil
     local parsed, errors = compile(
         [[
 export sealed interface Factory
-    function of(value: string): string return value end
+    of: function(value: string): string
+end
+
+@default
+function Factory.of(value: string): string
+    return value
 end
 ]]
     )
@@ -372,8 +452,14 @@ function suite.interfaceCallContractsBelongToInstances(): nil
         [[
 local interface Callable
     __call: function(self): string
-    function of(): string return "factory" end
+    of: function(): string
 end
+
+@default
+function Callable.of(): string
+    return "factory"
+end
+
 local held = Callable
 local invalid = held()
 ]]
@@ -393,8 +479,11 @@ function suite.ownedDeclarationsKeepTheirWitnessThroughAnnotations(): nil
         [[
 local record Owner is own.Closeable
     value: integer
-    function close(takes self): nil end
 end
+
+function Owner.close(takes self): nil
+end
+
 local factory: Type<Owner> = Owner
 local value = factory(value = 9)
 return value.value

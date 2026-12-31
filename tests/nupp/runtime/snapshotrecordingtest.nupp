@@ -285,16 +285,16 @@ local record Held
     whole: Array<i64>
     points: Array<Point>
     people: Array<Person>
+end
 
-    function step(self): nil
-        self.whole[1] = self.whole[1] + 1
-        self.whole:push(self.whole[1])
-        self.points[1].x += 1
-        self.points[0] = self.points[1]
-        self.points:push(Point(x = #self.points, y = 0.5))
-        self.people[0].at.x += 10
-        self.people:push(Person(name = "p" .. #self.people, at = self.points[0]))
-    end
+function Held.step(self): nil
+    self.whole[1] = self.whole[1] + 1
+    self.whole:push(self.whole[1])
+    self.points[1].x += 1
+    self.points[0] = self.points[1]
+    self.points:push(Point(x = #self.points, y = 0.5))
+    self.people[0].at.x += 10
+    self.people:push(Person(name = "p" .. #self.people, at = self.points[0]))
 end
 
 return Held(
