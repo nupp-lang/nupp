@@ -20,6 +20,7 @@ export const PAIR: integer = -2
 export const BYTE_CALL: integer = -3
 export const SCAN: integer = -4
 export const SCAN_PAIR: integer = -5
+export const VIEW: integer = -6
 export const BORROW_SITE: integer = 0x100000000
 export type Wait = {
     point: integer,
@@ -215,6 +216,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             end
             if k == flow.LIST
                 or k == flow.BORROW
+                or k == flow.VIEW
                 or k == flow.BYTE_CALL
                 or k == flow.ARGARRAY
                 or k == flow.PUSH
@@ -245,7 +247,11 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 elseif k == flow.LENGTH then
                     assert(op.x == -1 and op.y == -1)
                 end
-                produces = k == flow.LOAD or k == flow.LENGTH or k == flow.BORROW or k == flow.BYTE_CALL
+                produces = k == flow.LOAD
+                    or k == flow.LENGTH
+                    or k == flow.BORROW
+                    or k == flow.BYTE_CALL
+                    or k == flow.VIEW
                 if k == flow.LIST or k == flow.ARGARRAY then
                     if k == flow.ARGARRAY then
                         assert(paramsByOwner[owner] == op.x + 1 and op.y == -1)
@@ -272,6 +278,10 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                         pushed[owner], calls = true, true
                     elseif k == flow.BORROW then
                         assert(not byteArrays[owner] and op.x == -1 and op.y == -1 and leaves[b.names[cursor]] == SPAN)
+                        calls = true
+                    elseif k == flow.VIEW then
+                        assert(byteArrays[owner] and not g.waits and op.x == -1 and op.y == -1)
+                        assert(leaves[b.names[cursor]] == VIEW, "expected a read-only byte span reader")
                         calls = true
                     elseif k == flow.PUSH then
                         assert(op.y == -1 and flow.site(b, cursor) > 0)
@@ -629,13 +639,18 @@ local function interpret(
                     return 0, helperSite(g, child, site), false, 0
                 end
                 values[v], presence, pending = result, present and 1 or 0, extra
-            elseif k == flow.BORROW or k == flow.PAIR_CALL or k == flow.BYTE_CALL then
+            elseif k == flow.BORROW or k == flow.PAIR_CALL or k == flow.BYTE_CALL or k == flow.VIEW then
                 local child = assert(assert(helpers)[b.names[i]])
                 local pair = k == flow.PAIR_CALL
                 if pair then
                     assert(scalarPair(child) and child.body.arity == 1)
                 elseif k == flow.BYTE_CALL then
                     assert(child.byteMask == 1 and child.body.arity == 2 and not assert(child.arrayParams)[2])
+                elseif k == flow.VIEW then
+                    assert(g.byteArrays and g.byteArrays[owner] and not (g.byteSpan and owner == 1))
+                    assert(
+                        child.byteSpan and child.body.arity == 2 and not child.optionalResult and not child.pairResult
+                    )
                 else
                     assert(child.span)
                 end

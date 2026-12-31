@@ -278,6 +278,14 @@ local function bind(
 
             return {text = generic .. "<i64>", at = t.at}
         end
+        -- Array<u8> coerces to a read-only Span<u8> for a synchronous
+        -- reader. Check its complete result and parameter shape in session.
+        if action and action.kind == "bind" and not action.unpack and #action.args == 1 then
+            local arg = action.args[1]
+            if arg.op == "" and not arg.left.bracket and bytes[arg.left.text] then
+                action.byteView = true
+            end
+        end
         local fn = names.functions[t.text]
         if fn == nil or parameters[root] or locals[root] then
             tokens.reject(d.source, t.at, "unknown function " .. t.text)

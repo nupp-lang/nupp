@@ -315,6 +315,8 @@ export function check(g: control.Graph, facts: bounds.Facts): nil
             leaves[b.names[at]] = control.PAIR
         elseif op.kind == flow.BORROW then
             leaves[b.names[at]] = control.SPAN
+        elseif op.kind == flow.VIEW then
+            leaves[b.names[at]] = control.VIEW
         end
     end
     control.verify(g, leaves)

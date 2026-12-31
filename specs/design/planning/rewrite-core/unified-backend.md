@@ -1519,6 +1519,24 @@ reader adds 388 ARM64 bytes and 381 x64 bytes to the literals root. The census n
 5,744 x64 bytes across 21 accepted roots in the 63-module closure.
 Both top-level roots still depend on the seed.
 
+### Validating a byte buffer
+
+The [byte view program](../../../../bench/first-edit/edition/byteviews.nupp)
+passes an `Array<u8>` to the compiler's
+[UTF-8 validator](../../../../src/compiler/edit/utf8scan.nupp). Its
+`Span<u8>` argument borrows the current data pointer and byte count.
+A fixed local uses the inline address. A grown array or a borrowed
+parameter reads the descriptor at the call, so a prior resize is
+visible through aliases. The callee cannot retain or grow the buffer.
+Length facts survive this call. The failure effect still comes from
+the callee, as for other checked calls.
+
+The native probes check an empty buffer, a NUL, a four-byte scalar,
+an unfinished three-byte scalar, aliased arguments and a buffer that
+grew to 141 bytes. The validator returns the length of a valid buffer
+or the first invalid byte offset. Publishing immutable string storage
+is a separate step.
+
 ### Nested integer expressions
 
 The parser preserves grouping for checked addition, subtraction,

@@ -613,7 +613,8 @@ now unpacks that pair and appends the bytes to a
   caller's packed byte array. The escape decoder consumes paired
   optional codes and offsets from both hex and Unicode readers.
   Nested integer expressions preserve checked evaluation order.
-  Validate an owned string from a completed byte buffer. Use these
+  The UTF-8 validator can read a packed array as a borrowed span.
+  Publish an owned string after validation succeeds. Use these
   operations to compile the complete string literal decoder, the
   hash-consing index and the binary writer.
   Borrowed records currently hold only integer fields. Add general

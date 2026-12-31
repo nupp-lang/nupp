@@ -403,16 +403,17 @@ export function lower(d: source.Declaration): control.Graph
                     growing[owner] = true
                 end
                 s.order[#s.order + 1], s.values[key] = key, result
-            elseif a.span then
+            elseif a.span or a.byteView then
                 local target = assert(callee)
                 if e.op ~= "" or e.left.bracket or s.values[target.text] or s.arrays[target.text] then
                     tokens.reject(d.source, target.at, "expected a borrowed array argument")
                 end
                 local owner = array(s, e.left.text, e.left.at)
-                if byteArrays[owner] or d.byteSpan and owner == 1 then
-                    tokens.reject(d.source, e.left.at, "cannot pass a byte array or span as an i64 array")
+                if (byteArrays[owner] == true) ~= (a.byteView == true) or d.byteSpan and owner == 1 then
+                    tokens.reject(d.source, e.left.at, "array and borrowed span element types differ")
                 end
-                local result = emit(flow.BORROW, -1, -1, target.text, target.at)
+                local kind = a.byteView and flow.VIEW or flow.BORROW
+                local result = emit(kind, -1, -1, target.text, target.at)
                 b.numbers[#b.operations] = owner
                 s.order[#s.order + 1] = key
                 s.values[key] = result

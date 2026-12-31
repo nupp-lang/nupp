@@ -34,6 +34,7 @@ export type Action = {
     scan: boolean?,
     scanMiss: ScanMiss?,
     byteCall: boolean?,
+    byteView: boolean?,
     byteArray: boolean?,
     unpack: tokens.Token?,
     second: tokens.Token?,

@@ -191,14 +191,17 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                 else
                     assert(ins.y == -1 and s.right == 0)
                 end
-                if ins.kind == flow.BORROW then
-                    assert(ins.x == -1 and s.left == 0)
+                assert(ins.result >= 0 and g.body.types[ins.result + 1] == ir.I64)
+                if ins.kind == flow.BORROW or ins.kind == flow.VIEW then
+                    assert(ins.x == -1 and s.left == 0 and ins.immediate == nil)
+                    local packed = g.byteArrays and g.byteArrays[ins.owner]
+                    assert((packed == true) == (ins.kind == flow.VIEW))
+                    assert(not g.waits and not (g.byteSpan and ins.owner == 1))
                 else
                     if ins.kind == flow.BYTE_CALL then
                         assert(assert(g.byteArrays)[ins.owner] and (params[ins.owner] or growing[ins.owner]))
                     end
                     assert(ins.x >= 0 and g.body.types[ins.x + 1] == ir.I64)
-                    assert(ins.result >= 0 and g.body.types[ins.result + 1] == ir.I64)
                 end
             end
             if machine.clobbers(ins.kind) then

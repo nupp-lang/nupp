@@ -1,0 +1,108 @@
+import bench.realmodules
+import compiler.edit.control
+import compiler.edit.flow
+import compiler.edit.ir
+import compiler.edit.link
+import compiler.edit.modules
+import compiler.edit.session
+import compiler.edit.sourcegraph
+import compiler.edit.workspace
+
+const SCANNER = "compiler.edit.utf8scan"
+const INVALID = SCANNER .. ".invalidOffset"
+const ROOT = "byteviews"
+local type Graphs = {[string]: control.Graph}
+
+local function noLeaf(name: string, _: integer): integer
+    error("unexpected scalar call " .. name)
+end
+
+local function check(
+    g: control.Graph,
+    helpers: Graphs,
+    x: integer,
+    y: integer,
+    expected: integer,
+    args: {{integer}}?
+): nil
+    local result, site = control.evaluate(g, x, y, noLeaf, args, helpers)
+    assert(site == 0 and result == expected, tostring(result))
+end
+
+export function packedViews(): nil
+    local files = realmodules.capture(SCANNER)
+    files[ROOT] = link.read("bench/first-edit/edition/byteviews.nupp")
+    local work = workspace.open(ROOT, "arm64", 1)
+    local revision = assert(workspace.refresh(work, files))
+    local leaves: ir.Signatures = {[INVALID] = control.VIEW}
+    local graphs: Graphs = {}
+    local views = 0
+    for i, d in ipairs(modules.resolve(ROOT, files)) do
+        local g = sourcegraph.lower(d)
+        g.slot = i
+        control.verify(g, leaves)
+        graphs[d.name] = g
+        assert(revision.entries[i].name == d.name)
+        for at, op in ipairs(g.body.operations) do
+            if op.kind == flow.VIEW then
+                assert(g.body.names[at] == INVALID and g.body.numbers[at] == 1)
+                g.body.numbers[at] = 0
+                assert(not pcall(control.verify, g, leaves))
+                g.body.numbers[at] = 1
+                control.verify(g, leaves)
+                views += 1
+            end
+        end
+    end
+    assert(views == 4)
+    local borrowed = assert(graphs[ROOT .. ".borrowed"])
+    local inline = assert(graphs[ROOT .. ".inline"])
+    local grown = assert(graphs[ROOT .. ".grown"])
+    local aliased = assert(graphs[ROOT .. ".aliased"])
+    local cases: {
+        {integer}
+    } = {{}, {0}, {0, 195, 169}, {240, 159, 140, 141}, {0, 255}, {65, 226, 130}, {0, 237, 160, 128}}
+    local offsets: {integer} = {0, 1, 3, 4, 1, 1, 1}
+    for i, data in ipairs(cases) do
+        local prior = table.concat(data, ",")
+        check(borrowed, graphs, 0, 0, offsets[i], {data})
+        check(aliased, graphs, 0, 0, #data + offsets[i], {data, data})
+        assert(table.concat(data, ",") == prior)
+    end
+    check(aliased, graphs, 0, 0, 4, {{0, 255}, {1, 2, 3}})
+    check(inline, graphs, 0, 0, 4)
+    check(inline, graphs, 255, 0, 3)
+    check(grown, graphs, 140, 0, 141)
+    check(grown, graphs, 140, 255, 140)
+    workspace.close(work)
+end
+
+export function viewTypes(): nil
+    local files = realmodules.capture(SCANNER)
+    local work = workspace.open("bad", "arm64", 1)
+    files.bad = [[import compiler.edit.utf8scan
+export function run(xs: Array<i64>): i64
+    local bad = utf8scan.invalidOffset(xs)
+    return bad
+end]]
+    assert(not pcall(workspace.refresh, work, files))
+    files.bad = [[local function ordinary(value: i64): i64 return value end
+export function run(xs: Array<u8>): i64
+    local bad = ordinary(xs)
+    return bad
+end]]
+    assert(not pcall(workspace.refresh, work, files))
+    workspace.close(work)
+
+    local safe = [[@noraise
+local function size(xs: Span<u8>): i64 return #xs end
+@noraise
+export function borrowed(xs: Array<u8>): i64
+    local n = size(xs)
+    return n
+end]]
+    local quiet = workspace.open("quiet", "arm64", 1)
+    local revision = assert(workspace.refresh(quiet, {quiet = safe}))
+    assert(revision.effects["quiet.borrowed"] == session.FRAMED)
+    workspace.close(quiet)
+end

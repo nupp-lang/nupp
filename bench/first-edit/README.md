@@ -196,7 +196,9 @@ growth, aliases, narrowing and bounds failures after clearing.
 The byte parameter probes pass the buffer to a helper, check the
 caller's view after growth and count releases on both exits. This
 run also checks the three overflow sites of a nested product and
-reconstructs a signed word from two 32-bit parts.
+reconstructs a signed word from two 32-bit parts. It also passes
+inline, grown and borrowed arrays directly to the UTF-8 validator,
+including invalid sequences and two aliases of the same array.
 
 The [bootstrap census](bootstrap.nupp) tries every replacement module
 as a root, first verbatim and then after capture-time migration. The

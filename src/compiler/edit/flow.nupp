@@ -31,6 +31,7 @@ export const UNPACK: integer = 86
 export const BYTE_CALL: integer = 87
 export const SCAN: integer = 88
 export const PRESENCE: integer = 89
+export const VIEW: integer = 90
 export const YIELD: integer = 99
 export const MAX_VALUES: integer = 32
 export const MAX_FIELDS: integer = 24

@@ -146,7 +146,7 @@ local function summary(
     local wide = #d.parameters + (d.byteSpan and 1 or 0) > 2
     for _, a in ipairs(d.actions) do
         local callee = a.callee
-        if callee and (a.span or a.unpack or a.byteCall or a.scan) then
+        if callee and (a.span or a.byteView or a.unpack or a.byteCall or a.scan) then
             if wide and a.span then
                 tokens.reject(d.source, callee.at, "cannot forward a wide frame to a span helper")
             end
@@ -158,6 +158,10 @@ local function summary(
                 if not d.byteSpan or not synchronous or known[name] ~= signature then
                     local returns = a.unpack and "(i64?, i64)" or "i64?"
                     tokens.reject(d.source, callee.at, "expected a (Span<u8>, i64) helper returning " .. returns)
+                end
+            elseif a.byteView then
+                if wide or d.suspended or not synchronous or known[name] ~= control.VIEW then
+                    tokens.reject(d.source, callee.at, "expected a synchronous (Span<u8>) helper returning i64")
                 end
             elseif a.byteCall then
                 if d.suspended or not synchronous or known[name] ~= 2 or masks[name] ~= FIRST_BYTE_ARRAY then
@@ -403,7 +407,7 @@ local function needsProofs(d: source.Declaration): boolean
         return true
     end
     for _, a in ipairs(d.actions) do
-        if a.kind == "list" or a.kind == "assert" or a.unpack or a.byteCall then
+        if a.kind == "list" or a.kind == "assert" or a.unpack or a.byteCall or a.byteView then
             return true
         end
     end
@@ -562,7 +566,9 @@ local function compileBodies(
         end
         local unaryPair = d.pairResult and not d.byteSpan and #d.parameters == 1
         local scan = d.byteSpan and d.optionalResult and #d.parameters == 2
+        local view = d.byteSpan and not d.optionalResult and not d.pairResult and #d.parameters == 1
         local signature = d.span and control.SPAN
+            or view and control.VIEW
             or unaryPair and control.PAIR
             or scan and (d.pairResult and control.SCAN_PAIR or control.SCAN)
             or #d.parameters
@@ -596,7 +602,7 @@ local function compileBodies(
         end
         for _, action in ipairs(d.actions) do
             local called = action.callee
-            if called and not action.unpack and not action.scan then
+            if called and not action.unpack and not action.scan and not action.byteView then
                 scalarCall(index, d.source, called)
             end
         end
@@ -633,7 +639,7 @@ local function compileBodies(
             end
         else
             effects[d.name] = flags
-            if d.span or unaryPair or d.byteMask or scan then
+            if d.span or unaryPair or d.byteMask or scan or view then
                 index.safeCalls[d.name] = flags & FAILS == 0
             end
             if growth then

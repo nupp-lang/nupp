@@ -36,7 +36,7 @@ export function scalarCall(kind: integer): boolean
 end
 
 export function arrayCall(kind: integer): boolean
-    return kind == flow.BORROW or kind == flow.BYTE_CALL or kind == flow.SCAN
+    return kind == flow.BORROW or kind == flow.VIEW or kind == flow.BYTE_CALL or kind == flow.SCAN
 end
 
 export function frameRead(kind: integer): boolean
@@ -209,7 +209,9 @@ export function listing(f: Function): string
             elseif ins.kind == flow.SCAN then
                 s ..= "scan " .. ins.name .. "(span" .. tostring(ins.owner) .. ", " .. y .. ", " .. x .. ")"
             elseif arrayCall(ins.kind) then
-                local action = ins.kind == flow.BORROW and "borrow " or "call.bytes "
+                local action = ins.kind == flow.BORROW and "borrow "
+                    or ins.kind == flow.VIEW and "view "
+                    or "call.bytes "
                 local extra = ins.x >= 0 and ", " .. x or ""
                 s ..= action .. ins.name .. "(array" .. tostring(ins.owner) .. extra .. ")"
             elseif ins.owner > 0 then

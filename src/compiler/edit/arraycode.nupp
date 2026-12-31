@@ -64,14 +64,35 @@ export function zeroHeap(target: native.Target, slots: {integer}, owned: {intege
     return code
 end
 
+-- A borrowed descriptor lives in x9/rcx while we read its current fields.
+local function descriptorLength(arm: boolean, reg: integer): string
+    local temp = scratch(arm)
+    return arm and word(0xf9400120 | reg) or byte(x64fields.rex(reg, temp), 0x8b, modrm(reg, temp))
+end
+
+local function descriptorData(arm: boolean, reg: integer): string
+    local temp = scratch(arm)
+    return arm and word(0xf9400120 | armfields.scaled(arrayabi.DATA, reg))
+        or byte(x64fields.rex(reg, temp), 0x8b, 0x40 | modrm(reg, temp), arrayabi.DATA * 8)
+end
+
 export function length(arm: boolean, slot: integer, borrowed: boolean, reg: integer): string
     if not borrowed then
         return stack(arm, slot + arrayabi.LENGTH, reg, true)
     end
-    local temp = scratch(arm)
-    local load = arm and word(0xf9400120 | reg) or byte(x64fields.rex(reg, temp), 0x8b, modrm(reg, temp))
+    return descriptor(arm, slot, true, scratch(arm)) .. descriptorLength(arm, reg)
+end
 
-    return descriptor(arm, slot, true, temp) .. load
+-- Span<u8> receives data and length, leaving x2/rdx for the task frame.
+-- An earlier mutation through an alias may have replaced both fields.
+export function view(arm: boolean, slot: integer, borrowed: boolean, growing: boolean): string
+    local data: integer, size: integer = arm and 0 or 7, arm and 1 or 6
+    if borrowed then
+        return descriptor(arm, slot, true, scratch(arm)) .. descriptorLength(arm, size) .. descriptorData(arm, data)
+    end
+    local pointer = growing and stack(arm, slot + arrayabi.DATA, data, true) or address(arm, slot + 1, data)
+
+    return length(arm, slot, false, size) .. pointer
 end
 
 export function clear(target: native.Target, slot: integer, borrowed: boolean): string
@@ -128,7 +149,7 @@ export function cell(
     local base: integer = arm and 31 or 4
     if borrowed then
         code = descriptor(arm, slot, true, temp)
-        code ..= arm and word(0xf9400929) or byte(0x48, 0x8b, 0x49, arrayabi.DATA * 8)
+        code ..= descriptorData(arm, temp)
         base, offset = temp, 0
     elseif growing then
         code = stack(arm, slot + arrayabi.DATA, temp, true)

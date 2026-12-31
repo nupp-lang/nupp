@@ -305,6 +305,7 @@ export function minimum(f: machine.Function, p: allocation.Plan): integer
             elseif ins.kind == flow.BORROW
                 or ins.kind == flow.BYTE_CALL
                 or ins.kind == flow.SCAN
+                or ins.kind == flow.VIEW
                 or ins.kind == flow.PAIR_CALL
             then
                 -- Argument setup, call, frame reload, status test and branch.
@@ -407,6 +408,13 @@ export function encode(f: machine.Function, p: allocation.Plan, base: integer, s
     end
 
     local function arrayArguments(ins: machine.Instruction, step: allocation.Step): nil
+        local slot = p.arrays[ins.owner]
+        local fromArgument = borrowed(f, ins.owner)
+        if ins.kind == flow.VIEW then
+            local growing = f.graph.growing
+            put(arraycode.view(arm, slot, fromArgument, growing ~= nil and growing[ins.owner] == true))
+            return
+        end
         -- Move the offset before the length can overwrite it. The third
         -- argument register x3/rcx is outside the allocator's register set.
         -- Reload the saved pointer last because x0 may hold either operand.
@@ -416,7 +424,7 @@ export function encode(f: machine.Function, p: allocation.Plan, base: integer, s
         elseif ins.x >= 0 then
             put(moveRegister(arm, register(arm, step.left), arm and 1 or 6))
         end
-        put(arraycode.descriptor(arm, p.arrays[ins.owner], borrowed(f, ins.owner), arm and 0 or 7))
+        put(arraycode.descriptor(arm, slot, fromArgument, arm and 0 or 7))
     end
 
     local function patch(to: integer, order: string, invert: boolean, callee: string): nil
