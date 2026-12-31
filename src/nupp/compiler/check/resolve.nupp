@@ -257,7 +257,7 @@ export function install(c: state.Checker): nil
                         fixes[
                             #fixes + 1
                         ] = fix(
-                            ("require(%q) and use %s.%s"):format(moduleName, short, name),
+                            ("import %s and use %s.%s"):format(moduleName, short, name),
                             edit,
                             insertBefore(base, short .. ".")
                         )

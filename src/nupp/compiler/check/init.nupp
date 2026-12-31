@@ -3334,11 +3334,26 @@ export function check(
             name: string
         }} = {}
 
-        local function selectedField(field: string): any
+        -- The scope these statements bind their names in. A scope opened inside it,
+        -- such as the one holding a type's own parameters, declares nearer names than
+        -- they do.
+        local blockScope = c.scope
+
+        local function selectedField(field: string, outer: any): any
             return function(_: any, name: any): any
                 local selection = selected[name]
                 if not selection or not c.env or not c.env.resolveModuleExports then
                     return nil
+                end
+                -- `record R<const Layout: string>` beside `const {type Layout} =
+                -- require("m")`: inside R, `Layout` is R's parameter, so the lookup
+                -- goes on outward to it.
+                local scope: any = outer
+                while scope ~= nil and scope ~= blockScope do
+                    if rawget(scope[field], name) ~= nil then
+                        return nil
+                    end
+                    scope = scope.parent
                 end
                 local exports: any = c.env.resolveModuleExports(c.env, selection.module)
                 local found = exports and exports[field]
@@ -3358,8 +3373,8 @@ export function check(
             for name, module in pairs(modules) do
                 vars[name] = state.Binding(t = T.any, requiredModule = module or nil)
             end
-            local types: {[string]: Type} = metatables.set({}, {__index = selectedField("types")})
-            local typeDefs: {[string]: any} = metatables.set({}, {__index = selectedField("typeDefs")})
+            local types: {[string]: Type} = metatables.set({}, {__index = selectedField("types", outer)})
+            local typeDefs: {[string]: any} = metatables.set({}, {__index = selectedField("typeDefs", outer)})
             c.scope = state.Scope(
                 vars = vars,
                 types = types,

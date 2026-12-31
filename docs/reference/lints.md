@@ -77,7 +77,7 @@ The captures below are `nupp check --no-color` output.
 
 ### `missing-require`
 
-A project module must be required before its name is in scope. This project
+A project module must be imported before its name is in scope. This project
 also contains the module `lib.mathutil`.
 
 ::: code-group
@@ -86,7 +86,7 @@ local doubled: number = mathutil.double(21)
 ```
 
 ```text [nupp check output]
-src/missing-require.nupp:1:25: error: NUPP2120 missing-require: "mathutil" names a project module; require("lib.mathutil") to use it
+src/missing-require.nupp:1:25: error: NUPP2120 missing-require: "mathutil" names a project module; import lib.mathutil to use it
  1 | local doubled: number = mathutil.double(21)
    |                         ^~~~~~~~
 ```

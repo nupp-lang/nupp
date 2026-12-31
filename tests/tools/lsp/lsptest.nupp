@@ -4677,7 +4677,7 @@ function M.codeActionRequiresAndQualifiesTogether(): nil
         "use.nupp",
         source,
         {line = 0, character = 10},
-        "require(\"shapes\") and use shapes.Point"
+        "import shapes and use shapes.Point"
     )
     loader("tests.helpers.scratchdir").remove(projectDir)
 
