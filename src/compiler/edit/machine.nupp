@@ -35,8 +35,12 @@ export function scalarCall(kind: integer): boolean
     return kind == ir.CALL or kind == flow.PAIR_CALL
 end
 
+export function arrayCall(kind: integer): boolean
+    return kind == flow.BORROW or kind == flow.BYTE_CALL
+end
+
 export function clobbers(kind: integer): boolean
-    return scalarCall(kind) or kind == flow.BORROW or kind == flow.PUSH
+    return scalarCall(kind) or arrayCall(kind) or kind == flow.PUSH
 end
 
 -- Tie the x64 result to the left operand for both forms of IMUL.
@@ -111,8 +115,8 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     if k ~= flow.LOAD then
                         ins.y = op.y
                     end
-                elseif k == flow.BORROW then
-                    ins.name, ins.owner, ins.result = b.names[i], b.numbers[i], op.result
+                elseif arrayCall(k) then
+                    ins.name, ins.owner, ins.x, ins.result = b.names[i], b.numbers[i], op.x, op.result
                 elseif scalarCall(k) then
                     ins.name, ins.x, ins.result = b.names[i], op.x, op.result
                 elseif k == flow.UNPACK then
@@ -198,8 +202,10 @@ export function listing(f: Function): string
                 s ..= "getfield " .. x .. ", #" .. tostring(ins.field)
             elseif ins.kind == flow.SETFIELD then
                 s = "setfield " .. x .. ", #" .. tostring(ins.field) .. ", " .. y
-            elseif ins.kind == flow.BORROW then
-                s ..= "borrow " .. ins.name .. "(array" .. tostring(ins.owner) .. ")"
+            elseif arrayCall(ins.kind) then
+                local action = ins.kind == flow.BORROW and "borrow " or "call.bytes "
+                local extra = ins.x >= 0 and ", " .. x or ""
+                s ..= action .. ins.name .. "(array" .. tostring(ins.owner) .. extra .. ")"
             elseif ins.owner > 0 then
                 local name = ins.kind == flow.LIST and "list"
                     or ins.kind == flow.CLEAR and "clear"

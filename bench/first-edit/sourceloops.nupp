@@ -657,11 +657,94 @@ local function nativeByteArrays(target: native.Target): nil
     workspace.close(work)
 end
 
+local function nativeByteParameters(target: native.Target): nil
+    local packRoot = "compiler.edit.utf8encode"
+    local root = "byteparameters"
+    local sources = realmodules.capture(packRoot)
+    local program = link.read("bench/first-edit/edition/byteparameters.nupp")
+    sources[root] = program
+    local work = workspace.open(root, target, 1)
+    local revision = assert(workspace.refresh(work, sources))
+    local path = ".nupp/source_" .. target .. "_byteparameters"
+    local probes: {macho.Probe} = {}
+    local reference = ""
+
+    local function check(probe: macho.Probe, result: integer, status: integer, site: integer, frees: integer): nil
+        probe.name = root .. "." .. probe.name
+        probe.mode, probe.report, probe.countFrees = "finish", true, true
+        probes[#probes + 1] = probe
+        reference ..= binary.wide(
+            result
+        ) .. binary.wide(status) .. binary.wide(frees) .. binary.wide(0) .. binary.wide(site)
+    end
+
+    local function run(group: string): nil
+        local exe = link.update(path .. group, revision, probes, nil)
+        link.verify(exe)
+        launch(exe.path, reference)
+        probes, reference = {}, ""
+    end
+
+    local pack = assert(sources[packRoot])
+    local packStart = assert(pack:find("export function pack", 1, true))
+    local badCode = assert(pack:find("assert(code >= 0)", packStart, true)) - packStart + 1
+    local nested = 2 * control.BORROW_SITE + badCode
+    assert(
+        session.failure(revision, root .. ".tail", nested) == session.failure(revision, packRoot .. ".pack", badCode)
+    )
+    check({name = "append", x = 0, y = 0, xs = {}, byteMask = 1}, 1, task.DONE, 0, 1)
+    check({name = "tail", x = 0, y = 0x1f30d, xs = {0, 255}, byteMask = 1}, 0x8d, task.DONE, 0, 1)
+    check({name = "tail", x = 0, y = -1, xs = {255}, byteMask = 1}, 0, task.ASSERTION, nested, 0)
+    check({name = "cleared", x = 0, y = 65, xs = {255}, byteMask = 1}, 0, task.DONE, 0, 1)
+    run("_calls")
+
+    local through = assert(program:find("export function through", 1, true))
+    local bracket = assert(program:find("[size - 1]", through, true)) - through + 1
+    check({name = "through", x = 0, y = 0, xs = {0, 255}, alias = true, byteMask = 3}, 0x8d, task.DONE, 0, 1)
+    check(
+        {
+            name = "through",
+            x = 0,
+            y = 0,
+            xs = {0, 255, 1, 2, 3, 4},
+            ys = {0, 1, 2, 3, 4, 5, 6, 7, 8, 255},
+            byteMask = 3
+        },
+        255,
+        task.DONE,
+        0,
+        1
+    )
+    check({name = "through", x = 0, y = 0, xs = {0, 255}, ys = {9}, byteMask = 3}, 0, task.BOUNDS, bracket, 1)
+    check({name = "mixed", x = 0, y = 0, xs = {0, 255}, ys = {65537}, byteMask = 1}, 65602, task.DONE, 0, 1)
+    run("_aliases")
+
+    check({name = "localBuffer", x = 0x1f30d, y = 0}, 0x8d, task.DONE, 0, 1)
+    check({name = "localBuffer", x = -1, y = 0}, 0, task.ASSERTION, nested, 0)
+    check({name = "second", x = 255, y = 0, ys = {0}, byteMask = 2}, 255, task.DONE, 0, 0)
+    run("_storage")
+
+    local invalid: {
+        macho.Probe
+    } = {
+        {name = root .. ".tail", x = 0, y = 0, xs = {0}, mode = "finish"},
+        {name = root .. ".tail", x = 0, y = 0, xs = {256}, byteMask = 1, mode = "finish"},
+        {name = root .. ".tail", x = 0, y = 0, xs = {-1}, byteMask = 1, mode = "finish"},
+        {name = root .. ".mixed", x = 0, y = 0, xs = {0}, alias = true, byteMask = 1, mode = "finish"}
+    }
+    for _, probe in ipairs(invalid) do
+        assert(not pcall(link.update, path .. "_invalid", revision, {probe}, nil))
+    end
+    workspace.close(work)
+end
+
 if os.getenv("SCALAR_UTF8") == "1" then
     scalarUtf8("arm64")
     scalarUtf8("x86_64")
     nativeByteArrays("arm64")
     nativeByteArrays("x86_64")
+    nativeByteParameters("arm64")
+    nativeByteParameters("x86_64")
 elseif os.getenv("BYTE_OFFSETS") == "1" then
     local function verifyOffsets(target: native.Target): nil
         local revision = compileBytes("compiler.edit.literals", target, nil)

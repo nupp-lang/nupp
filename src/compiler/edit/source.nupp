@@ -31,6 +31,7 @@ export type Region = {
     finish: integer
 }
 export type Action = {
+    byteCall: boolean?,
     byteArray: boolean?,
     unpack: tokens.Token?,
     second: tokens.Token?,
@@ -73,6 +74,7 @@ export type Declaration = {
     public: boolean,
     parameters: {string},
     arrayMask: integer?,
+    byteMask: integer?,
     body: {tokens.Statement},
     text: string,
     first: integer,
@@ -278,18 +280,6 @@ local function statement(
     return id
 end
 
-local function arrayType(c: Cursor, allowBytes: boolean?): boolean
-    expect(c, "Array")
-    expect(c, "<")
-    local bytes = allowBytes == true and take(c, "u8")
-    if not bytes then
-        expect(c, "i64")
-    end
-    expect(c, ">")
-
-    return bytes
-end
-
 local function element(c: Cursor): Expression
     local conversion = tokens.takeNarrowing(c)
     local result = expression(c)
@@ -394,7 +384,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
         local annotated = take(c, ":")
         scalar = annotated and take(c, "i64")
         if annotated and not scalar then
-            byteArray = arrayType(c, true)
+            byteArray = tokens.arrayType(c)
             expect(c, "=")
             if take(c, "{") then
                 if not take(c, "}") then
@@ -493,27 +483,17 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
         result.callee = args[1].left
         local argument = operand(c)
         args[1] = {left = argument, right = argument, op = ""}
+        if take(c, ",") then
+            if kind ~= "bind" or not argument.text:match("^[%a_][%w_]*$") then
+                reject(c.source, argument.at, "expected a byte array name as the first argument")
+            end
+            result.byteCall = true
+            args[2] = expression(c)
+        end
         expect(c, ")")
     end
 
     return result
-end
-
--- A leading tree of returns still takes the decision path. An assignment
--- or loop in the first arm requires a join and the structured path.
-local function returns(c: Cursor): boolean
-    local peek: Cursor = {source = c.source, next = c.next, token = c.token, byteSpan = c.byteSpan}
-    while take(peek, "if") do
-        operand(peek)
-        if not ORDERS[peek.token.text] then
-            return false
-        end
-        advance(peek)
-        operand(peek)
-        expect(peek, "then")
-    end
-
-    return peek.token.text == "return"
 end
 
 local function sequence(c: Cursor, layouts: Layouts, inputs: {string}, actions: {Action}, depth: integer): boolean
@@ -522,7 +502,7 @@ local function sequence(c: Cursor, layouts: Layouts, inputs: {string}, actions: 
         local token = c.token
         local kind = token.text
         local decision = kind == "if" and not c.byteSpan and not c.pairResult and #actions == 0
-        if depth == 0 and (kind == "return" or decision and returns(c)) then
+        if depth == 0 and (kind == "return" or decision and tokens.startsDecision(c, ORDERS)) then
             break
         end
         if depth > 0 and (kind == "else" or kind == "elseif" or kind == "end") then
@@ -776,7 +756,7 @@ export function parseModule(text: string): Module
         expect(c, "(")
         local params: {string} = {}
         local parameterTypes: {[integer]: tokens.Token}? = nil
-        local arrayMask: integer, boolMask: integer = 0, 0
+        local arrayMask: integer, byteMask: integer, boolMask: integer = 0, 0, 0
         local textInput: string? = nil
         local byteSpan: string? = nil
         local seen: {[string]: boolean} = {}
@@ -807,8 +787,11 @@ export function parseModule(text: string): Module
             elseif take(c, "boolean") then
                 boolMask = boolMask | (1 << (#params - 1))
             elseif c.token.text == "Array" then
-                arrayType(c)
-                arrayMask = arrayMask | (1 << (#params - 1))
+                local bit = 1 << (#params - 1)
+                if tokens.arrayType(c) then
+                    byteMask = byteMask | bit
+                end
+                arrayMask = arrayMask | bit
             elseif not take(c, "i64") then
                 parameterTypes = parameterTypes or {}
                 parameterTypes[#params] = typesyntax.namedType(c)
@@ -817,6 +800,9 @@ export function parseModule(text: string): Module
         expect(c, ")")
         local suspended = not generic and take(c, "yields")
         if suspended then
+            if byteMask ~= 0 then
+                reject(text, fn.at, "Array<u8> parameters require a synchronous function")
+            end
             expect(c, "(")
             expect(c, ")")
             expect(c, "resumes")
@@ -872,6 +858,13 @@ export function parseModule(text: string): Module
             statement(c, body, 1, textInput, textResult)
         end
         c.byteSpan, c.pairResult = nil, nil
+        if byteMask ~= 0 then
+            for _, a in ipairs(actions) do
+                if a.kind == "yield" then
+                    reject(text, a.key.at, "Array<u8> parameters require a synchronous function")
+                end
+            end
+        end
         for _, s in ipairs(body) do
             if s.op == "return" and s.left.text == "nil" and not optionalResult and not resultType then
                 reject(text, s.left.at, "nil requires an optional result")
@@ -889,6 +882,7 @@ export function parseModule(text: string): Module
         local forwarding = #actions == 0 and #body == 1 and body[1].op == "call" and not noraise
         structured = structured
             or byteSpan ~= nil
+            or byteMask ~= 0
             or pairResult
             or arrayMask ~= 0 and not forwarding
             or wide and (#actions > 0 or suspended)
@@ -915,6 +909,7 @@ export function parseModule(text: string): Module
             boolMask = boolMask ~= 0 and boolMask or nil,
             boolResult = booleanResult or nil,
             arrayMask = arrayMask ~= 0 and arrayMask or nil,
+            byteMask = byteMask ~= 0 and byteMask or nil,
             body = body,
             text = text:sub(first, last),
             source = text,

@@ -177,9 +177,16 @@ export function check(f: machine.Function, p: allocation.Plan): nil
             if machine.scalarCall(ins.kind) or ins.kind == ir.RETURN then
                 assert(s.left == A)
             end
-            if ins.kind == flow.BORROW then
+            if machine.arrayCall(ins.kind) then
                 assert(p.arrays[ins.owner] ~= nil, "borrow requires array storage")
-                assert(s.left == 0 and s.right == 0)
+                assert(ins.y == -1 and s.right == 0)
+                if ins.kind == flow.BYTE_CALL then
+                    assert(assert(g.byteArrays)[ins.owner] and (params[ins.owner] or growing[ins.owner]))
+                    assert(ins.x >= 0 and g.body.types[ins.x + 1] == ir.I64)
+                    assert(ins.result >= 0 and g.body.types[ins.result + 1] == ir.I64)
+                else
+                    assert(ins.x == -1 and s.left == 0)
+                end
             end
             if machine.clobbers(ins.kind) then
                 assert(f.facts.calls and (ins.result < 0 or s.dst == A))

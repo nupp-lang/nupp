@@ -134,17 +134,13 @@ export function cell(
         code = stack(arm, slot + arrayabi.DATA, temp, true)
         base, offset = temp, 0
     end
+    if (packed or arm) and base ~= temp then
+        code = address(arm, slot + 1, temp)
+    end
     if packed then
-        assert(not borrowed)
-        if not growing then
-            code = address(arm, slot + 1, temp)
-        end
         return code .. byteCell(arm, index, value, load)
     end
     if arm then
-        if base ~= temp then
-            code ..= address(true, slot + 1, temp)
-        end
         return code .. word((load and 0xf8607800 or 0xf8207800) | (temp << 5) | armfields.indexed(index, value))
     end
     local prefix = x64fields.indexedRex(value, index)

@@ -55,6 +55,7 @@ export function lower(d: source.Declaration): control.Graph
     local g: control.Graph = {
         recordWidths = recordWidths,
         byteSpan = d.byteSpan,
+        byteMask = d.byteMask,
         optionalResult = d.optionalResult,
         pairResult = d.pairResult,
         span = d.span,
@@ -295,7 +296,7 @@ export function lower(d: source.Declaration): control.Graph
             tokens.reject(d.source, callee.at, "cannot call a local value")
         end
 
-        return emit(kind or ir.CALL, argument, 1, callee.text, callee.at)
+        return emit(kind or ir.CALL, argument, kind == flow.BYTE_CALL and -1 or 1, callee.text, callee.at)
     end
 
     local function statement(s: Scope, a: source.Action, top: boolean): nil
@@ -360,6 +361,19 @@ export function lower(d: source.Declaration): control.Graph
                 local second = emit(flow.UNPACK, -1, -1, "", extra.at, ir.I64)
                 s.order[#s.order + 1], s.values[key] = key, first
                 s.order[#s.order + 1], s.values[extra.text] = extra.text, second
+            elseif a.byteCall then
+                local target = assert(callee)
+                local owner = array(s, e.left.text, e.left.at)
+                if not byteArrays[owner] then
+                    tokens.reject(d.source, e.left.at, "expected an Array<u8> argument")
+                end
+                local argument = evaluate(s, a.args[2])
+                local result = call(s, target, argument, flow.BYTE_CALL)
+                b.numbers[#b.operations] = owner
+                if borrowed[owner] == nil then
+                    growing[owner] = true
+                end
+                s.order[#s.order + 1], s.values[key] = key, result
             elseif a.span then
                 local target = assert(callee)
                 if e.op ~= "" or e.left.bracket or s.values[target.text] or s.arrays[target.text] then
@@ -542,11 +556,15 @@ export function lower(d: source.Declaration): control.Graph
         args[i] = value(recordWidths and recordWidths[i] and ir.RECORD or ir.I64)
     end
     open(args)
-    local mask = d.arrayMask or 0
+    local mask, byteMask = d.arrayMask or 0, d.byteMask or 0
     for i, key in ipairs(d.parameters) do
-        if mask & (1 << (i - 1)) ~= 0 then
+        local bit = 1 << (i - 1)
+        if mask & bit ~= 0 then
             local owner = #arrays + 1
             arrays[owner], scope.arrays[key], borrowed[owner] = 0, owner, i
+            if byteMask & bit ~= 0 then
+                byteArrays[owner] = true
+            end
             arrayOp(flow.ARGARRAY, owner, args[i], -1, d.first)
         elseif not recordWidths or not recordWidths[i] then
             scope.order[#scope.order + 1], scope.values[key] = key, args[i + lengthWord]

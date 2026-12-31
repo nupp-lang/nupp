@@ -139,6 +139,18 @@ export function name(c: Cursor): Token
     return advance(c)
 end
 
+export function arrayType(c: Cursor): boolean
+    expect(c, "Array")
+    expect(c, "<")
+    local bytes = take(c, "u8")
+    if not bytes then
+        expect(c, "i64")
+    end
+    expect(c, ">")
+
+    return bytes
+end
+
 export function readImports(c: Cursor, known: {[string]: boolean}): {Import}
     local imports: {Import} = {}
     advance(c)
@@ -258,4 +270,21 @@ export function operand(c: Cursor): Token
     item.widenByte = true
 
     return item
+end
+
+-- A leading tree of returns still takes the decision path. An assignment
+-- or loop in the first arm requires a join and the structured path.
+export function startsDecision(c: Cursor, orders: {[string]: boolean}): boolean
+    local peek: Cursor = {source = c.source, next = c.next, token = c.token, byteSpan = c.byteSpan}
+    while take(peek, "if") do
+        operand(peek)
+        if not orders[peek.token.text] then
+            return false
+        end
+        advance(peek)
+        operand(peek)
+        expect(peek, "then")
+    end
+
+    return peek.token.text == "return"
 end

@@ -17,6 +17,7 @@ export const JUMP: integer = 126
 export const SPAN: integer = -1
 -- A unary scalar call that writes a second i64 into the frame.
 export const PAIR: integer = -2
+export const BYTE_CALL: integer = -3
 export const BORROW_SITE: integer = 0x100000000
 export type Wait = {
     point: integer,
@@ -26,6 +27,7 @@ export type Wait = {
     field: integer
 }
 export type Graph = {
+    byteMask: integer?,
     byteArrays: {[integer]: boolean}?,
     byteSpan: boolean?,
     recordWidths: {[integer]: integer}?,
@@ -128,9 +130,16 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
         borrowed[arg - 1] = true
     end
     local byteArrays = g.byteArrays or {}
+    local byteMask: integer = 0
     for owner, packed in pairs(byteArrays) do
-        assert(packed and arrays[owner] ~= nil and not paramsByOwner[owner], "byte array must have local storage")
+        assert(packed and arrays[owner] ~= nil)
+        local arg = paramsByOwner[owner]
+        if arg then
+            assert(not g.span and not g.byteSpan and arg <= 2)
+            byteMask = byteMask | (1 << (arg - 1))
+        end
     end
+    assert(byteMask == (g.byteMask or 0), "byte array parameter mismatch")
     local widths = g.recordWidths or {}
     for arg, width in pairs(widths) do
         assert(arg >= 1 and arg <= b.arity and width > 0 and width <= flow.MAX_FIELDS)
@@ -197,6 +206,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             end
             if k == flow.LIST
                 or k == flow.BORROW
+                or k == flow.BYTE_CALL
                 or k == flow.ARGARRAY
                 or k == flow.PUSH
                 or k == flow.INIT
@@ -226,7 +236,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 elseif k == flow.LENGTH then
                     assert(op.x == -1 and op.y == -1)
                 end
-                produces = k == flow.LOAD or k == flow.LENGTH or k == flow.BORROW
+                produces = k == flow.LOAD or k == flow.LENGTH or k == flow.BORROW or k == flow.BYTE_CALL
                 if k == flow.LIST or k == flow.ARGARRAY then
                     if k == flow.ARGARRAY then
                         assert(paramsByOwner[owner] == op.x + 1 and op.y == -1)
@@ -246,8 +256,13 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     filled[owner] += 1
                 else
                     assert(filled[owner] == width, "array not initialized")
-                    if k == flow.BORROW then
-                        assert(op.x == -1 and op.y == -1 and leaves[b.names[cursor]] == SPAN)
+                    if k == flow.BYTE_CALL then
+                        assert(byteArrays[owner] and not g.waits and leaves[b.names[cursor]] == BYTE_CALL)
+                        assert(op.y == -1 and (paramsByOwner[owner] or growing[owner]))
+                        use(op.x)
+                        pushed[owner], calls = true, true
+                    elseif k == flow.BORROW then
+                        assert(not byteArrays[owner] and op.x == -1 and op.y == -1 and leaves[b.names[cursor]] == SPAN)
                         calls = true
                     elseif k == flow.PUSH then
                         assert(op.y == -1 and flow.site(b, cursor) > 0)
@@ -468,6 +483,19 @@ local function interpret(
     for arg, width in pairs(g.recordWidths or {}) do
         assert(#assert(arguments)[arg] == width, "record argument has the wrong width")
     end
+    if g.byteMask then
+        local data = assert(arguments)
+        for _, arg in pairs(g.arrayParams or {}) do
+            if g.byteMask & (1 << (arg - 1)) ~= 0 then
+                for _, item in ipairs(data[arg]) do
+                    assert(math.type(item) == "integer" and item >= 0 and item < 256, "invalid u8 argument")
+                end
+            end
+        end
+        if #data == 2 and data[1] == data[2] then
+            assert(g.byteMask == 3, "incompatible array aliases")
+        end
+    end
     local arrays: {{integer}} = {}
     local second: integer, pending: integer = 0, 0
     local id: integer = 1
@@ -537,13 +565,20 @@ local function interpret(
                     return 0, flow.site(b, i), false, 0
                 end
                 values[v] = result
-            elseif k == flow.BORROW or k == flow.PAIR_CALL then
+            elseif k == flow.BORROW or k == flow.PAIR_CALL or k == flow.BYTE_CALL then
                 local child = assert(assert(helpers)[b.names[i]])
                 local pair = k == flow.PAIR_CALL
-                assert(pair and scalarPair(child) and child.body.arity == 1 or not pair and child.span)
-                local argument = pair and values[op.x + 1] or 0
+                if pair then
+                    assert(scalarPair(child) and child.body.arity == 1)
+                elseif k == flow.BYTE_CALL then
+                    assert(child.byteMask == 1 and child.body.arity == 2 and not assert(child.arrayParams)[2])
+                else
+                    assert(child.span)
+                end
+                local a = pair and values[op.x + 1] or 0
+                local c = k == flow.BYTE_CALL and values[op.x + 1] or 0
                 local data = not pair and {arrays[owner]} or nil
-                local result, site, _, extra = interpret(child, argument, 0, leaf, data, helpers)
+                local result, site, _, extra = interpret(child, a, c, leaf, data, helpers)
                 if site ~= 0 then
                     return 0, BORROW_SITE + site, false, 0
                 end

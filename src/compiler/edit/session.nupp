@@ -25,6 +25,7 @@ export type Entry = {
     recordKeys: {[integer]: string}?,
     optionalResult: boolean?,
     arrayMask: integer?,
+    byteMask: integer?,
     growth: boolean?,
     key: string,
     name: string,
@@ -102,6 +103,14 @@ export function failure(r: Revision, entry: string, site: integer): string
     return tokens.diagnostic(d.source, at, "integer overflow in " .. d.name .. " at '" .. op .. "'")
 end
 
+-- Keep the descriptor positions in the low four bits, and the
+-- positions with one-byte elements in the next four.
+const FIRST_BYTE_ARRAY = 1 | (1 << 4)
+
+local function arraySignature(d: source.Declaration): integer
+    return (d.arrayMask or 0) | ((d.byteMask or 0) << 4)
+end
+
 local function summary(
     d: source.Declaration,
     effects: {[string]: integer},
@@ -117,14 +126,19 @@ local function summary(
     local wide = #d.parameters + (d.byteSpan and 1 or 0) > 2
     for _, a in ipairs(d.actions) do
         local callee = a.callee
-        if callee and (a.span or a.unpack) then
+        if callee and (a.span or a.unpack or a.byteCall) then
             if wide and a.span then
                 tokens.reject(d.source, callee.at, "cannot forward a wide frame to a span helper")
             end
             local name = callee.text
             local called = effects[name] or 0
             local synchronous = called & (FRAMED | SUSPENDS) == FRAMED
-            if a.unpack then
+            if a.byteCall then
+                if d.suspended or not synchronous or known[name] ~= 2 or masks[name] ~= FIRST_BYTE_ARRAY then
+                    tokens.reject(d.source, callee.at, "expected a synchronous (Array<u8>, i64) helper " .. name)
+                end
+                growth = true
+            elseif a.unpack then
                 if d.suspended or not synchronous or known[name] ~= control.PAIR or masks[name] ~= 0 then
                     tokens.reject(d.source, callee.at, "expected a synchronous unary i64 pair helper " .. name)
                 end
@@ -171,7 +185,7 @@ local function summary(
         if s.op == "call" then
             -- Tail transfers forward the leading ABI arguments unchanged.
             local prefix = (1 << #s.arguments) - 1
-            if (d.arrayMask or 0) & prefix ~= (masks[s.left.text] or 0) then
+            if arraySignature(d) & (prefix | (prefix << 4)) ~= (masks[s.left.text] or 0) then
                 tokens.reject(d.source, s.left.at, "array parameter mismatch in call to " .. s.left.text)
             end
             local called = effects[s.left.text] or 0
@@ -219,6 +233,9 @@ local function identity(
     end
     if d.recordWidths then
         parts[#parts + 1] = "borrowed-record-v1"
+    end
+    if d.byteMask then
+        parts[#parts + 1] = "byte-array-v1:" .. tostring(d.byteMask)
     end
     if d.byteSpan then
         parts[#parts + 1] = "borrowed-u8-v1"
@@ -359,12 +376,24 @@ local function needsProofs(d: source.Declaration): boolean
         return true
     end
     for _, a in ipairs(d.actions) do
-        if a.kind == "list" or a.kind == "assert" or a.unpack then
+        if a.kind == "list" or a.kind == "assert" or a.unpack or a.byteCall then
             return true
         end
     end
 
     return false
+end
+
+local function callees(d: source.Declaration, known: ir.Signatures): ir.Signatures
+    local leaves: ir.Signatures = {}
+    for _, action in ipairs(d.actions) do
+        local callee = action.callee
+        if callee then
+            leaves[callee.text] = action.byteCall and control.BYTE_CALL or assert(known[callee.text])
+        end
+    end
+
+    return leaves
 end
 
 -- Facts are keyed by the declaration text, referenced constants, callee
@@ -384,7 +413,7 @@ local function prepare(
         return nil, saved
     end
     local g = sourcegraph.lower(d)
-    control.verify(g, known)
+    control.verify(g, callees(d, known))
     local facts = bounds.analyze(g, capacity.WORK)
     local failedAt = bounds.failure(g, facts, safeCalls)
     if failedAt and d.noraise then
@@ -412,13 +441,9 @@ local function selectionJob(
     local job: selection.Job
     if d.structured then
         local graph = prepared or sourcegraph.lower(d)
-        local leaves: ir.Signatures = {}
-        for _, action in ipairs(d.actions) do
-            local callee = action.callee
-            if callee then
-                calls[callee.text] = assert(slots[callee.text])
-                leaves[callee.text] = assert(known[callee.text])
-            end
+        local leaves = callees(d, known)
+        for name in pairs(leaves) do
+            calls[name] = assert(slots[name])
         end
         job = {graph = graph, leaves = leaves, target = target, base = base, slots = calls, share = share}
     else
@@ -513,7 +538,7 @@ local function compileBodies(
         local i = position
         if reuse then
             local slot = index.byName[d.name]
-            if not slot or known[d.name] ~= signature or masks[d.name] ~= (d.arrayMask or 0) then
+            if not slot or known[d.name] ~= signature or masks[d.name] ~= arraySignature(d) then
                 return nil
             end
             i = slot
@@ -546,7 +571,7 @@ local function compileBodies(
         end
         local flags, growth, borrowed = summary(d, effects, known, masks)
         if not reuse then
-            masks[d.name] = d.arrayMask or 0
+            masks[d.name] = arraySignature(d)
             if d.structInputs or d.textInput or d.byteSpan or d.recordWidths then
                 index.aggregates[d.name] = true
             end
@@ -577,7 +602,7 @@ local function compileBodies(
             end
         else
             effects[d.name] = flags
-            if d.span or unaryPair then
+            if d.span or unaryPair or d.byteMask then
                 index.safeCalls[d.name] = flags & FAILS == 0
             end
             if growth then
@@ -624,6 +649,7 @@ local function compileBodies(
             key = key,
             code = code or "",
             arrayMask = d.arrayMask,
+            byteMask = d.byteMask,
             growth = growth,
             arity = #d.parameters,
             textInput = d.textInput,
