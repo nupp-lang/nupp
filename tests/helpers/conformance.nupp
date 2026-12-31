@@ -19,6 +19,7 @@ least one case and every case to a heading that exists.
 Programs are compiled and run by the compiler the running core carries,
 reached by name so that checking a suite does not check the compiler.
 ]]
+import assert
 
 --- What a case may say beside its body.
 export type Options = {
@@ -90,7 +91,7 @@ export function case(anchor: string, title: string, body: function(): nil, optio
             if passed then
                 error(("%s passes now; remove its pending mark (%s)"):format(anchor, pending), 0)
             end
-            require("assert").suite.skip(("pending %s: %s"):format(pending, firstLine(failure)))
+            assert.suite.skip(("pending %s: %s"):format(pending, firstLine(failure)))
         elseif not passed then
             error(failure, 0)
         end
@@ -713,9 +714,8 @@ end
 ---
 --- @raises string naming the opcode or the answer that differs
 export function lowersTo(op: string, source: string, expected: any): nil
-    local test = require("assert")
-    test((opcodes(source, true)[op] or 0) > 0, source .. " lowers to " .. op)
-    test.eq(run(source, true), expected)
+    assert((opcodes(source, true)[op] or 0) > 0, source .. " lowers to " .. op)
+    assert.eq(run(source, true), expected)
 end
 
 --- Raises unless the typed lowering of a program of modules `provider` and `consumer`
@@ -727,7 +727,6 @@ export function linksWith(op: string, provider: string, consumer: string): nil
     if recorded ~= nil then
         error("recorded without running", 0)
     end
-    local test = require("assert")
     local sources: {{
         name: string,
         text: string
@@ -755,7 +754,7 @@ export function linksWith(op: string, provider: string, consumer: string): nil
             end
         end
     end
-    test(false, consumer .. " lowers to " .. op)
+    assert(false, consumer .. " lowers to " .. op)
 end
 
 --- Raises unless the typed lowering of `source` holds opcode `op` and the
@@ -763,8 +762,7 @@ end
 ---
 --- @raises string naming the opcode or the trap that differs
 export function trapsIn(op: string, source: string, needle: string): nil
-    local test = require("assert")
-    test((opcodes(source, true)[op] or 0) > 0, source .. " lowers to " .. op)
+    assert((opcodes(source, true)[op] or 0) > 0, source .. " lowers to " .. op)
     traps(source, needle, true)
 end
 

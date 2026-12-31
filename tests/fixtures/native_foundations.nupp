@@ -1,5 +1,5 @@
-local span = require("bytes.span")
-local indexed = require("bytes.span")
+import bytes.span
+
 local system = {}
 local TENTH = math.f32.narrow(0.1)
 
@@ -26,7 +26,7 @@ function system.run(): (float32, uint32)
     const writable = span.writecarray(storage, 8)
     do
         const active = writable:slice(2, 7)
-        const rows = indexed.range(1, #active, active)
+        const rows = span.range(1, #active, active)
         for index = rows.first, rows.last do
             @noalloc do
                 @noraise do

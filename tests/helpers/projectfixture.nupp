@@ -1,5 +1,7 @@
+import assert
+
 local loader: any = require
-export const testAssert: any = require("assert")
+export const testAssert: any = assert
 export const project: any = loader("nupp.tools.build.project")
 export const deps: any = loader("nupp.tools.build.deps")
 export const hash: any = loader("nupp.compiler.hash")
