@@ -1,4 +1,5 @@
-local test = require("assert")
+import assert
+
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 local providerstate: any = loader("tests.helpers.providerstate")
@@ -33,13 +34,13 @@ function M.fileOperationsRemainUsableWithoutAClockProvider(): nil
         {os = host}
     )
     local surface = load("nupp.runtime.standardos")
-    test.eq(surface.value, host)
-    test.eq(host.remove("temporary"), true)
-    test.eq(host.rename("before", "after"), true)
-    test.eq(removed, "temporary")
-    test.deepeq(renamed, {"before", "after"})
-    test.raises(host.monotonic, "no clock provider is available")
-    test.raises(host.walltime, "no clock provider is available")
+    assert.eq(surface.value, host)
+    assert.eq(host.remove("temporary"), true)
+    assert.eq(host.rename("before", "after"), true)
+    assert.eq(removed, "temporary")
+    assert.deepeq(renamed, {"before", "after"})
+    assert.raises(host.monotonic, "no clock provider is available")
+    assert.raises(host.walltime, "no clock provider is available")
 end
 
 function M.preservesTheHostTableAndCachesImmutableSystemInfo(): nil
@@ -94,68 +95,68 @@ function M.preservesTheHostTableAndCachesImmutableSystemInfo(): nil
         {os = original}
     )
     local surface = load("nupp.runtime.standardos")
-    test.eq(surface.value, original)
-    test.eq(queries, 0)
+    assert.eq(surface.value, original)
+    assert.eq(queries, 0)
     local first = original.info()
-    test.eq(queries, 0, "constructing the report performs no query")
-    test.eq(first.platform, "fixture")
-    test.eq(first.arch, "fixture64")
-    test.eq(first.endianness, "little")
-    test.eq(first.pointerbits, 64)
-    test.eq(first.parallelism, 2)
+    assert.eq(queries, 0, "constructing the report performs no query")
+    assert.eq(first.platform, "fixture")
+    assert.eq(first.arch, "fixture64")
+    assert.eq(first.endianness, "little")
+    assert.eq(first.pointerbits, 64)
+    assert.eq(first.parallelism, 2)
     count = 7
-    test.eq(original.info(), first, "the immutable report is shared")
-    test.eq(original.info().parallelism, 2, "parallelism is cached after first access")
-    test.eq(queries, 1)
+    assert.eq(original.info(), first, "the immutable report is shared")
+    assert.eq(original.info().parallelism, 2, "parallelism is cached after first access")
+    assert.eq(queries, 1)
     for _, key in ipairs({"platform", "arch", "endianness", "pointerbits", "parallelism", "fs", "extra"}) do
-        test.raises(
+        assert.raises(
             function()
                 first[key] = false
             end,
             "immutable"
         )
     end
-    test.raises(
+    assert.raises(
         function()
             legacy.set(first, {})
         end,
         "protected metatable"
     )
-    test.eq(original.monotonic, monotonic)
-    test.eq(original.walltime, walltime)
-    test.eq(uuidLoads, 0, "system and clock queries do not select a UUID provider")
+    assert.eq(original.monotonic, monotonic)
+    assert.eq(original.walltime, walltime)
+    assert.eq(uuidLoads, 0, "system and clock queries do not select a UUID provider")
     local make = original.uuid
-    test.eq(make, surface.uuid, "the public table and exported function share one callable")
-    test.eq(original.uuid, make, "repeated public reads retain their callable identity")
-    test.eq(original.uuid4, nil)
-    test.eq(original.uuid7, nil)
+    assert.eq(make, surface.uuid, "the public table and exported function share one callable")
+    assert.eq(original.uuid, make, "repeated public reads retain their callable identity")
+    assert.eq(original.uuid4, nil)
+    assert.eq(original.uuid7, nil)
     for _, invalid in ipairs({0, 1, 5, 6, 8, 4.5, "4", true}) do
-        test.raises(
+        assert.raises(
             function()
                 make(invalid)
             end,
             "UUID version must be 4 or 7"
         )
     end
-    test.raises(
+    assert.raises(
         function()
             make()
         end,
         "UUID version must be 4 or 7"
     )
-    test.eq(uuidLoads, 0, "invalid versions do not select a UUID provider")
-    test.eq(make(4), valid4)
-    test.eq(original.uuid(4), valid4)
-    test.eq(make(7), valid7)
-    test.eq(surface.uuid(7), valid7)
-    test.eq(uuidLoads, 1, "both UUID versions retain the same selected provider")
-    test.eq(calls4, 2, "each public version 4 call invokes its provider exactly once")
-    test.eq(calls7, 2, "each public version 7 call invokes its provider exactly once")
-    test.eq(surface.randombytes, randombytes)
-    test.eq(original.randombytes, randombytes)
-    test.eq(original.randombytes(3), "rrr")
-    test.eq(loader("nupp.runtime.standardmath").value.randombytes, nil)
-    test.eq(original.clock(), 9)
+    assert.eq(uuidLoads, 0, "invalid versions do not select a UUID provider")
+    assert.eq(make(4), valid4)
+    assert.eq(original.uuid(4), valid4)
+    assert.eq(make(7), valid7)
+    assert.eq(surface.uuid(7), valid7)
+    assert.eq(uuidLoads, 1, "both UUID versions retain the same selected provider")
+    assert.eq(calls4, 2, "each public version 4 call invokes its provider exactly once")
+    assert.eq(calls7, 2, "each public version 7 call invokes its provider exactly once")
+    assert.eq(surface.randombytes, randombytes)
+    assert.eq(original.randombytes, randombytes)
+    assert.eq(original.randombytes(3), "rrr")
+    assert.eq(loader("nupp.runtime.standardmath").value.randombytes, nil)
+    assert.eq(original.clock(), 9)
 end
 
 function M.checkedInfoAndServicesUseThePrivateContract(): nil
@@ -174,9 +175,9 @@ local bytes: string = os.randombytes(7)
 return describe(facts), monotonic, wall, random, ordered, bytes
 ]]
     local parsed = parser.parse(source, "system-services.nupp")
-    test.eq(#parsed.errors, 0)
+    assert.eq(#parsed.errors, 0)
     local diagnostics = checker.check(parsed, "system-services.nupp", env)
-    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
+    assert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     assert(program.names(program.image(parsed, "systemservices"), "nupp.runtime.standardos"))
     assert(
         parsed.effects["runtime.system"]
@@ -187,14 +188,14 @@ return describe(facts), monotonic, wall, random, ordered, bytes
     local chunk, problem = program.load(parsed, "systemservices")
     assert(chunk, problem)
     local platform, monotonic, wall, random, ordered, bytes = chunk()
-    test.eq(platform, os.info().platform)
-    test.eq(type(monotonic), "number")
-    test.eq(type(wall), "number")
-    test.eq(#random, 36)
-    test.eq(#ordered, 36)
-    test.eq(#bytes, 7)
-    test.eq(os.randombytes, loader("nupp.runtime.entropy").randombytes)
-    test.eq(loader("os"), os)
+    assert.eq(platform, os.info().platform)
+    assert.eq(type(monotonic), "number")
+    assert.eq(type(wall), "number")
+    assert.eq(#random, 36)
+    assert.eq(#ordered, 36)
+    assert.eq(#bytes, 7)
+    assert.eq(os.randombytes, loader("nupp.runtime.entropy").randombytes)
+    assert.eq(loader("os"), os)
 end
 
 function M.onlyLazySystemFieldsCanSuspend(): nil
@@ -208,16 +209,16 @@ function M.onlyLazySystemFieldsCanSuspend(): nil
             .. field
             .. ") end\nend"
         local parsed = parser.parse(source, "system-field-effects.nupp")
-        test.eq(#parsed.errors, 0, field)
+        assert.eq(#parsed.errors, 0, field)
         local diagnostics = checker.check(parsed, "system-field-effects.nupp", env)
         local suspensions = 0
         for _, diagnostic in ipairs(diagnostics) do
             if diagnostic.severity == "error" then
-                test.eq(diagnostic.code, "NUPP2701", diagnostic.message)
+                assert.eq(diagnostic.code, "NUPP2701", diagnostic.message)
                 suspensions += 1
             end
         end
-        test.eq(suspensions, (field == "parallelism" or field == "fs") and 1 or 0, field)
+        assert.eq(suspensions, (field == "parallelism" or field == "fs") and 1 or 0, field)
     end
 end
 
@@ -251,30 +252,30 @@ function M.fileMutationsPreserveLuaReturnsAndAcceptPaths(): nil
     local surface = fileSurface(host, {
         remove = function(path: any, recursive: any)
             providerCalls += 1
-            test.eq(path, "tree")
-            test.eq(recursive, true)
+            assert.eq(path, "tree")
+            assert.eq(recursive, true)
             return false, "busy"
         end
     })
-    test.eq(surface.value, host)
+    assert.eq(surface.value, host)
     local path: any = {
         tostring = function()
             return "file"
         end
     }
     local ok, reason, code = host.remove(path)
-    test.eq(ok, nil)
-    test.eq(reason, "denied")
-    test.eq(code, 13)
-    test.eq(host.rename(path, "destination"), true)
-    test.deepeq(seen, {"file", "file", "destination"})
-    test.eq(providerCalls, 0, "ordinary native calls retain Lua's implementation")
+    assert.eq(ok, nil)
+    assert.eq(reason, "denied")
+    assert.eq(code, 13)
+    assert.eq(host.rename(path, "destination"), true)
+    assert.deepeq(seen, {"file", "file", "destination"})
+    assert.eq(providerCalls, 0, "ordinary native calls retain Lua's implementation")
     ok, reason, code = host.remove("tree", true)
-    test.eq(ok, nil)
-    test.eq(reason, "busy")
-    test.eq(code, nil)
-    test.eq(providerCalls, 1)
-    test.raises(
+    assert.eq(ok, nil)
+    assert.eq(reason, "busy")
+    assert.eq(code, nil)
+    assert.eq(providerCalls, 1)
+    assert.raises(
         function()
             host.remove("tree", "yes")
         end,
@@ -296,22 +297,22 @@ function M.browserFileMutationsKeepPathAuthorityAndNormalizeFailures(): nil
         host,
         {
             remove = function(received: any, recursive: any)
-                test.eq(received, path)
-                test.eq(recursive, true)
+                assert.eq(received, path)
+                assert.eq(recursive, true)
                 return true
             end,
             rename = function(from: any, to: any)
-                test.eq(from, path)
-                test.eq(to, destination)
+                assert.eq(from, path)
+                assert.eq(to, destination)
                 return false, "rename unsupported"
             end,
         },
         {}
     )
-    test.eq(host.remove(path, true), true)
+    assert.eq(host.remove(path, true), true)
     local ok, reason = host.rename(path, destination)
-    test.eq(ok, nil)
-    test.eq(reason, "rename unsupported")
+    assert.eq(ok, nil)
+    assert.eq(reason, "rename unsupported")
 end
 
 function M.fileMutationsAcceptPathTypesAndRetainTheirRuntimeFeatures(): nil
@@ -325,10 +326,10 @@ function M.fileMutationsAcceptPathTypesAndRetainTheirRuntimeFeatures(): nil
         } as any
     ) do
         local parsed = parser.parse(source, "file-mutations.nupp")
-        test.eq(#parsed.errors, 0)
+        assert.eq(#parsed.errors, 0)
         local env = environment()
         local diagnostics = checker.check(parsed, "file-mutations.nupp", env)
-        test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
+        assert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
         assert(parsed.effects["runtime.files"], "file mutations must package their provider path")
     end
 end
@@ -350,14 +351,14 @@ function M.temporaryNamesReportDeprecation(): nil
         local diagnostics = checker.check(parsed, "temporary-name.nupp", env)
         assert(#diagnostics > 0, "deprecation was lost: " .. source)
         for _, diagnostic in ipairs(diagnostics) do
-            test.eq(diagnostic.code, "NUPP2513", source)
+            assert.eq(diagnostic.code, "NUPP2513", source)
             assert(diagnostic.message:find("manual cleanup", 1, true))
         end
     end
     local source = "local os = {tmpname = function(): string return \"local\" end}\nreturn os.tmpname()"
     local parsed = parser.parse(source, "shadowed-temporary-name.nupp")
     env = environment()
-    test.eq(#checker.check(parsed, "shadowed-temporary-name.nupp", env), 0)
+    assert.eq(#checker.check(parsed, "shadowed-temporary-name.nupp", env), 0)
 end
 
 function M.filesystemFunctionsTypeAsTheirTuplesAndIterators(): nil
@@ -383,10 +384,10 @@ function M.filesystemFunctionsTypeAsTheirTuplesAndIterators(): nil
     }
     for _, source in ipairs(accepted) do
         local parsed = parser.parse(source, "filesystem-surface.nupp")
-        test.eq(#parsed.errors, 0, source)
+        assert.eq(#parsed.errors, 0, source)
         local env = environment()
         local diagnostics = checker.check(parsed, "filesystem-surface.nupp", env)
-        test.eq(#diagnostics, 0, (diagnostics[1] and diagnostics[1].message or "") .. "\n" .. source)
+        assert.eq(#diagnostics, 0, (diagnostics[1] and diagnostics[1].message or "") .. "\n" .. source)
     end
     for _, source in ipairs(
         {

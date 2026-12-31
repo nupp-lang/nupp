@@ -1,4 +1,5 @@
-local testAssert = require("assert")
+import assert
+
 local loader: any = require
 local parser: any = loader("nupp.compiler.syntax.parser")
 local program: any = loader("tests.program")
@@ -15,7 +16,7 @@ local function compile(source: any)
     local name = "soa-test-" .. nextFragment
     local path = name .. ".nupp"
     local parsed = parser.parse(source, path)
-    testAssert.eq(#parsed.errors, 0, "syntax errors")
+    assert.eq(#parsed.errors, 0, "syntax errors")
     local diagnostics = check.check(parsed, path, env, {moduleName = name})
     local errors: any = {}
     for _, diagnostic in ipairs(diagnostics or {}) do
@@ -29,7 +30,7 @@ end
 
 local function runs(source: any)
     local errors, parsed, name, path = compile(source)
-    testAssert.eq(#errors, 0, errors[1] and (errors[1].code .. ": " .. errors[1].message) or "check")
+    assert.eq(#errors, 0, errors[1] and (errors[1].code .. ": " .. errors[1].message) or "check")
 
     return program.run(parsed, name, path), parsed, name, path
 end
@@ -96,7 +97,7 @@ copied.x = 99
 return rows[1].x + rows[2].x + copied.x + rows.x[4]
 ]]
     )
-    testAssert.eq(value, 115, "direct, gathered and projected values")
+    assert.eq(value, 115, "direct, gathered and projected values")
     dispatch(parsed, name, path, "getField", "setField", "get", "set")
 end
 
@@ -119,7 +120,7 @@ end
 return particles:read()[1].x + particles:read()[1].y
 ]]
     )
-    testAssert.eq(value, 17, "count-bounded updates preserve both columns")
+    assert.eq(value, 17, "count-bounded updates preserve both columns")
     dispatch(parsed, name, path, "getField", "setField")
 end
 
@@ -144,7 +145,7 @@ end
 return particles:read()[1].x + particles:read()[1].y
 ]]
     )
-    testAssert.eq(value, 45, "nested loops update the same column storage")
+    assert.eq(value, 45, "nested loops update the same column storage")
     dispatch(parsed, name, path, "getField", "setField")
 end
 
@@ -171,7 +172,7 @@ end
 return particles:read()[3].x
 ]]
     )
-    testAssert.eq(value, 12, "mixed indexed range")
+    assert.eq(value, 12, "mixed indexed range")
     dispatch(parsed, name, path, "getField", "setField")
 end
 
@@ -191,7 +192,7 @@ own.drop(particles)
 return value
 ]]
     )
-    testAssert.eq(value, 2.5, "scoped direct-field result")
+    assert.eq(value, 2.5, "scoped direct-field result")
 end
 
 function M.compoundAssignmentEvaluatesTheIndexOnce(): nil
@@ -213,7 +214,7 @@ end
 return calls * 10 + particles:read()[1].x
 ]]
     )
-    testAssert.eq(value, 17, "one index evaluation and one store")
+    assert.eq(value, 17, "one index evaluation and one store")
 end
 
 function M.layoutReflectionDescribesEveryColumn(): nil
@@ -235,11 +236,11 @@ return {
     )
     assert(facts.fingerprint:match("^soa1|"), facts.fingerprint)
     assert(facts.alignment >= 4, "layout alignment is missing")
-    testAssert.eq(facts.names, "xdy", "declaration order")
-    testAssert.eq(facts.identity, "Particle.dy", "stable runtime field identity")
-    testAssert.eq(facts.firstBytes, 16, "four floats in the first segment")
-    testAssert.eq(facts.secondOffset, 16, "the second aligned segment")
-    testAssert.eq(facts.total, 64, "four columns of four floats")
+    assert.eq(facts.names, "xdy", "declaration order")
+    assert.eq(facts.identity, "Particle.dy", "stable runtime field identity")
+    assert.eq(facts.firstBytes, 16, "four floats in the first segment")
+    assert.eq(facts.secondOffset, 16, "the second aligned segment")
+    assert.eq(facts.total, 64, "four columns of four floats")
 end
 
 function M.aStructKeepsItsAoSLayoutBesideSoAStorage(): nil
@@ -268,7 +269,7 @@ return aos:read()[1].x == 1
     and ordinary.fields[1].name == split.fields[1].name
 ]]
     )
-    testAssert.eq(value, true, "ordinary and column storage coexist")
+    assert.eq(value, true, "ordinary and column storage coexist")
 end
 
 function M.nestedStructsAndFixedArraysRemainSingleColumns(): nil
@@ -295,11 +296,11 @@ return {
 }
 ]]
     )
-    testAssert.eq(facts.fields, 2, "only top-level fields split")
-    testAssert.eq(facts.first, "position", "nested struct column")
-    testAssert.eq(facts.second, "history", "fixed array column")
-    testAssert.eq(facts.firstBytes, 16, "two nested struct values")
-    testAssert.eq(facts.secondBytes, 24, "two fixed arrays")
+    assert.eq(facts.fields, 2, "only top-level fields split")
+    assert.eq(facts.first, "position", "nested struct column")
+    assert.eq(facts.second, "history", "fixed array column")
+    assert.eq(facts.firstBytes, 16, "two nested struct values")
+    assert.eq(facts.secondBytes, 24, "two fixed arrays")
 end
 
 function M.comptimeReflectionPublishesSoAFieldHandles(): nil
@@ -319,7 +320,7 @@ end
 return reflected
 ]]
     )
-    testAssert.eq(value, true, "semantic SoA reflection")
+    assert.eq(value, true, "semantic SoA reflection")
 end
 
 function M.fieldProjectionIsTypedAndSiblingColumnsCanBeWritten(): nil
@@ -342,7 +343,7 @@ local xs: span.Span<float32> = rows.x
 return xs[1] + rows[1].y
 ]]
     )
-    testAssert.eq(value, 8, "typed sibling field spans")
+    assert.eq(value, 8, "typed sibling field spans")
 end
 
 function M.fieldTokensCarrySemanticColumnInspectionFacts(): nil
@@ -356,16 +357,16 @@ local projected = rows["dy"]
 print(direct, projected)
 ]]
     )
-    testAssert.eq(#errors, 0, "tooling source checks")
+    assert.eq(#errors, 0, "tooling source checks")
     local found: any = {}
     for _, token in ipairs(parsed.tokens) do
         if token.soaColumn then
             found[token.soaColumn.identity] = token.soaColumn
         end
     end
-    testAssert.eq(found["Particle.x"].ordinal, 1, "direct field identity")
-    testAssert.eq(found["Particle.x"].access, "read-only", "direct field capability")
-    testAssert.eq(found["Particle.dy"].ordinal, 4, "projected field identity")
+    assert.eq(found["Particle.x"].ordinal, 1, "direct field identity")
+    assert.eq(found["Particle.x"].access, "read-only", "direct field capability")
+    assert.eq(found["Particle.dy"].ordinal, 4, "projected field identity")
 end
 
 function M.literalBracketsReachColumnsThatCollideWithViewMembers(): nil
@@ -389,7 +390,7 @@ end
 return values:read()["slice"][1]
 ]]
     )
-    testAssert.eq(value, 6.5, "brackets select the column while dot keeps the method")
+    assert.eq(value, 6.5, "brackets select the column while dot keeps the method")
 end
 
 -- base-passes: CPU functions already retain column field facts.
@@ -406,7 +407,7 @@ end
 return advance
 ]]
     )
-    testAssert.eq(#errors, 0, errors[1] and (errors[1].code .. ": " .. errors[1].message) or "SoA source")
+    assert.eq(#errors, 0, errors[1] and (errors[1].code .. ": " .. errors[1].message) or "SoA source")
     local fields: any = {}
     local seen: any = {}
 
@@ -424,8 +425,8 @@ return advance
     end
 
     walk(parsed.root)
-    testAssert.eq(fields.x, 1, "x unit-stride field identity")
-    testAssert.eq(fields.dx, 3, "dx unit-stride field identity")
+    assert.eq(fields.x, 1, "x unit-stride field identity")
+    assert.eq(fields.dx, 3, "dx unit-stride field identity")
 end
 
 function M.writableSlicesKeepOffsetsAndBorrowBarriers(): nil
@@ -447,7 +448,7 @@ local tail = rows:slice(2, 3)
 return rows[1].x + tail[1].x + tail[2].x
 ]]
     )
-    testAssert.eq(value, 44.5, "shared and writable slice offsets")
+    assert.eq(value, 44.5, "shared and writable slice offsets")
 end
 
 function M.columnarSlicesKeepTheirRowOffsets(): nil
@@ -467,7 +468,7 @@ end
 return particles:read()[3].x
 ]]
     )
-    testAssert.eq(value, 10, "virtual SoA slice offset")
+    assert.eq(value, 10, "virtual SoA slice offset")
     dispatch(parsed, name, path, "slice", "setField")
 end
 
@@ -495,7 +496,7 @@ end
 return total
 ]]
     )
-    testAssert.eq(value, 20, "virtual projected column")
+    assert.eq(value, 20, "virtual projected column")
     dispatch(parsed, name, path, "fieldBySlot", "slice")
 end
 
@@ -521,11 +522,11 @@ local rows = target:read()
 return rows[2].x + rows[3].y + rows[4].dy
 ]]
     )
-    testAssert.eq(value, 19, "every copied field reaches its destination row")
+    assert.eq(value, 19, "every copied field reaches its destination row")
 end
 
 function M.fieldProjectionRequiresAResolvedStoredField(): nil
-    testAssert.eq(
+    assert.eq(
         codes(
             PRELUDE
             .. [[
@@ -539,7 +540,7 @@ print(xs ~= nil)
         "a dynamic field name is not a place"
     )
 
-    testAssert.eq(
+    assert.eq(
         codes(
             PRELUDE
             .. [[
@@ -553,7 +554,7 @@ print(xs ~= nil)
         "a constant binding is not literal bracket syntax"
     )
 
-    testAssert.eq(
+    assert.eq(
         codes(
             PRELUDE
             .. [[
@@ -566,7 +567,7 @@ print(xs ~= nil)
         "an unknown field is diagnosed at the projection"
     )
 
-    testAssert.eq(
+    assert.eq(
         codes(
             PRELUDE
             .. [[
@@ -579,7 +580,7 @@ print(xs ~= nil)
         "an unknown dotted field is diagnosed at the projection"
     )
 
-    testAssert.eq(
+    assert.eq(
         codes(
             PRELUDE
             .. [[
@@ -632,7 +633,7 @@ return zero.bytesize == 0
     and not okOverflow
 ]]
     )
-    testAssert.eq(value, true, "zero sentinel and checked failures")
+    assert.eq(value, true, "zero sentinel and checked failures")
 end
 
 -- NaN fails every comparison, so a guard written `index < 1 or index > count`
@@ -694,11 +695,11 @@ return #accepted == 0 and rows[1].x == 1 and rows[2].x == 2 and rows[3].x == 3 a
     or "accepted " .. table.concat(accepted, ",") .. "; rows " .. rows[1].x .. rows[2].x .. rows[3].x .. rows[4].x
 ]]
     )
-    testAssert.eq(value, "refused", "NaN and fractional SoA indexes")
+    assert.eq(value, "refused", "NaN and fractional SoA indexes")
 end
 
 function M.sharedRowsRejectWrites(): nil
-    testAssert.eq(
+    assert.eq(
         codes(
             PRELUDE
             .. [[
@@ -711,7 +712,7 @@ rows[1].x = 2
         "shared field store"
     )
 
-    testAssert.eq(
+    assert.eq(
         codes(
             PRELUDE
             .. [[
@@ -726,7 +727,7 @@ rows[1] = Particle(1, 2, 3, 4)
 end
 
 function M.nonStructElementsAreRejectedAtTheCall(): nil
-    testAssert.eq(
+    assert.eq(
         codes(
             [[
 local soa = table.Array
@@ -770,7 +771,7 @@ local rows = particles:read()
 return {rows[1].x, rows[3].x, rows[1].y, rows[3].y, rows[3].dx, rows[3].dy}
 ]]
     )
-    testAssert.deepeq(value, {7, 9, 10, 14, 3, 4}, "explicit vectors preserve ordered field identities and the tail")
+    assert.deepeq(value, {7, 9, 10, 14, 3, 4}, "explicit vectors preserve ordered field identities and the tail")
     -- The core runs the kernel lane by lane, so its listing has no vector
     -- instruction to name; it does keep the body's source lines.
     local body = program.listing(parsed, name, path).image:match("\nfunction advance .-\nend\n")
@@ -782,8 +783,8 @@ return {rows[1].x, rows[3].x, rows[1].y, rows[3].y, rows[3].dx, rows[3].dy}
             fields[token.soaColumn.identity] = token.soaColumn.ordinal
         end
     end
-    testAssert.eq(fields["Particle.x"], 1)
-    testAssert.eq(fields["Particle.dy"], 4)
+    assert.eq(fields["Particle.x"], 1)
+    assert.eq(fields["Particle.dy"], 4)
 end
 
 function M.sharedColumnarViewsMayOverlap(): nil
@@ -799,11 +800,11 @@ local rows = particles:read()
 return counts(rows, 5, rows)
 ]]
     )
-    testAssert.eq(value, 9, "shared aliases keep both counts and the scalar argument")
+    assert.eq(value, 9, "shared aliases keep both counts and the scalar argument")
 end
 
 function M.dynamicNativeRowFieldsRemainATypeError(): nil
-    testAssert.eq(
+    assert.eq(
         codes(
             PRELUDE
             .. [[
@@ -835,7 +836,7 @@ local rows = particles:read()
 return {read(rows, 0), read(rows, 2), read(rows, 3)}
 ]]
     )
-    testAssert.deepeq(value, {7, 9, -1}, "the first, final, and out-of-range cursors use one row extent")
+    assert.deepeq(value, {7, 9, -1}, "the first, final, and out-of-range cursors use one row extent")
 end
 
 function M.columnarBitfieldsRemainAnAllocationError(): nil
@@ -877,7 +878,7 @@ do local rows = particles:write() ;
 end
 ]]
     )
-    testAssert.eq(value, 15, "the authored scalar cannot collide with column transport")
+    assert.eq(value, 15, "the authored scalar cannot collide with column transport")
     assert(
         program.listing(parsed, name, path).image:find("\nfunction count %d+ 2 "),
         "the core keeps the view and scalar as two authored arguments"
@@ -903,7 +904,7 @@ do local rows = owned:write() ; rows:copyfrom(1, managed:read(), 1, 2) end
 return sum(alias) == 16 and sum(owned) == 16 and managed:read().storagekind == "packed"
 ]]
     )
-    testAssert.eq(value, true)
+    assert.eq(value, true)
 end
 
 function M.columnarSpansKeepTheCanonicalBrandAndRejectPackedAdapters(): nil
@@ -918,7 +919,7 @@ end
 return canonical(values:read())
 ]]
     )
-    testAssert.eq(value, true)
+    assert.eq(value, true)
     local errors = compile(
         PRELUDE
         .. [[

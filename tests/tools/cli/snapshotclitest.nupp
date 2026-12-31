@@ -1,7 +1,8 @@
 -- `nupp snapshot inspect`, which prints where a save's bytes go.
 import nupp.snapshot
 
-local test = require("assert")
+import assert
+
 local loader: any = require
 local json: any = loader("testjson")
 local fs: any = loader("nupp.compiler.fs")
@@ -29,14 +30,14 @@ function M.inspectPrintsTheSizesOfASave(): nil
     local refused, _, problem = incli.run({"snapshot", "inspect", path})
     scratch.remove(dir)
 
-    test.eq(status, 0)
+    assert.eq(status, 0)
     for _, expected in ipairs({"before compression", "Actor", "value.actors[].name"}) do
         assert(text:find(expected, 1, true), text)
     end
-    test.eq(jsonStatus, 0)
+    assert.eq(jsonStatus, 0)
     local decoded: any = json.decode(encoded)
     assert(decoded.ok and #decoded.paths > 5 and decoded.roots[1].name == "value")
-    test.eq(refused, 1)
+    assert.eq(refused, 1)
     assert(problem:find("not a save", 1, true), problem)
 end
 

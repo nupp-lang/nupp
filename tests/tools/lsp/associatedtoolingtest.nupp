@@ -1,5 +1,6 @@
+import assert
+
 local loader: any = require
-local testAssert = require("assert")
 
 -- What tooling says about a projection.
 --
@@ -204,12 +205,12 @@ function M.associatedNamesAreNotRenameableYet(): nil
     local projection = rename(dir, 12, 37, "Element")
     local alias = rename(dir, 9, 10, "Renamed")
     remove(dir)
-    testAssert.eq(
+    assert.eq(
         declaration:find("cannot be renamed", 1, true) ~= nil,
         true,
         "an associated declaration was renameable:\n" .. declaration
     )
-    testAssert.eq(
+    assert.eq(
         projection:find("cannot be renamed", 1, true) ~= nil,
         true,
         "an associated projection was renameable:\n" .. projection
