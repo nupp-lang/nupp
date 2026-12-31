@@ -219,7 +219,8 @@ function M.publicNetworkImportDoesNotInitializeTls(): nil
     })
     local api = load("io.net")
     assert(api.connect == underlying.connect)
-    assert(type(api.tlsclient) == "function" and type(api.tlsserver) == "function")
+    -- TLS is `io.net.tls`, which a program imports when it wants it.
+    assert(api.tlsclient == nil and api.tlsserver == nil)
     assert(api.tls == nil and api.client == nil and api.server == nil)
 end
 

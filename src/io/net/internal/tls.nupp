@@ -1,6 +1,6 @@
 @!internal
 
---[[Private TLS transport implementation for `io.net`.]]
+--[[Private TLS transport implementation for `io.net.tls`.]]
 import nupp.runtime.target
 import nupp.io
 import nupp.io.net
@@ -279,7 +279,7 @@ function TlsSession.read(exclusive self, count: integer): (string?, string?)
     if not self._ready then
         return nil, "the handshake has not finished"
     end
-    const wanted = positive(count, "io.net.TlsSession read count", 2)
+    const wanted = positive(count, "io.net.tls.TlsSession read count", 2)
     local chunk: string? = nil
     local failure: string? = nil
     local ended = false
@@ -338,7 +338,7 @@ function TlsSession.readspan(exclusive self, exclusive destination: span.ByteWri
         end
         return #chunk
     end
-    const wanted = positive(#destination, "io.net.TlsSession readspan destination length", 2)
+    const wanted = positive(#destination, "io.net.tls.TlsSession readspan destination length", 2)
     local chunk: integer? = nil
     local failure: string? = nil
     local ended = false
@@ -564,7 +564,7 @@ export function tlsclient(takes stream: net.Stream, options: TlsClientOptions?):
     const given: TlsClientOptions = options or {}
     const verify = given.verify ~= false
     if verify and (given.hostname == nil or given.hostname == "") then
-        error("nupp: io.net.tlsclient needs a hostname to verify the peer against", 2)
+        error("nupp: io.net.tls.tlsclient needs a hostname to verify the peer against", 2)
     end
     const protocols = packProtocols(given.protocols, 2)
     const session, why = chosen:wrap(
