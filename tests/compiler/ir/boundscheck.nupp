@@ -308,13 +308,15 @@ export function check(g: control.Graph, facts: bounds.Facts): nil
         if op.kind == ir.CALL then
             leaves[b.names[at]] = 1
         elseif op.kind == flow.SCAN then
-            leaves[b.names[at]] = control.SCAN
+            leaves[b.names[at]] = b.operations[at + 2].kind == flow.UNPACK and control.SCAN_PAIR or control.SCAN
         elseif op.kind == flow.BYTE_CALL then
             leaves[b.names[at]] = control.BYTE_CALL
         elseif op.kind == flow.PAIR_CALL then
             leaves[b.names[at]] = control.PAIR
         elseif op.kind == flow.BORROW then
             leaves[b.names[at]] = control.SPAN
+        elseif op.kind == flow.VIEW then
+            leaves[b.names[at]] = control.VIEW
         end
     end
     control.verify(g, leaves)

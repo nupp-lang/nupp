@@ -2,3 +2,5 @@
 export const WORKERS: integer = 4
 export const NODES: integer = 2048
 export const WORK: integer = 8192
+-- Byte stride of the development image, shared by calls and failure sites.
+export const SLOT: integer = 1024

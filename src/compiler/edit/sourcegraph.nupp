@@ -9,6 +9,7 @@ import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.rows
 import compiler.edit.source
+import compiler.edit.infix
 import compiler.edit.tokens
 
 local type Scope = {
@@ -53,6 +54,7 @@ export function lower(d: source.Declaration): control.Graph
     }
     local recordWidths, recordFields = d.recordWidths, d.recordFields
     local g: control.Graph = {
+        slot = d.slot,
         recordWidths = recordWidths,
         byteSpan = d.byteSpan,
         byteMask = d.byteMask,
@@ -196,7 +198,7 @@ export function lower(d: source.Declaration): control.Graph
         arrayOp(flow.BOUNDS, owner, index, length, at)
     end
 
-    local function read(s: Scope, t: tokens.Token): integer
+    local function operand(s: Scope, t: tokens.Token): integer
         local bracket = t.bracket
         if bracket ~= nil then
             local owner, index = subscript(s, t)
@@ -217,30 +219,57 @@ export function lower(d: source.Declaration): control.Graph
         return readScalar(s, t)
     end
 
-    local function evaluate(s: Scope, e: source.Expression): integer
+    local function binary(kind: integer, x: integer, y: integer, op: string, at: integer, right: tokens.Token): integer
+        if kind == bitwise.SHL or kind == bitwise.SHR then
+            if not right.text:match("^%d+$") or source.integerValue(d.source, right) >= 64 then
+                tokens.reject(d.source, right.at, "expected a constant shift count from 0 to 63")
+            end
+        end
+
+        return emit(kind, x, y, op, at)
+    end
+
+    local function read(s: Scope, t: tokens.Token): integer
+        local terms = t.infix
+        if not terms then
+            return operand(s, t)
+        end
+        -- Emit in source evaluation order. Every checked operation keeps
+        -- its own site, even when an enclosing operation discards its value.
+        local stack: {integer} = {}
+        local depth: integer = 0
+        for i, term in ipairs(terms) do
+            local kind = arithmetic.classify(term.text) or bitwise.classify(term.text)
+            if kind then
+                assert(depth >= 2)
+                depth -= 1
+                stack[
+                    depth
+                ] = binary(kind, stack[depth], stack[depth + 1], term.text, term.at, tokens.fromTerm(terms[i - 1]))
+            else
+                depth += 1
+                stack[depth] = operand(s, tokens.fromTerm(term))
+            end
+        end
+        assert(depth == 1)
+
+        return stack[1]
+    end
+
+    local function evaluate(s: Scope, e: infix.Expression): integer
         local x = read(s, e.left)
         if e.op == "" then
             return x
         end
-        local bit = bitwise.classify(e.op)
-        if bit then
-            if bit == bitwise.SHL or bit == bitwise.SHR then
-                local t = e.right
-                if not t.text:match("^%d+$") or source.integerValue(d.source, t) >= 64 then
-                    tokens.reject(d.source, t.at, "expected a constant shift count from 0 to 63")
-                end
-            end
-            return emit(bit, x, read(s, e.right), e.op, assert(e.operatorAt))
-        end
-        local arithmeticOp = arithmetic.classify(e.op)
-        if not arithmeticOp then
+        local kind = arithmetic.classify(e.op) or bitwise.classify(e.op)
+        if not kind then
             tokens.reject(d.source, assert(e.operatorAt), "expected a checked scalar operation")
         end
 
-        return emit(arithmeticOp, x, read(s, e.right), e.op, assert(e.operatorAt))
+        return binary(kind, x, read(s, e.right), e.op, assert(e.operatorAt), e.right)
     end
 
-    local function element(s: Scope, owner: integer, e: source.Expression): integer
+    local function element(s: Scope, owner: integer, e: infix.Expression): integer
         local conversion = e.narrowAt
         if conversion and (s.values.u8 ~= nil or s.arrays.u8 ~= nil) then
             tokens.reject(d.source, conversion, "u8 conversion is shadowed by a local value")
@@ -281,7 +310,7 @@ export function lower(d: source.Declaration): control.Graph
         return edge()
     end
 
-    local function branch(s: Scope, test: source.Expression): (integer, integer)
+    local function branch(s: Scope, test: infix.Expression): (integer, integer)
         local name, x, y, flip = ir.comparison(test.op, read(s, test.left), read(s, test.right))
         local v = emit(ir.COMPARE, x, y, name, assert(test.operatorAt))
         emit(ir.BRANCH, v, #b.edges, "", at)
@@ -374,16 +403,17 @@ export function lower(d: source.Declaration): control.Graph
                     growing[owner] = true
                 end
                 s.order[#s.order + 1], s.values[key] = key, result
-            elseif a.span then
+            elseif a.span or a.byteView then
                 local target = assert(callee)
                 if e.op ~= "" or e.left.bracket or s.values[target.text] or s.arrays[target.text] then
                     tokens.reject(d.source, target.at, "expected a borrowed array argument")
                 end
                 local owner = array(s, e.left.text, e.left.at)
-                if byteArrays[owner] or d.byteSpan and owner == 1 then
-                    tokens.reject(d.source, e.left.at, "cannot pass a byte array or span as an i64 array")
+                if (byteArrays[owner] == true) ~= (a.byteView == true) or d.byteSpan and owner == 1 then
+                    tokens.reject(d.source, e.left.at, "array and borrowed span element types differ")
                 end
-                local result = emit(flow.BORROW, -1, -1, target.text, target.at)
+                local kind = a.byteView and flow.VIEW or flow.BORROW
+                local result = emit(kind, -1, -1, target.text, target.at)
                 b.numbers[#b.operations] = owner
                 s.order[#s.order + 1] = key
                 s.values[key] = result
@@ -449,7 +479,7 @@ export function lower(d: source.Declaration): control.Graph
         open(params)
     end
 
-    local function finishWith(s: Scope, e: source.Expression?, second: tokens.Token?): nil
+    local function finishWith(s: Scope, e: infix.Expression?, second: tokens.Token?): nil
         assert((second ~= nil) == (d.pairResult == true))
         local tag = d.optionalResult and ir.PRESENT or 0
         local first: integer
@@ -485,6 +515,14 @@ export function lower(d: source.Declaration): control.Graph
         local payload = emit(flow.SCAN, offset, 1, callee.text, callee.at, ir.I64)
         b.numbers[#b.operations] = 1
         local flag = emit(flow.PRESENCE, -1, -1, "", callee.at, ir.I64)
+        local extra = a.unpack
+        if extra then
+            if extra.text == key or s.values[extra.text] ~= nil or s.arrays[extra.text] ~= nil then
+                tokens.reject(d.source, extra.at, "duplicate local " .. extra.text)
+            end
+            local second = emit(flow.UNPACK, -1, -1, "", extra.at, ir.I64)
+            s.order[#s.order + 1], s.values[extra.text] = extra.text, second
+        end
         local test = emit(ir.COMPARE, flag, zero, "eq", miss.at)
         emit(ir.BRANCH, test, #b.edges, "", miss.at)
         local absent, present = edge(), edge()

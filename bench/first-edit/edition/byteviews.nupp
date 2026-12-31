@@ -1,0 +1,32 @@
+import compiler.edit.utf8scan
+
+export function borrowed(xs: Array<u8>): i64
+    local bad = utf8scan.invalidOffset(xs)
+    return bad
+end
+
+export function inline(tail: i64): i64
+    local xs: Array<u8> = {0, 195, 169, u8(tail)}
+    local bad = utf8scan.invalidOffset(xs)
+    return bad
+end
+
+export function grown(count: i64, tail: i64): i64
+    local xs: Array<u8> = {}
+    local i = 0
+    while i < count do
+        xs:push(65)
+        i += 1
+    end
+    xs:push(u8(tail))
+    local alias: Array<u8> = xs
+    local bad = utf8scan.invalidOffset(alias)
+
+    return bad
+end
+
+export function aliased(xs: Array<u8>, ys: Array<u8>): i64
+    local alias = xs
+    local bad = utf8scan.invalidOffset(alias)
+    return #ys + bad
+end

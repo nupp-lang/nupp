@@ -13,6 +13,7 @@ compiler.edit.branches x64Transfer
 compiler.edit.control scalarPair
 compiler.edit.encoding minimum
 compiler.edit.escapes simple
+compiler.edit.infix binaryOperator
 compiler.edit.ir comparison
 compiler.edit.ir evaluate
 compiler.edit.layouts equal
@@ -20,6 +21,7 @@ compiler.edit.limits budget
 compiler.edit.limits workers
 compiler.edit.literals chunkEnd
 compiler.edit.literals decimalEnd
+compiler.edit.literals escapedCode
 compiler.edit.literals hex
 compiler.edit.literals hexByte
 compiler.edit.literals integer

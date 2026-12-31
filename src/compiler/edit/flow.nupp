@@ -4,6 +4,7 @@ import compiler.edit.arithmetic
 import compiler.edit.refinement
 import compiler.edit.rows
 import compiler.edit.source
+import compiler.edit.infix
 import compiler.edit.tokens
 
 export const NEW: integer = 66
@@ -30,6 +31,7 @@ export const UNPACK: integer = 86
 export const BYTE_CALL: integer = 87
 export const SCAN: integer = 88
 export const PRESENCE: integer = 89
+export const VIEW: integer = 90
 export const YIELD: integer = 99
 export const MAX_VALUES: integer = 32
 export const MAX_FIELDS: integer = 24
@@ -177,7 +179,7 @@ export function lower(d: source.Declaration): rows.Body
         return emit(t, LOAD, binding.id, index, 0)
     end
 
-    local function evaluate(expr: source.Expression): integer
+    local function evaluate(expr: infix.Expression): integer
         local x = read(expr.left)
         if expr.op == "" then
             return x

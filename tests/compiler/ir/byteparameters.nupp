@@ -5,7 +5,9 @@ import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.link
 import compiler.edit.modules
+import compiler.edit.session
 import compiler.edit.sourcegraph
+import compiler.edit.workspace
 import tests.compiler.ir.boundscheck
 
 const PACK = "compiler.edit.utf8encode.pack"
@@ -16,7 +18,7 @@ local function noLeaf(name: string, _: integer): integer
     error("unexpected scalar call " .. name)
 end
 
-local function mutations(helpers: Graphs, surrogate: integer): nil
+local function mutations(helpers: Graphs, surrogate: integer, revision: session.Revision): nil
     local append = assert(helpers[APPEND])
     local tail = assert(helpers["byteparameters.tail"])
     local xs: {integer} = {0, 255}
@@ -25,7 +27,9 @@ local function mutations(helpers: Graphs, surrogate: integer): nil
     value, site = control.evaluate(tail, 0, 0xe9, noLeaf, {xs}, helpers)
     assert(value == 169 and site == 0 and table.concat(xs, ",") == "0,255,240,159,140,141,195,169")
     value, site = control.evaluate(tail, 0, 0xd800, noLeaf, {xs}, helpers)
-    assert(value == 0 and site == 2 * control.BORROW_SITE + surrogate)
+    local distance = assert(tail.slot) - assert(assert(helpers[PACK]).slot)
+    assert(value == 0 and site == distance * control.BORROW_SITE + surrogate)
+    assert(session.failure(revision, "byteparameters.tail", site) == session.failure(revision, PACK, surrogate))
     assert(table.concat(xs, ",") == "0,255,240,159,140,141,195,169")
     value, site = control.evaluate(assert(helpers["byteparameters.cleared"]), 0, 0, noLeaf, {xs}, helpers)
     assert(value == 0 and site == 0 and #xs == 0)
@@ -56,6 +60,8 @@ end
 export function borrowedBytes(): nil
     local files = realmodules.capture("compiler.edit.utf8encode")
     files.byteparameters = link.read("bench/first-edit/edition/byteparameters.nupp")
+    local work = workspace.open("byteparameters", "arm64", 1)
+    local revision = assert(workspace.refresh(work, files))
     local leaves: ir.Signatures = {[PACK] = control.PAIR, [APPEND] = control.BYTE_CALL}
     local original: Graphs, reduced: Graphs, text: {[string]: string} = {}, {}, {}
     for _, d in ipairs(modules.resolve("byteparameters", files)) do
@@ -80,9 +86,10 @@ export function borrowedBytes(): nil
         local ys: {integer} = {0}
         value, site = control.evaluate(assert(helpers["byteparameters.second"]), 255, 0, noLeaf, {{}, ys}, helpers)
         assert(value == 255 and site == 0 and ys[1] == 255)
-        mutations(helpers, surrogate)
+        mutations(helpers, surrogate, revision)
         aliases(helpers, access)
     end
+    workspace.close(work)
 
     local mixed = assert(original["byteparameters.mixed"])
     assert(mixed.byteMask == 1)

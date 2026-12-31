@@ -1,0 +1,120 @@
+import compiler.edit.bounds
+import compiler.edit.control
+import compiler.edit.modules
+import compiler.edit.session
+import compiler.edit.sourcegraph
+import compiler.edit.workspace
+import tests.compiler.ir.boundscheck
+
+local function noLeaf(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+local function program(body: string): string
+    return "export function calc(x: i64, y: i64): i64\n" .. body .. "\nend"
+end
+
+local function check(files: modules.Sources, x: integer, y: integer, expected: integer, marker: string?): nil
+    local d = modules.resolve("app", files)[1]
+    local g = sourcegraph.lower(d)
+    control.verify(g, {})
+    local facts = bounds.analyze(g, 8192)
+    assert(not facts.exhausted)
+    boundscheck.check(g, facts)
+    local reduced = bounds.reduce(g, facts)
+    control.verify(reduced, {})
+    local site = marker and assert(d.text:find(marker, 1, true)) or 0
+    for _, variant in ipairs({g, reduced}) do
+        local value, failure = control.evaluate(variant, x, y, noLeaf)
+        assert(
+            value == expected and failure == site,
+            d.text .. " gave " .. tostring(value) .. " at " .. tostring(failure)
+        )
+    end
+end
+
+local function expect(expr: string, x: integer, y: integer, result: integer, marker: string?): nil
+    check({app = program("return " .. expr)}, x, y, result, marker)
+end
+
+export function precedence(): nil
+    expect("x + y * 3 - 1", 4, 5, 18)
+    expect("(x + y) * (4 - 1)", 4, 5, 27)
+    expect("x - y - 3", 11, 5, 3)
+    expect("x - (y - 3)", 11, 5, 9)
+    expect("x | y ~ 1", 1, 1, 1)
+    expect("x ~ y & 3", 8, 7, 11)
+    expect("x & y << 3", 8, 1, 8)
+    expect("x + y << 2", 2, 3, 20)
+    expect("x << 1 >> 2", -1, 0, math.maxinteger // 2)
+    expect("(x & 0xffffffff) << 32 | y & 0xffffffff", -1, 1, -4294967295)
+    expect("x >> 32 | (y & 1) << 63", -1, -1, math.mininteger + 0xffffffff)
+
+    local body = program(
+        [[
+    local i = (x + 1) & 1
+    while (i + 1) * 2 <= x + 1 do
+        i = (i + 2) - 1
+    end
+    if (i + 1) * 2 < (y | 1) then
+        return (i - 1) * (y + 2)
+    end
+    return y - (i * 2 + 1)]]
+    )
+    check({app = body}, 6, 8, 20)
+    check({app = body}, 6, 7, 0)
+    check({app = body}, math.maxinteger, 0, 0, "+ 1) &")
+end
+
+export function failureOrder(): nil
+    local product = "(x + 1) * (y - 1)"
+    expect(product, math.maxinteger, math.mininteger, 0, "+ 1")
+    expect(product, -1, math.mininteger, 0, "- 1")
+    expect(product, 0x7fffffff, 0x100000001, 0, "* (y")
+    expect(product, -2147483649, 0x100000001, math.mininteger)
+    expect("x + y * 2", math.maxinteger, math.maxinteger, 0, "* 2")
+    expect("x + y * 2", math.maxinteger, 1, 0, "+ y")
+    expect("x + 1 - 1", math.maxinteger, 0, 0, "+ 1")
+    expect("x + (1 - 1)", math.maxinteger, 0, math.maxinteger)
+    local guard = program("assert((x + 1) * 2 > y - 1) return x")
+    check({app = guard}, math.maxinteger, math.mininteger, 0, "+ 1")
+    check({app = guard}, 0, math.mininteger, 0, "- 1")
+    check({app = guard}, 0, 3, 0, "assert")
+    local body = program([[
+    local xs: Array<i64> = {y}
+    return (x + 1) * (xs[y] - 2)]])
+    check({app = body}, math.maxinteger, 1, 0, "+ 1")
+    check({app = body}, -1, 1, 0, "[y]")
+    check({app = body}, 2, 0, -6)
+end
+
+export function constants(): nil
+    local files: modules.Sources = {
+        app = "import masks\n" .. program("return (x + masks.BIAS * y) & masks.LOW"),
+        masks = "export const BIAS: i64 = 3 export const LOW: i64 = 255"
+    }
+    check(files, 240, 8, 8)
+    local w = workspace.open("app", "arm64", 1)
+    local first = assert(workspace.refresh(w, files))
+    assert(assert(first.effects["app.calc"]) & session.FAILS ~= 0)
+    local saved = assert(files.masks)
+    files.masks = "export const BIAS: i64 = 4 export const LOW: i64 = 255"
+    check(files, 240, 8, 16)
+    local changed = assert(workspace.edit(w, "masks", assert(files.masks)))
+    assert(table.concat(changed.selected) == "app.calc" and changed.entries[1].code ~= first.entries[1].code)
+    local restored = assert(workspace.edit(w, "masks", saved))
+    assert(#restored.selected == 0 and restored.entries[1].code == first.entries[1].code)
+    for _, expr in ipairs({
+        "(x + y",
+        "x * ()",
+        "x + * y",
+        "(x + 1) << y",
+        "x | (y >> 64)",
+        string.rep("(", 33) .. "x" .. string.rep(")", 33),
+        string.rep("x + ", 64) .. "y"
+    }) do
+        assert(not pcall(workspace.edit, w, "app", program("return " .. expr)), expr)
+        assert(w.current == restored)
+    end
+    workspace.close(w)
+end

@@ -2,6 +2,24 @@
 -- launch through exit, checking the saved output outside the interval.
 import compiler.edit.binary
 import compiler.edit.link
+import compiler.edit.control
+import compiler.edit.session
+
+export function routedSite(revision: session.Revision, caller: string, callee: string, site: integer): integer
+    local from: integer, to: integer = 0, 0
+    for i, entry in ipairs(revision.entries) do
+        if entry.name == caller then
+            from = i
+        elseif entry.name == callee then
+            to = i
+        end
+    end
+    assert(to > 0 and from > to)
+    local routed = site + (from - to) * control.BORROW_SITE
+    assert(session.failure(revision, caller, routed) == session.failure(revision, callee, site))
+
+    return routed
+end
 
 export function record(result: integer, status: integer, site: integer): string
     return binary.wide(result) .. binary.wide(status) .. binary.wide(0) .. binary.wide(0) .. binary.wide(site)

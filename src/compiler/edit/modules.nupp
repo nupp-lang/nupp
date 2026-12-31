@@ -3,9 +3,11 @@
 import compiler.edit.arguments
 import compiler.edit.exact
 import compiler.edit.arithmetic
+import compiler.edit.bitwise
 import compiler.edit.layouts
 import compiler.edit.literals
 import compiler.edit.source
+import compiler.edit.infix
 import compiler.edit.task
 import compiler.edit.tokens
 
@@ -206,7 +208,7 @@ local function bind(
         end
     end
 
-    local function resolve(t: tokens.Token): tokens.Token
+    local function resolveOperand(t: tokens.Token): tokens.Token
         if t.widenByte then
             checkConversion("i64", t.at)
         end
@@ -235,6 +237,25 @@ local function bind(
         return {at = t.at, text = value}
     end
 
+    local function resolve(t: tokens.Token): tokens.Token
+        local terms = t.infix
+        if not terms then
+            return resolveOperand(t)
+        end
+        -- Never mutate a term retained by the parsed revision. The same
+        -- syntax can resolve to a different imported constant after an edit.
+        local bound: {tokens.Term} = {}
+        for i, term in ipairs(terms) do
+            if arithmetic.classify(term.text) or bitwise.classify(term.text) then
+                bound[i] = term
+            else
+                bound[i] = resolveOperand(tokens.fromTerm(term))
+            end
+        end
+
+        return {text = t.text, at = t.at, infix = bound}
+    end
+
     local function call(t: tokens.Token, action: source.Action?): tokens.Token
         local root = t.text:match("^([^.]+)") or ""
         if action and action.byteCall and not bytes[action.args[1].left.text] then
@@ -257,6 +278,14 @@ local function bind(
 
             return {text = generic .. "<i64>", at = t.at}
         end
+        -- Array<u8> coerces to a read-only Span<u8> for a synchronous
+        -- reader. Check its complete result and parameter shape in session.
+        if action and action.kind == "bind" and not action.unpack and #action.args == 1 then
+            local arg = action.args[1]
+            if arg.op == "" and not arg.left.bracket and bytes[arg.left.text] then
+                action.byteView = true
+            end
+        end
         local fn = names.functions[t.text]
         if fn == nil or parameters[root] or locals[root] then
             tokens.reject(d.source, t.at, "unknown function " .. t.text)
@@ -267,13 +296,21 @@ local function bind(
 
     local function bindRange(first: integer, finish: integer): nil
         local added: {string} = {}
+
+        local function bindExtra(extra: tokens.Token): nil
+            if parameters[extra.text] or locals[extra.text] then
+                tokens.reject(d.source, extra.at, "duplicate local " .. extra.text)
+            end
+            added[#added + 1], locals[extra.text] = extra.text, "value"
+        end
+
         local i = first
         while i < finish do
             local action: source.Action = table.clone(raw.actions[i])
             d.actions[i] = action
             local region = action.region
             if region then
-                local test: source.Expression = table.clone(region.test)
+                local test: infix.Expression = table.clone(region.test)
                 test.left, test.right = resolve(test.left), resolve(test.right)
                 action.region = {test = test, alternate = region.alternate, finish = region.finish}
                 bindRange(i + 1, region.alternate)
@@ -320,7 +357,7 @@ local function bind(
                 end
                 action.args = {}
                 for j, original in ipairs(raw.actions[i].args) do
-                    local arg: source.Expression = table.clone(original)
+                    local arg: infix.Expression = table.clone(original)
                     action.args[j] = arg
                     if arg.narrowAt then
                         checkConversion("u8", arg.narrowAt)
@@ -334,7 +371,11 @@ local function bind(
                     action.second = resolve(action.second)
                 end
                 local miss = action.scanMiss
+                local extra = action.unpack
                 if miss then
+                    if extra then
+                        bindExtra(extra)
+                    end
                     local first = miss.first and table.clone(miss.first)
                     if first then
                         first.left = resolve(first.left)
@@ -359,12 +400,8 @@ local function bind(
                         bytes[action.key.text] = true
                     end
                 end
-                local extra = action.unpack
-                if extra then
-                    if parameters[extra.text] or locals[extra.text] then
-                        tokens.reject(d.source, extra.at, "duplicate local " .. extra.text)
-                    end
-                    added[#added + 1], locals[extra.text] = extra.text, "value"
+                if extra and not miss then
+                    bindExtra(extra)
                 end
                 i += 1
             end
@@ -776,5 +813,12 @@ export function stage(
 end
 
 export function resolve(root: string, files: Sources): {source.Declaration}
-    return stage(root, files, {}).declarations
+    local declarations = stage(root, files, {}).declarations
+    for slot, d in ipairs(declarations) do
+        local portable: source.Declaration = table.clone(d)
+        portable.slot = slot
+        declarations[slot] = portable
+    end
+
+    return declarations
 end

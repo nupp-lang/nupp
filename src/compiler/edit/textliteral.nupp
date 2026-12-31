@@ -15,22 +15,20 @@ local function escape(source: string, at: integer): (string?, integer)
         return "\n", at + (pair and 2 or 1)
     elseif kind == "z" then
         return "", literals.skipSpace(source, at) + 1
-    elseif kind == "x" then
-        local value, nextAt = literals.hexByte(source, at)
-        if value == nil then
-            return nil, nextAt + 1
-        end
-        return string.char(value), nextAt + 1
-    elseif kind == "u" then
-        local code, nextAt = literals.unicode(source, at)
+    elseif kind == "x" or kind == "u" then
+        local code, nextAt = literals.escapedCode(source, at - 1)
         if code == nil then
             return nil, nextAt + 1
         end
-        -- The seed assembles chunks as strings. Trim the zero padding
-        -- by byte count so that a scalar NUL survives the conversion.
-        local packed, size = utf8encode.pack(code)
-        local bytes = string.char(packed & 255, (packed >> 8) & 255, (packed >> 16) & 255, packed >> 24)
-        return bytes:sub(1, size), nextAt + 1
+        if kind == "x" then
+            return string.char(code), nextAt + 1
+        else
+            -- The seed assembles chunks as strings. Trim the zero padding
+            -- by byte count so that a scalar NUL survives the conversion.
+            local packed, size = utf8encode.pack(code)
+            local bytes = string.char(packed & 255, (packed >> 8) & 255, (packed >> 16) & 255, packed >> 24)
+            return bytes:sub(1, size), nextAt + 1
+        end
     end
     local last = literals.decimalEnd(source, at - 1, 3)
     if last < at then

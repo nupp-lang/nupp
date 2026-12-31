@@ -3,7 +3,6 @@
 import bench.arrayprobes
 import bench.realmodules
 import compiler.edit.binary
-import compiler.edit.control
 import compiler.edit.link
 import compiler.edit.literals
 import compiler.edit.macho
@@ -28,6 +27,8 @@ local function record(value: integer, site: integer, failure: integer?): string
 end
 
 const launch = arrayprobes.launch
+
+const routedSite = arrayprobes.routedSite
 
 local function validate(path: string, w: workspace.Workspace, cold: session.Revision): nil
     local probes: {macho.Probe} = {}
@@ -313,6 +314,24 @@ local function nativeByteOffsets(path: string, revision: session.Revision): nil
     pair("hexByte", "", 0, nil, 0)
     run("_hex_byte_invalid")
 
+    pair("escapedCode", "px00!", 1, 0, 4)
+    pair("escapedCode", "xFf", 0, 255, 3)
+    pair("escapedCode", "xQ0", 0, nil, 1)
+    pair("escapedCode", "xA", 0, nil, 2)
+    run("_escaped_hex")
+
+    pair("escapedCode", "pu{0}", 1, 0, 5)
+    pair("escapedCode", "u{1F30D}!", 0, 0x1f30d, 8)
+    pair("escapedCode", "u{D800}", 0, nil, 6)
+    pair("escapedCode", "u{1g}", 0, nil, 3)
+    run("_escaped_unicode")
+
+    pair("escapedCode", "u{", 0, nil, 2)
+    pair("escapedCode", "q", 0, nil, 0)
+    pair("escapedCode", "u", -1, nil, -1)
+    pair("escapedCode", "u", 1, nil, 1)
+    run("_escaped_invalid")
+
     local invalid: {
         macho.Probe
     } = {
@@ -336,6 +355,60 @@ local function nativeByteOffsets(path: string, revision: session.Revision): nil
     }
     local accepted, reason = pcall(link.update, path .. "_invalid", revision, {wrongResult}, nil)
     assert(not accepted and tostring(reason):find("wrong result pair ABI", 1, true), tostring(reason))
+end
+
+local function nativeScanFailures(target: native.Target): nil
+    local program = [[export function first(text: Span<u8>, at: i64): (i64?, i64)
+    assert(at > 0)
+    return 3, #text
+end
+
+export function other(text: Span<u8>, at: i64): (i64?, i64)
+    assert(at > 0)
+    return 4, #text
+end
+
+export function route(text: Span<u8>, at: i64): (i64?, i64)
+    if at == 0 then
+        local value, nextAt = first(text, at)
+        if value == nil then return nil, nextAt end
+        return value, nextAt
+    end
+    local value, nextAt = other(text, at)
+    if value == nil then return nil, nextAt end
+    return value, nextAt
+end]]
+    local work = workspace.open("scans", target, 1)
+    local revision = assert(workspace.refresh(work, {scans = program}))
+    local caller = "scans.route"
+    local probes: {macho.Probe} = {}
+    local expected = ""
+    local firstSite = 0
+    for i, name in ipairs({"first", "other"}) do
+        local start = assert(program:find("export function " .. name, 1, true))
+        local site = assert(program:find("assert(", start, true)) - start + 1
+        assert(firstSite == 0 or site == firstSite)
+        firstSite = site
+        local failure = routedSite(revision, caller, "scans." .. name, site)
+        probes[
+            i
+        ] = {
+            name = caller,
+            x = 0,
+            y = 0,
+            z = 1 - i,
+            byteSpan = "x",
+            mode = "finish",
+            optionalResult = true,
+            pairResult = true,
+            report = true
+        }
+        expected ..= record(0, failure, task.ASSERTION) .. binary.wide(0) .. binary.wide(0)
+    end
+    local exe = link.update(".nupp/source_" .. target .. "_scan_failures", revision, probes, nil)
+    link.verify(exe)
+    launch(exe.path, expected)
+    workspace.close(work)
 end
 
 local function nativeLiterals(path: string, target: native.Target): nil
@@ -561,20 +634,8 @@ local function scalarUtf8(target: native.Target): nil
 
     local negative = assert(program:find("assert(code >= 0)", start, true)) - start + 1
     local surrogate = assert(program:find("assert(code > 57343)", start, true)) - start + 1
-    assert(
-        session.failure(
-            revision,
-            "app.sum",
-            control.BORROW_SITE + negative
-        ) == session.failure(revision, name, negative)
-    )
-    assert(
-        session.failure(
-            revision,
-            "app.twice",
-            control.BORROW_SITE + surrogate
-        ) == session.failure(revision, name, surrogate)
-    )
+    local sumFailure = routedSite(revision, "app.sum", name, negative)
+    local twiceFailure = routedSite(revision, "app.twice", name, surrogate)
     probes = {
         {name = "app.sum", x = 0xe9, y = 0, mode = "finish", report = true},
         {name = "app.twice", x = 0xe9, y = 0x41, mode = "finish", report = true},
@@ -584,14 +645,7 @@ local function scalarUtf8(target: native.Target): nil
     reference = record(
         0xa9c5,
         0
-    ) .. record(
-        0xaa07,
-        0
-    ) .. record(
-        0,
-        control.BORROW_SITE + negative,
-        task.ASSERTION
-    ) .. record(0, control.BORROW_SITE + surrogate, task.ASSERTION)
+    ) .. record(0xaa07, 0) .. record(0, sumFailure, task.ASSERTION) .. record(0, twiceFailure, task.ASSERTION)
     run("_unpack")
     probes = {
         {name = "app.discard", x = 0, y = 0, mode = "finish", report = true},
@@ -604,9 +658,9 @@ local function scalarUtf8(target: native.Target): nil
         0
     ) .. record(
         0,
-        control.BORROW_SITE + negative,
+        routedSite(revision, "app.discard", name, negative),
         task.ASSERTION
-    ) .. record(4, 0) .. record(0, 2 * control.BORROW_SITE + negative, task.ASSERTION)
+    ) .. record(4, 0) .. record(0, routedSite(revision, "app.width", name, negative), task.ASSERTION)
     run("_nested")
 
     local wrong: macho.Probe = {name = name, x = 0, y = 0, mode = "finish"}
@@ -698,10 +752,7 @@ local function nativeByteParameters(target: native.Target): nil
     local pack = assert(sources[packRoot])
     local packStart = assert(pack:find("export function pack", 1, true))
     local badCode = assert(pack:find("assert(code >= 0)", packStart, true)) - packStart + 1
-    local nested = 2 * control.BORROW_SITE + badCode
-    assert(
-        session.failure(revision, root .. ".tail", nested) == session.failure(revision, packRoot .. ".pack", badCode)
-    )
+    local nested = routedSite(revision, root .. ".tail", packRoot .. ".pack", badCode)
     check({name = "append", x = 0, y = 0, xs = {}, byteMask = 1}, 1, task.DONE, 0, 1)
     check({name = "tail", x = 0, y = 0x1f30d, xs = {0, 255}, byteMask = 1}, 0x8d, task.DONE, 0, 1)
     check({name = "tail", x = 0, y = -1, xs = {255}, byteMask = 1}, 0, task.ASSERTION, nested, 0)
@@ -730,7 +781,8 @@ local function nativeByteParameters(target: native.Target): nil
     run("_aliases")
 
     check({name = "localBuffer", x = 0x1f30d, y = 0}, 0x8d, task.DONE, 0, 1)
-    check({name = "localBuffer", x = -1, y = 0}, 0, task.ASSERTION, nested, 0)
+    local localSite = routedSite(revision, root .. ".localBuffer", packRoot .. ".pack", badCode)
+    check({name = "localBuffer", x = -1, y = 0}, 0, task.ASSERTION, localSite, 0)
     check({name = "second", x = 255, y = 0, ys = {0}, byteMask = 2}, 255, task.DONE, 0, 0)
     run("_storage")
 
@@ -748,17 +800,94 @@ local function nativeByteParameters(target: native.Target): nil
     workspace.close(work)
 end
 
+local function nativeByteViews(target: native.Target): nil
+    local root = "byteviews"
+    local sources = realmodules.capture("compiler.edit.utf8scan")
+    sources[root] = link.read("bench/first-edit/edition/byteviews.nupp")
+    local work = workspace.open(root, target, 1)
+    local revision = assert(workspace.refresh(work, sources))
+    local path = ".nupp/source_" .. target .. "_byteviews"
+    local probes: {macho.Probe} = {}
+    local expected = ""
+
+    local function check(probe: macho.Probe, result: integer): nil
+        probe.name = root .. "." .. probe.name
+        probe.mode, probe.report = "finish", true
+        probes[#probes + 1] = probe
+        expected ..= record(result, 0)
+    end
+
+    local function run(group: string): nil
+        local exe = link.update(path .. group, revision, probes, nil)
+        link.verify(exe)
+        launch(exe.path, expected)
+        probes, expected = {}, ""
+    end
+
+    check({name = "borrowed", x = 0, y = 0, xs = {}, byteMask = 1}, 0)
+    check({name = "borrowed", x = 0, y = 0, xs = {0}, byteMask = 1}, 1)
+    check({name = "borrowed", x = 0, y = 0, xs = {240, 159, 140, 141}, byteMask = 1}, 4)
+    check({name = "borrowed", x = 0, y = 0, xs = {65, 226, 130}, byteMask = 1}, 1)
+    run("_borrowed")
+
+    check({name = "inline", x = 0, y = 0}, 4)
+    check({name = "inline", x = 255, y = 0}, 3)
+    check({name = "grown", x = 140, y = 0}, 141)
+    check({name = "grown", x = 140, y = 255}, 140)
+    run("_local")
+
+    check({name = "aliased", x = 0, y = 0, xs = {0, 255}, alias = true, byteMask = 3}, 3)
+    check({name = "aliased", x = 0, y = 0, xs = {0, 255}, ys = {1, 2, 3}, byteMask = 3}, 4)
+    run("_aliases")
+    workspace.close(work)
+end
+
+local function nativeInfix(target: native.Target): nil
+    local program = [[export function product(x: i64, y: i64): i64
+        return (x + 1) * (y - 1)
+    end
+    export function limbs(x: i64, y: i64): i64
+        return (x & 0xffffffff) << 32 | y & 0xffffffff
+    end]]
+    local work = workspace.open("infix", target, 1)
+    local revision = assert(workspace.refresh(work, {infix = program}))
+    local probes: {macho.Probe} = {}
+    local reference = ""
+
+    local function check(x: integer, y: integer, expected: integer, marker: string?): nil
+        local site = marker and assert(program:find(marker, 1, true)) or 0
+        probes[#probes + 1] = {name = "infix.product", x = x, y = y, report = true, mode = "finish"}
+        reference ..= record(expected, site)
+    end
+
+    check(math.maxinteger, math.mininteger, 0, "+ 1")
+    check(-1, math.mininteger, 0, "- 1")
+    check(0x7fffffff, 0x100000001, 0, "* (y")
+    check(-2147483649, 0x100000001, math.mininteger)
+    probes[#probes + 1] = {name = "infix.limbs", x = -1, y = 1, report = true, mode = "finish"}
+    reference ..= record(-4294967295, 0)
+    local exe = link.update(".nupp/source_" .. target .. "_infix", revision, probes, nil)
+    link.verify(exe)
+    launch(exe.path, reference)
+    workspace.close(work)
+end
+
 if os.getenv("SCALAR_UTF8") == "1" then
+    nativeInfix("arm64")
+    nativeInfix("x86_64")
     scalarUtf8("arm64")
     scalarUtf8("x86_64")
     nativeByteArrays("arm64")
     nativeByteArrays("x86_64")
     nativeByteParameters("arm64")
     nativeByteParameters("x86_64")
+    nativeByteViews("arm64")
+    nativeByteViews("x86_64")
 elseif os.getenv("BYTE_OFFSETS") == "1" then
     local function verifyOffsets(target: native.Target): nil
         local revision = compileBytes("compiler.edit.literals", target, nil)
         nativeByteOffsets(".nupp/source_" .. target .. "_offsets", revision)
+        nativeScanFailures(target)
     end
 
     verifyOffsets("arm64")

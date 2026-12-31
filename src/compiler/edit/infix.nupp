@@ -1,0 +1,138 @@
+-- Adopted precedence, lowest first. All supported binary operators associate left.
+import compiler.edit.tokens
+
+const PRECEDENCE: {
+    [string]: integer
+} = {["|"] = 1, ["~"] = 2, ["&"] = 3, ["<<"] = 4, [">>"] = 4, ["+"] = 5, ["-"] = 5, ["*"] = 6}
+const MAX_DEPTH = 32
+const MAX_PARTS = 127
+
+local function append(c: tokens.Cursor, parts: {tokens.Term}, t: tokens.Token): nil
+    if #parts >= MAX_PARTS then
+        tokens.reject(c.source, t.at, "scalar expression exceeds 127 terms and operators")
+    end
+    parts[#parts + 1] = t
+end
+
+local function descend(c: tokens.Cursor, parts: {tokens.Term}, minimum: integer, depth: integer): nil
+    if depth > MAX_DEPTH then
+        tokens.reject(c.source, c.token.at, "scalar expression nesting exceeds 32")
+    end
+    if tokens.take(c, "(") then
+        descend(c, parts, 1, depth + 1)
+        tokens.expect(c, ")")
+    else
+        append(c, parts, tokens.operand(c))
+    end
+    while true do
+        local precedence = PRECEDENCE[c.token.text]
+        if not precedence or precedence < minimum then
+            return
+        end
+        local op = tokens.advance(c)
+        descend(c, parts, precedence + 1, depth + 1)
+        append(c, parts, op)
+    end
+end
+
+export function parse(c: tokens.Cursor): tokens.Token
+    local at = c.token.at
+    local parts: {tokens.Term} = {}
+    descend(c, parts, 1, 0)
+    if #parts == 1 then
+        return tokens.fromTerm(parts[1])
+    end
+
+    return {text = "@infix", at = at, infix = parts}
+end
+
+local type Cursor = tokens.Cursor
+const take = tokens.take
+const expect = tokens.expect
+const advance = tokens.advance
+const reject = tokens.reject
+
+export type Expression = {
+    narrowAt: integer?,
+    left: tokens.Token,
+    right: tokens.Token,
+    operatorAt: integer?,
+    op: string
+}
+-- Straight-line ownership also accepts literal subscripts and subscripts
+-- formed by the length of a local array. Dynamic operands need a graph.
+export function structuredOperand(t: tokens.Token): boolean
+    local index = t.index
+    return t.infix ~= nil
+        or t.widenByte == true
+        or t.text:sub(1, 1) == "#"
+        or index ~= nil and (index.op ~= nil or index.left.text:match("^[%a_]") ~= nil)
+end
+
+export function binaryOperator(op: string): boolean
+    return PRECEDENCE[op] ~= nil
+end
+
+export const ORDERS: {
+    [string]: boolean
+} = {["=="] = true, ["~="] = true, ["<"] = true, [">"] = true, ["<="] = true, [">="] = true}
+
+export function expression(c: Cursor): Expression
+    local value = parse(c)
+    local parts = value.infix
+    if parts and #parts == 3 then
+        local op = parts[3]
+        return {left = tokens.fromTerm(parts[1]), right = tokens.fromTerm(parts[2]), op = op.text, operatorAt = op.at}
+    end
+
+    return {left = value, right = value, op = ""}
+end
+
+export function returnValues(c: Cursor): (Expression, tokens.Token?)
+    local first: Expression
+    if c.token.text == "nil" then
+        local absent = advance(c)
+        first = {op = "", left = absent, right = absent}
+    else
+        first = expression(c)
+    end
+    if c.pairResult then
+        expect(c, ",")
+        return first, parse(c)
+    end
+
+    return first, nil
+end
+
+export function element(c: Cursor): Expression
+    local conversion = tokens.takeNarrowing(c)
+    local result = expression(c)
+    if conversion then
+        expect(c, ")")
+        result.narrowAt = conversion.at
+    end
+
+    return result
+end
+
+export function comparison(c: Cursor): Expression
+    local left = parse(c)
+    if not ORDERS[c.token.text] then
+        reject(c.source, c.token.at, "expected a signed comparison")
+    end
+    local op = advance(c)
+
+    return {left = left, right = parse(c), op = op.text, operatorAt = op.at}
+end
+
+-- A leading tree of returns can keep the decision representation. If any
+-- operand needs evaluation, the same tree is lowered through the graph.
+export function startsDecision(c: Cursor): boolean
+    local peek: Cursor = {source = c.source, next = c.next, token = c.token}
+    while take(peek, "if") do
+        comparison(peek)
+        expect(peek, "then")
+    end
+
+    return peek.token.text == "return"
+end

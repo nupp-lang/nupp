@@ -33,7 +33,6 @@ export type Entry = {
 }
 local type Origin = {
     forward: string?,
-    borrowed: string?,
     name: string,
     source: string,
     first: integer
@@ -80,9 +79,15 @@ export function failure(r: Revision, entry: string, site: integer): string
     while d.forward do
         d = assert(r.origins[assert(d.forward)])
     end
-    while site >= control.BORROW_SITE do
-        d = assert(r.origins[assert(d.borrowed)])
-        site -= control.BORROW_SITE
+    -- Checked calls add their relative slot distance on unwind. The
+    -- distances telescope, so one lookup finds the original failure
+    -- even across several frames and different callees at each level.
+    if site >= control.BORROW_SITE then
+        local slot = assert(assert(r.index).byName[d.name])
+        local origin = slot - (site >> 32)
+        assert(origin >= 1 and origin < slot)
+        d = assert(r.origins[r.entries[origin].name])
+        site = site & 0xffffffff
     end
     local at = d.first + site - 1
     local op = d.source:sub(at, at)
@@ -111,22 +116,37 @@ local function arraySignature(d: source.Declaration): integer
     return (d.arrayMask or 0) | ((d.byteMask or 0) << 4)
 end
 
+local function mayFail(t: tokens.Token?): boolean
+    if not t then
+        return false
+    end
+    local parts = t.infix
+    if parts then
+        for _, term in ipairs(parts) do
+            if term.bracket or arithmetic.classify(term.text) then
+                return true
+            end
+        end
+    end
+
+    return t.bracket ~= nil
+end
+
 local function summary(
     d: source.Declaration,
     effects: {[string]: integer},
     known: ir.Signatures,
     masks: {[string]: integer}
-): (integer, boolean, string?)
+): (integer, boolean)
     if d.generic then
         tokens.reject(d.source, d.first, "expected a concrete specialization")
     end
-    local borrowed: string? = nil
     local growth = false
     local flags = (d.structured or #d.actions > 0) and FRAMED or 0
     local wide = #d.parameters + (d.byteSpan and 1 or 0) > 2
     for _, a in ipairs(d.actions) do
         local callee = a.callee
-        if callee and (a.span or a.unpack or a.byteCall or a.scan) then
+        if callee and (a.span or a.byteView or a.unpack or a.byteCall or a.scan) then
             if wide and a.span then
                 tokens.reject(d.source, callee.at, "cannot forward a wide frame to a span helper")
             end
@@ -134,8 +154,14 @@ local function summary(
             local called = effects[name] or 0
             local synchronous = called & (FRAMED | SUSPENDS) == FRAMED
             if a.scan then
-                if not d.byteSpan or not synchronous or known[name] ~= control.SCAN then
-                    tokens.reject(d.source, callee.at, "expected a (Span<u8>, i64) helper returning i64?")
+                local signature = a.unpack and control.SCAN_PAIR or control.SCAN
+                if not d.byteSpan or not synchronous or known[name] ~= signature then
+                    local returns = a.unpack and "(i64?, i64)" or "i64?"
+                    tokens.reject(d.source, callee.at, "expected a (Span<u8>, i64) helper returning " .. returns)
+                end
+            elseif a.byteView then
+                if wide or d.suspended or not synchronous or known[name] ~= control.VIEW then
+                    tokens.reject(d.source, callee.at, "expected a synchronous (Span<u8>) helper returning i64")
                 end
             elseif a.byteCall then
                 if d.suspended or not synchronous or known[name] ~= 2 or masks[name] ~= FIRST_BYTE_ARRAY then
@@ -150,10 +176,6 @@ local function summary(
                 tokens.reject(d.source, callee.at, "expected a synchronous span helper " .. name)
             end
             if called & FAILS ~= 0 then
-                if borrowed and borrowed ~= name then
-                    tokens.reject(d.source, callee.at, "only one failing helper per caller is supported")
-                end
-                borrowed = name
                 flags = flags | FAILS
             end
         elseif callee
@@ -173,17 +195,22 @@ local function summary(
         if a.kind == "yield" then
             flags = flags | SUSPENDS
         end
-        if a.key.bracket or a.kind == "assert" or a.second and a.second.bracket then
+        local region = a.region
+        if a.key.bracket
+            or a.kind == "assert"
+            or mayFail(a.second)
+            or region and (mayFail(region.test.left) or mayFail(region.test.right))
+        then
             flags = flags | FAILS
         end
         for _, arg in ipairs(a.args) do
-            if arithmetic.classify(arg.op) ~= nil or arg.left.bracket or arg.right.bracket then
+            if arithmetic.classify(arg.op) ~= nil or mayFail(arg.left) or mayFail(arg.right) then
                 flags = flags | FAILS
             end
         end
     end
     for _, s in ipairs(d.body) do
-        if arithmetic.classify(s.op) ~= nil or s.left.bracket or s.right.bracket or s.second and s.second.bracket then
+        if arithmetic.classify(s.op) ~= nil or mayFail(s.left) or mayFail(s.right) or mayFail(s.second) then
             flags = flags | FRAMED | FAILS
         end
         if s.op == "call" then
@@ -203,7 +230,7 @@ local function summary(
         end
     end
 
-    return flags, growth, borrowed
+    return flags, growth
 end
 
 local function identity(
@@ -221,7 +248,7 @@ local function identity(
     local parts: {
         string
     } = {
-        d.structured and "edition2-loop-v6" or "edition2-i64-frame-v9",
+        d.structured and "edition2-loop-v7" or "edition2-i64-frame-v9",
         target,
         tostring(share),
         tostring(flags),
@@ -380,7 +407,7 @@ local function needsProofs(d: source.Declaration): boolean
         return true
     end
     for _, a in ipairs(d.actions) do
-        if a.kind == "list" or a.kind == "assert" or a.unpack or a.byteCall then
+        if a.kind == "list" or a.kind == "assert" or a.unpack or a.byteCall or a.byteView then
             return true
         end
     end
@@ -538,10 +565,12 @@ local function compileBodies(
             checkpoint()
         end
         local unaryPair = d.pairResult and not d.byteSpan and #d.parameters == 1
-        local scan = d.byteSpan and d.optionalResult and not d.pairResult and #d.parameters == 2
+        local scan = d.byteSpan and d.optionalResult and #d.parameters == 2
+        local view = d.byteSpan and not d.optionalResult and not d.pairResult and #d.parameters == 1
         local signature = d.span and control.SPAN
+            or view and control.VIEW
             or unaryPair and control.PAIR
-            or scan and control.SCAN
+            or scan and (d.pairResult and control.SCAN_PAIR or control.SCAN)
             or #d.parameters
         local i = position
         if reuse then
@@ -573,11 +602,11 @@ local function compileBodies(
         end
         for _, action in ipairs(d.actions) do
             local called = action.callee
-            if called and not action.unpack and not action.scan then
+            if called and not action.unpack and not action.scan and not action.byteView then
                 scalarCall(index, d.source, called)
             end
         end
-        local flags, growth, borrowed = summary(d, effects, known, masks)
+        local flags, growth = summary(d, effects, known, masks)
         if not reuse then
             masks[d.name] = arraySignature(d)
             if d.structInputs or d.textInput or d.byteSpan or d.recordWidths then
@@ -610,7 +639,7 @@ local function compileBodies(
             end
         else
             effects[d.name] = flags
-            if d.span or unaryPair or d.byteMask or scan then
+            if d.span or unaryPair or d.byteMask or scan or view then
                 index.safeCalls[d.name] = flags & FAILS == 0
             end
             if growth then
@@ -629,7 +658,6 @@ local function compileBodies(
                 name = d.name,
                 source = d.source,
                 first = d.first,
-                borrowed = borrowed,
                 forward = first.op == "call" and first.left.text or nil
             }
         end

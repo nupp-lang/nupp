@@ -185,14 +185,20 @@ the timing loops. It also checks both return values from the
 [Unicode scanner](../../src/compiler/edit/literals.nupp), including
 the first bad byte in malformed escapes. The hex escape cases check
 two calls on a borrowed span, including a zero byte and invalid
-digits in both positions.
+digits in both positions. Two failing readers have identical local
+assertion offsets. Their site words must identify different declarations
+through the high 32 bits.
 Use `SCALAR_UTF8=1` instead to check the encoder's packed bytes,
 lengths and assertion sites for invalid scalars. The same run checks
 imported calls, discarded results and nested failure locations.
 It appends encoded scalars to a local `Array<u8>` and checks byte
 growth, aliases, narrowing and bounds failures after clearing.
 The byte parameter probes pass the buffer to a helper, check the
-caller's view after growth and count releases on both exits.
+caller's view after growth and count releases on both exits. This
+run also checks the three overflow sites of a nested product and
+reconstructs a signed word from two 32-bit parts. It also passes
+inline, grown and borrowed arrays directly to the UTF-8 validator,
+including invalid sequences and two aliases of the same array.
 
 The [bootstrap census](bootstrap.nupp) tries every replacement module
 as a root, first verbatim and then after capture-time migration. The
