@@ -48,6 +48,33 @@ local function heap(): number
     return collectgarbage("count") * 1024
 end
 
+-- Darwin RUSAGE_INFO_V0 begins with a 16-byte UUID followed by ten
+-- uint64 fields. Resident size and physical footprint are at 64 and 72.
+cdef function getpid(): int32
+cdef function proc_pid_rusage(pid: int32, flavor: int32, borrows buffer: voidptr): int32
+cdef function malloc(size: uint64): voidptr?
+cdef function free(takes block: voidptr)
+
+local function memory(stage: string, edits: integer, cache: integer): nil
+    if os.info().platform ~= "macos" then
+        return
+    end
+    local guest = heap()
+    local buffer = assert(malloc(96))
+    local status = proc_pid_rusage(getpid(), 0, buffer)
+    local resident: integer, footprint: integer = 0, 0
+    if status == 0 then
+        @unsafe do
+            local fields = buffer as uint64*
+            resident = fields[8] as integer
+            footprint = fields[9] as integer
+        end
+    end
+    free(buffer)
+    assert(status == 0 and resident > 0 and footprint > 0)
+    print("memory", stage, edits, cache, guest, resident, footprint)
+end
+
 local function suspend(cancel: boolean): nil
     local body = ir.check(owned, source.parse(owned)[1], {})
     local frame = task.start(body, 11, 3)
@@ -82,6 +109,9 @@ local function exercise(w: workspace.Workspace, edits: integer): integer
         track(undo)
         assert(#change.changed == 1 and #undo.selected == 0)
         assert(#undo.entries[1].code == bytes)
+        if i == 200 or i == 300 then
+            memory("open", i, w.cache.size)
+        end
     end
     local cacheBytes = w.cache.size
     workspace.close(w)
@@ -101,6 +131,7 @@ local function cycle(w: workspace.Workspace, edits: integer): nil
     suspend(true)
     local after = heap()
     assert(released == created, "snapshot release count mismatch")
+    memory("closed", edits, w.cache.size)
     print("lifetime", edits, size, created, released, before, after, after - before)
 end
 

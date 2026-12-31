@@ -1050,6 +1050,16 @@ before that call. The single-writer journal grew from 32 to 48 bytes
 exactly once. This tests one explicit migration policy. Durable replay
 for arbitrary programs still requires a runtime contract.
 
+A follow-up on the same MBP sampled the host with Darwin's
+`proc_pid_rusage` after collection. The first 300-edit run went from
+632,177,600 footprint bytes at edit 200 to 632,144,832 at edit 300.
+The second went from 632,210,368 to 632,144,832. Closing the editor
+cleared 108,392 cache bytes and lowered physical footprint by 262,144
+bytes both times. Resident size ended both cycles at 650,297,344 bytes.
+The footprint includes the host and its libraries. It measures neither
+a stripped compiler executable nor private bytes attributable to the
+editor alone.
+
 ## Milestone 16. Compile the branch encoders
 
 The host and replacement share five [branch encoders](../../../../src/compiler/edit/branches.nupp).
@@ -1074,6 +1084,30 @@ a numeric annotation in two and a foreign declaration in two. Later
 errors are hidden by the first rejection. Neither editor nor linker
 builds independently. Follow the [bootstrap gates](compiler-reset.md#independent-bootstrap-and-removal-gates)
 before changing defaults or removing the current host.
+
+### Compiler constant bindings
+
+At the next step the [resolver](../../../../src/compiler/edit/modules.nupp)
+binds direct references to integers and known functions in source order.
+A public integer constant must state its type. A private function binding
+refers to the original declaration, including a generic span helper.
+Changing the target affects the caller's dependency key without adding
+another function slot. A changed integer propagates to importers through
+typed re-exports. An invalid initializer leaves the published revision
+intact. Arbitrary function values and computed initializers remain open.
+
+The pinned seed requires `integer` in the replacement's own sources.
+All numeric exports now carry explicit annotations. The census maps
+them to `i64` at capture time. Adding the [ARM64 memory operand
+encoders](../../../../src/compiler/edit/armfields.nupp) brings the editor
+and linker to 46 modules and 340 named definitions. Eleven roots now
+compile after annotation migration, six with no concrete bodies. The
+15 distinct bodies total 1,476 ARM64 bytes and 1,362 x64 bytes.
+Both targets ran all 30 encoder cases, including the eight memory
+operand cases, then reproduced the jump through a private binding. None of
+the roots compiles verbatim. The next 35 first failures include 24 type
+declarations. Others involve hexadecimal or computed constants, a string
+literal, a map annotation, function signatures and foreign declarations.
 
 ## Evidence from the loop
 

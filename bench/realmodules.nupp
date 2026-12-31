@@ -9,7 +9,7 @@ local function signature(line: string): string
         line = line:gsub(": {T}", ": Span<T>")
     elseif line:match("^export function [%a_][%w_]*%([^)]*%): integer%s*$") then
         line = line:gsub(": {integer}", ": Array<i64>")
-    elseif not line:match("^export const [%a_][%w_]*: integer = %-?%d+%s*$") then
+    elseif not line:match("^export const [%a_][%w_]*: integer = ") then
         return line
     end
     line = line:gsub(": integer%f[^%w_]", ": i64")

@@ -8,14 +8,14 @@ import compiler.edit.resumeslots
 import compiler.edit.slots
 import compiler.edit.task
 
-export const WORDS = slots.WORDS
-export const POINT = 5
-export const COMMITS = 6
-export const MASK = 7
-export const FIELD = 8
-export const OWNER = 9
-export const TRACE = 10
-export const FIRST = slots.FIRST
+export const WORDS: integer = slots.WORDS
+export const POINT: integer = 5
+export const COMMITS: integer = 6
+export const MASK: integer = 7
+export const FIELD: integer = 8
+export const OWNER: integer = 9
+export const TRACE: integer = 10
+export const FIRST: integer = slots.FIRST
 export type Point = {
     id: integer,
     dest: integer,

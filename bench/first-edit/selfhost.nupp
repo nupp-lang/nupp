@@ -22,7 +22,10 @@ end
 
 local function boundaries(path: string, r: session.Revision, files: modules.Sources): nil
     local graphs: {[string]: control.Graph} = {}
-    for _, d in ipairs(modules.resolve(ROOT, files)) do
+    for _, d in ipairs(modules.resolve("driver", files)) do
+        if d.name == ENTRY then
+            continue
+        end
         local graph = sourcegraph.lower(d)
         control.verify(graph, {})
         graphs[d.name] = graph
@@ -31,7 +34,7 @@ local function boundaries(path: string, r: session.Revision, files: modules.Sour
     local expected = ""
 
     local function check(fn: string, distance: integer, field: integer, instruction: integer?): nil
-        local name = ROOT .. "." .. fn
+        local name = (fn == "scaled" or fn == "indexed") and "compiler.edit.armfields." .. fn or ROOT .. "." .. fn
         local value, site = control.evaluate(assert(graphs[name]), distance, field, noCall)
         if instruction ~= nil then
             assert(site == 0 and value == instruction, name)
@@ -49,6 +52,16 @@ local function boundaries(path: string, r: session.Revision, files: modules.Sour
         arrayprobes.launch(exe.path, expected)
         probes, expected = {}, ""
     end
+
+    check("scaled", 0, 0, 0)
+    check("scaled", 4095, 31, 0x3ffc1f)
+    check("scaled", 4096, 3)
+    check("scaled", -1, 3)
+    check("scaled", 1, 32)
+    check("indexed", 30, 31, 0x1e001f)
+    check("indexed", 31, 0)
+    check("indexed", 0, -1)
+    run("_offsets")
 
     check("armTransfer", -134217728, 0, 0x16000000)
     check("armTransfer", 134217724, 1, 0x95ffffff)
@@ -84,9 +97,10 @@ local function build(target: native.Target): nil
     local path = ".nupp/selfhost_" .. target
     local files = realmodules.capture(ROOT)
     local encoder = target == "arm64" and "armTransfer" or "x64Transfer"
-    files.driver = "import compiler.edit.branches\nexport function transfer(d: i64, link: i64): i64 return branches."
+    files["compiler.edit.armfields"] = realmodules.read("compiler.edit.armfields")
+    files.driver = "import compiler.edit.armfields\nimport compiler.edit.branches\nconst encode = branches."
         .. encoder
-        .. "(d, link) end"
+        .. "\nexport function transfer(d: i64, link: i64): i64 return encode(d, link) end"
     local w = workspace.open("driver", target, 1)
     local first = assert(workspace.refresh(w, files))
     boundaries(path, first, files)

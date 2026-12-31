@@ -7,8 +7,8 @@ import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.native
 
-export const A = -1
-export const B = -2
+export const A: integer = -1
+export const B: integer = -2
 export type Instruction = {
     kind: integer,
     x: integer,

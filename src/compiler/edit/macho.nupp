@@ -13,7 +13,7 @@ const words = binary.words
 const word = binary.word
 const pad = binary.pad
 const byte = string.char
-export const SLOT = 1024
+export const SLOT: integer = 1024
 export type Probe = {
     name: string,
     x: integer,

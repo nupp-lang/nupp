@@ -1058,6 +1058,7 @@ M.sourceLoopJoins = sourceloops.joins
 M.sourceLoopReuse = sourceloops.reuse
 
 M.boundedIdentities = moduleedits.boundedIdentities
+M.constantBindings = moduleedits.constantBindings
 M.moduleReuse = moduleedits.reuseAndEviction
 M.transactionalRebinding = moduleedits.transactionalRebinding
 M.editEquivalence = localedits.editEquivalence

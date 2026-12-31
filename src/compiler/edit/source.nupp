@@ -76,6 +76,7 @@ export type Import = {
     alias: Token
 }
 export type Constant = {
+    typed: boolean,
     name: Token,
     public: boolean,
     value: Token
@@ -602,15 +603,16 @@ export function parseModule(text: string): Module
                 reject(text, key.at, "duplicate declaration " .. key.text)
             end
             known[key.text] = true
-            if public or c.token.text == ":" then
+            local typed = public or c.token.text == ":"
+            if typed then
                 integerType(c)
             end
             expect(c, "=")
-            local literal = operand(c)
-            if not literal.text:match("^%-?%d+$") then
-                reject(text, literal.at, "expected an integer constant")
+            local value = operand(c)
+            if value.index or value.text:sub(1, 1) == "#" then
+                reject(text, value.at, "expected an integer or constant name")
             end
-            constants[#constants + 1] = {name = key, public = public, value = literal}
+            constants[#constants + 1] = {name = key, public = public, typed = typed, value = value}
             continue
         end
         if not public then

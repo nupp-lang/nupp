@@ -56,9 +56,9 @@ export type Revision = {
     encodeMs: number
 }
 
-export const FRAMED = 1
-export const FAILS = 2
-export const SUSPENDS = 4
+export const FRAMED: integer = 1
+export const FAILS: integer = 2
+export const SUSPENDS: integer = 4
 
 export function failure(r: Revision, entry: string, site: integer): string
     local d = assert(r.origins[entry])
