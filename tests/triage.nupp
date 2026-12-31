@@ -296,7 +296,7 @@ libraryimagestest             | keep        | -                     | the projec
 logtest                       | keep        | -                     | the standard library: severity contains only emitted levels; writer sink carries the writer ownership
 lspclitest                    | keep        | -                     | the tools: Command-line semantic operations, driven through the real launcher; keeps the process starts that test stdout and stderr
 lsptest                       | keep        | -                     | the tools: Exercises framed JSON-RPC against LSP sessions and the stdio server; keeps the process starts that test stdout and stderr
-luatrapstest                  | port        | -                     | the parser: `not a == b` and `;` between table fields are refused with fixes; plain Lua keeps both
+luatrapstest                  | port        | -                     | the parser: `not a == b` and `;` between table fields are refused with fixes
 mappedfiletest                | keep        | -                     | the project model: a file read a piece at a time through a read-only mapping, and the answers where there is nothing to read
 materializeirtest             | keep        | -                     | comptime and derive: renders a direct value without source fragments; renders a hygienic factory on one line
 materializeobservetest        | keep        | -                     | comptime and derive: collections keep their own source context; public records omit cache payloads

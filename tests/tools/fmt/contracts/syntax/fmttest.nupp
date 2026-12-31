@@ -56,8 +56,6 @@ function M.spacingBasics(): nil
     testAssert.eq(fmt1("local function f () return nil end"), "local function f()\n    return nil\nend\n")
     testAssert.eq(fmt1("local f: function (number): string"), "local f: function(number): string\n")
     testAssert.eq(fmt1("t . a [ 1 ] : m ( )"), "t.a[1]:m()\n")
-    testAssert.eq(fmt1("f\"lit\"", "plain.lua"), "f\"lit\"\n")
-    testAssert.eq(fmt1("f{1,2}", "plain.lua"), "f{1, 2}\n")
 end
 
 function M.declaredModulesAndExports(): nil
@@ -267,11 +265,7 @@ function M.methodCallParensDefaultOn(): nil
     testAssert.eq(fmt1("obj:m({a = 1})"), "obj:m({a = 1})\n")
     testAssert.eq(fmt1("obj:m(\"lit\")"), "obj:m(\"lit\")\n")
     testAssert.eq(fmt1("obj?.:m({a = 1})"), "obj?.:m({a = 1})\n")
-    testAssert.eq(fmt1("obj:m?.{a = 1}", "plain.lua"), "obj:m?.({a = 1})\n")
-    -- already parenthesized, and a plain (non-method) call: untouched
-    testAssert.eq(fmt1("obj:m({a = 1})"), "obj:m({a = 1})\n")
     testAssert.eq(fmt1("f({a = 1})"), "f({a = 1})\n")
-    testAssert.eq(fmt1("f\"lit\"", "plain.lua"), "f\"lit\"\n")
 end
 
 function M.methodCallParensCanBeTurnedOff(): nil

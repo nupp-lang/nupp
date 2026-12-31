@@ -321,7 +321,6 @@ end
 
 function M.aProgramsOwnTableOfFunctionsIsNotTheLibrarys(): nil
     for _, files in ipairs({
-        {["src/own.lua"] = "local M = {}\nfunction M.drop(count) return count end\nreturn M\n"},
         {["src/own.nupp"] = "local M = {}\nfunction M.drop(count: integer): integer return count end\nreturn M\n"},
         {["src/own.nupp"] = "return {drop = function(count: integer): integer return count end}\n"},
     }) do
