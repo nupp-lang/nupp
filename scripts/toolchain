@@ -661,8 +661,7 @@ take_lock() {
 
 # --- components -------------------------------------------------------------
 
-# The receipt the install leaves beside the interpreter. `scripts/luajit.sh`
-# reads the same one to decide whether a LuaJIT on the PATH is this one.
+# The receipt the install leaves beside the interpreter.
 luajit_receipt() {
     cksum < "$ROOT/scripts/patches/luajit.patch"
     cksum < "$1/bin/luajit"

@@ -1,6 +1,0 @@
-local function value(): integer
-    return debug.reload.generation()
-end
-
-debug.reload.poll()
-print(value())

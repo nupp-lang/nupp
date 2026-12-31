@@ -1,5 +1,0 @@
-import provider
-
-export function value(): integer
-    return provider.point().x
-end

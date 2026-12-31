@@ -1,9 +1,0 @@
-import jobs
-import coroutine
-import experiment
-
-do
-    local scope = coroutine.scope()
-    assert(scope:work(0, jobs.identity):await() == 0)
-end
-experiment(jobs, coroutine)

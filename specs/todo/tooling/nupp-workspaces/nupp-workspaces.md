@@ -25,8 +25,7 @@ the current directory as the root and has no `--root` flag
 Projects share code in only one way: an include root that climbs out of
 the project, such as `include = { "src", "../smithy-model/src" }`.
 `env.nupp` accepts any string as an include root. This repository already
-does it in `bench/serde-spike/traversal/nupp.lua`, `bench/native-runtime`
-and `tests/core/guests`.
+does it in `bench/native-runtime` and `tests/core/guests`.
 
 [smithy-nupp](https://github.com/nupp-lang/smithy-nupp) builds a 14-package
 monorepo on top of that and shows what is missing:
