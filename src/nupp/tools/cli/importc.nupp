@@ -10,14 +10,9 @@ import io.cli
 
 import nupp.compiler.diagnosticsource
 import nupp.tools.cli.report
-import nupp.compiler.cinterop.importc
-import nupp.compiler.fs
-import nupp.tools.fmt
 import nupp.compiler.diagnostic
 import nupp.compiler.project
 import nupp.tools.cli.error
-import nupp.tools.cli.projectroot
-import nupp.tools.build.manifest
 
 local usageError = error.forCommand("import-c")
 
@@ -101,13 +96,13 @@ local function run(options: any): integer
     end
     local header = paths[1]
     local asJson = options.format == "json"
-    local directory, rootProblem = projectroot.choose(options.root, asJson)
+    local directory, rootProblem = require("nupp.tools.cli.projectroot").choose(options.root, asJson)
     if directory == nil then
         return usageError(tostring(rootProblem))
     end
     local out = options.output and foldOutput(options.output) or (headerModuleName(header) .. ".nupp")
-    local config = manifest.load(directory)
-    local destination = directory == "." and out or fs.absolute(out)
+    local config = require("nupp.tools.build.manifest").load(directory)
+    local destination = directory == "." and out or require("nupp.compiler.fs").absolute(out)
     local moduleName = project.env.moduleNameInRoots(project.env.projectRoots(directory, config), destination)
     if not options.inspect and not moduleName then
         return usageError("output must be a .nupp file beneath the project root or an include root")
@@ -126,7 +121,7 @@ local function run(options: any): integer
             end
         end
     end
-    local text, warnings, details = importc.import(header, {
+    local text, warnings, details = require("nupp.compiler.cinterop.importc").import(header, {
         module = moduleName or headerModuleName(header),
         lib = options.lib,
         bridge = options.bridgeOut ~= nil,
@@ -191,7 +186,7 @@ local function run(options: any): integer
     -- again, restyled as errors.
 
     local function write(path: string, content: string): integer?
-        local wrote, writeErr = fs.writeFile(path, content)
+        local wrote, writeErr = require("nupp.compiler.fs").writeFile(path, content)
         if wrote then
             return nil
         end
@@ -215,7 +210,7 @@ local function run(options: any): integer
     -- Written in the one spelling `nupp fmt` produces, so the module passes the
     -- project's own format check from the moment it lands.
     local env = project.env.new(directory, {config = config})
-    local formatted, formatErrors = fmt.format(text, out, {
+    local formatted, formatErrors = require("nupp.tools.fmt").format(text, out, {
         annotations = env.annotations,
         methodParens = project.env.fmtMethodParensDefault(env)
     })

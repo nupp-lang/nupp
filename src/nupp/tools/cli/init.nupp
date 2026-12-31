@@ -16,14 +16,11 @@ import nupp.tools.cli.root
 import io.cli
 import nupp.tools.version
 import nupp.tools.cli.error
-import nupp.tools.cli.report
-import nupp.compiler.bundled
 import nupp.compiler.comptime.generatorworker
 import nupp.tools.build.parallelcheckservice
 import nupp.tools.lsp
 import nupp.tools.mcp
 import nupp.tools.vm.corecompiler
-import nupp.tools.build.libraryinterfaces
 import nupp.tools.vm.corec
 import nupp.tools.vm.corefacts
 import nupp.tools.vm.coreowned
@@ -96,7 +93,7 @@ local function writeSchema(argv: {string}): integer?
         arguments[#arguments + 1] = argv[index]
     end
     if require("nupp.tools.cli.schema").requests(subject, arguments) then
-        report.write(schema)
+        require("nupp.tools.cli.report").write(schema)
         return 0
     end
 
@@ -118,7 +115,7 @@ end
 --- reported anything, so running it again is the whole fix. Saying so is the point of
 --- this: the answer is one command, and nothing else in the output suggests it.
 local function warnStaleDeclarations(): nil
-    local stale = bundled.staleDeclarations()
+    local stale = require("nupp.compiler.bundled").staleDeclarations()
     if #stale == 0 then
         return
     end
@@ -179,7 +176,7 @@ export function main(argv: {string}): integer
         return emitter.main(rest)
     elseif name == "__library-interfaces" then
         -- A packaged compiler writes the checked library beside itself, or where told.
-        local written, problem = libraryinterfaces.write(".", argv[2])
+        local written, problem = require("nupp.tools.build.libraryinterfaces").write(".", argv[2])
         if not written then
             io.stderr:write("nupp: cannot write the library's interfaces: " .. tostring(problem) .. "\n")
         end

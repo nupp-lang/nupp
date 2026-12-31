@@ -18,10 +18,6 @@ import nupp.compiler.packagemanifest
 import serde.json
 import nupp.compiler.fs
 import nupp.tools.lsp
-import nupp.tools.search.report
-import nupp.compiler.syntax.lexer
-import nupp.tools.cli.error
-import nupp.tools.build.manifest
 
 local type CodeActionContext = {
     diagnostics: {any},
@@ -711,9 +707,11 @@ local function runSymbolReferences(client, opts): (any, any)
     if opts.format == "json" then
         reportMod.write(found)
     elseif not found.ok then
-        io.stderr:write(error.message(report.missing(found)) .. "\n")
+        io.stderr:write(
+            require("nupp.tools.cli.error").message(require("nupp.tools.search.report").missing(found)) .. "\n"
+        )
     else
-        report.writeText(found, {}, function(text: string): nil
+        require("nupp.tools.search.report").writeText(found, {}, function(text: string): nil
             io.write(text)
         end)
     end
@@ -945,7 +943,7 @@ local function runRename(client, opts)
     local newName = opts.positional[4]
     -- Decidable from the argument alone, so a usage error rather than a refusal from
     -- the server.
-    if not newName:match("^[A-Za-z_][A-Za-z0-9_]*$") or lexer.KEYWORDS[newName] then
+    if not newName:match("^[A-Za-z_][A-Za-z0-9_]*$") or require("nupp.compiler.syntax.lexer").KEYWORDS[newName] then
         return nil, usage(("NEW_NAME must be an identifier that is not a keyword, not %q"):format(newName))
     end
     local targetOpts = {positional = {opts.positional[1], opts.positional[2], opts.positional[3]}, root = opts.root}
@@ -1166,7 +1164,7 @@ local function typedOperation(name: string, self: any, positional: {string}): in
         if opts.format == "json" then
             return reportMod.failure(OPERATION_SCHEMAS[name], {reportMod.runDiagnostic(code, message, nil, file)})
         end
-        io.stderr:write(error.message(message) .. "\n")
+        io.stderr:write(require("nupp.tools.cli.error").message(message) .. "\n")
 
         return 1
     end
@@ -1176,7 +1174,7 @@ local function typedOperation(name: string, self: any, positional: {string}): in
     -- project had none.
     local manifestPath = packagemanifest.located(opts.root)
     if manifestPath ~= nil then
-        local loaded, loadErr = manifest.load(opts.root)
+        local loaded, loadErr = require("nupp.tools.build.manifest").load(opts.root)
         if not loaded then
             return fail(
                 {code = reportMod.MANIFEST, message = tostring(loadErr), file = manifestPath},
@@ -1191,7 +1189,7 @@ local function typedOperation(name: string, self: any, positional: {string}): in
     local run = assert(OPERATIONS[name])
     local ok, runErr = run(client, opts)
     if not ok and type(runErr) == "table" and runErr.usage then
-        return error.forCommand("lsp " .. name)(runErr.usage)
+        return require("nupp.tools.cli.error").forCommand("lsp " .. name)(runErr.usage)
     elseif not ok then
         return fail(runErr, reportMod.TOOL_FAILED)
     end
@@ -1576,7 +1574,7 @@ function Definition.reportSchema(): any
 end
 
 function References.reportSchema(): any
-    return {oneOf = {OPERATION_SCHEMAS.references, report.SCHEMA}}
+    return {oneOf = {OPERATION_SCHEMAS.references, require("nupp.tools.search.report").SCHEMA}}
 end
 
 function Symbols.reportSchema(): any

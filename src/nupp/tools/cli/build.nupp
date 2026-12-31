@@ -9,16 +9,13 @@ rather than resolved.
 
 import io.cli
 
-import nupp.tools.build.project
-import nupp.tools.cli.report
-import nupp.tools.cli.projectroot
 import nupp.tools.cli.error
 
 local REPORT_SCHEMA = {
     type = "object",
     description = "What a build reported and what it produced.",
     properties = {
-        diagnostics = report.DIAGNOSTICS,
+        diagnostics = require("nupp.tools.cli.report").DIAGNOSTICS,
         target = {type = "string", description = "The manifest target that was built."},
         platform = {type = "string", description = "The selected binary platform for a one-platform build."},
         distributionReady = {
@@ -127,8 +124,8 @@ local REPORT_SCHEMA = {
                 totalMs = {type = "number", description = "Wall-clock milliseconds for the whole build."},
                 compiledModules = {type = "integer"},
                 reusedModules = {type = "integer"},
-                queries = report.QUERIES,
-                parallel = report.PARALLEL,
+                queries = require("nupp.tools.cli.report").QUERIES,
+                parallel = require("nupp.tools.cli.report").PARALLEL,
                 phases = {
                     type = "array",
                     description = "Every activity that took measurable time, longest "
@@ -167,7 +164,7 @@ local REPORT_SCHEMA = {
                     type = "array",
                     description = "The costliest modules, longest first, each charged "
                     .. "for its own checking and generation and not for its dependencies'.",
-                    items = report.SLOWEST_ITEM,
+                    items = require("nupp.tools.cli.report").SLOWEST_ITEM,
                 },
             },
             required = {"totalMs", "compiledModules", "reusedModules", "queries", "phases", "slowest",},
@@ -226,7 +223,7 @@ local function run(options: any): integer
     local projectOutDir: string? = values.output
     local target = values.target
     local asJson = values.format == "json"
-    local directory, rootProblem = projectroot.choose(values.root, asJson)
+    local directory, rootProblem = require("nupp.tools.cli.projectroot").choose(values.root, asJson)
     if directory == nil then
         return error.forCommand("build")(tostring(rootProblem))
     end
@@ -243,9 +240,9 @@ local function run(options: any): integer
     -- Ends the command with what the build produced.
     local function finish(code: integer, produced: {[string]: any}): integer
         if asJson then
-            report.write({
+            require("nupp.tools.cli.report").write({
                 ok = code == 0,
-                diagnostics = report.diagnosticValues(diagnostics),
+                diagnostics = require("nupp.tools.cli.report").diagnosticValues(diagnostics),
                 target = produced.target,
                 platform = produced.platform,
                 platforms = produced.platforms,
@@ -273,7 +270,7 @@ local function run(options: any): integer
         end
         without = names
     end
-    local code = project.build(directory, {
+    local code = require("nupp.tools.build.project").build(directory, {
         outDir = projectOutDir,
         target = target,
         platform = values.platform,

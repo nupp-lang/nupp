@@ -14,15 +14,10 @@ the files a change touched rather than on the whole tree.
 import io.cli
 
 import nupp.compiler.packagemanifest
-import nupp.compiler.fs
-import nupp.tools.fmt
 import nupp.compiler.diagnostic
 import nupp.compiler.project
 import nupp.compiler
-import nupp.tools.cli.report
-import nupp.compiler.hash
 import nupp.tools.cli.error
-import nupp.tools.cli.projectroot
 
 local usageError = error.forCommand("fmt")
 
@@ -47,7 +42,7 @@ local REPORT_SCHEMA = {
             .. "is a different answer from being unformatted.",
             items = {
                 type = "object",
-                properties = {file = {type = "string"}, diagnostics = report.DIAGNOSTICS},
+                properties = {file = {type = "string"}, diagnostics = require("nupp.tools.cli.report").DIAGNOSTICS},
                 required = {"file", "diagnostics"},
             },
         },
@@ -60,7 +55,7 @@ local REPORT_SCHEMA = {
             type = "array",
             description = "Every failure's diagnostics, and one NUPP4002 for each file "
             .. "a --check or project run found unformatted.",
-            items = report.DIAGNOSTIC,
+            items = require("nupp.tools.cli.report").DIAGNOSTIC,
         },
     },
     required = {"ok", "diagnostics", "unformatted", "written", "failed"},
@@ -84,7 +79,7 @@ local function run(options: any): integer
         width = given
     end
     local asJson = values.format == "json"
-    local directory, rootProblem = projectroot.choose(values.root, asJson)
+    local directory, rootProblem = require("nupp.tools.cli.projectroot").choose(values.root, asJson)
     if directory == nil then
         return usageError(tostring(rootProblem))
     end
@@ -97,7 +92,7 @@ local function run(options: any): integer
     -- over `currentPath` rather than a fixed path, since the same formatter answers for
     -- whichever file is being formatted right now.
     local currentPath = ""
-    local formatter = fmt.new({
+    local formatter = require("nupp.tools.fmt").new({
         annotations = env.annotations,
         resolveAnnotation = function(name: string): any
             return env.resolveProjectAnnotation(env, currentPath, name)
@@ -131,10 +126,10 @@ local function run(options: any): integer
                     })
                 end
             end
-            for _, value in ipairs(report.diagnosticValues(problems)) do
+            for _, value in ipairs(require("nupp.tools.cli.report").diagnosticValues(problems)) do
                 diagnostics[#diagnostics + 1] = value
             end
-            report.write({
+            require("nupp.tools.cli.report").write({
                 ok = code == 0,
                 diagnostics = diagnostics,
                 written = write and true or false,
@@ -153,7 +148,14 @@ local function run(options: any): integer
             if asJson then
                 problems[
                     #problems + 1
-                ] = report.runDiagnostic(report.MANIFEST, message, nil, packagemanifest.named(directory))
+                ] = require(
+                    "nupp.tools.cli.report"
+                ).runDiagnostic(
+                    require("nupp.tools.cli.report").MANIFEST,
+                    message,
+                    nil,
+                    packagemanifest.named(directory)
+                )
             else
                 io.stderr:write("nupp: " .. message .. "\n")
             end
@@ -186,7 +188,7 @@ local function run(options: any): integer
     }) or nil
     local textNeeded = write and true or false
     local digest = env.compilerServices and env.compilerServices.hash and env.compilerServices.hash.digest
-        or hash.digest
+        or require("nupp.compiler.hash").digest
     local optionsKey = nil
 
     local function verdictKey(path: string, source: string): string
@@ -206,14 +208,16 @@ local function run(options: any): integer
     -- its path with the one diagnostic that says so.
     local function fileFailure(path: string, err: string?, help: string): nil
         local collected = asJson and {} or nil
-        report.fileFailure(path, err, help, collected)
+        require("nupp.tools.cli.report").fileFailure(path, err, help, collected)
         if collected then
-            failures[#failures + 1] = {file = path, diagnostics = report.diagnosticValues(collected)}
+            failures[
+                #failures + 1
+            ] = {file = path, diagnostics = require("nupp.tools.cli.report").diagnosticValues(collected)}
         end
     end
 
     for _, path in ipairs(paths) do
-        local source, err = fs.readFile(path)
+        local source, err = require("nupp.compiler.fs").readFile(path)
         -- Looked up once above the chain: the key digests the whole file, so an arm
         -- that asked for itself would hash the file again.
         local verdict = source and settled and settled.get(verdictKey(path, source)) or nil
@@ -239,7 +243,9 @@ local function run(options: any): integer
                 -- Could not be formatted, which is a different answer from being
                 -- unformatted, and the list form cannot tell them apart.
                 if asJson then
-                    failures[#failures + 1] = {file = path, diagnostics = report.diagnosticValues(errors)}
+                    failures[
+                        #failures + 1
+                    ] = {file = path, diagnostics = require("nupp.tools.cli.report").diagnosticValues(errors)}
                 else
                     compiler.diagnostics.report(errors)
                 end
@@ -250,7 +256,7 @@ local function run(options: any): integer
                     -- truncates a temporary file rather than the user's source, and
                     -- a failed rewrite is a reported failure rather than a raised
                     -- one that abandons the remaining files.
-                    local wrote, writeErr = fs.writeFile(path, formatted)
+                    local wrote, writeErr = require("nupp.compiler.fs").writeFile(path, formatted)
                     if not wrote then
                         fileFailure(path, tostring(writeErr), "check that the path is writable")
                         failed = true

@@ -8,10 +8,7 @@ not of the command line, and a caller reaching it another way should meet it too
 
 import io.cli
 
-import nupp.tools.build.project
-import nupp.tools.cli.report
 import nupp.tools.cli.error
-import nupp.tools.cli.projectroot
 
 local usageError = error.forCommand("clean")
 
@@ -25,8 +22,8 @@ local REPORT_SCHEMA = {
             .. "in which case these are the paths that would be."
         },
         dryRun = {type = "boolean"},
-        ok = report.OK,
-        diagnostics = report.DIAGNOSTICS,
+        ok = require("nupp.tools.cli.report").OK,
+        diagnostics = require("nupp.tools.cli.report").DIAGNOSTICS,
     },
     required = {"ok", "removed", "dryRun", "diagnostics"},
 }
@@ -38,7 +35,7 @@ local function run(options: any): integer
     end
     local values = options
     local asJson = values.format == "json"
-    local directory, rootProblem = projectroot.choose(values.root, asJson)
+    local directory, rootProblem = require("nupp.tools.cli.projectroot").choose(values.root, asJson)
     if directory == nil then
         return usageError(tostring(rootProblem))
     end
@@ -48,7 +45,7 @@ local function run(options: any): integer
     end
     local removed: {string} = {}
     local diagnostics: {any} = {}
-    local code = project.clean(directory, {
+    local code = require("nupp.tools.build.project").clean(directory, {
         target = values.target,
         platform = values.platform,
         dryRun = values.dryRun,
@@ -56,11 +53,11 @@ local function run(options: any): integer
         diagnostics = asJson and diagnostics or nil
     })
     if asJson then
-        report.write({
+        require("nupp.tools.cli.report").write({
             ok = code == 0,
             removed = removed,
             dryRun = dryRun,
-            diagnostics = report.diagnosticValues(diagnostics)
+            diagnostics = require("nupp.tools.cli.report").diagnosticValues(diagnostics)
         })
     end
 

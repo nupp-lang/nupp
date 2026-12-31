@@ -15,9 +15,7 @@ import io.cli
 import nupp.tools.cli.report
 import nupp.compiler.vm
 import nupp.tools.bytecodelisting
-import nupp.tools.terminalhighlight
 import nupp.tools.cli.error
-import nupp.compiler.fs
 
 local usageError = error.forCommand("bc")
 
@@ -147,18 +145,20 @@ end
 --- is how the CLI reads its grammar -- `nupp --help` must not load a compiler to
 --- print a list of commands.
 local function palette(source: string): bytecodelisting.Palette
-    local colors = terminalhighlight.palette(cli.colorenabled(io.stdout))
-    local rows = terminalhighlight.rows(source)
+    local colors = require("nupp.tools.terminalhighlight").palette(cli.colorenabled(io.stdout))
+    local rows = require("nupp.tools.terminalhighlight").rows(source)
 
     return {
         source = function(at: integer, text: string, column: integer): string
-            return terminalhighlight.paintRow(rows[at], text, colors, column, bytecodelisting.TRUNCATED)
+            return require(
+                "nupp.tools.terminalhighlight"
+            ).paintRow(rows[at], text, colors, column, bytecodelisting.TRUNCATED)
         end,
         gutter = function(text: string): string
-            return terminalhighlight.paint(colors, "comment", text)
+            return require("nupp.tools.terminalhighlight").paint(colors, "comment", text)
         end,
         instruction = function(text: string): string
-            return terminalhighlight.bytecode(text, colors)
+            return require("nupp.tools.terminalhighlight").bytecode(text, colors)
         end,
     }
 end
@@ -258,7 +258,7 @@ local function run(options: any): integer
         return 1
     end
 
-    local source, problem = fs.readFile(path)
+    local source, problem = require("nupp.compiler.fs").readFile(path)
     if not source then
         report.fileFailure(path, problem, "check that the path exists and is readable", collected)
         return fail()

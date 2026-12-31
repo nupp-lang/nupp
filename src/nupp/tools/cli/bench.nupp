@@ -10,7 +10,6 @@ deadlines, comparing baselines, and retaining machine-readable history.
 import io.cli
 
 import nupp.tools.cli.report
-import nupp.tools.benchrunner
 import nupp.tools.cli.error
 import nupp.tools.benchrunner.{Options}
 
@@ -264,7 +263,9 @@ local function run(options: any): integer
         or type(hosted) == "string" and hosted
         or tostring(io.cli.args[0] or "nupp")
 
-    return benchrunner.run(
+    return require(
+        "nupp.tools.benchrunner"
+    ).run(
         {
             executable = executable,
             baseline = values.baseline,

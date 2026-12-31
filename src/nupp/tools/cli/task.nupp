@@ -18,9 +18,7 @@ import io.cli
 
 import nupp.compiler.packagemanifest
 import nupp.tools.cli.report
-import nupp.tools.build.project
 import nupp.tools.cli.error
-import nupp.tools.cli.projectroot
 
 local usageError = error.forCommand("task")
 
@@ -161,7 +159,7 @@ local function writeTask(out: {string}, style: any, task: any)
 end
 
 local function list(directory: string, name: string?, format: string?): integer
-    local info, err, code = project.describeTasks(directory, name)
+    local info, err, code = require("nupp.tools.build.project").describeTasks(directory, name)
     if not info then
         if format == "json" then
             return report.failure(REPORT_SCHEMA, {
@@ -174,7 +172,7 @@ local function list(directory: string, name: string?, format: string?): integer
     if format == "json" then
         local document = info as {[string]: any}
         document.ok = true
-        io.write(project.encode(document) .. "\n")
+        io.write(require("nupp.tools.build.project").encode(document) .. "\n")
         return 0
     end
     local style = cli.style(io.stdout)
@@ -254,7 +252,7 @@ local record Task
 end
 
 function Task.run(self): integer
-    local directory, rootProblem = projectroot.choose(self.root, self.format == "json")
+    local directory, rootProblem = require("nupp.tools.cli.projectroot").choose(self.root, self.format == "json")
     if directory == nil then
         return usageError(tostring(rootProblem))
     end
@@ -270,7 +268,7 @@ function Task.run(self): integer
         return usageError("a task name or --list is required")
     end
 
-    return project.runTask(directory, self.name, self.arguments)
+    return require("nupp.tools.build.project").runTask(directory, self.name, self.arguments)
 end
 
 function Task.reportSchema(): any

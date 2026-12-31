@@ -2,9 +2,6 @@
 
 import io.cli
 
-import nupp.tools.cli.debug
-import nupp.tools.mcp.server
-
 --- Serve this project's debugger and compiler to an agent, over MCP.
 ---
 --- A client starts this and talks to it on standard input and output. Its tools
@@ -31,12 +28,12 @@ local record Mcp
 end
 
 function Mcp.run(self): integer
-    local host, refused = debug.hostFor(self, "mcp")
+    local host, refused = require("nupp.tools.cli.debug").hostFor(self, "mcp")
     if host == nil then
         return refused
     end
 
-    return server.serve(host)
+    return require("nupp.tools.mcp.server").serve(host)
 end
 
 @allow("private-export-type")

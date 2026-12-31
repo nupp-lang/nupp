@@ -10,10 +10,7 @@ determinism rests on.
 
 import io.cli
 
-import nupp.compiler.fs
-import nupp.compiler.process
 import nupp.tools.vm.fixpoint
-import nupp.tools.build.project
 import nupp.tools.cli.error
 import serde.json
 import nupp.tools.vm.packaging
@@ -59,7 +56,7 @@ local function coreFixpoint(
     result: {[string]: any},
     diagnostics: {any}
 ): integer
-    local root = fs.absolute(".")
+    local root = require("nupp.compiler.fs").absolute(".")
     result.target = "core"
 
     local function say(line: string): nil
@@ -79,9 +76,11 @@ local function coreFixpoint(
     if pair == nil then
         return fail(tostring(problem))
     end
-    local out = fs.join(root, "build/core-fixpoint")
-    local bridge = fs.join(out, "bridge")
-    local status, built = process.capture({"sh", fs.join(root, "scripts/core-bridge")}, {
+    local out = require("nupp.compiler.fs").join(root, "build/core-fixpoint")
+    local bridge = require("nupp.compiler.fs").join(out, "bridge")
+    local status, built = require(
+        "nupp.compiler.process"
+    ).capture({"sh", require("nupp.compiler.fs").join(root, "scripts/core-bridge")}, {
         cwd = root,
         env = {NUPP_CORE_BRIDGE_DIR = bridge}
     })
@@ -89,8 +88,8 @@ local function coreFixpoint(
         return fail("the core bridge did not build: " .. tostring(built))
     end
     local builtBridge = tostring(built):match("([^\r\n]+)\r?\n?$") or bridge
-    local runtime = fs.join(builtBridge, "nupp-core")
-    if fs.exists(runtime .. ".exe") then
+    local runtime = require("nupp.compiler.fs").join(builtBridge, "nupp-core")
+    if require("nupp.compiler.fs").exists(runtime .. ".exe") then
         runtime = runtime .. ".exe"
     end
     local found = fixpoint.runCore(root, out, say, fixpoint.compilerRecipe(root, pair as string, runtime))
@@ -98,9 +97,16 @@ local function coreFixpoint(
         return fail(tostring(found.reason))
     end
     -- What each stage ran on and emitted, for whoever reviews the run.
-    fs.writeFile(fs.join(out, "receipt.json"), json.encodevalue({stages = found.stages}))
+    require("nupp.compiler.fs").writeFile(
+        require("nupp.compiler.fs").join(out, "receipt.json"),
+        json.encodevalue({
+            stages = found.stages
+        })
+    )
     if values.packageSeed then
-        local revisionStatus, head = process.capture({"git", "rev-parse", "HEAD"}, {cwd = root})
+        local revisionStatus, head = require("nupp.compiler.process").capture({"git", "rev-parse", "HEAD"}, {
+            cwd = root
+        })
         if revisionStatus ~= 0 then
             return fail("cannot name the source revision to package: " .. tostring(head))
         end
@@ -123,7 +129,7 @@ local function coreFixpoint(
             root,
             packaged.archive,
             packaged.sha256,
-            fs.join(root, "build/core-fixpoint-cold"),
+            require("nupp.compiler.fs").join(root, "build/core-fixpoint-cold"),
             say,
             function(installed: string): fixpoint.CoreRecipe
                 return fixpoint.compilerRecipe(root, installed, runtime)
@@ -167,10 +173,13 @@ local function run(options: any): integer
     local code: integer
     local config: any, manifestErr: string? = nil, nil
     if not values.binary then
-        config, manifestErr = project.loadManifest(".")
+        config, manifestErr = require("nupp.tools.build.project").loadManifest(".")
     end
     if values.binary then
-        code = project.binaryFixpoint(".", {result = asJson and result or nil, diagnostics = collected})
+        code = require("nupp.tools.build.project").binaryFixpoint(".", {
+            result = asJson and result or nil,
+            diagnostics = collected
+        })
     elseif config == nil then
         diagnostics[#diagnostics + 1] = report(asJson, "NUPP0002", tostring(manifestErr))
         code = 1

@@ -11,11 +11,8 @@ import io.cli
 
 import nupp.tools.cli.report
 import nupp.tools.debug.schemas
-import nupp.tools.debug.operations
 import nupp.tools.cli.error
-import nupp.tools.cli.projectroot
 import nupp.tools.debug.runs
-import nupp.tools.debug.disclosure
 import nupp.tools.debug.text
 import nupp.tools.debug.launch
 
@@ -37,7 +34,7 @@ export type Operation = {
 --- The project's runs and the level its answers are held to, or a printed refusal.
 export function hostFor(values: any, name: string): (any, integer)
     local usageError = error.forCommand(name)
-    local directory, problem = projectroot.choose(values.root, true)
+    local directory, problem = require("nupp.tools.cli.projectroot").choose(values.root, true)
     if directory == nil then
         return nil, usageError(tostring(problem))
     end
@@ -45,7 +42,7 @@ export function hostFor(values: any, name: string): (any, integer)
     if store == nil then
         return nil, usageError(tostring(storeProblem))
     end
-    local policy, policyProblem = disclosure.policy(directory, values.disclose)
+    local policy, policyProblem = require("nupp.tools.debug.disclosure").policy(directory, values.disclose)
     if policy == nil then
         return nil, usageError(tostring(policyProblem))
     end
@@ -62,7 +59,7 @@ local function give(host: any, values: any, reply: any): integer
     else
         io.stderr:write(error.message(reply.error.message), "\n")
     end
-    operations.log(host, reply)
+    require("nupp.tools.debug.operations").log(host, reply)
 
     return reply.ok and 0 or 1
 end
@@ -70,7 +67,9 @@ end
 local function startRun(host: any, request: any, executable: string?): (any, any)
     local timeout = request.timeout or TIMEOUT_SECONDS
     if timeout <= 0 then
-        return nil, operations.refuse("bad-timeout", "a timeout is a number of seconds above 0")
+        return nil, require(
+            "nupp.tools.debug.operations"
+        ).refuse("bad-timeout", "a timeout is a number of seconds above 0")
     end
     local job, problem = launch.start(
         host.store,
@@ -79,7 +78,7 @@ local function startRun(host: any, request: any, executable: string?): (any, any
         executable
     )
     if job == nil then
-        return nil, operations.refuse("cannot-start", problem as string)
+        return nil, require("nupp.tools.debug.operations").refuse("cannot-start", problem as string)
     end
 
     return job, nil
@@ -142,7 +141,7 @@ function DebugRun.run(self): integer
     while not job:poll(POLL_MS) do
     end
 
-    return give(host, self, operations.overview(host, job.run.name))
+    return give(host, self, require("nupp.tools.debug.operations").overview(host, job.run.name))
 end
 
 --- Say what a saved run did and where it failed.
@@ -182,7 +181,7 @@ function Overview.run(self): integer
         return refused
     end
 
-    return give(host, self, operations.overview(host, self.run_))
+    return give(host, self, require("nupp.tools.debug.operations").overview(host, self.run_))
 end
 
 --- Show the stack, variables and objects of a failure.
@@ -241,7 +240,7 @@ function State.run(self): integer
         return refused
     end
 
-    return give(host, self, operations.state(host, self as any))
+    return give(host, self, require("nupp.tools.debug.operations").state(host, self as any))
 end
 
 --- List the project's saved runs, newest first.
@@ -282,7 +281,7 @@ function List.run(self): integer
             what = item.test ~= nil and "test " .. item.test or tostring(item.program),
             status = store:status(item),
             startedBy = item.startedBy,
-            startedAt = operations.startedAt(item),
+            startedAt = require("nupp.tools.debug.operations").startedAt(item),
             failures = #store:reports(item.name),
             keep = item.keep == true
         }
@@ -399,7 +398,7 @@ export const OPERATIONS: {Operation} = {
         command = Overview,
         output = schemas.RUN,
         answer = function(host: any, request: any): any
-            return operations.overview(host, request.run_)
+            return require("nupp.tools.debug.operations").overview(host, request.run_)
         end
     },
     {
@@ -407,7 +406,7 @@ export const OPERATIONS: {Operation} = {
         command = State,
         output = schemas.STATE,
         answer = function(host: any, request: any): any
-            return operations.state(host, request)
+            return require("nupp.tools.debug.operations").state(host, request)
         end
     }
 }

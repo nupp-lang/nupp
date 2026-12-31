@@ -10,11 +10,6 @@ import io.cli
 
 import nupp.compiler.packagemanifest
 import nupp.tools.cli.report
-import nupp.tools.doc
-import nupp.compiler.fs
-import nupp.tools.build.deps
-import nupp.tools.cli.error
-import nupp.tools.cli.projectroot
 import nupp.tools.build.manifest
 import nupp.tools.build.manifest.{Config, Target}
 
@@ -50,14 +45,14 @@ local function run(options: any): integer
                 kind = values.kind or settings and settings.format or "",
             })
         end
-        io.stderr:write(error.message(problem) .. "\n")
+        io.stderr:write(require("nupp.tools.cli.error").message(problem) .. "\n")
 
         return 1
     end
 
-    local directory, rootProblem = projectroot.choose(values.root, asJson)
+    local directory, rootProblem = require("nupp.tools.cli.projectroot").choose(values.root, asJson)
     if directory == nil then
-        return error.forCommand("doc")(tostring(rootProblem))
+        return require("nupp.tools.cli.error").forCommand("doc")(tostring(rootProblem))
     end
     -- A directory with no manifest documents with the defaults. One that has a
     -- manifest that does not load is an error, as it is for every other command,
@@ -71,26 +66,22 @@ local function run(options: any): integer
         config = loaded
     end
     local settingsErr: any = nil
-    settings, settingsErr = doc.manifestSettings(config, values.target)
+    settings, settingsErr = require("nupp.tools.doc").manifestSettings(config, values.target)
     if not settings then
         return fail(report.UNKNOWN_NAME, settingsErr, packagemanifest.named(directory))
     end
     -- What the docs target depends on is installed before it renders, so a page
     -- that runs a rock's code on a fresh checkout finds it rather than reporting a
     -- library nobody was told to install.
-    local installed, depErr = deps.build(
-        directory,
-        settings.outDir or "build",
-        config as Config,
-        {},
-        settings as Target
-    )
+    local installed, depErr = require(
+        "nupp.tools.build.deps"
+    ).build(directory, settings.outDir or "build", config as Config, {}, settings as Target)
     if not installed then
         return fail(report.TOOL_FAILED, depErr)
     end
     local output = values.output
     if output ~= nil and directory ~= "." then
-        output = fs.absolute(output)
+        output = require("nupp.compiler.fs").absolute(output)
     end
     local opts: {[string]: any} = {output = output, title = values.title}
     opts.format = values.kind
@@ -99,10 +90,10 @@ local function run(options: any): integer
         -- which is also what became of a format word written where a path goes.
         local sources: {string} = {}
         for _, path in ipairs(values.paths) do
-            if not fs.exists(path) then
+            if not require("nupp.compiler.fs").exists(path) then
                 return fail(report.UNREADABLE, "no source file or directory named " .. path, path)
             end
-            sources[#sources + 1] = directory == "." and path or fs.absolute(path)
+            sources[#sources + 1] = directory == "." and path or require("nupp.compiler.fs").absolute(path)
         end
         opts.sources = sources
     end
@@ -114,7 +105,9 @@ local function run(options: any): integer
         opts.written = written
         opts.diagnostics = diagnostics
     end
-    local code, rendered, resolved = doc.build(directory, config as Config, settings as Target, opts)
+    local code, rendered, resolved = require(
+        "nupp.tools.doc"
+    ).build(directory, config as Config, settings as Target, opts)
     if asJson then
         report.write({
             ok = code == 0,

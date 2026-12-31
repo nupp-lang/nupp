@@ -11,8 +11,6 @@ import io.cli
 import nupp.compiler.packagemanifest
 import nupp.tools.cli.report
 import nupp.compiler.lints
-import nupp.tools.build.project
-import nupp.tools.cli.projectroot
 import nupp.tools.cli.error
 
 local REPORT_SCHEMA = {
@@ -65,7 +63,7 @@ local function levelPaint(style: cli.Style, level: string): function(string): st
 end
 
 local function run(options: any): integer
-    local directory, rootProblem = projectroot.choose(options.root, options.format == "json")
+    local directory, rootProblem = require("nupp.tools.cli.projectroot").choose(options.root, options.format == "json")
     if directory == nil then
         return error.forCommand("lints")(tostring(rootProblem))
     end
@@ -75,7 +73,7 @@ local function run(options: any): integer
     -- manifest that exists and cannot be loaded is an error.
     local config: any = nil
     if packagemanifest.located(directory) ~= nil then
-        local loaded, err = project.loadManifest(directory)
+        local loaded, err = require("nupp.tools.build.project").loadManifest(directory)
         if not loaded then
             if options.format == "json" then
                 return report.failure(REPORT_SCHEMA, {

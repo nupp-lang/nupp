@@ -3,8 +3,6 @@
 import io.cli
 
 import nupp.compiler
-import nupp.compiler.syntax.parser
-import nupp.compiler.syntax.cst
 import nupp.compiler.types
 import nupp.compiler.diagnostics
 import nupp.compiler.project
@@ -76,7 +74,7 @@ local function run(options: any): integer
         if not node then
             return nil
         end
-        if cst.isToken(node) then
+        if require("nupp.compiler.syntax.cst").isToken(node) then
             return node
         end
         for _, child in ipairs(node) do
@@ -106,7 +104,7 @@ local function run(options: any): integer
     local markedOperands = {}
 
     local function visit(node, file, inUnsafe)
-        if not node or cst.isToken(node) then
+        if not node or require("nupp.compiler.syntax.cst").isToken(node) then
             return
         end
         local operand = node.expressionPermissionOperand
@@ -303,7 +301,7 @@ local function run(options: any): integer
     for _, file in ipairs(sourceFiles(positional, compiler.fs)) do
         local source, readErr = compiler.fs.readFile(file)
         if source then
-            local result = parser.parse(source, file)
+            local result = require("nupp.compiler.syntax.parser").parse(source, file)
             if #result.errors == 0 then
                 local diags = check.check(result, file, env as {[string]: any}, {strict = false})
                 local errors = {}

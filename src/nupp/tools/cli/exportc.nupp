@@ -4,18 +4,9 @@ import io.cli
 
 import nupp.compiler.packagemanifest
 import nupp.tools.cli.report
-import nupp.compiler.fs
-import nupp.tools.build.manifest
-import nupp.compiler.syntax.parser
-import nupp.compiler.cinterop.cabi
 import nupp.compiler
-import nupp.compiler.targetlayout
 import nupp.compiler.project
-import nupp.compiler.check
 import nupp.tools.cli.error
-import nupp.compiler.syntax.cst
-import nupp.tools.cli.projectroot
-import nupp.tools.build.tasks
 
 local usageError = error.forCommand("export-c")
 
@@ -35,7 +26,7 @@ local REPORT_SCHEMA = {
 -- than captured. That is what lets the visitor be written once above the loop over the
 -- files: a function built inside a loop is one LuaJIT never compiles.
 local function walk(node: any, visit: function(any, any): nil, context: any)
-    if not node or cst.isToken(node) then
+    if not node or require("nupp.compiler.syntax.cst").isToken(node) then
         return
     end
     visit(node, context)
@@ -60,7 +51,7 @@ local function run(options: any): integer
     local positional: {string} = options.inputs
     local paths: {string}, selections: {string} = {}, {}
     for _, value in ipairs(positional as {string}) do
-        if fs.exists(value) then
+        if require("nupp.compiler.fs").exists(value) then
             paths[#paths + 1] = value
         else
             selections[#selections + 1] = value
@@ -89,20 +80,20 @@ local function run(options: any): integer
         return 1
     end
 
-    local directory, rootProblem = projectroot.choose(options.root, options.format == "json")
+    local directory, rootProblem = require("nupp.tools.cli.projectroot").choose(options.root, options.format == "json")
     if directory == nil then
         return usageError(tostring(rootProblem))
     end
-    local config, configErr = manifest.load(directory)
+    local config, configErr = require("nupp.tools.build.manifest").load(directory)
     if not config then
         return refuse(report.MANIFEST, tostring(configErr))
     end
-    local target, targetErr = tasks.targetConfig(config, options.target)
+    local target, targetErr = require("nupp.tools.build.tasks").targetConfig(config, options.target)
     if not target then
         return refuse(report.UNKNOWN_NAME, tostring(targetErr))
     end
     config._target = target
-    local layoutKey = target.layoutTarget or targetlayout.hostKey()
+    local layoutKey = target.layoutTarget or require("nupp.compiler.targetlayout").hostKey()
     if not layoutKey then
         return refuse(report.MANIFEST, "the compiler host has no modeled C layout; configure build.layoutTarget")
     end
@@ -128,21 +119,21 @@ local function run(options: any): integer
     end
 
     for _, path in ipairs(paths) do
-        local source, readErr = fs.readFile(path)
+        local source, readErr = require("nupp.compiler.fs").readFile(path)
         if not source then
             allDiagnostics[
                 #allDiagnostics + 1
             ] = report.fileDiagnostic(path, tostring(readErr), "check that the path exists and is readable")
         else
-            local result = parser.parse(source, path)
+            local result = require("nupp.compiler.syntax.parser").parse(source, path)
             for _, one in ipairs(result.errors) do
                 allDiagnostics[#allDiagnostics + 1] = one
             end
             if #result.errors == 0 then
                 local moduleName = project.env.moduleNameForPath(env, path)
-                local diagnostics, _, exports = check.check(result, path, env as {[string]: any}, {
-                    moduleName = moduleName
-                })
+                local diagnostics, _, exports = require(
+                    "nupp.compiler.check"
+                ).check(result, path, env as {[string]: any}, {moduleName = moduleName})
                 for _, one in ipairs(diagnostics) do
                     allDiagnostics[#allDiagnostics + 1] = one
                 end
@@ -187,7 +178,7 @@ local function run(options: any): integer
                 return false
             end
         end
-        local description, why = cabi.aggregate(t, layoutKey)
+        local description, why = require("nupp.compiler.cinterop.cabi").aggregate(t, layoutKey)
         if not description then
             local site = sites[selection]
             allDiagnostics[
@@ -204,12 +195,12 @@ local function run(options: any): integer
         end
         described[t] = true
         for _, dependency in ipairs(description.dependencies or {}) do
-            if not describe(dependency, cabi.identity(dependency)) then
+            if not describe(dependency, require("nupp.compiler.cinterop.cabi").identity(dependency)) then
                 return false
             end
         end
         for _, dependency in ipairs(description.pointerDependencies or {}) do
-            if not describe(dependency, cabi.identity(dependency)) then
+            if not describe(dependency, require("nupp.compiler.cinterop.cabi").identity(dependency)) then
                 return false
             end
         end
@@ -246,12 +237,12 @@ local function run(options: any): integer
             for _, parameter in ipairs(functions[selection].params or {}) do
                 local t = pointedAt(parameter.type)
                 if t and t.tag == "nominal" and t.declKind == "struct" and not t.cdefName then
-                    describe(t, cabi.identity(t))
+                    describe(t, require("nupp.compiler.cinterop.cabi").identity(t))
                 end
             end
             local t = pointedAt(functions[selection].result)
             if t and t.tag == "nominal" and t.declKind == "struct" and not t.cdefName then
-                describe(t, cabi.identity(t))
+                describe(t, require("nupp.compiler.cinterop.cabi").identity(t))
             end
         else
             allDiagnostics[
@@ -269,7 +260,9 @@ local function run(options: any): integer
 
     local text = nil
     if not failed then
-        local rendered, why = cabi.header(aggregateDescriptions, functionSignatures, output)
+        local rendered, why = require(
+            "nupp.compiler.cinterop.cabi"
+        ).header(aggregateDescriptions, functionSignatures, output)
         if not rendered then
             allDiagnostics[
                 #allDiagnostics + 1
@@ -280,7 +273,7 @@ local function run(options: any): integer
         end
     end
     if text then
-        local written, writeErr = fs.writeFileIfChanged(output, text)
+        local written, writeErr = require("nupp.compiler.fs").writeFileIfChanged(output, text)
         if not written then
             allDiagnostics[
                 #allDiagnostics + 1

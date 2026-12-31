@@ -3,12 +3,6 @@
 import io.cli
 
 import nupp.tools.cli.report
-import nupp.tools.editionmigrate
-import nupp.compiler.fs
-import nupp.tools.fmt
-import nupp.tools.movemethods
-import nupp.compiler.syntax.parser
-import nupp.compiler.check
 import nupp.compiler
 import nupp.compiler.diagnosticsource
 import nupp.tools.migrate
@@ -113,8 +107,12 @@ end
 local function runEdition(options: any): integer
     local asJson = options.format == "json"
     local asking = options.dryRun and true or false
-    if options.edition ~= editionmigrate.TARGET then
-        return usageError(("--edition takes %d, the edition this compiler migrates to"):format(editionmigrate.TARGET))
+    if options.edition ~= require("nupp.tools.editionmigrate").TARGET then
+        return usageError(
+            (
+                "--edition takes %d, the edition this compiler migrates to"
+            ):format(require("nupp.tools.editionmigrate").TARGET)
+        )
     end
     if options.dialect ~= nil and options.dialect ~= "auto" then
         return usageError("--edition migrates a package and takes no --dialect")
@@ -124,7 +122,7 @@ local function runEdition(options: any): integer
         return usageError("--edition migrates one package; name its directory")
     end
     local root = positional[1] or "."
-    local plan, why, failure = editionmigrate.planPackage(root)
+    local plan, why, failure = require("nupp.tools.editionmigrate").planPackage(root)
     local failures: {any} = {}
     local errors: {string} = {}
     if not plan then
@@ -140,7 +138,7 @@ local function runEdition(options: any): integer
     local flagged = report.diagnosticValues(flags)
     local written = false
     if plan and not asking and #errors == 0 then
-        local path, err = editionmigrate.write(plan)
+        local path, err = require("nupp.tools.editionmigrate").write(plan)
         if path then
             errors[#errors + 1] = path .. ": " .. tostring(err)
             failures[#failures + 1] = report.fileDiagnostic(path, tostring(err), "check that the file is writable")
@@ -188,7 +186,7 @@ local function runEdition(options: any): integer
         report.write({
             ok = #errors == 0,
             dryRun = asking,
-            edition = editionmigrate.TARGET,
+            edition = require("nupp.tools.editionmigrate").TARGET,
             migrations = migrations,
             diagnostics = diagnostics,
         })
@@ -196,7 +194,7 @@ local function runEdition(options: any): integer
         if groups then
             io.write(("%s: renamed %s%s\n"):format(groups.source, groups.destination, asking and " (planned)" or ""))
         end
-        if plan.edition == editionmigrate.TARGET and not groups and #plan.flagged == 0 then
+        if plan.edition == require("nupp.tools.editionmigrate").TARGET and not groups and #plan.flagged == 0 then
             io.write(("%s is edition %d already; nothing to migrate\n"):format(plan.manifestPath, plan.edition))
         else
             for _, migration in ipairs(migrations) do
@@ -219,7 +217,11 @@ local function runEdition(options: any): integer
                 io.write(
                     (
                         "%s: edition = %d%s\n"
-                    ):format(plan.manifestPath, editionmigrate.TARGET, asking and " (planned)" or "")
+                    ):format(
+                        plan.manifestPath,
+                        require("nupp.tools.editionmigrate").TARGET,
+                        asking and " (planned)" or ""
+                    )
                 )
             end
             for _, item in ipairs(plan.flagged) do
@@ -267,10 +269,10 @@ local function runMethods(options: any): integer
     end
 
     for _, path in ipairs(paths) do
-        local source, unreadable = fs.readFile(path)
+        local source, unreadable = require("nupp.compiler.fs").readFile(path)
         local plan, why = nil, nil
         if source then
-            plan, why = movemethods.plan(source, path)
+            plan, why = require("nupp.tools.movemethods").plan(source, path)
         end
         if not source then
             fail(path, tostring(unreadable), "check that the path exists and is readable")
@@ -279,11 +281,11 @@ local function runMethods(options: any): integer
         else
             local text = plan.text
             if plan.moved > 0 then
-                text = (fmt.format(plan.text, path)) or plan.text
+                text = (require("nupp.tools.fmt").format(plan.text, path)) or plan.text
             end
             local written = false
             if plan.moved > 0 and not asking then
-                local wrote, unwritable = fs.writeFile(path, text)
+                local wrote, unwritable = require("nupp.compiler.fs").writeFile(path, text)
                 written = wrote and true or false
                 if not wrote then
                     fail(path, tostring(unwritable), "check that the file is writable")
@@ -360,7 +362,7 @@ local function run(options: any): integer
     end
 
     for _, path in ipairs(paths) do
-        local source, readErr = fs.readFile(path)
+        local source, readErr = require("nupp.compiler.fs").readFile(path)
         if not source then
             fileFailed(path, readErr, "check that the path exists and is readable")
         else
@@ -382,8 +384,9 @@ local function run(options: any): integer
         -- still listed, as untouched, so a reader sees what was asked for and not
         -- only what was reached before the stop.
         local function attempt(plan: any): boolean
-            local result = parser.parse(plan.text, plan.destination)
-            local checked = #result.errors == 0 and check.check(result, plan.destination, env as {[string]: any})
+            local result = require("nupp.compiler.syntax.parser").parse(plan.text, plan.destination)
+            local checked = #result.errors == 0
+                and require("nupp.compiler.check").check(result, plan.destination, env as {[string]: any})
                 or result.errors
             local fatal = nil
             for _, diagnostic in ipairs(checked) do
@@ -397,7 +400,7 @@ local function run(options: any): integer
                 public[#public + 1] = publicPlan(plan, false, asJson)
                 return false
             end
-            local wrote, writeErr = fs.writeFile(plan.destination, plan.text)
+            local wrote, writeErr = require("nupp.compiler.fs").writeFile(plan.destination, plan.text)
             if not wrote then
                 fileFailed(plan.destination, writeErr, "check that the destination is writable")
                 public[#public + 1] = publicPlan(plan, false, asJson)
