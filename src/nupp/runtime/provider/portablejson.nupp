@@ -9,13 +9,12 @@ local numberSyntax = require("nupp.codec.json.number")
 local metatable = require("nupp.internal.metatable")
 
 --[[
-Portable implementation of `data.json` API 2 using vendored Lunajson.
+Portable implementation of `data.json` API 2, in Nupp throughout.
 
-The independent decoder and encoder factories require neither FFI nor the `io`
-library. Lunajson handles JSON syntax, numbers, and escaping. This adapter
-validates UTF-8 and supplies Nupp's array/object markers, projection, verified
-fragments, and the writer backed by the shared
-[](bytes.Buffer) contract.
+`nupp.codec.json.internal.text` reads and writes JSON syntax, numbers and
+escaping, and needs neither FFI nor the `io` library. This module validates
+UTF-8 and supplies the array and object markers' meaning, projection, verified
+fragments, and the writer backed by the shared [](bytes.Buffer) contract.
 
 Import through [](serde.json). The facade retains this provider's functions
 and marker objects for the lifetime of the loaded module. Markers and verified
@@ -28,15 +27,11 @@ encoding and decoding remain available without a native parser artifact.
 ]]
 const {type Buffer} = require("nupp.io.internal.bytes")
 
-local newDecoder = require(
-    "nupp.runtime.vendor.lunajson.decoder"
-) as function(): function(string, integer?, any?, boolean?): any
-local newEncoder = require("nupp.runtime.vendor.lunajson.encoder") as function(): function(any, any?): string
+local syntax = require("nupp.codec.json.internal.text")
 local contracts = require("serde.json.internal.contracts")
-local core = {decode = newDecoder(), encode = newEncoder(),}
 local json = {}
 
-local ARRAY_MARKER, OBJECT_MARKER, ARRAY_SHAPE = {}, {}, {}
+local ARRAY_MARKER, OBJECT_MARKER, ARRAY_SHAPE = syntax.ARRAY, syntax.OBJECT, {}
 local ENCODED_VALUE, ENCODED_STRING = {}, {}
 local encodedStrings: any = metatable.weak("v")
 local verifiedStrings: any = metatable.weak("v")
@@ -84,34 +79,6 @@ local function classify(value: any): string, integer
     return "object", count
 end
 
-local function mark(value: any, nullValue: any?): any
-    -- A caller's null sentinel keeps whatever metatable it arrived with.
-    if type(value) ~= "table" or value == json.NULL or nullValue ~= nil and value == nullValue then
-        return value
-    end
-    local length = value[0]
-    if type(length) == "number" then
-        value[0] = nil
-        metatable.set(value, ARRAY_MARKER)
-        local into = 1
-        for index = 1, length do
-            local child = value[index]
-            value[index] = nil
-            if child ~= nil then
-                value[into] = mark(child, nullValue)
-                into = into + 1
-            end
-        end
-    else
-        metatable.set(value, OBJECT_MARKER)
-        for key, child in pairs(value) do
-            value[key] = mark(child, nullValue)
-        end
-    end
-
-    return value
-end
-
 function json.asArray(value: any): any
     writerprotocol.array(value)
 
@@ -135,18 +102,13 @@ function json.arrayOf(shape: any?): any
     return {[ARRAY_SHAPE] = shape == nil and true or shape,}
 end
 
--- The vendored decoder and encoder raise with their own chunk and line in front
--- of the reason. A caller is told what is wrong with its value or text, in the
--- form the native decoder uses, rather than where in the vendored code it was
--- noticed.
-local function vendorProblem(problem: any): string
+-- A problem raised while encoding, without the chunk and line a runtime error
+-- puts in front of its reason: a caller is told what is wrong with its value,
+-- not where in this codec it was noticed.
+local function withoutPosition(problem: any): string
     local text = tostring(problem)
     text = text:gsub("^%a:[^\n:]-:%d+: ", "", 1)
     text = text:gsub("^[^\n:]-:%d+: ", "", 1)
-    local at, reason = text:match("^parse error at (%d+): (.*)$")
-    if at ~= nil then
-        return "invalid JSON at byte " .. at .. ": " .. reason
-    end
 
     return text
 end
@@ -160,11 +122,8 @@ local function quote(text: string): string
     if not utf8.isvalid(text) then
         error("cannot encode invalid UTF-8 as JSON", 0)
     end
-    if string.find(text, "[%z\1-\31\"\\]") then
-        return core.encode(text)
-    end
 
-    return "\"" .. text .. "\""
+    return syntax.quote(text)
 end
 
 -- A scalar's JSON token, or nil for a value that takes the general encoder.
@@ -194,7 +153,11 @@ local function encodeValue(value: any, nullValue: any?, visiting: {[any]: boolea
         if token ~= nil then
             return token
         end
-        return core.encode(value, json.NULL)
+        if type(value) ~= "number" then
+            error("invalid type value", 0)
+        end
+
+        return syntax.number(value as number)
     end
     if depth >= 1024 then
         error("JSON serialization nesting exceeds 1024", 0)
@@ -226,7 +189,7 @@ end
 function json.encode(value: any, nullvalue: any?): string
     local ok, encoded = pcall(encodeValue, value, nullvalue, {}, 0)
     if not ok then
-        error(vendorProblem(encoded), 0)
+        error(withoutPosition(encoded), 0)
     end
 
     return encoded
@@ -236,12 +199,8 @@ function json.decode(text: string, nullvalue: any?): any
     if not utf8.isvalid(text) then
         error("invalid UTF-8 in JSON", 0)
     end
-    local ok, value = pcall(core.decode, text, nil, nullvalue, true)
-    if not ok then
-        error(vendorProblem(value), 0)
-    end
 
-    return mark(value, nullvalue)
+    return syntax.decode(text, nullvalue)
 end
 
 function json.isArray(value: any): boolean
@@ -318,7 +277,7 @@ function json.encodedString(value: string): any
     if not utf8.isvalid(value) then
         error("cannot encode invalid UTF-8 as JSON", 0)
     end
-    local encoded = metatable.set({bytes = core.encode(value),}, ENCODED_STRING)
+    local encoded = metatable.set({bytes = syntax.quote(value),}, ENCODED_STRING)
     encodedStrings[value] = encoded
 
     return encoded

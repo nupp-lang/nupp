@@ -11,7 +11,6 @@ a README.
 | Dependency | Pinned at | License | Carried by | Notice |
 | --- | --- | --- | --- | --- |
 | [ISA-L](https://github.com/intel/isa-l) | `2.32.1` | BSD-3-Clause | Checksums | [license](notices/ISA-L-LICENSE.txt), [CRC notices](notices/ISA-L-CRC-LICENSE.txt) |
-| [Lunajson](https://github.com/grafi-tt/lunajson) | `1.2.3` | MIT | Compiler runtime library | [notices/lunajson-LICENSE.txt](notices/lunajson-LICENSE.txt) |
 | [Unicode Character Database](https://www.unicode.org/versions/Unicode18.0.0/) | `18.0.0` | Unicode-3.0 | Regex Unicode tables | [notices/Unicode-LICENSE.txt](notices/Unicode-LICENSE.txt) |
 | [Rust regex test data](https://github.com/rust-lang/regex) | `1.12.4` | MIT or Apache-2.0 | Tests only | [notices/rust-regex-LICENSE-MIT.txt](notices/rust-regex-LICENSE-MIT.txt) |
 | [libffi](https://github.com/libffi/libffi) | `3.8.0` | MIT | Native core foreign calls | [notices/libffi-core-LICENSE.txt](notices/libffi-core-LICENSE.txt) |
@@ -27,10 +26,6 @@ a README.
 A binary carries only the facilities it links. The notices stay together here
 because each binary's facilities are decided independently, so one set is
 correct for all of them.
-
-Lunajson is committed under `src/nupp/runtime/vendor` and compiled into the
-compiler's runtime library. Its notice is repeated here so the release notices
-are complete in one place.
 
 `scripts/native-libraries` builds the pinned C libraries -- libffi, libuv,
 libcurl, ICU, OpenSSL, zlib, ISA-L and cmark-gfm -- with matched headers, and copies

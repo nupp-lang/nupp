@@ -1103,9 +1103,9 @@ function M.aTypeFunctionArgumentCarriesBytesNoEncodingWouldRead(): nil
     os.remove(dir)
     assert(loader("nupp.compiler.fs").mkdir(dir))
     local source = assert(io.open(dir .. "/patterns.lua", "wb"))
-    -- The shape lunajson has: one local bound to a control-byte pattern on one
-    -- branch and a high-byte one on the other, then matched. Both literal types
-    -- reach `string.find`'s type function, evaluated at check time.
+    -- The shape a vendored Lua JSON decoder had: one local bound to a control-byte
+    -- pattern on one branch and a high-byte one on the other, then matched. Both
+    -- literal types reach `string.find`'s type function, evaluated at check time.
     source:write(
         "local find = string.find\nlocal pattern\n"
         .. "if _VERSION == \"Lua 5.1\" then\n  pattern = \"[^\\32-\\255]\"\n"

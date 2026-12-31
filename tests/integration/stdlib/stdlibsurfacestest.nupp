@@ -629,7 +629,7 @@ function M.utf8ValidationCoversEveryShape(): nil
 end
 
 function M.portableJsonAndUriRejectTheSameMalformedUtf8(): nil
-    local json = loader("nupp.runtime.provider.lunajson")
+    local json = loader("nupp.runtime.provider.portablejson")
     local uri = loader("nupp.io.uri.whatwg")
     for _, case in ipairs(UTF8_SHAPES) do
         local value, valid = case[1], case[2]

@@ -30,7 +30,7 @@ function M.scalarBitopsMatchSignedWordVectors(): nil
 end
 
 function M.jsonPreservesMarkersAndGenericArrays(): nil
-    verify("json", "nupp.runtime.provider.lunajson")
+    verify("json", "nupp.runtime.provider.portablejson")
 end
 
 function M.tableStructsPreserveValueOperations(): nil
@@ -97,7 +97,7 @@ end
 
 -- base-passes: protects the retained provider and symbol namespace aliases.
 function M.directAliasesKeepTheProviderObject(): nil
-    test.truthy(legacy.rawequal(loader("nupp.codec.json.provider"), (loader("nupp.runtime.provider.lunajson"))))
+    test.truthy(legacy.rawequal(loader("nupp.codec.json.provider"), (loader("nupp.runtime.provider.portablejson"))))
     test.truthy(
         legacy.rawequal(loader("nupp.runtime.provider.suspension"), (loader("nupp.suspension.internal.provider")))
     )

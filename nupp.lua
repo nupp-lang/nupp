@@ -17,6 +17,7 @@ local RESOURCES = {
         output = "nupp/compiler/nupp/codec/json/internal/writerprotocol.nupp"
     },
     {source = "src/nupp/codec/json/number.nupp", output = "nupp/compiler/nupp/codec/json/number.nupp"},
+    {source = "src/nupp/codec/json/internal/text.nupp", output = "nupp/compiler/nupp/codec/json/internal/text.nupp"},
     {
         source = "src/nupp/codec/json/internal/recipe.nupp",
         output = "nupp/compiler/nupp/codec/json/internal/recipe.nupp"
@@ -620,7 +621,10 @@ local RESOURCES = {
     },
     {source = "src/nupp/runtime/browser/time.nupp", output = "nupp/compiler/nupp/runtime/browser/time.nupp"},
     {source = "src/nupp/runtime/browser/workers.nupp", output = "nupp/compiler/nupp/runtime/browser/workers.nupp"},
-    {source = "src/nupp/runtime/provider/lunajson.nupp", output = "nupp/compiler/nupp/runtime/provider/lunajson.nupp"},
+    {
+        source = "src/nupp/runtime/provider/portablejson.nupp",
+        output = "nupp/compiler/nupp/runtime/provider/portablejson.nupp"
+    },
     {source = "src/nupp/runtime/filesystemerror.nupp", output = "nupp/compiler/nupp/runtime/filesystemerror.nupp"},
     {source = "src/nupp/runtime/filesystemfd.nupp", output = "nupp/compiler/nupp/runtime/filesystemfd.nupp"},
     {source = "src/nupp/runtime/filesystem.nupp", output = "nupp/compiler/nupp/runtime/filesystem.nupp"},
@@ -802,14 +806,6 @@ local RESOURCES = {
     {source = "src/nupp/runtime/stringhelpers.nupp", output = "nupp/compiler/nupp/runtime/stringhelpers.nupp"},
     {source = "src/nupp/workers/inspection.nupp", output = "nupp/compiler/nupp/workers/inspection.nupp"},
     {source = "src/nupp/workers/progress.nupp", output = "nupp/compiler/nupp/workers/progress.nupp"},
-    {
-        source = "src/nupp/runtime/vendor/lunajson/decoder.lua",
-        output = "nupp/compiler/nupp/runtime/vendor/lunajson/decoder.lua"
-    },
-    {
-        source = "src/nupp/runtime/vendor/lunajson/encoder.lua",
-        output = "nupp/compiler/nupp/runtime/vendor/lunajson/encoder.lua"
-    },
     -- The built-in project templates `nupp init` scaffolds from.
     --
     -- They live outside `src` on purpose. A template's filenames carry the
