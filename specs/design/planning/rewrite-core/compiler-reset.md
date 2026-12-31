@@ -595,7 +595,8 @@ The [integer literal parser](unified-backend.md#integer-literal-parser),
 [simple escape decoder](unified-backend.md#static-string-results)
 run on both targets. The [hash-consing helpers](unified-backend.md#borrowed-records-and-wider-scalar-arguments)
 exercise an aliased record update and a three-argument key. The seed
-still drives compilation and linking.
+still drives compilation and linking. The [byte scans](unified-backend.md#byte-offsets-and-limits)
+now handle the literal decoder's escape digits, whitespace and delimiters.
 
 - [ ] **16. Migrate the complete compiler.** The resolver now handles
   imported layouts and aliases, callback fields, flat integer struct

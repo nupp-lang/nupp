@@ -110,10 +110,13 @@ local function summary(
     local borrowed: string? = nil
     local growth = false
     local flags = (d.structured or #d.actions > 0) and FRAMED or 0
-    local wide = #d.parameters > 2
+    local wide = #d.parameters + (d.byteSpan and 1 or 0) > 2
     for _, a in ipairs(d.actions) do
         local callee = a.callee
         if callee and a.span then
+            if wide then
+                tokens.reject(d.source, callee.at, "cannot forward a wide frame to a span helper")
+            end
             local name = callee.text
             local called = effects[name] or 0
             if known[name] ~= control.SPAN or masks[name] ~= 1 or called & (FRAMED | SUSPENDS) ~= FRAMED then
@@ -130,7 +133,8 @@ local function summary(
             and (
                 known[callee.text] ~= 1
                 or (masks[callee.text] or 0) ~= 0
-                or effects[callee.text] ~= 0 and not (d.structured and not wide and effects[callee.text] == FRAMED)
+                or effects[callee.text] ~= 0
+                and not (d.structured and (not wide or d.byteSpan) and effects[callee.text] == FRAMED)
             )
         then
             tokens.reject(d.source, callee.at, "expected a non-failing unary leaf " .. callee.text)

@@ -218,7 +218,7 @@ local function bind(
         local root = t.text:match("^([^.]+)") or ""
         local generic = names.generics[t.text]
         if generic and not parameters[root] and not locals[root] then
-            if d.structured and #d.parameters > 2 then
+            if d.structured and #d.parameters + (d.byteSpan and 1 or 0) > 2 then
                 tokens.reject(d.source, t.at, "a wide scalar graph cannot forward a frame to a span helper")
             end
             if not action or action.kind ~= "bind" then

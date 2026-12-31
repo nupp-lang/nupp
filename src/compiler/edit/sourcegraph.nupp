@@ -32,14 +32,15 @@ end
 
 export function lower(d: source.Declaration): control.Graph
     assert(d.structured)
-    if #d.parameters > 2 then
+    if #d.parameters > 2 and not d.byteSpan then
         source.requireWideGraph(d)
     end
     if #d.actions > 256 then
         tokens.reject(d.source, d.actions[257].key.at, "too many scalar statements")
     end
+    local lengthWord = d.byteSpan and 1 or 0
     local b: rows.Body = {
-        arity = d.byteSpan and 2 or #d.parameters,
+        arity = #d.parameters + lengthWord,
         types = {},
         blocks = {},
         operations = {},
@@ -484,7 +485,7 @@ export function lower(d: source.Declaration): control.Graph
             arrays[owner], scope.arrays[key], borrowed[owner] = 0, owner, i
             arrayOp(flow.ARGARRAY, owner, args[i], -1, d.first)
         elseif not recordWidths or not recordWidths[i] then
-            scope.order[#scope.order + 1], scope.values[key] = key, args[i]
+            scope.order[#scope.order + 1], scope.values[key] = key, args[i + lengthWord]
         end
     end
     sequence(scope, 1, #d.actions + 1, true)

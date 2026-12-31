@@ -211,13 +211,35 @@ local function byteDeclaration(text: string, items: {Token}, first: integer): (i
         or param == "assert"
         or tokenText(items, first + 5) ~= ":"
         or tokenText(items, first + 6) ~= "string"
-        or tokenText(items, first + 7) ~= ")"
-        or tokenText(items, first + 8) ~= ":"
-        or tokenText(items, first + 9) ~= "integer"
     then
         return nil, edits
     end
-    local last = tokenText(items, first + 10) == "?" and first + 10 or first + 9
+    local seen: {[string]: boolean} = {[param] = true}
+    local close = first + 7
+    for _ = 1, 2 do
+        if tokenText(items, close) ~= "," then
+            break
+        end
+        local scalar = tokenText(items, close + 1)
+        if not identifier(scalar)
+            or scalar == "assert"
+            or seen[scalar]
+            or tokenText(items, close + 2) ~= ":"
+            or tokenText(items, close + 3) ~= "integer"
+        then
+            return nil, edits
+        end
+        seen[scalar], edits[close + 3] = true, "i64"
+        close += 4
+    end
+    local result = close + 2
+    if tokenText(items, close) ~= ")"
+        or tokenText(items, close + 1) ~= ":"
+        or tokenText(items, result) ~= "integer"
+    then
+        return nil, edits
+    end
+    local last = tokenText(items, result + 1) == "?" and result + 1 or result
     local header = items[last]
     if text:sub(items[first].first, header.last):find("\n", 1, true) or not endsDeclaration(text, items, last) then
         return nil, edits
@@ -238,7 +260,7 @@ local function byteDeclaration(text: string, items: {Token}, first: integer): (i
             depth -= 1
             if depth == 0 then
                 if indexed then
-                    edits[first + 6], edits[first + 9] = "Span<u8>", "i64"
+                    edits[first + 6], edits[result] = "Span<u8>", "i64"
                     return at, edits
                 end
                 break
