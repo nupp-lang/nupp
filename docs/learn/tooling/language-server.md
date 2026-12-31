@@ -91,8 +91,8 @@ The script previews edits and reports files that need review. Pass `--write`
 to apply the edits.
 
 ```bash
-./bin/nupp run scripts/module-exports.lua src/example.nupp
-./bin/nupp run scripts/module-exports.lua --write src/example.nupp
+./bin/nupp run scripts/module-exports.nupp src/example.nupp
+./bin/nupp run scripts/module-exports.nupp --write src/example.nupp
 ```
 
 Pass `--record-namespace` only after checking that callers use the exported

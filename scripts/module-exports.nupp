@@ -1,0 +1,38 @@
+-- Run from the repository root.
+-- ./bin/nupp run scripts/module-exports.nupp [--write] [--record-namespace] FILE...
+
+-- The compiler's own module, which only its sources may import by name.
+local loader: any = require
+local refactor: any = loader("nupp.tools.moduleexports")
+
+--- What the refactoring made of one file.
+local type Plan = {
+    edits: unknown?,
+    source: string?,
+    reason: string?
+}
+
+local write = false
+local recordNamespace = false
+for _, path in ipairs(io.cli.args) do
+    if path == "--write" then
+        write = true
+    elseif path == "--record-namespace" then
+        recordNamespace = true
+    else
+        local file = assert(io.open(path, "rb"))
+        local source = file:read("*a")
+        file:close()
+        local result: Plan = refactor.plan(source, recordNamespace)
+        if result.edits then
+            if write then
+                local out = assert(io.open(path, "wb"))
+                out:write(result.source or "")
+                out:close()
+            end
+            io.write((write and "converted" or "ready") .. "\t" .. path .. "\n")
+        else
+            io.write("review\t" .. path .. "\t" .. tostring(result.reason) .. "\n")
+        end
+    end
+end

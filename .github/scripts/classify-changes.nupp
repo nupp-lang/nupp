@@ -283,7 +283,7 @@ const RULES: {Rule} = {
     rule("^src/nupp/tools/", {
         "compiler"
     }),
-    rule("^scripts/module%-exports%.lua$", {
+    rule("^scripts/module%-exports%.nupp$", {
         "compiler"
     }),
     rule("^src/nupp/compiler/", {"compiler"}),
