@@ -27,7 +27,6 @@ import nupp.core.piecestore
 import nupp.compiler.project.env
 import nupp.compiler.standardsurface
 import nupp.tools.build.parallelcheckprotocol
-import nupp.core
 import nupp.compiler.diagnostics
 import nupp.tools.build.progress
 
@@ -448,7 +447,7 @@ export function run(input: any): (any?, string?)
     local coreProgram = input.coreProgram
     local discovering = coreProgram ~= nil and coreProgram.discovery == true
     local coldLowering = discovering and input.assembleCoreProgram ~= nil
-    local keptcatalog: any = coreProgram and core.keptcatalog or nil
+    local keptcatalog: any = coreProgram and require("nupp.core.keptcatalog") or nil
     -- Queued modules a retained build checks that the program does not carry.
     local coreOutside: {[string]: boolean} = input.coreOutside or {}
     -- Queued modules a retained build checks only when a module they read,
