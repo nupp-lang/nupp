@@ -326,6 +326,15 @@ local function outside(entry: any, owner: Owner, outdent: integer): (string?, st
     end
     local written = spelling()
     local first = body.params and body.params[1]
+    -- An operator that takes no `self` is not read as the type's own outside the block,
+    -- so the type's parameters are not in scope for it there.
+    if entry.kind == "inlineMethod"
+        and entry.name.text:sub(1, 2) == "__"
+        and not (first and first.name and first.name.text == "self")
+        and declaration.generics ~= nil
+    then
+        return nil, nil, "an operator with no `self` on a generic type binds the type's parameters itself; write `function Type.__name<T>(...)` after the block"
+    end
     local implicit = declaration.declKind == "struct"
         and entry.kind == "inlineMethod"
         and not (first and first.name and first.name.text == "self")

@@ -251,7 +251,7 @@ export record SortedMap<K, V> is Map<K, V>, Ordered
 end
 
 --- An empty map.
-function SortedMap.__literal(count: integer): SortedMap<K, V>
+function SortedMap.__literal<K, V>(count: integer): SortedMap<K, V>
     return SortedMap<K, V>(runs = empty())
 end
 
@@ -303,7 +303,7 @@ export record SortedSet<T> is Set<T>, Ordered
 end
 
 --- An empty set.
-function SortedSet.__literal(count: integer): SortedSet<T>
+function SortedSet.__literal<T>(count: integer): SortedSet<T>
     return SortedSet<T>(runs = empty())
 end
 
