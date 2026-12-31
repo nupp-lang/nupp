@@ -94,12 +94,13 @@ local function matches(text: any, pattern: any): nil
     assert(text:find(pattern), ("%q does not match %q"):format(text, pattern))
 end
 
--- The names of the functions module `name` of `catalog` calls.
+-- What module `name` of `catalog` calls: the name of a function of its own, or
+-- "field" for one it reads from another module.
 local function called(catalog: any, name: any): ...any
     local names: any = {}
     for _, call in ipairs(catalog.calls) do
-        if call.owner.scope.name == name and call.target ~= nil then
-            names[#names + 1] = call.target.name
+        if catalog.owners[call.owner + 1].scope.name == name then
+            names[#names + 1] = call.definition and call.definition.name or call.field and "field" or "other"
         end
     end
 
@@ -138,10 +139,14 @@ function M.anImportOfWhatOnlyHoldsModulesLoadsNothing(): nil
     })
     test.eq(messages, "")
     local catalog = program.describe(recordfactory.inputs(modules, "holding.main"), "holding.main")
-    test.eq(called(catalog, "holding.main"), "scaled")
+    test.eq(called(catalog, "holding.main"), "field")
+    local loaded: any = {}
     for _, required in ipairs(catalog.requires) do
-        assert(required.module ~= "holding", "the import loads what holds the module")
+        if catalog.owners[required.owner + 1].scope.name == "holding.main" and not loaded[required.module] then
+            loaded[required.module], loaded[#loaded + 1] = true, required.module
+        end
     end
+    test.eq(table.concat(loaded, " "), "holding.shapes")
     assert(program.compile(catalog, route.profile()) ~= nil)
 end
 
