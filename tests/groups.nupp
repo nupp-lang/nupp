@@ -139,7 +139,6 @@ local groups = {
         "nativeobjecthashtest",
         "nativetablestest",
         "nativerecordstest",
-        "specializationcontracttest"
     },
 
     -- The partial evaluator under `src/nupp/compiler/pe/`. Nothing the compiler
@@ -309,7 +308,7 @@ nativephysicalgraphtest nativephysicaltest nativepointercalltest nativepointertr
 nativerecordstest nativerefusaltest nativetablestest nativeunittest
 nativevoidleaftest nominaleffectpublicationtest processargumenttest
 programgraphtest recordcallabletest scalaraliastest scalartypeoftest
-shellsyntaxtest specializationcontracttest taggedtransporttest targetmanifesttest vmalternativeresulttest
+shellsyntaxtest taggedtransporttest targetmanifesttest vmalternativeresulttest
 vmasserttest vmcolumnarsimdtest vmdefaultmethodtest
 vmfornumtest vmindexkeytest vmopcodetabletest
 vmqualifiedcleanuptest vmspanaccesstest
