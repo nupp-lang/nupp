@@ -4,8 +4,9 @@
 -- checked and never run.
 import tests.helpers.typedchunks
 
+import assert
+
 local loader: any = require
-local test = require("assert")
 local writer: any = loader("nupp.compiler.vm.coreartifact")
 local native: any = loader("nupp.core.native.section")
 local calls: any = loader("nupp.runtime.codecalls")
@@ -76,7 +77,7 @@ local function goOn(fn: any, count: integer): nil
         end
     end
     calls.stopper(nil)
-    test.eq(failed, nil)
+    assert.eq(failed, nil)
 end
 
 -- A function without branches, so it runs its instructions in order.
@@ -100,12 +101,12 @@ function M.aBreakpointStopsBeforeEachInstructionInOrder(): nil
         end)
         local answer = fn(5, 3)
         goOn(fn, count)
-        test.eq(answer, -8)
-        test.eq(#seen, count, "a stop at each instruction")
+        assert.eq(answer, -8)
+        assert.eq(#seen, count, "a stop at each instruction")
         for at, index in ipairs(seen) do
-            test.eq(index, at)
+            assert.eq(index, at)
         end
-        test.eq(fn(5, 3), -8, "with no breakpoint left")
+        assert.eq(fn(5, 3), -8, "with no breakpoint left")
     end
 end
 
@@ -132,7 +133,7 @@ function M.aLoopStopsAtABreakpointSetInIt(): nil
         end)
     end)
     goOn(loop, count)
-    test.eq(answer, 100)
+    assert.eq(answer, 100)
     local most: integer = 0
     for _, stopped in pairs(times) do
         most = math.max(most, stopped)
@@ -218,7 +219,7 @@ end
 function M.storesOfNumbersMarkSnapshotCards(): nil
     local ok, problem = pcall(writes.mark, true)
     if not ok then
-        test.suite.skip(tostring(problem))
+        assert.suite.skip(tostring(problem))
         return
     end
     writes.mark(false)
@@ -245,7 +246,7 @@ end
 function M.aCaptureNamesTheChangedPagesOfALargeBuffer(): nil
     local ok, problem = pcall(writes.mark, true)
     if not ok then
-        test.suite.skip(tostring(problem))
+        assert.suite.skip(tostring(problem))
         return
     end
     local done, failure = pcall(function(): nil
@@ -266,11 +267,11 @@ function M.aCaptureNamesTheChangedPagesOfALargeBuffer(): nil
         end
 
         local first = writes.ranges(writes.take())
-        test.eq(first[3], 0)
-        test.eq(first[4], 100000)
-        test.eq(changed(1), "4096+4096")
-        test.eq(changed(2), "98304+1696")
-        test.eq(changed(0), "")
+        assert.eq(first[3], 0)
+        assert.eq(first[4], 100000)
+        assert.eq(changed(1), "4096+4096")
+        assert.eq(changed(2), "98304+1696")
+        assert.eq(changed(0), "")
     end)
     writes.mark(false)
     if not done then
@@ -342,9 +343,9 @@ function M.aLoadedChunksNativeCodeIsCheckedAndNeverRun(): nil
     local section = native.encode(empty, native.BACKEND, 1)
     local before = calls.compiled()
     local answer, problem = carrying(SOURCE, section)
-    test.eq(problem, nil)
-    test.eq(answer, 1)
-    test.eq(calls.compiled(), before)
+    assert.eq(problem, nil)
+    assert.eq(answer, 1)
+    assert.eq(calls.compiled(), before)
     _, problem = carrying(SOURCE, "\0" .. section:sub(2))
     assert(problem ~= nil, "a section must start with its magic")
 end

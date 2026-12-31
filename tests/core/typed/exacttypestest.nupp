@@ -3,8 +3,9 @@ The exact type of each value of a graph (nupp.compiler.vm.exacttypes): what the 
 a small function's values are, that every conformance program's types verify, and that
 the verifier refuses a value read, or made, as a type it doesn't have.
 ]]
+import assert
+
 local loader: any = require
-local test = require("assert")
 local conformance: any = loader("tests.helpers.conformance")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("nupp.compiler.check")
@@ -86,7 +87,7 @@ end
 -- What `verify` raises of `fn`, which must be something.
 local function refusal(fn: Function): string
     local ok, problem = pcall(exacttypes.verify, fn.graph, fn.typed)
-    test.eq(ok, false, "refused")
+    assert.eq(ok, false, "refused")
 
     return tostring(problem)
 end
@@ -116,27 +117,27 @@ return sums
 ]]
 
 function M.typesFollowTheOperations(): nil
-    test.eq(returned(last(SUMS)), "float64")
-    test.eq(returned(last("local function f(a: any): boolean\n    return not a\nend\nreturn f\n")), "boolean")
-    test.eq(returned(last("local function f(a: any): string\n    return type(a)\nend\nreturn f\n")), "string")
-    test.eq(returned(last("local function f(): any\n    return {}\nend\nreturn f\n")), "table")
+    assert.eq(returned(last(SUMS)), "float64")
+    assert.eq(returned(last("local function f(a: any): boolean\n    return not a\nend\nreturn f\n")), "boolean")
+    assert.eq(returned(last("local function f(a: any): string\n    return type(a)\nend\nreturn f\n")), "string")
+    assert.eq(returned(last("local function f(): any\n    return {}\nend\nreturn f\n")), "table")
 end
 
 function M.whatOnlyTheCheckerSaysIsKeptApart(): nil
     local fn = last("local function f(a: string): string\n    return a\nend\nreturn f\n")
-    test.eq(returned(fn), "any")
-    test.eq(fn.typed.declared[1], "string")
+    assert.eq(returned(fn), "any")
+    assert.eq(fn.typed.declared[1], "string")
 end
 
 function M.typesJoinWhereEdgesMeet(): nil
-    test.eq(exacttypes.join("string", "nil"), "string?")
-    test.eq(exacttypes.join("string?", "string"), "string?")
-    test.eq(exacttypes.join("int64", "float64"), "any")
-    test.eq(exacttypes.join("int64?", "string"), "any")
-    test.eq(exacttypes.join("record a", "table?"), "table?")
-    test.eq(exacttypes.join("record a", "record b"), "any")
-    test.eq(exacttypes.holds("string", "string?"), false)
-    test.eq(exacttypes.holds("table", "record a?"), false)
+    assert.eq(exacttypes.join("string", "nil"), "string?")
+    assert.eq(exacttypes.join("string?", "string"), "string?")
+    assert.eq(exacttypes.join("int64", "float64"), "any")
+    assert.eq(exacttypes.join("int64?", "string"), "any")
+    assert.eq(exacttypes.join("record a", "table?"), "table?")
+    assert.eq(exacttypes.join("record a", "record b"), "any")
+    assert.eq(exacttypes.holds("string", "string?"), false)
+    assert.eq(exacttypes.holds("table", "record a?"), false)
 end
 
 function M.refusesAValueReadAsAnotherType(): nil
@@ -148,26 +149,26 @@ function M.refusesAValueReadAsAnotherType(): nil
     local value = fn.graph.blocks[id].args[at][2]
     local held = fn.typed.types[value]
     fn.typed.types[value] = "string"
-    test(refusal(fn):find(("value %d is string and is read as float64"):format(value), 1, true) ~= nil, "a read")
+    assert(refusal(fn):find(("value %d is string and is read as float64"):format(value), 1, true) ~= nil, "a read")
     fn.typed.types[value] = held
     exacttypes.verify(fn.graph, fn.typed)
     form.reads[2] = "int64"
     form.converts[2] = true
     form.reads[1] = "int64"
     form.converts[1] = true
-    test(refusal(fn):find("Mul has no such form", 1, true) ~= nil, "an instruction of other types")
+    assert(refusal(fn):find("Mul has no such form", 1, true) ~= nil, "an instruction of other types")
 end
 
 function M.refusesAValueMadeAsAnotherType(): nil
     local fn = last(SUMS)
     local id, at = formOf(fn, "MUL.F64")
     fn.typed.forms[id][at].makes = "int64"
-    test(refusal(fn):find("float64 is made as int64", 1, true) ~= nil, "a result")
+    assert(refusal(fn):find("float64 is made as int64", 1, true) ~= nil, "a result")
 
     local given = last(SUMS)
-    test.eq(given.typed.converted[1], true, "a parameter is converted on entry")
+    assert.eq(given.typed.converted[1], true, "a parameter is converted on entry")
     given.typed.converted[1] = nil
-    test(refusal(given):find("value 1 is int64 and the caller makes it any", 1, true) ~= nil, "a parameter")
+    assert(refusal(given):find("value 1 is int64 and the caller makes it any", 1, true) ~= nil, "a parameter")
 
     local text = last("local function f(a: any): string\n    return type(a)\nend\nreturn f\n")
     for value, t in ipairs(text.typed.types) do
@@ -176,11 +177,11 @@ function M.refusesAValueMadeAsAnotherType(): nil
             text.typed.converted[value] = true
         end
     end
-    test(refusal(text):find("which nothing checks", 1, true) ~= nil, "a conversion nothing makes")
+    assert(refusal(text):find("which nothing checks", 1, true) ~= nil, "a conversion nothing makes")
 
     local short = last(SUMS)
     table.remove(short.typed.types)
-    test(refusal(short):find("values have types", 1, true) ~= nil, "a value without a type")
+    assert(refusal(short):find("values have types", 1, true) ~= nil, "a value without a type")
 end
 
 function M.everyConformanceProgramVerifies(): nil
@@ -201,12 +202,12 @@ function M.everyConformanceProgramVerifies(): nil
             for _, fn in ipairs(made as {Function}) do
                 functions += 1
                 local ok, problem = pcall(exacttypes.verify, fn.graph, fn.typed)
-                test(ok, tostring(problem) .. " in\n" .. source)
+                assert(ok, tostring(problem) .. " in\n" .. source)
             end
         end
     end
-    test(programs >= 50, ("only %d of %d programs compile alone"):format(programs, #ran.programs))
-    test(functions > programs, "their functions are among them")
+    assert(programs >= 50, ("only %d of %d programs compile alone"):format(programs, #ran.programs))
+    assert(functions > programs, "their functions are among them")
 end
 
 return M
