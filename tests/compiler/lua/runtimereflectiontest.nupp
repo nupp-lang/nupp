@@ -41,15 +41,21 @@ local events = require("events")
 local record Action
     callback: function(): integer
     extra: integer = 5
-    function evaluate(self): integer
-        return self.callback() + self.extra
-    end
 end
+
+function Action.evaluate(self): integer
+    return self.callback() + self.extra
+end
+
 local description = Action.reflect()
 local bus: events.MessageBus<integer> = events.MessageBus()
 local result = 0
-bus:observe(1, Action, |event| -> do result = event:evaluate() end)
-bus:emit(1, Action, callback = function(): integer return 7 end)
+bus:observe(1, Action, |event| -> do
+    result = event:evaluate()
+end)
+bus:emit(1, Action, callback = function(): integer
+    return 7
+end)
 return {construction = description.types[description.root].construction as unknown, result = result}
 ]]
     )
@@ -238,13 +244,16 @@ function M.witnessMetadataDoesNotReplaceUserStaticMembers(): nil
         [[
 local record User
     id: integer
-    function reflect(): string
-        return "mine"
-    end
 end
+
+function User.reflect(): string
+    return "mine"
+end
+
 local function describe<T>(target: Type<T>): types.reflect.Info
     return types.reflect.runtime(target)
 end
+
 local info = describe(User)
 return {name = info.name, custom = User.reflect()}
 ]]
@@ -364,8 +373,12 @@ function M.identityAndMetatableUsesDoNotCarryDescriptors(): nil
     local source = [[
 local record User
     name: string
-    function __tostring(self): string return "user" end
 end
+
+function User.__tostring(self): string
+    return "user"
+end
+
 local Alias = User
 local value = User(name = "a")
 return value is User and tostring(value) == "user" and User == (Alias as any)

@@ -178,9 +178,16 @@ function M.modulesKeepDistinctNominalMethodSlots(): nil
 local left = require("left")
 local right = require("right")
 local record Reader
-    function read(self, value: left.Value): string return "left" end
-    function read(self, value: right.Value): string return "right" end
 end
+
+function Reader.read(self, value: left.Value): string
+    return "left"
+end
+
+function Reader.read(self, value: right.Value): string
+    return "right"
+end
+
 local reader = Reader()
 return reader:read(left.Value()) .. reader:read(right.Value())
 ]]

@@ -28,10 +28,10 @@ fixed set of slots every instance is built with:
 local record Point
     x: number
     y: number
+end
 
-    function length(self): number
-        return math.sqrt(self.x * self.x + self.y * self.y)
-    end
+function Point.length(self): number
+    return math.sqrt(self.x * self.x + self.y * self.y)
 end
 
 local p = Point(x = 3, y = 4)
@@ -105,18 +105,18 @@ returns it after the body succeeds:
 ```nupp
 local record File
     path: string
+end
 
-    constructor(self, path: string): affine(File, File.destroy)
-        self.path = path
-    end
+function File.constructor(self, path: string): affine(File, File.destroy)
+    self.path = path
+end
 
-    function read(self): string
-        return self.path
-    end
+function File.read(self): string
+    return self.path
+end
 
-    function destroy(takes self): nil
-        os.remove(self.path)
-    end
+function File.destroy(takes self): nil
+    os.remove(self.path)
 end
 
 local file = File("scratch.txt")
@@ -190,10 +190,10 @@ record:
 ```nupp
 record model.Box<T>
     @private value: T
+end
 
-    function get(self: model.Box<T>): T
-        return self.value
-    end
+function model.Box.get(self): T
+    return self.value
 end
 ```
 
@@ -221,11 +221,11 @@ of an earlier method's scope.
 ```nupp
 local record Counter
     value: number
+end
 
-    function increment(self, by: number): self
-        self.value = self.value + by
-        return self
-    end
+function Counter.increment(self, by: number): self
+    self.value = self.value + by
+    return self
 end
 ```
 
@@ -374,10 +374,10 @@ and the body assigns the rest:
 local struct Scaled
     x: float
     y: float = 2.0
+end
 
-    constructor(self, x: float)
-        self.x = x * 2
-    end
+function Scaled.constructor(self, x: float)
+    self.x = x * 2
 end
 
 local s = Scaled(1.5)

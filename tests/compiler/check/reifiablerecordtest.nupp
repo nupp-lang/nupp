@@ -135,15 +135,15 @@ function test.methodsAndConstructorsDoNotArgueAgainstIt()
 local record Point
     x: float32
     y: float32
+end
 
-    constructor(self, x: float32, y: float32)
-        self.x = x
-        self.y = y
-    end
+function Point.constructor(self, x: float32, y: float32)
+    self.x = x
+    self.y = y
+end
 
-    function sum(self): number
-        return self.x + self.y
-    end
+function Point.sum(self): number
+    return self.x + self.y
 end
 ]]
     )
@@ -186,9 +186,10 @@ end
     assertSilent(
         [[
 local record OnlyMethods
-    function f(self): integer
-        return 1
-    end
+end
+
+function OnlyMethods.f(self): integer
+    return 1
 end
 ]],
         "a record with no fields at all"

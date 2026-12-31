@@ -186,18 +186,17 @@ function M.aBodyCannotShapeAnExportedSignature(): nil
     local source = [[
 export record Point
     x: integer
-    read: function(borrows self: Point): integer
 end
 
-function Point:read()
+function Point.read(self)
     return self.x
 end
 
-function Point:doubled()
+function Point.doubled(self)
     return self.x * 2
 end
 
-function Point.scaled(self: Point, by): integer
+function Point.scaled(self, by): integer
     return self.x
 end
 
@@ -215,14 +214,14 @@ end
 
 export record Gap
     x: integer
+end
 
-    function inside(self)
-        return self.x
-    end
+function Gap.inside(self)
+    return self.x
+end
 
-    function settled(self): integer
-        return self.x
-    end
+function Gap.settled(self): integer
+    return self.x
 end
 
 function Gap.outside(self, by): integer
@@ -230,9 +229,10 @@ function Gap.outside(self, by): integer
 end
 
 local record Private
-    function free(self)
-        return 1
-    end
+end
+
+function Private.free(self)
+    return 1
 end
 ]]
     local inc = session({["src/shaped.nupp"] = source}, false)

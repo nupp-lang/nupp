@@ -99,11 +99,12 @@ function M.aMethodReachesItsReceiver(): nil
         [[
 local struct Counter
     n: i64
-
-    function add(self): nil
-        self.n += 1
-    end
 end
+
+function Counter.add(self): nil
+    self.n += 1
+end
+
 local c = Counter(n = 1)
 c:add()
 return c.n]],
@@ -227,15 +228,16 @@ function M.aStructsOwnEqualityIsUsed(): nil
 local struct Tag
     id: i64
     seen: i64
-
-    function __eq(self, other: Tag): boolean
-        return self.id == other.id
-    end
-
-    function __hash(self): u64
-        return self.id as u64
-    end
 end
+
+function Tag.__eq(self, other: Tag): boolean
+    return self.id == other.id
+end
+
+function Tag.__hash(self): u64
+    return self.id as u64
+end
+
 return Tag(id = 1, seen = 1) == Tag(id = 1, seen = 2)]],
         true
     )
@@ -245,30 +247,32 @@ const VEC = [[
 local struct Vec
     x: i64
     y: i64
-
-    function __add(self, other: Vec): Vec
-        return Vec(x = self.x + other.x, y = self.y + other.y)
-    end
-
-    function __mul(self, by: i64): Vec
-        return Vec(x = self.x * by, y = self.y * by)
-    end
-
-    function __cmp(self, other: Vec): i32
-        return self.x < other.x and -1 or self.x > other.x and 1 or 0
-    end
-
-    function __eq(self, other: Vec): boolean
-        return self.x == other.x
-    end
-
-    function __hash(self): u64
-        return self.x as u64
-    end
 end
+
+function Vec.__add(self, other: Vec): Vec
+    return Vec(x = self.x + other.x, y = self.y + other.y)
+end
+
+function Vec.__mul(self, by: i64): Vec
+    return Vec(x = self.x * by, y = self.y * by)
+end
+
+function Vec.__cmp(self, other: Vec): i32
+    return self.x < other.x and -1 or self.x > other.x and 1 or 0
+end
+
+function Vec.__eq(self, other: Vec): boolean
+    return self.x == other.x
+end
+
+function Vec.__hash(self): u64
+    return self.x as u64
+end
+
 function Vec.__unm(self): Vec
     return Vec(x = -self.x, y = -self.y)
 end
+
 local a, b = Vec(x = 1, y = 2), Vec(x = 3, y = 4)
 ]]
 
@@ -297,7 +301,7 @@ function M.anOperatorCallsAStructsMethod(): nil
     gives(VEC .. "local c = a\nc += b\nc *= 2\nreturn c.x * 10 + a.x", 81)
     gives(VEC .. "local list = {a}\nlist[0] += b\nreturn list[0].x * 10 + a.x", 41)
     gives(
-        "local struct P\n    p: Point\n\n    function __sub(self, other: P): Point\n        other.p.x = 9\n        return self.p\n    end\nend\nlocal a, b = P(p = Point(x = 1)), P(p = Point(x = 2))\nlocal c = a - b\nc.x = 7\nreturn a.p.x * 10 + b.p.x",
+        "local struct P\n    p: Point\nend\n\nfunction P.__sub(self, other: P): Point\n    other.p.x = 9\n    return self.p\nend\n\nlocal a, b = P(p = Point(x = 1)), P(p = Point(x = 2))\nlocal c = a - b\nc.x = 7\nreturn a.p.x * 10 + b.p.x",
         12
     )
 end

@@ -446,19 +446,26 @@ function M.preservesFinalContractsAndThePrivateDebugAlias(): nil
 local function render(value: types.Debug): string
     return value:debug()
 end
+
 local function contract(value: nupp.__Debug): types.Debug
     return value
 end
+
 local function inspect(info: types.reflect.Info): string
     return info.kind
 end
+
 @comptime
 local function recipe(info: types.derive.Info): types.derive.Result<types.Debug>
     return nil as any
 end
+
 local record Resource is own.Closeable
-    function close(takes self): nil end
 end
+
+function Resource.close(takes self): nil
+end
+
 local value = Resource()
 value:close()
 return 17
@@ -506,8 +513,11 @@ function M.keepsOwnershipAliasesIntrinsicAndLocalShadowsOrdinary(): nil
     local _, errors, parsed = compile(
         [[
 local record Resource is own.Closeable
-    function close(takes self): nil end
 end
+
+function Resource.close(takes self): nil
+end
+
 local manage = own.manage
 local value = Resource()
 local cell = manage(value)
@@ -689,8 +699,11 @@ export const answer: integer = 23
 local api = require("own")
 local move = api.manage
 local record Resource is api.Closeable
-    function close(takes self): nil end
 end
+
+function Resource.close(takes self): nil
+end
+
 local value = Resource()
 local cell = move(value)
 cell:close()
@@ -708,8 +721,11 @@ function M.parsesCanonicalAdoptTypeArgumentsAndPreservesShadows(): nil
     local _, errors, parsed = compile(
         [[
 local record Resource is own.Closeable
-    function close(takes self): nil end
 end
+
+function Resource.close(takes self): nil
+end
+
 local raw: any = {}
 local value = @unsafe own.adopt<Resource>(raw)
 value:close()
@@ -1151,8 +1167,11 @@ export const answer: integer = 17
         local _, errors = compile(
             [[
 local record Resource is own.Closeable
-    function close(takes self): nil end
 end
+
+function Resource.close(takes self): nil
+end
+
 local value = Resource()
 local cell = own.manage(value)
 cell:close()

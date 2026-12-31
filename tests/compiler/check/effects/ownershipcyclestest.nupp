@@ -170,14 +170,17 @@ function M.aConstructorFillsItsOwnObject(): nil
 local record Node
     next: Node?
     others: {Node}
-    constructor(self, next: Node?)
-        self.next = next
-        self.others = {}
-    end
 end
+
+function Node.constructor(self, next: Node?)
+    self.next = next
+    self.others = {}
+end
+
 local function link(older: Node, newer: Node): nil
     older.next = newer
 end
+
 return {link = link, made = Node}
 ]],
         "next; "

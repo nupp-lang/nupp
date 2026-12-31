@@ -123,26 +123,26 @@ end
 
 local record Double is Scaled
     by: int64
+end
 
-    function name(self): string
-        return "double"
-    end
+function Double.name(self): string
+    return "double"
+end
 
-    function scale(self, n: int64): int64
-        return n * self.by
-    end
+function Double.scale(self, n: int64): int64
+    return n * self.by
 end
 
 local record Offset is Scaled
     past: int64
+end
 
-    function name(self): string
-        return "offset"
-    end
+function Offset.name(self): string
+    return "offset"
+end
 
-    function scale(self, n: int64): int64
-        return n + self.past
-    end
+function Offset.scale(self, n: int64): int64
+    return n + self.past
 end
 
 local function total(each: {Scaled}, n: int64): int64
@@ -150,8 +150,10 @@ local function total(each: {Scaled}, n: int64): int64
     for index = 1, #each do
         sum = sum + each[index]:scale(n)
     end
+
     return sum
 end
+
 return total({Double(by = 2), Offset(past = 5)}, 10)
 ]],
         35

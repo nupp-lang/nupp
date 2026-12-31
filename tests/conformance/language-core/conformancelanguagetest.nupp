@@ -401,7 +401,7 @@ conformance.case(
     function(): nil
         conformance.refuses(
             "local record Box\n    value: string\nend\nfunction Box.extra(self): string\n    return self.value\nend\nreturn Box\n",
-            "local record Box\n    value: string\n\n    function extra(self): string\n        return self.value\n    end\nend\nreturn Box\n"
+            "local record Box\n    value: string\nend\n\nfunction Box.extra(self): string\n    return self.value\nend\n\nreturn Box\n"
         )
     end,
     EDITIONS

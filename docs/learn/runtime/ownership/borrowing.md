@@ -158,14 +158,14 @@ adoption:
 ```nupp:fragment
 local record File
     descriptor: integer
+end
 
-    constructor(self, descriptor: integer): affine(File, File.destroy)
-        self.descriptor = descriptor
-    end
+function File.constructor(self, descriptor: integer): affine(File, File.destroy)
+    self.descriptor = descriptor
+end
 
-    function destroy(takes self): nil
-        nativeclose(self.descriptor)
-    end
+function File.destroy(takes self): nil
+    nativeclose(self.descriptor)
 end
 
 local file = File(nativeopen("notes.txt"))

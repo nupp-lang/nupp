@@ -713,11 +713,13 @@ function M.computedSwitchSelectorStillRunsOnce(): nil
         [[
 local reads = 0
 local record Source
-    function __index(self, _key: string): number
-        reads = reads + 1
-        return 301
-    end
 end
+
+function Source.__index(self, _key: string): number
+    reads = reads + 1
+    return 301
+end
+
 local source = (Source() as any) as {status: number}
 local text = switch source.status do
     case 200 -> "ok"

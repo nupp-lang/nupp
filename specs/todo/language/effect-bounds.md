@@ -129,22 +129,22 @@ end
 
 local record Circle is Shape
     radius: f64
+end
 
-    function area(self): f64
-        return math.pi * self.radius * self.radius
-    end
+function Circle.area(self): f64
+    return math.pi * self.radius * self.radius
 end
 
 local record Square is Shape
     side: f64
+end
 
-    function area(self): f64
-        return self.side * self.side
-    end
+function Square.area(self): f64
+    return self.side * self.side
 end
 
 @noalloc do
-    total = total + shape:area()     -- accepted: no implementation allocates
+    total = total + shape:area() -- accepted: no implementation allocates
 end
 ```
 

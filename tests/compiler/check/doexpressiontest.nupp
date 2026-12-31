@@ -370,27 +370,33 @@ local stored = 0
 local written: any = nil
 local original: any = nil
 local record Watched
-    function __index(self, key: string): integer
-        trail[#trail + 1] = "read:" .. key
-        return 2
-    end
-    function __newindex(self, key: string, value: integer): nil
-        trail[#trail + 1] = "write:" .. key
-        written = self
-        stored = value
-    end
 end
+
+function Watched.__index(self, key: string): integer
+    trail[#trail + 1] = "read:" .. key
+    return 2
+end
+
+function Watched.__newindex(self, key: string, value: integer): nil
+    trail[#trail + 1] = "write:" .. key
+    written = self
+    stored = value
+end
+
 original = Watched()
 local target: any = original
 local key = "before"
+
 local function base(): any
     trail[#trail + 1] = "base"
     return target
 end
+
 local function index(): string
     trail[#trail + 1] = "key"
     return key
 end
+
 base()[index()] += do
     trail[#trail + 1] = "rhs"
     target = {}

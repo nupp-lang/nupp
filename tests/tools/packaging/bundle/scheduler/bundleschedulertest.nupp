@@ -61,15 +61,15 @@ export record Box
 
     record Label
         text: string
-
-        function size(self): integer
-            return #self.text
-        end
     end
+end
 
-    function doubled(self): integer
-        return self.value * 2
-    end
+function Box.Label.size(self): integer
+    return #self.text
+end
+
+function Box.doubled(self): integer
+    return self.value * 2
 end
 
 export function doubleBox(box: Box): integer
@@ -108,10 +108,11 @@ export function echoDynamic(value: any): any
 end
 
 export function attachmentMarkers(value: any): string
-    return value.region:tostring()
-        .. ":" .. tostring(value.markers.region.__nuppRegion)
-        .. ":" .. tostring(value.markers.moved.__nuppMoved)
-        .. ":" .. tostring(value.markers.escaped.__nuppAttachmentTable.nested)
+    return value.region:tostring() .. ":" .. tostring(
+        value.markers.region.__nuppRegion
+    ) .. ":" .. tostring(
+        value.markers.moved.__nuppMoved
+    ) .. ":" .. tostring(value.markers.escaped.__nuppAttachmentTable.nested)
 end
 
 export record Sparse
@@ -132,7 +133,10 @@ end
 
 const heap = table.Array
 
-export function stamp(takes frame: affine(table.Array<uint8>, table.Array.destroy), value: integer): affine(table.Array<uint8>, heap.destroy)
+export function stamp(
+    takes frame: affine(table.Array<uint8>, table.Array.destroy),
+    value: integer
+): affine(table.Array<uint8>, heap.destroy)
     local writable = frame:write()
     writable[1] = value % 256
     own.drop(writable)
@@ -156,12 +160,15 @@ end
 const tasks = require("coroutine")
 
 export function untilCancelled(): nil
-    while true do tasks.checkpoint() end
+    while true do
+        tasks.checkpoint()
+    end
 end
 
 export function nested(shards: integer): integer
     local squared: integer = 0
-    do local scope = tasks.scope() ;
+    do
+        local scope = tasks.scope();
         squared = scope:work(|| -> shards * shards):await()
     end
 

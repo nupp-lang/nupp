@@ -63,24 +63,27 @@ end
 export record File is Closeable
     name: string
     limits: {low: integer}
-
-    --- Closes it.
-    function close(self): nil
-        print(self.name)
-    end
 end
+
+--- Closes it.
+function File.close(self): nil
+    print(self.name)
+end
+
 local record Hidden
     size: integer
 end
 export record Other
     n: integer
 end
-function Other:close(): nil
+function Other.close(self): nil
     self.n = 0
 end
+
 function File.open(name: string): File
     return File(name = name, limits = {low = 1})
 end
+
 export const LIMIT = 4
 ]==]
 

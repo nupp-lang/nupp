@@ -1020,9 +1020,12 @@ function M.aConstructorStoresTheFieldsOfAnInterface(): nil
 local interface Named
     name: string
 
-    function greet(self): string
-        return "hello, " .. self.name
-    end
+    greet: function(self): string
+end
+
+@default
+function Named.greet(self): string
+    return "hello, " .. self.name
 end
 
 local interface Weighed is Named
@@ -2408,8 +2411,11 @@ function M.constructorDefaultsAndOptionalFieldsNeedNoFlowAssignment(): nil
 local record R
     x: integer = 1
     y: string?
-    constructor(self, flag: boolean)
-        if flag then return end
+end
+
+function R.constructor(self, flag: boolean)
+    if flag then
+        return
     end
 end
 ]]
@@ -2422,12 +2428,16 @@ function M.earlyConstructorReturnsProduceTheInitializedInstance(): nil
             [[
 local record R
     x: integer
-    constructor(self, early: boolean)
-        self.x = 1
-        if early then return end
-        self.x = 2
-        return self
+end
+
+function R.constructor(self, early: boolean)
+    self.x = 1
+    if early then
+        return
     end
+    self.x = 2
+
+    return self
 end
 return (R(true)).x + (R(false)).x
 ]]
@@ -2439,10 +2449,13 @@ return (R(true)).x + (R(false)).x
             [[
 local record R
     x: integer = 3
-    constructor(self)
-        do local self: any = {} end
-        return
+end
+
+function R.constructor(self)
+    do
+        local self: any = {}
     end
+    return
 end
 return (R()).x
 ]]
@@ -2457,17 +2470,25 @@ function M.earlyConstructorReturnsRunTheirCleanups(): nil
             [[
 local closed = 0
 local record Guard
-    constructor(self): affine(Guard, Guard.destroy) end
-    function destroy(takes self): nil
-        closed = closed + 1
-    end
 end
+
+function Guard.constructor(self): affine(Guard, Guard.destroy)
+end
+
+function Guard.destroy(takes self): nil
+    closed = closed + 1
+end
+
 local record R
     x: integer
-    constructor(self, early: boolean): R
-        do local guard = Guard() ;
-            self.x = 1
-            if early then return end
+end
+
+function R.constructor(self, early: boolean): R
+    do
+        local guard = Guard();
+        self.x = 1
+        if early then
+            return
         end
     end
 end
@@ -2620,9 +2641,10 @@ end
 function M.constructorsCannotReturnAnotherValue(): nil
     testAssert.eq(diagsOf([[
 local record R
-    constructor(self)
-        return 1
-    end
+end
+
+function R.constructor(self)
+    return 1
 end
 ]]), "NUPP2208:3")
 end
@@ -2784,9 +2806,10 @@ return #Span(size = 3)
         [[
 local record Span
     size: integer
-    function __len(self): integer
-    return self.size
 end
+
+function Span.__len(self): integer
+    return self.size
 end
 
 return #Span(size = 3)

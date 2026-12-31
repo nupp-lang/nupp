@@ -167,9 +167,10 @@ method is refused.
 
 ```nupp:refused
 local record Prefix is Set<integer>
-    function __contains(self, element: string): boolean -- NUPP2118
-        return element ~= ""
-    end
+end
+
+function Prefix.__contains(self, element: string): boolean -- NUPP2118
+    return element ~= ""
 end
 ```
 
@@ -182,10 +183,10 @@ their bounds.
 ```nupp:fragment
 local record Prefix is Set<integer>
     limit: integer
+end
 
-    function __band(self, right: Prefix): Prefix
-        return Prefix(limit = math.min(self.limit, right.limit))
-    end
+function Prefix.__band(self, right: Prefix): Prefix
+    return Prefix(limit = math.min(self.limit, right.limit))
 end
 
 local overlap: Prefix = Prefix(limit = 3) & Prefix(limit = 5)

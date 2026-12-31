@@ -366,11 +366,13 @@ return api
         ] = [[
 local api = require("example.api")
 local record Entry is api.Runnable
-    function run(self): integer
-        local root = require("example.root") as {ready: boolean}
-        return root.ready and 0 or 1
-    end
 end
+
+function Entry.run(self): integer
+    local root = require("example.root") as {ready: boolean}
+    return root.ready and 0 or 1
+end
+
 return {commandType = Entry}
 ]],
         [

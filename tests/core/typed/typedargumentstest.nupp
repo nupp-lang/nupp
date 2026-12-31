@@ -408,16 +408,16 @@ local record Span
     first: integer
     last: integer
     label: string
+end
 
-    constructor(self, first: integer, count: integer)
-        self.first = first
-        if count > 0 then
-            self.last = first + count - 1
-        else
-            self.last = first
-        end
-        self.label = "from " .. tostring(self.first)
+function Span.constructor(self, first: integer, count: integer)
+    self.first = first
+    if count > 0 then
+        self.last = first + count - 1
+    else
+        self.last = first
     end
+    self.label = "from " .. tostring(self.first)
 end
 
 local function length(span: Span): integer
@@ -432,6 +432,7 @@ local function read(n: integer): string
         span.last = 0
     end
     local span = Span(n, 4)
+
     return span.label .. " " .. tostring(total) .. " " .. tostring(length(span))
 end
 
@@ -450,24 +451,24 @@ function M.aConstructorThatLeavesAFieldTakesATable(): nil
 local record Named
     id: integer
     nick: string?
+end
 
-    constructor(self, id: integer)
-        if id > 5 then
-            self.nick = "big"
-        end
-        self.id = id
+function Named.constructor(self, id: integer)
+    if id > 5 then
+        self.nick = "big"
     end
+    self.id = id
 end
 
 local record Early
     id: integer
     seen: string
+end
 
-    constructor(self, id: integer)
-        local before: any = self.id
-        self.seen = tostring(before)
-        self.id = id
-    end
+function Early.constructor(self, id: integer)
+    local before: any = self.id
+    self.seen = tostring(before)
+    self.id = id
 end
 
 local function read(n: integer): string

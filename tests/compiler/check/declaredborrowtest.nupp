@@ -251,11 +251,13 @@ function M.inlineMethodsBorrowTheExplicitArgumentAfterSelf(): nil
         [[
 export record R
     value: integer
-    function pick(borrows self, borrows other: R): R borrows(other)
-        return other
-    end
 end
-local function use(borrows owner: R, borrows other: R): R borrows(other)
+
+function R.pick(borrows self, borrows other: R): R borrows (other)
+    return other
+end
+
+local function use(borrows owner: R, borrows other: R): R borrows (other)
     return owner:pick(other)
 end
 ]]

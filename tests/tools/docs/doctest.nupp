@@ -209,17 +209,29 @@ function M.typeMemberOverviewsShareModuleColumnsAndGroupKinds(): nil
 export record Catalog
     zeta: string
     alpha: string
-    constructor(self) end
-    function zetaMethod(self): nil end
-    function alphaMethod(self, value: string): nil end
-    function alphaMethod(self, value: number): nil end
-    function zetaStatic(): Catalog end
-    function alphaStatic(value: Catalog): Catalog end
     metamethod __call: function(self): integer
     type Mode = "small" | "large"
     record Entry
         value: string
     end
+end
+
+function Catalog.constructor(self)
+end
+
+function Catalog.zetaMethod(self): nil
+end
+
+function Catalog.alphaMethod(self, value: string): nil
+end
+
+function Catalog.alphaMethod(self, value: number): nil
+end
+
+function Catalog.zetaStatic(): Catalog
+end
+
+function Catalog.alphaStatic(value: Catalog): Catalog
 end
 ]],
         "src/catalog.nupp",
@@ -281,19 +293,39 @@ export record Widget<T>
     variadic: function(...: Widget<T>)
     overloaded: function(self, value: string) & function(self, value: number)
     mixed: function(self) & function(value: string)
-    function create(value: Widget<T>): Widget<T> end
-    function get(self): T end
     interface Nested<U>
         read: function(receiver: const Widget.Nested<U>): U
-        function create(): Nested<U> end
+        create: function(): Nested<U>
     end
 end
-export record External end
-function widgets.External:read(): string return "" end
-function widgets.External.stop(takes self: External): nil end
-function widgets.External.create(): External end
+
+function Widget.create(value: Widget<T>): Widget<T>
+end
+
+function Widget.get(self): T
+end
+
+@default
+function Widget.Nested.create(): Nested<U>
+end
+
+export record External
+end
+function widgets.External:read(): string
+    return ""
+end
+
+function widgets.External.stop(takes self: External): nil
+end
+
+function widgets.External.create(): External
+end
+
 export struct Native
-    function read(): integer return 1 end
+end
+
+function Native.read(self): integer
+    return 1
 end
 ]],
         "src/widgets.nupp",
@@ -430,31 +462,42 @@ function M.recordAndInterfaceOverviewsShowOnlyDeclarationHeaders(): nil
         [[
 export record Box<T is Value> is Named where true
     @private _hidden: T
+
     --- The stored value.
     @readonly value: T
-    type Shape<U> = {first: U, second: boolean}
+
+    type Shape<U> = {
+        first: U,
+        second: boolean
+    }
     sealed interface View<U is T> is Parent<U>
         read: function(self): U
     end
-    constructor(self, value: T)
-        self.value = value
-    end
-    function clear(self): nil
-        error("implementation detail")
-    end
-    function borrow(borrows self): T
-        return self.value
-    end
-    function pair(self): T, boolean
-        return self.value, true
-    end
     metamethod __tostring: function(self): string
 end
+
+function Box.constructor(self, value: T)
+    self.value = value
+end
+
+function Box.clear(self): nil
+    error("implementation detail")
+end
+
+function Box.borrow(borrows self): T
+    return self.value
+end
+
+function Box.pair(self): T, boolean
+    return self.value, true
+end
+
 export sealed interface Reader<T> is Parent<T>
     read: function(self): T
     close: @nosuspend function(takes self: Reader<T>): nil
 end
-export record Empty end
+export record Empty
+end
 ]],
         "src/records.nupp",
         "records"
@@ -622,10 +665,16 @@ function M.overloadedMembersKeepEveryContractWithDistinctHtmlAnchors(): nil
         doc.extract(
             [[
 export record Codec
-    --- Encodes a string.
-    function encode(self, value: string): string return value end
-    --- Encodes a number.
-    function encode(self, value: number): string return tostring(value) end
+end
+
+--- Encodes a string.
+function Codec.encode(self, value: string): string
+    return value
+end
+
+--- Encodes a number.
+function Codec.encode(self, value: number): string
+    return tostring(value)
 end
 ]],
             "src/codec.nupp",
@@ -1353,25 +1402,53 @@ function M.argumentAndReturnTypesLinkOnlyDocumentedTypeReferences(): nil
     local module = assert(
         doc.extract(
             [[
-export record Widget end
+export record Widget
+end
 export record Box<T>
     record Nested
-        record Leaf end
+        record Leaf
+        end
     end
-    function keep(self, value: T): T end
-    function choose(self, value: Widget): Widget end
-    function choose(self, value: Box<Widget>): Widget end
+end
+
+function Box.keep(self, value: T): T
+end
+
+function Box.choose(self, value: Widget): Widget
+end
+
+function Box.choose(self, value: Box<Widget>): Widget
 end
 
 export type T = string
-export function convert(value: Widget | Box<Widget> | nil): Widget? end
-export function shape(value: {Widget: number, item: Widget, label: "Widget"}): Missing end
-export function callback(value: function<Widget>(Widget: Widget): Widget): nil end
-export function generic<T>(value: T): T end
-export function deep(value: Box.Nested.Leaf): Box.Nested.Leaf end
-@comptime export function Submitted(F: type): typepack end
-export function computed<F>(...: unpackof Submitted(F)): unpackof Submitted(F) end
-export function shadowed<Submitted>(...: unpackof Submitted(T)): nil end
+export function convert(value: Widget | Box<Widget> | nil): Widget?
+end
+
+export function shape(value: {
+    Widget: number,
+    item: Widget,
+    label: "Widget"
+}): Missing
+end
+
+export function callback(value: function<Widget>(Widget: Widget): Widget): nil
+end
+
+export function generic<T>(value: T): T
+end
+
+export function deep(value: Box.Nested.Leaf): Box.Nested.Leaf
+end
+
+@comptime
+export function Submitted(F: type): typepack
+end
+
+export function computed<F>(...: unpackof Submitted(F)): unpackof Submitted(F)
+end
+
+export function shadowed<Submitted>(...: unpackof Submitted(T)): nil
+end
 ]],
             "src/model.nupp",
             "model"
@@ -1506,14 +1583,28 @@ function M.documentsReceiversAndOmitsNilOnlyReturns(): nil
         doc.extract(
             [[
 export record Box<T>
-    constructor(self, value: T) end
-    function clear(self): nil end
-    function explicit(self: any): nil end
-    function readonly(self: const Box<T>): nil end
-    function pair(self): nil, string return nil, "value" end
+    function explicit(self: any): nil
+    end
+
+    function readonly(self: const Box<T>): nil
+    end
 end
-export function free(self: any): nil end
-export function callback(): function(): nil end
+
+function Box.constructor(self, value: T)
+end
+
+function Box.clear(self): nil
+end
+
+function Box.pair(self): nil, string
+    return nil, "value"
+end
+
+export function free(self: any): nil
+end
+
+export function callback(): function(): nil
+end
 ]],
             "src/example.nupp",
             "example"
@@ -7150,20 +7241,29 @@ local implementation = {}
 record implementation.Reader
     @private state: integer
     @private hiddenMethod: function(self: implementation.Reader): nil
-    --- Whether input has ended.
-    function isended(self): boolean return true end
 end
+
+--- Whether input has ended.
+function implementation.Reader.isended(self): boolean
+    return true
+end
+
 record implementation.Process
     --- A readable stream.
     type Reader = implementation.Reader
+
     --- Starts a child.
     type Options = shared.Options
+
     --- Describes an exit.
     type Exit = shared.Exit
+
     --- Holds captured output.
     type Result = shared.Result
 end
-function implementation.Reader.hiddenMethod(self): nil end
+function implementation.Reader.hiddenMethod(self): nil
+end
+
 return implementation
 ]],
         [
@@ -7348,16 +7448,21 @@ end
 export record Options<T> is HasValue<T>
     --- The display name.
     name: string
+
     count: integer = 3
     note: Maybe
     callback: function(T: string, value: T): T
     read: function(self: Options<T>): T
-    function reset(self): nil end
-    function create(value: T): Options<T> end
     record Child
         enabled: boolean
     end
     metamethod __tostring: function(self: Options<T>): string
+end
+
+function Options.reset(self): nil
+end
+
+function Options.create(value: T): Options<T>
 end
 ]],
             "src/example.nupp",
@@ -7402,22 +7507,29 @@ function M.documentsCustomConstructorArgumentsAndExamplesAfterTheContract(): nil
         doc.extract(
             [[
 export record File
-    --- Opens the named file.
-    ---
-    --- ## Examples
-    ---
-    --- ```nupp
-    --- local file = require("example").File("log.txt")
-    --- ```
-    ---
-    --- @param path the file name
-    --- @return the open file
-    --- @raises string when opening fails
-    constructor(self, path: string): affine(File, File.destroy) end
-    function destroy(self): nil end
 end
+
+--- Opens the named file.
+---
+--- ## Examples
+---
+--- ```nupp
+--- local file = require("example").File("log.txt")
+--- ```
+---
+--- @param path the file name
+--- @return the open file
+--- @raises string when opening fails
+function File.constructor(self, path: string): affine(File, File.destroy)
+end
+
+function File.destroy(self): nil
+end
+
 export record Box<T>
-    constructor(self, value: T) end
+end
+
+function Box.constructor(self, value: T)
 end
 ]],
             "src/example.nupp",
@@ -7521,10 +7633,16 @@ export record Info
     readonly: boolean
 end
 export record Custom
-    constructor(self, kind: string, size: integer, modified: number, readonly: boolean) end
-    function create(kind: string, size: integer, modified: number, readonly: boolean): Custom end
 end
-export function inspect(kind: string, size: integer, modified: number, readonly: boolean): (string, boolean) end
+
+function Custom.constructor(self, kind: string, size: integer, modified: number, readonly: boolean)
+end
+
+function Custom.create(kind: string, size: integer, modified: number, readonly: boolean): Custom
+end
+
+export function inspect(kind: string, size: integer, modified: number, readonly: boolean): (string, boolean)
+end
 ]],
             "src/example.nupp",
             "example"
@@ -7569,10 +7687,13 @@ function M.publicFacadesIncludePrivateBaseContracts(): nil
 local source1 = require("http.internal.facade")
 export type Options = source1.Options
 export interface Client is source1.Client
-    function create(options: source1.Options?): Client
-        error("fixture")
-    end
+    create: function(options: source1.Options?): Client
     pending: function(self: Client): integer
+end
+
+@default
+function Client.create(options: source1.Options?): Client
+    error("fixture")
 end
 ]],
         [

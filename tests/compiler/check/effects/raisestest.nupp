@@ -263,10 +263,11 @@ function M.flagsAnInlineMethod(): nil
     assertFlagged(
         [[
 record R
-   --- Reads a file.
-   function load(self)
-      error("no path")
-   end
+end
+
+--- Reads a file.
+function R.load(self)
+    error("no path")
 end
 ]],
         "an inline method documents like the function it is"

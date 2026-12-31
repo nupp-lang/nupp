@@ -346,13 +346,16 @@ function M.aFieldTakenByABorrowingFunctionIsClosedOnce(): nil
 local closed: integer = 0
 local record Part is own.Closeable
     id: integer
-    function close(takes self): nil
-        closed = closed * 10 + self.id
-    end
 end
+
+function Part.close(takes self): nil
+    closed = closed * 10 + self.id
+end
+
 local record Holder
     part: Part?
 end
+
 local function swap(exclusive holder: Holder, fails: boolean): nil
     if holder.part ~= nil then
         own.drop(holder.part)
@@ -362,15 +365,18 @@ local function swap(exclusive holder: Holder, fails: boolean): nil
     end
     holder.part = Part(id = 2)
 end
+
 local function attempt(fails: boolean): nil
     local holder = Holder(part = Part(id = 1))
     swap(holder, fails)
 end
+
 local function run(fails: boolean): integer
     closed = 0
     pcall(attempt, fails)
     return closed
 end
+
 return run(false), run(true)
 ]]
     )
@@ -465,15 +471,19 @@ end
 local PART = [[
 local record Part is own.Closeable
     id: integer
-    function close(takes self): nil
-    end
 end
+
+function Part.close(takes self): nil
+end
+
 local record Kit
     part: Part
 end
+
 local function make(id: integer): Part
     return Part(id = id)
 end
+
 local function pack(id: integer): Kit
     return Kit(part = Part(id = id))
 end

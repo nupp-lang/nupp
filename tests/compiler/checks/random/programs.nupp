@@ -454,14 +454,13 @@ end
 -- Only a program with an `owners` scenario declares these: a record costs a
 -- compile half a second.
 const OWNERS = [[
-
 local record Owner is own.Closeable
     id: integer
+end
 
-    function close(takes self): nil
-        local state = @unsafe own.release(self)
-        say("close " .. tostring(state.id))
-    end
+function Owner.close(takes self): nil
+    local state = @unsafe own.release(self)
+    say("close " .. tostring(state.id))
 end
 
 local function make(id: integer): Owner

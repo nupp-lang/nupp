@@ -882,7 +882,7 @@ return use
         code = "NUPP2102",
         summary = "A function is written inside the block of its type",
         rule = "The block of a record, struct or interface lists what the type has. A function of the type is written after the block as `function Type.name(...)`, so a search for `function Type.` finds every one. An interface lists the signature of each function in its block, and a default's body stands outside under `@default`. `nupp migrate --methods` moves the functions of a file.",
-        wrong = "local record Point\n    x: integer\n\n    function double(self): integer\n        return self.x * 2\n    end\nend\n\nreturn Point(x = 1):double()\n",
+        wrong = "local record Point\n    x: integer\nend\n\nfunction Point.double(self): integer\n    return self.x * 2\nend\n\nreturn Point(x = 1):double()\n",
         right = "local record Point\n    x: integer\nend\n\nfunction Point.double(self): integer\n    return self.x * 2\nend\n\nreturn Point(x = 1):double()\n",
         related = {"NUPP2118"},
         docs = "docs/learn/language/types/records-and-structs.md",
@@ -2036,7 +2036,7 @@ ENTRIES[
     rule = "Declare the kernel as a local function at module scope. Constructors, methods, nested functions and inline requirements cannot be kernels.",
     wrong = "local record Point\n    x: number\n    @gpu\n    constructor(self, x: number)\n"
     .. "        self.x = x\n    end\nend\n",
-    right = "local record Point\n    x: number\n    constructor(self, x: number)\n        self.x = x * 2.0\n    end\nend\n",
+    right = "local record Point\n    x: number\nend\n\nfunction Point.constructor(self, x: number)\n    self.x = x * 2.0\nend\n",
     related = {"NUPP2903"},
     docs = "docs/learn/performance/ahead-of-time/index.md#annotation-guarantees",
 }
