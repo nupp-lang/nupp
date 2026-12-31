@@ -28,6 +28,31 @@ local function result(kind: integer?): string
     return binary.wide(kind or 0) .. binary.wide(kind and 1 or 0)
 end
 
+local function edit(
+    work: workspace.Workspace,
+    root: string,
+    path: string,
+    original: string,
+    edited: string,
+    probes: {macho.Probe},
+    first: link.Executable,
+    expected: string,
+    editedOutput: string
+): nil
+    local changed = assert(workspace.edit(work, root, edited))
+    assert(table.concat(changed.checked) == root .. ".classify" and #changed.changed == 1)
+    local patch = link.update(path, changed, probes, first)
+    assert(patch.probes == first.probes and patch.written > 0 and patch.written <= macho.SLOT)
+    launch(patch, editedOutput)
+
+    local undo = assert(workspace.edit(work, root, original))
+    assert(#undo.selected == 0 and #undo.changed == 1)
+    local restored = link.update(path, undo, probes, patch)
+    assert(restored.contents == first.contents)
+    launch(restored, expected)
+    workspace.close(work)
+end
+
 local function production(target: native.Target): nil
     local path = ".nupp/arithmetic_text_" .. target
     local files = realmodules.capture(ROOT)
@@ -53,18 +78,7 @@ local function production(target: native.Target): nil
     rejects(path .. "_reject", cold, {name = ENTRY, optionalResult = true, x = 0, y = 0, text = string.char(0xff)})
     local edited, changes = original:gsub([["%+"]], [["++"]])
     assert(changes == 1, "classifier has no unique addition comparison")
-    local changed = assert(workspace.edit(work, ROOT, edited))
-    assert(table.concat(changed.checked) == ENTRY and #changed.changed == 1)
-    local patch = link.update(path, changed, probes, first)
-    assert(patch.probes == first.probes and patch.written > 0 and patch.written <= macho.SLOT)
-    launch(patch, editedOutput)
-
-    local undo = assert(workspace.edit(work, ROOT, original))
-    assert(#undo.selected == 0 and #undo.changed == 1)
-    local restored = link.update(path, undo, probes, patch)
-    assert(restored.contents == first.contents)
-    launch(restored, coldOutput)
-    workspace.close(work)
+    edit(work, ROOT, path, original, edited, probes, first, coldOutput, editedOutput)
 end
 
 local function bitwiseMap(target: native.Target): nil
@@ -88,18 +102,7 @@ local function bitwiseMap(target: native.Target): nil
 
     local edited, changes = original:gsub([[%[">>"%] = SHR]], [[[">>"] = -17]])
     assert(changes == 1, "expected a single right shift map entry")
-    local changed = assert(workspace.edit(work, root, edited))
-    assert(table.concat(changed.checked) == entry and #changed.changed == 1)
-    local patch = link.update(path, changed, probes, first)
-    assert(patch.probes == first.probes and patch.written > 0 and patch.written <= macho.SLOT)
-    launch(patch, editedOutput)
-
-    local undo = assert(workspace.edit(work, root, original))
-    assert(#undo.selected == 0 and #undo.changed == 1)
-    local restored = link.update(path, undo, probes, patch)
-    assert(restored.contents == first.contents)
-    launch(restored, expected)
-    workspace.close(work)
+    edit(work, root, path, original, edited, probes, first, expected, editedOutput)
 end
 
 local function exactBytes(target: native.Target): nil
