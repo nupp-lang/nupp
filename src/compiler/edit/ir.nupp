@@ -67,7 +67,17 @@ local function tail(text: string, d: source.Declaration, b: Body, s: source.Stat
     emit(b, RETURN, result, 0, s.left)
 end
 
+export function comparison(op: string, x: integer, y: integer): (string, integer, integer, boolean)
+    if op == ">" or op == "<=" then
+        x, y = y, x
+    end
+    local name = (op == "==" or op == "~=") and "eq" or "lt"
+
+    return name, x, y, op == "~=" or op == "<=" or op == ">="
+end
+
 export function check(text: string, d: source.Declaration, known: Signatures): Body
+    assert(not d.structured, "structured declarations require graph lowering")
     if #d.actions > 0 or flow.arithmetic(d.body[1].op) ~= 0 then
         return flow.lower(d)
     end
@@ -93,12 +103,9 @@ export function check(text: string, d: source.Declaration, known: Signatures): B
         else
             local x = value(text, d, b, s.left)
             local y = value(text, d, b, s.right)
-            if s.op == ">" or s.op == "<=" then
-                x, y = y, x
-            end
-            b.names[#b.operations + 1] = (s.op == "==" or s.op == "~=") and "eq" or "lt"
-            local condition = emit(b, COMPARE, x, y, s.left)
-            local flip = s.op == "~=" or s.op == "<=" or s.op == ">="
+            local name, left, right, flip = comparison(s.op, x, y)
+            b.names[#b.operations + 1] = name
+            local condition = emit(b, COMPARE, left, right, s.left)
             local edge = #b.edges
             b.edges[edge + 1], b.edges[edge + 2] = (flip and s.no or s.yes) - 1, (flip and s.yes or s.no) - 1
             emit(b, BRANCH, condition, edge, s.left)

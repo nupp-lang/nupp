@@ -116,14 +116,6 @@ function M.unknownNamesAreReported(): nil
     testAssert.eq(#diags, 1, "one unknown name")
     testAssert.eq(diags[1].code, "NUPP2105")
     assert(diags[1].message:find("undefinedThing", 1, true), "names the variable: " .. diags[1].message)
-    -- plain Lua is not held to it: an unknown name there is a global read
-    local lua = parser.parse(src, "test.lua")
-    local luaDiags = check.check(lua, "test.lua", env)
-    testAssert.eq(
-        #luaDiags,
-        0,
-        "plain Lua reads unknown names silently: " .. (luaDiags[1] and luaDiags[1].message or "")
-    )
 end
 
 function M.declaredAndStdlibNamesAreKnown(): nil

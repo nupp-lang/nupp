@@ -11,6 +11,8 @@ A method call is the same thing with the receiver threaded in as the first
 argument, which is all `:` means.
 ]]
 
+import nupp.compiler.standardsurface
+
 const moduleaccess = require("nupp.compiler.check.moduleaccess")
 
 local apiidentity = require("nupp.compiler.apiidentity")
@@ -1075,9 +1077,9 @@ export function install(c: state.Checker): state.ExprHandlers
                     end
 
                     local own = apiidentity.isOwn(c, modname) == true
-                    local portableEffect = not own
-                        and require("nupp.compiler.standardsurface").requireModule(c, modname, tok)
-                        or nil
+                    if not own then
+                        standardsurface.requireModule(c, modname, tok)
+                    end
                     node.requiredModule = modname
                     local modulePath = c.env.findModulePath and c.env.findModulePath(c.env, modname) or nil
                     local canonical = modulePath
@@ -1100,15 +1102,14 @@ export function install(c: state.Checker): state.ExprHandlers
                         node.requiredModule = canonical
                         modname = canonical
                     end
-                    local effect = portableEffect or not own and native.forModule(modname) or nil
+                    local effect = not own and native.forModule(modname) or nil
                     local typeOnly = node.typeOnlyRequire == true
                     if effect and c.recordEffect and not typeOnly then
                         (node as any).compilerFeatureEffect = effect
                         c.recordEffect(effect)
                     end
                     -- Optional native accelerators contribute their packaging effects.
-                    local accelerators = not own and require("nupp.compiler.standardsurface").accelerators(modname)
-                        or nil
+                    local accelerators = not own and standardsurface.accelerators(modname) or nil
                     if accelerators and c.recordEffect and not typeOnly then
                         local carried = (node as any).compilerFeatureEffects or {}
                         for _, accelerated in ipairs(accelerators) do

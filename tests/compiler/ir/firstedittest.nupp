@@ -1,5 +1,6 @@
 -- The existing reader is an independent wire oracle only. No production
 -- compiler.edit module loads it or asks it to compile a rejected program.
+import tests.compiler.ir.sourceloops
 import compiler.edit.allocation
 import compiler.edit.coloring
 import compiler.edit.control
@@ -992,5 +993,9 @@ function M.colorLoopsAndCheckCallClobbers(): nil
     checkColors("arm64")
     checkColors("x86_64")
 end
+
+M.sourceLoopValues = sourceloops.values
+M.sourceLoopJoins = sourceloops.joins
+M.sourceLoopReuse = sourceloops.reuse
 
 return M

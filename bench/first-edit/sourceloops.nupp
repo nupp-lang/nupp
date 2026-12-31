@@ -1,0 +1,159 @@
+-- Measure the source path including module resolution, declaration keys
+-- and fragment publication. Both executables come from workspace edits.
+import compiler.edit.binary
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.modules
+import compiler.edit.native
+import compiler.edit.session
+import compiler.edit.task
+import compiler.edit.workspace
+
+local pilot = os.getenv("PILOT") ~= nil
+local rounds = pilot and 2 or 24
+local trips = pilot and 20000 or 20000000
+local text = link.read("bench/first-edit/edition/loops.nupp")
+local helper = link.read("bench/first-edit/edition/weights.nupp")
+local files: modules.Sources = {loops = text, weights = helper}
+local edited: modules.Sources = {loops = text:gsub("i == k", "i <= k"), weights = helper}
+
+local function record(value: integer, site: integer): string
+    local status = site == 0 and task.DONE or task.OVERFLOW
+    return binary.wide(value) .. binary.wide(status) .. binary.wide(0) .. binary.wide(0) .. binary.wide(site)
+end
+
+local function launch(path: string, reference: string): number
+    local start = os.monotonic()
+    assert(os.execute(path .. " > " .. path .. ".out") == 0)
+    local elapsed = os.monotonic() - start
+    assert(link.read(path .. ".out") == reference, path)
+
+    return elapsed
+end
+
+local function validate(path: string, w: workspace.Workspace, cold: session.Revision): nil
+    local probes: {macho.Probe} = {}
+    local reference = ""
+
+    local function check(name: string, x: integer, y: integer, expected: integer, failure: string?): nil
+        local site: integer = 0
+        if failure then
+            local start = assert(text:find("export function " .. name, 1, true))
+            site = assert(text:find(failure, start, true)) - start + 1
+            assert(session.failure(cold, "loops." .. name, site):find("integer overflow", 1, true))
+        end
+        probes[#probes + 1] = {name = "loops." .. name, x = x, y = y, report = true, mode = "finish"}
+        reference ..= record(expected, site)
+    end
+
+    check("total", -3, 7, 0)
+    check("total", 0, 0, 0)
+    check("total", 8, 7, 35)
+    check("frequent", 9, 1, 52)
+    check("frequent", 2, math.mininteger, 0, "+= bias")
+    check("frequent", 3, math.maxinteger // 3, 0, "+= term")
+    local edges = link.update(path .. "_edges", cold, probes, nil)
+    link.verify(edges)
+    launch(edges.path, reference)
+    probes, reference = {}, ""
+    check("fibonacci", 0, 0, 0)
+    check("fibonacci", 92, 0, 7540113804746346429)
+    check("fibonacci", 93, 0, 0, "+ current")
+    local prefix = reference
+    check("total", 9, 8, 36)
+    local first = link.update(path, cold, probes, nil)
+    link.verify(first)
+    launch(path, reference)
+    local changed = assert(workspace.refresh(w, edited))
+    assert(table.concat(changed.selected) == "loops.total" and #changed.changed == 1)
+    local patch = link.update(path, changed, probes, first)
+    link.verify(patch)
+    launch(path, prefix .. record(43, 0))
+    local undo = assert(workspace.refresh(w, files))
+    assert(#undo.selected == 0)
+    local restored = link.update(path, undo, probes, patch)
+    link.verify(restored)
+    launch(path, reference)
+    print("patch", cold.target, patch.written, restored.written)
+end
+
+local function subtraction(path: string, target: native.Target): nil
+    local program = [[export function distance(x: i64, y: i64): i64
+        local result = 0
+        if x >= y then result = x - y else result = y - x end
+        return result
+    end]]
+    local w = workspace.open("math", target, 1)
+    local r = assert(workspace.refresh(w, {math = program}))
+    local probes: {macho.Probe} = {}
+    local reference = ""
+
+    local function check(x: integer, y: integer, expected: integer, site: integer): nil
+        probes[#probes + 1] = {name = "math.distance", x = x, y = y, report = true, mode = "finish"}
+        reference ..= record(expected, site)
+    end
+
+    check(-9, -9, 0, 0)
+    check(7, 10, 3, 0)
+    check(9, -3, 12, 0)
+    check(0, math.mininteger, 0, (assert(program:find("- y", 1, true))))
+    check(-1, math.maxinteger, 0, (assert(program:find("- x", 1, true))))
+    local exe = link.update(path, r, probes, nil)
+    link.verify(exe)
+    launch(path, reference)
+end
+
+local function measure(target: native.Target): nil
+    local root = ".nupp/source_" .. target
+    subtraction(root .. "_sub", target)
+    local w = workspace.open("loops", target, 4)
+    local cold = assert(workspace.refresh(w, files))
+    validate(root .. "_check", w, cold)
+    for _, e in ipairs(cold.entries) do
+        print("size", target, e.name, #e.code)
+    end
+    local paths: {string}, answers: {string} = {}, {}
+    for i, name in ipairs({"total", "frequent"}) do
+        local path = root .. "_" .. name
+        local probes: {macho.Probe} = {{name = "loops." .. name, x = trips, y = 7, mode = "finish", report = true}}
+        local exe = link.update(path, cold, probes, nil)
+        link.verify(exe)
+        paths[i] = path
+        answers[i] = record(trips * (trips - 1) // 2 + 7 + (i == 2 and trips * 7 or 0), 0)
+        print("link", target, name, #exe.contents, exe.linkMs, exe.signMs)
+    end
+    for round = 0, rounds do
+        local count = pilot and 1 or 8
+        local build, edit, reuse = 0.0, 0.0, 0.0
+        for sample = 1, count do
+            local start = os.monotonic()
+            local fresh = workspace.open("loops", target, 1)
+            local r = assert(workspace.refresh(fresh, files))
+            local built = os.monotonic()
+            local change = assert(workspace.refresh(fresh, edited))
+            local patched = os.monotonic()
+            local undo = assert(workspace.refresh(fresh, files))
+            local stop = os.monotonic()
+            assert(#r.checked == 4 and #change.checked == 1 and #undo.checked == 0)
+            for i, e in ipairs(cold.entries) do
+                assert(e.code == r.entries[i].code and e.code == undo.entries[i].code)
+            end
+            build += built - start
+            edit += patched - built
+            reuse += stop - patched
+        end
+        if round > 0 then
+            print("compile", target, round, build / count, edit / count, reuse / count)
+        end
+        for j = 1, 2 do
+            local i = (j + round) % 2 + 1
+            local elapsed = launch(paths[i], answers[i])
+            if round > 0 then
+                print("run", target, i == 1 and "total" or "frequent", round, elapsed)
+            end
+        end
+    end
+end
+
+measure("arm64")
+measure("x86_64")

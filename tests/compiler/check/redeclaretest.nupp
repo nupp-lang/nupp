@@ -10,11 +10,11 @@ local envMod: any = loader("nupp.compiler.project.env")
 local env = envMod.new(".")
 local M = {}
 
-local function reports(src: any, filename: any): ...any
-    local result = parser.parse(src, filename or "test.nupp")
+local function reports(src: any): ...any
+    local result = parser.parse(src, "test.nupp")
     test.eq(#result.errors, 0, result.errors[1] and result.errors[1].message)
     local found: any = {}
-    for _, diagnostic in ipairs(check.check(result, filename or "test.nupp", env, {})) do
+    for _, diagnostic in ipairs(check.check(result, "test.nupp", env, {})) do
         if diagnostic.code == "NUPP2159" then
             found[#found + 1] = places.line(diagnostic, src) .. ":" .. diagnostic.message:match("^%S+")
         end
@@ -52,10 +52,6 @@ end
 function M.siblingBlocksAndUnwantedValuesAreFree(): nil
     test.eq(reports("do\nlocal x = 1\nprint(x)\nend\ndo\nlocal x = 2\nprint(x)\nend"), "")
     test.eq(reports("local _, b = 1, 2\nlocal _, c = 3, 4\nprint(b, c)"), "")
-end
-
-function M.plainLuaKeepsItsRule(): nil
-    test.eq(reports("local x = 1\nlocal x = 2\nprint(x)", "test.lua"), "")
 end
 
 function M.aTreeCheckedTwiceReportsTheSame(): nil

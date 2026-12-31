@@ -234,22 +234,16 @@ export function install(c: state.Checker): state.ExprHandlers
                 -- one that used to be a field of the ambient table, so it has to record
                 -- the same feature effect an explicit require would. Without this the
                 -- native library a module stands on stops being carried.
-                local moduleEffect = not apiidentity.isOwn(c, candidate, suffix[1])
-                    and (
-                        suffix[1]
-                        and (
-                            standardsurface.requireMember(
-                                c,
-                                candidate,
-                                suffix[1],
-                                syntaxview.read(c.view, node, "name") or node
-                            )
-                            or native.forModuleMember(candidate, suffix[1])
-                        )
-                        or standardsurface.requireModule(c, candidate, syntaxview.read(c.view, node, "name") or node)
-                        or native.forModule(candidate)
-                    )
-                    or nil
+                local moduleEffect: string? = nil
+                if not apiidentity.isOwn(c, candidate, suffix[1]) then
+                    if suffix[1] then
+                        moduleEffect = native.forModuleMember(candidate, suffix[1])
+                    end
+                    if not moduleEffect then
+                        standardsurface.requireModule(c, candidate, syntaxview.read(c.view, node, "name") or node)
+                        moduleEffect = native.forModule(candidate)
+                    end
+                end
                 if moduleEffect and c.recordEffect then
                     (node as any).compilerFeatureEffect = moduleEffect
                     c.recordEffect(moduleEffect)
@@ -1067,8 +1061,7 @@ export function install(c: state.Checker): state.ExprHandlers
         if not effect and syntaxfields.NameExpr.is(c.view, target) and syntaxfields.NameExpr.token(c.view, target) then
             local holder = c.lookupEntry(syntaxfields.NameExpr.token(c.view, target).text)
             if holder and holder.requiredModule and not apiidentity.isOwn(c, holder.requiredModule, memberName) then
-                effect = standardsurface.requireMember(c, holder.requiredModule, memberName, member)
-                    or native.forModuleMember(holder.requiredModule, memberName)
+                effect = native.forModuleMember(holder.requiredModule, memberName)
             end
         end
         if effect and c.recordEffect then

@@ -1302,6 +1302,31 @@ function M.suiteDependenciesKeepLiteralImportsInEveryQuoteForm(): nil
     end
 end
 
+function M.rewriteEditsSelectOnlyTheAffectedSuites(): nil
+    local policy = dofile("scripts/test-selection.nupp")
+    local source = "src/compiler/edit/sourcegraph.nupp"
+    local ledger = "tests/compiler/check/effects/nogclibrary.txt"
+    local paths = {
+        source,
+        "bench/first-edit/edition/loops.nupp",
+        "bench/first-edit/verify",
+        "bench/first-edit/README.md",
+        "tests/compiler/ir/firstedittest.nupp",
+        "tests/compiler/ir/sourceloops.nupp",
+        "specs/design/planning/rewrite-core/compiler-reset.md",
+    }
+    for _, selection in ipairs({policy.select({source}), policy.select(paths)}) do
+        test(not selection.all and not selection.fixpoint and #selection.groups == 0)
+        test.eq(table.concat(selection.suites, ","), "firstedittest")
+    end
+    test.eq(table.concat(policy.select({source, ledger}).suites, ","), "firstedittest,nogclibrarytest")
+    test(policy.select({ledger}).all)
+    test(policy.select({source, "src/nupp/compiler/check/callexpr.nupp"}).all)
+    test(policy.select({source, "src/compiler/init.nupp"}).all)
+    test(policy.select({source, "tests/tools/packaging/bootstraptest.nupp"}).all)
+    test(policy.select({"bench/first-edit/README.md"}).inspect)
+end
+
 function M.localBatchSelectionUsesTheCiSurfaceUnion(): nil
     local localPolicy = dofile("scripts/test-selection.nupp")
     test(localPolicy.select({"src/nupp/compiler/check/callexpr.nupp"}).all)

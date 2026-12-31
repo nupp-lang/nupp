@@ -867,20 +867,13 @@ function M.jsonReportsSurviveASourceByteThatIsNotUtf8(): nil
     )
 end
 
--- A program reads its arguments from `arg` as well as from its varargs, the way a
--- Lua script run by `luajit` does: `arg[0]` is the program and `arg[1]` its first
--- argument, not the compiler's own command line. A module the program requires is
--- still compiled while it runs, and that compile keeps
--- seeing the compiler's.
+-- Loading another module must preserve the program arguments.
 function M.runGivesTheProgramItsOwnArgTable(): nil
     local dir = os.tmpname()
     os.remove(dir)
     assert(loader("nupp.compiler.fs").mkdir(dir))
     local files = {
         ["nupp.lua"] = "return {include = {\".\"}}\n",
-        [
-            "s.lua"
-        ] = "assert(require(\"io.cli\").args == arg)\n" .. "print(arg[0], arg[1], arg[2], #arg, select(\"#\", ...))\n",
         [
             "v.nupp"
         ] = "local args = io.cli.args\n"
@@ -897,9 +890,7 @@ function M.runGivesTheProgramItsOwnArgTable(): nil
         file:close()
     end
 
-    local output, ok = captureAt(dir, "run s.lua input.txt -v")
-    assert(ok and output == "s.lua\tinput.txt\t-v\t2\t2\n", "a Lua program's arg: " .. output)
-    output, ok = captureAt(dir, "run v.nupp input.txt -v")
+    local output, ok = captureAt(dir, "run v.nupp input.txt -v")
     assert(ok and output == "v.nupp\tinput.txt\t-v\t2\t42\n", "a Nupp program's arg: " .. output)
     loader("tests.helpers.scratchdir").remove(dir)
 end
@@ -1162,10 +1153,7 @@ function M.jsonPositionsAreResolvedThroughALineIndex(): nil
     os.remove(path)
 end
 
--- Every `.nupp` file is checked strictly, so an unknown name is reported whether
--- the file is named or found through the manifest; a `.lua` file is plain Lua
--- and is not. There is no flag that changes either.
-function M.checkHoldsNuppFilesButNotLuaToTheStrictRules(): nil
+function M.checkReportsUnknownNamesWithAndWithoutAManifest(): nil
     local dir = os.tmpname()
     os.remove(dir)
     assert(loader("nupp.compiler.fs").mkdir(dir))
@@ -1176,7 +1164,7 @@ function M.checkHoldsNuppFilesButNotLuaToTheStrictRules(): nil
         file:close()
     end
 
-    local function unknown(command: any, expected: any): any
+    local function unknown(command: any): nil
         local output = captureJsonAt(dir, command)
         local report = json.decode(output)
         assert(report.timing and report.timing.totalMs >= 0, "every check form reports timing: " .. output)
@@ -1185,22 +1173,17 @@ function M.checkHoldsNuppFilesButNotLuaToTheStrictRules(): nil
         for _, diagnostic in ipairs(report.diagnostics) do
             found = found or diagnostic.code == "NUPP2105"
         end
-        assert(found == expected, command .. " reports the unknown name only in .nupp: " .. output)
-        assert(report.ok == not expected, command .. ": " .. output)
+        assert(found and report.ok == false, command .. ": " .. output)
     end
 
     for _, manifest in ipairs({false, true}) do
         if manifest then
             write("nupp.lua", "return {include = {\".\"}}")
         end
-        for _, extension in ipairs({".nupp", ".lua"}) do
-            local name = "probe" .. extension
-            write(name, "return missingForStrictCheck\n")
-            unknown("check --json " .. name, extension == ".nupp")
-            if manifest and extension ~= ".lua" then
-                unknown("check --json", true)
-            end
-            os.remove(dir .. "/" .. name)
+        write("probe.nupp", "return missingForStrictCheck\n")
+        unknown("check --json probe.nupp")
+        if manifest then
+            unknown("check --json")
         end
     end
     write("probe.nupp", "return 1\n")

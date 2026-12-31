@@ -288,22 +288,6 @@ export function all(): {[string]: any}
     return copy
 end
 
---- Whether a runtime module can participate in stock-Lua compatibility output.
-export function compatible(moduleName: string): boolean
-    local classification = MODULES[moduleName]
-    if classification and classification.kind == "unavailable" then
-        return false
-    end
-    for _, effect in ipairs(native.effectNames()) do
-        local feature = native.feature(effect) as any
-        if feature.runtimeModule == moduleName and not feature.portableRuntime then
-            return false
-        end
-    end
-
-    return true
-end
-
 local function reach(checker: any, moduleName: string, at: any?): boolean
     if not supports(moduleName, checker.env and checker.env.artifactHost) then
         if at ~= nil then
@@ -331,13 +315,6 @@ export function accelerators(moduleName: string): {string}?
     return classification and classification.accelerators or nil
 end
 
-export function requireModule(checker: any, moduleName: string, at: any): string?
-    if not reach(checker, moduleName, at) then
-        return nil
-    end
-    return nil
-end
-
-export function requireMember(checker: any, moduleName: string, member: string, at: any): string?
-    return nil
+export function requireModule(checker: any, moduleName: string, at: any): nil
+    reach(checker, moduleName, at)
 end

@@ -1,5 +1,5 @@
 -- The scalar machine contract reserves two caller-saved registers. A
--- checked add reads A and B (or an immediate), defines A and may exit.
+-- checked add or subtract reads A and B (or an immediate), defines A and may exit.
 -- x64 ties the first input to the result. Calls clobber both registers.
 import compiler.edit.control
 import compiler.edit.flow
@@ -52,7 +52,7 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     local test = b.operations[i - 1]
                     ins.name, ins.x, ins.y = b.names[i - 1], test.x, test.y
                     ins.edge = op.y + 1
-                elseif k == flow.ADD then
+                elseif k == flow.ADD or k == flow.SUB then
                     ins.x, ins.y, ins.result = op.x, op.y, op.result
                     ins.site = flow.site(b, i)
                 elseif k == ir.CALL then
@@ -105,8 +105,10 @@ export function listing(f: Function): string
             local s = "v" .. tostring(ins.result) .. " = "
             if ins.kind == ir.BRANCH then
                 s = ins.name .. " " .. x .. ", " .. y
-            elseif ins.kind == flow.ADD then
-                s ..= "checked.add " .. x .. ", " .. y .. " overflow@" .. tostring(ins.site)
+            elseif ins.kind == flow.ADD or ins.kind == flow.SUB then
+                s ..= (
+                    ins.kind == flow.ADD and "checked.add " or "checked.sub "
+                ) .. x .. ", " .. y .. " overflow@" .. tostring(ins.site)
             elseif ins.kind == ir.CALL then
                 s ..= "call " .. ins.name .. "(" .. x .. ")"
             elseif ins.kind == ir.RETURN then

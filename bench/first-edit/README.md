@@ -24,6 +24,26 @@ array bounds cases on each target, with sharing off and on. The test suite
 also opens the new writer's image in the existing portable IR verifier and
 interpreter. The replacement imports neither.
 
+## Check a rewrite edit
+
+Run [the focused check](verify) from the repository root on the MBP.
+
+```sh
+./bench/first-edit/verify
+```
+
+This checks the rewrite modules and runs `firstedittest` in process with
+fresh results. For repeated edits to the rewrite alone, run
+`NUPP_CORE_AUTO_REBUILD=0 ./bench/first-edit/verify` to reuse the installed
+bootstrap compiler. The suite loads the edited rewrite modules from disk.
+Use the default command after changing the host compiler. Repeated timing,
+native launches and cross-architecture transfers run nightly or during
+an explicit measurement.
+
+For edits confined to the rewrite, `scripts/test-changed` selects
+`firstedittest`. It adds `nogclibrarytest` when the heap inventory changes
+with the rewrite. Changes outside these paths keep the usual selection.
+
 ## Declaration reuse
 
 Changing the negative result in `sign` from -7 to -18 leaves the parameter

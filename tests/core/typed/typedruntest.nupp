@@ -807,10 +807,7 @@ return tostring(whole == 8) .. " " .. tostring(ok) .. " " .. tostring(problem)
     test.contains(typedValue, "number has no integer representation")
 end
 
--- The file an expression is written in decides whether its integers wrap, as Lua's do,
--- or trap. The hash passes the largest integer before it is masked, and `least` does by
--- each operator, on constants and on values known only as it runs.
-function M.integersWrapInALuaFile(): nil
+function M.signedArithmeticTrapsOnOverflow(): nil
     if not typedchunks.runtimeRunsTyped() then
         return
     end
@@ -839,11 +836,6 @@ end
 return each(math.mininteger, #"x") .. " " .. (math.maxinteger + 1) .. " " .. (-math.mininteger)
 ]]
     for name, source in pairs({hash = hash, least = least}) do
-        local ok, expected = typedchunks.run(source, false, true)
-        assert(ok, expected)
-        local typedOk, value = typedchunks.run(source, true, true)
-        assert(typedOk, value)
-        test.eq(value, expected, name .. " in a Lua file")
         local nuppOk, problem = typedchunks.run(source, true)
         test.eq(nuppOk, false, name .. " in a Nupp file")
         test(tostring(problem):find("integer overflow (uint64 arithmetic wraps)", 1, true) ~= nil, tostring(problem))
@@ -892,11 +884,10 @@ local function chains(left: {string}, right: {string}, a: string, b: string, c: 
     return out
 end
 
--- Runs `source` both ways, in a Lua file when `lua`, and holds them to one answer.
-local function agrees(source: string, lua: boolean, name: string): nil
-    local ok, expected = typedchunks.run(source, false, lua)
+local function agrees(source: string, name: string): nil
+    local ok, expected = typedchunks.run(source, false)
     assert(ok, name .. " untyped: " .. tostring(expected))
-    local typedOk, value = typedchunks.run(source, true, lua)
+    local typedOk, value = typedchunks.run(source, true)
     assert(typedOk, name .. " typed: " .. tostring(value))
     test.eq(value, expected, name)
 end
@@ -946,46 +937,7 @@ function M.unsignedChainsWrap(): nil
             )
         end
         lines[#lines + 1] = "return table.concat(out, \" \")"
-        agrees(table.concat(lines, "\n"), false, name)
-    end
-end
-
--- A Lua file's integers, unboxed because each is a length or made from one.
-function M.integerChainsWrapInALuaFile(): nil
-    if not typedchunks.runtimeRunsTyped() then
-        return
-    end
-    local sums, others = {"+", "-", "*"}, {"//", "%", "&", "|", "~"}
-    local groups = {
-        sums = chains(sums, sums, "x", "y", "z"),
-        constants = chains(sums, sums, "BIG", "y", "5"),
-        outer = chains(sums, others, "x", "y", "z"),
-        inner = chains(others, sums, "x", "y", "z"),
-        shifts = {"(x * y) << 3", "x + (y << 62)", "(x << 1) - y", "(x - y) >> 1", "-x - y", "x - y - z - BIG"}
-    }
-    for name, expressions in pairs(groups) do
-        local lines: {string} = {"local BIG = math.maxinteger", "local out = {}"}
-        for index, expression in ipairs(expressions) do
-            table.move(
-                {
-                    ("local function f%d(text, more)"):format(index),
-                    "    local z, y = #text, #more * 3074457345618258602",
-                    "    local x = y * z",
-                    "    out[#out + 1] = " .. expression,
-                    "    local sum = x",
-                    "    sum = sum * (" .. expression .. ")",
-                    "    out[#out + 1] = sum",
-                    "end",
-                    ("f%d(\"abc\", \"d\") f%d(\"a\", \"bcd\") f%d(\"abcdefg\", \"hi\")"):format(index, index, index)
-                },
-                1,
-                9,
-                #lines + 1,
-                lines
-            )
-        end
-        lines[#lines + 1] = "return table.concat(out, \" \")"
-        agrees(table.concat(lines, "\n"), true, name)
+        agrees(table.concat(lines, "\n"), name)
     end
 end
 
@@ -1016,13 +968,6 @@ function M.aDynamicNumberIsNotTakenForAnInteger(): nil
     local values = "{big = 2.5, half = 0.5, neg = -1.5, two = 2, three = 3, large = 2.0 ^ 53, list = {1, 2.5}}"
     for _, case in ipairs(cases) do
         for _, typed in ipairs({true, false}) do
-            local luaOk, inLua = typedchunks.run(
-                "local bag = " .. values .. "\nlocal function f() " .. case[1] .. " end\nreturn tostring(f())",
-                typed,
-                true
-            )
-            test.eq(inLua, case[2], case[1] .. " in a Lua file")
-            test.eq(luaOk, true)
             local nuppOk, inNupp = typedchunks.run(
                 "local bag: any = " .. values .. "\nlocal function f(): any " .. case[
                     1
@@ -2278,10 +2223,8 @@ return caught + broken(0)
     )
 end
 
--- How many times the typed code of `source`, a Lua file's where `lua` is set, calls
--- library function `name`.
-local function libraryCalls(source: string, name: string, lua: boolean?): integer
-    local made = typedchunks.compiled(source, true, lua)
+local function libraryCalls(source: string, name: string): integer
+    local made = typedchunks.compiled(source, true)
     local chunk = made as string
     local functions = typedchunks.typedFunctions(chunk)
     local call = bytecode.opcodeIds()["LibCall"]
@@ -2410,36 +2353,6 @@ return run(2000000, {key1 = 1, key5 = 5})
 ]],
         1201000
     )
-end
-
--- A metamethod may keep its operands, so it is given a string of its own.
-function M.aMetamethodGetsAStringItMayKeep(): nil
-    -- Only a Lua file sets a metatable, and not by the function's own name.
-    local source = [[
-local kept = {}
-local found = _G["setmetatable"]({}, {
-    __index = function(_, key)
-        kept[#kept + 1] = key
-        return #kept
-    end
-})
-local function run()
-    return found["name" .. "." .. #kept]
-end
-local total = 0
-for _ = 1, 300 do
-    total = total + run()
-end
-collectgarbage()
-return kept[1] .. " " .. kept[300] .. " " .. total
-]]
-    test(libraryCalls(source, "STRING_JOIN_FRAME", true) > 0, "the key is in the frame")
-    if not typedchunks.runtimeRunsTyped() then
-        test.suite.skip("this process's runtime does not dispatch the typed opcodes")
-    end
-    local ok, answer = typedchunks.run(source, true, true)
-    assert(ok, answer)
-    test.eq(answer, "name.0 name.299 45150")
 end
 
 function M.aCoroutineKeepsTheStringsInItsFrames(): nil

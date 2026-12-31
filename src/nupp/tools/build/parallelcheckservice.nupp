@@ -48,15 +48,6 @@ local function catalogModule(name: string, path: string, result: any): any
     )
 end
 
--- Workers never run under an ahead-of-time policy, so lowering refuses nothing.
-local function noRefusals(_: string, _: string, _: any): ({any}, boolean)
-    return {}, false
-end
-
-local function noAotKey(): string
-    return ""
-end
-
 -- One session per worker process, opened by its first check request.
 local workerContext: any? = nil
 local identityLane: integer? = nil
@@ -737,8 +728,6 @@ local function checkBatch(request: any): any
                     specializationHash = emptySpecializationHash,
                     rewritten = false,
                     authoredLints = nil,
-                    aotRefusals = noRefusals,
-                    aotKey = noAotKey,
                     compilerRuntime = nil,
                     contentDigest = contentDigest,
                     generating = nil,
