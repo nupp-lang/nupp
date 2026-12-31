@@ -6,6 +6,8 @@
 -- compile the SQLite amalgamation once SQLite is a standard library. These run
 -- the real script over a synthetic toolchain driver that only records what it
 -- was asked to build, so nothing is compiled.
+import assert
+
 local loader: any = require
 local libraries: any = loader("nupp.compiler.project.libraries")
 
@@ -98,7 +100,7 @@ end
 
 function M.aNamedVariableBuildsOnlyItsLibrary(): nil
     if WINDOWS then
-        return require("assert").suite.skip(POSIX_ONLY)
+        return assert.suite.skip(POSIX_ONLY)
     end
     local directory = checkout()
     local text = capture("sh " .. quote(directory .. "/scripts/c-library-paths") .. " NUPP_ZLIB_LIBRARY")
@@ -110,7 +112,7 @@ end
 
 function M.noVariableKeepsPrintingEveryLibrary(): nil
     if WINDOWS then
-        return require("assert").suite.skip(POSIX_ONLY)
+        return assert.suite.skip(POSIX_ONLY)
     end
     local directory = checkout()
     local text = capture("sh " .. quote(directory .. "/scripts/c-library-paths"))
@@ -129,7 +131,7 @@ end
 
 function M.anUnknownVariableIsRefused(): nil
     if WINDOWS then
-        return require("assert").suite.skip(POSIX_ONLY)
+        return assert.suite.skip(POSIX_ONLY)
     end
     local directory = checkout()
     local text = capture(
@@ -152,7 +154,7 @@ end
 
 function M.bindingZlibBuildsNothingElseAndOnlyOnce(): nil
     if WINDOWS then
-        return require("assert").suite.skip(POSIX_ONLY)
+        return assert.suite.skip(POSIX_ONLY)
     end
     local directory = checkout()
     local bindings = resolve(directory)
@@ -173,7 +175,7 @@ end
 
 function M.oneLibraryFailingLeavesTheOthersBindable(): nil
     if WINDOWS then
-        return require("assert").suite.skip(POSIX_ONLY)
+        return assert.suite.skip(POSIX_ONLY)
     end
     local directory = checkout()
     write(directory .. "/failing", "isal\n")
@@ -188,7 +190,7 @@ end
 
 function M.theFingerprintReadsOnlyTheStandardLibrariesPins(): nil
     if WINDOWS then
-        return require("assert").suite.skip(POSIX_ONLY)
+        return assert.suite.skip(POSIX_ONLY)
     end
     local directory = checkout()
     local text = libraries.fingerprint(resolve(directory))

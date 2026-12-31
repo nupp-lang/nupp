@@ -1,7 +1,8 @@
+import assert
+
 local loader: any = require
 local paths: any = loader("tests.helpers.paths")
 local json: any = loader("serde.json")
-local test = require("assert")
 local validator = dofile(paths.absoluteTests .. "/core/guests/selfbuildoutput.nupp")
 local accepts: any = validator.compilerselfbuild
 local M = {}
@@ -80,7 +81,7 @@ function M.rejectsFailedWrongTargetOrDiagnosticReports(): nil
     }) do
         local value = report()
         change(value)
-        test.eq(accepts(output(value)), false)
+        assert.eq(accepts(output(value)), false)
     end
 end
 
@@ -121,13 +122,13 @@ function M.rejectsMalformedDiagnosticRecords(): nil
     }) do
         local value = report()
         value.diagnostics = {diagnostic}
-        test.eq(accepts(output(value)), false)
+        assert.eq(accepts(output(value)), false)
     end
     local value = report()
     value.diagnostics = {
         unexpected = {severity = "warning", message = "not an array", fixes = {}, notes = {}, related = {}}
     }
-    test.eq(accepts(output(value)), false)
+    assert.eq(accepts(output(value)), false)
 end
 
 function M.preservesAndCountsOnlyTheKnownTypeFunctionCacheRejections(): nil
@@ -145,10 +146,10 @@ function M.preservesAndCountsOnlyTheKnownTypeFunctionCacheRejections(): nil
     )
     assert(accepts(printed))
     local warnings = validator.cacheWarnings(printed)
-    test.eq(#warnings, 2)
-    test.eq(warnings[1].path, path)
-    test.eq(warnings[1].text .. "\n", native)
-    test.eq(warnings[2].text .. "\n", pure)
+    assert.eq(#warnings, 2)
+    assert.eq(warnings[1].path, path)
+    assert.eq(warnings[1].text .. "\n", native)
+    assert.eq(warnings[2].text .. "\n", pure)
     assert(accepts(native .. output() .. pure))
     assert(
         accepts(
@@ -167,7 +168,7 @@ function M.preservesAndCountsOnlyTheKnownTypeFunctionCacheRejections(): nil
         native:gsub("one non%-executable root", "one non-executable root and unexpected suffix"),
         (native:gsub("/checkout/build/self%-build%-core/cache/", "")),
     }) do
-        test.eq(
+        assert.eq(
             accepts(
                 output():gsub(
                     "built dist",
@@ -184,20 +185,20 @@ end
 
 function M.rejectsUnexpectedOutputInsteadOfDroppingIt(): nil
     for _, line in ipairs({"nupp: cache warning", "error: bad compiler input", "  unknown progress text", ""}) do
-        test.eq(accepts(output():gsub("built dist", line .. "\nbuilt dist", 1)), false)
+        assert.eq(accepts(output():gsub("built dist", line .. "\nbuilt dist", 1)), false)
     end
-    test.eq(accepts(output():gsub("\"ok\":true", "\"ok\":invalid")), false)
-    test.eq(accepts(output():gsub("1.123 compiler", "1.123 arbitrary\n1.123 compiler")), false)
+    assert.eq(accepts(output():gsub("\"ok\":true", "\"ok\":invalid")), false)
+    assert.eq(accepts(output():gsub("1.123 compiler", "1.123 arbitrary\n1.123 compiler")), false)
 end
 
 function M.rejectsMissingRepeatedOrUnsuccessfulBoundaries(): nil
     local valid = output()
-    test.eq(accepts((valid:gsub("start core build", "start a different build"))), false)
-    test.eq(accepts((valid:gsub("status 0", "status 1"))), false)
-    test.eq(accepts((valid:gsub("1.123 compiler", "0.000 compiler"))), true)
-    test.eq(accepts((valid:gsub("0.000 compiler", "2.000 compiler", 1))), false)
-    test.eq(accepts((valid:gsub("built dist in 1.0s: 2 compiled, 3 reused\n", ""))), false)
-    test.eq(accepts(valid:gsub("1.123 compiler", json.encodevalue(report()) .. "\n1.123 compiler")), false)
+    assert.eq(accepts((valid:gsub("start core build", "start a different build"))), false)
+    assert.eq(accepts((valid:gsub("status 0", "status 1"))), false)
+    assert.eq(accepts((valid:gsub("1.123 compiler", "0.000 compiler"))), true)
+    assert.eq(accepts((valid:gsub("0.000 compiler", "2.000 compiler", 1))), false)
+    assert.eq(accepts((valid:gsub("built dist in 1.0s: 2 compiled, 3 reused\n", ""))), false)
+    assert.eq(accepts(valid:gsub("1.123 compiler", json.encodevalue(report()) .. "\n1.123 compiler")), false)
 end
 
 function M.rejectsProgressThatContradictsTheReport(): nil
@@ -209,7 +210,7 @@ function M.rejectsProgressThatContradictsTheReport(): nil
         ["check 800ms"] = "unknown 800ms",
         ["main  800ms"] = "main  8ms",
     }) do
-        test.eq(
+        assert.eq(
             accepts(
                 valid:gsub(before, function()
                     return after

@@ -21,7 +21,7 @@ import scripts.authorchecks.strength
 import scripts.authorchecks.text
 import scripts.authorchecks.uses
 
-local test = require("assert")
+import assert
 
 local M = {}
 
@@ -166,14 +166,14 @@ function M.assembledExportsMatchTheRetainedInventory(): nil
     })
     c.commit = "abc"
     local found: any = check(c, context({{"git grep", "abc:src/a.nupp\nabc:src/prose.nupp\n"}}))
-    test.eq(joined(found), "")
+    assert.eq(joined(found), "")
     found = check(c, context({{"git grep", "abc:src/b.nupp\n"}})) as any
-    test.eq(#found.problems, 2)
-    test(joined(found):find("still lists src/a.nupp", 1, true) ~= nil)
-    test(joined(found):find("src/b.nupp returns its module value", 1, true) ~= nil)
-    test.eq(runner.result(check(c, context({{"git grep", "", false}}))), "fail")
-    test.eq(runner.result(check(fixture({}, {}), context())), "fail")
-    test.eq(runner.result(check(fixture({}, {[inventory] = "# No exceptions"}), context())), "pass")
+    assert.eq(#found.problems, 2)
+    assert(joined(found):find("still lists src/a.nupp", 1, true) ~= nil)
+    assert(joined(found):find("src/b.nupp returns its module value", 1, true) ~= nil)
+    assert.eq(runner.result(check(c, context({{"git grep", "", false}}))), "fail")
+    assert.eq(runner.result(check(fixture({}, {}), context())), "fail")
+    assert.eq(runner.result(check(fixture({}, {[inventory] = "# No exceptions"}), context())), "pass")
 end
 
 function M.aReservedWordIsRefusedAsANameOnly(): nil
@@ -204,7 +204,7 @@ function M.aReservedWordIsRefusedAsANameOnly(): nil
         )
     end
 
-    test.eq(joined(found(nil, table.concat(legal, "\n"))), "")
+    assert.eq(joined(found(nil, table.concat(legal, "\n"))), "")
     for _, line in ipairs({
         "local interface = 1",
         "print(value.interface)",
@@ -216,16 +216,16 @@ function M.aReservedWordIsRefusedAsANameOnly(): nil
         "x = switch + 1",
     }) do
         local problems = (found(nil, "local a = 1\n" .. line .. "\n") as any).problems
-        test.eq(#problems, 1, line)
-        test(problems[1]:find("src/a.nupp:2: ", 1, true) ~= nil, problems[1])
+        assert.eq(#problems, 1, line)
+        assert(problems[1]:find("src/a.nupp:2: ", 1, true) ~= nil, problems[1])
     end
 
     -- One the base already has is not this change's.
     local before = "local interface = 1\n"
-    test.eq(joined(found(before, before .. "local b = 2\n")), "")
+    assert.eq(joined(found(before, before .. "local b = 2\n")), "")
 
     -- A lexer this can't read fails rather than passing everything.
-    test.eq(runner.result(reservedwords.check(fixture({}, {[lexer] = "none"}), context())), "fail")
+    assert.eq(runner.result(reservedwords.check(fixture({}, {[lexer] = "none"}), context())), "fail")
 end
 
 function M.runtimeConstantsAreNumbersTheGeneratedCCanHold(): nil
@@ -249,42 +249,42 @@ function M.runtimeConstantsAreNumbersTheGeneratedCCanHold(): nil
     local c = fixture({}, {[path] = table.concat(lines, "\n") .. "\n"})
     c.commit = "abc"
     local found: any = check(c, context({{"git grep", table.concat(out, "\n", 1, 8) .. "\n"}}))
-    test.eq(#found.problems, 4)
+    assert.eq(#found.problems, 4)
     for index, constant in ipairs({
         "5: write constant MASK",
         "6: write constant SAME",
         "7: write constant LOWEST",
         "8: write constant LONG"
     }) do
-        test(found.problems[index]:find(path .. ":" .. constant, 1, true) ~= nil, found.problems[index])
+        assert(found.problems[index]:find(path .. ":" .. constant, 1, true) ~= nil, found.problems[index])
     end
-    test.eq(#(check(c, context({{"git grep", table.concat(out, "\n", 1, 4) .. "\n"}})) as any).problems, 0)
-    test.eq(runner.result(check(c, context({{"git grep", "", false}}))), "fail")
+    assert.eq(#(check(c, context({{"git grep", table.concat(out, "\n", 1, 4) .. "\n"}})) as any).problems, 0)
+    assert.eq(runner.result(check(c, context({{"git grep", "", false}}))), "fail")
 end
 
 function M.aChangedManifestIsWhatItsPackageGenerates(): nil
     local package = "const NAME = \"app\"\nreturn Manifest(\n    edition = 1,\n    name = NAME\n)\n"
     local generated = manifests.generated(package, "app/package.nupp")
-    test.contains(generated, "\nlocal NAME = \"app\"\nreturn {\n")
-    test(generated:find("edition = 1", 1, true) == nil, generated)
+    assert.contains(generated, "\nlocal NAME = \"app\"\nreturn {\n")
+    assert(generated:find("edition = 1", 1, true) == nil, generated)
 
     local function check(base: any, head: any): string
         return joined(manifests.check(fixture(base, head)))
     end
 
     local pair = {["app/package.nupp"] = package, ["app/nupp.lua"] = generated}
-    test.eq(check({}, pair), "")
-    test.contains(
+    assert.eq(check({}, pair), "")
+    assert.contains(
         check(pair, {
             ["app/package.nupp"] = package:gsub("app", "tool"),
             ["app/nupp.lua"] = generated
         }),
         "app/nupp.lua is not what package.nupp generates"
     )
-    test.contains(check(pair, {["app/package.nupp"] = package}), "app/nupp.lua is not what package.nupp generates")
-    test.contains(check({}, {["nupp.lua"] = "return {}\n"}), "nupp.lua has no package.nupp to be generated from")
+    assert.contains(check(pair, {["app/package.nupp"] = package}), "app/nupp.lua is not what package.nupp generates")
+    assert.contains(check({}, {["nupp.lua"] = "return {}\n"}), "nupp.lua has no package.nupp to be generated from")
     -- A module may be named `package`, and a template has no pinned compiler to feed.
-    test.eq(check({}, {["src/package.nupp"] = "module package\n", ["templates/app/nupp.lua"] = "return {}\n"}), "")
+    assert.eq(check({}, {["src/package.nupp"] = "module package\n", ["templates/app/nupp.lua"] = "return {}\n"}), "")
 end
 
 function M.aDiffNamesAddedAndRemovedLinesAtTheirOwnNumbers(): nil
@@ -319,19 +319,19 @@ function M.aDiffNamesAddedAndRemovedLinesAtTheirOwnNumbers(): nil
             "\n"
         )
     )
-    test.eq(#files, 4)
-    test.eq(files[1].removed[1].text, "-- a comment the change removes")
-    test.eq(files[1].removed[1].line, 3)
-    test.eq(files[1].removed[1].at, 3)
-    test.eq(files[1].added[1].text, "++ not a header")
-    test.eq(files[1].added[2].line, 4)
-    test.eq(files[2].status, "R")
-    test.eq(files[2].old, "old.md")
-    test.eq(files[2].path, "specs/new.md")
-    test.eq(files[3].status, "D")
-    test.eq(files[3].path, nil)
-    test.eq(files[4].status, "A")
-    test.eq(files[4].old, nil)
+    assert.eq(#files, 4)
+    assert.eq(files[1].removed[1].text, "-- a comment the change removes")
+    assert.eq(files[1].removed[1].line, 3)
+    assert.eq(files[1].removed[1].at, 3)
+    assert.eq(files[1].added[1].text, "++ not a header")
+    assert.eq(files[1].added[2].line, 4)
+    assert.eq(files[2].status, "R")
+    assert.eq(files[2].old, "old.md")
+    assert.eq(files[2].path, "specs/new.md")
+    assert.eq(files[3].status, "D")
+    assert.eq(files[3].path, nil)
+    assert.eq(files[4].status, "A")
+    assert.eq(files[4].old, nil)
 end
 
 function M.fileSizeWarnsPastOneThousandAndFailsAcrossTwoThousand(): nil
@@ -352,12 +352,12 @@ function M.fileSizeWarnsPastOneThousandAndFailsAcrossTwoThousand(): nil
         }
     )
     local found: any = size.check(c, context())
-    test.eq(#found.problems, 2, joined(found))
-    test(joined(found):find("src/crossed.nupp: 2010 lines (1990 on the base)", 1, true))
-    test(joined(found):find("src/added.lua: 2100 lines (0 on the base)", 1, true))
-    test.eq(#found.warnings, 2, table.concat(found.warnings, "\n"))
-    test(found.warnings[1]:find("src/big.nupp", 1, true) and found.warnings[1]:find("already past", 1, true))
-    test(found.warnings[2]:find("src/grown.nupp", 1, true))
+    assert.eq(#found.problems, 2, joined(found))
+    assert(joined(found):find("src/crossed.nupp: 2010 lines (1990 on the base)", 1, true))
+    assert(joined(found):find("src/added.lua: 2100 lines (0 on the base)", 1, true))
+    assert.eq(#found.warnings, 2, table.concat(found.warnings, "\n"))
+    assert(found.warnings[1]:find("src/big.nupp", 1, true) and found.warnings[1]:find("already past", 1, true))
+    assert(found.warnings[2]:find("src/grown.nupp", 1, true))
 end
 
 function M.aCheckPastItsBoundIsNotRunAndNamesWhatItSkipped(): nil
@@ -408,16 +408,16 @@ function M.aCheckPastItsBoundIsNotRunAndNamesWhatItSkipped(): nil
         },
         clock
     )
-    test.eq(rows[1].result, "not run")
-    test(rows[1].found.notes[1]:find("not reached: the rest", 1, true))
-    test.eq(rows[2].result, "fail")
-    test.eq(rows[3].result, "fail")
-    test(rows[3].found.problems[1]:find("boom", 1, true))
-    test.eq(rows[4].result, "warn")
-    test(runner.failed(rows))
+    assert.eq(rows[1].result, "not run")
+    assert(rows[1].found.notes[1]:find("not reached: the rest", 1, true))
+    assert.eq(rows[2].result, "fail")
+    assert.eq(rows[3].result, "fail")
+    assert(rows[3].found.problems[1]:find("boom", 1, true))
+    assert.eq(rows[4].result, "warn")
+    assert(runner.failed(rows))
     local rendered = runner.render(rows)
-    test(rendered:find("| slow | not run | 0.0 |", 1, true), rendered)
-    test(rendered:find("- fail: broken", 1, true), rendered)
+    assert(rendered:find("| slow | not run | 0.0 |", 1, true), rendered)
+    assert(rendered:find("- fail: broken", 1, true), rendered)
 end
 
 function M.headingAnchorsFollowGitHub(): nil
@@ -437,11 +437,11 @@ function M.headingAnchorsFollowGitHub(): nil
             )
         )
     )
-    test(anchors["work-loop-sessions"])
-    test(anchors["check-the-spec"])
-    test(anchors["check-the-spec-1"])
-    test(not anchors["not-a-heading"])
-    test(anchors.kept)
+    assert(anchors["work-loop-sessions"])
+    assert(anchors["check-the-spec"])
+    assert(anchors["check-the-spec-1"])
+    assert(not anchors["not-a-heading"])
+    assert(anchors.kept)
 end
 
 function M.anAddedLinkNamesAFileAndAHeadingThatExist(): nil
@@ -463,9 +463,9 @@ function M.anAddedLinkNamesAFileAndAHeadingThatExist(): nil
         ),
     })
     local found: any = text.links(c, context())
-    test.eq(#found.problems, 2, joined(found))
-    test(joined(found):find("docs/new.md:2: links nothere.md", 1, true))
-    test(joined(found):find("docs/new.md:3: links guide.md#walking", 1, true))
+    assert.eq(#found.problems, 2, joined(found))
+    assert(joined(found):find("docs/new.md:2: links nothere.md", 1, true))
+    assert(joined(found):find("docs/new.md:3: links guide.md#walking", 1, true))
 end
 
 function M.aLinkElsewhereToARemovedFileOrHeadingFails(): nil
@@ -479,9 +479,9 @@ function M.aLinkElsewhereToARemovedFileOrHeadingFails(): nil
     )
     local listing = "docs/c.md:1:[a](a.md#dropped) [k](a.md#kept) [b](b.md)\n"
     local found: any = text.links(c, context({{"git grep", listing}}))
-    test.eq(#found.problems, 2, joined(found))
-    test(joined(found):find("links a.md#dropped, a heading this change removes", 1, true))
-    test(joined(found):find("links b.md, which this change removes", 1, true))
+    assert.eq(#found.problems, 2, joined(found))
+    assert(joined(found):find("links a.md#dropped, a heading this change removes", 1, true))
+    assert(joined(found):find("links b.md, which this change removes", 1, true))
 
     -- An anchor already missing on the base is not this change's.
     c = fixture({["docs/a.md"] = "# A\n\none\ntwo\n", ["docs/c.md"] = "[a](a.md#never)\n"}, {
@@ -489,20 +489,20 @@ function M.aLinkElsewhereToARemovedFileOrHeadingFails(): nil
         ["docs/c.md"] = "[a](a.md#never)\n",
     })
     found = text.links(c, context({{"git grep", "docs/c.md:1:[a](a.md#never)\n"}})) as any
-    test.eq(#found.problems, 0, joined(found))
+    assert.eq(#found.problems, 0, joined(found))
 end
 
 function M.aLineATickOrAMoveAddsAgainIsNotTheChangesOwn(): nil
     local before = "- [ ] `t` The cache no longer holds [it](gone.md)\n  - Done.\n"
     local after = "- [x] `t` The cache no longer holds [it](gone.md)\n  - Done.\n"
     local c = fixture({["specs/todo/t/s.md"] = before}, {["specs/todo/t/s.md"] = after})
-    test.eq(#change.own(c.files[1]), 0)
-    test.eq(#(text.history(c) as any).problems, 0)
-    test.eq(#(text.links(c, context()) as any).problems, 0)
+    assert.eq(#change.own(c.files[1]), 0)
+    assert.eq(#(text.history(c) as any).problems, 0)
+    assert.eq(#(text.links(c, context()) as any).problems, 0)
     -- The same line, new, is the change's own.
     c = fixture({["specs/todo/t/s.md"] = "x\n"}, {["specs/todo/t/s.md"] = "x\n" .. after})
-    test.eq(#(text.history(c) as any).problems, 1)
-    test.eq(#(text.links(c, context()) as any).problems, 1)
+    assert.eq(#(text.history(c) as any).problems, 1)
+    assert.eq(#(text.links(c, context()) as any).problems, 1)
 end
 
 function M.aTimedOutScanIsNotRunRatherThanAPass(): nil
@@ -519,44 +519,44 @@ function M.aTimedOutScanIsNotRunRatherThanAPass(): nil
     end
     text.links(c, ctx)
     text.paths(c, ctx)
-    test.eq(#skipped, 2, table.concat(skipped, ", "))
+    assert.eq(#skipped, 2, table.concat(skipped, ", "))
 end
 
 -- The bound is the process boundary itself, so this starts processes: a
 -- command past its bound is stopped with the children it started.
 function M.aCommandPastItsBoundIsKilledWithItsChildren(): nil
     if package.config:sub(1, 1) == "\\" then
-        test.suite.skip("the runner's bounds are POSIX process groups; CI runs the checks on Linux")
+        assert.suite.skip("the runner's bounds are POSIX process groups; CI runs the checks on Linux")
     end
     local started = os.time()
     local out, ok, stopped = runner.bounded("sleep 30; echo late", 1)
-    test(stopped)
-    test(not ok)
-    test.eq(out:find("late", 1, true), nil)
-    test(os.time() - started < 10)
+    assert(stopped)
+    assert(not ok)
+    assert.eq(out:find("late", 1, true), nil)
+    assert(os.time() - started < 10)
     out, ok, stopped = runner.bounded("echo early", 5)
-    test(ok and not stopped and out:find("early", 1, true))
+    assert(ok and not stopped and out:find("early", 1, true))
 end
 
 function M.anExportsNameIsTheWordAfterItsKind(): nil
-    test.eq(change.exportName("export function draw(): nil"), "draw")
-    test.eq(change.exportName("export sealed interface Shape"), "Shape")
-    test.eq(change.exportName("export const LIMIT = 4"), "LIMIT")
-    test.eq(change.exportName("local function x()"), nil)
-    test.eq(change.exportName("export = require(\"a.b\")"), nil)
-    test.eq(change.exportName("export a.internal.b.{X}"), nil)
-    test.eq(change.moduleName("src/os/path.nupp"), "os.path")
-    test.eq(change.moduleName("src/serde/init.nupp"), "serde")
+    assert.eq(change.exportName("export function draw(): nil"), "draw")
+    assert.eq(change.exportName("export sealed interface Shape"), "Shape")
+    assert.eq(change.exportName("export const LIMIT = 4"), "LIMIT")
+    assert.eq(change.exportName("local function x()"), nil)
+    assert.eq(change.exportName("export = require(\"a.b\")"), nil)
+    assert.eq(change.exportName("export a.internal.b.{X}"), nil)
+    assert.eq(change.moduleName("src/os/path.nupp"), "os.path")
+    assert.eq(change.moduleName("src/serde/init.nupp"), "serde")
 end
 
 function M.anExportListPublishesTheNamesInItsBraces(): nil
     local names = change.publishedNames(
         "import a.b\n\nexport a.internal.b.{\n    X, -- the first\n    y,\n}\nexport a.internal.c.{Z}\nlocal t = {w = 1}\n"
     )
-    test(names.X and names.y and names.Z)
-    test.eq(names.first, nil)
-    test.eq(names.w, nil)
-    test.eq(next(change.publishedNames(nil)), nil)
+    assert(names.X and names.y and names.Z)
+    assert.eq(names.first, nil)
+    assert.eq(names.w, nil)
+    assert.eq(next(change.publishedNames(nil)), nil)
 end
 
 function M.aNameThatMovesToAnExportListIsNotRemoved(): nil
@@ -564,8 +564,8 @@ function M.aNameThatMovesToAnExportListIsNotRemoved(): nil
         ["src/a/b.nupp"] = "export a.internal.m.{\n    x,\n}\n",
     })
     local removed = text.removedExports(c)
-    test.eq(#removed, 1)
-    test.eq(removed[1].name, "y")
+    assert.eq(#removed, 1)
+    assert.eq(removed[1].name, "y")
 end
 
 function M.aBacktickedPathOnAnAddedLineExists(): nil
@@ -577,8 +577,8 @@ function M.aBacktickedPathOnAnAddedLineExists(): nil
         ["specs/todo/t/s.md"] = "- [ ] `t` Add `src/planned.nupp`\n  - It exists.\n",
     })
     local found: any = text.paths(c, context())
-    test.eq(#found.problems, 1, joined(found))
-    test(joined(found):find("docs/x.md:1: names `scripts/missing`", 1, true))
+    assert.eq(#found.problems, 1, joined(found))
+    assert(joined(found):find("docs/x.md:1: names `scripts/missing`", 1, true))
 end
 
 function M.aPathTheChangeRemovesIsNamedNowhereButInTickedTasks(): nil
@@ -601,8 +601,8 @@ function M.aPathTheChangeRemovesIsNamedNowhereButInTickedTasks(): nil
         "\n"
     )
     local found: any = text.paths(c, context({{"git grep", listing}}))
-    test.eq(#found.problems, 1, joined(found))
-    test(joined(found):find("specs/todo/t/s.md:3: names `scripts/old`, which this change removes", 1, true))
+    assert.eq(#found.problems, 1, joined(found))
+    assert(joined(found):find("specs/todo/t/s.md:3: names `scripts/old`, which this change removes", 1, true))
 end
 
 function M.aRemovedExportStillNamedInTheDocsFails(): nil
@@ -615,15 +615,15 @@ function M.aRemovedExportStillNamedInTheDocsFails(): nil
         {["src/widget.nupp"] = "export function size(): integer return 2 end\nlocal x = 1\n",}
     )
     local removed = text.removedExports(c)
-    test.eq(#removed, 1)
-    test.eq(removed[1].name, "draw")
-    test.eq(removed[1].module, "widget")
+    assert.eq(#removed, 1)
+    assert.eq(removed[1].name, "draw")
+    assert.eq(removed[1].module, "widget")
     local ctx = context({
         {"widget.draw", "docs/w.md:4:Call `widget.draw()` to paint.\ndocs/w.md:9:widget.draw in prose\n"}
     })
     local found: any = text.exportsInDocs(c, ctx)
-    test.eq(#found.problems, 1, joined(found))
-    test(joined(found):find("docs/w.md:4: names `widget.draw`", 1, true))
+    assert.eq(#found.problems, 1, joined(found))
+    assert(joined(found):find("docs/w.md:4: names `widget.draw`", 1, true))
 end
 
 function M.aContractSectionOrMemberSpecNeedsItsConformanceCase(): nil
@@ -648,10 +648,10 @@ function M.aContractSectionOrMemberSpecNeedsItsConformanceCase(): nil
     local missing = found({[contract] = design .. "\n### Regions\n\n### Rejected alternatives\n"}, {
         [contract] = design
     })
-    test.eq(joined(missing), "core#regions has no conformance case (tests/conformance/core)")
-    test.eq(joined(found({[contract] = design .. "More.\n"}, {[contract] = design})), "")
-    test.eq(joined(found({[order] = row("gates, then nogc and regions")}, {[order] = row("gates")})), "")
-    test(
+    assert.eq(joined(missing), "core#regions has no conformance case (tests/conformance/core)")
+    assert.eq(joined(found({[contract] = design .. "More.\n"}, {[contract] = design})), "")
+    assert.eq(joined(found({[order] = row("gates, then nogc and regions")}, {[order] = row("gates")})), "")
+    assert(
         joined(
             found({[order] = row("gates and nogc")}, {
                 [order] = row("gates")
@@ -659,7 +659,7 @@ function M.aContractSectionOrMemberSpecNeedsItsConformanceCase(): nil
         ):find("t.nupp:3: regions is not a member spec", 1, true)
     )
     local _, ran = found({["specs/todo/t/s.md"] = "b\n"}, {["specs/todo/t/s.md"] = "a\n"})
-    test.eq(ran, 0, "other changes read no suite")
+    assert.eq(ran, 0, "other changes read no suite")
 end
 
 function M.anAddedSpecLineHoldsNoHistoryNote(): nil
@@ -677,8 +677,8 @@ function M.anAddedSpecLineHoldsNoHistoryNote(): nil
         ["docs/history.md"] = "Amended in 2025.\n",
     })
     local found: any = text.history(c)
-    test.eq(#found.problems, 1, joined(found))
-    test(joined(found):find("specs/todo/t/s.md:2:", 1, true))
+    assert.eq(#found.problems, 1, joined(found))
+    assert(joined(found):find("specs/todo/t/s.md:2:", 1, true))
 end
 
 local SPEC = table.concat(
@@ -704,24 +704,24 @@ function M.aTickedTaskKeepsItsLinesAndMayMove(): nil
     local reworded = SPEC:gsub("A works%.", "A works better.")
     local c = fixture({["specs/todo/t/s.md"] = SPEC}, {["specs/todo/t/s.md"] = reworded})
     local found: any = text.ticked(c, context())
-    test.eq(#found.problems, 1, joined(found))
-    test(joined(found):find("changes ticked task `a`", 1, true))
+    assert.eq(#found.problems, 1, joined(found))
+    assert(joined(found):find("changes ticked task `a`", 1, true))
 
     local unticked = SPEC:gsub("%[x%] `a`", "[ ] `a`")
     found = text.ticked(fixture({["specs/todo/t/s.md"] = SPEC}, {["specs/todo/t/s.md"] = unticked}), context()) as any
-    test.eq(#found.problems, 1, joined(found))
+    assert.eq(#found.problems, 1, joined(found))
 
     local done = SPEC:gsub("%[ %] `b`", "[x] `b`")
     c = fixture({["specs/todo/t/s.md"] = SPEC}, {["specs/done/t/s.md"] = done}, {
         ["specs/todo/t/s.md"] = "specs/done/t/s.md"
     })
     found = text.ticked(c, context()) as any
-    test.eq(#found.problems, 0, joined(found))
+    assert.eq(#found.problems, 0, joined(found))
 end
 
 function M.aDeletedSpecTakesItsTickedTasksWithIt(): nil
     local c = fixture({["specs/todo/t/s.md"] = SPEC}, {})
-    test.eq(#(text.ticked(c, context()) as any).problems, 0)
+    assert.eq(#(text.ticked(c, context()) as any).problems, 0)
 
     local dropped = SPEC:gsub("  %- %[x%] `a` Do a\n    %- A works%.\n", "")
     local found: any = text.ticked(
@@ -730,15 +730,15 @@ function M.aDeletedSpecTakesItsTickedTasksWithIt(): nil
         }),
         context()
     )
-    test.eq(#found.problems, 1, joined(found))
-    test(joined(found):find("removes ticked task `a`", 1, true))
+    assert.eq(#found.problems, 1, joined(found))
+    assert(joined(found):find("removes ticked task `a`", 1, true))
 end
 
 function M.aTickedTaskDropsItsWaitOnlyOnADeletedSpec(): nil
     local waiting = SPEC:gsub("    %- A works%.", "    - Depends on spec: `gate`\n%0")
     local base = {["specs/todo/t/s.md"] = waiting, ["specs/todo/g/gate.md"] = "# Gate"}
     local found: any = text.ticked(fixture(base, {["specs/todo/t/s.md"] = SPEC}), context())
-    test.eq(#found.problems, 0, joined(found))
+    assert.eq(#found.problems, 0, joined(found))
 
     -- The spec is still there: unchanged, moved, or deleted at one path
     -- and added at another, as git shows a move it can't pair.
@@ -749,26 +749,26 @@ function M.aTickedTaskDropsItsWaitOnlyOnADeletedSpec(): nil
     }) do
         local head = {["specs/todo/t/s.md"] = SPEC, [case.gate] = "# Gate"}
         found = text.ticked(fixture(base, head, (case as any).renames), context()) as any
-        test.eq(#found.problems, 1, joined(found))
+        assert.eq(#found.problems, 1, joined(found))
     end
 
     local reworded = SPEC:gsub("A works%.", "A works better.")
     found = text.ticked(fixture(base, {["specs/todo/t/s.md"] = reworded}), context()) as any
-    test.eq(#found.problems, 1, joined(found))
+    assert.eq(#found.problems, 1, joined(found))
 end
 
 function M.aPhasePrChangesItsSpecOnlyByTicks(): nil
     local ticked = SPEC:gsub("%[ %] `b`", "[x] `b`"):gsub("\ngraph\n", "\ngraph two\n")
     local c = fixture({["specs/todo/t/s.md"] = SPEC}, {["specs/todo/t/s.md"] = ticked})
     c.body = "<!-- spec-phase:specs/todo/t/s.md phase:p -->"
-    test.eq(#(text.ticked(c, context()) as any).problems, 0)
+    assert.eq(#(text.ticked(c, context()) as any).problems, 0)
 
     local edited = ticked:gsub("B works%.", "B works, and has a Door: bullet.")
     c = fixture({["specs/todo/t/s.md"] = SPEC}, {["specs/todo/t/s.md"] = edited})
     c.body = "<!-- spec-phase:specs/todo/t/s.md phase:p -->"
     local found: any = text.ticked(c, context())
-    test.eq(#found.problems, 1, joined(found))
-    test(joined(found):find("only by ticks", 1, true))
+    assert.eq(#found.problems, 1, joined(found))
+    assert(joined(found):find("only by ticks", 1, true))
 end
 
 function M.provisioningKeepsTheCheckTimeAvailable(): nil
@@ -780,10 +780,10 @@ function M.provisioningKeepsTheCheckTimeAvailable(): nil
 
     local function bounded(command: any, seconds: any): (string, boolean, boolean)
         if command == "setup" then
-            test.eq(seconds, 45)
+            assert.eq(seconds, 45)
             second = second + 15
         else
-            test.eq(seconds, 8)
+            assert.eq(seconds, 8)
         end
 
         return "", true, false
@@ -799,10 +799,10 @@ function M.provisioningKeepsTheCheckTimeAvailable(): nil
                 check = function(_, ctx)
                     second = second + 2
                     local _, prepared = ctx.provision("setup", 45)
-                    test(prepared)
-                    test(not ctx.over())
+                    assert(prepared)
+                    assert(not ctx.over())
                     local _, checked = ctx.run("check")
-                    test(checked)
+                    assert(checked)
 
                     return {}
                 end,
@@ -811,8 +811,8 @@ function M.provisioningKeepsTheCheckTimeAvailable(): nil
         {now = now, tick = now, bounded = bounded}
     )
     assert(ok, rows)
-    test.eq(rows[1].result, "pass", table.concat(rows[1].found.problems or {}, "\n"))
-    test.eq(rows[1].seconds, 17)
+    assert.eq(rows[1].result, "pass", table.concat(rows[1].found.problems or {}, "\n"))
+    assert.eq(rows[1].seconds, 17)
 end
 
 function M.aSpecArchivePreservesParsedLinkDestinations(): nil
@@ -839,8 +839,8 @@ function M.aSpecArchivePreservesParsedLinkDestinations(): nil
         c.body = "<!-- spec-phase:" .. old .. " phase:p -->"
         local ctx = context()
         ctx.provision = function(command, bound)
-            test.eq(command, "sh scripts/toolchain cmark")
-            test.eq(bound, 45)
+            assert.eq(command, "sh scripts/toolchain cmark")
+            assert.eq(bound, 45)
             return "/mock-cmark", true
         end
         ctx.run = function(command)
@@ -857,17 +857,17 @@ function M.aSpecArchivePreservesParsedLinkDestinations(): nil
     head[done] = spec("a", "../../todo/t/neighbor.md#tasks", true, "Details")
     base[inbound] = spec("b", "../../todo/t/s.md#tasks", true)
     head[inbound] = spec("b", "../t/s.md#tasks", true)
-    test.eq(#(check() as any).problems, 0)
+    assert.eq(#(check() as any).problems, 0)
 
     head[inbound] = spec("b", "../t/s.md#different", true)
-    test((joined((check())):find("changes ticked task `b`", 1, true)))
+    assert((joined((check())):find("changes ticked task `b`", 1, true)))
 
     head[done] = spec("a", "../../todo/t/ignored.md?foo/../neighbor.md#tasks", true, "Details")
-    test((joined((check())):find("changes ticked task `a`", 1, true)))
+    assert((joined((check())):find("changes ticked task `a`", 1, true)))
 
     base[inbound] = spec("b", "../../todo/t/s.md#tasks", false)
     head[inbound] = spec("b", "../t/s.md#tasks", false)
-    test((joined((check())):find("changes ticked task `b`", 1, true)))
+    assert((joined((check())):find("changes ticked task `b`", 1, true)))
 end
 
 local function withScripts(fn: any): any
@@ -892,32 +892,32 @@ function M.graphFailsOnlyARefusalTheBaseDidNotHave(): nil
             {"old.md", "specs/todo/t/old.md:1: no tasks", false},
         })
         local found: any = text.graph(c, ctx)
-        test.eq(#found.problems, 1, joined(found))
-        test(joined(found):find("new.md:1: no tasks", 1, true))
-        test.eq(#found.notes, 1)
-        test(found.notes[1]:find("old.md:1: no tasks", 1, true))
+        assert.eq(#found.problems, 1, joined(found))
+        assert(joined(found):find("new.md:1: no tasks", 1, true))
+        assert.eq(#found.notes, 1)
+        assert(found.notes[1]:find("old.md:1: no tasks", 1, true))
     end)
     local none = text.graph(fixture({}, {["docs/x.md"] = "x\n"}), context())
-    test.eq(#(none.problems or {}), 0)
+    assert.eq(#(none.problems or {}), 0)
 end
 
 function M.aPrBodyCarriesItsSpecSectionOrPhaseChecklist(): nil
-    test.eq((text.body(fixture({}, {}), context()) as any).notRun, "no PR body; CI checks it")
+    assert.eq((text.body(fixture({}, {}), context()) as any).notRun, "no PR body; CI checks it")
     withScripts(function()
         local c = fixture({}, {["specs/todo/t/s.md"] = SPEC})
         c.body = "Adds s.\n\n<!-- task-graph -->\nold\n<!-- /task-graph -->\n"
         local fresh = "Adds s.\n\n<!-- task-graph -->\nnew\n<!-- /task-graph -->\n"
         local found: any = text.body(c, context({{"--spec", fresh}}))
-        test.eq(#found.problems, 1, joined(found))
-        test(joined(found):find("task graph section is stale", 1, true))
+        assert.eq(#found.problems, 1, joined(found))
+        assert(joined(found):find("task graph section is stale", 1, true))
         c.body = fresh .. "\n<!-- code-agent -->\n"
-        test.eq(#(text.body(c, context({{"--spec", fresh}})) as any).problems, 0)
+        assert.eq(#(text.body(c, context({{"--spec", fresh}})) as any).problems, 0)
 
         c = fixture({}, {["specs/todo/t/s.md"] = SPEC})
         c.body = "Spec.\n\n## Tasks\n\n- [ ] `b` Do b\n\n## Graph\n\n<!-- spec-phase:specs/todo/t/s.md phase:p -->"
-        test.eq(#(text.body(c, context({{"AVOOZL/body", c.body}})) as any).problems, 0)
+        assert.eq(#(text.body(c, context({{"AVOOZL/body", c.body}})) as any).problems, 0)
         found = text.body(c, context({{"AVOOZL/body", (c.body:gsub("%[ %]", "[x]"))}})) as any
-        test.eq(#found.problems, 1, joined(found))
+        assert.eq(#found.problems, 1, joined(found))
     end)
 end
 
@@ -941,11 +941,11 @@ function M.onePrChecksEveryPhaseWithItsOwnHeading(): nil
             return (text.body(c, ctx) as any).problems
         end
 
-        test.eq(#check(tasks, generated), 0)
-        test.eq(#check(tasks:gsub("\n\n### `q`.*", ""), generated), 1)
-        test.eq(#check(tasks:gsub("%[x%] `b`", "[ ] `b`"), generated), 1)
-        test.eq(#check(tasks:gsub("`q`", "`p`"), generated), 1)
-        test.eq(#check(tasks, "unknown phase", false), 1)
+        assert.eq(#check(tasks, generated), 0)
+        assert.eq(#check(tasks:gsub("\n\n### `q`.*", ""), generated), 1)
+        assert.eq(#check(tasks:gsub("%[x%] `b`", "[ ] `b`"), generated), 1)
+        assert.eq(#check(tasks:gsub("`q`", "`p`"), generated), 1)
+        assert.eq(#check(tasks, "unknown phase", false), 1)
     end)
 end
 
@@ -957,13 +957,13 @@ function M.aDuplicateGroupWarnsWhenItTouchesAnAddedLine(): nil
     local inputs, changed = duplicates.inputs(c, function()
         return {"src/a/x.nupp", "src/a/y.nupp", "src/a/z.nupp", "src/a/t.lua"}
     end)
-    test.eq(table.concat(inputs, " "), "src/a/x.nupp src/a/y.nupp src/a/z.nupp")
-    test.eq(table.concat(changed, " "), "src/a/x.nupp src/a/y.nupp")
+    assert.eq(table.concat(inputs, " "), "src/a/x.nupp src/a/y.nupp src/a/z.nupp")
+    assert.eq(table.concat(changed, " "), "src/a/x.nupp src/a/y.nupp")
     -- A file of the top folder is read beside the others there.
     local top = duplicates.inputs(fixture({}, {["package.nupp"] = "x\n"}), function(folder)
         return folder == "." and {"other.nupp", "package.nupp"} or {}
     end)
-    test.eq(table.concat(top, " "), "other.nupp package.nupp")
+    assert.eq(table.concat(top, " "), "other.nupp package.nupp")
     local report = json.decode(
         [[{"groups": [
         {"tokenCount": 90, "occurrences": [
@@ -975,8 +975,8 @@ function M.aDuplicateGroupWarnsWhenItTouchesAnAddedLine(): nil
     ], "complete": true, "ok": true, "empty": null}]]
     )
     local warnings = duplicates.added(c, report, "/root")
-    test.eq(#warnings, 1, table.concat(warnings, "\n"))
-    test.eq(warnings[1], "90 tokens repeated at src/a/x.nupp:18, src/a/z.nupp:1")
+    assert.eq(#warnings, 1, table.concat(warnings, "\n"))
+    assert.eq(warnings[1], "90 tokens repeated at src/a/x.nupp:18, src/a/z.nupp:1")
 end
 
 function M.aFileAtTheTopOfTheCheckoutIsReadWithTheOthersThere(): nil
@@ -986,10 +986,10 @@ function M.aFileAtTheTopOfTheCheckoutIsReadWithTheOthersThere(): nil
         listed[#listed + 1] = folder
         return duplicates.within(folder, "bench/x.nupp\nother.nupp\npackage.nupp\n")
     end)
-    test.eq(table.concat(listed, " "), ".")
-    test.eq(table.concat(inputs, " "), "other.nupp package.nupp")
-    test.eq(table.concat(changed, " "), "package.nupp")
-    test.eq(table.concat(duplicates.within("src/a", "src/a/b/y.nupp\nsrc/a/x.nupp\n"), " "), "src/a/x.nupp")
+    assert.eq(table.concat(listed, " "), ".")
+    assert.eq(table.concat(inputs, " "), "other.nupp package.nupp")
+    assert.eq(table.concat(changed, " "), "package.nupp")
+    assert.eq(table.concat(duplicates.within("src/a", "src/a/b/y.nupp\nsrc/a/x.nupp\n"), " "), "src/a/x.nupp")
 end
 
 local SCHEMA = table.concat(
@@ -1046,7 +1046,7 @@ function M.eachPublicSurfaceAChangeTouchesIsFlaggedByName(): nil
     for _, entry in ipairs(found) do
         said[#said + 1] = entry.kind .. " " .. entry.name
     end
-    test.eq(
+    assert.eq(
         table.concat(said, "\n"),
         table.concat(
             {
@@ -1070,25 +1070,25 @@ function M.aFlaggedChangePassesOnTheHeadingOrASpecBullet(): nil
     })
     local none = context({{"Door:", ""}})
     c.body = "Adds an opcode."
-    test.eq(#(doors.check(c, none) as any).problems, 1)
+    assert.eq(#(doors.check(c, none) as any).problems, 1)
     c.body = "Adds an opcode.\n\n## One-way doors\n\n- `DataSet`: opcode 245.\n"
-    test.eq(#(doors.check(c, none) as any).problems, 0)
+    assert.eq(#(doors.check(c, none) as any).problems, 0)
     -- A phase PR: no doors section, and the spec's bullet names the opcode.
     c.body = "<!-- spec-phase:specs/todo/t/s.md phase:p -->"
     local bullet = context({{"Door:", "  - Door: one-way: opcode `DataSet` (245) ships in images.\n"}})
     local found: any = doors.check(c, bullet)
-    test.eq(#found.problems, 0)
-    test(found.notes[1]:find("a spec's Door: bullet names it", 1, true))
+    assert.eq(#found.problems, 0)
+    assert(found.notes[1]:find("a spec's Door: bullet names it", 1, true))
     -- A bullet holds a name only as a word of its own.
     local inside = context({{"Door:", "  - Door: one-way: opcode `DataSetter` ships.\n"}})
     c.body = "Adds an opcode."
-    test.eq(#(doors.check(c, inside) as any).problems, 1)
+    assert.eq(#(doors.check(c, inside) as any).problems, 1)
     c.body = "<!-- spec-phase:specs/todo/t/s.md phase:p -->"
     -- No body, as in the hook or a merge group: a warning.
     c.body = nil
     found = doors.check(c, none) as any
-    test.eq(#found.problems, 0)
-    test.eq(#found.warnings, 1)
+    assert.eq(#found.problems, 0)
+    assert.eq(#found.warnings, 1)
 end
 
 function M.newCasesAreFoundAndAMarkedOneIsNoted(): nil
@@ -1112,17 +1112,17 @@ function M.newCasesAreFoundAndAMarkedOneIsNoted(): nil
         ["src/a.nupp"] = "y\n",
     })
     local cases, marked = strength.newCases(c)
-    test.eq(table.concat(cases, " "), "thingtest/fresh")
+    assert.eq(table.concat(cases, " "), "thingtest/fresh")
     -- A suite at the top of tests/ is a suite too.
     local top = fixture({["tests/toptest.lua"] = suite, ["src/a.nupp"] = "x\n"}, {
         ["tests/toptest.lua"] = grown,
         ["src/a.nupp"] = "y\n",
     })
-    test.eq(table.concat((strength.newCases(top)), " "), "toptest/fresh")
-    test.eq(marked[1].case, "thingtest/pinned")
-    test.eq(marked[1].reason, "it pins today's answer before the rewrite")
+    assert.eq(table.concat((strength.newCases(top)), " "), "toptest/fresh")
+    assert.eq(marked[1].case, "thingtest/pinned")
+    assert.eq(marked[1].reason, "it pins today's answer before the rewrite")
     local found: any = strength.check(c, context())
-    test(found.notRun:find("scripts/test-strength", 1, true))
+    assert(found.notRun:find("scripts/test-strength", 1, true))
     -- A case put in another suite with the same claims moved, however its
     -- helpers and quotes are written. One that claims something else is new.
     local was = table.concat(
@@ -1163,13 +1163,13 @@ function M.newCasesAreFoundAndAMarkedOneIsNoted(): nil
         ["tests/a/partstest.nupp"] = ported,
         ["src/a.nupp"] = "y\n",
     })
-    test.eq(table.concat((strength.newCases(split)), " "), "partstest/changed partstest/flipped")
+    assert.eq(table.concat((strength.newCases(split)), " "), "partstest/changed partstest/flipped")
     -- Tests alone: nothing for a new case to fail on.
     local only = fixture({["tests/a/thingtest.lua"] = suite}, {["tests/a/thingtest.lua"] = grown})
     found = strength.check(only, context()) as any
-    test.eq(found.notRun, nil)
-    test(found.notes[#found.notes]:find("touches only tests", 1, true))
-    test((strength.coverage() as any).notRun:find("no diff coverage yet", 1, true))
+    assert.eq(found.notRun, nil)
+    assert(found.notes[#found.notes]:find("touches only tests", 1, true))
+    assert((strength.coverage() as any).notRun:find("no diff coverage yet", 1, true))
 end
 
 -- A context whose runs come from `outputs`, one per example in order: a
@@ -1211,17 +1211,17 @@ function M.aDocExampleClaimMatchesWhatTheCorePrints(): nil
     local doc = page("# Page", "", "```lua", "print(1 + 1)  --> 2", "```")
     local c = fixture({}, {["docs/page.md"] = doc})
     local found: any = docexamples.check(c, docContext({"2\n"}))
-    test.eq(joined(found), "")
+    assert.eq(joined(found), "")
     found = docexamples.check(c, docContext({"3\n"})) as any
-    test.eq(joined(found), "docs/page.md:3: line 4 claims `2`, and the core printed `3`")
+    assert.eq(joined(found), "docs/page.md:3: line 4 claims `2`, and the core printed `3`")
     -- An output line no claim names fails, and so does a claim nothing printed.
     found = docexamples.check(c, docContext({"2\nextra\n"})) as any
-    test(joined(found):find("printed `extra`, which no claim names", 1, true), joined(found))
+    assert(joined(found):find("printed `extra`, which no claim names", 1, true), joined(found))
     found = docexamples.check(c, docContext({""})) as any
-    test(joined(found):find("nothing more was printed", 1, true), joined(found))
+    assert(joined(found):find("nothing more was printed", 1, true), joined(found))
     -- A run that raises fails with its first line of standard error.
     found = docexamples.check(c, docContext({{status = 1, out = "", err = "nupp: x.lua:1: boom\nstack\n"}})) as any
-    test.eq(joined(found), "docs/page.md:3: exited 1: nupp: x.lua:1: boom")
+    assert.eq(joined(found), "docs/page.md:3: exited 1: nupp: x.lua:1: boom")
 end
 
 function M.aDocClaimComparesSpacesLooselyAndTakesDotsAndNotes(): nil
@@ -1236,13 +1236,13 @@ function M.aDocClaimComparesSpacesLooselyAndTakesDotsAndNotes(): nil
         },
     }
     local claims = docexamples.claims(block)
-    test.eq(#claims, 4)
-    test.eq(claims[2].text, "table: 0x...")
-    test.eq(claims[4].line, 14)
-    test.eq(docexamples.compare(claims, "1\ttwo\ntable: 0x10ef84fc0\nwhere\nstack traceback:\n"), nil)
-    test(docexamples.compare(claims, "1\ttwo\nfile (0x1)\nwhere\nstack traceback:\n"))
-    test(docexamples.matches("a.b (x)", "a.b (x)"), "punctuation is literal")
-    test(not docexamples.matches("a.b", "axb"), "a dot is a dot")
+    assert.eq(#claims, 4)
+    assert.eq(claims[2].text, "table: 0x...")
+    assert.eq(claims[4].line, 14)
+    assert.eq(docexamples.compare(claims, "1\ttwo\ntable: 0x10ef84fc0\nwhere\nstack traceback:\n"), nil)
+    assert(docexamples.compare(claims, "1\ttwo\nfile (0x1)\nwhere\nstack traceback:\n"))
+    assert(docexamples.matches("a.b (x)", "a.b (x)"), "punctuation is literal")
+    assert(not docexamples.matches("a.b", "axb"), "a dot is a dot")
 end
 
 function M.aMarkedDocBlockDoesNotRunAndAnUnmarkedOneDoes(): nil
@@ -1271,17 +1271,17 @@ function M.aMarkedDocBlockDoesNotRunAndAnUnmarkedOneDoes(): nil
     local c = fixture({}, {["docs/page.md"] = doc})
     local ctx = docContext({""})
     local found: any = docexamples.check(c, ctx)
-    test.eq(joined(found), "")
-    test.eq(#ctx.examples, 1)
-    test.eq(ctx.examples[1].block.line, 15)
-    test(found.notes[#found.notes]:find("1 blocks run, 3 marked blocks skipped", 1, true), found.notes[#found.notes])
+    assert.eq(joined(found), "")
+    assert.eq(#ctx.examples, 1)
+    assert.eq(ctx.examples[1].block.line, 15)
+    assert(found.notes[#found.notes]:find("1 blocks run, 3 marked blocks skipped", 1, true), found.notes[#found.notes])
     -- A page the change does not touch is not run, and nothing is not a pass
     -- of a run.
     local other = fixture({["docs/page.md"] = doc, ["src/a.nupp"] = "x\n"}, {
         ["docs/page.md"] = doc,
         ["src/a.nupp"] = "y\n"
     })
-    test((docexamples.check(other, docContext({})) as any).notes[1]:find("no Lua example", 1, true))
+    assert((docexamples.check(other, docContext({})) as any).notes[1]:find("no Lua example", 1, true))
 end
 
 function M.anUntouchedFailingDocBlockWarnsUnlessEveryPageRuns(): nil
@@ -1289,22 +1289,22 @@ function M.anUntouchedFailingDocBlockWarnsUnlessEveryPageRuns(): nil
     local head = base:gsub("print%(2%) %-%-> 2", "print(3) --> 3")
     local c = fixture({["docs/page.md"] = base}, {["docs/page.md"] = head})
     local found: any = docexamples.check(c, docContext({"0\n", "3\n"}))
-    test.eq(#found.problems, 0)
-    test.eq(#found.warnings, 1)
-    test(found.warnings[1]:find("did not touch", 1, true), found.warnings[1])
+    assert.eq(#found.problems, 0)
+    assert.eq(#found.warnings, 1)
+    assert(found.warnings[1]:find("did not touch", 1, true), found.warnings[1])
     found = docexamples.check(c, docContext({"0\n", "3\n"}, true)) as any
-    test.eq(#found.problems, 1)
+    assert.eq(#found.problems, 1)
     -- A block the row's bound kept from running is not reached, and the
     -- row says so; under --all-docs that fails.
     local ctx = docContext({"1\n", false})
     found = docexamples.check(c, ctx) as any
-    test.eq(joined(found), "")
-    test.eq(ctx.skipped[1], "docs/page.md:5")
+    assert.eq(joined(found), "")
+    assert.eq(ctx.skipped[1], "docs/page.md:5")
     found = docexamples.check(c, docContext({"1\n", false}, true)) as any
-    test.eq(joined(found), "docs/page.md:5: not reached")
+    assert.eq(joined(found), "docs/page.md:5: not reached")
     -- A changed block its own bound stopped has hung, and fails.
     found = docexamples.check(c, docContext({"1\n", {hung = true}})) as any
-    test.eq(joined(found), "docs/page.md:5: ran past its 15 s bound")
+    assert.eq(joined(found), "docs/page.md:5: ran past its 15 s bound")
     -- A change that only removes a line from a block changes the block.
     local before = page("```lua", "local x = 1", "x = 2", "print(x) --> 2", "```")
     local after = page("```lua", "local x = 1", "print(x) --> 2", "```")
@@ -1316,33 +1316,33 @@ function M.anUntouchedFailingDocBlockWarnsUnlessEveryPageRuns(): nil
             "1\n"
         })
     ) as any
-    test.eq(joined(found), "docs/page.md:1: line 3 claims `2`, and the core printed `1`")
+    assert.eq(joined(found), "docs/page.md:1: line 3 claims `2`, and the core printed `1`")
 end
 
 function M.aCommentBesideAPrintThatIsNoClaimWarns(): nil
     local c = fixture({}, {["README.md"] = page("```lua", "print(next(t) == nil)  -- false here", "```")})
     local found: any = docexamples.check(c, docContext({"true\n"}))
-    test(joined(found):find("which no claim names", 1, true), joined(found))
-    test(found.warnings[1]:find("README.md:2: a comment beside a print", 1, true), found.warnings[1])
+    assert(joined(found):find("which no claim names", 1, true), joined(found))
+    assert(found.warnings[1]:find("README.md:2: a comment beside a print", 1, true), found.warnings[1])
 end
 
 function M.theAvoozlPinIsReadFromAgentsMd(): nil
     local tag, commit = avoozl.pin("pinned to tag `v0.7.6` (commit `3b2ae6beb`). Don't")
-    test.eq(tag, "v0.7.6")
-    test.eq(commit, "3b2ae6beb")
-    test.eq(avoozl.pin("no pin here"), nil)
+    assert.eq(tag, "v0.7.6")
+    assert.eq(commit, "3b2ae6beb")
+    assert.eq(avoozl.pin("no pin here"), nil)
 end
 
 function M.aCommitPinFetchesTheExactRevisionWithoutATag(): nil
     local sha = "0123456789abcdef0123456789abcdef01234567"
     local ref, commit = avoozl.pin("pinned to commit `" .. sha .. "`. Don't")
-    test.eq(ref, sha)
-    test.eq(commit, sha)
-    test.eq(avoozl.pin("pinned to commit `012345678`"), nil)
-    test.eq(avoozl.pin("pinned to commit `" .. sha .. "a`"), nil)
+    assert.eq(ref, sha)
+    assert.eq(commit, sha)
+    assert.eq(avoozl.pin("pinned to commit `012345678`"), nil)
+    assert.eq(avoozl.pin("pinned to commit `" .. sha .. "a`"), nil)
     local cmd = avoozl.fetchCommand("build/avoozl/" .. sha, ref as string)
-    test(cmd:find("'" .. sha .. "'", 1, true), cmd)
-    test.eq(cmd:find("refs/tags/", 1, true), nil)
+    assert(cmd:find("'" .. sha .. "'", 1, true), cmd)
+    assert.eq(cmd:find("refs/tags/", 1, true), nil)
 end
 
 -- The pre-push hook runs with GIT_DIR naming the pushing checkout. The fetch
@@ -1351,10 +1351,10 @@ end
 function M.theAvoozlFetchIgnoresTheHooksGitDir(): nil
     local cmd = avoozl.fetchCommand("build/avoozl/abc", "v1")
     local unset = cmd:match("^unset ([^&]+) &&")
-    test(unset, cmd)
-    test(unset:find("GIT_DIR", 1, true) and unset:find("GIT_WORK_TREE", 1, true), unset)
-    test(cmd:find("git -C 'build/avoozl/abc' init -q", 1, true), cmd)
-    test(cmd:find("'refs/tags/v1'", 1, true), cmd)
+    assert(unset, cmd)
+    assert(unset:find("GIT_DIR", 1, true) and unset:find("GIT_WORK_TREE", 1, true), unset)
+    assert(cmd:find("git -C 'build/avoozl/abc' init -q", 1, true), cmd)
+    assert(cmd:find("'refs/tags/v1'", 1, true), cmd)
 end
 
 function M.aNewExportNothingOutsideItsModuleNamesFails(): nil
@@ -1369,17 +1369,17 @@ function M.aNewExportNothingOutsideItsModuleNamesFails(): nil
         }
     )
     local added = uses.newExports(c)
-    test.eq(#added, 2)
-    test.eq(added[1].name, "fresh")
+    assert.eq(#added, 2)
+    assert.eq(added[1].name, "fresh")
     -- A name in a path or inside a longer word is no use of it.
     local listing = "src/nupp/w.nupp:export function fresh(): nil end\nsrc/nupp/w.nupp:export function used(): nil end\n"
         .. "tests/x/wtest.nupp:local a: any = w.used()\ntests/x/fresh.nupp:local freshest = 1\n"
     local ctx = context({{"git grep", listing}})
     local found: any = uses.exports(c, ctx)
-    test.eq(#found.problems, 1, joined(found))
-    test(joined(found):find("src/nupp/w.nupp:2: exports `fresh`", 1, true), joined(found))
-    test(ctx.ran[1]:find("git grep -I ''", 1, true), ctx.ran[1])
-    test.eq((uses.exports(fixture({}, {["docs/x.md"] = "x\n"}), context()) as any).problems, nil)
+    assert.eq(#found.problems, 1, joined(found))
+    assert(joined(found):find("src/nupp/w.nupp:2: exports `fresh`", 1, true), joined(found))
+    assert(ctx.ran[1]:find("git grep -I ''", 1, true), ctx.ran[1])
+    assert.eq((uses.exports(fixture({}, {["docs/x.md"] = "x\n"}), context()) as any).problems, nil)
 end
 
 -- The build reads each function a family file of typed handlers exports.
@@ -1391,33 +1391,33 @@ function M.aTypedHandlerNeedsNoUse(): nil
             ["src/nupp/runtime/typed/w.nupp"] = family
         })
     )
-    test.eq(#added, 3)
+    assert.eq(#added, 3)
     for _, entry in ipairs(added) do
-        test(entry.name ~= "addV" or entry.file == "src/nupp/runtime/typed/w.nupp", entry.file)
+        assert(entry.name ~= "addV" or entry.file == "src/nupp/runtime/typed/w.nupp", entry.file)
     end
 end
 
 function M.aDeletedFileIsNamedOnlyByItsWholePathFromTheRoot(): nil
     -- A root file named as a word is, wherever the word stands alone.
-    test(not uses.pathIn("        run: ./bin/nupp test", "run"))
-    test(not uses.pathIn("      - name: Run the suites, then run them again", "run"))
-    test(not uses.pathIn("scripts/seed-run scripts/run-all bin/run runner", "run"))
-    test(uses.pathIn("        run: ./run --fast", "run"))
+    assert(not uses.pathIn("        run: ./bin/nupp test", "run"))
+    assert(not uses.pathIn("      - name: Run the suites, then run them again", "run"))
+    assert(not uses.pathIn("scripts/seed-run scripts/run-all bin/run runner", "run"))
+    assert(uses.pathIn("        run: ./run --fast", "run"))
     -- A variable may hold any folder, so it roots only a path with one.
-    test(not uses.pathIn("read_api \"$inputs/run\" \"$run_path\"", "run"))
-    test(uses.pathIn("sh \"${ROOT}/scripts/old.lua\"", "scripts/old.lua"))
-    test(uses.pathIn("sh \"$(dirname \"$0\")/../run\"", "run"))
+    assert(not uses.pathIn("read_api \"$inputs/run\" \"$run_path\"", "run"))
+    assert(uses.pathIn("sh \"${ROOT}/scripts/old.lua\"", "scripts/old.lua"))
+    assert(uses.pathIn("sh \"$(dirname \"$0\")/../run\"", "run"))
     -- One with a dot is a file's name on its own, and not another folder's.
-    test(uses.pathIn("cp nupp.lua out/", "nupp.lua"))
-    test(not uses.pathIn("cp tests/fixtures/app/nupp.lua out/", "nupp.lua"))
+    assert(uses.pathIn("cp nupp.lua out/", "nupp.lua"))
+    assert(not uses.pathIn("cp tests/fixtures/app/nupp.lua out/", "nupp.lua"))
     -- A path with a folder is named from the root, to its end.
-    test(uses.pathIn("luajit scripts/old.lua", "scripts/old.lua"))
-    test(uses.pathIn("luajit ./scripts/old.lua:12", "scripts/old.lua"))
-    test(uses.pathIn("# As scripts/old.lua. Then more.", "scripts/old.lua"))
-    test(uses.pathIn("sh \"$root/scripts/old.lua\"", "scripts/old.lua"))
-    test(not uses.pathIn("luajit .github/scripts/old.lua", "scripts/old.lua"))
-    test(not uses.pathIn("cp scripts/old.lua.bak myscripts/old.lua scripts/old.luac x", "scripts/old.lua"))
-    test(uses.pathIn("cp scripts/old.lua.bak scripts/old.lua x", "scripts/old.lua"))
+    assert(uses.pathIn("luajit scripts/old.lua", "scripts/old.lua"))
+    assert(uses.pathIn("luajit ./scripts/old.lua:12", "scripts/old.lua"))
+    assert(uses.pathIn("# As scripts/old.lua. Then more.", "scripts/old.lua"))
+    assert(uses.pathIn("sh \"$root/scripts/old.lua\"", "scripts/old.lua"))
+    assert(not uses.pathIn("luajit .github/scripts/old.lua", "scripts/old.lua"))
+    assert(not uses.pathIn("cp scripts/old.lua.bak myscripts/old.lua scripts/old.luac x", "scripts/old.lua"))
+    assert(uses.pathIn("cp scripts/old.lua.bak scripts/old.lua x", "scripts/old.lua"))
 
     local c = fixture({["run"] = "\127ELF", ["scripts/old.lua"] = "x\n"}, {})
     local listing = table.concat(
@@ -1431,7 +1431,7 @@ function M.aDeletedFileIsNamedOnlyByItsWholePathFromTheRoot(): nil
         "\n"
     )
     local found: any = uses.names(c, context({{"-n -I -F", listing}}))
-    test.eq(
+    assert.eq(
         joined(found),
         ".github/workflows/a.yml:9: names `scripts/old.lua`, which this change deletes\n"
         .. "scripts/b.sh:2: names `run`, which this change deletes"
@@ -1448,8 +1448,8 @@ function M.aDeletedFileOrSuiteStillNamedInScriptsFails(): nil
         {["tests/a/movedtest.nupp"] = "local M = {}\n", ["scripts/s.sh"] = "x\n"}
     )
     local paths, suites = uses.deleted(c)
-    test.eq(table.concat(paths, ","), "tests/a/gonetest.lua,tests/a/movedtest.lua")
-    test.eq(table.concat(suites, ","), "gonetest")
+    assert.eq(table.concat(paths, ","), "tests/a/gonetest.lua,tests/a/movedtest.lua")
+    assert.eq(table.concat(suites, ","), "gonetest")
     local found: any = uses.names(
         c,
         context({
@@ -1457,13 +1457,13 @@ function M.aDeletedFileOrSuiteStillNamedInScriptsFails(): nil
             {"-n -I -w -F", ".github/x.lua:7:    gonetest = true,\n.github/x.lua:8:    gonetestsuite = true,\n"},
         })
     )
-    test.eq(#found.problems, 2, joined(found))
-    test(joined(found):find("scripts/s.sh:3: names `tests/a/movedtest.lua`, which this change deletes", 1, true))
-    test(joined(found):find(".github/x.lua:7: names `gonetest`", 1, true))
+    assert.eq(#found.problems, 2, joined(found))
+    assert(joined(found):find("scripts/s.sh:3: names `tests/a/movedtest.lua`, which this change deletes", 1, true))
+    assert(joined(found):find(".github/x.lua:7: names `gonetest`", 1, true))
     -- A name of a file the base already lacked is not the change's.
     local ctx = context({{"git grep", "scripts/s.sh:1:tests/a/gonetest.lua\n"}})
-    test.eq(#(uses.names(fixture({["scripts/s.sh"] = "x\n"}, {["scripts/s.sh"] = "y\n"}), ctx) as any).problems, 0)
-    test.eq(#ctx.ran, 0)
+    assert.eq(#(uses.names(fixture({["scripts/s.sh"] = "x\n"}, {["scripts/s.sh"] = "y\n"}), ctx) as any).problems, 0)
+    assert.eq(#ctx.ran, 0)
 end
 
 function M.aDeletedCaseIsNamedInThePrBodyWithItsReplacementOrReason(): nil
@@ -1480,13 +1480,13 @@ function M.aDeletedCaseIsNamedInThePrBodyWithItsReplacementOrReason(): nil
             ["tests/triage.nupp"] = "\n",
         }
     )
-    test.eq(table.concat(uses.deletedCases(c), ","), "keeptest/three")
+    assert.eq(table.concat(uses.deletedCases(c), ","), "keeptest/three")
     local unbodied = uses.cases(c)
-    test(unbodied.notRun, "no body, nothing to check it against")
+    assert(unbodied.notRun, "no body, nothing to check it against")
     c.body = "## Cases\n\n- `keeptest/three`\n"
-    test.eq(#(uses.cases(c) as any).problems, 1)
+    assert.eq(#(uses.cases(c) as any).problems, 1)
     c.body = "## Cases\n\n- `keeptest/three`: the table in `othertest/two` covers it\n"
-    test.eq(#(uses.cases(c) as any).problems, 0)
+    assert.eq(#(uses.cases(c) as any).problems, 0)
 end
 
 return M

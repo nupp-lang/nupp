@@ -4,7 +4,8 @@
 -- retire-with names the member spec of the core rewrite that deletes its code.
 import tests.triage
 
-local test = require("assert")
+import assert
+
 local loader: any = require
 local suite = {}
 
@@ -58,7 +59,7 @@ end
 local function members(): {[string]: boolean}
     local row = read("specs/todo/planning/rewrite-core.md")
         :match("\n| 1 | rewrite%-core and its member specs: ([^|]+)|")
-    test(row ~= nil, "rewrite-core's landing order names no member specs")
+    assert(row ~= nil, "rewrite-core's landing order names no member specs")
     local found: {[string]: boolean} = {}
     for name in (row as string):gmatch("[a-z0-9]+%-[a-z0-9%-]+") do
         found[name] = true
@@ -81,24 +82,24 @@ function suite.everySuiteOnDiskIsListedOnce(): nil
     local disk = onDisk()
     local listed: {[string]: boolean} = {}
     for _, entry in ipairs(triage.suites()) do
-        test(not listed[entry.suite], entry.suite .. " is listed twice")
+        assert(not listed[entry.suite], entry.suite .. " is listed twice")
         listed[entry.suite] = true
-        test(disk[entry.suite], entry.suite .. " is listed but no such suite exists")
+        assert(disk[entry.suite], entry.suite .. " is listed but no such suite exists")
     end
     for name in pairs(disk) do
-        test(listed[name], name .. " has no disposition in tests/triage.nupp")
+        assert(listed[name], name .. " has no disposition in tests/triage.nupp")
     end
 end
 
 function suite.everyEntryHasOneDispositionAndAReason(): nil
     for _, entry in ipairs(triage.suites()) do
-        test(
+        assert(
             DISPOSITIONS[entry.disposition],
             entry.suite .. " has no disposition the record knows: " .. entry.disposition
         )
-        test(#entry.reason >= 10, entry.suite .. " gives no reason")
+        assert(#entry.reason >= 10, entry.suite .. " gives no reason")
         local needsTarget = entry.disposition == "merge" or entry.disposition == "retire-with"
-        test(needsTarget == (entry.target ~= nil), entry.suite .. ": only merge and retire-with name a target")
+        assert(needsTarget == (entry.target ~= nil), entry.suite .. ": only merge and retire-with name a target")
     end
 end
 
@@ -107,19 +108,19 @@ function suite.aMergeFoldsIntoASuiteThatStays(): nil
     for _, entry in ipairs(triage.suites()) do
         if entry.disposition == "merge" then
             local into = by[entry.target as string]
-            test(into ~= nil, entry.suite .. " merges into " .. tostring(entry.target) .. ", which is not a suite")
+            assert(into ~= nil, entry.suite .. " merges into " .. tostring(entry.target) .. ", which is not a suite")
             local stays = into ~= nil and (into.disposition == "keep" or into.disposition == "port")
-            test(stays, entry.suite .. " merges into " .. tostring(entry.target) .. ", which does not stay")
+            assert(stays, entry.suite .. " merges into " .. tostring(entry.target) .. ", which does not stay")
         end
     end
 end
 
 function suite.aRetireWithNamesAMemberSpec(): nil
     local known = members()
-    test(known["core-interpreter"] and known["collector-and-barrier"], "the member specs were not read")
+    assert(known["core-interpreter"] and known["collector-and-barrier"], "the member specs were not read")
     for _, entry in ipairs(triage.suites()) do
         if entry.disposition == "retire-with" then
-            test(
+            assert(
                 known[entry.target as string],
                 entry.suite .. " waits on " .. tostring(entry.target) .. ", not a member spec"
             )
@@ -137,12 +138,12 @@ function suite.theRunnerRefusesALuaSuiteTheRecordKeeps(): nil
     local entry: any = catalog.byName["suitetriagetest"]
     entry.extension = "lua"
     local ok, problem = pcall(suites.validate, catalog, chosen)
-    test(not ok, "a Lua suite the record keeps was accepted")
+    assert(not ok, "a Lua suite the record keeps was accepted")
     local refusal: any = problem
-    test.matches(refusal.usage, "suitetriagetest")
-    test.matches(refusal.usage, "retire%-with")
+    assert.matches(refusal.usage, "suitetriagetest")
+    assert.matches(refusal.usage, "retire%-with")
     local example = refusal.usage:match("as (tests/%S+%.nupp) is")
-    test(catalog.byName[example:match("([^/]+)%.nupp$")], "the suite it names to copy is not on disk")
+    assert(catalog.byName[example:match("([^/]+)%.nupp$")], "the suite it names to copy is not on disk")
 end
 
 --- Lua files a test reads as its input, which is what plain Lua still does.
@@ -165,7 +166,7 @@ function suite.noOtherLuaFileRemains(): nil
         local stem = text:match("([^/]+)%.lua$") as string
         local entry = by[stem]
         local waiting = entry ~= nil and entry.disposition == "retire-with"
-        test(
+        assert(
             waiting or stem == "nupp" or LUA_INPUTS[text] == true or text:match("^tests/compiler/pe/") ~= nil,
             text .. " is Lua, and nothing schedules its deletion: write it in Nupp"
         )

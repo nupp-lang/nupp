@@ -5,12 +5,13 @@
 -- quarter over the budget it declares fails.
 import tests.triage
 
-local test = require("assert")
+import assert
+
 local suite = {}
 
 local function budgets(): any
     local chunk = loadfile("tests/budgets.nupp")
-    test(chunk ~= nil, "tests/budgets.nupp does not load")
+    assert(chunk ~= nil, "tests/budgets.nupp does not load")
 
     return (chunk as function(): any)()
 end
@@ -36,7 +37,10 @@ function suite.everySuiteHasABudgetInEveryLane(): nil
     for _, entry in ipairs(triage.suites()) do
         for _, lane in ipairs({"shared", "shell", "isolated"}) do
             local seconds = policy.budget(entry.suite, lane)
-            test(type(seconds) == "number" and seconds > 0, entry.suite .. " has no budget in the " .. lane .. " lane")
+            assert(
+                type(seconds) == "number" and seconds > 0,
+                entry.suite .. " has no budget in the " .. lane .. " lane"
+            )
         end
     end
 end
@@ -49,13 +53,13 @@ function suite.aDeclaredBudgetGivesItsReasonWithinTheCap(): nil
     end
     for name, declared in pairs(policy.DECLARED) do
         local suiteName = name as string
-        test(listed[suiteName] ~= nil, suiteName .. " declares a budget but is not a suite")
-        test(
+        assert(listed[suiteName] ~= nil, suiteName .. " declares a budget but is not a suite")
+        assert(
             declared.seconds <= policy.CAP,
             suiteName .. " declares more than the " .. tostring(policy.CAP) .. " s cap"
         )
-        test(declared.seconds > policy.LANES.shared, suiteName .. " declares no more than the default")
-        test(type(declared.reason) == "string" and #declared.reason >= 10, suiteName .. " gives no reason")
+        assert(declared.seconds > policy.LANES.shared, suiteName .. " declares no more than the default")
+        assert(type(declared.reason) == "string" and #declared.reason >= 10, suiteName .. " gives no reason")
     end
 end
 
@@ -70,16 +74,16 @@ function suite.aRunReportsEverySuiteOverBudgetFurthestFirst(): nil
         },
         shared
     )
-    test(#over == 2, "two suites are over")
-    test(over[1].suite == "slowertest" and over[1].budgetMs == 1000, "the furthest over comes first")
-    test(over[2].suite == "slowtest" and over[2].ratio == 3, "each carries how far over it is")
+    assert(#over == 2, "two suites are over")
+    assert(over[1].suite == "slowertest" and over[1].budgetMs == 1000, "the furthest over comes first")
+    assert(over[2].suite == "slowtest" and over[2].ratio == 3, "each carries how far over it is")
 end
 
 function suite.aSuitesSlicesAddUpToItsTime(): nil
     local policy = budgets()
     local times = policy.measured({record("slicedtest", 600), record("slicedtest", 600)})
-    test(times.slicedtest == 1200, "slices add up")
-    test(#policy.over({record("slicedtest", 600), record("slicedtest", 600)}, shared) == 1, "the sum is judged")
+    assert(times.slicedtest == 1200, "slices add up")
+    assert(#policy.over({record("slicedtest", 600), record("slicedtest", 600)}, shared) == 1, "the sum is judged")
 end
 
 function suite.onlyAKeptSuitePastTheSlackOfADeclaredBudgetFails(): nil
@@ -100,7 +104,7 @@ function suite.onlyAKeptSuitePastTheSlackOfADeclaredBudgetFails(): nil
         },
         shared
     )
-    test(#over == 5, "a run reports every one, loading included")
+    assert(#over == 5, "a run reports every one, loading included")
     local dispositions: {
         [string]: string
     } = {
@@ -113,7 +117,7 @@ function suite.onlyAKeptSuitePastTheSlackOfADeclaredBudgetFails(): nil
     local failing = policy.failing(over, function(name: string): string?
         return dispositions[name]
     end)
-    test(
+    assert(
         #failing == 1 and failing[1].suite == "keptslowertest",
         "only the kept suite whose cases are past the slack fails"
     )
@@ -132,10 +136,10 @@ function suite.theSuitesThatDeclareNoBudgetAreListedSlowestFirst(): nil
         {record("declaredtest", 90000), record("furthesttest", 30000), record("slowesttest", 60000)},
         laneOf
     )
-    test(over[1].suite == "furthesttest", "the whole list has the furthest over first")
+    assert(over[1].suite == "furthesttest", "the whole list has the furthest over first")
     local undeclared = policy.undeclared(over)
-    test(#undeclared == 2, "a declared suite is not among them")
-    test(undeclared[1].suite == "slowesttest" and undeclared[2].suite == "furthesttest", "the slowest comes first")
+    assert(#undeclared == 2, "a declared suite is not among them")
+    assert(undeclared[1].suite == "slowesttest" and undeclared[2].suite == "furthesttest", "the slowest comes first")
 end
 
 function suite.theReferenceRunnerIsTheHostedLinuxArm64Runner(): nil
@@ -153,49 +157,49 @@ function suite.theReferenceRunnerIsTheHostedLinuxArm64Runner(): nil
         RUNNER_OS = "Linux",
         RUNNER_ARCH = "ARM64"
     }
-    test(policy.onReferenceRunner(environment(hosted)), "the hosted Linux arm64 runner is the reference")
+    assert(policy.onReferenceRunner(environment(hosted)), "the hosted Linux arm64 runner is the reference")
     local x64 = {
         GITHUB_ACTIONS = "true",
         RUNNER_ENVIRONMENT = "github-hosted",
         RUNNER_OS = "Linux",
         RUNNER_ARCH = "X64"
     }
-    test(not policy.onReferenceRunner(environment(x64)), "another architecture is not")
+    assert(not policy.onReferenceRunner(environment(x64)), "another architecture is not")
     local hostedElsewhere = {
         GITHUB_ACTIONS = "true",
         RUNNER_ENVIRONMENT = "self-hosted",
         RUNNER_OS = "Linux",
         RUNNER_ARCH = "ARM64"
     }
-    test(not policy.onReferenceRunner(environment(hostedElsewhere)), "a self-hosted runner is not")
-    test(not policy.onReferenceRunner(environment({})), "a local run is not")
+    assert(not policy.onReferenceRunner(environment(hostedElsewhere)), "a self-hosted runner is not")
+    assert(not policy.onReferenceRunner(environment({})), "a local run is not")
     local scheduled: {[string]: string} = {GITHUB_EVENT_NAME = "schedule"}
     local queued: {[string]: string} = {GITHUB_EVENT_NAME = "merge_group"}
     for name, value in pairs(hosted) do
         scheduled[name], queued[name] = value, value
     end
-    test(
+    assert(
         policy.enforced(environment(scheduled)),
         "a scheduled run on the reference runner fails suites over a declared budget"
     )
-    test(not policy.enforced(environment(queued)), "a merge queue run only reports them")
-    test(not policy.enforced(environment(hosted)), "a run of no event only reports them")
+    assert(not policy.enforced(environment(queued)), "a merge queue run only reports them")
+    assert(not policy.enforced(environment(hosted)), "a run of no event only reports them")
 end
 
 function suite.theRunnerReadsTheRecordsDispositions(): nil
     local policy = budgets()
     local read_, problem = policy.dispositions(read("tests/triage.nupp"))
-    test(read_ ~= nil, "the runner cannot read the record: " .. tostring(problem))
+    assert(read_ ~= nil, "the runner cannot read the record: " .. tostring(problem))
     local count = 0
     for _, entry in ipairs(triage.suites()) do
         count = count + 1
-        test(read_[entry.suite] == entry.disposition, entry.suite .. " reads differently to the runner")
+        assert(read_[entry.suite] == entry.disposition, entry.suite .. " reads differently to the runner")
     end
     local seen = 0
     for _ in pairs(read_) do
         seen = seen + 1
     end
-    test(seen == count, "the runner reads the same suites")
+    assert(seen == count, "the runner reads the same suites")
 end
 
 function suite.theBudgetListingCarriesEachSuitesLastTimeAndReason(): nil
@@ -206,9 +210,9 @@ function suite.theBudgetListingCarriesEachSuitesLastTimeAndReason(): nil
         break
     end
     local rows = policy.rows({"quicktest", declared}, shared, {quicktest = 200, [declared] = 999999})
-    test(rows[1].budget == 1 and rows[1].last == 0.2 and not rows[1].over, "a suite within its budget")
-    test(rows[1].reason == nil, "a default budget has no reason")
-    test(rows[2].over and rows[2].reason ~= nil, "a declared budget carries its reason")
+    assert(rows[1].budget == 1 and rows[1].last == 0.2 and not rows[1].over, "a suite within its budget")
+    assert(rows[1].reason == nil, "a default budget has no reason")
+    assert(rows[2].over and rows[2].reason ~= nil, "a declared budget carries its reason")
 end
 
 return suite
