@@ -1,7 +1,8 @@
 -- The machine contract reserves two caller-saved registers. A
 -- checked add or subtract reads A and B (or an immediate), defines A and may exit.
--- x64 ties the first input to the result. Calls clobber both registers.
+-- x64 ties the first input to the result. Calls and push clobber both registers.
 import compiler.edit.control
+import compiler.edit.bitwise
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.native
@@ -26,6 +27,15 @@ export type Function = {
     target: native.Target,
     blocks: {{Instruction}}
 }
+
+export function clobbers(kind: integer): boolean
+    return kind == ir.CALL or kind == flow.BORROW or kind == flow.PUSH
+end
+
+-- x64 overwrites the left operand of these operations.
+export function twoAddress(kind: integer): boolean
+    return kind == flow.ADD or kind == flow.SUB or bitwise.contains(kind)
+end
 
 -- The comparison's only user is the adjacent terminator. Select them
 -- together. Constants are rematerializable and need no home or instruction.
@@ -55,6 +65,13 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     local test = b.operations[i - 1]
                     ins.name, ins.x, ins.y = b.names[i - 1], test.x, test.y
                     ins.edge = op.y + 1
+                elseif bitwise.contains(k) then
+                    ins.x, ins.y, ins.result = op.x, op.y, op.result
+                    if k == bitwise.SHL or k == bitwise.SHR then
+                        local count = assert(facts.literals[op.y])
+                        assert(count >= 0 and count < 64)
+                        ins.immediate = count
+                    end
                 elseif k == flow.ADD or k == flow.SUB then
                     ins.x, ins.y, ins.result = op.x, op.y, op.result
                     local safe = g.safe
@@ -63,6 +80,11 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     ins.x, ins.y = op.x, op.y
                     ins.name = k == flow.BOUNDS and "uge" or b.names[i]
                     ins.site = flow.site(b, i)
+                elseif k == flow.PUSH or k == flow.ARGARRAY then
+                    ins.owner, ins.x = b.numbers[i], op.x
+                    if k == flow.PUSH then
+                        ins.site = flow.site(b, i)
+                    end
                 elseif k == flow.LIST or k == flow.CLEAR or k == flow.LENGTH then
                     ins.owner, ins.result = b.numbers[i], op.result
                 elseif k == flow.LOAD or k == flow.INIT or k == flow.STORE then
@@ -70,6 +92,8 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     if k ~= flow.LOAD then
                         ins.y = op.y
                     end
+                elseif k == flow.BORROW then
+                    ins.name, ins.owner, ins.result = b.names[i], b.numbers[i], op.result
                 elseif k == ir.CALL then
                     ins.name, ins.x, ins.result = b.names[i], op.x, op.result
                 elseif k == ir.RETURN then
@@ -80,6 +104,7 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                 end
                 local n = facts.literals[ins.y]
                 if ins.owner == 0
+                    and not bitwise.contains(k)
                     and n ~= nil
                     and ((target == "arm64" and n >= 0 and n < 4096) or (target == "x86_64" and n >= -128 and n <= 127))
                 then
@@ -127,16 +152,27 @@ export function listing(f: Function): string
                 if ins.site > 0 then
                     s ..= " overflow@" .. tostring(ins.site)
                 end
+            elseif bitwise.contains(ins.kind) then
+                local operation = ins.kind == bitwise.BAND and "and"
+                    or ins.kind == bitwise.BOR and "or"
+                    or ins.kind == bitwise.BXOR and "xor"
+                    or ins.kind == bitwise.SHL and "shl"
+                    or "shr"
+                s ..= operation .. " " .. x .. ", " .. y
             elseif ins.kind == flow.BOUNDS then
                 s = "bounds " .. x .. ", " .. y .. " @" .. tostring(ins.site)
             elseif ins.kind == flow.ASSERT then
                 s = "assert." .. ins.name .. " " .. x .. ", " .. y .. " @" .. tostring(ins.site)
+            elseif ins.kind == flow.BORROW then
+                s ..= "borrow " .. ins.name .. "(array" .. tostring(ins.owner) .. ")"
             elseif ins.owner > 0 then
                 local name = ins.kind == flow.LIST and "list"
                     or ins.kind == flow.CLEAR and "clear"
                     or ins.kind == flow.LENGTH and "length"
                     or ins.kind == flow.LOAD and "load"
                     or ins.kind == flow.INIT and "init"
+                    or ins.kind == flow.ARGARRAY and "array.arg"
+                    or ins.kind == flow.PUSH and "push"
                     or "store"
                 s = (ins.result >= 0 and s or "") .. name .. " array" .. tostring(ins.owner)
                 if ins.x >= 0 then

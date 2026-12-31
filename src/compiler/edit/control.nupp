@@ -1,6 +1,7 @@
 -- Side columns for typed joins. The first block defines the ABI arguments.
 -- Suspendable transfers are explicit on a jump. A child takes a single
 -- bound argument and replaces that parameter with its result on success.
+import compiler.edit.bitwise
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.refinement
@@ -8,6 +9,9 @@ import compiler.edit.rows
 import compiler.edit.task
 
 export const JUMP = 126
+-- A read-only, length-only span has a distinct ABI from a unary scalar.
+export const SPAN = -1
+export const BORROW_SITE: integer = 0x100000000
 export type Wait = {
     point: integer,
     callee: string,
@@ -16,7 +20,10 @@ export type Wait = {
     field: integer
 }
 export type Graph = {
+    span: boolean?,
     arrays: {integer}?,
+    arrayParams: {[integer]: integer}?,
+    growing: {[integer]: boolean}?,
     safe: {[integer]: boolean}?,
     accesses: {[integer]: refinement.Proof}?,
     waits: {[integer]: Wait}?,
@@ -77,6 +84,18 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     local literals: {[integer]: integer} = {}
     local arrays = g.arrays or {}
     local accesses = g.accesses or {}
+    local paramsByOwner = g.arrayParams or {}
+    local growing = g.growing or {}
+    local pushed: {[integer]: boolean} = {}
+    local borrowed: {[integer]: boolean} = {}
+    for owner, arg in pairs(paramsByOwner) do
+        assert(owner >= 1 and owner <= #arrays and arrays[owner] == 0)
+        assert(arg >= 1 and arg <= b.arity and not borrowed[arg - 1])
+        borrowed[arg - 1] = true
+    end
+    if g.span then
+        assert(b.arity == 1 and #arrays == 1 and paramsByOwner[1] == 1)
+    end
     assert(#arrays <= flow.MAX_FIELDS and (#arrays == 0 or not g.waits))
     local allocated, total = 0, 0
     local filled: {integer} = {}
@@ -88,7 +107,8 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     for i, block in ipairs(b.blocks) do
         local need: integer, made: integer, bound: integer = 0, 0, 0
 
-        local function use(v: integer): nil
+        local function use(v: integer, descriptor: boolean?): nil
+            assert((borrowed[v] == true) == (descriptor == true), "array argument used as a scalar")
             assert(v >= 0 and v < #b.types and b.types[v + 1] == ir.I64)
             need = need | ((1 << v) & ~made)
         end
@@ -111,7 +131,23 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             local last = j == block.count
             assert(last == (k == JUMP or k == ir.BRANCH or k == ir.RETURN))
             local produces = not last
+            if g.span then
+                -- A fixed local passed by address may expose only its length.
+                assert(
+                    k == flow.ARGARRAY
+                    or k == flow.LENGTH
+                    or k == flow.ASSERT
+                    or k == ir.CONSTANT
+                    or k == ir.RETURN
+                    or k == flow.ADD
+                    or k == flow.SUB
+                    or bitwise.contains(k)
+                )
+            end
             if k == flow.LIST
+                or k == flow.BORROW
+                or k == flow.ARGARRAY
+                or k == flow.PUSH
                 or k == flow.INIT
                 or k == flow.STORE
                 or k == flow.LOAD
@@ -121,8 +157,14 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             then
                 local owner = b.numbers[cursor]
                 local width = assert(arrays[owner])
-                produces = k == flow.LOAD or k == flow.LENGTH
-                if k == flow.LIST then
+                produces = k == flow.LOAD or k == flow.LENGTH or k == flow.BORROW
+                if k == flow.LIST or k == flow.ARGARRAY then
+                    if k == flow.ARGARRAY then
+                        assert(paramsByOwner[owner] == op.x + 1 and op.y == -1)
+                        use(op.x, true)
+                    else
+                        assert(not paramsByOwner[owner])
+                    end
                     allocated += 1
                     assert(i == 1 and allocated == owner and width >= 0)
                     total += width
@@ -135,7 +177,16 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     filled[owner] += 1
                 else
                     assert(filled[owner] == width, "array not initialized")
-                    if k == flow.BOUNDS then
+                    if k == flow.BORROW then
+                        assert(op.x == -1 and op.y == -1 and leaves[b.names[cursor]] == SPAN)
+                        calls = true
+                    elseif k == flow.PUSH then
+                        assert(op.y == -1 and flow.site(b, cursor) > 0)
+                        use(op.x)
+                        assert(paramsByOwner[owner] or growing[owner])
+                        calls = true
+                        pushed[owner] = true
+                    elseif k == flow.BOUNDS then
                         use(op.x)
                         use(op.y)
                         local length = b.operations[cursor - 1]
@@ -174,6 +225,14 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             elseif k == ir.CONSTANT then
                 assert(math.type(b.numbers[cursor]) == "integer")
                 literals[v] = b.numbers[cursor]
+            elseif bitwise.contains(k) then
+                use(op.x)
+                use(op.y)
+                assert(bitwise.operators[b.names[cursor]] == k)
+                if k == bitwise.SHL or k == bitwise.SHR then
+                    local amount = assert(literals[op.y])
+                    assert(amount >= 0 and amount < 64)
+                end
             elseif k == flow.ADD or k == flow.SUB then
                 use(op.x)
                 use(op.y)
@@ -235,6 +294,9 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
         incoming[i], outgoing[i] = need, 0
     end
     assert(allocated == #arrays)
+    for owner, dynamic in pairs(growing) do
+        assert(dynamic and pushed[owner] and not paramsByOwner[owner])
+    end
     for owner, capacity in ipairs(arrays) do
         assert(filled[owner] == capacity)
     end
@@ -274,10 +336,17 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
 end
 
 -- Test oracle over portable operations, independent of selection and layout.
-export function evaluate(g: Graph, x: integer, y: integer, leaf: function(string, integer): integer): (integer, integer)
+export function evaluate(
+    g: Graph,
+    x: integer,
+    y: integer,
+    leaf: function(string, integer): integer,
+    arguments: {{integer}}?,
+    helpers: {[string]: Graph}?
+): (integer, integer)
     assert(not g.waits, "suspension requires a resumable evaluator")
     local b, values = g.body, {x, y}
-    local arrays: {{integer}}, lengths: {integer} = {}, {}
+    local arrays: {{integer}} = {}
     local safe = g.safe or {}
     local id: integer = 1
     for step = 1, 100000 do
@@ -288,11 +357,22 @@ export function evaluate(g: Graph, x: integer, y: integer, leaf: function(string
             local k, v = op.kind, op.result + 1
             local owner = b.numbers[i]
             if k == flow.LIST then
-                arrays[owner], lengths[owner] = {}, assert(g.arrays)[owner]
+                arrays[owner] = {}
+            elseif k == flow.ARGARRAY then
+                arrays[owner] = assert(assert(arguments)[op.x + 1])
             elseif k == flow.LENGTH then
-                values[v] = lengths[owner]
+                values[v] = #arrays[owner]
             elseif k == flow.CLEAR then
-                lengths[owner] = 0
+                local cells = arrays[owner]
+                for j = #cells, 1, -1 do
+                    table.remove(cells)
+                end
+            elseif k == flow.PUSH then
+                local cells = arrays[owner]
+                if #cells >= flow.MAX_LENGTH then
+                    return 0, flow.site(b, i)
+                end
+                cells[#cells + 1] = values[op.x + 1]
             elseif k == flow.BOUNDS then
                 local index = values[op.x + 1]
                 if index < 0 or index >= values[op.y + 1] then
@@ -313,6 +393,16 @@ export function evaluate(g: Graph, x: integer, y: integer, leaf: function(string
                 end
             elseif k == ir.CONSTANT then
                 values[v] = b.numbers[i]
+            elseif bitwise.contains(k) then
+                local a, c = values[op.x + 1], values[op.y + 1]
+                values[v] = switch b.names[i] do
+                    case "&" -> a & c
+                    case "|" -> a | c
+                    case "~" -> a ~ c
+                    case "<<" -> a << c
+                    case ">>" -> a >> c
+                    else -> error("invalid bit operation")
+                end
             elseif k == flow.ADD or k == flow.SUB then
                 local a, c = values[op.x + 1], values[op.y + 1]
                 local sum = safe[i] and (k == flow.ADD and a + c or a - c) or task.compute(k, a, c)
@@ -320,6 +410,14 @@ export function evaluate(g: Graph, x: integer, y: integer, leaf: function(string
                     return 0, flow.site(b, i)
                 end
                 values[v] = sum
+            elseif k == flow.BORROW then
+                local child = assert(assert(helpers)[b.names[i]])
+                assert(child.span)
+                local result: integer, site: integer = evaluate(child, 0, 0, leaf, {arrays[owner]})
+                if site ~= 0 then
+                    return 0, BORROW_SITE | site
+                end
+                values[v] = result
             elseif k == ir.CALL then
                 values[v] = leaf(b.names[i], values[op.x + 1])
             elseif k == ir.COMPARE then

@@ -17,6 +17,11 @@ export const BOUNDS = 74
 export const LENGTH = 75
 export const CLEAR = 76
 export const ASSERT = 77
+export const ARGARRAY = 78
+export const PUSH = 79
+export const BORROW = 80
+-- Eight bytes per element, keeping the byte count within signed i64.
+export const MAX_LENGTH: integer = 0xfffffffffffffff
 export const RELEASE = 84
 export const YIELD = 99
 export const MAX_VALUES = 32
@@ -296,7 +301,16 @@ end
 -- relative to its declaration, independent of the selected instruction.
 export function site(b: rows.Body, i: integer): integer
     local at = b.positions[i] - assert(b.first) + 1
-    assert(at > 0 and (b.operations[i].kind == BOUNDS or b.operations[i].kind == ASSERT or arithmetic(b.names[i]) ~= 0))
+    assert(
+        at > 0
+        and (
+            b.operations[i].kind == BOUNDS
+            or b.operations[i].kind == ASSERT
+            or b.operations[i].kind == PUSH
+            or arithmetic(b.names[i]) ~= 0
+        )
+    )
+
     return at
 end
 

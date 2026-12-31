@@ -1,9 +1,12 @@
 # Editing a module with owned values
 
 The [module driver](closure.nupp) compiles five modules and seven functions.
-The [worker limits](edition/limits.nupp) import [their constants](edition/capacity.nupp).
+The [worker limits](../../src/compiler/edit/limits.nupp) import
+[their constants](../../src/compiler/edit/capacity.nupp).
+The [input reader](../realmodules.nupp) migrates the exported integer
+annotations in memory and follows imports from the working tree.
 A driver imports the limits, [a query bound](edition/kinds.nupp) and
-the [ownership fixture](owned.nupp). These are target-edition fixtures.
+the [ownership fixture](owned.nupp). These last two inputs are fixtures.
 The historical run below used bootstrap source files for the limits and
 query constants. The query engine remains outside this subset.
 

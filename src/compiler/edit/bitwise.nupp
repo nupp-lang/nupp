@@ -1,0 +1,13 @@
+-- These scalar operations have no failure site. Shifts require a
+-- verified count in 0..63 before the machine selector sees them.
+export const BAND = 10
+export const BOR = 11
+export const BXOR = 12
+export const SHL = 13
+export const SHR = 14
+
+export const operators: {[string]: integer} = {["&"] = BAND, ["|"] = BOR, ["~"] = BXOR, ["<<"] = SHL, [">>"] = SHR}
+
+export function contains(kind: integer): boolean
+    return kind >= BAND and kind <= SHR
+end

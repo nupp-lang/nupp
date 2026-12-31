@@ -280,7 +280,8 @@ x64 (−0.5% to +1.0%). Both are within the 5% margin.
 
 ## Milestone 2 measurements
 
-Run `./bin/nupp run bench/first-edit/resume.nupp` on the MBP. The
+Run `./bin/nupp run bench/first-edit/resume.nupp` for transfer checks
+on the MBP. Set `RESUME_TIMINGS=1` for the full timing loop. The
 [driver](../../../../bench/first-edit/resume.nupp) builds two linked
 fragments from typed IR. Each loop trip yields, then calls a child
 that yields before a checked increment. The parent adds the induction
@@ -352,7 +353,7 @@ Run both drivers from the repository root.
 
 ```sh
 ALLOCATE=1 ./bin/nupp run bench/first-edit/machine.nupp
-ALLOCATE=1 ./bin/nupp run bench/first-edit/resume.nupp
+RESUME_TIMINGS=1 ALLOCATE=1 ./bin/nupp run bench/first-edit/resume.nupp
 ```
 
 ### Paired allocator comparison
@@ -558,11 +559,280 @@ removal against the original operations. Exceeding 8,192 work units
 discards partial results. Unproved accesses retain their runtime checks.
 A possible failure in an `@noraise` function produces a diagnostic.
 
-The current slice supports local `Array<i64>` literals with fixed
+Milestone 5 supported local `Array<i64>` literals with fixed
 capacity, aliases, indexed reads and writes, length and `clear()`.
 Straight-line ownership uses the same range test with literal widths
-and keeps the original cleanup order. Array parameters, growth and
-proofs across suspension or function boundaries remain open.
+and keeps the original cleanup order.
+
+## Milestones 6 through 8
+
+The [growth driver](../../../../bench/first-edit/growth.nupp) builds
+eight functions from source. A caller can pass the same array in two
+argument positions. A push through one parameter then changes the length
+seen through both. With two distinct arrays the same read can fail.
+
+```nupp
+export function growAliased(xs: Array<i64>, ys: Array<i64>): i64
+    xs:push(42)
+    return ys[#xs - 1]
+end
+```
+
+For two names for the same one-element array, the result is 42. For
+distinct one-element arrays, the load fails at the opening bracket.
+The compiler keeps that check because the signature permits both calls.
+
+### 6. Array parameters
+
+A borrowed `Array<i64>` uses one argument register. It points to a
+descriptor containing length, capacity, element address and a flag
+that distinguishes heap storage from inline storage. A local alias
+shares the same descriptor. The caller owns the allocation across
+both successful and failed calls. Direct tail transfers forward the
+leading parameters in order. A cached caller must still agree with
+the callee on which arguments are arrays.
+
+### 7. Growth
+
+The first push beyond capacity allocates space and copies the inline
+elements. Later expansions use `realloc`. Capacity doubles with a
+minimum of four elements and a limit of 2⁶⁰ − 1, keeping the byte count
+within signed 64 bits. A failed expansion leaves the original descriptor
+intact. The common exit releases heap storage owned by the function.
+Arrays that never grow retain the compact frame layout.
+
+The linker includes one pair of [growth and release routines](../../../../src/compiler/edit/arrayruntime.nupp)
+if any function pushes. Adding the first push or removing the last
+changes the image layout. Editing the pushed value patches one slot.
+The driver checks all three edits and launches each result. A separate
+link test made the allocator return null on the first or a subsequent
+allocation. Both targets preserved the failing push site and the earlier
+bounds failure in a separate probe.
+
+### 8. Proofs after mutation
+
+The [analysis](../../../../src/compiler/edit/bounds.nupp) can use a
+successful push to prove that the old length indexes the new element.
+Growth preserves an existing strict upper bound on an index. Only the
+actual target is known to have gained an element. Another parameter may
+still have its previous length. A clear loses the old lower bound and
+all index relations for every possible alias. A saved integer length
+does not track a later mutation.
+
+A nonempty guard proves `xs[#xs - 1]` safe. The independent checker
+replays each transfer and rejects a fabricated proof after a clear.
+A push can fail even when the following access is proved safe, so
+`@noraise` still rejects it.
+
+### Measurements
+
+Run `GROWTH_TIMINGS=1 ./bin/nupp run bench/first-edit/growth.nupp`
+on the MBP. This run used an Apple M5 Pro on macOS 26.6 on December 31,
+2026, with x64 under Rosetta. The base was `8ef22ad7f` with the changes
+in this section. The installed bootstrap compiler bundle had SHA-256
+`442df64f1a77905ec4356fc06a6faacae0c01040fd4bfd4244f200c432d0cda3`.
+
+| Target | Proof removal | Workers | Fresh (ms) | Edit (ms) | Undo (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| ARM64 | Off | 1 | 10.84 | 8.16 | 6.90 |
+| ARM64 | On | 1 | 10.36 | 7.91 | 7.00 |
+| ARM64 | Off | 4 | 169.25 | 8.42 | 6.95 |
+| ARM64 | On | 4 | 171.20 | 8.10 | 6.99 |
+| x64 | Off | 1 | 10.58 | 8.23 | 7.05 |
+| x64 | On | 1 | 10.18 | 7.60 | 6.73 |
+| x64 | Off | 4 | 172.15 | 8.41 | 6.93 |
+| x64 | On | 4 | 167.88 | 7.93 | 6.88 |
+
+Each compile time is the median of five runs after a warmup, starting
+from in-memory source. A new fragment cache checks eight declarations,
+an initializer edit checks one and undo checks none. Both modes compute
+facts for effects. Both worker counts produce identical fragments.
+The four-worker dispatch costs far more than it saves at this scale.
+One worker remains the default.
+
+| Target | Proof removal | Function bytes | Shared bytes | Sum (ms) | Growth (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| ARM64 | Off | 1,616 | 236 | 11.28 | 65.31 |
+| ARM64 | On | 1,272 | 236 | 9.71 | 65.21 |
+| x64 | Off | 1,656 | 196 | 18.83 | 91.01 |
+| x64 | On | 1,324 | 196 | 18.17 | 91.35 |
+
+Code includes both helpers once and excludes the launch probe, slot
+padding, linker stubs and signing. The sum runs a million calls over
+eight borrowed elements. Growth runs 200,000 calls, each starting with
+one inline element, growing to 65 and freeing the allocation. Each time
+includes launch, argument setup and output. The table gives medians of
+11 runs per executable after a warmup, alternating launch order.
+
+Taking the median of the paired changes gives a different estimate
+from dividing the two medians. The sum took 15.1% less time on ARM64
+and 2.5% less on x64. The growth workload showed a small possible
+slowdown on ARM64 and no clear change on x64. The 95% bootstrap intervals
+for the paired changes were −17.6% to −11.0% and −8.0% to −0.02% for
+the sum, +0.1% to +5.3% and −5.2% to +3.2% for growth. These are
+measurements of the two loops on one host.
+
+This slice specializes the `i64` operations. The general library
+implementation, arrays as results, live spans, inference across calls
+and proofs across suspension remain open. The development linker still
+reserves 1,024 bytes per function.
+
+## Milestone 9. Compiler modules
+
+The [module driver](../../../../bench/first-edit/realmodule.nupp) compiles
+two complete import trees from the checkout. [Worker limits](../../../../src/compiler/edit/limits.nupp)
+import three job limits. [Register encoders](../../../../src/compiler/edit/x64fields.nupp)
+import two constants to build x64 instruction fields. Both native targets
+run all five functions. The x64 scalar and array encoders use the register
+helpers in production. The test checks 256 register pairs per helper against
+an independent calculation and the host functions.
+
+The [input reader](../../../../bench/realmodules.nupp) changes exported
+integer annotations to `i64` in four files. Reversing that edit recovers
+the exact files. The compiler requires types on exported constants and
+rejects the seed's `integer`. The host still runs the compiler. A rejected
+input produces a diagnostic without a fallback.
+
+Scalar graphs support AND, OR, XOR and logical shifts by integer constants
+from 0 through 63. Lowering checks the count and the IR verifier checks
+the defining constant again. Dynamic counts remain outside this subset.
+The native driver covers both shift boundaries and the sign bit.
+
+### Edit work
+
+A cold build parses and binds both files per root. Changing `WORKERS`
+from 4 to 3 or `REG_MASK` from 7 to 3 parses the constants file, rebinds
+both files and checks and selects one function. Undo reuses every
+fragment. A body edit with the same exported names and constant values
+lets importers keep their bindings. The session still walks declarations
+and checks call contracts. An edit publishes new syntax, bindings, keys,
+proofs and fragments together after the last cancellation check.
+
+The editor interns up to 128 complete declaration key inputs of at most
+4 KiB each. A hit reuses the digest. Larger inputs still get hashed.
+The mapped cache format is unchanged. The selector runs batches of up
+to three bodies on the caller even if four workers are available.
+
+| Target | Module | Fresh (ms) | Edit (ms) | Undo (ms) | Fresh with a four-worker limit (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| ARM64 | `limits` | 1.925 | 0.836 | 0.074 | 1.900 |
+| ARM64 | `x64fields` | 3.092 | 0.942 | 0.088 | 3.107 |
+| x64 | `limits` | 1.943 | 0.855 | 0.077 | 1.857 |
+| x64 | `x64fields` | 3.394 | 1.007 | 0.094 | 3.404 |
+
+The first three columns of times use one worker. Before the dispatch
+change, the four-worker limit took 65 to 76 ms for a fresh build. Before
+key reuse, one-worker edits took 1.6 to 2.4 ms and undo took 1.6 to 2.3 ms.
+That exploratory run also used inferred types on the constants. These
+small workloads measure worker startup and repeated hashing. They cannot
+predict whole-compiler speed.
+
+### Native output
+
+| Target | Module | Code bytes | Bytes patched on edit or undo | Timed function | Million calls (ms) |
+| --- | --- | ---: | ---: | --- | ---: |
+| ARM64 | `limits` | 72 | 32 | `workers` | 5.063 |
+| ARM64 | `x64fields` | 160 | 52 | `modrm` | 5.850 |
+| x64 | `limits` | 58 | 26 | `workers` | 12.878 |
+| x64 | `x64fields` | 160 | 48 | `modrm` | 11.982 |
+
+The selector compares both allocators on single-block scalar chains.
+It keeps the block plan on a size tie. A final return falls through
+to the epilogue if no edge copies, resume code or failures intervene.
+Together these changes took the register encoders from 220 to 160 bytes
+on ARM64 and from 234 to 160 on x64. The disassembly for `modrm` has no
+spills. Comparing plans costs compile time. The earlier one-worker fresh
+builds took 2.909 and 2.855 ms respectively. The earlier launches took
+6.335 and 13.769 ms. The runs were sequential and include startup, so
+the difference cannot isolate the cost of a call.
+
+Code bytes count the whole module before slot padding. Patch bytes count
+one function. After each link, the driver checks the executable and the
+return values. Timed launches include startup, the fixed-input call loop,
+one output record and exit. These numbers include Rosetta on x64.
+
+Run `MODULE_TIMINGS=1 ./bin/nupp run bench/first-edit/realmodule.nupp`.
+The MBP used an Apple M5 Pro, macOS 26.6 and the bootstrap bundle above
+on December 31, 2026. The change is based on `a20e80046`. Each sample
+series drops a warmup. Compile medians use five new workspaces with
+in-memory buffers, excluding discovery, migration, linking and signing.
+Launch medians use seven runs. For the register encoder, 95% percentile
+intervals from 10,000 bootstrap resamples were 0.916 to 0.995 ms for the
+one-worker ARM64 edit and 0.989 to 1.078 ms on x64. Launch intervals
+for `modrm` were 5.359 to 5.999 ms and 11.837 to 12.896 ms, respectively.
+These intervals describe variation within one session.
+
+## Milestone 10. Borrowed calls
+
+[Recovery](../../../../src/compiler/edit/recovery.nupp) uses the
+[slot calculators](../../../../src/compiler/edit/resumeslots.nupp) to
+assign live values in forward or reverse order. The replacement compiles
+both calculators, their [generic helper](../../../../src/compiler/edit/live.nupp)
+and the [slot limits](../../../../src/compiler/edit/slots.nupp) from the
+checkout. The bootstrap host runs the compiler. The benchmark migrates
+the exported parameter and result types and constant annotations in memory.
+
+Each call infers `T = i64` from an `Array<i64>` argument. The resolver
+emits one `position<i64>` for both callers and skips unused templates.
+The declaration key includes the concrete type and referenced constants.
+Caller keys include the target name, signature, array arguments, effects
+and relative slot. Changing the limit from 8 to 7 reselects only the
+helper. Changing whether it can fail forces a new caller check, even
+if another operation in the caller can already fail.
+
+### Borrow and failure contracts
+
+The supported helper takes one `Span<T>`, reads its length synchronously
+and returns an `i64`. Only `i64` elements are supported. It cannot read
+an element, resize the array, store the view, forward it or suspend.
+Both the source checker and the IR verifier enforce that restriction.
+A borrow passes the address of the length word shared by inline arrays
+and descriptors. A general span requires a data pointer as well.
+
+The call clobbers volatile registers. The caller reloads its frame
+pointer and checks the returned status. The length facts used for bounds
+proofs remain valid through this read-only call. A call that could
+resize the array still invalidates them. The caller checks the helper's
+failure effect at `@noraise` boundaries.
+
+A failed borrow sets the high word of the failure site to 1. The low
+word retains the byte offset within the helper declaration. A caller
+currently supports one distinct failing span helper. The caller runs
+its own cleanup on either exit. The probe can increment a counter after
+the heap guard immediately before calling `free`. Normal builds omit it.
+
+| Live values | Forward | Reverse |
+| ---: | ---: | ---: |
+| 0 | 12 | 19 |
+| 7 | 19 | 12 |
+| 8 | Helper assertion | Helper assertion |
+
+Both native targets reported the assertion at byte 77 of the helper.
+A separate caller started with one inline element and pushed values.
+It called `free` zero times at length 1, once on success at length 7
+and once on failure at length 8. This counts explicit releases and
+excludes storage moved internally by `realloc`.
+
+### Measurements
+
+Run `BORROW_TIMINGS=1 ./bin/nupp run bench/first-edit/borrow.nupp`.
+The MBP used the same host and bootstrap bundle as milestone 9 on
+December 31, 2026, with base `425d8d975`. The three functions total
+320 ARM64 bytes and 294 x64 bytes before padding. The shared helper
+accounts for 64 and 68 bytes respectively.
+
+| Target | Fresh (ms) | Edit (ms) | Undo (ms) | Million calls (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| ARM64 | 3.100 | 0.904 | 0.119 | 10.158 |
+| x64 under Rosetta | 3.127 | 0.919 | 0.121 | 18.522 |
+
+Compile medians use five fresh one-worker workspaces after a warmup.
+Source is in memory. Discovery, migration, linking and signing are
+outside the timer. Undo selected no functions. Launch medians use seven
+runs after a warmup. Each includes startup, a million forward assignments
+with three elements, frame and argument setup, reporting and exit.
+Launches ranged from 9.758 to 10.632 ms on ARM64 and 18.084 to 20.783 ms
+on x64. These samples describe this module on one machine.
 
 ## Evidence from the loop
 

@@ -1,5 +1,7 @@
 -- Syntax for the first executable subset. All locations are byte offsets
 -- into the revision, including the minus sign on a signed literal.
+import compiler.edit.bitwise
+
 export type IndexOperand = {
     text: string,
     at: integer
@@ -38,8 +40,10 @@ export type Region = {
     finish: integer
 }
 export type Action = {
+    span: boolean?,
     region: Region?,
     callee: Token?,
+    methodAt: integer?,
     scalar: boolean?,
     kind: string,
     key: Token,
@@ -52,11 +56,14 @@ local type Layout = {
 }
 local type Layouts = {[string]: Layout}
 export type Declaration = {
+    generic: string?,
+    span: boolean?,
     structured: boolean?,
     noraise: boolean?,
     name: string,
     public: boolean,
     parameters: {string},
+    arrayMask: integer?,
     body: {Statement},
     text: string,
     first: integer,
@@ -121,6 +128,8 @@ local function advance(c: Cursor): Token
     end
     local word = text:match("^[%a_][%w_]*", at)
         or text:match("^%d+", at)
+        or text:match("^<<", at)
+        or text:match("^>>", at)
         or text:match("^[<>=~+%-]=", at)
         or text:sub(at, at)
     c.token = {text = word as string, at = at}
@@ -221,6 +230,10 @@ local function structuredOperand(t: Token): boolean
     return t.text:sub(1, 1) == "#" or index ~= nil and (index.op ~= nil or index.left.text:match("^[%a_]") ~= nil)
 end
 
+local function binaryOperator(op: string): boolean
+    return op == "+" or op == "-" or op == "*" or bitwise.operators[op] ~= nil
+end
+
 const ORDERS: {
     [string]: boolean
 } = {["=="] = true, ["~="] = true, ["<"] = true, [">"] = true, ["<="] = true, [">="] = true}
@@ -252,7 +265,7 @@ local function statement(c: Cursor, body: {Statement}, depth: integer): integer
             expect(c, "end")
             item.no = statement(c, body, depth + 1)
         end
-    elseif depth == 1 and (c.token.text == "+" or c.token.text == "-" or c.token.text == "*") then
+    elseif depth == 1 and binaryOperator(c.token.text) then
         item.operatorAt = c.token.at
         item.op = advance(c).text
         item.right = operand(c)
@@ -274,9 +287,16 @@ local function integerType(c: Cursor): nil
     expect(c, "i64")
 end
 
+local function arrayType(c: Cursor): nil
+    expect(c, "Array")
+    expect(c, "<")
+    expect(c, "i64")
+    expect(c, ">")
+end
+
 local function expression(c: Cursor): Expression
     local left = operand(c)
-    if c.token.text == "+" or c.token.text == "-" or c.token.text == "*" then
+    if binaryOperator(c.token.text) then
         local op = advance(c)
         return {left = left, op = op.text, operatorAt = op.at, right = operand(c)}
     end
@@ -300,6 +320,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
     local key = operand(c)
     local args: {Expression} = {}
     local kind = "write"
+    local methodAt: integer? = nil
     if binding then
         if not key.text:match("^[%a_][%w_]*$") then
             reject(c.source, key.at, "expected a local name")
@@ -307,10 +328,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
         local annotated = take(c, ":")
         scalar = annotated and take(c, "i64")
         if annotated and not scalar then
-            expect(c, "Array")
-            expect(c, "<")
-            expect(c, "i64")
-            expect(c, ">")
+            arrayType(c)
             expect(c, "=")
             if take(c, "{") then
                 if not take(c, "}") then
@@ -367,10 +385,16 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
         if not key.text:match("^[%a_][%w_]*$") then
             reject(c.source, key.at, "expected an array name")
         end
-        expect(c, "clear")
+        local method = name(c)
+        if method.text ~= "clear" and method.text ~= "push" then
+            reject(c.source, method.at, "expected array method 'clear' or 'push'")
+        end
+        kind, methodAt = method.text, method.at
         expect(c, "(")
+        if kind == "push" then
+            args[1] = expression(c)
+        end
         expect(c, ")")
-        kind = "clear"
     elseif take(c, "(") then
         local argument = operand(c)
         expect(c, ")")
@@ -393,7 +417,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
         args[1] = expression(c)
     end
 
-    local result: Action = {kind = kind, key = key, fields = {}, args = args, scalar = scalar}
+    local result: Action = {kind = kind, key = key, fields = {}, args = args, scalar = scalar, methodAt = methodAt}
     if (kind == "bind" or kind == "write") and args[1].op == "" and take(c, "(") then
         result.callee = args[1].left
         local argument = operand(c)
@@ -458,9 +482,13 @@ local function sequence(c: Cursor, layouts: Layouts, inputs: {string}, actions: 
                 or a.kind == "alias"
                 or a.kind == "assert"
                 or a.kind == "clear"
+                or a.kind == "push"
                 or structuredOperand(a.key)
             for _, arg in ipairs(a.args) do
-                structured = structured or structuredOperand(arg.left) or structuredOperand(arg.right)
+                structured = structured
+                    or bitwise.operators[arg.op] ~= nil
+                    or structuredOperand(arg.left)
+                    or structuredOperand(arg.right)
             end
         end
     end
@@ -492,6 +520,33 @@ local function layout(c: Cursor, kind: string): Layout
     until take(c, "end")
 
     return {kind = kind, fields = fields}
+end
+
+-- A template must type-check before its element type is known. Only
+-- the length produces an integer without inspecting or retaining T.
+local function checkSpan(text: string, param: string, actions: {Action}, body: {Statement}): nil
+    local function scalar(t: Token): nil
+        if t.index or t.text:match("^[%a_][%w_]*") == param or t.text:sub(1, 1) == "#" and t.text ~= "#" .. param then
+            reject(text, t.at, "expected a scalar or the length of the borrowed span")
+        end
+    end
+
+    for _, a in ipairs(actions) do
+        if a.callee or a.kind ~= "bind" and a.kind ~= "assert" or a.kind == "bind" and a.key.text == param then
+            reject(text, a.key.at, "expected a scalar binding or assertion in a span function")
+        end
+        for _, e in ipairs(a.args) do
+            scalar(e.left)
+            scalar(e.right)
+        end
+    end
+    for _, item in ipairs(body) do
+        if item.op == "call" then
+            reject(text, item.left.at, "cannot forward the borrowed span")
+        end
+        scalar(item.left)
+        scalar(item.right)
+    end
 end
 
 export function parseModule(text: string): Module
@@ -534,7 +589,7 @@ export function parseModule(text: string): Module
                 reject(text, key.at, "duplicate declaration " .. key.text)
             end
             known[key.text] = true
-            if c.token.text == ":" then
+            if public or c.token.text == ":" then
                 integerType(c)
             end
             expect(c, "=")
@@ -567,18 +622,38 @@ export function parseModule(text: string): Module
             reject(text, fn.at, "duplicate function " .. fn.text)
         end
         known[fn.text] = true
+        local generic: string? = nil
+        if take(c, "<") then
+            local binder = name(c)
+            if binder.text == "i64" or binder.text == "Span" or binder.text == "Array" then
+                reject(text, binder.at, "expected a type parameter")
+            end
+            generic = binder.text
+            expect(c, ">")
+        end
         expect(c, "(")
         local params: {string} = {}
+        local arrayMask: integer = 0
         repeat
             local param = name(c)
             if #params == 2 or params[1] == param.text then
                 reject(text, param.at, "expected at most two distinct parameters")
             end
             params[#params + 1] = param.text
-            integerType(c)
+            expect(c, ":")
+            if generic then
+                expect(c, "Span")
+                expect(c, "<")
+                expect(c, generic)
+                expect(c, ">")
+                break
+            elseif not take(c, "i64") then
+                arrayType(c)
+                arrayMask = arrayMask | (1 << (#params - 1))
+            end
         until not take(c, ",")
         expect(c, ")")
-        if take(c, "yields") then
+        if not generic and take(c, "yields") then
             expect(c, "(")
             expect(c, ")")
             expect(c, "resumes")
@@ -591,8 +666,17 @@ export function parseModule(text: string): Module
         local structured = sequence(c, layouts, inputs, actions, 0)
         statement(c, body, 1)
         for _, s in ipairs(body) do
-            structured = structured or structuredOperand(s.left) or structuredOperand(s.right)
+            structured = structured
+                or bitwise.operators[s.op] ~= nil
+                or structuredOperand(s.left)
+                or structuredOperand(s.right)
         end
+        if generic then
+            checkSpan(text, params[1], actions, body)
+            structured = true
+        end
+        local forwarding = #actions == 0 and #body == 1 and body[1].op == "call" and not noraise
+        structured = structured or arrayMask ~= 0 and not forwarding
         if (structured or noraise or #actions > 0) and (#body ~= 1 or body[1].op == "call") then
             reject(text, body[1].left.at, "expected a scalar return after local statements")
         end
@@ -602,8 +686,10 @@ export function parseModule(text: string): Module
             #result + 1
         ] = {
             name = fn.text,
+            generic = generic,
             public = public,
             parameters = params,
+            arrayMask = arrayMask ~= 0 and arrayMask or nil,
             body = body,
             text = text:sub(first, last),
             source = text,
@@ -625,6 +711,12 @@ export function parse(text: string): {Declaration}
     end
     if #unit.functions == 0 then
         reject(text, 1, "expected a function declaration")
+    end
+
+    for _, d in ipairs(unit.functions) do
+        if d.generic then
+            reject(text, d.first, "use the module resolver for generic functions")
+        end
     end
 
     return unit.functions

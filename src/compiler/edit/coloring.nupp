@@ -1,7 +1,6 @@
 -- Dense interference masks for the bounded scalar graph. Collapse an
 -- affinity only if no pair in the two groups can be live together.
 import compiler.edit.ir
-import compiler.edit.flow
 import compiler.edit.machine
 
 -- 0..32 are private words including the parallel-copy scratch. Four
@@ -48,7 +47,7 @@ export function assign(f: machine.Function, available: integer): (Homes, integer
         for _, ins in ipairs(block) do
             local defined = ins.result < 0 and 0 or 1 << ins.result
             simultaneous(ins.after | defined)
-            if ins.kind == ir.CALL then
+            if machine.clobbers(ins.kind) then
                 across = across | (ins.after & ~defined)
             end
             local before = ins.after & ~defined
@@ -84,7 +83,7 @@ export function assign(f: machine.Function, available: integer): (Homes, integer
     end
     for _, block in ipairs(f.blocks) do
         for _, ins in ipairs(block) do
-            if ins.kind == flow.ADD or ins.kind == flow.SUB then
+            if machine.twoAddress(ins.kind) then
                 combine(ins.result, ins.x)
             end
         end

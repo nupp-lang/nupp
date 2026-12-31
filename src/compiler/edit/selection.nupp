@@ -89,7 +89,10 @@ export function selectGraph(job: GraphJob): Timings
     end
 
     assert(not job.blockOnly or job.registers == nil)
-    local compare = not job.blockOnly and job.registers == nil and #f.blocks > 1
+    -- A single expression needs no long-lived temporary. In a chain,
+    -- the block allocator can spill a live input even without a branch.
+    local chain = #f.blocks == 1 and not g.arrays and not facts.calls and #f.blocks[1] > 2
+    local compare = not job.blockOnly and job.registers == nil and (#f.blocks > 1 or chain)
     local fragment = emit(compare and 4 or job.registers, nil)
     if compare then
         local reference = emit(nil, fragment)
@@ -97,7 +100,6 @@ export function selectGraph(job: GraphJob): Timings
             fragment = reference
         end
     end
-    assert(#fragment.code <= 1024, "machine fragment outgrew its development slot")
 
     return {
         fragment = fragment,

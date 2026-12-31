@@ -1,0 +1,131 @@
+-- Native array storage. Scratch x9/rcx is excluded from the allocator.
+import compiler.edit.arrayabi
+import compiler.edit.binary
+import compiler.edit.native
+import compiler.edit.resumecode
+import compiler.edit.x64fields
+
+const word = binary.word
+const byte = string.char
+const stack = resumecode.stack
+const modrm = x64fields.modrm
+
+local function scratch(arm: boolean): integer
+    return arm and 9 or 1
+end
+
+local function address(arm: boolean, slot: integer, reg: integer): string
+    local offset = slot * 8
+    if arm then
+        return word(0x910003e0 | (offset << 10) | reg)
+    end
+    if offset < 128 then
+        return byte(0x48, 0x8d, 0x40 | modrm(reg, 4), 0x24, offset)
+    end
+
+    return byte(0x48, 0x8d, 0x80 | modrm(reg, 4), 0x24) .. word(offset)
+end
+
+-- Borrowed storage has a descriptor pointer in its frame slot. An
+-- owned growing array places the descriptor itself in the frame.
+export function descriptor(arm: boolean, slot: integer, borrowed: boolean, reg: integer): string
+    if borrowed then
+        return stack(arm, slot, reg, true)
+    end
+
+    return address(arm, slot, reg)
+end
+
+export function init(target: native.Target, slot: integer, length: integer, growing: boolean): string
+    local arm = target == "arm64"
+    local temp = scratch(arm)
+    local code = native.load(target, temp, length) .. stack(arm, slot + arrayabi.LENGTH, temp, false)
+    if growing then
+        code ..= stack(arm, slot + arrayabi.CAPACITY, temp, false)
+        code ..= address(arm, slot + arrayabi.WORDS, temp)
+        code ..= stack(arm, slot + arrayabi.DATA, temp, false)
+    end
+
+    return code
+end
+
+export function zeroHeap(target: native.Target, slots: {integer}, owned: {integer}): string
+    local arm = target == "arm64"
+    if #owned == 0 then
+        return ""
+    end
+    local temp = arm and 31 or scratch(arm)
+    local code = arm and "" or native.load(target, temp, 0)
+    for _, owner in ipairs(owned) do
+        code ..= stack(arm, slots[owner] + arrayabi.HEAP, temp, false)
+    end
+
+    return code
+end
+
+export function length(arm: boolean, slot: integer, borrowed: boolean, reg: integer): string
+    if not borrowed then
+        return stack(arm, slot + arrayabi.LENGTH, reg, true)
+    end
+    local temp = scratch(arm)
+    local load = arm and word(0xf9400120 | reg) or byte(x64fields.rex(reg, temp), 0x8b, modrm(reg, temp))
+
+    return descriptor(arm, slot, true, temp) .. load
+end
+
+export function clear(target: native.Target, slot: integer, borrowed: boolean): string
+    local arm = target == "arm64"
+    local temp = scratch(arm)
+    if not borrowed then
+        if arm then
+            return stack(true, slot + arrayabi.LENGTH, 31, false)
+        end
+        return native.load(target, temp, 0) .. stack(false, slot + arrayabi.LENGTH, temp, false)
+    end
+    local pointer = descriptor(arm, slot, true, temp)
+    if arm then
+        return pointer .. word(0xf900013f)
+    end
+
+    return pointer .. byte(0x48, 0xc7, 0x01) .. word(0)
+end
+
+export function cell(
+    arm: boolean,
+    slot: integer,
+    borrowed: boolean,
+    growing: boolean,
+    index: integer,
+    value: integer,
+    load: boolean
+): string
+    local temp = scratch(arm)
+    local code = ""
+    local offset = (slot + 1) * 8
+    local base: integer = arm and 31 or 4
+    if borrowed then
+        code = descriptor(arm, slot, true, temp)
+        code ..= arm and word(0xf9400929) or byte(0x48, 0x8b, 0x49, arrayabi.DATA * 8)
+        base, offset = temp, 0
+    elseif growing then
+        code = stack(arm, slot + arrayabi.DATA, temp, true)
+        base, offset = temp, 0
+    end
+    if arm then
+        if base ~= temp then
+            code ..= address(true, slot + 1, temp)
+        end
+        return code .. word((load and 0xf8607800 or 0xf8207800) | (index << 16) | (temp << 5) | value)
+    end
+    local prefix = x64fields.indexedRex(value, index)
+    local sib = 0xc0 | modrm(index, base)
+    local field = modrm(value, 4)
+    local op = load and 0x8b or 0x89
+    if offset == 0 then
+        return code .. byte(prefix, op, field, sib)
+    elseif offset < 128 then
+        return code .. byte(prefix, op, 0x40 | field, sib, offset)
+    end
+
+    return code .. byte(prefix, op, 0x80 | field, sib) .. word(offset)
+end

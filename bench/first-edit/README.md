@@ -44,6 +44,46 @@ For edits confined to the rewrite, `scripts/test-changed` selects
 `firstedittest`. It adds `nogclibrarytest` when the heap inventory changes
 with the rewrite. Changes outside these paths keep the usual selection.
 
+## Compiler modules
+
+[The module driver](realmodule.nupp) reads the production worker limits
+and x64 register encoders and follows their imports. The bootstrap host
+still needs `integer`. The [reader](../realmodules.nupp) converts only
+the `integer` annotations on exported functions and constants to `i64`
+before the timer.
+The replacement parser rejects the old annotation.
+
+```sh
+./bin/nupp run bench/first-edit/realmodule.nupp
+MODULE_TIMINGS=1 ./bin/nupp run bench/first-edit/realmodule.nupp
+```
+
+Both commands check a cold build, an imported constant edit and undo on
+ARM64 and x64. Each counts modules parsed and bound, declarations checked
+and selected, changed fragments and total code bytes for the module. The linker reports bytes written separately. The timed run adds
+five samples per compile and seven launches per target and entry point.
+Each timed launch makes one million calls. See the
+[measurements](../../specs/design/planning/rewrite-core/unified-backend.md#milestone-9-compiler-modules).
+
+## Borrowed calls and resume slots
+
+The [borrow driver](borrow.nupp) compiles the resume slot functions and
+their imports, then checks both slot directions at lengths 0, 7 and 8.
+A separate caller grows a local array and counts explicit calls to
+`free` on success and failure. Run these on the MBP.
+
+```sh
+./bin/nupp run bench/first-edit/borrow.nupp
+BORROW_TIMINGS=1 ./bin/nupp run bench/first-edit/borrow.nupp
+ALLOCATE=1 ./bin/nupp run bench/first-edit/resume.nupp
+```
+
+The timed command adds five compile samples and seven launches per
+target. See the [results](../../specs/design/planning/rewrite-core/unified-backend.md#milestone-10-borrowed-calls).
+The [transfer driver](resume.nupp) checks both directions between ARM64
+and x64, including reversed slot order. Set `RESUME_TIMINGS=1` for the
+long timing run.
+
 ## Variable indexing
 
 The [indexing driver](indexing.nupp) compiles eight functions with and
@@ -61,6 +101,24 @@ and reverting the edit. It prints milliseconds for each step and each
 executable launch. Both modes analyze the same source for effects. Only
 the optimized version removes checks. The timed executable calls the
 eight-element loop two million times. Keep it out of routine tests.
+
+## Array parameters and growth
+
+The [growth driver](growth.nupp) passes one or two arrays, sometimes
+the same array twice. It checks growth from inline storage, repeated
+reallocation, cleanup on failure and a tail call. A second edit sequence
+links the first push, patches its argument, then removes it on undo.
+
+```sh
+./bin/nupp run bench/first-edit/growth.nupp
+GROWTH_TIMINGS=1 ./bin/nupp run bench/first-edit/growth.nupp
+```
+
+The timed run compares one and four workers and requires identical
+fragments. It alternates checked and optimized binaries for a borrowed
+array sum and a local array grown to 65 elements. The
+[measurement notes](../../specs/design/planning/rewrite-core/unified-backend.md#milestones-6-through-8)
+separate function bytes from the two shared runtime helpers.
 
 ## Declaration reuse
 
@@ -178,13 +236,14 @@ and brace-delimited array types. The pinned seed still builds the driver
 in the bootstrap dialect. The driver reads the target fixtures as source
 data and never asks the seed to execute them.
 
-The array subset has fixed capacity. Lowering emits a guard for every
+Local arrays start with inline storage. Lowering emits a guard for every
 access. A separate pass checks literal widths in ownership frames and
 uses the current length for [variable indexing](#variable-indexing) in
 source loops. A failed check traps at the bracket after earlier effects.
 Tests cover an invalid read during construction, a write at `#a`, an
 empty array, prior overflow and cancellation before the access. A local
-array can shrink to zero through `clear()`. Growing arrays remains open.
+or borrowed array can shrink to zero through `clear()` and grow through
+`push`. The caller retains ownership of an array argument.
 
 The leaf ABI passes plain signed 64-bit values in `x0` and `x1` on ARM64
 and in `rdi` and `rsi` on x64. Results use `x0` and `rax` respectively.

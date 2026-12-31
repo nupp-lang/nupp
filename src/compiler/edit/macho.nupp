@@ -1,5 +1,9 @@
 -- A single Mach-O text atom keeps all local PC-relative transfers valid
--- when ld places it. Only the probe's write to stdout needs a relocation.
+-- when ld places it. The probe and optional growth stubs call libSystem.
+import compiler.edit.arrayabi
+import compiler.edit.arraycode
+import compiler.edit.arrayruntime
+import compiler.edit.resumecode
 import compiler.edit.binary
 import compiler.edit.native
 import compiler.edit.frame
@@ -14,8 +18,12 @@ export type Probe = {
     name: string,
     x: integer,
     y: integer,
+    xs: {integer}?,
+    ys: {integer}?,
+    alias: boolean?,
     transfer: string?,
     report: boolean?,
+    countFrees: boolean?,
     iterations: integer?,
     mode: ("pause" | "resume" | "cancel" | "finish")?
 }
@@ -71,13 +79,30 @@ local function checkpoint(target: native.Target, dest: integer, p: Probe): (stri
     return pad(code, SLOT), fix
 end
 
-local function entry(target: native.Target, slots: native.Slots, probes: {Probe}): (string, integer)
+local function space(items: {integer}?): integer
+    return items and arrayabi.WORDS + #items or 0
+end
+
+local function argument(target: native.Target, items: {integer}, slot: integer, reg: integer): string
+    local arm = target == "arm64"
+    local code = arraycode.init(target, slot, #items, true) .. arraycode.zeroHeap(target, {slot}, {1})
+    local scratch = arm and 9 or 1
+    for i, n in ipairs(items) do
+        code ..= native.load(target, scratch, n)
+        code ..= resumecode.stack(arm, slot + arrayabi.WORDS + i - 1, scratch, false)
+    end
+
+    return code .. arraycode.descriptor(arm, slot, false, reg)
+end
+
+local function entry(target: native.Target, slots: native.Slots, probes: {Probe}, growth: boolean): (string, integer)
     if probes[1] and probes[1].transfer then
         assert(#probes == 1)
         return checkpoint(target, assert(slots[probes[1].name]), probes[1])
     end
     local arm = target == "arm64"
     local size: integer = 0
+    local storage: integer = 0
     local framed, repeated = false, false
     for _, probe in ipairs(probes) do
         if probe.mode then
@@ -86,11 +111,13 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
         if probe.iterations then
             repeated = true
         end
+        storage = math.max(storage, space(probe.xs) + space(probe.ys))
         size += probe.report and 40 or (probe.mode and 32 or 8)
     end
     local scratch = ((size + 15) // 16) * 16
     local counter = scratch + (framed and frame.BYTES or 0)
-    local room = counter + (repeated and 16 or 0)
+    local first = (counter + (repeated and 16 or 0)) // 8
+    local room = ((first + storage + 1) // 2) * 16
     assert(#probes > 0 and room <= 1024)
     local code = arm and words({
         0xa9bf7bfd,
@@ -141,8 +168,16 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
                 end
             end
         end
-        code ..= native.load(target, arm and 0 or 7, probe.x)
-        code ..= native.load(target, arm and 1 or 6, probe.y)
+        local xs, ys = probe.xs, probe.ys
+        local second = first + space(xs)
+        local a, b = arm and 0 or 7, arm and 1 or 6
+        code ..= xs and argument(target, xs, first, a) or native.load(target, a, probe.x)
+        if probe.alias then
+            assert(xs and not ys)
+            code ..= arraycode.descriptor(arm, first, false, b)
+        else
+            code ..= ys and argument(target, ys, second, b) or native.load(target, b, probe.y)
+        end
         local dest = assert(slots[probe.name])
         code ..= native.jump(target, dest - #code, true)
         -- Framed callees preserve the frame pointer in x2 or rdx.
@@ -162,6 +197,16 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
             if probe.mode == "pause" then
                 -- Record the suspended state before destroying the task.
                 resume(dest, true)
+            end
+        end
+        -- Arguments are owned by the caller. Drop each distinct descriptor
+        -- after capturing the result, including a failed call.
+        if growth and (xs or ys) then
+            for arg = 1, 2 do
+                if arg == 1 and xs or arg == 2 and ys then
+                    code ..= arraycode.descriptor(arm, arg == 1 and first or second, false, a)
+                    code ..= native.jump(target, arrayabi.FREE - #code, true)
+                end
             end
         end
         if iterations then
@@ -190,14 +235,32 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
     return pad(code, SLOT), relocation
 end
 
-export function object(target: native.Target, slots: native.Slots, probes: {Probe}, fragments: {string}): string
+export function object(
+    target: native.Target,
+    slots: native.Slots,
+    probes: {Probe},
+    fragments: {string},
+    growth: boolean?
+): string
     local arm = target == "arm64"
-    local start, fix = entry(target, slots, probes)
-    local text = start .. table.concat(fragments)
+    local start, fix = entry(target, slots, probes, growth == true)
+    local prefix = ""
+    local calls = ""
+    local imports = ""
+    local names = "\0_main\0_write\0"
+    if growth then
+        local alloc: integer, free: integer = 0, 0
+        prefix, alloc, free = arrayruntime.prefix(target, probes[1].countFrees)
+        -- Mach-O branch relocations are ordered by descending address.
+        calls = words({free, 0x2d000003, alloc, 0x2d000002})
+        imports = words({#names, 1, 0, 0, #names + 9, 1, 0, 0})
+        names ..= "_realloc\0_free\0"
+    end
+    local count = growth and 3 or 1
+    local text = prefix .. start .. table.concat(fragments)
     local commands = 152 + 24 + 24 + 80
     local offset = 32 + commands
     local reloc = offset + #text
-    local names = "\0_main\0_write\0"
     local header = words({0xfeedfacf, arm and 0x100000c or 0x1000007, arm and 0 or 3, 1, 4, commands, 0, 0})
     local segment = words({
         0x19,
@@ -215,10 +278,43 @@ export function object(target: native.Target, slots: native.Slots, probes: {Prob
         7,
         1,
         0
-    }) .. pad("__text", 16) .. pad("__TEXT", 16) .. words({0, 0, #text, 0, offset, 3, reloc, 1, 0x80000400, 0, 0, 0})
+    }) .. pad("__text", 16) .. pad("__TEXT", 16) .. words({
+        0,
+        0,
+        #text,
+        0,
+        offset,
+        3,
+        reloc,
+        count,
+        0x80000400,
+        0,
+        0,
+        0
+    })
     local build = words({0x32, 24, 1, 0x0d0000, 0x0d0000, 0})
-    local symbols = words({2, 24, reloc + 8, 2, reloc + 40, #names}) .. pad(words({11, 80, 0, 0, 0, 1, 1, 1}), 80)
-    local rows = words({fix, 0x2d000001, 1, 0x10f, 0, 0, 7, 1, 0, 0})
+    local symoff = reloc + 8 * count
+    local symbols = words({
+        2,
+        24,
+        symoff,
+        count + 1,
+        symoff + 16 * (count + 1),
+        #names
+    }) .. pad(
+        words({
+            11,
+            80,
+            0,
+            0,
+            0,
+            1,
+            1,
+            count
+        }),
+        80
+    )
+    local rows = words({fix + #prefix, 0x2d000001}) .. calls .. words({1, 0x10f, #prefix, 0, 7, 1, 0, 0}) .. imports
 
     return header .. segment .. build .. symbols .. text .. rows .. names
 end

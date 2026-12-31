@@ -1,0 +1,62 @@
+-- Migrate the seed's single-line exported signatures at capture time.
+-- Only the read-only generic helper borrows a span.
+import compiler.edit.link
+import compiler.edit.modules
+import compiler.edit.source
+
+local function signature(line: string): string
+    if line:match("^export function [%a_][%w_]*<T>%(values: {T}%): integer%s*$") then
+        line = line:gsub(": {T}", ": Span<T>")
+    elseif line:match("^export function [%a_][%w_]*%([^)]*%): integer%s*$") then
+        line = line:gsub(": {integer}", ": Array<i64>")
+    elseif not line:match("^export const [%a_][%w_]*: integer = %-?%d+%s*$") then
+        return line
+    end
+    line = line:gsub(": integer%f[^%w_]", ": i64")
+
+    return line
+end
+
+local function read(path: string): string
+    assert(path:match("^compiler%.edit%.[%a_][%w_]*$"), path)
+    local stem = path:gsub("%.", "/")
+    local text = link.read("src/" .. stem .. ".nupp")
+    local lines: {string} = {}
+    local block = false
+    for raw in text:gmatch("[^\n]*\n?") do
+        local line = raw
+        if block then
+            block = line:find("]]", 1, true) == nil
+        else
+            local comment = line:find("--", 1, true)
+            if comment then
+                block = line:sub(comment, comment + 3) == "--[[" and not line:find("]]", comment + 4, true)
+                line = signature(line:sub(1, comment - 1)) .. line:sub(comment)
+            else
+                line = signature(line)
+            end
+        end
+        lines[#lines + 1] = line
+    end
+
+    return table.concat(lines)
+end
+
+export function capture(root: string): modules.Sources
+    local files: modules.Sources = {}
+
+    local function visit(path: string): nil
+        if files[path] then
+            return
+        end
+        local text = read(path)
+        files[path] = text
+        for _, item in ipairs(source.parseModule(text).imports) do
+            visit(item.path)
+        end
+    end
+
+    visit(root)
+
+    return files
+end

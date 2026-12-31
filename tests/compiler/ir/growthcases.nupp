@@ -1,0 +1,216 @@
+-- Compare source graphs before and after proof removal, keeping the
+-- caller's array fixtures separate so both runs observe the same inputs.
+import compiler.edit.bounds
+import compiler.edit.control
+import compiler.edit.flow
+import compiler.edit.modules
+import compiler.edit.session
+import compiler.edit.store
+import compiler.edit.source
+import compiler.edit.sourcegraph
+import tests.compiler.ir.boundscheck
+
+local M = {}
+
+local function compile(text: string): (control.Graph, bounds.Facts, {integer})
+    local graph = sourcegraph.lower(source.parse(text)[1])
+    local facts = bounds.analyze(graph, 8192)
+    assert(not facts.exhausted)
+    boundscheck.check(graph, facts)
+    local checks: {integer} = {}
+    for i, op in ipairs(graph.body.operations) do
+        if op.kind == flow.BOUNDS then
+            checks[#checks + 1] = i
+        end
+    end
+
+    return graph, facts, checks
+end
+
+local function noCall(_callee: string, _value: integer): integer
+    error("unexpected scalar helper call")
+end
+
+local function expect(
+    graph: control.Graph,
+    facts: bounds.Facts,
+    x: integer,
+    y: integer,
+    expected: integer,
+    site: integer
+): nil
+    for _, g in ipairs({graph, bounds.reduce(graph, facts)}) do
+        local value, failure = control.evaluate(g, x, y, noCall)
+        assert(value == expected and failure == site)
+    end
+end
+
+function M.localGrowth(): nil
+    local text = [[export function run(value: i64): i64
+        local xs: Array<i64> = {4}
+        local alias = xs
+        alias:push(xs[0] + value)
+        xs:push(-1)
+        return alias[1]
+    end]]
+    local graph, facts, checks = compile(text)
+    assert(assert(graph.growing)[1])
+    assert(#checks == 2 and facts.removed[checks[1]] and facts.removed[checks[2]])
+    expect(graph, facts, 9, 0, 13, 0)
+    expect(graph, facts, math.maxinteger, 0, 0, (assert(text:find("+", 1, true))))
+    expect(graph, facts, math.mininteger, 0, math.mininteger + 4, 0)
+
+    local empty = [[export function run(value: i64): i64
+        local xs: Array<i64> = {}
+        xs:push(value)
+        return xs[0]
+    end]]
+    graph, facts, checks = compile(empty)
+    assert(#checks == 1 and facts.removed[checks[1]])
+    expect(graph, facts, math.mininteger, 0, math.mininteger, 0)
+end
+
+function M.borrowed(): nil
+    local append = [[export function run(value: i64, xs: Array<i64>): i64
+        local alias: Array<i64> = xs
+        alias:push(value)
+        local result = 0
+        if 0 < #xs then
+            result = xs[0]
+        end
+        return result
+    end]]
+    local graph, facts, checks = compile(append)
+    assert(assert(graph.arrayParams)[1] == 2 and graph.growing == nil)
+    assert(#checks == 1 and facts.removed[checks[1]])
+    for _, g in ipairs({graph, bounds.reduce(graph, facts)}) do
+        local arrays: {{integer}} = {{}, {}}
+        local value, failure = control.evaluate(g, math.maxinteger, 0, noCall, arrays)
+        assert(value == math.maxinteger and failure == 0)
+        assert(#arrays[2] == 1 and arrays[2][1] == math.maxinteger)
+    end
+
+    local shrink = [[export function run(xs: Array<i64>, ys: Array<i64>): i64
+        local result = 7
+        if 0 < #xs then
+            local alias = ys
+            alias:clear()
+            result = xs[0]
+        end
+        return result
+    end]]
+    graph, facts, checks = compile(shrink)
+    assert(assert(graph.arrayParams)[1] == 1 and assert(graph.arrayParams)[2] == 2)
+    assert(#checks == 1 and not facts.removed[checks[1]])
+    local site = assert(shrink:find("[0]", 1, true))
+    for _, g in ipairs({graph, bounds.reduce(graph, facts)}) do
+        local shared = {23}
+        local value, failure = control.evaluate(g, 0, 0, noCall, {shared, shared})
+        assert(value == 0 and failure == site and #shared == 0)
+        local left, right = {23}, {17}
+        value, failure = control.evaluate(g, 0, 0, noCall, {left, right})
+        assert(value == 23 and failure == 0 and #left == 1 and #right == 0)
+        value, failure = control.evaluate(g, 0, 0, noCall, {{}, {17}})
+        assert(value == 7 and failure == 0)
+    end
+
+    local indexed = [[export function run(xs: Array<i64>, i: i64): i64
+        local result = -1
+        if i >= 0 then
+            if i < #xs then
+                result = xs[i]
+            end
+        end
+        return result
+    end]]
+    graph, facts, checks = compile(indexed)
+    assert(#checks == 1 and facts.removed[checks[1]])
+    for _, g in ipairs({graph, bounds.reduce(graph, facts)}) do
+        local good, goodSite = control.evaluate(g, 0, 1, noCall, {{6, 8}})
+        local low, lowSite = control.evaluate(g, 0, math.mininteger, noCall, {{6, 8}})
+        local high, highSite = control.evaluate(g, 0, math.maxinteger, noCall, {{6, 8}})
+        assert(good == 8 and goodSite == 0)
+        assert(low == -1 and lowSite == 0 and high == -1 and highSite == 0)
+    end
+end
+
+function M.syntax(): nil
+    local text = [[export function get(xs: Array<i64>, i: i64): i64
+        local alias = xs
+        return alias[i]
+    end
+    export function forward(xs: Array<i64>, i: i64): i64
+        return get(xs, i)
+    end]]
+    local declarations = modules.resolve("probe", {probe = text})
+    local get, forward = declarations[1], declarations[2]
+    assert(get.arrayMask == 1 and get.structured)
+    assert(forward.arrayMask == 1 and not forward.structured)
+    assert(forward.body[1].op == "call" and forward.body[1].left.text == "probe.get")
+    local graph = sourcegraph.lower(get)
+    assert(graph.body.operations[1].kind == flow.ARGARRAY)
+
+    for _, broken in ipairs({
+        "export function f(xs: Array<number>): i64 return #xs end",
+        "export function f(xs: Array<i64>): Array<i64> return xs end",
+        "export function f(xs: Array<i64>): i64 xs:push() return #xs end",
+        "export function f(xs: Array<i64>): i64 xs:push(1, 2) return #xs end",
+        "export function f(xs: Array<i64>): i64 xs:insert(0, 1) return #xs end"
+    }) do
+        assert(not pcall(source.parse, broken))
+    end
+    for _, broken in ipairs({
+        "export function f(x: i64): i64 x:push(0) return x end",
+        "export function f(xs: Array<i64>): i64 xs:push(xs) return #xs end",
+        "export function f(xs: Array<i64>): i64 return xs end"
+    }) do
+        assert(not pcall(sourcegraph.lower, source.parse(broken)[1]))
+    end
+end
+
+function M.contracts(): nil
+    local read = [[export function get(xs: Array<i64>, i: i64): i64 return xs[i] end
+export function forward(xs: Array<i64>, i: i64): i64 return get(xs, i) end]]
+    local cache = store.new()
+    local initial = session.compile(read, "arm64", cache, nil, true)
+    assert(initial.entries[1].arrayMask == 1 and initial.entries[2].arrayMask == 1)
+    local moved = read:gsub(
+        "get%(xs: Array<i64>, i: i64%): i64 return xs%[i%]",
+        "get(i: i64, xs: Array<i64>): i64 return xs[i]"
+    )
+    local ok, message = pcall(session.compile, moved, "arm64", cache, initial, true)
+    assert(not ok and tostring(message):find("array parameter mismatch", 1, true))
+    local scalar = read:gsub("forward%(xs: Array<i64>", "forward(xs: i64")
+    assert(not pcall(session.compile, scalar, "arm64", cache, initial, true))
+    local push = [[export function add(xs: Array<i64>, value: i64): i64
+        local endIndex = #xs
+        xs:push(value)
+        return xs[endIndex]
+    end]]
+    local grown = session.compile(push, "arm64", cache, nil, true)
+    assert(grown.entries[1].growth and grown.effects.add == session.FRAMED | session.FAILS)
+    local site = assert(push:find("push", 1, true))
+    assert(session.failure(grown, "add", site):find("array growth failed", 1, true))
+    local quiet = "@noraise\n" .. push
+    ok, message = pcall(session.compile, quiet, "arm64", cache, grown, true)
+    assert(not ok and tostring(message):find("noraise", 1, true))
+    local walk = [[@noraise
+export function run(xs: Array<i64>): i64
+    local i = 0
+    local last = 0
+    while i < #xs do
+        last = xs[i]
+        i += 1
+    end
+    return last
+end]]
+    local graph, proof, checks = compile(walk)
+    assert(#checks == 1 and proof.removed[checks[1]] and not bounds.failure(graph, proof))
+    local compiled = session.compile(walk, "arm64", cache, nil, true)
+    assert(compiled.effects.run == session.FRAMED)
+    local saved = store.snapshot(cache)
+    local hot = session.compile(walk, "arm64", cache, compiled, true)
+    assert(#hot.checked == 0 and hot.proofs.run == compiled.proofs.run and saved == store.snapshot(cache))
+end
+
+return M

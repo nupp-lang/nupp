@@ -1,7 +1,14 @@
 -- The existing reader is an independent wire oracle only. No production
 -- compiler.edit module loads it or asks it to compile a rejected program.
+import tests.compiler.ir.borrowcases
+import tests.compiler.ir.spanbinding
+import tests.compiler.ir.fieldcases
+import tests.compiler.ir.bitops
+import tests.compiler.ir.moduleedits
 import tests.compiler.ir.sourceloops
 import tests.compiler.ir.boundstestcases
+import tests.compiler.ir.growthcases
+import tests.compiler.ir.growthproofs
 import tests.compiler.ir.literalbounds
 import compiler.edit.allocation
 import compiler.edit.coloring
@@ -10,6 +17,7 @@ import compiler.edit.loopexamples
 import compiler.edit.locationcheck
 import compiler.edit.machine
 import compiler.edit.recovery
+import bench.realmodules
 import compiler.edit.binary
 import compiler.edit.cleanup
 import compiler.edit.decisions
@@ -193,9 +201,10 @@ function M.declarationKeysAndCorruption(): nil
 end
 
 function M.transitiveImportsAndConstantReads(): nil
+    local inputs = realmodules.capture("compiler.edit.limits")
     local files: modules.Sources = {
-        ["compiler.edit.capacity"] = link.read("bench/first-edit/edition/capacity.nupp"),
-        ["compiler.edit.limits"] = link.read("bench/first-edit/edition/limits.nupp"),
+        ["compiler.edit.capacity"] = assert(inputs["compiler.edit.capacity"]),
+        ["compiler.edit.limits"] = assert(inputs["compiler.edit.limits"]),
         ["query.kinds"] = link.read("bench/first-edit/edition/kinds.nupp"),
         driver = [[import compiler.edit.limits
 import query.kinds
@@ -427,6 +436,7 @@ export function run(x: i64): i64 return job.get(x) end]],
 
     assert(workspace.refresh(w, files, cancel) == nil and polls == 5)
     assert(w.current == initial and store.snapshot(w.cache) == snapshot)
+    assert(#w.cache.inputs == 2)
     local suspended = assert(workspace.refresh(w, files))
     assert(table.concat(suspended.checked, ",") == "job.get,app.run")
     assert(assert(suspended.effects["app.run"]) & session.SUSPENDS ~= 0)
@@ -1000,6 +1010,15 @@ M.arrayLoopProofs = boundstestcases.loops
 M.boundsInvalidations = boundstestcases.invalidations
 M.boundsGuards = boundstestcases.guards
 M.boundsCertificates = boundstestcases.certificates
+M.arrayArgumentContracts = growthcases.contracts
+M.localArrayGrowth = growthcases.localGrowth
+M.borrowArrayArguments = growthcases.borrowed
+M.arrayArgumentSyntax = growthcases.syntax
+M.appendIndex = growthproofs.appendIndex
+M.nonemptyTail = growthproofs.nonemptyTail
+M.aliasGrowthAndClear = growthproofs.aliasGrowthAndClear
+M.invalidateGrowthOnCall = growthproofs.unknownCall
+M.growthPreservesAnIndex = growthproofs.growthPreservesAnIndex
 M.boundsEffects = boundstestcases.effects
 M.boundsDependencies = boundstestcases.dependencies
 M.literalBoundsProofs = literalbounds.certificates
@@ -1007,5 +1026,17 @@ M.literalBoundsCleanup = literalbounds.cleanup
 M.sourceLoopValues = sourceloops.values
 M.sourceLoopJoins = sourceloops.joins
 M.sourceLoopReuse = sourceloops.reuse
+
+M.boundedIdentities = moduleedits.boundedIdentities
+M.moduleReuse = moduleedits.reuseAndEviction
+M.transactionalRebinding = moduleedits.transactionalRebinding
+M.inferredInstances = spanbinding.inferredInstances
+M.resumeSlots = borrowcases.resumeSlots
+M.borrowProofs = borrowcases.borrowProofs
+M.noRaiseBorrow = borrowcases.noRaiseBorrow
+M.registerPairs = fieldcases.registerPairs
+M.scalarBits = bitops.scalarValues
+M.shiftChecks = bitops.invalidShiftsAndMetadata
+M.bitSelection = bitops.nativeSelection
 
 return M

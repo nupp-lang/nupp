@@ -1,5 +1,6 @@
 -- Differential execution through the production import resolver, selector
 -- and development linker using target-edition source buffers.
+import bench.realmodules
 import compiler.edit.binary
 import compiler.edit.ir
 import compiler.edit.link
@@ -12,11 +13,12 @@ import compiler.edit.store
 import compiler.edit.task
 import compiler.edit.workspace
 
-local capacity = link.read("bench/first-edit/edition/capacity.nupp")
+local inputs = realmodules.capture("compiler.edit.limits")
+local capacity = assert(inputs["compiler.edit.capacity"])
 local owned = link.read("bench/first-edit/owned.nupp")
 local files: modules.Sources = {
     ["compiler.edit.capacity"] = capacity,
-    ["compiler.edit.limits"] = link.read("bench/first-edit/edition/limits.nupp"),
+    ["compiler.edit.limits"] = assert(inputs["compiler.edit.limits"]),
     ["query.kinds"] = link.read("bench/first-edit/edition/kinds.nupp"),
     ["bench.owned"] = owned,
     driver = [[import compiler.edit.limits

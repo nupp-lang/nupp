@@ -5,40 +5,85 @@ import compiler.edit.source
 export type Sources = {[string]: string}
 local type Scope = {
     constants: {[string]: string},
-    functions: {[string]: string}
+    functions: {[string]: string},
+    generics: {[string]: string}
 }
 
-local function scope(): Scope
-    return {constants = {}, functions = {}}
-end
+local type Unit = {
+    text: string,
+    syntax: source.Module,
+    public: Scope,
+    requests: {[string]: boolean},
+    declarations: {source.Declaration}
+}
+export type Cache = {[string]: Unit}
+export type Resolution = {
+    units: Cache,
+    declarations: {source.Declaration},
+    parsed: {string},
+    bound: {string}
+}
 
-local function bind(d: source.Declaration, names: Scope): nil
-    local function parameter(name: string): boolean
-        for _, p in ipairs(d.parameters) do
-            if p == name then
-                return true
-            end
+export function equal(a: Sources, b: Sources): boolean
+    for path, text in pairs(a) do
+        if b[path] ~= text then
+            return false
         end
-
-        return false
+    end
+    for path in pairs(b) do
+        if a[path] == nil then
+            return false
+        end
     end
 
-    local locals: {[string]: boolean} = {}
+    return true
+end
+
+local function scope(): Scope
+    return {constants = {}, functions = {}, generics = {}}
+end
+
+-- Keep the parser's tokens for later bindings when imported constants change.
+local function bind(
+    raw: source.Declaration,
+    names: Scope,
+    path: string,
+    requests: {[string]: boolean}
+): source.Declaration
+    local d: source.Declaration = table.clone(raw)
+    d.name = path .. "." .. raw.name
+    d.inputs = table.clone(raw.inputs)
+    d.body, d.actions = {}, {}
+    local parameters: {[string]: integer} = {}
+    local mask = d.arrayMask or 0
+    for i, p in ipairs(d.parameters) do
+        parameters[p] = 1 << (i - 1)
+    end
+
+    local locals: {[string]: string} = {}
+
+    local function arrayParameter(name: string): boolean
+        return (parameters[name] or 0) & mask ~= 0
+    end
+
+    local function array(name: string): boolean
+        return locals[name] == "array" or arrayParameter(name)
+    end
 
     local function resolveScalar(t: source.IndexOperand): string
         local length = t.text:match("^#([%a_][%w_]*)$")
         if length then
-            if not locals[length] then
+            if not locals[length] and not arrayParameter(length) and not (d.generic and length == d.parameters[1]) then
                 source.reject(d.source, t.at, "unknown array " .. length)
             end
 
             return t.text
         end
-        if locals[t.text:match("^[%a_][%w_]*") or ""] or parameter(t.text) or t.text:match("^%-?%d+$") then
+        if locals[t.text:match("^[%a_][%w_]*") or ""] or parameters[t.text] or t.text:match("^%-?%d+$") then
             return t.text
         end
         local value = names.constants[t.text]
-        if value == nil or parameter(t.text:match("^([^.]+)") or "") then
+        if value == nil or parameters[t.text:match("^([^.]+)") or ""] then
             source.reject(d.source, t.at, "unknown integer " .. t.text)
         end
         d.inputs[#d.inputs + 1] = t.text .. "=" .. value
@@ -50,16 +95,19 @@ local function bind(d: source.Declaration, names: Scope): nil
         local index = t.index
         if index then
             local root = assert(t.text:match("^([%a_][%w_]*)"))
-            if not locals[root] then
+            if not locals[root] and not arrayParameter(root) then
                 source.reject(d.source, t.at, "unknown array " .. root)
             end
-            index.left.text = resolveScalar(index.left)
+            local copy: source.Token = table.clone(t)
+            local subscript: source.Index = table.clone(index)
+            copy.index = subscript
+            subscript.left = {text = resolveScalar(index.left), at = index.left.at}
             local right = index.right
             if right then
-                right.text = resolveScalar(right)
+                subscript.right = {text = resolveScalar(right), at = right.at}
             end
 
-            return t
+            return copy
         end
         local value = resolveScalar({text = t.text, at = t.at})
         if value == t.text then
@@ -69,10 +117,24 @@ local function bind(d: source.Declaration, names: Scope): nil
         return {at = t.at, text = value}
     end
 
-    local function call(t: source.Token): source.Token
-        local fn = names.functions[t.text]
+    local function call(t: source.Token, action: source.Action?): source.Token
         local root = t.text:match("^([^.]+)") or ""
-        if fn == nil or parameter(root) or locals[root] then
+        local generic = names.generics[t.text]
+        if generic and not parameters[root] and not locals[root] then
+            if not action or action.kind ~= "bind" then
+                source.reject(d.source, t.at, "expected a borrowed span call in a local binding")
+            end
+            local argument = action.args[1].left
+            if not array(argument.text) then
+                source.reject(d.source, argument.at, "expected an Array<i64> argument for Span")
+            end
+            action.span = true
+            requests[generic] = true
+
+            return {text = generic .. "<i64>", at = t.at}
+        end
+        local fn = names.functions[t.text]
+        if fn == nil or parameters[root] or locals[root] then
             source.reject(d.source, t.at, "unknown function " .. t.text)
         end
 
@@ -83,23 +145,28 @@ local function bind(d: source.Declaration, names: Scope): nil
         local added: {string} = {}
         local i = first
         while i < finish do
-            local action = d.actions[i]
+            local action: source.Action = table.clone(raw.actions[i])
+            d.actions[i] = action
             local region = action.region
             if region then
-                region.test.left = resolve(region.test.left)
-                region.test.right = resolve(region.test.right)
+                local test: source.Expression = table.clone(region.test)
+                test.left, test.right = resolve(test.left), resolve(test.right)
+                action.region = {test = test, alternate = region.alternate, finish = region.finish}
                 bindRange(i + 1, region.alternate)
                 bindRange(region.alternate, region.finish)
                 i = region.finish
             else
                 local callee = action.callee
                 if callee then
-                    action.callee = call(callee)
+                    action.callee = call(callee, action)
                 end
                 if action.key.index then
                     action.key = resolve(action.key)
                 end
-                for _, arg in ipairs(action.args) do
+                action.args = {}
+                for j, original in ipairs(raw.actions[i].args) do
+                    local arg: source.Expression = table.clone(original)
+                    action.args[j] = arg
                     arg.left = resolve(arg.left)
                     if arg.op ~= "" then
                         arg.right = resolve(arg.right)
@@ -108,7 +175,12 @@ local function bind(d: source.Declaration, names: Scope): nil
                 local kind = action.kind
                 if kind == "bind" or kind == "alias" or kind == "list" or kind == "struct" or kind == "record" then
                     added[#added + 1] = action.key.text
-                    locals[action.key.text] = true
+                    local alias = (kind == "bind" or kind == "alias")
+                        and not callee
+                        and not action.scalar
+                        and action.args[1].op == ""
+                        and array(action.args[1].left.text)
+                    locals[action.key.text] = (kind == "list" or alias) and "array" or "value"
                 end
                 i += 1
             end
@@ -120,8 +192,10 @@ local function bind(d: source.Declaration, names: Scope): nil
         end
     end
 
-    bindRange(1, #d.actions + 1)
-    for _, s in ipairs(d.body) do
+    bindRange(1, #raw.actions + 1)
+    for i, statement in ipairs(raw.body) do
+        local s: source.Statement = table.clone(statement)
+        d.body[i] = s
         if s.op == "call" then
             s.left = call(s.left)
         else
@@ -131,23 +205,107 @@ local function bind(d: source.Declaration, names: Scope): nil
             end
         end
     end
+
+    return d
 end
 
-export function resolve(root: string, files: Sources): {source.Declaration}
-    local exports: {[string]: Scope} = {}
+local function bindModule(path: string, text: string, syntax: source.Module, units: Cache, old: Unit?): Unit
+    local names, public = scope(), scope()
+    for _, item in ipairs(syntax.imports) do
+        local api = assert(units[item.path]).public
+        local prefix = item.alias.text .. "."
+        for name, value in pairs(api.constants) do
+            names.constants[prefix .. name] = value
+        end
+        for name, fn in pairs(api.functions) do
+            names.functions[prefix .. name] = fn
+        end
+        for name, fn in pairs(api.generics) do
+            names.generics[prefix .. name] = fn
+        end
+    end
+    for _, item in ipairs(syntax.constants) do
+        local value = tostring(source.integerValue(text, item.value))
+        names.constants[item.name.text] = value
+        if item.public then
+            public.constants[item.name.text] = value
+        end
+    end
+    local declarations: {source.Declaration} = {}
+    local requests: {[string]: boolean} = {}
+    for i, raw in ipairs(syntax.functions) do
+        local d = bind(raw, names, path, requests)
+        declarations[i] = d
+        local visible = raw.generic and names.generics or names.functions
+        visible[raw.name] = d.name
+        if raw.public then
+            local exported = raw.generic and public.generics or public.functions
+            exported[raw.name] = d.name
+        end
+    end
+    -- Identity represents the exact surface used by binding. The session
+    -- checks call signatures and effects against this revision separately.
+    if old
+        and equal(old.public.constants, public.constants)
+        and equal(old.public.functions, public.functions)
+        and equal(old.public.generics, public.generics)
+    then
+        public = old.public
+    end
+
+    return {text = text, syntax = syntax, public = public, declarations = declarations, requests = requests}
+end
+
+-- Merge demand across reachable callers, including cached callers. Emit
+-- once at the template's declaration slot, before any of its callers.
+local function specialize(result: Resolution): nil
+    local requested: {[string]: boolean} = {}
+    for _, unit in pairs(result.units) do
+        for name in pairs(unit.requests) do
+            requested[name] = true
+        end
+    end
+    local emitted: {source.Declaration} = {}
+    for _, d in ipairs(result.declarations) do
+        local parameter = d.generic
+        if not parameter then
+            emitted[#emitted + 1] = d
+        elseif requested[d.name] then
+            local instance: source.Declaration = table.clone(d)
+            instance.generic, instance.span, instance.arrayMask = nil, true, 1
+            instance.name = d.name .. "<i64>"
+            instance.inputs = table.clone(d.inputs)
+            instance.inputs[#instance.inputs + 1] = parameter .. "=i64"
+            emitted[#emitted + 1] = instance
+        end
+    end
+    result.declarations = emitted
+end
+
+export function stage(root: string, files: Sources, previous: Cache, checkpoint: (function(): nil)?): Resolution
+    local result: Resolution = {units = {}, declarations = {}, parsed = {}, bound = {}}
     local loading: {[string]: boolean} = {}
-    local result: {source.Declaration} = {}
 
     local function visit(path: string): Scope
-        local done = exports[path]
+        local done = result.units[path]
         if done then
-            return done
+            return done.public
+        end
+        if checkpoint then
+            checkpoint()
         end
         local text = assert(files[path], "missing module " .. path)
         loading[path] = true
-        local unit = source.parseModule(text)
-        local names, public = scope(), scope()
-        for _, item in ipairs(unit.imports) do
+        local old = previous[path]
+        local reuse = old and old.text == text
+        local syntax: source.Module
+        if old and reuse then
+            syntax = old.syntax
+        else
+            syntax = source.parseModule(text)
+            result.parsed[#result.parsed + 1] = path
+        end
+        for _, item in ipairs(syntax.imports) do
             if loading[item.path] or files[item.path] == nil then
                 source.reject(
                     text,
@@ -156,37 +314,30 @@ export function resolve(root: string, files: Sources): {source.Declaration}
                 )
             end
             local api = visit(item.path)
-            local prefix = item.alias.text .. "."
-            for name, value in pairs(api.constants) do
-                names.constants[prefix .. name] = value
-            end
-            for name, fn in pairs(api.functions) do
-                names.functions[prefix .. name] = fn
+            local prior = previous[item.path]
+            if not prior or prior.public ~= api then
+                reuse = false
             end
         end
-        for _, item in ipairs(unit.constants) do
-            local value = tostring(source.integerValue(text, item.value))
-            names.constants[item.name.text] = value
-            if item.public then
-                public.constants[item.name.text] = value
-            end
+        local unit = old
+        if not unit or not reuse then
+            unit = bindModule(path, text, syntax, result.units, old)
+            result.bound[#result.bound + 1] = path
         end
-        for _, d in ipairs(unit.functions) do
-            local key = d.name
-            d.name = path .. "." .. key
-            bind(d, names)
-            names.functions[key] = d.name
-            if d.public then
-                public.functions[key] = d.name
-            end
-            result[#result + 1] = d
+        for _, d in ipairs(unit.declarations) do
+            result.declarations[#result.declarations + 1] = d
         end
-        exports[path], loading[path] = public, false
+        result.units[path], loading[path] = unit, false
 
-        return public
+        return unit.public
     end
 
     visit(root)
+    specialize(result)
 
     return result
+end
+
+export function resolve(root: string, files: Sources): {source.Declaration}
+    return stage(root, files, {}).declarations
 end

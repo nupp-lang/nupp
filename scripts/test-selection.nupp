@@ -127,11 +127,20 @@ local function rewriteSuites(paths: {string}): {string}?
         if path:match("^src/compiler/edit/[%w_]+%.nupp$")
             or path:match("^bench/first%-edit/[%w_]+%.nupp$")
             or path:match("^bench/first%-edit/edition/[%w_]+%.nupp$")
+            or path == "bench/arrayprobes.nupp"
+            or path == "bench/realmodules.nupp"
             or path == "bench/first-edit/verify"
             or path == "tests/compiler/ir/firstedittest.nupp"
+            or path == "tests/compiler/ir/bitops.nupp"
+            or path == "tests/compiler/ir/borrowcases.nupp"
+            or path == "tests/compiler/ir/spanbinding.nupp"
+            or path == "tests/compiler/ir/fieldcases.nupp"
+            or path == "tests/compiler/ir/moduleedits.nupp"
             or path == "tests/compiler/ir/sourceloops.nupp"
             or path == "tests/compiler/ir/boundscheck.nupp"
             or path == "tests/compiler/ir/boundstestcases.nupp"
+            or path == "tests/compiler/ir/growthcases.nupp"
+            or path == "tests/compiler/ir/growthproofs.nupp"
             or path == "tests/compiler/ir/literalbounds.nupp"
         then
             code = true

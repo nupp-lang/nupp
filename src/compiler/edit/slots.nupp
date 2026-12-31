@@ -1,0 +1,5 @@
+-- The last eight words of a continuation frame hold live values.
+export const FIRST: integer = 12
+export const WORDS: integer = 20
+export const COUNT: integer = 8
+export const LAST: integer = 19

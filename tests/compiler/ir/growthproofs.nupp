@@ -1,0 +1,165 @@
+import compiler.edit.bounds
+import compiler.edit.control
+import compiler.edit.flow
+import compiler.edit.source
+import compiler.edit.sourcegraph
+import tests.compiler.ir.boundscheck
+
+local M = {}
+
+local function analyze(text: string): (control.Graph, bounds.Facts, integer)
+    local declarations = source.parse(text)
+    local g = sourcegraph.lower(declarations[#declarations])
+    local facts = bounds.analyze(g, 8192)
+    assert(not facts.exhausted)
+    boundscheck.check(g, facts)
+    local guard: integer = 0
+    for at, op in ipairs(g.body.operations) do
+        if op.kind == flow.BOUNDS then
+            assert(guard == 0)
+            guard = at
+        end
+    end
+    assert(guard > 0)
+
+    return g, facts, guard
+end
+
+local function identity(_: string, value: integer): integer
+    return value
+end
+
+function M.appendIndex(): nil
+    local text = [[export function run(xs: Array<i64>, value: i64): i64
+        local index = #xs
+        xs:push(value)
+        return xs[index]
+    end]]
+    local g, facts, guard = analyze(text)
+    assert(assert(facts.removed[guard]).relational)
+    local failure = assert(bounds.failure(g, facts))
+    assert(g.body.operations[failure].kind == flow.PUSH)
+    for _, graph in ipairs({g, bounds.reduce(g, facts)}) do
+        local empty: {integer} = {}
+        local result, site = control.evaluate(graph, 0, 37, identity, {empty})
+        assert(result == 37 and site == 0 and #empty == 1 and empty[1] == 37)
+        local filled = {13, 21}
+        result, site = control.evaluate(graph, 0, 37, identity, {filled})
+        assert(result == 37 and site == 0 and #filled == 3 and filled[3] == 37)
+    end
+end
+
+function M.nonemptyTail(): nil
+    local text = [[export function run(xs: Array<i64>): i64
+        local result = 0
+        if #xs > 0 then
+            result = xs[#xs - 1]
+        end
+        return result
+    end]]
+    local g, facts, guard = analyze(text)
+    assert(assert(facts.removed[guard]).relational and bounds.failure(g, facts) == nil)
+    for _, graph in ipairs({g, bounds.reduce(g, facts)}) do
+        local result, site = control.evaluate(graph, 0, 0, identity, {{9, 27}})
+        assert(result == 27 and site == 0)
+        result, site = control.evaluate(graph, 0, 0, identity, {{}})
+        assert(result == 0 and site == 0)
+    end
+end
+
+function M.aliasGrowthAndClear(): nil
+    local text = [[export function run(xs: Array<i64>, ys: Array<i64>): i64
+        local result = 0
+        if #xs > 1 then
+            CHANGE
+            result = xs[1]
+        end
+        return result
+    end]]
+    local growing = text:gsub("CHANGE", "ys:push(42)")
+    local g, facts, guard = analyze(growing)
+    assert(facts.removed[guard])
+    for _, graph in ipairs({g, bounds.reduce(g, facts)}) do
+        local cells = {11, 23}
+        local result, site = control.evaluate(graph, 0, 0, identity, {cells, cells})
+        assert(result == 23 and site == 0 and #cells == 3)
+    end
+    local shrinking = text:gsub("CHANGE", "ys:clear()")
+    g, facts, guard = analyze(shrinking)
+    assert(not facts.removed[guard])
+    for _, graph in ipairs({g, bounds.reduce(g, facts)}) do
+        local cells = {11, 23}
+        local _, site = control.evaluate(graph, 0, 0, identity, {cells, cells})
+        assert(site == shrinking:find("[1]", 1, true) and #cells == 0)
+        local result, distinctSite = control.evaluate(graph, 0, 0, identity, {{11, 23}, {}})
+        assert(result == 23 and distinctSite == 0)
+    end
+    local op = g.body.operations[guard]
+    facts.removed[
+        guard
+    ] = {
+        op = guard,
+        owner = g.body.numbers[guard],
+        index = op.x,
+        length = op.y,
+        lower = 1,
+        upper = 1,
+        minimumLength = 2,
+        relational = false
+    }
+    assert(not pcall(boundscheck.check, g, facts))
+end
+
+function M.growthPreservesAnIndex(): nil
+    local text = [[export function run(xs: Array<i64>, index: i64): i64
+        local result = 0
+        if index >= 0 then
+            if index < #xs then
+                xs:push(42)
+                result = xs[index]
+            end
+        end
+        return result
+    end]]
+    local g, facts, guard = analyze(text)
+    assert(assert(facts.removed[guard]).relational)
+    for _, graph in ipairs({g, bounds.reduce(g, facts)}) do
+        local cells = {11, 23}
+        local result, site = control.evaluate(graph, 0, 1, identity, {cells})
+        assert(result == 23 and site == 0 and #cells == 3)
+        result, site = control.evaluate(graph, 0, 4, identity, {cells})
+        assert(result == 0 and site == 0 and #cells == 3)
+    end
+end
+
+function M.unknownCall(): nil
+    local text = [[export function leaf(value: i64): i64 return value end
+    export function run(xs: Array<i64>, index: i64): i64
+        local result = 0
+        if index >= 0 then
+            if index < #xs then
+                leaf(index)
+                result = xs[index]
+            end
+        end
+        return result
+    end]]
+    local g, facts, guard = analyze(text)
+    assert(not facts.removed[guard])
+    for _, graph in ipairs({g, bounds.reduce(g, facts)}) do
+        local cells = {19}
+        local _, site = control.evaluate(
+            graph,
+            0,
+            0,
+            function(_: string, value: integer): integer
+                table.remove(cells)
+                return value
+            end,
+            {cells}
+        )
+        assert(site == assert(text:find("[index]", 1, true)) - assert(g.body.first) + 1)
+    end
+end
+
+return M
