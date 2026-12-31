@@ -200,6 +200,10 @@ local function emit(target: native.Target, b: rows.Body, plan: cleanup.Plan?, co
             store(HEADER + op.result, 0)
         elseif k >= flow.ADD and k <= flow.MUL then
             checked(i, op)
+        elseif k == flow.BOUNDS then
+            put(native.load(target, arm and 10 or 1, flow.site(b, i)))
+            patches[#patches + 1] = {at = #code, label = edge(i, task.BOUNDS), arm = -1, intel = -1}
+            put(native.jump(target, 0, false))
         elseif k == flow.NEW or k == flow.LIST then
             bases[op.result] = nextField
             nextField += assert(widths[op.result])
@@ -236,7 +240,7 @@ local function emit(target: native.Target, b: rows.Body, plan: cleanup.Plan?, co
     end
     for _, exit in ipairs(exits) do
         labels[exit.label] = #code
-        if exit.status == task.OVERFLOW then
+        if exit.status == task.OVERFLOW or exit.status == task.BOUNDS then
             store(4, arm and 10 or 1)
         end
         if not descriptors then
@@ -275,7 +279,7 @@ local function emit(target: native.Target, b: rows.Body, plan: cleanup.Plan?, co
                 or byte(0x48, 0x8d, 0x35) .. word(record - p.at)
             code = code:sub(1, p.at - #address) .. address .. code:sub(p.at + 1)
         end
-        local bytes_ = p.recordId and native.jump(target, offset, false)
+        local bytes_ = (p.recordId or p.arm == -1) and native.jump(target, offset, false)
             or arm and word(0x54000000 | (((offset // 4) & 0x7ffff) << 5) | p.arm)
             or byte(0x0f, p.intel) .. word(offset - 6)
         code = code:sub(1, p.at) .. bytes_ .. code:sub(p.at + #bytes_ + 1)

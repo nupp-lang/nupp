@@ -2,7 +2,8 @@
 -- into the revision, including the minus sign on a signed literal.
 export type Token = {
     text: string,
-    at: integer
+    at: integer,
+    bracket: integer?
 }
 export type Statement = {
     left: Token,
@@ -149,13 +150,22 @@ local function operand(c: Cursor): Token
         return {text = first.text .. "." .. name(c).text, at = first.at}
     end
 
-    if take(c, "[") then
+    if c.token.text == "[" then
+        local bracket = advance(c)
+        if take(c, "#") then
+            local array = name(c)
+            expect(c, "]")
+            return {text = first.text .. "[#" .. array.text .. "]", at = first.at, bracket = bracket.at}
+        end
+        local negative = take(c, "-")
         local index = advance(c)
-        if not index.text:match("^[1-9]%d*$") then
-            reject(c.source, index.at, "expected a positive literal index")
+        if not index.text:match("^%d+$") then
+            reject(c.source, index.at, "expected a literal array index")
         end
         expect(c, "]")
-        return {text = first.text .. "[" .. index.text .. "]", at = first.at}
+        local digits = index.text:gsub("^0+", "")
+        local value = digits == "" and "0" or (negative and "-" or "") .. digits
+        return {text = first.text .. "[" .. value .. "]", at = first.at, bracket = bracket.at}
     end
 
     return first
@@ -211,10 +221,7 @@ end
 
 local function integerType(c: Cursor): nil
     expect(c, ":")
-    -- The bootstrap edition writes integer or int64 for i64.
-    if not take(c, "integer") and not take(c, "int64") then
-        expect(c, "i64")
-    end
+    expect(c, "i64")
 end
 
 local function expression(c: Cursor): Expression
@@ -237,17 +244,18 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
             reject(c.source, key.at, "expected a local name")
         end
         if take(c, ":") then
-            expect(c, "{")
-            if not take(c, "integer") and not take(c, "int64") then
-                expect(c, "i64")
-            end
-            expect(c, "}")
+            expect(c, "Array")
+            expect(c, "<")
+            expect(c, "i64")
+            expect(c, ">")
             expect(c, "=")
             expect(c, "{")
-            repeat
-                args[#args + 1] = expression(c)
-            until not take(c, ",")
-            expect(c, "}")
+            if not take(c, "}") then
+                repeat
+                    args[#args + 1] = expression(c)
+                until not take(c, ",")
+                expect(c, "}")
+            end
             kind = "list"
         else
             expect(c, "=")
@@ -261,10 +269,8 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
                     if i > 1 then
                         expect(c, ",")
                     end
-                    if kind == "record" then
-                        expect(c, field)
-                        expect(c, "=")
-                    end
+                    expect(c, field)
+                    expect(c, "=")
                     args[i] = expression(c)
                 end
                 expect(c, ")")
@@ -345,7 +351,9 @@ export function parseModule(text: string): Module
                 reject(text, key.at, "duplicate declaration " .. key.text)
             end
             known[key.text] = true
-            integerType(c)
+            if c.token.text == ":" then
+                integerType(c)
+            end
             expect(c, "=")
             local literal = operand(c)
             if not literal.text:match("^%-?%d+$") then

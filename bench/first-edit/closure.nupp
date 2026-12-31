@@ -1,5 +1,5 @@
 -- Differential execution through the production import resolver, selector
--- and development linker. The query declarations are unmodified source data.
+-- and development linker using target-edition source buffers.
 import compiler.edit.binary
 import compiler.edit.ir
 import compiler.edit.link
@@ -12,22 +12,22 @@ import compiler.edit.store
 import compiler.edit.task
 import compiler.edit.workspace
 
-local capacity = link.read("src/compiler/edit/capacity.nupp")
+local capacity = link.read("bench/first-edit/edition/capacity.nupp")
 local owned = link.read("bench/first-edit/owned.nupp")
 local files: modules.Sources = {
     ["compiler.edit.capacity"] = capacity,
-    ["compiler.edit.limits"] = link.read("src/compiler/edit/limits.nupp"),
-    ["query.kinds"] = link.read("src/nupp/compiler/queries/kindnumbers.nupp"),
+    ["compiler.edit.limits"] = link.read("bench/first-edit/edition/limits.nupp"),
+    ["query.kinds"] = link.read("bench/first-edit/edition/kinds.nupp"),
     ["bench.owned"] = owned,
     driver = [[import compiler.edit.limits
 import query.kinds
 import bench.owned
-export function threads(n: integer): integer return limits.workers(n) end
-export function kind(n: integer): integer
+export function threads(n: i64): i64 return limits.workers(n) end
+export function kind(n: i64): i64
     if n > kinds.COUNT then return 0 end
     return n
 end
-export function request(x: integer, y: integer): integer return owned.run(x, y) end]]
+export function request(x: i64, y: i64): i64 return owned.run(x, y) end]]
 }
 
 local probes: {
@@ -183,7 +183,7 @@ local function exercise(target: native.Target, workers: integer): nil
         local reads = store.withMapped(path .. ".cache", function(restored: store.Cache): nil
             editor = workspace.open("driver", target, workers, restored)
             build("open", 0)
-            files["bench.owned"] = owned:gsub("numbers%[2%] %- numbers%[1%]", "numbers[2] + numbers[1]")
+            files["bench.owned"] = owned:gsub("numbers%[1%] %- numbers%[0%]", "numbers[1] + numbers[0]")
             build("repeat", 0)
             files["bench.owned"] = owned
         end)
@@ -191,12 +191,12 @@ local function exercise(target: native.Target, workers: integer): nil
         return
     end
     build("cold", 7)
-    files["compiler.edit.capacity"] = capacity:gsub("WORKERS: integer = 4", "WORKERS: integer = 3")
+    files["compiler.edit.capacity"] = capacity:gsub("WORKERS: i64 = 4", "WORKERS: i64 = 3")
     build("constant", 1)
     build("unchanged", 0)
     files["compiler.edit.capacity"] = capacity
     build("undo", 0)
-    files["bench.owned"] = owned:gsub("numbers%[2%] %- numbers%[1%]", "numbers[2] + numbers[1]")
+    files["bench.owned"] = owned:gsub("numbers%[1%] %- numbers%[0%]", "numbers[1] + numbers[0]")
     local saved = assert(previous)
     local cancelled = workspace.refresh(editor, files, function(): boolean
         return true
@@ -213,7 +213,7 @@ local function exercise(target: native.Target, workers: integer): nil
     build("restore-layout", 0)
     files["bench.owned"] = owned:gsub("coroutine.yield%(%)", "")
     build("synchronous", 3)
-    files["bench.owned"] = owned:gsub("return numbers%[2%] %- numbers%[1%]", "return x + numbers[1]")
+    files["bench.owned"] = owned:gsub("return numbers%[1%] %- numbers%[0%]", "return x + numbers[0]")
     build("live", 1)
     files["bench.owned"] = owned
     build("restore", 0)

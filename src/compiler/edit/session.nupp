@@ -39,10 +39,13 @@ export const FRAMED = 1
 export const FAILS = 2
 export const SUSPENDS = 4
 
-export function overflow(r: Revision, entry: string, site: integer): string
+export function failure(r: Revision, entry: string, site: integer): string
     local d = assert(r.origins[entry])
     local at = d.first + site - 1
     local op = d.source:sub(at, at)
+    if site > 0 and op == "[" then
+        return source.diagnostic(d.source, at, "array index out of bounds in " .. d.name)
+    end
     assert(site > 0 and flow.arithmetic(op) ~= 0)
 
     return source.diagnostic(d.source, at, "integer overflow in " .. d.name .. " at '" .. op .. "'")
@@ -54,14 +57,17 @@ local function summary(d: source.Declaration, effects: {[string]: integer}): int
         if a.kind == "yield" then
             flags = flags | SUSPENDS
         end
+        if a.key.bracket then
+            flags = flags | FAILS
+        end
         for _, arg in ipairs(a.args) do
-            if arg.op ~= "" then
+            if arg.op ~= "" or arg.left.bracket or arg.right.bracket then
                 flags = flags | FAILS
             end
         end
     end
     for _, s in ipairs(d.body) do
-        if flow.arithmetic(s.op) ~= 0 then
+        if flow.arithmetic(s.op) ~= 0 or s.left.bracket or s.right.bracket then
             flags = flags | FRAMED | FAILS
         end
         if s.op == "call" then
@@ -85,7 +91,7 @@ local function identity(
     share: boolean,
     effects: integer
 ): string
-    local parts: {string} = {"i64-frame-v7", target, tostring(share), tostring(effects), d.text}
+    local parts: {string} = {"edition2-i64-frame-v8", target, tostring(share), tostring(effects), d.text}
     for _, input in ipairs(d.inputs) do
         parts[#parts + 1] = input
     end

@@ -34,7 +34,7 @@ local function build(b: rows.Body, collide: boolean, limit: integer): Plan
     -- prefix. Only the head can still be under construction.
     local function exit(i: integer, status: integer): nil
         local head: integer = 0
-        if status == task.OVERFLOW or status == task.CANCELLED then
+        if status ~= task.WAITING then
             local drops = assert(lists[i])
             for j = #drops, 1, -1 do
                 local id = drops[j]
@@ -88,6 +88,8 @@ local function build(b: rows.Body, collide: boolean, limit: integer): Plan
             ended += 1
         elseif k >= flow.ADD and k <= flow.MUL then
             exit(i, task.OVERFLOW)
+        elseif k == flow.BOUNDS then
+            exit(i, task.BOUNDS)
         elseif k == flow.YIELD then
             exit(i, task.CANCELLED)
             -- The caller already zeroed the counters. The common pause

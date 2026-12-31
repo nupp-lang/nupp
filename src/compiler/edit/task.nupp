@@ -8,6 +8,7 @@ export const WAITING = 1
 export const DONE = 2
 export const OVERFLOW = 3
 export const CANCELLED = 4
+export const BOUNDS = 5
 export type Task = {
     body: rows.Body,
     status: integer,
@@ -97,6 +98,10 @@ export function step(t: Task, cancel: boolean): nil
                 return
             end
             values[out] = value
+        elseif k == flow.BOUNDS then
+            t.site = flow.site(b, i)
+            close(t, i, BOUNDS)
+            return
         elseif k == flow.NEW or k == flow.LIST then
             t.objects[op.result] = {}
         elseif k == flow.INIT or k == flow.STORE then

@@ -13,7 +13,7 @@ proof that lets the [compiler](../../src/compiler/edit/cleanup.nupp)
 replace storage with values.
 
 A field write changes the value number for that owner and field. A read
-takes the number current at the read. For example, after saving `a[1]` and
+takes the number current at the read. For example, after saving `a[0]` and
 writing through an alias, a later use of the saved number still sees the
 old value. The backward liveness scan follows these numbers through
 suspension. Here only the checked sum and product survive the yield.
@@ -143,6 +143,8 @@ disabled and the last variant against the frame selector. It also
 exercises alias mutation, release before suspension and failure after
 zero, one or two initialized elements.
 
+The recorded revision predates the migration of the source fixtures to
+zero-based arrays. Use that revision for the original source offsets.
 Run from the repository root on the MacBook Pro under the exclusive
 heavy job lock. The code revision is
 `33c68493e53a669d7b9eef18a396a7ea701c9ea1` on `ea79081b3`. The old

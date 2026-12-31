@@ -18,8 +18,9 @@ The [driver](run.nupp) compares each revision with a clean build and the
 IR evaluator. The executable writes 15 signed 64-bit results to stdout.
 The three timed entry functions each receive the minimum integer, -1, 0, 1 and
 the maximum integer. The second argument is 0 where needed. Outside
-the timer the driver runs 25 probes against the source functions and
-seven against the [checked arithmetic fixture](values.nupp). The test suite
+the timer the driver checks 25 signed comparisons against independent
+expected values, seven [checked arithmetic cases](values.nupp) and five
+array bounds cases on each target, with sharing off and on. The test suite
 also opens the new writer's image in the existing portable IR verifier and
 interpreter. The replacement imports neither.
 
@@ -132,12 +133,19 @@ milliseconds in each tab-separated row.
 
 ## Bootstrap boundaries
 
-The [source contract](../../specs/design/planning/rewrite-core/language-core.md#numbers)
-uses `i64`. The fixture uses the bootstrap name `integer`. The parser
-accepts that name and `int64` as aliases during migration. The signed
-minimum literal has a direct test in replacement source text because
-the bootstrap reads the magnitude alone as a float. The executable
-receives the minimum as an argument.
+The [language core](../../specs/design/planning/rewrite-core/language-core.md)
+defines the target. The replacement reads `i64`, named struct fields and
+zero-based `Array<i64>` literals. It rejects `integer`, `int64`, `number`
+and brace-delimited array types. The pinned seed still builds the driver
+in the bootstrap dialect. The driver reads the target fixtures as source
+data and never asks the seed to execute them.
+
+The array subset has a fixed, known length. A literal index or the length
+of a live array can be resolved during lowering. A valid index becomes a
+direct field access. A bad access traps at the bracket, after earlier
+operations. Tests cover a negative read during construction, a write at
+`#a`, an empty array, prior overflow and cancellation before the access.
+Variable indices and resizing remain open.
 
 The leaf ABI passes plain signed 64-bit values in `x0` and `x1` on ARM64
 and in `rdi` and `rsi` on x64. Results use `x0` and `rax` respectively.

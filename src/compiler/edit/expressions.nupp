@@ -113,7 +113,7 @@ local function compact(b: rows.Body, choices: Choices): rows.Body
         local index = #out.operations + 1
         local old = b.operations[i].result
         local result: integer = 0
-        if scalar(kind) or kind == flow.NEW or kind == flow.LIST or kind == flow.LOAD then
+        if scalar(kind) or kind == flow.NEW or kind == flow.LIST or kind == flow.LOAD or kind == flow.BOUNDS then
             result = #out.types
             ids[old], out.types[result + 1] = result, b.types[old + 1]
             if kind == flow.NEW or kind == flow.LIST then

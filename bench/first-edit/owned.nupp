@@ -1,26 +1,26 @@
 local struct Pair
-    left: integer
-    right: integer
+    left: i64
+    right: i64
 end
 
 local record Cell<T>
     value: T
 end
 
-export function sum(x: integer, y: integer) yields() resumes(): integer
-    local pair = Pair(x, y)
+export function sum(x: i64, y: i64) yields() resumes(): i64
+    local pair = Pair(left = x, right = y)
     local copied = pair
     copied.left = y
     local cell = Cell(value = pair.left)
     local alias = cell
     alias.value = copied.left
-    local numbers: {integer} = {cell.value, pair.left + pair.right}
-    numbers[1] = numbers[1] * y
+    local numbers: Array<i64> = {cell.value, pair.left + pair.right}
+    numbers[0] = numbers[0] * y
     coroutine.yield()
 
-    return numbers[2] - numbers[1]
+    return numbers[1] - numbers[0]
 end
 
-export function run(x: integer, y: integer) yields() resumes(): integer
+export function run(x: i64, y: i64) yields() resumes(): i64
     return sum(x, y)
 end
