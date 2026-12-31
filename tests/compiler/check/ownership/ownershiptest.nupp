@@ -82,7 +82,7 @@ local record List<T>
     held: {T}
 end
 
-function List.__literal(count: integer): List<T>
+function List.__literal<T>(count: integer): List<T>
     return List(held = {})
 end
 
