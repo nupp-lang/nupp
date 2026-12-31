@@ -1,15 +1,4 @@
-import serde.json
-import nupp.compiler.fs
-import math.internal.random
-import nupp.tools.version
-import nupp.bench.internal.statistics
-import nupp.tools.cli
-import assert
-import nupp.compiler.process
-import nupp.runtime.standardio
-import nupp.bench.internal
-import nupp.compiler.diagnostic
-import nupp.compiler.hash
+const assert2 = require("assert")
 
 --- Runs the benchmark set and merges what each case reported.
 ---
@@ -28,6 +17,14 @@ import nupp.compiler.hash
 
 const terminal = require("io.cli")
 
+local json = require("serde.json")
+
+local buildProcess = require("nupp.compiler.process")
+local fs = require("nupp.compiler.fs")
+local process = require("nupp.runtime.standardio")
+local random = require("math.internal.random")
+local version = require("nupp.tools.version")
+local statistics = require("nupp.bench.internal.statistics")
 local system = os.info()
 
 local type Bench = {
@@ -37,14 +34,15 @@ local type Bench = {
     decode: function(string, string, integer?): (any, string?),
     format: function(any, any?): string
 }
-local bench = debug.bench as Bench
+local bench = require("debug.bench") as Bench
+local recordio = require("nupp.bench.internal.record")
 
 local function compare(record: any, baseline: any): ({string}, {string})
-    return bench.compare(internal.record.read(record), internal.record.read(baseline))
+    return bench.compare(recordio.read(record), recordio.read(baseline))
 end
 
 local function format(record: any, options: any?): string
-    return bench.format(internal.record.read(record), options)
+    return bench.format(recordio.read(record), options)
 end
 
 --- The oldest runner document that still reads as a baseline. Three is the first
@@ -351,7 +349,7 @@ local function nuppRun(
     for _, entry in ipairs(extra) do
         args[#args + 1] = entry
     end
-    local childArgs = process.isolatedArguments(args, inheritCompiler)
+    local childArgs = buildProcess.isolatedArguments(args, inheritCompiler)
     local wrapper = measureRss and rssWrapper() or nil
     if wrapper ~= nil then
         local wrapped: {string} = {}
@@ -363,7 +361,7 @@ local function nuppRun(
         end
         childArgs = wrapped
     end
-    local child, spawnProblem = standardio.popen(childArgs, {
+    local child, spawnProblem = process.popen(childArgs, {
         env = env,
         stdin = "inherit",
         stdout = "pipe",
@@ -624,7 +622,7 @@ local function casesFor(
     end
 
     local function argumentsFor(path: string, listing: string): {string}
-        return process.isolatedArguments({executable, "run", path, "--list-cases", "--cases-out", listing})
+        return buildProcess.isolatedArguments({executable, "run", path, "--list-cases", "--cases-out", listing})
     end
 
     local width = listingWidth(#wanted)
@@ -680,16 +678,16 @@ local function casesFor(
             local seconds = math.ceil(timeoutMs / 1000.0)
             parts[
                 #parts + 1
-            ] = "( { " .. process.command(
+            ] = "( { " .. buildProcess.command(
                 argumentsFor(job.path, job.listing)
-            ) .. " ; } <" .. NOWHERE .. " >" .. process.quote(
+            ) .. " ; } <" .. NOWHERE .. " >" .. buildProcess.quote(
                 job.output
             ) .. " 2>&1 & __nupp_job=$!; ( __nupp_n=0; while [ $__nupp_n -lt " .. tostring(
                 seconds
             )
                 .. " ]; do sleep 1; __nupp_n=$((__nupp_n+1)); kill -0 $__nupp_job 2>/dev/null || exit 0; done; "
                 .. "kill -9 $__nupp_job 2>/dev/null && printf 1 >"
-                .. process.quote(
+                .. buildProcess.quote(
                     job.expired
                 )
                 .. " ) <"
@@ -697,7 +695,7 @@ local function casesFor(
                 .. " >"
                 .. NOWHERE
                 .. " 2>&1 & __nupp_watch=$!; wait $__nupp_job; printf %d $? >"
-                .. process.quote(
+                .. buildProcess.quote(
                     job.status
                 ) .. "; kill $__nupp_watch 2>/dev/null ) &"
         end
@@ -1190,7 +1188,7 @@ local function machineKey(): string?
             return trimmed
         end
     end
-    local generator = random.Random(assert(math.tointeger(math.floor(os.time() * 1000 + os.clock() * 1000000))))
+    local generator = random.Random(assert2(math.tointeger(math.floor(os.time() * 1000 + os.clock() * 1000000))))
     local letters = "0123456789abcdef"
     local built: {string} = {}
     for _ = 1, 32 do
@@ -1368,20 +1366,21 @@ end
 --- A reason as the diagnostic a `--json` document carries: coded, and positioned at
 --- nothing, because what failed is the run rather than a line of a program.
 local function problem(code: string, message: string, file: string?): any
-    return diagnostic.about(file, code, message)
+    return require("nupp.compiler.diagnostic").about(file, code, message)
 end
 
 --- The document a `--json` run writes to stdout: what it measured, if anything, with
 --- `ok` and the reasons it was not. The record stored as the latest run, in history or
 --- as a baseline is the measurement alone.
 local function writeRunDocument(document: {[string]: any}, code: integer, problems: {any}): integer
+    local report = require("nupp.tools.cli.report")
     local shown: {[string]: any} = {}
     for key, value in pairs(document) do
         shown[key] = value
     end
     shown.ok = code == 0
-    shown.diagnostics = cli.report.diagnosticValues(problems)
-    io.stdout:write(cli.report.encode(shown), "\n")
+    shown.diagnostics = report.diagnosticValues(problems)
+    io.stdout:write(report.encode(shown), "\n")
 
     return code
 end
@@ -1422,7 +1421,7 @@ export function run(options: Options): integer
     local function refuse(code: string, message: string, file: string?): integer
         if asJson then
             return writeRunDocument(
-                {schema = (debug.bench as any).schema, recordedAt = "", benchmarks = json.asarray({})},
+                {schema = (require("debug.bench") as any).schema, recordedAt = "", benchmarks = json.asarray({})},
                 1,
                 {problem(code, message, file)}
             )
@@ -1480,10 +1479,10 @@ export function run(options: Options): integer
                 }
             end
             io.stdout:write(
-                cli.report.encode({
+                require("nupp.tools.cli.report").encode({
                     ok = not failed,
                     benchmarks = json.asarray(entries),
-                    diagnostics = cli.report.diagnosticValues(problems),
+                    diagnostics = require("nupp.tools.cli.report").diagnosticValues(problems),
                 }),
                 "\n"
             )
@@ -1513,7 +1512,7 @@ export function run(options: Options): integer
                     return 1
                 end
             end
-            previous = internal.record.write(document)
+            previous = recordio.write(document)
         end
         -- A named baseline that is not there is not a pass. Exiting zero here is how a
         -- lost baseline comes to look exactly like a clean run.
@@ -1546,7 +1545,7 @@ export function run(options: Options): integer
         variantPatterns,
         executionFailures
     )
-    local seed = options.seed or assert(math.tointeger(math.floor(os.time() * 1000 + os.clock() * 1000) % 0x7FFFFFFF))
+    local seed = options.seed or assert2(math.tointeger(math.floor(os.time() * 1000 + os.clock() * 1000) % 0x7FFFFFFF))
     local shuffler = random.Random(seed)
 
     -- Rounds outside, benchmarks inside. Running every fork of one benchmark back to
@@ -1577,7 +1576,7 @@ export function run(options: Options): integer
                     .. "/"
                     .. tostring(round)
                     .. "-"
-                    .. hash.digest(entry.path .. "\0" .. entry.name):sub(1, 16)
+                    .. require("nupp.compiler.hash").digest(entry.path .. "\0" .. entry.name):sub(1, 16)
                     .. "-"
                     .. slug(entry.name):sub(1, 72)
                 )

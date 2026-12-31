@@ -6,14 +6,15 @@ An answer is a table every caller gives as it is: `nupp debug --json` prints it,
 MCP tool returns it. It says what it leaves out, and is cut to fit `REPLY_BYTES` by
 showing less of each value before it shows fewer frames.
 ]]
-import nupp.tools.debug.disclosure
-import nupp.compiler.fs
-import nupp.tools.debug.paths
-import nupp.tools.debug.reporting
-import nupp.tools.debug.runs
-import nupp.tools.debug.view
-import nupp.tools.cli
-import nupp.tools.debug
+
+local disclosure = require("nupp.tools.debug.disclosure")
+local encoding = require("nupp.tools.cli.report")
+local fs = require("nupp.compiler.fs")
+local paths = require("nupp.tools.debug.paths")
+local reporting = require("nupp.tools.debug.reporting")
+local reports = require("nupp.tools.debug.report")
+local runs = require("nupp.tools.debug.runs")
+local view = require("nupp.tools.debug.view")
 
 --- What an operation answers from: a project's runs, and what may be shown of them.
 export type Host = {
@@ -125,12 +126,12 @@ end
 
 -- Whether an answer can be sent.
 local function fits(reply: any): boolean
-    return #cli.report.encode(reply) <= REPLY_BYTES
+    return #encoding.encode(reply) <= REPLY_BYTES
 end
 
 -- The frames that are the program's own: those past the tool that ran it are not, nor
 -- are the loader's that started it.
-local function programFrames(report: debug.report.Report): integer
+local function programFrames(report: reports.Report): integer
     local count: integer = #report.frames
     for index, frame in ipairs(report.frames) do
         if reporting.isBoundary(frame.path) then
@@ -148,17 +149,17 @@ local function programFrames(report: debug.report.Report): integer
     return own > 0 and own or count
 end
 
-local function functionName(frame: debug.report.Frame): string
+local function functionName(frame: reports.Frame): string
     return frame.name ~= "" and view.called(frame.name, frame.path) or "(main chunk)"
 end
 
-local function frameAt(frame: debug.report.Frame): string?
+local function frameAt(frame: reports.Frame): string?
     return not frame.unplaced and view.place(frame.path, frame.line) or nil
 end
 
 -- Where the program was: the innermost of its first `count` frames that has a file,
 -- since one of the language's own functions has none.
-local function positionOf(report: debug.report.Report, count: integer): string?
+local function positionOf(report: reports.Report, count: integer): string?
     for index = 1, count do
         local at = frameAt(report.frames[index])
         if at ~= nil then
@@ -170,7 +171,7 @@ local function positionOf(report: debug.report.Report, count: integer): string?
 end
 
 -- The lines around `frame`'s position, as they were when the program ran.
-local function sourceLines(store: runs.Store, run: runs.Run, frame: debug.report.Frame, around: integer): {any}?
+local function sourceLines(store: runs.Store, run: runs.Run, frame: reports.Frame, around: integer): {any}?
     local file = (run.sources or {} as {[string]: string})[(frame.path:gsub("^@", ""))]
     if file == nil or frame.unplaced then
         return nil
@@ -194,7 +195,7 @@ end
 
 -- Drops the language's own functions from the top of the stack, such as the `error`
 -- that raised the failure, so the innermost frame is the program's.
-local function dropRaising(report: debug.report.Report): nil
+local function dropRaising(report: reports.Report): nil
     local raising: integer = 0
     for index, frame in ipairs(report.frames) do
         if frame.path ~= "" then
@@ -210,15 +211,15 @@ local function dropRaising(report: debug.report.Report): nil
     end
 end
 
-local function readReport(path: string): (debug.report.Report?, string?)
+local function readReport(path: string): (reports.Report?, string?)
     local bytes = fs.readFile(path)
     if bytes == nil then
         return nil, "the failure's report is gone"
     end
 
-    local report, problem = debug.report.decode(bytes as string)
+    local report, problem = reports.decode(bytes as string)
     if report ~= nil then
-        dropRaising(report as debug.report.Report)
+        dropRaising(report as reports.Report)
     end
 
     return report, problem
@@ -366,7 +367,7 @@ end
 local function frameReply(
     host: Host,
     run: runs.Run,
-    report: debug.report.Report,
+    report: reports.Report,
     index: integer,
     level: view.Level,
     shown: Fit
@@ -402,7 +403,7 @@ end
 local function stackReply(
     host: Host,
     run: runs.Run,
-    report: debug.report.Report,
+    report: reports.Report,
     at: string,
     only: integer?,
     count: integer,
@@ -429,7 +430,7 @@ local function stackReply(
 end
 
 -- The frame a path starts in: the one asked for, or the innermost with its variable.
-local function frameOf(report: debug.report.Report, wanted: string, only: integer?, count: integer): integer?
+local function frameOf(report: reports.Report, wanted: string, only: integer?, count: integer): integer?
     if only ~= nil then
         return view.variable(report.frames[(only as integer) + 1], wanted) ~= nil and (only as integer) + 1 or nil
     end
@@ -445,7 +446,7 @@ end
 local function valueReply(
     host: Host,
     run: runs.Run,
-    report: debug.report.Report,
+    report: reports.Report,
     at: string,
     request: StateRequest,
     count: integer
@@ -461,7 +462,7 @@ local function valueReply(
 
         return refuse("no-variable", "no variable named " .. view.name(wanted as string) .. " in " .. where)
     end
-    local variable = view.variable(report.frames[index as integer], wanted as string) as debug.report.Variable
+    local variable = view.variable(report.frames[index as integer], wanted as string) as reports.Variable
     local value, stopped = view.reach(report, variable.value, wanted as string, steps)
     if value == nil then
         return refuse("no-value", stopped as string)
@@ -479,7 +480,7 @@ local function valueReply(
             declared = #steps == 0 and view.name(variable.type) or nil,
             value = view.show(
                 report,
-                value as debug.report.Value,
+                value as reports.Value,
                 level,
                 {depth = limits.depth, entries = entries, text = limits.text},
                 request.after
@@ -542,6 +543,6 @@ export function log(host: Host, reply: any): nil
     end
     local name = reply.run or tostring(reply.at):match("^%w+")
     if name ~= nil and runs.isName(name as string) then
-        host.store:sent(name as string, cli.report.encode(reply))
+        host.store:sent(name as string, encoding.encode(reply))
     end
 end
