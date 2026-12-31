@@ -1,16 +1,15 @@
 --[[
 Runs a program of native code from its start to its end (nupp.core.nativeprogram).
 ]]
-
-const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
-const claims = require("nupp.runtime.vm.claims")
-const nativeclaims = require("nupp.runtime.core.claims")
-const continuation = require("nupp.runtime.core.continuation")
-const failure = require("nupp.runtime.core.failure")
-const guestreport = require("nupp.runtime.core.guestreport")
-const nativestate = require("nupp.runtime.core.nativestate")
-const nativetasks = require("nupp.runtime.core.nativetasks")
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.claims
+import nupp.runtime.core.continuation
+import nupp.runtime.core.failure
+import nupp.runtime.core.guestreport
+import nupp.runtime.core.nativestate
+import nupp.runtime.core.nativetasks
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core
 
 -- How many objects are freed at once as the program ends.
 const DRAINED: uint64 = 1000ULL
@@ -25,7 +24,7 @@ end
 local function report(ctx: voidptr, error_: uint64): nil
     local value = failure.value(ctx, error_)
     guestreport.plain(ctx, value)
-    nativeclaims.releaseAny(ctx, value)
+    core.claims.releaseAny(ctx, value)
 end
 
 --- Runs the program that `nupp.runtime.core.nativeprogram.open` opened in `ctx`.
@@ -42,11 +41,11 @@ export function run(ctx: voidptr): uint64
     end
     nativetasks.unwind(ctx)
     @unsafe do
-        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
-        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+        local h = intrinsics.pointer(core.claims.heapOf(ctx)) as heap.Heap*
+        local q = intrinsics.pointer(core.claims.queueOf(ctx)) as claims.Queue*
         while claims.drain(h, q, DRAINED) do
         end
     end
 
-    return native.chooseWord(status == 0ULL, 0ULL, 1ULL)
+    return intrinsics.chooseWord(status == 0ULL, 0ULL, 1ULL)
 end

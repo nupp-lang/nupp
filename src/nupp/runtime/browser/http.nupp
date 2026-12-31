@@ -17,23 +17,22 @@ The [](io.http) facade resolves this provider once. The application must
 supply browser effects, suspension, and Wasm memory before consuming it. Operations
 use the retained client and effect transport directly.
 ]]
+import nupp.runtime.browser.effects
+import bytes.span
+import nupp.runtime.browser.response
+import nupp.suspension
+import io.internal.uri
+import nupp.io.http.contracts
+import nupp.io.http.messages
+import nupp.io.internal
+import nupp
+import nupp.io.internal.ownedreader
+import nupp.runtime.browser
+import io.internal.path.{Path}
 
-local byteapi = require("nupp.io.internal.bytes")
-
-local effects = require("nupp.runtime.browser.effects")
-local span = require("bytes.span")
-local response = require("nupp.runtime.browser.response")
-local suspension = require("nupp.suspension")
-local uri = require("io.internal.uri")
-const {type Path} = require("io.internal.path")
-local privateIo = require("nupp.io")
-local ownedReader = require("nupp.io.internal.ownedreader")
-local contracts = require("nupp.io.http.contracts")
-local memory = require("nupp.runtime.browser.memory") as any
+local memory = browser.memory as any
 local http = {}
 local MAX_EXACT_INTEGER = 9007199254740991
-
-const messages = require("nupp.io.http.messages")
 
 type http.Capabilities = messages.Capabilities
 
@@ -246,13 +245,13 @@ end
 
 function http.Client.send(self, borrows request: http.Request): (http.Response?, io.Error?)
     if self._closed then
-        return nil, privateIo.toError("the HTTP client is closed")
+        return nil, nupp.io.toError("the HTTP client is closed")
     end
     if type(request) ~= "table" then
         error("nupp: HTTP request must be a Request", 2)
     end
     if request.stalltimeoutms ~= nil then
-        return nil, privateIo.toError("browser HTTP does not support stallTimeoutMs")
+        return nil, nupp.io.toError("browser HTTP does not support stallTimeoutMs")
     end
     local url = request.url
     if url == nil or type(url.tostring) ~= "function" then
@@ -302,18 +301,18 @@ function http.Client.send(self, borrows request: http.Request): (http.Response?,
         while true do
             local bytes, reason = body.reader:read(65536)
             if bytes == nil then
-                return nil, privateIo.toError(reason)
+                return nil, nupp.io.toError(reason)
             elseif bytes == "" then
                 break
             end
             length = length + #bytes
             if body.len ~= nil and length > body.len then
-                return nil, privateIo.toError("HTTP upload exceeded its declared length")
+                return nil, nupp.io.toError("HTTP upload exceeded its declared length")
             end
             chunks[#chunks + 1] = bytes
         end
         if body.len ~= nil and length ~= body.len then
-            return nil, privateIo.toError("HTTP upload ended before its declared length")
+            return nil, nupp.io.toError("HTTP upload ended before its declared length")
         end
         upload = table.concat(chunks)
         if body.contenttype ~= nil and headerPositions["content-type"] == nil then
@@ -321,7 +320,7 @@ function http.Client.send(self, borrows request: http.Request): (http.Response?,
             headerPositions["content-type"] = #headers
         end
     elseif body ~= nil then
-        return nil, privateIo.toError("browser HTTP file uploads require an available file host")
+        return nil, nupp.io.toError("browser HTTP file uploads require an available file host")
     end
     local descriptor: any = {
         memoryResponse = true,
@@ -360,34 +359,34 @@ function http.Client.send(self, borrows request: http.Request): (http.Response?,
     end
     local answer = suspended as any
     if type(answer) ~= "table" or type(answer.ok) ~= "boolean" then
-        return nil, privateIo.toError("browser HTTP host returned an invalid response")
+        return nil, nupp.io.toError("browser HTTP host returned an invalid response")
     end
     if not answer.ok then
-        return nil, privateIo.toError(type(answer.error) == "string" and answer.error or "browser HTTP request failed")
+        return nil, nupp.io.toError(type(answer.error) == "string" and answer.error or "browser HTTP request failed")
     end
     local value = answer.value
     if type(value) ~= "table" then
-        return nil, privateIo.toError("browser HTTP host returned an invalid response value")
+        return nil, nupp.io.toError("browser HTTP host returned an invalid response value")
     end
     local bodyHandle = hostInteger(value.body, 1, MAX_EXACT_INTEGER)
     if bodyHandle == nil then
-        return nil, privateIo.toError("browser HTTP host returned an invalid body handle")
+        return nil, nupp.io.toError("browser HTTP host returned an invalid body handle")
     end
     local bodyBytes = hostInteger(value.bodyBytes, 0, MAX_EXACT_INTEGER)
     local status = hostInteger(value.status, 100, 599)
     local byName, headersProblem = responseHeaders(value.headers)
     if bodyBytes == nil or (descriptor.maxBytes > 0 and bodyBytes > descriptor.maxBytes) then
         releaseBody(bodyHandle)
-        return nil, privateIo.toError("browser HTTP host returned an invalid body length")
+        return nil, nupp.io.toError("browser HTTP host returned an invalid body length")
     elseif status == nil then
         releaseBody(bodyHandle)
-        return nil, privateIo.toError("browser HTTP host returned an invalid status")
+        return nil, nupp.io.toError("browser HTTP host returned an invalid status")
     elseif byName == nil then
         releaseBody(bodyHandle)
-        return nil, privateIo.toError(headersProblem)
+        return nil, nupp.io.toError(headersProblem)
     end
-    local storage = byteapi.Buffer.create(bodyBytes)
-    local lease = require("nupp.io.internal.bytes").reserveAt(storage, 0, bodyBytes)
+    local storage = internal.bytes.Buffer.create(bodyBytes)
+    local lease = internal.bytes.reserveAt(storage, 0, bodyBytes)
     do
         local output = lease:span()
         do
@@ -416,7 +415,7 @@ function http.Client.send(self, borrows request: http.Request): (http.Response?,
         own.drop(output)
     end
     lease:commit(bodyBytes)
-    local responseBody = ownedReader.newOwnedReader(storage)
+    local responseBody = ownedreader.newOwnedReader(storage)
     -- The host follows redirects, so the URL it answers is the last hop
     -- rather than the one the request named.
     local finalUrl = request.url
